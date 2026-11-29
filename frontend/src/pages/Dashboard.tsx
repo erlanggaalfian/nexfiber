@@ -103,7 +103,7 @@ function SignalRow({ onu_by_signal, changed }: { onu_by_signal: Record<string, n
   const seg = (key: string, label: string, color: string, value: number, to: string) => {
     const pct = total > 0 ? Math.min(value / total, 1) * 100 : 0;
     return (
-      <Link key={key} to={to}
+      <Link key={key} to={to} aria-label={`Sinyal ${label}: ${nf.format(value)} ONU`}
             className="flex items-center gap-2 rounded-md px-2.5 py-1.5 hover:bg-sunken">
         {changed.has(key) && (
           <span aria-hidden className="size-1.5 shrink-0 rounded-full"
@@ -251,7 +251,7 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
 function DashboardSkeleton() {
   return (
     <div className="flex flex-col gap-4" aria-busy>
-      <p className="text-muted">Menarik data dari OLT ...</p>
+      <p className="text-muted">Menarik data dari OLT …</p>
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line/60 bg-line lg:grid-cols-4">
         {Array.from({ length: 4 }, (_, i) => (
           <div key={i} className="bg-surface p-3 lg:p-4">
@@ -343,13 +343,14 @@ export function Dashboard() {
           type="button"
           onClick={() => setInfoOpen((v) => !v)}
           aria-expanded={infoOpen}
+          aria-label="Dashboard — info pembaruan"
           className="flex min-h-12 w-full items-center justify-between gap-2 text-left"
         >
           <span className="text-xl font-semibold">Dashboard</span>
           <CaretDown
             size={16}
             aria-hidden
-            className={`shrink-0 text-muted transition-transform duration-150 ease-out motion-reduce:transition-none ${infoOpen ? "rotate-180" : ""}`}
+            className={`shrink-0 text-muted transition-transform duration-100 ease-out motion-reduce:transition-none ${infoOpen ? "rotate-180" : ""}`}
           />
         </button>
         {infoOpen && (

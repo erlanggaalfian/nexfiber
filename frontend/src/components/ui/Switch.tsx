@@ -11,8 +11,9 @@ import type { ButtonHTMLAttributes } from "react";
 type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "onChange" | "onClick" | "role" | "type"> & {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
-  /** Nama aksesibel; dipakai sebagai aria-label bila aria-label tidak diisi eksplisit. */
-  label?: string;
+  /** Nama aksesibel (wajib) — WIG: kontrol form butuh <label>/aria-label.
+   *  Dipakai sebagai aria-label bila aria-label tidak diisi eksplisit. */
+  label: string;
 };
 
 export function Switch({ checked, onCheckedChange, label, disabled = false, className = "", ...rest }: Props) {

@@ -3,7 +3,7 @@
  *  command/response mentah (password sudah dimask backend sebelum disimpan).
  */
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { MobileCard, TableCard, filterInput } from "../components/crud";
 import { ModalShell } from "../components/onu/modals/ModalShell";
@@ -55,10 +55,82 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
   );
 }
 
+type LogRowProps = {
+  l: LogRow;
+  onOpen: (l: LogRow) => void;
+};
+
+/** Baris tabel + kartu mobile Logs, di-memo: tiap ketikan di kotak cari
+ *  me-render ulang halaman (input controlled terikat URL) — tanpa memo, 2×N
+ *  elemen baris dihitung ulang tiap ketikan. Props stabil: `l` dari cache
+ *  query, `onOpen` useCallback. Baris hanya me-render ulang bila datanya
+ *  berubah atau dialog detail dibuka. */
+const LogCardView = memo(function LogCardView({ l, onOpen }: LogRowProps) {
+  return (
+    <MobileCard onClick={() => onOpen(l)}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 truncate font-semibold">{l.action}</span>
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs">
+          <span className={`size-1.5 shrink-0 ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
+          {l.success ? "Sukses" : "Gagal"}
+        </span>
+      </div>
+      <p className="truncate text-xs text-muted">
+        {l.username ?? "sistem"}{l.olt_name ? ` · ${l.olt_name}` : ""}
+        {l.onu_serial ? ` · ${l.onu_serial}` : ""}
+      </p>
+      <p className="font-mono text-xs text-muted">
+        {fmtDateTime(l.created_at)} · {fmtAgo(l.created_at)}
+      </p>
+    </MobileCard>
+  );
+});
+
+const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
+  return (
+    <tr
+      /* content-visibility: baris di luar viewport dilewati rendernya.
+       * Estimasi 42px = tinggi baris skeleton (§5/§8); `auto` mengingat
+       * tinggi asli setelah pertama tampil. */
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 42px" }}
+      className="cursor-pointer"
+      onClick={() => onOpen(l)}
+    >
+      <td className="font-mono whitespace-nowrap">{fmtDateTime(l.created_at)}</td>
+      <td>{l.username ?? "sistem"}</td>
+      <td>
+        <span className="block max-w-40 truncate" title={l.olt_name ?? undefined}>
+          {l.olt_name ?? "—"}
+        </span>
+      </td>
+      <td className="font-mono">{l.onu_serial ?? "—"}</td>
+      <td>{CATEGORIES.find((c) => c.value === l.category)?.label ?? l.category}</td>
+      <td>
+        <span className="block max-w-64 truncate font-semibold" title={l.action}>{l.action}</span>
+      </td>
+      <td>
+        <span className="inline-flex items-center gap-1.5">
+          <span className={`size-1.5 shrink-0 ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
+          {l.success ? "Sukses" : "Gagal"}
+        </span>
+      </td>
+    </tr>
+  );
+});
+
 export function Logs() {
   const [params, setParams] = useSearchParams();
   const [detail, setDetail] = useState<LogRow | null>(null);
   const q = params.get("q") ?? "";
+  /* useDeferredValue: tiap ketikan di kotak cari langsung patch URL (tanpa
+   * debounce seperti Configured), jadi tiap ketikan memicu refetch + render
+   * ulang daftar. Input tetap terikat `q` (urgent — ketikan tidak boleh
+   * tertunda), tapi query memakai `deferredQ`: React menunda refetch +
+   * render daftar sampai idle, sehingga mengetik tetap responsif saat daftar
+   * ribuan baris. Perilaku akhir sama — hanya urutan prioritas render yang
+   * berubah. */
+  const deferredQ = useDeferredValue(q);
+  const openDetail = useCallback((l: LogRow) => setDetail(l), []);
   const oltId = params.get("olt_id") ?? "";
   const category = params.get("category") ?? "";
   // Filter yang sudah didukung backend tapi belum diekspos UI: user_id, since,
@@ -85,9 +157,9 @@ export function Logs() {
   const olts = useQuery({ queryKey: ["olts"], queryFn: () => api<Olt[]>("/api/olts") });
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/api/users") });
   const logs = useQuery({
-    queryKey: ["logs", q, oltId, category, page, userId, since, until, size],
+    queryKey: ["logs", deferredQ, oltId, category, page, userId, since, until, size],
     queryFn: () => api<LogPage>(`/api/logs${qs({
-      q, olt_id: oltId, category, page, size,
+      q: deferredQ, olt_id: oltId, category, page, size,
       user_id: userId,
       since: since ? `${since}T00:00:00` : "",
       until: until ? `${until}T23:59:59` : "",
@@ -149,45 +221,10 @@ export function Logs() {
         empty="Belum ada log yang cocok dengan filter ini."
         columns={["Waktu", "User", "Target OLT", "Target ONU", "Kategori", "Keterangan", "Hasil"]}
         card={(l: LogRow) => (
-          <MobileCard key={l.id} onClick={() => setDetail(l)}>
-            <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate font-semibold">{l.action}</span>
-              <span className="inline-flex shrink-0 items-center gap-1.5 text-xs">
-                <span className={`size-1.5 shrink-0 ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
-                {l.success ? "Sukses" : "Gagal"}
-              </span>
-            </div>
-            <p className="truncate text-xs text-muted">
-              {l.username ?? "sistem"}{l.olt_name ? ` · ${l.olt_name}` : ""}
-              {l.onu_serial ? ` · ${l.onu_serial}` : ""}
-            </p>
-            <p className="font-mono text-xs text-muted">
-              {fmtDateTime(l.created_at)} · {fmtAgo(l.created_at)}
-            </p>
-          </MobileCard>
+          <LogCardView key={l.id} l={l} onOpen={openDetail} />
         )}
         row={(l: LogRow) => (
-          <tr key={l.id} className="cursor-pointer"
-              onClick={() => setDetail(l)}>
-            <td className="font-mono whitespace-nowrap">{fmtDateTime(l.created_at)}</td>
-            <td>{l.username ?? "sistem"}</td>
-            <td>
-              <span className="block max-w-40 truncate" title={l.olt_name ?? undefined}>
-                {l.olt_name ?? "—"}
-              </span>
-            </td>
-            <td className="font-mono">{l.onu_serial ?? "—"}</td>
-            <td>{CATEGORIES.find((c) => c.value === l.category)?.label ?? l.category}</td>
-            <td>
-              <span className="block max-w-64 truncate font-semibold" title={l.action}>{l.action}</span>
-            </td>
-            <td>
-              <span className="inline-flex items-center gap-1.5">
-                <span className={`size-1.5 shrink-0 ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
-                {l.success ? "Sukses" : "Gagal"}
-              </span>
-            </td>
-          </tr>
+          <LogRowView key={l.id} l={l} onOpen={openDetail} />
         )}
       />
 

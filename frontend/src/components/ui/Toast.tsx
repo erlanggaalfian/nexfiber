@@ -7,7 +7,7 @@ import { CheckCircle, Info, Warning, X } from "@phosphor-icons/react";
    Posisi: fixed kanan bawah di desktop; di <768px di ATAS bottom nav
    (64px + safe-area + 12px) supaya tidak tertutup navigasi bawah.
    Animasi memakai keyframe `fade-in` yang sudah ada di styles/index.css
-   (fade + naik 4px, 200ms = motion-fade), mati saat prefers-reduced-motion. */
+   (fade + geser 4px, 200ms = motion-fade), mati saat prefers-reduced-motion. */
 
 export type ToastKind = "success" | "error" | "info";
 
@@ -46,7 +46,7 @@ function ToastCard({ item, onClose }: { item: ToastItem; onClose: () => void }) 
           type="button"
           onClick={onClose}
           aria-label="Tutup notifikasi"
-          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-sunken hover:text-ink"
+          className="flex size-11 shrink-0 items-center justify-center rounded-md text-muted hover:bg-sunken hover:text-ink"
         >
           <X size={14} aria-hidden />
         </button>

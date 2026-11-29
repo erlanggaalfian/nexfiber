@@ -176,7 +176,7 @@ export function Select(
  * Jangan menulis markup `Dialog.*` baru di halaman: pakai salah satu shell.
  * ------------------------------------------------------------------------- */
 const OVERLAY =
-  "fixed inset-0 z-40 bg-black/50 data-[state=open]:animate-[fade-in_150ms_ease-out] data-[state=closed]:animate-[dialog-fade-out_150ms_ease-in] motion-reduce:animate-none";
+  "fixed inset-0 z-40 bg-black/50 data-[state=open]:animate-[fade-in_200ms_ease-out] data-[state=closed]:animate-[dialog-fade-out_200ms_ease-in] motion-reduce:animate-none";
 const PANEL = "fixed z-50 flex flex-col overflow-hidden border border-line/60 bg-surface shadow-modal";
 /** Mobile (<768px, sama dengan batas kartu DESIGN §12.10): tempel ke bawah
  *  layar, sudut atas membulat, animasi naik, hormati safe-area. */

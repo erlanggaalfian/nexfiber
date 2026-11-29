@@ -9,7 +9,7 @@
  *  filternya dikirim ke backend (app/core/signal.py). Satu definisi bucket saja.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import {
   Confirm, FilterChip, MobileCard, MultiFilter, TableCard, filterInput, input,
@@ -56,6 +56,117 @@ const BULK_LABELS: Record<BulkAction, string> = {
   set_state: "Nonaktifkan",
   delete_onu: "Hapus",
 };
+
+type ConfiguredRowProps = {
+  o: OnuRow;
+  checked: boolean;
+  onToggle: (serial: string, checked: boolean) => void;
+  onNavigate: (id: number) => void;
+};
+
+/** Baris tabel + kartu mobile Configured, di-memo: tiap ketikan di kotak cari
+ *  dan tiap poll 60 detik me-render ulang halaman, tapi data baris (identitas
+ *  referensial dari cache React Query, structural sharing) tidak berubah —
+ *  tanpa memo, 2×N elemen baris (tabel + kartu mobile) dihitung ulang tiap
+ *  kali. Memo hanya berguna karena props-nya stabil: `o` dari cache,
+ *  `checked` boolean, callback useCallback. Baris hanya me-render ulang bila
+ *  datanya berubah atau checkbox-nya di-toggle. */
+const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNavigate }: ConfiguredRowProps) {
+  return (
+    <MobileCard onClick={() => onNavigate(o.id)}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 break-words font-semibold">{o.customer_name ?? o.name ?? "—"}</span>
+        <span className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
+          <input
+            className="size-5 shrink-0"
+            type="checkbox"
+            aria-label={`Pilih ${o.serial_number}`}
+            checked={checked}
+            onChange={(e) => onToggle(o.serial_number, e.target.checked)}
+          />
+          <StatusBadge status={o.admin_state === "disabled" ? "disabled" : o.status}
+                       reason={o.last_down_reason} withLabel />
+        </span>
+      </div>
+      <p className="break-words font-mono text-xs text-muted">
+        {o.serial_number} · {o.olt_name} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}
+      </p>
+      <p className="flex flex-wrap items-center gap-2 text-xs">
+        <SignalBar dbm={o.rx_power_dbm} />
+        <span className="font-mono text-muted">VLAN {o.vlan_number ?? "—"}</span>
+        <span className="text-muted">Terlihat {fmtAgo(o.last_seen_at)}</span>
+      </p>
+    </MobileCard>
+  );
+});
+
+const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavigate }: ConfiguredRowProps) {
+  return (
+    <tr
+      /* content-visibility: baris di luar viewport dilewati rendernya.
+       * Windowing TableCard sudah membatasi mount 50 baris per langkah, tapi
+       * saat scroll jauh jumlah baris ter-mount tetap tumbuh. Estimasi 42px =
+       * tinggi baris skeleton (§5/§8); `auto` mengingat tinggi asli setelah
+       * pertama tampil, jadi baris nama 2-baris tidak melompat. */
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 42px" }}
+      className="cursor-pointer"
+      onClick={() => onNavigate(o.id)}
+    >
+      <td onClick={(e) => e.stopPropagation()}>
+        <input
+          className="size-5"
+          type="checkbox"
+          aria-label={`Pilih ${o.serial_number}`}
+          checked={checked}
+          onChange={(e) => onToggle(o.serial_number, e.target.checked)}
+        />
+      </td>
+      <td>
+        {/* Kolom Status tabel ini ikon-saja (permintaan user 2026-10-28):
+         * keterangan lengkap tetap ada di title (hover mouse) dan di
+         * sr-only untuk pembaca layar — withLabel={false} memakai keduanya
+         * lewat StatusBadge, tanpa tooltip kustom. Kartu mobile halaman
+         * ini tetap berlabel karena sentuhan tidak punya hover. */}
+        <StatusBadge status={o.admin_state === "disabled" ? "disabled" : o.status}
+                     reason={o.last_down_reason} withLabel={false} />
+      </td>
+      {/* Nama/OLT/splitter/zone dibungkus span block break-words
+          (permintaan user 2026-10-28): nama TIDAK boleh dipotong
+          "..." — teks panjang dilanjutkan ke baris bawah. Di layout
+          tabel auto, max-w menahan kolom melebar, dan break-words
+          memecah kata panjang (mis. nama ODP) bila perlu. title
+          dipertahankan sebagai info tambahan saat hover. */}
+      <td>
+        <span className="block max-w-56 break-words font-semibold" title={o.customer_name ?? o.name ?? undefined}>
+          {o.customer_name ?? o.name ?? "—"}
+        </span>
+      </td>
+      <td className="font-mono">{o.serial_number}</td>
+      <td className="font-mono">
+        <span className="block max-w-44 break-words"
+              title={`${o.olt_name} · ${o.slot}/${o.port}${o.onu_index === null ? "" : `:${o.onu_index}`}`}>
+          {o.olt_name} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}
+        </span>
+      </td>
+      <td className="font-mono">{o.vlan_number ?? "—"}</td>
+      <td className="hidden lg:table-cell">
+        <span className="block max-w-40 break-words" title={o.splitter_name ?? undefined}>
+          {o.splitter_name ?? "—"}
+        </span>
+      </td>
+      <td className="hidden lg:table-cell">
+        <span className="block max-w-40 break-words" title={o.zone_name ?? undefined}>
+          {o.zone_name ?? "—"}
+        </span>
+      </td>
+      <td><SignalBar dbm={o.rx_power_dbm} /></td>
+      <td className="font-mono hidden text-right lg:table-cell">
+        {o.olt_rx_power_dbm === null ? "—" : Number(o.olt_rx_power_dbm).toFixed(1)}
+      </td>
+      <td className="font-mono">{fmtAgo(o.last_seen_at)}</td>
+    </tr>
+  );
+});
 
 export function Configured() {
   const [params, setParams] = useSearchParams();
@@ -166,6 +277,16 @@ export function Configured() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onus.data, page, pages]);
   const allPicked = rows.length > 0 && picked.length === rows.length;
+  /* Set untuk cek `checked` per baris O(1) (bukan `picked.includes` O(n) per
+   * baris), dan callback toggle/navigasi stabil supaya memo baris tidak batal
+   * tiap render — toggle memakai functional setState jadi identitasnya tetap
+   * walau `picked` berubah; hanya baris yang checkbox-nya berubah yang
+   * me-render ulang. */
+  const pickedSet = useMemo(() => new Set(picked), [picked]);
+  const togglePick = useCallback((serial: string, checked: boolean) => {
+    setPicked((prev) => (checked ? [...prev, serial] : prev.filter((s) => s !== serial)));
+  }, []);
+  const goOnu = useCallback((id: number) => { navigate(`/onu/${id}`); }, [navigate]);
 
   const labelFor = (key: MultiKey, value: string) => {
     const find = <T extends { id: number }>(list: T[] | undefined, name: (t: T) => string) =>
@@ -212,7 +333,7 @@ export function Configured() {
     <>
       <input
         className={`${input} max-w-xs`}
-        placeholder="Nama, SN, alamat, PPPoE, external ID ..."
+        placeholder="Nama, SN, alamat, PPPoE, external ID …"
         value={searchText}
         aria-label="Cari ONU"
         onChange={(e) => setSearchText(e.target.value)}
@@ -266,12 +387,12 @@ export function Configured() {
             value=""
             onChange={(e) => e.target.value && syncCustomers.mutate(e.target.value)}
           >
-            <option value="">Sync pelanggan ...</option>
+            <option value="">Sync pelanggan …</option>
             {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
           </select>
         )}
         <Button onClick={() => exportCsv.mutate()} disabled={exportCsv.isPending}>
-          {exportCsv.isPending ? "Menyiapkan ..." : "Export CSV"}
+          {exportCsv.isPending ? "Menyiapkan …" : "Export CSV"}
         </Button>
       </PageTitle>
 
@@ -309,7 +430,7 @@ export function Configured() {
 
       <TableCard
         query={{ ...onus, data: rows }}
-        loadingText="Memuat ONU terkonfigurasi ..."
+        loadingText="Memuat ONU terkonfigurasi …"
         empty="Tidak ada ONU yang cocok dengan filter ini."
         columns={[
           { label: "", header: (
@@ -323,94 +444,12 @@ export function Configured() {
           { label: "Rx OLT", className: "hidden text-right lg:table-cell" },
           "Terlihat"]}
         card={(o: OnuRow) => (
-          <MobileCard key={o.id} onClick={() => navigate(`/onu/${o.id}`)}>
-            <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 break-words font-semibold">{o.customer_name ?? o.name ?? "—"}</span>
-              <span className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                <input
-                  className="size-5 shrink-0"
-                  type="checkbox"
-                  aria-label={`Pilih ${o.serial_number}`}
-                  checked={picked.includes(o.serial_number)}
-                  onChange={(e) => setPicked(e.target.checked
-                    ? [...picked, o.serial_number]
-                    : picked.filter((s) => s !== o.serial_number))}
-                />
-                <StatusBadge status={o.admin_state === "disabled" ? "disabled" : o.status}
-                             reason={o.last_down_reason} withLabel />
-              </span>
-            </div>
-            <p className="break-words font-mono text-xs text-muted">
-              {o.serial_number} · {o.olt_name} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}
-            </p>
-            <p className="flex flex-wrap items-center gap-2 text-xs">
-              <SignalBar dbm={o.rx_power_dbm} />
-              <span className="font-mono text-muted">VLAN {o.vlan_number ?? "—"}</span>
-              <span className="text-muted">Terlihat {fmtAgo(o.last_seen_at)}</span>
-            </p>
-          </MobileCard>
+          <ConfiguredCard key={o.id} o={o} checked={pickedSet.has(o.serial_number)}
+                          onToggle={togglePick} onNavigate={goOnu} />
         )}
         row={(o: OnuRow) => (
-          <tr
-            key={o.id}
-            className="cursor-pointer"
-            onClick={() => navigate(`/onu/${o.id}`)}
-          >
-            <td onClick={(e) => e.stopPropagation()}>
-              <input
-                className="size-5"
-                type="checkbox"
-                aria-label={`Pilih ${o.serial_number}`}
-                checked={picked.includes(o.serial_number)}
-                onChange={(e) => setPicked(e.target.checked
-                  ? [...picked, o.serial_number]
-                  : picked.filter((s) => s !== o.serial_number))}
-              />
-            </td>
-            <td>
-              {/* Kolom Status tabel ini ikon-saja (permintaan user 2026-10-28):
-               * keterangan lengkap tetap ada di title (hover mouse) dan di
-               * sr-only untuk pembaca layar — withLabel={false} memakai keduanya
-               * lewat StatusBadge, tanpa tooltip kustom. Kartu mobile halaman
-               * ini tetap berlabel karena sentuhan tidak punya hover. */}
-              <StatusBadge status={o.admin_state === "disabled" ? "disabled" : o.status}
-                           reason={o.last_down_reason} withLabel={false} />
-            </td>
-            {/* Nama/OLT/splitter/zone dibungkus span block break-words
-                (permintaan user 2026-10-28): nama TIDAK boleh dipotong
-                "..." — teks panjang dilanjutkan ke baris bawah. Di layout
-                tabel auto, max-w menahan kolom melebar, dan break-words
-                memecah kata panjang (mis. nama ODP) bila perlu. title
-                dipertahankan sebagai info tambahan saat hover. */}
-            <td>
-              <span className="block max-w-56 break-words font-semibold" title={o.customer_name ?? o.name ?? undefined}>
-                {o.customer_name ?? o.name ?? "—"}
-              </span>
-            </td>
-            <td className="font-mono">{o.serial_number}</td>
-            <td className="font-mono">
-              <span className="block max-w-44 break-words"
-                    title={`${o.olt_name} · ${o.slot}/${o.port}${o.onu_index === null ? "" : `:${o.onu_index}`}`}>
-                {o.olt_name} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}
-              </span>
-            </td>
-            <td className="font-mono">{o.vlan_number ?? "—"}</td>
-            <td className="hidden lg:table-cell">
-              <span className="block max-w-40 break-words" title={o.splitter_name ?? undefined}>
-                {o.splitter_name ?? "—"}
-              </span>
-            </td>
-            <td className="hidden lg:table-cell">
-              <span className="block max-w-40 break-words" title={o.zone_name ?? undefined}>
-                {o.zone_name ?? "—"}
-              </span>
-            </td>
-            <td><SignalBar dbm={o.rx_power_dbm} /></td>
-            <td className="font-mono hidden text-right lg:table-cell">
-              {o.olt_rx_power_dbm === null ? "—" : Number(o.olt_rx_power_dbm).toFixed(1)}
-            </td>
-            <td className="font-mono">{fmtAgo(o.last_seen_at)}</td>
-          </tr>
+          <ConfiguredRow key={o.id} o={o} checked={pickedSet.has(o.serial_number)}
+                         onToggle={togglePick} onNavigate={goOnu} />
         )}
       />
 

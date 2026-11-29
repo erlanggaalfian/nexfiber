@@ -287,12 +287,12 @@ export function MultiFilter({ label, options, value, onChange }: {
           align="start"
           sideOffset={4}
           collisionPadding={8}
-          className="z-50 flex max-h-72 w-56 flex-col rounded-md border bg-surface p-2 shadow-overlay data-[state=open]:animate-[fade-in_150ms_ease-out]"
+          className="z-50 flex max-h-72 w-56 flex-col rounded-md border bg-surface p-2 shadow-overlay data-[state=open]:animate-[fade-in_200ms_ease-out]"
         >
           {options.length > SEARCH_MIN && (
             <input
               className={`${input} mb-1`}
-              placeholder="Cari ..."
+              placeholder="Cari …"
               aria-label={`Cari ${label}`}
               value={q}
               onChange={(e) => setQ(e.target.value)}

@@ -288,21 +288,13 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes drawer-in {
-  from { opacity: 0; transform: translateX(16px); }
-  to { opacity: 1; transform: translateX(0); }
-}
-@keyframes drawer-out {
-  from { opacity: 1; transform: translateX(0); }
-  to { opacity: 0; transform: translateX(16px); }
-}
 /* Dropdown filter/aksi (MOTION 2: muncul cepat, tanpa gerak besar). */
 @keyframes fade-in {
   from { opacity: 0; transform: translateY(-4px); }
   to { opacity: 1; transform: translateY(0); }
 }
 /* Bottom sheet < sm: pop up naik dari tepi bawah. Ditulis di CSS (bukan utility)
-   supaya pasti menang atas `animate-[fade-in]`/`animate-[drawer-in]` milik desktop. */
+   supaya pasti menang atas `animate-[fade-in]` milik desktop. */
 @keyframes sheet-in {
   from { opacity: 0; transform: translateY(16px); }
   to { opacity: 1; transform: translateY(0); }

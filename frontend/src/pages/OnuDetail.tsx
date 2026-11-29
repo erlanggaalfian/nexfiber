@@ -49,14 +49,21 @@ import {
   PlusCircle,
 } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Popover } from "radix-ui";
 import { TitleIcon } from "../components/onu/icons";
 import { OnuRearPanel } from "../components/onu/OnuRearPanel";
-import {
-  OnuActionModals, type ModalOnu, type OnuModalState,
-} from "../components/onu/modals/OnuActionModals";
+import type { ModalOnu, OnuModalState } from "../components/onu/modals/OnuActionModals";
+/** Modal aksi dimuat malas: satu komponen ini menarik ~10 file modal
+ *  (BasicModals, ConfirmActionModal, Eth/WifiPortModal, LocationModal,
+ *  MoveModal, OnuModeModal, ServiceModals, ModalShell) — tidak dibutuhkan
+ *  saat halaman pertama dibuka. Tetap di-mount selalu (dibungkus Suspense
+ *  fallback null): komponennya mengembalikan null saat `state` null, jadi
+ *  tidak ada yang terlihat berubah; chunk tiba paralel sesaat setelah halaman
+ *  mount, dan saat pengguna membuka modal pertama kodenya sudah ada. */
+const OnuActionModals = lazy(() =>
+  import("../components/onu/modals/OnuActionModals").then((m) => ({ default: m.OnuActionModals })));
 import {
   ChartSkeleton, ErrorState, Skeleton, StatusBadge, fmtDateTime, nf, rxBucket, RX_BUCKETS,
 } from "../components/data";
@@ -2082,16 +2089,18 @@ export function OnuDetail() {
       </div>
 
       {/* Semua modal aksi ONU dirender satu kali di sini; isinya dipilih oleh `modal`. */}
-      <OnuActionModals state={modal} onu={modalOnu} onClose={() => setModal(null)}
-                       onDone={(kind, r) => {
-                         // Setelah Hapus sukses, ONU tidak ada lagi: refetch detail hanya
-                         // akan jadi ErrorState 404, jadi pergi ke daftar Configured.
-                         // Setelah Replace-SN lewat URL serial, URL lama juga tidak ketemu
-                         // lagi — ID numerik tidak berubah, jadi itu URL yang benar.
-                         if (kind === "delete") { navigate("/configured"); return; }
-                         if (kind === "replace-sn" && d.id != null) { navigate(`/onu/${d.id}`); return; }
-                         setNote(r?.detail ?? `Aksi ${kind} terkirim.`);
-                       }} />
+      <Suspense fallback={null}>
+        <OnuActionModals state={modal} onu={modalOnu} onClose={() => setModal(null)}
+                         onDone={(kind, r) => {
+                           // Setelah Hapus sukses, ONU tidak ada lagi: refetch detail hanya
+                           // akan jadi ErrorState 404, jadi pergi ke daftar Configured.
+                           // Setelah Replace-SN lewat URL serial, URL lama juga tidak ketemu
+                           // lagi — ID numerik tidak berubah, jadi itu URL yang benar.
+                           if (kind === "delete") { navigate("/configured"); return; }
+                           if (kind === "replace-sn" && d.id != null) { navigate(`/onu/${d.id}`); return; }
+                           setNote(r?.detail ?? `Aksi ${kind} terkirim.`);
+                         }} />
+      </Suspense>
       {vlanPrimerOpen && onu.data && (
         <PrimaryVlanModal serial={onu.data.serial_number} oltId={onu.data.olt_id}
                           currentVlanId={onu.data.vlan_id}

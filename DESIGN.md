@@ -40,6 +40,31 @@ Karakter datang dari tipografi, densitas, motif signal bar, **dan sekarang juga 
 | `motion-entrance` | 300ms | `ease-out` | Fade+rise 8px saat kartu/section pertama tampil |
 | `motion-stagger` | 40–60ms delay/item, maks 5 item | `ease-out` | Urutan kartu ringkasan Dashboard, baris tabel pertama kali termuat |
 
+**Identitas gerak (2026-11-29): arketipe Corporate.** Diambil dari motion-design
+skill (LottieFiles): tenang, tegas, tanpa lompatan. Definisi kanonik arketipe:
+durasi 200–400ms, easing cubic-bezier(0.2, 0, 0, 1), overshoot 0–3%. Token di
+atas adalah perwujudan arketipe ini di Nexfiber — nilainya dipertahankan apa adanya,
+hanya diberi nama dan dikunci:
+- **Easing tanda tangan: `ease-out`.** Satu kurva untuk semua token.
+  Penyimpangan tercatat: kurva kanonik Corporate adalah cubic-bezier(0.2, 0, 0, 1),
+  sedangkan `ease-out` Tailwind adalah cubic-bezier(0, 0, 0.2, 1). Keduanya satu
+  keluarga (deselerasi: masuk cepat, berhenti halus) dan seluruh kode sudah memakai
+  `ease-out`; tidak ada kurva kedua yang diperkenalkan. DESIGN.md menang atas skill.
+- **Palet durasi: 3 langkah — 100 / 200 / 300ms** (micro / fade / entrance).
+  Nilai 150ms (`motion-hover`) dan 250ms (`motion-panel`) adalah titik tengah yang
+  sudah ada di tabel, bukan langkah keempat. Durasi 100/150ms untuk umpan balik
+  mikro tetap di dalam tabel durasi skill yang sama (micro-feedback 80–180ms);
+  rentang 200–400ms arketipe berlaku untuk perpindahan panel/dialog.
+- **Pola entrance: fade + rise 8px** (`motion-entrance` 300ms, stagger 40–60ms
+  maks 5 item, total sekuens ≤500ms).
+- **Overshoot 0%.** Tidak ada bounce/overshoot di mana pun; umpan tekan hanya
+  mengecil (scale 0.98–0.99), tidak pernah membesar melewati 1.
+- **Penyimpangan dari skill yang dicatat (DESIGN.md menang):** tabel durasi
+  motion-design menyarankan dialog/modal 300–400ms — Nexfiber memakai 200–250ms
+  untuk dialog tengah (konsol kerja harus terasa lebih cepat); skill
+  micro-interaction menyarankan toast 350ms dan bottom-sheet 350ms — Nexfiber
+  memakai 200ms (toast, `motion-fade`) dan 250ms (sheet, `motion-panel`).
+
 Aturan: total durasi satu sekuens stagger tidak boleh lebih dari 500ms. Semua token di atas wajib respect `prefers-reduced-motion: reduce` (durasi jadi ~0, tanpa translate). Properti yang dianimasikan dibatasi `opacity`, `transform` (translate/scale) — tidak pernah `width`/`height`/`top`/`left` (hindari layout thrash). Pengecualian yang disengaja: umpan tekan tombol/kartu yang bisa diklik memakai scale 0.98–0.99 selama 150ms, dan bar data (signal/usage) menganimasikan perubahan warna/lebar selama 300ms supaya perubahan data tidak melompat — keduanya tetap berakhir, tanpa animasi looping. Tahap 2 (2026-10-28): transisi warna latar 150ms juga diizinkan untuk baris tabel dan kartu yang berubah warna saat hover, diatur satu kali secara global di CSS (bukan per halaman) supaya semua tabel terasa sama; permukaan bersama (`Panel`, kartu auth, grup Lainnya) memakai entrance yang sama dengan `TableCard` dan halaman lain. Dialog tengah: fade + naik 8px dari titik tengahnya, 200–250ms; overlay ikut fade saat tutup. Stagger tidak boleh bersarang (Dashboard: stagger hanya di dalam strip/baris sinyal, bukan di parent + di dalamnya).
 
 ## 3. Palet

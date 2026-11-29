@@ -47,7 +47,7 @@ function SettingsMenu() {
   return (
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger className={menuClass(active)} aria-current={active ? "page" : undefined}>
-        Settings <CaretDown size={12} />
+        Settings <CaretDown size={12} aria-hidden />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="start" sideOffset={4} className={`${overlay} w-60`}>
@@ -60,13 +60,13 @@ function SettingsMenu() {
                 {sep && <DropdownMenu.Separator className="my-1 h-px bg-line" />}
                 {i.soon ? (
                   <DropdownMenu.Item disabled className={`${menuItem} cursor-not-allowed text-faint`}>
-                    <Ic size={16} /> <span className="flex-1">{i.label}</span>
+                    <Ic size={16} aria-hidden /> <span className="flex-1">{i.label}</span>
                     <span className="text-xs">Segera</span>
                   </DropdownMenu.Item>
                 ) : (
                   <DropdownMenu.Item asChild className={`${menuItem}${isActive ? " bg-sunken font-semibold text-ink" : ""}`}>
                     <Link to={i.to} aria-current={isActive ? "page" : undefined}>
-                      <Ic size={16} /> {i.label}
+                      <Ic size={16} aria-hidden /> {i.label}
                     </Link>
                   </DropdownMenu.Item>
                 )}
@@ -160,7 +160,7 @@ function DesktopHeader({ pending }: { pending: number }) {
     <header className="sticky top-0 z-40 hidden h-14 border-b bg-surface lg:block">
       <div className="mx-auto flex h-full max-w-[1440px] items-center gap-4 px-4">
         <Link to="/" className="flex items-center gap-2 text-[15px] font-semibold text-ink">
-          <WaveSine size={20} className="text-fiber" /> Nexfiber
+          <WaveSine size={20} aria-hidden className="text-fiber" /> Nexfiber
         </Link>
         <nav aria-label="Menu utama" className="flex items-center gap-1">
           {HEADER.slice(0, 3).map((i) => (
@@ -227,7 +227,7 @@ function BottomNav({ pending }: { pending: number }) {
                 className={`absolute inset-0 rounded-nav bg-fiber/12 transition-transform duration-[var(--motion-hover)] ease-out motion-reduce:transition-none ${active ? "scale-100" : "scale-0"}`}
                 aria-hidden
               />
-              <Ic size={24} weight={active ? "fill" : "regular"} className={`relative ${active ? "text-fiber" : ""}`} />
+              <Ic size={24} aria-hidden weight={active ? "fill" : "regular"} className={`relative ${active ? "text-fiber" : ""}`} />
               {t.to === "/unconfigured" && <Badge n={pending} className="absolute -top-1 right-1" />}
             </span>
             {t.label}

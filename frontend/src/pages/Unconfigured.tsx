@@ -7,7 +7,7 @@
  *  tambah kalau sync_unconfigured mulai merekam Rx.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { memo, useCallback, useState } from "react";
 import { useNavigate } from "react-router";
 import { MobileCard, TableCard, filterInput } from "../components/crud";
 import { PageTitle, fmtAgo, fmtDateTime, nf } from "../components/data";
@@ -15,6 +15,66 @@ import { Button } from "../components/ui/button";
 import { api, qs, type Olt, type PendingOnu } from "../lib/api";
 
 const ALL = "";
+
+type UnconfiguredRowProps = {
+  p: PendingOnu;
+  onAuthorize: (oltId: number, serial: string) => void;
+};
+
+/** Baris tabel + kartu mobile Unconfigured, di-memo: poll 60 detik me-render
+ *  ulang halaman, tapi data baris (identitas referensial dari cache React
+ *  Query) tidak berubah — tanpa memo, 2×N elemen baris dihitung ulang tiap
+ *  poll. Callback `onAuthorize` stabil (useCallback) supaya memo tidak batal. */
+const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: UnconfiguredRowProps) {
+  return (
+    <MobileCard>
+      <p className="truncate font-mono font-semibold">{p.serial_number}</p>
+      <p className="truncate text-xs text-muted">
+        {p.olt_name} · {p.slot}/{p.port}{p.onu_type ? ` · ${p.onu_type}` : ""}
+      </p>
+      <p className="text-xs text-muted">
+        Pertama {fmtAgo(p.first_seen_at)} · Terlihat {fmtAgo(p.last_seen_at)}
+      </p>
+      {/* Aksi baris = teks tautan tenang warna fiber (bahasa kartu),
+          bukan tombol isi — sesuai varian Tenang DESIGN §8. */}
+      <button type="button" className="mt-1 flex min-h-11 w-full items-center text-sm font-medium text-fiber hover:underline"
+              onClick={() => onAuthorize(p.olt_id, p.serial_number)}>
+        Otorisasi
+      </button>
+    </MobileCard>
+  );
+});
+
+const UnconfiguredRow = memo(function UnconfiguredRow({ p, onAuthorize }: UnconfiguredRowProps) {
+  return (
+    <tr
+      /* content-visibility: baris di luar viewport dilewati rendernya.
+       * Estimasi 42px = tinggi baris skeleton (§5/§8); `auto` mengingat
+       * tinggi asli setelah pertama tampil. */
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 42px" }}
+    >
+      <td>
+        <span className="block max-w-44 truncate" title={p.olt_name}>{p.olt_name}</span>
+      </td>
+      <td className="font-mono text-right">{p.slot}</td>
+      <td className="font-mono text-right">{p.port}</td>
+      <td className="font-mono font-semibold">{p.serial_number}</td>
+      <td>
+        <span className="block max-w-40 truncate" title={p.onu_type ?? undefined}>
+          {p.onu_type ?? "—"}
+        </span>
+      </td>
+      <td className="whitespace-nowrap">{fmtDateTime(p.first_seen_at)}</td>
+      <td className="font-mono whitespace-nowrap">{fmtAgo(p.last_seen_at)}</td>
+      <td>
+        <button type="button" className="text-sm text-fiber hover:underline"
+                onClick={() => onAuthorize(p.olt_id, p.serial_number)}>
+          Otorisasi
+        </button>
+      </td>
+    </tr>
+  );
+});
 
 export function Unconfigured() {
   const qc = useQueryClient();
@@ -39,6 +99,10 @@ export function Unconfigured() {
   });
 
   const lastSeen = (pending.data ?? []).map((p) => p.last_seen_at).sort().at(-1) ?? null;
+  /* Navigasi stabil supaya memo baris tidak batal tiap render. */
+  const goAuthorize = useCallback((oltId: number, serial: string) => {
+    navigate(`/unconfigured/authorize/${oltId}/${serial}`);
+  }, [navigate]);
 
   return (
     <>
@@ -72,44 +136,10 @@ export function Unconfigured() {
           { label: "Port PON", className: "text-right" },
           "Nomor seri", "Tipe deteksi", "Pertama terlihat", "Terlihat", "Aksi"]}
         card={(p: PendingOnu) => (
-          <MobileCard key={p.id}>
-            <p className="truncate font-mono font-semibold">{p.serial_number}</p>
-            <p className="truncate text-xs text-muted">
-              {p.olt_name} · {p.slot}/{p.port}{p.onu_type ? ` · ${p.onu_type}` : ""}
-            </p>
-            <p className="text-xs text-muted">
-              Pertama {fmtAgo(p.first_seen_at)} · Terlihat {fmtAgo(p.last_seen_at)}
-            </p>
-            {/* Aksi baris = teks tautan tenang warna fiber (bahasa kartu),
-                bukan tombol isi — sesuai varian Tenang DESIGN §8. */}
-            <button type="button" className="mt-1 flex min-h-11 w-full items-center text-sm font-medium text-fiber hover:underline"
-                    onClick={() => navigate(`/unconfigured/authorize/${p.olt_id}/${p.serial_number}`)}>
-              Otorisasi
-            </button>
-          </MobileCard>
+          <UnconfiguredCard key={p.id} p={p} onAuthorize={goAuthorize} />
         )}
         row={(p: PendingOnu) => (
-          <tr key={p.id}>
-            <td>
-              <span className="block max-w-44 truncate" title={p.olt_name}>{p.olt_name}</span>
-            </td>
-            <td className="font-mono text-right">{p.slot}</td>
-            <td className="font-mono text-right">{p.port}</td>
-            <td className="font-mono font-semibold">{p.serial_number}</td>
-            <td>
-              <span className="block max-w-40 truncate" title={p.onu_type ?? undefined}>
-                {p.onu_type ?? "—"}
-              </span>
-            </td>
-            <td className="whitespace-nowrap">{fmtDateTime(p.first_seen_at)}</td>
-            <td className="font-mono whitespace-nowrap">{fmtAgo(p.last_seen_at)}</td>
-            <td>
-              <button type="button" className="text-sm text-fiber hover:underline"
-                      onClick={() => navigate(`/unconfigured/authorize/${p.olt_id}/${p.serial_number}`)}>
-                Otorisasi
-              </button>
-            </td>
-          </tr>
+          <UnconfiguredRow key={p.id} p={p} onAuthorize={goAuthorize} />
         )}
       />
     </>

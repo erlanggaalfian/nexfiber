@@ -7,6 +7,9 @@
  *  terbuka; toggle `aria-expanded`; panel berisi `children` (kontrol filter
  *  milik halaman) hanya di-mount saat terbuka. Ketuk pada kontrol di dalam
  *  panel tidak melipat panel — yang melipat hanya kepala.
+ *  Chevron berputar 100ms (motion-micro, DESIGN §2.1 — indikator perubahan
+ *  state toggle, sama seperti knob Switch; bukan 150ms motion-hover yang
+ *  hanya untuk umpan hover).
  */
 import { CaretDown } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
@@ -34,7 +37,7 @@ export function MobileFilterHead({ activeCount, children, className = "" }: {
           <CaretDown
             size={16}
             aria-hidden
-            className={`text-muted transition-transform duration-150 ease-out motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
+            className={`text-muted transition-transform duration-100 ease-out motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
           />
         </span>
       </button>
