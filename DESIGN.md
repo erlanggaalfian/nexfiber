@@ -509,6 +509,7 @@ Otorisasi ONU   [SN] · [OLT] · 1/2/3                          Preset [Tidak ad
 - Validasi inline di bawah field, satu baris. Wajib ditandai `*` saja, tanpa teks "wajib diisi" di awal form.
 - Setelah klik Otorisasi: tombol jadi status job ("Mengirim ke OLT…"), lalu pindah ke Detail ONU.
 - Mobile: satu kolom (Layanan dulu), label di atas input, tombol Otorisasi penuh lebar sticky di bawah layar (navigasi bawah tidak tampil di halaman ini).
+- Tahap 6 (2026-11-29, redesign simple-modern): baris preset adalah baris utilitas yang tenang (latar sunken, jarak 24px ke identitas), bukan panel ketiga; identitas ONU memakai serial semibold ink, sisanya muted mono; pasangan Splitter/Port dan Latitude/Longitude masing-masing punya label grup kecil ("Splitter", "Koordinat") dengan jarak antar grup 24px; footer mobile memakai latar halaman (`bg-app`) dengan garis atas sebagai pemisah; "PPPoE password" tanpa `*` karena opsional (schema hanya mewajibkan username saat Routing + PPPoE); Mode ONU tetap dropdown (radio dilewati, menunggu keputusan user).
 
 ### 12.5 Configured `/configured`
 
@@ -629,6 +630,8 @@ Sejak bahasa tabel berbasis pembatas 2026-10-29 (§8): bukan lagi kartu berkotak
 | Loading | Skeleton baris di tabel; tombol yang ditekan menampilkan spinner 14px di dalam tombol, label tetap (prop `busy` di `Button`, satu tempat: spinner `CircleNotch` 14px di kiri label, dipakai tombol aksi `ModalShell`/`DrawerShell`/`ConfirmShell`) |
 | Auto-refresh | Dashboard & Configured 60 detik, berhenti saat tab tidak aktif. Teks "Diperbarui 14:02" di baris judul, tanpa animasi |
 | Shortcut | `⌘K/Ctrl+K` cari global · `/` cari halaman · `j/k` pindah baris · `Enter` buka · `Esc` tutup |
+
+**Tahap 6 (2026-11-29, redesign simple-modern), pola modal ONU:** `autoFocus` hanya di desktop, lewat satu helper `lib/desktopFocus.ts` (`matchMedia` lebar ≥1024px + pointer presisi), dipakai `Select`/`Radios`/`VlanMulti` di `ModalShell` serta `ConfirmActionModal` dan `AuthorizeOnu`; judul aksi Indonesia satu sumber di `lib/actionTitles.ts` (dipakai dialog detail Log dan dialog status job "Job {label} #{id}", kind tak dikenal tetap mentah); dialog "Segera" memakai "Mode ONU (Segera)" / "IPTV (Segera)" tanpa em dash; judul resync "Sinkron ulang konfigurasi"; "Nonaktifkan VoIP" memakai `primary` amber seperti Disable; "Hapus setelan WiFi" memakai varian `danger` (border) supaya hanya "Simpan" yang solid di footer; body konfirmasi memakai `text-ink`, isyarat bahaya dibawa tombol saja; "SN saat ini" tampil sebagai teks mono statis; dialog lebar (`wide`) 760px; teks detail job 13px `text-ink`; error MoveModal berisi tombol "Coba lagi" (refetch daftar PON); teks kegagalan `OltSyncProgress` yang di-truncate memakai atribut `title` berisi pesan penuh, dan baris progres memakai padding horizontal `px-6` seperti sel tabel; waktu relatif ditulis "5 mnt" / "2 jam" / "3 h".
 
 ## 14. Checklist sebelum halaman dianggap selesai
 

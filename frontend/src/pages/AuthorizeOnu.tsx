@@ -12,6 +12,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import * as z from "zod";
 import { Field, input } from "../components/crud";
 import { ErrorState, PageTitle, Panel, Skeleton } from "../components/data";
+import { shouldAutoFocus } from "../lib/desktopFocus";
 import { Button } from "../components/ui/button";
 import {
   api, qs, type OnuPreset, type OnuType, type PendingOnu, type SpeedProfile, type Splitter,
@@ -250,7 +251,10 @@ export function AuthorizeOnu() {
       {/* Baris preset sendiri di bawah judul (bukan anak PageTitle, yang wadahnya
           tidak membungkus): di mobile ketiga kontrol menumpuk rapi dan tombol
           simpan penuh lebar; urutan field form di bawah tidak berubah. */}
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+      {/* Baris preset sebagai baris utilitas yang tenang (bukan panel ketiga):
+          latar sunken tipis + jarak 24px ke identitas di bawahnya; ketiga
+          kontrol, label, dan urutan dipertahankan. */}
+      <div className="mb-6 flex flex-wrap items-center gap-2 rounded-md bg-sunken px-3 py-2">
         <select value={presetId} onChange={(e) => setPresetId(e.target.value)}
                 aria-label="Gunakan preset" className={`${input} sm:w-44`}>
           <option value={ALL}>Tidak ada preset</option>
@@ -266,7 +270,8 @@ export function AuthorizeOnu() {
       </div>
 
       <p className="mb-3 break-words font-mono text-muted">
-        {onu.serial_number} · {onu.olt_name} · {onu.slot}/{onu.port}
+        <span className="font-semibold text-ink">{onu.serial_number}</span>
+        {` · ${onu.olt_name} · ${onu.slot}/${onu.port}`}
         {onu.onu_type ? ` · ${onu.onu_type}` : ""}
       </p>
       {note && <p className="mb-3 text-muted" role="status">{note}</p>}
@@ -311,7 +316,7 @@ export function AuthorizeOnu() {
             {onuMode === "routing" && (
               <Field label="Mode WAN *">
                 <select className={input} {...register("wan_mode")}>
-                  <option value="webpage">Setup via webpage ONU</option>
+                  <option value="webpage">Melalui halaman web ONU</option>
                   <option value="dhcp">DHCP</option>
                   <option value="static">Static IP</option>
                   <option value="pppoe">PPPoE</option>
@@ -333,7 +338,7 @@ export function AuthorizeOnu() {
 
           <Panel title="Pelanggan">
             <Field label="Nama pelanggan *" error={formState.errors.customer_name?.message}>
-              <input className={input} autoFocus autoComplete="off" {...register("customer_name")} />
+              <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("customer_name")} />
             </Field>
             <Field label="Customer ID *" error={formState.errors.customer_id?.message}>
               <input className={input} autoComplete="off" {...register("customer_id")} />
@@ -347,30 +352,38 @@ export function AuthorizeOnu() {
                 {(zones.data ?? []).map((zn) => <option key={zn.id} value={zn.id}>{zn.name}</option>)}
               </select>
             </Field>
-            <div className="grid grid-cols-2 gap-2">
-              <Field label="Splitter (ODB)">
-                <select className={input} {...register("splitter_id")}>
-                  <option value="">Tanpa splitter</option>
-                  {splitterOptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-              </Field>
-              <Field label="Port splitter">
-                <select className={input} {...register("splitter_port")} disabled={!splitterId}>
-                  <option value="">—</option>
-                  {Array.from({ length: splitter?.capacity ?? 0 }, (_, i) => i + 1)
-                    .filter((p) => !usedPorts.has(p))
-                    .map((p) => <option key={p} value={p}>{p}</option>)}
-                </select>
-              </Field>
+            {/* Dua pasangan field dibedakan label grup kecil yang sama gayanya;
+                jarak antar grup 24px (mb-6), bukan hanya gap grid 8px. */}
+            <div className="mb-6">
+              <p className="mb-1.5 text-xs font-semibold text-muted">Splitter</p>
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="Splitter (ODB)">
+                  <select className={input} {...register("splitter_id")}>
+                    <option value="">Tanpa splitter</option>
+                    {splitterOptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </Field>
+                <Field label="Port splitter">
+                  <select className={input} {...register("splitter_port")} disabled={!splitterId}>
+                    <option value="">—</option>
+                    {Array.from({ length: splitter?.capacity ?? 0 }, (_, i) => i + 1)
+                      .filter((p) => !usedPorts.has(p))
+                      .map((p) => <option key={p} value={p}>{p}</option>)}
+                  </select>
+                </Field>
+              </div>
             </div>
-            <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
-              <Field label="Latitude"><input className={input} inputMode="decimal" {...register("latitude")} /></Field>
-              <Field label="Longitude"><input className={input} inputMode="decimal" {...register("longitude")} /></Field>
-              <Button className="col-span-2 mb-3 sm:col-span-1" onClick={() => navigator.geolocation?.getCurrentPosition((pos) =>
-                reset({ ...getValues(), latitude: String(pos.coords.latitude),
-                        longitude: String(pos.coords.longitude) }))}>
-                Gunakan GPS
-              </Button>
+            <div>
+              <p className="mb-1.5 text-xs font-semibold text-muted">Koordinat</p>
+              <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                <Field label="Latitude"><input className={input} inputMode="decimal" {...register("latitude")} /></Field>
+                <Field label="Longitude"><input className={input} inputMode="decimal" {...register("longitude")} /></Field>
+                <Button className="col-span-2 mb-3 sm:col-span-1" onClick={() => navigator.geolocation?.getCurrentPosition((pos) =>
+                  reset({ ...getValues(), latitude: String(pos.coords.latitude),
+                          longitude: String(pos.coords.longitude) }))}>
+                  Gunakan GPS
+                </Button>
+              </div>
             </div>
           </Panel>
         </div>
@@ -389,7 +402,7 @@ export function AuthorizeOnu() {
         )}
         {/* DESIGN §12.4 HP: tombol Otorisasi penuh lebar sticky di bawah layar
             (halaman ini tanpa navigasi bawah, jadi bottom-0 aman + safe-area). */}
-        <div className="mt-3 flex justify-end gap-2 max-md:sticky max-md:bottom-0 max-md:z-30 max-md:-mx-3 max-md:border-t max-md:bg-surface max-md:px-3 max-md:py-3 max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+        <div className="mt-3 flex justify-end gap-2 max-md:sticky max-md:bottom-0 max-md:z-30 max-md:-mx-3 max-md:border-t max-md:bg-app max-md:px-3 max-md:py-3 max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
           <Button className="max-md:flex-1" onClick={() => navigate("/unconfigured")}>Batal</Button>
           {jobFailed ? (
             <Button type="button" variant="primary" className="max-md:flex-1" disabled={resync.isPending || jobBusy}

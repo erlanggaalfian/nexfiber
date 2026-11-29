@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type PonPort } from "../../../lib/api";
+import { Button } from "../../ui/button";
 import { ModalShell, Row, Select } from "./ModalShell";
 
 export function MoveModal(
@@ -46,7 +47,10 @@ export function MoveModal(
         </Select>
       </Row>
       {ponPorts.isError && (
-        <p className="text-sm text-down">Daftar PON gagal dimuat.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-sm text-down">Daftar PON gagal dimuat.</p>
+          <Button size="sm" variant="secondary" onClick={() => ponPorts.refetch()}>Coba lagi</Button>
+        </div>
       )}
     </ModalShell>
   );

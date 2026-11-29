@@ -1966,6 +1966,22 @@ utama adalah keputusan amber (§6.1) yang mengubah 10 modal sekaligus.
 Mitigasi: keputusan amber dibuat sekali di `ModalShell` (prop `warn`),
 bukan per modal.
 
+**Status: SELESAI 2026-11-29 (commit Tahap 6).** Build lulus 8,80 dtk, check
+lulus, index.js 575.658 byte, total dist 1.058.657 byte. Baris preset
+tenang; identitas serial semibold; grup Splitter/Koordinat berlabel 24px;
+footer mobile bg-app; PPPoE password tetap tanpa * (opsional per schema);
+Hapus WiFi jadi danger; body danger text-ink; judul resync pendek; "Segera"
+pakai (kurung); judul job Indonesia via modul bersama baru
+lib/actionTitles.ts (dipakai Logs + dialog job); detail job 13px ink;
+Nonaktifkan VoIP amber; penyelarasan kata (§2.11.31); ringkasan OnuMode
+13px ink; SN statis; EthPortModal wide 760px; MoveModal "Coba lagi";
+autoFocus desktop-only via lib/desktopFocus.ts (sisa 10 kemunculan di
+Login/Setup/settings, di luar kepemilikan); OltSyncProgress title + px-6.
+Dilewati: Mode ONU radio (menunggu keputusan user). Koordinator
+menyelaraskan label "Setup via..." ke "Melalui halaman web ONU" di
+OnuDetail + AuthorizeOnu + test; sisa satu di Splitters.tsx:322 untuk
+Tahap 7.
+
 ### Tahap 7 — Settings + Login/Setup + Lainnya (§2.8–§2.10)
 
 UserManagement pindah ke `TableCard`; emptyAction terisi di semua halaman

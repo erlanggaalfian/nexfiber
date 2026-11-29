@@ -312,7 +312,7 @@ check("mode setup WAN: 4 mode acuan dipetakan, nilai tak dikenal apa adanya", ()
   // Label persis daftar aplikasi referensi; huruf kapital ada di TEKS, bukan CSS uppercase.
   const map = page.slice(page.indexOf("const WAN_MODE_LABEL"), page.indexOf("/** Mode yang menampilkan"));
   for (const [k, v] of [
-    ["webpage", "Setup via ONU webpage"], ["dhcp", "DHCP"], ["static", "Static IP"], ["pppoe", "PPPoE"],
+    ["webpage", "Melalui halaman web ONU"], ["dhcp", "DHCP"], ["static", "Static IP"], ["pppoe", "PPPoE"],
   ]) {
     assert.ok(map.includes(`${k}: "${v}"`), `${k} -> ${v}`);
   }

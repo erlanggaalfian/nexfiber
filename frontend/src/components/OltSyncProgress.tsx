@@ -41,7 +41,8 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
       <Bar pct={pct} tone={tone} className="w-24 shrink-0" />
       <span className="font-mono">{Math.round(pct)}%</span>
       {failed.length > 0 && (
-        <span className="min-w-0 truncate text-down">
+        <span className="min-w-0 truncate text-down"
+              title={`${failed[0].label}: ${failed[0].error ?? "gagal tanpa pesan"}`}>
           {failed[0].label}: {failed[0].error ?? "gagal tanpa pesan"}
         </span>
       )}
@@ -64,7 +65,7 @@ export function OltSyncProgressRow({ oltId, colSpan }: { oltId: number; colSpan:
   if (q.data.state === "success") return null;
   return (
     <tr className="border-b last:border-0">
-      <td className="px-3 pb-2 align-top" colSpan={colSpan}>
+      <td className="px-6 pb-2 align-top" colSpan={colSpan}>
         <OltSyncProgress oltId={oltId} />
       </td>
     </tr>

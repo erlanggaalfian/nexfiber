@@ -121,7 +121,7 @@ export function ReplaceSnModal(
     <ModalShell title="Ganti ONU berdasarkan SN" action="Ganti" {...c} dirty={sn !== ""} disabled={!ok}
                 onSubmit={() => ok && onSubmit({ new_sn: sn })}>
       <Row label="SN saat ini">
-        <input className={field} value={currentSn} readOnly disabled aria-label="SN sekarang" />
+        <span className="font-mono text-sm text-muted">{currentSn}</span>
       </Row>
       <Row label="SN">
         <input className={field} value={sn} autoComplete="off" aria-label="SN baru" autoFocus

@@ -11,6 +11,7 @@
 import { CaretDown, Eye, EyeSlash, Info, Warning, X } from "@phosphor-icons/react";
 import { Dialog } from "radix-ui";
 import { cloneElement, isValidElement, useId, useState, type ReactElement, type ReactNode } from "react";
+import { shouldAutoFocus } from "../../../lib/desktopFocus";
 import { Button } from "../../ui/button";
 
 /** Kontrol form: SATU tinggi dengan crud.input (DESIGN §8: kontrol default
@@ -64,7 +65,7 @@ export function Row({ label, children, hint }: { label: string; children: ReactN
 }
 
 /** Pilihan radio acuan `radio-inline`: sebaris dengan jarak 16px di `sm` ke atas, menumpuk di
- *  390px supaya label panjang ("Setup via ONU webpage") tidak pecah tak rapi. */
+ *  390px supaya label panjang ("Melalui halaman web ONU") tidak pecah tak rapi. */
 export function Radios<T extends string>(
   { name, value, options, onChange, autoFocus, id }:
   { name: string; value: T; options: { value: T; label: string; disabled?: boolean }[]; onChange: (v: T) => void; autoFocus?: boolean; id?: string },
@@ -74,7 +75,7 @@ export function Radios<T extends string>(
       {options.map((o, i) => (
         <label key={o.value} className="flex cursor-pointer items-center gap-1.5 text-sm max-md:min-h-11">
           <input type="radio" name={name} value={o.value} checked={value === o.value}
-                 disabled={o.disabled} autoFocus={autoFocus && i === 0}
+                 disabled={o.disabled} autoFocus={autoFocus && i === 0 && shouldAutoFocus()}
                  id={id && i === 0 ? id : undefined}
                  onChange={() => onChange(o.value)} />
           <span className={o.disabled ? "text-faint" : ""}>{o.label}</span>
@@ -136,7 +137,7 @@ export function VlanMulti(
     <div className="rounded-md bg-sunken/20">
       <div className="flex items-center gap-2 border-b p-2">
         <input className={field} placeholder="Cari VLAN ..." value={q} aria-label={`Cari ${label}`} id={id}
-               autoFocus={autoFocus} onChange={(e) => setQ(e.target.value)} />
+               autoFocus={autoFocus && shouldAutoFocus()} onChange={(e) => setQ(e.target.value)} />
         <Button size="sm" variant="quiet" className="shrink-0"
                 onClick={() => onChange(allShown
                   ? value.filter((v) => !shown.some((o) => o.number === v))
@@ -172,7 +173,7 @@ export function Select(
   return (
     <span className="relative flex items-center">
       <select className={`${selectCls} appearance-none pr-6`} value={value} aria-label={label} id={id}
-              autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)}>
+              autoFocus={autoFocus && shouldAutoFocus()} onChange={(e) => onChange(e.target.value)}>
         {placeholder !== undefined && <option value="">{placeholder}</option>}
         {children}
       </select>
@@ -298,7 +299,9 @@ export type ShellProps = {
   danger?: boolean;
   /** Gaya peringatan kuning acuan (`btn-warning`/`btn-yellow`): reboot, disable, resync. */
   warn?: boolean;
-  /** Acuan `configureNetworkPort` memakai dialog 900px, bukan 600px. */
+  /** Acuan `configureNetworkPort` memakai dialog 760px, bukan 600px: di 600px
+   *  lima radio mode Eth (LAN/Access/Hybrid/Trunk/Transparent) pecah dua baris,
+   *  di 760px muat sebaris; VlanMulti sendiri tidak butuh 900px. */
   wide?: boolean;
   /** Mati karena validasi lokal (mis. konfirmasi belum diketik). */
   disabled?: boolean;
@@ -324,8 +327,8 @@ export function ModalShell({
     <ModalFrame
       title={title}
       onClose={requestClose}
-      /* Lebar acuan `.modal-dialog` 600px (900px untuk port ethernet, lihat `wide`). */
-      width={wide ? "max-w-[900px]" : "max-w-[600px]"}
+      /* Lebar acuan `.modal-dialog` 600px (760px untuk port ethernet, lihat `wide`). */
+      width={wide ? "max-w-[760px]" : "max-w-[600px]"}
       onSubmit={unsupported ? undefined : onSubmit}
       footer={
         <>

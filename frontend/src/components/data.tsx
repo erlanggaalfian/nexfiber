@@ -173,12 +173,14 @@ const dateTimeFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "short", timeS
 export const fmtTime = (iso: string | null) => (iso ? timeFmt.format(new Date(iso)) : "—");
 export const fmtDateTime = (iso: string | null) => (iso ? dateTimeFmt.format(new Date(iso)) : "—");
 
+/** Waktu relatif Indonesia, pola wireframe Unconfigured ("2 mnt"): menit
+ *  "mnt", jam "jam", hari "h". Dipakai Logs, Unconfigured, Configured. */
 export function fmtAgo(iso: string | null) {
   if (!iso) return "—";
   const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
-  if (m < 60) return `${Math.max(m, 0)}m`;
-  if (m < 1440) return `${Math.floor(m / 60)}j`;
-  return `${Math.floor(m / 1440)}h`;
+  if (m < 60) return `${Math.max(m, 0)} mnt`;
+  if (m < 1440) return `${Math.floor(m / 60)} jam`;
+  return `${Math.floor(m / 1440)} h`;
 }
 
 export const nf = new Intl.NumberFormat("id-ID");

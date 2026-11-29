@@ -128,12 +128,12 @@ const NONE = <span className="italic text-faint">None</span>;
 const orNone = (v: unknown) =>
   v === null || v === undefined || v === "" ? NONE : <>{String(v)}</>;
 
-/** Mode WAN yang dikenal aplikasi referensi: default `Setup via ONU webpage`, lalu DHCP /
+/** Mode WAN yang dikenal aplikasi referensi: default `Melalui halaman web ONU`, lalu DHCP /
  *  Static IP / PPPoE untuk ONU yang mendukungnya. Nilai di luar daftar ini DITAMPILKAN APA
  *  ADANYA (bukan error, bukan dipaksa ke salah satu label) supaya mode baru dari perangkat
  *  tetap terbaca operator. Huruf kapital ada di teks label, BUKAN `text-transform` CSS. */
 const WAN_MODE_LABEL: Record<string, string> = {
-  webpage: "Setup via ONU webpage",
+  webpage: "Melalui halaman web ONU",
   dhcp: "DHCP",
   static: "Static IP",
   pppoe: "PPPoE",

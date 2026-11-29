@@ -9,6 +9,7 @@
  */
 import { useState } from "react";
 import { ApiError, type OnuDetail } from "../../../lib/api";
+import { actionTitle } from "../../../lib/actionTitles";
 import { JobTrace } from "../../crud";
 import {
   useOnuAction, type ActionKind, type ActionResult, type LocationBody,
@@ -135,11 +136,15 @@ export function OnuActionModals(
   });
 
   if (job !== null) {
+    // Judul memakai label Indonesia yang sama dengan judul modal asalnya
+    // (modul bersama lib/actionTitles.ts, dipakai juga Logs.tsx); kind tak
+    // dikenal tetap tampil mentah. Id job dipertahankan di judul.
+    const label = actionTitle(job.kind);
     return (
-      <ModalShell title={`Job ${job.kind} #${job.r.job_id}`}
+      <ModalShell title={`Job ${label} #${job.r.job_id}`}
                   onClose={() => { onDone?.(job.kind, job.r); close(); }}
                   closeLabel="Tutup">
-        <p className="text-xs text-muted">{job.r.detail ?? `Job ${job.kind} dibuat.`}</p>
+        <p className="text-sm text-ink">{job.r.detail ?? `Job ${label} dibuat.`}</p>
         <JobTrace jobId={job.r.job_id ?? null} />
       </ModalShell>
     );
@@ -159,7 +164,7 @@ export function OnuActionModals(
       // (tanpa form), bukan form yang submit-nya mati.
       if (sup("onu-mode") === false) {
         return (
-          <ModalShell title="Mode ONU — Segera" onClose={close} closeLabel="Tutup">
+          <ModalShell title="Mode ONU (Segera)" onClose={close} closeLabel="Tutup">
             <p className="text-sm text-muted">{note("onu-mode") ?? "Fitur ini belum tersedia."}</p>
           </ModalShell>
         );
@@ -237,7 +242,7 @@ export function OnuActionModals(
       );
     case "voip-disable":
       return (
-        <ModalShell title="Nonaktifkan VoIP" action="Ya, matikan" danger {...common("voip-disable")}
+        <ModalShell title="Nonaktifkan VoIP" action="Ya, matikan" warn {...common("voip-disable")}
           onSubmit={() => act("voip-disable", { port: state.port })}>
           <p className="text-sm text-ink">Layanan VoIP pada port ini dimatikan.</p>
         </ModalShell>
@@ -251,7 +256,7 @@ export function OnuActionModals(
     case "iptv":
       if (sup("iptv") === false) {
         return (
-          <ModalShell title="IPTV — Segera" onClose={close} closeLabel="Tutup">
+          <ModalShell title="IPTV (Segera)" onClose={close} closeLabel="Tutup">
             <p className="text-sm text-muted">{note("iptv") ?? "Fitur ini belum tersedia."}</p>
           </ModalShell>
         );

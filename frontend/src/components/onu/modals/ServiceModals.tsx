@@ -104,7 +104,7 @@ export function IptvModal(
                 onSubmit={() => onSubmit({ enabled: on === "on" })}>
       <Row label="IPTV status">
         <Radios name="iptv-status" value={on} onChange={setOn} autoFocus
-                options={[{ value: "off", label: "Inactive" }, { value: "on", label: "Active" }]} />
+                options={[{ value: "off", label: "Nonaktif" }, { value: "on", label: "Aktif" }]} />
       </Row>
     </ModalShell>
   );

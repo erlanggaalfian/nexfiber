@@ -10,6 +10,7 @@ import { ModalShell } from "../components/onu/modals/ModalShell";
 import { PageTitle, fmtAgo, fmtDateTime, nf } from "../components/data";
 import { Button } from "../components/ui/button";
 import { MobileFilterHead } from "../components/ui/MobileFilterHead";
+import { actionTitle } from "../lib/actionTitles";
 import { api, qs, type LogPage, type LogRow, type Olt, type User } from "../lib/api";
 
 export const LOG_CATEGORIES: { value: string; label: string }[] = [
@@ -27,40 +28,11 @@ const SIZES = [25, 50, 100, 200];
 const DEFAULT_SIZE = 50;
 
 /** Judul dialog detail: `action` mentah backend dipetakan ke label Indonesia
- *  yang sama dengan judul modal asalnya. Aksi tanpa modal asal (mis. baca
- *  status, CRUD master data) memakai string mentahnya apa adanya, supaya
- *  tidak ada informasi yang hilang atau dikarang. */
-const LOG_ACTION_TITLES: Record<string, string> = {
-  "onu.action.attached-vlans": "Perbarui VLAN terpasang",
-  "onu.action.eth-port": "Konfigurasi port Ethernet",
-  "onu.action.wifi-port": "Konfigurasi port WiFi",
-  "onu.action.wifi-clear": "Hapus setelan WiFi",
-  "onu.action.external-id": "Perbarui ID eksternal ONU",
-  "onu.action.onu-type": "Ubah tipe ONU",
-  "onu.action.speed-profile": "Konfigurasi speed profile",
-  "onu.action.mgmt-ip": "Perbarui IP Management dan VoIP",
-  "onu.action.voip-enable": "Aktifkan VoIP",
-  "onu.action.voip-disable": "Nonaktifkan VoIP",
-  "onu.action.reboot": "Restart ONU",
-  "onu.action.disable": "Nonaktifkan ONU",
-  "onu.action.enable": "Aktifkan ONU",
-  "onu.action.restore-factory": "Kembalikan ke setelan pabrik",
-  "onu.action.resync-config": "Buat ulang konfigurasi OLT untuk ONU ini",
-  "onu.action.delete": "Hapus ONU",
-  "onu.action.replace-sn": "Ganti ONU berdasarkan SN",
-  "onu.action.move": "Pindah PON",
-  "onu.action.onu-mode": "Perbarui mode ONU",
-  "onu.action.iptv": "Perbarui IPTV",
-  "onu.authorize": "Otorisasi ONU",
-  "onu.update_info": "Perbarui detail lokasi",
-  "onu.delete": "Hapus ONU",
-  "onu.refresh_detail": "Muat ulang detail ONU",
-};
-const logTitle = (action: string) => LOG_ACTION_TITLES[action] ?? action;
-
+ *  yang sama dengan judul modal asalnya, lewat modul bersama
+ *  `lib/actionTitles.ts` (dipakai juga dialog status job OnuActionModals). */
 function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
   return (
-    <ModalShell title={logTitle(log.action)} onClose={onClose} closeLabel="Tutup">
+    <ModalShell title={actionTitle(log.action)} onClose={onClose} closeLabel="Tutup">
       {/* dd dipaksa min-w-0 + break-words: di grid 2 kolom, nilai default
           grid (min-width auto) membuat serial/nama panjang meluber keluar
           dialog di 390px; serial pakai break-all karena tanpa spasi. */}

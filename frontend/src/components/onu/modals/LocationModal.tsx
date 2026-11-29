@@ -70,7 +70,9 @@ export function LocationModal(
         }));
         setGeoMsg("");
       },
-      (e) => setGeoMsg(e.message || "Lokasi tidak bisa diambil."),
+      // Pesan mentah peramban (e.message) tidak ditampilkan: selalu kalimat
+      // Indonesia yang sama, supaya operator tahu yang harus diperiksa (izin lokasi).
+      () => setGeoMsg("Lokasi tidak bisa diambil. Periksa izin lokasi peramban."),
       { enableHighAccuracy: true, timeout: 10_000 },
     );
   };
@@ -97,9 +99,9 @@ export function LocationModal(
           {splitters.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </Select>
       </Row>
-      <Row label="Splitter port">
+      <Row label="Port splitter">
         {portCount > 0 ? (
-          <Select value={f.splitter_port} placeholder="Tanpa port" label="Splitter port"
+          <Select value={f.splitter_port} placeholder="Tanpa port" label="Port splitter"
                   onChange={(v) => set("splitter_port", v)}>
             {Array.from({ length: portCount }, (_, i) => (
               <option key={i + 1} value={i + 1}>{i + 1}</option>
@@ -107,19 +109,19 @@ export function LocationModal(
           </Select>
         ) : (
           <input className={field} type="number" min={1} value={f.splitter_port}
-                 aria-label="Splitter port" onChange={(e) => set("splitter_port", e.target.value)} />
+                 aria-label="Port splitter" onChange={(e) => set("splitter_port", e.target.value)} />
         )}
       </Row>
-      <Row label="Name">
-        <input className={field} value={f.customer_name} aria-label="Name"
+      <Row label="Nama">
+        <input className={field} value={f.customer_name} aria-label="Nama"
                onChange={(e) => set("customer_name", e.target.value)} />
       </Row>
-      <Row label="Address or comment">
-        <input className={field} value={f.address} aria-label="Address or comment"
+      <Row label="Alamat atau komentar">
+        <input className={field} value={f.address} aria-label="Alamat atau komentar"
                onChange={(e) => set("address", e.target.value)} />
       </Row>
-      <Row label="Contact">
-        <input className={field} value={f.contact} aria-label="Contact"
+      <Row label="Kontak">
+        <input className={field} value={f.contact} aria-label="Kontak"
                onChange={(e) => set("contact", e.target.value)} />
       </Row>
       <Row label="Latitude">
@@ -139,7 +141,7 @@ export function LocationModal(
         {hasCoords && (
           <a className="text-sm text-fiber hover:underline" target="_blank" rel="noreferrer"
              href={`https://www.openstreetmap.org/?mlat=${f.latitude}&mlon=${f.longitude}#map=17/${f.latitude}/${f.longitude}`}>
-            Open in Maps
+            Buka di Peta
           </a>
         )}
         {geoMsg && <span className="text-xs text-muted">{geoMsg}</span>}

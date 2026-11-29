@@ -2,7 +2,7 @@
  *
  *  Field kondisional sama seperti acuan:
  *  - `Bridging` tidak punya WAN mode/IP/PPPoE (seluruh blok routing disembunyikan);
- *  - `Setup via ONU webpage` tidak punya sumber IP maupun PPPoE;
+ *  - `Melalui halaman web ONU` tidak punya sumber IP maupun PPPoE;
  *  - `Static IP` memunculkan sumber IP (pool/manual) + alamat IP;
  *  - `PPPoE` memunculkan username + password (tombol mata) saja.
  *  Username/password PPPoE terisi dari data ONU hasil sinkron running-config (password
@@ -27,7 +27,7 @@ export type OnuModeBody = {
 };
 
 const WAN_MODES = [
-  { value: "webpage", label: "Setup via ONU webpage" },
+  { value: "webpage", label: "Melalui halaman web ONU" },
   { value: "dhcp", label: "DHCP" },
   { value: "static", label: "Static IP" },
   { value: "pppoe", label: "PPPoE" },
@@ -125,9 +125,9 @@ export function OnuModeModal(
                   pppoe_password: isPppoe ? text(pass) : null,
                   wan_remote_access: remote,
                 })}>
-      <div className="mb-3.5">
-        <Help>Konfigurasi saat ini: <span className="font-mono">{init.mode} · {init.wanMode} · WAN VLAN {init.wanVlan === "" ? "—" : init.wanVlan}</span>{unread && ". Config method / sumber IP / akses remote belum dibaca dari perangkat, diisi nilai baru."}</Help>
-      </div>
+      {/* Ringkasan nilai saat ini adalah data, bukan hint: 13px text-ink
+          dengan nilai mono, seperti ringkasan Eth/WiFi. */}
+      <p className="mb-3.5 text-sm text-ink">Konfigurasi saat ini: <span className="font-mono">{init.mode} · {init.wanMode} · WAN VLAN {init.wanVlan === "" ? "—" : init.wanVlan}</span>{unread && ". Config method / sumber IP / akses remote belum dibaca dari perangkat, diisi nilai baru."}</p>
       <Row label="WAN VLAN-ID"
            hint={<Help warn>
              Setelah WAN VLAN-ID diubah, periksa setelan port Ethernet dan perbarui VLAN sesuai kebutuhan.
@@ -165,7 +165,7 @@ export function OnuModeModal(
             <>
               <Row label="WAN IP source">
                 <Radios name="wan-ip-source" value={ipSource} onChange={setIpSource}
-                        options={[{ value: "pool", label: "From IP pool" }, { value: "manual", label: "Manual IP" }]} />
+                        options={[{ value: "pool", label: "Dari pool IP" }, { value: "manual", label: "IP manual" }]} />
               </Row>
               {ipSource === "manual" && (
                 <Row label="WAN IP address">

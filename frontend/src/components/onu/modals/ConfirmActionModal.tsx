@@ -6,6 +6,7 @@
  *  lebih dulu; tombolnya mati sampai teksnya cocok persis. */
 import { useState } from "react";
 import type { ActionKind } from "../../../lib/onuActions";
+import { shouldAutoFocus } from "../../../lib/desktopFocus";
 import { ModalShell, field } from "./ModalShell";
 
 export type ConfirmKind = "reboot" | "disable" | "enable" | "resync-config" | "restore-factory" | "delete";
@@ -24,7 +25,7 @@ const TEXT: Record<ConfirmKind, { title: string; body: string; action: string; d
     body: "Layanan ONU ini dihidupkan kembali.",
   },
   "resync-config": {
-    title: "Buat ulang konfigurasi OLT untuk ONU ini", action: "Sinkron ulang konfigurasi", warn: true,
+    title: "Sinkron ulang konfigurasi", action: "Sinkron ulang konfigurasi", warn: true,
     body: "Konfigurasi ONU di OLT dibuat ulang dari database Nexfiber (sekitar 30 detik).",
   },
   "restore-factory": {
@@ -62,14 +63,15 @@ export function ConfirmActionModal(
                 supported={supported} note={note}
                 busy={busy} error={error} disabled={!ok} onClose={onClose}
                 onSubmit={() => ok && onConfirm(kind)}>
-      {/* Acuan: teks konfirmasi satu paragraf di badan modal, tanpa baris label. */}
-      <p className={`text-sm ${t.danger ? "text-down" : "text-ink"}`}>{t.body}</p>
+      {/* Acuan: teks konfirmasi satu paragraf di badan modal, tanpa baris label.
+          Isyarat bahaya dibawa tombol aksinya saja, bukan warna teks badan. */}
+      <p className="text-sm text-ink">{t.body}</p>
       {needsTyped && (
         <label className="mt-4 block">
           <span className="mb-1.5 block text-sm font-semibold text-ink">
             Ketik serial number untuk konfirmasi
           </span>
-          <input className={field} value={typed} autoComplete="off" placeholder={serial} autoFocus
+          <input className={field} value={typed} autoComplete="off" placeholder={serial} autoFocus={shouldAutoFocus()}
                  aria-label="Konfirmasi serial number"
                  onChange={(e) => setTyped(e.target.value.trim())} />
           {typed !== "" && typed !== serial && (

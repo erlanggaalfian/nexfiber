@@ -95,7 +95,7 @@ export function EthPortModal(
       </div>
       <Row label="Status">
         <Radios name={`eth-${port}-status`} value={enabled} onChange={setEnabled} autoFocus
-                options={[{ value: "on", label: "Aktif" }, { value: "off", label: "Port shutdown" }]} />
+                options={[{ value: "on", label: "Aktif" }, { value: "off", label: "Nonaktif" }]} />
       </Row>
       {/* Acuan memakai radio sebaris untuk 5 mode (bukan select). */}
       <Row label="Mode">

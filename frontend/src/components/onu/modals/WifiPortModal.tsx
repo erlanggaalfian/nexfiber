@@ -92,7 +92,7 @@ export function WifiPortModal(
                 dirty={changed}
                 disabled={disabled}
                 extra={
-                  <Button size="md" variant="dangerSolid"
+                  <Button size="md" variant="danger"
                           disabled={clearSupported === false || busy}
                           onClick={() => {
                             if (confirmClear) onClear(port);
@@ -117,7 +117,7 @@ export function WifiPortModal(
       </div>
       <Row label="Status">
         <Radios name={`wifi-${port}-status`} value={enabled} onChange={setEnabled} autoFocus
-                options={[{ value: "on", label: "Aktif" }, { value: "off", label: "Port shutdown" }]} />
+                options={[{ value: "on", label: "Aktif" }, { value: "off", label: "Nonaktif" }]} />
       </Row>
       {/* Acuan memakai radio sebaris untuk 4 mode WiFi (bukan select). */}
       <Row label="Mode">
