@@ -176,13 +176,15 @@ export function Select(
  * Jangan menulis markup `Dialog.*` baru di halaman: pakai salah satu shell.
  * ------------------------------------------------------------------------- */
 const OVERLAY =
-  "fixed inset-0 z-40 bg-black/50 data-[state=open]:animate-[fade-in_200ms_ease-out] data-[state=closed]:animate-[dialog-fade-out_200ms_ease-in] motion-reduce:animate-none";
+  "fixed inset-0 z-40 bg-black/50 data-[state=open]:animate-[fade-in_var(--motion-fade)_ease-out] data-[state=closed]:animate-[dialog-fade-out_var(--motion-fade)_ease-in] motion-reduce:animate-none";
 const PANEL = "fixed z-50 flex flex-col overflow-hidden border border-line/60 bg-surface shadow-modal";
 /** Mobile (<768px, sama dengan batas kartu DESIGN §12.10): tempel ke bawah
  *  layar, sudut atas membulat, animasi naik, hormati safe-area. */
 const SHEET =
   "max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-h-[88vh] max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-t-lg max-md:rounded-b-none max-md:border-x-0 max-md:border-b-0 max-md:pb-[env(safe-area-inset-bottom)]";
-/* Dialog tengah: fade + naik 8px, 225ms. Keyframe-nya hanya menganimasikan
+/* Dialog tengah: fade + naik 8px, 250ms (motion-panel). Keyframe-nya
+   (dialog-center-in, dialog-fade-out) tinggal di index.css sejak Tahap 1,
+   di samping fade-in/sheet-in; keyframe hanya menganimasikan
    `transform: translateY` — pemusatan -50%/-50% tetap dipegang utility Tailwind
    (properti `translate` di Tailwind v4), jadi keyframe yang menulis
    `translate(-50%, …)` penuh justru akan menggandakan offset selama animasi
@@ -190,7 +192,7 @@ const SHEET =
    tetap menang seperti sebelumnya; prefers-reduced-motion dimatikan global
    oleh index.css untuk konten dialog. */
 const CENTER =
-  "top-1/2 left-1/2 max-h-[calc(100vh-1.5rem)] w-[calc(100vw-1.5rem)] -translate-x-1/2 -translate-y-1/2 rounded-lg data-[state=open]:animate-[dialog-center-in_225ms_ease-out] motion-reduce:animate-none";
+  "top-1/2 left-1/2 max-h-[calc(100vh-1.5rem)] w-[calc(100vw-1.5rem)] -translate-x-1/2 -translate-y-1/2 rounded-lg data-[state=open]:animate-[dialog-center-in_var(--motion-panel)_ease-out] motion-reduce:animate-none";
 /* TIDAK ADA lagi varian drawer/samping (permintaan user 2026-10-28: semua
  * pop up — Settings maupun edit — di tengah, seragam dengan modal ONU dan
  * dialog konfirmasi. Varian drawer kanan 480px dihapus supaya tidak ada
@@ -207,10 +209,6 @@ export function ModalFrame({ width = "max-w-[600px]", title, onClose, onSubmit, 
 }) {
   return (
     <>
-    {/* Keyframe dialog tengah + fade-out overlay didefinisikan di sini (bukan
-        index.css, yang bukan milik area ini): opacity/transform saja, tanpa
-        gradien/glass/pulse/loop. */}
-    <style>{`@keyframes dialog-center-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } } @keyframes dialog-fade-out { from { opacity: 1; } to { opacity: 0; } }`}</style>
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className={OVERLAY} />

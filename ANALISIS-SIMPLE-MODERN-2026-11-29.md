@@ -1835,6 +1835,14 @@ di `.hover-lift` (ganti tint latar).
 luas. Mitigasi: diff screenshot sebelum/sesudah per halaman utama; dark mode
 diperiksa pasangan tokennya (skill `dark-mode-token-migration` §4.1).
 
+**Status: SELESAI 2026-11-29 (commit Tahap 1).** Build lulus 8,51 dtk, check
+lulus, index.js 569.858 byte. Ground #f4f7f5, 3 lapis, radius 8/6/16, body
+14px, baris 48px, header sentence-case, dialog 250ms, keyframe di index.css,
+token on-down, shadow-xs dihapus. Ditunda ke Tahap 2: padding konten 24px
+(tersebar di Layout/Panel/Section), penukaran dark:text-on-fiber di
+button.tsx, pembersihan class shadow-xs no-op, sinkronisasi DESIGN
+§7/§8/§15.1.
+
 ### Tahap 2 — Shell + komponen bersama (§2.11.1–§2.11.10, §2.11.18–§2.11.30)
 
 Top bar 48px di atas ground tinted + lembar putih inset 8px radius 16px

@@ -73,30 +73,44 @@ Dua warna inti + satu aksen + netral. Netral tidak dihitung sebagai warna inti (
 
 ### Netral (light, default)
 
+Tiga lapis (Tahap 1, arah framed-sheet): primitive (nilai mentah di `:root`,
+mis. `--ground`) → semantic (peran, mis. `--bg-app: var(--ground)`) →
+component (utility Tailwind, mis. `bg-app`). Nama semantic lama
+dipertahankan supaya komponen tidak berubah; yang berubah nilainya.
+
 | Token | Hex | Pakai |
 |---|---|---|
-| `--bg-app` | `#F7F6F3` | Latar aplikasi. Alasan: putih hangat mengurangi silau LCD dibanding `#FFFFFF` murni pada shift panjang. |
-| `--bg-surface` | `#FFFFFF` | Tabel, panel, kartu. Alasan: kontras halus terhadap `--bg-app` memisahkan bidang tanpa perlu shadow. |
-| `--bg-sunken` | `#EFEDE8` | Header tabel, baris zebra opsional, kode blok. |
-| `--border` | `#D9D5CC` | Garis tabel dan panel. |
-| `--border-strong` | `#8C8476` | Pemisah struktural, batas input (≥3:1 WCAG 1.4.11; dark `#6B6D64`). |
-| `--text` | `#1C1B18` | Teks utama. Kontras 17.2:1 di `--bg-surface`, 15.9:1 di `--bg-app`. |
-| `--text-muted` | `#5B574E` | Label, satuan, metadata. Kontras 7.2:1 / 6.7:1. |
-| `--text-faint` | `#6B675B` | Placeholder saja, tidak pernah untuk data. Kontras 5.7:1 / 5.2:1 / 4.8:1 di `--bg-sunken`. |
+| `--bg-app` (ground) | `#f4f7f5` | Latar aplikasi. Alasan: tinted fiber low-chroma, satu langkah nada dari fiber; hijau-abu dingin lebih cocok untuk konsol NOC dan membuat fiber terlihat "milik" palet. |
+| `--bg-surface` | `#ffffff` | Tabel, panel, kartu, lembar. Alasan: kontras terhadap ground tinted memberi kedalaman tanpa shadow. |
+| `--bg-sunken` (raised) | `#f4f6f8` | Badan modal, baris zebra opsional, kode blok. Satu langkah di bawah putih, netral dingin. |
+| `--border` | `#e8eaec` | Garis tabel dan panel. Hairline dingin. |
+| `--rule` | `#f0f1f2` | Pemisah yang lebih tipis dari border kartu (mis. pemisah antar-baris daftar). |
+| `--border-strong` | `#868b8e` | Pemisah struktural, batas input (3.4:1 di putih, lolos WCAG 1.4.11; dark `#6b6d64`). |
+| `--text` | `#131416` | Teks utama. Kontras 18.4:1 di `--bg-surface`, 16.9:1 di `--bg-app`. |
+| `--text-muted` | `#5d5f60` | Label, satuan, metadata. Kontras 6.4:1 / 5.9:1. |
+| `--text-faint` | `#6e7275` | Placeholder saja, tidak pernah untuk data. Kontras 4.8:1 di `--bg-surface`. |
+
+### Seri grafik
+
+| Token | Hex | Pakai |
+|---|---|---|
+| seri 1 | `--fiber` `#0F5C4A` | Download, seri utama. |
+| seri 2 | `--chart-blue` `#2f70bb` | Seri kedua (5.1:1 di putih). |
+| seri 3 | `--text` `#131416` | Seri ketiga. Chart-3 amber arah (`#a86f0c`) DITOLAK: amber adalah aksi, bukan data. |
 
 ### Inti
 
 | Token | Hex | Pakai |
 |---|---|---|
-| `--ink` | `#1C1B18` | Warna inti 1: teks, ikon, garis. Alasan: grafit kehijauan, bukan hitam netral, agar menyatu dengan latar hangat. |
-| `--fiber` | `#0F5C4A` | Warna inti 2: nav aktif, link, judul section, state terpilih. Alasan: hijau tua optik, merujuk serat/konektor APC; bukan biru korporat default dan lolos AA sebagai teks (7.9:1 di putih, 7.3:1 di `--bg-app`). |
+| `--ink` | `#131416` | Warna inti 1: teks, ikon, garis. Alasan: nyaris hitam netral, kontras tinggi di atas putih. |
+| `--fiber` | `#0F5C4A` | Warna inti 2: nav aktif, link, state terpilih. Alasan: hijau tua optik, merujuk serat/konektor APC; bukan biru korporat default dan lolos AA sebagai teks (7.9:1 di putih). Judul section TIDAK lagi memakai fiber sejak Tahap 1 (pakai `--text`, lihat §4). |
 
 ### Aksen (dua, dipakai di momen kunci — ditambah satu untuk ekspresi, bukan menggantikan amber)
 
 | Token | Hex | Pakai |
 |---|---|---|
 | `--amber` | `#B4540A` | Tombol aksi berbahaya yang langsung terlihat (Reboot, Resync config, Disable/Nonaktifkan, Pindah, Restore factory, Hapus), penanda baris terpilih. Alasan: satu-satunya warna yang berarti "tindakan ini langsung terlihat berbahaya bagi layanan atau perangkat"; "Simpan", "Otorisasi", dan "Terapkan" memakai fiber (resolusi #1 redesign simple-modern, 2026-11-29; pemilik sudah memilih fiber untuk ConfirmShell, commit 3fc5a55). Dilarang muncul di ikon, link, atau latar dekoratif. Teks putih di atasnya 4.98:1 (AA lolos); karena itu label tombol primer minimum 13px/600. Teks di atas amber wajib memakai token `--on-amber`, bukan `text-white` mentah (di dark mode amber jauh lebih terang, putih di atasnya gagal AA). Pengecualian Dashboard saja: sel urgent memakai aksen atas 2px token status (termasuk amber untuk Unconfigured sebagai "perlu tindakan", bukan kegagalan). Aturan tegas (diperbarui 2026-11-29, resolusi #1): amber HANYA untuk aksi berbahaya yang langsung terlihat (Reboot, Resync, Disable, Pindah, Restore factory, Hapus) dan penanda "perlu tindakan" (badge Unconfigured, counter) — dilarang untuk ikon, link, grafik, legend, marker dekoratif, teks peringatan UI (memakai `--st-warn`), atau badge informatif. |
-| `--teal-glow` | `#1D8A74` | **Baru.** Satu-satunya tambahan ekspresif: ring tipis 1px di kartu metric Dashboard saat hover (depth, §2.1), dan highlight garis atas 2px pada kartu yang baru menerima data real-time (sekali, hilang 2s). Tidak pernah dipakai di teks atau ikon (hanya border/ring tipis) agar tidak bersaing dengan `--fiber`/`--amber` sebagai bahasa aksi. |
+| `--teal-glow` | `#1D8A74` | **Baru.** Satu-satunya tambahan ekspresif: ring tipis 1px di kartu metric Dashboard saat hover (depth, §2.1), dan highlight garis atas 2px pada kartu yang baru menerima data real-time (sekali, hilang 2s). Tidak pernah dipakai di teks atau ikon (hanya border/ring tipis) agar tidak bersaing dengan `--fiber`/`--amber` sebagai bahasa aksi. Pemakaian di `.hover-lift` dihapus Tahap 1 (diganti tint latar); sisa pemakaian di Dashboard diputuskan Tahap 3. |
 
 ### Status (bahasa data, bukan palet dekorasi)
 
@@ -109,7 +123,7 @@ Dipakai hanya untuk state perangkat, selalu berpasangan dengan teks/ikon (tidak 
 | `--st-down` | `#A02020` | LOS, Dying Gasp, offline | 7.7:1 |
 | `--st-idle` | `#5B574E` | Belum diotorisasi, disabled | 7.2:1 |
 
-Kontras diukur terhadap `--bg-surface` `#FFFFFF`; semua tetap di atas 4.5:1 terhadap `--bg-app` `#F7F6F3`. Konsolidasi peringatan UI (2026-10-29): semua teks peringatan UI (banner koneksi terputus, catatan "Belum didukung", pesan diagnostik, peringatan batas export) masuk ke `--st-warn` lewat util `text-warn`/`bg-warn`/`border-warn` — maknanya diperluas jadi "peringatan UI + perangkat mendekati ambang"; amber tidak pernah dipakai untuk peringatan.
+Kontras diukur terhadap `--bg-surface` `#FFFFFF`; semua tetap di atas 4.5:1 terhadap `--bg-app` `#f4f7f5`. Konsolidasi peringatan UI (2026-10-29): semua teks peringatan UI (banner koneksi terputus, catatan "Belum didukung", pesan diagnostik, peringatan batas export) masuk ke `--st-warn` lewat util `text-warn`/`bg-warn`/`border-warn`, maknanya diperluas jadi "peringatan UI + perangkat mendekati ambang"; amber tidak pernah dipakai untuk peringatan.
 
 Ambang Rx ONU (GPON, dBm) yang memetakan status, sebagai nilai default yang dapat dikonfigurasi per OLT:
 
@@ -131,20 +145,24 @@ Dark bukan default, tapi wajib ada dan wajib berfungsi penuh (R-21, R-34). Alasa
 | Token | Hex |
 |---|---|
 | `--bg-app` | `#131412` |
-| `--bg-surface` | `#1B1C19` |
+| `--bg-surface` | `#1b1c19` |
 | `--bg-sunken` | `#232420` |
-| `--border` | `#33352F` |
+| `--border` | `#33352f` |
+| `--rule` | `#2b2d29` |
+| `--border-strong` | `#6b6d64` |
 | `--text` | `#E8E6DF` (13.7:1) |
 | `--text-muted` | `#A9A69C` (7.0:1) |
+| `--text-faint` | `#8e8b82` |
 | `--fiber` | `#4FB79B` |
 | `--amber` | `#E08A3C` |
 | `--teal-glow` | `#3FD1B0` |
+| `--chart-blue` | `#6ea8dd` (6.8:1 di `--bg-surface` gelap) |
 | `--st-up` | `#56B870` |
 | `--st-warn` | `#D9A33A` |
 | `--st-down` | `#E4707A` |
 | `--st-idle` | `#8E8B82` |
 
-Toggle: `Sistem / Terang / Gelap`, tersimpan per browser (localStorage) — bukan per pengguna (kolom per pengguna belum ada; itu pekerjaan backend). Tema diterapkan saat load dari nilai tersimpan, default awal Sistem, termasuk di halaman Login/Setup. Tabel gelap juga memuat `--border-strong: #4a4c45` dan `--text-faint: #8e8b82` (nilai yang sudah dipakai kode), serta token teks-di-atas-aksen `--on-amber` (terang `#ffffff`, gelap `#1b1c19`) dan `--on-fiber` (terang `#ffffff`, gelap `#131412`): tombol isi di dark mode memakai teks token ini, bukan putih. Keduanya diuji kontras sebelum rilis.
+Toggle: `Sistem / Terang / Gelap`, tersimpan per browser (localStorage), bukan per pengguna (kolom per pengguna belum ada; itu pekerjaan backend). Tema diterapkan saat load dari nilai tersimpan, default awal Sistem, termasuk di halaman Login/Setup. Token teks-di-atas-aksen `--on-amber` (terang `#ffffff`, gelap `#1b1c19`), `--on-fiber` (terang `#ffffff`, gelap `#131412`), dan `--on-down` (terang `#ffffff`, gelap `#131412`, ditambah Tahap 1 untuk `dangerSolid`): tombol isi di dark mode memakai teks token ini, bukan putih. Ketiganya diuji kontras sebelum rilis.
 
 ### Hierarki tombol solid
 
@@ -171,17 +189,17 @@ Skala (rem, root 16px):
 
 | Token | Size / line-height | Weight | Pakai |
 |---|---|---|---|
-| `text-xs` | 11px / 16px | 500 | Label kolom, satuan, meta |
-| `text-sm` | 13px / 18px | 400 | Isi tabel, body padat (default aplikasi) |
-| `text-base` | 14px / 20px | 400 | Teks form, body panel |
-| `text-lg` | 16px / 22px | 600 | Judul panel |
-| `text-xl` | 20px / 26px | 600 | Judul halaman |
-| `text-metric` | 28px / 32px | 600, mono, tabular | Angka tunggal yang dibaca dari jauh |
+| `text-xs` | 12px / 16px | 500 | Label kolom tabel (sentence-case), satuan, meta |
+| `text-sm` | 13px / 18px | 400 | Teks kontrol, isi form padat |
+| `text-base` | 14px / 20px | 400 | Body default aplikasi, teks form, body panel |
+| `text-lg` | 16px / 22px | 600 | Judul panel / judul section (warna `text-ink`, bukan `text-fiber`) |
+| `text-xl` | 22px / 28px | 600 | Judul halaman |
+| `text-metric` | 28px / 32px | 400, mono, tabular | Angka tunggal yang dibaca dari jauh |
 
 Aturan:
 
-- Default aplikasi 13px, bukan 16px. Alasan: layar kerja yang menampilkan 40+ baris sekaligus; 16px memaksa scrolling yang menambah waktu pencarian.
-- Uppercase hanya untuk label kolom tabel, tracking `0.02em` maksimum. Alasan: label pendek butuh pembeda dari isi; tracking lebar adalah gaya, bukan keterbacaan.
+- Default aplikasi 14px, bukan 16px. Alasan: layar kerja yang menampilkan 40+ baris sekaligus; 16px memaksa scrolling yang menambah waktu pencarian. Bobot 400 untuk `text-metric` diterapkan di komponen (Tahap 3); token ukuran tidak membawa bobot.
+- Header tabel sentence-case (bukan uppercase), tracking `0.02em`, tanpa fill. Alasan: label pendek tetap terbaca sebagai teks, bukan teriakan; tracking lebar adalah gaya, bukan keterbacaan.
 - Semua angka memakai `font-variant-numeric: tabular-nums`.
 - Tanpa heading mono berukuran besar. Alasan: mono di sini adalah fungsi (penjajaran data), bukan estetika terminal.
 
@@ -191,9 +209,9 @@ Basis 4px. Skala: `4, 8, 12, 16, 24, 32, 48`.
 
 | Konteks | Nilai |
 |---|---|
-| Padding sel tabel | `12px 12px` (basis `.tbl`; varian lapang `--roomy` vertikal `16px`) |
-| Tinggi baris tabel (default) | `42px` (teks 18px + padding vertikal 24px) |
-| Tinggi baris tabel (lapang, `--roomy`) | `50px` (teks 18px + padding vertikal 32px) |
+| Padding sel tabel | `14px 24px` (basis `.tbl`; varian lapang `--roomy` vertikal `20px`) |
+| Tinggi baris tabel (default) | `48px` (teks 20px + padding vertikal 28px) |
+| Tinggi baris tabel (lapang, `--roomy`) | `60px` (teks 20px + padding vertikal 40px) |
 | Padding panel/kartu | `16px` |
 | Jarak antar panel | `12px` |
 | Padding halaman | `16px` (desktop), `12px` (<1024px) |
@@ -202,6 +220,11 @@ Basis 4px. Skala: `4, 8, 12, 16, 24, 32, 48`.
 
 Alasan: ritme spasi ketat (12/16) menjaga kepadatan informasi; jarak besar (24/32) disimpan hanya untuk memisahkan grup form dan batas section di layar detail, sehingga spasi tetap membawa arti struktur.
 
+Catatan Tahap 1: baris tabel 48px sudah sentral lewat `.tbl` (satu aturan
+menutup semua tabel). Padding konten 24px (halaman/panel) adalah arah yang
+sama, tapi nilainya tersebar per komponen (`Layout.tsx` `p-3 lg:p-4`,
+`Panel`/`Section` `p-4`) dan bukan sentral, jadi penerapannya Tahap 2.
+
 ## 6. Border radius
 
 Tiga tingkat, bukan satu.
@@ -209,16 +232,17 @@ Tiga tingkat, bukan satu.
 | Token | Nilai | Pakai | Alasan |
 |---|---|---|---|
 | `radius-0` | `0` | Sel tabel, header tabel | Grid data dibaca sebagai matriks; sudut membulat memecah garis baca. |
-| `radius-sm` | `3px` | Input, select, tombol, badge status | Cukup untuk menandai elemen interaktif, tidak menghapus bentuk persegi. |
-| `radius-md` | `8px` | Popover, dropdown | Lapisan mengambang kecil tetap 8px agar tidak terlihat seperti kartu. |
-| `radius-lg` | `12px` | Panel, kartu, modal, bottom sheet (sudut atas) | Lapisan permukaan utama. Dipakai sejak de-boxing 2026-10-28: radius 8px + border penuh di semua permukaan membuat seluruh aplikasi terasa kotak; 12px + hairline lebih lembut tanpa mengubah layout. Jangan menulis angka radius lain per komponen — pakai token ini. |
+| `radius-sm` | `3px` | Chip, badge status, elemen kecil | Cukup untuk menandai elemen kecil, tidak menghapus bentuk persegi. |
+| `radius-md` | `6px` | Input, select, tombol, badge status, popover, dropdown | Cukup untuk menandai elemen interaktif, tidak menghapus bentuk persegi. |
+| `radius-lg` | `8px` | Panel, kartu, modal, bottom sheet (sudut atas) | Lapisan permukaan utama. Jangan menulis angka radius lain per komponen, pakai token ini. |
+| `radius-sheet` | `16px` | Lembar halaman (framed-sheet) | Satu-satunya permukaan tingkat halaman; diterapkan Tahap 2 bersama lembarnya. |
 | `radius-nav` | `16px` | Indikator navigasi bawah | Satu-satunya bentuk membulat penuh di app (lihat §11.1). |
 
 Tidak ada pill. Alasan: bentuk kapsul menghapus perbedaan antara badge, tombol, dan input di layar yang penuh kontrol kecil. Pita status history memakai `radius-sm`, bukan pill.
 
 **De-boxing (2026-10-28, keluhan user "masih terkesan kotak-kotak"):** kartu/panel memakai `rounded-lg` + hairline `border-line/60` (bukan border penuh `--border`), sehingga tepi lebih lembut di terang dan tetap terbaca di gelap. Header Panel tanpa garis `border-b` (judul + jarak sudah cukup sebagai pemisah). Larangan bersarang: tabel/kartu/daftar di dalam kartu tidak menggambar border penuh sendiri — pembungkus tabel desktop di dalam Section, daftar inset `bg-sunken`, dan kartu port mobile di dalam Section kehilangan bordernya sendiri (atau hanya memakai hairline bila memang daftar mandiri).
 
-**Audit menyeluruh 2026-10-28 (keluhan kedua user, sama):** hierarki radius ditegaskan — kartu/modal `lg` (12px) > kontrol (tombol, input, select, popover, kontainer `VlanMulti`) `md` (8px) > chip/badge/elemen kecil `sm` (3px) > pill navigasi bawah `nav` (16px); kontrol `rounded-sm` (3px) di atas kartu `rounded-lg` adalah sumber kesan kotak yang tersisa dan sudah disamakan ke `md`. Di dalam kartu berborder, elemen anak tidak memakai border penuh sendiri: pakai latar `sunken/20` tanpa border; area grafik di dalam kartu inset memakai `bg-surface` tanpa border. Pengecualian §7 yang baru: `Panel` memakai `shadow-xs` permanen yang hemat (lihat §7) — satu-satunya pengecualian dari larangan bayangan permanen, diputuskan karena user dua kali menilai hasil tanpa shadow belum modern; tidak ada shadow baru yang kuat dan tidak ada glow. `TableCard` dan `MobileCard` TIDAK lagi memakai `shadow-xs` sejak bahasa tabel berbasis pembatas 2026-10-29 (lihat §8).
+**Audit menyeluruh 2026-10-28 (keluhan kedua user, sama):** hierarki radius ditegaskan: kartu/modal `lg` (8px) > kontrol (tombol, input, select, popover, kontainer `VlanMulti`) `md` (6px) > chip/badge/elemen kecil `sm` (3px) > lembar halaman `sheet` (16px) dan pill navigasi bawah `nav` (16px); kontrol `rounded-sm` (3px) di atas kartu `rounded-lg` adalah sumber kesan kotak yang tersisa dan sudah disamakan ke `md`. Di dalam kartu berborder, elemen anak tidak memakai border penuh sendiri: pakai latar `sunken/20` tanpa border; area grafik di dalam kartu inset memakai `bg-surface` tanpa border. Pengecualian §7 yang lama (`Panel` memakai `shadow-xs` permanen) dicabut Tahap 1: tidak ada lagi shadow permanen di kartu/panel, kedalaman dari satu langkah nada (§3); §7 belum disinkronkan. `TableCard` dan `MobileCard` TIDAK memakai `shadow-xs` sejak bahasa tabel berbasis pembatas 2026-10-29 (lihat §8).
 
 ## 7. Shadow & depth
 

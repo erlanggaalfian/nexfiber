@@ -14,7 +14,10 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* DESIGN.md tokens. Tailwind defaults for color/radius/shadow are dropped so only these exist. */
+/* DESIGN.md tokens. Tailwind defaults for color/radius/shadow are dropped so only these exist.
+   Tiga lapis (DESIGN.md §3, Tahap 1): primitive (nilai mentah di :root dan
+   .dark) -> semantic (var --bg-app, --text, --border di :root) -> component
+   (utility --color-app dan kawan-kawan di @theme ini, yang dipakai komponen). */
 @theme {
   --color-*: initial;
   --color-white: #ffffff;
@@ -22,8 +25,10 @@
   --color-app: var(--bg-app);
   --color-surface: var(--bg-surface);
   --color-sunken: var(--bg-sunken);
+  --color-raised: var(--raised);
   --color-line: var(--border);
   --color-line-strong: var(--border-strong);
+  --color-rule: var(--rule);
   --color-ink: var(--text);
   --color-muted: var(--text-muted);
   --color-faint: var(--text-faint);
@@ -35,14 +40,16 @@
   --color-idle: var(--st-idle);
   --color-on-amber: var(--on-amber);
   --color-on-fiber: var(--on-fiber);
+  --color-on-down: var(--on-down);
   --color-focus: var(--focus);
   --color-teal-glow: var(--teal-glow);
+  --color-chart-blue: var(--chart-blue);
 
   --font-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
   --text-*: initial;
-  --text-xs: 11px;
+  --text-xs: 12px;
   --text-xs--line-height: 16px;
   --text-sm: 13px;
   --text-sm--line-height: 18px;
@@ -50,19 +57,19 @@
   --text-base--line-height: 20px;
   --text-lg: 16px;
   --text-lg--line-height: 22px;
-  --text-xl: 20px;
-  --text-xl--line-height: 26px;
+  --text-xl: 22px;
+  --text-xl--line-height: 28px;
   --text-metric: 28px;
   --text-metric--line-height: 32px;
 
   --radius-*: initial;
   --radius-sm: 3px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-sheet: 16px;
   --radius-nav: 16px;
 
   --shadow-*: initial;
-  --shadow-xs: 0 1px 2px rgba(28, 27, 24, 0.06);
   --shadow-overlay: 0 4px 12px rgba(28, 27, 24, 0.14);
   --shadow-modal: 0 12px 32px rgba(28, 27, 24, 0.22);
   --shadow-hover-lift: 0 6px 16px rgba(28, 27, 24, 0.12);
@@ -76,41 +83,69 @@
 }
 
 :root {
-  --bg-app: #f7f6f3;
-  --bg-surface: #ffffff;
-  --bg-sunken: #efede8;
-  --border: #d9d5cc;
-  --border-strong: #8c8476;
-  --text: #1c1b18;
-  --text-muted: #5b574e;
-  --text-faint: #6b675b;
+  /* Lapisan 1, primitive: nilai mentah arah framed-sheet (DESIGN.md §3).
+     Satu sumber nilai; lapisan semantic di bawah hanya merujuk ke sini. */
+  --ground: #f4f7f5;
+  --surface: #ffffff;
+  --raised: #f4f6f8;
+  --hairline: #e8eaec;
+  --rule-line: #f0f1f2;
+  --ink: #131416;
+  --muted: #5d5f60;
+  --faint: #6e7275;
+  --line-strong: #868b8e;
   --fiber: #0f5c4a;
   --amber: #b4540a;
   --on-amber: #ffffff;
   --on-fiber: #ffffff;
+  --on-down: #ffffff;
+  --chart-blue: #2f70bb;
   --teal-glow: #1d8a74;
   --st-up: #1f6b3a;
   --st-warn: #8a5b00;
   --st-down: #a02020;
-  --st-idle: #5b574e;
+  --st-idle: var(--muted);
+  /* Lapisan 2, semantic: peran. Nama lama dipertahankan supaya utility yang
+     dipakai komponen (bg-app, bg-sunken, border-line, text-muted, ...) tidak
+     berubah; yang berubah hanya nilainya. */
+  --bg-app: var(--ground);
+  --bg-surface: var(--surface);
+  --bg-sunken: var(--raised);
+  --border: var(--hairline);
+  --border-strong: var(--line-strong);
+  --rule: var(--rule-line);
+  --text: var(--ink);
+  --text-muted: var(--muted);
+  --text-faint: var(--faint);
   --focus: var(--fiber);
   color-scheme: light;
 }
 
 .dark {
-  --bg-app: #131412;
-  --bg-surface: #1b1c19;
-  --bg-sunken: #232420;
-  --border: #33352f;
-  /* DESIGN.md has no dark --border-strong; one step above --border keeps input edges visible. */
-  --border-strong: #6b6d64;
-  --text: #e8e6df;
-  --text-muted: #a9a69c;
-  --text-faint: #8e8b82;
+  /* Pasangan gelap tiap primitive terang di atas. Lapisan semantic tidak
+     ditulis ulang: var(--ground) dan kawan-kawan di :root otomatis merujuk
+     ke nilai gelap ini. Permukaan gelap tidak berubah dari sebelumnya,
+     jadi meta theme-color (#1b1c19) di lib/theme.ts tetap benar. */
+  --ground: #131412;
+  --surface: #1b1c19;
+  --raised: #232420;
+  --hairline: #33352f;
+  --rule-line: #2b2d29;
+  --ink: #e8e6df;
+  --muted: #a9a69c;
+  --faint: #8e8b82;
+  --line-strong: #6b6d64;
   --fiber: #4fb79b;
   --amber: #e08a3c;
   --on-amber: #1b1c19;
   --on-fiber: #131412;
+  --on-down: #131412;
+  --chart-blue: #6ea8dd;
+  --teal-glow: #3fd1b0;
+  --st-up: #56b870;
+  --st-warn: #d9a33a;
+  --st-down: #e4707a;
+  --st-idle: #8e8b82;
   /* Bayangan lebih pekat di tema gelap, tetap hitam netral (bukan glow).
      Ini mengubah pemakaian var(--shadow-*) seperti hover-lift; untuk utility
      shadow-overlay/shadow-modal Tailwind (nilainya di-inline dari @theme),
@@ -118,11 +153,6 @@
   --shadow-overlay: 0 4px 12px rgba(28, 27, 24, 0.35);
   --shadow-modal: 0 12px 32px rgba(28, 27, 24, 0.5);
   --shadow-hover-lift: 0 6px 16px rgba(28, 27, 24, 0.3);
-  --teal-glow: #3fd1b0;
-  --st-up: #56b870;
-  --st-warn: #d9a33a;
-  --st-down: #e4707a;
-  --st-idle: #8e8b82;
   --focus: var(--amber);
   color-scheme: dark;
 }
@@ -133,22 +163,25 @@
 /* ============ TABEL TERPUSAT (sumber kebenaran tabel, DESIGN.md §8) ============
    Bahasa kartu (2026-10-29, arahan user, dari contoh soft-card): tabel
    daftar TableCard tampil sebagai SATU kartu lembut — section TableCard
-   (crud.tsx) memakai rounded-lg + border-line + bg-surface + shadow-xs +
+   (crud.tsx) memakai rounded-lg + border-line + bg-surface +
    overflow-hidden di atas latar halaman app, dan tabel di dalamnya berbasis
    pembatas horizontal (bukan kotak per baris). Terjemahan token contoh ke
-   Nexfiber: rounded-xl contoh (12px) = rounded-lg Nexfiber (12px, token
-   --radius-lg; rounded-xl tidak ada di tema yang dibatasi token ini),
-   shadow-sm contoh = shadow-xs Nexfiber (satu-satunya shadow permanen
-   halus di token; shadow-sm tidak ada di tema ini), gray-50/50 contoh =
-   latar --bg-sunken, biru aksi contoh = teks --fiber (varian quiet).
+   Nexfiber: rounded-xl contoh (12px) = rounded-lg Nexfiber (dulu 12px, kini
+   8px sejak Tahap 1; rounded-xl tidak ada di tema yang dibatasi token ini),
+   gray-50/50 contoh = latar --bg-sunken, biru aksi contoh = teks --fiber
+   (varian quiet). Token shadow-xs contoh SUDAH TIDAK ADA sejak Tahap 1
+   (dihapus dari @theme; class shadow-xs yang masih tertulis di komponen
+   menjadi no-op sampai Tahap 2 membersihkannya).
    Satu-satunya tempat aturan tabel ditulis. Halaman/TableCard hanya memakai
    class .tbl + modifier di bawah, tanpa mengulang border/padding per halaman.
-   - Header: latar tint --bg-sunken, label uppercase + tracking-wider +
-     semibold, teks muted, satu garis bawah tegas --border-strong.
+   - Header: TANPA fill (latar transparan, Tahap 1), label sentence-case
+     12px muted semibold, tracking 0.02em, satu garis bawah tegas
+     --border-strong.
    - Baris: hanya hairline antar-baris lewat sel, baris terakhir tanpa
      garis, hover tint 55% --bg-sunken (lihat :where(.tbl) tbody tr:hover).
-   - Sel: padding lega px-6 py-4 (1.5rem horizontal, 1rem vertikal);
-     .tbl--roomy menaikkan vertikal ke 1.25rem, horizontal tetap 1.5rem.
+   - Sel: padding 14px vertikal dan 24px horizontal (0.875rem 1.5rem);
+     baris 48px (padding 28px + teks 20px). .tbl--roomy menaikkan vertikal
+     ke 1.25rem, horizontal tetap 1.5rem (baris 60px).
    - Kolom utama semibold TIDAK ditambahkan di sini untuk semua kolom:
      halaman yang sudah memberi semibold dibiarkan, sisanya tidak.
    - Jangan kembali ke border-collapse: di model collapse, garis dan
@@ -171,29 +204,28 @@
   border-collapse: separate;
   border-spacing: 0;
   width: 100%;
-  /* Token Tailwind kustom aplikasi (bukan default 14px/12px): text-sm 13px/18px,
-     text-xs 11px/16px — tabel dirender persis seperti saat masih memakai utility
-     text-sm/text-xs, jangan diganti ke rem default. */
-  font-size: var(--text-sm);
-  line-height: var(--text-sm--line-height);
+  /* Token Tailwind kustom aplikasi: text-base 14px/20px (body default sejak
+     Tahap 1); text-xs 12px/16px untuk header. Baris 48px: padding vertikal
+     14px + teks 20px. */
+  font-size: var(--text-base);
+  line-height: var(--text-base--line-height);
 }
 :where(.tbl) > thead > tr > th {
   font-size: var(--text-xs);
   line-height: var(--text-xs--line-height);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.02em;
   color: var(--text-muted);
-  background: var(--bg-sunken);
-  padding: 1rem 1.5rem;
+  padding: 0.875rem 1.5rem;
   text-align: left;
   vertical-align: middle;
   /* Satu-satunya garis struktural tabel: pemisah header yang jelas,
-     lebih kuat dari hairline antar-baris. */
+     lebih kuat dari hairline antar-baris. Tanpa fill sejak Tahap 1
+     (sentence-case, DESIGN.md §4/§8). */
   border-bottom: 1px solid var(--border-strong);
 }
 :where(.tbl) > tbody > tr > td {
-  padding: 1rem 1.5rem;
+  padding: 0.875rem 1.5rem;
   text-align: left;
   vertical-align: middle;
   /* Hairline saja antar-baris; tanpa kotak per baris. */
@@ -222,19 +254,16 @@
 
 .dark .shadow-overlay { --tw-shadow: 0 4px 12px rgba(28, 27, 24, 0.35); }
 .dark .shadow-modal { --tw-shadow: 0 12px 32px rgba(28, 27, 24, 0.5); }
-/* shadow-xs dipakai permanen (hemat) di Panel: tanpa override ini nilainya
-   tetap versi terang (hitam 0.06, nyaris tak terlihat di atas permukaan
-   gelap). Pola yang sama dengan overlay/modal di atas. Sejak bahasa kartu
-   2026-10-29, section TableCard juga memakai shadow-xs sebagai bayangan
-   kartu lembutnya; daftar mobile (MobileCard) tetap tanpa shadow sendiri. */
-.dark .shadow-xs { --tw-shadow: 0 1px 2px rgba(28, 27, 24, 0.35); }
+/* shadow-xs DIHAPUS Tahap 1 (kedalaman dari satu langkah nada, bukan shadow):
+   tidak ada lagi shadow permanen di kartu/panel. Class shadow-xs yang masih
+   tertulis di komponen menjadi no-op sampai Tahap 2 membersihkannya. */
 
 @layer base {
   html {
     font-size: 16px;
   }
   body {
-    @apply bg-app text-sm text-ink font-sans;
+    @apply bg-app text-base text-ink font-sans;
     font-variant-numeric: tabular-nums;
   }
   :focus-visible {
@@ -256,13 +285,16 @@
 @layer utilities {
   .hover-lift,
   .motion-hover {
-    transition: transform var(--motion-hover) ease-out, box-shadow var(--motion-hover) ease-out, border-color var(--motion-hover) ease-out, background-color var(--motion-hover) ease-out;
+    transition: transform var(--motion-hover) ease-out, box-shadow var(--motion-hover) ease-out, background-color var(--motion-hover) ease-out;
   }
   .hover-lift:hover,
   .hover-lift:focus-visible {
     transform: translateY(-2px);
     box-shadow: var(--shadow-hover-lift);
-    border-color: var(--teal-glow);
+    /* Tahap 1: tanpa border teal-glow; kedalaman dari tint latar saja,
+       tint yang sama dengan hover baris tabel (55% --bg-sunken). Token
+       --teal-glow sendiri dipertahankan untuk pemakaian Dashboard (Tahap 3). */
+    background-color: color-mix(in srgb, var(--bg-sunken) 55%, var(--bg-surface));
   }
   /* Umpan tekan kartu yang bisa diklik: kembali ke posisi datar + sedikit mengecil. */
   .hover-lift:active {
@@ -299,13 +331,33 @@
   from { opacity: 0; transform: translateY(16px); }
   to { opacity: 1; transform: translateY(0); }
 }
+/* Keyframe dialog tengah + fade-out overlay (dipindah dari <style> inline
+   ModalShell.tsx, Tahap 1): isi sama persis, durasi dikunci token
+   --motion-panel / --motion-fade di pemakai. */
+@keyframes dialog-center-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes dialog-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
 @media (width < 48rem) {
   [data-radix-dialog-content][data-state="open"] {
-    animation: sheet-in 250ms ease-out;
+    animation: sheet-in var(--motion-panel) ease-out;
   }
   [data-radix-dialog-content][data-state="closed"] {
     animation: none;
   }
+}
+
+/* Badan modal + popover filter: scroll di dalamnya tidak merambat ke halaman
+   (overscroll-behavior: contain). Ditulis sentral di sini karena ModalShell.tsx
+   di Tahap 1 hanya boleh disentuh untuk keyframe (butir 5); hook class eksplisit
+   di badan modal adalah Tahap 2. */
+[data-radix-dialog-content] .overflow-y-auto,
+[data-radix-popper-content-wrapper] > * {
+  overscroll-behavior: contain;
 }
 
 @media (prefers-reduced-motion: reduce) {
