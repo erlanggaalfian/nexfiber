@@ -95,7 +95,7 @@ Dua warna inti + satu aksen + netral. Netral tidak dihitung sebagai warna inti (
 
 | Token | Hex | Pakai |
 |---|---|---|
-| `--amber` | `#B4540A` | Tombol aksi primer komit (Authorize, Reboot, Apply), penanda baris terpilih. Alasan: satu-satunya warna yang berarti "tindakan ini mengubah jaringan"; dilarang muncul di ikon, link, atau latar dekoratif. Teks putih di atasnya 4.98:1 (AA lolos); karena itu label tombol primer minimum 13px/600. Teks di atas amber wajib memakai token `--on-amber`, bukan `text-white` mentah (di dark mode amber jauh lebih terang, putih di atasnya gagal AA). Pengecualian Dashboard saja: sel urgent memakai aksen atas 2px token status (termasuk amber untuk Unconfigured sebagai "perlu tindakan", bukan kegagalan). Aturan tegas (2026-10-29): amber HANYA untuk aksi komit yang mengubah jaringan (Authorize, Reboot, Apply) dan penanda "perlu tindakan" (badge Unconfigured, counter) — dilarang untuk ikon, link, grafik, legend, marker dekoratif, teks peringatan UI (memakai `--st-warn`), atau badge informatif. |
+| `--amber` | `#B4540A` | Tombol aksi berbahaya yang langsung terlihat (Reboot, Resync config, Disable/Nonaktifkan, Pindah, Restore factory, Hapus), penanda baris terpilih. Alasan: satu-satunya warna yang berarti "tindakan ini langsung terlihat berbahaya bagi layanan atau perangkat"; "Simpan", "Otorisasi", dan "Terapkan" memakai fiber (resolusi #1 redesign simple-modern, 2026-11-29; pemilik sudah memilih fiber untuk ConfirmShell, commit 3fc5a55). Dilarang muncul di ikon, link, atau latar dekoratif. Teks putih di atasnya 4.98:1 (AA lolos); karena itu label tombol primer minimum 13px/600. Teks di atas amber wajib memakai token `--on-amber`, bukan `text-white` mentah (di dark mode amber jauh lebih terang, putih di atasnya gagal AA). Pengecualian Dashboard saja: sel urgent memakai aksen atas 2px token status (termasuk amber untuk Unconfigured sebagai "perlu tindakan", bukan kegagalan). Aturan tegas (diperbarui 2026-11-29, resolusi #1): amber HANYA untuk aksi berbahaya yang langsung terlihat (Reboot, Resync, Disable, Pindah, Restore factory, Hapus) dan penanda "perlu tindakan" (badge Unconfigured, counter) — dilarang untuk ikon, link, grafik, legend, marker dekoratif, teks peringatan UI (memakai `--st-warn`), atau badge informatif. |
 | `--teal-glow` | `#1D8A74` | **Baru.** Satu-satunya tambahan ekspresif: ring tipis 1px di kartu metric Dashboard saat hover (depth, §2.1), dan highlight garis atas 2px pada kartu yang baru menerima data real-time (sekali, hilang 2s). Tidak pernah dipakai di teks atau ikon (hanya border/ring tipis) agar tidak bersaing dengan `--fiber`/`--amber` sebagai bahasa aksi. |
 
 ### Status (bahasa data, bukan palet dekorasi)
@@ -641,9 +641,10 @@ top bar 60px vibekoding, skala 50–900. Signal bar 4px adalah motif identitas �
   yang disengaja — di bawah skala pun tetap terbaca sebagai anotasi, bukan teks baca.
 - **Amber di grafik — TIDAK ADA LAGI (aturan tegas 2026-10-29, commit 3fc5a55).**
   Amber dibersihkan total dari grafik/legend/marker: upload = `ink`, download = `fiber`,
-  OLT Rx = `ink`, legend konsisten dengan garis. Amber HANYA untuk aksi komit yang mengubah
-  jaringan (Authorize, Reboot, Apply) dan penanda "perlu tindakan" (badge Unconfigured,
-  counter). Dilarang untuk ikon, link, grafik, legend, marker dekoratif, teks peringatan UI
+  OLT Rx = `ink`, legend konsisten dengan garis. Amber HANYA untuk aksi berbahaya yang
+  langsung terlihat (Reboot, Resync, Disable, Pindah, Restore factory, Hapus) dan penanda
+  "perlu tindakan" (badge Unconfigured, counter) — diubah 2026-11-29 resolusi #1 redesign
+  simple-modern; "Simpan", "Otorisasi", "Terapkan" memakai fiber. Dilarang untuk ikon, link, grafik, legend, marker dekoratif, teks peringatan UI
   (memakai `--st-warn`), atau badge informatif.
 - **`Bar` usage ≥100%** (§3): memakai `bg-down` sebagai enkoding peringatan data di sel yang sama
   dengan angkanya — bukan state perangkat.
@@ -658,3 +659,36 @@ top bar 60px vibekoding, skala 50–900. Signal bar 4px adalah motif identitas �
 - **Follow-up (bukan temuan)**: `useToast()`/`Switch` sudah tersedia (Toast terpasang di Layout)
   tetapi belum dipakai di alur nyata. Pemakaian toast §13 butuh pelacakan origin job
   (hanya toast bila user sudah pindah halaman) — itu fitur baru, di luar cakupan audit ini.
+
+### 15.2 Resolusi redesign simple-modern (2026-11-29)
+
+Keputusan §6 laporan `ANALISIS-SIMPLE-MODERN-2026-11-29.md`, diputuskan tanpa
+menunggu user atas perintah user 2026-11-29 16:26 WIB. Arah: "framed-sheet"
+(ground `#f4f7f5`, fiber `#0F5C4A` tetap, amber `#B4540A` hanya aksi berbahaya,
+IBM Plex tetap, body 14px, radius kartu 8px / kontrol 6px / lembar 16px, top
+bar 48px + lembar putih inset 8px tanpa shadow, tanpa sidebar, TableCard
+dipertahankan, SignalBar + StatusBadge dipertahankan, `shadow-xs` kartu
+dihapus, motion Corporate dipertahankan).
+
+1. **#1 Amber, pilihan B.** "Simpan" tetap fiber; amber hanya aksi berbahaya
+   yang langsung terlihat (Reboot, Resync, Disable, Pindah, Restore factory,
+   Hapus) + penanda "perlu tindakan". "Otorisasi" dan "Terapkan" memakai
+   fiber. Lihat §3 (diperbarui) dan §15.1 butir amber (diperbarui).
+2. **#2 Patokan 1:1 = kode yang ada.** Selisih spek adalah pekerjaan fitur
+   terpisah, bukan redesign.
+3. **#3 Sidebar ditolak.** Tetap top bar + lembar (AGENTS.md mengunci
+   header atas).
+4. **#4 Header tabel sentence-case**, 12-13px, tanpa fill.
+5. **#5 Densitas medium arah**: body 14px, baris 48px, padding 24px.
+6. **#6 TableCard lembut §8 dipertahankan.**
+7. **#7 OnuDetail memakai navigasi jangkar** di atas halaman scroll.
+8. **#8 Baris Sektor (selalu None) disembunyikan** di identitas OnuDetail.
+9. **#9 Cari ditambah di tab Zone/Preset** Splitters (pola table-filter-bar).
+10. **#10 Kaki identitas duplikat di Lainnya dihapus.**
+11. **#11 Judul "Log"** (bahasa Indonesia).
+12. **#12 Entrance motion dipertahankan** (Corporate, halus).
+
+Tahap -1 (install 3 skill GitHub §4.1 laporan) DILEWATI: hasil fetch browser
+atas SKILL.md ketiganya gagal pemeriksaan keamanan runtime, sehingga konten
+hasil fetch tidak boleh diproses, disalin, atau diinstal. Tahap 1-7 berjalan
+dengan skill yang sudah terinstal.

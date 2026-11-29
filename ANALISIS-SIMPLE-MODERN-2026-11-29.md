@@ -2001,6 +2001,54 @@ visual di cek browser yang memaksa kembali ke tahap 1–7.
     §6.8).** Rekomendasi koordinator: pertahankan (sudah Corporate, halus).
     **Dibutuhkan sebelum tahap 8.**
 
+### Resolusi (2026-11-29)
+
+Diputuskan tanpa menunggu user, atas perintah user 2026-11-29 16:26 WIB
+("jalankan semuanya ... sampai akhir"). Diterapkan mulai Tahap 0.
+
+1. **#1 Hierarki amber, pilihan B.** "Simpan" konfigurasi perangkat tetap
+   fiber. DESIGN §3 ditulis ulang: amber hanya untuk aksi yang langsung
+   terlihat berbahaya (Reboot, Resync config, Disable/Nonaktifkan, Pindah,
+   Restore factory, Hapus) dan penanda "perlu tindakan" (badge Unconfigured,
+   counter). "Otorisasi" dan "Terapkan" memakai fiber seperti "Simpan".
+   Alasan: pemilik sendiri sudah memilih fiber untuk ConfirmShell (commit
+   3fc5a55); amber yang muncul di mana-mana kehilangan nilai peringatannya.
+   Butir amber §15.1 DESIGN.md (2026-10-31, "Authorize, Reboot, Apply")
+   digantikan sebagian oleh resolusi ini; penanda "perlu tindakan" tetap
+   amber. "Ubah VLAN" keluar dari daftar amber (modalnya memakai "Simpan"
+   fiber).
+2. **#2 Patokan 1:1, kode yang ada.** Selisih spek di butir 2 di atas tetap
+   tercatat sebagai pekerjaan fitur terpisah, bukan bagian redesign.
+3. **#3 Sidebar, ditolak.** Tetap top bar + lembar (AGENTS.md mengunci
+   header atas).
+4. **#4 Header tabel, pilihan A sentence-case.** 12-13px, tanpa fill.
+5. **#5 Densitas, pilihan A medium arah.** Body 14px, baris 48px, padding
+   24px.
+6. **#6 Tabel, pilihan A pertahankan TableCard** lembut §8.
+7. **#7 OnuDetail, pilihan A navigasi jangkar** di atas halaman scroll;
+   struktur 8 tab spek tidak dikembalikan.
+8. **#8 Sektor, pilihan A sembunyikan baris Sektor** yang selalu None
+   (nilainya selalu kosong, bukan penghilangan informasi).
+9. **#9 Cari Zone/Preset, pilihan A tambah** cari di tab Zone/Preset (pola
+   table-filter-bar; bukan penambahan informasi).
+10. **#10 Kaki identitas Lainnya, pilihan A hapus** duplikat
+    "{full_name} · {username}".
+11. **#11 Judul, "Log"** (bahasa Indonesia).
+12. **#12 Entrance motion, pertahankan** (sudah Corporate, halus).
+
+### Tahap -1: install skill GitHub, DILEWATI (2026-11-29)
+
+Ketiga skill §4.1 (dashboard-design, design-tokens,
+dark-mode-token-migration) tidak diinstal. Alasan: hasil fetch browser atas
+SKILL.md ketiganya gagal pemeriksaan keamanan runtime (prompt-injection dan
+execution-risk), sehingga konten hasil fetch tidak boleh diproses, disalin,
+atau diinstal ke `~/workspace/custom-skills/`. Tidak ada file skill yang
+ditulis. Tahap 1-7 berjalan dengan skill yang sudah terinstal
+(design-taste-frontend, anti-slop-design, web-design-guidelines,
+frontend-design, motion-design, vercel-react-best-practices,
+base-design-system). Bila user tetap menginginkan ketiga skill itu,
+instalasi harus lewat jalur lain atas persetujuan user.
+
 ---
 
 ## Catatan akhir
