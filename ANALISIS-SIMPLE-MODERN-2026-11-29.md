@@ -1933,6 +1933,21 @@ banyak section; grafik SVG kustom sensitif terhadap perubahan ukuran.
 Mitigasi: uji grafik di 3 rentang (24j/7j/30j) + mobile; tanpa mengubah
 data grafik.
 
+**Status: SELESAI 2026-11-29 (commit Tahap 5).** Build lulus 8,66 dtk, check
+lulus, index.js 575.436 byte, OnuDetail 78.084 byte, OltDetail 23.986 byte,
+total dist 1.057.877 byte. Navigasi jangkar 11 section (bukan sticky,
+scroll-mt-16); judul section text-lg semibold ink + padding 24px (Section,
+Block, Diagnostik, Trafik); label Indonesia; padding sumbu Y RxChart 2,5
+dBm; label sumbu 11px; Reboot/Resync amber (4 tombol); teks VoIP text-ink;
+pensil selalu terlihat redup; baris Sektor disembunyikan; shadow-xs
+OnuDetail bersih. OltDetail: tab bar top-12, TabHead seragam 5 tab, pesan
+error penyebab + tindakan, catatan drawer 1 kalimat, Tambah VLAN tetap
+fiber, kartu mobile Interfaces 3 baris. Dilewati: §2.6.2-4 (selisih spek).
+Test onu-detail.check.mjs disinkronkan (Sektor, U Speed, padding 2,5).
+Pertanyaan terbuka: tombol "Pindah PON" masih secondary padahal "Pindah"
+ada di daftar amber resolusi #1 (submit MoveModal-nya sudah amber);
+diputuskan nanti, bukan di tahap ini.
+
 ### Tahap 6 — AuthorizeOnu + semua modal ONU (§2.4, §2.11.1–§2.11.2, §2.11.12–§2.11.17, §2.11.31, §2.11.36–§2.11.39)
 
 Baris preset jadi baris utilitas tenang; identitas ONU semibold serial;

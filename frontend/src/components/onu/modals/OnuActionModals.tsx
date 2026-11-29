@@ -239,7 +239,7 @@ export function OnuActionModals(
       return (
         <ModalShell title="Nonaktifkan VoIP" action="Ya, matikan" danger {...common("voip-disable")}
           onSubmit={() => act("voip-disable", { port: state.port })}>
-          <p className="text-sm text-down">Layanan VoIP pada port ini dimatikan.</p>
+          <p className="text-sm text-ink">Layanan VoIP pada port ini dimatikan.</p>
         </ModalShell>
       );
     case "move":

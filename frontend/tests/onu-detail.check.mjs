@@ -374,7 +374,7 @@ check("blok Identitas memakai label hasil rename + `None` untuk nilai kosong", (
   const left = rows.slice(0, rows.indexOf("Lokasi") + 1);
   assert.deepEqual(left, [
     "OLT", "ONU", "SN", "Tipe ONU", "Preset konfigurasi", "Nama pelanggan", "Alamat",
-    "Kontak", "Zona", "Splitter", "Sektor", "ID eksternal", "Tanggal otorisasi", "Lokasi",
+    "Kontak", "Zona", "Splitter", "ID eksternal", "Tanggal otorisasi", "Lokasi",
   ], left.join(","));
   // Board / Port / GPON channel sengaja dibuang pemilik: tidak boleh muncul lagi.
   for (const l of ["Board", "Port", "GPON channel"]) {
@@ -391,7 +391,7 @@ check("panel LIVE hanya dirender saat LIVE aktif, Pps/Avg size '—' tanpa count
   assert.ok(page.slice(i - 400, i).includes("{live && ("), "panel LIVE tanpa penjaga `live`");
   assert.ok(i < page.indexOf(">Trafik & Histori Sinyal</h2>"), "panel harus sebelum kartu trafik");
   // Upload = out_octets (keluar dari ONU), download = in_octets — kontrak backend.
-  assert.ok(page.includes('label="U Speed"') && page.includes("latest?.outMbps"), "U Speed = out");
+  assert.ok(page.includes('label="Kecepatan upload"') && page.includes("latest?.outMbps"), "Kecepatan upload = out");
   assert.ok(page.includes('label="D Speed"') && page.includes("latest?.inMbps"), "D Speed = in");
   // Max = puncak sejak LIVE dinyalakan, dihitung dari titik nyata.
   assert.ok(page.includes("Math.max(...traffic.points.map((p) => p.outMbps))"), "Max upload");
@@ -528,8 +528,8 @@ check("kartu Signal & Status history tidak menyerah pada satu sampel", () => {
             "pesan kosong harus hanya untuk 0 bacaan Rx (dihitung dari semua garis)");
   assert.ok(chart.includes("s.values.length === 1") && chart.includes("<circle"),
             "satu titik harus digambar sebagai lingkaran (polyline 1 titik tidak terlihat)");
-  assert.ok(chart.includes("dataMin - 1.5") && chart.includes("dataMax + 1.5"),
-            "domain Rx harus rapat ke data");
+  assert.ok(chart.includes("dataMin - 2.5") && chart.includes("dataMax + 2.5"),
+            "domain Rx harus rapat ke data (padding Tahap 5 supaya min/maks legenda tidak terpotong)");
   assert.ok(chart.includes("-27.25") && chart.includes("-24.75"),
             "domain Rx harus tetap memuat ambang -25 dan -27");
   assert.ok(!chart.includes("Math.min(...all, -30)") && !chart.includes("Math.max(...all, -8)"),

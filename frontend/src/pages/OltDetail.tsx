@@ -8,7 +8,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowClockwise, ArrowLeft } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useParams, useSearchParams } from "react-router";
 import * as z from "zod";
@@ -48,6 +48,17 @@ function fmtUptime(seconds: number | null) {
 
 const pct = (v: number | null) => (v === null ? "—" : `${Number(v).toFixed(0)}%`);
 
+/** Kepala tab seragam (Tahap 5): judul kecil uppercase muted di kiri + aksi di kanan.
+ *  Dipakai kelima tab supaya polanya sama; `action` boleh kosong. */
+function TabHead({ title, action }: { title: string; action?: ReactNode }) {
+  return (
+    <div className="mb-3 flex items-center justify-between gap-2">
+      <h2 className="text-xs font-medium uppercase tracking-[0.02em] text-muted">{title}</h2>
+      {action}
+    </div>
+  );
+}
+
 /** Satu angka besar + bar, pola sama dengan sel Dashboard (DESIGN 12.2). */
 function Metric({ label, value, fill }: { label: string; value: string; fill?: number | null }) {
   const width = fill === null || fill === undefined ? 0 : Math.min(Math.max(fill, 0), 100);
@@ -86,6 +97,11 @@ function Monitoring({ d, oltId }: { d: Detail; oltId: number }) {
   };
   return (
     <>
+      <TabHead title="Monitoring" action={isManager ? (
+        <Button size="sm" onClick={() => refresh.mutate()} disabled={refresh.isPending}>
+          <ArrowClockwise size={14} /> Refresh
+        </Button>
+      ) : undefined} />
       <div className="stagger mb-3 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line/60 bg-line lg:grid-cols-4">
         <Metric label="CPU" value={pct(d.cpu_pct)} fill={d.cpu_pct} />
         <Metric label="RAM" value={pct(d.ram_pct)} fill={d.ram_pct} />
@@ -97,15 +113,10 @@ function Monitoring({ d, oltId }: { d: Detail; oltId: number }) {
       </div>
       {/* Panel lama dihapus bingkainya: isinya HANYA tabel, dan kartu tabel
           baru dari TableCard akan menjadi bingkai ganda bila Panel dipertahankan.
-          Judul + tombol Refresh dipertahankan apa adanya di kepala polos. */}
+          Judul dipertahankan polos; tombol Refresh pindah ke kepala tab. */}
       <section className="entrance mb-3">
-        <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="mb-2">
           <h2 className="text-xs font-medium uppercase tracking-[0.02em] text-muted">Port PON</h2>
-          {isManager && (
-            <Button size="sm" onClick={() => refresh.mutate()} disabled={refresh.isPending}>
-              <ArrowClockwise size={14} /> Refresh
-            </Button>
-          )}
         </div>
         <TableCard
             query={pon}
@@ -256,21 +267,13 @@ function VlanDrawer({ oltId, edit, onClose }: { oltId: number; edit: Vlan | null
         <input className={input} {...register("description")} />
       </Field>
       {edit && (
-        <>
-          <p className="text-xs text-muted">
-            Deskripsi, GEM port, tag action, dan user VLAN hanya tersimpan di database
-            untuk VLAN yang sudah ada; tidak dikirim ulang ke perangkat.
-          </p>
-          <p className="text-xs text-muted">
-            Mengubah tipe VLAN yang masih dirujuk ONU, speed profile, atau preset
-            ditolak backend — lepas dulu rujukannya, atau hapus dan buat ulang VLAN.
-          </p>
-        </>
+        <p className="text-xs text-muted">
+          Deskripsi, GEM port, tag action, dan user VLAN hanya tersimpan di database, dan tipe VLAN yang masih dirujuk tidak bisa diubah sebelum rujukannya dilepas.
+        </p>
       )}
       {!edit && (
         <p className="text-xs text-muted">
-          Menyimpan akan mengantre job pembuatan VLAN di OLT. VLAN baru tampil
-          tidak aktif sampai job pembuatan sukses di perangkat.
+          Menyimpan mengantre job pembuatan VLAN di OLT, dan VLAN baru tampil tidak aktif sampai job sukses di perangkat.
         </p>
       )}
       <JobTrace jobId={jobId} />
@@ -392,14 +395,23 @@ function Vlans({ oltId, uplinkPorts }: { oltId: number; uplinkPorts: string[] })
     const n = uplinkEntries(v).length;
     return n === 0 ? "—" : `${n} port uplink`;
   };
+  // Pola error "penyebab + tindakan" (DESIGN §8, Tahap 5): TableCard bersama hanya
+  // merender `query.error.message`, jadi pesannya dipetakan di sini supaya penyebab
+  // dari backend tetap terbaca beserta tindakannya; tombol Coba lagi dipertahankan.
+  const vlanQuery = {
+    ...q,
+    error: q.error
+      ? new Error(`Gagal memuat VLAN: ${q.error.message}. Periksa koneksi ke OLT lalu coba lagi.`)
+      : null,
+  };
 
   return (
     <>
-      <div className="mb-3 flex justify-end">
+      <TabHead title="VLAN" action={
         <Button variant="fiber" onClick={() => setAdding(true)}>Tambah VLAN</Button>
-      </div>
+      } />
       <TableCard
-        query={q}
+        query={vlanQuery}
         columns={["VLAN", "Nama", "Tipe", "Tag", "Port uplink", "Cakupan", ""]}
         card={(v) => (
           <MobileCard key={v.id}>
@@ -563,14 +575,14 @@ function Interfaces({ oltId }: { oltId: number }) {
 
   return (
     <>
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <p className="min-w-0 text-xs text-muted">
-          Dibaca langsung dari OLT saat tab dibuka, bukan dari database.
-        </p>
+      <TabHead title="Interfaces" action={
         <Button size="sm" className="shrink-0" onClick={() => q.refetch()} disabled={q.isFetching}>
           <ArrowClockwise size={14} /> {q.isFetching ? "Membaca ..." : "Baca ulang"}
         </Button>
-      </div>
+      } />
+      <p className="mb-3 text-xs text-muted">
+        Dibaca langsung dari OLT saat tab dibuka, bukan dari database.
+      </p>
       <TableCard
         query={q}
         columns={["Port", { label: "Media", className: "hidden lg:table-cell" }, { label: "PVID", className: "text-right" }, "Auto nego", "Speed", { label: "Duplex", className: "hidden lg:table-cell" }, "Admin", "Link", ""]}
@@ -580,10 +592,14 @@ function Interfaces({ oltId }: { oltId: number }) {
               <span className="font-mono font-medium">{p.name}</span>
               <StatusBadge status={p.link === "up" ? "online" : "offline"} withLabel />
             </div>
-            <p className="font-mono text-xs text-muted">
-              {p.media ?? "—"} · PVID {p.pvid ?? "—"} · {p.speed ?? "—"} · {p.duplex ?? "—"}
-            </p>
-            <p className="text-xs text-muted">Admin {p.admin_status ?? "—"} · Auto nego {p.auto_nego ?? "—"}</p>
+            <div className="mt-1 grid grid-cols-2 gap-2 text-xs">
+              <p><span className="text-muted">Media</span><br /><span className="font-mono">{p.media ?? "—"}</span></p>
+              <p><span className="text-muted">PVID</span><br /><span className="font-mono">{p.pvid ?? "—"}</span></p>
+              <p><span className="text-muted">Speed</span><br /><span className="font-mono">{p.speed ?? "—"}</span></p>
+              <p><span className="text-muted">Duplex</span><br /><span className="font-mono">{p.duplex ?? "—"}</span></p>
+              <p><span className="text-muted">Admin</span><br />{p.admin_status ?? "—"}</p>
+              <p><span className="text-muted">Auto nego</span><br />{p.auto_nego ?? "—"}</p>
+            </div>
             <Button size="sm" variant="quiet" className="mt-1" onClick={() => setEdit(p)}>Edit</Button>
           </MobileCard>
         )}
@@ -630,6 +646,7 @@ function Konfigurasi({ d }: { d: Detail }) {
   };
   return (
     <>
+      <TabHead title="Konfigurasi" />
       <Panel title="Identitas" className="mb-3">
         <Row label="Host" value={d.host} />
         <Row label="Vendor / model" value={`${d.vendor} ${d.model}`} />
@@ -708,6 +725,11 @@ function DaftarOnu({ oltId }: { oltId: number }) {
   const to = Math.min(page * size, total);
   return (
     <>
+      <TabHead title="Daftar ONU" action={
+        <Link to={`/configured?olt_id=${oltId}`} className="text-sm text-fiber hover:underline">
+          Buka di Configured
+        </Link>
+      } />
       <TableCard
         query={rows}
         columns={["Serial", "Pelanggan", "PON", "Status", "Rx"]}
@@ -814,8 +836,9 @@ export function OltDetail() {
 
       {/* z-20 di bawah header aplikasi z-40. thead tabel sudah tidak sticky
           (putusan user 2026-10-29), jadi bar tab ini tidak mungkin bersaing
-          offset dengan header tabel. */}
-      <div className="sticky top-14 z-20 mb-3 flex gap-1 overflow-x-auto border-b bg-surface" role="tablist">
+          offset dengan header tabel. top-12 = header aplikasi 48px (Tahap 5);
+          bg-surface penuh supaya konten yang lewat di bawah tidak tembus. */}
+      <div className="sticky top-12 z-20 mb-3 flex gap-1 overflow-x-auto border-b bg-surface" role="tablist">
         {tabs.map((t) => (
           <button
             key={t}

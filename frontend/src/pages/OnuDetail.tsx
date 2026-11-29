@@ -84,6 +84,21 @@ const RANGES = [["24h", "24 jam"], ["7d", "7 hari"], ["30d", "30 hari"]] as cons
 const RANGE_TITLE: Record<RangeKey, string> = {
   "24h": "24 jam terakhir", "7d": "7 hari terakhir", "30d": "30 hari terakhir",
 };
+/** Navigasi jangkar Tahap 5 (keputusan #7): 11 section halaman, link ke `#id` section
+ *  yang sama. BUKAN sticky (DECISIONS.md melarang sticky selain header aplikasi). */
+const ANCHORS = [
+  { id: "status", label: "Status" },
+  { id: "identitas", label: "Identitas" },
+  { id: "jaringan", label: "Jaringan" },
+  { id: "diagnostik", label: "Diagnostik" },
+  { id: "trafik", label: "Trafik" },
+  { id: "sinyal", label: "Sinyal" },
+  { id: "profil", label: "Profil" },
+  { id: "port", label: "Port" },
+  { id: "wifi", label: "WiFi" },
+  { id: "layanan", label: "Layanan" },
+  { id: "aksi-onu", label: "Aksi" },
+] as const;
 /** Interval auto-refresh detail ONU dari database saat LIVE aktif. */
 const LIVE_MS = 15_000;
 /** Interval sampel counter trafik saat LIVE aktif (proposal §5: 5 detik, bukan 3). */
@@ -162,9 +177,9 @@ function Section(
   // isi padat di dalam bingkai permukaan. Dipakai blok Profil Kecepatan ke bawah.
   if (card) {
     return (
-      <section id={id} className={`entrance rounded-lg border border-line bg-surface p-4 shadow-xs ${className}`}>
+      <section id={id} className={`entrance scroll-mt-16 rounded-lg border border-line bg-surface p-6 ${className}`}>
         <div className="mb-3 flex items-center justify-between gap-2 border-b border-line pb-2.5">
-          <h2 className="flex items-center gap-2 text-base font-bold text-fiber">
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-ink">
             <TitleIcon title={label} />{label}
           </h2>
           {action ?? (note ? <span className="font-mono text-xs text-muted">{note}</span> : null)}
@@ -174,10 +189,10 @@ function Section(
     );
   }
   return (
-    <section id={id} className={`entrance flex flex-col gap-1 lg:flex-row lg:items-start ${ROW_GAP} ${className}`}>
+    <section id={id} className={`entrance flex scroll-mt-16 flex-col gap-1 lg:flex-row lg:items-start ${ROW_GAP} ${className}`}>
       <div className={`${LABEL_W} lg:shrink-0 lg:text-right`}>
-        {/* Judul fiber jadi jangkar pindai tanpa menambah garis atau panel. */}
-        <h2 className="flex items-center gap-2 text-base font-bold text-fiber">
+        {/* Judul section jadi jangkar pindai tanpa menambah garis atau panel. */}
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-ink">
           <TitleIcon title={label} />{label}
         </h2>
         {note && <p className="font-mono text-xs text-faint">{note}</p>}
@@ -188,16 +203,16 @@ function Section(
 }
 
 /** Blok berjudul bagian atas (Status Perangkat / Identitas / Jaringan & Layanan): kartu
- *  permukaan dengan judul fiber gaya Section, isinya baris label/nilai yang padat.
+ *  permukaan dengan judul gaya Section, isinya baris label/nilai yang padat.
  *  `action` = isi kanan judul (badge status + tombol `Muat ulang` pada blok Status). */
 function Block(
-  { title, action, children, className = "" }:
-  { title: string; action?: React.ReactNode; children: React.ReactNode; className?: string },
+  { title, action, children, className = "", id }:
+  { title: string; action?: React.ReactNode; children: React.ReactNode; className?: string; id?: string },
 ) {
   return (
-    <section className={`entrance rounded-lg border border-line bg-surface p-4 shadow-xs ${className}`}>
+    <section id={id} className={`entrance scroll-mt-16 rounded-lg border border-line bg-surface p-6 ${className}`}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
-        <h2 className="flex items-center gap-2 text-base font-bold text-fiber">
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-ink">
           <TitleIcon title={title} />{title}
         </h2>
         {action}
@@ -210,13 +225,13 @@ function Block(
 /** Baris label/nilai di dalam blok. Bentuknya sama dengan Section (label tebal redup rata
  *  kiri pada kolom 140px, nilai di kanan) supaya kolom label halaman lurus; menumpuk jadi satu
  *  kolom di bawah `lg` seperti acuan. Ikon pensil = satu-satunya titik buka modal: selalu
- *  tampil di mobile (target sentuh 44x44), di desktop baru muncul saat baris di-hover /
- *  difokus (tetap bisa di-tab, `focus-visible`). `aria-label`-nya label baris itu sendiri. */
+ *  terlihat redup (bukan hanya saat hover, supaya affordance edit terbaca di sentuh juga),
+ *  target sentuh 44x44 di mobile. `aria-label`-nya label baris itu sendiri. */
 function DRow(
   { label, value, dot, onEdit }:
   { label: string; value: React.ReactNode; dot?: "up" | "warn" | "down" | "idle"; onEdit?: () => void },
 ) {
-  const shape = `group relative grid w-full lg:grid-cols-[140px_1fr] lg:items-baseline ${ROW_GAP} ${onEdit ? "min-h-[44px] lg:min-h-0" : ""}`;
+  const shape = `relative grid w-full lg:grid-cols-[140px_1fr] lg:items-baseline ${ROW_GAP} ${onEdit ? "min-h-[44px] lg:min-h-0" : ""}`;
   return (
     <div className={shape}>
       <span className={`font-semibold ${ROW_LH} text-muted`}>{label}</span>
@@ -229,7 +244,7 @@ function DRow(
           type="button"
           onClick={onEdit}
           aria-label={label}
-          className="absolute right-0 top-0 bottom-0 flex w-11 items-center justify-center rounded-sm text-faint transition-opacity duration-150 ease-out hover:bg-sunken hover:text-fiber focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-fiber lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+          className="absolute right-0 top-0 bottom-0 flex w-11 items-center justify-center rounded-sm text-faint opacity-60 transition-opacity duration-150 ease-out hover:bg-sunken hover:text-fiber hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-fiber"
         >
           <Pencil size={12} aria-hidden />
         </button>
@@ -491,8 +506,10 @@ function RxChart({ points }: { points: SignalPoint[] }) {
   }
   const dataMin = Math.min(...all);
   const dataMax = Math.max(...all);
-  const min = Math.min(dataMin - 1.5, -27.25);
-  const max = Math.max(dataMax + 1.5, -24.75);
+  // Padding sumbu dilonggarkan (Tahap 5) supaya nilai min/maks legenda tidak
+  // terpotong di tepi saat dBm ekstrem; data, legenda, dan rentang dipertahankan.
+  const min = Math.min(dataMin - 2.5, -27.25);
+  const max = Math.max(dataMax + 2.5, -24.75);
   const span = max - min;
   // Sumbu waktu nyata dari sampled_at: histori mencampur baris perubahan status (Rx
   // lama) dan baris optik 15 menit (Rx segar), jadi indeks seragam menyesatkan.
@@ -512,8 +529,9 @@ function RxChart({ points }: { points: SignalPoint[] }) {
   return (
     <>
     <div className="my-2 flex gap-2.5">
-      {/* Label sumbu Y di luar SVG: SVG non-uniform scale, teks di dalamnya ikut melar. */}
-      <div className="flex h-36 w-8 shrink-0 flex-col justify-between py-1 text-right font-mono text-[10px] text-faint">
+      {/* Label sumbu Y di luar SVG: SVG non-uniform scale, teks di dalamnya ikut melar.
+          Gutter w-10 supaya label 11px ("-27.5") tidak terpotong di tepi. */}
+      <div className="flex h-36 w-10 shrink-0 flex-col justify-between py-1 text-right font-mono text-[11px] text-faint">
         {ticks.map((t, i) => <span key={i}>{t.toFixed(1)}</span>)}
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
@@ -554,7 +572,7 @@ function RxChart({ points }: { points: SignalPoint[] }) {
             );
           })}
         </svg>
-        <p className="mt-1.5 flex justify-between px-1 font-mono text-[10px] text-faint">
+        <p className="mt-1.5 flex justify-between px-1 font-mono text-[11px] text-faint">
           <span>dBm</span><span>{range}</span>
         </p>
       </div>
@@ -658,7 +676,7 @@ function LiveChart({ points }: { points: TrafficPoint[] }) {
     <>
     <div className="flex gap-2">
       {/* Label sumbu Y di luar SVG: SVG-nya non-uniform scale, teks di dalamnya ikut melar. */}
-      <div className="flex h-40 w-12 shrink-0 flex-col justify-between py-0.5 text-right font-mono text-[10px] text-faint">
+      <div className="flex h-40 w-12 shrink-0 flex-col justify-between py-0.5 text-right font-mono text-[11px] text-faint">
         {[...ticks].reverse().map((t, i) => <span key={i}>{axisTick(t)}</span>)}
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
@@ -679,7 +697,7 @@ function LiveChart({ points }: { points: TrafficPoint[] }) {
             </g>
           ))}
         </svg>
-        <p className="mt-1.5 flex justify-between px-1 font-mono text-[10px] text-faint">
+        <p className="mt-1.5 flex justify-between px-1 font-mono text-[11px] text-faint">
           <span>Mbps</span><span>{range}</span>
         </p>
       </div>
@@ -760,8 +778,9 @@ function TrafficHistoryChart({ points }: { points: TrafficHistoryPoint[] }) {
   return (
     <>
     <div className="my-2 flex gap-2.5">
-      {/* Label sumbu Y di luar SVG: SVG-nya non-uniform scale, teks di dalamnya ikut melar. */}
-      <div className="flex h-36 w-8 shrink-0 flex-col justify-between py-1 text-right font-mono text-[10px] text-faint">
+      {/* Label sumbu Y di luar SVG: SVG-nya non-uniform scale, teks di dalamnya ikut melar.
+          Gutter w-10 supaya label 11px tidak terpotong di tepi. */}
+      <div className="flex h-36 w-10 shrink-0 flex-col justify-between py-1 text-right font-mono text-[11px] text-faint">
         {[...ticks].reverse().map((t, i) => <span key={i}>{axisTick(t)}</span>)}
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
@@ -788,7 +807,7 @@ function TrafficHistoryChart({ points }: { points: TrafficHistoryPoint[] }) {
                     className="fill-fiber" vectorEffect="non-scaling-stroke" />
           ))}
         </svg>
-        <p className="mt-1.5 flex justify-between px-1 font-mono text-[10px] text-faint">
+        <p className="mt-1.5 flex justify-between px-1 font-mono text-[11px] text-faint">
           <span>Mbps</span><span>{span}</span>
         </p>
       </div>
@@ -855,12 +874,12 @@ function LiveRow(
 /** Kartu grafik acuan mock (`.graph-item`): kotak berangka 1px, judul tebal kiri + pemilih
  *  rentang kanan, latar permukaan seperti interior grafik. */
 function ChartCard(
-  { title, toggle, children, legend }:
-  { title: string; toggle?: React.ReactNode; children: React.ReactNode; legend?: React.ReactNode },
+  { title, toggle, children, legend, id }:
+  { title: string; toggle?: React.ReactNode; children: React.ReactNode; legend?: React.ReactNode; id?: string },
 ) {
   // De-nesting: kartu grafik tanpa border sendiri di dalam section berborder.
   return (
-    <div className="min-w-0 rounded-lg bg-sunken/20 p-4">
+    <div id={id} className="min-w-0 scroll-mt-16 rounded-lg bg-sunken/20 p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-bold text-ink">{title}</h3>
         {toggle}
@@ -895,7 +914,7 @@ function RangeToggle(
         <button key={v} type="button" role="tab" aria-selected={value === v}
           onClick={() => onChange(v)}
           className={`min-h-11 rounded-sm px-2 py-0.5 text-xs lg:min-h-0 ${value === v
-            ? "bg-surface font-semibold text-fiber shadow-xs"
+            ? "bg-surface font-semibold text-fiber"
             : "font-medium text-muted hover:text-ink"}`}>
           {label}
         </button>
@@ -1002,7 +1021,7 @@ function attachedVlanNumbers(d: DetailWithVlans): number[] {
 type DiagView = "status" | "running" | "software";
 
 const DIAG_LABEL: Record<DiagView, string> = {
-  status: "Get status",
+  status: "Status",
   running: "Show running-config",
   software: "SW info",
 };
@@ -1420,6 +1439,15 @@ export function OnuDetail() {
         <span className="font-mono text-xs text-muted">{onuIf}</span>
       </div>
 
+      {/* Navigasi jangkar (keputusan #7, Tahap 5): 11 section halaman, tanpa menambah
+          konten. BUKAN sticky. scroll-mt-16 di tiap section supaya judul tidak
+          tertutup header aplikasi 48px saat jangkar dilompat. */}
+      <nav aria-label="Bagian halaman" className="entrance flex flex-wrap gap-x-3 gap-y-1 rounded-lg border border-line/60 bg-surface px-3 py-2">
+        {ANCHORS.map((a) => (
+          <a key={a.id} href={`#${a.id}`} className="text-sm text-fiber hover:underline">{a.label}</a>
+        ))}
+      </nav>
+
       {/* 1. BAGIAN ATAS mengikuti mock: blok `Status Perangkat` full-width (kartu `Level
           Sinyal Rx` dua kolom + kartu telemetri 6 baris), lalu dua blok bersebelahan
           `Identitas` | `Jaringan & Layanan` (masing-masing `lg:col-span-6` pada grid 12
@@ -1427,6 +1455,7 @@ export function OnuDetail() {
           identitas) atau "—" redup. */}
       <Block
         title="Status Perangkat"
+        id="status"
         action={
           <div className="flex flex-wrap items-center gap-2">
             {live && (
@@ -1475,7 +1504,7 @@ export function OnuDetail() {
       </Block>
 
       <div className="entrance grid gap-3 lg:grid-cols-12 lg:items-start">
-        <Block title="Identitas" className="lg:col-span-6"
+        <Block title="Identitas" id="identitas" className="lg:col-span-6"
                action={<span className="font-mono text-xs text-faint">ID: {d.id}</span>}>
           <div className="flex flex-col gap-1">
             <DRow label="OLT" value={
@@ -1507,11 +1536,9 @@ export function OnuDetail() {
                 ? `${d.splitter_name}${d.splitter_port ? ` · port ${d.splitter_port}` : ""}`
                 : fromMasterOrDescription(null, meta?.splitter)
             } />
-            {/* Sektor belum ada kolomnya di master data Nexfiber: baris tetap ada supaya
-                urutan acuan utuh, nilainya `None` karena memang tidak ada datanya.
-                Tanpa pensil: pensil menyiratkan sektor bisa disunting padahal modal
-                yang terbuka tidak punya field sektor. */}
-            <DRow label="Sektor" value={NONE} />
+            {/* Baris Sektor disembunyikan (keputusan #8, Tahap 5): nilainya selalu
+                None karena belum ada kolomnya di master data Nexfiber, bukan
+                penghilangan informasi. */}
             <DRow label="ID eksternal" value={orNone(d.external_id)}
                   onEdit={() => setModal({ kind: "external-id" })} />
             <DRow label="Tanggal otorisasi" value={
@@ -1539,7 +1566,7 @@ export function OnuDetail() {
           </div>
         </Block>
 
-        <Block title="Jaringan & Layanan" className="lg:col-span-6">
+        <Block title="Jaringan & Layanan" id="jaringan" className="lg:col-span-6">
           <div className="flex flex-col gap-1">
             {/* Panel Port Fisik (mock) = versi padat OnuRearPanel: PON menyala, LAN1..N,
                 Reset, Power + chip "1 PON · N LAN". Hanya bila katalog ONU Types tahu
@@ -1632,13 +1659,13 @@ export function OnuDetail() {
       </div>
 
       {/* 2. `Diagnostik` gaya mock pemilik: judul + sub "Operasi & status live" di kolom
-          140px kiri, tombol operasi hijau mengisi baris, TR-069 mati + LIVE! di ujung kanan.
+          140px kiri, tombol operasi hijau mengisi baris, TR-069 mati + LIVE di ujung kanan.
           Logika/handler diagnostik TIDAK diubah — tetap lewat job CLI backend, dan
           running-config tetap manager-only. */}
-      <section className="entrance rounded-lg border border-line bg-surface p-4 shadow-xs">
+      <section id="diagnostik" className="entrance scroll-mt-16 rounded-lg border border-line bg-surface p-6">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="lg:w-[140px] lg:shrink-0">
-            <h2 className="flex items-center gap-1.5 text-base font-bold text-fiber"><TitleIcon title="Diagnostik" />Diagnostik</h2>
+            <h2 className="flex items-center gap-1.5 text-lg font-semibold text-ink"><TitleIcon title="Diagnostik" />Diagnostik</h2>
             <p className="mt-0.5 text-xs text-faint">Operasi & status live</p>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 grow">
@@ -1679,7 +1706,7 @@ export function OnuDetail() {
                         variant="secondary" aria-pressed={live}
                         onClick={() => setLive(!live)}>
                   <Gear size={13} aria-hidden />
-                  LIVE!
+                  LIVE
                 </Button>
               </div>
             </div>
@@ -1707,7 +1734,7 @@ export function OnuDetail() {
                 </div>
                 <div className="mt-1.5 flex flex-col">
                   {/* out_octets = KELUAR dari ONU = upload pelanggan (schemas/onu_traffic.py). */}
-                  <LiveRow dir="up" label="U Speed" color="text-ink"
+                  <LiveRow dir="up" label="Kecepatan upload" color="text-ink"
                            speed={latest?.outMbps ?? null} max={liveMax?.out ?? null} />
                   <LiveRow dir="down" label="D Speed" color="text-fiber"
                            speed={latest?.inMbps ?? null} max={liveMax?.in ?? null} />
@@ -1737,9 +1764,9 @@ export function OnuDetail() {
       {/* 3. `Trafik & Histori Sinyal` gaya mock: judul + "Rentang ..." di kanan, dua kartu
           grafik sejajar lg:grid-cols-2 (menumpuk di bawah lg). Sumber data tetap endpoint
           histori/sinyal yang ada; grafik hanya menggambar sampel yang benar-benar tersimpan. */}
-      <section className="entrance rounded-lg border border-line bg-surface p-4 shadow-xs">
+      <section id="trafik" className="entrance scroll-mt-16 rounded-lg border border-line bg-surface p-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
-          <h2 className="flex items-center gap-2 text-base font-bold text-fiber"><TitleIcon title="Trafik & Histori Sinyal" />Trafik & Histori Sinyal</h2>
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-ink"><TitleIcon title="Trafik & Histori Sinyal" />Trafik & Histori Sinyal</h2>
           <span className="font-mono text-xs text-muted">Trafik {RANGE_TITLE[range]} · Sinyal {RANGE_TITLE[srange]}</span>
         </div>
         <div className="stagger grid gap-3 lg:grid-cols-2">
@@ -1767,7 +1794,7 @@ export function OnuDetail() {
               <TrafficHistoryChart points={trafficHistory.data ?? []} />
             )}
           </ChartCard>
-          <ChartCard title={`Sinyal ${RANGE_TITLE[srange]}`}
+          <ChartCard title={`Sinyal ${RANGE_TITLE[srange]}`} id="sinyal"
             toggle={<RangeToggle value={srange} onChange={pickRange("srange", setSrange)} aria="Rentang histori sinyal" />}
             legend={
               <>
@@ -1794,7 +1821,7 @@ export function OnuDetail() {
 
       {/* 5. SPEED PROFILE (mock pemilik): 3 kolom, nama profil mono hijau + nama asli
           perangkat kecil abu dalam kurung. */}
-      <Section label="Profil Kecepatan" note="Rate-limit QoS" card>
+      <Section label="Profil Kecepatan" note="Rate-limit QoS" card id="profil">
         <div className="mb-2 hidden overflow-x-auto md:block">
           <table className="tbl tbl--fixed">
             <thead>
@@ -1844,7 +1871,7 @@ export function OnuDetail() {
 
       {/* 6. Port Ethernet + WiFi susun atas-bawah (permintaan user 2026-10-29, bukan sejajar). */}
       <div className="grid items-start gap-3">
-        <Section label="Port Ethernet" note={specs ? specs.name : undefined} card>
+        <Section label="Port Ethernet" note={specs ? specs.name : undefined} card id="port">
         {specs && specs.eth_ports > 0 ? (
           <>
             <div className="mb-2 hidden overflow-x-auto md:block">
@@ -1910,7 +1937,7 @@ export function OnuDetail() {
         )}
       </Section>
 
-      <Section label="WiFi (WLAN)" note={specs ? `${specs.wifi_ssids} SSID` : undefined} card>
+      <Section label="WiFi (WLAN)" note={specs ? `${specs.wifi_ssids} SSID` : undefined} card id="wifi">
         {specs && specs.wifi_ssids > 0 ? (
           <>
             <div className="mb-2 hidden overflow-x-auto md:block">
@@ -1975,7 +2002,7 @@ export function OnuDetail() {
       {/* 7. Layanan Tambahan (mock pemilik): VoIP/CATV hanya nilai nyata dari katalog ONU
           Types; yang tidak didukung tipe ONUnya ditulis miring redup, yang backend-nya
           belum ada diberi lencana "Segera", tidak dikarang. */}
-      <Section label="Layanan Tambahan" card>
+      <Section label="Layanan Tambahan" card id="layanan">
         <div className="flex flex-col">
           <DRow label="Layanan VoIP" value={
             specs
@@ -2019,11 +2046,11 @@ export function OnuDetail() {
             </div>
             <div className="flex flex-wrap items-center gap-2 border-t border-line/60 pt-2"
                  aria-label="Aksi operasional">
-              <Button className="min-h-11 grow sm:grow-0" size="sm" variant="secondary"
+              <Button className="min-h-11 grow sm:grow-0" size="sm" variant="primary"
                       onClick={() => setModal({ kind: "reboot" })}>
                 Reboot
               </Button>
-              <Button className="min-h-11 grow sm:grow-0" size="sm" variant="secondary"
+              <Button className="min-h-11 grow sm:grow-0" size="sm" variant="primary"
                       onClick={() => setModal({ kind: "resync-config" })}>
                 Resync config
               </Button>
@@ -2075,11 +2102,11 @@ export function OnuDetail() {
           anchor ke section Aksi penuh. Aksi destruktif TIDAK PERNAH di bar ini.
           Desktop tidak berubah (bar md:hidden). */}
       <div className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-2 border-t bg-surface px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:hidden">
-        <Button className="grow" size="sm" variant="secondary"
+        <Button className="grow" size="sm" variant="primary"
                 onClick={() => setModal({ kind: "reboot" })}>
           Reboot
         </Button>
-        <Button className="grow" size="sm" variant="secondary"
+        <Button className="grow" size="sm" variant="primary"
                 onClick={() => setModal({ kind: "resync-config" })}>
           Resync config
         </Button>
