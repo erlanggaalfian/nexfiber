@@ -1884,6 +1884,17 @@ dihitung sekali, sumbu dibulatkan, tanpa nol palsu, QA screenshot 3 lebar.
 di 1024px harus diuji (tabel OLT sempit). Mitigasi: breakpoint 1024px
 kembali ke satu kolom; blok v3 yang dihapus tidak dihidupkan kembali.
 
+**Status: SELESAI 2026-11-29 (commit Tahap 3).** Build lulus 9,43 dtk, check
+lulus, index.js 572.962 byte, total dist 1.053.825 byte. Judul + baris meta
+14px selalu terlihat (lipat judul mobile dihapus); strip satu wadah terbagi
+satu penanda garis atas 2px, KPI bobot 400; baris sinyal mini-bar 48px +
+hit-area 44px; OLT 2/3 + Aktivitas 1/3; header "CPU % / RAM % / Suhu °C";
+baris tabel tanpa onClick (Link sel nama, tutup follow-up P1); token
+--teal-glow dihapus (penanda berubah kini tint bg-sunken); shadow-xs
+Dashboard bersih. Catatan: kalimat "Dot LOS memakai --st-down" di DESIGN
+§12.2 tampak basi (tidak ada dot LOS di kode), belum diubah; QA screenshot
+3 lebar masih butuh browser nyata.
+
 ### Tahap 4 — Halaman daftar: Unconfigured, Configured, Logs (§2.2–§2.3, §2.7)
 
 Pola list `table-filter-bar`: judul 18–24px + aksi kanan; toolbar cari kiri

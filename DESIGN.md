@@ -110,7 +110,6 @@ dipertahankan supaya komponen tidak berubah; yang berubah nilainya.
 | Token | Hex | Pakai |
 |---|---|---|
 | `--amber` | `#B4540A` | Tombol aksi berbahaya yang langsung terlihat (Reboot, Resync config, Disable/Nonaktifkan, Pindah, Restore factory, Hapus), penanda baris terpilih. Alasan: satu-satunya warna yang berarti "tindakan ini langsung terlihat berbahaya bagi layanan atau perangkat"; "Simpan", "Otorisasi", dan "Terapkan" memakai fiber (resolusi #1 redesign simple-modern, 2026-11-29; pemilik sudah memilih fiber untuk ConfirmShell, commit 3fc5a55). Dilarang muncul di ikon, link, atau latar dekoratif. Teks putih di atasnya 4.98:1 (AA lolos); karena itu label tombol primer minimum 13px/600. Teks di atas amber wajib memakai token `--on-amber`, bukan `text-white` mentah (di dark mode amber jauh lebih terang, putih di atasnya gagal AA). Pengecualian Dashboard saja: sel urgent memakai aksen atas 2px token status (termasuk amber untuk Unconfigured sebagai "perlu tindakan", bukan kegagalan). Aturan tegas (diperbarui 2026-11-29, resolusi #1): amber HANYA untuk aksi berbahaya yang langsung terlihat (Reboot, Resync, Disable, Pindah, Restore factory, Hapus) dan penanda "perlu tindakan" (badge Unconfigured, counter) — dilarang untuk ikon, link, grafik, legend, marker dekoratif, teks peringatan UI (memakai `--st-warn`), atau badge informatif. |
-| `--teal-glow` | `#1D8A74` | **Baru.** Satu-satunya tambahan ekspresif: ring tipis 1px di kartu metric Dashboard saat hover (depth, §2.1), dan highlight garis atas 2px pada kartu yang baru menerima data real-time (sekali, hilang 2s). Tidak pernah dipakai di teks atau ikon (hanya border/ring tipis) agar tidak bersaing dengan `--fiber`/`--amber` sebagai bahasa aksi. Pemakaian di `.hover-lift` dihapus Tahap 1 (diganti tint latar); sisa pemakaian di Dashboard diputuskan Tahap 3. |
 
 ### Status (bahasa data, bukan palet dekorasi)
 
@@ -155,7 +154,6 @@ Dark bukan default, tapi wajib ada dan wajib berfungsi penuh (R-21, R-34). Alasa
 | `--text-faint` | `#8e8b82` |
 | `--fiber` | `#4FB79B` |
 | `--amber` | `#E08A3C` |
-| `--teal-glow` | `#3FD1B0` |
 | `--chart-blue` | `#6ea8dd` (6.8:1 di `--bg-surface` gelap) |
 | `--st-up` | `#56B870` |
 | `--st-warn` | `#D9A33A` |
@@ -174,7 +172,7 @@ Toggle: `Sistem / Terang / Gelap`, tersimpan per browser (localStorage), bukan p
 
 ### Larangan palet
 
-Tanpa gradien sebagai warna primer, tanpa latar radial, tanpa background grid/blueprint, tanpa glow menyebar (box-shadow blur besar berwarna). Alasan: tidak ada hierarki yang dilayani; di layar penuh angka, efek itu hanya menambah noise. Pengecualian tunggal (§2.1, `--teal-glow`): ring/garis tipis 1–2px saat hover/update data — ini sinyal state, bukan dekorasi, dan dibatasi ukurannya persis supaya tidak menjadi glow.
+Tanpa gradien sebagai warna primer, tanpa latar radial, tanpa background grid/blueprint, tanpa glow menyebar (box-shadow blur besar berwarna). Alasan: tidak ada hierarki yang dilayani; di layar penuh angka, efek itu hanya menambah noise. Penanda nilai yang baru berubah di Dashboard memakai satu langkah nada latar (`bg-sunken`, sekali, hilang 2s), bukan warna atau garis baru (diputuskan Tahap 3; token `--teal-glow` dihapus).
 
 ## 4. Tipografi
 
@@ -469,8 +467,8 @@ Kualitas sinyal   Critical 14 ▮  Weak 52 ▮  Fair 310 ▮  Good 4.436 ▮    
 - Sparkline ONU online 24 jam per OLT ditunda (PRD §3.4.2).
 - Contoh angka di wireframe hanya ilustrasi ukuran; build memakai data nyata atau sel kosong.
 - Mobile: strip jadi grid 2×2, baris sinyal jadi 2×2, tabel OLT jadi kartu (Nama, SNMP, ONU on/total), aktivitas 5 baris.
-- **Motion (§2.1)**: keempat sel strip muncul dengan `motion-entrance` + `motion-stagger` (urutan kiri→kanan, total ≤250ms) hanya saat halaman pertama dimuat, bukan tiap auto-refresh. Setiap sel `shadow-hover-lift` saat `:hover`/`:focus-visible`. Saat auto-refresh (60s) mengubah angka, sel yang berubah dapat garis atas 2px `--teal-glow` sekali, hilang 2s — bukan animasi angka berganti (hindari layout thrash).
-- **Triase**: sel urgent di strip/sinyal memakai garis atas 2px token status; sel netral tidak memakai aksen. Sel metrik urgent ("ONU Tidak Online", "Unconfigured") memakai tint latar sangat tipis (`bg-down/5`, `bg-amber/5`) **hanya saat nilainya > 0** — saat 0 sel tetap netral. Baris "Kualitas sinyal" adalah satu baris readout (bukan kartu): label + segmen klikabel berisi label, angka mono, dan mini-bar proporsional berwarna bucket; segmen yang berubah di auto-refresh ditandai titik `--teal-glow` 2 detik. Dot LOS memakai `--st-down` (bukan idle), dan tiap sel sinyal memakai subline "dari {total}".
+- **Motion (§2.1)**: keempat sel strip muncul dengan `motion-entrance` + `motion-stagger` (urutan kiri→kanan, total ≤250ms) hanya saat halaman pertama dimuat, bukan tiap auto-refresh. Setiap sel `shadow-hover-lift` saat `:hover`/`:focus-visible`. Saat auto-refresh (60s) mengubah angka, sel yang berubah mendapat tint latar (`bg-sunken`) sekali, hilang 2s, bukan animasi angka berganti (hindari layout thrash).
+- **Triase**: sel urgent di strip/sinyal memakai garis atas 2px token status; sel netral tidak memakai aksen. Tint latar dan dot pada sel urgent dihapus Tahap 3 (satu penanda saja). Baris "Kualitas sinyal" adalah satu baris readout (bukan kartu): label + segmen klikabel berisi label, angka mono, dan mini-bar proporsional berwarna bucket; segmen yang berubah di auto-refresh ditandai tint latar (`bg-sunken`) 2 detik. Dot LOS memakai `--st-down` (bukan idle), dan tiap sel sinyal memakai subline "dari {total}".
 - **Tabel OLT**: baris bisa diklik penuh ke Detail OLT; kolom ONU memakai bar 48×4 seperti UsageBar; urutan: OLT tidak online dulu, lalu rasio ONU online terendah. Kartu mobile OLT memakai pola `MobileCard` (press) dan jadi link penuh, tetap 3 baris.
 - **Header**: Aktivitas memakai "Lihat semua" ke Logs; baris judul menampilkan waktu poll OLT terakhir (`last_poll_at`), bukan hanya waktu refresh halaman.
 
@@ -633,8 +631,7 @@ Sejak bahasa tabel berbasis pembatas 2026-10-29 (§8): bukan lagi kartu berkotak
 ## 15. Adopsi Base Design System vibekoding (2026-10-31)
 
 Diadopsi **pola, kontrak interaksi, dan skala peran** — bukan nilai hex warna. Warna tetap 100%
-palet Nexfiber §3 (instruksi user). Pemetaan peran: primary → `--fiber`, aksen → `--teal-glow`
-(hanya ring/garis 1–2px), aksi komit → `--amber`, status → `--st-*`, latar/teks/border → token netral.
+palet Nexfiber §3 (instruksi user). Pemetaan peran: primary → `--fiber`, aksi komit → `--amber`, status → `--st-*`, latar/teks/border → token netral. (Aksen ekspresif `--teal-glow` dari pemetaan lama dihapus Tahap 3; penanda nilai berubah kini memakai tint latar.)
 Skala primer 50–900 vibekoding tidak diwajibkan; token peran tunggal yang sudah teruji kontras cukup.
 
 Pola yang diadopsi (komponen di `frontend/src/components/ui/`, pola di halaman):

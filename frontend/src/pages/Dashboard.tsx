@@ -1,8 +1,8 @@
-import { ArrowClockwise, CaretDown } from "@phosphor-icons/react";
+import { ArrowClockwise } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 import { ErrorState, PageTitle, RX_BUCKETS, StatusBadge, fmtAgo, fmtTime, nf, type RxBucket } from "../components/data";
 import { Button } from "../components/ui/button";
 import { api, type Dashboard as Dash, type OltRow } from "../lib/api";
@@ -11,49 +11,37 @@ import { LOG_CATEGORIES } from "./Logs";
 
 const sum = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + b, 0);
 
-/** Aksen atas 2px (h-0.5) hanya untuk sel urgent; `changed` = garis atas 2px
- *  --teal-glow sekali saat nilainya berubah di auto-refresh, lalu hilang (timer di
- *  Dashboard, bukan loop). --teal-glow tidak punya utilitas Tailwind (tidak ada
- *  --color-teal-glow di @theme), jadi warnanya lewat var() inline, bukan kelas. */
-function Cell({ label, value, sub, to, accent, dot, changed, tint }: {
+/** Satu sel strip: label + angka KPI 28px bobot 400 (text-metric) + sub-teks.
+ *  Satu-satunya penanda urgent adalah garis atas 2px token status (`accent`).
+ *  Sel yang nilainya berubah di auto-refresh mendapat tint latar (`bg-sunken`)
+ *  sekali, hilang 2s (timer di Dashboard, bukan loop), bukan garis atau warna
+ *  baru: arah framed-sheet hanya mengenal langkah nada sebagai sinyal. */
+function Cell({ label, value, sub, to, accent, changed }: {
   label: string; value: number; sub?: ReactNode; to?: string;
-  accent?: string; dot?: string; changed?: boolean;
-  /** Latar tipis untuk sel urgent — hanya aktif bila value > 0, supaya mata
-   *  tertarik ke angka yang butuh tindakan; saat 0 sel tetap netral. */
-  tint?: string;
+  accent?: string; changed?: boolean;
 }) {
-  // Strip pertama yang dirender yang menempel ke tepi atas sel (padding ditarik
-  // balik dengan margin negatif); strip kedua menempel tepat di bawahnya.
-  const strips = (
-    <>
-      {changed && (
-        <span aria-hidden className="-mx-3 -mt-3 mb-0 block h-0.5 lg:-mx-4 lg:-mt-4"
-              style={{ backgroundColor: "var(--teal-glow)" }} />
-      )}
-      {accent && (
-        <span aria-hidden
-              className={`-mx-3 block h-0.5 lg:-mx-4 ${changed ? "" : "-mt-3 lg:-mt-4"} ${accent}`} />
-      )}
-    </>
+  // Garis atas menempel ke tepi atas sel (padding ditarik balik dengan margin
+  // negatif); ujung membulat supaya tidak keluar dari sudut rounded sel.
+  const strip = accent && (
+    <span aria-hidden
+          className={`-mx-3 -mt-3 block h-0.5 rounded-full lg:-mx-4 ${accent}`} />
   );
-  const bg = tint && value > 0 ? tint : "bg-surface";
+  // Tint latar saat berubah; sel tanpa `to` pun ikut mendapat tint yang sama.
+  const bg = changed ? "bg-sunken" : "";
   const inner = (
     <>
-      {strips}
-      <p className="flex items-center gap-1.5 text-xs text-muted">
-        {dot && <span className={`size-1.5 shrink-0 ${dot}`} aria-hidden />}
-        {label}
-      </p>
-      <p className="font-mono text-metric font-semibold tabular-nums">{nf.format(value)}</p>
+      {strip}
+      <p className="text-xs text-muted">{label}</p>
+      <p className="font-mono text-metric font-normal tabular-nums">{nf.format(value)}</p>
       <p className="min-h-4 text-xs text-muted">{sub}</p>
     </>
   );
   // Tanpa `to` = bukan link (dipakai kartu OLT Aktif untuk role user, yang
   // tidak boleh membuka /settings/olts). Sebelumnya kartu itu selalu link ke
   // halaman yang ditolak role user.
-  if (!to) return <div className={`block ${bg} p-3 lg:p-4`}>{inner}</div>;
+  if (!to) return <div className={`block rounded-md ${bg} p-3 lg:p-4`}>{inner}</div>;
   return (
-    <Link to={to} className={`hover-lift block ${bg} p-3 hover:bg-sunken lg:p-4`}>
+    <Link to={to} className={`hover-lift block rounded-md ${bg} p-3 hover:bg-sunken lg:p-4`}>
       {inner}
     </Link>
   );
@@ -70,8 +58,9 @@ function Strip({ d, isManager, changed }: { d: Dash; isManager: boolean; changed
   const notOnlineQuery = ["offline", "los", "dying_gasp", "power_off", "unknown"]
     .map((s) => `status=${s}`).join("&");
   return (
-    // gap-px over bg-line draws the 1px dividers for both 4x1 and 2x2.
-    <div className="stagger grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line/60 bg-line lg:grid-cols-4">
+    // Satu wadah terbagi: keempat sel dipisah jarak (gap), bukan garis penuh
+    // (dulu gap-px di atas bg-line menggambar garis 1px antar sel).
+    <div className="stagger grid grid-cols-2 gap-2 rounded-lg border border-line/60 bg-surface p-2 lg:grid-cols-4 lg:gap-3 lg:p-3">
       {/* olt_by_status dihitung dari OLT aktif saja, sedangkan tabel OLT di bawah
           menampilkan semua OLT non-terhapus — labelnya dibuat jujur, bukan "Total". */}
       <Cell label="OLT Aktif" value={sum(d.olt_by_status)} sub={`${nf.format(d.olt_by_status.online ?? 0)} terhubung`} to={isManager ? "/settings/olts" : undefined} changed={changed.has("olt")} />
@@ -81,10 +70,10 @@ function Strip({ d, isManager, changed }: { d: Dash; isManager: boolean; changed
         value={notOnline}
         sub={`LOS ${nf.format(onu.los ?? 0)} · DG ${nf.format(onu.dying_gasp ?? 0)}`}
         to={`/configured?${notOnlineQuery}`}
-        accent="bg-down" dot="bg-down" tint="bg-down/5" changed={changed.has("notOnline")}
+        accent="bg-down" changed={changed.has("notOnline")}
       />
       <Cell label="Unconfigured" value={d.unconfigured} to="/unconfigured"
-            accent="bg-amber" dot="bg-amber" tint="bg-amber/5" changed={changed.has("unconfigured")} />
+            accent="bg-amber" changed={changed.has("unconfigured")} />
     </div>
   );
 }
@@ -92,8 +81,10 @@ function Strip({ d, isManager, changed }: { d: Dash; isManager: boolean; changed
 /** Baris sinyal (PRD 3.4.2 c3, DESIGN §12.2): SATU BARIS, bukan kartu — label
  *  "Kualitas sinyal" + segmen klikabel (label + angka + mini-bar proporsional).
  *  Memakai RX_BUCKETS (sama dengan SignalBar di Configured) supaya label+warna
- *  tak pernah menyimpang. Titik teal-glow kecil menandai segmen yang berubah
- *  di auto-refresh (2 detik, timer di Dashboard — sama seperti strip). */
+ *  tak pernah menyimpang. Mini-bar lebar 48px (w-12), sama seperti motif signal
+ *  bar §8. Segmen yang berubah di auto-refresh mendapat tint latar 2 detik
+ *  (timer di Dashboard, sama seperti strip). Hit-area segmen 44px (min-h-11);
+ *  tampilan bar tetap 48x4px. */
 function SignalRow({ onu_by_signal, changed }: { onu_by_signal: Record<string, number>; changed: ReadonlySet<string> }) {
   const los = onu_by_signal.los ?? 0;
   // Total = semua bucket + LOS (dihitung eksplisit, bukan sum() atas record, supaya
@@ -104,14 +95,10 @@ function SignalRow({ onu_by_signal, changed }: { onu_by_signal: Record<string, n
     const pct = total > 0 ? Math.min(value / total, 1) * 100 : 0;
     return (
       <Link key={key} to={to} aria-label={`Sinyal ${label}: ${nf.format(value)} ONU`}
-            className="flex items-center gap-2 rounded-md px-2.5 py-1.5 hover:bg-sunken">
-        {changed.has(key) && (
-          <span aria-hidden className="size-1.5 shrink-0 rounded-full"
-                style={{ backgroundColor: "var(--teal-glow)" }} />
-        )}
+            className={`flex min-h-11 items-center gap-2 rounded-md px-2.5 py-1.5 hover:bg-sunken ${changed.has(key) ? "bg-sunken" : ""}`}>
         <span className="text-xs text-muted">{label}</span>
         <span className="font-mono text-sm font-semibold tabular-nums">{nf.format(value)}</span>
-        <span className="flex h-1 w-10 bg-sunken" aria-hidden>
+        <span className="flex h-1 w-12 bg-sunken" aria-hidden>
           <span className={`h-1 transition-[width] duration-300 ease-out motion-reduce:transition-none ${color}`}
                 style={{ width: `${pct}%` }} />
         </span>
@@ -155,7 +142,6 @@ function OnuRatioBar({ online, count }: { online: number; count: number }) {
 }
 
 function OltTable({ olts }: { olts: OltRow[] }) {
-  const navigate = useNavigate();
   if (olts.length === 0) return <p className="p-4 text-muted">Belum ada OLT terdaftar.</p>;
   // Urutan: OLT tidak online dulu, lalu rasio ONU online terendah. OLT tanpa ONU
   // (count 0) dianggap rasio 1 supaya tidak tampil sebagai yang terburuk.
@@ -191,18 +177,20 @@ function OltTable({ olts }: { olts: OltRow[] }) {
           <tr>
             {[
               { label: "OLT" }, { label: "Status" }, { label: "ONU" },
-              { label: "CPU", className: "text-right" },
-              { label: "RAM", className: "text-right" },
-              { label: "Suhu", className: "text-right" },
+              { label: "CPU %", className: "text-right" },
+              { label: "RAM %", className: "text-right" },
+              { label: "Suhu °C", className: "text-right" },
             ].map((c) => (
               <th key={c.label} className={c.className ?? ""}>{c.label}</th>
             ))}
           </tr>
         </thead>
         <tbody>
+          {/* Satu jalur navigasi: link di sel nama (bisa difokuskan keyboard).
+              Dulu <tr onClick> + <Link> bersarang = dua jalur ke tujuan sama,
+              baris tidak bisa difokuskan keyboard. */}
           {sorted.map((o) => (
-            <tr key={o.id} onClick={() => navigate(`/olt/${o.id}`)}
-                className="cursor-pointer">
+            <tr key={o.id}>
               <td><Link to={`/olt/${o.id}`} className="block max-w-60 truncate font-semibold hover:underline" title={o.name}>{o.name}</Link></td>
               <td><StatusBadge status={o.status} withLabel /></td>
               <td><OnuRatioBar online={o.onu_online} count={o.onu_count} /></td>
@@ -252,9 +240,9 @@ function DashboardSkeleton() {
   return (
     <div className="flex flex-col gap-4" aria-busy>
       <p className="text-muted">Menarik data dari OLT …</p>
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line/60 bg-line lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 rounded-lg border border-line/60 bg-surface p-2 lg:grid-cols-4 lg:gap-3 lg:p-3">
         {Array.from({ length: 4 }, (_, i) => (
-          <div key={i} className="bg-surface p-3 lg:p-4">
+          <div key={i} className="rounded-md p-3 lg:p-4">
             <div className="h-4 bg-sunken" />
             <div className="mt-2 h-7 bg-sunken" />
             <div className="mt-1 h-4 bg-sunken" />
@@ -300,12 +288,8 @@ export function Dashboard() {
   // lalu dibersihkan (timer, bukan loop). Muat pertama tidak ditandai (prev null).
   const prevRef = useRef<Record<string, number> | null>(null);
   const [changed, setChanged] = useState<ReadonlySet<string>>(new Set());
-  /* Judul diketuk di mobile (adopsi vibekoding §3.5): info "Diperbarui …" /
-   * "Poll OLT terakhir …" disembunyikan di <768px dan muncul saat judul
-   * diketuk. Desktop tidak berubah. */
-  const [infoOpen, setInfoOpen] = useState(false);
   // Ditarik ke variabel supaya teks yang sama tidak ditulis dua kali (DRY):
-  // dipakai di baris judul desktop dan di panel lipat mobile.
+  // dipakai di baris meta di bawah judul.
   const updatedLabel = q.dataUpdatedAt ? fmtTime(new Date(q.dataUpdatedAt).toISOString()) : "—";
   const pollLabel = q.data?.last_poll_at ? fmtTime(q.data.last_poll_at) : "—";
   // OLT yang status poll terakhirnya bukan online — untuk banner "sebagian gagal"
@@ -326,40 +310,15 @@ export function Dashboard() {
   return (
     <>
       <PageTitle title="Dashboard">
-        {/* max-md:hidden: di mobile info ini pindah ke panel lipat di bawah judul
-            (collapsed-first), bukan hilang — desktop tidak berubah. */}
-        <span className="text-xs text-muted max-md:hidden">Diperbarui {updatedLabel}</span>
-        <span className="text-xs text-muted max-md:hidden">Poll OLT terakhir {pollLabel}</span>
         <Button onClick={() => q.refetch()} disabled={q.isFetching}>
           <ArrowClockwise size={16} /> Refresh
         </Button>
       </PageTitle>
-      {/* Mobile (<768px) saja: ketuk judul men-toggle baris info. Bukan <h1>
-          kedua — h1 PageTitle sudah sr-only di bawah lg, jadi ini <button>
-          teks biasa + chevron. Strip metrik, tabel OLT, dan activity feed di
-          bawahnya tidak disentuh. */}
-      <div className="mb-2 md:hidden">
-        <button
-          type="button"
-          onClick={() => setInfoOpen((v) => !v)}
-          aria-expanded={infoOpen}
-          aria-label="Dashboard — info pembaruan"
-          className="flex min-h-12 w-full items-center justify-between gap-2 text-left"
-        >
-          <span className="text-xl font-semibold">Dashboard</span>
-          <CaretDown
-            size={16}
-            aria-hidden
-            className={`shrink-0 text-muted transition-transform duration-100 ease-out motion-reduce:transition-none ${infoOpen ? "rotate-180" : ""}`}
-          />
-        </button>
-        {infoOpen && (
-          <div className="space-y-0.5 pb-1 text-xs text-muted">
-            <p>Diperbarui {updatedLabel}</p>
-            <p>Poll OLT terakhir {pollLabel}</p>
-          </div>
-        )}
-      </div>
+      {/* Baris meta 14px, selalu terlihat di semua lebar di bawah judul
+          (dulu: disembunyikan di <768px di balik judul yang diketuk). */}
+      <p className="mb-3 text-base text-muted">
+        Diperbarui {updatedLabel} · Poll OLT terakhir {pollLabel}
+      </p>
       {q.isPending ? (
         <DashboardSkeleton />
       ) : q.isError ? (
@@ -379,17 +338,21 @@ export function Dashboard() {
               <p className="mt-0.5 text-xs text-muted">{oltsGagal.map((o) => o.name).join(" · ")}</p>
             </div>
           )}
-          <section className="entrance overflow-hidden rounded-lg border border-line bg-surface shadow-xs">
-            <h2 className="border-b border-line-strong bg-sunken px-6 py-4 text-xs font-semibold uppercase tracking-wider text-muted">OLT</h2>
-            <OltTable olts={q.data.olts} />
-          </section>
-          <section className="entrance rounded-lg border border-line/60 bg-surface shadow-xs">
-            <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
-              <h2 className="text-sm font-medium">Aktivitas terbaru</h2>
-              <Link to="/logs" className="text-sm text-fiber hover:underline">Lihat semua</Link>
-            </div>
-            <ActivityFeed items={q.data.recent_activity} />
-          </section>
+          {/* Dua kolom di ≥1024px (lg): tabel OLT 2/3 + Aktivitas 1/3.
+              Di bawah itu kembali satu kolom bertumpuk. */}
+          <div className="grid items-start gap-3 lg:grid-cols-3">
+            <section className="entrance overflow-hidden rounded-lg border border-line bg-surface lg:col-span-2">
+              <h2 className="border-b border-line-strong bg-sunken px-6 py-4 text-xs font-semibold uppercase tracking-wider text-muted">OLT</h2>
+              <OltTable olts={q.data.olts} />
+            </section>
+            <section className="entrance rounded-lg border border-line/60 bg-surface">
+              <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+                <h2 className="text-sm font-medium">Aktivitas terbaru</h2>
+                <Link to="/logs" className="text-sm text-fiber hover:underline">Lihat semua</Link>
+              </div>
+              <ActivityFeed items={q.data.recent_activity} />
+            </section>
+          </div>
         </div>
       )}
     </>

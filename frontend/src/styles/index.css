@@ -42,7 +42,6 @@
   --color-on-fiber: var(--on-fiber);
   --color-on-down: var(--on-down);
   --color-focus: var(--focus);
-  --color-teal-glow: var(--teal-glow);
   --color-chart-blue: var(--chart-blue);
 
   --font-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
@@ -100,7 +99,6 @@
   --on-fiber: #ffffff;
   --on-down: #ffffff;
   --chart-blue: #2f70bb;
-  --teal-glow: #1d8a74;
   --st-up: #1f6b3a;
   --st-warn: #8a5b00;
   --st-down: #a02020;
@@ -141,7 +139,6 @@
   --on-fiber: #131412;
   --on-down: #131412;
   --chart-blue: #6ea8dd;
-  --teal-glow: #3fd1b0;
   --st-up: #56b870;
   --st-warn: #d9a33a;
   --st-down: #e4707a;
@@ -293,7 +290,8 @@
     box-shadow: var(--shadow-hover-lift);
     /* Tahap 1: tanpa border teal-glow; kedalaman dari tint latar saja,
        tint yang sama dengan hover baris tabel (55% --bg-sunken). Token
-       --teal-glow sendiri dipertahankan untuk pemakaian Dashboard (Tahap 3). */
+       --teal-glow dihapus Tahap 3 (Dashboard kini memakai tint latar
+       sebagai penanda nilai berubah, bukan warna baru). */
     background-color: color-mix(in srgb, var(--bg-sunken) 55%, var(--bg-surface));
   }
   /* Umpan tekan kartu yang bisa diklik: kembali ke posisi datar + sedikit mengecil. */
