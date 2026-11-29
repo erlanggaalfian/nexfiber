@@ -1,6 +1,7 @@
 /** Modal satu/dua field: Change ONU type, Update ONU external ID, Configure speed profiles,
  *  Replace ONU by SN. Semuanya memakai `ModalShell` yang sama. */
 import { useState } from "react";
+import { shouldAutoFocus } from "../../../lib/desktopFocus";
 import type { OnuConfigOptions } from "../../../lib/onuActions";
 import { ModalShell, Row, Select, field } from "./ModalShell";
 
@@ -47,7 +48,7 @@ export function ExternalIdModal(
                 disabled={v.trim().length > 50}
                 onSubmit={() => onSubmit({ external_id: v.trim() === "" ? null : v.trim() })}>
       <Row label="ONU external ID">
-        <input className={field} value={v} autoComplete="off" aria-label="ONU external ID" autoFocus
+        <input className={field} value={v} autoComplete="off" aria-label="ONU external ID" autoFocus={shouldAutoFocus()}
                maxLength={50} onChange={(e) => setV(e.target.value)} />
       </Row>
     </ModalShell>
@@ -124,7 +125,7 @@ export function ReplaceSnModal(
         <span className="font-mono text-sm text-muted">{currentSn}</span>
       </Row>
       <Row label="SN">
-        <input className={field} value={sn} autoComplete="off" aria-label="SN baru" autoFocus
+        <input className={field} value={sn} autoComplete="off" aria-label="SN baru" autoFocus={shouldAutoFocus()}
                onChange={(e) => setSn(e.target.value.trim().toUpperCase())} />
       </Row>
     </ModalShell>

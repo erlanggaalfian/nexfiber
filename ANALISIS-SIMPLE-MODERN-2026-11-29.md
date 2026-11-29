@@ -2029,6 +2029,49 @@ table-layout auto — catatan P1); screenshot 3 lebar per halaman utama
 (skill `dashboard-design` QA); perbarui DESIGN.md (§2.1, §3, §4, §6, §8,
 §12, §13, §15.1) + DECISIONS.md bila ada keputusan §6 yang mengubah aturan
 terkunci; laporkan angka verifikasi.
+
+**Status: SELESAI 2026-11-29 (commit Tahap 8).** Build akhir lulus 9,35
+dtk, check lulus, index.js 574.378 byte, total dist 1.059.000 byte.
+Rantai commit lokal (tanpa push): fe72bea (Tahap 0), 34dc29a (Tahap 1),
+b8e0af3 (Tahap 2), 0b5885c (Tahap 3), ad911fe (Tahap 4), 6b7e501 (Tahap 5),
+d134b72 (Tahap 6), 26f2bce (Tahap 7), + commit Tahap 8 ini. DESIGN.md
+disinkronkan Tahap 8: §8 TableCard (header sentence-case tanpa fill, isi
+14px, sel 0.875rem, Section ink semibold, `--st-idle` = muted #5d5f60),
+§7 shadow-xs (0 kemunculan di src), §12.2 (kalimat Dot LOS yang basi
+dihapus). DECISIONS.md TIDAK diubah: tidak ada keputusan §6 yang mengubah
+aturan terkunci. Perbaikan Tahap 8: 2 autoFocus mentah di BasicModals.tsx
+(ExternalId, ReplaceSn) yang lolos dari Tahap 6 kini memakai
+shouldAutoFocus(); verifikasi ulang: 0 autoFocus mentah di src (sisanya
+prop ke komponen ModalShell yang mengunci sentral), 0 shadow-xs, 0
+"Setup via".
+
+**Yang TIDAK bisa diverifikasi di VM ini (daftar cek browser nyata untuk
+user, jangan dianggap sudah dicek):** transisi route Skeleton; modal
+OnuDetail klik pertama; content-visibility `<tr>` (risiko geser lebar
+kolom); QA screenshot 3 lebar (1440/768/390) per halaman utama; tampilan
+lembar/top bar 48px, padding 24px, animasi Toast keluar, panel
+MobileFilterHead, spinner; strip 2x2 mobile, dua kolom Dashboard di
+1024px, tint bg-sunken saat nilai berubah; panel Filter desktop/mobile,
+bar aksi massal Hapus ujung kanan, nota baris status, Scan ulang saat
+empty, refresh tidak kehilangan filter, scan semua OLT terhadap backend
+nyata; grafik 3 rentang (24j/7j/30j), kartu Interfaces 3 baris mobile, bar
+aksi amber, lompat jangkar + scroll-mt-16, tab bar OltDetail top-12;
+lebar 760px EthPortModal, baris preset sunken, footer mobile bg-app,
+dialog job Indonesia, shouldAutoFocus di perangkat sentuh, refetch PON
+MoveModal; pengalihan User dari settings, tab ?tab=/?pon=, alur konfirmasi
+retensi, skeleton Setup, pemetaan error login; klik label Row di semua
+modal ONU.
+
+**Menunggu keputusan user (tidak dikerjakan dalam redesign ini):** §2.3.4
+label teks Status di ≥1280px; Mode ONU radio (§2.4.3); tombol "Pindah
+PON" amber atau tetap secondary; label menu "Logs" di header (judul
+halaman sudah "Log"); instalasi 3 skill GitHub Tahap -1 (terblokir
+pemeriksaan keamanan runtime, butuh jalur lain + persetujuan user).
+**Tidak tercakup rencana §5 (celah):** §2.11.32 (Empty bedakan
+belum-ada-data vs filter-tidak-cocok) dan §2.11.33 (pola pesan error
+"penyebab + tindakan" di ErrorState) tidak ditugaskan ke tahap mana pun.
+**Catatan lain:** filter OLT Unconfigured masih useState lokal (bukan
+URL); "wide" kini berarti 760px di seluruh aplikasi.
 **Risiko: RENDAH.** Tanpa perubahan kode baru; risiko utama adalah temuan
 visual di cek browser yang memaksa kembali ke tahap 1–7.
 
