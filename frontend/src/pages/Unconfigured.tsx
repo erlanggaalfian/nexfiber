@@ -1,6 +1,7 @@
 /** Unconfigured — PRD 3.4.3, wireframe DESIGN 12.3. Daftar ONU belum terdaftar hasil job
- *  `sync_unconfigured` (jalan tiap 1 menit di worker); tombol Scan ulang hanya memaksa satu
- *  scan lebih awal untuk OLT terpilih.
+ *  `sync_unconfigured` (jalan tiap 1 menit di worker); tombol Scan ulang memaksa satu
+ *  scan lebih awal: OLT terpilih, atau semua OLT bila filter "Semua OLT" (satu job
+ *  per OLT, karena endpoint rescan menerima satu olt_id per panggilan).
  *
  *  ponytail: kolom "Rx saat terdeteksi" tidak ditampilkan — tabel unconfigured_onus memang
  *  tidak menyimpan Rx (ONU belum diotorisasi, belum ada entri optical). skipped: kolom Rx,
@@ -56,8 +57,8 @@ const UnconfiguredRow = memo(function UnconfiguredRow({ p, onAuthorize }: Unconf
       <td>
         <span className="block max-w-44 truncate" title={p.olt_name}>{p.olt_name}</span>
       </td>
-      <td className="font-mono text-right">{p.slot}</td>
-      <td className="font-mono text-right">{p.port}</td>
+      <td className="font-mono">{p.slot}</td>
+      <td className="font-mono">{p.port}</td>
       <td className="font-mono font-semibold">{p.serial_number}</td>
       <td>
         <span className="block max-w-40 truncate" title={p.onu_type ?? undefined}>
@@ -80,7 +81,9 @@ export function Unconfigured() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [oltId, setOltId] = useState(ALL);
-  const [note, setNote] = useState("");
+  /* Nota job sebagai baris status (kotak + semibold, gaya yang sama dengan
+   * banner sebagian gagal di Dashboard): warn bila gagal, netral bila sukses. */
+  const [note, setNote] = useState<{ text: string; warn: boolean } | null>(null);
 
   const olts = useQuery({ queryKey: ["olts"], queryFn: () => api<Olt[]>("/api/olts") });
   const pending = useQuery({
@@ -89,13 +92,35 @@ export function Unconfigured() {
     refetchInterval: 60_000,
   });
   const rescan = useMutation({
-    mutationFn: () =>
-      api<{ job_id: number }>(`/api/onus/pending/rescan${qs({ olt_id: oltId })}`, { method: "POST" }),
-    onSuccess: (r) => {
-      setNote(`Job scan ulang #${r.job_id} dibuat.`);
+    mutationFn: async () => {
+      /* Endpoint rescan butuh satu olt_id per panggilan, jadi filter "Semua
+       * OLT" berarti satu job per OLT yang terlihat. Satu OLT gagal tidak
+       * menggagalkan yang lain; nota menyebut job yang berhasil dibuat. */
+      if (oltId === "" && olts.data === undefined) {
+        throw new Error("Daftar OLT belum dimuat, coba lagi.");
+      }
+      const targets = oltId ? [Number(oltId)] : (olts.data ?? []).map((o) => o.id);
+      if (targets.length === 0) throw new Error("Belum ada OLT terdaftar.");
+      const settled = await Promise.allSettled(targets.map((id) =>
+        api<{ job_id: number }>(`/api/onus/pending/rescan${qs({ olt_id: String(id) })}`, { method: "POST" }),
+      ));
+      const ids = settled.flatMap((s) => (s.status === "fulfilled" ? [s.value.job_id] : []));
+      if (ids.length === 0) {
+        const first = settled.find((s) => s.status === "rejected") as PromiseRejectedResult | undefined;
+        throw first?.reason instanceof Error ? first.reason : new Error("Scan ulang gagal.");
+      }
+      return ids;
+    },
+    onSuccess: (ids) => {
+      setNote({
+        text: ids.length === 1
+          ? `Job scan ulang #${ids[0]} dibuat.`
+          : `Job scan ulang #${ids.join(", #")} dibuat.`,
+        warn: false,
+      });
       qc.invalidateQueries({ queryKey: ["pending"] });
     },
-    onError: (e: Error) => setNote(e.message),
+    onError: (e: Error) => setNote({ text: e.message, warn: true }),
   });
 
   const lastSeen = (pending.data ?? []).map((p) => p.last_seen_at).sort().at(-1) ?? null;
@@ -104,36 +129,45 @@ export function Unconfigured() {
     navigate(`/unconfigured/authorize/${oltId}/${serial}`);
   }, [navigate]);
 
+  /* Satu tombol Scan ulang dipakai di dua tempat (judul + emptyAction):
+   * tombol judul disembunyikan saat empty state tampil supaya tombol yang
+   * sama tidak muncul dua kali. Tombol selalu aktif, tidak lagi mati saat
+   * filter "Semua OLT" (oltId awal ""). */
+  const scanButton = (
+    <Button onClick={() => rescan.mutate()} disabled={rescan.isPending}>
+      {rescan.isPending ? "Meminta scan ..." : "Scan ulang"}
+    </Button>
+  );
+  const isEmpty = pending.isSuccess && (pending.data ?? []).length === 0;
+
   return (
     <>
       <PageTitle title="Unconfigured">
         <span className="text-muted">{nf.format((pending.data ?? []).length)} ONU</span>
         <span className="text-muted">Scan terakhir {fmtDateTime(lastSeen)}</span>
-        <Button onClick={() => rescan.mutate()} disabled={!oltId || rescan.isPending}>
-          {rescan.isPending ? "Meminta scan ..." : "Scan ulang"}
-        </Button>
+        {!isEmpty && scanButton}
       </PageTitle>
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <select value={oltId} onChange={(e) => { setOltId(e.target.value); setNote(""); }}
+        <select value={oltId} onChange={(e) => { setOltId(e.target.value); setNote(null); }}
                 aria-label="Tampilkan per OLT" className={filterInput}>
           <option value={ALL}>Semua OLT</option>
           {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select>
-        {note && <span className="text-muted" role="status">{note}</span>}
       </div>
+
+      {note && (
+        <p role="status" className={`mb-3 rounded-md border px-3 py-2 text-sm font-semibold ${note.warn ? "border-warn/30 bg-warn/10 text-warn" : "border-line bg-sunken"}`}>
+          {note.text}
+        </p>
+      )}
 
       <TableCard
         query={pending}
         loadingText="Memuat ONU belum terdaftar ..."
         empty={`Tidak ada ONU baru. Scan terakhir ${fmtDateTime(lastSeen)}.`}
-        emptyAction={(
-          <Button onClick={() => rescan.mutate()} disabled={!oltId || rescan.isPending}>
-            {rescan.isPending ? "Meminta scan ..." : "Scan ulang"}
-          </Button>
-        )}
-        columns={["OLT", { label: "Slot", className: "text-right" },
-          { label: "Port PON", className: "text-right" },
+        emptyAction={scanButton}
+        columns={["OLT", "Slot", "Port PON",
           "Nomor seri", "Tipe deteksi", "Pertama terlihat", "Terlihat", "Aksi"]}
         card={(p: PendingOnu) => (
           <UnconfiguredCard key={p.id} p={p} onAuthorize={goAuthorize} />

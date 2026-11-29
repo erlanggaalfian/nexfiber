@@ -176,7 +176,10 @@ export function Configured() {
   const [picked, setPicked] = useState<string[]>([]);
   const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [bulk, setBulk] = useState<BulkAction | null>(null);
-  const [note, setNote] = useState("");
+  /* Nota job sebagai baris status (kotak + semibold, bobot yang sama dengan
+   * banner sebagian gagal di Dashboard): warn bila ada gagal atau error,
+   * netral bila semua job berhasil dibuat. */
+  const [note, setNote] = useState<{ text: string; warn: boolean } | null>(null);
   const [downloadError, setDownloadError] = useState("");
 
   const q = params.get("q") ?? "";
@@ -247,8 +250,8 @@ export function Configured() {
   const syncCustomers = useMutation({
     mutationFn: (oltId: string) =>
       api<{ job_id: number }>(`/api/onus/sync${qsMulti({ olt_id: oltId })}`, { method: "POST" }),
-    onSuccess: (r) => setNote(`Job sync pelanggan #${r.job_id} dibuat.`),
-    onError: (e: Error) => setNote(e.message),
+    onSuccess: (r) => setNote({ text: `Job sync pelanggan #${r.job_id} dibuat.`, warn: false }),
+    onError: (e: Error) => setNote({ text: e.message, warn: true }),
   });
 
   const runBulk = useMutation({
@@ -259,13 +262,16 @@ export function Configured() {
       }),
     onSuccess: (r) => {
       // Tanpa optimistic update (AGENTS.md): baris baru berubah setelah job selesai.
-      setNote(`${r.queued} job dibuat${r.failed ? `, ${r.failed} gagal: ${
-        r.items.filter((i) => i.error).map((i) => `${i.serial_number} (${i.error})`).join("; ")}` : "."}`);
+      setNote({
+        text: `${r.queued} job dibuat${r.failed ? `, ${r.failed} gagal: ${
+          r.items.filter((i) => i.error).map((i) => `${i.serial_number} (${i.error})`).join("; ")}` : "."}`,
+        warn: r.failed > 0,
+      });
       setBulk(null);
       setPicked([]);
       qc.invalidateQueries({ queryKey: ["onus"] });
     },
-    onError: (e: Error) => setNote(e.message),
+    onError: (e: Error) => setNote({ text: e.message, warn: true }),
   });
 
   const rows = onus.data?.items ?? [];
@@ -346,27 +352,33 @@ export function Configured() {
         {showMoreFilters ? "Sembunyikan filter" : "Filter lainnya"}
       </Button>
       {showMoreFilters && (
-        <>
-          <MultiFilter label="Sinyal" value={multi.signal} onChange={(v) => patch({ signal: v })}
-            options={SIGNAL_OPTIONS} />
-          <MultiFilter label="Tipe" value={multi.onu_type} onChange={(v) => patch({ onu_type: v })}
-            options={onuTypes} />
-          <MultiFilter label="Profile download" value={multi.download_speed_profile_id}
-            onChange={(v) => patch({ download_speed_profile_id: v })}
-            options={(profiles.data ?? []).filter((p) => p.direction === "download")
-              .map((p) => ({ value: String(p.id), label: p.name }))} />
-          <MultiFilter label="Profile upload" value={multi.upload_speed_profile_id}
-            onChange={(v) => patch({ upload_speed_profile_id: v })}
-            options={(profiles.data ?? []).filter((p) => p.direction === "upload")
-              .map((p) => ({ value: String(p.id), label: p.name }))} />
-          <MultiFilter label="VLAN" value={multi.vlan_id} onChange={(v) => patch({ vlan_id: v })}
-            options={(vlans.data ?? []).map((v) => ({ value: String(v.id), label: `VLAN ${v.vlan_id} · ${v.name}` }))} />
-          <MultiFilter label="Zone" value={multi.zone_id} onChange={(v) => patch({ zone_id: v })}
-            options={(zones.data ?? []).map((z) => ({ value: String(z.id), label: z.name }))} />
-          <MultiFilter label="Splitter" value={multi.splitter_id}
-            onChange={(v) => patch({ splitter_id: v })}
-            options={(splitters.data ?? []).map((s) => ({ value: String(s.id), label: s.name }))} />
-        </>
+        /* Filter lanjutan dikelompokkan dalam satu panel berbingkai tipis
+         * berjudul kecil, supaya baris filter tidak lagi terasa padat. Semua
+         * 7 filter, urutan, label, dan perilaku dipertahankan. */
+        <div className="w-full rounded-lg border border-line/60 bg-surface p-3">
+          <p className="mb-2 text-xs font-semibold text-muted">Filter lainnya</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <MultiFilter label="Sinyal" value={multi.signal} onChange={(v) => patch({ signal: v })}
+              options={SIGNAL_OPTIONS} />
+            <MultiFilter label="Tipe" value={multi.onu_type} onChange={(v) => patch({ onu_type: v })}
+              options={onuTypes} />
+            <MultiFilter label="Profile download" value={multi.download_speed_profile_id}
+              onChange={(v) => patch({ download_speed_profile_id: v })}
+              options={(profiles.data ?? []).filter((p) => p.direction === "download")
+                .map((p) => ({ value: String(p.id), label: p.name }))} />
+            <MultiFilter label="Profile upload" value={multi.upload_speed_profile_id}
+              onChange={(v) => patch({ upload_speed_profile_id: v })}
+              options={(profiles.data ?? []).filter((p) => p.direction === "upload")
+                .map((p) => ({ value: String(p.id), label: p.name }))} />
+            <MultiFilter label="VLAN" value={multi.vlan_id} onChange={(v) => patch({ vlan_id: v })}
+              options={(vlans.data ?? []).map((v) => ({ value: String(v.id), label: `VLAN ${v.vlan_id} · ${v.name}` }))} />
+            <MultiFilter label="Zone" value={multi.zone_id} onChange={(v) => patch({ zone_id: v })}
+              options={(zones.data ?? []).map((z) => ({ value: String(z.id), label: z.name }))} />
+            <MultiFilter label="Splitter" value={multi.splitter_id}
+              onChange={(v) => patch({ splitter_id: v })}
+              options={(splitters.data ?? []).map((s) => ({ value: String(s.id), label: s.name }))} />
+          </div>
+        </div>
       )}
       {(activeChips.length > 0 || q) && (
         <Button variant="quiet" size="sm" onClick={() => { setSearchText(""); setParams(new URLSearchParams(), { replace: true }); }}>
@@ -420,7 +432,9 @@ export function Configured() {
       )}
 
       {(note || downloadError) && (
-        <p className="mb-2 text-muted" role="status">{note || downloadError}</p>
+        <p role="status" className={`mb-3 rounded-md border px-3 py-2 text-sm font-semibold ${(note?.warn || !note) ? "border-warn/30 bg-warn/10 text-warn" : "border-line bg-sunken"}`}>
+          {note?.text ?? downloadError}
+        </p>
       )}
       {total > 50000 && (
         <p className="mb-2 text-warn" role="status">
@@ -458,9 +472,9 @@ export function Configured() {
           {total === 0 ? "0" : `${(page - 1) * size + 1}–${Math.min(page * size, total)}`} dari {nf.format(total)}
         </span>
         <div className="flex items-center gap-2">
-          <Button size="sm" disabled={page <= 1} onClick={() => patch({ page: page - 1 }, false)}>‹ Sebelumnya</Button>
+          <Button size="sm" disabled={page <= 1} onClick={() => patch({ page: page - 1 }, false)}>← Sebelumnya</Button>
           <span className="font-mono">{page} / {pages}</span>
-          <Button size="sm" disabled={page >= pages} onClick={() => patch({ page: page + 1 }, false)}>Berikutnya ›</Button>
+          <Button size="sm" disabled={page >= pages} onClick={() => patch({ page: page + 1 }, false)}>Berikutnya →</Button>
           <select aria-label="Jumlah per halaman" className={filterInput} value={size}
                   onChange={(e) => patch({ size: e.target.value })}>
             {SIZES.map((s) => <option key={s} value={s}>{s}</option>)}
@@ -469,15 +483,17 @@ export function Configured() {
       </div>
 
       {picked.length > 0 && (
-        <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-line/60 bg-surface p-2 shadow-modal lg:bottom-0">
+        <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-line/60 bg-surface p-2 shadow-overlay lg:bottom-0">
           <span className="font-semibold">{picked.length} dipilih</span>
           <Button size="sm" onClick={() => setBulk("reboot_onu")}>Reboot</Button>
           <Button size="sm" onClick={() => setBulk("resync_onu")}>Resync config</Button>
           <Button size="sm" onClick={() => setBulk("set_state")}>Nonaktifkan</Button>
-          {isManager && (
-            <Button size="sm" variant="danger" onClick={() => setBulk("delete_onu")}>Hapus</Button>
-          )}
           <Button size="sm" variant="quiet" onClick={() => setPicked([])}>Batal pilih</Button>
+          {/* Hapus dipisah visual ke ujung kanan bar (ml-auto): satu-satunya
+              aksi destruktif di bar ini, jangan berderet dengan aksi rutin. */}
+          {isManager && (
+            <Button size="sm" variant="danger" className="ml-auto" onClick={() => setBulk("delete_onu")}>Hapus</Button>
+          )}
         </div>
       )}
 

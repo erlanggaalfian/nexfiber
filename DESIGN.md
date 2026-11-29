@@ -482,6 +482,10 @@ Unconfigured                                    OLT [Semua ▾]   Scan terakhir 
 └───────────────────────────────────────────────────────────────────────────────────────┘
 ```
 Tombol **Otorisasi** adalah aksi tunggal halaman ini, jadi memakai tombol isi fiber (amber tetap dipakai di form saat benar-benar mengirim ke OLT). Kosong = teks + tombol Scan ulang di dalam blok kosong. Mobile: kartu berisi SN (mono, baris pertama), OLT · port, Rx, tombol Otorisasi penuh lebar.
+- Tombol **Scan ulang** selalu aktif: bila filter "Semua OLT", satu job scan dibuat per OLT yang terlihat (endpoint rescan menerima satu OLT per panggilan).
+- Saat empty state tampil, tombol Scan ulang di baris judul disembunyikan; tombol yang sama tetap ada di dalam blok kosong.
+- Nota job ("Job scan ulang #… dibuat.") tampil sebagai baris status sendiri: kotak `rounded-md` + teks semibold, netral bila sukses dan bernada warn bila gagal, `role="status"`.
+- Kolom Slot dan Port PON rata kiri seperti kolom lain.
 
 ### 12.4 Form Otorisasi `/unconfigured/authorize/:oltId/:serial`
 
@@ -520,10 +524,13 @@ Status: Offline ✕   Zone: [nama] ✕                                          
 1–50 dari 4.849                                   « ‹ 1 2 3 › »    Tampilkan [50 ▾]
 ```
 - Filter multi-pilih berbentuk tombol dropdown kecil sebaris; dropdown berisi checkbox + kotak cari. Tombol berubah jadi `Status · 2` saat aktif. Filter langsung diterapkan (tanpa tombol Terapkan) dan tersimpan di URL.
-- Select-all ada di header kolom pertama, bukan di bawah tabel; di desktop, filter di luar OLT/Status disembunyikan di balik satu disclosure "Filter lainnya"; chips + Reset tetap menjadi catatan filter aktif.
+- Select-all ada di header kolom pertama, bukan di bawah tabel; di desktop, filter di luar OLT/Status disembunyikan di balik satu disclosure "Filter lainnya"; chips + Reset tetap menjadi catatan filter aktif. Saat dibuka, ketujuh filter lanjutan berkumpul dalam satu panel berbingkai tipis berjudul kecil "Filter lainnya".
 - Baris diklik = buka Detail ONU (tidak perlu tombol Detail per baris).
 - Kartu mobile baris 3 = SignalBar + "Terlihat {waktu}" (Zone pindah ke halaman detail).
 - Mobile: cari penuh lebar + tombol **Filter** (bottom sheet berisi semua filter); daftar kartu §12.9.
+- Bar aksi massal memakai `shadow-overlay` (bukan `shadow-modal`, yang hanya untuk dialog). Tombol **Hapus** dipisah visual ke ujung kanan bar, terpisah dari Reboot, Resync config, Nonaktifkan, dan Batal pilih.
+- Penanda arah pagination memakai panah `←` `→`, satu keluarga dengan penanda urut `↑` di judul kolom "Serial number".
+- Nota hasil job bulk tampil sebagai baris status sendiri: kotak `rounded-md` + teks semibold, `role="status"`, bernada warn bila ada job yang gagal.
 
 ### 12.6 Detail ONU `/onu/:id`
 
@@ -580,17 +587,21 @@ OLT Management                                                            [+ Tam
 - Hapus = item di menu baris, konfirmasi dialog kecil; bila diblok (masih dipakai), tombol tetap ada dan dialog menjelaskan sebabnya dalam satu kalimat.
 - Mobile: tabel jadi kartu, drawer jadi bottom sheet penuh layar.
 
-### 12.9 Logs `/logs`
+### 12.9 Log `/logs`
 
 ```
-Logs
+Log
 [⌕ Cari…]  [Kategori ▾] [OLT ▾] [User ▾] [Tanggal ▾]
 ┌──────────────────────────────────────────────────────────────────────────────────────┐
 │ Waktu           User    OLT      ONU     Kategori     Keterangan             Hasil    │
 │ 23 Okt 14:01    …       …        [SN]    Otorisasi    …                      Sukses  │
 └──────────────────────────────────────────────────────────────────────────────────────┘
 ```
-Baris diklik = drawer kanan: command yang dikirim + respons perangkat (blok mono, password `[REDACTED]`). Tanpa tombol hapus log. Logs memakai `TableCard` seperti halaman daftar lain; kolom Waktu menampilkan waktu absolut WIB (relatif hanya baris sekunder di kartu mobile); blok kode detail memakai `bg-sunken` + mono seperti permukaan CLI lain.
+Baris diklik = drawer kanan: command yang dikirim + respons perangkat (blok mono, password `[REDACTED]`). Tanpa tombol hapus log. Log memakai `TableCard` seperti halaman daftar lain; kolom Waktu menampilkan waktu absolut WIB (relatif hanya baris sekunder di kartu mobile); blok kode detail memakai `bg-sunken` + mono seperti permukaan CLI lain.
+- Judul halaman "Log" (bahasa Indonesia). Label menu "Logs" di header belum diubah, menunggu keputusan.
+- Judul dialog detail memetakan `action` mentah backend ke label Indonesia yang sama dengan judul modal asalnya ("Perbarui VLAN terpasang", dst.); aksi tanpa modal asal memakai string mentahnya apa adanya.
+- Empty state filter berisi tombol **Hapus filter**; empty state kosong data tidak berisi tombol itu.
+- Ketujuh kontrol filter berkumpul dalam satu panel berjudul kecil "Filter": panel berbingkai tipis di desktop, kepala lipat `MobileFilterHead` di mobile.
 
 ### 12.10 Kartu mobile (pola semua tabel di < 768px)
 

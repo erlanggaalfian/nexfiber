@@ -1906,6 +1906,19 @@ detail berlabel Indonesia, tombol "Hapus filter" di empty state filter,
 **Risiko: RENDAH.** Perubahan per halaman, pola sudah terbukti di tahap 3.
 Mitigasi: state filter di URL diuji (refresh tidak kehilangan filter).
 
+**Status: SELESAI 2026-11-29 (commit Tahap 4).** Build lulus 8,51 dtk, check
+lulus, index.js 575.436 byte, total dist 1.056.366 byte. Unconfigured: Scan
+ulang selalu aktif (satu job per OLT bila "Semua OLT", Promise.allSettled),
+satu tombol saja, nota job baris status, Slot/Port rata kiri. Configured:
+panel "Filter lainnya" berbingkai tipis, bar aksi massal shadow-overlay,
+Hapus di ujung kanan, panah pagination satu keluarga, nota bulk baris
+status. Logs: judul dialog dipetakan ke Indonesia (20 kind + fallback
+mentah), tombol "Hapus filter" di empty state filter, 7 filter
+dikelompokkan, judul halaman "Log". Dilewati: §2.3.4 label teks Status
+(menunggu izin user). Catatan: filter OLT Unconfigured masih useState lokal
+(bukan URL); label menu "Logs" di header belum diubah; perilaku scan semua
+OLT terhadap backend nyata masih butuh cek.
+
 ### Tahap 5 — Detail: OnuDetail + OltDetail (§2.5–§2.6)
 
 Navigasi jangkar 11 section di atas OnuDetail (atau 8 tab bila §6 memilih);
