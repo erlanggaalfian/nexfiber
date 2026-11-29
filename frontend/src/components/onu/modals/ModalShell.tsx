@@ -10,8 +10,7 @@
  */
 import { CaretDown, Eye, EyeSlash, Info, Warning, X } from "@phosphor-icons/react";
 import { Dialog } from "radix-ui";
-import type { ReactNode } from "react";
-import { useState } from "react";
+import { cloneElement, isValidElement, useId, useState, type ReactElement, type ReactNode } from "react";
 import { Button } from "../../ui/button";
 
 /** Kontrol form: SATU tinggi dengan crud.input (DESIGN §8: kontrol default
@@ -41,13 +40,23 @@ export function HelpPanel({ children }: { children: ReactNode }) {
 }
 
 /** Baris form acuan `form-horizontal`: label `col-sm-3` kanan + tebal, kontrol `col-sm-9`;
- *  menumpuk jadi satu kolom di mobile supaya 390px tidak pernah meluber. */
+ *  menumpuk jadi satu kolom di mobile supaya 390px tidak pernah meluber.
+ *  Label terikat (WIG: klik label memfokuskan kontrol): `<label htmlFor>` + id yang
+ *  disuntikkan ke anak pertama lewat cloneElement. Anak yang dipakai Row selalu
+ *  satu elemen: keempat komponen lokal (Select/Radios/VlanMulti/PasswordInput)
+ *  menerima prop `id` dan meneruskannya ke kontrol pertamanya; elemen DOM
+ *  (input/select) menerima id langsung. Anak non-elemen (teks statis) dibiarkan
+ *  apa adanya. htmlFor yang menggantung tidak berefek, label tetap terbaca. */
 export function Row({ label, children, hint }: { label: string; children: ReactNode; hint?: ReactNode }) {
+  const id = useId();
+  const control = isValidElement(children)
+    ? cloneElement(children as ReactElement<{ id?: string }>, { id })
+    : children;
   return (
     <div className="mb-3.5 grid gap-1 sm:grid-cols-12 sm:items-center sm:gap-x-4">
-      <span className="text-sm font-semibold text-ink sm:col-span-3 sm:text-right">{label}</span>
+      <label htmlFor={id} className="text-sm font-semibold text-ink sm:col-span-3 sm:text-right">{label}</label>
       <div className="min-w-0 sm:col-span-9">
-        {children}
+        {control}
         {hint && <div className="mt-1.5">{typeof hint === "string" ? <Help>{hint}</Help> : hint}</div>}
       </div>
     </div>
@@ -57,8 +66,8 @@ export function Row({ label, children, hint }: { label: string; children: ReactN
 /** Pilihan radio acuan `radio-inline`: sebaris dengan jarak 16px di `sm` ke atas, menumpuk di
  *  390px supaya label panjang ("Setup via ONU webpage") tidak pecah tak rapi. */
 export function Radios<T extends string>(
-  { name, value, options, onChange, autoFocus }:
-  { name: string; value: T; options: { value: T; label: string; disabled?: boolean }[]; onChange: (v: T) => void; autoFocus?: boolean },
+  { name, value, options, onChange, autoFocus, id }:
+  { name: string; value: T; options: { value: T; label: string; disabled?: boolean }[]; onChange: (v: T) => void; autoFocus?: boolean; id?: string },
 ) {
   return (
     <div className="flex min-h-9 flex-col gap-1.5 py-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-1.5">
@@ -66,6 +75,7 @@ export function Radios<T extends string>(
         <label key={o.value} className="flex cursor-pointer items-center gap-1.5 text-sm max-md:min-h-11">
           <input type="radio" name={name} value={o.value} checked={value === o.value}
                  disabled={o.disabled} autoFocus={autoFocus && i === 0}
+                 id={id && i === 0 ? id : undefined}
                  onChange={() => onChange(o.value)} />
           <span className={o.disabled ? "text-faint" : ""}>{o.label}</span>
         </label>
@@ -77,14 +87,14 @@ export function Radios<T extends string>(
 /** Kata sandi: hanya di state lokal pemanggil, tombol mata untuk melihat sementara.
  *  Tidak pernah ditulis ke URL/console — komponen ini tidak menyimpan apa pun sendiri. */
 export function PasswordInput(
-  { value, onChange, placeholder, label }:
-  { value: string; onChange: (v: string) => void; placeholder?: string; label: string },
+  { value, onChange, placeholder, label, id }:
+  { value: string; onChange: (v: string) => void; placeholder?: string; label: string; id?: string },
 ) {
   const [shown, setShown] = useState(false);
   return (
     <span className="relative flex items-center">
       <input className={`${field} pr-11`} type={shown ? "text" : "password"} value={value}
-             autoComplete="new-password" placeholder={placeholder} aria-label={label}
+             autoComplete="new-password" placeholder={placeholder} aria-label={label} id={id}
              onChange={(e) => onChange(e.target.value)} />
       {/* Target sentuh 44px (DESIGN §9): tombol 44×44 terpusat di dalam input,
           jadi di desktop (input 32px) ia sedikit meluber vertikal, tapi tetap
@@ -101,13 +111,14 @@ export function PasswordInput(
 /** Multiselect VLAN: kotak cari + "Pilih semua" + daftar checkbox (acuan: VLANs / Allowed VLANs).
  *  Opsi ditulis "ID - Nama"; VLAN management sudah disaring di `serviceVlanOptions`. */
 export function VlanMulti(
-  { options, value, onChange, label, autoFocus }:
+  { options, value, onChange, label, autoFocus, id }:
   {
     options: { number: number; name: string }[];
     value: number[];
     onChange: (next: number[]) => void;
     label: string;
     autoFocus?: boolean;
+    id?: string;
   },
 ) {
   const [q, setQ] = useState("");
@@ -119,9 +130,12 @@ export function VlanMulti(
   const toggle = (n: number) =>
     onChange(value.includes(n) ? value.filter((x) => x !== n) : [...value, n].sort((a, b) => a - b));
   return (
-    <div className="rounded-md border border-line-strong bg-surface">
+    /* De-boxing §6 (Tahap 2): tanpa border sendiri di dalam modal berborder.
+       Pemisah lewat latar sunken tipis saja; garis `border-b`/`border-t` di
+       dalam (kepala cari, ringkasan) dipertahankan sebagai satu-satunya garis. */
+    <div className="rounded-md bg-sunken/20">
       <div className="flex items-center gap-2 border-b p-2">
-        <input className={field} placeholder="Cari VLAN ..." value={q} aria-label={`Cari ${label}`}
+        <input className={field} placeholder="Cari VLAN ..." value={q} aria-label={`Cari ${label}`} id={id}
                autoFocus={autoFocus} onChange={(e) => setQ(e.target.value)} />
         <Button size="sm" variant="quiet" className="shrink-0"
                 onClick={() => onChange(allShown
@@ -152,12 +166,12 @@ export function VlanMulti(
 
 /** Select sederhana dengan opsi placeholder di urutan pertama (nilai kosong). */
 export function Select(
-  { value, onChange, placeholder, children, label, autoFocus }:
-  { value: string; onChange: (v: string) => void; placeholder?: string; children: ReactNode; label?: string; autoFocus?: boolean },
+  { value, onChange, placeholder, children, label, autoFocus, id }:
+  { value: string; onChange: (v: string) => void; placeholder?: string; children: ReactNode; label?: string; autoFocus?: boolean; id?: string },
 ) {
   return (
     <span className="relative flex items-center">
-      <select className={`${selectCls} appearance-none pr-6`} value={value} aria-label={label}
+      <select className={`${selectCls} appearance-none pr-6`} value={value} aria-label={label} id={id}
               autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)}>
         {placeholder !== undefined && <option value="">{placeholder}</option>}
         {children}
@@ -218,7 +232,7 @@ export function ModalFrame({ width = "max-w-[600px]", title, onClose, onSubmit, 
           <div className="flex items-start justify-between gap-3 border-b px-4 py-3.5 sm:px-5">
             <Dialog.Title className="text-lg font-semibold text-ink">{title}</Dialog.Title>
             <Dialog.Close
-              className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-sm text-faint hover:bg-sunken hover:text-ink"
+              className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-sm text-muted hover:bg-sunken hover:text-ink"
               aria-label="Tutup"
             >
               <X size={16} aria-hidden />
@@ -255,9 +269,9 @@ export function ModalError({ children }: { children: ReactNode }) {
  *  tutup tidak langsung menutup — tampil dulu dialog konfirmasi kecil yang
  *  sudah ada (ConfirmShell). Bila form bersih, tutup langsung seperti biasa.
  *  Caller yang tidak mengisi `dirty` (dialog tanpa form) tidak kena guard.
- *  Catatan: drawer Settings yang lewat pembungkus crud Drawer/Confirm tidak
- *  meneruskan `dirty` (crud bukan milik area ini), jadi guard di sana belum
- *  aktif — lihat laporan parent. */
+ *  Guard aktif di kedua jalur: modal ONU (dirty langsung ke ModalShell) dan
+ *  form Settings (crud Drawer/Confirm meneruskan `dirty` ke DrawerShell/
+ *  ConfirmShell, dan halaman settings mengisi `dirty={formState.isDirty}`). */
 function useDiscardGuard(dirty: boolean | undefined, onClose: () => void) {
   const [discard, setDiscard] = useState(false);
   const requestClose = () => { if (dirty) setDiscard(true); else onClose(); };
@@ -326,6 +340,7 @@ export function ModalShell({
           {onSubmit && (
             <Button size="md" type="submit" className="max-md:order-1"
                     variant={danger ? "dangerSolid" : warn ? "primary" : "fiber"}
+                    busy={busy}
                     disabled={busy || unsupported || disabled}>
               {busy ? busyLabel : action}
             </Button>
@@ -368,7 +383,7 @@ export function DrawerShell({
       footer={
         <>
           <Button size="md" variant="quiet" onClick={requestClose} className="max-md:order-2">{closeLabel}</Button>
-          <Button size="md" type="submit" variant="fiber" disabled={busy || disabled} className="max-md:order-1">
+          <Button size="md" type="submit" variant="fiber" busy={busy} disabled={busy || disabled} className="max-md:order-1">
             {busy ? busyLabel : action}
           </Button>
         </>
@@ -382,10 +397,12 @@ export function DrawerShell({
   );
 }
 
-/** Dialog konfirmasi kecil (DESIGN §13: 400px, satu kalimat dampak, aksi di kanan). */
+/** Dialog konfirmasi kecil (DESIGN §13: 400px, satu kalimat dampak, aksi di kanan).
+ *  Label tutup default "Batal" (dialog konfirmasi bukan baca-saja, DESIGN §1);
+ *  dialog baca-saja tetap "Tutup" lewat prop closeLabel yang sudah ada. */
 export function ConfirmShell({
   title, body, action, onConfirm, onClose, error, busy, disabled, danger = true,
-  closeLabel = "Tutup", dirty, children,
+  closeLabel = "Batal", dirty, children,
 }: {
   title: ReactNode; body?: ReactNode; action: string;
   onConfirm: () => void; onClose: () => void;
@@ -398,13 +415,13 @@ export function ConfirmShell({
     <ModalFrame
       title={title}
       onClose={requestClose}
-      width="max-w-[420px]"
+      width="max-w-[400px]"
       onSubmit={onConfirm}
       footer={
         <>
           <Button size="md" variant="quiet" onClick={requestClose} className="max-md:order-2">{closeLabel}</Button>
           <Button size="md" type="submit" variant={danger ? "dangerSolid" : "fiber"}
-                  disabled={busy || disabled} className="max-md:order-1">
+                  busy={busy} disabled={busy || disabled} className="max-md:order-1">
             {action}
           </Button>
         </>

@@ -212,18 +212,18 @@ Basis 4px. Skala: `4, 8, 12, 16, 24, 32, 48`.
 | Padding sel tabel | `14px 24px` (basis `.tbl`; varian lapang `--roomy` vertikal `20px`) |
 | Tinggi baris tabel (default) | `48px` (teks 20px + padding vertikal 28px) |
 | Tinggi baris tabel (lapang, `--roomy`) | `60px` (teks 20px + padding vertikal 40px) |
-| Padding panel/kartu | `16px` |
+| Padding panel/kartu | `24px` (Tahap 2: `Panel` `p-4` jadi `p-6`) |
 | Jarak antar panel | `12px` |
-| Padding halaman | `16px` (desktop), `12px` (<1024px) |
+| Padding halaman | `24px` (di dalam lembar; mobile sama, lembar jadi layar) |
 | Jarak antar grup form | `24px` |
 | Gap label ke input | `4px` |
 
 Alasan: ritme spasi ketat (12/16) menjaga kepadatan informasi; jarak besar (24/32) disimpan hanya untuk memisahkan grup form dan batas section di layar detail, sehingga spasi tetap membawa arti struktur.
 
 Catatan Tahap 1: baris tabel 48px sudah sentral lewat `.tbl` (satu aturan
-menutup semua tabel). Padding konten 24px (halaman/panel) adalah arah yang
-sama, tapi nilainya tersebar per komponen (`Layout.tsx` `p-3 lg:p-4`,
-`Panel`/`Section` `p-4`) dan bukan sentral, jadi penerapannya Tahap 2.
+menutup semua tabel). Padding konten 24px (halaman/panel) diterapkan Tahap 2
+(`Layout.tsx` main `p-6`, `Panel` `p-6`); `Section` di OnuDetail ikut
+Tahap 5.
 
 ## 6. Border radius
 
@@ -242,7 +242,7 @@ Tidak ada pill. Alasan: bentuk kapsul menghapus perbedaan antara badge, tombol, 
 
 **De-boxing (2026-10-28, keluhan user "masih terkesan kotak-kotak"):** kartu/panel memakai `rounded-lg` + hairline `border-line/60` (bukan border penuh `--border`), sehingga tepi lebih lembut di terang dan tetap terbaca di gelap. Header Panel tanpa garis `border-b` (judul + jarak sudah cukup sebagai pemisah). Larangan bersarang: tabel/kartu/daftar di dalam kartu tidak menggambar border penuh sendiri — pembungkus tabel desktop di dalam Section, daftar inset `bg-sunken`, dan kartu port mobile di dalam Section kehilangan bordernya sendiri (atau hanya memakai hairline bila memang daftar mandiri).
 
-**Audit menyeluruh 2026-10-28 (keluhan kedua user, sama):** hierarki radius ditegaskan: kartu/modal `lg` (8px) > kontrol (tombol, input, select, popover, kontainer `VlanMulti`) `md` (6px) > chip/badge/elemen kecil `sm` (3px) > lembar halaman `sheet` (16px) dan pill navigasi bawah `nav` (16px); kontrol `rounded-sm` (3px) di atas kartu `rounded-lg` adalah sumber kesan kotak yang tersisa dan sudah disamakan ke `md`. Di dalam kartu berborder, elemen anak tidak memakai border penuh sendiri: pakai latar `sunken/20` tanpa border; area grafik di dalam kartu inset memakai `bg-surface` tanpa border. Pengecualian §7 yang lama (`Panel` memakai `shadow-xs` permanen) dicabut Tahap 1: tidak ada lagi shadow permanen di kartu/panel, kedalaman dari satu langkah nada (§3); §7 belum disinkronkan. `TableCard` dan `MobileCard` TIDAK memakai `shadow-xs` sejak bahasa tabel berbasis pembatas 2026-10-29 (lihat §8).
+**Audit menyeluruh 2026-10-28 (keluhan kedua user, sama):** hierarki radius ditegaskan: kartu/modal `lg` (8px) > kontrol (tombol, input, select, popover, kontainer `VlanMulti`) `md` (6px) > chip/badge/elemen kecil `sm` (3px) > lembar halaman `sheet` (16px) dan pill navigasi bawah `nav` (16px); kontrol `rounded-sm` (3px) di atas kartu `rounded-lg` adalah sumber kesan kotak yang tersisa dan sudah disamakan ke `md`. Di dalam kartu berborder, elemen anak tidak memakai border penuh sendiri: pakai latar `sunken/20` tanpa border; area grafik di dalam kartu inset memakai `bg-surface` tanpa border. Pengecualian §7 yang lama (`Panel` memakai `shadow-xs` permanen) dicabut Tahap 1: tidak ada lagi shadow permanen di kartu/panel, kedalaman dari satu langkah nada (§3); §7 disinkronkan Tahap 2. `TableCard` dan `MobileCard` TIDAK memakai `shadow-xs` sejak bahasa tabel berbasis pembatas 2026-10-29 (lihat §8).
 
 ## 7. Shadow & depth
 
@@ -253,9 +253,9 @@ Dua level shadow untuk elevasi nyata (dropdown, modal), **plus** satu level dept
 | `shadow-overlay` | `0 4px 12px rgba(28,27,24,0.14)` | Dropdown, popover, context menu |
 | `shadow-modal` | `0 12px 32px rgba(28,27,24,0.22)` | Dialog, drawer |
 | `shadow-hover-lift` | `0 6px 16px rgba(28,27,24,0.12)` + `translateY(-2px)` | Kartu metric Dashboard, kartu Settings saat `:hover`/`:focus-visible`, transisi `motion-hover` (150ms) |
-| `shadow-xs` | `0 1px 2px rgba(28,27,24,0.06)` | **Satu-satunya** shadow permanen yang diizinkan: `Panel` (audit menyeluruh 2026-10-28; di tema gelap di-override ke hitam 0.35 karena nilai terang tidak terlihat di atas permukaan gelap). `TableCard`/`MobileCard` dikeluarkan dari pengecualian ini sejak bahasa tabel berbasis pembatas 2026-10-29 (§8) |
+| `shadow-xs` | Token dihapus dari `@theme` Tahap 1; class yang masih tertulis jadi no-op | **DIHAPUS Tahap 2.** Tidak ada lagi shadow permanen di kartu/panel: `Panel`, `TableCard`, dan knob `Switch` sudah dibersihkan dari `shadow-xs` (komponen bersama); sisa class di `pages/*` dibersihkan Tahap 3–7 per halaman. Kedalaman dari satu langkah nada (§3). `TableCard`/`MobileCard` sudah dikeluarkan dari pengecualian lama sejak bahasa tabel berbasis pembatas 2026-10-29 (§8) |
 
-Panel, kartu statis, tabel, dan header tetap **tidak** memakai shadow saat diam — KECUALI `Panel` di atas yang memakai `shadow-xs` hemat; tabel dan daftar mobile tidak memakai shadow sama sekali sejak bahasa pembatas 2026-10-29 (§8); pemisahan selain itu tetap memakai `--border` dan perbedaan latar (layer `--bg-surface`/`--bg-sunken`, lihat §3 untuk depth lewat warna). `shadow-hover-lift` HANYA aktif saat interaksi (hover/focus), bukan status diam — alasan: elevasi harus berarti "ini responsif", bukan hiasan permanen. Nilai shadow di tema gelap lebih pekat (overlay 0,35, modal 0,5); shadow tetap hitam netral, bukan glow berwarna. Popover/dropdown memakai `shadow-overlay`, bukan `shadow-modal` (yang hanya untuk dialog).
+Panel, kartu statis, tabel, dan header tetap **tidak** memakai shadow saat diam; tabel dan daftar mobile tidak memakai shadow sama sekali sejak bahasa pembatas 2026-10-29 (§8); pemisahan selain itu tetap memakai `--border` dan perbedaan latar (layer `--bg-surface`/`--bg-sunken`, lihat §3 untuk depth lewat warna). `shadow-hover-lift` HANYA aktif saat interaksi (hover/focus), bukan status diam — alasan: elevasi harus berarti "ini responsif", bukan hiasan permanen. Nilai shadow di tema gelap lebih pekat (overlay 0,35, modal 0,5); shadow tetap hitam netral, bukan glow berwarna. Popover/dropdown memakai `shadow-overlay`, bukan `shadow-modal` (yang hanya untuk dialog). Bar aksi massal (Configured) memakai `shadow-overlay`, bukan `shadow-modal`, diputuskan Tahap 2 dan diterapkan Tahap 4 karena bar itu ada di `pages/*`.
 
 Fokus: `outline: 2px solid var(--fiber); outline-offset: 1px` di light, `--amber` di dark. Tidak pernah `outline: none` tanpa pengganti. Item dropdown yang difokuskan/disorot keyboard memakai outline 2px token fokus di samping latar sunken, bukan hanya perubahan warna latar.
 
@@ -283,20 +283,20 @@ Balok lebar 48px tinggi 4px, radius 0, terbagi jadi segmen terisi sesuai bucket 
 
 ### Panel
 
-`Panel` = header sub-panel (uppercase text-xs muted); `Block`/`Section` = header section halaman (base bold fiber). Keduanya sengaja berbeda level, jangan disatukan. `Panel` default padding `p-4`.
+`Panel` = header sub-panel (uppercase text-xs muted); `Block`/`Section` = header section halaman (base bold fiber). Keduanya sengaja berbeda level, jangan disatukan. `Panel` default padding `p-6` (24px, Tahap 2).
 
 ### Tabel
 
 Sumber kebenaran ada di `frontend/src/styles/index.css`, bagian TABEL TERPUSAT — jangan menulis ulang padding/border/hover tabel per halaman. Halaman hanya memakai class di bawah (aturan basis ditulis dengan `:where()` supaya utility per-sel seperti `text-center`, `font-mono`, `hidden lg:table-cell`, `w-[...]` tetap bisa meng-override):
 
-Prinsip (arahan user 2026-10-29, menggantikan bahasa frameless dari putaran sebelumnya atas persetujuan contoh kartu Gemini 2026-10-29): tabel disajikan dalam SATU kartu lembut. Bahasa frameless sebelumnya (tabel tanpa bingkai) diganti karena contoh yang disetujui user memakai kartu lembut — dan kartu itulah yang dibaca sebagai modern. Kontainer kartu: `rounded-lg` (padanan `rounded-xl` contoh; `rounded-xl` tidak ada di tema yang dibatasi token ini), `border-line`, `bg-surface`, `shadow-xs` (padanan `shadow-sm` contoh; `shadow-sm` tidak ada di tema ini), `overflow-hidden`, di atas latar halaman app. Di dalam kartu: header berlatar tint `sunken` dengan label uppercase tracking-wider semibold muted dan satu garis bawah `line-strong`; baris hanya hairline antar-baris; sel lega px-6 py-4. Modern dicapai lewat struktur, ruang, dan tipografi — tanpa gradient, tanpa glass, tanpa glow, tanpa pulse/animasi loop. Token contoh (gray/blue) TIDAK dipakai: seluruh bahasa ini memakai token Nexfiber (app/surface/sunken/line/line-strong/ink/muted/fiber).
+Prinsip (arahan user 2026-10-29, menggantikan bahasa frameless dari putaran sebelumnya atas persetujuan contoh kartu Gemini 2026-10-29): tabel disajikan dalam SATU kartu lembut. Bahasa frameless sebelumnya (tabel tanpa bingkai) diganti karena contoh yang disetujui user memakai kartu lembut — dan kartu itulah yang dibaca sebagai modern. Kontainer kartu: `rounded-lg` (padanan `rounded-xl` contoh; `rounded-xl` tidak ada di tema yang dibatasi token ini), `border-line`, `bg-surface`, tanpa shadow (`shadow-sm` contoh tidak dipakai; `shadow-xs` padanannya dihapus Tahap 2, kedalaman dari satu langkah nada), `overflow-hidden`, di atas latar halaman app. Di dalam kartu: header berlatar tint `sunken` dengan label uppercase tracking-wider semibold muted dan satu garis bawah `line-strong`; baris hanya hairline antar-baris; sel lega px-6 py-4. Modern dicapai lewat struktur, ruang, dan tipografi — tanpa gradient, tanpa glass, tanpa glow, tanpa pulse/animasi loop. Token contoh (gray/blue) TIDAK dipakai: seluruh bahasa ini memakai token Nexfiber (app/surface/sunken/line/line-strong/ink/muted/fiber).
 
-- `.tbl` — basis semua tabel: `border-separate` + `border-spacing: 0`, lebar penuh, isi token aplikasi 13px/18px; header token aplikasi 11px/16px, warna `--text-muted`, semibold, uppercase, tracking-wider, latar tint `--bg-sunken`; sel padding `1rem` vertikal dan `1.5rem` horizontal (px-6 py-4 ala contoh), rata kiri, `vertical-align: middle`. Header dipisah oleh SATU garis yang jelas (`border-bottom` 1px `--border-strong`); garis antar-baris hanya hairline lewat sel (`border-bottom` 1px `--border`, baris terakhir tanpa garis). Kombinator anak (`>`) supaya tidak bocor ke tabel bersarang di dalam sel. Dipakai semua tabel, termasuk `TableCard`. `TableCard` (`frontend/src/components/crud.tsx`, satu-satunya pembungkus tabel daftar) memakai class `tbl`; section-nya adalah kartu lembut (`entrance overflow-hidden rounded-lg border border-line bg-surface shadow-xs`) yang juga menampung cabang daftar mobile. Checkbox header/baris `size-5` (20px, kompromi kerapatan vs keterjangkauan, lihat §9). Aksi dalam baris memakai teks tautan tenang warna fiber (`variant="quiet"`), bukan tombol dan bukan biru contoh — termasuk aksi destruktif (Hapus/Nonaktifkan di Settings), yang isyarat merahnya hilang dari baris tetapi dialog konfirmasinya tetap ada (keputusan koordinator 2026-10-29, bisa dibalik bila user ingin isyarat destruktif dipertahankan sebagai tautan merah). Token `cell` di `crud.tsx` dipertahankan untuk halaman yang masih memakainya; `TableCard` sendiri tidak lagi memakainya karena padding sel sudah diatur `.tbl`.
+- `.tbl` — basis semua tabel: `border-separate` + `border-spacing: 0`, lebar penuh, isi token aplikasi 13px/18px; header token aplikasi 11px/16px, warna `--text-muted`, semibold, uppercase, tracking-wider, latar tint `--bg-sunken`; sel padding `1rem` vertikal dan `1.5rem` horizontal (px-6 py-4 ala contoh), rata kiri, `vertical-align: middle`. Header dipisah oleh SATU garis yang jelas (`border-bottom` 1px `--border-strong`); garis antar-baris hanya hairline lewat sel (`border-bottom` 1px `--border`, baris terakhir tanpa garis). Kombinator anak (`>`) supaya tidak bocor ke tabel bersarang di dalam sel. Dipakai semua tabel, termasuk `TableCard`. `TableCard` (`frontend/src/components/crud.tsx`, satu-satunya pembungkus tabel daftar) memakai class `tbl`; section-nya adalah kartu lembut (`entrance overflow-hidden rounded-lg border border-line bg-surface`, tanpa `shadow-xs` sejak Tahap 2) yang juga menampung cabang daftar mobile. Checkbox header/baris `size-5` (20px, kompromi kerapatan vs keterjangkauan, lihat §9). Aksi dalam baris memakai teks tautan tenang warna fiber (`variant="quiet"`), bukan tombol dan bukan biru contoh — termasuk aksi destruktif (Hapus/Nonaktifkan di Settings), yang isyarat merahnya hilang dari baris tetapi dialog konfirmasinya tetap ada (keputusan koordinator 2026-10-29, bisa dibalik bila user ingin isyarat destruktif dipertahankan sebagai tautan merah). Token `cell` di `crud.tsx` dipertahankan untuk halaman yang masih memakainya; `TableCard` sendiri tidak lagi memakainya karena padding sel sudah diatur `.tbl`.
 - `.tbl--fixed` — `table-layout: fixed`; dipakai bila lebar kolom harus patuh pada lebar yang ditentukan, bukan melebar mengikuti isi. Contoh: tabel Eth/WiFi dan tabel Speed Profile di OnuDetail.
 - `.tbl--roomy` — padding vertikal `1.25rem`, horizontal tetap `1.5rem`; dipakai tabel yang butuh napas lebih, contohnya Eth/WiFi OnuDetail.
 - Kartu pembungkus per tabel (satu kartu lembut yang sama, bukan gaya baru per halaman): `TableCard` (agen komponen, kartu section); section OLT Dashboard (judul kartu pola header: `bg-sunken` uppercase tracked muted + `border-line-strong`, padding px-6 py-4 sejajar kolom tabel); pembungkus tabel UserManagement; OltDetail tab Monitoring "Port PON" dan tab Konfigurasi "Kartu" (Panel pembungkusnya dihapus menjadi section + kepala polos, agar tidak bingkai ganda dengan kartu TableCard); Section/Block OnuDetail (bingkai diseragamkan ke kartu baru — `border-line` + `shadow-xs` — header fiber-bold dipertahankan, karena komponennya lokal halaman itu dan dipakai bersama section non-tabel); tabel ONU di dalam SplitterDrawer sengaja TANPA kartu sendiri karena sudah berada di dalam modal berbingkai.
 - Sel utama dua baris: hanya bila data sel itu memang punya baris kedua alami (Eth/WiFi OnuDetail: nama port semibold + identifier mono faint di bawahnya; label "Terakhir ditulis Nexfiber" dan fallback yang sudah ada dibiarkan apa adanya). Jangan mengarang subjudul, jangan memindah data antar-kolom (nama pelanggan Configured tidak ditumpuk dengan serial karena serial adalah kolomnya sendiri), jangan menambah kolom.
-- Adaptasi dari contoh yang diputuskan parent 2026-10-29 (dicatat agar bisa dibatalkan user): (1) model separate dipertahankan, bukan collapse contoh (dilarang DECISIONS.md); (2) header tidak pernah sticky; (3) StatusBadge bukan pill badge contoh (titik + label + ikon pembeda tetap, Configured tetap ikon-saja); (4) mobile tetap daftar ber-pembatas, bukan horizontal scroll contoh; (5) Configured tetap wrap; (6) token Nexfiber, bukan gray/blue contoh; (7) `rounded-lg`/`shadow-xs` sebagai padanan `rounded-xl`/`shadow-sm` contoh yang tidak ada di tema.
+- Adaptasi dari contoh yang diputuskan parent 2026-10-29 (dicatat agar bisa dibatalkan user): (1) model separate dipertahankan, bukan collapse contoh (dilarang DECISIONS.md); (2) header tidak pernah sticky; (3) StatusBadge bukan pill badge contoh (titik + label + ikon pembeda tetap, Configured tetap ikon-saja); (4) mobile tetap daftar ber-pembatas, bukan horizontal scroll contoh; (5) Configured tetap wrap; (6) token Nexfiber, bukan gray/blue contoh; (7) `rounded-lg` sebagai padanan `rounded-xl` contoh yang tidak ada di tema (`shadow-sm` contoh tidak dipakai; padanan `shadow-xs`-nya dihapus Tahap 2).
 - Modifier yang DIHAPUS TOTAL (2026-10-29, jangan dihidupkan lagi): `.tbl--sticky` dan `.tbl--inset`. Header tabel TIDAK PERNAH sticky — dilarang `position: sticky` di `th`/`thead` atau mekanisme apa pun yang menutupi baris data (putusan terkunci DECISIONS.md 2026-10-29; bila header "harus menempel" diminta lagi, diskusikan dulu dengan user). `.tbl--inset` tidak lagi membedakan apa pun: semua tabel kini berada di dalam kartu, jadi tidak ada lagi varian tanpa-bingkai yang perlu ditandai. (Bahasa frameless putaran sebelumnya sudah diganti total oleh bahasa kartu; jangan menghidupkan kembali aturan frameless.) Variabel `--tbl-sticky-top` ikut dihapus (tidak ada pemakai lain; header aplikasi di `Layout.tsx` memakai calc literal sendiri).
 - Jangan kembali ke `border-collapse`: di model collapse, garis dan perilaku header ditangani Chrome secara tidak andal (baris menumpuk/ghost di atas header, laporan 2026-10-28). Di model separate, border di `<tr>` diabaikan browser, jadi garis header dan garis antar-baris digambar lewat sel.
 - Pengecualian yang dipertahankan, jangan diseragamkan: (1) Configured memakai WRAP (`break-words`) untuk nama pelanggan, OLT, splitter/ODP, zone, dan kolom panjang lain di tabel DAN daftar mobile — BUKAN `truncate`; aturan `truncate` umum di bawah tetap berlaku untuk tabel lain. (2) Kolom Status tabel Configured tetap ikon-saja (keterangan lengkap di `title` + `sr-only`, lihat aturan badge status); kartu mobile Configured tetap berlabel karena sentuhan tidak punya hover. (3) Daftar mobile ber-pembatas sebagai ganti tabel di bawah 768px (cabang `card` `TableCard` + `MobileCard`): container memakai `divide-y divide-line/60` (pembatas antar baris, bukan kotak per baris), tiap `MobileCard` tanpa bingkai/latar/shadow sendiri dan tanpa tinggi minimum, padding vertikal `py-3`, dan kini berada di dalam kartu tabel (bukan kartu per baris); perilaku klik + keyboard dan press scale 0.99 untuk varian yang bisa diklik dipertahankan. (4) Kolom yang disembunyikan di breakpoint tertentu (mis. kolom sekunder di 1024–1279px, lihat §9; utility `hidden …:table-cell` yang sama wajib dipakai di `<th>` dan `<td>` halaman itu). (5) Hover baris kini dari `.tbl` (lihat di bawah), bukan class per baris/per halaman.
@@ -360,7 +360,8 @@ Tidak ada sidebar. Semua navigasi ada di **header atas**.
 
 | Elemen | Spesifikasi |
 |---|---|
-| Header | Tinggi 56px, sticky, latar `--bg-surface`, garis bawah 1px `--border`, tanpa shadow, tanpa blur |
+| Header | Tinggi 48px, sticky, latar `--bg-app` (ground tinted), tanpa garis bawah (satu ground dengan lembar, tanpa pemisah), tanpa shadow, tanpa blur |
+| Lembar | Satu-satunya wadah tingkat halaman: putih (`--bg-surface`), inset 8px dari tepi, radius 16px (`radius-sheet`), tanpa shadow; padding dalam 24px; max-width 1440px. Mobile <1024px frame hilang, lembar jadi layar (tanpa inset/radius) |
 | Logo | Ikon 20px + "Nexfiber" 15px/600 `--ink`; klik = Dashboard |
 | Menu | 13px/500, padding horizontal 12px, jarak antar menu 4px. Normal `--text-muted`; hover `--text` + latar `--bg-sunken` radius-sm; **aktif** `--text` tebal + garis bawah 2px `--fiber` menempel di tepi bawah header |
 | Badge Unconfigured | Angka mono 11px di kotak radius-sm latar `--amber` teks `--on-amber`, hanya tampil bila > 0. Satu-satunya badge di header |
@@ -394,7 +395,7 @@ Gaya aplikasi Android modern (pola Material 3 navigation bar), tapi tetap memaka
 
 ```
 ┌─────────────────────────────────────┐
-│ Configured                    ⌕ (EA)│  ← top bar 56px: judul halaman · cari · avatar
+│ Configured                    ⌕ (EA)│  ← top bar 48px: judul halaman · cari · avatar
 ├─────────────────────────────────────┤
 │                                     │
 │  (konten, kartu §12.10)             │
@@ -432,7 +433,7 @@ Spesifikasi:
 
 ## 12. Tata letak per halaman
 
-Lebar konten maks 1440px, padding 16px. Wireframe di bawah adalah desktop ≥ 1280px; perilaku mobile ditulis di bawah tiap wireframe.
+Lebar konten maks 1440px, di dalam lembar putih inset 8px radius 16px (desktop; mobile frame hilang, lembar jadi layar), padding 24px. Wireframe di bawah adalah desktop ≥ 1280px; perilaku mobile ditulis di bawah tiap wireframe.
 
 ### 12.1 Login `/login` & Setup `/setup`
 
@@ -609,12 +610,12 @@ Sejak bahasa tabel berbasis pembatas 2026-10-29 (§8): bukan lagi kartu berkotak
 | Pola | Aturan |
 |---|---|
 | Aksi ke OLT | Tombol berubah jadi status job inline: `Menunggu…` → `Mengirim ke OLT…` → `Selesai` (hijau, 3 detik) / `Gagal: [pesan OLT]` + **Coba lagi**. Tidak ada optimistic update. Status job tampil di tempat aksi ditekan (baris yang diklik), bukan hanya di atas halaman |
-| Toast | Hanya untuk hasil job yang selesai saat user sudah pindah halaman. Kanan bawah, maks 3, hilang 5 detik, kecuali gagal (tetap sampai ditutup) |
+| Toast | Hanya untuk hasil job yang selesai saat user sudah pindah halaman. Kanan bawah, maks 3, hilang 5 detik, kecuali gagal (tetap sampai ditutup). Timer auto-dismiss dijeda saat hover/fokus di kartu toast, dilanjutkan saat keluar; tombol tutup × yang sama di semua jenis toast; animasi keluar fade 200ms (`motion-fade`) + tunda-unmount 200ms |
 | Konfirmasi | Dialog kecil 400px: judul = aksi + target ("Reboot [SN]?"), satu kalimat dampak, tombol aksi di kanan. Aksi berbahaya: ketik SN/nama |
 | Drawer | Dialog TENGAH seperti modal (dulu kanan 480px — diubah atas permintaan user 2026-10-28 supaya semua pop up seragam di tengah), `shadow-modal`, `Esc` menutup, perubahan belum disimpan = konfirmasi. Form konfigurasi perangkat selalu dibuka dengan nilai saat ini; bila nilai saat ini tidak tersedia, tampilkan ringkasan nilai saat ini di atas form, bukan form default kosong — dan jangan pernah mengarang nilai yang belum dibaca. Pengecualian jujur untuk port Eth/WiFi: perangkat tidak terbukti mengirimkan mode/VLAN port lewat running-config yang tersedia, jadi "nilai saat ini" di modal dan di seksi Port Detail ONU adalah **terakhir ditulis Nexfiber** (`onus.port_configs`, dihapus saat restore-factory) dan selalu dilabeli begitu; bila belum pernah ditulis, modal tetap membuka default dengan ringkasan "belum dibaca" |
 | Bottom sheet | Di bottom sheet, aksi destruktif tidak pernah menjadi tombol pertama; urutan dari atas: aksi utama, batal, lalu aksi destruktif |
 | Setelan instan | Setelan yang langsung berlaku menampilkan status Tersimpan; perubahan yang memperpendek retensi meminta konfirmasi |
-| Loading | Skeleton baris di tabel; tombol yang ditekan menampilkan spinner 14px di dalam tombol, label tetap |
+| Loading | Skeleton baris di tabel; tombol yang ditekan menampilkan spinner 14px di dalam tombol, label tetap (prop `busy` di `Button`, satu tempat: spinner `CircleNotch` 14px di kiri label, dipakai tombol aksi `ModalShell`/`DrawerShell`/`ConfirmShell`) |
 | Auto-refresh | Dashboard & Configured 60 detik, berhenti saat tab tidak aktif. Teks "Diperbarui 14:02" di baris judul, tanpa animasi |
 | Shortcut | `⌘K/Ctrl+K` cari global · `/` cari halaman · `j/k` pindah baris · `Enter` buka · `Esc` tutup |
 
@@ -678,8 +679,9 @@ top bar 60px vibekoding, skala 50–900. Signal bar 4px adalah motif identitas �
   hardware tidak dicakup sistem radius §6.
 - **Dua bobot border kartu**: `Panel` memakai hairline `border-line/60` (§6 de-boxing),
   `TableCard`/`Section` memakai `border-line` penuh (§8) — keduanya keputusan tercatat.
-- **`dangerSolid` dark mode**: memakai `dark:text-on-fiber` (bukan token `on-down` yang belum ada) —
-  kontras lolos; ganti ke token khusus bila token `on-down` ditambahkan.
+- **`dangerSolid` memakai token `text-on-down`** (Tahap 2; dulu `dark:text-on-fiber`
+  sebagai pengganti sementara saat token `on-down` belum ada. Pengecualian itu
+  kini ditutup karena token `on-down` sudah ada sejak Tahap 1).
 - **Follow-up (bukan temuan)**: `useToast()`/`Switch` sudah tersedia (Toast terpasang di Layout)
   tetapi belum dipakai di alur nyata. Pemakaian toast §13 butuh pelacakan origin job
   (hanya toast bila user sudah pindah halaman) — itu fitur baru, di luar cakupan audit ini.

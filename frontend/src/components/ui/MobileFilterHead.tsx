@@ -29,7 +29,7 @@ export function MobileFilterHead({ activeCount, children, className = "" }: {
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex min-h-12 w-full items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 text-base font-semibold text-ink hover:bg-sunken"
+        className="flex min-h-12 w-full items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 text-lg font-semibold text-ink hover:bg-sunken"
       >
         <span>Filter</span>
         <span className="flex items-center gap-2">
@@ -42,7 +42,7 @@ export function MobileFilterHead({ activeCount, children, className = "" }: {
         </span>
       </button>
       {open && (
-        <div className="mt-2 flex flex-wrap items-center gap-2">{children}</div>
+        <div className="mt-2 flex animate-[entrance-rise_200ms_ease-out] flex-wrap items-center gap-2 motion-reduce:animate-none">{children}</div>
       )}
     </div>
   );

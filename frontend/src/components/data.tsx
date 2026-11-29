@@ -93,14 +93,17 @@ export function Bar({ pct, tone = "bg-fiber", className = "w-12" }: { pct: numbe
 
 /* Header Panel = header sub-panel (uppercase text-xs muted), sengaja BERBEDA dari
  *  header section halaman (Block/Section di OnuDetail, base bold fiber) — dua level
- *  itu punya pekerjaan berbeda, jadi tidak disatukan. Panel punya padding default
- *  p-4; caller yang memberi className sendiri tetap di-append terakhir. Perhatian
+ *  itu punya pekerjaan berbeda, jadi tidak disatukan. Judul kartu tetap uppercase
+ *  mikro (DESIGN §8 menang; perubahan judul section text-fiber → text-lg ink
+ *  Tahap 2 hanya menyentuh Section di OnuDetail, bukan Panel ini (lihat
+ *  laporan Tahap 2). Panel punya padding default p-6 (24px, Tahap 2);
+ *  caller yang memberi className sendiri tetap di-append terakhir. Perhatian
  *  untuk verifikasi visual parent: tidak ada caller Panel yang memberi padding
- *  berbeda, jadi p-4 ini berlaku ke semua Panel termasuk yang di OltDetail yang
+ *  berbeda, jadi p-6 ini berlaku ke semua Panel termasuk yang di OltDetail yang
  *  isinya sudah px-4 sendiri (Row) — tampilannya perlu dicek, bukan diasumsikan. */
 export function Panel({ title, action, children, className = "" }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={`entrance rounded-lg border border-line/60 bg-surface p-4 shadow-xs ${className}`}>
+    <section className={`entrance rounded-lg border border-line/60 bg-surface p-6 ${className}`}>
       {title && (
         <header className="flex items-center justify-between gap-2 pb-2">
           <h2 className="text-xs font-medium uppercase tracking-[0.02em] text-muted">{title}</h2>

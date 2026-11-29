@@ -1861,6 +1861,17 @@ lebar 400px.
 satu tempat, semua pemakai ikut. Mitigasi: cek satu halaman per pola
 (list, detail, settings, modal ONU) di desktop + mobile.
 
+**Status: SELESAI 2026-11-29 (commit Tahap 2).** Build lulus 9,24 dtk, check
+lulus, index.js 574.135 byte, total dist 1.055.414 byte. Top bar 48px +
+lembar putih inset 8px radius 16px tanpa shadow; padding konten 24px;
+ConfirmShell "Batal" + 400px; spinner busy 14px; Toast jeda hover/fokus +
+tombol tutup semua jenis + animasi keluar; on-down dipakai dangerSolid;
+shadow-xs bersih dari components/*. Ditunda: bar aksi massal shadow-overlay
+(ke Tahap 4, di pages/Configured.tsx:472), judul Section OnuDetail ke ink
+(ke Tahap 5), shadow-xs di 9 tempat pages/* (ke Tahap 3-7 per halaman).
+Catatan: tab bar OltDetail masih sticky top-14 (56px) sementara header kini
+48px, perlu top-12 di Tahap 5.
+
 ### Tahap 3 — Dashboard (§2.1, §3.2.4 pola overview, skill `dashboard-design`)
 
 Judul + baris abu 14px + Refresh kanan; strip 4 sel → satu wadah terbagi

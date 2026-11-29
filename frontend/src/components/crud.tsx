@@ -78,7 +78,7 @@ export function JobTrace({ jobId }: { jobId: number | null }) {
       {trace ? (
         <details className="mt-1">
           <summary className="cursor-pointer text-muted hover:text-ink">Jejak CLI</summary>
-          <pre className="mt-1 max-h-48 overflow-auto border border-line bg-surface p-2 font-mono whitespace-pre-wrap">
+          <pre className="mt-1 max-h-48 overflow-auto bg-surface p-2 font-mono whitespace-pre-wrap">
             {`$ ${trace.command ?? "—"}\n${trace.output ?? ""}`.trim()}
           </pre>
         </details>
@@ -178,7 +178,7 @@ export function TableCard<T>({ query, columns, empty, emptyAction, row, card, lo
     return () => io.disconnect();
   }, [windowing, rows.length]);
   return (
-    <section className="entrance overflow-hidden rounded-lg border border-line bg-surface shadow-xs">
+    <section className="entrance overflow-hidden rounded-lg border border-line bg-surface">
       {query.isPending ? (
         <Skeleton text={loadingText} rows={4} />
       ) : query.isError ? (
@@ -194,8 +194,9 @@ export function TableCard<T>({ query, columns, empty, emptyAction, row, card, lo
             <table className="tbl">
               {/* Bahasa kartu 2026-10-29 (DESIGN §8): section di atas adalah
                *  SATU kartu lembut (rounded-lg + border-line + bg-surface +
-               *  shadow-xs + overflow-hidden, terjemahan token Nexfiber dari
-               *  rounded-xl/shadow-sm contoh) di atas latar halaman app, dan
+               *  overflow-hidden, terjemahan token Nexfiber dari
+               *  rounded-xl/shadow-sm contoh, tanpa shadow sejak Tahap 2,
+               *  kedalaman dari satu langkah nada) di atas latar halaman app, dan
                *  tabel di dalamnya berbasis pembatas — bukan kartu per baris.
                *  State loading/empty/error tetap di dalam kartu ini, tidak
                *  dikeluarkan dari section. Tabel ini tanpa modifier sticky/
@@ -227,7 +228,7 @@ export function TableCard<T>({ query, columns, empty, emptyAction, row, card, lo
           {windowing && shown < rows.length && (
             typeof IntersectionObserver === "undefined" ? (
               <div className="p-2">
-                <Button size="sm" variant="quiet"
+                <Button size="sm" variant="secondary"
                         onClick={() => setShown((s) => Math.min(s + TABLE_CHUNK, rows.length))}>
                   Muat {Math.min(TABLE_CHUNK, rows.length - shown)} baris lagi ({rows.length - shown} tersisa)
                 </Button>
@@ -298,7 +299,10 @@ export function MultiFilter({ label, options, value, onChange }: {
               onChange={(e) => setQ(e.target.value)}
             />
           )}
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          {/* Daftar opsi bisa discroll sendiri; overscroll-contain menahan rambatan
+              scroll ke halaman di belakang popover (aturan sentral index.css
+              hanya menutup badan modal + popover-nya, bukan daftar di dalam). */}
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {shown.length === 0 && (
               <p className="p-1 text-muted">{options.length === 0 ? "Belum ada pilihan" : "Tidak cocok"}</p>
             )}

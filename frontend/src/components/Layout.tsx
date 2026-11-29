@@ -1,4 +1,4 @@
-import { ArrowLeft, CaretDown, WaveSine } from "@phosphor-icons/react";
+import { ArrowLeft, CaretDown, Check, Warning, WaveSine } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DropdownMenu, Popover } from "radix-ui";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
@@ -33,7 +33,7 @@ function Badge({ n, className = "" }: { n: number; className?: string }) {
 }
 
 const menuClass = (active: boolean) =>
-  `relative flex h-14 items-center gap-1.5 rounded-sm px-3 text-sm ${
+  `relative flex h-12 items-center gap-1.5 rounded-sm px-3 text-sm ${
     active
       ? "font-semibold text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-fiber"
       : "font-medium text-muted hover:bg-sunken hover:text-ink"
@@ -93,7 +93,11 @@ function SystemDot() {
   const color = q.isPending ? "bg-idle" : stalled ? "bg-warn" : alive ? "bg-up" : "bg-down";
   return (
     <Popover.Root>
-      <Popover.Trigger className="flex h-8 items-center gap-1.5 rounded-sm px-2 text-xs text-muted hover:bg-sunken" title={label}>
+      <Popover.Trigger
+        className="flex h-8 items-center gap-1.5 rounded-sm px-2 text-xs text-muted hover:bg-sunken"
+        title={label}
+        aria-label={`Status sistem: ${label}`}
+      >
         <span className={`size-1.5 ${color}`} aria-hidden />
         <span className="max-xl:sr-only">{label}</span>
       </Popover.Trigger>
@@ -143,7 +147,7 @@ function AvatarMenu() {
           <DropdownMenu.RadioGroup value={theme} onValueChange={(v) => setTheme(v as Theme)}>
             {THEMES.map(([v, l]) => (
               <DropdownMenu.RadioItem key={v} value={v} className={`${menuItem} data-[state=checked]:font-semibold`}>
-                <span className="w-3 text-fiber">{theme === v ? "●" : ""}</span> {l}
+                <span className="flex w-4 justify-center text-fiber">{theme === v ? <Check size={14} aria-hidden /> : null}</span> {l}
               </DropdownMenu.RadioItem>
             ))}
           </DropdownMenu.RadioGroup>
@@ -157,8 +161,8 @@ function AvatarMenu() {
 
 function DesktopHeader({ pending }: { pending: number }) {
   return (
-    <header className="sticky top-0 z-40 hidden h-14 border-b bg-surface lg:block">
-      <div className="mx-auto flex h-full max-w-[1440px] items-center gap-4 px-4">
+    <header className="sticky top-0 z-40 hidden h-12 bg-app lg:block">
+      <div className="mx-auto flex h-full max-w-[1440px] items-center gap-4 px-8">
         <Link to="/" className="flex items-center gap-2 text-[15px] font-semibold text-ink">
           <WaveSine size={20} aria-hidden className="text-fiber" /> Nexfiber
         </Link>
@@ -187,13 +191,13 @@ function MobileTopBar({ isTab, title }: { isTab: boolean; title: string }) {
   // Dashboard, bukan navigate(-1) yang tidak ke mana-mana.
   const goBack = () => { window.history.length > 1 ? navigate(-1) : navigate("/"); };
   return (
-    <header className="sticky top-0 z-40 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 border-b bg-surface px-3 pt-[env(safe-area-inset-top)] lg:hidden">
+    <header className="sticky top-0 z-40 flex h-[calc(3rem+env(safe-area-inset-top))] items-center gap-2 bg-app px-3 pt-[env(safe-area-inset-top)] lg:hidden">
       {!isTab && (
         <button onClick={goBack} className="-ml-1 flex size-12 items-center justify-center rounded-sm transition-colors duration-[var(--motion-hover)] hover:bg-sunken motion-reduce:transition-none" aria-label="Kembali">
           <ArrowLeft size={20} />
         </button>
       )}
-      <span className="min-w-0 flex-1 truncate text-lg font-semibold" aria-hidden>{title}</span>
+      <span className="min-w-0 flex-1 truncate text-lg font-semibold">{title}</span>
       <AvatarMenu />
     </header>
   );
@@ -250,15 +254,22 @@ export function Layout() {
         Langsung ke konten
       </a>
       {disconnected && (
-        <p className="border-l-2 border-warn bg-sunken px-4 py-2 text-center text-xs text-warn" role="status">
-          Koneksi update job terputus — pembaruan job mungkin tertunda sampai koneksi pulih.
+        <p className="flex items-center justify-center gap-1.5 border-l-2 border-warn bg-sunken px-4 py-2 text-center text-xs text-warn" role="status">
+          <Warning size={14} aria-hidden className="shrink-0" />
+          <span>Koneksi update job terputus — pembaruan job mungkin tertunda sampai koneksi pulih.</span>
         </p>
       )}
       <DesktopHeader pending={pending} />
       <MobileTopBar isTab={isTab} title={pageTitle(pathname)} />
-      <main id="konten" className={`mx-auto max-w-[1440px] p-3 lg:p-4 ${isTab ? "pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-4" : "pb-[calc(0.75rem+env(safe-area-inset-bottom))] lg:pb-4"}`}>
-        <Outlet />
-      </main>
+      {/* Lembar halaman (framed-sheet, Tahap 2): satu-satunya wadah tingkat halaman.
+          Desktop: lembar putih inset 8px (p-2 pembungkus) radius 16px tanpa shadow
+          di atas ground tinted; isi padding 24px. Mobile (<1024px): frame hilang,
+          lembar jadi layar (tanpa inset/radius), top bar 48px di atas ground. */}
+      <div className="mx-auto max-w-[1440px] lg:p-2">
+        <main id="konten" className={`bg-surface p-6 lg:rounded-sheet ${isTab ? "pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-6" : "pb-[calc(1.5rem+env(safe-area-inset-bottom))] lg:pb-6"}`}>
+          <Outlet />
+        </main>
+      </div>
       {isTab && <BottomNav pending={pending} />}
     </div>
     </ToastProvider>

@@ -34,7 +34,7 @@ export function Switch({ checked, onCheckedChange, label, disabled = false, clas
       {/* Knob 22px, inset 3px; menyala = geser 20px (48 - 22 - 3 - 3). */}
       <span
         aria-hidden
-        className={`absolute top-[3px] left-[3px] size-[22px] rounded-full bg-white shadow-xs transition-transform duration-100 ease-out motion-reduce:transition-none ${
+        className={`absolute top-[3px] left-[3px] size-[22px] rounded-full bg-white transition-transform duration-100 ease-out motion-reduce:transition-none ${
           checked ? "translate-x-5" : "translate-x-0"
         }`}
       />
