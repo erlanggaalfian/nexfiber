@@ -24,7 +24,7 @@ export function Lainnya() {
   return (
     <>
       <PageTitle title="Lainnya" />
-      <Group title="Settings">
+      <Group title="Pengaturan">
         {settingsFor(me.role).map((i) => {
           const Ic = i.icon;
           return (
@@ -49,12 +49,12 @@ export function Lainnya() {
           </Link>
         </li>
         <li className={row}>
-          <Palette size={20} /> <span className="flex-1">Tema</span>
+          <Palette size={20} /> <span>Tema</span>
           <select
             value={theme}
             onChange={(e) => setTheme(e.target.value as Theme)}
             aria-label="Tema"
-            className="h-8 max-md:h-12 rounded-sm border border-line-strong bg-surface px-3 text-sm"
+            className="h-8 max-md:h-12 min-w-0 flex-1 rounded-sm border border-line-strong bg-surface px-3 text-sm"
           >
             {THEMES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
@@ -65,7 +65,6 @@ export function Lainnya() {
           </button>
         </li>
       </Group>
-      <p className="px-1 text-xs text-muted">{me.full_name} · {me.username}</p>
     </>
   );
 }

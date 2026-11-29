@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router";
 import { Button } from "../components/ui/button";
 import { api, setToken } from "../lib/api";
+import { shouldAutoFocus } from "../lib/desktopFocus";
 import { AuthCard, Field, useSetupNeeded } from "./Login";
 
 /** PRD 3.4.1: creates the first Superadmin; the backend answers 404 once any user exists. */
@@ -30,12 +31,24 @@ export function Setup() {
     }
   }
 
-  if (setup.isPending) return null;
+  // Saat query pending tampilkan skeleton kartu yang sama bentuknya dengan
+  // form (judul + 4 baris field abu-abu + tombol), bukan layar kosong.
+  if (setup.isPending) return (
+    <AuthCard onSubmit={(e) => e.preventDefault()}>
+      <h1 className="mb-4 text-xl font-semibold">Setup awal</h1>
+      <div aria-busy>
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="mb-4 h-8 rounded-md bg-sunken" />
+        ))}
+        <div className="h-8 rounded-md bg-sunken" />
+      </div>
+    </AuthCard>
+  );
   if (!setup.data?.needed) return <Navigate to="/login" replace />;
   return (
     <AuthCard onSubmit={submit}>
-      <h1 className="mb-4 text-base font-semibold">Setup awal</h1>
-      <Field label="Username" name="username" autoFocus autoComplete="username" pattern="[A-Za-z0-9_.\-]{3,64}" />
+      <h1 className="mb-4 text-xl font-semibold">Setup awal</h1>
+      <Field label="Username" name="username" autoFocus={shouldAutoFocus()} autoComplete="username" pattern="[A-Za-z0-9_.\-]{3,64}" />
       <Field label="Nama" name="full_name" autoComplete="name" />
       <Field label="Password" name="password" type="password" minLength={12} autoComplete="new-password" />
       <Field label="Ulangi password" name="password_confirm" type="password" minLength={12} autoComplete="new-password" />

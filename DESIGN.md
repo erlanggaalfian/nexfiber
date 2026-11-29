@@ -410,7 +410,7 @@ Gaya aplikasi Android modern (pola Material 3 navigation bar), tapi tetap memaka
 | 2 | Unconfigured | `PlusCircle` + badge angka | `/unconfigured` |
 | 3 | Configured | `ListBullets` | `/configured` |
 | 4 | Logs | `ClockCounterClockwise` | `/logs` |
-| 5 | Lainnya | `DotsThreeCircle` | Halaman daftar: grup **Settings** (semua sub-menu sesuai peran) · grup **Akun** (Ganti password, Tema, Logout) |
+| 5 | Lainnya | `DotsThreeCircle` | Halaman daftar: grup **Pengaturan** (semua sub-menu sesuai peran) · grup **Akun** (Ganti password, Tema, Logout) |
 
 Spesifikasi:
 - Bar: tinggi 64px + `env(safe-area-inset-bottom)`, latar `--bg-surface`, garis atas 1px `--border`, tanpa shadow, tanpa blur.
@@ -443,7 +443,7 @@ Lebar konten maks 1440px, di dalam lembar putih inset 8px radius 16px (desktop; 
         │ [        Masuk        ] │   ← tombol --fiber penuh lebar (bukan amber: tidak mengubah jaringan)
         └─────────────────────────┘
 ```
-Kartu 360px di tengah layar, latar `--bg-app`. Tanpa ilustrasi, tanpa tagline, tanpa "lupa password". Error tampil satu baris merah di atas tombol. Setup memakai kartu yang sama: Username, Nama, Password, Ulangi password, tombol **Buat Superadmin**.
+Kartu 360px di tengah layar, latar `--bg-app`. Tanpa ilustrasi, tanpa tagline, tanpa "lupa password". Error tampil satu baris merah di atas tombol. Setup memakai kartu yang sama: Username, Nama, Password, Ulangi password, tombol **Buat Superadmin**. Judul h1 memakai `text-xl` seperti PageTitle. `autoFocus` hanya di desktop lewat `lib/desktopFocus.ts` (`shouldAutoFocus()`). Setup saat query pending menampilkan skeleton kartu yang sama bentuknya (judul + 4 baris field abu-abu + tombol), bukan layar kosong. Pesan error login umum dipetakan ke kalimat Indonesia ("Username atau password salah.", "Akun dinonaktifkan. Hubungi admin."); pesan spesifik backend (mis. lockout dengan durasi) tampil apa adanya.
 
 ### 12.2 Dashboard `/`
 
@@ -587,7 +587,11 @@ OLT Management                                                            [+ Tam
 - Kolom per tabel mengikuti PRD §3.4.8–§3.4.14. Kolom "Pemilik" di OLT Management hanya dirender untuk Superadmin.
 - Splitters & Zone: dua tab di bawah judul (Splitter | Zone). Speed Profile: pemilih OLT di kiri baris filter + tab Download | Upload.
 - Kolom "Penggunaan" splitter: teks mono `5/8` + bar 48×4px (pola sama dengan signal bar).
-- Hapus = item di menu baris, konfirmasi dialog kecil; bila diblok (masih dipakai), tombol tetap ada dan dialog menjelaskan sebabnya dalam satu kalimat.
+- Hapus = item di menu baris, konfirmasi dialog kecil; bila diblok (masih dipakai), tombol tetap ada dan dialog menjelaskan sebabnya dalam satu kalimat. Tombol Hapus baris memakai varian `danger` (border merah), bukan `dangerSolid`.
+- Empty state tabel berisi tombol tambah yang sama dengan tombol di baris judul (`emptyAction` TableCard). Input cari memakai `aria-label` yang sama dengan placeholder.
+- Tab Splitters (Splitter | Zone | Preset) dan Speed Profile (Download | Upload) ditulis ke URL (`?tab=`, default dihapus dari URL) dengan semantik tab (`role="tab"`/`aria-selected`); tab Zone dan Preset punya input cari seperti tab Splitter. Filter PON type di ONU Types ditulis ke URL (`?pon=`).
+- OLT Management: "OLT Detail" memakai teks tenang (`quiet`) seperti aksi baris lain; label kredensial "Community SNMP (baca)" / "Community SNMP (tulis)"; "Pemilik utama" tampil sebagai teks statis, bukan field. User Management memakai `TableCard` seperti halaman settings lain (windowing ikut); modal "Password sementara" memakai badan `bg-sunken`. ONU Types: checkbox (CATV, "Izinkan custom profile", Aktif) dibungkus `Field`; CATV memakai dot + "Ya"/"Tidak" seperti Status. Splitters: label tab Preset "Tipe ONU"; drawer edit Splitter memakai `wide` (760px) supaya tabel ONU terpasang muat; catatan validasi preset satu kalimat. Speed Profile: nota error memakai `text-down` + `role="alert"`; tombol "Simpan ke OLT" yang disabled membawa `title` "Pilih OLT dulu"; kolom speed menampilkan kbps mentah di `title` hover. Graph Data: judul kartu `text-base font-semibold`; seksi Retensi dan Hapus manual berjarak 24px; retensi yang dipersingkat meminta konfirmasi ("Ubah retensi ke {n} hari? Data lebih lama dari itu akan dihapus."); tanpa ikon dekoratif di judul kartu; peran Superadmin pada field ID OLT terhapus dipisah ke catatan kecil; teks kosong "Belum ada data histori." tampil di bawah statistik bila 0 baris.
+- `autoFocus` di semua drawer settings hanya di desktop lewat `lib/desktopFocus.ts` (`shouldAutoFocus()`).
 - Mobile: tabel jadi kartu, drawer jadi bottom sheet penuh layar.
 
 ### 12.9 Log `/logs`

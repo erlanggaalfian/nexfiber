@@ -4,12 +4,13 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { Navigate } from "react-router";
 import * as z from "zod";
-import { Empty, ErrorState, PageTitle, Skeleton, fmtDateTime } from "../../components/data";
-import { Field, filterInput, input } from "../../components/crud";
+import { PageTitle, fmtDateTime } from "../../components/data";
+import { Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { ConfirmShell, DrawerShell, ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
 import { api, qs, type Olt, type Role } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
+import { shouldAutoFocus } from "../../lib/desktopFocus";
 
 export type UserRow = {
   id: number; username: string; full_name: string; role: Role; admin_id: number | null;
@@ -120,7 +121,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
     >
               {!edit && (
                 <Field label="Username" error={formState.errors.username?.message}>
-                  <input className={input} autoFocus autoComplete="off" {...register("username")} />
+                  <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("username")} />
                 </Field>
               )}
               <Field label="Nama" error={formState.errors.full_name?.message}>
@@ -230,10 +231,18 @@ export function UserManagement() {
   // Menu already hides this page for role "user"; a typed URL stops here (backend also 403s).
   if (!isManager) return <Navigate to="/" replace />;
 
+  const addButton = (
+    <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>Tambah user</Button>
+  );
+  /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
+   * disembunyikan saat empty state tampil supaya tombol yang sama tidak
+   * muncul dua kali; tombol di emptyAction tetap. */
+  const isEmpty = users.isSuccess && rows.length === 0;
+
   return (
     <>
       <PageTitle title="User Management">
-        <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>Tambah user</Button>
+        {!isEmpty && addButton}
       </PageTitle>
 
       <div className="mb-3 flex flex-wrap gap-2">
@@ -242,6 +251,7 @@ export function UserManagement() {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Cari username atau nama"
+          aria-label="Cari username atau nama"
           className={`${filterInput} w-60`}
         />
         <select
@@ -257,106 +267,80 @@ export function UserManagement() {
         </select>
       </div>
 
-      <section className="entrance">
-        {users.isPending ? (
-          <Skeleton text="Memuat user ..." rows={4} />
-        ) : users.isError ? (
-          <ErrorState message={users.error.message} onRetry={() => users.refetch()} />
-        ) : rows.length === 0 ? (
-          <Empty>Belum ada user.</Empty>
-        ) : (
-          <>
-          <div className="divide-y divide-line/60 md:hidden">
-            {rows.map((u) => (
-              <article key={u.id} className="px-3 py-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 truncate font-medium">{u.full_name}</span>
-                  <span className="inline-flex shrink-0 items-center gap-1.5 text-xs">
-                    <span className={`size-1.5 shrink-0 ${u.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
-                    {u.is_active ? "Aktif" : "Nonaktif"}
-                  </span>
-                </div>
-                <p className="truncate font-mono text-xs text-muted">
-                  {u.username} · {ROLE_LABEL[u.role]}
-                  {u.admin_username ? ` · ${u.admin_username}` : ""}
-                </p>
-                <div className="mt-1 flex flex-wrap gap-2">
-                  <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Edit</Button>
-                  <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Reset password</Button>
-                  {u.id !== me.id && (u.is_active ? (
+      <TableCard
+        query={{ ...users, data: rows }}
+        loadingText="Memuat user ..."
+        empty="Belum ada user."
+        emptyAction={addButton}
+        columns={["Username", "Nama", "Peran", "Admin induk", { label: "OLT", className: "text-right" }, "Aktif", "Login terakhir", "Dibuat", "Aksi"]}
+        card={(u) => (
+          <MobileCard key={u.id}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate font-medium">{u.full_name}</span>
+              <span className="inline-flex shrink-0 items-center gap-1.5 text-xs">
+                <span className={`size-1.5 shrink-0 ${u.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
+                {u.is_active ? "Aktif" : "Nonaktif"}
+              </span>
+            </div>
+            <p className="truncate font-mono text-xs text-muted">
+              {u.username} · {ROLE_LABEL[u.role]}
+              {u.admin_username ? ` · ${u.admin_username}` : ""}
+            </p>
+            <div className="mt-1 flex flex-wrap gap-2">
+              <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Edit</Button>
+              <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Reset password</Button>
+              {u.id !== me.id && (u.is_active ? (
+                <Button size="sm" variant="quiet" onClick={() => setOff(u)}>Nonaktifkan</Button>
+              ) : (
+                <Button size="sm" variant="quiet" disabled={setActive.isPending} onClick={() => setActive.mutate({ u, is_active: true })}>Aktifkan</Button>
+              ))}
+              {u.id !== me.id && (
+                <Button size="sm" variant="danger" onClick={() => setDel(u)}>Hapus</Button>
+              )}
+            </div>
+          </MobileCard>
+        )}
+        row={(u) => (
+          <tr key={u.id}>
+            <td className="font-mono">{u.username}</td>
+            <td className="font-semibold">{u.full_name}</td>
+            <td>{ROLE_LABEL[u.role]}</td>
+            <td>{u.admin_username ?? "—"}</td>
+            <td className="font-mono text-right">{u.role === "user" ? "—" : u.olt_count}</td>
+            <td>
+              <span className="inline-flex items-center gap-1.5">
+                <span className={`size-1.5 shrink-0 ${u.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
+                {u.is_active ? "Aktif" : "Nonaktif"}
+              </span>
+            </td>
+            <td>{fmtDateTime(u.last_login_at)}</td>
+            <td>{fmtDateTime(u.created_at)}</td>
+            <td>
+              <div className="flex gap-2">
+                <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Edit</Button>
+                <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Reset password</Button>
+                {u.id !== me.id && (
+                  u.is_active ? (
                     <Button size="sm" variant="quiet" onClick={() => setOff(u)}>Nonaktifkan</Button>
                   ) : (
-                    <Button size="sm" variant="quiet" disabled={setActive.isPending} onClick={() => setActive.mutate({ u, is_active: true })}>Aktifkan</Button>
-                  ))}
-                  {u.id !== me.id && (
-                    <Button size="sm" variant="quiet" onClick={() => setDel(u)}>Hapus</Button>
-                  )}
-                </div>
-              </article>
-            ))}
-          </div>
-          <div className="hidden overflow-x-auto rounded-lg border border-line bg-surface shadow-xs md:block">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th scope="col">Username</th>
-                  <th scope="col">Nama</th>
-                  <th scope="col">Peran</th>
-                  <th scope="col">Admin induk</th>
-                  <th scope="col" className="text-right">OLT</th>
-                  <th scope="col">Aktif</th>
-                  <th scope="col">Login terakhir</th>
-                  <th scope="col">Dibuat</th>
-                  <th scope="col">Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((u) => (
-                  <tr key={u.id}>
-                    <td className="font-mono">{u.username}</td>
-                    <td className="font-semibold">{u.full_name}</td>
-                    <td>{ROLE_LABEL[u.role]}</td>
-                    <td>{u.admin_username ?? "—"}</td>
-                    <td className="font-mono text-right">{u.role === "user" ? "—" : u.olt_count}</td>
-                    <td>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className={`size-1.5 shrink-0 ${u.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
-                        {u.is_active ? "Aktif" : "Nonaktif"}
-                      </span>
-                    </td>
-                    <td>{fmtDateTime(u.last_login_at)}</td>
-                    <td>{fmtDateTime(u.created_at)}</td>
-                    <td>
-                      <div className="flex gap-2">
-                        <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Edit</Button>
-                        <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Reset password</Button>
-                        {u.id !== me.id && (
-                          u.is_active ? (
-                            <Button size="sm" variant="quiet" onClick={() => setOff(u)}>Nonaktifkan</Button>
-                          ) : (
-                            <Button
-                              size="sm"
-                              variant="quiet"
-                              disabled={setActive.isPending}
-                              onClick={() => setActive.mutate({ u, is_active: true })}
-                            >
-                              Aktifkan
-                            </Button>
-                          )
-                        )}
-                        {u.id !== me.id && (
-                          <Button size="sm" variant="quiet" onClick={() => setDel(u)}>Hapus</Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          </>
+                    <Button
+                      size="sm"
+                      variant="quiet"
+                      disabled={setActive.isPending}
+                      onClick={() => setActive.mutate({ u, is_active: true })}
+                    >
+                      Aktifkan
+                    </Button>
+                  )
+                )}
+                {u.id !== me.id && (
+                  <Button size="sm" variant="danger" onClick={() => setDel(u)}>Hapus</Button>
+                )}
+              </div>
+            </td>
+          </tr>
         )}
-      </section>
+      />
 
       {drawer && <UserDrawer edit={drawer.edit} onClose={() => setDrawer(null)} />}
       {off && (
@@ -395,7 +379,7 @@ export function UserManagement() {
       {temp && (
         <ModalShell title="Password sementara" onClose={() => setTemp("")} closeLabel="Selesai">
           <p className="mb-3 text-muted">Catat sekarang; tidak bisa dilihat lagi.</p>
-          <p className="rounded-sm bg-surface px-2 py-1.5 font-mono select-all">{temp}</p>
+          <p className="rounded-sm bg-sunken px-2 py-1.5 font-mono select-all">{temp}</p>
         </ModalShell>
       )}
     </>

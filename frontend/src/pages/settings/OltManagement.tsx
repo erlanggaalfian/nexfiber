@@ -11,6 +11,7 @@ import { OltSyncProgressRow } from "../../components/OltSyncProgress";
 import { Button, buttonClass } from "../../components/ui/button";
 import { api, qs, type Olt, type OltRow } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
+import { shouldAutoFocus } from "../../lib/desktopFocus";
 
 const inRange = (min: number, max: number) =>
   z.string().refine(
@@ -138,7 +139,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       error={save.error?.message}
     >
       <Field label="Nama" error={formState.errors.name?.message}>
-        <input className={input} autoFocus autoComplete="off" {...register("name")} />
+        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
       </Field>
       <Field label="Lokasi">
         <input className={input} autoComplete="off" {...register("location")} />
@@ -193,27 +194,29 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         <Field label="Port SNMP" error={formState.errors.snmp_port?.message}>
           <input className={input} type="number" min={1} max={65535} {...register("snmp_port")} />
         </Field>
-        <Field label={edit ? "Community RO (kosong = tetap)" : "Community RO"}
+        <Field label={edit ? "Community SNMP (baca) (kosong = tetap)" : "Community SNMP (baca)"}
                error={formState.errors.snmp_community?.message}>
-          <PasswordInput label="Community RO" value={watch("snmp_community") ?? ""}
+          <PasswordInput label="Community SNMP (baca)" value={watch("snmp_community") ?? ""}
                          onChange={(v) => setValue("snmp_community", v, { shouldValidate: true })} />
         </Field>
       </div>
-      <Field label={edit ? "Community RW (kosong = tetap)" : "Community RW"}>
-        <PasswordInput label="Community RW" value={watch("snmp_community_rw") ?? ""}
+      <Field label={edit ? "Community SNMP (tulis) (kosong = tetap)" : "Community SNMP (tulis)"}>
+        <PasswordInput label="Community SNMP (tulis)" value={watch("snmp_community_rw") ?? ""}
                        onChange={(v) => setValue("snmp_community_rw", v, { shouldValidate: true })} />
       </Field>
-      {/* Pemilik utama hanya ditampilkan. Akses OLT per user diatur Superadmin di
+      {/* Pemilik utama hanya ditampilkan sebagai teks statis, bukan field yang
+          bisa diedit. Akses OLT per user diatur Superadmin di
           Settings > User Management (checklist OLT), satu tempat untuk olt_access. */}
-      <Field label="Pemilik utama">
-        <p className="text-muted">{edit ? edit.owner_name : me.full_name}</p>
-      </Field>
+      <div className="mb-3">
+        <p className="mb-1 text-muted">Pemilik utama</p>
+        <p>{edit ? edit.owner_name : me.full_name}</p>
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={() => test.mutate()} disabled={test.isPending || !watch("snmp_community")}>
           {test.isPending ? "Mengecek ..." : "Cek koneksi"}
         </Button>
         {!watch("snmp_community") && (
-          <span className="text-muted">Isi community RO untuk cek koneksi</span>
+          <span className="text-muted">Isi community SNMP (baca) untuk cek koneksi</span>
         )}
         {test.data && (
           <span className={test.data.success ? "text-up" : "text-down"}>{test.data.message}</span>
@@ -257,7 +260,7 @@ function DeleteDialog({ olt, onClose }: { olt: OltRow; onClose: () => void }) {
           <Field label="Ketik nama OLT">
             <input
               className={`${input} font-mono`}
-              autoFocus
+              autoFocus={shouldAutoFocus()}
               autoComplete="off"
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
@@ -301,10 +304,18 @@ export function OltManagement() {
   // Peran User tidak punya halaman ini (PRD 3.7); backend juga menolak 403.
   if (!allowed) return <Navigate to="/" replace />;
 
+  const addButton = (
+    <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>Tambah OLT</Button>
+  );
+  /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
+   * disembunyikan saat empty state tampil supaya tombol yang sama tidak
+   * muncul dua kali; tombol di emptyAction tetap. */
+  const isEmpty = olts.isSuccess && (olts.data ?? []).length === 0;
+
   return (
     <>
       <PageTitle title="OLT Management">
-        <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>Tambah OLT</Button>
+        {!isEmpty && addButton}
       </PageTitle>
 
       <div className="mb-3 flex flex-wrap gap-2">
@@ -313,6 +324,7 @@ export function OltManagement() {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Cari nama, IP, tipe"
+          aria-label="Cari nama, IP, tipe"
           className={`${filterInput} w-60`}
         />
       </div>
@@ -330,13 +342,14 @@ export function OltManagement() {
             <div className="mt-1 flex flex-wrap gap-2">
               <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Edit</Button>
               <Button size="sm" variant="quiet" onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>{recheckLabel(o)}</Button>
-              <Button size="sm" variant="quiet" onClick={() => setRemove(o)}>Hapus</Button>
+              <Button size="sm" variant="danger" onClick={() => setRemove(o)}>Hapus</Button>
             </div>
           </MobileCard>
         )}
         query={olts}
         columns={columns}
         empty="Belum ada OLT."
+        emptyAction={addButton}
         loadingText="Memuat OLT ..."
         row={(o: OltRow) => (
           <Fragment key={o.id}>
@@ -355,12 +368,12 @@ export function OltManagement() {
             <td>{fmtDateTime(o.last_sync_at)}</td>
             <td>
               <div className="flex gap-2">
-                <Link to={`/olt/${o.id}`} className={buttonClass("secondary", "sm")}>OLT Detail</Link>
+                <Link to={`/olt/${o.id}`} className={buttonClass("quiet", "sm")}>OLT Detail</Link>
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Edit</Button>
                 <Button size="sm" variant="quiet" onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>
                   {recheckLabel(o)}
                 </Button>
-                <Button size="sm" variant="quiet" onClick={() => setRemove(o)}>Hapus</Button>
+                <Button size="sm" variant="danger" onClick={() => setRemove(o)}>Hapus</Button>
               </div>
             </td>
           </tr>

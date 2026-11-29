@@ -6,6 +6,7 @@ import { Button } from "../components/ui/button";
 import { input } from "../components/crud";
 import { api, setToken } from "../lib/api";
 import { login } from "../lib/auth";
+import { shouldAutoFocus } from "../lib/desktopFocus";
 
 /* Kartu auth memakai token input bersama (crud.input, DESIGN §8: 32px
    desktop, 48px di bawah 768px) — dulu string ini diduplikasi di sini dengan
@@ -37,6 +38,19 @@ export function Field({ label, ...rest }: { label: string } & React.InputHTMLAtt
 
 export const useSetupNeeded = () =>
   useQuery({ queryKey: ["setup"], queryFn: () => api<{ needed: boolean }>("/api/auth/setup"), staleTime: Infinity });
+
+/** Pesan error login mentah backend dipetakan ke kalimat umum Indonesia;
+ *  pesan spesifik (mis. lockout dengan durasi) tampil apa adanya. */
+export function mapLoginError(message: string): string {
+  const m = message.toLowerCase();
+  if (m.includes("username atau password") || m.includes("password salah") || m.includes("kredensial")) {
+    return "Username atau password salah.";
+  }
+  if (m.includes("nonaktif") || m.includes("dinonaktifkan") || m.includes("disabled") || m.includes("tidak aktif")) {
+    return "Akun dinonaktifkan. Hubungi admin.";
+  }
+  return message;
+}
 
 export function Login() {
   const [params] = useSearchParams();
@@ -70,7 +84,7 @@ export function Login() {
       navigate(safeNext ? next! : "/", { replace: true });
     } catch (err) {
       setToken(null);
-      setError(err instanceof Error ? err.message : "Login gagal");
+      setError(err instanceof Error ? mapLoginError(err.message) : "Login gagal");
       setBusy(false);
     }
   }
@@ -78,8 +92,8 @@ export function Login() {
   if (setup.data?.needed) return <Navigate to="/setup" replace />;
   return (
     <AuthCard onSubmit={submit}>
-      <h1 className="mb-4 text-base font-semibold">Masuk</h1>
-      <Field label="Username" name="username" autoFocus autoComplete="username" />
+      <h1 className="mb-4 text-xl font-semibold">Masuk</h1>
+      <Field label="Username" name="username" autoFocus={shouldAutoFocus()} autoComplete="username" />
       <Field label="Password" name="password" type="password" autoComplete="current-password" />
       {error && <p className="mb-3 text-down" role="alert">{error}</p>}
       <Button type="submit" variant="fiber" className="w-full" disabled={busy}>

@@ -1,4 +1,3 @@
-import { Pulse, WaveSine } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Confirm, Field, input } from "../../components/crud";
@@ -16,8 +15,8 @@ type DeleteForm = { date_from: string; date_to: string; olt_id: string; deleted_
 
 const DAYS = [0, 7, 14, 30, 60, 90, 180];
 const META = {
-  traffic: { title: "Histori trafik", icon: Pulse },
-  signal: { title: "Histori sinyal", icon: WaveSine },
+  traffic: { title: "Histori trafik" },
+  signal: { title: "Histori sinyal" },
 } as const;
 const number = new Intl.NumberFormat("id-ID");
 const date = (value: string | null) => value
@@ -44,8 +43,10 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
   const [preview, setPreview] = useState<DeleteResult | null>(null);
   const [deleted, setDeleted] = useState<DeleteResult | null>(null);
   const [confirm, setConfirm] = useState(false);
+  // Retensi yang dipersingkat menunggu konfirmasi (DESIGN 13: aksi destruktif
+  // wajib konfirmasi) sebelum disimpan; 0 = nonaktif, bukan pemersingkat.
+  const [retentionConfirm, setRetentionConfirm] = useState<number | null>(null);
   const meta = META[kind];
-  const Icon = meta.icon;
   // ID OLT terhapus (Superadmin) mengalahkan dropdown: dropdown tidak pernah
   // menampilkan OLT yang sudah dihapus, jadi tanpa ini historinya tidak bisa
   // dibersihkan manual.
@@ -88,11 +89,18 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
     setDeleted(null);
   };
 
+  const changeRetention = (days: number) => {
+    // Mempersingkat = data lama ikut terhapus: retensi baru > 0 dan lebih
+    // ketat dari yang berjalan (termasuk dari nonaktif ke jumlah hari).
+    const stricter = days > 0 && (retention[kind] === 0 || days < retention[kind]);
+    if (stricter) setRetentionConfirm(days);
+    else saveRetention.mutate(days);
+  };
+
   return (
-    <section data-graph-kind={kind} className="entrance rounded-lg border border-line/60 bg-surface p-4 shadow-xs">
+    <section data-graph-kind={kind} className="entrance rounded-lg border border-line/60 bg-surface p-4">
       <div className="mb-4 flex items-center gap-2">
-        <Icon size={20} className="text-fiber" aria-hidden />
-        <h2 className="font-medium">{meta.title}</h2>
+        <h2 className="text-base font-semibold">{meta.title}</h2>
       </div>
 
       <dl className="mb-5 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
@@ -101,15 +109,16 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
         <div><dt className="text-xs text-muted">Tertua</dt><dd>{date(stat?.oldest_at ?? null)}</dd></div>
         <div><dt className="text-xs text-muted">Terbaru</dt><dd>{date(stat?.newest_at ?? null)}</dd></div>
       </dl>
+      {(stat?.rows ?? 0) === 0 && <p className="mb-5 text-sm text-muted">Belum ada data histori.</p>}
 
-      <div className="mb-5 rounded-sm bg-sunken p-3">
+      <div className="mb-6 rounded-sm bg-sunken p-3">
         <Field label="Retensi auto-delete">
           <select
             aria-label={`Retensi ${meta.title}`}
             className={input}
             value={retention[kind]}
             disabled={saveRetention.isPending}
-            onChange={(e) => saveRetention.mutate(Number(e.target.value))}
+            onChange={(e) => changeRetention(Number(e.target.value))}
           >
             {DAYS.map((days) => <option key={days} value={days}>{days === 0 ? "Nonaktif" : `${days} hari`}</option>)}
           </select>
@@ -139,10 +148,11 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
         </div>
         {isSuperadmin && (
           <div className="col-span-2">
-            <Field label="ID OLT terhapus (opsional, Superadmin)">
+            <Field label="ID OLT terhapus (opsional)">
               <input aria-label={`ID OLT terhapus ${meta.title}`} className={input} inputMode="numeric"
                      value={form.deleted_olt_id}
                      onChange={(e) => change("deleted_olt_id", e.target.value.replace(/\D/g, ""))} />
+              <span className="mt-1 block text-xs text-muted">Hanya Superadmin.</span>
             </Field>
           </div>
         )}
@@ -188,6 +198,18 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
       )}
       {(previewDelete.error || remove.error) && (
         <p role="alert" className="mt-2 text-xs text-down">{(previewDelete.error ?? remove.error)?.message}</p>
+      )}
+
+      {retentionConfirm !== null && (
+        <Confirm
+          title={`Ubah retensi ke ${retentionConfirm} hari?`}
+          body="Data lebih lama dari itu akan dihapus."
+          action="Simpan"
+          busy={saveRetention.isPending}
+          error={saveRetention.error?.message}
+          onClose={() => setRetentionConfirm(null)}
+          onConfirm={() => { const days = retentionConfirm; setRetentionConfirm(null); saveRetention.mutate(days); }}
+        />
       )}
 
       {confirm && preview && (

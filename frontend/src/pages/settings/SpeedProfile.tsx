@@ -7,12 +7,14 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
+import { useSearchParams } from "react-router";
 import * as z from "zod";
 import { Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { PageTitle } from "../../components/data";
 import { Button } from "../../components/ui/button";
 import { api, qs, type Olt, type SpeedProfileRow, type Vlan } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
+import { shouldAutoFocus } from "../../lib/desktopFocus";
 
 const ALL = "";
 const mbps = (kbps: number) => `${(kbps / 1000).toFixed(kbps % 1000 ? 1 : 0)} Mbps`;
@@ -89,7 +91,7 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
       error={save.error?.message}
     >
       <Field label="Nama profile" error={formState.errors.name?.message}>
-        <input className={input} autoFocus autoComplete="off" {...register("name")} />
+        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
       </Field>
       <Field label="Speed (kbps)" error={formState.errors.speed_kbps?.message}>
         <input className={input} type="number" min={64} {...register("speed_kbps")} />
@@ -127,12 +129,21 @@ export function SpeedProfile() {
   const { me } = useAuth();
   const qc = useQueryClient();
   const canWrite = me.role !== "user";
-  const [direction, setDirection] = useState<"download" | "upload">("download");
+  const [params, setParams] = useSearchParams();
+  const tabParam = params.get("tab") as "download" | "upload" | null;
+  const direction: "download" | "upload" =
+    tabParam !== null && ["download", "upload"].includes(tabParam) ? tabParam : "download";
+  const setDirection = (d: "download" | "upload") => {
+    const p = new URLSearchParams(params);
+    if (d === "download") p.delete("tab"); else p.set("tab", d);
+    setParams(p, { replace: true });
+  };
   const [oltId, setOltId] = useState(ALL);
   const [q, setQ] = useState("");
   const [drawer, setDrawer] = useState<{ edit: SpeedProfileRow | null } | null>(null);
   const [del, setDel] = useState<SpeedProfileRow | null>(null);
   const [note, setNote] = useState("");
+  const [noteError, setNoteError] = useState(false);
   const [pushJob, setPushJob] = useState<number | null>(null);
 
   const olts = useQuery({ queryKey: ["olts"], queryFn: () => api<Olt[]>("/api/olts") });
@@ -156,15 +167,15 @@ export function SpeedProfile() {
   const push = useMutation({
     mutationFn: (p: SpeedProfileRow) =>
       api<{ job_id: number }>(`/api/speed-profiles/${p.id}/push`, { method: "POST" }),
-    onSuccess: (r) => { setPushTarget(null); setPushJob(r.job_id); setNote(`Job simpan ke OLT #${r.job_id} dibuat.`); },
-    onError: (e: Error) => { setPushTarget(null); setNote(e.message); },
+    onSuccess: (r) => { setPushTarget(null); setPushJob(r.job_id); setNote(`Job simpan ke OLT #${r.job_id} dibuat.`); setNoteError(false); },
+    onError: (e: Error) => { setPushTarget(null); setNote(e.message); setNoteError(true); },
   });
   const pushLabel = (p: SpeedProfileRow) =>
     pushTarget === p.id && push.isPending ? "Mengirim …" : "Simpan ke OLT";
   const sync = useMutation({
     mutationFn: () => api<{ job_id: number }>(`/api/speed-profiles/sync${qs({ olt_id: oltId })}`, { method: "POST" }),
-    onSuccess: (r) => { invalidate(); setNote(`Job baca dari OLT #${r.job_id} dibuat.`); },
-    onError: (e: Error) => setNote(e.message),
+    onSuccess: (r) => { invalidate(); setNote(`Job baca dari OLT #${r.job_id} dibuat.`); setNoteError(false); },
+    onError: (e: Error) => { setNote(e.message); setNoteError(true); },
   });
 
   const needle = q.toLowerCase();
@@ -176,39 +187,45 @@ export function SpeedProfile() {
   const tabClass = (t: string) =>
     `h-8 max-md:min-h-12 px-3 text-sm ${direction === t ? "border-b-2 border-fiber font-medium" : "text-muted"}`;
 
+  const addButton = canWrite ? (
+    <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>
+      Tambah profile {direction === "download" ? "download" : "upload"}
+    </Button>
+  ) : null;
+  /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
+   * disembunyikan saat empty state tampil supaya tombol yang sama tidak
+   * muncul dua kali; tombol di emptyAction tetap. */
+  const isEmpty = profiles.isSuccess && rows.length === 0;
+
   return (
     <>
       <PageTitle title="Speed Profile">
-        {canWrite && (
-          <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>
-            Tambah profile {direction === "download" ? "download" : "upload"}
-          </Button>
-        )}
+        {!isEmpty && addButton}
       </PageTitle>
 
-      <div className="mb-3 flex gap-1 border-b">
-        <button type="button" className={tabClass("download")} onClick={() => setDirection("download")}>
+      <div className="mb-3 flex gap-1 border-b" role="tablist">
+        <button type="button" role="tab" aria-selected={direction === "download"} className={tabClass("download")} onClick={() => setDirection("download")}>
           Download
         </button>
-        <button type="button" className={tabClass("upload")} onClick={() => setDirection("upload")}>
+        <button type="button" role="tab" aria-selected={direction === "upload"} className={tabClass("upload")} onClick={() => setDirection("upload")}>
           Upload
         </button>
       </div>
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <select value={oltId} onChange={(e) => { setOltId(e.target.value); setNote(""); }}
+        <select value={oltId} onChange={(e) => { setOltId(e.target.value); setNote(""); setNoteError(false); }}
                 aria-label="Pilih OLT" className={filterInput}>
           <option value={ALL}>Semua OLT</option>
           {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select>
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
-               placeholder="Cari profile" className={`${filterInput} w-60`} />
+               placeholder="Cari profile" aria-label="Cari profile" className={`${filterInput} w-60`} />
         {canWrite && (
           <Button onClick={() => sync.mutate()} disabled={!oltId || sync.isPending}>
             {sync.isPending ? "Membaca ..." : "Baca dari OLT"}
           </Button>
         )}
-        {note && <span className="text-muted" role="status">{note}</span>}
+        {note && <span className={noteError ? "text-down" : "text-muted"} role={noteError ? "alert" : "status"}>{note}</span>}
       </div>
       <JobTrace jobId={pushJob} />
 
@@ -216,6 +233,7 @@ export function SpeedProfile() {
         query={{ ...profiles, data: rows }}
         loadingText="Memuat speed profile ..."
         empty={`Belum ada speed profile ${direction === "download" ? "download" : "upload"}.`}
+        emptyAction={addButton ?? undefined}
         columns={["Nama", "Speed", "OLT", "VLAN", { label: "ONU", className: "text-right" }, "Status", "Aksi"]}
         card={(p: SpeedProfileRow) => (
           <MobileCard key={p.id}>
@@ -227,13 +245,13 @@ export function SpeedProfile() {
               </span>
             </div>
             <p className="font-mono text-xs text-muted">
-              {mbps(p.speed_kbps)} · {p.olt_name ?? "Semua OLT"} · VLAN {p.vlan_id ?? "—"} · ONU {p.onu_count}
+              <span title={`${p.speed_kbps} kbps`}>{mbps(p.speed_kbps)}</span> · {p.olt_name ?? "Semua OLT"} · VLAN {p.vlan_id ?? "—"} · ONU {p.onu_count}
             </p>
             {canWrite && (
               <div className="mt-1 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: p })}>Edit</Button>
-                <Button size="sm" variant="quiet" disabled={!p.olt_id || push.isPending} onClick={() => { setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
-                <Button size="sm" variant="quiet" onClick={() => setDel(p)}>Hapus</Button>
+                <Button size="sm" variant="quiet" disabled={!p.olt_id || push.isPending} title={!p.olt_id ? "Pilih OLT dulu" : undefined} onClick={() => { setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
+                <Button size="sm" variant="danger" onClick={() => setDel(p)}>Hapus</Button>
               </div>
             )}
           </MobileCard>
@@ -241,7 +259,7 @@ export function SpeedProfile() {
         row={(p: SpeedProfileRow) => (
           <tr key={p.id}>
             <td className="font-semibold">{p.name}</td>
-            <td className="font-mono">{mbps(p.speed_kbps)}</td>
+            <td className="font-mono"><span title={`${p.speed_kbps} kbps`}>{mbps(p.speed_kbps)}</span></td>
             <td>{p.olt_name ?? "Semua OLT"}</td>
             <td className="font-mono">{p.vlan_id ?? "—"}</td>
             <td className="font-mono text-right">{p.onu_count}</td>
@@ -255,9 +273,9 @@ export function SpeedProfile() {
               {canWrite ? (
                 <div className="flex gap-2">
                   <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: p })}>Edit</Button>
-                  <Button size="sm" variant="quiet" disabled={!p.olt_id || push.isPending}
+                  <Button size="sm" variant="quiet" disabled={!p.olt_id || push.isPending} title={!p.olt_id ? "Pilih OLT dulu" : undefined}
                           onClick={() => { setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
-                  <Button size="sm" variant="quiet" onClick={() => setDel(p)}>Hapus</Button>
+                  <Button size="sm" variant="danger" onClick={() => setDel(p)}>Hapus</Button>
                 </div>
               ) : "—"}
             </td>

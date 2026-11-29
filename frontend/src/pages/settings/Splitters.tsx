@@ -5,16 +5,19 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
+import { useSearchParams } from "react-router";
 import * as z from "zod";
 import {
   Confirm, Drawer, Field, MobileCard, TableCard, UsageBar, filterInput, input,
 } from "../../components/crud";
 import { PageTitle } from "../../components/data";
+import { ModalShell } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
 import {
   api, qs, type OnuPreset, type OnuType, type Splitter, type SplitterDetail, type Zone,
 } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
+import { shouldAutoFocus } from "../../lib/desktopFocus";
 
 const RATIOS = ["1:2", "1:4", "1:8", "1:16", "1:32", "1:64"] as const;
 const TYPES = [["odc", "ODC"], ["odp", "ODP"]] as const;
@@ -108,16 +111,20 @@ function SplitterDrawer({ edit, zones, onClose }: {
     ? allSiblings.find((s) => s.id === edit.parent_id) : undefined;
 
   return (
-    <Drawer
+    // Drawer edit Splitter memakai ModalShell `wide` (760px, sama seperti
+    // EthPortModal) supaya tabel ONU terpasang muat; drawer lain tetap 600px.
+    <ModalShell
       title={edit ? `Edit ${edit.name}` : "Tambah splitter"}
       onClose={onClose}
       dirty={formState.isDirty}
       onSubmit={handleSubmit((f) => save.mutate(f))}
       busy={save.isPending}
+      busyLabel="Menyimpan ..."
       error={save.error?.message}
+      wide
     >
       <Field label="Nama" error={formState.errors.name?.message}>
-        <input className={input} autoFocus autoComplete="off" {...register("name")} />
+        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
       </Field>
       <Field label="External ID"><input className={input} autoComplete="off" {...register("code")} /></Field>
       <div className="grid grid-cols-2 gap-2">
@@ -176,7 +183,7 @@ function SplitterDrawer({ edit, zones, onClose }: {
           ) : <p className="text-muted">Belum ada ONU.</p>}
         </div>
       )}
-    </Drawer>
+    </ModalShell>
   );
 }
 
@@ -214,7 +221,7 @@ function ZoneDrawer({ edit, onClose }: { edit: Zone | null; onClose: () => void 
       error={save.error?.message}
     >
       <Field label="Nama" error={formState.errors.name?.message}>
-        <input className={input} autoFocus autoComplete="off" {...register("name")} />
+        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
       </Field>
       <Field label="External ID"><input className={input} autoComplete="off" {...register("external_id")} /></Field>
       <div className="grid grid-cols-2 gap-2">
@@ -293,7 +300,7 @@ function PresetDrawer({ edit, zones, splitters, types, onClose }: {
       error={save.error?.message}
     >
       <Field label="Nama" error={formState.errors.name?.message}>
-        <input className={input} autoFocus autoComplete="off" {...register("name")} />
+        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
       </Field>
       <Field label="Tipe ONU" error={formState.errors.onu_type_id?.message}>
         <select className={input} {...register("onu_type_id")}>
@@ -319,7 +326,7 @@ function PresetDrawer({ edit, zones, splitters, types, onClose }: {
         </Field>
         <Field label="Mode WAN">
           <select className={input} {...register("wan_mode")}>
-            <option value="webpage">Setup via webpage ONU</option>
+            <option value="webpage">Melalui halaman web ONU</option>
             <option value="dhcp">DHCP</option>
             <option value="static">Static IP</option>
             <option value="pppoe">PPPoE</option>
@@ -339,8 +346,7 @@ function PresetDrawer({ edit, zones, splitters, types, onClose }: {
         </Field>
       </div>
       <p className="text-xs text-muted">
-        Splitter harus berada di zone yang dipilih; backend menolak pasangan
-        zone/splitter yang tidak cocok.
+        Splitter harus berada di zone yang dipilih, backend menolak pasangan yang tidak cocok.
       </p>
     </Drawer>
   );
@@ -349,8 +355,18 @@ function PresetDrawer({ edit, zones, splitters, types, onClose }: {
 export function Splitters() {
   const { isManager } = useAuth();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<"splitter" | "zone" | "preset">("splitter");
+  const [params, setParams] = useSearchParams();
+  const tabParam = params.get("tab") as "splitter" | "zone" | "preset" | null;
+  const tab: "splitter" | "zone" | "preset" =
+    tabParam !== null && ["splitter", "zone", "preset"].includes(tabParam) ? tabParam : "splitter";
+  const setTab = (t: "splitter" | "zone" | "preset") => {
+    const p = new URLSearchParams(params);
+    if (t === "splitter") p.delete("tab"); else p.set("tab", t);
+    setParams(p, { replace: true });
+  };
   const [q, setQ] = useState("");
+  const [qZone, setQZone] = useState("");
+  const [qPreset, setQPreset] = useState("");
   const [zoneId, setZoneId] = useState("");
   const [splitterDrawer, setSplitterDrawer] = useState<{ edit: Splitter | null } | null>(null);
   const [zoneDrawer, setZoneDrawer] = useState<{ edit: Zone | null } | null>(null);
@@ -395,30 +411,58 @@ export function Splitters() {
   const tabClass = (t: string) =>
     `h-8 max-md:min-h-12 px-3 text-sm ${tab === t ? "border-b-2 border-fiber font-medium" : "text-muted"}`;
 
+  // Cari tab Zone/Preset menyaring di sisi klien (daftar sudah dimuat penuh),
+  // pola kontrol yang sama seperti tab Splitter.
+  const zoneNeedle = qZone.trim().toLowerCase();
+  const zoneRows = (zones.data ?? []).filter((zn) =>
+    !zoneNeedle || zn.name.toLowerCase().includes(zoneNeedle)
+    || (zn.external_id ?? "").toLowerCase().includes(zoneNeedle));
+  const presetNeedle = qPreset.trim().toLowerCase();
+  const presetRows = (presets.data ?? []).filter((p) =>
+    !presetNeedle || p.name.toLowerCase().includes(presetNeedle));
+
+  const addButton = isManager ? (
+    tab === "splitter"
+      ? <Button variant="fiber" onClick={() => setSplitterDrawer({ edit: null })}>Tambah splitter</Button>
+      : tab === "zone"
+        ? <Button variant="fiber" onClick={() => setZoneDrawer({ edit: null })}>Tambah zone</Button>
+        : <Button variant="fiber" onClick={() => setPresetDrawer({ edit: null })}>Tambah preset</Button>
+  ) : null;
+  /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
+   * disembunyikan saat empty state tampil supaya tombol yang sama tidak
+   * muncul dua kali; tombol di emptyAction tetap. Kondisi mengikuti tab
+   * aktif, sama dengan data TableCard tab itu. */
+  const isEmpty =
+    tab === "splitter"
+      ? splitters.isSuccess && (splitters.data ?? []).length === 0
+      : tab === "zone"
+        ? zones.isSuccess && zoneRows.length === 0
+        : presets.isSuccess && presetRows.length === 0;
+
   return (
     <>
       <PageTitle title="Splitters & Zone">
-        {isManager && (
-          tab === "splitter"
-            ? <Button variant="fiber" onClick={() => setSplitterDrawer({ edit: null })}>Tambah splitter</Button>
-            : tab === "zone"
-              ? <Button variant="fiber" onClick={() => setZoneDrawer({ edit: null })}>Tambah zone</Button>
-              : <Button variant="fiber" onClick={() => setPresetDrawer({ edit: null })}>Tambah preset</Button>
-        )}
+        {!isEmpty && addButton}
       </PageTitle>
 
-      <div className="mb-3 flex gap-1 border-b">
-        <button type="button" className={tabClass("splitter")} onClick={() => setTab("splitter")}>Splitter</button>
-        <button type="button" className={tabClass("zone")} onClick={() => setTab("zone")}>Zone</button>
-        <button type="button" className={tabClass("preset")} onClick={() => setTab("preset")}>Preset</button>
+      <div className="mb-3 flex gap-1 border-b" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === "splitter"} className={tabClass("splitter")} onClick={() => setTab("splitter")}>Splitter</button>
+        <button type="button" role="tab" aria-selected={tab === "zone"} className={tabClass("zone")} onClick={() => setTab("zone")}>Zone</button>
+        <button type="button" role="tab" aria-selected={tab === "preset"} className={tabClass("preset")} onClick={() => setTab("preset")}>Preset</button>
       </div>
 
       {tab === "preset" ? (
+        <>
+          <div className="mb-3 flex flex-wrap gap-2">
+            <input type="search" value={qPreset} onChange={(e) => setQPreset(e.target.value)}
+                   placeholder="Cari preset" aria-label="Cari preset" className={`${filterInput} w-60`} />
+          </div>
         <TableCard
-          query={presets}
+          query={{ ...presets, data: presetRows }}
           loadingText="Memuat preset ..."
           empty="Belum ada preset."
-          columns={["Nama", "Tipe", "VLAN", "Download", "Upload", "Mode", "Aksi"]}
+          emptyAction={addButton ?? undefined}
+          columns={["Nama", "Tipe ONU", "VLAN", "Download", "Upload", "Mode", "Aksi"]}
           card={(p) => (
             <MobileCard key={p.id}>
               <p className="truncate font-medium">{p.name}</p>
@@ -432,7 +476,7 @@ export function Splitters() {
               {isManager && (
                 <div className="mt-1 flex flex-wrap gap-2">
                   <Button size="sm" variant="quiet" onClick={() => setPresetDrawer({ edit: p })}>Edit</Button>
-                  <Button size="sm" variant="quiet" onClick={() => setDelPreset(p)}>Hapus</Button>
+                  <Button size="sm" variant="danger" onClick={() => setDelPreset(p)}>Hapus</Button>
                 </div>
               )}
             </MobileCard>
@@ -449,18 +493,19 @@ export function Splitters() {
                 {isManager ? (
                   <div className="flex gap-2">
                     <Button size="sm" variant="quiet" onClick={() => setPresetDrawer({ edit: p })}>Edit</Button>
-                    <Button size="sm" variant="quiet" onClick={() => setDelPreset(p)}>Hapus</Button>
+                    <Button size="sm" variant="danger" onClick={() => setDelPreset(p)}>Hapus</Button>
                   </div>
                 ) : "—"}
               </td>
             </tr>
           )}
         />
+        </>
       ) : tab === "splitter" ? (
         <>
           <div className="mb-3 flex flex-wrap gap-2">
             <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
-                   placeholder="Cari splitter" className={`${filterInput} w-60`} />
+                   placeholder="Cari splitter" aria-label="Cari splitter" className={`${filterInput} w-60`} />
             <select value={zoneId} onChange={(e) => setZoneId(e.target.value)}
                     aria-label="Filter zone" className={filterInput}>
               <option value="">Semua zone</option>
@@ -471,6 +516,7 @@ export function Splitters() {
             query={splitters}
             loadingText="Memuat splitter ..."
             empty="Belum ada splitter."
+            emptyAction={addButton ?? undefined}
             columns={["Nama", "External ID", "Tipe", "Induk", "Koordinat", "Penggunaan", "Zone", "Aksi"]}
             card={(s: Splitter) => (
               <MobileCard key={s.id}>
@@ -485,7 +531,7 @@ export function Splitters() {
                 {isManager && (
                   <div className="mt-1 flex flex-wrap gap-2">
                     <Button size="sm" variant="quiet" onClick={() => setSplitterDrawer({ edit: s })}>Edit</Button>
-                    <Button size="sm" variant="quiet" onClick={() => setDelSplitter(s)}>Hapus</Button>
+                    <Button size="sm" variant="danger" onClick={() => setDelSplitter(s)}>Hapus</Button>
                   </div>
                 )}
               </MobileCard>
@@ -510,7 +556,7 @@ export function Splitters() {
                   {isManager ? (
                     <div className="flex gap-2">
                       <Button size="sm" variant="quiet" onClick={() => setSplitterDrawer({ edit: s })}>Edit</Button>
-                      <Button size="sm" variant="quiet" onClick={() => setDelSplitter(s)}>Hapus</Button>
+                      <Button size="sm" variant="danger" onClick={() => setDelSplitter(s)}>Hapus</Button>
                     </div>
                   ) : "—"}
                 </td>
@@ -519,10 +565,16 @@ export function Splitters() {
           />
         </>
       ) : (
+        <>
+          <div className="mb-3 flex flex-wrap gap-2">
+            <input type="search" value={qZone} onChange={(e) => setQZone(e.target.value)}
+                   placeholder="Cari zone" aria-label="Cari zone" className={`${filterInput} w-60`} />
+          </div>
         <TableCard
-          query={zones}
+          query={{ ...zones, data: zoneRows }}
           loadingText="Memuat zone ..."
           empty="Belum ada zone."
+          emptyAction={addButton ?? undefined}
           columns={["Nama", "External ID", { label: "Splitter", className: "text-right" }, { label: "ONU", className: "text-right" }, "Koordinat", "Aksi"]}
           card={(zn: Zone) => (
             <MobileCard key={zn.id}>
@@ -533,7 +585,7 @@ export function Splitters() {
               {isManager && (
                 <div className="mt-1 flex flex-wrap gap-2">
                   <Button size="sm" variant="quiet" onClick={() => setZoneDrawer({ edit: zn })}>Edit</Button>
-                  <Button size="sm" variant="quiet" onClick={() => setDelZone(zn)}>Hapus</Button>
+                  <Button size="sm" variant="danger" onClick={() => setDelZone(zn)}>Hapus</Button>
                 </div>
               )}
             </MobileCard>
@@ -551,13 +603,14 @@ export function Splitters() {
                 {isManager ? (
                   <div className="flex gap-2">
                     <Button size="sm" variant="quiet" onClick={() => setZoneDrawer({ edit: zn })}>Edit</Button>
-                    <Button size="sm" variant="quiet" onClick={() => setDelZone(zn)}>Hapus</Button>
+                    <Button size="sm" variant="danger" onClick={() => setDelZone(zn)}>Hapus</Button>
                   </div>
                 ) : "—"}
               </td>
             </tr>
           )}
         />
+        </>
       )}
 
       {splitterDrawer && (

@@ -2001,6 +2001,25 @@ keputusan kaki identitas (§2.8.3).
 Mitigasi: uji peran (User dialihkan dari settings; kolom Pemilik hanya
 Superadmin) setelah perubahan.
 
+**Status: SELESAI 2026-11-29 (commit Tahap 7).** Build lulus 9,69 dtk, check
+lulus, index.js 574.378 byte, total dist 1.058.997 byte. Lainnya: select
+Tema penuh lebar, kaki identitas dihapus, judul grup "Pengaturan".
+Login/Setup: h1 text-xl, autoFocus desktop-only, skeleton Setup, pesan
+error login dipetakan ke Indonesia. Settings: emptyAction terisi, aria-label
+cari, tab Splitters/SpeedProfile di URL + semantik tab, Hapus jadi danger,
+OLT Detail teks tenang + label Community SNMP + Pemilik statis,
+UserManagement ke TableCard, checkbox OnuTypes di Field + CATV dot +
+filter PON di URL, cari Zone/Preset + "Tipe ONU" + drawer Splitter wide +
+label "Melalui halaman web ONU", nota error SpeedProfile text-down +
+role="alert" + kbps di title, GraphData judul kuat + jarak 24px +
+konfirmasi retensi + tanpa ikon + empty "Belum ada data histori.".
+autoFocus mentah kini 0 di seluruh src. Dilewati: §2.8.1 Graph Data di nav
+(selisih spek). Catatan koordinator: "wide" kini berarti 760px (ModalShell,
+sama seperti EthPortModal; 900px sudah dihapus Tahap 6), jadi drawer
+Splitter memakai wide 760px. Tombol tambah judul disembunyikan saat empty
+state di 5 halaman settings (pola Unconfigured Tahap 4) supaya tidak
+muncul dua kali dengan emptyAction.
+
 ### Tahap 8 — Verifikasi akhir + dokumentasi
 
 `npm run build` + `npm run check`; cek browser nyata (yang belum pernah

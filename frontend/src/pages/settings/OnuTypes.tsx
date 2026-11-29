@@ -3,12 +3,14 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
+import { useSearchParams } from "react-router";
 import * as z from "zod";
 import { Confirm, Drawer, Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { PageTitle } from "../../components/data";
 import { Button } from "../../components/ui/button";
 import { api, qs, type OnuType } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
+import { shouldAutoFocus } from "../../lib/desktopFocus";
 
 const PON_TYPES = [
   ["gpon", "GPON"], ["epon", "EPON"], ["xgpon", "XG-PON"], ["xgspon", "XGS-PON"],
@@ -71,7 +73,7 @@ function OnuTypeDrawer({ edit, onClose }: { edit: OnuType | null; onClose: () =>
         </select>
       </Field>
       <Field label="Nama tipe ONU (sama dengan nama di OLT)" error={formState.errors.name?.message}>
-        <input className={input} autoFocus autoComplete="off" {...register("name")} />
+        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
       </Field>
       <div className="grid grid-cols-3 gap-2 max-md:grid-cols-1">
         <Field label="Port Ethernet"><input className={input} type="number" min={0} {...register("eth_ports")} /></Field>
@@ -83,9 +85,17 @@ function OnuTypeDrawer({ edit, onClose }: { edit: OnuType | null; onClose: () =>
           {CAPABILITIES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
         </select>
       </Field>
-      <label className="mb-2 flex cursor-pointer items-center gap-2 rounded-sm px-1 py-1 hover:bg-sunken max-md:py-3"><input type="checkbox" {...register("catv")} />CATV</label>
-      <label className="mb-2 flex cursor-pointer items-center gap-2 rounded-sm px-1 py-1 hover:bg-sunken max-md:py-3"><input type="checkbox" {...register("allow_custom_profiles")} />Izinkan custom profile</label>
-      <label className="mb-2 flex cursor-pointer items-center gap-2 rounded-sm px-1 py-1 hover:bg-sunken max-md:py-3"><input type="checkbox" {...register("is_active")} />Aktif</label>
+      {/* Checkbox di dalam Field supaya label terikat ke kontrol seperti field
+          lain; teks label tidak diulang di dalam baris checkbox. */}
+      <Field label="CATV">
+        <input type="checkbox" {...register("catv")} />
+      </Field>
+      <Field label="Izinkan custom profile">
+        <input type="checkbox" {...register("allow_custom_profiles")} />
+      </Field>
+      <Field label="Aktif">
+        <input type="checkbox" {...register("is_active")} />
+      </Field>
     </Drawer>
   );
 }
@@ -95,7 +105,13 @@ export function OnuTypes() {
   const qc = useQueryClient();
   const canWrite = me.role === "superadmin";
   const [q, setQ] = useState("");
-  const [pon, setPon] = useState("");
+  const [params, setParams] = useSearchParams();
+  const pon = params.get("pon") ?? "";
+  const setPon = (v: string) => {
+    const p = new URLSearchParams(params);
+    if (!v) p.delete("pon"); else p.set("pon", v);
+    setParams(p, { replace: true });
+  };
   const [drawer, setDrawer] = useState<{ edit: OnuType | null } | null>(null);
   const [del, setDel] = useState<OnuType | null>(null);
 
@@ -110,15 +126,23 @@ export function OnuTypes() {
 
   const rows = (types.data ?? []).filter((t) => !pon || t.pon_type === pon);
 
+  const addButton = canWrite ? (
+    <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>Tambah tipe</Button>
+  ) : null;
+  /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
+   * disembunyikan saat empty state tampil supaya tombol yang sama tidak
+   * muncul dua kali; tombol di emptyAction tetap. */
+  const isEmpty = types.isSuccess && rows.length === 0;
+
   return (
     <>
       <PageTitle title="ONU Types">
-        {canWrite && <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>Tambah tipe</Button>}
+        {!isEmpty && addButton}
       </PageTitle>
 
       <div className="mb-3 flex flex-wrap gap-2">
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
-               placeholder="Cari tipe ONU" className={`${filterInput} w-60`} />
+               placeholder="Cari tipe ONU" aria-label="Cari tipe ONU" className={`${filterInput} w-60`} />
         <select value={pon} onChange={(e) => setPon(e.target.value)} aria-label="Filter PON type"
                 className={filterInput}>
           <option value="">Semua PON type</option>
@@ -130,6 +154,7 @@ export function OnuTypes() {
         query={{ ...types, data: rows }}
         loadingText="Memuat tipe ONU ..."
         empty="Belum ada tipe ONU."
+        emptyAction={addButton ?? undefined}
         columns={["PON type", "ONU type", { label: "ONU", className: "text-right" }, { label: "Ethernet", className: "text-right" }, { label: "WiFi", className: "text-right" }, { label: "VoIP", className: "text-right" }, "CATV", "Capability", "Status", "Aksi"]}
         card={(t: OnuType) => (
           <MobileCard key={t.id}>
@@ -148,7 +173,7 @@ export function OnuTypes() {
             {canWrite && (
               <div className="mt-1 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Edit</Button>
-                <Button size="sm" variant="quiet" onClick={() => setDel(t)}>Hapus</Button>
+                <Button size="sm" variant="danger" onClick={() => setDel(t)}>Hapus</Button>
               </div>
             )}
           </MobileCard>
@@ -161,7 +186,12 @@ export function OnuTypes() {
             <td className="font-mono text-right">{t.eth_ports}</td>
             <td className="font-mono text-right">{t.wifi_ssids}</td>
             <td className="font-mono text-right">{t.voip_ports}</td>
-            <td>{t.catv ? "Ya" : "—"}</td>
+            <td>
+              <span className="inline-flex items-center gap-1.5">
+                <span className={`size-1.5 shrink-0 ${t.catv ? "bg-up" : "bg-idle"}`} aria-hidden />
+                {t.catv ? "Ya" : "Tidak"}
+              </span>
+            </td>
             <td>{label(CAPABILITIES, t.capability)}</td>
             <td>
               <span className="inline-flex items-center gap-1.5">
@@ -173,7 +203,7 @@ export function OnuTypes() {
               {canWrite ? (
                 <div className="flex gap-2">
                   <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Edit</Button>
-                  <Button size="sm" variant="quiet" onClick={() => setDel(t)}>Hapus</Button>
+                  <Button size="sm" variant="danger" onClick={() => setDel(t)}>Hapus</Button>
                 </div>
               ) : "—"}
             </td>
