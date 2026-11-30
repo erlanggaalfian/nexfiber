@@ -20,13 +20,11 @@ NOT_REPORTED = "tidak dilaporkan perangkat"
 # Judul + urutan blok = kontrak output tombol (dipaku di test).
 STATUS_BLOCKS = (
     "Optical status",
-    "ONU CATV port",
     "ONU details",
     "History",
     "ONU WAN Interfaces",
     "ONU LAN Interfaces status",
     "Realtime VLAN info",
-    "VoIP status",
     "MACs on OLT from this ONU",
 )
 RUNNING_BLOCKS = ("interface gpon-olt", "interface gpon-onu", "pon-onu-mng")
@@ -172,18 +170,16 @@ def _parse_host_ip(report: str, running: str, management_vlans: set[int],
     return None
 
 
-def status_report(*, attenuation: str, catv: str, detail_info: str, ip_host: str,
-                  eth: str, vlan: str, voip: str, macs: str,
+def status_report(*, attenuation: str, detail_info: str, ip_host: str,
+                  eth: str, vlan: str, macs: str,
                   olt_rx_dbm: float | None = None) -> str:
     bodies = (
         optical_block(attenuation, olt_rx_dbm),
-        block_text(catv),
         block_text(detail_info),
         history_block(detail_info),
         block_text(ip_host),
         block_text(eth),
         block_text(vlan),
-        block_text(voip),
         block_text(macs),
     )
     return render(list(zip(STATUS_BLOCKS, bodies, strict=True)))

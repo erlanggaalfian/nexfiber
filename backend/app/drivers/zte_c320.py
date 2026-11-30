@@ -964,33 +964,33 @@ class ZteC320Driver(OltDriver):
     # drivers/onu_report.py (satu formatter, tidak ada versi kedua di frontend).
 
     async def fetch_onu_status_report(self, slot: int, port: int, onu_id: int) -> OnuReport:
-        """9 blok tombol `Status`, urutan seperti kontrak output.
+        """7 blok tombol `Get Status`, urutan seperti kontrak output.
 
         Command ip-host / interface eth / `show mac gpon onu` dipakai (bukan wan-info /
         eth-status / `show mac gpon-onu_…` seperti aplikasi referensi) karena bentuk
         referensi terdaftar DITOLAK di NEXFIBER-CLI-REFERENCE §"Ditolak".
-        `remote-onu catv|vlan|voip` belum tercatat di CLI-REFERENCE: kalau perangkat
-        menolak, pesan errornya ditampilkan apa adanya, tidak diganti data contoh.
+        `remote-onu vlan` belum tercatat di CLI-REFERENCE: kalau perangkat menolak,
+        pesan errornya ditampilkan apa adanya, tidak diganti data contoh.
+        Perintah `remote-onu catv` dan `remote-onu voip` DIHAPUS 2026-11-30 atas
+        perintah pemilik (tidak dipakai; catv selalu ditolak perangkat ini).
         """
         iface = f"gpon-onu_1/{slot}/{port}:{onu_id}"
         commands = [
             f"show pon power attenuation {iface}",
-            f"show gpon remote-onu catv {iface}",
             f"show gpon onu detail-info {iface}",
             f"show gpon remote-onu ip-host {iface}",
             f"show gpon remote-onu interface eth {iface}",
             f"show gpon remote-onu vlan {iface}",
-            f"show gpon remote-onu voip {iface}",
             f"show mac gpon onu {iface}",
         ]
         async with self._open_cli() as cli:
             outputs = [await cli.show(command) for command in commands]
-        attenuation, catv, detail_info, ip_host, eth, vlan, voip, macs = outputs
+        attenuation, detail_info, ip_host, eth, vlan, macs = outputs
         return OnuReport(
             view="status",
             output=onu_report.status_report(
-                attenuation=attenuation, catv=catv, detail_info=detail_info,
-                ip_host=ip_host, eth=eth, vlan=vlan, voip=voip, macs=macs,
+                attenuation=attenuation, detail_info=detail_info,
+                ip_host=ip_host, eth=eth, vlan=vlan, macs=macs,
             ),
             raw_command=" ; ".join(commands),
         )

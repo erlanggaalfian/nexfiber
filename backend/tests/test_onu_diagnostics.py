@@ -31,13 +31,6 @@ Wavelength  OLT                   ONU                  Attenuation
 1490nm      Tx :7.236(dbm)        Rx:-26.576(dbm)      33.812(dB)
 """
 
-CATV = """\
-Admin status:        unlock
-State:               disabled
-1550nm Rx:           N/A(dBm)
-RF output:           N/A(dBuV)
-"""
-
 DETAIL_INFO = """\
 ONU interface: gpon-onu_1/4/1:11
 Name: Rumah A
@@ -171,11 +164,6 @@ Interface     Mode        VLAN-ID    Def-Prio    Vlan-list
 eth_0/1       tag         100        0           100
 """
 
-VOIP = """\
-Tel line:           pots_0/1
-Service status:     none
-"""
-
 MACS = """\
 Mac address         Vlan  Type      Port                     Vc
 0011.2233.4455      100   Dynamic   gpon-onu_1/4/1:11        vport 1
@@ -229,7 +217,7 @@ Video UNI number     : 0
 WIFI UNI number      : 4
 """
 
-ERROR_OUT = "ZXAN#show gpon remote-onu catv gpon-onu_1/4/1:11\n%Error 20200 Invalid command.\n"
+ERROR_OUT = "ZXAN#show gpon remote-onu vlan gpon-onu_1/4/1:11\n%Error 20202 Invalid parameter.\n"
 
 # Pola khas data demo aplikasi referensi; tidak boleh pernah muncul dari Nexfiber.
 REFERENCE_DEMO_STRINGS = (
@@ -255,7 +243,7 @@ def test_block_text_marks_missing_output_instead_of_inventing():
 
 def test_block_text_shows_device_error_verbatim():
     body = onu_report.block_text(ERROR_OUT)
-    assert "%Error 20200 Invalid command." in body
+    assert "%Error 20202 Invalid parameter." in body
     assert onu_report.NOT_REPORTED not in body
 
 
@@ -286,7 +274,7 @@ def test_status_report_history_missing_is_marked_not_fabricated():
 
 def test_status_report_empty_device_answers_never_fabricate_demo_data():
     output = onu_report.status_report(
-        attenuation="", catv="", detail_info="", ip_host="", eth="", vlan="", voip="", macs="",
+        attenuation="", detail_info="", ip_host="", eth="", vlan="", macs="",
     )
     for title in onu_report.STATUS_BLOCKS:
         assert f"{title}\n{onu_report.NOT_REPORTED}" in output
@@ -356,8 +344,8 @@ def test_software_report_shows_regions_when_device_reports_them():
 
 def _status_output(olt_rx_dbm=None) -> str:
     return onu_report.status_report(
-        attenuation=ATTENUATION, catv=CATV, detail_info=DETAIL_INFO, ip_host=IP_HOST,
-        eth=ETH, vlan=VLAN, voip=VOIP, macs=MACS, olt_rx_dbm=olt_rx_dbm,
+        attenuation=ATTENUATION, detail_info=DETAIL_INFO, ip_host=IP_HOST,
+        eth=ETH, vlan=VLAN, macs=MACS, olt_rx_dbm=olt_rx_dbm,
     )
 
 
@@ -409,12 +397,10 @@ async def test_driver_status_report_uses_allowed_commands_in_one_session():
     iface = "gpon-onu_1/4/1:11"
     replies = {
         f"show pon power attenuation {iface}": ATTENUATION,
-        f"show gpon remote-onu catv {iface}": CATV,
         f"show gpon onu detail-info {iface}": DETAIL_INFO,
         f"show gpon remote-onu ip-host {iface}": IP_HOST,
         f"show gpon remote-onu interface eth {iface}": ETH,
         f"show gpon remote-onu vlan {iface}": VLAN,
-        f"show gpon remote-onu voip {iface}": VOIP,
         f"show mac gpon onu {iface}": MACS,
     }
     driver, log, sessions = _driver(replies)

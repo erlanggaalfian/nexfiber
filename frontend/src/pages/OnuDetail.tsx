@@ -434,6 +434,11 @@ export function OnuDetail() {
   const diagOutput = typeof diagResult.output === "string" ? diagResult.output : "";
   const diagOutputView = typeof diagResult.view === "string" ? diagResult.view : null;
   const diagStatus = diagJob.data?.status ?? (diagRunning ? "pending" : null);
+  /** Alasan antrean saat job masih pending (mis. "Menunggu sesi CLI OLT yang sedang
+   *  dipakai", ditulis worker saat requeue_unpenalized): tampil apa adanya. Hanya saat
+   *  pending — setelah sukses, error_message lama tetap menempel di baris job. */
+  const diagQueueMsg =
+    diagRunning && diagJob.data?.status === "pending" ? (diagJob.data?.error_message ?? "") : "";
   const diagText = () => {
     if (diagRunning) {
       return `Sedang membaca dari OLT ... ${diagSecs}s`;
@@ -494,7 +499,7 @@ export function OnuDetail() {
       <OnuDiagnosticsPanel
         live={live} onToggleLive={() => setLive(!live)}
         diagView={diagView} diagRunView={diagRunView} diagJobId={diagJobId}
-        diagStatus={diagStatus} diagSecs={diagSecs} diagMsg={diagMsg}
+        diagStatus={diagStatus} diagSecs={diagSecs} diagMsg={diagMsg} diagQueueMsg={diagQueueMsg}
         diagRunning={diagRunning} diagText={diagText()} diagOutput={diagOutput}
         isManager={isManager} onRunDiag={runDiag}
         trafficPoints={traffic.points} trafficError={traffic.error}

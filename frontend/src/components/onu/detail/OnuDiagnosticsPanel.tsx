@@ -138,12 +138,12 @@ function LiveRow(
 
 export function OnuDiagnosticsPanel(
   { live, onToggleLive, diagView, diagRunView, diagJobId, diagStatus, diagSecs,
-    diagMsg, diagRunning, diagText, diagOutput, isManager, onRunDiag,
+    diagMsg, diagQueueMsg, diagRunning, diagText, diagOutput, isManager, onRunDiag,
     trafficPoints, trafficError, latest, liveMax }:
   {
     live: boolean; onToggleLive: () => void;
     diagView: DiagView | null; diagRunView: DiagView | null; diagJobId: number | null;
-    diagStatus: string | null; diagSecs: number; diagMsg: string;
+    diagStatus: string | null; diagSecs: number; diagMsg: string; diagQueueMsg: string;
     diagRunning: boolean; diagText: string; diagOutput: string;
     isManager: boolean; onRunDiag: (view: DiagView) => void;
     trafficPoints: TrafficPoint[]; trafficError: string | null;
@@ -203,6 +203,11 @@ export function OnuDiagnosticsPanel(
         </div>
             {diagMsg && (
               <p className="mt-2 text-sm text-warn" role="status">{diagMsg}</p>
+            )}
+            {/* Alasan antrean dari backend (mis. sesi CLI OLT sedang dipakai): tampil
+                hanya saat job masih pending, supaya penantian ada penjelasannya. */}
+            {diagQueueMsg && (
+              <p className="mt-2 text-sm text-warn" role="status">{diagQueueMsg}</p>
             )}
             {/* Panel realtime HANYA saat LIVE aktif (acuan screenshot ke-2): grafik Mbps +
                 dua baris ringkasan arah. Saat LIVE mati panel ini TIDAK dirender sama sekali. */}
