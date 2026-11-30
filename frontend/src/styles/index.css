@@ -14,6 +14,18 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* bg-subtle / border-subtle: utility eksplisit (lihat komentar di @theme:
+   satu kunci --color-subtle tidak bisa memegang dua nilai spec yang
+   berbeda). CATATAN: bg-subtle TIDAK mendukung modifier opasitas
+   (bg-subtle/60 tidak berfungsi); untuk latar subtle tembus pandang
+   pakai bentuk arbitrary bg-[var(--bg-subtle)]/60 seperti audit §4.1. */
+@utility bg-subtle {
+  background-color: var(--bg-subtle);
+}
+@utility border-subtle {
+  border-color: var(--border-subtle);
+}
+
 /* DESIGN.md tokens. Tailwind defaults for color/radius/shadow are dropped so only these exist.
    Tiga lapis (DESIGN.md §3, Tahap 1): primitive (nilai mentah di :root dan
    .dark) -> semantic (var --bg-app, --text, --border di :root) -> component
@@ -44,6 +56,33 @@
   --color-focus: var(--focus);
   --color-chart-blue: var(--chart-blue);
 
+  /* Token spec audit §1.3 (2026-11-30) sebagai utility Tailwind, nama baru
+     (§1 agen; komponen lama tetap memakai utility lama di atas):
+     bg-canvas, bg-subtle, border-subtle, border-border-strong,
+     text-primary, text-secondary, bg-brand, bg-brand-hover, bg-brand-soft,
+     border-brand-soft, text-brand, text-brand-text, bg-signal-* /
+     text-signal-* / border-signal-*. text-muted / bg-surface / border-line
+     sudah ada di atas dan merujuk ke token spec yang sama. */
+  --color-canvas: var(--bg-canvas);
+  /* --color-subtle SENGAJA tidak didefinisikan: satu kunci --color-*
+     melahirkan bg-*, text-*, DAN border-* dengan nilai yang sama, padahal
+     spec membedakan --bg-subtle (#eff3f1) dan --border-subtle (#dfe6e2).
+     Keduanya didefinisikan eksplisit sebagai @utility di bawah
+     (tanpa dukungan modifier opasitas pada bg-subtle, lihat sana). */
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-primary: var(--text-primary);
+  --color-secondary: var(--text-secondary);
+  --color-brand: var(--brand-primary);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-text: var(--brand-text);
+  --color-signal-good: var(--signal-good);
+  --color-signal-fair: var(--signal-fair);
+  --color-signal-weak: var(--signal-weak);
+  --color-signal-critical: var(--signal-critical);
+  --color-signal-los: var(--signal-los);
+
   --font-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
@@ -69,6 +108,7 @@
   --radius-sm: 3px;
   --radius-md: 6px;
   --radius-lg: 8px;
+  --radius-xl: 12px;
   --radius-card: 16px;
   --radius-sheet: 16px;
   --radius-nav: 16px;
@@ -87,18 +127,48 @@
 }
 
 :root {
-  /* Lapisan 1, primitive: nilai mentah arah framed-sheet (DESIGN.md §3).
-     Satu sumber nilai; lapisan semantic di bawah hanya merujuk ke sini. */
-  --ground: #f4f7f5;
-  --surface: #ffffff;
-  --raised: #f4f6f8;
-  --hairline: #e8eaec;
-  --rule-line: #f0f1f2;
-  --ink: #131416;
-  --muted: #5d5f60;
+  /* Lapisan 1, primitive kanonik: token spec audit §1.3 (2026-11-30),
+     nilai diterapkan APA ADANYA. Ini SATU-SATUNYA sumber nilai warna;
+     token lama di bawah hanya alias ke sini supaya tidak ada dua sistem
+     token yang bertentangan. Tiga nama spec merangkap semantic (§3
+     DESIGN.md): --bg-surface, --border-strong, dan --text-muted
+     didefinisikan DI SINI sebagai nilai literal, jadi lapisan semantic di
+     bawah TIDAK menulis ulang ketiganya (menulis var(--surface) /
+     var(--line-strong) / var(--muted) ke nama yang sama akan jadi
+     rujukan melingkar dan membuat nilainya invalid). */
+  --bg-canvas: #f6f8f7;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eff3f1;
+  --border-subtle: #dfe6e2;
+  --border-strong: #c8d3cd;
+  --text-primary: #10211b;
+  --text-secondary: #485b54;
+  --text-muted: #70837c;
+  --brand-primary: #0f5c4a;
+  --brand-hover: #0b4739;
+  --brand-soft: #e6f2ef;
+  --brand-text: #0f5c4a;
+  /* Token sinyal (§1.3): hue bucket sinyal optik; Good sama di kedua tema.
+     HANYA tokennya yang disediakan di sini; RX_BUCKETS di data.tsx TIDAK
+     diubah (itu tugas agen §3). */
+  --signal-good: #10b981;
+  --signal-fair: #06b6d4;
+  --signal-weak: #f59e0b;
+  --signal-critical: #f97316;
+  --signal-los: #ef4444;
+  /* Alias token lama -> token spec. Nilai lama yang berubah: ground
+     #f4f7f5 -> #f6f8f7; muted ikut --text-muted (#5d5f60 -> #70837c,
+     lihat catatan kontras di laporan §1). */
+  --ground: var(--bg-canvas);
+  --surface: var(--bg-surface);
+  --raised: var(--bg-subtle);
+  --hairline: var(--border-subtle);
+  --rule-line: var(--border-subtle);
+  --ink: var(--text-primary);
+  --muted: var(--text-muted);
   --faint: #6e7275;
-  --line-strong: #868b8e;
-  --fiber: #0f5c4a;
+  --line-strong: var(--border-strong);
+  --fiber: var(--brand-primary);
   --amber: #b4540a;
   --on-amber: #ffffff;
   --on-fiber: #ffffff;
@@ -110,35 +180,56 @@
   --st-idle: var(--muted);
   /* Lapisan 2, semantic: peran. Nama lama dipertahankan supaya utility yang
      dipakai komponen (bg-app, bg-sunken, border-line, text-muted, ...) tidak
-     berubah; yang berubah hanya nilainya. */
-  --bg-app: var(--ground);
-  --bg-surface: var(--surface);
-  --bg-sunken: var(--raised);
-  --border: var(--hairline);
-  --border-strong: var(--line-strong);
-  --rule: var(--rule-line);
-  --text: var(--ink);
-  --text-muted: var(--muted);
+     berubah; yang berubah hanya nilainya. --bg-surface, --border-strong,
+     dan --text-muted tidak ditulis di sini: ketiganya adalah token spec
+     (lihat atas) yang langsung dipakai sebagai semantic. */
+  --bg-app: var(--bg-canvas);
+  --bg-sunken: var(--bg-subtle);
+  --border: var(--border-subtle);
+  --rule: var(--border-subtle);
+  --text: var(--text-primary);
   --text-faint: var(--faint);
   --focus: var(--fiber);
   color-scheme: light;
 }
 
 .dark {
-  /* Pasangan gelap tiap primitive terang di atas. Lapisan semantic tidak
-     ditulis ulang: var(--ground) dan kawan-kawan di :root otomatis merujuk
-     ke nilai gelap ini. Permukaan gelap tidak berubah dari sebelumnya,
-     jadi meta theme-color (#1b1c19) di lib/theme.ts tetap benar. */
-  --ground: #131412;
-  --surface: #1b1c19;
-  --raised: #232420;
-  --hairline: #33352f;
-  --rule-line: #2b2d29;
-  --ink: #e8e6df;
-  --muted: #a9a69c;
+  /* Pasangan gelap token spec audit §1.3 (2026-11-30). Struktur sama
+     dengan :root: token spec literal, token lama alias ke spec, semantic
+     hanya merujuk ke primitif baru. Nilai gelap yang berubah: ground
+     #131412 -> #0b1210; fiber #4fb79b -> #10b981; muted ikut --text-muted
+     (#a9a69c -> #728880). --on-fiber gelap tetap #131412 (teks gelap di
+     atas brand gelap #10b981 yang terang, kontras 7.28:1).
+     CATATAN: meta theme-color di lib/theme.ts masih #1b1c19 untuk gelap,
+     padahal --bg-surface kini #111b18; perbarui di file itu (di luar
+     cakupan §1, hanya index.css yang boleh diubah di sini). */
+  --bg-canvas: #0b1210;
+  --bg-surface: #111b18;
+  --bg-subtle: #182622;
+  --border-subtle: #22332e;
+  --border-strong: #2e453e;
+  --text-primary: #edf4f1;
+  --text-secondary: #a7bab3;
+  --text-muted: #728880;
+  --brand-primary: #10b981;
+  --brand-hover: #34d399;
+  --brand-soft: rgba(16, 185, 129, 0.14);
+  --brand-text: #34d399;
+  --signal-good: #10b981;
+  --signal-fair: #22d3ee;
+  --signal-weak: #fbbf24;
+  --signal-critical: #fb923c;
+  --signal-los: #f87171;
+  --ground: var(--bg-canvas);
+  --surface: var(--bg-surface);
+  --raised: var(--bg-subtle);
+  --hairline: var(--border-subtle);
+  --rule-line: var(--border-subtle);
+  --ink: var(--text-primary);
+  --muted: var(--text-muted);
   --faint: #8e8b82;
-  --line-strong: #6b6d64;
-  --fiber: #4fb79b;
+  --line-strong: var(--border-strong);
+  --fiber: var(--brand-primary);
   --amber: #e08a3c;
   --on-amber: #1b1c19;
   --on-fiber: #131412;
@@ -169,19 +260,25 @@
    overflow-hidden di atas latar halaman app, dan tabel di dalamnya berbasis
    pembatas horizontal (bukan kotak per baris). Terjemahan token contoh ke
    Nexfiber: rounded-xl contoh (12px) = rounded-lg Nexfiber (dulu 12px, kini
-   8px sejak Tahap 1; rounded-xl tidak ada di tema yang dibatasi token ini),
+   8px sejak Tahap 1; rounded-xl kini tersedia lagi sebagai --radius-xl 12px
+   sejak revisi §1 2026-11-30, lihat @theme),
    gray-50/50 contoh = latar --bg-sunken, biru aksi contoh = teks --fiber
    (varian quiet). Token shadow-xs contoh SUDAH TIDAK ADA sejak Tahap 1
    (dihapus dari @theme; class shadow-xs yang masih tertulis di komponen
-   menjadi no-op sampai Tahap 2 membersihkannya).
+   menjadi no-op sampai Tahap 2 membersihkannya). Catatan radius: contoh
+   memakai rounded-xl (12px); sejak revisi §1 2026-11-30 --radius-xl 12px
+   ADA di @theme, jadi TableCard boleh memakai rounded-xl (tugas agen §3).
    Satu-satunya tempat aturan tabel ditulis. Halaman/TableCard hanya memakai
    class .tbl + modifier di bawah, tanpa mengulang border/padding per halaman.
-   - Header: TANPA fill (latar transparan, Tahap 1), label UPPERCASE
+   - Header: DENGAN fill var(--bg-subtle) (spec §3.2 audit 2026-11-30 —
+     MENGGANTIKAN pilihan tanpa-fill Tahap 1; keputusan D2 §15.3 hanya
+     soal UPPERCASE, fill berasal dari audit), label UPPERCASE
      11px muted semibold, tracking-wider (0.05em), satu garis bawah tegas
      --border-strong. Keputusan D2 §15.3 (2026-11-30) membalikkan
      sentence-case 12px yang dikunci 29 Nov (§15.2 #4).
    - Baris: hanya hairline antar-baris lewat sel, baris terakhir tanpa
-     garis, hover tint 55% --bg-sunken (lihat :where(.tbl) tbody tr:hover).
+     garis, hover tint 40% --brand-soft (spec §3.3 audit 2026-11-30,
+     menggantikan 55% --bg-sunken).
    - Sel: padding 14px vertikal dan 24px horizontal (0.875rem 1.5rem);
      baris 48px (padding 28px + teks 20px). .tbl--roomy menaikkan vertikal
      ke 1.25rem, horizontal tetap 1.5rem (baris 60px).
@@ -224,8 +321,9 @@
   text-align: left;
   vertical-align: middle;
   /* Satu-satunya garis struktural tabel: pemisah header yang jelas,
-     lebih kuat dari hairline antar-baris. Tanpa fill sejak Tahap 1
-     (UPPERCASE 11px, keputusan D2 DESIGN.md §15.3). */
+     lebih kuat dari hairline antar-baris. Fill var(--bg-subtle) sejak
+     revisi §1 2026-11-30 (spec §3.2 audit; MENGGANTIKAN tanpa-fill Tahap 1). */
+  background: var(--bg-subtle);
   border-bottom: 1px solid var(--border-strong);
 }
 :where(.tbl) > tbody > tr > td {
@@ -240,9 +338,10 @@
 }
 /* Hover baris adalah BAGIAN dari .tbl itu sendiri: semua tabel yang memakai
    .tbl otomatis mendapat hover tanpa class per halaman/per baris.
-   Tint 55% --bg-sunken (permintaan user 2026-10-29: jangan sepekat warna penuh). */
+   Tint 40% --brand-soft (spec §3.3 audit 2026-11-30, menggantikan 55%
+   --bg-sunken). */
 :where(.tbl) > tbody > tr:hover {
-  background: color-mix(in srgb, var(--bg-sunken) 55%, var(--bg-surface));
+  background: color-mix(in srgb, var(--brand-soft) 40%, var(--bg-surface));
 }
 
 .tbl--fixed {
@@ -274,6 +373,40 @@
     outline: 2px solid var(--focus);
     outline-offset: 1px;
   }
+  /* Form control & scrollbar mengikuti token (§1.3 butir 4): tanpa ini,
+     input/select/textarea dan scrollbar di dark mode tampil sebagai kotak
+     putih mentah (nilai default browser). color-scheme sudah diatur di
+     :root/.dark, jadi dropdown native <select> pun ikut gelap. Aturan ini
+     di layer base, jadi utility per komponen (mis. crud.input) tetap
+     menang. Checkbox/radio dikecualikan: tampilannya diatur color-scheme
+     + accent, background-color di sini hanya akan mengotori kotaknya. */
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea {
+    background-color: var(--bg-surface);
+    color: var(--text);
+    border-color: var(--border);
+  }
+  input::placeholder, textarea::placeholder {
+    color: var(--text-faint);
+  }
+  /* Scrollbar berbasis token (Firefox + WebKit): thumb --border-strong,
+     track transparan, supaya tidak ada bilah putih mencolok di dark. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--border-strong);
+    border-radius: 8px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-track {
+    background-color: transparent;
+  }
   * {
     border-color: var(--border);
   }
@@ -287,6 +420,14 @@
 
 /* DESIGN.md §2.1/§3/§7 MOTION 2: depth-hover + entrance/stagger. opacity/transform only. */
 @layer utilities {
+  /* Angka teknis: IBM Plex Mono + tabular-nums supaya kolom angka (dBm,
+     CPU/RAM, suhu, SN, IP) tidak bergeser saat refresh (audit §1.3
+     butir 2; JetBrains Mono di audit diganti IBM Plex Mono, self-host
+     lewat @fontsource, tanpa CDN). */
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
   .hover-lift,
   .motion-hover {
     transition: transform var(--motion-hover) ease-out, box-shadow var(--motion-hover) ease-out, background-color var(--motion-hover) ease-out;
