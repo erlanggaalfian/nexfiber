@@ -37,3 +37,4 @@ Simpel, padat, modern. Tanpa teks penjelas panjang, tanpa popup/tooltip bantuan,
 - Parser output CLI wajib punya unit test dengan fixture teks (PRD Bagian 5, modul kritis).
 - Jangan pernah menulis IP, community, password, atau serial asli ke repo. Pakai `.env` / `config.ini` yang di-gitignore.
 - Commit kecil per tahap, pesan jelas.
+- Setiap perubahan yang sudah diverifikasi (build + check lulus) langsung push + deploy ke server via update.sh di VPS, tanpa tanya dulu, supaya pemilik bisa cek hasilnya.
