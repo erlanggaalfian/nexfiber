@@ -187,7 +187,7 @@ Skala (rem, root 16px):
 
 | Token | Size / line-height | Weight | Pakai |
 |---|---|---|---|
-| `text-xs` | 12px / 16px | 500 | Label kolom tabel (sentence-case), satuan, meta |
+| `text-xs` | 12px / 16px | 500 | Label kolom tabel (uppercase, D2 §15.3), satuan, meta |
 | `text-sm` | 13px / 18px | 400 | Teks kontrol, isi form padat |
 | `text-base` | 14px / 20px | 400 | Body default aplikasi, teks form, body panel |
 | `text-lg` | 16px / 22px | 600 | Judul panel / judul section (warna `text-ink`, bukan `text-fiber`) |
@@ -197,7 +197,9 @@ Skala (rem, root 16px):
 Aturan:
 
 - Default aplikasi 14px, bukan 16px. Alasan: layar kerja yang menampilkan 40+ baris sekaligus; 16px memaksa scrolling yang menambah waktu pencarian. Bobot 400 untuk `text-metric` diterapkan di komponen (Tahap 3); token ukuran tidak membawa bobot.
-- Header tabel sentence-case (bukan uppercase), tracking `0.02em`, tanpa fill. Alasan: label pendek tetap terbaca sebagai teks, bukan teriakan; tracking lebar adalah gaya, bukan keterbacaan.
+- Header tabel UPPERCASE (`uppercase tracking-wider`, 11px semibold muted), tanpa fill. Dibalik 2026-11-30
+  (keputusan D2, §15.3) dari sentence-case yang dikunci 29 Nov (§15.2 #4); pemilik memutuskan sendiri.
+  Alasan: mengikuti bahasa SmartOLT; label pendek tetap terbaca sebagai teks.
 - Semua angka memakai `font-variant-numeric: tabular-nums`.
 - Tanpa heading mono berukuran besar. Alasan: mono di sini adalah fungsi (penjajaran data), bukan estetika terminal.
 
@@ -287,9 +289,9 @@ Balok lebar 48px tinggi 4px, radius 0, terbagi jadi segmen terisi sesuai bucket 
 
 Sumber kebenaran ada di `frontend/src/styles/index.css`, bagian TABEL TERPUSAT — jangan menulis ulang padding/border/hover tabel per halaman. Halaman hanya memakai class di bawah (aturan basis ditulis dengan `:where()` supaya utility per-sel seperti `text-center`, `font-mono`, `hidden lg:table-cell`, `w-[...]` tetap bisa meng-override):
 
-Prinsip (arahan user 2026-10-29, menggantikan bahasa frameless dari putaran sebelumnya atas persetujuan contoh kartu Gemini 2026-10-29): tabel disajikan dalam SATU kartu lembut. Bahasa frameless sebelumnya (tabel tanpa bingkai) diganti karena contoh yang disetujui user memakai kartu lembut — dan kartu itulah yang dibaca sebagai modern. Kontainer kartu: `rounded-lg` (padanan `rounded-xl` contoh; `rounded-xl` tidak ada di tema yang dibatasi token ini), `border-line`, `bg-surface`, tanpa shadow (`shadow-sm` contoh tidak dipakai; `shadow-xs` padanannya dihapus Tahap 2, kedalaman dari satu langkah nada), `overflow-hidden`, di atas latar halaman app. Di dalam kartu: header tanpa fill dengan label sentence-case 12px semibold muted tracking 0.02em dan satu garis bawah `line-strong`; baris hanya hairline antar-baris; sel lega px-6 (24px) dengan padding vertikal 14px (baris 48px, Tahap 1). Modern dicapai lewat struktur, ruang, dan tipografi — tanpa gradient, tanpa glass, tanpa glow, tanpa pulse/animasi loop. Token contoh (gray/blue) TIDAK dipakai: seluruh bahasa ini memakai token Nexfiber (app/surface/sunken/line/line-strong/ink/muted/fiber).
+Prinsip (arahan user 2026-10-29, menggantikan bahasa frameless dari putaran sebelumnya atas persetujuan contoh kartu Gemini 2026-10-29): tabel disajikan dalam SATU kartu lembut. Bahasa frameless sebelumnya (tabel tanpa bingkai) diganti karena contoh yang disetujui user memakai kartu lembut — dan kartu itulah yang dibaca sebagai modern. Kontainer kartu: `rounded-lg` (padanan `rounded-xl` contoh; `rounded-xl` tidak ada di tema yang dibatasi token ini), `border-line`, `bg-surface`, tanpa shadow (`shadow-sm` contoh tidak dipakai; `shadow-xs` padanannya dihapus Tahap 2, kedalaman dari satu langkah nada), `overflow-hidden`, di atas latar halaman app. Di dalam kartu: header tanpa fill dengan label UPPERCASE 11px semibold muted tracking-wider (D2 §15.3) dan satu garis bawah `line-strong`; baris hanya hairline antar-baris; sel lega px-6 (24px) dengan padding vertikal 14px (baris 48px, Tahap 1). Modern dicapai lewat struktur, ruang, dan tipografi — tanpa gradient, tanpa glass, tanpa glow, tanpa pulse/animasi loop. Token contoh (gray/blue) TIDAK dipakai: seluruh bahasa ini memakai token Nexfiber (app/surface/sunken/line/line-strong/ink/muted/fiber).
 
-- `.tbl` — basis semua tabel: `border-separate` + `border-spacing: 0`, lebar penuh, isi token aplikasi 14px/20px; header token aplikasi 12px/16px, warna `--text-muted`, semibold, sentence-case, tracking 0.02em, tanpa fill; sel padding `0.875rem` vertikal dan `1.5rem` horizontal (baris 48px), rata kiri, `vertical-align: middle`. Header dipisah oleh SATU garis yang jelas (`border-bottom` 1px `--border-strong`); garis antar-baris hanya hairline lewat sel (`border-bottom` 1px `--border`, baris terakhir tanpa garis). Kombinator anak (`>`) supaya tidak bocor ke tabel bersarang di dalam sel. Dipakai semua tabel, termasuk `TableCard`. `TableCard` (`frontend/src/components/crud.tsx`, satu-satunya pembungkus tabel daftar) memakai class `tbl`; section-nya adalah kartu lembut (`entrance overflow-hidden rounded-lg border border-line bg-surface`, tanpa `shadow-xs` sejak Tahap 2) yang juga menampung cabang daftar mobile. Checkbox header/baris `size-5` (20px, kompromi kerapatan vs keterjangkauan, lihat §9). Aksi dalam baris memakai teks tautan tenang warna fiber (`variant="quiet"`), bukan tombol dan bukan biru contoh — termasuk aksi destruktif (Hapus/Nonaktifkan di Settings), yang isyarat merahnya hilang dari baris tetapi dialog konfirmasinya tetap ada (keputusan koordinator 2026-10-29, bisa dibalik bila user ingin isyarat destruktif dipertahankan sebagai tautan merah). Token `cell` di `crud.tsx` dipertahankan untuk halaman yang masih memakainya; `TableCard` sendiri tidak lagi memakainya karena padding sel sudah diatur `.tbl`.
+- `.tbl` — basis semua tabel: `border-separate` + `border-spacing: 0`, lebar penuh, isi token aplikasi 14px/20px; header token aplikasi 11px/16px, warna `--text-muted`, semibold, UPPERCASE `tracking-wider` (D2 §15.3), tanpa fill; sel padding `0.875rem` vertikal dan `1.5rem` horizontal (baris 48px), rata kiri, `vertical-align: middle`. Header dipisah oleh SATU garis yang jelas (`border-bottom` 1px `--border-strong`); garis antar-baris hanya hairline lewat sel (`border-bottom` 1px `--border`, baris terakhir tanpa garis). Kombinator anak (`>`) supaya tidak bocor ke tabel bersarang di dalam sel. Dipakai semua tabel, termasuk `TableCard`. `TableCard` (`frontend/src/components/crud.tsx`, satu-satunya pembungkus tabel daftar) memakai class `tbl`; section-nya adalah kartu lembut (`entrance overflow-hidden rounded-lg border border-line bg-surface`, tanpa `shadow-xs` sejak Tahap 2) yang juga menampung cabang daftar mobile. Checkbox header/baris `size-5` (20px, kompromi kerapatan vs keterjangkauan, lihat §9). Aksi dalam baris memakai teks tautan tenang warna fiber (`variant="quiet"`), bukan tombol dan bukan biru contoh — termasuk aksi destruktif (Hapus/Nonaktifkan di Settings), yang isyarat merahnya hilang dari baris tetapi dialog konfirmasinya tetap ada (keputusan koordinator 2026-10-29, bisa dibalik bila user ingin isyarat destruktif dipertahankan sebagai tautan merah). Token `cell` di `crud.tsx` dipertahankan untuk halaman yang masih memakainya; `TableCard` sendiri tidak lagi memakainya karena padding sel sudah diatur `.tbl`.
 - `.tbl--fixed` — `table-layout: fixed`; dipakai bila lebar kolom harus patuh pada lebar yang ditentukan, bukan melebar mengikuti isi. Contoh: tabel Eth/WiFi dan tabel Speed Profile di OnuDetail.
 - `.tbl--roomy` — padding vertikal `1.25rem`, horizontal tetap `1.5rem`; dipakai tabel yang butuh napas lebih, contohnya Eth/WiFi OnuDetail.
 - Kartu pembungkus per tabel (satu kartu lembut yang sama, bukan gaya baru per halaman): `TableCard` (agen komponen, kartu section); section OLT Dashboard (judul kartu pola header: `bg-sunken` uppercase tracked muted + `border-line-strong`, padding px-6 py-4 sejajar kolom tabel); pembungkus tabel UserManagement; OltDetail tab Monitoring "Port PON" dan tab Konfigurasi "Kartu" (Panel pembungkusnya dihapus menjadi section + kepala polos, agar tidak bingkai ganda dengan kartu TableCard); Section/Block OnuDetail (bingkai diseragamkan ke kartu baru — `border-line` — header ink semibold sejak Tahap 5, karena komponennya lokal halaman itu dan dipakai bersama section non-tabel); tabel ONU di dalam SplitterDrawer sengaja TANPA kartu sendiri karena sudah berada di dalam modal berbingkai.
@@ -735,3 +737,47 @@ Tahap -1 (install 3 skill GitHub §4.1 laporan) DILEWATI: hasil fetch browser
 atas SKILL.md ketiganya gagal pemeriksaan keamanan runtime, sehingga konten
 hasil fetch tidak boleh diproses, disalin, atau diinstal. Tahap 1-7 berjalan
 dengan skill yang sudah terinstal.
+
+### 15.3 Bahasa desain SmartOLT (2026-11-30)
+
+Keputusan pemilik 2026-11-30 18:46 WIB atas analisis
+`ANALISIS-BAHASA-DESAIN-SMARTOLT-2026-11-30.md` (jawaban tertulis atas 8
+pertanyaan). Arah: "SmartOLT diterjemahkan ke Nexfiber" — pola dan ritme
+SmartOLT (kartu KPI, tile ikon, sinyal interaktif, aktivitas berikon, modal
+berheader) diterjemahkan ke token Nexfiber, disaring anti-slop.
+
+1. **D1 Dark mode penuh, pilihan B.** Tema gelap diterapkan penuh (token gelap
+   §3 yang sudah didefinisikan sejak lama akhirnya diaktifkan), tombol toggle
+   di top bar (siklus Sistem → Terang → Gelap, sesuai §3 dan §11), tersimpan
+   per browser (localStorage), diterapkan saat load sebelum paint (tanpa
+   kedip), default awal Sistem. Berlaku di semua halaman termasuk Login/Setup.
+2. **D2 Header tabel UPPERCASE, pilihan B. MEMBALIKKAN keputusan terkunci #4
+   (§15.2, sentence-case, 29 Nov).** Pemilik memutuskan sendiri pembalikan
+   ini. Semua header tabel memakai huruf besar `uppercase tracking-wider`
+   11px semibold muted. Label kartu KPI juga uppercase (bukan header tabel,
+   jadi tidak pernah melanggar aturan ini). Keputusan ini final: jangan ada
+   agen yang mengembalikan header tabel ke sentence-case tanpa perintah
+   pemilik. §4 dan §8 diperbarui mengikuti keputusan ini.
+3. **D3 Radius kartu konten 16px, pilihan B.** Kartu KPI dan Panel memakai
+   radius 16px (`radius-card`, sama dengan `radius-sheet`). TableCard tetap
+   8px (`radius-lg`).
+4. **D4 Densitas lapang hanya baris kartu KPI, pilihan B.** Baris kartu KPI
+   memakai padding 20px dan angka 30px bold; tabel tetap padat (baris 48px).
+5. **D5 Top bar tetap 48px solid, pilihan A.** Tanpa pill status sistem.
+6. **D6 Seluruh aplikasi sekaligus, pilihan B.** Dashboard, daftar, detail,
+   modal, settings, login — satu pengerjaan.
+7. **D7 Brand tetap fiber `#0F5C4A`, pilihan A.** Bukan indigo SmartOLT.
+8. **D8 Install skill `dashboard-design`, pilihan A.** Diinstal 2026-11-30
+   lewat git clone ke `~/workspace/custom-skills/dashboard-design`
+   (abdiraimov-otabek/dashboard-design-skill, MIT, 1.187 bintang) beserta
+   `dark-mode-token-migration` (ever-just/agentskills, MIT) karena D1 = B.
+   Skill `design-tokens` (plugin87) sengaja DILEWATI: token terang+gelap
+   sudah didefinisikan di §3 dan `styles/index.css`; tidak ada sistem token
+   baru yang dibutuhkan, dan plugin87 pernah dilewati dengan alasan tak
+   tercatat.
+
+Yang tetap terkunci dan tidak berubah oleh pengerjaan ini: tanpa CDN, tanpa
+Lucide (Phosphor), tanpa gradient/glass/pulse, tanpa emoji, font tetap IBM
+Plex Sans + Mono (self-host), amber tetap commit-only (resolusi #1), isi
+tidak tambah/berkurang (kartu KPI hanya menyajikan ulang data yang sudah
+ada).
