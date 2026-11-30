@@ -39,10 +39,10 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
           grid (min-width auto) membuat serial/nama panjang meluber keluar
           dialog di 390px; serial pakai break-all karena tanpa spasi. */}
       <dl className="mb-3 grid grid-cols-2 gap-1 text-sm [&>dd]:min-w-0 [&>dd]:break-words">
-        <dt className="text-muted">Waktu</dt><dd>{new Date(log.created_at).toLocaleString("id-ID")}</dd>
+        <dt className="text-muted">Waktu</dt><dd className="font-mono-num">{new Date(log.created_at).toLocaleString("id-ID")}</dd>
         <dt className="text-muted">User</dt><dd>{log.username ?? "sistem"}</dd>
         <dt className="text-muted">OLT</dt><dd>{log.olt_name ?? "—"}</dd>
-        <dt className="text-muted">ONU</dt><dd className="break-all font-mono">{log.onu_serial ?? "—"}</dd>
+        <dt className="text-muted">ONU</dt><dd className="break-all font-mono-num">{log.onu_serial ?? "—"}</dd>
         <dt className="text-muted">Hasil</dt><dd>{log.success ? "Sukses" : "Gagal"}</dd>
       </dl>
       {log.raw_command && (
@@ -86,7 +86,7 @@ const LogCardView = memo(function LogCardView({ l, onOpen }: LogRowProps) {
         {l.username ?? "sistem"}{l.olt_name ? ` · ${l.olt_name}` : ""}
         {l.onu_serial ? ` · ${l.onu_serial}` : ""}
       </p>
-      <p className="font-mono text-xs text-muted">
+      <p className="font-mono-num text-xs text-muted">
         {fmtDateTime(l.created_at)} · {fmtAgo(l.created_at)}
       </p>
     </MobileCard>
@@ -103,19 +103,23 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
       className="cursor-pointer"
       onClick={() => onOpen(l)}
     >
-      <td className="font-mono whitespace-nowrap">{fmtDateTime(l.created_at)}</td>
+      <td className="font-mono-num text-right whitespace-nowrap">{fmtDateTime(l.created_at)}</td>
       <td>{l.username ?? "sistem"}</td>
       <td>
         <span className="block max-w-40 truncate" title={l.olt_name ?? undefined}>
           {l.olt_name ?? "—"}
         </span>
       </td>
-      <td className="font-mono">{l.onu_serial ?? "—"}</td>
-      <td>{CATEGORIES.find((c) => c.value === l.category)?.label ?? l.category}</td>
+      <td className="font-mono-num">{l.onu_serial ?? "—"}</td>
+      <td>
+        <span className="inline-flex items-center rounded-sm border border-subtle bg-subtle px-2 py-0.5 text-xs font-medium whitespace-nowrap">
+          {CATEGORIES.find((c) => c.value === l.category)?.label ?? l.category}
+        </span>
+      </td>
       <td>
         <span className="block max-w-64 truncate font-semibold" title={l.action}>{l.action}</span>
       </td>
-      <td>
+      <td className="text-center">
         <span className="inline-flex items-center gap-1.5">
           <span className={`size-1.5 shrink-0 ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
           {l.success ? "Sukses" : "Gagal"}
@@ -239,7 +243,7 @@ export function Logs() {
       {/* Desktop (≥768px): ketujuh kontrol filter dalam satu panel
           berbingkai tipis berjudul kecil, pola yang sama dengan panel
           "Filter lainnya" di Configured. */}
-      <div className="mb-3 hidden rounded-lg border border-line/60 bg-surface p-3 md:block">
+      <div className="mb-3 hidden rounded-lg border border-subtle bg-surface p-3 md:block">
         <p className="mb-2 text-xs font-semibold text-muted">Filter</p>
         <div className="flex flex-wrap items-center gap-2">
           {filterControls()}
@@ -258,7 +262,7 @@ export function Logs() {
         emptyAction={hasFilter ? (
           <Button variant="quiet" onClick={clearFilters}>Hapus filter</Button>
         ) : undefined}
-        columns={["Waktu", "User", "Target OLT", "Target ONU", "Kategori", "Keterangan", "Hasil"]}
+        columns={[{ label: "Waktu", className: "text-right" }, "User", "Target OLT", "Target ONU", "Kategori", "Keterangan", { label: "Hasil", className: "text-center" }]}
         card={(l: LogRow) => (
           <LogCardView key={l.id} l={l} onOpen={openDetail} />
         )}
@@ -268,7 +272,7 @@ export function Logs() {
       />
 
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-muted">
-        <span>{total === 0 ? "0" : `${(page - 1) * size + 1}–${Math.min(page * size, total)}`} dari {nf.format(total)}</span>
+        <span className="font-mono-num">{total === 0 ? "0" : `${(page - 1) * size + 1}–${Math.min(page * size, total)}`} dari {nf.format(total)}</span>
         <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p })} />
       </div>
 

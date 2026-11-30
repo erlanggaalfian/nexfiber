@@ -19,12 +19,18 @@ import { shouldAutoFocus } from "../lib/desktopFocus";
  *  halaman, memakai ThemeToggle yang sama dengan top bar desktop. */
 export function AuthCard({ onSubmit, children }: { onSubmit: (e: FormEvent<HTMLFormElement>) => void; children: ReactNode }) {
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center gap-4 p-4">
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-canvas p-4">
       <ThemeToggle className="fixed right-4 top-4" />
       <p className="flex items-center gap-2 text-lg font-semibold">
         <WaveSine size={20} className="text-fiber" /> Nexfiber
       </p>
-      <form onSubmit={onSubmit} className="entrance w-full max-w-[360px] rounded-lg border border-line/60 bg-surface p-4">
+      {/* Kartu auth audit §5D: rounded-card = 16px (padanan rounded-2xl di
+          tema ini; rounded-2xl tidak ada karena --radius-*: initial),
+          shadow-modal = bayangan besar tema (padanan shadow-lg yang juga
+          tidak ada di tema). Token surface/border dual-mode, jadi kartu
+          aman di terang dan gelap; identitas brand tetap fiber #0F5C4A
+          (terang) / #10b981 (gelap) lewat text-fiber. */}
+      <form onSubmit={onSubmit} className="entrance w-full max-w-[360px] rounded-card border border-subtle bg-surface p-6 shadow-modal sm:p-8">
         {children}
       </form>
     </main>

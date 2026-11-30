@@ -12,7 +12,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="entrance mb-4">
       <h2 className="mb-1 px-1 text-xs text-muted">{title}</h2>
-      <ul className="divide-y rounded-lg border border-line/60 bg-surface">{children}</ul>
+      <ul className="divide-y rounded-lg border border-subtle bg-surface">{children}</ul>
     </section>
   );
 }
@@ -34,7 +34,7 @@ export function Lainnya() {
                   <Ic size={20} /> <span className="flex-1">{i.label}</span> <span className="text-xs">Segera</span>
                 </span>
               ) : (
-                <Link to={i.to} className={`${row} hover:bg-sunken`}>
+                <Link to={i.to} className={`${row} hover:bg-subtle`}>
                   <Ic size={20} /> <span className="flex-1">{i.label}</span> <CaretRight size={16} className="text-faint" />
                 </Link>
               )}
@@ -44,7 +44,7 @@ export function Lainnya() {
       </Group>
       <Group title="Akun">
         <li>
-          <Link to="/akun/password" className={`${row} hover:bg-sunken`}>
+          <Link to="/akun/password" className={`${row} hover:bg-subtle`}>
             <Key size={20} /> <span className="flex-1">Ganti password</span> <CaretRight size={16} className="text-faint" />
           </Link>
         </li>
@@ -54,13 +54,13 @@ export function Lainnya() {
             value={theme}
             onChange={(e) => setTheme(e.target.value as Theme)}
             aria-label="Tema"
-            className="h-8 max-md:h-12 min-w-0 flex-1 rounded-sm border border-line-strong bg-surface px-3 text-sm"
+            className="h-8 max-md:h-12 min-w-0 flex-1 rounded-sm border border-border-strong bg-surface px-3 text-sm"
           >
             {THEMES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </li>
         <li>
-          <button onClick={logout} className={`${row} w-full text-down hover:bg-sunken`}>
+          <button onClick={logout} className={`${row} w-full text-down hover:bg-subtle`}>
             <SignOut size={20} /> Logout
           </button>
         </li>
