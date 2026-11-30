@@ -344,16 +344,23 @@ export function Configured() {
    *  bucket, bukan rentang — keduanya tetap butuh triase. "LOS" memakai
    *  filter sinyal (Rx tanpa bacaan, sama seperti kartu LOS Dashboard);
    *  status=los yang datang dari tautan lain tetap dikenali sebagai LOS
-   *  aktif. */
+   *  aktif. "Down" = status offline. "PowerDown" = status dying_gasp +
+   *  power_off (keduanya kondisi listrik pelanggan mati: dying gasp =
+   *  alarm terakhir saat listrik padam, power_off = mati listrik; di DB
+   *  saat ini 30 dying_gasp, 0 power_off). "Unknown" = status unknown
+   *  (saat ini 0 baris, tetap disediakan atas perintah pemilik). */
   const HIGH_LOSS_SIGNAL = (Object.keys(RX_BUCKETS) as (keyof typeof RX_BUCKETS)[])
     .filter((b) => b !== "good");
   const sameSet = (a: string[], b: readonly string[]) =>
     a.length === b.length && b.every((v) => a.includes(v));
-  const quickFilter: "all" | "online" | "los" | "highLoss" | null =
+  const quickFilter: "all" | "online" | "los" | "down" | "powerDown" | "unknown" | "highLoss" | null =
     multi.status.length === 0 && multi.signal.length === 0 ? "all"
     : sameSet(multi.status, ["online"]) && multi.signal.length === 0 ? "online"
     : multi.status.length === 0 && sameSet(multi.signal, ["los"]) ? "los"
     : sameSet(multi.status, ["los"]) && multi.signal.length === 0 ? "los"
+    : sameSet(multi.status, ["offline"]) && multi.signal.length === 0 ? "down"
+    : sameSet(multi.status, ["dying_gasp", "power_off"]) && multi.signal.length === 0 ? "powerDown"
+    : sameSet(multi.status, ["unknown"]) && multi.signal.length === 0 ? "unknown"
     : multi.status.length === 0 && sameSet(multi.signal, HIGH_LOSS_SIGNAL) ? "highLoss"
     : null;
   // Opsi tipe = gabungan katalog + nilai yang muncul di baris. Mengganti opsi
@@ -496,6 +503,13 @@ export function Configured() {
           aria-pressed={quickFilter === "online"} onClick={() => patch({ status: ["online"], signal: [] })}>Online</Button>
         <Button size="sm" variant={quickFilter === "los" ? "fiber" : "secondary"}
           aria-pressed={quickFilter === "los"} onClick={() => patch({ status: [], signal: ["los"] })}>LOS</Button>
+        <Button size="sm" variant={quickFilter === "down" ? "fiber" : "secondary"}
+          aria-pressed={quickFilter === "down"} onClick={() => patch({ status: ["offline"], signal: [] })}>Down</Button>
+        <Button size="sm" variant={quickFilter === "powerDown" ? "fiber" : "secondary"}
+          aria-pressed={quickFilter === "powerDown"} onClick={() => patch({ status: ["dying_gasp", "power_off"], signal: [] })}
+          title="Listrik pelanggan mati: Dying Gasp + Mati listrik">PowerDown</Button>
+        <Button size="sm" variant={quickFilter === "unknown" ? "fiber" : "secondary"}
+          aria-pressed={quickFilter === "unknown"} onClick={() => patch({ status: ["unknown"], signal: [] })}>Unknown</Button>
         <Button size="sm" variant={quickFilter === "highLoss" ? "fiber" : "secondary"}
           aria-pressed={quickFilter === "highLoss"} onClick={() => patch({ status: [], signal: [...HIGH_LOSS_SIGNAL] })}
           title="Rx di bawah -25 dBm: Fair, Weak, Critical">Redaman Tinggi</Button>
