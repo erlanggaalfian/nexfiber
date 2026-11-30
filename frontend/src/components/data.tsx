@@ -61,31 +61,12 @@ export function rxBucket(dbm: number | null): RxBucket | null {
   return "good";
 }
 
-export const RX_BUCKETS: Record<RxBucket, { label: string; segments: number; color: string }> = {
-  critical: { label: "Critical", segments: 1, color: "bg-signal-critical" },
-  weak: { label: "Weak", segments: 1, color: "bg-signal-weak" },
-  fair: { label: "Fair", segments: 2, color: "bg-signal-fair" },
-  good: { label: "Good", segments: 3, color: "bg-signal-good" },
+export const RX_BUCKETS: Record<RxBucket, { label: string; color: string }> = {
+  critical: { label: "Critical", color: "bg-signal-critical" },
+  weak: { label: "Weak", color: "bg-signal-weak" },
+  fair: { label: "Fair", color: "bg-signal-fair" },
+  good: { label: "Good", color: "bg-signal-good" },
 };
-
-/* Varian `big` SignalBar sudah dihapus: grep membuktikan tidak ada caller yang
- *  memakai big=true (hanya Configured yang memanggil, tanpa big). Pola sinyal
- *  besar adalah RxBox di OnuDetail — itu dokumentasi untuk DESIGN.md, bukan kode
- *  di sini (OnuDetail bukan file tahap ini). */
-export function SignalBar({ dbm }: { dbm: number | null }) {
-  const b = rxBucket(dbm);
-  const { segments, color, label } = b ? RX_BUCKETS[b] : { segments: 0, color: "", label: "LOS" };
-  return (
-    <span className="inline-flex items-center gap-2 font-mono-num" title={label}>
-      <span className="flex w-12 gap-px" aria-hidden>
-        {[0, 1, 2].map((i) => (
-          <span key={i} className={`h-1 flex-1 transition-colors duration-300 ease-out motion-reduce:transition-none ${i < segments ? color : "bg-sunken"}`} />
-        ))}
-      </span>
-      <span className={dbm === null ? "text-down" : undefined}>{dbm === null ? "LOS" : dbm.toFixed(1)}</span>
-    </span>
-  );
-}
 
 /** SATU bar bersama (DRY): dipakai UsageBar (crud.tsx) dan OltSyncProgress.
  *  `pct` = persen 0–100 (dipotong di sini), `tone` = kelas warna isi, `className`

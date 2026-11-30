@@ -5,7 +5,7 @@
  *  data.tsx — jangan menulis markup tabel/drawer sendiri di sini (itu yang membuat halaman
  *  kehilangan animasi MOTION 2, lihat bug UserManagement sebelumnya).
  *
- *  Bucket sinyal TIDAK dihitung di halaman ini: nilai dBm dirender lewat SignalBar dan
+ *  Bucket sinyal TIDAK dihitung di halaman ini: nilai dBm dirender lewat OpticalBadge dan
  *  filternya dikirim ke backend (app/core/signal.py). Satu definisi bucket saja.
  */
 import { ListBullets } from "@phosphor-icons/react";
@@ -96,10 +96,9 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
         {o.serial_number}{o.onu_type ? ` · ${o.onu_type}` : ""} · {o.olt_name} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}
       </p>
       <p className="flex flex-wrap items-center gap-2 text-xs">
-        {/* Rx ONU lewat OpticalBadge withBar: bar 3 segmen + angka dBm yang
-            sama dengan SignalBar lama (satu komponen, bukan dua render),
-            hanya judul hover-nya kini menyebut bucket. */}
-        <OpticalBadge dbm={o.rx_power_dbm} withBar />
+        {/* Rx ONU lewat OpticalBadge: dot 6px + angka dBm (bar segmen dihapus
+            2026-12-01 atas perintah pemilik, badge kini hanya dot + angka). */}
+        <OpticalBadge dbm={o.rx_power_dbm} />
         <span className="font-mono-num text-muted">VLAN {o.vlan_number ?? "—"}</span>
         <span className="text-muted">Terlihat <span className="font-mono-num">{fmtAgo(o.last_seen_at)}</span></span>
       </p>
@@ -174,12 +173,11 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
           {o.zone_name ?? "—"}
         </span>
       </td>
-      {/* Rx ONU lewat OpticalBadge withBar (data.tsx, satu definisi bucket
-          RX_BUCKETS); sel ini hanya memberi rata kanan, angka tabular sudah
-          di dalam SignalBar yang dirender OpticalBadge. Rx OLT sengaja
+      {/* Rx ONU lewat OpticalBadge (data.tsx, satu definisi bucket
+          RX_BUCKETS); sel ini hanya memberi rata kanan. Rx OLT sengaja
           TETAP angka polos: null di sana berarti "belum terukur" ("—"),
           bukan LOS — OpticalBadge akan mengubahnya jadi "LOS" merah. */}
-      <td className="text-right font-mono-num"><OpticalBadge dbm={o.rx_power_dbm} withBar /></td>
+      <td className="text-right font-mono-num"><OpticalBadge dbm={o.rx_power_dbm} /></td>
       <td className="font-mono-num hidden text-right lg:table-cell">
         {o.olt_rx_power_dbm === null ? "—" : Number(o.olt_rx_power_dbm).toFixed(1)}
       </td>

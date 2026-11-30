@@ -46,7 +46,7 @@
  *  pindah ke atas di bawah `sm`, tabel dibungkus `overflow-x-auto`, toolbar `flex-wrap`.
  *
  *  Komponen bersama dipakai apa adanya (tidak diubah): Confirm/Drawer/TableCard/Field dari
- *  components/crud.tsx, SignalBar/StatusBadge/Panel dari components/data.tsx. Bucket sinyal
+ *  components/crud.tsx, StatusBadge/Panel dari components/data.tsx. Bucket sinyal
  *  tidak pernah dihitung ulang di halaman ini.
  *
  *  Semua aksi ke perangkat = job: tombol hanya membuat job lalu menunggu statusnya. TANPA

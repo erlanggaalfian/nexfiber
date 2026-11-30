@@ -52,15 +52,6 @@ function RxBox({ title, value }: { title: string; value: number | null }) {
         </span>
         {value !== null && <span className="font-mono-num text-xs text-faint">dBm</span>}
       </div>
-      {/* Segmen signal bar yang sama dengan tabel (48x4), di bawah angka, badge kata
-          dipertahankan. Hanya pola segmennya yang dipakai — bukan komponen SignalBar
-          utuh, karena komponen itu ikut merender angka dan akan menduplikasi nilai
-          RxBox ini. */}
-      <div className="mt-1.5 flex w-12 gap-px" aria-hidden>
-        {[0, 1, 2].map((i) => (
-          <span key={i} className={`h-1 flex-1 transition-colors duration-300 ease-out motion-reduce:transition-none ${i < (meta ? meta.segments : 0) ? (meta ? meta.color : "") : "bg-line-strong"}`} />
-        ))}
-      </div>
     </div>
   );
 }

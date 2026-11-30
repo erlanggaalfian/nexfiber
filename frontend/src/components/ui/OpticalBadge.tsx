@@ -1,4 +1,4 @@
-import { RX_BUCKETS, SignalBar, rxBucket, type RxBucket } from "../data";
+import { RX_BUCKETS, rxBucket, type RxBucket } from "../data";
 
 /** Warna TEKS angka sinyal memakai token status (DESIGN.md §15.4):
  *  warna bucket sinyal (`--signal-*`) sebagai teks gagal AA di tema
@@ -30,9 +30,9 @@ const pillFor = (fill: string) => `${fill}/10 ${fill.replace("bg-", "border-")}/
  *  Bentuk: kapsul ramping `text-xs font-medium px-2 py-0.5
  *  rounded-full` + titik 6px warna bucket + angka 1 desimal
  *  `.font-mono-num` (tabular-nums, DESIGN §4/§8) + label bucket
- *  opsional, di atas latar tint lembut bucket. `withBar` menambahkan
- *  bar 3 segmen `SignalBar` (data.tsx, motif §1) di depan angka —
- *  bar tidak pernah menggantikan angka.
+ *  opsional, di atas latar tint lembut bucket. Bar segmen sinyal
+ *  (dulu `withBar` + `SignalBar` dari data.tsx) DIHAPUS 2026-12-01
+ *  atas perintah pemilik: badge kini hanya dot + angka, lebih simpel.
  *
  *  `kind="tx"`: Tx power tidak punya bucket ambang di DESIGN.md, jadi
  *  dirender netral (kapsul subtle, teks ink, tanpa dot/bar/label) —
@@ -41,7 +41,6 @@ export function OpticalBadge({
   dbm,
   kind = "rx",
   withLabel = false,
-  withBar = false,
   className = "",
 }: {
   /** Nilai dBm; null = LOS (rx) atau tanpa bacaan (tx). */
@@ -49,8 +48,6 @@ export function OpticalBadge({
   kind?: "rx" | "tx";
   /** Tampilkan label bucket ("Good", "Fair", ...) di samping angka. */
   withLabel?: boolean;
-  /** Tampilkan bar 3 segmen SignalBar di depan angka (hanya rx). */
-  withBar?: boolean;
   className?: string;
 }) {
   if (kind === "tx") {
@@ -72,15 +69,6 @@ export function OpticalBadge({
   const pill = pillFor(dotCls);
   const value = dbm === null ? "LOS" : dbm.toFixed(1);
   const title = dbm === null ? "Rx: LOS" : `Rx ${dbm.toFixed(1)} dBm (${label})`;
-
-  if (withBar) {
-    return (
-      <span className={`inline-flex items-center gap-2 rounded-full border px-2 py-0.5 text-xs font-medium ${pill} ${textCls} ${className}`} title={title}>
-        <SignalBar dbm={dbm} />
-        {withLabel && <span>{label}</span>}
-      </span>
-    );
-  }
 
   return (
     <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono-num text-xs font-medium ${pill} ${textCls} ${className}`} title={title}>

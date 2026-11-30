@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { MobileCard, TableCard } from "../crud";
-import { SignalBar, StatusBadge } from "../data";
+import { StatusBadge } from "../data";
+import { OpticalBadge } from "../ui/OpticalBadge";
 import { Pagination } from "../ui/Pagination";
 import { api, qs, type OnuRow, type Page } from "../../lib/api";
 import { TabHead } from "./TabHead";
@@ -46,9 +47,10 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
             <p className="truncate font-mono-num text-xs text-muted">
               {o.serial_number} · {o.slot}/{o.port}:{o.onu_index ?? "—"}
             </p>
-            {/* PON sudah tampil di baris serial di atas — tidak diulang lagi. */}
+            {/* PON sudah tampil di baris serial di atas — tidak diulang lagi.
+                Rx ONU lewat OpticalBadge (dot + angka, tanpa bar segmen). */}
             <p className="text-xs">
-              <SignalBar dbm={o.rx_power_dbm} />
+              <OpticalBadge dbm={o.rx_power_dbm} />
             </p>
           </MobileCard>
         )}
@@ -72,7 +74,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
             </td>
             <td className="font-mono-num">{o.slot}/{o.port}:{o.onu_index ?? "—"}</td>
             <td><StatusBadge status={o.status} reason={o.last_down_reason} withLabel /></td>
-            <td><SignalBar dbm={o.rx_power_dbm} /></td>
+            <td><OpticalBadge dbm={o.rx_power_dbm} /></td>
           </tr>
         )}
       />

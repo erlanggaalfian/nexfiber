@@ -534,7 +534,7 @@ Status: Offline ✕   Zone: [nama] ✕                                          
 - Filter multi-pilih berbentuk tombol dropdown kecil sebaris; dropdown berisi checkbox + kotak cari. Tombol berubah jadi `Status · 2` saat aktif. Filter langsung diterapkan (tanpa tombol Terapkan) dan tersimpan di URL.
 - Select-all ada di header kolom pertama, bukan di bawah tabel; di desktop, filter di luar OLT/Status disembunyikan di balik satu disclosure "Filter lainnya"; chips + Reset tetap menjadi catatan filter aktif. Saat dibuka, ketujuh filter lanjutan berkumpul dalam satu panel berbingkai tipis berjudul kecil "Filter lainnya".
 - Baris diklik = buka Detail ONU (tidak perlu tombol Detail per baris).
-- Kartu mobile baris 3 = SignalBar + "Terlihat {waktu}" (Zone pindah ke halaman detail).
+- Kartu mobile baris 3 = OpticalBadge (dot + angka dBm, tanpa bar segmen) + "Terlihat {waktu}" (Zone pindah ke halaman detail).
 - Mobile: cari penuh lebar + tombol **Filter** (bottom sheet berisi semua filter); daftar kartu §12.9.
 - Bar aksi massal memakai `shadow-overlay` (bukan `shadow-modal`, yang hanya untuk dialog). Tombol **Hapus** dipisah visual ke ujung kanan bar, terpisah dari Reboot, Resync config, Nonaktifkan, dan Batal pilih.
 - Pagination memakai komponen bersama `Pagination` (`components/ui/Pagination`): jendela geser 5 nomor — `« ‹ 1 2 3 4 5 › »`, halaman aktif solid brand, nomor lain quiet, panah secondary; di bawah 768px dua baris (panah di atas, nomor di bawah). Berlaku sama di Logs dan tab ONU OltDetail; jangan tulis pager inline lagi.
@@ -1167,3 +1167,8 @@ Backend tidak diubah.
     `#09090B` (mengikuti canvas baru). Skrip inline + meta di
     `index.html` diperbaiki Tahap 6 ke nilai yang sama (dulu
     `#ffffff`/`#111b18`).
+
+### 15.9 Bar segmen sinyal dihapus dari badge RX (2026-12-01)
+
+1. **Bar strip 3 segmen dihapus dari semua badge RX ONU** (atas perintah pemilik 2026-12-01 01:50 WIB, dari screenshot kolom RX ONU). Badge kini hanya titik 6px warna bucket + angka dBm 1 desimal dalam kapsul tint lembut; LOS tetap kapsul rose bertuliskan "LOS". Yang berubah: `OpticalBadge` kehilangan prop `withBar` (dipakai Configured tabel + kartu mobile), `OltDaftarOnuTab` (tab ONU OltDetail, tabel + kartu mobile) beralih dari `SignalBar` langsung ke `OpticalBadge`, dan `RxBox` di `OnuHeaderCard` (kartu metrik optik Detail ONU) kehilangan strip segmen di bawah angka besar.
+2. **Komponen `SignalBar` dihapus dari `data.tsx`** (tidak ada pemakai tersisa) beserta field `segments` di `RX_BUCKETS` (hanya dipakai SignalBar + RxBox). Ambang bucket (`rxBucket`) dan warna bucket tidak berubah; `Bar` (progress bar UsageBar/OltSyncProgress) dan grafik distribusi sinyal Dashboard bukan strip badge, jadi dipertahankan.
