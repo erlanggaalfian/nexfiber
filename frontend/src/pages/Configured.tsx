@@ -342,9 +342,14 @@ export function Configured() {
    *  (Fair, Weak, Critical); bucket Critical di situ juga mencakup Rx di
    *  atas -8 dBm (kelewat kuat) karena filter backend hanya mengenal
    *  bucket, bukan rentang — keduanya tetap butuh triase. "LOS" memakai
-   *  filter sinyal (Rx tanpa bacaan, sama seperti kartu LOS Dashboard);
-   *  status=los yang datang dari tautan lain tetap dikenali sebagai LOS
-   *  aktif. "Down" = status offline. "PowerDown" = status dying_gasp +
+   *  filter STATUS los (FO cut, kabel/serat putus) sejak 2026-12-01,
+   *  BUKAN lagi filter sinyal: filter sinyal lama (Rx tanpa bacaan)
+   *  ikut menangkap ONU offline dan dying_gasp, jadi daftar LOS berisi
+   *  ONU yang sebenarnya Down / PowerDown. Tautan lama ?signal=los
+   *  (mis. segmen LOS kartu distribusi sinyal Dashboard) tetap jalan
+   *  sebagai filter sinyal, tapi pill LOS tidak lagi menyala untuknya
+   *  karena isi pill dan isi tautan itu kini berbeda. "Down" = status
+   *  offline. "PowerDown" = status dying_gasp +
    *  power_off (keduanya kondisi listrik pelanggan mati: dying gasp =
    *  alarm terakhir saat listrik padam, power_off = mati listrik; di DB
    *  saat ini 30 dying_gasp, 0 power_off). "Unknown" = status unknown
@@ -356,7 +361,6 @@ export function Configured() {
   const quickFilter: "all" | "online" | "los" | "down" | "powerDown" | "unknown" | "highLoss" | null =
     multi.status.length === 0 && multi.signal.length === 0 ? "all"
     : sameSet(multi.status, ["online"]) && multi.signal.length === 0 ? "online"
-    : multi.status.length === 0 && sameSet(multi.signal, ["los"]) ? "los"
     : sameSet(multi.status, ["los"]) && multi.signal.length === 0 ? "los"
     : sameSet(multi.status, ["offline"]) && multi.signal.length === 0 ? "down"
     : sameSet(multi.status, ["dying_gasp", "power_off"]) && multi.signal.length === 0 ? "powerDown"
@@ -502,7 +506,8 @@ export function Configured() {
         <Button size="sm" variant={quickFilter === "online" ? "fiber" : "secondary"}
           aria-pressed={quickFilter === "online"} onClick={() => patch({ status: ["online"], signal: [] })}>Online</Button>
         <Button size="sm" variant={quickFilter === "los" ? "fiber" : "secondary"}
-          aria-pressed={quickFilter === "los"} onClick={() => patch({ status: [], signal: ["los"] })}>LOS</Button>
+          aria-pressed={quickFilter === "los"} onClick={() => patch({ status: ["los"], signal: [] })}
+          title="Hanya ONU dengan status LOS (FO cut)">LOS</Button>
         <Button size="sm" variant={quickFilter === "down" ? "fiber" : "secondary"}
           aria-pressed={quickFilter === "down"} onClick={() => patch({ status: ["offline"], signal: [] })}>Down</Button>
         <Button size="sm" variant={quickFilter === "powerDown" ? "fiber" : "secondary"}

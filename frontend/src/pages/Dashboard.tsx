@@ -429,16 +429,24 @@ export function Dashboard() {
           <SignalCard onu_by_signal={q.data.onu_by_signal} changed={changed} hovered={signalHover} onHover={setSignalHover} />
           {/* Quick-filter pills (Tahap 3A, UX-01): di atas tabel OLT, tautan
               1 klik ke Configured terfilter — pemetaan yang sama dengan pill
-              Configured (Online = ?status=online, LOS = ?signal=los,
-              Redaman Tinggi = ?signal=fair&weak&critical, yaitu semua bucket
-              RX_BUCKETS kecuali "good", Rx di bawah -25 dBm). Dashboard tidak
-              punya state filter sendiri, jadi pill di sini berupa tautan,
-              bukan tombol; bentuk rounded-md secondary seperti pill
-              Configured yang tidak aktif (DESIGN §6: tanpa pill kapsul). */}
+              Configured (Online = ?status=online, LOS = ?status=los (FO cut,
+              sejak 2026-12-01, bukan lagi ?signal=los), Down = ?status=offline,
+              PowerDown = ?status=dying_gasp&status=power_off, Unknown =
+              ?status=unknown, Redaman Tinggi = ?signal=fair&weak&critical,
+              yaitu semua bucket RX_BUCKETS kecuali "good", Rx di bawah
+              -25 dBm). Dashboard tidak punya state filter sendiri, jadi pill
+              di sini berupa tautan, bukan tombol; bentuk rounded-md secondary
+              seperti pill Configured yang tidak aktif (DESIGN §6: tanpa pill
+              kapsul). */}
           <div role="group" aria-label="Filter cepat ONU" className="flex flex-wrap items-center gap-2">
             <Link to="/configured" className={buttonClass("secondary", "sm")}>Semua</Link>
             <Link to="/configured?status=online" className={buttonClass("secondary", "sm")}>Online</Link>
-            <Link to="/configured?signal=los" className={buttonClass("secondary", "sm")}>LOS</Link>
+            <Link to="/configured?status=los" className={buttonClass("secondary", "sm")}
+              title="Hanya ONU dengan status LOS (FO cut)">LOS</Link>
+            <Link to="/configured?status=offline" className={buttonClass("secondary", "sm")}>Down</Link>
+            <Link to="/configured?status=dying_gasp&status=power_off" className={buttonClass("secondary", "sm")}
+              title="Listrik pelanggan mati: Dying Gasp + Mati listrik">PowerDown</Link>
+            <Link to="/configured?status=unknown" className={buttonClass("secondary", "sm")}>Unknown</Link>
             <Link to="/configured?signal=fair&signal=weak&signal=critical" className={buttonClass("secondary", "sm")}
               title="Rx di bawah -25 dBm: Fair, Weak, Critical">Redaman Tinggi</Link>
           </div>
