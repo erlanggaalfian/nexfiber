@@ -2,6 +2,7 @@
  *  sama dengan Configured.tsx: state tersimpan di URL. Klik baris = dialog detail dengan
  *  command/response mentah (password sudah dimask backend sebelum disimpan).
  */
+import { ClockCounterClockwise } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { memo, useCallback, useDeferredValue, useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -231,7 +232,7 @@ export function Logs() {
 
   return (
     <>
-      <PageTitle title="Log">
+      <PageTitle title="Log" icon={<ClockCounterClockwise size={16} />}>
         <span className="text-muted">{nf.format(total)} log</span>
       </PageTitle>
 

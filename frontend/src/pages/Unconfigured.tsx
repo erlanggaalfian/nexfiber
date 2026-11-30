@@ -7,6 +7,7 @@
  *  tidak menyimpan Rx (ONU belum diotorisasi, belum ada entri optical). skipped: kolom Rx,
  *  tambah kalau sync_unconfigured mulai merekam Rx.
  */
+import { PlusCircle } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useState } from "react";
 import { useNavigate } from "react-router";
@@ -142,7 +143,7 @@ export function Unconfigured() {
 
   return (
     <>
-      <PageTitle title="Unconfigured">
+      <PageTitle title="Unconfigured" icon={<PlusCircle size={16} />}>
         <span className="text-muted">{nf.format((pending.data ?? []).length)} ONU</span>
         <span className="text-muted">Scan terakhir {fmtDateTime(lastSeen)}</span>
         {!isEmpty && scanButton}

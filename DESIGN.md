@@ -333,7 +333,7 @@ Selama belum terhubung ke perangkat nyata, sel kosong dibiarkan kosong atau dibe
 
 Tanpa overflow horizontal di level halaman; scroll horizontal hanya di dalam container tabel.
 
-**Target sentuh mengikuti navigasi, bukan breakpoint kartu (audit 2026-10-28):** selama navigasi bawah tampil (< 1024px, `lg`), semua kontrol interaktif minimal 44–48px. Jangan memakai `md:` (768px) untuk mengecilkan target sentuh — 768–1023px masih wilayah sentuh. **Safe-area:** tinggi top bar mobile memakai `calc(3.5rem + env(safe-area-inset-top))` (calc literal di `Layout.tsx`; header tabel TIDAK PERNAH sticky sejak 2026-10-29, jadi tidak ada lagi offset sticky `<th>` maupun variabel `--tbl-sticky-top` — keduanya dihapus, lihat §8); padding bawah konten halaman tab memakai `calc(6rem + env(safe-area-inset-bottom))` agar tidak tertutup bottom nav di HP ber-notch; bar aksi sticky mobile (bulk bar, Reboot/Resync) memakai padding bawah `calc(… + env(safe-area-inset-bottom))`, bukan angka mentah. Bar aksi bawah ini bukan header tabel dan dipertahankan. **Pengecualian yang tetap berlaku:** tombol hapus `FilterChip` dikecualikan dari target 44px penuh (tombol ✕ ~18px) agar chip tidak membengkak; checkbox pilih tabel/kartu memakai 20px sebagai kompromi kerapatan vs keterjangkauan. **Urutan footer pop up di mobile (kolom):** aksi utama, batal, destruktif terakhir — diwujudkan lewat order mobile di footer shell (DOM-nya batal dulu, visualnya utama dulu).
+**Target sentuh mengikuti navigasi, bukan breakpoint kartu (audit 2026-10-28):** selama navigasi bawah tampil (< 1024px, `lg`), semua kontrol interaktif minimal 44–48px. Jangan memakai `md:` (768px) untuk mengecilkan target sentuh — 768–1023px masih wilayah sentuh. **Safe-area:** tinggi top bar mobile memakai `calc(4rem + env(safe-area-inset-top))` (calc literal di `Layout.tsx`; header tabel TIDAK PERNAH sticky sejak 2026-10-29, jadi tidak ada lagi offset sticky `<th>` maupun variabel `--tbl-sticky-top` — keduanya dihapus, lihat §8); padding bawah konten halaman tab memakai `calc(6rem + env(safe-area-inset-bottom))` agar tidak tertutup bottom nav di HP ber-notch; bar aksi sticky mobile (bulk bar, Reboot/Resync) memakai padding bawah `calc(… + env(safe-area-inset-bottom))`, bukan angka mentah. Bar aksi bawah ini bukan header tabel dan dipertahankan. **Pengecualian yang tetap berlaku:** tombol hapus `FilterChip` dikecualikan dari target 44px penuh (tombol ✕ ~18px) agar chip tidak membengkak; checkbox pilih tabel/kartu memakai 20px sebagai kompromi kerapatan vs keterjangkauan. **Urutan footer pop up di mobile (kolom):** aksi utama, batal, destruktif terakhir — diwujudkan lewat order mobile di footer shell (DOM-nya batal dulu, visualnya utama dulu).
 
 ## 10. Aksesibilitas
 
@@ -360,7 +360,7 @@ Tidak ada sidebar. Semua navigasi ada di **header atas**.
 
 | Elemen | Spesifikasi |
 |---|---|
-| Header | Tinggi 48px, sticky, latar `--bg-app` (ground tinted), tanpa garis bawah (satu ground dengan lembar, tanpa pemisah), tanpa shadow, tanpa blur |
+| Header | Tinggi 64px, sticky, latar `--bg-app` (ground tinted), tanpa garis bawah (satu ground dengan lembar, tanpa pemisah), tanpa shadow, tanpa blur |
 | Lembar | Satu-satunya wadah tingkat halaman: putih (`--bg-surface`), inset 8px dari tepi, radius 16px (`radius-sheet`), tanpa shadow; padding dalam 24px; max-width 1440px. Mobile <1024px frame hilang, lembar jadi layar (tanpa inset/radius) |
 | Logo | Ikon 20px + "Nexfiber" 15px/600 `--ink`; klik = Dashboard |
 | Menu | 13px/500, padding horizontal 12px, jarak antar menu 4px. Normal `--text-muted`; hover `--text` + latar `--bg-sunken` radius-sm; **aktif** `--text` tebal + garis bawah 2px `--fiber` menempel di tepi bawah header |
@@ -395,7 +395,7 @@ Gaya aplikasi Android modern (pola Material 3 navigation bar), tapi tetap memaka
 
 ```
 ┌─────────────────────────────────────┐
-│ Configured                    ⌕ (EA)│  ← top bar 48px: judul halaman · cari · avatar
+│ Configured                    ⌕ (EA)│  ← top bar 64px: judul halaman · cari · avatar
 ├─────────────────────────────────────┤
 │                                     │
 │  (konten, kartu §12.10)             │
@@ -559,7 +559,7 @@ Status | Running config | Info software | Speed | Mode | Ethernet | WiFi · Sege
 - Strip identitas satu baris di atas blok Status: nama pelanggan, status, chip SN, link OLT · PON (ini yang dimaksud wireframe di atas; judul halaman yang disembunyikan sebelumnya diganti strip ini).
 - Kartu Rx memakai `text-metric` (bukan ukuran di luar token) dan segmen signal bar di bawah angka; grafik Rx memberi label garis ambang di gutter/keterangan dan menampilkan nilai terakhir + waktunya; grafik LIVE memakai sumbu waktu nyata, frame seperti grafik histori, dan memutus garis bila gap > 2× interval poll; pita status memakai `radius-sm`, merah dipecah (LOS/dying-gasp = down, offline/lainnya = warn) dan menampilkan downtime terpanjang + waktunya; field yang belum terbaca ditulis sekali per section ("—" per baris), bukan per baris.
 - Mobile: header jadi dua baris (nama + status; SN · port), kolom bertumpuk (Sinyal → Pelanggan → Perangkat), tab jadi scroll horizontal, Aksi jadi tombol penuh lebar sticky di bawah yang membuka bottom sheet. Bar sticky mobile hanya berisi aksi rutin Reboot dan Resync config + anchor "Semua aksi"; aksi destruktif tidak pernah di bar sticky.
-- Tahap 5 (2026-11-29, redesign simple-modern): navigasi jangkar 11 section di atas halaman (Status, Identitas, Jaringan, Diagnostik, Trafik, Sinyal, Profil, Port, WiFi, Layanan, Aksi), link ke `#id` section yang sama, bukan sticky, tiap section `scroll-mt-16` supaya judul tidak tertutup header 48px. Judul section `text-lg font-semibold text-ink`; padding section/kartu 24px; judul kartu kecil (Panel) tetap uppercase mikro. Label Indonesia: tombol "Status" (dulu "Get status"), toggle "LIVE", baris "Kecepatan upload". Sumbu Y RxChart dilonggarkan (padding 2,5 dBm) supaya nilai min/maks legenda tidak terpotong; label sumbu grafik 11px. Tombol Reboot dan Resync config memakai varian `primary` (amber, aksi berbahaya resolusi #1). Pensil edit selalu terlihat redup (opacity 60%). Baris Sektor disembunyikan (nilainya selalu None, keputusan #8). Class `shadow-xs` no-op dibersihkan dari halaman ini.
+- Tahap 5 (2026-11-29, redesign simple-modern): navigasi jangkar 11 section di atas halaman (Status, Identitas, Jaringan, Diagnostik, Trafik, Sinyal, Profil, Port, WiFi, Layanan, Aksi), link ke `#id` section yang sama, bukan sticky, tiap section `scroll-mt-16` supaya judul tidak tertutup header 64px. Judul section `text-lg font-semibold text-ink`; padding section/kartu 24px; judul kartu kecil (Panel) tetap uppercase mikro. Label Indonesia: tombol "Status" (dulu "Get status"), toggle "LIVE", baris "Kecepatan upload". Sumbu Y RxChart dilonggarkan (padding 2,5 dBm) supaya nilai min/maks legenda tidak terpotong; label sumbu grafik 11px. Tombol Reboot dan Resync config memakai varian `primary` (amber, aksi berbahaya resolusi #1). Pensil edit selalu terlihat redup (opacity 60%). Baris Sektor disembunyikan (nilainya selalu None, keputusan #8). Class `shadow-xs` no-op dibersihkan dari halaman ini.
 
 ### 12.7 Detail OLT `/olt/:id`
 
@@ -571,7 +571,7 @@ Monitoring | VLANs | Konfigurasi | Daftar ONU
 - **Monitoring**: strip 5 sel (Uptime · CPU · RAM · Suhu · ONU on/total); di bawahnya dua tabel berdampingan: Kartu/board (kiri) dan PON port (kanan: port, status, ONU, Tx). Bar metric menganimasikan lebar seperti UsageBar; Suhu tidak punya bar persentase (hanya angka), Uptime tidak merender track kosong.
 - **VLANs**: tabel VLAN + tombol **Tambah VLAN** di baris judul tab; panel Port uplink di bawahnya berupa matriks port × (Tagged/Untagged/None) dengan satu tombol amber **Simpan ke OLT**. Port uplink menampilkan kata penuh Tagged/Untagged di desktop; mobile hanya hitungan port, detail di drawer Ports.
 - **Konfigurasi**: form dua kolom (Koneksi CLI kiri · SNMP kanan), Pemilik di atas form (hanya Superadmin), tombol amber **Simpan & verifikasi** kanan bawah. Password tampil kosong dengan placeholder "Tidak diubah". Nilai CLI menampilkan `ssh://user@host:port` dengan password dihilangkan seluruhnya, bukan `user@:`.
-- **Daftar ONU**: tabel ringkas + tombol **Buka di Configured** (juga sebagai aksi di empty state). Tab aktif tersimpan di URL, tab bar sticky `top-12` di bawah header 48px dengan latar `bg-surface` penuh supaya konten yang lewat di bawah tidak tembus, dan label Daftar ONU menampilkan hitungannya.
+- **Daftar ONU**: tabel ringkas + tombol **Buka di Configured** (juga sebagai aksi di empty state). Tab aktif tersimpan di URL, tab bar sticky `top-16` di bawah header 64px dengan latar `bg-surface` penuh supaya konten yang lewat di bawah tidak tembus, dan label Daftar ONU menampilkan hitungannya.
 - Tab VLANs & Konfigurasi tidak dirender untuk User.
 - Tahap 5 (2026-11-29, redesign simple-modern): kelima tab memakai kepala seragam `TabHead` (judul kecil uppercase muted di kiri + aksi di kanan): Monitoring + Refresh, VLAN + Tambah VLAN, Interfaces + Baca ulang, Konfigurasi (tanpa aksi), Daftar ONU + Buka di Configured. Pesan error VLAN memakai pola "penyebab + tindakan" ("Gagal memuat VLAN: {pesan}. Periksa koneksi ke OLT lalu coba lagi.") dengan tombol Coba lagi. Catatan drawer VLAN masing-masing satu kalimat (edit dan tambah). "Tambah VLAN" tetap fiber: aksi submit/drawer, bukan aksi di daftar berbahaya resolusi #1. Kartu mobile Interfaces memakai 3 baris berlabel kecil (Media · PVID / Speed · Duplex / Admin · Auto nego). Dilewati (selisih spek, patokan kode keputusan #2): sel kelima "ONU" di Monitoring, tab Konfigurasi read-only, dan VLAN drawer vs matriks.
 
@@ -763,7 +763,7 @@ berheader) diterjemahkan ke token Nexfiber, disaring anti-slop.
    8px (`radius-lg`).
 4. **D4 Densitas lapang hanya baris kartu KPI, pilihan B.** Baris kartu KPI
    memakai padding 20px dan angka 30px bold; tabel tetap padat (baris 48px).
-5. **D5 Top bar tetap 48px solid, pilihan A.** Tanpa pill status sistem.
+5. **D5 Top bar 64px, pilihan B (REVISI 2026-11-30 18:54 WIB, menggantikan pilihan A "tetap 48px" yang diputuskan 18:46 WIB).** Hanya tingginya yang berubah: header desktop dan mobile header di `Layout.tsx` 64px (menu dan tombol toggle tema tetap terpusat vertikal, tanpa elemen baru). Tanpa pill status sistem.
 6. **D6 Seluruh aplikasi sekaligus, pilihan B.** Dashboard, daftar, detail,
    modal, settings, login — satu pengerjaan.
 7. **D7 Brand tetap fiber `#0F5C4A`, pilihan A.** Bukan indigo SmartOLT.

@@ -8,6 +8,7 @@
  *  Bucket sinyal TIDAK dihitung di halaman ini: nilai dBm dirender lewat SignalBar dan
  *  filternya dikirim ke backend (app/core/signal.py). Satu definisi bucket saja.
  */
+import { ListBullets } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
@@ -391,7 +392,7 @@ export function Configured() {
 
   return (
     <>
-      <PageTitle title="Configured">
+      <PageTitle title="Configured" icon={<ListBullets size={16} />}>
         <span className="text-muted">{nf.format(total)} ONU</span>
         {isManager && (
           <select

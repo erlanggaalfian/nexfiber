@@ -6,7 +6,7 @@
  *  animasi MOTION 2 (lihat bug UserManagement sebelumnya).
  */
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ArrowClockwise, ArrowLeft } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowLeft, Broadcast, Cpu } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
@@ -19,6 +19,7 @@ import {
   Bar, Empty, ErrorState, Panel, PageTitle, SignalBar, Skeleton, StatusBadge, fmtDateTime, nf,
 } from "../components/data";
 import { Button } from "../components/ui/button";
+import { SectionHead } from "../components/ui/KpiCard";
 import { Pagination } from "../components/ui/Pagination";
 import {
   api, qs, type OltDetail as Detail, type OltInterface, type OnuRow, type Page, type Vlan,
@@ -117,7 +118,7 @@ function Monitoring({ d, oltId }: { d: Detail; oltId: number }) {
           Judul dipertahankan polos; tombol Refresh pindah ke kepala tab. */}
       <section className="entrance mb-3">
         <div className="mb-2">
-          <h2 className="text-xs font-medium uppercase tracking-[0.02em] text-muted">Port PON</h2>
+          <SectionHead icon={<Broadcast size={16} />} title="Port PON" />
         </div>
         <TableCard
             query={pon}
@@ -665,7 +666,7 @@ function Konfigurasi({ d }: { d: Detail }) {
           supaya tidak ganda dengan kartu TableCard; judul dipertahankan polos. */}
       <section className="entrance mb-3">
         <div className="mb-2">
-          <h2 className="text-xs font-medium uppercase tracking-[0.02em] text-muted">Kartu</h2>
+          <SectionHead icon={<Cpu size={16} />} title="Kartu" />
         </div>
         <TableCard
           query={cards}
