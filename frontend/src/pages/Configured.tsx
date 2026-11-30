@@ -93,7 +93,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
         </span>
       </div>
       <p className="break-words font-mono-num text-xs text-muted">
-        {o.serial_number} · {o.olt_name} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}
+        {o.serial_number}{o.onu_type ? ` · ${o.onu_type}` : ""} · {o.olt_name} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}
       </p>
       <p className="flex flex-wrap items-center gap-2 text-xs">
         {/* Rx ONU lewat OpticalBadge withBar: bar 3 segmen + angka dBm yang
@@ -112,10 +112,11 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
     <tr
       /* content-visibility: baris di luar viewport dilewati rendernya.
        * Windowing TableCard sudah membatasi mount 50 baris per langkah, tapi
-       * saat scroll jauh jumlah baris ter-mount tetap tumbuh. Estimasi 42px =
-       * tinggi baris skeleton (§5/§8); `auto` mengingat tinggi asli setelah
-       * pertama tampil, jadi baris nama 2-baris tidak melompat. */
-      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 42px" }}
+       * saat scroll jauh jumlah baris ter-mount tetap tumbuh. Estimasi 56px =
+       * tinggi baris 2-baris identitas (nama + SN, Tahap 3); `auto` mengingat
+       * tinggi asli setelah pertama tampil, jadi baris nama 2-baris tidak
+       * melompat. */
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 56px" }}
       className="cursor-pointer"
       onClick={() => onNavigate(o.id)}
     >
@@ -143,15 +144,19 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
           tabel auto, max-w menahan kolom melebar, dan break-words
           memecah kata panjang (mis. nama ODP) bila perlu. title
           dipertahankan sebagai info tambahan saat hover. */}
+      {/* Identitas berpasangan (dokumen §5.3, Tahap 3 Precision Utility):
+          nama pelanggan semibold 13-14px di atas, SN + tipe ONU mono-num
+          muted di bawah — satu kolom, tanpa menghilangkan satu pun titik
+          data (kolom "Serial number" lama dilebur ke sini; sortir server
+          tetap sort=serial). */}
       <td className="text-left">
-        <span className="block max-w-56 break-words font-semibold text-ink" title={o.customer_name ?? o.name ?? undefined}>
+        <span className="block max-w-56 break-words text-sm font-semibold text-ink" title={o.customer_name ?? o.name ?? undefined}>
           {o.customer_name ?? o.name ?? "—"}
         </span>
+        <span className="block font-mono-num text-xs text-muted">
+          {o.serial_number}{o.onu_type ? ` · ${o.onu_type}` : ""}
+        </span>
       </td>
-      {/* Identitas teknis (SN, OLT · PON) memakai mono-num MUTED, identitas
-          bisnis (Nama pelanggan) semibold ink — kontras sekejap tanpa kolom
-          baru (UX-01). */}
-      <td className="font-mono-num text-muted">{o.serial_number}</td>
       <td className="font-mono-num text-left text-muted">
         <span className="block max-w-44 break-words"
               title={`${o.olt_name} · ${o.slot}/${o.port}${o.onu_index === null ? "" : `:${o.onu_index}`}`}>
@@ -508,7 +513,9 @@ export function Configured() {
                    onChange={(e) => setPicked(e.target.checked ? rows.map((r) => r.serial_number) : [])} />
           ), className: "text-center" },
           { label: "Status", className: "text-center" },
-          "Nama pelanggan", "Serial number ↑", "OLT · PON",
+          /* "Serial number ↑" dilebur ke kolom Nama pelanggan (Tahap 3);
+             sortir server tetap sort=serial di query. */
+          "Nama pelanggan", "OLT · PON",
           { label: "VLAN", className: "text-right" },
           { label: "Splitter", className: "hidden lg:table-cell" },
           { label: "Zone", className: "hidden lg:table-cell" },

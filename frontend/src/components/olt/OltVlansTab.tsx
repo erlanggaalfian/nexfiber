@@ -269,7 +269,9 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
       } />
       <TableCard
         query={vlanQuery}
-        columns={["VLAN", "Nama", "Tipe", "Tag", "Port uplink", "Cakupan", ""]}
+        /* "Nama" dilebur ke kolom VLAN (Tahap 3): nama di atas, nomor VLAN
+           mono-num di bawah dalam sel yang sama. */
+        columns={["VLAN", "Tipe", "Tag", "Port uplink", "Cakupan", ""]}
         card={(v) => (
           <MobileCard key={v.id}>
             <div className="flex items-center justify-between gap-2">
@@ -290,8 +292,12 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
         loadingText="Memuat VLAN ..."
         row={(v) => (
           <tr key={v.id}>
-            <td className="text-right font-mono-num">{v.vlan_id}</td>
-            <td className="font-semibold">{v.name}</td>
+            {/* Nama + nomor VLAN berpasangan (dokumen §5.3, Tahap 3): nama
+                semibold di atas, nomor VLAN mono-num muted di bawah. */}
+            <td>
+              <span className="block max-w-56 truncate text-sm font-semibold" title={v.name}>{v.name}</span>
+              <span className="block font-mono-num text-xs text-muted">VLAN {v.vlan_id}</span>
+            </td>
             <td>{v.type}</td>
             <td>{v.tag_action}</td>
             <td className="font-mono-num text-xs">

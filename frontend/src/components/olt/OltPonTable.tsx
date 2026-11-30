@@ -1,6 +1,6 @@
 import { Broadcast } from "@phosphor-icons/react";
 import { MobileCard, TableCard, UsageBar } from "../crud";
-import { StatusBadge, fmtDateTime } from "../data";
+import { StatusBadge, fmtAgo, fmtDateTime } from "../data";
 import { SectionHead } from "../ui/KpiCard";
 import type { PonPort } from "../../lib/api";
 
@@ -38,7 +38,12 @@ export function OltPonTable({ ports }: { ports: PonPort[] }) {
               <td className="font-mono-num font-semibold">{p.slot}/{p.port}</td>
               <td><StatusBadge status={p.oper_state === "up" ? "online" : "offline"} withLabel /></td>
               <td><UsageBar used={p.onu_count} capacity={p.capacity} /></td>
-              <td className="text-right font-mono-num text-muted">{fmtDateTime(p.last_sync_at)}</td>
+              {/* Waktu berpasangan (dokumen §5.3, Tahap 3): sinkron absolut
+                  mono di atas, relatif mono muted di bawah. */}
+              <td className="text-right">
+                <span className="block font-mono-num whitespace-nowrap">{fmtDateTime(p.last_sync_at)}</span>
+                <span className="block font-mono-num text-xs whitespace-nowrap text-muted">{fmtAgo(p.last_sync_at)}</span>
+              </td>
             </tr>
           )}
       />

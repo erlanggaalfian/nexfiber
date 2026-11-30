@@ -19,7 +19,9 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
       </div>
       <TableCard
         query={query}
-          columns={["Slot", "Tipe", { label: "Port", className: "text-right" }, { label: "HW", className: "hidden lg:table-cell" }, { label: "SW", className: "hidden lg:table-cell" }, { label: "CPU", className: "text-right" }, { label: "RAM", className: "text-right" }, "Status"]}
+          /* "Tipe" dilebur ke kolom Slot (Tahap 3): slot di atas, tipe di
+             bawah dalam sel yang sama. */
+          columns={["Slot", { label: "Port", className: "text-right" }, { label: "HW", className: "hidden lg:table-cell" }, { label: "SW", className: "hidden lg:table-cell" }, { label: "CPU", className: "text-right" }, { label: "RAM", className: "text-right" }, "Status"]}
           card={(c) => (
             <MobileCard key={c.slot}>
               <div className="flex items-center justify-between gap-2">
@@ -36,8 +38,12 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
           loadingText="Memuat kartu ..."
           row={(c) => (
             <tr key={c.slot}>
-              <td className="font-mono-num font-semibold">{c.slot}</td>
-              <td>{c.real_type ?? c.cfg_type ?? "—"}</td>
+              {/* Slot + tipe berpasangan (dokumen §5.3, Tahap 3): slot
+                  mono-num semibold di atas, tipe kartu muted di bawah. */}
+              <td>
+                <span className="block font-mono-num text-sm font-semibold">{c.slot}</span>
+                <span className="block text-xs text-muted">{c.real_type ?? c.cfg_type ?? "—"}</span>
+              </td>
               <td className="font-mono-num text-right">{c.port_count ?? "—"}</td>
               <td className="hidden font-mono-num lg:table-cell">{c.hardware_version ?? "—"}</td>
               <td className="hidden font-mono-num lg:table-cell">{c.software_version ?? "—"}</td>

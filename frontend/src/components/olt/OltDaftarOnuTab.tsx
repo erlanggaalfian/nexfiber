@@ -32,7 +32,9 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
       } />
       <TableCard
         query={rows}
-        columns={["Serial", "Pelanggan", "PON", "Status", "Rx"]}
+        /* "Serial" dilebur ke kolom Pelanggan (Tahap 3): nama di atas, SN
+           mono-num di bawah dalam sel yang sama. */
+        columns={["Pelanggan", "PON", "Status", "Rx"]}
         card={(o) => (
           <MobileCard key={o.id}>
             <div className="flex items-center justify-between gap-2">
@@ -59,10 +61,15 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
         loadingText="Memuat ONU ..."
         row={(o) => (
           <tr key={o.id}>
-            <td className="font-mono-num">
-              <Link to={`/onu/${o.id}`} className="text-fiber hover:underline">{o.serial_number}</Link>
+            {/* Identitas berpasangan (dokumen §5.3, Tahap 3): nama pelanggan
+                semibold (tautan ke detail, sama seperti kartu mobile) di
+                atas, SN mono-num muted di bawah. */}
+            <td>
+              <Link to={`/onu/${o.id}`} className="block max-w-56 truncate text-sm font-semibold text-fiber hover:underline">
+                {o.customer_name ?? o.name ?? "—"}
+              </Link>
+              <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>
             </td>
-            <td className="font-semibold">{o.customer_name ?? o.name ?? "—"}</td>
             <td className="font-mono-num">{o.slot}/{o.port}:{o.onu_index ?? "—"}</td>
             <td><StatusBadge status={o.status} reason={o.last_down_reason} withLabel /></td>
             <td><SignalBar dbm={o.rx_power_dbm} /></td>

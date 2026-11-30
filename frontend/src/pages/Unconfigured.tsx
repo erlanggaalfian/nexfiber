@@ -53,9 +53,9 @@ const UnconfiguredRow = memo(function UnconfiguredRow({ p, onAuthorize }: Unconf
   return (
     <tr
       /* content-visibility: baris di luar viewport dilewati rendernya.
-       * Estimasi 42px = tinggi baris skeleton (§5/§8); `auto` mengingat
-       * tinggi asli setelah pertama tampil. */
-      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 42px" }}
+       * Estimasi 56px = tinggi baris 2-baris identitas (SN + tipe, Tahap 3);
+       * `auto` mengingat tinggi asli setelah pertama tampil. */
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 56px" }}
     >
       <td className="text-left">
         <span className="block max-w-44 truncate" title={p.olt_name}>{p.olt_name}</span>
@@ -64,11 +64,12 @@ const UnconfiguredRow = memo(function UnconfiguredRow({ p, onAuthorize }: Unconf
           tapi nilainya teknis: .font-mono-num. */}
       <td className="font-mono-num">{p.slot}</td>
       <td className="font-mono-num">{p.port}</td>
-      <td className="font-mono-num font-semibold">{p.serial_number}</td>
+      {/* Identitas berpasangan (dokumen §5.3, Tahap 3 Precision Utility):
+          SN mono-num semibold di atas, tipe deteksi mono-num muted di bawah
+          — satu kolom, tanpa menghilangkan satu pun titik data. */}
       <td className="text-left">
-        <span className="block max-w-40 truncate font-mono-num" title={p.onu_type ?? undefined}>
-          {p.onu_type ?? "—"}
-        </span>
+        <span className="block font-mono-num text-sm font-semibold">{p.serial_number}</span>
+        <span className="block font-mono-num text-xs text-muted">{p.onu_type ?? "—"}</span>
       </td>
       <td className="text-right font-mono-num whitespace-nowrap">{fmtDateTime(p.first_seen_at)}</td>
       <td className="text-right font-mono-num whitespace-nowrap">{fmtAgo(p.last_seen_at)}</td>
@@ -172,7 +173,9 @@ export function Unconfigured() {
         loadingText="Memuat ONU belum terdaftar ..."
         empty={`Tidak ada ONU baru. Scan terakhir ${fmtDateTime(lastSeen)}.`}
         emptyAction={scanButton}
-        columns={["OLT", "Slot", "Port PON", "Nomor seri", "Tipe deteksi",
+        /* "Tipe deteksi" dilebur ke kolom Nomor seri (Tahap 3): SN di atas,
+           tipe di bawah dalam sel yang sama. */
+        columns={["OLT", "Slot", "Port PON", "Nomor seri",
           { label: "Pertama terlihat", className: "text-right" },
           { label: "Terlihat", className: "text-right" },
           { label: "Aksi", className: "text-center" }]}

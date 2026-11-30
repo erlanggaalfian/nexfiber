@@ -97,13 +97,19 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
   return (
     <tr
       /* content-visibility: baris di luar viewport dilewati rendernya.
-       * Estimasi 42px = tinggi baris skeleton (§5/§8); `auto` mengingat
-       * tinggi asli setelah pertama tampil. */
-      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 42px" }}
+       * Estimasi 56px = tinggi baris 2-baris waktu (absolut + relatif,
+       * Tahap 3); `auto` mengingat tinggi asli setelah pertama tampil. */
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 56px" }}
       className="cursor-pointer"
       onClick={() => onOpen(l)}
     >
-      <td className="font-mono-num text-right whitespace-nowrap">{fmtDateTime(l.created_at)}</td>
+      {/* Waktu berpasangan (dokumen §5.3, Tahap 3): tanggal-jam absolut mono
+          di atas, relatif ("5 mnt lalu") mono muted di bawah — sama seperti
+          kartu mobile halaman ini. */}
+      <td className="text-right">
+        <span className="block font-mono-num whitespace-nowrap">{fmtDateTime(l.created_at)}</span>
+        <span className="block font-mono-num text-xs whitespace-nowrap text-muted">{fmtAgo(l.created_at)}</span>
+      </td>
       <td>{l.username ?? "sistem"}</td>
       <td>
         <span className="block max-w-40 truncate" title={l.olt_name ?? undefined}>

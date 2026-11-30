@@ -1,4 +1,3 @@
-import { CheckCircle, Warning, XCircle } from "@phosphor-icons/react";
 import { nf } from "../data";
 import type { OltDetail as Detail } from "../../lib/api";
 
@@ -43,9 +42,12 @@ type Severity = "down" | "warn";
 /** `title` = teks lengkap untuk tooltip; bila kosong, `detail` yang dipakai. */
 type Item = { severity: Severity; title: string; detail?: string; full?: string };
 
-const DOWN_TONE: Record<Severity, { icon: typeof XCircle; color: string }> = {
-  down: { icon: XCircle, color: "text-down" },
-  warn: { icon: Warning, color: "text-warn" },
+/** Dot status per severity (Tahap 3 Precision Utility, token baru): severitas
+ *  hanya lewat dot kecil + teks — tanpa ikon besar, tanpa fill latar warna
+ *  pekat; wadah strip netral di kedua keadaan. */
+const DOT: Record<Severity, string> = {
+  down: "bg-down",
+  warn: "bg-warn",
 };
 
 /** Status ONU yang dihitung sebagai bermasalah, dengan label singkat untuk
@@ -119,32 +121,26 @@ export function OltHealthStrip({ d }: { d: Detail }) {
   if (items.length === 0) {
     return (
       <div className="entrance mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-subtle bg-surface p-4" role="status">
-        <CheckCircle size={18} className="shrink-0 text-up" aria-hidden />
-        <span className="text-sm font-semibold text-up">Semua sehat</span>
+        <span className="size-2 shrink-0 rounded-full bg-up" aria-hidden />
+        <span className="text-sm font-semibold text-ink">Semua sehat</span>
         <span className="text-sm text-muted">
           {nf.format(online)} dari {nf.format(d.onu_count)} ONU online
         </span>
       </div>
     );
   }
-  const worst: Severity = items.some((i) => i.severity === "down") ? "down" : "warn";
   return (
     <div
-      className={`entrance mb-3 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border p-4 ${
-        worst === "down" ? "border-down/20 bg-down/10" : "border-warn/20 bg-warn/10"
-      }`}
+      className="entrance mb-3 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border border-subtle bg-surface p-4"
       role="status"
     >
-      {items.map((it) => {
-        const { icon: Icon, color } = DOWN_TONE[it.severity];
-        return (
-          <span key={it.title} className={`inline-flex min-w-0 items-center gap-1.5 ${color}`} title={it.full ?? it.detail}>
-            <Icon size={18} className="shrink-0" aria-hidden />
-            <span className="text-sm font-semibold whitespace-nowrap">{it.title}</span>
-            {it.detail && <span className="min-w-0 truncate text-sm">{it.detail}</span>}
-          </span>
-        );
-      })}
+      {items.map((it) => (
+        <span key={it.title} className="inline-flex min-w-0 items-center gap-1.5" title={it.full ?? it.detail}>
+          <span className={`size-2 shrink-0 rounded-full ${DOT[it.severity]}`} aria-hidden />
+          <span className="text-sm font-semibold whitespace-nowrap text-ink">{it.title}</span>
+          {it.detail && <span className="min-w-0 truncate text-sm text-muted">{it.detail}</span>}
+        </span>
+      ))}
     </div>
   );
 }

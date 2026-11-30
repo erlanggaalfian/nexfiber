@@ -17,7 +17,9 @@ export function OltUplinkTable({ query, onEdit }: {
   return (
     <TableCard
       query={query}
-      columns={["Port", { label: "Media", className: "hidden lg:table-cell" }, { label: "PVID", className: "text-right" }, "Auto nego", "Speed", { label: "Duplex", className: "hidden lg:table-cell" }, "Admin", "Link", ""]}
+      /* "Media" dilebur ke kolom Port dan "Duplex" ke kolom Speed (Tahap 3):
+         pasangan vertikal dalam satu sel, tanpa menghilangkan data. */
+      columns={["Port", { label: "PVID", className: "text-right" }, "Auto nego", "Speed", "Admin", "Link", ""]}
       card={(p) => (
         <MobileCard key={p.name}>
           <div className="flex items-center justify-between gap-2">
@@ -39,12 +41,20 @@ export function OltUplinkTable({ query, onEdit }: {
       loadingText="Membaca port uplink dari OLT ..."
       row={(p) => (
         <tr key={p.name}>
-          <td className="font-mono-num font-semibold">{p.name}</td>
-          <td className="hidden lg:table-cell">{p.media ?? "—"}</td>
+          {/* Port + media berpasangan (dokumen §5.3, Tahap 3): nama port
+              mono-num semibold di atas, media mono-num muted di bawah. */}
+          <td>
+            <span className="block font-mono-num text-sm font-semibold">{p.name}</span>
+            <span className="block font-mono-num text-xs text-muted">{p.media ?? "—"}</span>
+          </td>
           <td className="font-mono-num text-right">{p.pvid ?? "—"}</td>
           <td>{p.auto_nego ?? "—"}</td>
-          <td className="text-right font-mono-num">{p.speed ?? "—"}</td>
-          <td className="hidden lg:table-cell">{p.duplex ?? "—"}</td>
+          {/* Speed + duplex berpasangan: kecepatan mono di atas, duplex
+              mono muted di bawah. */}
+          <td className="text-right">
+            <span className="block font-mono-num">{p.speed ?? "—"}</span>
+            <span className="block font-mono-num text-xs text-muted">{p.duplex ?? "—"}</span>
+          </td>
           <td>{p.admin_status ?? "—"}</td>
           <td>
             <StatusBadge status={p.link === "up" ? "online" : "offline"} withLabel />
