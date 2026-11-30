@@ -150,8 +150,11 @@ export function OnuDiagnosticsPanel(
     latest: TrafficPoint | null; liveMax: { out: number; in: number } | null;
   },
 ) {
+  // Header Diagnostik sengaja tetap <h2> literal gaya mock pemilik (judul + sub
+  // di kolom 140px kiri), bukan SectionHeader/SectionHead yang tak punya
+  // subjudul — dijaga tests/onu-detail.check.mjs.
   return (
-      <section id="diagnostik" className="entrance scroll-mt-14 rounded-lg border border-line bg-surface p-6">
+      <section id="diagnostik" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="lg:w-[140px] lg:shrink-0">
             <h2 className="flex items-center gap-1.5 text-lg font-semibold text-ink"><TitleIcon title="Diagnostik" />Diagnostik</h2>
@@ -212,7 +215,7 @@ export function OnuDiagnosticsPanel(
             {/* Panel realtime HANYA saat LIVE aktif (acuan screenshot ke-2): grafik Mbps +
                 dua baris ringkasan arah. Saat LIVE mati panel ini TIDAK dirender sama sekali. */}
             {live && (
-              <div className="entrance mt-3 rounded-2xl border border-subtle bg-subtle p-3">
+              <div className="entrance mt-3 rounded-xl border border-subtle bg-subtle p-3">
                 <CardHead title="LIVE traffic"
                           note={`${trafficPoints.length} sampel · tiap ${TRAFFIC_MS / 1000}s`} />
                 <LiveChart points={trafficPoints} />
@@ -278,11 +281,14 @@ export function OnuActionsCard(
             </div>
             <div className="flex flex-wrap items-center gap-2 border-t border-line/60 pt-2"
                  aria-label="Aksi operasional">
-              <Button className="min-h-11 grow sm:grow-0" size="sm" variant="primary"
+              {/* Reboot / Resync config = aksi berbahaya: varian destructive (rose),
+                  bukan primary — amber bukan lagi warna aksi berbahaya (§15.8,
+                  membalik §15.2 #1). */}
+              <Button className="min-h-11 grow sm:grow-0" size="sm" variant="destructive"
                       onClick={() => onAction({ kind: "reboot" })}>
                 Reboot
               </Button>
-              <Button className="min-h-11 grow sm:grow-0" size="sm" variant="primary"
+              <Button className="min-h-11 grow sm:grow-0" size="sm" variant="destructive"
                       onClick={() => onAction({ kind: "resync-config" })}>
                 Resync config
               </Button>

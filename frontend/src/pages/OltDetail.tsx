@@ -63,7 +63,7 @@ export function OltDetail() {
           <ArrowLeft size={16} className="inline" /> OLT
         </Link>
       </PageTitle>
-      <div className="entrance mb-3 flex flex-wrap items-center gap-3 rounded-2xl border border-subtle bg-surface p-5">
+      <div className="entrance mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-subtle bg-surface p-5">
         <StatusBadge status={d.status} withLabel />
         <span className="min-w-0 break-all font-mono-num text-sm">{d.host}</span>
         <span className="text-sm text-muted">{d.vendor} {d.model}</span>
@@ -83,6 +83,8 @@ export function OltDetail() {
           offset dengan header tabel. top-14 = header aplikasi 56px (D5 revisi
           2026-11-30); bg-surface penuh supaya konten yang lewat di bawah
           tidak tembus. */}
+      {/* Tab gaya clean underline (Precision Utility): tab aktif garis bawah 2px
+          bg-brand + teks brand tegas; nonaktif muted. Urutan tab dipertahankan. */}
       <div className="sticky top-14 z-20 mb-3 flex gap-1 overflow-x-auto border-b bg-surface" role="tablist">
         {tabs.map((t) => (
           <button
@@ -92,7 +94,7 @@ export function OltDetail() {
             aria-selected={tab === t}
             onClick={() => setTab(t)}
             className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none max-lg:min-h-12 ${
-              tab === t ? "border-fiber font-semibold text-fiber" : "border-transparent text-muted hover:text-ink"
+              tab === t ? "border-brand font-semibold text-brand" : "border-transparent text-muted hover:text-ink"
             }`}
           >
             {t === "Daftar ONU" ? `Daftar ONU · ${nf.format(d.onu_count)}` : t}

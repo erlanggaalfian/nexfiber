@@ -523,14 +523,16 @@ export function OnuDetail() {
       <OnuActionsCard d={d} logs={logs} isManager={isManager} onAction={setModal} />
 
       {/* Bar aksi sticky mobile-only: hanya aksi rutin (Reboot, Resync config) +
-          anchor ke section Aksi penuh. Aksi destruktif TIDAK PERNAH di bar ini.
-          Desktop tidak berubah (bar md:hidden). */}
+          anchor ke section Aksi penuh. Aksi destruktif (Nonaktifkan / Restore /
+          Hapus) TIDAK PERNAH di bar ini. Reboot/Resync tetap memakai varian
+          destructive (rose, §15.8) karena keduanya aksi berbahaya — bukan
+          primary. Desktop tidak berubah (bar md:hidden). */}
       <div className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-2 border-t bg-surface px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:hidden">
-        <Button className="grow" size="sm" variant="primary"
+        <Button className="grow" size="sm" variant="destructive"
                 onClick={() => setModal({ kind: "reboot" })}>
           Reboot
         </Button>
-        <Button className="grow" size="sm" variant="primary"
+        <Button className="grow" size="sm" variant="destructive"
                 onClick={() => setModal({ kind: "resync-config" })}>
           Resync config
         </Button>

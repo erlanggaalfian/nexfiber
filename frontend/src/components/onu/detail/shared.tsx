@@ -14,7 +14,7 @@ import { Popover } from "radix-ui";
 import { fmtDateTime, nf } from "../../data";
 import { TitleIcon } from "../icons";
 import type { OnuDetail as Detail, OnuLog } from "../../../lib/api";
-import { SectionHead } from "../../ui/KpiCard";
+import { SectionHeader } from "../../ui/SectionHeader";
 
 export const dash = (v: unknown) => (v === null || v === undefined || v === "" ? "—" : String(v));
 export const mbps = (v: number) => `${v < 10 ? v.toFixed(2) : v.toFixed(1)} Mbps`;
@@ -85,15 +85,15 @@ export function Section(
   { label, note, action, card = false, children, className = "", id }:
   { label: string; note?: string; action?: React.ReactNode; card?: boolean; children: React.ReactNode; className?: string; id?: string },
 ) {
-  // Varian kartu (mock Detail ONU pemilik): judul fiber + catatan/aksi di kepala kartu,
+  // Varian kartu (mock Detail ONU pemilik): judul + catatan/aksi di kepala kartu,
   // isi padat di dalam bingkai permukaan. Dipakai blok Profil Kecepatan ke bawah.
+  // Precision Utility: padding p-5, radius rounded-xl, header via SectionHeader.
   if (card) {
     return (
-      <section id={id} className={`entrance scroll-mt-14 rounded-2xl border border-subtle bg-surface p-6 ${className}`}>
-        <div className="mb-3 flex items-center justify-between gap-2 border-b border-line pb-2.5">
-          <SectionHead icon={<TitleIcon title={label} />} title={label} />
-          {action ?? (note ? <span className="font-mono-num text-xs text-muted">{note}</span> : null)}
-        </div>
+      <section id={id} className={`entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 ${className}`}>
+        <SectionHeader icon={<TitleIcon title={label} />} title={label}
+          actions={action ?? (note ? <span className="font-mono-num text-xs text-muted">{note}</span> : undefined)}
+          className="mb-3 border-b border-line pb-2.5" />
         {children}
       </section>
     );
@@ -114,16 +114,19 @@ export function Section(
 
 /** Blok berjudul bagian atas (Status Perangkat / Identitas / Jaringan & Layanan): kartu
  *  permukaan dengan judul gaya Section, isinya baris label/nilai yang padat.
- *  `action` = isi kanan judul (badge status + tombol `Muat ulang` pada blok Status). */
+ *  `badge` = visual status di sisi kiri (di samping judul, mis. badge status ONU);
+ *  `action` = grup tombol di sisi kanan judul (mis. `Muat ulang` pada blok Status).
+ *  Precision Utility: padding p-5, radius rounded-xl, header via SectionHeader. */
 export function Block(
-  { title, action, children, className = "", id }:
-  { title: string; action?: React.ReactNode; children: React.ReactNode; className?: string; id?: string },
+  { title, badge, action, children, className = "", id }:
+  { title: string; badge?: React.ReactNode; action?: React.ReactNode; children: React.ReactNode; className?: string; id?: string },
 ) {
   return (
-    <section id={id} className={`entrance scroll-mt-14 rounded-2xl border border-subtle bg-surface p-6 ${className}`}>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
-        <SectionHead icon={<TitleIcon title={title} />} title={title} />
-        {action}
+    <section id={id} className={`entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 ${className}`}>
+      <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line pb-2.5">
+        <SectionHeader icon={<TitleIcon title={title} />} title={title} />
+        {badge}
+        {action && <div className="ml-auto flex flex-wrap items-center gap-2">{action}</div>}
       </div>
       {children}
     </section>
@@ -142,8 +145,8 @@ export function DRow(
   const shape = `relative grid w-full lg:grid-cols-[140px_1fr] lg:items-baseline ${ROW_GAP} ${onEdit ? "min-h-[44px] lg:min-h-0" : ""}`;
   return (
     <div className={shape}>
-      <span className={`font-semibold ${ROW_LH} text-muted`}>{label}</span>
-      <span className={`flex min-w-0 flex-wrap items-center gap-1.5 ${onEdit ? "pr-11 " : ""}${ROW_LH} text-muted`}>
+      <span className={`text-xs font-semibold ${ROW_LH} text-muted`}>{label}</span>
+      <span className={`flex min-w-0 flex-wrap items-center gap-1.5 ${onEdit ? "pr-11 " : ""}${ROW_LH} text-sm text-muted`}>
         {dot && <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${TONE_DOT[dot]}`} />}
         {value}
       </span>

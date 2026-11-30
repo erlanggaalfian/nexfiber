@@ -8,7 +8,7 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { ChartSkeleton, ErrorState, fmtDateTime } from "../../data";
 import type { SignalPoint, TrafficHistoryPoint } from "../../../lib/api";
-import { SectionHead } from "../../ui/KpiCard";
+import { SectionHeader } from "../../ui/SectionHeader";
 import { TitleIcon } from "../icons";
 import { axisTick, comma, mbpsId, niceTop } from "./shared";
 
@@ -315,7 +315,7 @@ function ChartCard(
 ) {
   // De-nesting: kartu grafik tanpa border sendiri di dalam section berborder.
   return (
-    <div id={id} className="min-w-0 scroll-mt-14 rounded-2xl border border-subtle bg-subtle p-4">
+    <div id={id} className="min-w-0 scroll-mt-14 rounded-xl border border-subtle bg-subtle p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-bold text-ink">{title}</h3>
         {toggle}
@@ -390,11 +390,10 @@ export function OnuOpticalCard(
   const oltStats = rxStats(signal.data ?? [], "olt_rx_power_dbm");
   const tStats = trafficStats(trafficHistory.data ?? []);
   return (
-      <section id="trafik" className="entrance scroll-mt-14 rounded-lg border border-line bg-surface p-6">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
-          <SectionHead icon={<TitleIcon title="Trafik & Histori Sinyal" />} title="Trafik & Histori Sinyal"
-            right={<span className="font-mono-num text-xs text-muted">Trafik {RANGE_TITLE[range]} · Sinyal {RANGE_TITLE[srange]}</span>} />
-        </div>
+      <section id="trafik" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5">
+        <SectionHeader icon={<TitleIcon title="Trafik & Histori Sinyal" />} title="Trafik & Histori Sinyal"
+          actions={<span className="font-mono-num text-xs text-muted">Trafik {RANGE_TITLE[range]} · Sinyal {RANGE_TITLE[srange]}</span>}
+          className="mb-3 border-b border-line pb-2.5" />
         <div className="stagger grid gap-3 lg:grid-cols-2">
           <ChartCard title={`Trafik ${RANGE_TITLE[range]}`}
             toggle={<RangeToggle value={range} onChange={onRange} aria="Rentang histori trafik" />}

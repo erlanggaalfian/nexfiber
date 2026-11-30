@@ -8,8 +8,8 @@
  *    animasi/pulse);
  *  - warna tiap jack LAN mengikuti `ethEnabled` (dari `port_configs.eth`, konfigurasi
  *    terakhir yang ditulis Nexfiber — bukan baca live perangkat, sama seperti tabel
- *    Port Ethernet): aktif = hijau sinyal, nonaktif = abu tegas, null = belum
- *    diketahui (netral, seperti sebelum ada data).
+ *    Port Ethernet): aktif = hijau sinyal, nonaktif = rose sinyal (down),
+ *    null = belum diketahui (netral zinc, seperti sebelum ada data).
  *
  *  Panel tidak pernah dirender saat tipe ONU belum ada di katalog — lebih baik kosong daripada
  *  menggambar port yang belum tentu ada di perangkat.
@@ -25,17 +25,17 @@ function Port({ label, children, bold }: { label: string; children: React.ReactN
   );
 }
 
-/** Satu jack LAN (§5C): aktif / nonaktif / belum diketahui dibedakan lewat warna token
- *  yang tajam di kedua tema — hijau `--signal-good` (#10b981 di terang dan gelap)
- *  untuk aktif, abu `--text-muted` di atas border `--border-strong` untuk nonaktif,
- *  netral (`border-line` / `bg-sunken`) bila statusnya belum diketahui. */
+/** Satu jack LAN (§5C, Precision Utility): aktif / nonaktif / belum diketahui
+ *  dibedakan lewat warna token semantik yang tajam di kedua tema — emerald
+ *  `--signal-good` untuk aktif, rose `--signal-critical` untuk nonaktif (down),
+ *  netral zinc (`border-line` / `bg-sunken`) bila statusnya belum diketahui. */
 function LanJack({ state, label }: { state: "up" | "down" | "unknown"; label: string }) {
   const box = state === "up"
     ? "border-signal-good"
-    : state === "down" ? "border-border-strong" : "border-line";
+    : state === "down" ? "border-signal-critical" : "border-line";
   const jack = state === "up"
     ? "border-signal-good bg-signal-good"
-    : state === "down" ? "border-border-strong bg-muted" : "border-line bg-sunken";
+    : state === "down" ? "border-signal-critical bg-signal-critical" : "border-line bg-sunken";
   const stateText = state === "up" ? "aktif" : state === "down" ? "nonaktif" : "status belum diketahui";
   return (
     <Port label={label}>
@@ -68,8 +68,8 @@ export function OnuRearPanel(
       </div>
       <div className="flex items-center justify-between gap-1 overflow-x-auto py-1">
         <Port label="PON" bold>
-          <span className={`flex h-7 w-7 items-center justify-center rounded-sm border bg-surface ${online ? "border-signal-good" : "border-border-strong"}`}>
-            <span aria-hidden className={`h-2 w-2 rounded-full ${online ? "bg-signal-good" : "bg-muted"}`} />
+          <span className={`flex h-7 w-7 items-center justify-center rounded-sm border bg-surface ${online ? "border-signal-good" : "border-offline"}`}>
+            <span aria-hidden className={`h-2 w-2 rounded-full ${online ? "bg-signal-good" : "bg-offline"}`} />
           </span>
         </Port>
         {Array.from({ length: ethPorts }, (_, i) => (

@@ -10,7 +10,8 @@
  *  grid `lg:grid-cols-12`, jadi kartu identitas tidak dipisah ke berkas sendiri.
  */
 import { Link } from "react-router";
-import { StatusBadge, fmtDateTime, rxBucket, RX_BUCKETS } from "../../data";
+import { fmtDateTime, rxBucket, RX_BUCKETS } from "../../data";
+import { StatusBadge } from "../../ui/StatusBadge";
 import { Button } from "../../ui/button";
 import type { OnuModalState } from "../modals/OnuActionModals";
 import {
@@ -30,10 +31,11 @@ function RxBox({ title, value }: { title: string; value: number | null }) {
   const tone = b === "good" ? "text-up" : b ? "text-warn" : "text-muted";
   // De-nesting: tanpa border sendiri, latar subtle di dalam Block — sebelumnya
   // kotak berborder di dalam kartu berborder (bingkai ganda). Kini kartu metrik
-  // rounded-2xl bg-subtle berborder sendiri (§5C): kontras di Dark Mode karena
-  // --bg-subtle (#182622) satu langkah di atas --bg-surface (#111b18).
+  // rounded-xl bg-subtle berborder sendiri (§5C): kontras di Dark Mode karena
+  // --bg-subtle satu langkah di atas --bg-surface. Angka utama font-mono-num
+  // besar + tracking-display (Precision Utility): nilai dBm adalah fokus kartu ini.
   return (
-    <div className="min-w-0 rounded-2xl border border-subtle bg-subtle p-4">
+    <div className="min-w-0 rounded-xl border border-subtle bg-subtle p-4">
       {/* flex-wrap: di 390px badge bisa turun baris — label tak pernah dipotong (mock). */}
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
         <span className="text-xs font-medium leading-tight text-muted" title={title}>{title}</span>
@@ -45,7 +47,7 @@ function RxBox({ title, value }: { title: string; value: number | null }) {
         {/* text-metric, bukan text-2xl: text-2xl tidak ada di tema (index.css mereset
             --text-*: initial dan hanya mendefinisikan xs/sm/base/lg/xl/metric), jadi
             nilai lama dirender 13px, bukan ~24px. dBm 1 desimal di semua permukaan. */}
-        <span className={`font-mono-num text-metric font-bold ${strong ? "text-down" : tone}`}>
+        <span className={`font-mono-num text-metric font-bold tracking-display ${strong ? "text-down" : tone}`}>
           {value === null ? "LOS" : value.toFixed(1)}
         </span>
         {value !== null && <span className="font-mono-num text-xs text-faint">dBm</span>}
@@ -68,12 +70,12 @@ function RxBox({ title, value }: { title: string; value: number | null }) {
  *  RxBox supaya sel-sel grid optik sejajar (§5C). */
 function OpticMetric({ title, value, unit }: { title: string; value: string | null; unit?: string }) {
   return (
-    <div className="min-w-0 rounded-2xl border border-subtle bg-subtle p-4">
+    <div className="min-w-0 rounded-xl border border-subtle bg-subtle p-4">
       <div className="mb-1.5">
         <span className="text-xs font-medium leading-tight text-muted">{title}</span>
       </div>
       <div className="flex items-baseline gap-1.5">
-        <span className={`font-mono-num text-metric font-bold ${value === null ? "text-muted" : "text-ink"}`}>
+        <span className={`font-mono-num text-metric font-bold tracking-display ${value === null ? "text-muted" : "text-ink"}`}>
           {value ?? "—"}
         </span>
         {value !== null && unit && <span className="font-mono-num text-xs text-faint">{unit}</span>}
@@ -90,7 +92,9 @@ export function OnuHeaderCard(
   },
 ) {
   // Badge status pindah ke sini dari strip identitas yang dihapus (§15.6):
-  // admin_state disabled menang atas status perangkat.
+  // admin_state disabled menang atas status perangkat. Kapsul ramping Tahap 1
+  // (`ui/StatusBadge`): badge tampil di sisi kiri header (samping judul),
+  // terpisah dari grup tombol aksi di kanan (prop `badge` Block).
   const statusKey = d.admin_state === "disabled" ? "disabled" : d.status;
   return (
     <>
@@ -102,9 +106,9 @@ export function OnuHeaderCard(
       <Block
         title="Status Perangkat"
         id="status"
+        badge={<StatusBadge status={statusKey} reason={d.last_down_reason} withLabel />}
         action={
           <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge status={statusKey} reason={d.last_down_reason} withLabel />
             {live && (
               <span className="font-mono-num text-xs text-fiber">auto-refresh {liveMs / 1000}s</span>
             )}
@@ -116,7 +120,7 @@ export function OnuHeaderCard(
       >
         <div className="flex flex-col gap-3">
           {/* Grid metrik optik (§5C): RX ONU + OLT RX memakai RxBox (badge bucket +
-              segmen), Jarak kabel memakai sel polos — ketiganya kartu rounded-2xl
+              segmen), Jarak kabel memakai sel polos — ketiganya kartu rounded-xl
               bg-subtle yang sama supaya kontras di Dark Mode. TX ONU, Suhu, dan
               Voltase TIDAK masuk grid ini: keputusan pemilik yang dijaga
               `tests/onu-detail.check.mjs` melarang ketiganya dirender.
@@ -135,7 +139,7 @@ export function OnuHeaderCard(
           {/* Telemetri 5 baris dalam satu kartu (mock): label grid 140px, titik status kecil
               untuk nilai berstatus, nilai kosong "—" redup. Jarak kabel pindah ke grid
               metrik optik di atas, jadi tidak diulang di sini. */}
-          <div className="divide-y divide-line rounded-2xl border border-subtle bg-subtle px-4 text-xs">
+          <div className="divide-y divide-line rounded-xl border border-subtle bg-subtle px-4 text-xs">
             <TRow label="Status match" dot={stateTone(d.match_state)}>{orDash(d.match_state)}</TRow>
             <TRow label="Status konfigurasi" dot={stateTone(d.config_state)}>{orDash(d.config_state)}</TRow>
             <TRow label="Bias laser">
