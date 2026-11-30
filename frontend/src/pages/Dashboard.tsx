@@ -32,8 +32,12 @@ function KpiGrid({ d, isManager, changed }: { d: Dash; isManager: boolean; chang
   const onlinePct = total > 0 ? Math.round((online / total) * 100) : 0;
   return (
     // Kartu terpisah (pola KPI dashboard-design), grid 1 kolom HP,
-    // 2 kolom sm, 4 kolom lg, gap-4 (audit §5A).
-    <div className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    // 2 kolom sm, 4 kolom lg, gap-3 (ritme halaman), rata kiri.
+    // tracking-display di sini diwariskan ke angka besar KpiCard
+    // (letter-spacing -0.015em, class didefinisikan Tahap 0; angka hidup
+    // di dalam KpiCard milik Tahap 1, jadi tidak bisa ditempel langsung).
+    // Label uppercase menimpa warisan ini dengan tracking-wider sendiri.
+    <div className="stagger grid grid-cols-1 gap-3 tracking-display sm:grid-cols-2 lg:grid-cols-4">
       {/* olt_by_status dihitung dari OLT aktif saja, sedangkan tabel OLT di bawah
           menampilkan semua OLT non-terhapus — labelnya dibuat jujur, bukan "Total".
           Subteks hijau + dot STATIS (audit §5A: dot live pulse diterjemahkan
@@ -43,9 +47,11 @@ function KpiGrid({ d, isManager, changed }: { d: Dash; isManager: boolean; chang
         icon={<Broadcast size={20} />} tint="fiber"
         to={isManager ? "/settings/olts" : undefined} changed={changed.has("olt")} />
       {/* Progress bar tipis di bawah (Bar bersama, tone dibalik dari UsageBar:
-          100% = semua ONU online = hijau, lihat OnuRatioBar di bawah). */}
+          100% = semua ONU online = hijau, lihat OnuRatioBar di bawah).
+          Garis 2px: Bar bersama h-1 (4px, data.tsx di luar cakupan),
+          dipotong lewat pembungkus overflow-hidden. */}
       <KpiCard label="ONU Online" value={nf.format(online)} context={<>dari <span className="font-mono-num">{nf.format(total)}</span> · <span className="font-mono-num">{onlinePct}%</span></>}
-        foot={<Bar pct={onlinePct} tone="bg-signal-good" className="w-full" />}
+        foot={<span className="block h-[2px] w-full overflow-hidden rounded-full"><Bar pct={onlinePct} tone="bg-signal-good" className="w-full" /></span>}
         icon={<Globe size={20} />} tint="up" to="/configured?status=online" changed={changed.has("online")} />
       {/* 2 pill badge sejajar (audit §5A): LOS merah lembut, DG amber lembut. */}
       <KpiCard label="ONU Tidak Online" value={nf.format(notOnline)}
@@ -132,7 +138,10 @@ function SignalCard({ onu_by_signal, changed, hovered, onHover }: {
       </header>
       {/* Stacked bar 12px (h-3, rounded-full overflow-hidden): satu segmen
           tautan per bucket. Hanya bucket > 0 yang dirender, supaya tidak ada
-          tautan selebar 0 yang bisa difokuskan keyboard. */}
+          tautan selebar 0 yang bisa difokuskan keyboard. Tinggi 12px
+          dipertahankan (terkunci §15.4 audit §5A) — aturan garis tipis
+          1.5-2px Precision Utility berlaku untuk garis/bar progres, bukan
+          untuk stacked bar ini. Tanpa gradien area di kartu ini. */}
       <div className="mt-4 flex h-3 overflow-hidden rounded-full bg-sunken">
         {buckets.filter((b) => b.value > 0).map((b) => {
           const pct = total > 0 ? Math.min(b.value / total, 1) * 100 : 0;
@@ -155,7 +164,7 @@ function SignalCard({ onu_by_signal, changed, hovered, onHover }: {
               <span className={`size-2 shrink-0 rounded-full ${b.color}`} aria-hidden />
               {b.label}
             </span>
-            <span className="font-mono-num text-2xl leading-none font-bold">{nf.format(b.value)}</span>
+            <span className="font-mono-num text-2xl leading-none font-bold tracking-display">{nf.format(b.value)}</span>
           </Link>
         ))}
       </div>
@@ -173,7 +182,9 @@ function SignalCard({ onu_by_signal, changed, hovered, onHover }: {
 function OnuRatioBar({ online, count }: { online: number; count: number }) {
   return (
     <span className="inline-flex items-center gap-2 font-mono-num">
-      <Bar pct={count > 0 ? (online / count) * 100 : 0} tone="bg-fiber" />
+      <span className="block h-[2px] w-12 shrink-0 overflow-hidden rounded-full">
+        <Bar pct={count > 0 ? (online / count) * 100 : 0} tone="bg-fiber" className="w-full" />
+      </span>
       {online}/{count}
     </span>
   );
@@ -389,12 +400,16 @@ export function Dashboard() {
           h1 text-xl font-semibold, font-nya Plex Sans via font-sans global
           (audit §1 minta Poppins→Plex Sans; DESIGN §15.3 mengunci font tetap
           IBM Plex Sans + Mono). Bobot bold (700) vs semibold (600) hidup di
-          PageTitle dan tidak diubah di sini. Tombol Refresh fiber (audit §5A). */}
-      <PageTitle title="Dashboard">
-        <Button variant="fiber" onClick={() => q.refetch()} disabled={q.isFetching}>
-          <ArrowClockwise size={16} /> Refresh
-        </Button>
-      </PageTitle>
+          PageTitle dan tidak diubah di sini. tracking-display dibungkus di
+          luar supaya letter-spacing -0.015em (class Tahap 0) diwariskan ke
+          h1 di dalam PageTitle. Tombol Refresh fiber (audit §5A). */}
+      <div className="tracking-display">
+        <PageTitle title="Dashboard">
+          <Button variant="fiber" onClick={() => q.refetch()} disabled={q.isFetching}>
+            <ArrowClockwise size={16} /> Refresh
+          </Button>
+        </PageTitle>
+      </div>
       {/* Baris meta 14px, selalu terlihat di semua lebar di bawah judul
           (dulu: disembunyikan di <768px di balik judul yang diketuk).
           Kedua waktu memakai .font-mono-num (audit §5A). */}

@@ -34,10 +34,13 @@ function Badge({ n, className = "" }: { n: number; className?: string }) {
   );
 }
 
+/** Menu aktif netral (Precision Utility, Tahap 2, 2026-12-01 — MEMBALIK
+ *  menu aktif brand-soft §15.4: latar bg-subtle + teks text-ink semibold +
+ *  aksen kiri tipis 2px bg-brand, bukan latar brand-soft + teks brand-text). */
 const menuClass = (active: boolean) =>
-  `relative flex h-12 items-center gap-1.5 rounded-sm px-3 text-sm ${
+  `relative flex h-12 items-center gap-1.5 rounded-sm px-2 text-sm xl:px-3 ${
     active
-      ? "bg-brand-soft font-semibold text-brand-text before:absolute before:left-0 before:top-1/2 before:h-5 before:w-[3px] before:-translate-y-1/2 before:rounded-full before:bg-brand"
+      ? "bg-subtle font-semibold text-ink before:absolute before:left-0 before:top-1/2 before:h-5 before:w-[2px] before:-translate-y-1/2 before:rounded-full before:bg-brand"
       : "font-medium text-secondary hover:bg-subtle hover:text-primary"
   }`;
 
@@ -66,7 +69,7 @@ function SettingsMenu() {
                     <span className="text-xs">Segera</span>
                   </DropdownMenu.Item>
                 ) : (
-                  <DropdownMenu.Item asChild className={`${menuItem}${isActive ? " bg-brand-soft font-semibold text-brand-text" : ""}`}>
+                  <DropdownMenu.Item asChild className={`${menuItem}${isActive ? " relative bg-subtle font-semibold text-ink before:absolute before:left-0 before:top-1/2 before:h-5 before:w-[2px] before:-translate-y-1/2 before:rounded-full before:bg-brand" : ""}`}>
                     <Link to={i.to} aria-current={isActive ? "page" : undefined}>
                       <Ic size={16} aria-hidden /> {i.label}
                     </Link>
@@ -226,12 +229,12 @@ function QuickSearchTrigger({ onOpen, compact = false }: { onOpen: () => void; c
     <button
       type="button"
       onClick={onOpen}
-      className="flex h-8 w-60 items-center gap-2 rounded-md border border-subtle bg-surface px-2.5 text-sm text-secondary transition-colors duration-[var(--motion-hover)] hover:bg-subtle hover:text-primary motion-reduce:transition-none"
+      className="flex h-8 w-44 min-w-0 items-center gap-2 rounded-md border border-subtle bg-surface px-2.5 text-sm text-secondary transition-colors duration-[var(--motion-hover)] hover:bg-subtle hover:text-primary motion-reduce:transition-none xl:w-60"
       aria-label="Cari ONU atau OLT (Ctrl+K)"
     >
       <MagnifyingGlass size={14} aria-hidden className="shrink-0" />
       <span className="min-w-0 flex-1 truncate text-left">Cari SN, nama, OLT…</span>
-      <kbd className="shrink-0 rounded-sm border border-subtle px-1 font-mono text-xs">⌘K</kbd>
+      <kbd className="hidden shrink-0 rounded-sm border border-subtle px-1 font-mono text-xs xl:block">⌘K</kbd>
     </button>
   );
 }
@@ -447,8 +450,8 @@ function NavDrawer({ open, onClose, onClosed, pending }: { open: boolean; onClos
   }, [open]);
   if (!mounted) return null;
   const drawerItem = (active: boolean) =>
-    `flex h-12 items-center gap-3 rounded-md px-3 text-sm transition-colors duration-[var(--motion-hover)] motion-reduce:transition-none ${
-      active ? "bg-brand-soft font-semibold text-brand-text" : "font-medium text-secondary hover:bg-subtle hover:text-primary"
+    `relative flex h-12 items-center gap-3 rounded-md px-3 text-sm transition-colors duration-[var(--motion-hover)] motion-reduce:transition-none ${
+      active ? "bg-subtle font-semibold text-ink before:absolute before:left-0 before:top-1/2 before:h-5 before:w-[2px] before:-translate-y-1/2 before:rounded-full before:bg-brand" : "font-medium text-secondary hover:bg-subtle hover:text-primary"
     }`;
   const items = HEADER;
   return (
@@ -610,11 +613,15 @@ function MobileTopBar({ isTab, title, section, disconnected, onSearchOpen, onMen
           <ArrowLeft size={20} />
         </button>
       )}
+      {/* Breadcrumb ringkas: konteks halaman (eyebrow muted) + judul halaman.
+          tracking-display diwariskan ke judul (letter-spacing -0.015em,
+          didefinisikan Tahap 0); keduanya truncate supaya tidak menabrak
+          pill status + cari + avatar di kanan. */}
       <span className="min-w-0 flex-1">
         {section && (
-          <span className="block truncate text-[11px] font-medium uppercase tracking-wider text-secondary">{section}</span>
+          <span className="block truncate text-[11px] font-medium uppercase tracking-wider text-muted">{section}</span>
         )}
-        <span className="block truncate text-base font-semibold leading-tight tracking-tight text-primary">{title}</span>
+        <span className="block truncate text-base font-semibold leading-tight tracking-display text-primary">{title}</span>
       </span>
       <StatusPill disconnected={disconnected} compact />
       <QuickSearchTrigger onOpen={onSearchOpen} compact />
@@ -644,14 +651,14 @@ function BottomNav({ pending }: { pending: number }) {
               scrollTo({ top: 0 });
               qc.invalidateQueries();
             }}
-            className={`flex h-16 flex-col items-center justify-center gap-1 text-xs ${active ? "font-semibold text-brand-text" : "font-medium text-secondary"}`}
+            className={`flex h-16 flex-col items-center justify-center gap-1 text-xs ${active ? "font-semibold text-ink" : "font-medium text-secondary"}`}
           >
             <span className="relative flex h-8 w-14 items-center justify-center">
               <span
-                className={`absolute inset-0 rounded-nav bg-brand-soft transition-transform duration-[var(--motion-hover)] ease-out motion-reduce:transition-none ${active ? "scale-100" : "scale-0"}`}
+                className={`absolute inset-0 rounded-nav bg-subtle transition-transform duration-[var(--motion-hover)] ease-out motion-reduce:transition-none ${active ? "scale-100" : "scale-0"}`}
                 aria-hidden
               />
-              <Ic size={24} aria-hidden weight={active ? "fill" : "regular"} className={`relative ${active ? "text-brand-text" : ""}`} />
+              <Ic size={24} aria-hidden weight={active ? "fill" : "regular"} className={`relative ${active ? "text-ink" : ""}`} />
               {t.to === "/unconfigured" && <Badge n={pending} className="absolute -top-1 right-1" />}
             </span>
             {t.label}

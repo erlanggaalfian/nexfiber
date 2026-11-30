@@ -55,7 +55,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
   const elapsedMs = firstStart === null ? 0 : Math.max(0, now - new Date(firstStart).getTime());
 
   if (q.unavailable) {
-    return showIdle ? <p className="text-xs text-secondary">Progres sinkron belum tersedia.</p> : null;
+    return showIdle ? <p className="text-xs text-muted">Progres sinkron belum tersedia.</p> : null;
   }
   if (!q.data) return null;
 
@@ -72,8 +72,13 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
   const tone = s.state === "failed" ? "bg-down" : "bg-brand";
   const elapsed = formatElapsed(elapsedMs);
 
+  /* Pita ringkas Precision Utility: satu baris polos tanpa kotak/border
+     (bukan kartu di dalam baris tabel), teks muted. Garis progres tipis
+     2px: Bar bersama di data.tsx tingginya h-1 (4px, di luar cakupan
+     Tahap 2), jadi dipotong lewat pembungkus overflow-hidden — lebar
+     persen dan tone bg-brand tetap dari Bar. */
   return (
-    <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-subtle bg-surface px-3 py-2 text-xs">
+    <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
       <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-x-3">
         <span className="min-w-0 flex-1 truncate" title={head}>
           <span className={s.state === "failed" ? "text-down" : ""}>
@@ -81,7 +86,9 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
             {onu !== null && <span className="ml-1 font-mono">ONU {nf.format(onu)}</span>}
           </span>
         </span>
-        <Bar pct={pct} tone={tone} className="w-24 shrink-0" />
+        <span className="block h-[2px] w-24 shrink-0 overflow-hidden rounded-full">
+          <Bar pct={pct} tone={tone} className="w-full" />
+        </span>
         <span className="w-[4ch] shrink-0 text-right font-mono tabular-nums">{Math.round(pct)}%</span>
         <span
           className="min-w-[5ch] shrink-0 text-right font-mono tabular-nums text-muted"
