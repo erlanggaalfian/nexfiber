@@ -38,16 +38,19 @@ export function IconTile({
 }
 
 /** Kartu KPI (DESIGN.md §12.2/§15.3, pola SmartOLT §1.3): label uppercase
- *  11px muted, angka text-kpi (30px) bold tabular, tile ikon 44px, baris
- *  bawah konteks 12px. Isi HANYA menyajikan ulang data yang sudah ada.
- *  Bila `to` diisi, seluruh kartu jadi tautan (hover-lift, seperti sel
- *  strip Dashboard sebelumnya); bila tidak, kartu statis tanpa lift.
- *  `changed` = angka berubah di auto-refresh: tint latar bg-sunken sekali,
- *  hilang 2 detik (DESIGN §12.2, dulu di sel strip). */
+ *  11px muted, angka text-[30px] leading-none bold .font-mono-num (audit
+ *  §5A), tile ikon 44px, baris bawah konteks 12px. Isi HANYA menyajikan ulang
+ *  data yang sudah ada. Bila `to` diisi, seluruh kartu jadi tautan
+ *  (hover-lift, seperti sel strip Dashboard sebelumnya); bila tidak, kartu
+ *  statis tanpa lift. `changed` = angka berubah di auto-refresh: tint latar
+ *  bg-sunken sekali, hilang 2 detik (DESIGN §12.2, dulu di sel strip).
+ *  `foot` = baris penuh di bawah konteks (mis. progress bar tipis kartu ONU
+ *  Online, audit §5A). */
 export function KpiCard({
   label,
   value,
   context,
+  foot,
   icon,
   tint = "fiber",
   to,
@@ -57,6 +60,8 @@ export function KpiCard({
   value: ReactNode;
   /** Baris bawah: konteks angka ("dari 4.849", "LOS 21 · DG 9", ...). */
   context?: ReactNode;
+  /** Baris penuh di bawah konteks (mis. progress bar). */
+  foot?: ReactNode;
   icon: ReactNode;
   tint?: KpiTint;
   /** Tautan tujuan bila angka bisa diklik (filter Configured/Unconfigured). */
@@ -69,11 +74,12 @@ export function KpiCard({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-xxs font-semibold uppercase tracking-wider text-muted">{label}</p>
-          <p className="mt-2 text-kpi font-bold text-ink">{value}</p>
+          <p className="mt-2 text-[30px] leading-none font-bold font-mono-num text-ink">{value}</p>
         </div>
         <IconTile icon={icon} tint={tint} size="md" />
       </div>
       {context && <div className="mt-4 flex items-center gap-1.5 text-xs font-medium text-muted">{context}</div>}
+      {foot && <div className="mt-3">{foot}</div>}
     </>
   );
   const cls = `rounded-card border border-line/60 p-5 transition-colors duration-[var(--motion-hover)] ease-out motion-reduce:transition-none ${changed ? "bg-sunken" : "bg-surface"}`;

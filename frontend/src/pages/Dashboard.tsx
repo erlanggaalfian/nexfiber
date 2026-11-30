@@ -15,10 +15,10 @@ const sum = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a +
 
 /** Baris kartu KPI (DESIGN §12.2/§15.3, pola SmartOLT §1.3): 4 KpiCard,
  *  data SAMA dengan strip lama (angka, subline, tautan filter) — hanya
- *  disajikan ulang. Angka dibungkus span tabular-nums (KpiCard sendiri
- *  tidak memakainya). Tint latar 2 detik saat auto-refresh mengubah angka
- *  diteruskan lewat prop `changed` (kunci snapshot: olt/online/notOnline/
- *  unconfigured), sama seperti SignalRow. */
+ *  disajikan ulang. Angka memakai .font-mono-num dari KpiCard (audit §5A).
+ *  Tint latar 2 detik saat auto-refresh mengubah angka diteruskan lewat prop
+ *  `changed` (kunci snapshot: olt/online/notOnline/unconfigured), sama
+ *  seperti SignalCard. */
 function KpiGrid({ d, isManager, changed }: { d: Dash; isManager: boolean; changed: ReadonlySet<string> }) {
   const onu = d.onu_by_status;
   const total = sum(onu);
@@ -29,52 +29,70 @@ function KpiGrid({ d, isManager, changed }: { d: Dash; isManager: boolean; chang
   const notOnline = total - online;
   const notOnlineQuery = ["offline", "los", "dying_gasp", "power_off", "unknown"]
     .map((s) => `status=${s}`).join("&");
-  const value = (n: number) => <span className="tabular-nums">{nf.format(n)}</span>;
+  const onlinePct = total > 0 ? Math.round((online / total) * 100) : 0;
   return (
     // Kartu terpisah (pola KPI dashboard-design), grid 1 kolom HP,
-    // 2 kolom sm, 4 kolom lg.
-    <div className="stagger grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    // 2 kolom sm, 4 kolom lg, gap-4 (audit §5A).
+    <div className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
       {/* olt_by_status dihitung dari OLT aktif saja, sedangkan tabel OLT di bawah
-          menampilkan semua OLT non-terhapus — labelnya dibuat jujur, bukan "Total". */}
-      <KpiCard label="OLT Aktif" value={value(sum(d.olt_by_status))}
-        context={`${nf.format(d.olt_by_status.online ?? 0)} terhubung`}
+          menampilkan semua OLT non-terhapus — labelnya dibuat jujur, bukan "Total".
+          Subteks hijau + dot STATIS (audit §5A: dot live pulse diterjemahkan
+          jadi dot statis, tanpa pulse — tanpa animasi loop, DESIGN §15.3). */}
+      <KpiCard label="OLT Aktif" value={nf.format(sum(d.olt_by_status))}
+        context={<><span className="size-1.5 shrink-0 rounded-full bg-signal-good" aria-hidden /><span className="text-signal-good">{nf.format(d.olt_by_status.online ?? 0)} terhubung</span></>}
         icon={<Broadcast size={20} />} tint="fiber"
         to={isManager ? "/settings/olts" : undefined} changed={changed.has("olt")} />
-      <KpiCard label="ONU Online" value={value(online)} context={`dari ${nf.format(total)}`}
+      {/* Progress bar tipis di bawah (Bar bersama, tone dibalik dari UsageBar:
+          100% = semua ONU online = hijau, lihat OnuRatioBar di bawah). */}
+      <KpiCard label="ONU Online" value={nf.format(online)} context={`dari ${nf.format(total)} · ${onlinePct}%`}
+        foot={<Bar pct={onlinePct} tone="bg-signal-good" className="w-full" />}
         icon={<Globe size={20} />} tint="up" to="/configured?status=online" changed={changed.has("online")} />
-      <KpiCard label="ONU Tidak Online" value={value(notOnline)}
-        context={`LOS ${nf.format(onu.los ?? 0)} · DG ${nf.format(onu.dying_gasp ?? 0)}`}
+      {/* 2 pill badge sejajar (audit §5A): LOS merah lembut, DG amber lembut. */}
+      <KpiCard label="ONU Tidak Online" value={nf.format(notOnline)}
+        context={<>
+          <span className="rounded-full border border-signal-los/30 bg-signal-los/10 px-2 py-0.5 font-mono-num text-signal-los">LOS {nf.format(onu.los ?? 0)}</span>
+          <span className="rounded-full border border-warn/30 bg-warn/10 px-2 py-0.5 font-mono-num text-warn">DG {nf.format(onu.dying_gasp ?? 0)}</span>
+        </>}
         icon={<GlobeX size={20} />} tint="down" to={`/configured?${notOnlineQuery}`} changed={changed.has("notOnline")} />
       {/* Kartu ini TIDAK memakai `to`: tombol tidak boleh bersarang di dalam
           tautan. Tombol Scan (wireframe §12.2) ditaruh di baris konteks
           sebagai tautan ke /unconfigured — tempat Scan ulang yang sebenarnya
-          berada — bukan pemicu job baru (scan butuh satu OLT per panggilan). */}
-      <KpiCard label="Unconfigured" value={value(d.unconfigured)}
+          berada — bukan pemicu job baru (scan butuh satu OLT per panggilan).
+          Aksen peringatan (tint warn + teks warn) hanya bila antrean > 0
+          (audit §5A); bila 0, tint netral + teks muted. */}
+      <KpiCard label="Unconfigured" value={nf.format(d.unconfigured)}
         context={(
-          <Link to="/unconfigured" className={buttonClass("secondary", "sm")}>
-            <MagnifyingGlass size={14} aria-hidden /> Scan baru
-          </Link>
+          <>
+            {d.unconfigured > 0
+              ? <span className="text-warn">menunggu otorisasi</span>
+              : <span>tidak ada antrean</span>}
+            <Link to="/unconfigured" className={buttonClass("secondary", "sm")}>
+              <MagnifyingGlass size={14} aria-hidden /> Scan baru
+            </Link>
+          </>
         )}
-        icon={<MagnifyingGlass size={20} />} tint="warn" changed={changed.has("unconfigured")} />
+        icon={<MagnifyingGlass size={20} />} tint={d.unconfigured > 0 ? "warn" : "idle"} changed={changed.has("unconfigured")} />
     </div>
   );
 }
 
-/** Baris sinyal (PRD 3.4.2 c3, DESIGN §12.2): SATU BARIS, bukan kartu — label
- *  "Kualitas sinyal" + segmen klikabel (label + angka + mini-bar proporsional).
- *  Memakai RX_BUCKETS (sama dengan SignalBar di Configured) supaya label+warna
- *  tak pernah menyimpang. Mini-bar lebar 48px (w-12), sama seperti motif signal
- *  bar §8. Segmen yang berubah di auto-refresh mendapat tint latar 2 detik
- *  (timer di Dashboard, sama seperti kartu KPI). Hit-area segmen 44px (min-h-11);
- *  tampilan bar tetap 48x4px. */
-function SignalRow({ onu_by_signal, changed, hovered, onHover }: {
+/** Kartu Kualitas Sinyal (audit §5A, MENANG atas DESIGN §12.2 untuk bagian
+ *  ini atas keputusan koordinator: bentuk satu baris readout §12.2 diganti
+ *  bentuk kartu audit apa adanya): kartu rounded-2xl p-5, header + pill
+ *  "dari Y ONU", stacked bar 12px, grid 5 kartu kecil yang dapat diklik ke
+ *  /configured?signal=<bucket>. Warna dari RX_BUCKETS (LOS: bg-signal-los,
+ *  token sinyal audit §1.3) supaya label+warna tak pernah menyimpang.
+ *  Sorot silang dipertahankan: hover/fokus satu bucket me-ring bucket itu
+ *  di bar DAN di kartu, bucket lain diredupkan. Segmen yang berubah di
+ *  auto-refresh mendapat tint latar 2 detik (timer di Dashboard, sama
+ *  seperti kartu KPI). */
+function SignalCard({ onu_by_signal, changed, hovered, onHover }: {
   onu_by_signal: Record<string, number>;
   changed: ReadonlySet<string>;
   /** Bucket yang sedang di-hover (null = tidak ada), state milik Dashboard.
-   *  Interaksi silang ala SmartOLT §1.4: segmen yang di-hover diberi ring,
-   *  segmen lain diredupkan. Di Dashboard bar dan kartu breakdown adalah
-   *  segmen yang sama (tidak ada kartu breakdown terpisah), jadi hover satu
-   *  segmen me-ring segmen itu sendiri dan meredupkan sisanya. */
+   *  Interaksi silang ala SmartOLT §1.4: bucket yang di-hover diberi ring,
+   *  bucket lain diredupkan — berlaku silang antara segmen stacked bar dan
+   *  kartu kecil (keduanya segmen yang sama). */
   hovered: string | null;
   onHover: (key: string | null) => void;
 }) {
@@ -83,34 +101,65 @@ function SignalRow({ onu_by_signal, changed, hovered, onHover }: {
   // kunci lain yang mungkin dikirim backend tidak ikut terhitung ganda).
   const total = (onu_by_signal.good ?? 0) + (onu_by_signal.fair ?? 0)
     + (onu_by_signal.weak ?? 0) + (onu_by_signal.critical ?? 0) + los;
-  const seg = (key: string, label: string, color: string, value: number, to: string) => {
-    const pct = total > 0 ? Math.min(value / total, 1) * 100 : 0;
-    return (
-      <Link key={key} to={to} aria-label={`Sinyal ${label}: ${nf.format(value)} ONU`}
-            onMouseEnter={() => onHover(key)} onMouseLeave={() => onHover(null)}
-            onFocus={() => onHover(key)} onBlur={() => onHover(null)}
-            className={`flex min-h-11 items-center gap-2 rounded-md px-2.5 py-1.5 transition duration-200 ease-out motion-reduce:transition-none hover:bg-sunken ${changed.has(key) ? "bg-sunken" : ""} ${hovered === key ? "ring-2 ring-fiber" : hovered ? "opacity-45" : ""}`}>
-        <span className="text-xs text-muted">{label}</span>
-        <span className="font-mono text-sm font-semibold tabular-nums">{nf.format(value)}</span>
-        <span className="flex h-1 w-12 bg-sunken" aria-hidden>
-          <span className={`h-1 transition-[width] duration-300 ease-out motion-reduce:transition-none ${color}`}
-                style={{ width: `${pct}%` }} />
-        </span>
-      </Link>
-    );
-  };
+  // Urutan audit §5A: Critical, Weak, Fair, Good, LOS — sama dengan urutan
+  // RX_BUCKETS + LOS di akhir.
+  const buckets = [
+    ...(Object.entries(RX_BUCKETS) as [RxBucket, (typeof RX_BUCKETS)[RxBucket]][]).map(
+      ([bucket, { label, color }]) => ({
+        key: bucket, label, color,
+        value: onu_by_signal[bucket] ?? 0, to: `/configured?signal=${bucket}`,
+      }),
+    ),
+    { key: "los", label: "LOS", color: "bg-signal-los", value: los, to: "/configured?signal=los" },
+  ];
+  const hoverProps = (key: string) => ({
+    onMouseEnter: () => onHover(key),
+    onMouseLeave: () => onHover(null),
+    onFocus: () => onHover(key),
+    onBlur: () => onHover(null),
+  });
+  // Ring pada segmen bar harus inset (bar overflow-hidden memotong ring luar);
+  // pada kartu kecil ring luar biasa.
+  const dim = (key: string, inset: boolean) =>
+    hovered === key ? `ring-2 ${inset ? "ring-inset" : ""} ring-fiber` : hovered ? "opacity-45" : "";
   return (
-    <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
-      <span className="mr-1 text-xs font-semibold uppercase tracking-wider text-muted">Kualitas sinyal</span>
-      {(Object.entries(RX_BUCKETS) as [RxBucket, (typeof RX_BUCKETS)[RxBucket]][]).map(
-        ([bucket, { label, color }]) => seg(
-          bucket, label, color,
-          onu_by_signal[bucket] ?? 0, `/configured?signal=${bucket}`,
-        ),
-      )}
-      {seg("los", "LOS", "bg-down", los, "/configured?signal=los")}
-      <span className="ml-1 text-xs text-muted">dari {nf.format(total)} ONU</span>
-    </div>
+    <section className="entrance rounded-2xl border border-line/60 bg-surface p-5">
+      <header className="flex items-center justify-between gap-2">
+        <h2 className="text-base font-semibold">Kualitas sinyal</h2>
+        <span className="rounded-full border border-line bg-sunken px-2.5 py-0.5 text-xs text-muted">
+          dari <span className="font-mono-num">{nf.format(total)}</span> ONU
+        </span>
+      </header>
+      {/* Stacked bar 12px (h-3, rounded-full overflow-hidden): satu segmen
+          tautan per bucket. Hanya bucket > 0 yang dirender, supaya tidak ada
+          tautan selebar 0 yang bisa difokuskan keyboard. */}
+      <div className="mt-4 flex h-3 overflow-hidden rounded-full bg-sunken">
+        {buckets.filter((b) => b.value > 0).map((b) => {
+          const pct = total > 0 ? Math.min(b.value / total, 1) * 100 : 0;
+          return (
+            <Link key={b.key} to={b.to} aria-label={`Sinyal ${b.label}: ${nf.format(b.value)} ONU`}
+              {...hoverProps(b.key)}
+              className={`h-3 transition-[width,opacity] duration-300 ease-out motion-reduce:transition-none ${b.color} ${dim(b.key, true)}`}
+              style={{ width: `${pct}%` }} />
+          );
+        })}
+      </div>
+      {/* Grid 5 kartu kecil: dot warna semantik + angka .font-mono-num besar,
+          tiap kartu tautan ke daftar ONU terfilter yang sama dengan segmen bar. */}
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        {buckets.map((b) => (
+          <Link key={b.key} to={b.to} aria-label={`Sinyal ${b.label}: ${nf.format(b.value)} ONU`}
+            {...hoverProps(b.key)}
+            className={`flex flex-col gap-1 rounded-xl border border-line/60 p-3 transition duration-200 ease-out motion-reduce:transition-none hover:border-line-strong ${changed.has(b.key) ? "bg-sunken" : "bg-surface"} ${dim(b.key, false)}`}>
+            <span className="flex items-center gap-1.5 text-xs text-muted">
+              <span className={`size-2 shrink-0 rounded-full ${b.color}`} aria-hidden />
+              {b.label}
+            </span>
+            <span className="font-mono-num text-2xl leading-none font-bold">{nf.format(b.value)}</span>
+          </Link>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -123,7 +172,7 @@ function SignalRow({ onu_by_signal, changed, hovered, onHover }: {
  *  (data.tsx) dengan tone fiber, bukan UsageBar dan bukan bar lokal baru (DRY). */
 function OnuRatioBar({ online, count }: { online: number; count: number }) {
   return (
-    <span className="inline-flex items-center gap-2 font-mono">
+    <span className="inline-flex items-center gap-2 font-mono-num">
       <Bar pct={count > 0 ? (online / count) * 100 : 0} tone="bg-fiber" />
       {online}/{count}
     </span>
@@ -137,7 +186,7 @@ function OnuRatioBar({ online, count }: { online: number; count: number }) {
 function TempPill({ c }: { c: number | null }) {
   if (c == null) return <>—</>;
   return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-line bg-sunken px-2 py-0.5 font-mono text-xs text-muted">
+    <span className="inline-flex items-center gap-1 rounded-full border border-line bg-sunken px-2 py-0.5 font-mono-num text-xs text-muted">
       <Thermometer size={12} aria-hidden />{c.toFixed(0)}°C
     </span>
   );
@@ -164,10 +213,10 @@ function OltTable({ olts }: { olts: OltRow[] }) {
             <span className="min-w-0 truncate font-semibold">{o.name}</span>
             <StatusBadge status={o.status} withLabel />
           </div>
-          <p className="font-mono text-xs text-muted">
+          <p className="font-mono-num text-xs text-muted">
             ONU <OnuRatioBar online={o.onu_online} count={o.onu_count} />
           </p>
-          <p className="font-mono text-xs text-muted">
+          <p className="font-mono-num text-xs text-muted">
             CPU {o.cpu_pct == null ? "—" : `${o.cpu_pct.toFixed(0)}%`} · RAM {o.ram_pct == null ? "—" : `${o.ram_pct.toFixed(0)}%`} · Suhu <TempPill c={o.temperature_c} />
           </p>
         </Link>
@@ -195,9 +244,9 @@ function OltTable({ olts }: { olts: OltRow[] }) {
             <tr key={o.id}>
               <td><Link to={`/olt/${o.id}`} className="block max-w-60 truncate font-semibold hover:underline" title={o.name}>{o.name}</Link></td>
               <td><StatusBadge status={o.status} withLabel /></td>
-              <td><OnuRatioBar online={o.onu_online} count={o.onu_count} /></td>
-              <td className="font-mono text-right">{o.cpu_pct == null ? "—" : `${o.cpu_pct.toFixed(0)}%`}</td>
-              <td className="font-mono text-right">{o.ram_pct == null ? "—" : `${o.ram_pct.toFixed(0)}%`}</td>
+              <td className="text-right"><OnuRatioBar online={o.onu_online} count={o.onu_count} /></td>
+              <td className="font-mono-num text-right">{o.cpu_pct == null ? "—" : `${o.cpu_pct.toFixed(0)}%`}</td>
+              <td className="font-mono-num text-right">{o.ram_pct == null ? "—" : `${o.ram_pct.toFixed(0)}%`}</td>
               <td className="text-right"><TempPill c={o.temperature_c} /></td>
             </tr>
           ))}
@@ -244,10 +293,10 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
               <span className={`size-1.5 shrink-0 ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
               <span className="shrink-0 text-muted">{l.username ?? "sistem"}</span>
               <span className="truncate">{LOG_CATEGORIES.find((c) => c.value === l.category)?.label ?? l.category}</span>
-              {l.onu_serial && <span className="min-w-0 truncate font-mono text-muted">{l.onu_serial}</span>}
+              {l.onu_serial && <span className="min-w-0 truncate font-mono-num text-muted">{l.onu_serial}</span>}
               {l.olt_name && <span className="text-muted">@ {l.olt_name}</span>}
             </span>
-            <span className="shrink-0 font-mono text-xs text-muted">{fmtAgo(l.created_at)}</span>
+            <span className="shrink-0 font-mono-num text-xs text-muted">{fmtAgo(l.created_at)}</span>
           </Link>
         </li>
         );
@@ -256,8 +305,8 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
   );
 }
 
-/** Skeleton berbentuk Dashboard (grid 4 kartu KPI + baris sinyal 5 segmen +
- *  baris tabel), bg-sunken, tanpa shimmer/animasi looping. */
+/** Skeleton berbentuk Dashboard (grid 4 kartu KPI + kartu sinyal + baris
+ *  tabel), bg-sunken, tanpa shimmer/animasi looping. */
 function DashboardSkeleton() {
   return (
     <div className="flex flex-col gap-4" aria-busy>
@@ -271,11 +320,14 @@ function DashboardSkeleton() {
           </div>
         ))}
       </div>
-      <div className="flex flex-wrap items-center gap-x-1 gap-y-1" aria-hidden>
-        <div className="mr-1 h-4 w-24 bg-sunken" />
-        {Array.from({ length: 5 }, (_, i) => (
-          <div key={i} className="h-7 w-28 rounded-md bg-sunken" />
-        ))}
+      <div className="rounded-2xl border border-line/60 bg-surface p-5" aria-hidden>
+        <div className="h-5 w-32 bg-sunken" />
+        <div className="mt-4 h-3 rounded-full bg-sunken" />
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {Array.from({ length: 5 }, (_, i) => (
+            <div key={i} className="h-14 rounded-xl bg-sunken" />
+          ))}
+        </div>
       </div>
       <div className="rounded-card border border-line/60 bg-surface p-3">
         {Array.from({ length: 3 }, (_, i) => (
@@ -310,7 +362,7 @@ export function Dashboard() {
   // lalu dibersihkan (timer, bukan loop). Muat pertama tidak ditandai (prev null).
   const prevRef = useRef<Record<string, number> | null>(null);
   const [changed, setChanged] = useState<ReadonlySet<string>>(new Set());
-  // Bucket sinyal yang sedang di-hover (interaksi silang SignalRow, butir 2).
+  // Bucket sinyal yang sedang di-hover (interaksi silang SignalCard).
   const [signalHover, setSignalHover] = useState<string | null>(null);
   // Ditarik ke variabel supaya teks yang sama tidak ditulis dua kali (DRY):
   // dipakai di baris meta di bawah judul.
@@ -333,15 +385,21 @@ export function Dashboard() {
   }, [q.data]);
   return (
     <>
+      {/* Judul "Dashboard" dirender PageTitle (data.tsx, di luar cakupan §5A):
+          h1 text-xl font-semibold, font-nya Plex Sans via font-sans global
+          (audit §1 minta Poppins→Plex Sans; DESIGN §15.3 mengunci font tetap
+          IBM Plex Sans + Mono). Bobot bold (700) vs semibold (600) hidup di
+          PageTitle dan tidak diubah di sini. Tombol Refresh fiber (audit §5A). */}
       <PageTitle title="Dashboard">
-        <Button onClick={() => q.refetch()} disabled={q.isFetching}>
+        <Button variant="fiber" onClick={() => q.refetch()} disabled={q.isFetching}>
           <ArrowClockwise size={16} /> Refresh
         </Button>
       </PageTitle>
       {/* Baris meta 14px, selalu terlihat di semua lebar di bawah judul
-          (dulu: disembunyikan di <768px di balik judul yang diketuk). */}
+          (dulu: disembunyikan di <768px di balik judul yang diketuk).
+          Kedua waktu memakai .font-mono-num (audit §5A). */}
       <p className="mb-3 text-base text-muted">
-        Diperbarui {updatedLabel} · Poll OLT terakhir {pollLabel}
+        Diperbarui <span className="font-mono-num">{updatedLabel}</span> · Poll OLT terakhir <span className="font-mono-num">{pollLabel}</span>
       </p>
       {q.isPending ? (
         <DashboardSkeleton />
@@ -349,11 +407,11 @@ export function Dashboard() {
         <ErrorState message={`Gagal memuat Dashboard: ${q.error.message}`} onRetry={() => q.refetch()} />
       ) : (
         // Tanpa stagger di parent (sebelumnya stagger bersarang: parent + KpiGrid/
-        // SignalRow, sehingga sel naik dua kali). Stagger hanya di dalam grid,
+        // SignalCard, sehingga sel naik dua kali). Stagger hanya di dalam grid,
         // section memakai entrance biasa seperti TableCard/Panel.
         <div className="flex flex-col gap-3">
           <KpiGrid d={q.data} isManager={isManager} changed={changed} />
-          <SignalRow onu_by_signal={q.data.onu_by_signal} changed={changed} hovered={signalHover} onHover={setSignalHover} />
+          <SignalCard onu_by_signal={q.data.onu_by_signal} changed={changed} hovered={signalHover} onHover={setSignalHover} />
           {oltsGagal.length > 0 && (
             <div role="alert" className="rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-sm">
               <p className="font-semibold text-warn">
