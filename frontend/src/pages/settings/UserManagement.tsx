@@ -1,3 +1,4 @@
+import { Users } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -241,7 +242,7 @@ export function UserManagement() {
 
   return (
     <>
-      <PageTitle title="User Management">
+      <PageTitle title="User Management" icon={<Users size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
 

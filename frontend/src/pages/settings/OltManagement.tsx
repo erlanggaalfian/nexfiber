@@ -1,3 +1,4 @@
+import { HardDrives } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, Fragment, useEffect, useRef } from "react";
@@ -314,7 +315,7 @@ export function OltManagement() {
 
   return (
     <>
-      <PageTitle title="OLT Management">
+      <PageTitle title="OLT Management" icon={<HardDrives size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
 

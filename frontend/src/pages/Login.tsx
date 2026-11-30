@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 import { Button } from "../components/ui/button";
+import { ThemeToggle } from "../components/Layout";
 import { input } from "../components/crud";
 import { api, setToken } from "../lib/api";
 import { login } from "../lib/auth";
@@ -13,10 +14,13 @@ import { shouldAutoFocus } from "../lib/desktopFocus";
    radius lama, sehingga radius sistem bisa menyimpang lagi. Tombol submit
    mengikuti tinggi tombol default, bukan 40px terpisah. */
 
-/** DESIGN 12.1: one card for Login and Setup. */
+/** DESIGN 12.1: one card for Login and Setup. Halaman auth tanpa top bar,
+ *  jadi tombol toggle tema (DESIGN §3/§15.3, D1) ada di sudut kanan atas
+ *  halaman, memakai ThemeToggle yang sama dengan top bar desktop. */
 export function AuthCard({ onSubmit, children }: { onSubmit: (e: FormEvent<HTMLFormElement>) => void; children: ReactNode }) {
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center gap-4 p-4">
+      <ThemeToggle className="fixed right-4 top-4" />
       <p className="flex items-center gap-2 text-lg font-semibold">
         <WaveSine size={20} className="text-fiber" /> Nexfiber
       </p>

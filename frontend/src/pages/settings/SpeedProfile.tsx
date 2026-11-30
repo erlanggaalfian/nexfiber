@@ -3,6 +3,7 @@
  *  Opsi A: satu baris = satu arah. Tab Download/Upload (pola sama dengan Splitter & Zone)
  *  — dua master data terpisah, bukan satu list dengan kolom arah.
  */
+import { Gauge } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -199,7 +200,7 @@ export function SpeedProfile() {
 
   return (
     <>
-      <PageTitle title="Speed Profile">
+      <PageTitle title="Speed Profile" icon={<Gauge size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
 

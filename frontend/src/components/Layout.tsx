@@ -1,4 +1,4 @@
-import { ArrowLeft, CaretDown, Check, Warning, WaveSine } from "@phosphor-icons/react";
+import { ArrowLeft, CaretDown, Check, Monitor, Moon, Sun, Warning, WaveSine } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DropdownMenu, Popover } from "radix-ui";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
@@ -159,9 +159,35 @@ function AvatarMenu() {
   );
 }
 
+const THEME_ICON = { system: Monitor, light: Sun, dark: Moon } as const;
+
+/** DESIGN §3/§15.3 (D1): tombol toggle tema di top bar desktop dan di
+ *  halaman auth (tanpa top bar). Siklus Sistem → Terang → Gelap, memakai
+ *  useTheme() + THEMES yang sama dengan item radio Tema di AvatarMenu.
+ *  Satu komponen bersama (DRY): dipakai DesktopHeader dan AuthCard. */
+export function ThemeToggle({ className = "" }: { className?: string }) {
+  const [theme, setTheme] = useTheme();
+  const idx = THEMES.findIndex(([v]) => v === theme);
+  const [nextValue] = THEMES[(idx + 1) % THEMES.length];
+  const [, label] = THEMES[idx] ?? THEMES[0];
+  const Ic = THEME_ICON[theme];
+  const hint = `Tema: ${label}, klik untuk mengganti`;
+  return (
+    <button
+      type="button"
+      onClick={() => setTheme(nextValue)}
+      className={`flex size-8 items-center justify-center rounded-sm text-muted transition-colors duration-[var(--motion-hover)] hover:bg-sunken hover:text-ink motion-reduce:transition-none ${className}`}
+      aria-label={hint}
+      title={hint}
+    >
+      <Ic size={16} aria-hidden />
+    </button>
+  );
+}
+
 function DesktopHeader({ pending }: { pending: number }) {
   return (
-    <header className="sticky top-0 z-40 hidden h-12 bg-app lg:block">
+    <header className="sticky top-0 z-40 hidden h-16 bg-app lg:block">
       <div className="mx-auto flex h-full max-w-[1440px] items-center gap-4 px-8">
         <Link to="/" className="flex items-center gap-2 text-[15px] font-semibold text-ink">
           <WaveSine size={20} aria-hidden className="text-fiber" /> Nexfiber
@@ -178,6 +204,7 @@ function DesktopHeader({ pending }: { pending: number }) {
         </nav>
         <div className="ml-auto flex items-center gap-2">
           <SystemDot />
+          <ThemeToggle />
           <AvatarMenu />
         </div>
       </div>
@@ -191,7 +218,7 @@ function MobileTopBar({ isTab, title }: { isTab: boolean; title: string }) {
   // Dashboard, bukan navigate(-1) yang tidak ke mana-mana.
   const goBack = () => { window.history.length > 1 ? navigate(-1) : navigate("/"); };
   return (
-    <header className="sticky top-0 z-40 flex h-[calc(3rem+env(safe-area-inset-top))] items-center gap-2 bg-app px-3 pt-[env(safe-area-inset-top)] lg:hidden">
+    <header className="sticky top-0 z-40 flex h-[calc(4rem+env(safe-area-inset-top))] items-center gap-2 bg-app px-3 pt-[env(safe-area-inset-top)] lg:hidden">
       {!isTab && (
         <button onClick={goBack} className="-ml-1 flex size-12 items-center justify-center rounded-sm transition-colors duration-[var(--motion-hover)] hover:bg-sunken motion-reduce:transition-none" aria-label="Kembali">
           <ArrowLeft size={20} />
@@ -264,7 +291,7 @@ export function Layout() {
       {/* Lembar halaman (framed-sheet, Tahap 2): satu-satunya wadah tingkat halaman.
           Desktop: lembar putih inset 8px (p-2 pembungkus) radius 16px tanpa shadow
           di atas ground tinted; isi padding 24px. Mobile (<1024px): frame hilang,
-          lembar jadi layar (tanpa inset/radius), top bar 48px di atas ground. */}
+          lembar jadi layar (tanpa inset/radius), top bar 64px di atas ground. */}
       <div className="mx-auto max-w-[1440px] lg:p-2">
         <main id="konten" className={`bg-surface p-6 lg:rounded-sheet ${isTab ? "pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-6" : "pb-[calc(1.5rem+env(safe-area-inset-bottom))] lg:pb-6"}`}>
           <Outlet />

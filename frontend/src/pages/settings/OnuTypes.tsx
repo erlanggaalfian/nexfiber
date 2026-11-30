@@ -1,4 +1,5 @@
 /** Settings -> ONU Types (PRD 3.4.10). Katalog global: Superadmin kelola, peran lain baca saja. */
+import { Cpu } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -136,7 +137,7 @@ export function OnuTypes() {
 
   return (
     <>
-      <PageTitle title="ONU Types">
+      <PageTitle title="ONU Types" icon={<Cpu size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
 

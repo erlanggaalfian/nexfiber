@@ -1,3 +1,4 @@
+import { ChartLine } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Confirm, Field, input } from "../../components/crud";
@@ -242,7 +243,7 @@ export function GraphData() {
 
   return (
     <>
-      <PageTitle title="Graph Data" />
+      <PageTitle title="Graph Data" icon={<ChartLine size={16} aria-hidden />} />
       {stats.isPending || retention.isPending || olts.isPending ? (
         <Skeleton text="Memuat data graph…" rows={6} />
       ) : failed || !retention.data ? (

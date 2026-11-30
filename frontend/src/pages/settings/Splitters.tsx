@@ -1,6 +1,7 @@
 /** Settings -> Splitters & Zone (PRD 3.4.11, DESIGN 12.8: dua tab di bawah judul).
  *  Keduanya milik Admin (owner scope dicek backend); User hanya melihat.
  */
+import { TreeStructure } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -441,7 +442,7 @@ export function Splitters() {
 
   return (
     <>
-      <PageTitle title="Splitters & Zone">
+      <PageTitle title="Splitters & Zone" icon={<TreeStructure size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
 

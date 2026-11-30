@@ -830,9 +830,10 @@ export function OltDetail() {
 
       {/* z-20 di bawah header aplikasi z-40. thead tabel sudah tidak sticky
           (putusan user 2026-10-29), jadi bar tab ini tidak mungkin bersaing
-          offset dengan header tabel. top-12 = header aplikasi 48px (Tahap 5);
-          bg-surface penuh supaya konten yang lewat di bawah tidak tembus. */}
-      <div className="sticky top-12 z-20 mb-3 flex gap-1 overflow-x-auto border-b bg-surface" role="tablist">
+          offset dengan header tabel. top-16 = header aplikasi 64px (D5 revisi
+          2026-11-30); bg-surface penuh supaya konten yang lewat di bawah
+          tidak tembus. */}
+      <div className="sticky top-16 z-20 mb-3 flex gap-1 overflow-x-auto border-b bg-surface" role="tablist">
         {tabs.map((t) => (
           <button
             key={t}
