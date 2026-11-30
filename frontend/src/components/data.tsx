@@ -1,6 +1,7 @@
 import { Globe, GlobeX, LinkBreak, Plug, Power, Prohibit, Question, Warning } from "@phosphor-icons/react";
 import type { Icon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
+import { IconTile } from "./ui/KpiCard";
 import { Button } from "./ui/button";
 
 /** Satu-satunya peta status -> ikon/warna/label untuk seluruh aplikasi (AGENTS "DRY").
@@ -116,10 +117,13 @@ export function Panel({ title, action, children, className = "" }: { title?: Rea
 }
 
 /** DESIGN 11 title row. On mobile the top bar already shows the title, so h1 is visually hidden there. */
-export function PageTitle({ title, children }: { title: string; children?: ReactNode }) {
+export function PageTitle({ title, icon, children }: { title: string; icon?: ReactNode; children?: ReactNode }) {
   return (
     <div className="mb-3 flex min-h-12 flex-wrap items-center justify-between gap-2 max-lg:mb-0 max-lg:min-h-0">
-      <h1 className="text-xl font-semibold max-lg:sr-only">{title}</h1>
+      <div className="flex min-w-0 items-center gap-2.5">
+        {icon && <span className="max-lg:hidden"><IconTile icon={icon} size="sm" /></span>}
+        <h1 className="text-xl font-semibold max-lg:sr-only">{title}</h1>
+      </div>
       {children && <div className="flex items-center gap-2 max-lg:ml-auto">{children}</div>}
     </div>
   );
