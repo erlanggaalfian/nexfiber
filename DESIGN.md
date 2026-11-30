@@ -522,7 +522,7 @@ Status: Offline ✕   Zone: [nama] ✕                                          
 │ ☐  ● Online     …                [SN]      [OLT] · 1/2/3:7   100   …         …      ▮ -22.1   -24.0  │
 └───────────────────────────────────────────────────────────────────────────────────────────────┘
 3 dipilih   [Reboot] [Ubah speed] [Pindah zone]                     ← bar aksi massal muncul di bawah, sticky
-1–50 dari 4.849                                   « ‹ 1 2 3 › »    Tampilkan [50 ▾]
+1–50 dari 4.849                                   « ‹ 1 2 3 4 5 › »    Tampilkan [50 ▾]
 ```
 - Filter multi-pilih berbentuk tombol dropdown kecil sebaris; dropdown berisi checkbox + kotak cari. Tombol berubah jadi `Status · 2` saat aktif. Filter langsung diterapkan (tanpa tombol Terapkan) dan tersimpan di URL.
 - Select-all ada di header kolom pertama, bukan di bawah tabel; di desktop, filter di luar OLT/Status disembunyikan di balik satu disclosure "Filter lainnya"; chips + Reset tetap menjadi catatan filter aktif. Saat dibuka, ketujuh filter lanjutan berkumpul dalam satu panel berbingkai tipis berjudul kecil "Filter lainnya".
@@ -530,7 +530,7 @@ Status: Offline ✕   Zone: [nama] ✕                                          
 - Kartu mobile baris 3 = SignalBar + "Terlihat {waktu}" (Zone pindah ke halaman detail).
 - Mobile: cari penuh lebar + tombol **Filter** (bottom sheet berisi semua filter); daftar kartu §12.9.
 - Bar aksi massal memakai `shadow-overlay` (bukan `shadow-modal`, yang hanya untuk dialog). Tombol **Hapus** dipisah visual ke ujung kanan bar, terpisah dari Reboot, Resync config, Nonaktifkan, dan Batal pilih.
-- Penanda arah pagination memakai panah `←` `→`, satu keluarga dengan penanda urut `↑` di judul kolom "Serial number".
+- Pagination memakai komponen bersama `Pagination` (`components/ui/Pagination`): jendela geser 5 nomor — `« ‹ 1 2 3 4 5 › »`, halaman aktif solid fiber, nomor lain quiet, panah secondary; di bawah 768px dua baris (panah di atas, nomor di bawah). Berlaku sama di Logs dan tab ONU OltDetail; jangan tulis pager inline lagi.
 - Nota hasil job bulk tampil sebagai baris status sendiri: kotak `rounded-md` + teks semibold, `role="status"`, bernada warn bila ada job yang gagal.
 
 ### 12.6 Detail ONU `/onu/:id`

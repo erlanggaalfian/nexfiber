@@ -19,6 +19,7 @@ import {
   Bar, Empty, ErrorState, Panel, PageTitle, SignalBar, Skeleton, StatusBadge, fmtDateTime, nf,
 } from "../components/data";
 import { Button } from "../components/ui/button";
+import { Pagination } from "../components/ui/Pagination";
 import {
   api, qs, type OltDetail as Detail, type OltInterface, type OnuRow, type Page, type Vlan,
 } from "../lib/api";
@@ -774,15 +775,7 @@ function DaftarOnu({ oltId }: { oltId: number }) {
           Menampilkan {from}–{to} dari {total} ONU
           {total > 200 ? " — daftar ini dipaginasi, halaman lain bisa dibuka." : ""}
         </p>
-        <div className="flex gap-2">
-          <Button size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-            Sebelumnya
-          </Button>
-          <span className="text-xs text-muted self-center">{page} / {pages}</span>
-          <Button size="sm" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>
-            Selanjutnya
-          </Button>
-        </div>
+        <Pagination page={page} pages={pages} onPage={(p) => setPage(p)} />
       </div>
     </>
   );

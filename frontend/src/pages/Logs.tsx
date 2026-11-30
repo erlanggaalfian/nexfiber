@@ -9,6 +9,7 @@ import { MobileCard, TableCard, filterInput } from "../components/crud";
 import { ModalShell } from "../components/onu/modals/ModalShell";
 import { PageTitle, fmtAgo, fmtDateTime, nf } from "../components/data";
 import { Button } from "../components/ui/button";
+import { Pagination } from "../components/ui/Pagination";
 import { MobileFilterHead } from "../components/ui/MobileFilterHead";
 import { actionTitle } from "../lib/actionTitles";
 import { api, qs, type LogPage, type LogRow, type Olt, type User } from "../lib/api";
@@ -267,13 +268,7 @@ export function Logs() {
 
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-muted">
         <span>{total === 0 ? "0" : `${(page - 1) * size + 1}–${Math.min(page * size, total)}`} dari {nf.format(total)}</span>
-        <div className="flex items-center gap-2">
-          <Button size="sm" disabled={page <= 1} onClick={() => patch({ page: 1 })}>«</Button>
-          <Button size="sm" disabled={page <= 1} onClick={() => patch({ page: page - 1 })}>‹</Button>
-          <span className="font-mono">{page} / {pages}</span>
-          <Button size="sm" disabled={page >= pages} onClick={() => patch({ page: page + 1 })}>›</Button>
-          <Button size="sm" disabled={page >= pages} onClick={() => patch({ page: pages })}>»</Button>
-        </div>
+        <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p })} />
       </div>
 
       {detail && <Detail log={detail} onClose={() => setDetail(null)} />}

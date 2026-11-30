@@ -16,6 +16,7 @@ import {
 } from "../components/crud";
 import { PageTitle, RX_BUCKETS, SignalBar, StatusBadge, fmtAgo, nf } from "../components/data";
 import { Button } from "../components/ui/button";
+import { Pagination } from "../components/ui/Pagination";
 import { MobileFilterHead } from "../components/ui/MobileFilterHead";
 import {
   api, download, qsMulti,
@@ -472,9 +473,7 @@ export function Configured() {
           {total === 0 ? "0" : `${(page - 1) * size + 1}–${Math.min(page * size, total)}`} dari {nf.format(total)}
         </span>
         <div className="flex items-center gap-2">
-          <Button size="sm" disabled={page <= 1} onClick={() => patch({ page: page - 1 }, false)}>← Sebelumnya</Button>
-          <span className="font-mono">{page} / {pages}</span>
-          <Button size="sm" disabled={page >= pages} onClick={() => patch({ page: page + 1 }, false)}>Berikutnya →</Button>
+          <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p }, false)} />
           <select aria-label="Jumlah per halaman" className={filterInput} value={size}
                   onChange={(e) => patch({ size: e.target.value })}>
             {SIZES.map((s) => <option key={s} value={s}>{s}</option>)}
