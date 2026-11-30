@@ -283,7 +283,7 @@ Balok lebar 48px tinggi 4px, radius 0, terbagi jadi segmen terisi sesuai bucket 
 
 ### Panel
 
-`Panel` = header sub-panel (uppercase text-xs muted); `Block`/`Section` = header section halaman (text-lg semibold ink, Tahap 5). Keduanya sengaja berbeda level, jangan disatukan. `Panel` default padding `p-6` (24px, Tahap 2).
+`Panel` = header sub-panel (uppercase text-xs muted); `Block`/`Section` = header section halaman (text-lg semibold ink, Tahap 5). Keduanya sengaja berbeda level, jangan disatukan. `Panel` default padding `p-6` (24px, Tahap 2). Pola SmartOLT (Tahap 4, 2026-11-30): `SectionHead` (`components/ui/KpiCard`) = header section dengan tile ikon 32px + judul text-lg semibold + konten kanan opsional; dipakai Block, Section kartu OnuDetail, seksi Dashboard, dan kepala tab OltDetail. `KpiCard` = kartu KPI radius 16px: label uppercase 11px, angka 30px bold tabular, tile ikon 44px, baris konteks 12px; seluruh kartu jadi link bila punya tujuan (`to`). `IconTile` = tile ikon 44px/32px dengan tint fiber/up/down/warn/idle. `PageTitle` boleh membawa `icon` (tile 32px, tersembunyi di mobile seperti h1).
 
 ### Tabel
 
@@ -452,27 +452,27 @@ Kartu 360px di tengah layar, latar `--bg-app`. Tanpa ilustrasi, tanpa tagline, t
 ```
 Dashboard                                                         Diperbarui 14:02  [↻ Refresh]
 ┌──────────────┬──────────────┬──────────────┬──────────────────────┐
-│ Total OLT    │ ONU Online   │ ONU Offline  │ Unconfigured         │  ← satu strip, 4 sel, dipisah garis 1px
-│ 12           │ 4.812        │ 37           │ 3   [Scan baru]      │     angka text-metric mono
+│ ▣ OLT Aktif  │ ▣ ONU Online │ ▣ ONU Tidak  │ ▣ Unconfigured       │  ← 4 kartu KPI terpisah, radius 16px
+│ 12           │ 4.812        │ Online 37    │ 3   [Scan baru]      │     angka 30px bold tabular
 │ 11 terhubung │ dari 4.849   │ LOS 21 · DG 9│                      │
 └──────────────┴──────────────┴──────────────┴──────────────────────┘
-Kualitas sinyal   Critical 14 ▮  Weak 52 ▮  Fair 310 ▮  Good 4.436 ▮       ← satu baris, bukan kartu
-┌ OLT ─────────────────────────────────────────────────────────────────────────────────┐
+Kualitas sinyal   Critical 14 ▮  Weak 52 ▮  Fair 310 ▮  Good 4.436 ▮       ← satu baris, bukan kartu; hover segmen sorot silang
+┌ ▣ OLT ─────────────────────────────────────────────────────────────────────────────┐
 │ Nama OLT   IP          SNMP        ONU on/total   CPU   RAM   Suhu   Aksi            │
 │ …          …           ● Up 14:01  412/420        12%   41%   44°C   Monitor         │
 └──────────────────────────────────────────────────────────────────────────────────────┘
-┌ Aktivitas terakhir ───────────────────────────────────────────── Lihat semua ┐
-│ 14:01  [user]  Otorisasi  [SN]  [OLT] · 1/2/3:7   Sukses                     │
-└──────────────────────────────────────────────────────────────────────────────┘
+┌ ▣ Aktivitas terakhir ───────────────────────────────────────────── Lihat semua ┐
+│ 14:01  ▣ Otorisasi  [SN]  [OLT] · 1/2/3:7   Sukses                     │
+└──────────────────────────────────────────────────────────────────────────────────────┘
 ```
-- Angka di strip & baris sinyal bisa diklik = buka Configured/Unconfigured terfilter.
+- Angka di kartu KPI & baris sinyal bisa diklik = buka Configured/Unconfigured terfilter (seluruh kartu KPI yang punya tujuan menjadi link; kartu Unconfigured tanpa tautan, tombol Scan baru di baris konteksnya membuka Unconfigured).
 - Sparkline ONU online 24 jam per OLT ditunda (PRD §3.4.2).
 - Contoh angka di wireframe hanya ilustrasi ukuran; build memakai data nyata atau sel kosong.
-- Mobile: strip jadi grid 2×2, baris sinyal jadi 2×2, tabel OLT jadi kartu (Nama, SNMP, ONU on/total), aktivitas 5 baris.
-- **Motion (§2.1)**: keempat sel strip muncul dengan `motion-entrance` + `motion-stagger` (urutan kiri→kanan, total ≤250ms) hanya saat halaman pertama dimuat, bukan tiap auto-refresh. Setiap sel `shadow-hover-lift` saat `:hover`/`:focus-visible`. Saat auto-refresh (60s) mengubah angka, sel yang berubah mendapat tint latar (`bg-sunken`) sekali, hilang 2s, bukan animasi angka berganti (hindari layout thrash).
-- **Triase**: sel urgent di strip/sinyal memakai garis atas 2px token status; sel netral tidak memakai aksen. Tint latar dan dot pada sel urgent dihapus Tahap 3 (satu penanda saja). Baris "Kualitas sinyal" adalah satu baris readout (bukan kartu): label + segmen klikabel berisi label, angka mono, dan mini-bar proporsional berwarna bucket; segmen yang berubah di auto-refresh ditandai tint latar (`bg-sunken`) 2 detik. Tiap sel sinyal memakai subline "dari {total}".
-- **Tabel OLT**: baris bisa diklik penuh ke Detail OLT; kolom ONU memakai bar 48×4 seperti UsageBar; urutan: OLT tidak online dulu, lalu rasio ONU online terendah. Kartu mobile OLT memakai pola `MobileCard` (press) dan jadi link penuh, tetap 3 baris.
-- **Header**: Aktivitas memakai "Lihat semua" ke Logs; baris judul menampilkan waktu poll OLT terakhir (`last_poll_at`), bukan hanya waktu refresh halaman.
+- Mobile: kartu KPI grid 1 kolom (2 kolom ≥sm, 4 kolom ≥lg), baris sinyal jadi 2×2, tabel OLT jadi kartu (Nama, SNMP, ONU on/total), aktivitas 5 baris.
+- **Motion (§2.1)**: keempat kartu KPI muncul dengan `motion-entrance` + `motion-stagger` (urutan kiri→kanan, total ≤250ms) hanya saat halaman pertama dimuat, bukan tiap auto-refresh. Setiap kartu `shadow-hover-lift` saat `:hover`/`:focus-visible`. Saat auto-refresh (60s) mengubah angka, kartu yang berubah mendapat tint latar (`bg-sunken`) sekali, hilang 2s, bukan animasi angka berganti (hindari layout thrash).
+- **Triase**: sel urgent di kartu KPI/sinyal memakai garis atas 2px token status; sel netral tidak memakai aksen. Tint latar dan dot pada sel urgent dihapus Tahap 3 (satu penanda saja). Baris "Kualitas sinyal" adalah satu baris readout (bukan kartu): label + segmen klikabel berisi label, angka mono, dan mini-bar proporsional berwarna bucket; hover/fokus segmen memberi ring-2 fiber pada segmen itu dan meredupkan segmen lain (opacity-45, 200ms); segmen yang berubah di auto-refresh ditandai tint latar (`bg-sunken`) 2 detik. Tiap sel sinyal memakai subline "dari {total}".
+- **Tabel OLT**: baris bisa diklik penuh ke Detail OLT; kolom ONU memakai bar 48×4 seperti UsageBar; urutan: OLT tidak online dulu, lalu rasio ONU online terendah. Kartu mobile OLT memakai pola `MobileCard` (press) dan jadi link penuh, tetap 3 baris. Judul seksi memakai `SectionHead` (tile Broadcast); kolom Suhu memakai pill netral tanpa warna (tidak ada ambang suhu di kode/backend/DESIGN/PRD).
+- **Header**: Aktivitas memakai "Lihat semua" ke Logs; baris judul menampilkan waktu poll OLT terakhir (`last_poll_at`), bukan hanya waktu refresh halaman. Tiap baris aktivitas memakai tile ikon 32px per kategori (otorisasi, reboot, layanan, hapus, OLT, user, login); judul seksi memakai `SectionHead` (tile Clock).
 
 ### 12.3 Unconfigured `/unconfigured`
 
@@ -560,6 +560,7 @@ Status | Running config | Info software | Speed | Mode | Ethernet | WiFi · Sege
 - Kartu Rx memakai `text-metric` (bukan ukuran di luar token) dan segmen signal bar di bawah angka; grafik Rx memberi label garis ambang di gutter/keterangan dan menampilkan nilai terakhir + waktunya; grafik LIVE memakai sumbu waktu nyata, frame seperti grafik histori, dan memutus garis bila gap > 2× interval poll; pita status memakai `radius-sm`, merah dipecah (LOS/dying-gasp = down, offline/lainnya = warn) dan menampilkan downtime terpanjang + waktunya; field yang belum terbaca ditulis sekali per section ("—" per baris), bukan per baris.
 - Mobile: header jadi dua baris (nama + status; SN · port), kolom bertumpuk (Sinyal → Pelanggan → Perangkat), tab jadi scroll horizontal, Aksi jadi tombol penuh lebar sticky di bawah yang membuka bottom sheet. Bar sticky mobile hanya berisi aksi rutin Reboot dan Resync config + anchor "Semua aksi"; aksi destruktif tidak pernah di bar sticky.
 - Tahap 5 (2026-11-29, redesign simple-modern): navigasi jangkar 11 section di atas halaman (Status, Identitas, Jaringan, Diagnostik, Trafik, Sinyal, Profil, Port, WiFi, Layanan, Aksi), link ke `#id` section yang sama, bukan sticky, tiap section `scroll-mt-16` supaya judul tidak tertutup header 64px. Judul section `text-lg font-semibold text-ink`; padding section/kartu 24px; judul kartu kecil (Panel) tetap uppercase mikro. Label Indonesia: tombol "Status" (dulu "Get status"), toggle "LIVE", baris "Kecepatan upload". Sumbu Y RxChart dilonggarkan (padding 2,5 dBm) supaya nilai min/maks legenda tidak terpotong; label sumbu grafik 11px. Tombol Reboot dan Resync config memakai varian `primary` (amber, aksi berbahaya resolusi #1). Pensil edit selalu terlihat redup (opacity 60%). Baris Sektor disembunyikan (nilainya selalu None, keputusan #8). Class `shadow-xs` no-op dibersihkan dari halaman ini.
+- Tahap 4 SmartOLT (2026-11-30): header Block dan Section kartu memakai `SectionHead` (tile ikon 32px); header Trafik memakai `SectionHead` dengan rentang di kanan; Diagnostik tetap h2 literal (subjudul di kolom 140px kiri, lihat §13); header modal aksi ONU memakai tile ikon 32px + subjudul identitas bila modal sudah menampilkan identitas itu.
 
 ### 12.7 Detail OLT `/olt/:id`
 
@@ -638,6 +639,8 @@ Sejak bahasa tabel berbasis pembatas 2026-10-29 (§8): bukan lagi kartu berkotak
 | Shortcut | `⌘K/Ctrl+K` cari global · `/` cari halaman · `j/k` pindah baris · `Enter` buka · `Esc` tutup |
 
 **Tahap 6 (2026-11-29, redesign simple-modern), pola modal ONU:** `autoFocus` hanya di desktop, lewat satu helper `lib/desktopFocus.ts` (`matchMedia` lebar ≥1024px + pointer presisi), dipakai `Select`/`Radios`/`VlanMulti` di `ModalShell` serta `ConfirmActionModal` dan `AuthorizeOnu`; judul aksi Indonesia satu sumber di `lib/actionTitles.ts` (dipakai dialog detail Log dan dialog status job "Job {label} #{id}", kind tak dikenal tetap mentah); dialog "Segera" memakai "Mode ONU (Segera)" / "IPTV (Segera)" tanpa em dash; judul resync "Sinkron ulang konfigurasi"; "Nonaktifkan VoIP" memakai `primary` amber seperti Disable; "Hapus setelan WiFi" memakai varian `danger` (border) supaya hanya "Simpan" yang solid di footer; body konfirmasi memakai `text-ink`, isyarat bahaya dibawa tombol saja; "SN saat ini" tampil sebagai teks mono statis; dialog lebar (`wide`) 760px; teks detail job 13px `text-ink`; error MoveModal berisi tombol "Coba lagi" (refetch daftar PON); teks kegagalan `OltSyncProgress` yang di-truncate memakai atribut `title` berisi pesan penuh, dan baris progres memakai padding horizontal `px-6` seperti sel tabel; waktu relatif ditulis "5 mnt" / "2 jam" / "3 h".
+
+**Tahap 4 SmartOLT (2026-11-30), pola header modal & section:** `ModalFrame`/`ModalShell`/`DrawerShell` menerima prop opsional `icon` + `subtitle`; bila salah satu diisi, header memakai tile ikon 32px + judul text-lg + subjudul 12px muted; bila keduanya kosong, header lama dipertahankan. `ConfirmShell` tidak memakai pola ini. Ikon Phosphor 16px di tile tint fiber. Subtitle hanya identitas yang memang sudah ditampilkan modal itu (SN mono di replace-sn, PON slot/port di move); jangan mengarang identitas baru. `SectionHead` = tile ikon 32px + judul text-lg + konten kanan opsional; dipakai semua kepala section utama. Pengecualian: header Diagnostik OnuDetail tetap h2 literal karena subjudulnya berada di kolom 140px kiri, bukan di bawah judul.
 
 ## 14. Checklist sebelum halaman dianggap selesai
 
