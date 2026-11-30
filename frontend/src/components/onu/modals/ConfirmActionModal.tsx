@@ -4,7 +4,7 @@
  *  Peringatan satu baris (selera pemilik: tanpa paragraf panjang) + Batal/Ya. Dua aksi tak
  *  bisa dibatalkan — Delete dan Restore to factory defaults — WAJIB mengetik serial number
  *  lebih dulu; tombolnya mati sampai teksnya cocok persis. */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { ActionKind } from "../../../lib/onuActions";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
 import { ModalShell, field } from "./ModalShell";
@@ -42,7 +42,7 @@ const TEXT: Record<ConfirmKind, { title: string; body: string; action: string; d
 const NEEDS_TYPED: ConfirmKind[] = ["delete", "restore-factory"];
 
 export function ConfirmActionModal(
-  { kind, serial, supported, note, busy, error, onClose, onConfirm }:
+  { kind, serial, supported, note, busy, error, onClose, onConfirm, icon }:
   {
     kind: ConfirmKind;
     serial: string;
@@ -50,6 +50,7 @@ export function ConfirmActionModal(
     note?: string | null;
     busy?: boolean;
     error?: string | null;
+    icon?: ReactNode;
     onClose: () => void;
     onConfirm: (kind: ActionKind) => void;
   },
@@ -59,7 +60,7 @@ export function ConfirmActionModal(
   const [typed, setTyped] = useState("");
   const ok = !needsTyped || typed === serial;
   return (
-    <ModalShell title={t.title} action={t.action} danger={t.danger} warn={t.warn} dirty={typed !== ""}
+    <ModalShell title={t.title} icon={icon} action={t.action} danger={t.danger} warn={t.warn} dirty={typed !== ""}
                 supported={supported} note={note}
                 busy={busy} error={error} disabled={!ok} onClose={onClose}
                 onSubmit={() => ok && onConfirm(kind)}>

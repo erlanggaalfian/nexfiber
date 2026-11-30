@@ -46,7 +46,7 @@
  */
 import {
   ArrowDown, ArrowSquareOut, ArrowUp, CaretDown, Eye, EyeSlash, Gear, Pencil,
-  PlusCircle,
+  PlusCircle, Tag,
 } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
@@ -68,6 +68,7 @@ import {
   ChartSkeleton, ErrorState, Skeleton, StatusBadge, fmtDateTime, nf, rxBucket, RX_BUCKETS,
 } from "../components/data";
 import { Button } from "../components/ui/button";
+import { SectionHead } from "../components/ui/KpiCard";
 import {
   api, ApiError, qs, type OnuDetail as Detail, type OnuLog, type OnuType, type SignalPoint,
   type TrafficHistoryPoint, type Vlan,
@@ -179,9 +180,7 @@ function Section(
     return (
       <section id={id} className={`entrance scroll-mt-16 rounded-lg border border-line bg-surface p-6 ${className}`}>
         <div className="mb-3 flex items-center justify-between gap-2 border-b border-line pb-2.5">
-          <h2 className="flex items-center gap-2 text-lg font-semibold text-ink">
-            <TitleIcon title={label} />{label}
-          </h2>
+          <SectionHead icon={<TitleIcon title={label} />} title={label} />
           {action ?? (note ? <span className="font-mono text-xs text-muted">{note}</span> : null)}
         </div>
         {children}
@@ -212,9 +211,7 @@ function Block(
   return (
     <section id={id} className={`entrance scroll-mt-16 rounded-lg border border-line bg-surface p-6 ${className}`}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
-        <h2 className="flex items-center gap-2 text-lg font-semibold text-ink">
-          <TitleIcon title={title} />{title}
-        </h2>
+        <SectionHead icon={<TitleIcon title={title} />} title={title} />
         {action}
       </div>
       {children}
@@ -1129,7 +1126,7 @@ function PrimaryVlanModal({ serial, oltId, currentVlanId, onClose, onDone }: {
   const rows = (vlans.data ?? []).filter((v) => v.olt_id === oltId || v.olt_id == null);
   if (jobId !== null) {
     return (
-      <ModalShell title={`Job ubah VLAN primer #${jobId}`}
+      <ModalShell title={`Job ubah VLAN primer #${jobId}`} icon={<Tag size={16} aria-hidden />}
                   onClose={() => { onDone(`Job ubah VLAN primer #${jobId} dibuat.`); onClose(); }}
                   closeLabel="Tutup">
         <JobTrace jobId={jobId} />
@@ -1137,7 +1134,7 @@ function PrimaryVlanModal({ serial, oltId, currentVlanId, onClose, onDone }: {
     );
   }
   return (
-    <ModalShell title="Ubah VLAN primer" onClose={onClose} action="Simpan"
+    <ModalShell title="Ubah VLAN primer" icon={<Tag size={16} aria-hidden />} onClose={onClose} action="Simpan"
                 busy={save.isPending} error={save.error?.message ?? null}
                 disabled={!selected || Number(selected) === currentVlanId}
                 onSubmit={() => save.mutate()}>
@@ -1441,7 +1438,7 @@ export function OnuDetail() {
 
       {/* Navigasi jangkar (keputusan #7, Tahap 5): 11 section halaman, tanpa menambah
           konten. BUKAN sticky. scroll-mt-16 di tiap section supaya judul tidak
-          tertutup header aplikasi 48px saat jangkar dilompat. */}
+          tertutup header aplikasi 64px saat jangkar dilompat. */}
       <nav aria-label="Bagian halaman" className="entrance flex flex-wrap gap-x-3 gap-y-1 rounded-lg border border-line/60 bg-surface px-3 py-2">
         {ANCHORS.map((a) => (
           <a key={a.id} href={`#${a.id}`} className="text-sm text-fiber hover:underline">{a.label}</a>
@@ -1766,8 +1763,8 @@ export function OnuDetail() {
           histori/sinyal yang ada; grafik hanya menggambar sampel yang benar-benar tersimpan. */}
       <section id="trafik" className="entrance scroll-mt-16 rounded-lg border border-line bg-surface p-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
-          <h2 className="flex items-center gap-2 text-lg font-semibold text-ink"><TitleIcon title="Trafik & Histori Sinyal" />Trafik & Histori Sinyal</h2>
-          <span className="font-mono text-xs text-muted">Trafik {RANGE_TITLE[range]} · Sinyal {RANGE_TITLE[srange]}</span>
+          <SectionHead icon={<TitleIcon title="Trafik & Histori Sinyal" />} title="Trafik & Histori Sinyal"
+            right={<span className="font-mono text-xs text-muted">Trafik {RANGE_TITLE[range]} · Sinyal {RANGE_TITLE[srange]}</span>} />
         </div>
         <div className="stagger grid gap-3 lg:grid-cols-2">
           <ChartCard title={`Trafik ${RANGE_TITLE[range]}`}

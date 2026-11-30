@@ -99,10 +99,11 @@ check("urutan blok mengikuti mock: Status Perangkat full-width dulu, Identitas |
     'title="Identitas"',
     'label="OLT"',
     'title="Jaringan & Layanan"',
-    // Diagnostik / Trafik & Histori Sinyal kini section gaya mock pemilik dengan <h2>
-    // literal (judul + sub / kolom rentang), bukan <Section label>; blok lain tetap <Section>.
+    // Diagnostik tetap <h2> literal gaya mock pemilik (judul + sub di kolom 140px kiri,
+    // bukan SectionHead yang tak punya subjudul); Trafik & Histori Sinyal memakai
+    // SectionHead (rentang di kanan lewat prop `right`).
     '>Diagnostik</h2>',
-    '>Trafik & Histori Sinyal</h2>',
+    'title="Trafik & Histori Sinyal"',
     'label="Profil Kecepatan"',
     'label="Port Ethernet"',
     'label="WiFi (WLAN)"',
@@ -389,7 +390,7 @@ check("panel LIVE hanya dirender saat LIVE aktif, Pps/Avg size '—' tanpa count
   const i = page.indexOf('<CardHead title="LIVE traffic"');
   assert.notEqual(i, -1, "panel LIVE hilang");
   assert.ok(page.slice(i - 400, i).includes("{live && ("), "panel LIVE tanpa penjaga `live`");
-  assert.ok(i < page.indexOf(">Trafik & Histori Sinyal</h2>"), "panel harus sebelum kartu trafik");
+  assert.ok(i < page.indexOf('title="Trafik & Histori Sinyal"'), "panel harus sebelum kartu trafik");
   // Upload = out_octets (keluar dari ONU), download = in_octets — kontrak backend.
   assert.ok(page.includes('label="Kecepatan upload"') && page.includes("latest?.outMbps"), "Kecepatan upload = out");
   assert.ok(page.includes('label="D Speed"') && page.includes("latest?.inMbps"), "D Speed = in");

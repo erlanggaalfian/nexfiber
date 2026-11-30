@@ -13,6 +13,7 @@ import { Dialog } from "radix-ui";
 import { cloneElement, isValidElement, useId, useState, type ReactElement, type ReactNode } from "react";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
 import { Button } from "../../ui/button";
+import { IconTile } from "../../ui/KpiCard";
 
 /** Kontrol form: SATU tinggi dengan crud.input (DESIGN §8: kontrol default
  *  32px desktop, 48px di bawah 768px). Nilai ini sengaja identik dengan
@@ -213,15 +214,23 @@ const CENTER =
  * dialog konfirmasi. Varian drawer kanan 480px dihapus supaya tidak ada
  * halaman yang bisa kembali ke posisi samping diam-diam. */
 
-export function ModalFrame({ width = "max-w-[600px]", title, onClose, onSubmit, footer, children }: {
+export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onClose, onSubmit, footer, children }: {
   /** Kelas `max-w-*` dialog tengah. */
   width?: string;
   title: ReactNode;
+  /** Ikon Phosphor 16px: bila diisi, header memakai pola SmartOLT (DESIGN §15.3):
+   *  tile ikon 32px tint fiber + judul + subtitle di bawah judul. Tanpa ikon dan
+   *  subtitle, header tampil persis seperti sebelumnya (kompatibel mundur). */
+  icon?: ReactNode;
+  /** Identitas di bawah judul (SN/OLT/PON), 12px muted. Hanya diisi bila identitas
+   *  itu memang sudah ditampilkan modal tersebut. */
+  subtitle?: ReactNode;
   onClose: () => void;
   onSubmit?: () => void;
   footer: ReactNode;
   children?: ReactNode;
 }) {
+  const branded = icon !== undefined || subtitle !== undefined;
   return (
     <>
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
@@ -231,7 +240,17 @@ export function ModalFrame({ width = "max-w-[600px]", title, onClose, onSubmit, 
           className={`${PANEL} ${CENTER} ${width} ${SHEET}`}
         >
           <div className="flex items-start justify-between gap-3 border-b px-4 py-3.5 sm:px-5">
-            <Dialog.Title className="text-lg font-semibold text-ink">{title}</Dialog.Title>
+            {branded ? (
+              <div className="flex min-w-0 items-start gap-2.5">
+                {icon && <IconTile icon={icon} size="sm" />}
+                <div className="min-w-0">
+                  <Dialog.Title className="text-lg font-semibold text-ink">{title}</Dialog.Title>
+                  {subtitle && <div className="text-xs text-muted">{subtitle}</div>}
+                </div>
+              </div>
+            ) : (
+              <Dialog.Title className="text-lg font-semibold text-ink">{title}</Dialog.Title>
+            )}
             <Dialog.Close
               className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-sm text-muted hover:bg-sunken hover:text-ink"
               aria-label="Tutup"
@@ -286,6 +305,11 @@ function useDiscardGuard(dirty: boolean | undefined, onClose: () => void) {
 
 export type ShellProps = {
   title: string;
+  /** Ikon Phosphor 16px untuk header tile (pola SmartOLT, DESIGN §15.3);
+   *  diteruskan ke ModalFrame. */
+  icon?: ReactNode;
+  /** Subtitle identitas di bawah judul; diteruskan ke ModalFrame. */
+  subtitle?: ReactNode;
   onClose: () => void;
   onSubmit?: () => void;
   /** Teks tombol aksi; default `Simpan`. */
@@ -317,7 +341,7 @@ export type ShellProps = {
 };
 
 export function ModalShell({
-  title, onClose, onSubmit, action = "Simpan", busy, error, supported = true, note,
+  title, icon, subtitle, onClose, onSubmit, action = "Simpan", busy, error, supported = true, note,
   danger, warn, wide, disabled, closeLabel = "Batal", busyLabel = "Mengirim ...", dirty, extra, children,
 }: ShellProps) {
   const unsupported = supported === false;
@@ -326,6 +350,8 @@ export function ModalShell({
     <>
     <ModalFrame
       title={title}
+      icon={icon}
+      subtitle={subtitle}
       onClose={requestClose}
       /* Lebar acuan `.modal-dialog` 600px (760px untuk port ethernet, lihat `wide`). */
       width={wide ? "max-w-[760px]" : "max-w-[600px]"}
@@ -369,10 +395,10 @@ export function ModalShell({
  *  semua pop up di tengah). Nama komponen dipertahankan supaya halaman-halaman
  *  pemakai tidak perlu diubah; yang berubah hanya posisinya. */
 export function DrawerShell({
-  title, onClose, onSubmit, busy, error, disabled, dirty,
+  title, icon, subtitle, onClose, onSubmit, busy, error, disabled, dirty,
   action = "Simpan", busyLabel = "Menyimpan ...", closeLabel = "Batal", children,
 }: {
-  title: ReactNode; onClose: () => void; onSubmit: () => void;
+  title: ReactNode; icon?: ReactNode; subtitle?: ReactNode; onClose: () => void; onSubmit: () => void;
   busy?: boolean; error?: string | null; disabled?: boolean; dirty?: boolean;
   action?: string; busyLabel?: string; closeLabel?: string; children?: ReactNode;
 }) {
@@ -381,6 +407,8 @@ export function DrawerShell({
     <>
     <ModalFrame
       title={title}
+      icon={icon}
+      subtitle={subtitle}
       onClose={requestClose}
       onSubmit={onSubmit}
       footer={

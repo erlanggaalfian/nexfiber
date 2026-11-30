@@ -3,7 +3,7 @@
  *
  *  `Splitter port` mengikuti kapasitas splitter terpilih (`ports`), bukan angka bebas, dan
  *  daftar splitter disaring ke zone terpilih bila splitter-nya memang punya zone. */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { LocationBody, OnuConfigOptions } from "../../../lib/onuActions";
 import { ModalShell, Row, Select, field } from "./ModalShell";
 import { Button } from "../../ui/button";
@@ -16,12 +16,13 @@ type Form = {
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
 export function LocationModal(
-  { options, current, busy, error, onClose, onSubmit }:
+  { options, current, busy, error, onClose, onSubmit, icon }:
   {
     options: OnuConfigOptions | undefined;
     current: Partial<Record<keyof Form, unknown>>;
     busy?: boolean;
     error?: string | null;
+    icon?: ReactNode;
     onClose: () => void;
     onSubmit: (body: LocationBody) => void;
   },
@@ -78,7 +79,7 @@ export function LocationModal(
   };
 
   return (
-    <ModalShell title="Perbarui detail lokasi" action="Simpan" busy={busy} error={error} dirty={JSON.stringify(f) !== JSON.stringify({ zone_id: str(current.zone_id), splitter_id: str(current.splitter_id), splitter_port: str(current.splitter_port), customer_name: str(current.customer_name), address: str(current.address), contact: str(current.contact), latitude: str(current.latitude), longitude: str(current.longitude) })}
+    <ModalShell title="Perbarui detail lokasi" icon={icon} action="Simpan" busy={busy} error={error} dirty={JSON.stringify(f) !== JSON.stringify({ zone_id: str(current.zone_id), splitter_id: str(current.splitter_id), splitter_port: str(current.splitter_port), customer_name: str(current.customer_name), address: str(current.address), contact: str(current.contact), latitude: str(current.latitude), longitude: str(current.longitude) })}
                 onClose={onClose} disabled={!coordsValid || !portValid}
                 onSubmit={() => onSubmit({
                   zone_id: num(f.zone_id), splitter_id: num(f.splitter_id),

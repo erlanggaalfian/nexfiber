@@ -9,7 +9,7 @@
  *  plaintext hanya dikirim backend ke role manager); keduanya tetap hanya di state lokal
  *  modal ini dan hilang saat modal ditutup.
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { type OnuConfigOptions } from "../../../lib/onuActions";
 import { wanVlanChoices } from "../../../lib/wanVlan";
 import { Help, ModalShell, PasswordInput, Radios, Row, Select, field } from "./ModalShell";
@@ -40,7 +40,7 @@ const REMOTE = [
 ];
 
 export function OnuModeModal(
-  { options, current, supported, note, busy, error, onClose, onSubmit }:
+  { options, current, supported, note, busy, error, onClose, onSubmit, icon, subtitle }:
   {
     options: OnuConfigOptions | undefined;
     current: {
@@ -64,6 +64,8 @@ export function OnuModeModal(
     note?: string | null;
     busy?: boolean;
     error?: string | null;
+    icon?: ReactNode;
+    subtitle?: ReactNode;
     onClose: () => void;
     onSubmit: (body: OnuModeBody) => void;
   },
@@ -112,7 +114,7 @@ export function OnuModeModal(
   const vlanChoices = wanVlanChoices(options?.vlans, current.attached_vlans, current.wan_vlan);
 
   return (
-    <ModalShell title="Perbarui mode ONU" action="Simpan" supported={supported} note={note}
+    <ModalShell title="Perbarui mode ONU" icon={icon} subtitle={subtitle} action="Simpan" supported={supported} note={note}
                 busy={busy} error={error} onClose={onClose} dirty={dirty}
                 onSubmit={() => onSubmit({
                   wan_vlan: wanVlan === "" ? null : Number(wanVlan),

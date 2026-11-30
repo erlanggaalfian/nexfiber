@@ -1,11 +1,11 @@
 /** Update attached VLANs — acuan `updateVlans`: satu multiselect VLAN layanan.
  *  VLAN management tidak muncul (disaring `serviceVlanOptions`). */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { serviceVlanOptions, type OnuConfigOptions } from "../../../lib/onuActions";
 import { Help, HelpPanel, ModalShell, Row, VlanMulti } from "./ModalShell";
 
 export function AttachedVlansModal(
-  { options, current, supported, note, busy, error, onClose, onSubmit }:
+  { options, current, supported, note, busy, error, onClose, onSubmit, icon, subtitle }:
   {
     options: OnuConfigOptions | undefined;
     /** VLAN yang SUDAH terpasang di ONU (nomor perangkat, dari `service_vlans` backend).
@@ -15,6 +15,8 @@ export function AttachedVlansModal(
     note?: string | null;
     busy?: boolean;
     error?: string | null;
+    icon?: ReactNode;
+    subtitle?: ReactNode;
     onClose: () => void;
     onSubmit: (vlans: number[]) => void;
   },
@@ -31,7 +33,7 @@ export function AttachedVlansModal(
   const shown = serviceVlanOptions(options);
   const hidden = vlans.filter((v) => !shown.some((o) => o.number === v));
   return (
-    <ModalShell title="Perbarui VLAN terpasang" action="Simpan" supported={supported} note={note} dirty={vlans.join(",") !== current.join(",")}
+    <ModalShell title="Perbarui VLAN terpasang" icon={icon} subtitle={subtitle} action="Simpan" supported={supported} note={note} dirty={vlans.join(",") !== current.join(",")}
                 busy={busy} error={error} onClose={onClose} onSubmit={() => onSubmit(vlans)}>
       <Row label="VLANs">
         <VlanMulti label="VLANs" options={shown} value={vlans} onChange={setVlans} autoFocus />

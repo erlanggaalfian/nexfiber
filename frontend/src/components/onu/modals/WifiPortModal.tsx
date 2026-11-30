@@ -3,7 +3,7 @@
  *  hanya di state lokal, "Clear WiFi port settings" memakai kind `wifi-clear`.
  *  Tidak ada field DHCP: tidak ada sintaks DHCP WiFi yang terbukti di repo, jadi field
  *  itu hanya akan dibuang diam-diam oleh backend kalau tetap ditampilkan. */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { serviceVlanOptions, type OnuConfigOptions } from "../../../lib/onuActions";
 import { Help, ModalShell, PasswordInput, Radios, Row, Select, VlanMulti, field } from "./ModalShell";
 import { Button } from "../../ui/button";
@@ -31,7 +31,7 @@ export type WifiPortCurrent = {
 };
 
 export function WifiPortModal(
-  { port, options, current, supported, note, clearSupported, busy, error, onClose, onSubmit, onClear }:
+  { port, options, current, supported, note, clearSupported, busy, error, onClose, onSubmit, onClear, icon, subtitle }:
   {
     port: number;
     options: OnuConfigOptions | undefined;
@@ -41,6 +41,8 @@ export function WifiPortModal(
     clearSupported: boolean | null;
     busy?: boolean;
     error?: string | null;
+    icon?: ReactNode;
+    subtitle?: ReactNode;
     onClose: () => void;
     onSubmit: (body: WifiPortBody) => void;
     onClear: (port: number) => void;
@@ -87,7 +89,7 @@ export function WifiPortModal(
   const modeLabel = MODES.find((m) => m.value === init.mode)?.label ?? init.mode;
 
   return (
-    <ModalShell title={`Konfigurasi port WiFi wifi_0/${port}`} action="Simpan"
+    <ModalShell title={`Konfigurasi port WiFi wifi_0/${port}`} icon={icon} subtitle={subtitle} action="Simpan"
                 supported={supported} note={note} busy={busy} error={error} onClose={onClose}
                 dirty={changed}
                 disabled={disabled}

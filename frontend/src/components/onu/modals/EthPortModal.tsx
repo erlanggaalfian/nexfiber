@@ -1,6 +1,6 @@
 /** Configure ethernet port eth_0/N — acuan `configureNetworkPort`.
  *  `Allowed VLANs` hanya untuk mode Trunk/Hybrid (persis acuan). */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { serviceVlanOptions, type OnuConfigOptions } from "../../../lib/onuActions";
 import { Help, ModalShell, Radios, Row, Select, VlanMulti } from "./ModalShell";
 
@@ -29,7 +29,7 @@ export type EthPortCurrent = {
 };
 
 export function EthPortModal(
-  { port, options, current, supported, note, busy, error, onClose, onSubmit }:
+  { port, options, current, supported, note, busy, error, onClose, onSubmit, icon, subtitle }:
   {
     port: number;
     link?: string | null; // Dipertahankan untuk kompatibilitas pemanggil; tidak ada
@@ -40,6 +40,8 @@ export function EthPortModal(
     note?: string | null;
     busy?: boolean;
     error?: string | null;
+    icon?: ReactNode;
+    subtitle?: ReactNode;
     onClose: () => void;
     onSubmit: (body: EthPortBody) => void;
   },
@@ -76,7 +78,7 @@ export function EthPortModal(
   const dhcpLabel = DHCP.find((d) => d.value === init.dhcp)?.label ?? init.dhcp;
 
   return (
-    <ModalShell title={`Konfigurasi port Ethernet eth_0/${port}`} action="Simpan" wide
+    <ModalShell title={`Konfigurasi port Ethernet eth_0/${port}`} icon={icon} subtitle={subtitle} action="Simpan" wide
                 supported={supported} note={note} busy={busy} error={error} onClose={onClose}
                 dirty={changed}
                 disabled={disabled}

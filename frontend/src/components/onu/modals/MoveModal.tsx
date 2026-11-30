@@ -1,14 +1,14 @@
 /** Pindah ONU ke PON lain (kind `move`, sudah didukung backend: pre-check PON tujuan
  *  ada di DB OLT ini dan bentrok onu_index di PON tujuan ditolak sebelum perintah).
  *  Daftar PON diambil dari endpoint pon-ports OLT; PON asal tidak ditawarkan. */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type PonPort } from "../../../lib/api";
 import { Button } from "../../ui/button";
 import { ModalShell, Row, Select } from "./ModalShell";
 
 export function MoveModal(
-  { oltId, currentSlot, currentPort, supported, note, busy, error, onClose, onSubmit }:
+  { oltId, currentSlot, currentPort, supported, note, busy, error, onClose, onSubmit, icon, subtitle }:
   {
     oltId: number;
     currentSlot: number;
@@ -17,6 +17,8 @@ export function MoveModal(
     note?: string | null;
     busy?: boolean;
     error?: string | null;
+    icon?: ReactNode;
+    subtitle?: ReactNode;
     onClose: () => void;
     onSubmit: (body: { board: number; port: number }) => void;
   },
@@ -31,7 +33,7 @@ export function MoveModal(
     .sort((a, b) => a.slot - b.slot || a.port - b.port);
   const picked = ports.find((p) => `${p.slot}/${p.port}` === target);
   return (
-    <ModalShell title="Pindah PON" action="Pindah" warn dirty={target !== ""} {...{ supported, note, busy, error, onClose }}
+    <ModalShell title="Pindah PON" icon={icon} subtitle={subtitle} action="Pindah" warn dirty={target !== ""} {...{ supported, note, busy, error, onClose }}
                 disabled={picked === undefined}
                 onSubmit={() => picked && onSubmit({ board: picked.slot, port: picked.port })}>
       <Row label="PON saat ini">

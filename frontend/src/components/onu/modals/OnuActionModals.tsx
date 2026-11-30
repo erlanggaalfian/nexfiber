@@ -7,7 +7,12 @@
  *  `Update location details` lewat `PUT .../location` karena hanya menyentuh database.
  *  Pesan 501/4xx dari server ditampilkan apa adanya sebagai pesan error modal.
  */
-import { useState } from "react";
+import {
+  ArrowClockwise, ArrowCounterClockwise, ArrowsClockwise, ArrowsLeftRight, Barcode,
+  Cube, Gauge, IdentificationCard, MapPin, Network, PhoneCall,
+  PhoneDisconnect, PlugsConnected, Power, Prohibit, Swap, Tag, Television, Trash, WifiHigh,
+} from "@phosphor-icons/react";
+import { useState, type ReactNode } from "react";
 import { ApiError, type OnuDetail } from "../../../lib/api";
 import { actionTitle } from "../../../lib/actionTitles";
 import { JobTrace } from "../../crud";
@@ -43,6 +48,33 @@ export type OnuModalState =
   | { kind: "voip-disable"; port: number }
   | { kind: "iptv" }
   | { kind: ConfirmKind };
+
+/** Ikon header tiap modal aksi (pola SmartOLT §15.3): Phosphor 16px, dirender
+ *  ModalShell di dalam tile 32px tint fiber. Disalurkan lewat `common()` ke
+ *  komponen modal yang meneruskan prop sisa (`...c`) ke ModalShell, dan langsung
+ *  ke ModalShell yang dirender inline di file ini. */
+const ACTION_ICON: Record<string, ReactNode> = {
+  "attached-vlans": <Tag size={16} aria-hidden />,
+  "onu-mode": <ArrowsLeftRight size={16} aria-hidden />,
+  location: <MapPin size={16} aria-hidden />,
+  "eth-port": <PlugsConnected size={16} aria-hidden />,
+  "wifi-port": <WifiHigh size={16} aria-hidden />,
+  "onu-type": <Cube size={16} aria-hidden />,
+  "external-id": <IdentificationCard size={16} aria-hidden />,
+  "speed-profile": <Gauge size={16} aria-hidden />,
+  "replace-sn": <Barcode size={16} aria-hidden />,
+  "mgmt-ip": <Network size={16} aria-hidden />,
+  move: <Swap size={16} aria-hidden />,
+  "voip-enable": <PhoneCall size={16} aria-hidden />,
+  "voip-disable": <PhoneDisconnect size={16} aria-hidden />,
+  iptv: <Television size={16} aria-hidden />,
+  reboot: <ArrowClockwise size={16} aria-hidden />,
+  disable: <Prohibit size={16} aria-hidden />,
+  enable: <Power size={16} aria-hidden />,
+  "resync-config": <ArrowsClockwise size={16} aria-hidden />,
+  "restore-factory": <ArrowCounterClockwise size={16} aria-hidden />,
+  delete: <Trash size={16} aria-hidden />,
+};
 
 /** Data ONU yang dibutuhkan modal — subset detail halaman, bukan tipe penuh, supaya kontrak
  *  halaman tidak ikut berubah tiap field baru datang. */
@@ -131,8 +163,20 @@ export function OnuActionModals(
 
   const sup = (kind: ActionKind) => support(kind)?.supported ?? null;
   const note = (kind: ActionKind) => support(kind)?.note ?? null;
+  /** Subtitle = identitas ONU, HANYA bila modal itu memang sudah menampilkan
+   *  identitas tersebut: `replace-sn` menampilkan SN saat ini ("SN saat ini"),
+   *  `move` menampilkan PON saat ini ("PON saat ini", slot/port).
+   *  Modal lain tidak menampilkan SN/OLT/PON, jadi tanpa subtitle — jangan
+   *  mengarang identitas baru. Ikon disalurkan ke semua modal lewat prop ini;
+   *  semua komponen modal kini meneruskannya ke ModalShell. */
   const common = (kind: ActionKind) => ({
     supported: sup(kind), note: note(kind), busy: run.isPending, error: err, onClose: close,
+    icon: ACTION_ICON[kind],
+    subtitle: kind === "replace-sn"
+      ? <span className="font-mono">{onu.serial_number}</span>
+      : kind === "move"
+        ? <span className="font-mono">{onu.slot}/{onu.port}</span>
+        : undefined,
   });
 
   if (job !== null) {
@@ -141,7 +185,7 @@ export function OnuActionModals(
     // dikenal tetap tampil mentah. Id job dipertahankan di judul.
     const label = actionTitle(job.kind);
     return (
-      <ModalShell title={`Job ${label} #${job.r.job_id}`}
+      <ModalShell title={`Job ${label} #${job.r.job_id}`} icon={ACTION_ICON[job.kind]}
                   onClose={() => { onDone?.(job.kind, job.r); close(); }}
                   closeLabel="Tutup">
         <p className="text-sm text-ink">{job.r.detail ?? `Job ${label} dibuat.`}</p>
@@ -164,7 +208,7 @@ export function OnuActionModals(
       // (tanpa form), bukan form yang submit-nya mati.
       if (sup("onu-mode") === false) {
         return (
-          <ModalShell title="Mode ONU (Segera)" onClose={close} closeLabel="Tutup">
+          <ModalShell title="Mode ONU (Segera)" icon={ACTION_ICON["onu-mode"]} onClose={close} closeLabel="Tutup">
             <p className="text-sm text-muted">{note("onu-mode") ?? "Fitur ini belum tersedia."}</p>
           </ModalShell>
         );
@@ -184,6 +228,7 @@ export function OnuActionModals(
     case "location":
       return (
         <LocationModal options={options.data} busy={location.isPending} error={err} onClose={close}
+          icon={ACTION_ICON["location"]}
           current={{
             zone_id: onu.zone_id, splitter_id: onu.splitter_id, splitter_port: onu.splitter_port,
             customer_name: onu.customer_name,
@@ -256,7 +301,7 @@ export function OnuActionModals(
     case "iptv":
       if (sup("iptv") === false) {
         return (
-          <ModalShell title="IPTV (Segera)" onClose={close} closeLabel="Tutup">
+          <ModalShell title="IPTV (Segera)" icon={ACTION_ICON["iptv"]} onClose={close} closeLabel="Tutup">
             <p className="text-sm text-muted">{note("iptv") ?? "Fitur ini belum tersedia."}</p>
           </ModalShell>
         );
