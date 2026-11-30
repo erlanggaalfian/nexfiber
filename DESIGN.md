@@ -983,3 +983,107 @@ sticky (DECISIONS.md 2026-10-29).
 
 1. **Perintah `show gpon remote-onu catv` dan `show gpon remote-onu voip` DIHAPUS dari Get Status** (atas perintah pemilik 2026-11-30 23:52 WIB). Get Status kini menjalankan 6 perintah berurutan (`show pon power attenuation`, `show gpon onu detail-info`, `show gpon remote-onu ip-host`, `show gpon remote-onu interface eth`, `show gpon remote-onu vlan`, `show mac gpon onu`) dan menghasilkan 7 blok (`STATUS_BLOCKS` tanpa "ONU CATV port" dan "VoIP status"). `status_report` tidak lagi menerima argumen `catv`/`voip`; fixture dan test di `tests/test_onu_diagnostics.py` diperbarui mengikuti (fixture `ERROR_OUT` kini memakai perintah vlan dengan %Error 20202). Perintah `vlan` tetap dipertahankan walau ditolak perangkat ini, karena penolakannya ditampilkan apa adanya dan perintahnya mungkin valid di OLT lain.
 2. **Status antrean tampil di UI.** Saat job diagnostik masih `pending` dan backend mencatat alasan tunggu di `error_message` (mis. "Menunggu sesi CLI OLT yang sedang dipakai" dari `requeue_unpenalized`), pesan itu tampil di bawah tombol Diagnostik (`role="status"`, `text-warn`). Syarat `pending` disengaja: setelah sukses, `error_message` lama tetap menempel di baris job, jadi pesan hanya boleh tampil selama menunggu, bukan saat job sedang berjalan. Penyebab lambatnya Get Status (2026-11-30 23:40 WIB): antre sesi CLI satu OLT (job #112799 menunggu 15,7 detik karena `sync_unconfigured` tiap 1 menit memegang sesi rata-rata 14,6 detik) + eksekusi 8 perintah berurutan ~9,5 detik; 24 jam terakhir rata-rata total ~14 detik.
+
+### 15.8 Redesign Precision Utility (2026-12-01)
+
+Spesifikasi `ANALISIS-UI-UX-PANDUAN-DESAIN-ANTI-SLOP-2026-12-01.md`
+(prinsip "Precision Utility": tenang secara visual, warna sebagai sinyal
+bukan dekorasi, kepadatan terkontrol, evolusi layout bukan revolusi).
+Tahap 0 (kerangka token + font + §15.8 ini). Tanpa gradien. Tanpa
+menghilangkan data/fitur. Backend tidak diubah. Catatan: kerangka,
+dilengkapi Tahap 6.
+
+1. **Brand membalik D7 §15.3.** Fiber hijau `#0F5C4A`/`#10b981` DIGANTI
+   cobalt: `--brand-primary` `#2563EB` terang / `#3B82F6` gelap,
+   `--brand-hover` `#1D4ED8` / `#60A5FA`,
+   `--brand-soft` `rgba(37,99,235,0.10)` / `rgba(59,130,246,0.14)`,
+   `--brand-text` `#2563EB` / `#60A5FA`. `--fiber` tetap alias
+   `--brand-primary`, jadi semua `bg-fiber`/`text-fiber` otomatis jadi
+   cobalt tanpa menyentuh komponen.
+2. **Amber membalik keputusan #1 §15.2.** Amber BUKAN lagi warna aksi
+   berbahaya. `--amber` kini semantik warning: `#F59E0B` terang /
+   `#FBBF24` gelap. Pemakai amber di komponen BELUM dikonversi Tahap 0
+   (daftar di laporan Tahap 0): `button.tsx` varian primary
+   (`bg-amber`), badge `Layout.tsx` (`bg-amber`), komentar
+   `ConfirmActionModal.tsx` dan `Dashboard.tsx`. Konversi ke
+   `--destructive` / token warning menjadi tugas tahap lain.
+3. **Font baru (self-host, tanpa CDN).** IBM Plex Sans + Mono DIGANTI
+   Inter Variable + JetBrains Mono Variable
+   (`@fontsource-variable/inter`, `@fontsource-variable/jetbrains-mono`,
+   import standar; paket variable tidak menyediakan file latin-only,
+   browser hanya mengunduh subset yang dibutuhkan lewat unicode-range).
+   `--font-sans` = `"Inter Variable"`, `--font-mono` =
+   `"JetBrains Mono Variable"`; `.font-mono-num` ikut otomatis karena
+   memakai `var(--font-mono)`. Paket Plex lama masih terinstal
+   (tidak dihapus Tahap 0).
+4. **Palet netral Slate/Zinc (dokumen §3.A).** Terang: canvas `#F8FAFC`,
+   surface `#FFFFFF`, subtle `#F1F5F9`, border `#E2E8F0`, teks `#0F172A`,
+   muted `#64748B`. Gelap: canvas `#09090B`, surface `#111114`, subtle
+   `#18181B`, border `#27272A`, teks `#FAFAFA`, muted `#A1A1AA`.
+   Diterapkan ke `--bg-canvas`, `--bg-surface`, `--bg-subtle`,
+   `--border-subtle`, `--text-primary`, `--text-secondary`,
+   `--text-muted`; alias lama mengikutinya. `--border-strong` BELUM
+   dipetakan ke Slate/Zinc (bukan di spec §3): dipertahankan `#75867c` /
+   `#557363` (3.85:1 / 3.37:1, lolos 3:1 WCAG 1.4.11).
+5. **Token baru.** `--destructive` `#E11D48` (kedua tema, lihat butir 8),
+   `--on-destructive` `#FFFFFF`, `--st-offline` `#71717A` terang /
+   `#A1A1AA` gelap. Di `@theme`: `--color-destructive`,
+   `--color-on-destructive`, `--color-offline`,
+   `--tracking-display: -0.015em` (judul halaman dan angka KPI besar,
+   dokumen §4). Nama-nama ini disepakati dengan agen tahap lain.
+6. **Pemetaan bucket sinyal AKHIR (warna saja; threshold TIDAK berubah).**
+   Batas dari `backend/app/core/signal.py` (`rx_bucket`, WAJIB sama
+   dengan `rxBucket()` di `frontend/src/components/data.tsx`): Good
+   `-25` s/d `-8` dBm (inklusif), Fair `-27` s/d `< -25`, Weak `-28`
+   s/d `< -27`, Critical `<= -28` ATAU `> -8`, LOS = tanpa nilai
+   (null). Warna: Good emerald `#10B981` (kedua tema); Fair amber
+   `#F59E0B` / `#FBBF24`; Weak amber `#F59E0B` / `#FBBF24` (Fair dan
+   Weak kini SATU warna, membalik cyan Fair §15.4); Critical rose
+   `#F43F5E` / `#FB7185`; LOS rose `#F43F5E` / `#FB7185` (Critical dan
+   LOS kini SATU warna, membalik oranye/merah §15.4); Offline zinc
+   `--st-offline`. Seperti §15.4, warna sinyal sebagai TEKS tetap gagal
+   AA di tema terang, teks angka sinyal tetap memakai token status
+   (`text-up`/`text-warn`/`text-down`).
+7. **Backdrop modal (dokumen §5.5, dicatat saja Tahap 0).**
+   `bg-black/40 backdrop-blur-[2px]` menggantikan backdrop frosted
+   `bg-slate-950/55 dark:bg-slate-950/75 backdrop-blur-sm` (§15.5
+   butir 3). Implementasi di `ModalShell.tsx` adalah tugas Tahap 5,
+   bukan Tahap 0.
+8. **Angka kontras (dihitung Tahap 0, skrip Python, rasio WCAG).**
+   - `--text-muted` terang `#64748B`: **4.76:1** di surface, **4.55:1**
+     di canvas, lolos AA 4.5:1 di keduanya, turun tipis dari 5.19:1
+     token lama `#5f7168` (trade-off palet Slate, masih di atas ambang).
+   - `--text-muted` gelap `#A1A1AA`: **7.35:1** di surface, **7.76:1**
+     di canvas.
+   - `--text-primary`: **17.85:1** terang, **18.06:1** gelap.
+   - `--brand-text`: **5.17:1** terang di surface, **7.41:1** gelap.
+   - Putih di atas `--brand-primary`: **5.17:1** terang; gelap putih di
+     atas `#3B82F6` hanya **3.68:1** (GAGAL AA), jadi `--on-fiber`
+     gelap TETAP `#131412` (**5.02:1**). Putih di atas
+     `--brand-hover` terang `#1D4ED8`: **6.70:1**.
+   - Putih di atas `--destructive`: **4.70:1** terang. Gelap putih di
+     atas `#F43F5E` (nilai dokumen) hanya **3.67:1** (GAGAL AA), jadi
+     `--destructive` gelap DISESUAIKAN ke `#E11D48` (hue rose
+     dipertahankan, **4.70:1**), sementara `--on-destructive` tetap
+     `#FFFFFF` di kedua tema.
+   - `--text-faint`: terang DISESUAIKAN `#6e7275` (4.85:1, lebih gelap
+     dari muted baru, hierarki terbalik) menjadi `#7A8288`
+     (**3.91:1** di surface), hierarki muted > faint benar lagi.
+     Gelap `#8e8b82` tidak diubah (**5.53:1**, tetap lebih gelap dari
+     muted gelap 7.35:1).
+   - `--on-amber` terang putih di atas `#F59E0B` hanya **2.15:1**:
+     diketahui, tidak diperbaiki Tahap 0 karena amber tidak lagi
+     dipakai sebagai fill tombol (lihat butir 2).
+9. **Densitas `.tbl` (membalik baris 48px §15.2 #5).** Padding sel
+   `0.625rem 0.875rem` (py-2.5 px-3.5, dokumen §5.3), baris ~40px.
+   Fill header `color-mix(in srgb, var(--bg-subtle) 50%,
+   var(--bg-surface))` (terjemahan "bg-muted/50" dokumen), membalik
+   fill penuh `--bg-subtle` revisi §1. `.tbl--roomy`: vertikal tetap
+   `1.25rem`, horizontal ikut `0.875rem`. Tetap dipertahankan:
+   uppercase 11px tracking-wider, border-bottom strong, tanpa sticky,
+   tanpa garis vertikal. Catatan: §8 dan §15.2 #5 masih menulis
+   48px/24px, keduanya ditimpa bagian ini untuk nilai `.tbl`.
+10. **Meta theme-color.** `lib/theme.ts`: terang `#F8FAFC`, gelap
+    `#09090B` (mengikuti canvas baru). Skrip inline + meta di
+    `index.html` masih nilai lama (`#ffffff`/`#111b18`) dan perlu
+    disentuh tahap lain (di luar file Tahap 0).

@@ -1,16 +1,9 @@
 @import "tailwindcss";
-@import "@fontsource/ibm-plex-mono/latin-400.css";
-@import "@fontsource/ibm-plex-mono/latin-600.css";
-
-/* Latin-only variable file; the package's wght.css would also bundle cyrillic/greek/vietnamese. */
-@font-face {
-  font-family: "IBM Plex Sans Variable";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 400 600;
-  src: url("@fontsource-variable/ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2")
-    format("woff2-variations");
-}
+/* Self-host lewat @fontsource-variable (tanpa CDN, AGENTS.md): paket variable
+   tidak menyediakan file latin-only, jadi dipakai import standar; browser
+   hanya mengunduh subset yang dibutuhkan (unicode-range per @font-face). */
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -66,7 +59,7 @@
   --color-canvas: var(--bg-canvas);
   /* --color-subtle SENGAJA tidak didefinisikan: satu kunci --color-*
      melahirkan bg-*, text-*, DAN border-* dengan nilai yang sama, padahal
-     spec membedakan --bg-subtle (#eff3f1) dan --border-subtle (#dfe6e2).
+     spec membedakan --bg-subtle (#f1f5f9) dan --border-subtle (#e2e8f0).
      Keduanya didefinisikan eksplisit sebagai @utility di bawah
      (tanpa dukungan modifier opasitas pada bg-subtle, lihat sana). */
   --color-border-subtle: var(--border-subtle);
@@ -82,9 +75,14 @@
   --color-signal-weak: var(--signal-weak);
   --color-signal-critical: var(--signal-critical);
   --color-signal-los: var(--signal-los);
+  --color-destructive: var(--destructive);
+  --color-on-destructive: var(--on-destructive);
+  --color-offline: var(--st-offline);
 
-  --font-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --tracking-display: -0.015em;
+
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, monospace;
 
   --text-*: initial;
   --text-xxs: 11px;
@@ -127,38 +125,53 @@
 }
 
 :root {
-  /* Lapisan 1, primitive kanonik: token spec audit §1.3 (2026-11-30),
-     nilai diterapkan APA ADANYA. Ini SATU-SATUNYA sumber nilai warna;
-     token lama di bawah hanya alias ke sini supaya tidak ada dua sistem
-     token yang bertentangan. Tiga nama spec merangkap semantic (§3
+  /* Lapisan 1, primitive kanonik: token Precision Utility (§15.8,
+     2026-12-01, dokumen ANALISIS-UI-UX-PANDUAN-DESAIN-ANTI-SLOP-2026-12-01
+     §3) — palet Slate/Zinc + brand cobalt, MENGGANTIKAN token spec audit
+     §1.3 (2026-11-30, hijau fiber #0F5C4A). Ini SATU-SATUNYA sumber nilai
+     warna; token lama di bawah hanya alias ke sini supaya tidak ada dua
+     sistem token yang bertentangan. Tiga nama spec merangkap semantic (§3
      DESIGN.md): --bg-surface, --border-strong, dan --text-muted
      didefinisikan DI SINI sebagai nilai literal, jadi lapisan semantic di
      bawah TIDAK menulis ulang ketiganya (menulis var(--surface) /
      var(--line-strong) / var(--muted) ke nama yang sama akan jadi
      rujukan melingkar dan membuat nilainya invalid). */
-  --bg-canvas: #f6f8f7;
+  --bg-canvas: #f8fafc;
   --bg-surface: #ffffff;
-  --bg-subtle: #eff3f1;
-  --border-subtle: #dfe6e2;
-  --border-strong: #75867c;
-  --text-primary: #10211b;
-  --text-secondary: #485b54;
-  --text-muted: #5f7168;
-  --brand-primary: #0f5c4a;
-  --brand-hover: #0b4739;
-  --brand-soft: #e6f2ef;
-  --brand-text: #0f5c4a;
-  /* Token sinyal (§1.3): hue bucket sinyal optik; Good sama di kedua tema.
-     HANYA tokennya yang disediakan di sini; RX_BUCKETS di data.tsx TIDAK
-     diubah (itu tugas agen §3). */
+  --bg-subtle: #f1f5f9;
+  --border-subtle: #e2e8f0;
+  --border-strong: #75867c; /* Belum dipetakan ke Slate (bukan di spec §3):
+     dipertahankan dari Tahap 3F (3.85:1 di putih, lolos 3:1 WCAG 1.4.11). */
+  --text-primary: #0f172a;
+  --text-secondary: #64748b;
+  --text-muted: #64748b; /* Slate 500: 4.76:1 di surface, 4.55:1 di canvas —
+     lolos AA 4.5:1, turun tipis dari 5.19:1 token lama #5f7168 (lihat §15.8). */
+  --brand-primary: #2563eb;
+  --brand-hover: #1d4ed8;
+  --brand-soft: rgba(37, 99, 235, 0.1);
+  --brand-text: #2563eb;
+  /* Token sinyal (§15.8): Fair dan Weak kini SATU warna amber, Critical
+     dan LOS kini SATU warna rose (dokumen §3.B; threshold TIDAK berubah,
+     lihat backend/app/core/signal.py). Good sama di kedua tema. HANYA
+     tokennya yang disediakan di sini; RX_BUCKETS di data.tsx TIDAK
+     diubah (itu tugas agen §3). Sebagai TEKS di tema terang, warna sinyal
+     tetap gagal AA (seperti §15.4) — teks angka sinyal tetap memakai
+     token status (text-up/text-warn/text-down). */
   --signal-good: #10b981;
-  --signal-fair: #06b6d4;
+  --signal-fair: #f59e0b;
   --signal-weak: #f59e0b;
-  --signal-critical: #f97316;
-  --signal-los: #ef4444;
+  --signal-critical: #f43f5e;
+  --signal-los: #f43f5e;
+  /* Amber KINI semantik warning (§15.8, membalik §15.2 #1: amber bukan
+     lagi warna aksi berbahaya). Pemakai bg-amber/text-amber di komponen
+     (button primary, badge Layout, komentar ConfirmActionModal/Dashboard)
+     BELUM dikonversi di sini — itu tugas tahap lain. */
+  --destructive: #e11d48;
+  --on-destructive: #ffffff;
+  --st-offline: #71717a;
   /* Alias token lama -> token spec. Nilai lama yang berubah: ground
-     #f4f7f5 -> #f6f8f7; muted ikut --text-muted (#5d5f60 -> #5f7168,
-     digelapkan Tahap 3F 2026-11-30 supaya lolos AA 4.5:1, lihat §15.5). */
+     #f6f8f7 -> #f8fafc; brand fiber #0f5c4a -> cobalt #2563eb (§15.8,
+     membalik D7 §15.3); muted ikut --text-muted (#5f7168 -> #64748b). */
   --ground: var(--bg-canvas);
   --surface: var(--bg-surface);
   --raised: var(--bg-subtle);
@@ -166,11 +179,15 @@
   --rule-line: var(--border-subtle);
   --ink: var(--text-primary);
   --muted: var(--text-muted);
-  --faint: #6e7275;
+  --faint: #7a8288; /* Diterangkan dari #6e7275 (4.85:1) supaya tetap lebih
+     terang dari muted baru #64748B (4.76:1): kini 3.91:1 di surface,
+     hierarki muted > faint benar lagi (lihat §15.8). */
   --line-strong: var(--border-strong);
   --fiber: var(--brand-primary);
-  --amber: #b4540a;
-  --on-amber: #ffffff;
+  --amber: #f59e0b;
+  --on-amber: #ffffff; /* Putih di atas amber terang hanya 2.15:1 — amber
+     tidak lagi dipakai sebagai fill tombol (lihat atas); token ini
+     dipertahankan sampai pemakainya dikonversi tahap lain. */
   --on-fiber: #ffffff;
   --on-down: #ffffff;
   --chart-blue: #2f70bb;
@@ -194,32 +211,40 @@
 }
 
 .dark {
-  /* Pasangan gelap token spec audit §1.3 (2026-11-30). Struktur sama
-     dengan :root: token spec literal, token lama alias ke spec, semantic
-     hanya merujuk ke primitif baru. Nilai gelap yang berubah: ground
-     #131412 -> #0b1210; fiber #4fb79b -> #10b981; muted ikut --text-muted
-     (#a9a69c -> #728880). --on-fiber gelap tetap #131412 (teks gelap di
-     atas brand gelap #10b981 yang terang, kontras 7.28:1).
-     CATATAN: meta theme-color di lib/theme.ts masih #1b1c19 untuk gelap,
-     padahal --bg-surface kini #111b18; perbarui di file itu (di luar
-     cakupan §1, hanya index.css yang boleh diubah di sini). */
-  --bg-canvas: #0b1210;
-  --bg-surface: #111b18;
-  --bg-subtle: #182622;
-  --border-subtle: #22332e;
-  --border-strong: #557363;
-  --text-primary: #edf4f1;
-  --text-secondary: #a7bab3;
-  --text-muted: #728880; /* Sudah lolos AA (4.65:1 di surface), tidak diubah Tahap 3F. */
-  --brand-primary: #10b981;
-  --brand-hover: #34d399;
-  --brand-soft: rgba(16, 185, 129, 0.14);
-  --brand-text: #34d399;
+  /* Pasangan gelap token Precision Utility (§15.8, 2026-12-01). Struktur
+     sama dengan :root: token spec literal, token lama alias ke spec,
+     semantic hanya merujuk ke primitif baru. --on-fiber gelap tetap
+     #131412 (teks gelap di atas brand gelap #3b82f6 yang terang, kontras
+     5.02:1; putih di atas #3b82f6 hanya 3.68:1, gagal AA). --destructive
+     gelap memakai #e11d48 (sama dengan terang) BUKAN #f43f5e dari
+     dokumen, karena putih di atas #f43f5e hanya 3.67:1; di atas #e11d48
+     4.70:1, lolos AA (hue rose dipertahankan, lihat §15.8). --text-muted
+     gelap #a1a1aa: 7.35:1 di surface, 7.76:1 di canvas. CATATAN: meta
+     theme-color di lib/theme.ts kini #09090b untuk gelap (diperbarui
+     Tahap 0); skrip inline + meta di index.html masih nilai lama
+     (#ffffff/#111b18) dan perlu disentuh tahap lain (di luar file
+     Tahap 0 ini). */
+  --bg-canvas: #09090b;
+  --bg-surface: #111114;
+  --bg-subtle: #18181b;
+  --border-subtle: #27272a;
+  --border-strong: #557363; /* Belum dipetakan ke Zinc (bukan di spec §3):
+     dipertahankan (3.37:1 di surface, lolos 3:1 WCAG 1.4.11). */
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --text-muted: #a1a1aa;
+  --brand-primary: #3b82f6;
+  --brand-hover: #60a5fa;
+  --brand-soft: rgba(59, 130, 246, 0.14);
+  --brand-text: #60a5fa;
   --signal-good: #10b981;
-  --signal-fair: #22d3ee;
+  --signal-fair: #fbbf24;
   --signal-weak: #fbbf24;
-  --signal-critical: #fb923c;
-  --signal-los: #f87171;
+  --signal-critical: #fb7185;
+  --signal-los: #fb7185;
+  --destructive: #e11d48;
+  --on-destructive: #ffffff;
+  --st-offline: #a1a1aa;
   --ground: var(--bg-canvas);
   --surface: var(--bg-surface);
   --raised: var(--bg-subtle);
@@ -227,10 +252,11 @@
   --rule-line: var(--border-subtle);
   --ink: var(--text-primary);
   --muted: var(--text-muted);
-  --faint: #8e8b82;
+  --faint: #8e8b82; /* 5.53:1 di surface, tetap lebih gelap dari muted
+     gelap #a1a1aa (7.35:1) — hierarki benar, tidak diubah. */
   --line-strong: var(--border-strong);
   --fiber: var(--brand-primary);
-  --amber: #e08a3c;
+  --amber: #fbbf24;
   --on-amber: #1b1c19;
   --on-fiber: #131412;
   --on-down: #131412;
@@ -270,18 +296,20 @@
    ADA di @theme, jadi TableCard boleh memakai rounded-xl (tugas agen §3).
    Satu-satunya tempat aturan tabel ditulis. Halaman/TableCard hanya memakai
    class .tbl + modifier di bawah, tanpa mengulang border/padding per halaman.
-   - Header: DENGAN fill var(--bg-subtle) (spec §3.2 audit 2026-11-30 —
-     MENGGANTIKAN pilihan tanpa-fill Tahap 1; keputusan D2 §15.3 hanya
-     soal UPPERCASE, fill berasal dari audit), label UPPERCASE
-     11px muted semibold, tracking-wider (0.05em), satu garis bawah tegas
-     --border-strong. Keputusan D2 §15.3 (2026-11-30) membalikkan
-     sentence-case 12px yang dikunci 29 Nov (§15.2 #4).
+   - Header: fill color-mix --bg-subtle 50% + --bg-surface (terjemahan
+     "bg-muted/50" dokumen §5.3 / §3, MEMBALIKKAN fill penuh --bg-subtle
+     revisi §1 2026-11-30), label UPPERCASE 11px muted semibold,
+     tracking-wider (0.05em), satu garis bawah tegas --border-strong.
+     Keputusan D2 §15.3 (2026-11-30) membalikkan sentence-case 12px yang
+     dikunci 29 Nov (§15.2 #4).
    - Baris: hanya hairline antar-baris lewat sel, baris terakhir tanpa
      garis, hover tint 40% --brand-soft (spec §3.3 audit 2026-11-30,
      menggantikan 55% --bg-sunken).
-   - Sel: padding 14px vertikal dan 24px horizontal (0.875rem 1.5rem);
-     baris 48px (padding 28px + teks 20px). .tbl--roomy menaikkan vertikal
-     ke 1.25rem, horizontal tetap 1.5rem (baris 60px).
+   - Sel: padding 0.625rem vertikal dan 0.875rem horizontal (py-2.5
+     px-3.5, dokumen §5.3); baris ~40px (padding 20px + teks 20px).
+     MEMBALIKKAN baris 48px / padding 0.875rem 1.5rem (§15.2 #5,
+     Tahap 1). .tbl--roomy menaikkan vertikal ke 1.25rem, horizontal
+     tetap 0.875rem (baris ~60px).
    - Kolom utama semibold TIDAK ditambahkan di sini untuk semua kolom:
      halaman yang sudah memberi semibold dibiarkan, sisanya tidak.
    - Jangan kembali ke border-collapse: di model collapse, garis dan
@@ -305,8 +333,8 @@
   border-spacing: 0;
   width: 100%;
   /* Token Tailwind kustom aplikasi: text-base 14px/20px (body default sejak
-     Tahap 1); text-xs 12px/16px untuk header. Baris 48px: padding vertikal
-     14px + teks 20px. */
+     Tahap 1); text-xs 12px/16px untuk header. Baris ~40px: padding vertikal
+     0.625rem + teks 20px (§15.8, membalik 48px Tahap 1). */
   font-size: var(--text-base);
   line-height: var(--text-base--line-height);
 }
@@ -317,17 +345,18 @@
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--text-muted);
-  padding: 0.875rem 1.5rem;
+  padding: 0.625rem 0.875rem;
   text-align: left;
   vertical-align: middle;
   /* Satu-satunya garis struktural tabel: pemisah header yang jelas,
-     lebih kuat dari hairline antar-baris. Fill var(--bg-subtle) sejak
-     revisi §1 2026-11-30 (spec §3.2 audit; MENGGANTIKAN tanpa-fill Tahap 1). */
-  background: var(--bg-subtle);
+     lebih kuat dari hairline antar-baris. Fill 50% --bg-subtle sejak
+     §15.8 (terjemahan "bg-muted/50" dokumen §5.3; MENGGANTIKAN fill
+     penuh --bg-subtle revisi §1 2026-11-30). */
+  background: color-mix(in srgb, var(--bg-subtle) 50%, var(--bg-surface));
   border-bottom: 1px solid var(--border-strong);
 }
 :where(.tbl) > tbody > tr > td {
-  padding: 0.875rem 1.5rem;
+  padding: 0.625rem 0.875rem;
   text-align: left;
   vertical-align: middle;
   /* Hairline saja antar-baris; tanpa kotak per baris. */
@@ -348,11 +377,11 @@
   table-layout: fixed;
 }
 
-/* Varian napas lebih lega: padding vertikal 1.25rem; horizontal tetap 1.5rem.
+/* Varian napas lebih lega: padding vertikal 1.25rem; horizontal tetap 0.875rem.
    Selektor biasa supaya menang atas basis :where(). */
 .tbl--roomy > thead > tr > th,
 .tbl--roomy > tbody > tr > td {
-  padding: 1.25rem 1.5rem;
+  padding: 1.25rem 0.875rem;
 }
 
 .dark .shadow-overlay { --tw-shadow: 0 4px 12px rgba(28, 27, 24, 0.35); }
@@ -420,10 +449,10 @@
 
 /* DESIGN.md §2.1/§3/§7 MOTION 2: depth-hover + entrance/stagger. opacity/transform only. */
 @layer utilities {
-  /* Angka teknis: IBM Plex Mono + tabular-nums supaya kolom angka (dBm,
-     CPU/RAM, suhu, SN, IP) tidak bergeser saat refresh (audit §1.3
-     butir 2; JetBrains Mono di audit diganti IBM Plex Mono, self-host
-     lewat @fontsource, tanpa CDN). */
+  /* Angka teknis: JetBrains Mono Variable + tabular-nums supaya kolom angka
+     (dBm, CPU/RAM, suhu, SN, IP) tidak bergeser saat refresh (dokumen §4;
+     IBM Plex Mono diganti JetBrains Mono, self-host lewat @fontsource,
+     tanpa CDN). */
   .font-mono-num {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
