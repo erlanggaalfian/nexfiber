@@ -28,7 +28,9 @@ function usePending() {
 function Badge({ n, className = "" }: { n: number; className?: string }) {
   if (!n) return null;
   return (
-    <span className={`rounded-sm bg-amber px-1 font-mono text-xs leading-4 text-on-amber ${className}`}>
+    /* Kapsul tint amber 10% + teks warn (Precision Utility Tahap 6): putih di
+       atas amber solid hanya 2.15:1, jadi badge tidak lagi memakai fill amber. */
+    <span className={`rounded-full bg-amber/10 px-1.5 font-mono text-xs leading-4 text-warn ring-1 ring-inset ring-amber/20 ${className}`}>
       {n > 99 ? "99+" : n}
     </span>
   );
