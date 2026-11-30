@@ -16,12 +16,12 @@ import { Button } from "./ui/button";
    768px naik ke 48px (target sentuh DESIGN §9). min-w-0 mencegah input
    meluber di grid sempit (mis. lat/long AuthorizeOnu). */
 export const input =
-  "h-8 max-md:h-12 w-full min-w-0 rounded-md border border-line-strong bg-surface px-3 text-sm";
+  "h-8 max-md:h-12 w-full min-w-0 rounded-md border border-subtle bg-subtle px-3 text-sm text-primary";
 /* Dipertahankan untuk halaman yang masih memakainya; TableCard sendiri tidak
    lagi memakai token ini — padding selnya diatur .tbl di index.css. */
 export const cell = "px-3 py-2 text-left align-middle";
 export const filterInput =
-  "h-8 max-md:h-12 min-w-0 rounded-md border border-line-strong bg-surface px-3 text-sm placeholder:text-faint";
+  "h-8 max-md:h-12 min-w-0 rounded-md border border-subtle bg-subtle px-3 text-sm text-primary placeholder:text-faint";
 
 export function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
   return (
@@ -178,7 +178,7 @@ export function TableCard<T>({ query, columns, empty, emptyAction, row, card, lo
     return () => io.disconnect();
   }, [windowing, rows.length]);
   return (
-    <section className="entrance overflow-hidden rounded-lg border border-line bg-surface">
+    <section className="entrance w-full overflow-hidden rounded-xl border border-subtle bg-surface shadow-sm">
       {query.isPending ? (
         <Skeleton text={loadingText} rows={4} />
       ) : query.isError ? (
@@ -193,11 +193,12 @@ export function TableCard<T>({ query, columns, empty, emptyAction, row, card, lo
           <div className={`overflow-x-auto ${card ? "hidden md:block" : ""}`}>
             <table className="tbl">
               {/* Bahasa kartu 2026-10-29 (DESIGN §8): section di atas adalah
-               *  SATU kartu lembut (rounded-lg + border-line + bg-surface +
-               *  overflow-hidden, terjemahan token Nexfiber dari
-               *  rounded-xl/shadow-sm contoh, tanpa shadow sejak Tahap 2,
-               *  kedalaman dari satu langkah nada) di atas latar halaman app, dan
-               *  tabel di dalamnya berbasis pembatas — bukan kartu per baris.
+               *  SATU kartu lembut (audit §3.1 2026-11-30: w-full rounded-xl
+               *  12px + border-subtle + bg-surface + shadow-sm, wrapper
+               *  luar; wrapper dalam overflow-x-auto di bawah supaya sudut
+               *  tidak terpotong saat scroll horizontal) di atas latar
+               *  halaman app, dan tabel di dalamnya berbasis pembatas —
+               *  bukan kartu per baris.
                *  State loading/empty/error tetap di dalam kartu ini, tidak
                *  dikeluarkan dari section. Tabel ini tanpa modifier sticky/
                *  inset (keduanya dihapus total, jangan dihidupkan lagi).
@@ -248,7 +249,7 @@ export function TableCard<T>({ query, columns, empty, emptyAction, row, card, lo
 export function UsageBar({ used, capacity }: { used: number; capacity: number | null }) {
   const pct = capacity ? Math.min(used / capacity, 1) * 100 : 0;
   return (
-    <span className="inline-flex items-center gap-2 font-mono">
+    <span className="inline-flex items-center gap-2 font-mono-num">
       <Bar pct={pct} tone={pct >= 100 ? "bg-down" : "bg-fiber"} className="w-12" />
       {used}/{capacity ?? "—"}
     </span>

@@ -54,10 +54,10 @@ export function rxBucket(dbm: number | null): RxBucket | null {
 }
 
 export const RX_BUCKETS: Record<RxBucket, { label: string; segments: number; color: string }> = {
-  critical: { label: "Critical", segments: 1, color: "bg-down" },
-  weak: { label: "Weak", segments: 1, color: "bg-warn" },
-  fair: { label: "Fair", segments: 2, color: "bg-warn" },
-  good: { label: "Good", segments: 3, color: "bg-up" },
+  critical: { label: "Critical", segments: 1, color: "bg-signal-critical" },
+  weak: { label: "Weak", segments: 1, color: "bg-signal-weak" },
+  fair: { label: "Fair", segments: 2, color: "bg-signal-fair" },
+  good: { label: "Good", segments: 3, color: "bg-signal-good" },
 };
 
 /* Varian `big` SignalBar sudah dihapus: grep membuktikan tidak ada caller yang
@@ -68,7 +68,7 @@ export function SignalBar({ dbm }: { dbm: number | null }) {
   const b = rxBucket(dbm);
   const { segments, color, label } = b ? RX_BUCKETS[b] : { segments: 0, color: "", label: "LOS" };
   return (
-    <span className="inline-flex items-center gap-2 font-mono" title={label}>
+    <span className="inline-flex items-center gap-2 font-mono-num" title={label}>
       <span className="flex w-12 gap-px" aria-hidden>
         {[0, 1, 2].map((i) => (
           <span key={i} className={`h-1 flex-1 transition-colors duration-300 ease-out motion-reduce:transition-none ${i < segments ? color : "bg-sunken"}`} />
@@ -122,7 +122,7 @@ export function PageTitle({ title, icon, children }: { title: string; icon?: Rea
     <div className="mb-3 flex min-h-12 flex-wrap items-center justify-between gap-2 max-lg:mb-0 max-lg:min-h-0">
       <div className="flex min-w-0 items-center gap-2.5">
         {icon && <span className="max-lg:hidden"><IconTile icon={icon} size="sm" /></span>}
-        <h1 className="text-xl font-semibold max-lg:sr-only">{title}</h1>
+        <h1 className="text-xl font-bold max-lg:sr-only">{title}</h1>
       </div>
       {children && <div className="flex items-center gap-2 max-lg:ml-auto">{children}</div>}
     </div>

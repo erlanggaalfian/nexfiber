@@ -7,6 +7,9 @@
  *  terbuka; toggle `aria-expanded`; panel berisi `children` (kontrol filter
  *  milik halaman) hanya di-mount saat terbuka. Ketuk pada kontrol di dalam
  *  panel tidak melipat panel — yang melipat hanya kepala.
+ *  State aktif (activeCount > 0, ada filter yang sedang dipakai) memakai
+ *  brand-primary solid + teks on-fiber yang kontras (audit §3.5); tanpa
+ *  filter aktif kepala tetap permukaan biasa.
  *  Chevron berputar 100ms (motion-micro, DESIGN §2.1 — indikator perubahan
  *  state toggle, sama seperti knob Switch; bukan 150ms motion-hover yang
  *  hanya untuk umpan hover).
@@ -23,21 +26,26 @@ export function MobileFilterHead({ activeCount, children, className = "" }: {
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const active = activeCount > 0;
   return (
     <div className={`md:hidden ${className}`}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex min-h-12 w-full items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 text-lg font-semibold text-ink hover:bg-sunken"
+        className={`flex min-h-12 w-full items-center justify-between gap-2 rounded-md border px-3 text-lg font-semibold ${
+          active
+            ? "border-brand bg-brand text-on-fiber hover:opacity-90"
+            : "border-line bg-surface text-ink hover:bg-sunken"
+        }`}
       >
         <span>Filter</span>
         <span className="flex items-center gap-2">
-          <span className="text-xs font-medium text-muted">{activeCount} aktif</span>
+          <span className={`text-xs font-medium ${active ? "text-on-fiber" : "text-muted"}`}>{activeCount} aktif</span>
           <CaretDown
             size={16}
             aria-hidden
-            className={`text-muted transition-transform duration-100 ease-out motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
+            className={`${active ? "text-on-fiber" : "text-muted"} transition-transform duration-100 ease-out motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
           />
         </span>
       </button>
