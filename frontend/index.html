@@ -12,7 +12,7 @@
       const t = localStorage.getItem("theme") || "system";
       const dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
       document.documentElement.classList.toggle("dark", dark);
-      document.querySelector('meta[name="theme-color"]').setAttribute("content", dark ? "#1b1c19" : "#ffffff");
+      document.querySelector('meta[name="theme-color"]').setAttribute("content", dark ? "#111b18" : "#ffffff");
     </script>
   </head>
   <body>

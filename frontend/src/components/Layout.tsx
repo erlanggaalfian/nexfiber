@@ -11,9 +11,9 @@ import { fmtTime } from "./data";
 import { ToastProvider } from "./ui/Toast";
 
 const ROLE_LABEL = { superadmin: "Superadmin", admin: "Admin", user: "User" };
-const overlay = "z-50 rounded-md border bg-surface p-1 shadow-overlay";
+const overlay = "z-50 rounded-md border border-subtle bg-surface p-1 shadow-overlay";
 const menuItem =
-  "flex h-9 cursor-pointer items-center gap-2 rounded-sm px-2 text-sm text-ink outline-none data-[highlighted]:bg-sunken data-[highlighted]:outline-2 data-[highlighted]:outline-solid data-[highlighted]:outline-focus max-lg:min-h-12";
+  "flex h-9 cursor-pointer items-center gap-2 rounded-sm px-2 text-sm text-primary outline-none data-[highlighted]:bg-subtle data-[highlighted]:outline-2 data-[highlighted]:outline-solid data-[highlighted]:outline-focus max-lg:min-h-12";
 
 function usePending() {
   return useQuery({
@@ -35,8 +35,8 @@ function Badge({ n, className = "" }: { n: number; className?: string }) {
 const menuClass = (active: boolean) =>
   `relative flex h-12 items-center gap-1.5 rounded-sm px-3 text-sm ${
     active
-      ? "font-semibold text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-fiber"
-      : "font-medium text-muted hover:bg-sunken hover:text-ink"
+      ? "bg-brand-soft font-semibold text-brand-text before:absolute before:left-0 before:top-1/2 before:h-5 before:w-[3px] before:-translate-y-1/2 before:rounded-full before:bg-brand"
+      : "font-medium text-secondary hover:bg-subtle hover:text-primary"
   }`;
 
 function SettingsMenu() {
@@ -64,7 +64,7 @@ function SettingsMenu() {
                     <span className="text-xs">Segera</span>
                   </DropdownMenu.Item>
                 ) : (
-                  <DropdownMenu.Item asChild className={`${menuItem}${isActive ? " bg-sunken font-semibold text-ink" : ""}`}>
+                  <DropdownMenu.Item asChild className={`${menuItem}${isActive ? " bg-brand-soft font-semibold text-brand-text" : ""}`}>
                     <Link to={i.to} aria-current={isActive ? "page" : undefined}>
                       <Ic size={16} aria-hidden /> {i.label}
                     </Link>
@@ -94,7 +94,7 @@ function SystemDot() {
   return (
     <Popover.Root>
       <Popover.Trigger
-        className="flex h-8 items-center gap-1.5 rounded-sm px-2 text-xs text-muted hover:bg-sunken"
+        className="flex h-8 items-center gap-1.5 rounded-sm px-2 text-xs text-secondary hover:bg-subtle"
         title={label}
         aria-label={`Status sistem: ${label}`}
       >
@@ -104,11 +104,11 @@ function SystemDot() {
       <Popover.Portal>
         <Popover.Content align="end" sideOffset={4} className={`${overlay} w-60 p-3 text-sm`}>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-            <dt className="text-muted">Worker</dt>
+            <dt className="text-secondary">Worker</dt>
             <dd>{alive ? "Aktif" : "Mati"} · {fmtTime(q.data?.worker_heartbeat_at ?? null)}</dd>
-            <dt className="text-muted">Job antre</dt>
+            <dt className="text-secondary">Job antre</dt>
             <dd className="font-mono">{q.data?.jobs_pending ?? "—"}</dd>
-            <dt className="text-muted">Poll terakhir</dt>
+            <dt className="text-secondary">Poll terakhir</dt>
             <dd className="font-mono">{fmtTime(q.data?.last_poll_at ?? null)}</dd>
           </dl>
         </Popover.Content>
@@ -129,25 +129,25 @@ function AvatarMenu() {
         className="flex size-12 items-center justify-center lg:size-7"
         aria-label={`Akun ${me.full_name}`}
       >
-        <span className="flex size-7 items-center justify-center rounded-full bg-sunken text-xs font-semibold text-ink">
+        <span className="flex size-7 items-center justify-center rounded-full bg-subtle text-xs font-semibold text-primary">
           {initials(me.full_name)}
         </span>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={4} className={`${overlay} w-60`}>
           <div className="px-2 py-1.5">
-            <p className="truncate text-sm text-ink">{me.full_name}</p>
-            <p className="text-xs text-muted">{ROLE_LABEL[me.role]}</p>
+            <p className="truncate text-sm text-primary">{me.full_name}</p>
+            <p className="text-xs text-secondary">{ROLE_LABEL[me.role]}</p>
           </div>
           <DropdownMenu.Separator className="my-1 h-px bg-line" />
           <DropdownMenu.Item asChild className={menuItem}>
             <Link to="/akun/password">Ganti password</Link>
           </DropdownMenu.Item>
-          <DropdownMenu.Label className="px-2 pt-1.5 text-xs text-muted">Tema</DropdownMenu.Label>
+          <DropdownMenu.Label className="px-2 pt-1.5 text-xs text-secondary">Tema</DropdownMenu.Label>
           <DropdownMenu.RadioGroup value={theme} onValueChange={(v) => setTheme(v as Theme)}>
             {THEMES.map(([v, l]) => (
               <DropdownMenu.RadioItem key={v} value={v} className={`${menuItem} data-[state=checked]:font-semibold`}>
-                <span className="flex w-4 justify-center text-fiber">{theme === v ? <Check size={14} aria-hidden /> : null}</span> {l}
+                <span className="flex w-4 justify-center text-brand">{theme === v ? <Check size={14} aria-hidden /> : null}</span> {l}
               </DropdownMenu.RadioItem>
             ))}
           </DropdownMenu.RadioGroup>
@@ -176,7 +176,7 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
     <button
       type="button"
       onClick={() => setTheme(nextValue)}
-      className={`flex size-8 items-center justify-center rounded-sm text-muted transition-colors duration-[var(--motion-hover)] hover:bg-sunken hover:text-ink motion-reduce:transition-none ${className}`}
+      className={`flex size-8 items-center justify-center rounded-sm text-secondary transition-colors duration-[var(--motion-hover)] hover:bg-subtle hover:text-primary motion-reduce:transition-none ${className}`}
       aria-label={hint}
       title={hint}
     >
@@ -187,10 +187,10 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
 
 function DesktopHeader({ pending }: { pending: number }) {
   return (
-    <header className="sticky top-0 z-40 hidden h-16 bg-app lg:block">
+    <header className="sticky top-0 z-40 hidden h-16 border-b border-subtle bg-surface lg:block">
       <div className="mx-auto flex h-full max-w-[1440px] items-center gap-4 px-8">
-        <Link to="/" className="flex items-center gap-2 text-[15px] font-semibold text-ink">
-          <WaveSine size={20} aria-hidden className="text-fiber" /> Nexfiber
+        <Link to="/" className="flex items-center gap-2 text-[15px] font-semibold text-primary">
+          <WaveSine size={20} aria-hidden className="text-brand" /> Nexfiber
         </Link>
         <nav aria-label="Menu utama" className="flex items-center gap-1">
           {HEADER.slice(0, 3).map((i) => (
@@ -212,19 +212,36 @@ function DesktopHeader({ pending }: { pending: number }) {
   );
 }
 
-function MobileTopBar({ isTab, title }: { isTab: boolean; title: string }) {
+/** Konteks section mikro di atas judul top bar mobile, hanya untuk halaman
+ *  turunan (detail/settings/akun): halaman tab sudah punya konteks dari
+ *  label tabnya sendiri. */
+function pageSection(path: string): string | null {
+  if (path.startsWith("/settings/")) return "Pengaturan";
+  if (path.startsWith("/onu/")) return "Configured";
+  if (path.startsWith("/olt/")) return "OLT Management";
+  if (path.startsWith("/unconfigured/authorize")) return "Unconfigured";
+  if (path === "/akun/password") return "Akun";
+  return null;
+}
+
+function MobileTopBar({ isTab, title, section }: { isTab: boolean; title: string; section: string | null }) {
   const navigate = useNavigate();
   // Bila tidak ada riwayat kembali (mis. dibuka langsung lewat URL), kembali ke
   // Dashboard, bukan navigate(-1) yang tidak ke mana-mana.
   const goBack = () => { window.history.length > 1 ? navigate(-1) : navigate("/"); };
   return (
-    <header className="sticky top-0 z-40 flex h-[calc(4rem+env(safe-area-inset-top))] items-center gap-2 bg-app px-3 pt-[env(safe-area-inset-top)] lg:hidden">
+    <header className="sticky top-0 z-40 flex h-[calc(4rem+env(safe-area-inset-top))] items-center gap-2 border-b border-subtle bg-surface px-3 pt-[env(safe-area-inset-top)] lg:hidden">
       {!isTab && (
-        <button onClick={goBack} className="-ml-1 flex size-12 items-center justify-center rounded-sm transition-colors duration-[var(--motion-hover)] hover:bg-sunken motion-reduce:transition-none" aria-label="Kembali">
+        <button onClick={goBack} className="-ml-1 flex size-12 items-center justify-center rounded-sm transition-colors duration-[var(--motion-hover)] hover:bg-subtle motion-reduce:transition-none" aria-label="Kembali">
           <ArrowLeft size={20} />
         </button>
       )}
-      <span className="min-w-0 flex-1 truncate text-lg font-semibold">{title}</span>
+      <span className="min-w-0 flex-1">
+        {section && (
+          <span className="block truncate text-[11px] font-medium uppercase tracking-wider text-secondary">{section}</span>
+        )}
+        <span className="block truncate text-base font-semibold leading-tight text-primary">{title}</span>
+      </span>
       <AvatarMenu />
     </header>
   );
@@ -236,7 +253,7 @@ function BottomNav({ pending }: { pending: number }) {
   return (
     <nav
       aria-label="Menu utama"
-      className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-subtle bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
     >
       {TABS.map((t) => {
         const active = pathname === t.to;
@@ -251,14 +268,14 @@ function BottomNav({ pending }: { pending: number }) {
               scrollTo({ top: 0 });
               qc.invalidateQueries();
             }}
-            className={`flex h-16 flex-col items-center justify-center gap-1 text-xs ${active ? "font-semibold text-ink" : "font-medium text-muted"}`}
+            className={`flex h-16 flex-col items-center justify-center gap-1 text-xs ${active ? "font-semibold text-brand-text" : "font-medium text-secondary"}`}
           >
             <span className="relative flex h-8 w-14 items-center justify-center">
               <span
-                className={`absolute inset-0 rounded-nav bg-fiber/12 transition-transform duration-[var(--motion-hover)] ease-out motion-reduce:transition-none ${active ? "scale-100" : "scale-0"}`}
+                className={`absolute inset-0 rounded-nav bg-brand-soft transition-transform duration-[var(--motion-hover)] ease-out motion-reduce:transition-none ${active ? "scale-100" : "scale-0"}`}
                 aria-hidden
               />
-              <Ic size={24} aria-hidden weight={active ? "fill" : "regular"} className={`relative ${active ? "text-fiber" : ""}`} />
+              <Ic size={24} aria-hidden weight={active ? "fill" : "regular"} className={`relative ${active ? "text-brand-text" : ""}`} />
               {t.to === "/unconfigured" && <Badge n={pending} className="absolute -top-1 right-1" />}
             </span>
             {t.label}
@@ -287,7 +304,7 @@ export function Layout() {
         </p>
       )}
       <DesktopHeader pending={pending} />
-      <MobileTopBar isTab={isTab} title={pageTitle(pathname)} />
+      <MobileTopBar isTab={isTab} title={pageTitle(pathname)} section={pageSection(pathname)} />
       {/* Lembar halaman (framed-sheet, Tahap 2): satu-satunya wadah tingkat halaman.
           Desktop: lembar putih inset 8px (p-2 pembungkus) radius 16px tanpa shadow
           di atas ground tinted; isi padding 24px. Mobile (<1024px): frame hilang,

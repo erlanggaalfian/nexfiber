@@ -16,7 +16,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
   const retry = useSyncAll(oltId);
 
   if (q.unavailable) {
-    return showIdle ? <p className="text-xs text-muted">Progres sinkron belum tersedia.</p> : null;
+    return showIdle ? <p className="text-xs text-secondary">Progres sinkron belum tersedia.</p> : null;
   }
   if (!q.data) return null;
 
@@ -30,10 +30,10 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
     : s.state === "failed"
       ? `Sinkron gagal ${done}/${total}`
       : `Sinkron selesai ${total}/${total}`;
-  const tone = s.state === "failed" ? "bg-down" : "bg-fiber";
+  const tone = s.state === "failed" ? "bg-down" : "bg-brand";
 
   return (
-    <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+    <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-subtle bg-surface px-3 py-2 text-xs">
       <span className={s.state === "failed" ? "text-down" : ""}>
         {head}
         {onu !== null && <span className="ml-1 font-mono">ONU {nf.format(onu)}</span>}

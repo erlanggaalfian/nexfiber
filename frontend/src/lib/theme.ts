@@ -9,7 +9,7 @@ const read = () => (localStorage.getItem("theme") as Theme) || "system";
 function apply(t: Theme) {
   const dark = t === "dark" || (t === "system" && media.matches);
   document.documentElement.classList.toggle("dark", dark);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#1b1c19" : "#ffffff");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#111b18" : "#ffffff");
 }
 
 media.addEventListener("change", () => apply(read()));
