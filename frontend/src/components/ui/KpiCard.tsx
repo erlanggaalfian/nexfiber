@@ -41,7 +41,9 @@ export function IconTile({
  *  11px muted, angka text-kpi (30px) bold tabular, tile ikon 44px, baris
  *  bawah konteks 12px. Isi HANYA menyajikan ulang data yang sudah ada.
  *  Bila `to` diisi, seluruh kartu jadi tautan (hover-lift, seperti sel
- *  strip Dashboard sebelumnya); bila tidak, kartu statis tanpa lift. */
+ *  strip Dashboard sebelumnya); bila tidak, kartu statis tanpa lift.
+ *  `changed` = angka berubah di auto-refresh: tint latar bg-sunken sekali,
+ *  hilang 2 detik (DESIGN §12.2, dulu di sel strip). */
 export function KpiCard({
   label,
   value,
@@ -49,6 +51,7 @@ export function KpiCard({
   icon,
   tint = "fiber",
   to,
+  changed = false,
 }: {
   label: string;
   value: ReactNode;
@@ -58,6 +61,8 @@ export function KpiCard({
   tint?: KpiTint;
   /** Tautan tujuan bila angka bisa diklik (filter Configured/Unconfigured). */
   to?: string;
+  /** Angka berubah di auto-refresh: tint latar sekali (DESIGN §12.2). */
+  changed?: boolean;
 }) {
   const body = (
     <>
@@ -71,7 +76,7 @@ export function KpiCard({
       {context && <div className="mt-4 flex items-center gap-1.5 text-xs font-medium text-muted">{context}</div>}
     </>
   );
-  const cls = "rounded-card border border-line/60 bg-surface p-5";
+  const cls = `rounded-card border border-line/60 p-5 transition-colors duration-[var(--motion-hover)] ease-out motion-reduce:transition-none ${changed ? "bg-sunken" : "bg-surface"}`;
   if (to) {
     return (
       <Link to={to} className={`${cls} hover-lift entrance block`} aria-label={label}>
