@@ -122,7 +122,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
     >
               {!edit && (
                 <Field label="Username" error={formState.errors.username?.message}>
-                  <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("username")} />
+                  <input className={`${input} font-mono-num`} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("username")} />
                 </Field>
               )}
               <Field label="Nama" error={formState.errors.full_name?.message}>
@@ -173,7 +173,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
                             onChange={() => toggleOlt(o.id)}
                           />
                           <span className="truncate">{o.name}</span>
-                          <span className="ml-auto font-mono text-xs text-muted">{o.host}</span>
+                          <span className="ml-auto font-mono-num text-xs text-muted">{o.host}</span>
                         </label>
                       ))}
                     </div>
@@ -233,7 +233,7 @@ export function UserManagement() {
   if (!isManager) return <Navigate to="/" replace />;
 
   const addButton = (
-    <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>Tambah user</Button>
+    <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>+ Tambah user</Button>
   );
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
    * disembunyikan saat empty state tampil supaya tombol yang sama tidak
@@ -245,6 +245,7 @@ export function UserManagement() {
       <PageTitle title="User Management" icon={<Users size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
+      <p className="mb-3 text-sm text-secondary">Pengguna aplikasi, peran, dan OLT yang boleh mereka kelola.</p>
 
       <div className="mb-3 flex flex-wrap gap-2">
         <input
@@ -273,7 +274,7 @@ export function UserManagement() {
         loadingText="Memuat user ..."
         empty="Belum ada user."
         emptyAction={addButton}
-        columns={["Username", "Nama", "Peran", "Admin induk", { label: "OLT", className: "text-right" }, "Aktif", "Login terakhir", "Dibuat", "Aksi"]}
+        columns={["Username", "Nama", "Peran", "Admin induk", { label: "OLT", className: "text-right" }, { label: "Aktif", className: "text-center" }, { label: "Login terakhir", className: "text-right" }, { label: "Dibuat", className: "text-right" }, { label: "Aksi", className: "text-right" }]}
         card={(u) => (
           <MobileCard key={u.id}>
             <div className="flex items-center justify-between gap-2">
@@ -283,7 +284,7 @@ export function UserManagement() {
                 {u.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </div>
-            <p className="truncate font-mono text-xs text-muted">
+            <p className="truncate font-mono-num text-xs text-muted">
               {u.username} · {ROLE_LABEL[u.role]}
               {u.admin_username ? ` · ${u.admin_username}` : ""}
             </p>
@@ -303,21 +304,21 @@ export function UserManagement() {
         )}
         row={(u) => (
           <tr key={u.id}>
-            <td className="font-mono">{u.username}</td>
+            <td className="font-mono-num">{u.username}</td>
             <td className="font-semibold">{u.full_name}</td>
             <td>{ROLE_LABEL[u.role]}</td>
             <td>{u.admin_username ?? "—"}</td>
-            <td className="font-mono text-right">{u.role === "user" ? "—" : u.olt_count}</td>
-            <td>
+            <td className="font-mono-num text-right">{u.role === "user" ? "—" : u.olt_count}</td>
+            <td className="text-center">
               <span className="inline-flex items-center gap-1.5">
                 <span className={`size-1.5 shrink-0 ${u.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
                 {u.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </td>
-            <td>{fmtDateTime(u.last_login_at)}</td>
-            <td>{fmtDateTime(u.created_at)}</td>
-            <td>
-              <div className="flex gap-2">
+            <td className="font-mono-num text-right">{fmtDateTime(u.last_login_at)}</td>
+            <td className="font-mono-num text-right">{fmtDateTime(u.created_at)}</td>
+            <td className="text-right">
+              <div className="flex justify-end gap-2">
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Edit</Button>
                 <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Reset password</Button>
                 {u.id !== me.id && (
@@ -380,7 +381,7 @@ export function UserManagement() {
       {temp && (
         <ModalShell title="Password sementara" onClose={() => setTemp("")} closeLabel="Selesai">
           <p className="mb-3 text-muted">Catat sekarang; tidak bisa dilihat lagi.</p>
-          <p className="rounded-sm bg-sunken px-2 py-1.5 font-mono select-all">{temp}</p>
+          <p className="rounded-sm bg-sunken px-2 py-1.5 font-mono-num select-all">{temp}</p>
         </ModalShell>
       )}
     </>

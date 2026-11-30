@@ -155,17 +155,17 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         </Field>
       )}
       <Field label="Alamat IP" error={formState.errors.host?.message}>
-        <input className={`${input} font-mono`} autoComplete="off" {...register("host")} />
+        <input className={`${input} font-mono-num`} autoComplete="off" {...register("host")} />
       </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Tipe OLT">
           <input className={input} autoComplete="off" {...register("model")} />
         </Field>
         <Field label="Jumlah port PON" error={formState.errors.pon_port_count?.message}>
-          <input className={input} type="number" min={1} max={128} {...register("pon_port_count")} />
+          <input className={`${input} font-mono-num`} type="number" min={1} max={128} {...register("pon_port_count")} />
         </Field>
         <Field label="Maks ONU per port" error={formState.errors.max_onu_per_port?.message}>
-          <input className={input} type="number" min={1} max={256} {...register("max_onu_per_port")} />
+          <input className={`${input} font-mono-num`} type="number" min={1} max={256} {...register("max_onu_per_port")} />
         </Field>
         <Field label="Protokol CLI">
           <select className={input} {...register("cli_protocol")}>
@@ -174,7 +174,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
           </select>
         </Field>
         <Field label="Port CLI" error={formState.errors.cli_port?.message}>
-          <input className={input} type="number" min={1} max={65535} {...register("cli_port")} />
+          <input className={`${input} font-mono-num`} type="number" min={1} max={65535} {...register("cli_port")} />
         </Field>
       </div>
       {watch("cli_protocol") === "telnet" && (
@@ -193,7 +193,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Port SNMP" error={formState.errors.snmp_port?.message}>
-          <input className={input} type="number" min={1} max={65535} {...register("snmp_port")} />
+          <input className={`${input} font-mono-num`} type="number" min={1} max={65535} {...register("snmp_port")} />
         </Field>
         <Field label={edit ? "Community SNMP (baca) (kosong = tetap)" : "Community SNMP (baca)"}
                error={formState.errors.snmp_community?.message}>
@@ -260,7 +260,7 @@ function DeleteDialog({ olt, onClose }: { olt: OltRow; onClose: () => void }) {
         <div className="mt-3">
           <Field label="Ketik nama OLT">
             <input
-              className={`${input} font-mono`}
+              className={`${input} font-mono-num`}
               autoFocus={shouldAutoFocus()}
               autoComplete="off"
               value={typed}
@@ -298,15 +298,15 @@ export function OltManagement() {
   });
   const recheckLabel = (o: OltRow) =>
     recheckTarget === o.id && recheck.isPending ? "Mengecek …" : "Cek koneksi";
-  const columns = ["Nama OLT", "Alamat IP", "Tipe",
+  const columns = ["Nama OLT", { label: "Alamat IP", className: "text-right" }, "Tipe",
     ...(isSuper ? ["Pemilik"] : []),
-    "Status koneksi", { label: "ONU", className: "text-right" }, "Sinkron terakhir", "Aksi"];
+    { label: "Status koneksi", className: "text-center" }, { label: "ONU", className: "text-right" }, { label: "Sinkron terakhir", className: "text-right" }, { label: "Aksi", className: "text-right" }];
 
   // Peran User tidak punya halaman ini (PRD 3.7); backend juga menolak 403.
   if (!allowed) return <Navigate to="/" replace />;
 
   const addButton = (
-    <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>Tambah OLT</Button>
+    <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>+ Tambah OLT</Button>
   );
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
    * disembunyikan saat empty state tampil supaya tombol yang sama tidak
@@ -318,6 +318,7 @@ export function OltManagement() {
       <PageTitle title="OLT Management" icon={<HardDrives size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
+      <p className="mb-3 text-sm text-secondary">OLT yang terhubung ke aplikasi, beserta status koneksi dan sinkronisasi terakhir.</p>
 
       <div className="mb-3 flex flex-wrap gap-2">
         <input
@@ -337,8 +338,8 @@ export function OltManagement() {
               <Link to={`/olt/${o.id}`} className="min-w-0 truncate font-medium text-fiber hover:underline">{o.name}</Link>
               <StatusBadge status={o.status} withLabel />
             </div>
-            <p className="truncate font-mono text-xs text-muted">{o.host} · {o.model}</p>
-            <p className="font-mono text-xs text-muted">ONU {o.onu_count} · {fmtDateTime(o.last_sync_at)}</p>
+            <p className="truncate font-mono-num text-xs text-muted">{o.host} · {o.model}</p>
+            <p className="font-mono-num text-xs text-muted">ONU {o.onu_count} · {fmtDateTime(o.last_sync_at)}</p>
             {o.last_error && <p className="truncate text-xs text-muted">{o.last_error}</p>}
             <div className="mt-1 flex flex-wrap gap-2">
               <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Edit</Button>
@@ -358,17 +359,17 @@ export function OltManagement() {
             <td className="font-semibold">
               <Link to={`/olt/${o.id}`} className="text-fiber hover:underline">{o.name}</Link>
             </td>
-            <td className="font-mono">{o.host}</td>
+            <td className="font-mono-num text-right">{o.host}</td>
             <td>{o.model}</td>
             {isSuper && <td>{o.owner_name}</td>}
-            <td>
+            <td className="text-center">
               <StatusBadge status={o.status} withLabel />
               {o.last_error && <span className="ml-2 text-xs text-muted">{o.last_error}</span>}
             </td>
-            <td className="font-mono text-right">{o.onu_count}</td>
-            <td>{fmtDateTime(o.last_sync_at)}</td>
-            <td>
-              <div className="flex gap-2">
+            <td className="font-mono-num text-right">{o.onu_count}</td>
+            <td className="font-mono-num text-right">{fmtDateTime(o.last_sync_at)}</td>
+            <td className="text-right">
+              <div className="flex justify-end gap-2">
                 <Link to={`/olt/${o.id}`} className={buttonClass("quiet", "sm")}>OLT Detail</Link>
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Edit</Button>
                 <Button size="sm" variant="quiet" onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>

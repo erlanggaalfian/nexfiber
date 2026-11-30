@@ -95,7 +95,7 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
         <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
       </Field>
       <Field label="Speed (kbps)" error={formState.errors.speed_kbps?.message}>
-        <input className={input} type="number" min={64} {...register("speed_kbps")} />
+        <input className={`${input} font-mono-num`} type="number" min={64} {...register("speed_kbps")} />
       </Field>
       <Field label="OLT">
         <select className={input} {...register("olt_id")}>
@@ -105,7 +105,7 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
         </select>
       </Field>
       <Field label="VLAN">
-        <select className={input} {...register("vlan_db_id")}>
+        <select className={`${input} font-mono-num`} {...register("vlan_db_id")}>
           <option value={ALL}>Tanpa VLAN</option>
           {vlanFallback && <option value={String(edit!.vlan_db_id)}>VLAN tidak tersedia (id {edit!.vlan_db_id})</option>}
           {vlanRows.map((v) => <option key={v.id} value={v.id}>{v.vlan_id} · {v.name}</option>)}
@@ -190,7 +190,7 @@ export function SpeedProfile() {
 
   const addButton = canWrite ? (
     <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>
-      Tambah profile {direction === "download" ? "download" : "upload"}
+      + Tambah profile {direction === "download" ? "download" : "upload"}
     </Button>
   ) : null;
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
@@ -203,6 +203,7 @@ export function SpeedProfile() {
       <PageTitle title="Speed Profile" icon={<Gauge size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
+      <p className="mb-3 text-sm text-secondary">Profile kecepatan download dan upload yang bisa didorong ke OLT.</p>
 
       <div className="mb-3 flex gap-1 border-b" role="tablist">
         <button type="button" role="tab" aria-selected={direction === "download"} className={tabClass("download")} onClick={() => setDirection("download")}>
@@ -235,7 +236,7 @@ export function SpeedProfile() {
         loadingText="Memuat speed profile ..."
         empty={`Belum ada speed profile ${direction === "download" ? "download" : "upload"}.`}
         emptyAction={addButton ?? undefined}
-        columns={["Nama", "Speed", "OLT", "VLAN", { label: "ONU", className: "text-right" }, "Status", "Aksi"]}
+        columns={["Nama", { label: "Speed", className: "text-right" }, "OLT", { label: "VLAN", className: "text-right" }, { label: "ONU", className: "text-right" }, { label: "Status", className: "text-center" }, { label: "Aksi", className: "text-right" }]}
         card={(p: SpeedProfileRow) => (
           <MobileCard key={p.id}>
             <div className="flex items-center justify-between gap-2">
@@ -245,7 +246,7 @@ export function SpeedProfile() {
                 {p.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </div>
-            <p className="font-mono text-xs text-muted">
+            <p className="font-mono-num text-xs text-muted">
               <span title={`${p.speed_kbps} kbps`}>{mbps(p.speed_kbps)}</span> · {p.olt_name ?? "Semua OLT"} · VLAN {p.vlan_id ?? "—"} · ONU {p.onu_count}
             </p>
             {canWrite && (
@@ -260,19 +261,19 @@ export function SpeedProfile() {
         row={(p: SpeedProfileRow) => (
           <tr key={p.id}>
             <td className="font-semibold">{p.name}</td>
-            <td className="font-mono"><span title={`${p.speed_kbps} kbps`}>{mbps(p.speed_kbps)}</span></td>
+            <td className="font-mono-num text-right"><span title={`${p.speed_kbps} kbps`}>{mbps(p.speed_kbps)}</span></td>
             <td>{p.olt_name ?? "Semua OLT"}</td>
-            <td className="font-mono">{p.vlan_id ?? "—"}</td>
-            <td className="font-mono text-right">{p.onu_count}</td>
-            <td>
+            <td className="font-mono-num text-right">{p.vlan_id ?? "—"}</td>
+            <td className="font-mono-num text-right">{p.onu_count}</td>
+            <td className="text-center">
               <span className="inline-flex items-center gap-1.5">
                 <span className={`size-1.5 shrink-0 ${p.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
                 {p.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </td>
-            <td>
+            <td className="text-right">
               {canWrite ? (
-                <div className="flex gap-2">
+                <div className="flex justify-end gap-2">
                   <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: p })}>Edit</Button>
                   <Button size="sm" variant="quiet" disabled={!p.olt_id || push.isPending} title={!p.olt_id ? "Pilih OLT dulu" : undefined}
                           onClick={() => { setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>

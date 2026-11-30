@@ -99,16 +99,16 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
   };
 
   return (
-    <section data-graph-kind={kind} className="entrance rounded-lg border border-line/60 bg-surface p-4">
+    <section data-graph-kind={kind} className="entrance rounded-2xl border border-line/60 bg-surface p-4">
       <div className="mb-4 flex items-center gap-2">
         <h2 className="text-base font-semibold">{meta.title}</h2>
       </div>
 
       <dl className="mb-5 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-        <div><dt className="text-xs text-muted">Baris</dt><dd className="font-mono">{number.format(stat?.rows ?? 0)}</dd></div>
-        <div><dt className="text-xs text-muted">Ukuran tabel (semua OLT)</dt><dd className="font-mono">{bytes(stat?.size_bytes ?? null)}</dd></div>
-        <div><dt className="text-xs text-muted">Tertua</dt><dd>{date(stat?.oldest_at ?? null)}</dd></div>
-        <div><dt className="text-xs text-muted">Terbaru</dt><dd>{date(stat?.newest_at ?? null)}</dd></div>
+        <div><dt className="text-xs text-muted">Baris</dt><dd className="font-mono-num">{number.format(stat?.rows ?? 0)}</dd></div>
+        <div><dt className="text-xs text-muted">Ukuran tabel (semua OLT)</dt><dd className="font-mono-num">{bytes(stat?.size_bytes ?? null)}</dd></div>
+        <div><dt className="text-xs text-muted">Tertua</dt><dd className="font-mono-num">{date(stat?.oldest_at ?? null)}</dd></div>
+        <div><dt className="text-xs text-muted">Terbaru</dt><dd className="font-mono-num">{date(stat?.newest_at ?? null)}</dd></div>
       </dl>
       {(stat?.rows ?? 0) === 0 && <p className="mb-5 text-sm text-muted">Belum ada data histori.</p>}
 
@@ -131,11 +131,11 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
       <h3 className="mb-3 text-sm font-medium">Hapus manual</h3>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Dari tanggal">
-          <input aria-label={`Dari tanggal ${meta.title}`} className={input} type="date" max={todayWib()}
+          <input aria-label={`Dari tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" max={todayWib()}
                  value={form.date_from} onChange={(e) => change("date_from", e.target.value)} />
         </Field>
         <Field label="Sampai tanggal">
-          <input aria-label={`Sampai tanggal ${meta.title}`} className={input} type="date" max={todayWib()}
+          <input aria-label={`Sampai tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" max={todayWib()}
                  value={form.date_to} onChange={(e) => change("date_to", e.target.value)} />
         </Field>
         <div className="col-span-2">
@@ -150,7 +150,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
         {isSuperadmin && (
           <div className="col-span-2">
             <Field label="ID OLT terhapus (opsional)">
-              <input aria-label={`ID OLT terhapus ${meta.title}`} className={input} inputMode="numeric"
+              <input aria-label={`ID OLT terhapus ${meta.title}`} className={`${input} font-mono-num`} inputMode="numeric"
                      value={form.deleted_olt_id}
                      onChange={(e) => change("deleted_olt_id", e.target.value.replace(/\D/g, ""))} />
               <span className="mt-1 block text-xs text-muted">Hanya Superadmin.</span>
@@ -244,6 +244,7 @@ export function GraphData() {
   return (
     <>
       <PageTitle title="Graph Data" icon={<ChartLine size={16} aria-hidden />} />
+      <p className="mb-3 text-sm text-secondary">Retensi auto-delete dan hapus manual data histori trafik dan sinyal.</p>
       {stats.isPending || retention.isPending || olts.isPending ? (
         <Skeleton text="Memuat data graph…" rows={6} />
       ) : failed || !retention.data ? (

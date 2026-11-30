@@ -77,9 +77,9 @@ function OnuTypeDrawer({ edit, onClose }: { edit: OnuType | null; onClose: () =>
         <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
       </Field>
       <div className="grid grid-cols-3 gap-2 max-md:grid-cols-1">
-        <Field label="Port Ethernet"><input className={input} type="number" min={0} {...register("eth_ports")} /></Field>
-        <Field label="SSID WiFi"><input className={input} type="number" min={0} {...register("wifi_ssids")} /></Field>
-        <Field label="Port VoIP"><input className={input} type="number" min={0} {...register("voip_ports")} /></Field>
+        <Field label="Port Ethernet"><input className={`${input} font-mono-num`} type="number" min={0} {...register("eth_ports")} /></Field>
+        <Field label="SSID WiFi"><input className={`${input} font-mono-num`} type="number" min={0} {...register("wifi_ssids")} /></Field>
+        <Field label="Port VoIP"><input className={`${input} font-mono-num`} type="number" min={0} {...register("voip_ports")} /></Field>
       </div>
       <Field label="Capability">
         <select className={input} {...register("capability")}>
@@ -128,7 +128,7 @@ export function OnuTypes() {
   const rows = (types.data ?? []).filter((t) => !pon || t.pon_type === pon);
 
   const addButton = canWrite ? (
-    <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>Tambah tipe</Button>
+    <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>+ Tambah tipe</Button>
   ) : null;
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
    * disembunyikan saat empty state tampil supaya tombol yang sama tidak
@@ -140,6 +140,7 @@ export function OnuTypes() {
       <PageTitle title="ONU Types" icon={<Cpu size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
+      <p className="mb-3 text-sm text-secondary">Katalog tipe ONU: port Ethernet, SSID WiFi, port VoIP, dan capability.</p>
 
       <div className="mb-3 flex flex-wrap gap-2">
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
@@ -156,7 +157,7 @@ export function OnuTypes() {
         loadingText="Memuat tipe ONU ..."
         empty="Belum ada tipe ONU."
         emptyAction={addButton ?? undefined}
-        columns={["PON type", "ONU type", { label: "ONU", className: "text-right" }, { label: "Ethernet", className: "text-right" }, { label: "WiFi", className: "text-right" }, { label: "VoIP", className: "text-right" }, "CATV", "Capability", "Status", "Aksi"]}
+        columns={["PON type", "ONU type", { label: "ONU", className: "text-right" }, { label: "Ethernet", className: "text-right" }, { label: "WiFi", className: "text-right" }, { label: "VoIP", className: "text-right" }, { label: "CATV", className: "text-center" }, "Capability", { label: "Status", className: "text-center" }, { label: "Aksi", className: "text-right" }]}
         card={(t: OnuType) => (
           <MobileCard key={t.id}>
             <div className="flex items-center justify-between gap-2">
@@ -166,7 +167,7 @@ export function OnuTypes() {
                 {t.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </div>
-            <p className="font-mono text-xs text-muted">
+            <p className="font-mono-num text-xs text-muted">
               {label(PON_TYPES, t.pon_type)} · ONU {t.onu_count} · Eth {t.eth_ports} · WiFi {t.wifi_ssids}
               {t.voip_ports ? ` · VoIP ${t.voip_ports}` : ""}{t.catv ? " · CATV" : ""}
             </p>
@@ -183,26 +184,26 @@ export function OnuTypes() {
           <tr key={t.id}>
             <td>{label(PON_TYPES, t.pon_type)}</td>
             <td className="font-semibold">{t.name}</td>
-            <td className="font-mono text-right">{t.onu_count}</td>
-            <td className="font-mono text-right">{t.eth_ports}</td>
-            <td className="font-mono text-right">{t.wifi_ssids}</td>
-            <td className="font-mono text-right">{t.voip_ports}</td>
-            <td>
+            <td className="font-mono-num text-right">{t.onu_count}</td>
+            <td className="font-mono-num text-right">{t.eth_ports}</td>
+            <td className="font-mono-num text-right">{t.wifi_ssids}</td>
+            <td className="font-mono-num text-right">{t.voip_ports}</td>
+            <td className="text-center">
               <span className="inline-flex items-center gap-1.5">
                 <span className={`size-1.5 shrink-0 ${t.catv ? "bg-up" : "bg-idle"}`} aria-hidden />
                 {t.catv ? "Ya" : "Tidak"}
               </span>
             </td>
             <td>{label(CAPABILITIES, t.capability)}</td>
-            <td>
+            <td className="text-center">
               <span className="inline-flex items-center gap-1.5">
                 <span className={`size-1.5 shrink-0 ${t.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
                 {t.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </td>
-            <td>
+            <td className="text-right">
               {canWrite ? (
-                <div className="flex gap-2">
+                <div className="flex justify-end gap-2">
                   <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Edit</Button>
                   <Button size="sm" variant="danger" onClick={() => setDel(t)}>Hapus</Button>
                 </div>

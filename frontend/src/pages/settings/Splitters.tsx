@@ -135,7 +135,7 @@ function SplitterDrawer({ edit, zones, onClose }: {
           </select>
         </Field>
         <Field label="Ratio">
-          <select className={input} {...register("ratio")}>
+          <select className={`${input} font-mono-num`} {...register("ratio")}>
             {RATIOS.map((r) => <option key={r} value={r}>{r}</option>)}
           </select>
         </Field>
@@ -157,8 +157,8 @@ function SplitterDrawer({ edit, zones, onClose }: {
       </Field>
       <Field label="Lokasi"><input className={input} autoComplete="off" {...register("location")} /></Field>
       <div className="grid grid-cols-2 gap-2">
-        <Field label="Latitude" error={formState.errors.latitude?.message}><input className={input} inputMode="decimal" {...register("latitude")} /></Field>
-        <Field label="Longitude" error={formState.errors.longitude?.message}><input className={input} inputMode="decimal" {...register("longitude")} /></Field>
+        <Field label="Latitude" error={formState.errors.latitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("latitude")} /></Field>
+        <Field label="Longitude" error={formState.errors.longitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("longitude")} /></Field>
       </div>
       <Field label="Catatan"><input className={input} {...register("notes")} /></Field>
 
@@ -173,8 +173,8 @@ function SplitterDrawer({ edit, zones, onClose }: {
                 <tbody>
                   {detail.data.onus.map((o) => (
                     <tr key={o.id}>
-                      <td className="font-mono">{o.splitter_port ?? "—"}</td>
-                      <td className="font-mono">{o.serial_number}</td>
+                      <td className="font-mono-num text-right">{o.splitter_port ?? "—"}</td>
+                      <td className="font-mono-num">{o.serial_number}</td>
                       <td className="font-semibold">{o.customer_name ?? o.name ?? "—"}</td>
                     </tr>
                   ))}
@@ -226,8 +226,8 @@ function ZoneDrawer({ edit, onClose }: { edit: Zone | null; onClose: () => void 
       </Field>
       <Field label="External ID"><input className={input} autoComplete="off" {...register("external_id")} /></Field>
       <div className="grid grid-cols-2 gap-2">
-        <Field label="Latitude" error={formState.errors.latitude?.message}><input className={input} inputMode="decimal" {...register("latitude")} /></Field>
-        <Field label="Longitude" error={formState.errors.longitude?.message}><input className={input} inputMode="decimal" {...register("longitude")} /></Field>
+        <Field label="Latitude" error={formState.errors.latitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("latitude")} /></Field>
+        <Field label="Longitude" error={formState.errors.longitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("longitude")} /></Field>
       </div>
     </Drawer>
   );
@@ -310,7 +310,7 @@ function PresetDrawer({ edit, zones, splitters, types, onClose }: {
         </select>
       </Field>
       <Field label="VLAN (opsional)" error={formState.errors.vlan?.message}>
-        <input className={input} inputMode="numeric" {...register("vlan")} />
+        <input className={`${input} font-mono-num`} inputMode="numeric" {...register("vlan")} />
       </Field>
       <Field label="Profile download (opsional)">
         <input className={input} autoComplete="off" {...register("download_profile")} />
@@ -424,10 +424,10 @@ export function Splitters() {
 
   const addButton = isManager ? (
     tab === "splitter"
-      ? <Button variant="fiber" onClick={() => setSplitterDrawer({ edit: null })}>Tambah splitter</Button>
+      ? <Button variant="fiber" onClick={() => setSplitterDrawer({ edit: null })}>+ Tambah splitter</Button>
       : tab === "zone"
-        ? <Button variant="fiber" onClick={() => setZoneDrawer({ edit: null })}>Tambah zone</Button>
-        : <Button variant="fiber" onClick={() => setPresetDrawer({ edit: null })}>Tambah preset</Button>
+        ? <Button variant="fiber" onClick={() => setZoneDrawer({ edit: null })}>+ Tambah zone</Button>
+        : <Button variant="fiber" onClick={() => setPresetDrawer({ edit: null })}>+ Tambah preset</Button>
   ) : null;
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
    * disembunyikan saat empty state tampil supaya tombol yang sama tidak
@@ -445,6 +445,7 @@ export function Splitters() {
       <PageTitle title="Splitters & Zone" icon={<TreeStructure size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
+      <p className="mb-3 text-sm text-secondary">Splitter, zone, dan preset ONU untuk pemetaan jaringan distribusi.</p>
 
       <div className="mb-3 flex gap-1 border-b" role="tablist">
         <button type="button" role="tab" aria-selected={tab === "splitter"} className={tabClass("splitter")} onClick={() => setTab("splitter")}>Splitter</button>
@@ -463,7 +464,7 @@ export function Splitters() {
           loadingText="Memuat preset ..."
           empty="Belum ada preset."
           emptyAction={addButton ?? undefined}
-          columns={["Nama", "Tipe ONU", "VLAN", "Download", "Upload", "Mode", "Aksi"]}
+          columns={["Nama", "Tipe ONU", { label: "VLAN", className: "text-right" }, "Download", "Upload", "Mode", { label: "Aksi", className: "text-right" }]}
           card={(p) => (
             <MobileCard key={p.id}>
               <p className="truncate font-medium">{p.name}</p>
@@ -486,13 +487,13 @@ export function Splitters() {
             <tr key={p.id}>
               <td className="font-semibold">{p.name}</td>
               <td>{onuTypes.data?.find((t) => t.id === p.onu_type_id)?.name ?? p.onu_type_id}</td>
-              <td className="font-mono">{p.vlan ?? "—"}</td>
+              <td className="font-mono-num text-right">{p.vlan ?? "—"}</td>
               <td>{p.download_profile ?? "—"}</td>
               <td>{p.upload_profile ?? "—"}</td>
               <td>{p.onu_mode}/{p.wan_mode}</td>
-              <td>
+              <td className="text-right">
                 {isManager ? (
-                  <div className="flex gap-2">
+                  <div className="flex justify-end gap-2">
                     <Button size="sm" variant="quiet" onClick={() => setPresetDrawer({ edit: p })}>Edit</Button>
                     <Button size="sm" variant="danger" onClick={() => setDelPreset(p)}>Hapus</Button>
                   </div>
@@ -518,11 +519,11 @@ export function Splitters() {
             loadingText="Memuat splitter ..."
             empty="Belum ada splitter."
             emptyAction={addButton ?? undefined}
-            columns={["Nama", "External ID", "Tipe", "Induk", "Koordinat", "Penggunaan", "Zone", "Aksi"]}
+            columns={["Nama", "External ID", "Tipe", "Induk", { label: "Koordinat", className: "text-right" }, "Penggunaan", "Zone", { label: "Aksi", className: "text-right" }]}
             card={(s: Splitter) => (
               <MobileCard key={s.id}>
                 <p className="truncate font-medium">{s.name}</p>
-                <p className="truncate font-mono text-xs text-muted">
+                <p className="truncate font-mono-num text-xs text-muted">
                   {s.code ?? "—"} · {s.type.toUpperCase()} · {s.zone_name ?? "—"}
                 </p>
                 <p className="text-xs text-muted">
@@ -540,10 +541,10 @@ export function Splitters() {
             row={(s: Splitter) => (
               <tr key={s.id}>
                 <td className="font-semibold">{s.name}</td>
-                <td className="font-mono">{s.code ?? "—"}</td>
+                <td className="font-mono-num">{s.code ?? "—"}</td>
                 <td>{s.type.toUpperCase()}</td>
                 <td>{s.parent_name ?? "—"}</td>
-                <td className="font-mono">
+                <td className="font-mono-num text-right">
                   {s.latitude != null && s.longitude != null ? `${s.latitude}, ${s.longitude}` : "—"}
                 </td>
                 <td>
@@ -553,9 +554,9 @@ export function Splitters() {
                   )}
                 </td>
                 <td>{s.zone_name ?? "—"}</td>
-                <td>
+                <td className="text-right">
                   {isManager ? (
-                    <div className="flex gap-2">
+                    <div className="flex justify-end gap-2">
                       <Button size="sm" variant="quiet" onClick={() => setSplitterDrawer({ edit: s })}>Edit</Button>
                       <Button size="sm" variant="danger" onClick={() => setDelSplitter(s)}>Hapus</Button>
                     </div>
@@ -576,11 +577,11 @@ export function Splitters() {
           loadingText="Memuat zone ..."
           empty="Belum ada zone."
           emptyAction={addButton ?? undefined}
-          columns={["Nama", "External ID", { label: "Splitter", className: "text-right" }, { label: "ONU", className: "text-right" }, "Koordinat", "Aksi"]}
+          columns={["Nama", "External ID", { label: "Splitter", className: "text-right" }, { label: "ONU", className: "text-right" }, { label: "Koordinat", className: "text-right" }, { label: "Aksi", className: "text-right" }]}
           card={(zn: Zone) => (
             <MobileCard key={zn.id}>
               <p className="truncate font-medium">{zn.name}</p>
-              <p className="truncate font-mono text-xs text-muted">
+              <p className="truncate font-mono-num text-xs text-muted">
                 {zn.external_id ?? "—"} · Splitter {zn.splitter_count} · ONU {zn.onu_count}
               </p>
               {isManager && (
@@ -594,15 +595,15 @@ export function Splitters() {
           row={(zn: Zone) => (
             <tr key={zn.id}>
               <td className="font-semibold">{zn.name}</td>
-              <td className="font-mono">{zn.external_id ?? "—"}</td>
-              <td className="font-mono text-right">{zn.splitter_count}</td>
-              <td className="font-mono text-right">{zn.onu_count}</td>
-              <td className="font-mono">
+              <td className="font-mono-num">{zn.external_id ?? "—"}</td>
+              <td className="font-mono-num text-right">{zn.splitter_count}</td>
+              <td className="font-mono-num text-right">{zn.onu_count}</td>
+              <td className="font-mono-num text-right">
                 {zn.latitude != null && zn.longitude != null ? `${zn.latitude}, ${zn.longitude}` : "—"}
               </td>
-              <td>
+              <td className="text-right">
                 {isManager ? (
-                  <div className="flex gap-2">
+                  <div className="flex justify-end gap-2">
                     <Button size="sm" variant="quiet" onClick={() => setZoneDrawer({ edit: zn })}>Edit</Button>
                     <Button size="sm" variant="danger" onClick={() => setDelZone(zn)}>Hapus</Button>
                   </div>
