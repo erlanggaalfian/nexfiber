@@ -1,8 +1,8 @@
 /** Detail ONU — PRD 3.4.6. Satu halaman (tidak ada halaman detail kedua).
  *
  *  Tata letak mengikuti mock pemilik `onu-detail-mock.html` (grid label rata-kanan bold /
- *  nilai): bagian atas BLOK `Status Perangkat` full-width (kartu `Level Sinyal Rx` dua
- *  kolom + kartu telemetri 6 baris) → dua kolom `Identitas` | `Jaringan & Layanan`
+ *  nilai): bagian atas BLOK `Status Perangkat` full-width (grid metrik optik 3 sel +
+ *  kartu telemetri 5 baris) → dua kolom `Identitas` | `Jaringan & Layanan`
  *  (`lg:col-span-6`) → section `Diagnostik` gaya mock (judul + sub di kolom 140px, tombol
  *  operasi kiri-kanan judul, + panel LIVE realtime saat LIVE aktif) → section
  *  `Trafik & Histori Sinyal` (dua kartu grafik + toggle rentang) → tabel Profil
@@ -16,7 +16,12 @@
  *  satu tombol mata.
  *
  *  Penyesuaian pemilik terhadap desain acuan (sengaja TIDAK diikuti):
- *  - Shelf/Board, Slot, Port, GPON channel, Tx ONU, suhu, tegangan, MAC TIDAK ditampilkan;
+ *  - Shelf/Board, Slot, Port, GPON channel, Tx ONU, suhu, tegangan, MAC TIDAK ditampilkan
+ *    (dijaga `tests/onu-detail.check.mjs`: field dan label baris itu tidak boleh
+ *    dirender). Audit §5C (2026-11-30) sempat meminta Tx ONU, Suhu, dan Voltase
+ *    masuk grid metrik optik, tetapi permintaan itu TIDAK dijalankan karena
+ *    bertentangan dengan keputusan pemilik yang dijaga tes tersebut — grid optik
+ *    hanya berisi metrik yang diizinkan (RX ONU, OLT RX, Jarak kabel);
  *  - Rx null = "LOS", tidak pernah digambar sebagai angka (mis. −30) yang tidak dibaca;
  *  - kolom identitas yang memang kosong ditulis `None` miring seperti acuan; baris
  *    spesifikasi koneksi memakai `Inactive`/"—" sesuai aturan pemilik;
@@ -178,10 +183,10 @@ function Section(
   // isi padat di dalam bingkai permukaan. Dipakai blok Profil Kecepatan ke bawah.
   if (card) {
     return (
-      <section id={id} className={`entrance scroll-mt-16 rounded-lg border border-line bg-surface p-6 ${className}`}>
+      <section id={id} className={`entrance scroll-mt-16 rounded-2xl border border-subtle bg-surface p-6 ${className}`}>
         <div className="mb-3 flex items-center justify-between gap-2 border-b border-line pb-2.5">
           <SectionHead icon={<TitleIcon title={label} />} title={label} />
-          {action ?? (note ? <span className="font-mono text-xs text-muted">{note}</span> : null)}
+          {action ?? (note ? <span className="font-mono-num text-xs text-muted">{note}</span> : null)}
         </div>
         {children}
       </section>
@@ -194,7 +199,7 @@ function Section(
         <h2 className="flex items-center gap-2 text-lg font-semibold text-ink">
           <TitleIcon title={label} />{label}
         </h2>
-        {note && <p className="font-mono text-xs text-faint">{note}</p>}
+        {note && <p className="font-mono-num text-xs text-faint">{note}</p>}
       </div>
       <div className="min-w-0 grow">{children}</div>
     </section>
@@ -209,7 +214,7 @@ function Block(
   { title: string; action?: React.ReactNode; children: React.ReactNode; className?: string; id?: string },
 ) {
   return (
-    <section id={id} className={`entrance scroll-mt-16 rounded-lg border border-line bg-surface p-6 ${className}`}>
+    <section id={id} className={`entrance scroll-mt-16 rounded-2xl border border-subtle bg-surface p-6 ${className}`}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
         <SectionHead icon={<TitleIcon title={title} />} title={title} />
         {action}
@@ -384,7 +389,7 @@ function PppoePassword({ password }: { password: string | null }) {
   if (!password) return <span className="text-faint">Hanya untuk manager</span>;
   return (
     <>
-      <span className={`font-mono text-ink ${shown ? "" : "tracking-wider"}`}>
+      <span className={`font-mono-num text-ink ${shown ? "" : "tracking-wider"}`}>
         {shown ? password : "**********"}
       </span>
       <button type="button" onClick={() => setShown(!shown)}
@@ -404,7 +409,7 @@ function PppoePassword({ password }: { password: string | null }) {
  *  text-fiber` untuk kedua baris (mock). */
 function IpLink({ ip, title }: { ip: string; title?: string }) {
   return (
-    <a className="inline-flex items-center gap-1 rounded-sm border border-line bg-sunken px-1.5 py-0.5 font-mono text-[11px] font-semibold text-fiber hover:bg-surface"
+    <a className="inline-flex items-center gap-1 rounded-sm border border-subtle bg-sunken px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-fiber hover:bg-surface"
        href={`http://${ip}`}
        target="_blank" rel="noopener noreferrer" title={title}>
       {ip}
@@ -442,14 +447,16 @@ function RxBox({ title, value }: { title: string; value: number | null }) {
   // Nilai kritis ditonjolkan merah kuat supaya terbaca sekilas.
   const strong = b === "critical";
   const tone = b === "good" ? "text-up" : b ? "text-warn" : "text-muted";
-  // De-nesting: tanpa border sendiri, latar sunken di dalam Block — sebelumnya
-  // kotak berborder di dalam kartu berborder (bingkai ganda).
+  // De-nesting: tanpa border sendiri, latar subtle di dalam Block — sebelumnya
+  // kotak berborder di dalam kartu berborder (bingkai ganda). Kini kartu metrik
+  // rounded-2xl bg-subtle berborder sendiri (§5C): kontras di Dark Mode karena
+  // --bg-subtle (#182622) satu langkah di atas --bg-surface (#111b18).
   return (
-    <div className="min-w-0 rounded-lg bg-sunken/20 p-3">
+    <div className="min-w-0 rounded-2xl border border-subtle bg-subtle p-4">
       {/* flex-wrap: di 390px badge bisa turun baris — label tak pernah dipotong (mock). */}
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
         <span className="text-xs font-medium leading-tight text-muted" title={title}>{title}</span>
-        <span className={`shrink-0 rounded-sm border border-line bg-sunken px-1.5 py-0.5 text-[10px] font-semibold ${strong ? "text-down" : tone}`}>
+        <span className={`shrink-0 rounded-sm border border-subtle bg-surface px-1.5 py-0.5 text-[10px] font-semibold ${strong ? "text-down" : tone}`}>
           {meta ? meta.label : "LOS"}
         </span>
       </div>
@@ -457,10 +464,10 @@ function RxBox({ title, value }: { title: string; value: number | null }) {
         {/* text-metric, bukan text-2xl: text-2xl tidak ada di tema (index.css mereset
             --text-*: initial dan hanya mendefinisikan xs/sm/base/lg/xl/metric), jadi
             nilai lama dirender 13px, bukan ~24px. dBm 1 desimal di semua permukaan. */}
-        <span className={`font-mono text-metric font-bold ${strong ? "text-down" : tone}`}>
+        <span className={`font-mono-num text-metric font-bold ${strong ? "text-down" : tone}`}>
           {value === null ? "LOS" : value.toFixed(1)}
         </span>
-        {value !== null && <span className="font-mono text-xs text-faint">dBm</span>}
+        {value !== null && <span className="font-mono-num text-xs text-faint">dBm</span>}
       </div>
       {/* Segmen signal bar yang sama dengan tabel (48x4), di bawah angka, badge kata
           dipertahankan. Hanya pola segmennya yang dipakai — bukan komponen SignalBar
@@ -468,8 +475,27 @@ function RxBox({ title, value }: { title: string; value: number | null }) {
           RxBox ini. */}
       <div className="mt-1.5 flex w-12 gap-px" aria-hidden>
         {[0, 1, 2].map((i) => (
-          <span key={i} className={`h-1 flex-1 transition-colors duration-300 ease-out motion-reduce:transition-none ${i < (meta ? meta.segments : 0) ? (meta ? meta.color : "") : "bg-sunken"}`} />
+          <span key={i} className={`h-1 flex-1 transition-colors duration-300 ease-out motion-reduce:transition-none ${i < (meta ? meta.segments : 0) ? (meta ? meta.color : "") : "bg-line-strong"}`} />
         ))}
+      </div>
+    </div>
+  );
+}
+
+/** Satu sel metrik optik polos (Jarak kabel): label + nilai mono besar + satuan,
+ *  tanpa badge bucket (tidak ada bucket untuk nilai ini). Kartu yang sama dengan
+ *  RxBox supaya sel-sel grid optik sejajar (§5C). */
+function OpticMetric({ title, value, unit }: { title: string; value: string | null; unit?: string }) {
+  return (
+    <div className="min-w-0 rounded-2xl border border-subtle bg-subtle p-4">
+      <div className="mb-1.5">
+        <span className="text-xs font-medium leading-tight text-muted">{title}</span>
+      </div>
+      <div className="flex items-baseline gap-1.5">
+        <span className={`font-mono-num text-metric font-bold ${value === null ? "text-muted" : "text-ink"}`}>
+          {value ?? "—"}
+        </span>
+        {value !== null && unit && <span className="font-mono-num text-xs text-faint">{unit}</span>}
       </div>
     </div>
   );
@@ -528,7 +554,7 @@ function RxChart({ points }: { points: SignalPoint[] }) {
     <div className="my-2 flex gap-2.5">
       {/* Label sumbu Y di luar SVG: SVG non-uniform scale, teks di dalamnya ikut melar.
           Gutter w-10 supaya label 11px ("-27.5") tidak terpotong di tepi. */}
-      <div className="flex h-36 w-10 shrink-0 flex-col justify-between py-1 text-right font-mono text-[11px] text-faint">
+      <div className="flex h-36 w-10 shrink-0 flex-col justify-between py-1 text-right font-mono-num text-[11px] text-faint">
         {ticks.map((t, i) => <span key={i}>{t.toFixed(1)}</span>)}
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
@@ -536,7 +562,7 @@ function RxChart({ points }: { points: SignalPoint[] }) {
              aria-label={`Grafik Rx ONU dan OLT, ${all.length} titik, terendah ${dataMin.toFixed(1)} dBm`}>
           {ticks.map((t, i) => (
             <line key={i} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
-                  strokeWidth="0.3" className="text-line" vectorEffect="non-scaling-stroke" />
+                  strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
           ))}
           {[-25, -27, -28].map((t) => (
             <line key={t} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
@@ -569,7 +595,7 @@ function RxChart({ points }: { points: SignalPoint[] }) {
             );
           })}
         </svg>
-        <p className="mt-1.5 flex justify-between px-1 font-mono text-[11px] text-faint">
+        <p className="mt-1.5 flex justify-between px-1 font-mono-num text-[11px] text-faint">
           <span>dBm</span><span>{range}</span>
         </p>
       </div>
@@ -577,9 +603,9 @@ function RxChart({ points }: { points: SignalPoint[] }) {
     {/* Label garis ambang: kolom gutter Y hanya berisi angka tick, jadi labelnya
         ditulis sebagai baris keterangan di bawah grafik (bukan di dalam SVG yang
         non-uniform scale) — tetap text-faint 10px, tanpa tooltip/zoom/library baru. */}
-    <p className="px-1 font-mono text-[10px] text-faint">Garis putus: −25 Fair · −27 Weak · −28 Critical</p>
+    <p className="px-1 font-mono-num text-[10px] text-faint">Garis putus: −25 Fair · −27 Weak · −28 Critical</p>
     {lastRxPoint && lastRxValue !== null && (
-      <p className="px-1 font-mono text-[10px] text-faint">Terakhir: {lastRxValue.toFixed(1)} dBm · {fmtDateTime(lastRxPoint.sampled_at)}</p>
+      <p className="px-1 font-mono-num text-[10px] text-faint">Terakhir: {lastRxValue.toFixed(1)} dBm · {fmtDateTime(lastRxPoint.sampled_at)}</p>
     )}
     <StatusStrip points={points} />
     </>
@@ -612,14 +638,14 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
     <div className="mt-2">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <span className="text-xs font-medium">Status History (Uptime)</span>
-        <span className="font-mono text-[10px] text-faint">{points.length} bacaan · {downs} tidak online</span>
+        <span className="font-mono-num text-[10px] text-faint">{points.length} bacaan · {downs} tidak online</span>
       </div>
       {longest.count > 0 && (
-        <p className="mb-1 font-mono text-[10px] text-faint">
+        <p className="mb-1 font-mono-num text-[10px] text-faint">
           Downtime terpanjang: {longest.count} bacaan · {fmtDateTime(longest.start)} → {fmtDateTime(longest.end)}
         </p>
       )}
-      <div className="flex h-2 w-full gap-px overflow-hidden rounded-sm bg-sunken" role="img"
+      <div className="flex h-2 w-full gap-px overflow-hidden rounded-sm bg-line-strong" role="img"
            aria-label={`Status history ONU: ${points.length} bacaan, ${downs} tidak online`}>
         {points.map((p, i) => (
           <span key={i} title={`${new Date(p.sampled_at).toLocaleString("id-ID")} · ${p.status}`}
@@ -673,7 +699,7 @@ function LiveChart({ points }: { points: TrafficPoint[] }) {
     <>
     <div className="flex gap-2">
       {/* Label sumbu Y di luar SVG: SVG-nya non-uniform scale, teks di dalamnya ikut melar. */}
-      <div className="flex h-40 w-12 shrink-0 flex-col justify-between py-0.5 text-right font-mono text-[11px] text-faint">
+      <div className="flex h-40 w-12 shrink-0 flex-col justify-between py-0.5 text-right font-mono-num text-[11px] text-faint">
         {[...ticks].reverse().map((t, i) => <span key={i}>{axisTick(t)}</span>)}
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
@@ -681,7 +707,7 @@ function LiveChart({ points }: { points: TrafficPoint[] }) {
              aria-label={`Grafik trafik LIVE, ${points.length} sampel, puncak ${peak.toFixed(2)} Mbps`}>
           {ticks.map((t) => (
             <line key={t} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
-                  strokeWidth="0.3" className="text-line" vectorEffect="non-scaling-stroke" />
+                  strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
           ))}
           {([["text-ink", (p: TrafficPoint) => p.outMbps], ["text-fiber", (p: TrafficPoint) => p.inMbps]] as const).map(([cls, pick]) => (
             <g key={cls}>
@@ -694,13 +720,13 @@ function LiveChart({ points }: { points: TrafficPoint[] }) {
             </g>
           ))}
         </svg>
-        <p className="mt-1.5 flex justify-between px-1 font-mono text-[11px] text-faint">
+        <p className="mt-1.5 flex justify-between px-1 font-mono-num text-[11px] text-faint">
           <span>Mbps</span><span>{range}</span>
         </p>
       </div>
     </div>
     {lastLive && (
-      <p className="mt-1 font-mono text-[10px] text-faint">
+      <p className="mt-1 font-mono-num text-[10px] text-faint">
         Terakhir: Download {mbps(lastLive.inMbps)} · Upload {mbps(lastLive.outMbps)} · {fmtDateTime(new Date(lastLive.t).toISOString())}
       </p>
     )}
@@ -777,7 +803,7 @@ function TrafficHistoryChart({ points }: { points: TrafficHistoryPoint[] }) {
     <div className="my-2 flex gap-2.5">
       {/* Label sumbu Y di luar SVG: SVG-nya non-uniform scale, teks di dalamnya ikut melar.
           Gutter w-10 supaya label 11px tidak terpotong di tepi. */}
-      <div className="flex h-36 w-10 shrink-0 flex-col justify-between py-1 text-right font-mono text-[11px] text-faint">
+      <div className="flex h-36 w-10 shrink-0 flex-col justify-between py-1 text-right font-mono-num text-[11px] text-faint">
         {[...ticks].reverse().map((t, i) => <span key={i}>{axisTick(t)}</span>)}
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
@@ -785,7 +811,7 @@ function TrafficHistoryChart({ points }: { points: TrafficHistoryPoint[] }) {
              aria-label={`Grafik histori trafik, ${rated.length} sampel, puncak ${peak.toFixed(2)} Mbps`}>
           {ticks.map((t) => (
             <line key={t} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
-                  strokeWidth="0.3" className="text-line" vectorEffect="non-scaling-stroke" />
+                  strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
           ))}
           {segments((p) => p.out_bps).lines.map((pts, i) => (
             <polyline key={`up-${i}`} points={pts} fill="none" stroke="currentColor"
@@ -804,13 +830,13 @@ function TrafficHistoryChart({ points }: { points: TrafficHistoryPoint[] }) {
                     className="fill-fiber" vectorEffect="non-scaling-stroke" />
           ))}
         </svg>
-        <p className="mt-1.5 flex justify-between px-1 font-mono text-[11px] text-faint">
+        <p className="mt-1.5 flex justify-between px-1 font-mono-num text-[11px] text-faint">
           <span>Mbps</span><span>{span}</span>
         </p>
       </div>
     </div>
     {lastTraffic && (
-      <p className="px-1 font-mono text-[10px] text-faint">
+      <p className="px-1 font-mono-num text-[10px] text-faint">
         Terakhir: Download {lastTraffic.in_bps !== null ? mbpsId(lastTraffic.in_bps / 1e6) : "—"} · Upload {lastTraffic.out_bps !== null ? mbpsId(lastTraffic.out_bps / 1e6) : "—"} · {fmtDateTime(lastTraffic.sampled_at)}
       </p>
     )}
@@ -855,7 +881,7 @@ function LiveRow(
     </span>
   );
   return (
-    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b py-1.5 font-mono text-xs last:border-0">
+    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b py-1.5 font-mono-num text-xs last:border-0">
       <span className={`flex items-center gap-1 font-semibold ${color}`}>
         <Arrow size={12} aria-hidden />
         {label}
@@ -876,7 +902,7 @@ function ChartCard(
 ) {
   // De-nesting: kartu grafik tanpa border sendiri di dalam section berborder.
   return (
-    <div id={id} className="min-w-0 scroll-mt-16 rounded-lg bg-sunken/20 p-4">
+    <div id={id} className="min-w-0 scroll-mt-16 rounded-2xl border border-subtle bg-subtle p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-bold text-ink">{title}</h3>
         {toggle}
@@ -894,7 +920,7 @@ function LegendRow({ color, label, value }: { color: string; label: string; valu
         <span aria-hidden className={`inline-block size-2 rounded-full ${color}`} />
         {label}
       </span>
-      <span className="font-mono font-medium text-ink">{value}</span>
+      <span className="font-mono-num font-medium text-ink">{value}</span>
     </div>
   );
 }
@@ -906,12 +932,12 @@ function RangeToggle(
   { value, onChange, aria }: { value: RangeKey; onChange: (v: RangeKey) => void; aria: string },
 ) {
   return (
-    <div role="tablist" aria-label={aria} className="flex flex-wrap gap-1 rounded-sm border bg-sunken/40 p-0.5">
+    <div role="tablist" aria-label={aria} className="flex flex-wrap gap-1 rounded-sm border border-subtle bg-surface p-0.5">
       {RANGES.map(([v, label]) => (
         <button key={v} type="button" role="tab" aria-selected={value === v}
           onClick={() => onChange(v)}
           className={`min-h-11 rounded-sm px-2 py-0.5 text-xs lg:min-h-0 ${value === v
-            ? "bg-surface font-semibold text-fiber"
+            ? "bg-subtle font-semibold text-fiber"
             : "font-medium text-muted hover:text-ink"}`}>
           {label}
         </button>
@@ -1431,9 +1457,9 @@ export function OnuDetail() {
       <div className="entrance flex flex-wrap items-center gap-2 rounded-lg border border-line/60 bg-surface px-3 py-2">
         <span className="min-w-0 break-words text-base font-semibold">{d.customer_name || d.name || "—"}</span>
         <StatusBadge status={statusKey} reason={d.last_down_reason} withLabel />
-        <span className="shrink-0 rounded-sm border border-line bg-sunken px-1.5 py-0.5 font-mono font-semibold text-fiber">{d.serial_number}</span>
+        <span className="shrink-0 rounded-sm border border-line bg-sunken px-1.5 py-0.5 font-mono-num font-semibold text-fiber">{d.serial_number}</span>
         <Link className="text-fiber hover:underline" to={`/olt/${d.olt_id}`}>{d.olt_name}</Link>
-        <span className="font-mono text-xs text-muted">{onuIf}</span>
+        <span className="font-mono-num text-xs text-muted">{onuIf}</span>
       </div>
 
       {/* Navigasi jangkar (keputusan #7, Tahap 5): 11 section halaman, tanpa menambah
@@ -1456,7 +1482,7 @@ export function OnuDetail() {
         action={
           <div className="flex flex-wrap items-center gap-2">
             {live && (
-              <span className="font-mono text-xs text-fiber">auto-refresh {LIVE_MS / 1000}s</span>
+              <span className="font-mono-num text-xs text-fiber">auto-refresh {LIVE_MS / 1000}s</span>
             )}
             <Button size="sm" variant="quiet" onClick={() => { onu.refetch(); fetchIp(); }} disabled={onu.isFetching}>
               {onu.isFetching ? "Memuat ..." : "Muat ulang"}
@@ -1465,33 +1491,36 @@ export function OnuDetail() {
         }
       >
         <div className="flex flex-col gap-3">
-          {/* Kartu Level Sinyal Rx: DUA kolom (ONU Rx 1490nm / OLT Rx 1310nm), nilai mono
-              besar + badge bucket berwarna; rentang normal di kanan judul kartu. */}
+          {/* Grid metrik optik (§5C): RX ONU + OLT RX memakai RxBox (badge bucket +
+              segmen), Jarak kabel memakai sel polos — ketiganya kartu rounded-2xl
+              bg-subtle yang sama supaya kontras di Dark Mode. TX ONU, Suhu, dan
+              Voltase TIDAK masuk grid ini: keputusan pemilik yang dijaga
+              `tests/onu-detail.check.mjs` melarang ketiganya dirender.
+              Rentang normal di kanan judul hanya berlaku untuk Rx. */}
           <div>
             <div className="mb-1.5 flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-muted">Level Sinyal Rx</span>
-              <span className="font-mono text-[11px] text-faint">Normal −8,0 s/d −27,0 dBm</span>
+              <span className="text-xs font-semibold text-muted">Status optik</span>
+              <span className="font-mono-num text-[11px] text-faint">Rx normal −8,0 s/d −27,0 dBm</span>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
               <RxBox title="ONU Rx 1490nm" value={d.rx_power_dbm} />
               <RxBox title="OLT Rx 1310nm" value={d.olt_rx_power_dbm} />
+              <OpticMetric title="Jarak kabel" value={d.distance_m === null ? null : fmtDistance(d.distance_m)} />
             </div>
           </div>
-          {/* Telemetri 6 baris dalam satu kartu (mock): label grid 140px, titik status kecil
-              untuk nilai berstatus, nilai kosong "—" redup. */}
-          <div className="divide-y divide-line rounded-lg bg-sunken/20 px-3.5 text-xs">
-            <TRow label="Jarak kabel" dot={d.distance_m != null ? "up" : null}>
-              <span className="font-mono">{d.distance_m != null ? fmtDistance(d.distance_m) : DASH}</span>
-            </TRow>
+          {/* Telemetri 5 baris dalam satu kartu (mock): label grid 140px, titik status kecil
+              untuk nilai berstatus, nilai kosong "—" redup. Jarak kabel pindah ke grid
+              metrik optik di atas, jadi tidak diulang di sini. */}
+          <div className="divide-y divide-line rounded-2xl border border-subtle bg-subtle px-4 text-xs">
             <TRow label="Status match" dot={stateTone(d.match_state)}>{orDash(d.match_state)}</TRow>
             <TRow label="Status konfigurasi" dot={stateTone(d.config_state)}>{orDash(d.config_state)}</TRow>
             <TRow label="Bias laser">
               {d.bias_current_ma === null ? DASH : (
-                <span className="font-mono">{`${Number(d.bias_current_ma).toFixed(2)} mA`}</span>
+                <span className="font-mono-num">{`${Number(d.bias_current_ma).toFixed(2)} mA`}</span>
               )}
             </TRow>
             <TRow label="Terakhir online">
-              {d.last_seen_at ? <span className="font-mono">{fmtDateTime(d.last_seen_at)}</span> : DASH}
+              {d.last_seen_at ? <span className="font-mono-num">{fmtDateTime(d.last_seen_at)}</span> : DASH}
             </TRow>
             <TRow label="Terakhir down">
               {d.last_down_at ? `${dash(d.last_down_reason)} · ${fmtDateTime(d.last_down_at)}` : DASH}
@@ -1502,7 +1531,7 @@ export function OnuDetail() {
 
       <div className="entrance grid gap-3 lg:grid-cols-12 lg:items-start">
         <Block title="Identitas" id="identitas" className="lg:col-span-6"
-               action={<span className="font-mono text-xs text-faint">ID: {d.id}</span>}>
+               action={<span className="font-mono-num text-xs text-faint">ID: {d.id}</span>}>
           <div className="flex flex-col gap-1">
             <DRow label="OLT" value={
               <Link className="text-fiber hover:underline" to={`/olt/${d.olt_id}`}>{d.olt_name}</Link>
@@ -1512,7 +1541,7 @@ export function OnuDetail() {
                 {onuIf}
               </Link>
             } />
-            <DRow label="SN" value={<span className="rounded border border-line bg-sunken px-1.5 py-0.5 font-mono font-semibold text-fiber">{d.serial_number}</span>}
+            <DRow label="SN" value={<span className="rounded border border-line bg-sunken px-1.5 py-0.5 font-mono-num font-semibold text-fiber">{d.serial_number}</span>}
                   onEdit={isManager ? () => setModal({ kind: "replace-sn" }) : undefined} />
             <DRow label="Tipe ONU" value={orNone(d.onu_type)}
                   onEdit={isManager ? () => setModal({ kind: "onu-type" }) : undefined} />
@@ -1570,6 +1599,8 @@ export function OnuDetail() {
                 jumlah port nyatanya — lebih baik kosong daripada port karangan. */}
             {specs && (specs.eth_ports > 0 || specs.voip_ports > 0) && (
               <OnuRearPanel ethPorts={specs.eth_ports} voipPorts={specs.voip_ports}
+                            ethEnabled={Array.from({ length: specs.eth_ports }, (_, i) =>
+                              d.port_configs?.eth?.[String(i + 1)]?.enabled ?? null)}
                             online={d.status === "online" && d.admin_state !== "disabled"} />
             )}
             {/* Mgmt IP mengikuti mock: "<Static|DHCP> - vlan: N" + chip IP hijau menuju
@@ -1606,7 +1637,7 @@ export function OnuDetail() {
               ) : (
                 <>
                   {vlanList.map((v) => (
-                    <span key={v.vlan_id} className="inline-flex items-center rounded-sm border border-line bg-sunken px-2 py-0.5 font-mono font-semibold text-ink"
+                    <span key={v.vlan_id} className="inline-flex items-center rounded-sm border border-line bg-sunken px-2 py-0.5 font-mono-num font-semibold text-ink"
                           title={v.name ?? undefined}>
                       VLAN {v.vlan_id}
                       {v.in_master === false && <span className="ml-0.5 text-warn">*</span>}
@@ -1645,7 +1676,7 @@ export function OnuDetail() {
             {isPppoe && (
               <>
                 <DRow label="Username PPPoE" value={
-                  d.pppoe_username ? <span className="font-mono text-ink">{d.pppoe_username}</span> : DASH
+                  d.pppoe_username ? <span className="font-mono-num text-ink">{d.pppoe_username}</span> : DASH
                 } onEdit={() => setModal({ kind: "onu-mode" })} />
                 <DRow label="Password PPPoE" value={<PppoePassword key={d.serial_number} password={d.pppoe_password ?? null} />}
                       onEdit={() => setModal({ kind: "onu-mode" })} />
@@ -1715,11 +1746,11 @@ export function OnuDetail() {
             {/* Panel realtime HANYA saat LIVE aktif (acuan screenshot ke-2): grafik Mbps +
                 dua baris ringkasan arah. Saat LIVE mati panel ini TIDAK dirender sama sekali. */}
             {live && (
-              <div className="entrance mt-3 rounded-lg bg-sunken/20 p-3">
+              <div className="entrance mt-3 rounded-2xl border border-subtle bg-subtle p-3">
                 <CardHead title="LIVE traffic"
                           note={`${traffic.points.length} sampel · tiap ${TRAFFIC_MS / 1000}s`} />
                 <LiveChart points={traffic.points} />
-                <div className="mt-2 flex flex-wrap items-center gap-3 border-t pt-2 font-mono text-xs">
+                <div className="mt-2 flex flex-wrap items-center gap-3 border-t pt-2 font-mono-num text-xs">
                   <span className="flex items-center gap-1.5">
                     <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-sm bg-ink" />
                     Upload
@@ -1745,13 +1776,13 @@ export function OnuDetail() {
             )}
             {(diagView || diagRunning) && (
               <>
-                <p className="mt-2 font-mono text-xs text-muted">
+                <p className="mt-2 font-mono-num text-xs text-muted">
                   {DIAG_LABEL[diagRunView ?? diagView ?? "status"]}
                   {diagJobId !== null && ` · job #${diagJobId}`}
                   {diagStatus && ` · ${diagStatus}`}
                   {diagRunning && ` · ${diagSecs}s`}
                 </p>
-                <pre className="mt-1.5 max-h-[32rem] overflow-auto rounded-sm bg-sunken p-3 font-mono text-xs whitespace-pre">
+                <pre className="mt-1.5 max-h-[32rem] overflow-auto rounded-sm bg-sunken p-3 font-mono-num text-xs whitespace-pre">
                   {diagText()}
                 </pre>
               </>
@@ -1764,7 +1795,7 @@ export function OnuDetail() {
       <section id="trafik" className="entrance scroll-mt-16 rounded-lg border border-line bg-surface p-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
           <SectionHead icon={<TitleIcon title="Trafik & Histori Sinyal" />} title="Trafik & Histori Sinyal"
-            right={<span className="font-mono text-xs text-muted">Trafik {RANGE_TITLE[range]} · Sinyal {RANGE_TITLE[srange]}</span>} />
+            right={<span className="font-mono-num text-xs text-muted">Trafik {RANGE_TITLE[range]} · Sinyal {RANGE_TITLE[srange]}</span>} />
         </div>
         <div className="stagger grid gap-3 lg:grid-cols-2">
           <ChartCard title={`Trafik ${RANGE_TITLE[range]}`}
@@ -1830,12 +1861,12 @@ export function OnuDetail() {
             </thead>
             <tbody>
               <tr>
-                <td className="truncate text-left align-middle font-mono"
+                <td className="truncate text-left align-middle font-mono-num"
                     title={`${dash(d.download_profile_name)} (${dash(cleanProfileName(d.line_profile_id))})`}>
                   <span className="font-semibold text-fiber">{dash(d.download_profile_name)}</span>
                   <span className="ml-2 text-xs text-faint">({dash(cleanProfileName(d.line_profile_id))})</span>
                 </td>
-                <td className="truncate text-left align-middle font-mono"
+                <td className="truncate text-left align-middle font-mono-num"
                     title={`${dash(d.upload_profile_name)} (${dash(cleanProfileName(d.srv_profile_id))})`}>
                   <span className="font-semibold text-fiber">{dash(d.upload_profile_name)}</span>
                   <span className="ml-2 text-xs text-faint">({dash(cleanProfileName(d.srv_profile_id))})</span>
@@ -1851,13 +1882,13 @@ export function OnuDetail() {
         <div className="grid min-w-0 grid-cols-2 gap-x-3 rounded-lg bg-sunken/20 px-3 py-2 md:hidden">
           <div className="min-w-0">
             <p className="text-xs text-muted">Download</p>
-            <p className="truncate font-mono text-fiber">{dash(d.download_profile_name)}</p>
-            <p className="truncate font-mono text-xs text-faint">({dash(cleanProfileName(d.line_profile_id))})</p>
+            <p className="truncate font-mono-num text-fiber">{dash(d.download_profile_name)}</p>
+            <p className="truncate font-mono-num text-xs text-faint">({dash(cleanProfileName(d.line_profile_id))})</p>
           </div>
           <div className="min-w-0 border-l pl-3">
             <p className="text-xs text-muted">Upload</p>
-            <p className="truncate font-mono text-fiber">{dash(d.upload_profile_name)}</p>
-            <p className="truncate font-mono text-xs text-faint">({dash(cleanProfileName(d.srv_profile_id))})</p>
+            <p className="truncate font-mono-num text-fiber">{dash(d.upload_profile_name)}</p>
+            <p className="truncate font-mono-num text-xs text-faint">({dash(cleanProfileName(d.srv_profile_id))})</p>
           </div>
           <div className="col-span-2 mt-1 flex justify-end">
             <ConfigureLink label="Konfigurasi profil kecepatan"
@@ -1888,7 +1919,7 @@ export function OnuDetail() {
                     <tr key={i}>
                       <td>
                         <span className="block font-semibold text-ink">LAN {i + 1}</span>
-                        <span className="block font-mono text-xs text-faint">eth_0/{i + 1}</span>
+                        <span className="block font-mono-num text-xs text-faint">eth_0/{i + 1}</span>
                       </td>
                       <td className="text-muted">{cfg ? (cfg.enabled ? "Aktif" : "Nonaktif") : "—"}</td>
                       <td className="text-muted">{cfg?.mode ? ({ lan: "LAN", access: "Access", hybrid: "Hybrid", trunk: "Trunk", transparent: "Transparent" } as Record<string, string>)[cfg.mode] ?? cfg.mode : "—"}</td>
@@ -1910,7 +1941,7 @@ export function OnuDetail() {
                   <div className="flex min-w-0 items-center gap-2">
                     <div className="min-w-0 grow">
                       <p className="font-semibold text-ink">LAN {i + 1}</p>
-                      <p className="truncate font-mono text-xs text-muted">eth_0/{i + 1}</p>
+                      <p className="truncate font-mono-num text-xs text-muted">eth_0/{i + 1}</p>
                     </div>
                     <ConfigureLink label={`Konfigurasi eth_0/${i + 1}`}
                                    onClick={() => setModal({ kind: "eth-port", port: i + 1 })} />
@@ -1953,7 +1984,7 @@ export function OnuDetail() {
                     <tr key={i}>
                       <td>
                         <span className="block font-semibold text-ink">SSID {i + 1}</span>
-                        <span className="block font-mono text-xs text-faint">wifi_0/{i + 1}</span>
+                        <span className="block font-mono-num text-xs text-faint">wifi_0/{i + 1}</span>
                       </td>
                       <td className="text-muted">{cfg ? (cfg.enabled ? "Aktif" : "Nonaktif") + (cfg.ssid ? ` · ${cfg.ssid}` : "") : "—"}</td>
                       <td className="text-center">
@@ -1974,7 +2005,7 @@ export function OnuDetail() {
                   <div className="flex min-w-0 items-center gap-2">
                     <div className="min-w-0 grow">
                       <p className="font-semibold text-ink">SSID {i + 1}</p>
-                      <p className="truncate font-mono text-xs text-muted">wifi_0/{i + 1}</p>
+                      <p className="truncate font-mono-num text-xs text-muted">wifi_0/{i + 1}</p>
                     </div>
                     <ConfigureLink label={`Konfigurasi wifi_0/${i + 1}`}
                                    onClick={() => setModal({ kind: "wifi-port", port: i + 1 })} />
@@ -2035,7 +2066,7 @@ export function OnuDetail() {
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-muted">Aksi Operasional</span>
-                <span className="font-mono text-xs text-faint">Rutin &amp; sinkronisasi</span>
+                <span className="font-mono-num text-xs text-faint">Rutin &amp; sinkronisasi</span>
               </div>
               <p className="mb-3 text-xs text-faint">
                 Tindakan pemeliharaan standar tanpa menghapus profil langganan pelanggan.

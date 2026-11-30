@@ -5,7 +5,11 @@
  *  - jumlah port LAN dan telepon dari katalog ONU Types (`/api/onu-types`), bukan angka tetap
  *    (jumlah telepon hanya dibacakan di `aria-label`, jack telepon tidak digambar);
  *  - lampu PON hijau hanya saat status ONU benar-benar `online` (satu state nyata, tanpa
- *    animasi/pulse).
+ *    animasi/pulse);
+ *  - warna tiap jack LAN mengikuti `ethEnabled` (dari `port_configs.eth`, konfigurasi
+ *    terakhir yang ditulis Nexfiber — bukan baca live perangkat, sama seperti tabel
+ *    Port Ethernet): aktif = hijau sinyal, nonaktif = abu tegas, null = belum
+ *    diketahui (netral, seperti sebelum ada data).
  *
  *  Panel tidak pernah dirender saat tipe ONU belum ada di katalog — lebih baik kosong daripada
  *  menggambar port yang belum tentu ada di perangkat.
@@ -14,51 +18,76 @@ function Port({ label, children, bold }: { label: string; children: React.ReactN
   return (
     <div className="flex shrink-0 flex-col items-center gap-1">
       {children}
-      <span className={`font-mono text-[9px] leading-none ${bold ? "font-bold text-fiber" : "font-medium text-muted"}`}>
+      <span className={`font-mono-num text-[9px] leading-none ${bold ? "font-bold text-fiber" : "font-medium text-muted"}`}>
         {label}
       </span>
     </div>
   );
 }
 
-export function OnuRearPanel(
-  { ethPorts, voipPorts, online }: { ethPorts: number; voipPorts: number; online: boolean },
-) {
+/** Satu jack LAN (§5C): aktif / nonaktif / belum diketahui dibedakan lewat warna token
+ *  yang tajam di kedua tema — hijau `--signal-good` (#10b981 di terang dan gelap)
+ *  untuk aktif, abu `--text-muted` di atas border `--border-strong` untuk nonaktif,
+ *  netral (`border-line` / `bg-sunken`) bila statusnya belum diketahui. */
+function LanJack({ state, label }: { state: "up" | "down" | "unknown"; label: string }) {
+  const box = state === "up"
+    ? "border-signal-good"
+    : state === "down" ? "border-border-strong" : "border-line";
+  const jack = state === "up"
+    ? "border-signal-good bg-signal-good"
+    : state === "down" ? "border-border-strong bg-muted" : "border-line bg-sunken";
+  const stateText = state === "up" ? "aktif" : state === "down" ? "nonaktif" : "status belum diketahui";
   return (
-    <div className="rounded-sm border bg-sunken px-3 py-2"
+    <Port label={label}>
+      <span title={`${label} ${stateText}`}
+            className={`flex h-7 w-7 items-end justify-center rounded-sm border bg-surface pb-1 ${box}`}>
+        <span aria-hidden className={`h-2 w-2.5 rounded-sm border ${jack}`} />
+      </span>
+    </Port>
+  );
+}
+
+export function OnuRearPanel(
+  { ethPorts, voipPorts, ethEnabled, online }:
+  { ethPorts: number; voipPorts: number; ethEnabled?: Array<boolean | null>; online: boolean },
+) {
+  const known = (ethEnabled ?? []).filter((v): v is boolean => v !== null);
+  const activeCount = known.filter(Boolean).length;
+  const lanSummary = known.length === 0
+    ? `${ethPorts} port LAN`
+    : `${activeCount} dari ${known.length} port LAN aktif`;
+  return (
+    <div className="rounded-xl border border-subtle bg-subtle px-3 py-2"
          role="img"
-         aria-label={`Panel port fisik ONU: 1 port PON (${online ? "menyala" : "mati"}), ${voipPorts} port telepon, ${ethPorts} port LAN`}>
+         aria-label={`Panel port fisik ONU: 1 port PON (${online ? "menyala" : "mati"}), ${voipPorts} port telepon, ${lanSummary}`}>
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <span className="text-[11px] font-semibold text-muted">Panel Port Fisik</span>
-        <span className="rounded-sm border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-faint">
+        <span className="rounded-sm border border-subtle bg-surface px-1.5 py-0.5 font-mono-num text-[10px] text-faint">
           1 PON · {ethPorts} LAN
         </span>
       </div>
       <div className="flex items-center justify-between gap-1 overflow-x-auto py-1">
         <Port label="PON" bold>
-          <span className={`flex h-7 w-7 items-center justify-center rounded-sm border bg-surface ${online ? "border-up" : "border-line"}`}>
-            <span aria-hidden className={`h-2 w-2 rounded-full ${online ? "bg-up" : "bg-idle"}`} />
+          <span className={`flex h-7 w-7 items-center justify-center rounded-sm border bg-surface ${online ? "border-signal-good" : "border-border-strong"}`}>
+            <span aria-hidden className={`h-2 w-2 rounded-full ${online ? "bg-signal-good" : "bg-muted"}`} />
           </span>
         </Port>
         {Array.from({ length: ethPorts }, (_, i) => (
-          <Port key={`lan-${i}`} label={`LAN${ethPorts > 1 ? i + 1 : ""}`}>
-            <span className="flex h-7 w-7 items-end justify-center rounded-sm border border-line bg-surface pb-1">
-              <span aria-hidden className="h-2 w-2.5 rounded-sm border border-line bg-sunken" />
-            </span>
-          </Port>
+          <LanJack key={`lan-${i}`} label={`LAN${ethPorts > 1 ? i + 1 : ""}`}
+                   state={ethEnabled?.[i] === true ? "up" : ethEnabled?.[i] === false ? "down" : "unknown"} />
         ))}
-        <span aria-hidden className="h-6 w-px bg-line" />
+        <span aria-hidden className="h-6 w-px bg-line-strong" />
         <div className="flex shrink-0 flex-col items-center gap-1">
           <span className="flex h-7 w-3 items-center justify-center">
-            <span aria-hidden className="block h-5 w-2 rounded-full border border-line bg-sunken" />
+            <span aria-hidden className="block h-5 w-2 rounded-full border border-subtle bg-surface" />
           </span>
-          <span className="font-mono text-[9px] font-medium leading-none text-faint">Reset</span>
+          <span className="font-mono-num text-[9px] font-medium leading-none text-faint">Reset</span>
         </div>
         <div className="flex shrink-0 flex-col items-center gap-1">
           <span className="flex h-7 w-4 items-center justify-center">
-            <span aria-hidden className="block h-5 w-3 rounded-sm border border-line bg-surface" />
+            <span aria-hidden className="block h-5 w-3 rounded-sm border border-subtle bg-surface" />
           </span>
-          <span className="font-mono text-[9px] font-medium leading-none text-faint">Power</span>
+          <span className="font-mono-num text-[9px] font-medium leading-none text-faint">Power</span>
         </div>
       </div>
     </div>

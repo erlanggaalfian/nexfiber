@@ -66,9 +66,9 @@ function Metric({ label, value, fill }: { label: string; value: string; fill?: n
   const width = fill === null || fill === undefined ? 0 : Math.min(Math.max(fill, 0), 100);
   const tone = width >= 90 ? "bg-down" : width >= 75 ? "bg-warn" : "bg-fiber";
   return (
-    <div className="bg-surface p-3 lg:p-4">
-      <p className="text-xs text-muted">{label}</p>
-      <p className="font-mono text-metric font-semibold">{value}</p>
+    <div className="bg-surface p-5">
+      <p className="text-[11px] font-medium uppercase tracking-wider text-muted">{label}</p>
+      <p className="font-mono-num text-metric font-semibold">{value}</p>
       {fill !== undefined && (
         <Bar pct={width} tone={tone} className="mt-1 w-full" />
       )}
@@ -104,7 +104,7 @@ function Monitoring({ d, oltId }: { d: Detail; oltId: number }) {
           <ArrowClockwise size={14} /> Refresh
         </Button>
       ) : undefined} />
-      <div className="stagger mb-3 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line/60 bg-line lg:grid-cols-4">
+      <div className="stagger mb-3 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-subtle bg-line lg:grid-cols-4">
         <Metric label="CPU" value={pct(d.cpu_pct)} fill={d.cpu_pct} />
         <Metric label="RAM" value={pct(d.ram_pct)} fill={d.ram_pct} />
         <Metric
@@ -126,21 +126,21 @@ function Monitoring({ d, oltId }: { d: Detail; oltId: number }) {
             card={(p) => (
               <MobileCard key={p.id}>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono font-medium">{p.slot}/{p.port}</span>
+                  <span className="font-mono-num font-medium">{p.slot}/{p.port}</span>
                   <StatusBadge status={p.oper_state === "up" ? "online" : "offline"} withLabel />
                 </div>
                 <p className="text-xs text-muted"><UsageBar used={p.onu_count} capacity={p.capacity} /></p>
-                <p className="font-mono text-xs text-muted">{fmtDateTime(p.last_sync_at)}</p>
+                <p className="font-mono-num text-xs text-muted">{fmtDateTime(p.last_sync_at)}</p>
               </MobileCard>
             )}
             empty="Belum ada port PON tersinkron. Jalankan Refresh untuk memindai OLT."
             loadingText="Memuat port PON ..."
             row={(p) => (
               <tr key={p.id}>
-                <td className="font-mono font-semibold">{p.slot}/{p.port}</td>
+                <td className="font-mono-num font-semibold">{p.slot}/{p.port}</td>
                 <td><StatusBadge status={p.oper_state === "up" ? "online" : "offline"} withLabel /></td>
                 <td><UsageBar used={p.onu_count} capacity={p.capacity} /></td>
-                <td className="text-muted">{fmtDateTime(p.last_sync_at)}</td>
+                <td className="text-right font-mono-num text-muted">{fmtDateTime(p.last_sync_at)}</td>
               </tr>
             )}
         />
@@ -419,9 +419,9 @@ function Vlans({ oltId, uplinkPorts }: { oltId: number; uplinkPorts: string[] })
           <MobileCard key={v.id}>
             <div className="flex items-center justify-between gap-2">
               <span className="min-w-0 truncate font-medium">{v.name}</span>
-              <span className="shrink-0 font-mono text-xs text-muted">VLAN {v.vlan_id}</span>
+              <span className="shrink-0 font-mono-num text-xs text-muted">VLAN {v.vlan_id}</span>
             </div>
-            <p className="truncate font-mono text-xs text-muted">
+            <p className="truncate font-mono-num text-xs text-muted">
               {v.type} · {v.tag_action} · {v.olt_id === null ? "Global" : "OLT"} · {portCountLabel(v)}
             </p>
             <div className="mt-1 flex flex-wrap gap-2">
@@ -435,11 +435,11 @@ function Vlans({ oltId, uplinkPorts }: { oltId: number; uplinkPorts: string[] })
         loadingText="Memuat VLAN ..."
         row={(v) => (
           <tr key={v.id}>
-            <td className="font-mono">{v.vlan_id}</td>
+            <td className="text-right font-mono-num">{v.vlan_id}</td>
             <td className="font-semibold">{v.name}</td>
             <td>{v.type}</td>
             <td>{v.tag_action}</td>
-            <td className="font-mono text-xs">
+            <td className="font-mono-num text-xs">
               {uplinkEntries(v).length === 0 ? "—" : uplinkEntries(v).map(([p, m]) => (
                 <span key={p} className="mr-2 whitespace-nowrap">
                   {p}: {m === "tagged" ? "Tagged" : "Untagged"}
@@ -591,14 +591,14 @@ function Interfaces({ oltId }: { oltId: number }) {
         card={(p) => (
           <MobileCard key={p.name}>
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono font-medium">{p.name}</span>
+              <span className="font-mono-num font-medium">{p.name}</span>
               <StatusBadge status={p.link === "up" ? "online" : "offline"} withLabel />
             </div>
             <div className="mt-1 grid grid-cols-2 gap-2 text-xs">
-              <p><span className="text-muted">Media</span><br /><span className="font-mono">{p.media ?? "—"}</span></p>
-              <p><span className="text-muted">PVID</span><br /><span className="font-mono">{p.pvid ?? "—"}</span></p>
-              <p><span className="text-muted">Speed</span><br /><span className="font-mono">{p.speed ?? "—"}</span></p>
-              <p><span className="text-muted">Duplex</span><br /><span className="font-mono">{p.duplex ?? "—"}</span></p>
+              <p><span className="text-muted">Media</span><br /><span className="font-mono-num">{p.media ?? "—"}</span></p>
+              <p><span className="text-muted">PVID</span><br /><span className="font-mono-num">{p.pvid ?? "—"}</span></p>
+              <p><span className="text-muted">Speed</span><br /><span className="font-mono-num">{p.speed ?? "—"}</span></p>
+              <p><span className="text-muted">Duplex</span><br /><span className="font-mono-num">{p.duplex ?? "—"}</span></p>
               <p><span className="text-muted">Admin</span><br />{p.admin_status ?? "—"}</p>
               <p><span className="text-muted">Auto nego</span><br />{p.auto_nego ?? "—"}</p>
             </div>
@@ -609,11 +609,11 @@ function Interfaces({ oltId }: { oltId: number }) {
         loadingText="Membaca port uplink dari OLT ..."
         row={(p) => (
           <tr key={p.name}>
-            <td className="font-mono font-semibold">{p.name}</td>
+            <td className="font-mono-num font-semibold">{p.name}</td>
             <td className="hidden lg:table-cell">{p.media ?? "—"}</td>
-            <td className="font-mono text-right">{p.pvid ?? "—"}</td>
+            <td className="font-mono-num text-right">{p.pvid ?? "—"}</td>
             <td>{p.auto_nego ?? "—"}</td>
-            <td className="font-mono">{p.speed ?? "—"}</td>
+            <td className="text-right font-mono-num">{p.speed ?? "—"}</td>
             <td className="hidden lg:table-cell">{p.duplex ?? "—"}</td>
             <td>{p.admin_status ?? "—"}</td>
             <td>
@@ -637,7 +637,7 @@ function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-3 border-b py-2 last:border-0">
       <span className="shrink-0 text-muted">{label}</span>
-      <span className="min-w-0 break-all font-mono text-right">{value}</span>
+      <span className="min-w-0 break-all font-mono-num text-right">{value}</span>
     </div>
   );
 }
@@ -674,11 +674,11 @@ function Konfigurasi({ d }: { d: Detail }) {
             card={(c) => (
               <MobileCard key={c.slot}>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono font-medium">Slot {c.slot}</span>
+                  <span className="font-mono-num font-medium">Slot {c.slot}</span>
                   <span className="text-xs text-muted">{c.status ?? "—"}</span>
                 </div>
                 <p className="truncate text-xs text-muted">{c.real_type ?? c.cfg_type ?? "—"}</p>
-                <p className="font-mono text-xs text-muted">
+                <p className="font-mono-num text-xs text-muted">
                   Port {c.port_count ?? "—"} · CPU {pct(c.cpu_pct)} · RAM {pct(c.ram_pct)}
                 </p>
               </MobileCard>
@@ -687,13 +687,13 @@ function Konfigurasi({ d }: { d: Detail }) {
             loadingText="Memuat kartu ..."
             row={(c) => (
               <tr key={c.slot}>
-                <td className="font-mono font-semibold">{c.slot}</td>
+                <td className="font-mono-num font-semibold">{c.slot}</td>
                 <td>{c.real_type ?? c.cfg_type ?? "—"}</td>
-                <td className="font-mono text-right">{c.port_count ?? "—"}</td>
-                <td className="hidden lg:table-cell">{c.hardware_version ?? "—"}</td>
-                <td className="hidden lg:table-cell">{c.software_version ?? "—"}</td>
-                <td className="font-mono text-right">{pct(c.cpu_pct)}</td>
-                <td className="font-mono text-right">{pct(c.ram_pct)}</td>
+                <td className="font-mono-num text-right">{c.port_count ?? "—"}</td>
+                <td className="hidden font-mono-num lg:table-cell">{c.hardware_version ?? "—"}</td>
+                <td className="hidden font-mono-num lg:table-cell">{c.software_version ?? "—"}</td>
+                <td className="font-mono-num text-right">{pct(c.cpu_pct)}</td>
+                <td className="font-mono-num text-right">{pct(c.ram_pct)}</td>
                 <td>{c.status ?? "—"}</td>
               </tr>
             )}
@@ -703,7 +703,7 @@ function Konfigurasi({ d }: { d: Detail }) {
         {d.uplink_ports.length === 0 ? (
           <Empty>Belum tersinkron.</Empty>
         ) : (
-          <p className="break-all font-mono text-sm">{d.uplink_ports.join(", ")}</p>
+          <p className="break-all font-mono-num text-sm">{d.uplink_ports.join(", ")}</p>
         )}
       </Panel>
     </>
@@ -743,7 +743,7 @@ function DaftarOnu({ oltId }: { oltId: number }) {
               </Link>
               <StatusBadge status={o.status} reason={o.last_down_reason} withLabel />
             </div>
-            <p className="truncate font-mono text-xs text-muted">
+            <p className="truncate font-mono-num text-xs text-muted">
               {o.serial_number} · {o.slot}/{o.port}:{o.onu_index ?? "—"}
             </p>
             {/* PON sudah tampil di baris serial di atas — tidak diulang lagi. */}
@@ -761,11 +761,11 @@ function DaftarOnu({ oltId }: { oltId: number }) {
         loadingText="Memuat ONU ..."
         row={(o) => (
           <tr key={o.id}>
-            <td className="font-mono">
+            <td className="font-mono-num">
               <Link to={`/onu/${o.id}`} className="text-fiber hover:underline">{o.serial_number}</Link>
             </td>
             <td className="font-semibold">{o.customer_name ?? o.name ?? "—"}</td>
-            <td className="font-mono">{o.slot}/{o.port}:{o.onu_index ?? "—"}</td>
+            <td className="font-mono-num">{o.slot}/{o.port}:{o.onu_index ?? "—"}</td>
             <td><StatusBadge status={o.status} reason={o.last_down_reason} withLabel /></td>
             <td><SignalBar dbm={o.rx_power_dbm} /></td>
           </tr>
@@ -816,12 +816,12 @@ export function OltDetail() {
           <ArrowLeft size={16} className="inline" /> OLT
         </Link>
       </PageTitle>
-      <div className="entrance mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-line/60 bg-surface px-4 py-3">
+      <div className="entrance mb-3 flex flex-wrap items-center gap-3 rounded-2xl border border-subtle bg-surface p-5">
         <StatusBadge status={d.status} withLabel />
-        <span className="min-w-0 break-all font-mono text-sm">{d.host}</span>
+        <span className="min-w-0 break-all font-mono-num text-sm">{d.host}</span>
         <span className="text-sm text-muted">{d.vendor} {d.model}</span>
         <span className="ml-auto text-sm">
-          <span className="font-mono font-semibold">{nf.format(online)}</span>
+          <span className="font-mono-num font-semibold">{nf.format(online)}</span>
           <span className="text-muted"> / {nf.format(d.onu_count)} ONU online</span>
         </span>
         {/* Progres sinkron otomatis; satu baris penuh di mobile maupun desktop. */}
