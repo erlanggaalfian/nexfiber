@@ -173,9 +173,9 @@ export function OnuActionModals(
     supported: sup(kind), note: note(kind), busy: run.isPending, error: err, onClose: close,
     icon: ACTION_ICON[kind],
     subtitle: kind === "replace-sn"
-      ? <span className="font-mono">{onu.serial_number}</span>
+      ? <span className="font-mono-num">{onu.serial_number}</span>
       : kind === "move"
-        ? <span className="font-mono">{onu.slot}/{onu.port}</span>
+        ? <span className="font-mono-num">{onu.slot}/{onu.port}</span>
         : undefined,
   });
 

@@ -48,7 +48,7 @@ export function ExternalIdModal(
                 disabled={v.trim().length > 50}
                 onSubmit={() => onSubmit({ external_id: v.trim() === "" ? null : v.trim() })}>
       <Row label="ONU external ID">
-        <input className={field} value={v} autoComplete="off" aria-label="ONU external ID" autoFocus={shouldAutoFocus()}
+        <input className={`${field} font-mono-num`} value={v} autoComplete="off" aria-label="ONU external ID" autoFocus={shouldAutoFocus()}
                maxLength={50} onChange={(e) => setV(e.target.value)} />
       </Row>
     </ModalShell>
@@ -122,10 +122,10 @@ export function ReplaceSnModal(
     <ModalShell title="Ganti ONU berdasarkan SN" action="Ganti" {...c} dirty={sn !== ""} disabled={!ok}
                 onSubmit={() => ok && onSubmit({ new_sn: sn })}>
       <Row label="SN saat ini">
-        <span className="font-mono text-sm text-muted">{currentSn}</span>
+        <span className="font-mono-num text-sm text-muted">{currentSn}</span>
       </Row>
       <Row label="SN">
-        <input className={field} value={sn} autoComplete="off" aria-label="SN baru" autoFocus={shouldAutoFocus()}
+        <input className={`${field} font-mono-num`} value={sn} autoComplete="off" aria-label="SN baru" autoFocus={shouldAutoFocus()}
                onChange={(e) => setSn(e.target.value.trim().toUpperCase())} />
       </Row>
     </ModalShell>

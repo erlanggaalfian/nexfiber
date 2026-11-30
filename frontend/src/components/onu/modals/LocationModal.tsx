@@ -102,7 +102,7 @@ export function LocationModal(
       </Row>
       <Row label="Port splitter">
         {portCount > 0 ? (
-          <Select value={f.splitter_port} placeholder="Tanpa port" label="Port splitter"
+          <Select value={f.splitter_port} placeholder="Tanpa port" label="Port splitter" mono
                   onChange={(v) => set("splitter_port", v)}>
             {Array.from({ length: portCount }, (_, i) => (
               <option key={i + 1} value={i + 1}>{i + 1}</option>
@@ -126,11 +126,11 @@ export function LocationModal(
                onChange={(e) => set("contact", e.target.value)} />
       </Row>
       <Row label="Latitude">
-        <input className={field} value={f.latitude} placeholder="-6.200000" aria-label="Latitude"
+        <input className={`${field} font-mono-num`} value={f.latitude} placeholder="-6.200000" aria-label="Latitude"
                onChange={(e) => set("latitude", e.target.value)} />
       </Row>
       <Row label="Longitude">
-        <input className={field} value={f.longitude} placeholder="106.816660" aria-label="Longitude"
+        <input className={`${field} font-mono-num`} value={f.longitude} placeholder="106.816660" aria-label="Longitude"
                onChange={(e) => set("longitude", e.target.value)} />
       </Row>
       {/* Acuan: tombol lokasi + tautan peta sebaris di bawah Longitude.

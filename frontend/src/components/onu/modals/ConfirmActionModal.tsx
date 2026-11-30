@@ -4,6 +4,7 @@
  *  Peringatan satu baris (selera pemilik: tanpa paragraf panjang) + Batal/Ya. Dua aksi tak
  *  bisa dibatalkan — Delete dan Restore to factory defaults — WAJIB mengetik serial number
  *  lebih dulu; tombolnya mati sampai teksnya cocok persis. */
+import { Warning } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 import type { ActionKind } from "../../../lib/onuActions";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
@@ -59,6 +60,12 @@ export function ConfirmActionModal(
   const needsTyped = NEEDS_TYPED.includes(kind);
   const [typed, setTyped] = useState("");
   const ok = !needsTyped || typed === serial;
+  /** Ikon peringatan audit §4.3: merah untuk aksi destruktif (Delete/Factory
+   *  Reset), amber untuk Reboot — supaya operator tidak salah klik. Ikon
+   *  Phosphor `Warning` yang sama dipakai ModalShell; tanpa dependency baru.
+   *  Kind lain (Enable/Disable/Resync) tanpa ikon: isyarat bahayanya tetap
+   *  dibawa tombol aksi (warn/danger) seperti sebelumnya. */
+  const alertTone = t.danger ? "down" : kind === "reboot" ? "warn" : null;
   return (
     <ModalShell title={t.title} icon={icon} action={t.action} danger={t.danger} warn={t.warn} dirty={typed !== ""}
                 supported={supported} note={note}
@@ -66,13 +73,25 @@ export function ConfirmActionModal(
                 onSubmit={() => ok && onConfirm(kind)}>
       {/* Acuan: teks konfirmasi satu paragraf di badan modal, tanpa baris label.
           Isyarat bahaya dibawa tombol aksinya saja, bukan warna teks badan. */}
-      <p className="text-sm text-ink">{t.body}</p>
+      <div className="flex items-start gap-3">
+        {alertTone && (
+          <span aria-hidden
+                className={`flex size-10 shrink-0 items-center justify-center rounded-full border ${
+                  alertTone === "down"
+                    ? "border-down/20 bg-down/10 text-down"
+                    : "border-warn/20 bg-warn/10 text-warn"
+                }`}>
+            <Warning size={20} />
+          </span>
+        )}
+        <p className="min-w-0 flex-1 text-sm text-ink">{t.body}</p>
+      </div>
       {needsTyped && (
         <label className="mt-4 block">
           <span className="mb-1.5 block text-sm font-semibold text-ink">
             Ketik serial number untuk konfirmasi
           </span>
-          <input className={field} value={typed} autoComplete="off" placeholder={serial} autoFocus={shouldAutoFocus()}
+          <input className={`${field} font-mono-num`} value={typed} autoComplete="off" placeholder={serial} autoFocus={shouldAutoFocus()}
                  aria-label="Konfirmasi serial number"
                  onChange={(e) => setTyped(e.target.value.trim())} />
           {typed !== "" && typed !== serial && (

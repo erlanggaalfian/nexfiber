@@ -129,12 +129,12 @@ export function OnuModeModal(
                 })}>
       {/* Ringkasan nilai saat ini adalah data, bukan hint: 13px text-ink
           dengan nilai mono, seperti ringkasan Eth/WiFi. */}
-      <p className="mb-3.5 text-sm text-ink">Konfigurasi saat ini: <span className="font-mono">{init.mode} · {init.wanMode} · WAN VLAN {init.wanVlan === "" ? "—" : init.wanVlan}</span>{unread && ". Config method / sumber IP / akses remote belum dibaca dari perangkat, diisi nilai baru."}</p>
+      <p className="mb-3.5 text-sm text-ink">Konfigurasi saat ini: <span className="font-mono-num">{init.mode} · {init.wanMode} · WAN VLAN {init.wanVlan === "" ? "—" : init.wanVlan}</span>{unread && ". Config method / sumber IP / akses remote belum dibaca dari perangkat, diisi nilai baru."}</p>
       <Row label="WAN VLAN-ID"
            hint={<Help warn>
              Setelah WAN VLAN-ID diubah, periksa setelan port Ethernet dan perbarui VLAN sesuai kebutuhan.
            </Help>}>
-        <Select value={wanVlan} onChange={setWanVlan} placeholder="Tanpa VLAN" label="WAN VLAN-ID" autoFocus>
+        <Select value={wanVlan} onChange={setWanVlan} placeholder="Tanpa VLAN" label="WAN VLAN-ID" autoFocus mono>
           {vlanChoices.map((v) => (
             <option key={v.number} value={v.number}>
               {v.name === null ? v.number : `${v.number} - ${v.name}`}
@@ -171,7 +171,7 @@ export function OnuModeModal(
               </Row>
               {ipSource === "manual" && (
                 <Row label="WAN IP address">
-                  <input className={field} value={ip} inputMode="numeric" autoComplete="off"
+                  <input className={`${field} font-mono-num`} value={ip} inputMode="numeric" autoComplete="off"
                          aria-label="WAN IP address" placeholder="10.0.0.2"
                          onChange={(e) => setIp(e.target.value.trim())} />
                 </Row>

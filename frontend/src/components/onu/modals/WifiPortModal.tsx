@@ -112,7 +112,7 @@ export function WifiPortModal(
                 })}>
       <div className="mb-3.5">
         {current ? (
-          <Help>Terakhir ditulis Nexfiber: <span className="font-mono">{init.enabled ? "Aktif" : "Nonaktif"} · {modeLabel} · VLAN {init.vlan === "" ? "—" : init.vlan} · SSID {init.ssid === "" ? "—" : init.ssid}</span>. Modal ini menulis ulang konfigurasi port dari nilai di bawah.</Help>
+          <Help>Terakhir ditulis Nexfiber: <span className="font-mono-num">{init.enabled ? "Aktif" : "Nonaktif"} · {modeLabel} · VLAN {init.vlan === "" ? "—" : init.vlan} · SSID {init.ssid === "" ? "—" : init.ssid}</span>. Modal ini menulis ulang konfigurasi port dari nilai di bawah.</Help>
         ) : (
           <Help>Konfigurasi saat ini belum dibaca dari perangkat — nilai di bawah adalah nilai baru yang akan ditulis, bukan konfigurasi saat ini. Simpan aktif setelah ada perubahan.</Help>
         )}
@@ -127,7 +127,7 @@ export function WifiPortModal(
       </Row>
       {vlanRequired && (
         <Row label="VLAN-ID">
-          <Select value={vlan} onChange={setVlan} placeholder="Tanpa VLAN" label="VLAN-ID">
+          <Select value={vlan} onChange={setVlan} placeholder="Tanpa VLAN" label="VLAN-ID" mono>
             {vlanList.map((v) => <option key={v.number} value={v.number}>{v.number} - {v.name}</option>)}
           </Select>
         </Row>
@@ -160,7 +160,7 @@ export function WifiPortModal(
       {auth !== "open" && (
         <>
           <Row label="Encryption">
-            <span className="font-mono text-sm text-muted">AES</span>
+            <span className="font-mono-num text-sm text-muted">AES</span>
           </Row>
           <Row label="New password" hint="Wajib diisi untuk WPA2/Auto.">
             <PasswordInput label="Password WiFi" value={pass} onChange={setPass} />

@@ -90,7 +90,7 @@ export function EthPortModal(
                 })}>
       <div className="mb-3.5">
         {current ? (
-          <Help>Terakhir ditulis Nexfiber: <span className="font-mono">{init.enabled ? "Aktif" : "Nonaktif"} · {modeLabel} · VLAN {init.vlan === "" ? "—" : init.vlan} · DHCP {dhcpLabel}</span>. Modal ini menulis ulang konfigurasi port dari nilai di bawah.</Help>
+          <Help>Terakhir ditulis Nexfiber: <span className="font-mono-num">{init.enabled ? "Aktif" : "Nonaktif"} · {modeLabel} · VLAN {init.vlan === "" ? "—" : init.vlan} · DHCP {dhcpLabel}</span>. Modal ini menulis ulang konfigurasi port dari nilai di bawah.</Help>
         ) : (
           <Help>Konfigurasi saat ini belum dibaca dari perangkat — nilai di bawah adalah nilai baru yang akan ditulis, bukan konfigurasi saat ini. Simpan aktif setelah ada perubahan.</Help>
         )}
@@ -105,7 +105,7 @@ export function EthPortModal(
       </Row>
       {usesVlan && (
         <Row label="VLAN-ID">
-          <Select value={vlan} onChange={setVlan} placeholder="Tanpa VLAN" label="VLAN-ID">
+          <Select value={vlan} onChange={setVlan} placeholder="Tanpa VLAN" label="VLAN-ID" mono>
             {vlanList.map((v) => <option key={v.number} value={v.number}>{v.number} - {v.name}</option>)}
           </Select>
         </Row>

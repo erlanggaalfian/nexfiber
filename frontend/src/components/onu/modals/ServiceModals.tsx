@@ -59,11 +59,11 @@ export function MgmtIpModal(
       {mode === "manual" && (
         <>
           <Row label="Management IP address">
-            <input className={field} value={ip} autoComplete="off" aria-label="Management IP address"
+            <input className={`${field} font-mono-num`} value={ip} autoComplete="off" aria-label="Management IP address"
                    onChange={(e) => setIp(e.target.value.trim())} />
           </Row>
           <Row label="Netmask" hint="Isi sesuai jaringan management bila bukan /24.">
-            <input className={field} value={netmask} autoComplete="off" aria-label="Netmask"
+            <input className={`${field} font-mono-num`} value={netmask} autoComplete="off" aria-label="Netmask"
                    onChange={(e) => setNetmask(e.target.value.trim())} />
           </Row>
         </>
@@ -83,7 +83,7 @@ export function VoipEnableModal(
     <ModalShell title="Aktifkan VoIP" action="Aktifkan" {...c}
                 onSubmit={() => onSubmit({ port })}>
       <Row label="Port">
-        <span className="font-mono text-sm text-muted">pots_0/{port}</span>
+        <span className="font-mono-num text-sm text-muted">pots_0/{port}</span>
       </Row>
       <Help>
         Hanya protokol VoIP yang diatur dari OLT (`voip protocol sip`). Akun SIP

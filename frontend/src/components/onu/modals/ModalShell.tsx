@@ -16,10 +16,13 @@ import { Button } from "../../ui/button";
 import { IconTile } from "../../ui/KpiCard";
 
 /** Kontrol form: SATU tinggi dengan crud.input (DESIGN §8: kontrol default
- *  32px desktop, 48px di bawah 768px). Nilai ini sengaja identik dengan
- *  crud.input — jangan diubah di satu tempat saja. */
+ *  32px desktop, 48px di bawah 768px). Audit §4.2 (2026-11-30): input/select
+ *  modal memakai `bg-subtle border-subtle text-primary`. CATATAN: nilai ini
+ *  kini BERBEDA dari crud.input yang masih `bg-surface border-line-strong`
+ *  tanpa text-primary — penyelarasan crud.input diteruskan koordinator ke
+ *  agen §3, jangan disamakan diam-diam di sini. */
 export const field =
-  "h-8 max-md:h-12 w-full min-w-0 rounded-md border border-line-strong bg-surface px-3 text-sm";
+  "h-8 max-md:h-12 w-full min-w-0 rounded-md border border-subtle bg-subtle px-3 text-sm text-primary";
 export const selectCls = field;
 
 /** Kotak catatan acuan (`.help-block` di dalam panel): kartu `surface` di atas badan `sunken`. */
@@ -37,7 +40,7 @@ export function Help({ children, warn }: { children: ReactNode; warn?: boolean }
  *  border sendiri (de-boxing §6 — sudah berada di dalam modal berborder). */
 export function HelpPanel({ children }: { children: ReactNode }) {
   return (
-    <div className="mt-2.5 space-y-1 rounded-sm bg-sunken px-3 py-2.5">{children}</div>
+    <div className="mt-2.5 space-y-1 rounded-sm bg-subtle px-3 py-2.5">{children}</div>
   );
 }
 
@@ -56,7 +59,7 @@ export function Row({ label, children, hint }: { label: string; children: ReactN
     : children;
   return (
     <div className="mb-3.5 grid gap-1 sm:grid-cols-12 sm:items-center sm:gap-x-4">
-      <label htmlFor={id} className="text-sm font-semibold text-ink sm:col-span-3 sm:text-right">{label}</label>
+      <label htmlFor={id} className="text-sm font-semibold text-primary sm:col-span-3 sm:text-right">{label}</label>
       <div className="min-w-0 sm:col-span-9">
         {control}
         {hint && <div className="mt-1.5">{typeof hint === "string" ? <Help>{hint}</Help> : hint}</div>}
@@ -155,25 +158,27 @@ export function VlanMulti(
         {shown.map((o) => (
           <label key={o.number} className="flex cursor-pointer items-center gap-2 rounded-sm px-1 py-0.5 text-sm hover:bg-sunken max-md:py-3">
             <input type="checkbox" checked={value.includes(o.number)} onChange={() => toggle(o.number)} />
-            <span className="truncate font-mono text-xs">{o.number} - {o.name}</span>
+            <span className="truncate font-mono-num text-xs">{o.number} - {o.name}</span>
           </label>
         ))}
       </div>
       {value.length > 0 && (
-        <p className="border-t px-2 py-1 font-mono text-xs text-muted">{value.join(", ")}</p>
+        <p className="border-t px-2 py-1 font-mono-num text-xs text-muted">{value.join(", ")}</p>
       )}
     </div>
   );
 }
 
-/** Select sederhana dengan opsi placeholder di urutan pertama (nilai kosong). */
+/** Select sederhana dengan opsi placeholder di urutan pertama (nilai kosong).
+ *  `mono` = nilai yang ditampilkan bersifat teknis (VLAN ID, PON, nomor port):
+ *  memakai `.font-mono-num` (audit §4.2). */
 export function Select(
-  { value, onChange, placeholder, children, label, autoFocus, id }:
-  { value: string; onChange: (v: string) => void; placeholder?: string; children: ReactNode; label?: string; autoFocus?: boolean; id?: string },
+  { value, onChange, placeholder, children, label, autoFocus, id, mono }:
+  { value: string; onChange: (v: string) => void; placeholder?: string; children: ReactNode; label?: string; autoFocus?: boolean; id?: string; mono?: boolean },
 ) {
   return (
     <span className="relative flex items-center">
-      <select className={`${selectCls} appearance-none pr-6`} value={value} aria-label={label} id={id}
+      <select className={`${selectCls} appearance-none pr-6${mono ? " font-mono-num" : ""}`} value={value} aria-label={label} id={id}
               autoFocus={autoFocus && shouldAutoFocus()} onChange={(e) => onChange(e.target.value)}>
         {placeholder !== undefined && <option value="">{placeholder}</option>}
         {children}
@@ -191,13 +196,14 @@ export function Select(
  * kanan. Di bawah `sm` semuanya jadi bottom sheet penuh lebar (DESIGN §12.8).
  * Jangan menulis markup `Dialog.*` baru di halaman: pakai salah satu shell.
  * ------------------------------------------------------------------------- */
+/* Audit §4.1 (terjemahan §4, tanpa glass): backdrop bg-black/60 TANPA blur. */
 const OVERLAY =
-  "fixed inset-0 z-40 bg-black/50 data-[state=open]:animate-[fade-in_var(--motion-fade)_ease-out] data-[state=closed]:animate-[dialog-fade-out_var(--motion-fade)_ease-in] motion-reduce:animate-none";
-const PANEL = "fixed z-50 flex flex-col overflow-hidden border border-line/60 bg-surface shadow-modal";
+  "fixed inset-0 z-40 bg-black/60 data-[state=open]:animate-[fade-in_var(--motion-fade)_ease-out] data-[state=closed]:animate-[dialog-fade-out_var(--motion-fade)_ease-in] motion-reduce:animate-none";
+const PANEL = "fixed z-50 flex flex-col overflow-hidden border border-subtle bg-surface shadow-2xl";
 /** Mobile (<768px, sama dengan batas kartu DESIGN §12.10): tempel ke bawah
  *  layar, sudut atas membulat, animasi naik, hormati safe-area. */
 const SHEET =
-  "max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-h-[88vh] max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-t-lg max-md:rounded-b-none max-md:border-x-0 max-md:border-b-0 max-md:pb-[env(safe-area-inset-bottom)]";
+  "max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-h-[88vh] max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-t-2xl max-md:rounded-b-none max-md:border-x-0 max-md:border-b-0 max-md:pb-[env(safe-area-inset-bottom)]";
 /* Dialog tengah: fade + naik 8px, 250ms (motion-panel). Keyframe-nya
    (dialog-center-in, dialog-fade-out) tinggal di index.css sejak Tahap 1,
    di samping fade-in/sheet-in; keyframe hanya menganimasikan
@@ -208,7 +214,7 @@ const SHEET =
    tetap menang seperti sebelumnya; prefers-reduced-motion dimatikan global
    oleh index.css untuk konten dialog. */
 const CENTER =
-  "top-1/2 left-1/2 max-h-[calc(100vh-1.5rem)] w-[calc(100vw-1.5rem)] -translate-x-1/2 -translate-y-1/2 rounded-lg data-[state=open]:animate-[dialog-center-in_var(--motion-panel)_ease-out] motion-reduce:animate-none";
+  "top-1/2 left-1/2 max-h-[calc(100vh-1.5rem)] w-[calc(100vw-1.5rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl data-[state=open]:animate-[dialog-center-in_var(--motion-panel)_ease-out] motion-reduce:animate-none";
 /* TIDAK ADA lagi varian drawer/samping (permintaan user 2026-10-28: semua
  * pop up — Settings maupun edit — di tengah, seragam dengan modal ONU dan
  * dialog konfirmasi. Varian drawer kanan 480px dihapus supaya tidak ada
@@ -239,20 +245,20 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
         <Dialog.Content
           className={`${PANEL} ${CENTER} ${width} ${SHEET}`}
         >
-          <div className="flex items-start justify-between gap-3 border-b px-4 py-3.5 sm:px-5">
+          <div className="flex items-start justify-between gap-3 border-b border-subtle px-6 py-4">
             {branded ? (
               <div className="flex min-w-0 items-start gap-2.5">
                 {icon && <IconTile icon={icon} size="sm" />}
                 <div className="min-w-0">
-                  <Dialog.Title className="text-lg font-semibold text-ink">{title}</Dialog.Title>
+                  <Dialog.Title className="text-lg font-semibold text-primary">{title}</Dialog.Title>
                   {subtitle && <div className="text-xs text-muted">{subtitle}</div>}
                 </div>
               </div>
             ) : (
-              <Dialog.Title className="text-lg font-semibold text-ink">{title}</Dialog.Title>
+              <Dialog.Title className="text-lg font-semibold text-primary">{title}</Dialog.Title>
             )}
             <Dialog.Close
-              className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-sm text-muted hover:bg-sunken hover:text-ink"
+              className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-sm text-muted hover:bg-subtle hover:text-primary"
               aria-label="Tutup"
             >
               <X size={16} aria-hidden />
@@ -263,13 +269,13 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
             className="flex min-h-0 flex-1 flex-col"
           >
             {/* Badan lebih teredam dari header+footer supaya form menonjol. */}
-            <div className="min-h-0 flex-1 overflow-y-auto bg-sunken px-4 py-4 sm:px-5">{children}</div>
+            <div className="min-h-0 flex-1 overflow-y-auto bg-subtle px-6 py-4">{children}</div>
             {/* HP: footer jadi kolom tombol penuh lebar (target sentuh 48px dari
                 Button) supaya aksi tidak berdesakan di kanan sheet.
                 Selektor keturunan (bukan anak langsung): tombol `extra`
                 ModalShell dibungkus <span>, jadi [&>button] dulu melewatkannya
                 dan tombol itu tidak penuh lebar di HP. */}
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t px-4 py-3 sm:px-5 max-md:flex-col max-md:items-stretch max-md:[&button]:w-full">
+            <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-subtle bg-[var(--bg-subtle)]/60 px-6 py-4 max-md:flex-col max-md:items-stretch max-md:[&button]:w-full">
               {footer}
             </div>
           </form>

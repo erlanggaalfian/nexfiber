@@ -30,10 +30,10 @@ const MAX_TOASTS = 3;
 const AUTO_DISMISS_MS = 5000;
 const EXIT_MS = 200;
 
-const KIND_META: Record<ToastKind, { icon: typeof Info; iconClass: string; role: "status" | "alert" }> = {
-  success: { icon: CheckCircle, iconClass: "text-up", role: "status" },
-  error: { icon: Warning, iconClass: "text-down", role: "alert" },
-  info: { icon: Info, iconClass: "text-fiber", role: "status" },
+const KIND_META: Record<ToastKind, { icon: typeof Info; iconClass: string; accentClass: string; role: "status" | "alert" }> = {
+  success: { icon: CheckCircle, iconClass: "text-up", accentClass: "bg-up", role: "status" },
+  error: { icon: Warning, iconClass: "text-down", accentClass: "bg-down", role: "alert" },
+  info: { icon: Info, iconClass: "text-fiber", accentClass: "bg-fiber", role: "status" },
 };
 
 function ToastCard({ item, duration, onClose }: { item: ToastItem; duration: number | null; onClose: () => void }) {
@@ -91,10 +91,13 @@ function ToastCard({ item, duration, onClose }: { item: ToastItem; duration: num
       onPointerLeave={resume}
       onFocus={pause}
       onBlur={resume}
-      className={`pointer-events-auto flex items-start gap-2 rounded-md border border-line bg-surface px-3 py-2.5 text-sm text-ink shadow-overlay motion-reduce:animate-none ${
+      className={`pointer-events-auto relative flex items-start gap-2 overflow-hidden rounded-xl border border-border-strong bg-surface py-2.5 pr-3 pl-4 text-sm text-ink shadow-overlay motion-reduce:animate-none ${
         leaving ? "animate-[dialog-fade-out_200ms_ease-in]" : "animate-[fade-in_200ms_ease-out]"
       }`}
     >
+      {/* Audit §4.4: indikator aksen status di sisi kiri (strip warna sesuai
+          status toast), di samping ikon status yang sudah ada. */}
+      <span aria-hidden className={`absolute inset-y-0 left-0 w-1 ${meta.accentClass}`} />
       <Icon size={16} className={`mt-0.5 shrink-0 ${meta.iconClass}`} aria-hidden />
       <p className="min-w-0 flex-1 break-words">{item.message}</p>
       <button
