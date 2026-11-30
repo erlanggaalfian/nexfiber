@@ -183,7 +183,7 @@ function Section(
   // isi padat di dalam bingkai permukaan. Dipakai blok Profil Kecepatan ke bawah.
   if (card) {
     return (
-      <section id={id} className={`entrance scroll-mt-16 rounded-2xl border border-subtle bg-surface p-6 ${className}`}>
+      <section id={id} className={`entrance scroll-mt-14 rounded-2xl border border-subtle bg-surface p-6 ${className}`}>
         <div className="mb-3 flex items-center justify-between gap-2 border-b border-line pb-2.5">
           <SectionHead icon={<TitleIcon title={label} />} title={label} />
           {action ?? (note ? <span className="font-mono-num text-xs text-muted">{note}</span> : null)}
@@ -193,7 +193,7 @@ function Section(
     );
   }
   return (
-    <section id={id} className={`entrance flex scroll-mt-16 flex-col gap-1 lg:flex-row lg:items-start ${ROW_GAP} ${className}`}>
+    <section id={id} className={`entrance flex scroll-mt-14 flex-col gap-1 lg:flex-row lg:items-start ${ROW_GAP} ${className}`}>
       <div className={`${LABEL_W} lg:shrink-0 lg:text-right`}>
         {/* Judul section jadi jangkar pindai tanpa menambah garis atau panel. */}
         <h2 className="flex items-center gap-2 text-lg font-semibold text-ink">
@@ -214,7 +214,7 @@ function Block(
   { title: string; action?: React.ReactNode; children: React.ReactNode; className?: string; id?: string },
 ) {
   return (
-    <section id={id} className={`entrance scroll-mt-16 rounded-2xl border border-subtle bg-surface p-6 ${className}`}>
+    <section id={id} className={`entrance scroll-mt-14 rounded-2xl border border-subtle bg-surface p-6 ${className}`}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
         <SectionHead icon={<TitleIcon title={title} />} title={title} />
         {action}
@@ -902,7 +902,7 @@ function ChartCard(
 ) {
   // De-nesting: kartu grafik tanpa border sendiri di dalam section berborder.
   return (
-    <div id={id} className="min-w-0 scroll-mt-16 rounded-2xl border border-subtle bg-subtle p-4">
+    <div id={id} className="min-w-0 scroll-mt-14 rounded-2xl border border-subtle bg-subtle p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-bold text-ink">{title}</h3>
         {toggle}
@@ -1463,8 +1463,8 @@ export function OnuDetail() {
       </div>
 
       {/* Navigasi jangkar (keputusan #7, Tahap 5): 11 section halaman, tanpa menambah
-          konten. BUKAN sticky. scroll-mt-16 di tiap section supaya judul tidak
-          tertutup header aplikasi 64px saat jangkar dilompat. */}
+          konten. BUKAN sticky. scroll-mt-14 di tiap section supaya judul tidak
+          tertutup header aplikasi 56px saat jangkar dilompat. */}
       <nav aria-label="Bagian halaman" className="entrance flex flex-wrap gap-x-3 gap-y-1 rounded-lg border border-line/60 bg-surface px-3 py-2">
         {ANCHORS.map((a) => (
           <a key={a.id} href={`#${a.id}`} className="text-sm text-fiber hover:underline">{a.label}</a>
@@ -1690,7 +1690,7 @@ export function OnuDetail() {
           140px kiri, tombol operasi hijau mengisi baris, TR-069 mati + LIVE di ujung kanan.
           Logika/handler diagnostik TIDAK diubah — tetap lewat job CLI backend, dan
           running-config tetap manager-only. */}
-      <section id="diagnostik" className="entrance scroll-mt-16 rounded-lg border border-line bg-surface p-6">
+      <section id="diagnostik" className="entrance scroll-mt-14 rounded-lg border border-line bg-surface p-6">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="lg:w-[140px] lg:shrink-0">
             <h2 className="flex items-center gap-1.5 text-lg font-semibold text-ink"><TitleIcon title="Diagnostik" />Diagnostik</h2>
@@ -1792,7 +1792,7 @@ export function OnuDetail() {
       {/* 3. `Trafik & Histori Sinyal` gaya mock: judul + "Rentang ..." di kanan, dua kartu
           grafik sejajar lg:grid-cols-2 (menumpuk di bawah lg). Sumber data tetap endpoint
           histori/sinyal yang ada; grafik hanya menggambar sampel yang benar-benar tersimpan. */}
-      <section id="trafik" className="entrance scroll-mt-16 rounded-lg border border-line bg-surface p-6">
+      <section id="trafik" className="entrance scroll-mt-14 rounded-lg border border-line bg-surface p-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
           <SectionHead icon={<TitleIcon title="Trafik & Histori Sinyal" />} title="Trafik & Histori Sinyal"
             right={<span className="font-mono-num text-xs text-muted">Trafik {RANGE_TITLE[range]} · Sinyal {RANGE_TITLE[srange]}</span>} />

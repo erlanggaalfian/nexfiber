@@ -196,25 +196,32 @@ export function Select(
  * kanan. Di bawah `sm` semuanya jadi bottom sheet penuh lebar (DESIGN §12.8).
  * Jangan menulis markup `Dialog.*` baru di halaman: pakai salah satu shell.
  * ------------------------------------------------------------------------- */
-/* Audit §4.1 (terjemahan §4, tanpa glass): backdrop bg-black/60 TANPA blur. */
+/* Audit §4.2 (2026-11-30, standar baru): SATU backdrop frosted terpadu untuk
+ *  SEMUA modal aplikasi — bg-slate-950/55 (dark: /75) + backdrop-blur-sm,
+ *  fade 150ms ease-out. MENGGANTIKAN backdrop lama bg-black/60 tanpa blur
+ *  (aturan lama DESIGN §15.4 butir 2, "tanpa glass", sudah ditimpa audit ini:
+ *  glass HANYA diizinkan di backdrop modal ini dan top bar). Token generik
+ *  dokumen (bg-background/border-border) diterjemahkan ke token Nexfiber
+ *  yang sudah ada (bg-surface/border-subtle) di bagian lain shell ini. */
 const OVERLAY =
-  "fixed inset-0 z-40 bg-black/60 data-[state=open]:animate-[fade-in_var(--motion-fade)_ease-out] data-[state=closed]:animate-[dialog-fade-out_var(--motion-fade)_ease-in] motion-reduce:animate-none";
+  "fixed inset-0 z-40 bg-slate-950/55 backdrop-blur-sm data-[state=open]:animate-[fade-in_150ms_ease-out] data-[state=closed]:animate-[dialog-fade-out_150ms_ease-in] dark:bg-slate-950/75 motion-reduce:animate-none";
 const PANEL = "fixed z-50 flex flex-col overflow-hidden border border-subtle bg-surface shadow-2xl";
 /** Mobile (<768px, sama dengan batas kartu DESIGN §12.10): tempel ke bawah
  *  layar, sudut atas membulat, animasi naik, hormati safe-area. */
 const SHEET =
-  "max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-h-[88vh] max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-t-2xl max-md:rounded-b-none max-md:border-x-0 max-md:border-b-0 max-md:pb-[env(safe-area-inset-bottom)]";
-/* Dialog tengah: fade + naik 8px, 250ms (motion-panel). Keyframe-nya
-   (dialog-center-in, dialog-fade-out) tinggal di index.css sejak Tahap 1,
-   di samping fade-in/sheet-in; keyframe hanya menganimasikan
-   `transform: translateY` — pemusatan -50%/-50% tetap dipegang utility Tailwind
-   (properti `translate` di Tailwind v4), jadi keyframe yang menulis
-   `translate(-50%, …)` penuh justru akan menggandakan offset selama animasi
-   lalu melompat saat animasi selesai. Di mobile, aturan sheet-in di index.css
-   tetap menang seperti sebelumnya; prefers-reduced-motion dimatikan global
-   oleh index.css untuk konten dialog. */
+  "max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-h-[85dvh] max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-t-xl max-md:rounded-b-none max-md:border-x-0 max-md:border-b-0 max-md:pb-[env(safe-area-inset-bottom)]";
+/* Dialog tengah (audit §4.2): fade + scale-95 -> scale-100, motion-panel
+   (250ms ease-out); keluar fade + scale ke 95, 150ms ease-in. Keyframe
+   dialog-zoom-in/dialog-zoom-out didefinisikan di <style> ModalFrame di bawah
+   (bukan di index.css, yang dipegang agen lain — pindahkan ke sana saat
+   index.css disentuh berikutnya, berdampingan dengan dialog-center-in).
+   Keyframe hanya menganimasikan `transform: translateY/scale` — pemusatan
+   -50%/-50% tetap dipegang utility Tailwind (properti `translate` di
+   Tailwind v4), jadi tidak ada penggandaan offset. Di mobile, aturan sheet-in
+   di index.css tetap menang seperti sebelumnya; prefers-reduced-motion
+   dimatikan global oleh index.css untuk konten dialog. */
 const CENTER =
-  "top-1/2 left-1/2 max-h-[calc(100vh-1.5rem)] w-[calc(100vw-1.5rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl data-[state=open]:animate-[dialog-center-in_var(--motion-panel)_ease-out] motion-reduce:animate-none";
+  "top-1/2 left-1/2 max-h-[85dvh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl data-[state=open]:animate-[dialog-zoom-in_var(--motion-panel)_ease-out] data-[state=closed]:animate-[dialog-zoom-out_150ms_ease-in] motion-reduce:animate-none";
 /* TIDAK ADA lagi varian drawer/samping (permintaan user 2026-10-28: semua
  * pop up — Settings maupun edit — di tengah, seragam dengan modal ONU dan
  * dialog konfirmasi. Varian drawer kanan 480px dihapus supaya tidak ada
@@ -241,11 +248,16 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
     <>
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
+        {/* Keyframe zoom dialog (audit §4.2: fade + scale-95 -> scale-100).
+            Sementara di sini karena index.css dipegang agen lain; pindahkan ke
+            index.css berdampingan dialog-center-in saat index.css disentuh. */}
+        <style>{`@keyframes dialog-zoom-in { from { opacity: 0; transform: translateY(8px) scale(.95); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes dialog-zoom-out { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(4px) scale(.95); } }`}</style>
         <Dialog.Overlay className={OVERLAY} />
         <Dialog.Content
           className={`${PANEL} ${CENTER} ${width} ${SHEET}`}
         >
-          <div className="flex items-start justify-between gap-3 border-b border-subtle px-6 py-4">
+          <div className="flex items-start justify-between gap-3 border-b border-subtle px-5 py-4">
             {branded ? (
               <div className="flex min-w-0 items-start gap-2.5">
                 {icon && <IconTile icon={icon} size="sm" />}
@@ -258,7 +270,7 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
               <Dialog.Title className="text-lg font-semibold text-primary">{title}</Dialog.Title>
             )}
             <Dialog.Close
-              className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-sm text-muted hover:bg-subtle hover:text-primary"
+              className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-sm text-muted hover:bg-subtle hover:text-primary"
               aria-label="Tutup"
             >
               <X size={16} aria-hidden />
@@ -269,13 +281,13 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
             className="flex min-h-0 flex-1 flex-col"
           >
             {/* Badan lebih teredam dari header+footer supaya form menonjol. */}
-            <div className="min-h-0 flex-1 overflow-y-auto bg-subtle px-6 py-4">{children}</div>
+            <div className="min-h-0 flex-1 overflow-y-auto bg-subtle px-5 py-4">{children}</div>
             {/* HP: footer jadi kolom tombol penuh lebar (target sentuh 48px dari
                 Button) supaya aksi tidak berdesakan di kanan sheet.
                 Selektor keturunan (bukan anak langsung): tombol `extra`
                 ModalShell dibungkus <span>, jadi [&>button] dulu melewatkannya
                 dan tombol itu tidak penuh lebar di HP. */}
-            <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-subtle bg-[var(--bg-subtle)]/60 px-6 py-4 max-md:flex-col max-md:items-stretch max-md:[&button]:w-full">
+            <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-subtle bg-[var(--bg-subtle)]/60 px-5 py-4 max-md:flex-col max-md:items-stretch max-md:[&button]:w-full">
               {footer}
             </div>
           </form>
