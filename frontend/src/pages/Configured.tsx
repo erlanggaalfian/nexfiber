@@ -15,7 +15,9 @@ import { useNavigate, useSearchParams } from "react-router";
 import {
   Confirm, FilterChip, MobileCard, MultiFilter, TableCard, filterInput, input,
 } from "../components/crud";
-import { PageTitle, RX_BUCKETS, SignalBar, StatusBadge, fmtAgo, nf } from "../components/data";
+import { PageTitle, RX_BUCKETS, fmtAgo, nf } from "../components/data";
+import { OpticalBadge } from "../components/ui/OpticalBadge";
+import { StatusBadge } from "../components/ui/StatusBadge";
 import { Button } from "../components/ui/button";
 import { Pagination } from "../components/ui/Pagination";
 import { MobileFilterHead } from "../components/ui/MobileFilterHead";
@@ -77,7 +79,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
   return (
     <MobileCard onClick={() => onNavigate(o.id)}>
       <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 break-words font-semibold">{o.customer_name ?? o.name ?? "—"}</span>
+        <span className="min-w-0 break-words font-semibold text-ink">{o.customer_name ?? o.name ?? "—"}</span>
         <span className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
           <input
             className="size-5 shrink-0"
@@ -94,7 +96,10 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
         {o.serial_number} · {o.olt_name} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}
       </p>
       <p className="flex flex-wrap items-center gap-2 text-xs">
-        <SignalBar dbm={o.rx_power_dbm} />
+        {/* Rx ONU lewat OpticalBadge withBar: bar 3 segmen + angka dBm yang
+            sama dengan SignalBar lama (satu komponen, bukan dua render),
+            hanya judul hover-nya kini menyebut bucket. */}
+        <OpticalBadge dbm={o.rx_power_dbm} withBar />
         <span className="font-mono-num text-muted">VLAN {o.vlan_number ?? "—"}</span>
         <span className="text-muted">Terlihat <span className="font-mono-num">{fmtAgo(o.last_seen_at)}</span></span>
       </p>
@@ -139,12 +144,15 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
           memecah kata panjang (mis. nama ODP) bila perlu. title
           dipertahankan sebagai info tambahan saat hover. */}
       <td className="text-left">
-        <span className="block max-w-56 break-words font-semibold" title={o.customer_name ?? o.name ?? undefined}>
+        <span className="block max-w-56 break-words font-semibold text-ink" title={o.customer_name ?? o.name ?? undefined}>
           {o.customer_name ?? o.name ?? "—"}
         </span>
       </td>
-      <td className="font-mono-num">{o.serial_number}</td>
-      <td className="font-mono-num text-left">
+      {/* Identitas teknis (SN, OLT · PON) memakai mono-num MUTED, identitas
+          bisnis (Nama pelanggan) semibold ink — kontras sekejap tanpa kolom
+          baru (UX-01). */}
+      <td className="font-mono-num text-muted">{o.serial_number}</td>
+      <td className="font-mono-num text-left text-muted">
         <span className="block max-w-44 break-words"
               title={`${o.olt_name} · ${o.slot}/${o.port}${o.onu_index === null ? "" : `:${o.onu_index}`}`}>
           {o.olt_name} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}
@@ -161,10 +169,12 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
           {o.zone_name ?? "—"}
         </span>
       </td>
-      {/* Rx ONU: warna semantik sinyal + angka dBm dirender SignalBar
-          (data.tsx, satu definisi bucket RX_BUCKETS); sel ini hanya memberi
-          rata kanan + tabular-nums supaya angkanya sejajar kolom Rx OLT. */}
-      <td className="text-right font-mono-num"><SignalBar dbm={o.rx_power_dbm} /></td>
+      {/* Rx ONU lewat OpticalBadge withBar (data.tsx, satu definisi bucket
+          RX_BUCKETS); sel ini hanya memberi rata kanan, angka tabular sudah
+          di dalam SignalBar yang dirender OpticalBadge. Rx OLT sengaja
+          TETAP angka polos: null di sana berarti "belum terukur" ("—"),
+          bukan LOS — OpticalBadge akan mengubahnya jadi "LOS" merah. */}
+      <td className="text-right font-mono-num"><OpticalBadge dbm={o.rx_power_dbm} withBar /></td>
       <td className="font-mono-num hidden text-right lg:table-cell">
         {o.olt_rx_power_dbm === null ? "—" : Number(o.olt_rx_power_dbm).toFixed(1)}
       </td>
@@ -320,6 +330,29 @@ export function Configured() {
     onu_type: "Tipe",
   };
   const activeChips = MULTI_KEYS.flatMap((k) => multi[k].map((v) => ({ key: k, value: v })));
+  /** Quick-filter pills (Tahap 3A, UX-01): 1 klik, memakai state filter URL
+   *  yang sudah ada (multi.status / multi.signal via patch), tanpa filter
+   *  baru. Tiap pill mengisi SATU dimensi dan mengosongkan dimensi lain
+   *  supaya pill saling eksklusif; filter lain (OLT, VLAN, cari, ...) tidak
+   *  disentuh. "Redaman Tinggi" = semua bucket RX_BUCKETS kecuali "good",
+   *  yaitu bucket yang dikembalikan rxBucket untuk Rx di bawah -25 dBm
+   *  (Fair, Weak, Critical); bucket Critical di situ juga mencakup Rx di
+   *  atas -8 dBm (kelewat kuat) karena filter backend hanya mengenal
+   *  bucket, bukan rentang — keduanya tetap butuh triase. "LOS" memakai
+   *  filter sinyal (Rx tanpa bacaan, sama seperti kartu LOS Dashboard);
+   *  status=los yang datang dari tautan lain tetap dikenali sebagai LOS
+   *  aktif. */
+  const HIGH_LOSS_SIGNAL = (Object.keys(RX_BUCKETS) as (keyof typeof RX_BUCKETS)[])
+    .filter((b) => b !== "good");
+  const sameSet = (a: string[], b: readonly string[]) =>
+    a.length === b.length && b.every((v) => a.includes(v));
+  const quickFilter: "all" | "online" | "los" | "highLoss" | null =
+    multi.status.length === 0 && multi.signal.length === 0 ? "all"
+    : sameSet(multi.status, ["online"]) && multi.signal.length === 0 ? "online"
+    : multi.status.length === 0 && sameSet(multi.signal, ["los"]) ? "los"
+    : sameSet(multi.status, ["los"]) && multi.signal.length === 0 ? "los"
+    : multi.status.length === 0 && sameSet(multi.signal, HIGH_LOSS_SIGNAL) ? "highLoss"
+    : null;
   // Opsi tipe = gabungan katalog + nilai yang muncul di baris. Mengganti opsi
   // sepenuhnya dengan katalog TIDAK aman: Onu.onu_type adalah string bebas
   // (nama katalog saat authorize, tapi bisa juga tipe pending/legacy seperti
@@ -396,7 +429,7 @@ export function Configured() {
   return (
     <>
       <PageTitle title="Configured" icon={<ListBullets size={16} />}>
-        <span className="text-muted">{nf.format(total)} ONU</span>
+        <span className="font-mono-num text-muted">{nf.format(total)} ONU</span>
         {isManager && (
           <select
             aria-label="Sync pelanggan dari OLT"
@@ -449,6 +482,22 @@ export function Configured() {
         </p>
       )}
 
+      {/* Quick-filter pills, tepat di atas tabel (semua viewport, di luar
+          panel filter lipat mobile supaya selalu 1 klik). Bentuk tombol
+          rounded-md biasa (DESIGN §6: tanpa pill kapsul); pill aktif solid
+          fiber, sisanya secondary — pola yang sama dengan Pagination aktif. */}
+      <div role="group" aria-label="Filter cepat ONU" className="mb-3 flex flex-wrap items-center gap-2">
+        <Button size="sm" variant={quickFilter === "all" ? "fiber" : "secondary"}
+          aria-pressed={quickFilter === "all"} onClick={() => patch({ status: [], signal: [] })}>Semua</Button>
+        <Button size="sm" variant={quickFilter === "online" ? "fiber" : "secondary"}
+          aria-pressed={quickFilter === "online"} onClick={() => patch({ status: ["online"], signal: [] })}>Online</Button>
+        <Button size="sm" variant={quickFilter === "los" ? "fiber" : "secondary"}
+          aria-pressed={quickFilter === "los"} onClick={() => patch({ status: [], signal: ["los"] })}>LOS</Button>
+        <Button size="sm" variant={quickFilter === "highLoss" ? "fiber" : "secondary"}
+          aria-pressed={quickFilter === "highLoss"} onClick={() => patch({ status: [], signal: [...HIGH_LOSS_SIGNAL] })}
+          title="Rx di bawah -25 dBm: Fair, Weak, Critical">Redaman Tinggi</Button>
+      </div>
+
       <TableCard
         query={{ ...onus, data: rows }}
         loadingText="Memuat ONU terkonfigurasi …"
@@ -477,7 +526,7 @@ export function Configured() {
       />
 
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-muted">
-        <span>
+        <span className="font-mono-num">
           {total === 0 ? "0" : `${(page - 1) * size + 1}–${Math.min(page * size, total)}`} dari {nf.format(total)}
         </span>
         <div className="flex items-center gap-2">
@@ -491,7 +540,7 @@ export function Configured() {
 
       {picked.length > 0 && (
         <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-subtle bg-surface p-2 shadow-overlay lg:bottom-0">
-          <span className="font-semibold">{picked.length} dipilih</span>
+          <span className="font-mono-num font-semibold">{picked.length} dipilih</span>
           <Button size="sm" onClick={() => setBulk("reboot_onu")}>Reboot</Button>
           <Button size="sm" onClick={() => setBulk("resync_onu")}>Resync config</Button>
           <Button size="sm" onClick={() => setBulk("set_state")}>Nonaktifkan</Button>

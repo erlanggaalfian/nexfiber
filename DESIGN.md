@@ -85,9 +85,9 @@ dipertahankan supaya komponen tidak berubah; yang berubah nilainya.
 | `--bg-sunken` (raised) | `#eff3f1` | Badan modal, baris zebra opsional, kode blok. Satu langkah di bawah putih, netral dingin. |
 | `--border` | `#dfe6e2` | Garis tabel dan panel. Hairline dingin. |
 | `--rule` | `#dfe6e2` | Pemisah yang lebih tipis dari border kartu (mis. pemisah antar-baris daftar). Sama dengan `--border-subtle` sejak audit 2026-11-30. |
-| `--border-strong` | `#c8d3cd` | Pemisah struktural, batas input (1.54:1 di putih — di bawah 3:1 WCAG 1.4.11, lihat peringatan §15.4; dark 1.71:1). |
+| `--border-strong` | `#75867c` | Pemisah struktural, batas input. Kontras 3.85:1 di putih, 3.61:1 di canvas — lolos 3:1 WCAG 1.4.11 (diperbaiki Tahap 3F 2026-11-30 dari `#c8d3cd` 1.54:1, lihat §15.5; dark 3.37:1). |
 | `--text` | `#10211b` | Teks utama. Kontras 16.7:1 di `--bg-surface`, 15.7:1 di `--bg-app`. |
-| `--text-muted` | `#70837c` | Label, satuan, metadata. Kontras 4.0:1 di `--bg-surface`, 3.8:1 di `--bg-app` — di bawah AA 4.5:1, lihat peringatan §15.4. |
+| `--text-muted` | `#5f7168` | Label, satuan, metadata. Kontras 5.19:1 di `--bg-surface`, 4.86:1 di `--bg-app` — lolos AA 4.5:1 (diperbaiki Tahap 3F 2026-11-30 dari `#70837c` 4.02:1/3.77:1, lihat §15.5). |
 | `--text-faint` | `#6e7275` | Placeholder saja, tidak pernah untuk data. Kontras 4.9:1 di `--bg-surface`. |
 
 ### Seri grafik
@@ -148,7 +148,7 @@ Dark bukan default, tapi wajib ada dan wajib berfungsi penuh (R-21, R-34). Alasa
 | `--bg-sunken` | `#182622` |
 | `--border` | `#22332e` |
 | `--rule` | `#22332e` |
-| `--border-strong` | `#2e453e` |
+| `--border-strong` | `#557363` | Kontras 3.37:1 di surface, 3.63:1 di canvas — lolos 3:1 WCAG 1.4.11 (diperbaiki Tahap 3F 2026-11-30 dari `#2e453e` 1.71:1, lihat §15.5). |
 | `--text` | `#edf4f1` (15.8:1) |
 | `--text-muted` | `#728880` (4.7:1) |
 | `--text-faint` | `#8e8b82` |
@@ -360,7 +360,7 @@ Tidak ada sidebar. Semua navigasi ada di **header atas**.
 
 | Elemen | Spesifikasi |
 |---|---|
-| Header | Tinggi 64px, sticky, latar `--bg-surface`, garis bawah 1px `--border-subtle` (audit 2026-11-30 §2, menggantikan §11 lama), tanpa shadow, tanpa blur |
+| Header | Tinggi 56px (`h-14`), sticky `top-0 z-30`, latar `bg-surface/80` + `backdrop-blur-md` (glass, §15.5), garis bawah 1px `border-border/60`, tanpa shadow (audit pembaruan desain 2026-11-30 §4.1, menggantikan 64px tanpa blur §15.3 D5) |
 | Lembar | Satu-satunya wadah tingkat halaman: putih (`--bg-surface`), inset 8px dari tepi, radius 16px (`radius-sheet`), tanpa shadow; padding dalam 24px; max-width 1440px. Mobile <1024px frame hilang, lembar jadi layar (tanpa inset/radius) |
 | Logo | Ikon 20px + "Nexfiber" 15px/600 `--ink`; klik = Dashboard |
 | Menu | 13px/500, padding horizontal 12px, jarak antar menu 4px. Normal `--text-muted`; hover `--text` + latar `--bg-sunken` radius-sm; **aktif** latar `--brand-soft` + teks `--brand-text` tebal + aksen kiri 3px `--brand-primary` (audit §2) |
@@ -395,7 +395,7 @@ Gaya aplikasi Android modern (pola Material 3 navigation bar), tapi tetap memaka
 
 ```
 ┌─────────────────────────────────────┐
-│ Configured                    ⌕ (EA)│  ← top bar 64px: judul halaman · cari · avatar
+│ Configured                    ⌕ (EA)│  ← top bar 56px: judul halaman · cari · avatar
 ├─────────────────────────────────────┤
 │                                     │
 │  (konten, kartu §12.10)             │
@@ -769,7 +769,7 @@ berheader) diterjemahkan ke token Nexfiber, disaring anti-slop.
    8px (`radius-lg`).
 4. **D4 Densitas lapang hanya baris kartu KPI, pilihan B.** Baris kartu KPI
    memakai padding 20px dan angka 30px bold; tabel tetap padat (baris 48px).
-5. **D5 Top bar 64px, pilihan B (REVISI 2026-11-30 18:54 WIB, menggantikan pilihan A "tetap 48px" yang diputuskan 18:46 WIB).** Hanya tingginya yang berubah: header desktop dan mobile header di `Layout.tsx` 64px (menu dan tombol toggle tema tetap terpusat vertikal, tanpa elemen baru). Tanpa pill status sistem.
+5. **D5 Top bar 64px, pilihan B (REVISI 2026-11-30 18:54 WIB, menggantikan pilihan A "tetap 48px" yang diputuskan 18:46 WIB).** Hanya tingginya yang berubah: header desktop dan mobile header di `Layout.tsx` 64px (menu dan tombol toggle tema tetap terpusat vertikal, tanpa elemen baru). Tanpa pill status sistem. **DIBALIK §15.5 (2026-11-30): top bar 56px sticky z-30 dengan glass, pill status Live Worker/OLT diizinkan.**
 6. **D6 Seluruh aplikasi sekaligus, pilihan B.** Dashboard, daftar, detail,
    modal, settings, login — satu pengerjaan.
 7. **D7 Brand tetap fiber `#0F5C4A`, pilihan A.** Bukan indigo SmartOLT.
@@ -803,11 +803,15 @@ terjemahan, bukan harfiahnya):**
    (isi), JetBrains Mono → IBM Plex Mono (angka teknis). `.font-mono-num` =
    Plex Mono + tabular-nums, dipakai di semua angka teknis.
 2. Modal backdrop `backdrop-blur-xs` → HAPUS blur (tanpa glass); dipakai
-   `bg-black/60`.
+   `bg-black/60`. **DIBALIK §15.5 (2026-11-30): backdrop frosted
+   `bg-slate-950/55 dark:bg-slate-950/75 backdrop-blur-sm` menggantikan
+   `bg-black/60` tanpa blur; glass hanya diizinkan di backdrop modal dan
+   top bar.**
 3. "Dot live pulse" kartu KPI → dot STATIS (tanpa pulse).
 4. "Sidebar & Mobile Drawer" → Nexfiber TIDAK punya sidebar (keputusan
    terkunci #3). Pembaruan token diterapkan ke nav atas + nav bawah mobile
-   yang sudah ada; sidebar tidak dibuat.
+   yang sudah ada; sidebar tidak dibuat. **DIBALIK SEBAGIAN §15.5
+   (2026-11-30): mobile drawer DIIZINKAN; sidebar desktop tetap tidak ada.**
 
 **Token (§1, nilai spec apa adanya, token lama jadi alias):** `--bg-canvas`
 `#f6f8f7`/`#0b1210`, `--bg-surface` `#ffffff`/`#111b18`, `--bg-subtle`
@@ -855,7 +859,11 @@ dilaporkan, bukan diubah):** `--text-muted` terang 4.02:1 di putih, 3.77:1
 di canvas (di bawah AA 4.5:1; hierarki terbalik: `--text-faint` 4.85:1
 lebih gelap); `--border-strong` terang 1.54:1, gelap 1.71:1 (jauh di bawah
 3:1 WCAG 1.4.11 — border input dan garis struktural sangat samar);
-`--text-muted` gelap aman (4.65:1 surface, 5.01:1 canvas).
+`--text-muted` gelap aman (4.65:1 surface, 5.01:1 canvas). **DIPERBAIKI
+Tahap 3F 2026-11-30 (lihat §15.5):** `--text-muted` terang kini `#5f7168`
+(5.19:1 putih, 4.86:1 canvas); `--border-strong` terang kini `#75867c`
+(3.85:1 putih, 3.61:1 canvas) dan gelap kini `#557363` (3.37:1 surface,
+3.63:1 canvas). `--text-muted` gelap tidak diubah (sudah AA).
 
 **Audit §5C yang TIDAK diterapkan (keputusan pemilik terkunci, dijaga
 `tests/onu-detail.check.mjs`):** TX ONU, Suhu, dan Voltase TIDAK tampil di
@@ -873,3 +881,95 @@ dibatasi token — dipakai padanan resmi `rounded-card` (16px) dan
 `<p>` per halaman (`PageTitle` tidak punya prop deskripsi). GraphData
 tidak punya tombol tambah (bukan daftar) — tidak ditambahkan. `Setup.tsx`
 tidak diubah (memakai `AuthCard` yang sama dengan Login).
+
+### 15.5 Pembaruan desain (2026-11-30)
+
+Spesifikasi `AUDIT-PEMBARUAN-DESAIN-NEXFIBER.md` (§4–§5, Tahap 3),
+dikerjakan 2026-11-30. Bagian ini MENANG atas bagian DESIGN.md yang
+bertentangan di bawah; tiap pembalikan dicatat eksplisit supaya agen
+berikutnya tidak "mengembalikan" aturan lama. Yang tidak dibalik di sini
+tetap berlaku: tanpa dependency baru, tanpa CDN/Lucide, tanpa emoji, tanpa
+gradient, motion arketipe Corporate (§2.1), header tabel TIDAK PERNAH
+sticky (DECISIONS.md 2026-10-29).
+
+1. **Top bar 64px → 56px, sticky z-30 (membalik §15.3 D5).** Header
+   desktop dan mobile di `Layout.tsx` kini `h-14` / 56px, `sticky top-0
+   z-30`. Alasan: 64px (pilihan B D5, revisi 18:54 WIB) terasa berat dan
+   memakan ruang vertikal konsol kerja; 56px adalah tinggi standar top
+   bar audit §4.1. Menu dan tombol toggle tema tetap terpusat vertikal,
+   tanpa elemen baru. Catatan untuk agen Layout: calc safe-area top bar
+   mobile di `Layout.tsx` (`calc(4rem + env(safe-area-inset-top))`, §9)
+   harus mengikuti 56px (`3.5rem`), bukan 64px.
+2. **Glass DIIZINKAN di top bar (membalik larangan glass §15.3 penutup
+   dan §15.4 butir 2).** Top bar memakai latar semi-transparan
+   `bg-surface/80` + `backdrop-blur-md` serta garis bawah tipis
+   `border-b border-border/60`, selaras terang dan gelap. Alasan:
+   glass halus di top bar memberi kedalaman tanpa menambah elemen,
+   mengikuti audit §4.1; larangan glass lama berasal dari era
+   "tanpa glass" yang menolak efek dekoratif, bukan glass fungsional
+   setipis ini. Glass TETAP DILARANG di tempat lain: kartu, panel,
+   tabel, tombol, dan latar halaman tidak memakai blur/transparansi.
+3. **Backdrop modal frosted (membalik §15.4 butir 2).** Satu backdrop
+   terpadu untuk SEMUA modal: `bg-slate-950/55 dark:bg-slate-950/75
+   backdrop-blur-sm` dengan fade 150ms `ease-out`, menggantikan
+   `bg-black/60` tanpa blur. Alasan: blur halus memisahkan modal dari
+   tabel padat data di belakangnya tanpa membuat layar terasa pekat;
+   aturan "tanpa glass" §15.4 sudah ditimpa audit §4.2. Diterapkan di
+   `ModalShell.tsx` (dan `crud.tsx` oleh agen Tahap 1); token generik
+   dokumen diterjemahkan ke token Nexfiber yang sudah ada.
+4. **Status pill Live Worker/OLT DIIZINKAN di top bar (membalik "Tanpa
+   pill status sistem" §15.3 D5).** Indikator status koneksi/SSE yang
+   tenang (titik kecil + tooltip, audit §4.1) boleh tampil sebagai pill
+   di zona kanan top bar: hijau = worker & poller sehat, amber =
+   tertunda (worker hidup dan ada job antre), merah = mati. Tanpa
+   pulse. Klik = popover status (worker, job antre, poll terakhir).
+   Alasan: operator NOC butuh melihat kesehatan worker/OLT tanpa
+   membuka halaman lain; pill ini adalah status sistem nyata, bukan
+   dekorasi.
+5. **Mobile drawer DIIZINKAN (membalik sebagian §15.4 butir 4).**
+   Navigasi mobile boleh memakai drawer; sidebar desktop TETAP TIDAK
+   ADA (keputusan terkunci: navigasi desktop di header atas, §11).
+   Alasan: drawer adalah pola navigasi mobile standar dan tidak
+   melanggar "tanpa sidebar" yang dimaksudkan untuk desktop; penolakan
+   lama menyatukan keduanya.
+6. **Quick Search Cmd/Ctrl+K (audit §4.1).** Pemicu Quick Search ringan
+   di zona tengah/kanan-tengah top bar (mencari SN / Nama Pelanggan
+   cepat, shortcut `Ctrl+K` / `/`), tampil ringkas tanpa mendominasi
+   lebar header. Hasil = command palette di tengah layar (lebar
+   560px), dikelompokkan: ONU · OLT. Ini mengaktifkan rencana §11
+   ("Bila palette sudah ada") yang sebelumnya menahan kolom cari
+   sampai palette siap; kolom cari disabled yang terlihat bisa dipakai
+   tetap dilarang.
+7. **Perbaikan kontras (UX-06, Tahap 3F).** Dua token yang dilaporkan
+   di bawah AA di §15.4 diperbaiki dengan palet tetap sama (hue
+   dipertahankan, hanya nilai digelapkan/diterangkan):
+   - `--text-muted` terang `#70837c` → `#5f7168`: 4.02:1 → **5.19:1**
+     di putih, 3.77:1 → **4.86:1** di canvas — LOLOS AA 4.5:1 di
+     kedua latar. Varian gelap `#728880` tidak diubah (sudah AA:
+     4.65:1 di surface, 5.01:1 di canvas).
+   - `--border-strong` terang `#c8d3cd` → `#75867c`: 1.54:1 →
+     **3.85:1** di putih, 1.44:1 → **3.61:1** di canvas — LOLOS 3:1
+     WCAG 1.4.11. Varian gelap `#2e453e` → `#557363`: 1.71:1 →
+     **3.37:1** di surface, 1.84:1 → **3.63:1** di canvas, 3.00:1 di
+     sunken — LOLOS 3:1 di ketiga latar gelap.
+   Efek samping yang disengaja: hierarki yang dulu terbalik kini
+   benar — `--text-muted` terang kini lebih gelap dari `--text-faint`
+   `#6e7275` (4.85:1), jadi teks sekunder lebih terbaca daripada
+   placeholder, sesuai perannya. Token lain tidak diubah. Nilai baru
+   tercatat di §3 dan di `frontend/src/styles/index.css`.
+8. **Keyframe modal dipindah ke CSS terpusat (Tahap 3F).** Keyframe
+   `dialog-zoom-in`/`dialog-zoom-out` dipindah dari `<style>` inline
+   di `ModalShell.tsx` ke `frontend/src/styles/index.css`,
+   berdampingan dengan `dialog-fade-out`; isinya sama persis, perilaku
+   modal tidak berubah. `dialog-center-in` DIHAPUS: grep membuktikan
+   tidak ada pemakai di mana pun (hanya definisi).
+9. **OnuRearPanel ternyata sudah dinamis dari API (koreksi atas
+   dugaan awal audit, MISMATCH-04).** Verifikasi kode 2026-11-30:
+   `frontend/src/components/onu/OnuRearPanel.tsx` menerima
+   `ethPorts`/`voipPorts` dari katalog ONU Types (`/api/onu-types`,
+   bukan angka tetap) dan `ethEnabled` dari `port_configs.eth`
+   (konfigurasi Port Ethernet perangkat); tiap jack LAN digambar
+   sesuai state `up`/`down`/`unknown` per port. Jadi jumlah port dan
+   status aktif/nonaktif sudah beradaptasi dengan tipe ONU
+   (1GE vs 4GE+WiFi) — tidak ada perbaikan yang dibutuhkan di sini,
+   dan dugaan "tata letak statis" dinyatakan tidak benar.

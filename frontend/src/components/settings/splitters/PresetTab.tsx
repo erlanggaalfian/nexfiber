@@ -1,33 +1,39 @@
 /** Tab Preset: filter + tabel daftar preset ONU (dipindah utuh dari
- *  pages/settings/Splitters.tsx, Tahap 2C — tanpa perubahan perilaku/tampilan). */
+ *  pages/settings/Splitters.tsx, Tahap 2C). Tahap 3D: baris filter sticky di
+ *  mobile (FilterBar); kolom Mode disembunyikan di bawah lg (pola DESIGN §9).
+ *  Download/Upload sengaja TIDAK disembunyikan: keduanya data penentu preset
+ *  dan tabel sudah muat dari lg ke atas bila Mode disembunyikan; di bawah lg
+ *  keduanya tetap ada di kartu mobile. */
 import type { ReactNode } from "react";
 import { MobileCard, TableCard, filterInput } from "../../crud";
 import { Button } from "../../ui/button";
 import type { OnuPreset, OnuType } from "../../../lib/api";
+import { FilterBar } from "./FilterBar";
 import type { TableQuery } from "./types";
 
-export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyAction,
+export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyAction, addAction,
   onEdit, onDelete }: {
   query: TableQuery<OnuPreset[]>;
   onuTypes: OnuType[];
   q: string; onQChange: (v: string) => void;
   isManager: boolean;
   emptyAction?: ReactNode;
+  addAction?: ReactNode;
   onEdit: (p: OnuPreset) => void;
   onDelete: (p: OnuPreset) => void;
 }) {
   return (
     <>
-      <div className="mb-3 flex flex-wrap gap-2">
+      <FilterBar addAction={addAction}>
         <input type="search" value={q} onChange={(e) => onQChange(e.target.value)}
-               placeholder="Cari preset" aria-label="Cari preset" className={`${filterInput} w-60`} />
-      </div>
+               placeholder="Cari preset" aria-label="Cari preset" className={`${filterInput} w-60 max-lg:w-auto max-lg:flex-1`} />
+      </FilterBar>
       <TableCard
         query={query}
         loadingText="Memuat preset ..."
         empty="Belum ada preset."
         emptyAction={emptyAction}
-        columns={["Nama", "Tipe ONU", { label: "VLAN", className: "text-right" }, "Download", "Upload", "Mode", { label: "Aksi", className: "text-right" }]}
+        columns={["Nama", "Tipe ONU", { label: "VLAN", className: "text-right" }, "Download", "Upload", { label: "Mode", className: "hidden lg:table-cell" }, { label: "Aksi", className: "text-right" }]}
         card={(p) => (
           <MobileCard key={p.id}>
             <p className="truncate font-medium">{p.name}</p>
@@ -53,7 +59,7 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
             <td className="font-mono-num text-right">{p.vlan ?? "—"}</td>
             <td>{p.download_profile ?? "—"}</td>
             <td>{p.upload_profile ?? "—"}</td>
-            <td>{p.onu_mode}/{p.wan_mode}</td>
+            <td className="hidden lg:table-cell">{p.onu_mode}/{p.wan_mode}</td>
             <td className="text-right">
               {isManager ? (
                 <div className="flex justify-end gap-2">

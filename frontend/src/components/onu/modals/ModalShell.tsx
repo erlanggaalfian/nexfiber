@@ -212,9 +212,8 @@ const SHEET =
   "max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-h-[85dvh] max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-t-xl max-md:rounded-b-none max-md:border-x-0 max-md:border-b-0 max-md:pb-[env(safe-area-inset-bottom)]";
 /* Dialog tengah (audit §4.2): fade + scale-95 -> scale-100, motion-panel
    (250ms ease-out); keluar fade + scale ke 95, 150ms ease-in. Keyframe
-   dialog-zoom-in/dialog-zoom-out didefinisikan di <style> ModalFrame di bawah
-   (bukan di index.css, yang dipegang agen lain — pindahkan ke sana saat
-   index.css disentuh berikutnya, berdampingan dengan dialog-center-in).
+   dialog-zoom-in/dialog-zoom-out tinggal di index.css (dipindah Tahap 3F
+   2026-11-30, berdampingan dengan dialog-fade-out).
    Keyframe hanya menganimasikan `transform: translateY/scale` — pemusatan
    -50%/-50% tetap dipegang utility Tailwind (properti `translate` di
    Tailwind v4), jadi tidak ada penggandaan offset. Di mobile, aturan sheet-in
@@ -248,11 +247,6 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
     <>
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
-        {/* Keyframe zoom dialog (audit §4.2: fade + scale-95 -> scale-100).
-            Sementara di sini karena index.css dipegang agen lain; pindahkan ke
-            index.css berdampingan dialog-center-in saat index.css disentuh. */}
-        <style>{`@keyframes dialog-zoom-in { from { opacity: 0; transform: translateY(8px) scale(.95); } to { opacity: 1; transform: translateY(0) scale(1); } }
-@keyframes dialog-zoom-out { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(4px) scale(.95); } }`}</style>
         <Dialog.Overlay className={OVERLAY} />
         <Dialog.Content
           className={`${PANEL} ${CENTER} ${width} ${SHEET}`}

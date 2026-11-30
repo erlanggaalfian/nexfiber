@@ -412,25 +412,40 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
  *  Akun. Bukan sidebar desktop: hanya dirender di bawah lg, menutup saat
  *  tautan diklik atau Esc ditekan. Backdrop bg-black/60 tanpa blur (glass
  *  hanya di top bar, DESIGN §15.4 terjemahan #2). */
-function NavDrawer({ open, onClose, pending }: { open: boolean; onClose: () => void; pending: number }) {
+function NavDrawer({ open, onClose, onClosed, pending }: { open: boolean; onClose: () => void; onClosed?: () => void; pending: number }) {
   const { me, logout } = useAuth();
   const { pathname } = useLocation();
   const [visible, setVisible] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onClosedRef = useRef(onClosed);
+  onClosedRef.current = onClosed;
+  const closeTimer = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (!open) return;
+    if (!open) return undefined;
+    window.clearTimeout(closeTimer.current);
+    setMounted(true);
     const raf = requestAnimationFrame(() => requestAnimationFrame(() => setVisible(true)));
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
+      // Keluar: tetap terpasang selama slide-out 250ms (motion-panel),
+      // baru unmount + kembalikan fokus ke pemicu lewat onClosed.
+      setVisible(false);
+      closeTimer.current = window.setTimeout(() => {
+        setMounted(false);
+        document.body.style.overflow = "";
+        onClosedRef.current?.();
+      }, 250);
     };
-  }, [open, onClose]);
-  if (!open) return null;
+  }, [open]);
+  if (!mounted) return null;
   const drawerItem = (active: boolean) =>
     `flex h-12 items-center gap-3 rounded-md px-3 text-sm transition-colors duration-[var(--motion-hover)] motion-reduce:transition-none ${
       active ? "bg-brand-soft font-semibold text-brand-text" : "font-medium text-secondary hover:bg-subtle hover:text-primary"
@@ -565,13 +580,14 @@ function pageSection(path: string): string | null {
   return null;
 }
 
-function MobileTopBar({ isTab, title, section, disconnected, onSearchOpen, onMenuOpen }: {
+function MobileTopBar({ isTab, title, section, disconnected, onSearchOpen, onMenuOpen, menuBtnRef }: {
   isTab: boolean;
   title: string;
   section: string | null;
   disconnected: boolean;
   onSearchOpen: () => void;
   onMenuOpen: () => void;
+  menuBtnRef: { current: HTMLButtonElement | null };
 }) {
   const navigate = useNavigate();
   // Bila tidak ada riwayat kembali (mis. dibuka langsung lewat URL), kembali ke
@@ -581,6 +597,7 @@ function MobileTopBar({ isTab, title, section, disconnected, onSearchOpen, onMen
     <header className="sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-1 border-b border-subtle bg-surface/80 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-md lg:hidden">
       <button
         type="button"
+        ref={menuBtnRef}
         onClick={onMenuOpen}
         className="-ml-1 flex size-12 shrink-0 items-center justify-center rounded-sm text-primary transition-colors duration-[var(--motion-hover)] hover:bg-subtle motion-reduce:transition-none"
         aria-label="Buka menu navigasi"
@@ -652,6 +669,7 @@ export function Layout() {
   const isTab = TABS.some((t) => t.to === pathname);
   const [searchOpen, setSearchOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const menuBtnRef = useRef<HTMLButtonElement | null>(null);
   // Shortcut global Quick Search (DESIGN §13): Cmd/Ctrl+K membuka/menutup,
   // "/" membuka bila tidak sedang mengetik di field. Palette sendiri
   // menangani Esc dan panah/Enter di inputnya.
@@ -692,8 +710,9 @@ export function Layout() {
         disconnected={disconnected}
         onSearchOpen={() => setSearchOpen(true)}
         onMenuOpen={() => setDrawerOpen(true)}
+        menuBtnRef={menuBtnRef}
       />
-      <NavDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} pending={pending} />
+      <NavDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} onClosed={() => menuBtnRef.current?.focus()} pending={pending} />
       <QuickSearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} />
       {/* Lembar halaman (framed-sheet, Tahap 2): satu-satunya wadah tingkat halaman.
           Desktop: lembar putih inset 8px (p-2 pembungkus) radius 16px tanpa shadow

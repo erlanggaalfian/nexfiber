@@ -95,7 +95,9 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
       <Field label="Profile upload (opsional)">
         <input className={input} autoComplete="off" {...register("upload_profile")} />
       </Field>
-      <div className="grid grid-cols-2 gap-3">
+      {/* Tahap 3D: satu kolom di bawah sm supaya field tidak sempit di bottom
+        sheet mobile; desktop (viewport >= 640px) tetap 2 kolom. */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="Mode ONU">
           <select className={input} {...register("onu_mode")}>
             <option value="routing">Routing</option>

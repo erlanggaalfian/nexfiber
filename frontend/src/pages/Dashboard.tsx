@@ -39,12 +39,12 @@ function KpiGrid({ d, isManager, changed }: { d: Dash; isManager: boolean; chang
           Subteks hijau + dot STATIS (audit §5A: dot live pulse diterjemahkan
           jadi dot statis, tanpa pulse — tanpa animasi loop, DESIGN §15.3). */}
       <KpiCard label="OLT Aktif" value={nf.format(sum(d.olt_by_status))}
-        context={<><span className="size-1.5 shrink-0 rounded-full bg-signal-good" aria-hidden /><span className="text-signal-good">{nf.format(d.olt_by_status.online ?? 0)} terhubung</span></>}
+        context={<><span className="size-1.5 shrink-0 rounded-full bg-signal-good" aria-hidden /><span className="text-signal-good"><span className="font-mono-num">{nf.format(d.olt_by_status.online ?? 0)}</span> terhubung</span></>}
         icon={<Broadcast size={20} />} tint="fiber"
         to={isManager ? "/settings/olts" : undefined} changed={changed.has("olt")} />
       {/* Progress bar tipis di bawah (Bar bersama, tone dibalik dari UsageBar:
           100% = semua ONU online = hijau, lihat OnuRatioBar di bawah). */}
-      <KpiCard label="ONU Online" value={nf.format(online)} context={`dari ${nf.format(total)} · ${onlinePct}%`}
+      <KpiCard label="ONU Online" value={nf.format(online)} context={<>dari <span className="font-mono-num">{nf.format(total)}</span> · <span className="font-mono-num">{onlinePct}%</span></>}
         foot={<Bar pct={onlinePct} tone="bg-signal-good" className="w-full" />}
         icon={<Globe size={20} />} tint="up" to="/configured?status=online" changed={changed.has("online")} />
       {/* 2 pill badge sejajar (audit §5A): LOS merah lembut, DG amber lembut. */}
@@ -210,7 +210,7 @@ function OltTable({ olts }: { olts: OltRow[] }) {
       {sorted.map((o) => (
         <Link key={o.id} to={`/olt/${o.id}`} className="block px-3 py-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="min-w-0 truncate font-semibold">{o.name}</span>
+            <span className="min-w-0 truncate font-semibold text-ink">{o.name}</span>
             <StatusBadge status={o.status} withLabel />
           </div>
           <p className="font-mono-num text-xs text-muted">
@@ -242,7 +242,7 @@ function OltTable({ olts }: { olts: OltRow[] }) {
               baris tidak bisa difokuskan keyboard. */}
           {sorted.map((o) => (
             <tr key={o.id}>
-              <td><Link to={`/olt/${o.id}`} className="block max-w-60 truncate font-semibold hover:underline" title={o.name}>{o.name}</Link></td>
+              <td><Link to={`/olt/${o.id}`} className="block max-w-60 truncate font-semibold text-ink hover:underline" title={o.name}>{o.name}</Link></td>
               <td><StatusBadge status={o.status} withLabel /></td>
               <td className="text-right"><OnuRatioBar online={o.onu_online} count={o.onu_count} /></td>
               <td className="font-mono-num text-right">{o.cpu_pct == null ? "—" : `${o.cpu_pct.toFixed(0)}%`}</td>
@@ -412,10 +412,25 @@ export function Dashboard() {
         <div className="flex flex-col gap-3">
           <KpiGrid d={q.data} isManager={isManager} changed={changed} />
           <SignalCard onu_by_signal={q.data.onu_by_signal} changed={changed} hovered={signalHover} onHover={setSignalHover} />
+          {/* Quick-filter pills (Tahap 3A, UX-01): di atas tabel OLT, tautan
+              1 klik ke Configured terfilter — pemetaan yang sama dengan pill
+              Configured (Online = ?status=online, LOS = ?signal=los,
+              Redaman Tinggi = ?signal=fair&weak&critical, yaitu semua bucket
+              RX_BUCKETS kecuali "good", Rx di bawah -25 dBm). Dashboard tidak
+              punya state filter sendiri, jadi pill di sini berupa tautan,
+              bukan tombol; bentuk rounded-md secondary seperti pill
+              Configured yang tidak aktif (DESIGN §6: tanpa pill kapsul). */}
+          <div role="group" aria-label="Filter cepat ONU" className="flex flex-wrap items-center gap-2">
+            <Link to="/configured" className={buttonClass("secondary", "sm")}>Semua</Link>
+            <Link to="/configured?status=online" className={buttonClass("secondary", "sm")}>Online</Link>
+            <Link to="/configured?signal=los" className={buttonClass("secondary", "sm")}>LOS</Link>
+            <Link to="/configured?signal=fair&signal=weak&signal=critical" className={buttonClass("secondary", "sm")}
+              title="Rx di bawah -25 dBm: Fair, Weak, Critical">Redaman Tinggi</Link>
+          </div>
           {oltsGagal.length > 0 && (
             <div role="alert" className="rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-sm">
               <p className="font-semibold text-warn">
-                {oltsGagal.length} dari {q.data.olts.length} OLT gagal dipolling. Data di bawah mungkin kedaluwarsa.
+                <span className="font-mono-num">{oltsGagal.length}</span> dari <span className="font-mono-num">{q.data.olts.length}</span> OLT gagal dipolling. Data di bawah mungkin kedaluwarsa.
               </p>
               <p className="mt-0.5 text-xs text-muted">{oltsGagal.map((o) => o.name).join(" · ")}</p>
             </div>

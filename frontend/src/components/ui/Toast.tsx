@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { CheckCircle, Info, Warning, X } from "@phosphor-icons/react";
+import { describeJobError, formatJobError } from "../../lib/jobError";
 
 /* Sistem toast (DESIGN §13): hanya untuk hasil job yang selesai saat user sudah
    pindah halaman. Maksimal 3 toast tampil; sukses/info hilang sendiri 5 detik,
@@ -11,11 +12,14 @@ import { CheckCircle, Info, Warning, X } from "@phosphor-icons/react";
    `dialog-fade-out` di file yang sama (fade 200ms ease-in = motion-fade
    keluar) + tunda-unmount 200ms di ToastCard; keduanya mati saat
    prefers-reduced-motion. Timer auto-dismiss dijeda saat pointer/fokus masuk
-   ke kartu toast, dilanjutkan saat keluar. */
+   ke kartu toast, dilanjutkan saat keluar. Pesan error dipetakan ke ringkasan
+   yang bisa ditindaklanjuti lewat `lib/jobError.ts` (dipakai bersama
+   OltSyncProgress); pesan mentah backend tetap tersedia lewat atribut `title`.
+   Shell toast (rounded-xl, aksen kiri, ikon, tombol tutup) tidak berubah. */
 
 export type ToastKind = "success" | "error" | "info";
 
-type ToastItem = { id: number; kind: ToastKind; message: string };
+type ToastItem = { id: number; kind: ToastKind; message: string; detail?: string | null };
 
 export type ToastApi = {
   success: (message: string) => number;
@@ -99,7 +103,7 @@ function ToastCard({ item, duration, onClose }: { item: ToastItem; duration: num
           status toast), di samping ikon status yang sudah ada. */}
       <span aria-hidden className={`absolute inset-y-0 left-0 w-1 ${meta.accentClass}`} />
       <Icon size={16} className={`mt-0.5 shrink-0 ${meta.iconClass}`} aria-hidden />
-      <p className="min-w-0 flex-1 break-words">{item.message}</p>
+      <p className="min-w-0 flex-1 break-words" title={item.detail ?? undefined}>{item.message}</p>
       <button
         type="button"
         onClick={finish}
@@ -125,9 +129,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const push = useCallback(
     (kind: ToastKind, message: string) => {
       const id = nextId.current++;
+      /* Error job dipetakan ke ringkasan actionable (validasi / timeout /
+         sintaks perangkat); pesan yang tak terpetakan tampil apa adanya.
+         Pesan mentah disimpan di `detail` untuk tooltip. */
+      const summary = kind === "error" ? describeJobError(message) : null;
+      const display = summary ? formatJobError(message) : message;
+      const detail = summary?.action ? summary.raw : null;
       // FIFO: toast ke-4 menggeser yang paling lama, total tidak pernah > 3.
       // Yang tergeser hilang langsung tanpa animasi keluar (bukan penutupan).
-      setItems((prev) => [...prev.slice(-(MAX_TOASTS - 1)), { id, kind, message }]);
+      setItems((prev) => [...prev.slice(-(MAX_TOASTS - 1)), { id, kind, message: display, detail }]);
       return id;
     },
     [],

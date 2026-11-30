@@ -1,36 +1,43 @@
 /** Tab Zone: filter + tabel daftar zone (dipindah utuh dari
- *  pages/settings/Splitters.tsx, Tahap 2C — tanpa perubahan perilaku/tampilan). */
+ *  pages/settings/Splitters.tsx, Tahap 2C). Tahap 3D: baris filter sticky di
+ *  mobile (FilterBar), Koordinat disembunyikan di bawah lg (pola DESIGN §9),
+ *  dan kartu mobile memuat koordinat sebagai baris ke-3. */
 import type { ReactNode } from "react";
 import { MobileCard, TableCard, filterInput } from "../../crud";
 import { Button } from "../../ui/button";
 import type { Zone } from "../../../lib/api";
+import { FilterBar } from "./FilterBar";
 import type { TableQuery } from "./types";
 
-export function ZoneTab({ query, q, onQChange, isManager, emptyAction, onEdit, onDelete }: {
+export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction, onEdit, onDelete }: {
   query: TableQuery<Zone[]>;
   q: string; onQChange: (v: string) => void;
   isManager: boolean;
   emptyAction?: ReactNode;
+  addAction?: ReactNode;
   onEdit: (zn: Zone) => void;
   onDelete: (zn: Zone) => void;
 }) {
   return (
     <>
-      <div className="mb-3 flex flex-wrap gap-2">
+      <FilterBar addAction={addAction}>
         <input type="search" value={q} onChange={(e) => onQChange(e.target.value)}
-               placeholder="Cari zone" aria-label="Cari zone" className={`${filterInput} w-60`} />
-      </div>
+               placeholder="Cari zone" aria-label="Cari zone" className={`${filterInput} w-60 max-lg:w-auto max-lg:flex-1`} />
+      </FilterBar>
       <TableCard
         query={query}
         loadingText="Memuat zone ..."
         empty="Belum ada zone."
         emptyAction={emptyAction}
-        columns={["Nama", "External ID", { label: "Splitter", className: "text-right" }, { label: "ONU", className: "text-right" }, { label: "Koordinat", className: "text-right" }, { label: "Aksi", className: "text-right" }]}
+        columns={["Nama", "External ID", { label: "Splitter", className: "text-right" }, { label: "ONU", className: "text-right" }, { label: "Koordinat", className: "hidden lg:table-cell text-right" }, { label: "Aksi", className: "text-right" }]}
         card={(zn: Zone) => (
           <MobileCard key={zn.id}>
             <p className="truncate font-medium">{zn.name}</p>
             <p className="truncate font-mono-num text-xs text-muted">
               {zn.external_id ?? "—"} · Splitter {zn.splitter_count} · ONU {zn.onu_count}
+            </p>
+            <p className="truncate font-mono-num text-xs text-muted">
+              {zn.latitude != null && zn.longitude != null ? `${zn.latitude}, ${zn.longitude}` : "—"}
             </p>
             {isManager && (
               <div className="mt-1 flex flex-wrap gap-2">
@@ -46,7 +53,7 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, onEdit, o
             <td className="font-mono-num">{zn.external_id ?? "—"}</td>
             <td className="font-mono-num text-right">{zn.splitter_count}</td>
             <td className="font-mono-num text-right">{zn.onu_count}</td>
-            <td className="font-mono-num text-right">
+            <td className="hidden font-mono-num text-right lg:table-cell">
               {zn.latitude != null && zn.longitude != null ? `${zn.latitude}, ${zn.longitude}` : "—"}
             </td>
             <td className="text-right">

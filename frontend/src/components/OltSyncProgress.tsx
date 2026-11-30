@@ -4,16 +4,55 @@
  *  dimuat ulang sendiri saat selesai.
  *
  *  `showIdle` false (tabel) = diam saat tidak ada sinkron berjalan, supaya baris tidak penuh.
+ *
+ *  Tanpa flicker (UX-03): baris utama selalu satu baris — label tahap yang berubah
+ *  tinggal di span fleksibel yang terpotong (`truncate`), sedangkan bar, persen,
+ *  dan waktu berjalan menempati slot lebar tetap (`shrink-0`), jadi perubahan
+ *  teks/angka saat polling tidak menggeser elemen lain maupun layout di bawahnya.
+ *  Baris error dan tombol Coba lagi hanya muncul saat state terminal `failed`
+ *  (polling sudah berhenti), bukan saat sinkron masih berjalan.
+ *  Pesan error tahap dipetakan ke ringkasan yang bisa ditindaklanjuti lewat
+ *  `lib/jobError.ts` (dipakai bersama Toast); pesan mentah backend tetap
+ *  tersedia lewat atribut `title`.
  */
+import { useEffect, useState } from "react";
 import { useOltSync, useSyncAll, isSyncActive, syncSummary } from "../lib/oltSync";
+import { formatJobError } from "../lib/jobError";
 import { useAuth } from "../lib/auth";
 import { Button } from "./ui/button";
 import { Bar, nf } from "./data";
+
+/** "mm:ss" (di bawah satu jam) atau "h:mm:ss". */
+function formatElapsed(ms: number) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const p = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
+}
 
 export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; showIdle?: boolean }) {
   const { isManager } = useAuth();
   const q = useOltSync(oltId);
   const retry = useSyncAll(oltId);
+
+  /* Waktu berjalan: detak 1 detik hanya selama sinkron aktif, dihitung dari
+     tahap pertama yang mulai. Hook wajib di atas early return, jadi dihitung
+     dari q.data (boleh belum ada). */
+  const firstStart =
+    q.data?.stages
+      .map((st) => st.started_at)
+      .filter((t): t is string => t !== null)
+      .sort()[0] ?? null;
+  const ticking = q.data !== undefined && q.data !== null && isSyncActive(q.data);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!ticking) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [ticking]);
+  const elapsedMs = firstStart === null ? 0 : Math.max(0, now - new Date(firstStart).getTime());
 
   if (q.unavailable) {
     return showIdle ? <p className="text-xs text-secondary">Progres sinkron belum tersedia.</p> : null;
@@ -31,19 +70,31 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
       ? `Sinkron gagal ${done}/${total}`
       : `Sinkron selesai ${total}/${total}`;
   const tone = s.state === "failed" ? "bg-down" : "bg-brand";
+  const elapsed = formatElapsed(elapsedMs);
 
   return (
     <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-subtle bg-surface px-3 py-2 text-xs">
-      <span className={s.state === "failed" ? "text-down" : ""}>
-        {head}
-        {onu !== null && <span className="ml-1 font-mono">ONU {nf.format(onu)}</span>}
-      </span>
-      <Bar pct={pct} tone={tone} className="w-24 shrink-0" />
-      <span className="font-mono">{Math.round(pct)}%</span>
+      <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-x-3">
+        <span className="min-w-0 flex-1 truncate" title={head}>
+          <span className={s.state === "failed" ? "text-down" : ""}>
+            {head}
+            {onu !== null && <span className="ml-1 font-mono">ONU {nf.format(onu)}</span>}
+          </span>
+        </span>
+        <Bar pct={pct} tone={tone} className="w-24 shrink-0" />
+        <span className="w-[4ch] shrink-0 text-right font-mono tabular-nums">{Math.round(pct)}%</span>
+        <span
+          className="min-w-[5ch] shrink-0 text-right font-mono tabular-nums text-muted"
+          title="Waktu berjalan sejak sinkron dimulai"
+          aria-label={`Waktu berjalan ${elapsed}`}
+        >
+          {elapsed}
+        </span>
+      </div>
       {failed.length > 0 && (
-        <span className="min-w-0 truncate text-down"
+        <span className="min-w-0 basis-full truncate text-down" role="alert"
               title={`${failed[0].label}: ${failed[0].error ?? "gagal tanpa pesan"}`}>
-          {failed[0].label}: {failed[0].error ?? "gagal tanpa pesan"}
+          {failed[0].label}: {formatJobError(failed[0].error)}
         </span>
       )}
       {/* sync-all butuh admin di backend; peran User hanya melihat progresnya. */}
@@ -52,7 +103,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
           {retry.isPending ? "Mengantre ..." : "Coba lagi"}
         </Button>
       )}
-      {retry.isError && <span className="text-down">{retry.error.message}</span>}
+      {retry.isError && <span className="basis-full text-down">{formatJobError(retry.error.message)}</span>}
     </div>
   );
 }

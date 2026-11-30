@@ -108,11 +108,17 @@ export function Splitters() {
       : tab === "zone"
         ? zones.isSuccess && zoneRows.length === 0
         : presets.isSuccess && presetRows.length === 0;
+  /* Tombol tambah di baris filter sticky mobile (Tahap 3D): node yang sama
+   * dengan tombol judul, tapi hanya bila daftar tidak kosong — aturan dedup
+   * yang sama seperti tombol judul (saat kosong tombolnya ada di emptyAction
+   * TableCard). Di bawah lg tombol judul disembunyikan (span max-lg:hidden
+   * di PageTitle) supaya tombol tambah hanya ada satu: yang di baris sticky. */
+  const stickyAdd = !isEmpty ? addButton ?? undefined : undefined;
 
   return (
     <>
       <PageTitle title="Splitters & Zone" icon={<TreeStructure size={16} aria-hidden />}>
-        {!isEmpty && addButton}
+        <span className="max-lg:hidden">{!isEmpty && addButton}</span>
       </PageTitle>
       <p className="mb-3 text-sm text-secondary">Splitter, zone, dan preset ONU untuk pemetaan jaringan distribusi.</p>
 
@@ -129,6 +135,7 @@ export function Splitters() {
           q={qPreset} onQChange={setQPreset}
           isManager={isManager}
           emptyAction={addButton ?? undefined}
+          addAction={stickyAdd}
           onEdit={(p) => setPresetDrawer({ edit: p })}
           onDelete={setDelPreset}
         />
@@ -140,6 +147,7 @@ export function Splitters() {
           zoneId={zoneId} onZoneIdChange={setZoneId}
           isManager={isManager}
           emptyAction={addButton ?? undefined}
+          addAction={stickyAdd}
           onEdit={(s) => setSplitterDrawer({ edit: s })}
           onDelete={setDelSplitter}
         />
@@ -149,6 +157,7 @@ export function Splitters() {
           q={qZone} onQChange={setQZone}
           isManager={isManager}
           emptyAction={addButton ?? undefined}
+          addAction={stickyAdd}
           onEdit={(zn) => setZoneDrawer({ edit: zn })}
           onDelete={setDelZone}
         />

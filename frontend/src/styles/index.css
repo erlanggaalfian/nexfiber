@@ -140,10 +140,10 @@
   --bg-surface: #ffffff;
   --bg-subtle: #eff3f1;
   --border-subtle: #dfe6e2;
-  --border-strong: #c8d3cd;
+  --border-strong: #75867c;
   --text-primary: #10211b;
   --text-secondary: #485b54;
-  --text-muted: #70837c;
+  --text-muted: #5f7168;
   --brand-primary: #0f5c4a;
   --brand-hover: #0b4739;
   --brand-soft: #e6f2ef;
@@ -157,8 +157,8 @@
   --signal-critical: #f97316;
   --signal-los: #ef4444;
   /* Alias token lama -> token spec. Nilai lama yang berubah: ground
-     #f4f7f5 -> #f6f8f7; muted ikut --text-muted (#5d5f60 -> #70837c,
-     lihat catatan kontras di laporan §1). */
+     #f4f7f5 -> #f6f8f7; muted ikut --text-muted (#5d5f60 -> #5f7168,
+     digelapkan Tahap 3F 2026-11-30 supaya lolos AA 4.5:1, lihat §15.5). */
   --ground: var(--bg-canvas);
   --surface: var(--bg-surface);
   --raised: var(--bg-subtle);
@@ -207,10 +207,10 @@
   --bg-surface: #111b18;
   --bg-subtle: #182622;
   --border-subtle: #22332e;
-  --border-strong: #2e453e;
+  --border-strong: #557363;
   --text-primary: #edf4f1;
   --text-secondary: #a7bab3;
-  --text-muted: #728880;
+  --text-muted: #728880; /* Sudah lolos AA (4.65:1 di surface), tidak diubah Tahap 3F. */
   --brand-primary: #10b981;
   --brand-hover: #34d399;
   --brand-soft: rgba(16, 185, 129, 0.14);
@@ -478,11 +478,16 @@
   to { opacity: 1; transform: translateY(0); }
 }
 /* Keyframe dialog tengah + fade-out overlay (dipindah dari <style> inline
-   ModalShell.tsx, Tahap 1): isi sama persis, durasi dikunci token
-   --motion-panel / --motion-fade di pemakai. */
-@keyframes dialog-center-in {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+   ModalShell.tsx, Tahap 3F 2026-11-30): isi sama persis, durasi dikunci token
+   --motion-panel / --motion-fade di pemakai. `dialog-center-in` DIHAPUS
+   Tahap 3F: grep membuktikan tidak ada pemakai di mana pun (hanya definisi). */
+@keyframes dialog-zoom-in {
+  from { opacity: 0; transform: translateY(8px) scale(.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes dialog-zoom-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(4px) scale(.95); }
 }
 @keyframes dialog-fade-out {
   from { opacity: 1; }

@@ -1,7 +1,8 @@
 /** Detail OLT (PRD 3.4.7, DESIGN 12). Satu halaman, tab Monitoring / VLANs / Konfigurasi /
  *  Daftar ONU. Role user hanya melihat Monitoring dan Daftar ONU.
  *
- *  Halaman ini hanya komposisi: judul, strip status, tab bar, dan sakelar tab.
+ *  Halaman ini hanya komposisi: judul, strip status, health strip, tab bar,
+ *  dan sakelar tab.
  *  Isi tiap tab tinggal di components/olt/ (OltMonitoringTab, OltVlansTab,
  *  OltInterfacesTab, OltKonfigurasiTab, OltDaftarOnuTab). Semua tabel/drawer
  *  memakai komponen bersama di components/crud.tsx dan data.tsx — jangan
@@ -17,6 +18,7 @@ import {
 import { OltSyncProgress } from "../components/OltSyncProgress";
 import { useAuth } from "../lib/auth";
 import { api, type OltDetail as Detail } from "../lib/api";
+import { OltHealthStrip } from "../components/olt/OltHealthStrip";
 import { OltMonitoringTab } from "../components/olt/OltMonitoringTab";
 import { OltVlansTab } from "../components/olt/OltVlansTab";
 import { OltInterfacesTab } from "../components/olt/OltInterfacesTab";
@@ -72,6 +74,9 @@ export function OltDetail() {
         {/* Progres sinkron otomatis; satu baris penuh di mobile maupun desktop. */}
         <OltSyncProgress oltId={oltId} showIdle />
       </div>
+
+      {/* Health Strip (UX-04): anomali dari data detail yang sama, di atas tab. */}
+      <OltHealthStrip d={d} />
 
       {/* z-20 di bawah header aplikasi z-40. thead tabel sudah tidak sticky
           (putusan user 2026-10-29), jadi bar tab ini tidak mungkin bersaing

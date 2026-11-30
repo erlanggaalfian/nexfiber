@@ -102,7 +102,9 @@ export function SplitterDrawer({ edit, zones, onClose }: {
         <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
       </Field>
       <Field label="External ID"><input className={input} autoComplete="off" {...register("code")} /></Field>
-      <div className="grid grid-cols-2 gap-2">
+      {/* Tahap 3D: satu kolom di bawah sm supaya field tidak sempit di bottom
+        sheet mobile; desktop (viewport >= 640px) tetap 2 kolom. */}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <Field label="Tipe">
           <select className={input} {...register("type")}>
             {TYPES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
@@ -130,7 +132,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
         </select>
       </Field>
       <Field label="Lokasi"><input className={input} autoComplete="off" {...register("location")} /></Field>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <Field label="Latitude" error={formState.errors.latitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("latitude")} /></Field>
         <Field label="Longitude" error={formState.errors.longitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("longitude")} /></Field>
       </div>
