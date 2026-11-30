@@ -30,19 +30,21 @@ type UnconfiguredRowProps = {
 const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: UnconfiguredRowProps) {
   return (
     <MobileCard>
-      <p className="truncate font-mono font-semibold">{p.serial_number}</p>
+      <p className="truncate font-mono-num font-semibold">{p.serial_number}</p>
       <p className="truncate text-xs text-muted">
-        {p.olt_name} · {p.slot}/{p.port}{p.onu_type ? ` · ${p.onu_type}` : ""}
+        {p.olt_name} · <span className="font-mono-num">{p.slot}/{p.port}</span>
+        {p.onu_type ? <> · <span className="font-mono-num">{p.onu_type}</span></> : ""}
       </p>
       <p className="text-xs text-muted">
-        Pertama {fmtAgo(p.first_seen_at)} · Terlihat {fmtAgo(p.last_seen_at)}
+        Pertama <span className="font-mono-num">{fmtAgo(p.first_seen_at)}</span>
+        {" · "}Terlihat <span className="font-mono-num">{fmtAgo(p.last_seen_at)}</span>
       </p>
-      {/* Aksi baris = teks tautan tenang warna fiber (bahasa kartu),
-          bukan tombol isi — sesuai varian Tenang DESIGN §8. */}
-      <button type="button" className="mt-1 flex min-h-11 w-full items-center text-sm font-medium text-fiber hover:underline"
+      {/* Aksi tunggal halaman ini memakai tombol isi fiber (DESIGN §12.3,
+          audit §5B), penuh lebar di kartu mobile. */}
+      <Button variant="fiber" className="mt-1 w-full"
               onClick={() => onAuthorize(p.olt_id, p.serial_number)}>
         Otorisasi
-      </button>
+      </Button>
     </MobileCard>
   );
 });
@@ -55,24 +57,26 @@ const UnconfiguredRow = memo(function UnconfiguredRow({ p, onAuthorize }: Unconf
        * tinggi asli setelah pertama tampil. */
       style={{ contentVisibility: "auto", containIntrinsicSize: "auto 42px" }}
     >
-      <td>
+      <td className="text-left">
         <span className="block max-w-44 truncate" title={p.olt_name}>{p.olt_name}</span>
       </td>
-      <td className="font-mono">{p.slot}</td>
-      <td className="font-mono">{p.port}</td>
-      <td className="font-mono font-semibold">{p.serial_number}</td>
-      <td>
-        <span className="block max-w-40 truncate" title={p.onu_type ?? undefined}>
+      {/* Slot & Port PON rata kiri seperti kolom lain (DESIGN §12.3),
+          tapi nilainya teknis: .font-mono-num. */}
+      <td className="font-mono-num">{p.slot}</td>
+      <td className="font-mono-num">{p.port}</td>
+      <td className="font-mono-num font-semibold">{p.serial_number}</td>
+      <td className="text-left">
+        <span className="block max-w-40 truncate font-mono-num" title={p.onu_type ?? undefined}>
           {p.onu_type ?? "—"}
         </span>
       </td>
-      <td className="whitespace-nowrap">{fmtDateTime(p.first_seen_at)}</td>
-      <td className="font-mono whitespace-nowrap">{fmtAgo(p.last_seen_at)}</td>
-      <td>
-        <button type="button" className="text-sm text-fiber hover:underline"
+      <td className="text-right font-mono-num whitespace-nowrap">{fmtDateTime(p.first_seen_at)}</td>
+      <td className="text-right font-mono-num whitespace-nowrap">{fmtAgo(p.last_seen_at)}</td>
+      <td className="text-center">
+        <Button variant="fiber" size="sm"
                 onClick={() => onAuthorize(p.olt_id, p.serial_number)}>
           Otorisasi
-        </button>
+        </Button>
       </td>
     </tr>
   );
@@ -168,8 +172,10 @@ export function Unconfigured() {
         loadingText="Memuat ONU belum terdaftar ..."
         empty={`Tidak ada ONU baru. Scan terakhir ${fmtDateTime(lastSeen)}.`}
         emptyAction={scanButton}
-        columns={["OLT", "Slot", "Port PON",
-          "Nomor seri", "Tipe deteksi", "Pertama terlihat", "Terlihat", "Aksi"]}
+        columns={["OLT", "Slot", "Port PON", "Nomor seri", "Tipe deteksi",
+          { label: "Pertama terlihat", className: "text-right" },
+          { label: "Terlihat", className: "text-right" },
+          { label: "Aksi", className: "text-center" }]}
         card={(p: PendingOnu) => (
           <UnconfiguredCard key={p.id} p={p} onAuthorize={goAuthorize} />
         )}

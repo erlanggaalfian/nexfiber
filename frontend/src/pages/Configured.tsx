@@ -90,13 +90,13 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
                        reason={o.last_down_reason} withLabel />
         </span>
       </div>
-      <p className="break-words font-mono text-xs text-muted">
+      <p className="break-words font-mono-num text-xs text-muted">
         {o.serial_number} · {o.olt_name} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}
       </p>
       <p className="flex flex-wrap items-center gap-2 text-xs">
         <SignalBar dbm={o.rx_power_dbm} />
-        <span className="font-mono text-muted">VLAN {o.vlan_number ?? "—"}</span>
-        <span className="text-muted">Terlihat {fmtAgo(o.last_seen_at)}</span>
+        <span className="font-mono-num text-muted">VLAN {o.vlan_number ?? "—"}</span>
+        <span className="text-muted">Terlihat <span className="font-mono-num">{fmtAgo(o.last_seen_at)}</span></span>
       </p>
     </MobileCard>
   );
@@ -114,7 +114,7 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
       className="cursor-pointer"
       onClick={() => onNavigate(o.id)}
     >
-      <td onClick={(e) => e.stopPropagation()}>
+      <td className="text-center" onClick={(e) => e.stopPropagation()}>
         <input
           className="size-5"
           type="checkbox"
@@ -123,7 +123,7 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
           onChange={(e) => onToggle(o.serial_number, e.target.checked)}
         />
       </td>
-      <td>
+      <td className="text-center">
         {/* Kolom Status tabel ini ikon-saja (permintaan user 2026-10-28):
          * keterangan lengkap tetap ada di title (hover mouse) dan di
          * sr-only untuk pembaca layar — withLabel={false} memakai keduanya
@@ -138,34 +138,37 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
           tabel auto, max-w menahan kolom melebar, dan break-words
           memecah kata panjang (mis. nama ODP) bila perlu. title
           dipertahankan sebagai info tambahan saat hover. */}
-      <td>
+      <td className="text-left">
         <span className="block max-w-56 break-words font-semibold" title={o.customer_name ?? o.name ?? undefined}>
           {o.customer_name ?? o.name ?? "—"}
         </span>
       </td>
-      <td className="font-mono">{o.serial_number}</td>
-      <td className="font-mono">
+      <td className="font-mono-num">{o.serial_number}</td>
+      <td className="font-mono-num text-left">
         <span className="block max-w-44 break-words"
               title={`${o.olt_name} · ${o.slot}/${o.port}${o.onu_index === null ? "" : `:${o.onu_index}`}`}>
           {o.olt_name} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}
         </span>
       </td>
-      <td className="font-mono">{o.vlan_number ?? "—"}</td>
-      <td className="hidden lg:table-cell">
+      <td className="text-right font-mono-num">{o.vlan_number ?? "—"}</td>
+      <td className="hidden text-left lg:table-cell">
         <span className="block max-w-40 break-words" title={o.splitter_name ?? undefined}>
           {o.splitter_name ?? "—"}
         </span>
       </td>
-      <td className="hidden lg:table-cell">
+      <td className="hidden text-left lg:table-cell">
         <span className="block max-w-40 break-words" title={o.zone_name ?? undefined}>
           {o.zone_name ?? "—"}
         </span>
       </td>
-      <td><SignalBar dbm={o.rx_power_dbm} /></td>
-      <td className="font-mono hidden text-right lg:table-cell">
+      {/* Rx ONU: warna semantik sinyal + angka dBm dirender SignalBar
+          (data.tsx, satu definisi bucket RX_BUCKETS); sel ini hanya memberi
+          rata kanan + tabular-nums supaya angkanya sejajar kolom Rx OLT. */}
+      <td className="text-right font-mono-num"><SignalBar dbm={o.rx_power_dbm} /></td>
+      <td className="font-mono-num hidden text-right lg:table-cell">
         {o.olt_rx_power_dbm === null ? "—" : Number(o.olt_rx_power_dbm).toFixed(1)}
       </td>
-      <td className="font-mono">{fmtAgo(o.last_seen_at)}</td>
+      <td className="text-right font-mono-num">{fmtAgo(o.last_seen_at)}</td>
     </tr>
   );
 });
@@ -357,7 +360,7 @@ export function Configured() {
         /* Filter lanjutan dikelompokkan dalam satu panel berbingkai tipis
          * berjudul kecil, supaya baris filter tidak lagi terasa padat. Semua
          * 7 filter, urutan, label, dan perilaku dipertahankan. */
-        <div className="w-full rounded-lg border border-line/60 bg-surface p-3">
+        <div className="w-full rounded-lg border border-subtle bg-subtle p-3">
           <p className="mb-2 text-xs font-semibold text-muted">Filter lainnya</p>
           <div className="flex flex-wrap items-center gap-2">
             <MultiFilter label="Sinyal" value={multi.signal} onChange={(v) => patch({ signal: v })}
@@ -410,8 +413,10 @@ export function Configured() {
         </Button>
       </PageTitle>
 
-      {/* Desktop (≥768px): baris filter inline — tidak berubah sama sekali. */}
-      <div className="mb-3 hidden flex-wrap items-center gap-2 md:flex">
+      {/* Desktop (≥768px): filter bar terstruktur dalam satu panel
+          (audit §5B): search + filter OLT/Status sebaris, filter lanjutan
+          di dalam panel "Filter lainnya", tanpa filter baru/dihapus. */}
+      <div className="mb-3 hidden flex-wrap items-center gap-2 rounded-2xl border border-subtle bg-surface p-4 md:flex">
         {filterControls()}
       </div>
       {/* Mobile (<768px): pola lipat adopsi vibekoding §3.3 — kepala "Filter · N aktif"
@@ -452,13 +457,15 @@ export function Configured() {
           { label: "", header: (
             <input type="checkbox" className="size-5" aria-label="Pilih semua di halaman ini" checked={allPicked}
                    onChange={(e) => setPicked(e.target.checked ? rows.map((r) => r.serial_number) : [])} />
-          )},
-          "Status", "Nama pelanggan", "Serial number ↑", "OLT · PON", "VLAN",
+          ), className: "text-center" },
+          { label: "Status", className: "text-center" },
+          "Nama pelanggan", "Serial number ↑", "OLT · PON",
+          { label: "VLAN", className: "text-right" },
           { label: "Splitter", className: "hidden lg:table-cell" },
           { label: "Zone", className: "hidden lg:table-cell" },
-          "Rx ONU",
+          { label: "Rx ONU", className: "text-right" },
           { label: "Rx OLT", className: "hidden text-right lg:table-cell" },
-          "Terlihat"]}
+          { label: "Terlihat", className: "text-right" }]}
         card={(o: OnuRow) => (
           <ConfiguredCard key={o.id} o={o} checked={pickedSet.has(o.serial_number)}
                           onToggle={togglePick} onNavigate={goOnu} />
@@ -483,7 +490,7 @@ export function Configured() {
       </div>
 
       {picked.length > 0 && (
-        <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-line/60 bg-surface p-2 shadow-overlay lg:bottom-0">
+        <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-subtle bg-surface p-2 shadow-overlay lg:bottom-0">
           <span className="font-semibold">{picked.length} dipilih</span>
           <Button size="sm" onClick={() => setBulk("reboot_onu")}>Reboot</Button>
           <Button size="sm" onClick={() => setBulk("resync_onu")}>Resync config</Button>

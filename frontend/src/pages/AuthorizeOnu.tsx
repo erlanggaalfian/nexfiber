@@ -1,5 +1,7 @@
-/** Form Otorisasi — PRD 3.4.4, wireframe DESIGN 12.4 (dua kolom: Layanan kiri, Pelanggan kanan).
- *  Mengirim POST /api/onus/authorize lalu memantau job sampai selesai.
+/** Form Otorisasi — PRD 3.4.4, wireframe DESIGN 12.4 (revisi audit §5B:
+ *  tiga section card: Identitas ONU, Profil Kecepatan & VLAN,
+ *  Lokasi / Zone / Splitter). Mengirim POST /api/onus/authorize lalu
+ *  memantau job sampai selesai.
  *
  *  Speed profile dipisah jadi 2 dropdown (download/upload, Opsi A) — tiap arah pilih
  *  baris speed_profiles sendiri, bebas dikombinasikan.
@@ -269,7 +271,7 @@ export function AuthorizeOnu() {
         </Button>
       </div>
 
-      <p className="mb-3 break-words font-mono text-muted">
+      <p className="mb-3 break-words font-mono-num text-muted">
         <span className="font-semibold text-ink">{onu.serial_number}</span>
         {` · ${onu.olt_name} · ${onu.slot}/${onu.port}`}
         {onu.onu_type ? ` · ${onu.onu_type}` : ""}
@@ -277,14 +279,32 @@ export function AuthorizeOnu() {
       {note && <p className="mb-3 text-muted" role="status">{note}</p>}
 
       <form onSubmit={handleSubmit((f) => authorize.mutate(f))}>
+        {/* Form provisioning disusun jadi 3 section card (audit §5B):
+            Identitas ONU | Profil Kecepatan & VLAN, lalu Lokasi / Zone /
+            Splitter selebar form. Semua field, urutan dalam grup, validasi,
+            dan perilaku dipertahankan — hanya pengelompokannya yang berubah
+            dari dua panel lama (Layanan / Pelanggan). Panel sendiri sudah
+            rounded-card 16px (= rounded-2xl) p-6. */}
         <div className="entrance grid gap-3 lg:grid-cols-2">
-          <Panel title="Layanan">
+          <Panel title="Identitas ONU">
             <Field label="Tipe ONU *" error={formState.errors.onu_type_id?.message}>
               <select className={input} {...register("onu_type_id")}>
                 <option value="">Pilih tipe ONU</option>
                 {(onuTypes.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
             </Field>
+            <Field label="Nama pelanggan *" error={formState.errors.customer_name?.message}>
+              <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("customer_name")} />
+            </Field>
+            <Field label="Customer ID *" error={formState.errors.customer_id?.message}>
+              <input className={input} autoComplete="off" {...register("customer_id")} />
+            </Field>
+            <Field label="Kontak (HP/WA)"><input className={input} autoComplete="off" {...register("contact")} /></Field>
+            <Field label="Alamat"><input className={input} autoComplete="off" {...register("address")} /></Field>
+            <Field label="ONU External ID"><input className={input} autoComplete="off" {...register("external_id")} /></Field>
+          </Panel>
+
+          <Panel title="Profil Kecepatan & VLAN">
             <Field label="Profile download *" error={formState.errors.download_speed_profile_id?.message}>
               <select className={input} {...register("download_speed_profile_id")}>
                 <option value="">Pilih profile download</option>
@@ -336,53 +356,46 @@ export function AuthorizeOnu() {
             )}
           </Panel>
 
-          <Panel title="Pelanggan">
-            <Field label="Nama pelanggan *" error={formState.errors.customer_name?.message}>
-              <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("customer_name")} />
-            </Field>
-            <Field label="Customer ID *" error={formState.errors.customer_id?.message}>
-              <input className={input} autoComplete="off" {...register("customer_id")} />
-            </Field>
-            <Field label="Kontak (HP/WA)"><input className={input} autoComplete="off" {...register("contact")} /></Field>
-            <Field label="Alamat"><input className={input} autoComplete="off" {...register("address")} /></Field>
-            <Field label="ONU External ID"><input className={input} autoComplete="off" {...register("external_id")} /></Field>
-            <Field label="Zone">
-              <select className={input} {...register("zone_id")}>
-                <option value="">Tanpa zone</option>
-                {(zones.data ?? []).map((zn) => <option key={zn.id} value={zn.id}>{zn.name}</option>)}
-              </select>
-            </Field>
-            {/* Dua pasangan field dibedakan label grup kecil yang sama gayanya;
-                jarak antar grup 24px (mb-6), bukan hanya gap grid 8px. */}
-            <div className="mb-6">
-              <p className="mb-1.5 text-xs font-semibold text-muted">Splitter</p>
-              <div className="grid grid-cols-2 gap-2">
-                <Field label="Splitter (ODB)">
-                  <select className={input} {...register("splitter_id")}>
-                    <option value="">Tanpa splitter</option>
-                    {splitterOptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                  </select>
-                </Field>
-                <Field label="Port splitter">
-                  <select className={input} {...register("splitter_port")} disabled={!splitterId}>
-                    <option value="">—</option>
-                    {Array.from({ length: splitter?.capacity ?? 0 }, (_, i) => i + 1)
-                      .filter((p) => !usedPorts.has(p))
-                      .map((p) => <option key={p} value={p}>{p}</option>)}
-                  </select>
-                </Field>
+          <Panel title="Lokasi / Zone / Splitter" className="lg:col-span-2">
+            {/* Tiga grup sejajar: Zone | Splitter+Port | Koordinat+GPS.
+                Label grup kecil dipertahankan; jarak antar grup dari gap grid. */}
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <Field label="Zone">
+                <select className={input} {...register("zone_id")}>
+                  <option value="">Tanpa zone</option>
+                  {(zones.data ?? []).map((zn) => <option key={zn.id} value={zn.id}>{zn.name}</option>)}
+                </select>
+              </Field>
+              <div>
+                <p className="mb-1.5 text-xs font-semibold text-muted">Splitter</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <Field label="Splitter (ODB)">
+                    <select className={input} {...register("splitter_id")}>
+                      <option value="">Tanpa splitter</option>
+                      {splitterOptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Port splitter">
+                    <select className={input} {...register("splitter_port")} disabled={!splitterId}>
+                      <option value="">—</option>
+                      {Array.from({ length: splitter?.capacity ?? 0 }, (_, i) => i + 1)
+                        .filter((p) => !usedPorts.has(p))
+                        .map((p) => <option key={p} value={p}>{p}</option>)}
+                    </select>
+                  </Field>
+                </div>
               </div>
-            </div>
-            <div>
-              <p className="mb-1.5 text-xs font-semibold text-muted">Koordinat</p>
-              <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
-                <Field label="Latitude"><input className={input} inputMode="decimal" {...register("latitude")} /></Field>
-                <Field label="Longitude"><input className={input} inputMode="decimal" {...register("longitude")} /></Field>
-                <Button className="col-span-2 mb-3 sm:col-span-1" onClick={() => navigator.geolocation?.getCurrentPosition((pos) =>
-                  reset({ ...getValues(), latitude: String(pos.coords.latitude),
-                          longitude: String(pos.coords.longitude) }))}>
-                  Gunakan GPS
-                </Button>
+              <div>
+                <p className="mb-1.5 text-xs font-semibold text-muted">Koordinat</p>
+                <div className="grid grid-cols-2 items-end gap-2">
+                  <Field label="Latitude"><input className={input} inputMode="decimal" {...register("latitude")} /></Field>
+                  <Field label="Longitude"><input className={input} inputMode="decimal" {...register("longitude")} /></Field>
+                  <Button className="col-span-2 mb-3" onClick={() => navigator.geolocation?.getCurrentPosition((pos) =>
+                    reset({ ...getValues(), latitude: String(pos.coords.latitude),
+                            longitude: String(pos.coords.longitude) }))}>
+                    Gunakan GPS
+                  </Button>
+                </div>
               </div>
             </div>
           </Panel>
@@ -405,12 +418,12 @@ export function AuthorizeOnu() {
         <div className="mt-3 flex justify-end gap-2 max-md:sticky max-md:bottom-0 max-md:z-30 max-md:-mx-3 max-md:border-t max-md:bg-app max-md:px-3 max-md:py-3 max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
           <Button className="max-md:flex-1" onClick={() => navigate("/unconfigured")}>Batal</Button>
           {jobFailed ? (
-            <Button type="button" variant="primary" className="max-md:flex-1" disabled={resync.isPending || jobBusy}
+            <Button type="button" variant="fiber" className="max-md:flex-1" disabled={resync.isPending || jobBusy}
                     onClick={() => resync.mutate()}>
               {resync.isPending ? "Mengirim resync ..." : "Resync (perbaiki baris gagal)"}
             </Button>
           ) : (
-            <Button type="submit" variant="primary" className="max-md:flex-1" disabled={jobBusy}>
+            <Button type="submit" variant="fiber" className="max-md:flex-1" disabled={jobBusy}>
               {jobBusy ? "Mengirim ke OLT ..." : "Otorisasi"}
             </Button>
           )}
