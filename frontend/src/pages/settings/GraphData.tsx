@@ -99,7 +99,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
   };
 
   return (
-    <section data-graph-kind={kind} className="entrance rounded-2xl border border-line/60 bg-surface p-4">
+    <section data-graph-kind={kind} className="entrance w-full overflow-hidden rounded-xl border border-subtle bg-surface p-4 shadow-sm">
       <div className="mb-4 flex items-center gap-2">
         <h2 className="text-base font-semibold">{meta.title}</h2>
       </div>
@@ -206,6 +206,9 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
           title={`Ubah retensi ke ${retentionConfirm} hari?`}
           body="Data lebih lama dari itu akan dihapus."
           action="Simpan"
+          /* Simpan BUKAN aksi destruktif: tombol aksi primary cobalt, bukan
+             rose (default danger Confirm adalah true untuk Hapus). */
+          danger={false}
           busy={saveRetention.isPending}
           error={saveRetention.error?.message}
           onClose={() => setRetentionConfirm(null)}

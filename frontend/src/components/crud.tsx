@@ -26,7 +26,8 @@ export const filterInput =
 export function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
   return (
     <label className="mb-3 block">
-      <span className="mb-1 block text-muted">{label}</span>
+      {/* Hierarki label-nilai dokumen §5: label 12px medium muted, nilai 13-14px. */}
+      <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
       {children}
       {error && <span className="mt-1 block text-xs text-down">{error}</span>}
     </label>
@@ -44,12 +45,17 @@ export function Drawer({ title, onClose, onSubmit, busy, error, dirty, children 
   );
 }
 
-export function Confirm({ title, body, action, onConfirm, onClose, error, busy, dirty, children }: {
+/** Dialog konfirmasi kecil lewat ConfirmShell (ModalShell): SATU backdrop
+ *  `bg-black/40 blur 2px` dari ModalFrame, tanpa backdrop sendiri di sini.
+ *  `danger` default true (Hapus): pemanggil yang aksinya BUKAN destruktif
+ *  (mis. Simpan retensi GraphData) wajib mengisi danger={false} supaya tombol
+ *  aksinya primary cobalt, bukan rose. */
+export function Confirm({ title, body, action, onConfirm, onClose, error, busy, dirty, danger = true, children }: {
   title: string; body: string; action: string; onConfirm: () => void; onClose: () => void;
-  error?: string; busy?: boolean; dirty?: boolean; children?: ReactNode;
+  error?: string; busy?: boolean; dirty?: boolean; danger?: boolean; children?: ReactNode;
 }) {
   return (
-    <ConfirmShell title={title} body={body} action={action} onConfirm={onConfirm}
+    <ConfirmShell title={title} body={body} action={action} danger={danger} onConfirm={onConfirm}
                   onClose={onClose} error={error} busy={busy} dirty={dirty}>
       {children}
     </ConfirmShell>

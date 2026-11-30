@@ -350,6 +350,9 @@ export function UserManagement() {
           title={`Nonaktifkan ${off.username}?`}
           body="User tidak dihapus, hanya tidak bisa login lagi."
           action="Nonaktifkan"
+          /* Disable = aksi berbahaya (DESIGN §15.8 butir 2): tombol aksi
+             destructive rose, bukan primary cobalt. */
+          danger
           busy={setActive.isPending}
           error={setActive.error?.message}
           onConfirm={() => setActive.mutate({ u: off, is_active: false })}

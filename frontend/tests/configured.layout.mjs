@@ -3,7 +3,8 @@
  *  Yang diperiksa: Top Bar baru 56px (sticky, AUDIT §4.1), tidak ada overflow
  *  horizontal di kedua viewport, tabel responsif (desktop) / daftar kartu
  *  (mobile) tanpa elemen terpotong, serta modal konfirmasi aksi massal:
- *  dialog muncul di atas backdrop frosted terpadu (AUDIT §4.2), lebarnya tidak
+ *  dialog muncul di atas backdrop lembut terpadu (dokumen §5.5 / DESIGN
+ *  §15.8 butir 7, Tahap 5: bg-black/40 blur 2px), lebarnya tidak
  *  melebihi viewport, dan menutup dengan Escape.
  *
  *  Respons API di-stub HANYA untuk render halaman di harness ini — tidak ada data contoh
@@ -124,12 +125,19 @@ for (const [view, width, height] of [["desktop-1440", 1440, 900], ["mobile-390",
   if (view === "desktop-1440") {
     assert.ok(await page.getByText("Nama pelanggan", { exact: true }).first().isVisible(),
       `${view}: header kolom "Nama pelanggan" tidak terlihat`);
-    assert.ok(await page.getByText("Serial number", { exact: true }).first().isVisible(),
-      `${view}: header kolom "Serial number" tidak terlihat`);
+    // Tahap 3 Precision Utility: kolom "Serial number" dilebur ke kolom Nama
+    // pelanggan (SN mono-num di bawah nama) — headernya tidak ada lagi, tapi
+    // SN baris pertama tetap harus tampil di sel identitas yang sama.
+    // Dibatasi ke tbody: kartu mobile (tersembunyi di desktop) juga memuat
+    // SN yang sama dan mendahului tabel di DOM.
+    assert.ok(await page.locator("table tbody").getByText("AAAA00000001").first().isVisible(),
+      `${view}: SN baris pertama tidak terlihat di kolom Nama pelanggan`);
   }
 
   // Modal konfirmasi aksi massal: pilih satu baris, buka Reboot, periksa dialog
-  // + backdrop frosted terpadu (AUDIT §4.2), lalu tutup dengan Escape.
+  // + backdrop lembut terpadu (dokumen §5.5 / DESIGN §15.8 butir 7, Tahap 5:
+  // bg-black/40 blur 2px, menggantikan frosted AUDIT §4.2), lalu tutup
+  // dengan Escape.
   await page.getByLabel("Pilih AAAA00000001").click();
   await page.waitForSelector("text=1 dipilih", { timeout: 5_000 });
   await page.getByRole("button", { name: "Reboot" }).click();
@@ -149,7 +157,7 @@ for (const [view, width, height] of [["desktop-1440", 1440, 900], ["mobile-390",
     const vw = document.documentElement.clientWidth;
     const vh = document.documentElement.clientHeight;
     const box = dlg.getBoundingClientRect();
-    const bd = [...document.querySelectorAll("*")].find((e) => e.className.toString().includes("bg-slate-950/55"));
+    const bd = [...document.querySelectorAll("*")].find((e) => e.className.toString().includes("bg-black/40"));
     const br = bd ? bd.getBoundingClientRect() : null;
     const cs = bd ? getComputedStyle(bd) : null;
     return {
@@ -165,7 +173,7 @@ for (const [view, width, height] of [["desktop-1440", 1440, 900], ["mobile-390",
   assert.ok(modal.doc <= 1, `${view}: modal membuat overflow halaman (${modal.doc}px)`);
   assert.ok(modal.wide <= 0, `${view}: modal lebih lebar dari viewport (${modal.wide}px)`);
   assert.ok(modal.right <= 1, `${view}: modal keluar sisi kanan (${modal.right}px)`);
-  assert.ok(modal.backdrop, `${view}: backdrop frosted (bg-slate-950/55) tidak ditemukan`);
+  assert.ok(modal.backdrop, `${view}: backdrop lembut (bg-black/40) tidak ditemukan`);
   assert.ok(modal.backdrop.w >= modal.backdrop.vw - 1 && modal.backdrop.h >= modal.backdrop.vh - 1,
     `${view}: backdrop tidak menutup viewport (${modal.backdrop.w}x${modal.backdrop.h})`);
   assert.ok(modal.backdrop.blur.includes("blur"),

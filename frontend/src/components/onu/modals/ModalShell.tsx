@@ -16,11 +16,9 @@ import { Button } from "../../ui/button";
 import { IconTile } from "../../ui/KpiCard";
 
 /** Kontrol form: SATU tinggi dengan crud.input (DESIGN §8: kontrol default
- *  32px desktop, 48px di bawah 768px). Audit §4.2 (2026-11-30): input/select
- *  modal memakai `bg-subtle border-subtle text-primary`. CATATAN: nilai ini
- *  kini BERBEDA dari crud.input yang masih `bg-surface border-line-strong`
- *  tanpa text-primary — penyelarasan crud.input diteruskan koordinator ke
- *  agen §3, jangan disamakan diam-diam di sini. */
+ *  32px desktop, 48px di bawah 768px). Nilai ini kini SAMA PERSIS dengan
+ *  crud.input (`bg-subtle border-subtle text-primary`, diselaraskan Tahap 5)
+ *  — penyelarasan yang dulu ditunda ke agen §3 sudah mendarat. */
 export const field =
   "h-8 max-md:h-12 w-full min-w-0 rounded-md border border-subtle bg-subtle px-3 text-sm text-primary";
 export const selectCls = field;
@@ -196,16 +194,14 @@ export function Select(
  * kanan. Di bawah `sm` semuanya jadi bottom sheet penuh lebar (DESIGN §12.8).
  * Jangan menulis markup `Dialog.*` baru di halaman: pakai salah satu shell.
  * ------------------------------------------------------------------------- */
-/* Audit §4.2 (2026-11-30, standar baru): SATU backdrop frosted terpadu untuk
- *  SEMUA modal aplikasi — bg-slate-950/55 (dark: /75) + backdrop-blur-sm,
- *  fade 150ms ease-out. MENGGANTIKAN backdrop lama bg-black/60 tanpa blur
- *  (aturan lama DESIGN §15.4 butir 2, "tanpa glass", sudah ditimpa audit ini:
- *  glass HANYA diizinkan di backdrop modal ini dan top bar). Token generik
- *  dokumen (bg-background/border-border) diterjemahkan ke token Nexfiber
- *  yang sudah ada (bg-surface/border-subtle) di bagian lain shell ini. */
+/* Precision Utility (dokumen §5.5, DESIGN §15.8 butir 7, Tahap 5): SATU
+ *  backdrop lembut untuk SEMUA modal aplikasi — bg-black/40 +
+ *  backdrop-blur-[2px], fade 150ms ease-out. MENGGANTIKAN backdrop frosted
+ *  audit §4.2 (bg-slate-950/55 dark:bg-slate-950/75 backdrop-blur-sm):
+ *  frosted berat diturunkan jadi gelap lembut dengan blur 2px saja. */
 const OVERLAY =
-  "fixed inset-0 z-40 bg-slate-950/55 backdrop-blur-sm data-[state=open]:animate-[fade-in_150ms_ease-out] data-[state=closed]:animate-[dialog-fade-out_150ms_ease-in] dark:bg-slate-950/75 motion-reduce:animate-none";
-const PANEL = "fixed z-50 flex flex-col overflow-hidden border border-subtle bg-surface shadow-2xl";
+  "fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px] data-[state=open]:animate-[fade-in_150ms_ease-out] data-[state=closed]:animate-[dialog-fade-out_150ms_ease-in] motion-reduce:animate-none";
+const PANEL = "fixed z-50 flex flex-col overflow-hidden border border-subtle bg-surface shadow-modal";
 /** Mobile (<768px, sama dengan batas kartu DESIGN §12.10): tempel ke bawah
  *  layar, sudut atas membulat, animasi naik, hormati safe-area. */
 const SHEET =
@@ -333,7 +329,12 @@ export type ShellProps = {
   note?: string | null;
   /** Tombol aksi memakai gaya bahaya (hapus/factory). */
   danger?: boolean;
-  /** Gaya peringatan kuning acuan (`btn-warning`/`btn-yellow`): reboot, disable, resync. */
+  /** Aksi berbahaya tingkat menengah (reboot, disable, resync, pindah PON,
+   *  matikan VoIP): dulu `warn` = amber/kuning (acuan `btn-warning`), kini
+   *  dirender `destructive` rose — DESIGN §15.8 butir 2 membalik §15.2 #1:
+   *  amber kini semantik warning saja, bukan warna aksi berbahaya. Nama prop
+   *  dipertahankan supaya pemanggil (ConfirmActionModal, MoveModal,
+   *  OnuActionModals) tidak perlu diubah. */
   warn?: boolean;
   /** Acuan `configureNetworkPort` memakai dialog 760px, bukan 600px: di 600px
    *  lima radio mode Eth (LAN/Access/Hybrid/Trunk/Transparent) pecah dua baris,
@@ -377,10 +378,10 @@ export function ModalShell({
               di kiri lewat mr-auto. */}
           {extra && <span className="mr-auto max-md:order-3">{extra}</span>}
           {/* Tanpa tombol aksi, tombol tutup yang jadi aksi utama. */}
-          <Button size="md" variant={onSubmit ? "quiet" : "fiber"} onClick={requestClose} className="max-md:order-2">{closeLabel}</Button>
+          <Button size="md" variant={onSubmit ? "ghost" : "fiber"} onClick={requestClose} className="max-md:order-2">{closeLabel}</Button>
           {onSubmit && (
             <Button size="md" type="submit" className="max-md:order-1"
-                    variant={danger ? "dangerSolid" : warn ? "primary" : "fiber"}
+                    variant={danger || warn ? "destructive" : "fiber"}
                     busy={busy}
                     disabled={busy || unsupported || disabled}>
               {busy ? busyLabel : action}
@@ -425,7 +426,7 @@ export function DrawerShell({
       onSubmit={onSubmit}
       footer={
         <>
-          <Button size="md" variant="quiet" onClick={requestClose} className="max-md:order-2">{closeLabel}</Button>
+          <Button size="md" variant="ghost" onClick={requestClose} className="max-md:order-2">{closeLabel}</Button>
           <Button size="md" type="submit" variant="fiber" busy={busy} disabled={busy || disabled} className="max-md:order-1">
             {busy ? busyLabel : action}
           </Button>
@@ -462,8 +463,8 @@ export function ConfirmShell({
       onSubmit={onConfirm}
       footer={
         <>
-          <Button size="md" variant="quiet" onClick={requestClose} className="max-md:order-2">{closeLabel}</Button>
-          <Button size="md" type="submit" variant={danger ? "dangerSolid" : "fiber"}
+          <Button size="md" variant="ghost" onClick={requestClose} className="max-md:order-2">{closeLabel}</Button>
+          <Button size="md" type="submit" variant={danger ? "destructive" : "fiber"}
                   busy={busy} disabled={busy || disabled} className="max-md:order-1">
             {action}
           </Button>

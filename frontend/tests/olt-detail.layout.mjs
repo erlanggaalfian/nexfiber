@@ -3,7 +3,8 @@
  *  Yang diperiksa: Top Bar baru 56px (sticky, AUDIT §4.1), tidak ada overflow
  *  horizontal di kedua viewport, strip metrik Monitoring + tab bar tanpa elemen
  *  terpotong, serta drawer Tambah VLAN di tab VLANs: drawer muncul di atas
- *  backdrop frosted terpadu (AUDIT §4.2), lebarnya tidak melebihi viewport,
+ *  backdrop lembut terpadu (dokumen §5.5 / DESIGN §15.8 butir 7, Tahap 5:
+ *  bg-black/40 blur 2px), lebarnya tidak melebihi viewport,
  *  dan menutup dengan Escape.
  *
  *  Respons API di-stub HANYA untuk render halaman di harness ini — tidak ada data contoh
@@ -116,8 +117,10 @@ for (const [view, width, height] of [["desktop-1440", 1440, 900], ["mobile-390",
   }
   await page.screenshot({ path: `${OUT}-${view}-monitoring.png`, fullPage: true });
 
-  // Tab VLANs + drawer Tambah VLAN: drawer di atas backdrop frosted terpadu
-  // (AUDIT §4.2), lebar tidak melebihi viewport, tutup dengan Escape.
+  // Tab VLANs + drawer Tambah VLAN: drawer di atas backdrop lembut terpadu
+  // (dokumen §5.5 / DESIGN §15.8 butir 7, Tahap 5: bg-black/40 blur 2px,
+  // menggantikan frosted AUDIT §4.2), lebar tidak melebihi viewport, tutup
+  // dengan Escape.
   await page.getByRole("tab", { name: /^VLANs/ }).click();
   await page.waitForSelector("text=Tambah VLAN", { timeout: 5_000 });
   await assertNoOverflow(page, view, "vlans");
@@ -138,7 +141,7 @@ for (const [view, width, height] of [["desktop-1440", 1440, 900], ["mobile-390",
     const vw = document.documentElement.clientWidth;
     const vh = document.documentElement.clientHeight;
     const box = dlg.getBoundingClientRect();
-    const bd = [...document.querySelectorAll("*")].find((e) => e.className.toString().includes("bg-slate-950/55"));
+    const bd = [...document.querySelectorAll("*")].find((e) => e.className.toString().includes("bg-black/40"));
     const br = bd ? bd.getBoundingClientRect() : null;
     const cs = bd ? getComputedStyle(bd) : null;
     return {
@@ -154,7 +157,7 @@ for (const [view, width, height] of [["desktop-1440", 1440, 900], ["mobile-390",
   assert.ok(modal.doc <= 1, `${view}: drawer membuat overflow halaman (${modal.doc}px)`);
   assert.ok(modal.wide <= 0, `${view}: drawer lebih lebar dari viewport (${modal.wide}px)`);
   assert.ok(modal.right <= 1, `${view}: drawer keluar sisi kanan (${modal.right}px)`);
-  assert.ok(modal.backdrop, `${view}: backdrop frosted (bg-slate-950/55) tidak ditemukan`);
+  assert.ok(modal.backdrop, `${view}: backdrop lembut (bg-black/40) tidak ditemukan`);
   assert.ok(modal.backdrop.w >= modal.backdrop.vw - 1 && modal.backdrop.h >= modal.backdrop.vh - 1,
     `${view}: backdrop tidak menutup viewport (${modal.backdrop.w}x${modal.backdrop.h})`);
   assert.ok(modal.backdrop.blur.includes("blur"),
