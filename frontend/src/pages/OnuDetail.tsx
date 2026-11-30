@@ -411,7 +411,6 @@ export function OnuDetail() {
     ?? (d.onu_type_id === null
       ? (onuTypes.data ?? []).find((t) => t.name.toLowerCase() === (d.onu_type ?? "").toLowerCase())
       : undefined);
-  const statusKey = d.admin_state === "disabled" ? "disabled" : d.status;
   const onuIf = `gpon-onu_1/${d.slot}/${d.port}${d.onu_index === null ? "" : `:${d.onu_index}`}`;
   const latest = traffic.points.at(-1) ?? null;
   /** "Max" di panel LIVE = puncak sejak LIVE dinyalakan (titik dibuang saat LIVE mati). */
@@ -480,7 +479,7 @@ export function OnuDetail() {
       <Link to="/configured" className="mb-2 hidden text-sm text-fiber hover:underline md:inline-block">← Configured</Link>
 
       <OnuHeaderCard
-        d={d} onuIf={onuIf} statusKey={statusKey} live={live} liveMs={LIVE_MS}
+        d={d} live={live} liveMs={LIVE_MS}
         isFetching={onu.isFetching} onReload={() => { onu.refetch(); fetchIp(); }}
       />
 

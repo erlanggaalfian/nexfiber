@@ -1,5 +1,8 @@
-/** Kartu kepala Detail ONU (Tahap 2A): strip identitas + navigasi jangkar +
- *  blok `Status Perangkat`, dan blok `Identitas`.
+/** Kartu kepala Detail ONU (Tahap 2A): blok `Status Perangkat`, dan blok `Identitas`.
+ *
+ *  Strip identitas + navigasi jangkar 11 section DIHAPUS 2026-11-30 atas perintah
+ *  pemilik (keputusan #7 dibalik, lihat DESIGN.md §15.6); info yang sama tetap ada
+ *  di blok Identitas (OLT, ONU, SN) dan Status Perangkat.
  *
  *  Dipindah verbatim dari `pages/OnuDetail.tsx` (isi, urutan, dan perilaku tidak
  *  berubah). `OnuIdentityCard` tinggal di berkas ini karena ia pasangan grid
@@ -15,22 +18,6 @@ import {
   stateTone, TRow,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
-
-/** Navigasi jangkar Tahap 5 (keputusan #7): 11 section halaman, link ke `#id` section
- *  yang sama. BUKAN sticky (DECISIONS.md melarang sticky selain header aplikasi). */
-const ANCHORS = [
-  { id: "status", label: "Status" },
-  { id: "identitas", label: "Identitas" },
-  { id: "jaringan", label: "Jaringan" },
-  { id: "diagnostik", label: "Diagnostik" },
-  { id: "trafik", label: "Trafik" },
-  { id: "sinyal", label: "Sinyal" },
-  { id: "profil", label: "Profil" },
-  { id: "port", label: "Port" },
-  { id: "wifi", label: "WiFi" },
-  { id: "layanan", label: "Layanan" },
-  { id: "aksi-onu", label: "Aksi" },
-] as const;
 
 /** Satu kartu sinyal Rx (mock `.so-meter` versi baru): nama arah + badge bucket di atas,
  *  nilai mono besar di bawah. Lebar mengikuti grid dua kolom induknya. Bucket & warna
@@ -96,35 +83,17 @@ function OpticMetric({ title, value, unit }: { title: string; value: string | nu
 }
 
 export function OnuHeaderCard(
-  { d, onuIf, statusKey, live, liveMs, isFetching, onReload }:
+  { d, live, liveMs, isFetching, onReload }:
   {
-    d: DetailWithVlans; onuIf: string; statusKey: string; live: boolean;
+    d: DetailWithVlans; live: boolean;
     liveMs: number; isFetching: boolean; onReload: () => void;
   },
 ) {
+  // Badge status pindah ke sini dari strip identitas yang dihapus (§15.6):
+  // admin_state disabled menang atas status perangkat.
+  const statusKey = d.admin_state === "disabled" ? "disabled" : d.status;
   return (
     <>
-      {/* Strip identitas: satu baris wrap di mobile, di atas blok Status. StatusBadge
-          DIPINDAH ke sini dari blok Status (tidak diduplikasi); urutan section di bawah
-          tidak berubah. Nama = customer_name, fallback name; chip SN gaya yang sama
-          dengan chip SN di blok Identitas. */}
-      <div className="entrance flex flex-wrap items-center gap-2 rounded-lg border border-line/60 bg-surface px-3 py-2">
-        <span className="min-w-0 break-words text-base font-semibold">{d.customer_name || d.name || "—"}</span>
-        <StatusBadge status={statusKey} reason={d.last_down_reason} withLabel />
-        <span className="shrink-0 rounded-sm border border-line bg-sunken px-1.5 py-0.5 font-mono-num font-semibold text-fiber">{d.serial_number}</span>
-        <Link className="text-fiber hover:underline" to={`/olt/${d.olt_id}`}>{d.olt_name}</Link>
-        <span className="font-mono-num text-xs text-muted">{onuIf}</span>
-      </div>
-
-      {/* Navigasi jangkar (keputusan #7, Tahap 5): 11 section halaman, tanpa menambah
-          konten. BUKAN sticky. scroll-mt-14 di tiap section supaya judul tidak
-          tertutup header aplikasi 56px saat jangkar dilompat. */}
-      <nav aria-label="Bagian halaman" className="entrance flex flex-wrap gap-x-3 gap-y-1 rounded-lg border border-line/60 bg-surface px-3 py-2">
-        {ANCHORS.map((a) => (
-          <a key={a.id} href={`#${a.id}`} className="text-sm text-fiber hover:underline">{a.label}</a>
-        ))}
-      </nav>
-
       {/* 1. BAGIAN ATAS mengikuti mock: blok `Status Perangkat` full-width (kartu `Level
           Sinyal Rx` dua kolom + kartu telemetri 6 baris), lalu dua blok bersebelahan
           `Identitas` | `Jaringan & Layanan` (masing-masing `lg:col-span-6` pada grid 12
@@ -135,6 +104,7 @@ export function OnuHeaderCard(
         id="status"
         action={
           <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge status={statusKey} reason={d.last_down_reason} withLabel />
             {live && (
               <span className="font-mono-num text-xs text-fiber">auto-refresh {liveMs / 1000}s</span>
             )}
@@ -211,12 +181,13 @@ export function OnuIdentityCard(
             <DRow label="Tipe ONU" value={orNone(d.onu_type)}
                   onEdit={isManager ? () => onAction({ kind: "onu-type" }) : undefined} />
             <DRow label="Preset konfigurasi" value={orNone(d.preset_name)} />
-            {/* Nama/Kontak hanya dari field yang disunting modal Lokasi: fallback ke
-                name/phone menampilkan nilai yang tidak bisa dihapus lewat pensil ini.
-                Alamat: string description mentah (d.description) tidak lagi dipakai —
-                hanya alamat hasil parse (meta?.address) bila backend mengirim
-                device_metadata; bila master kosong dan metadata tidak ada, tampil "—". */}
-            <DRow label="Nama pelanggan" value={orNone(d.customer_name)} onEdit={() => onAction({ kind: "location" })} />
+            {/* Nama pelanggan: customer_name, fallback name (ONU 702: customer_name
+                kosong di DB, name "Sdr Sulistyo Adhi Negoro" — tanpa fallback baris
+                ini tampil "None"). Alamat: string description mentah (d.description)
+                tidak lagi dipakai — hanya alamat hasil parse (meta?.address) bila
+                backend mengirim device_metadata; bila master kosong dan metadata
+                tidak ada, tampil "—". */}
+            <DRow label="Nama pelanggan" value={orNone(d.customer_name || d.name)} onEdit={() => onAction({ kind: "location" })} />
             <DRow label="Alamat"
                   value={fromMasterOrDescription(d.address, meta?.address)}
                   onEdit={() => onAction({ kind: "location" })} />

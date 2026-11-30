@@ -973,3 +973,8 @@ sticky (DECISIONS.md 2026-10-29).
    status aktif/nonaktif sudah beradaptasi dengan tipe ONU
    (1GE vs 4GE+WiFi) — tidak ada perbaikan yang dibutuhkan di sini,
    dan dugaan "tata letak statis" dinyatakan tidak benar.
+
+### 15.6 Detail ONU: strip identitas + navigasi jangkar dihapus (2026-11-30)
+
+1. **Strip identitas + navigasi jangkar 11 section dihapus (membalik keputusan #7, §15.2).** Atas perintah pemilik 2026-11-30 23:26 WIB, `OnuHeaderCard.tsx` tidak lagi merender strip identitas (nama + chip SN + OLT + `gpon-onu_1/x/y:z`) dan `<nav>` jangkar (Status, Identitas, Jaringan, Diagnostik, Trafik, Sinyal, Profil, Port, WiFi, Layanan, Aksi). Badge status (Online/LOS/Admin Down) TIDAK ikut hilang: ia pindah ke header blok Status Perangkat (admin_state disabled tetap menang atas status perangkat, dijaga `tests/onu-detail.check.mjs`). Informasi yang sama tetap ada di blok Identitas (OLT, ONU, SN) dan Status Perangkat; `id` section dan `scroll-mt-14` dibiarkan (tidak berbahaya, tidak ada yang menaut ke sana). Prop `onuIf`/`statusKey` yang hanya dipakai strip ikut dihapus dari pemanggil `OnuHeaderCard` (statusKey dihitung ulang di dalam komponen untuk badge).
+2. **"Nama pelanggan" fallback ke `name` (ONU 702).** Baris Identitas memakai `orNone(d.customer_name || d.name)` — sebelumnya hanya `customer_name`, sehingga ONU lama yang namanya tersimpan di kolom `name` (impor/sinkronisasi dari OLT, `customer_name` kosong) tampil "None". Strip kepala yang sudah dihapus memakai fallback yang sama sejak awal.
