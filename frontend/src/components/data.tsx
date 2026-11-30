@@ -15,7 +15,7 @@ import { Button } from "./ui/button";
  *  dependensi baru; ikon lain di peta ini sudah dipakai proyek). */
 const ONU_STATUS: Record<string, [label: string, icon: Icon, color: string]> = {
   online: ["Online", Globe, "text-up"],
-  offline: ["Offline", GlobeX, "text-down"],
+  offline: ["Offline", GlobeX, "text-offline"],
   los: ["LOS — kabel/serat putus", LinkBreak, "text-down"],
   dying_gasp: ["Dying Gasp — listrik pelanggan mati", Plug, "text-down"],
   power_off: ["Mati listrik", Power, "text-down"],
@@ -24,13 +24,21 @@ const ONU_STATUS: Record<string, [label: string, icon: Icon, color: string]> = {
   unreachable: ["Tak terjangkau", Warning, "text-down"],
 };
 
+/** Warna teks kanonik satu status (satu-satunya sumber; dipakai StatusBadge
+ *  di sini dan kapsul `ui/StatusBadge`, supaya tint latar kapsul selalu
+ *  mengikuti peta ONU_STATUS ini, bukan salinan kedua). */
+export function statusTone(status: string): string {
+  return ONU_STATUS[status]?.[2] ?? "text-idle";
+}
+
 /** `reason` dipakai saat ada keterangan tambahan dari perangkat (mis. last_down_reason):
  *  ikut masuk tooltip + label pembaca layar, tidak mengubah ikon. */
 export function StatusBadge(
   { status, reason, withLabel = true }:
   { status: string; reason?: string | null; withLabel?: boolean },
 ) {
-  const [label, Ikon, color] = ONU_STATUS[status] ?? ["Belum diketahui", Question, "text-idle"];
+  const [label, Ikon] = ONU_STATUS[status] ?? ["Belum diketahui", Question, "text-idle"];
+  const color = statusTone(status);
   const full = reason ? `${label} (${reason})` : label;
   return (
     <span className={`inline-flex items-center gap-1.5 ${color}`} title={full}>
@@ -74,7 +82,7 @@ export function SignalBar({ dbm }: { dbm: number | null }) {
           <span key={i} className={`h-1 flex-1 transition-colors duration-300 ease-out motion-reduce:transition-none ${i < segments ? color : "bg-sunken"}`} />
         ))}
       </span>
-      <span>{dbm === null ? "LOS" : dbm.toFixed(1)}</span>
+      <span className={dbm === null ? "text-down" : undefined}>{dbm === null ? "LOS" : dbm.toFixed(1)}</span>
     </span>
   );
 }

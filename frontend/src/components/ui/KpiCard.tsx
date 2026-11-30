@@ -1,22 +1,25 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 
-/** Warna tile ikon (DESIGN.md §15.3, bahasa SmartOLT): latar tint 10% +
- *  teks token yang sama, border tint 20%. Satu sumber di sini, jangan
- *  tulis pasangan tint ad hoc di halaman. */
+/** Warna tile ikon (DESIGN.md §15.3, bahasa SmartOLT, Precision Utility
+ *  2026-12-01): latar tint 10% + teks token yang sama, border tint 20%.
+ *  Satu sumber di sini, jangan tulis pasangan tint ad hoc di halaman.
+ *  Tile dibuat kecil dan subtle (bukan lingkaran warna besar): tint
+ *  lembut, ikon 16px dari pemanggil. */
 const TINTS = {
-  fiber: "border-fiber/20 bg-fiber/10 text-fiber",
+  fiber: "border-brand-soft bg-brand-soft text-brand",
   up: "border-up/20 bg-up/10 text-up",
   down: "border-down/20 bg-down/10 text-down",
   warn: "border-warn/20 bg-warn/10 text-warn",
-  idle: "border-line bg-sunken text-muted",
+  idle: "border-line bg-subtle text-muted",
 } as const;
 
 export type KpiTint = keyof typeof TINTS;
 
-/** Tile ikon 44px untuk kartu KPI (SmartOLT §1.3 diterjemahkan): bentuk
- *  rounded-lg, ikon Phosphor 20px di tengah. Dipakai KpiCard dan
- *  SectionHead (ukuran tile berbeda, tint sama). */
+/** Tile ikon kecil dan subtle (Precision Utility 2026-12-01): bentuk
+ *  rounded-md, ikon Phosphor 16px dari pemanggil di tengah. Dipakai
+ *  SectionHead, PageTitle (data.tsx), dan Dashboard (aktivitas).
+ *  Bukan lagi lingkaran warna besar: md = 32px, sm = 24px. */
 export function IconTile({
   icon,
   tint = "fiber",
@@ -24,23 +27,26 @@ export function IconTile({
 }: {
   icon: ReactNode;
   tint?: KpiTint;
-  /** md = 44px (kartu KPI), sm = 32px (header section). */
+  /** md = 32px (kepala kartu/section), sm = 24px (header section, judul halaman). */
   size?: "md" | "sm";
 }) {
   return (
     <div
       aria-hidden
-      className={`flex shrink-0 items-center justify-center rounded-lg border ${TINTS[tint]} ${size === "md" ? "size-11" : "size-8"}`}
+      className={`flex shrink-0 items-center justify-center rounded-md border ${TINTS[tint]} ${size === "md" ? "size-8" : "size-6"}`}
     >
       {icon}
     </div>
   );
 }
 
-/** Kartu KPI (DESIGN.md §12.2/§15.3, pola SmartOLT §1.3): label uppercase
- *  11px muted, angka text-[30px] leading-none bold .font-mono-num (audit
- *  §5A), tile ikon 44px, baris bawah konteks 12px. Isi HANYA menyajikan ulang
- *  data yang sudah ada. Bila `to` diisi, seluruh kartu jadi tautan
+/** Kartu KPI (DESIGN.md §12.2/§15.3, Precision Utility 2026-12-01):
+ *  metrik minimalis rata kiri — label uppercase 11px muted di atas,
+ *  angka text-kpi (30px) bold `.font-mono-num` tabular-nums di tengah,
+ *  baris konteks 12px di bawah. TANPA ikon dekoratif besar: prop `icon`
+ *  dan `tint` dipertahankan demi API (pemanggil lama tetap mengirimnya)
+ *  tapi tidak lagi dirender di kartu. Isi HANYA menyajikan ulang data
+ *  yang sudah ada. Bila `to` diisi, seluruh kartu jadi tautan
  *  (hover-lift, seperti sel strip Dashboard sebelumnya); bila tidak, kartu
  *  statis tanpa lift. `changed` = angka berubah di auto-refresh: tint latar
  *  bg-sunken sekali, hilang 2 detik (DESIGN §12.2, dulu di sel strip).
@@ -51,8 +57,6 @@ export function KpiCard({
   value,
   context,
   foot,
-  icon,
-  tint = "fiber",
   to,
   changed = false,
 }: {
@@ -62,7 +66,9 @@ export function KpiCard({
   context?: ReactNode;
   /** Baris penuh di bawah konteks (mis. progress bar). */
   foot?: ReactNode;
+  /** Ikon pemanggil (API lama): tidak dirender — kartu KPI kini tanpa ikon. */
   icon: ReactNode;
+  /** Tint ikon lama (API lama): tidak dipakai lagi sejak tile dihapus. */
   tint?: KpiTint;
   /** Tautan tujuan bila angka bisa diklik (filter Configured/Unconfigured). */
   to?: string;
@@ -71,18 +77,13 @@ export function KpiCard({
 }) {
   const body = (
     <>
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-xxs font-semibold uppercase tracking-wider text-muted">{label}</p>
-          <p className="mt-2 text-[30px] leading-none font-bold font-mono-num text-ink">{value}</p>
-        </div>
-        <IconTile icon={icon} tint={tint} size="md" />
-      </div>
-      {context && <div className="mt-4 flex items-center gap-1.5 text-xs font-medium text-muted">{context}</div>}
+      <p className="text-xxs font-semibold uppercase tracking-wider text-muted">{label}</p>
+      <p className="mt-2 text-kpi leading-none font-bold font-mono-num tracking-[-0.015em] text-ink">{value}</p>
+      {context && <div className="mt-3 flex items-center gap-1.5 text-xs font-medium text-muted">{context}</div>}
       {foot && <div className="mt-3">{foot}</div>}
     </>
   );
-  const cls = `rounded-card border border-line/60 p-5 transition-colors duration-[var(--motion-hover)] ease-out motion-reduce:transition-none ${changed ? "bg-sunken" : "bg-surface"}`;
+  const cls = `rounded-xl border border-line p-5 shadow-none transition-colors duration-[var(--motion-hover)] ease-out motion-reduce:transition-none ${changed ? "bg-sunken" : "bg-surface"}`;
   if (to) {
     return (
       <Link to={to} className={`${cls} hover-lift entrance block`} aria-label={label}>
@@ -94,7 +95,7 @@ export function KpiCard({
 }
 
 /** Header section (DESIGN.md §15.3, pola SmartOLT §1.4/§1.6): tile ikon
- *  32px tint + judul text-lg semibold + konten kanan opsional (pill/aksi).
+ *  24px tint + judul text-lg semibold + konten kanan opsional (pill/aksi).
  *  Dipakai Dashboard, daftar, dan detail — jangan tulis header section
  *  ad hoc di halaman. */
 export function SectionHead({

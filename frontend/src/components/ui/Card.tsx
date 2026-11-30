@@ -1,14 +1,14 @@
 import type { ReactNode } from "react";
 
-/** Wadah kartu generik (MISMATCH-03, DESIGN.md §6/§8, §15.3 D3).
+/** Wadah kartu generik (MISMATCH-03, DESIGN.md §6/§8, §15.3 D3, Precision
+ *  Utility 2026-12-01).
  *
- *  Selaras dengan `Panel` di `components/data.tsx`: cangkang yang sama
- *  persis (`rounded-card` 16px + `border-line/60` + `bg-surface` + `p-6`
- *  + entrance 300ms) — bedanya Card TIDAK membawa header judul
- *  (Panel punya header sub-panel uppercase text-xs). Pakai Card untuk
- *  section yang judulnya diatur `SectionHeader`, atau untuk konten
- *  tanpa judul sama sekali; pakai Panel bila butuh header sub-panel
- *  bawaan. Jangan menulis cangkang kartu ad hoc di halaman.
+ *  Cangkang baku semua kartu: `rounded-xl` (12px) + hairline `border-line`
+ *  + `bg-surface` + `shadow-none` + `p-6`, selaras dengan `Panel` di
+ *  `components/data.tsx` (bedanya Card TIDAK membawa header judul).
+ *  Pakai Card untuk section yang judulnya diatur `SectionHeader`, atau
+ *  untuk konten tanpa judul sama sekali; pakai Panel bila butuh header
+ *  sub-panel bawaan. Jangan menulis cangkang kartu ad hoc di halaman.
  *
  *  Tanpa shadow permanen (DESIGN §7): kedalaman dari satu langkah nada,
  *  bukan bayangan. `interactive` hanya untuk kartu yang bisa diklik
@@ -26,7 +26,7 @@ export function Card({
 }) {
   return (
     <section
-      className={`entrance rounded-card border border-line/60 bg-surface p-6 ${interactive ? "hover-lift" : ""} ${className}`}
+      className={`entrance rounded-xl border border-line bg-surface p-6 shadow-none ${interactive ? "hover-lift" : ""} ${className}`}
     >
       {children}
     </section>

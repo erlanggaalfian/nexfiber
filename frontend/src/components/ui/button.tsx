@@ -1,21 +1,32 @@
 import { CircleNotch } from "@phosphor-icons/react";
 import type { ButtonHTMLAttributes } from "react";
 
-/* Aturan hover per keluarga: tombol isi (fiber/primary/dangerSolid) hover:opacity-90,
-   tombol garis (secondary/danger) hover:bg-sunken, quiet hover:underline.
-   Teks di atas tombol isi memakai token on-accent (text-on-fiber/text-on-amber/
-   text-on-down) dari index.css: terang #ffffff, gelap tinta gelap (lolos AA
-   di kedua tema). */
+/* Precision Utility 2026-12-01. Aturan hover per keluarga: tombol isi
+   (primary/fiber/destructive/dangerSolid) hover:opacity-90, tombol garis
+   (secondary/danger) hover:bg-sunken, quiet hover:underline, ghost
+   hover:bg-brand-soft. Teks di atas tombol isi memakai token on-accent
+   (text-on-fiber/text-on-destructive) dari index.css (lolos AA di kedua
+   tema). Nama varian dipertahankan semua (API tidak berubah):
+   - `primary` kini = brand (dulu amber). Amber sebagai warna aksi
+     berbahaya DIGANTI rose (`destructive`, lihat bawah); pemakaian
+     `primary` untuk aksi berbahaya (Reboot/Resync, 4 tempat) HARUS
+     dikonversi ke `destructive` di tahap 4/5 — jangan diam-diam di sini.
+   - `fiber` = alias `primary` (brand), dipertahankan untuk pemanggil lama.
+   - `danger` (garis) dan `dangerSolid` (isi) dipertahankan sebagai alias
+     `destructive`; nama baru `destructive` adalah kanonik.
+   - `ghost` = varian baru, setara quiet tanpa underline (hover tint).
+   Tidak ada varian bernama amber; tampilan amber lama = `primary` lama. */
 const VARIANTS = {
-  fiber: "bg-fiber text-on-fiber font-semibold border border-fiber hover:opacity-90",
-  primary: "bg-amber text-on-amber font-semibold border border-amber hover:opacity-90",
-  secondary: "border border-line-strong text-ink hover:bg-sunken",
-  quiet: "text-fiber hover:underline",
-  danger: "border border-down text-down hover:bg-sunken",
+  fiber: "border border-brand bg-brand font-semibold text-on-fiber hover:opacity-90",
+  primary: "border border-brand bg-brand font-semibold text-on-fiber hover:opacity-90",
+  secondary: "border border-line bg-surface text-ink hover:bg-sunken",
+  quiet: "text-brand hover:underline",
+  ghost: "text-brand hover:bg-brand-soft",
+  danger: "border border-destructive text-destructive hover:bg-sunken",
   /** Aksi merusak sebagai tombol utama footer modal (acuan SmartOLT `btn-danger` terisi penuh).
-   *  Teks memakai token on-down (Tahap 2; dulu dark:text-on-fiber, pengecualian
-   *  §15.1 yang kini sudah diganti token khusus). */
-  dangerSolid: "bg-down text-on-down font-semibold border border-down hover:opacity-90",
+   *  Rose (`--destructive`), pengganti amber untuk aksi berbahaya. */
+  dangerSolid: "border border-destructive bg-destructive font-semibold text-on-destructive hover:opacity-90",
+  destructive: "border border-destructive bg-destructive font-semibold text-on-destructive hover:opacity-90",
 };
 /* DESIGN §8: tinggi kontrol desktop 28/32/40px; di bawah 768px semua tombol
    naik ke target sentuh 48px (DESIGN §9) lewat min-height, bukan tinggi baru. */

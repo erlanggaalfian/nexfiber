@@ -5,8 +5,8 @@ import { pageWindow } from "../../lib/pagination";
  *  OltDetail). Satu tempat, satu pola — jangan tulis pager inline lagi.
  *
  *  Pola: `« ‹ 1 2 3 4 5 › »` — jendela geser 5 nomor (lihat `pageWindow`),
- *  simbol « ‹ › » (bukan `<< < > >>` harfiah). Halaman aktif solid fiber
- *  (brand-primary + teks on-fiber yang kontras), nomor lain quiet, panah
+ *  simbol « ‹ › » (bukan `<< < > >>` harfiah). Halaman aktif solid brand
+ *  (bg-brand + teks on-fiber yang kontras), nomor lain quiet, panah
  *  secondary. Nomor halaman memakai .font-mono-num (angka tabular). Di bawah 768px dua baris (pola yang
  *  sama seperti Pagination NetraVision): baris 1 panah « ‹ › », baris 2
  *  nomor — supaya muat tanpa mengecilkan target sentuh (DESIGN §9: semua
@@ -46,7 +46,7 @@ export function Pagination({
           <Button
             key={n}
             size="sm"
-            variant={n === page ? "fiber" : "quiet"}
+            variant={n === page ? "primary" : "quiet"}
             className="min-w-11 font-mono-num"
             aria-label={`Halaman ${n}`}
             aria-current={n === page ? "page" : undefined}

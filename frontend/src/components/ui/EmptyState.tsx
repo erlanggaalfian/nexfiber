@@ -36,7 +36,7 @@ export function EmptyState({
             {icon}
           </span>
         )}
-        <p>{message}</p>
+        <p className="text-sm text-ink">{message}</p>
         {action}
         {children}
       </div>

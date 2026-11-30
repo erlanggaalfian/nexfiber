@@ -1,21 +1,36 @@
-import { StatusBadge as DataStatusBadge } from "../data";
+import { StatusBadge as DataStatusBadge, statusTone } from "../data";
 
-/** Primitif badge status terpusat (MISMATCH-03, DESIGN.md §8).
+/** Kapsul status ramping (Precision Utility 2026-12-01): `text-xs
+ *  font-medium px-2 py-0.5 rounded-full` + dot 6px + latar tint lembut
+ *  (bg 10% / border 20% dari warna status).
  *
  *  Membungkus `StatusBadge` dari `components/data.tsx` — peta status ->
  *  ikon/warna/label (ONU_STATUS) TETAP di sana, satu-satunya sumber
- *  (AGENTS.md "DRY"). Primitif ini hanya memberi jalur impor kanonik
- *  `components/ui/` untuk pemakaian baru, supaya pemanggil tidak lagi
- *  mengimpor langsung dari `data.tsx` dan tidak menulis badge ad hoc.
+ *  (AGENTS.md "DRY"). Tint kapsul di sini dikunci ke token warna
+ *  kanonik lewat `statusTone()` (bukan peta status kedua): satu status
+ *  hanya punya satu warna, di semua permukaan.
  *
  *  Bentuk mengikuti DESIGN §8: teks + ikon pembeda per status (bukan
- *  warna saja), radius-sm, tanpa glow, tanpa pulse. Kunci status =
- *  nilai enum backend (`onus.status`, `olts.status`, `admin_state`
- *  "disabled") — termasuk status kesehatan OLT (online/offline/
- *  unreachable). Status tak dikenal jatuh ke "Belum diketahui".
- *  `withLabel=false` hanya untuk kolom sempit (lihat pengecualian
- *  Configured di DESIGN §8): label tetap ada untuk pembaca layar
- *  (sr-only) dan tooltip lengkap di `title`. */
+ *  warna saja), tanpa glow, tanpa pulse. Kunci status = nilai enum
+ *  backend (`onus.status`, `olts.status`, `admin_state` "disabled") —
+ *  termasuk status kesehatan OLT (online/offline/unreachable). Status
+ *  tak dikenal jatuh ke "Belum diketahui". `withLabel=false` hanya
+ *  untuk kolom sempit (lihat pengecualian Configured di DESIGN §8):
+ *  label tetap ada untuk pembaca layar (sr-only) dan tooltip lengkap
+ *  di `title`; dot tidak dirender dalam mode ikon-saja (ikon pembeda
+ *  sudah menjadi penanda).
+ *
+ *  CATATAN: kapsul (rounded-full) adalah penyimpangan sadar dari
+ *  larangan pill DESIGN §6 — diputuskan spesifikasi Precision Utility
+ *  2026-12-01 (badge status memakai kapsul ramping, bukan blok warna). */
+const PILL: Record<string, string> = {
+  "text-up": "border-up/20 bg-up/10 text-up",
+  "text-down": "border-down/20 bg-down/10 text-down",
+  "text-warn": "border-warn/20 bg-warn/10 text-warn",
+  "text-idle": "border-line bg-subtle text-muted",
+  "text-offline": "border-line bg-subtle text-offline",
+};
+
 export function StatusBadge({
   status,
   reason,
@@ -31,8 +46,11 @@ export function StatusBadge({
   withLabel?: boolean;
   className?: string;
 }) {
+  const tone = statusTone(status);
+  const pill = PILL[tone] ?? PILL["text-idle"];
   return (
-    <span className={className || undefined}>
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${pill} ${className}`}>
+      {withLabel && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />}
       <DataStatusBadge status={status} reason={reason} withLabel={withLabel} />
     </span>
   );

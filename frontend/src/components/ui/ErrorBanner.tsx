@@ -4,7 +4,8 @@ import { ErrorState } from "../data";
  *
  *  Membungkus `ErrorState` dari `components/data.tsx` (pesan +
  *  penyebab + tombol "Coba lagi", `role="alert"`) di dalam cangkang
- *  banner: border + tint `--st-down` supaya tampil sebagai banner
+ *  banner: border + tint `destructive` (rose, Precision Utility
+ *  2026-12-01) supaya tampil sebagai banner
  *  setingkat halaman/section, bukan baris error inline di dalam tabel.
  *  Untuk error inline di dalam konten tabel/kartu, `ErrorState`
  *  mentah tetap dipakai apa adanya.
@@ -27,7 +28,7 @@ export function ErrorBanner({
 }) {
   return (
     <div
-      className={`overflow-hidden rounded-lg border border-down/30 bg-down/10 ${className}`}
+      className={`overflow-hidden rounded-lg border border-destructive/30 bg-destructive/10 ${className}`}
     >
       <ErrorState message={message} cause={cause} onRetry={onRetry} />
     </div>

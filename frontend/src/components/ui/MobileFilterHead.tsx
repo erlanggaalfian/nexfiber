@@ -8,8 +8,10 @@
  *  milik halaman) hanya di-mount saat terbuka. Ketuk pada kontrol di dalam
  *  panel tidak melipat panel — yang melipat hanya kepala.
  *  State aktif (activeCount > 0, ada filter yang sedang dipakai) memakai
- *  brand-primary solid + teks on-fiber yang kontras (audit §3.5); tanpa
- *  filter aktif kepala tetap permukaan biasa.
+ *  bg-brand solid + teks on-fiber yang kontras (audit §3.5); tanpa
+ *  filter aktif kepala tetap permukaan biasa (border-line + bg-surface,
+ *  Precision Utility 2026-12-01 — sudah sesuai token baru, tidak ada
+ *  perubahan kode di komponen ini selain komentar).
  *  Chevron berputar 100ms (motion-micro, DESIGN §2.1 — indikator perubahan
  *  state toggle, sama seperti knob Switch; bukan 150ms motion-hover yang
  *  hanya untuk umpan hover).

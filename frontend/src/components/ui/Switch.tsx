@@ -2,7 +2,7 @@ import type { ButtonHTMLAttributes } from "react";
 
 /* Toggle switch standar (adopsi vibekoding §4.9, dipetakan ke token Nexfiber):
    48×28px, knob 22px, geser 20px, transisi 100ms ease-out (motion-micro, §2.1).
-   Track mati = --border-strong, menyala = --fiber, knob putih.
+   Track mati = hairline + bg-subtle, menyala = bg-brand, knob putih.
    Fokus memakai aturan global `:focus-visible` di styles/index.css
    (outline 2px solid --focus), jadi tidak ditulis ulang di sini.
    Catatan bentuk: track membulat penuh adalah kebutuhan fungsi kontrol switch
@@ -26,8 +26,8 @@ export function Switch({ checked, onCheckedChange, label, disabled = false, clas
       aria-label={ariaLabel ?? label}
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
-      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors duration-100 ease-out motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50 ${
-        checked ? "bg-fiber" : "bg-line-strong"
+      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors duration-100 ease-out motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50 ${
+        checked ? "border-brand bg-brand" : "border-line bg-subtle"
       } ${className}`}
       {...restProps}
     >

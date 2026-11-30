@@ -37,7 +37,7 @@ const EXIT_MS = 200;
 const KIND_META: Record<ToastKind, { icon: typeof Info; iconClass: string; accentClass: string; role: "status" | "alert" }> = {
   success: { icon: CheckCircle, iconClass: "text-up", accentClass: "bg-up", role: "status" },
   error: { icon: Warning, iconClass: "text-down", accentClass: "bg-down", role: "alert" },
-  info: { icon: Info, iconClass: "text-fiber", accentClass: "bg-fiber", role: "status" },
+  info: { icon: Info, iconClass: "text-brand", accentClass: "bg-brand", role: "status" },
 };
 
 function ToastCard({ item, duration, onClose }: { item: ToastItem; duration: number | null; onClose: () => void }) {
@@ -95,7 +95,7 @@ function ToastCard({ item, duration, onClose }: { item: ToastItem; duration: num
       onPointerLeave={resume}
       onFocus={pause}
       onBlur={resume}
-      className={`pointer-events-auto relative flex items-start gap-2 overflow-hidden rounded-xl border border-border-strong bg-surface py-2.5 pr-3 pl-4 text-sm text-ink shadow-overlay motion-reduce:animate-none ${
+      className={`pointer-events-auto relative flex items-start gap-2 overflow-hidden rounded-xl border border-strong bg-surface py-2.5 pr-3 pl-4 text-sm text-ink shadow-none motion-reduce:animate-none ${
         leaving ? "animate-[dialog-fade-out_200ms_ease-in]" : "animate-[fade-in_200ms_ease-out]"
       }`}
     >

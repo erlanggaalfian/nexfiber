@@ -3,7 +3,7 @@ import { SectionHead, type KpiTint } from "./KpiCard";
 
 /** Header section halaman (MISMATCH-03, DESIGN.md §8, §15.3).
  *
- *  Selaras dengan `SectionHead` di `ui/KpiCard.tsx` (tile ikon 32px +
+ *  Selaras dengan `SectionHead` di `ui/KpiCard.tsx` (tile ikon 24px +
  *  judul text-lg semibold ink + konten kanan) dan dengan `PageTitle`
  *  di `components/data.tsx` (judul halaman text-xl bold): SectionHeader
  *  adalah level section DI BAWAH judul halaman — judul text-lg, bukan
@@ -44,7 +44,7 @@ export function SectionHeader({
         </div>
       )}
       {description && (
-        <p className={`mt-1 text-sm text-muted ${icon ? "pl-[42px]" : ""}`}>{description}</p>
+        <p className={`mt-1 text-sm text-muted ${icon ? "pl-[34px]" : ""}`}>{description}</p>
       )}
     </div>
   );
