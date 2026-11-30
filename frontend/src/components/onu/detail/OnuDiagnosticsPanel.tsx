@@ -24,7 +24,7 @@ import type { DetailWithVlans } from "./shared";
 export type DiagView = "status" | "running" | "software";
 
 export const DIAG_LABEL: Record<DiagView, string> = {
-  status: "Status",
+  status: "Get Status",
   running: "Show running-config",
   software: "SW info",
 };
