@@ -48,6 +48,8 @@
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
   --text-*: initial;
+  --text-xxs: 11px;
+  --text-xxs--line-height: 16px;
   --text-xs: 12px;
   --text-xs--line-height: 16px;
   --text-sm: 13px;
@@ -60,11 +62,14 @@
   --text-xl--line-height: 28px;
   --text-metric: 28px;
   --text-metric--line-height: 32px;
+  --text-kpi: 30px;
+  --text-kpi--line-height: 36px;
 
   --radius-*: initial;
   --radius-sm: 3px;
   --radius-md: 6px;
   --radius-lg: 8px;
+  --radius-card: 16px;
   --radius-sheet: 16px;
   --radius-nav: 16px;
 
@@ -171,9 +176,10 @@
    menjadi no-op sampai Tahap 2 membersihkannya).
    Satu-satunya tempat aturan tabel ditulis. Halaman/TableCard hanya memakai
    class .tbl + modifier di bawah, tanpa mengulang border/padding per halaman.
-   - Header: TANPA fill (latar transparan, Tahap 1), label sentence-case
-     12px muted semibold, tracking 0.02em, satu garis bawah tegas
-     --border-strong.
+   - Header: TANPA fill (latar transparan, Tahap 1), label UPPERCASE
+     11px muted semibold, tracking-wider (0.05em), satu garis bawah tegas
+     --border-strong. Keputusan D2 §15.3 (2026-11-30) membalikkan
+     sentence-case 12px yang dikunci 29 Nov (§15.2 #4).
    - Baris: hanya hairline antar-baris lewat sel, baris terakhir tanpa
      garis, hover tint 55% --bg-sunken (lihat :where(.tbl) tbody tr:hover).
    - Sel: padding 14px vertikal dan 24px horizontal (0.875rem 1.5rem);
@@ -208,17 +214,18 @@
   line-height: var(--text-base--line-height);
 }
 :where(.tbl) > thead > tr > th {
-  font-size: var(--text-xs);
-  line-height: var(--text-xs--line-height);
+  font-size: var(--text-xxs);
+  line-height: var(--text-xxs--line-height);
   font-weight: 600;
-  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
   color: var(--text-muted);
   padding: 0.875rem 1.5rem;
   text-align: left;
   vertical-align: middle;
   /* Satu-satunya garis struktural tabel: pemisah header yang jelas,
      lebih kuat dari hairline antar-baris. Tanpa fill sejak Tahap 1
-     (sentence-case, DESIGN.md §4/§8). */
+     (UPPERCASE 11px, keputusan D2 DESIGN.md §15.3). */
   border-bottom: 1px solid var(--border-strong);
 }
 :where(.tbl) > tbody > tr > td {

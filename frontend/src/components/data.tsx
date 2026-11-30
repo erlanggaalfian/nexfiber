@@ -103,7 +103,7 @@ export function Bar({ pct, tone = "bg-fiber", className = "w-12" }: { pct: numbe
  *  isinya sudah px-4 sendiri (Row) — tampilannya perlu dicek, bukan diasumsikan. */
 export function Panel({ title, action, children, className = "" }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={`entrance rounded-lg border border-line/60 bg-surface p-6 ${className}`}>
+    <section className={`entrance rounded-card border border-line/60 bg-surface p-6 ${className}`}>
       {title && (
         <header className="flex items-center justify-between gap-2 pb-2">
           <h2 className="text-xs font-medium uppercase tracking-[0.02em] text-muted">{title}</h2>
