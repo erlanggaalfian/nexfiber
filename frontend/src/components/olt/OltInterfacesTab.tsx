@@ -1,0 +1,124 @@
+import { ArrowClockwise } from "@phosphor-icons/react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { Drawer, Field, JobTrace, input } from "../crud";
+import { Button } from "../ui/button";
+import { api, type OltInterface } from "../../lib/api";
+import { DONE, useJob } from "../../lib/jobs";
+import { TabHead } from "./TabHead";
+import { OltUplinkTable } from "./OltUplinkTable";
+
+// 10G hanya ada di port xge; port gei ditolak perangkat kalau dipaksa 10000.
+const PORT_SPEEDS = ["10", "100", "1000", "10000"] as const;
+const DUPLEXES = ["full", "half"] as const;
+const isTenGig = (port: string) => port.toLowerCase().startsWith("xgei");
+
+/** Edit auto-nego/speed/duplex satu port uplink. Simpan = job push, jejak CLI-nya
+ *  ditampilkan di tempat (JobTrace) supaya tidak perlu buka Logs untuk lihat perintahnya. */
+function PortConfigDrawer({ oltId, port, onClose }: {
+  oltId: number; port: OltInterface; onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  // Nilai live null/tidak dikenal TIDAK dipaksa jadi disable/1000/full: itu akan
+  // mengirim perubahan yang tidak pernah dipilih operator saat Simpan ditekan.
+  // "unknown" memblokir Simpan sampai operator memilih nilai yang sebenarnya.
+  const [autoNego, setAutoNego] = useState(
+    port.auto_nego === "enable" ? "enable" : port.auto_nego === "disable" ? "disable" : "unknown",
+  );
+  const [speed, setSpeed] = useState(
+    PORT_SPEEDS.includes(port.speed as (typeof PORT_SPEEDS)[number]) ? port.speed! : "",
+  );
+  const [duplex, setDuplex] = useState(
+    port.duplex === "half" ? "half" : port.duplex === "full" ? "full" : "",
+  );
+  const [jobId, setJobId] = useState<number | null>(null);
+  const canSave = autoNego !== "unknown"
+    && (autoNego === "enable" || (speed !== "" && duplex !== ""));
+
+  const save = useMutation({
+    mutationFn: () =>
+      api<{ job_id: number }>(
+        `/api/olts/${oltId}/interfaces/${encodeURIComponent(port.name)}/config`,
+        { method: "POST", json: autoNego === "enable"
+            ? { auto_nego: "enable" }
+            : { auto_nego: "disable", speed, duplex } },
+      ),
+    // Drawer tetap terbuka: jejak CLI job baru berguna setelah job jalan.
+    // Interfaces baru di-refresh saat job SELESAI, bukan saat antrean dibuat.
+    onSuccess: (r) => setJobId(r.job_id),
+  });
+  const job = useJob(jobId);
+  useEffect(() => {
+    if (jobId !== null && job.data && DONE.has(job.data.status)) {
+      qc.invalidateQueries({ queryKey: ["olts", oltId, "interfaces"] });
+    }
+  }, [job.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const speeds = PORT_SPEEDS.filter((s) => s !== "10000" || isTenGig(port.name));
+  return (
+    <Drawer
+      title={`Konfigurasi ${port.name}`}
+      onClose={onClose}
+      onSubmit={() => { if (canSave) save.mutate(); }}
+      busy={save.isPending}
+      error={!canSave ? "Status live port ini tidak diketahui; pilih nilai auto nego/kecepatan/duplex yang sebenarnya sebelum menyimpan." : save.error?.message}
+    >
+      <Field label="Auto negotiation">
+        <select className={input} value={autoNego} onChange={(e) => setAutoNego(e.target.value)}>
+          <option value="unknown" disabled>Tidak diketahui</option>
+          <option value="enable">Enable</option>
+          <option value="disable">Disable</option>
+        </select>
+      </Field>
+      {autoNego === "disable" && (
+        <>
+          <Field label="Speed (Mbps)">
+            <select className={input} value={speed} onChange={(e) => setSpeed(e.target.value)}>
+              <option value="" disabled>Tidak diketahui</option>
+              {speeds.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </Field>
+          <Field label="Duplex">
+            <select className={input} value={duplex} onChange={(e) => setDuplex(e.target.value)}>
+              <option value="" disabled>Tidak diketahui</option>
+              {DUPLEXES.map((dx) => <option key={dx} value={dx}>{dx}</option>)}
+            </select>
+          </Field>
+        </>
+      )}
+      <p className="text-xs text-muted">
+        {autoNego === "enable"
+          ? "Speed dan duplex ditentukan perangkat saat auto negotiation aktif."
+          : "Menyimpan mengantre job push ke OLT; port akan putus sesaat saat berubah."}
+      </p>
+      <JobTrace jobId={jobId} />
+    </Drawer>
+  );
+}
+
+/** Tab Interfaces Detail OLT: tabel port uplink dibaca live dari OLT. */
+export function OltInterfacesTab({ oltId }: { oltId: number }) {
+  const [edit, setEdit] = useState<OltInterface | null>(null);
+  // Dibaca live tiap tab dibuka (bukan dari DB): butuh satu sesi CLI ke OLT, jadi
+  // sengaja tidak auto-refetch.
+  const q = useQuery({
+    queryKey: ["olts", oltId, "interfaces"],
+    queryFn: () => api<OltInterface[]>(`/api/olts/${oltId}/interfaces`),
+    staleTime: 30_000,
+  });
+
+  return (
+    <>
+      <TabHead title="Interfaces" action={
+        <Button size="sm" className="shrink-0" onClick={() => q.refetch()} disabled={q.isFetching}>
+          <ArrowClockwise size={14} /> {q.isFetching ? "Membaca ..." : "Baca ulang"}
+        </Button>
+      } />
+      <p className="mb-3 text-xs text-muted">
+        Dibaca langsung dari OLT saat tab dibuka, bukan dari database.
+      </p>
+      <OltUplinkTable query={q} onEdit={setEdit} />
+      {edit && <PortConfigDrawer oltId={oltId} port={edit} onClose={() => setEdit(null)} />}
+    </>
+  );
+}

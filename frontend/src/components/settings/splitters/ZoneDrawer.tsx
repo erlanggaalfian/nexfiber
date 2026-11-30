@@ -1,0 +1,63 @@
+/** Drawer tambah/edit Zone (dipindah utuh dari pages/settings/Splitters.tsx,
+ *  Tahap 2C — tanpa perubahan perilaku/tampilan). */
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useForm } from "react-hook-form";
+import * as z from "zod";
+import { Drawer, Field, input } from "../../crud";
+import { api, type Zone } from "../../../lib/api";
+import { shouldAutoFocus } from "../../../lib/desktopFocus";
+import { coord, num } from "./forms";
+
+const zoneSchema = z.object({
+  name: z.string().min(1, "Wajib diisi").max(100),
+  external_id: z.string().max(50),
+  latitude: coord(-90, 90),
+  longitude: coord(-180, 180),
+});
+type ZoneForm = z.infer<typeof zoneSchema>;
+
+export function ZoneDrawer({ edit, onClose }: { edit: Zone | null; onClose: () => void }) {
+  const qc = useQueryClient();
+  const { register, handleSubmit, formState } = useForm<ZoneForm>({
+    resolver: zodResolver(zoneSchema),
+    defaultValues: {
+      name: edit?.name ?? "",
+      external_id: edit?.external_id ?? "",
+      latitude: edit?.latitude != null ? String(edit.latitude) : "",
+      longitude: edit?.longitude != null ? String(edit.longitude) : "",
+    },
+  });
+  const save = useMutation({
+    mutationFn: (f: ZoneForm) => {
+      const body = {
+        name: f.name, external_id: f.external_id || null,
+        latitude: num(f.latitude), longitude: num(f.longitude),
+      };
+      return edit
+        ? api<Zone>(`/api/zones/${edit.id}`, { method: "PATCH", json: body })
+        : api<Zone>("/api/zones", { method: "POST", json: body });
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["zones"] }); onClose(); },
+  });
+
+  return (
+    <Drawer
+      title={edit ? `Edit ${edit.name}` : "Tambah zone"}
+      onClose={onClose}
+      dirty={formState.isDirty}
+      onSubmit={handleSubmit((f) => save.mutate(f))}
+      busy={save.isPending}
+      error={save.error?.message}
+    >
+      <Field label="Nama" error={formState.errors.name?.message}>
+        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
+      </Field>
+      <Field label="External ID"><input className={input} autoComplete="off" {...register("external_id")} /></Field>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Latitude" error={formState.errors.latitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("latitude")} /></Field>
+        <Field label="Longitude" error={formState.errors.longitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("longitude")} /></Field>
+      </div>
+    </Drawer>
+  );
+}

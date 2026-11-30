@@ -1,0 +1,59 @@
+import { MobileCard, TableCard } from "../crud";
+import { StatusBadge } from "../data";
+import { Button } from "../ui/button";
+import type { OltInterface } from "../../lib/api";
+
+/** Bentuk query yang dipakai TableCard (dipakai ulang dari hasil useQuery). */
+export type UplinkQuery = {
+  isPending: boolean; isError: boolean; error: Error | null;
+  data?: OltInterface[]; refetch: () => void;
+};
+
+/** Tabel port uplink (tab Interfaces Detail OLT). Dibaca live dari OLT,
+ *  jadi query-nya dilempar dari tab, bukan dibuat di sini. */
+export function OltUplinkTable({ query, onEdit }: {
+  query: UplinkQuery; onEdit: (p: OltInterface) => void;
+}) {
+  return (
+    <TableCard
+      query={query}
+      columns={["Port", { label: "Media", className: "hidden lg:table-cell" }, { label: "PVID", className: "text-right" }, "Auto nego", "Speed", { label: "Duplex", className: "hidden lg:table-cell" }, "Admin", "Link", ""]}
+      card={(p) => (
+        <MobileCard key={p.name}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono-num font-medium">{p.name}</span>
+            <StatusBadge status={p.link === "up" ? "online" : "offline"} withLabel />
+          </div>
+          <div className="mt-1 grid grid-cols-2 gap-2 text-xs">
+            <p><span className="text-muted">Media</span><br /><span className="font-mono-num">{p.media ?? "—"}</span></p>
+            <p><span className="text-muted">PVID</span><br /><span className="font-mono-num">{p.pvid ?? "—"}</span></p>
+            <p><span className="text-muted">Speed</span><br /><span className="font-mono-num">{p.speed ?? "—"}</span></p>
+            <p><span className="text-muted">Duplex</span><br /><span className="font-mono-num">{p.duplex ?? "—"}</span></p>
+            <p><span className="text-muted">Admin</span><br />{p.admin_status ?? "—"}</p>
+            <p><span className="text-muted">Auto nego</span><br />{p.auto_nego ?? "—"}</p>
+          </div>
+          <Button size="sm" variant="quiet" className="mt-1" onClick={() => onEdit(p)}>Edit</Button>
+        </MobileCard>
+      )}
+      empty="Tidak ada port uplink terbaca di OLT ini."
+      loadingText="Membaca port uplink dari OLT ..."
+      row={(p) => (
+        <tr key={p.name}>
+          <td className="font-mono-num font-semibold">{p.name}</td>
+          <td className="hidden lg:table-cell">{p.media ?? "—"}</td>
+          <td className="font-mono-num text-right">{p.pvid ?? "—"}</td>
+          <td>{p.auto_nego ?? "—"}</td>
+          <td className="text-right font-mono-num">{p.speed ?? "—"}</td>
+          <td className="hidden lg:table-cell">{p.duplex ?? "—"}</td>
+          <td>{p.admin_status ?? "—"}</td>
+          <td>
+            <StatusBadge status={p.link === "up" ? "online" : "offline"} withLabel />
+          </td>
+          <td className="text-right">
+            <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Edit</Button>
+          </td>
+        </tr>
+      )}
+    />
+  );
+}

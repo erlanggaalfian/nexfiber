@@ -14,7 +14,18 @@ import { dirname, join } from "node:path";
 import { deltaMbps } from "../src/lib/traffic.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const page = readFileSync(join(here, "..", "src", "pages", "OnuDetail.tsx"), "utf8");
+/** Halaman kini komposisi tipis: sumber tampilannya tersebar di halaman +
+ *  sub-komponen `components/onu/detail/` (Tahap 2A). Semua pemeriksaan teks di
+ *  bawah membaca gabungan berkas-berkas itu dalam urutan tampil (shared,
+ *  header, service, diagnostik, optik, hardware, halaman), supaya guard tetap
+ *  berlaku tanpa peduli file mana yang memuat potongannya; urutan visual
+ *  sendiri diperiksa lewat komposisi di OnuDetail.tsx (cek "urutan blok").
+ *  `pageFile` = halaman induk saja (untuk cek komposisi). */
+const DETAIL_DIR = join(here, "..", "src", "components", "onu", "detail");
+const detailFiles = ["shared.tsx", "OnuHeaderCard.tsx", "OnuServiceCard.tsx", "OnuDiagnosticsPanel.tsx", "OnuOpticalCard.tsx", "OnuHardwareCard.tsx"];
+const page = detailFiles.map((f) => readFileSync(join(DETAIL_DIR, f), "utf8")).join("\n") +
+  readFileSync(join(here, "..", "src", "pages", "OnuDetail.tsx"), "utf8");
+const pageFile = readFileSync(join(here, "..", "src", "pages", "OnuDetail.tsx"), "utf8");
 // Slice render: isi halaman di luar `modalOnu` (objek data modal, bukan tampilan).
 const render = page.slice(0, page.indexOf("const modalOnu")) +
   page.slice(page.indexOf("attached_vlans:", page.indexOf("const modalOnu")));
@@ -92,29 +103,37 @@ check("sampel tanpa kemajuan waktu / lebar counter berubah ditolak", () => {
 // ------------------------------------------------------------ bentuk halaman
 
 check("urutan blok mengikuti mock: Status Perangkat full-width dulu, Identitas | Jaringan & Layanan, baris Diagnostik, trafik, profil, port, wifi, aksi", () => {
+  // Urutan visual = urutan komposisi di OnuDetail.tsx (Tahap 2A: halaman induk
+  // hanya menyusun sub-komponen; tiap section tinggal di berkasnya sendiri).
   const order = [
-    // Bagian atas kini: blok `Status Perangkat` full-width lebih dulu, lalu dua blok
-    // bersebelahan (Identitas | Jaringan & Layanan, masing-masing `lg:col-span-6`).
-    'title="Status Perangkat"',
-    'title="Identitas"',
-    'label="OLT"',
-    'title="Jaringan & Layanan"',
-    // Diagnostik tetap <h2> literal gaya mock pemilik (judul + sub di kolom 140px kiri,
-    // bukan SectionHead yang tak punya subjudul); Trafik & Histori Sinyal memakai
-    // SectionHead (rentang di kanan lewat prop `right`).
-    '>Diagnostik</h2>',
-    'title="Trafik & Histori Sinyal"',
-    'label="Profil Kecepatan"',
-    'label="Port Ethernet"',
-    'label="WiFi (WLAN)"',
-    "Restore default",
+    "<OnuHeaderCard", "<OnuIdentityCard", "<OnuServiceCard", "<OnuDiagnosticsPanel",
+    "<OnuOpticalCard", "<OnuSpeedProfileCard", "<OnuHardwareCard", "<OnuExtraServicesCard",
+    "<OnuActionsCard",
   ];
   const at = order.map((m) => {
-    const i = page.indexOf(m);
-    assert.notEqual(i, -1, `blok hilang: ${m}`);
+    const i = pageFile.indexOf(m);
+    assert.notEqual(i, -1, `komponen hilang dari komposisi: ${m}`);
     return i;
   });
   for (let i = 1; i < at.length; i += 1) assert.ok(at[i] > at[i - 1], order[i]);
+  // Tiap komponen memuat judul sectionnya sendiri (bukan di halaman induk).
+  // Diagnostik tetap <h2> literal gaya mock pemilik (judul + sub di kolom 140px kiri,
+  // bukan SectionHead yang tak punya subjudul); Trafik & Histori Sinyal memakai
+  // SectionHead (rentang di kanan lewat prop `right`).
+  const inFile = (f, m) => {
+    const src = readFileSync(join(DETAIL_DIR, f), "utf8");
+    assert.ok(src.includes(m), `${f} kehilangan ${m}`);
+  };
+  inFile("OnuHeaderCard.tsx", 'title="Status Perangkat"');
+  inFile("OnuHeaderCard.tsx", 'title="Identitas"');
+  inFile("OnuHeaderCard.tsx", 'label="OLT"');
+  inFile("OnuServiceCard.tsx", 'title="Jaringan & Layanan"');
+  inFile("OnuDiagnosticsPanel.tsx", ">Diagnostik</h2>");
+  inFile("OnuOpticalCard.tsx", 'title="Trafik & Histori Sinyal"');
+  inFile("OnuServiceCard.tsx", 'label="Profil Kecepatan"');
+  inFile("OnuHardwareCard.tsx", 'label="Port Ethernet"');
+  inFile("OnuHardwareCard.tsx", 'label="WiFi (WLAN)"');
+  inFile("OnuDiagnosticsPanel.tsx", "Restore default");
 });
 
 check("diagnostik memakai endpoint kontrak backend + view sebagai body", () => {
@@ -216,7 +235,7 @@ check("aksi merusak tetap minta ketik serial + manager-only", () => {
   }
   assert.ok(/NEEDS_TYPED[^=]*=\s*\[\s*"delete",\s*"restore-factory"\s*\]/.test(confirmModal),
             "daftar aksi wajib ketik serial berubah");
-  for (const action of ['setModal({ kind: "restore-factory" })', 'setModal({ kind: "delete" })']) {
+  for (const action of ['onAction({ kind: "restore-factory" })', 'onAction({ kind: "delete" })']) {
     const i = page.indexOf(action);
     assert.notEqual(i, -1, action);
     assert.ok(page.slice(i - 260, i).includes("isManager"), action);
@@ -281,7 +300,9 @@ check("field yang dibuang pemilik tidak pernah dirender", () => {
   assert.ok(page.includes("href={`http://${ip}`}"), "IP harus jadi tautan lewat IpLink");
   // 4 kemunculan ipLive: definisi + 3 di baris Mgmt IP (penjaga, prop, judul tautan).
   // Baris Setup WAN memakai `wanIpLive` (lihat tes khusus di bawah).
-  assert.equal((render.match(/ipLive/g) ?? []).length, 4, "ipLive dipakai di luar Mgmt IP");
+  // 8 = definisi + 3 di baris Mgmt IP + 2 plumbing prop di OnuServiceCard
+  // (destructure + tipe) + 2 di komposisi halaman (`ipLive={ipLive}`).
+  assert.equal((render.match(/ipLive/g) ?? []).length, 8, "ipLive dipakai di luar Mgmt IP");
   // d.ip_address muncul 1x: fallback definisi ipLive. Guard useEffect memakai
   // `onu.data?.ip_address` (bukan `d.ip_address`) supaya sumber tampilan tetap lewat ipLive.
   assert.equal((render.match(/d\.ip_address/g) ?? []).length, 1, "sumber IP harus lewat ipLive");
@@ -303,7 +324,9 @@ check("chip IP terpisah: Setup WAN pakai wanIpLive, Mgmt IP tetap ipLive", () =>
   // Satu POST refresh mengisi dua kolom: guard memicu bila SALAH SATU masih kosong.
   assert.ok(page.includes("!onu.data?.ip_address || !onu.data?.wan_ip_address"),
             "guard refresh hanya salah satu kolom");
-  assert.equal((render.match(/wanIpLive/g) ?? []).length, 4,
+  // 8 = definisi + komentar + 2 di baris Setup WAN + 2 plumbing prop di
+  // OnuServiceCard (destructure + tipe) + 2 di komposisi (`wanIpLive={wanIpLive}`).
+  assert.equal((render.match(/wanIpLive/g) ?? []).length, 8,
                "wanIpLive hanya definisi + komentar + baris Setup WAN");
   assert.equal((render.match(/d\.wan_ip_address/g) ?? []).length, 1,
                "sumber IP WAN harus lewat wanIpLive");

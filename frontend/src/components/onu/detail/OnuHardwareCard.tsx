@@ -1,0 +1,229 @@
+/** Kartu perangkat keras Detail ONU (Tahap 2A): `OnuHardwareRearPanel`
+ *  (panel port fisik), section `Port Ethernet`, section `WiFi (WLAN)`,
+ *  dan section `Layanan Tambahan` (VoIP/IPTV/CATV).
+ *
+ *  Dipindah verbatim dari `pages/OnuDetail.tsx`, kecuali penurunan props panel
+ *  port yang kini terpusat di `OnuHardwareRearPanel` (lihat komentarnya).
+ *
+ *  MISMATCH-04 (hasil periksa Tahap 2A): panel ini SUDAH dinamis terhadap data
+ *  yang tersedia dari API yang dipakai halaman ini, tanpa endpoint/field baru:
+ *  jumlah jack LAN dari katalog ONU Types (`GET /api/onu-types`,
+ *  `eth_ports`), warna tiap jack dari `port_configs.eth` di respons detail
+ *  ONU (konfigurasi terakhir ditulis Nexfiber, `enabled` per port), dan lampu
+ *  PON dari status ONU (`online`). Yang tetap TIDAK BISA dinamis dari API yang
+ *  ada: (1) ikon Reset dan Power hanya dekorasi statis, tidak ada field
+ *  perangkat untuk keduanya; (2) jumlah port telepon (`voip_ports`) hanya
+ *  terbaca di `aria-label`, jack telepon tidak digambar (keputusan desain
+ *  tercatat di `OnuRearPanel.tsx`); (3) WiFi sengaja tidak digambar di panel
+ *  (DESIGN.md §15.4), statusnya tetap di tabel WiFi; (4) `ethEnabled` BUKAN
+ *  baca live perangkat, jadi port yang belum pernah ditulis Nexfiber tampil
+ *  netral ("belum diketahui"), bukan nonaktif; (5) PON selalu 1, tidak ada
+ *  field jumlah PON di katalog/API; (6) tidak ada data live (link speed,
+ *  duplex) per port di API. Tidak ada data yang dikarang untuk menutup celah ini.
+ */
+import { OnuRearPanel } from "../OnuRearPanel";
+import type { OnuModalState } from "../modals/OnuActionModals";
+import type { OnuType } from "../../../lib/api";
+import { ConfigureLink, DRow, Section } from "./shared";
+import type { DetailWithVlans } from "./shared";
+
+/** Label mode port Ethernet (dipakai tabel desktop + kartu mobile). */
+const ETH_MODE_LABEL: Record<string, string> = {
+  lan: "LAN", access: "Access", hybrid: "Hybrid", trunk: "Trunk", transparent: "Transparent",
+};
+
+/** Panel port fisik: satu-satunya tempat penurunan `specs` + `port_configs`
+ *  menjadi props `OnuRearPanel` (jumlah LAN, status aktif tiap jack, lampu PON).
+ *  Tidak dirender bila katalog tidak mengenal tipe ONU ini, supaya tidak ada
+ *  port karangan yang digambar. */
+export function OnuHardwareRearPanel(
+  { specs, portConfigs, online }:
+  {
+    specs: OnuType | undefined;
+    portConfigs: DetailWithVlans["port_configs"];
+    online: boolean;
+  },
+) {
+  const ethEnabled = specs
+    ? Array.from({ length: specs.eth_ports }, (_, i) =>
+        portConfigs?.eth?.[String(i + 1)]?.enabled ?? null)
+    : [];
+  return specs && (specs.eth_ports > 0 || specs.voip_ports > 0) ? (
+    <OnuRearPanel
+      ethPorts={specs.eth_ports} voipPorts={specs.voip_ports}
+      ethEnabled={ethEnabled} online={online} />
+  ) : null;
+}
+
+
+export function OnuHardwareCard(
+  { d, specs, onAction }:
+  {
+    d: DetailWithVlans; specs: OnuType | undefined;
+    onAction: (state: OnuModalState) => void;
+  },
+) {
+  return (
+    <>
+        <Section label="Port Ethernet" note={specs ? specs.name : undefined} card id="port">
+        {specs && specs.eth_ports > 0 ? (
+          <>
+            <div className="mb-2 hidden overflow-x-auto md:block">
+              <table className="tbl tbl--fixed tbl--roomy">
+                <thead>
+                  <tr>
+                    <th className="w-[30%]">Port</th>
+                    <th className="w-[30%]">Status</th>
+                    <th className="w-[20%]">Mode</th>
+                    <th className="w-[20%] text-center">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Array.from({ length: specs.eth_ports }, (_, i) => {
+                    const cfg = d.port_configs?.eth?.[String(i + 1)];
+                    return (
+                    <tr key={i}>
+                      <td>
+                        <span className="block font-semibold text-ink">LAN {i + 1}</span>
+                        <span className="block font-mono-num text-xs text-faint">eth_0/{i + 1}</span>
+                      </td>
+                      <td className="text-muted">{cfg ? (cfg.enabled ? "Aktif" : "Nonaktif") : "—"}</td>
+                      <td className="text-muted">{cfg?.mode ? ETH_MODE_LABEL[cfg.mode] ?? cfg.mode : "—"}</td>
+                      <td className="text-center">
+                        <ConfigureLink label={`Konfigurasi eth_0/${i + 1}`}
+                                       onClick={() => onAction({ kind: "eth-port", port: i + 1 })} />
+                      </td>
+                    </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="grid min-w-0 gap-2 md:hidden">
+              {Array.from({ length: specs.eth_ports }, (_, i) => {
+                const cfg = d.port_configs?.eth?.[String(i + 1)];
+                return (
+                <article key={i} className="min-w-0 rounded-lg bg-sunken/20 px-3 py-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <div className="min-w-0 grow">
+                      <p className="font-semibold text-ink">LAN {i + 1}</p>
+                      <p className="truncate font-mono-num text-xs text-muted">eth_0/{i + 1}</p>
+                    </div>
+                    <ConfigureLink label={`Konfigurasi eth_0/${i + 1}`}
+                                   onClick={() => onAction({ kind: "eth-port", port: i + 1 })} />
+                  </div>
+                  <div className="mt-1 grid grid-cols-2 gap-2 text-xs">
+                    <p><span className="text-muted">Status</span><br />{cfg ? (cfg.enabled ? "Aktif" : "Nonaktif") : "—"}</p>
+                    <p><span className="text-muted">Mode</span><br />{cfg?.mode ? ETH_MODE_LABEL[cfg.mode] ?? cfg.mode : "—"}</p>
+                  </div>
+                </article>
+                );
+              })}
+            </div>
+            <span className="inline-block rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs text-muted">
+              {d.port_configs?.eth && Object.keys(d.port_configs.eth).length > 0 ? "Terakhir ditulis Nexfiber" : "Belum dibaca dari OLT"}
+            </span>
+          </>
+        ) : (
+          <span className="text-muted">
+            {specs ? "Tidak ada port Ethernet" : "Tipe ONU belum terdaftar di ONU Types."}
+          </span>
+        )}
+      </Section>
+      <Section label="WiFi (WLAN)" note={specs ? `${specs.wifi_ssids} SSID` : undefined} card id="wifi">
+        {specs && specs.wifi_ssids > 0 ? (
+          <>
+            <div className="mb-2 hidden overflow-x-auto md:block">
+              <table className="tbl tbl--fixed tbl--roomy">
+                <thead>
+                  <tr>
+                    <th className="w-[40%]">Radio</th>
+                    <th className="w-[40%]">Status</th>
+                    <th className="w-[20%] text-center">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Array.from({ length: specs.wifi_ssids }, (_, i) => {
+                    const cfg = d.port_configs?.wifi?.[String(i + 1)];
+                    return (
+                    <tr key={i}>
+                      <td>
+                        <span className="block font-semibold text-ink">SSID {i + 1}</span>
+                        <span className="block font-mono-num text-xs text-faint">wifi_0/{i + 1}</span>
+                      </td>
+                      <td className="text-muted">{cfg ? (cfg.enabled ? "Aktif" : "Nonaktif") + (cfg.ssid ? ` · ${cfg.ssid}` : "") : "—"}</td>
+                      <td className="text-center">
+                        <ConfigureLink label={`Konfigurasi wifi_0/${i + 1}`}
+                                       onClick={() => onAction({ kind: "wifi-port", port: i + 1 })} />
+                      </td>
+                    </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="grid min-w-0 gap-2 md:hidden">
+              {Array.from({ length: specs.wifi_ssids }, (_, i) => {
+                const cfg = d.port_configs?.wifi?.[String(i + 1)];
+                return (
+                <article key={i} className="min-w-0 rounded-lg bg-sunken/20 px-3 py-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <div className="min-w-0 grow">
+                      <p className="font-semibold text-ink">SSID {i + 1}</p>
+                      <p className="truncate font-mono-num text-xs text-muted">wifi_0/{i + 1}</p>
+                    </div>
+                    <ConfigureLink label={`Konfigurasi wifi_0/${i + 1}`}
+                                   onClick={() => onAction({ kind: "wifi-port", port: i + 1 })} />
+                  </div>
+                  <p className="mt-1 text-xs"><span className="text-muted">Status</span><br />{cfg ? (cfg.enabled ? "Aktif" : "Nonaktif") + (cfg.ssid ? ` · ${cfg.ssid}` : "") : "—"}</p>
+                </article>
+                );
+              })}
+            </div>
+            <span className="inline-block rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs text-muted">
+              {d.port_configs?.wifi && Object.keys(d.port_configs.wifi).length > 0 ? "Terakhir ditulis Nexfiber" : "Perlu TR-069"}
+            </span>
+          </>
+        ) : (
+          <span className="text-muted">
+            {specs ? "Tidak ada SSID WiFi" : "Tipe ONU belum terdaftar di ONU Types."}
+          </span>
+        )}
+        </Section>    </>
+  );
+}
+
+export function OnuExtraServicesCard(
+  { specs, onAction }:
+  {
+    specs: OnuType | undefined;
+    onAction: (state: OnuModalState) => void;
+  },
+) {
+  return (
+      <Section label="Layanan Tambahan" card id="layanan">
+        <div className="flex flex-col">
+          <DRow label="Layanan VoIP" value={
+            specs
+              ? (specs.voip_ports > 0
+                  ? `${specs.voip_ports} port`
+                  : <span className="text-faint italic">Tidak didukung tipe ONU</span>)
+              : <span className="text-faint">Tipe ONU belum terdaftar</span>
+          } onEdit={specs && specs.voip_ports > 0
+            ? () => onAction({ kind: "voip-enable", port: 1 })
+            : undefined} />
+          <DRow label="IPTV" value={
+            <span className="inline-flex items-center rounded border border-line bg-sunken px-2 py-0.5 text-xs font-medium text-muted">
+              Segera
+            </span>
+          } onEdit={() => onAction({ kind: "iptv" })} />
+          <DRow label="CATV" value={
+            specs?.catv
+              ? <span className="text-up">Didukung</span>
+              : specs
+                ? <span className="text-faint italic">Tidak didukung tipe ONU</span>
+                : <span className="text-faint">Tipe ONU belum terdaftar</span>
+          } />
+        </div>
+      </Section>  );
+}

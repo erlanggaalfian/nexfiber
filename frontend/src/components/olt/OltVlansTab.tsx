@@ -1,0 +1,338 @@
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useForm } from "react-hook-form";
+import * as z from "zod";
+import {
+  Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, input,
+} from "../crud";
+import { Button } from "../ui/button";
+import { api, qs, type Vlan } from "../../lib/api";
+import { DONE, useJob } from "../../lib/jobs";
+import { TabHead } from "./TabHead";
+
+const VLAN_TYPES = ["internet", "management", "voip", "iptv", "other"] as const;
+const TAG_ACTIONS = ["tag", "transparent", "translate"] as const;
+
+type VlanForm = z.infer<typeof vlanSchema>;
+const vlanNum = (min: number, max: number, label: string) =>
+  z.string().refine(
+    (v) => v === "" || (/^\d+$/.test(v) && Number(v) >= min && Number(v) <= max),
+    `${label} harus ${min}-${max}`,
+  );
+const vlanSchema = z.object({
+  vlan_id: z.string().refine(
+    (v) => /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 4094, "Angka 1-4094"),
+  name: z.string().min(1).max(100),
+  type: z.enum(VLAN_TYPES),
+  description: z.string().max(255),
+  gemport: z.string().refine(
+    (v) => v === "" || (/^\d+$/.test(v) && Number(v) >= 1), "GEM port harus >= 1"),
+  tag_action: z.enum(TAG_ACTIONS),
+  user_vlan: vlanNum(1, 4094, "User VLAN"),
+});
+
+function VlanDrawer({ oltId, edit, onClose }: { oltId: number; edit: Vlan | null; onClose: () => void }) {
+  const qc = useQueryClient();
+  const { register, handleSubmit, formState } = useForm<VlanForm>({
+    resolver: zodResolver(vlanSchema),
+    defaultValues: {
+      vlan_id: edit ? String(edit.vlan_id) : "",
+      name: edit?.name ?? "",
+      type: (edit?.type ?? "internet") as VlanForm["type"],
+      description: edit?.description ?? "",
+      gemport: edit?.gemport ? String(edit.gemport) : "",
+      tag_action: (edit?.tag_action ?? "tag") as VlanForm["tag_action"],
+      user_vlan: edit?.user_vlan ? String(edit.user_vlan) : "",
+    },
+  });
+
+  // Buat VLAN OLT mengembalikan job_id (VlanCreated) — sebelumnya dibuang
+  // karena respons diketik sebagai Vlan, jadi drawer menutup dan tabel
+  // di-refresh padahal perangkat belum tentu membuat VLAN. Sekarang drawer
+  // tetap terbuka dengan JobTrace sampai job selesai; hanya job sukses yang
+  // menutup drawer. Edit (PATCH, tanpa job) dan VLAN global (job_id null)
+  // tetap menutup langsung seperti dulu.
+  const [jobId, setJobId] = useState<number | null>(null);
+  const save = useMutation({
+    mutationFn: (f: VlanForm) => {
+      const common = {
+        name: f.name, type: f.type, description: f.description || null,
+        gemport: f.gemport ? Number(f.gemport) : null, tag_action: f.tag_action,
+        user_vlan: f.user_vlan ? Number(f.user_vlan) : null,
+      };
+      // vlan_id tidak bisa diubah: itu identitas objek di perangkat (backend menolaknya).
+      return edit
+        ? api<Vlan>(`/api/vlans/${edit.id}`, { method: "PATCH", json: common })
+        : api<Vlan & { job_id: number | null }>("/api/vlans", {
+            method: "POST",
+            json: { ...common, olt_id: oltId, vlan_id: Number(f.vlan_id) },
+          });
+    },
+    onSuccess: (r) => {
+      // Cabang edit mengembalikan Vlan tanpa job_id; TS tidak bisa menyempitkan
+      // union lewat `in` di sini, jadi baca lewat cast eksplisit.
+      const jid = (r as Vlan & { job_id?: number | null }).job_id;
+      if (!edit && jid !== undefined && jid !== null) {
+        setJobId(jid);
+      } else {
+        qc.invalidateQueries({ queryKey: ["olts", oltId, "vlans"] });
+        onClose();
+      }
+    },
+  });
+  const job = useJob(jobId);
+  useEffect(() => {
+    if (jobId !== null && job.data && DONE.has(job.data.status)) {
+      qc.invalidateQueries({ queryKey: ["olts", oltId, "vlans"] });
+      if (job.data.status === "success") onClose();
+    }
+  }, [job.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <Drawer
+      title={edit ? `Edit VLAN ${edit.vlan_id}` : "Tambah VLAN"}
+      onClose={onClose}
+      onSubmit={handleSubmit((f) => save.mutate(f))}
+      busy={save.isPending || jobId !== null}
+      error={save.error?.message}
+    >
+      <Field label="Nomor VLAN (1-4094)" error={formState.errors.vlan_id?.message}>
+        <input className={input} {...register("vlan_id")} disabled={!!edit} inputMode="numeric" />
+      </Field>
+      <Field label="Nama" error={formState.errors.name?.message}>
+        <input className={input} {...register("name")} />
+      </Field>
+      <Field label="Tipe">
+        <select className={input} {...register("type")}>
+          {VLAN_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+        </select>
+      </Field>
+      <Field label="Tag action">
+        <select className={input} {...register("tag_action")}>
+          {TAG_ACTIONS.map((t) => <option key={t} value={t}>{t}</option>)}
+        </select>
+      </Field>
+      <Field label="GEM port (opsional)" error={formState.errors.gemport?.message}>
+        <input className={input} {...register("gemport")} inputMode="numeric" />
+      </Field>
+      <Field label="User VLAN (opsional)" error={formState.errors.user_vlan?.message}>
+        <input className={input} {...register("user_vlan")} inputMode="numeric" />
+      </Field>
+      <Field label="Deskripsi" error={formState.errors.description?.message}>
+        <input className={input} {...register("description")} />
+      </Field>
+      {edit && (
+        <p className="text-xs text-muted">
+          Deskripsi, GEM port, tag action, dan user VLAN hanya tersimpan di database, dan tipe VLAN yang masih dirujuk tidak bisa diubah sebelum rujukannya dilepas.
+        </p>
+      )}
+      {!edit && (
+        <p className="text-xs text-muted">
+          Menyimpan mengantre job pembuatan VLAN di OLT, dan VLAN baru tampil tidak aktif sampai job sukses di perangkat.
+        </p>
+      )}
+      <JobTrace jobId={jobId} />
+    </Drawer>
+  );
+}
+
+/** Tagged/untagged per port uplink. Simpan = job push ke OLT, bukan panggilan langsung. */
+function PortsDrawer({ oltId, vlan, ports, onClose }: {
+  oltId: number; vlan: Vlan; ports: string[]; onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const [value, setValue] = useState<Record<string, string>>(() => ({ ...vlan.uplink_ports }));
+  const [jobId, setJobId] = useState<number | null>(null);
+  // Port yang tersimpan di DB tapi tidak ada di daftar sinkron tetap dirender:
+  // kalau tidak, penugasan lama tidak terlihat dan tidak bisa diubah.
+  const allPorts = [...new Set([...ports, ...Object.keys(vlan.uplink_ports ?? {})])];
+  const removed = Object.keys(vlan.uplink_ports ?? {})
+    .filter((p) => (value[p] ?? "") === "");
+  const save = useMutation({
+    mutationFn: () => {
+      const picked = Object.fromEntries(Object.entries(value).filter(([, v]) => v !== ""));
+      return api<{ job_id: number }>(`/api/vlans/${vlan.id}/ports`, {
+        method: "PUT", json: { ports: picked },
+      });
+    },
+    // Drawer dibiarkan terbuka supaya jejak CLI job-nya terbaca di tempat.
+    // Tabel baru di-refresh saat job SELESAI, bukan saat antrean dibuat — kalau
+    // tidak, tabel menampilkan konfigurasi yang belum tentu sampai ke perangkat.
+    onSuccess: (r) => setJobId(r.job_id),
+  });
+  const job = useJob(jobId);
+  useEffect(() => {
+    if (jobId !== null && job.data && DONE.has(job.data.status)) {
+      qc.invalidateQueries({ queryKey: ["olts", oltId, "vlans"] });
+    }
+  }, [job.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <Drawer
+      title={`Port uplink VLAN ${vlan.vlan_id}`}
+      onClose={onClose}
+      onSubmit={() => save.mutate()}
+      busy={save.isPending}
+      error={save.error?.message}
+    >
+      {allPorts.length === 0 ? (
+        <p className="text-muted">
+          Daftar port uplink belum tersinkron. Jalankan Refresh di tab Monitoring dulu.
+        </p>
+      ) : (
+        allPorts.map((port) => (
+          <Field key={port} label={ports.includes(port) ? port : `${port} (tersimpan)`}>
+            <select
+              className={input}
+              value={value[port] ?? ""}
+              onChange={(e) => setValue((v) => ({ ...v, [port]: e.target.value }))}
+            >
+              <option value="">Tidak dikonfigurasi</option>
+              <option value="tagged">Tagged</option>
+              <option value="untagged">Untagged</option>
+            </select>
+          </Field>
+        ))
+      )}
+      {removed.length > 0 && (
+        <p className="text-xs text-down">
+          Port {removed.join(", ")} yang diubah ke "Tidak dikonfigurasi" tidak akan
+          dihapus dari perangkat pada versi ini (driver belum mendukung perintah
+          hapus); nilai tersimpannya dipertahankan.
+        </p>
+      )}
+      <p className="text-xs text-muted">
+        Menyimpan mengantre job push ke OLT. Untagged otomatis mengubah port ke mode hybrid.
+      </p>
+      <JobTrace jobId={jobId} />
+    </Drawer>
+  );
+}
+
+/** Tab VLANs Detail OLT: tabel VLAN + drawer tambah/edit + drawer port uplink. */
+export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts: string[] }) {
+  const qc = useQueryClient();
+  const [edit, setEdit] = useState<Vlan | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [ports, setPorts] = useState<Vlan | null>(null);
+  const [remove, setRemove] = useState<Vlan | null>(null);
+  const [delJob, setDelJob] = useState<number | null>(null);
+
+  const q = useQuery({
+    queryKey: ["olts", oltId, "vlans"],
+    queryFn: () => api<Vlan[]>(`/api/vlans${qs({ olt_id: oltId })}`),
+  });
+
+  const del = useMutation({
+    mutationFn: (v: Vlan) => api<{ job_id: number | null }>(`/api/vlans/${v.id}`, { method: "DELETE" }),
+    onSuccess: (r) => {
+      // VLAN global dihapus langsung tanpa job: tutup dialog dan refresh.
+      // VLAN OLT: dialog dibiarkan terbuka sampai job selesai (lihat effect di
+      // bawah); tabel TIDAK di-refresh saat antrean dibuat, supaya baris tidak
+      // hilang seolah perangkat sudah menghapus VLAN.
+      if (r.job_id === null) {
+        setRemove(null);
+        qc.invalidateQueries({ queryKey: ["olts", oltId, "vlans"] });
+      } else {
+        setDelJob(r.job_id);
+      }
+    },
+  });
+  const delJobData = useJob(delJob);
+  useEffect(() => {
+    if (delJob !== null && delJobData.data && DONE.has(delJobData.data.status)) {
+      qc.invalidateQueries({ queryKey: ["olts", oltId, "vlans"] });
+      if (delJobData.data.status === "success") setRemove(null);
+    }
+  }, [delJobData.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const uplinkEntries = (v: Vlan) => Object.entries(v.uplink_ports ?? {});
+  const portCountLabel = (v: Vlan) => {
+    const n = uplinkEntries(v).length;
+    return n === 0 ? "—" : `${n} port uplink`;
+  };
+  // Pola error "penyebab + tindakan" (DESIGN §8, Tahap 5): TableCard bersama hanya
+  // merender `query.error.message`, jadi pesannya dipetakan di sini supaya penyebab
+  // dari backend tetap terbaca beserta tindakannya; tombol Coba lagi dipertahankan.
+  const vlanQuery = {
+    ...q,
+    error: q.error
+      ? new Error(`Gagal memuat VLAN: ${q.error.message}. Periksa koneksi ke OLT lalu coba lagi.`)
+      : null,
+  };
+
+  return (
+    <>
+      <TabHead title="VLAN" action={
+        <Button variant="fiber" onClick={() => setAdding(true)}>Tambah VLAN</Button>
+      } />
+      <TableCard
+        query={vlanQuery}
+        columns={["VLAN", "Nama", "Tipe", "Tag", "Port uplink", "Cakupan", ""]}
+        card={(v) => (
+          <MobileCard key={v.id}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate font-medium">{v.name}</span>
+              <span className="shrink-0 font-mono-num text-xs text-muted">VLAN {v.vlan_id}</span>
+            </div>
+            <p className="truncate font-mono-num text-xs text-muted">
+              {v.type} · {v.tag_action} · {v.olt_id === null ? "Global" : "OLT"} · {portCountLabel(v)}
+            </p>
+            <div className="mt-1 flex flex-wrap gap-2">
+              <Button size="sm" variant="quiet" disabled={v.olt_id === null} onClick={() => setPorts(v)}>Port</Button>
+              <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Edit</Button>
+              <Button size="sm" variant="quiet" onClick={() => setRemove(v)}>Hapus</Button>
+            </div>
+          </MobileCard>
+        )}
+        empty="Belum ada VLAN untuk OLT ini."
+        loadingText="Memuat VLAN ..."
+        row={(v) => (
+          <tr key={v.id}>
+            <td className="text-right font-mono-num">{v.vlan_id}</td>
+            <td className="font-semibold">{v.name}</td>
+            <td>{v.type}</td>
+            <td>{v.tag_action}</td>
+            <td className="font-mono-num text-xs">
+              {uplinkEntries(v).length === 0 ? "—" : uplinkEntries(v).map(([p, m]) => (
+                <span key={p} className="mr-2 whitespace-nowrap">
+                  {p}: {m === "tagged" ? "Tagged" : "Untagged"}
+                </span>
+              ))}
+            </td>
+            <td>{v.olt_id === null ? "Global" : "OLT"}</td>
+            <td className="text-right whitespace-nowrap">
+              <Button size="sm" variant="quiet" disabled={v.olt_id === null}
+                      title={v.olt_id === null ? "VLAN global tidak punya port uplink" : undefined}
+                      onClick={() => setPorts(v)}>Port</Button>
+              <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Edit</Button>
+              <Button size="sm" variant="quiet" onClick={() => setRemove(v)}>Hapus</Button>
+            </td>
+          </tr>
+        )}
+      />
+      {(adding || edit) && (
+        <VlanDrawer oltId={oltId} edit={edit} onClose={() => { setAdding(false); setEdit(null); }} />
+      )}
+      {ports && (
+        <PortsDrawer oltId={oltId} vlan={ports} ports={uplinkPorts} onClose={() => setPorts(null)} />
+      )}
+      {remove && (
+        <Confirm
+          title={`Hapus VLAN ${remove.vlan_id}?`}
+          body={remove.olt_id === null
+            ? "VLAN global akan dihapus langsung (tanpa job) dan berdampak ke semua OLT. ONU yang masih memakainya akan kehilangan layanan."
+            : "VLAN akan dihapus dari OLT lewat job. ONU yang masih memakainya akan kehilangan layanan."}
+          action="Hapus"
+          busy={del.isPending}
+          error={del.error?.message}
+          onConfirm={() => del.mutate(remove)}
+          onClose={() => { setRemove(null); setDelJob(null); }}
+        >
+          <JobTrace jobId={delJob} />
+        </Confirm>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,131 @@
+/** Drawer tambah/edit preset ONU (dipindah utuh dari pages/settings/Splitters.tsx,
+ *  Tahap 2C — tanpa perubahan perilaku/tampilan).
+ *  Tidak ada halaman preset khusus di router (main.tsx di luar cakupan area
+ *  ini), jadi manajemen preset tinggal di tab ketiga halaman ini — preset
+ *  terikat zone/splitter, jadi ini tempatnya yang paling masuk akal tanpa
+ *  menambah route baru. */
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useForm } from "react-hook-form";
+import * as z from "zod";
+import { Drawer, Field, input } from "../../crud";
+import {
+  api, type OnuPreset, type OnuType, type Splitter, type Zone,
+} from "../../../lib/api";
+import { shouldAutoFocus } from "../../../lib/desktopFocus";
+
+const presetSchema = z.object({
+  name: z.string().min(1, "Wajib diisi").max(100),
+  onu_type_id: z.string().min(1, "Pilih tipe ONU"),
+  vlan: z.string().refine(
+    (v) => v === "" || (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 4094),
+    "VLAN harus 1-4094"),
+  download_profile: z.string().max(50),
+  upload_profile: z.string().max(50),
+  onu_mode: z.enum(["routing", "bridging"]),
+  wan_mode: z.enum(["webpage", "dhcp", "static", "pppoe"]),
+  zone_id: z.string(),
+  splitter_id: z.string(),
+});
+type PresetForm = z.infer<typeof presetSchema>;
+
+export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
+  edit: OnuPreset | null; zones: Zone[]; splitters: Splitter[]; types: OnuType[];
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const { register, handleSubmit, formState } = useForm<PresetForm>({
+    resolver: zodResolver(presetSchema),
+    defaultValues: {
+      name: edit?.name ?? "",
+      onu_type_id: edit?.onu_type_id ? String(edit.onu_type_id) : "",
+      vlan: edit?.vlan ? String(edit.vlan) : "",
+      download_profile: edit?.download_profile ?? "",
+      upload_profile: edit?.upload_profile ?? "",
+      onu_mode: (edit?.onu_mode ?? "routing") as PresetForm["onu_mode"],
+      wan_mode: (edit?.wan_mode ?? "dhcp") as PresetForm["wan_mode"],
+      zone_id: edit?.zone_id ? String(edit.zone_id) : "",
+      splitter_id: edit?.splitter_id ? String(edit.splitter_id) : "",
+    },
+  });
+  const save = useMutation({
+    mutationFn: (f: PresetForm) => {
+      const body = {
+        name: f.name, onu_type_id: Number(f.onu_type_id),
+        vlan: f.vlan ? Number(f.vlan) : null,
+        download_profile: f.download_profile || null,
+        upload_profile: f.upload_profile || null,
+        onu_mode: f.onu_mode, wan_mode: f.wan_mode,
+        zone_id: f.zone_id ? Number(f.zone_id) : null,
+        splitter_id: f.splitter_id ? Number(f.splitter_id) : null,
+      };
+      return edit
+        ? api<OnuPreset>(`/api/onu-presets/${edit.id}`, { method: "PATCH", json: body })
+        : api<OnuPreset>("/api/onu-presets", { method: "POST", json: body });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["onu-presets"] });
+      onClose();
+    },
+  });
+  return (
+    <Drawer
+      title={edit ? `Edit ${edit.name}` : "Tambah preset"}
+      onClose={onClose}
+      dirty={formState.isDirty}
+      onSubmit={handleSubmit((f) => save.mutate(f))}
+      busy={save.isPending}
+      error={save.error?.message}
+    >
+      <Field label="Nama" error={formState.errors.name?.message}>
+        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
+      </Field>
+      <Field label="Tipe ONU" error={formState.errors.onu_type_id?.message}>
+        <select className={input} {...register("onu_type_id")}>
+          <option value="">Pilih tipe</option>
+          {types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </select>
+      </Field>
+      <Field label="VLAN (opsional)" error={formState.errors.vlan?.message}>
+        <input className={`${input} font-mono-num`} inputMode="numeric" {...register("vlan")} />
+      </Field>
+      <Field label="Profile download (opsional)">
+        <input className={input} autoComplete="off" {...register("download_profile")} />
+      </Field>
+      <Field label="Profile upload (opsional)">
+        <input className={input} autoComplete="off" {...register("upload_profile")} />
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Mode ONU">
+          <select className={input} {...register("onu_mode")}>
+            <option value="routing">Routing</option>
+            <option value="bridging">Bridging</option>
+          </select>
+        </Field>
+        <Field label="Mode WAN">
+          <select className={input} {...register("wan_mode")}>
+            <option value="webpage">Melalui halaman web ONU</option>
+            <option value="dhcp">DHCP</option>
+            <option value="static">Static IP</option>
+            <option value="pppoe">PPPoE</option>
+          </select>
+        </Field>
+        <Field label="Zone (opsional)">
+          <select className={input} {...register("zone_id")}>
+            <option value="">Tanpa zone</option>
+            {zones.map((zn) => <option key={zn.id} value={zn.id}>{zn.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Splitter (opsional)">
+          <select className={input} {...register("splitter_id")}>
+            <option value="">Tanpa splitter</option>
+            {splitters.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        </Field>
+      </div>
+      <p className="text-xs text-muted">
+        Splitter harus berada di zone yang dipilih, backend menolak pasangan yang tidak cocok.
+      </p>
+    </Drawer>
+  );
+}
