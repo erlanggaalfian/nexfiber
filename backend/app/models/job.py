@@ -28,6 +28,7 @@ JobType = Enum(
     "sync_unconfigured",
     "sample_onu_traffic",
     "backup_olt_config",
+    "save_olt_config",
     "apply_speed_profile",
     "create_vlan",
     "delete_vlan",
@@ -77,6 +78,8 @@ class Job(TimestampMixin, Base):
             # Postgres rejects that in an index predicate — so list the sync_* values explicitly.
             # Diperluas (area 5): backup_olt_config, sync_speed_profiles, dan
             # test_connection adalah operasi satu-OLT yang tidak boleh menumpuk.
+            # save_olt_config (2026-12-01) masuk daftar yang sama: satu `write`
+            # per OLT pada satu waktu, jadwal per jam tidak menumpuk.
             # TIDAK mencakup create/delete_vlan, set_vlan_ports, set_port_config,
             # push_speed_profile: payload-nya berbeda-beda per job dan antrean
             # berurutan lewat CLI lock sudah cukup; unique per-OLT akan menolak
@@ -85,7 +88,7 @@ class Job(TimestampMixin, Base):
                 "status IN ('pending','running') "
                 "AND job_type IN ('sync_onu_status','sync_onu_optical','sync_unconfigured',"
                 "'sync_olt_metrics','sample_onu_traffic','backup_olt_config',"
-                "'sync_speed_profiles','test_connection')"
+                "'sync_speed_profiles','test_connection','save_olt_config')"
             ),
         ),
     )

@@ -89,6 +89,14 @@ class OltDriver(ABC):
     async def backup_config(self) -> str: ...
 
     @abstractmethod
+    async def save_config(self) -> DriverResult:
+        """Simpan running-config ke startup-config di perangkat (`write`).
+
+        Sukses hanya bila perangkat benar-benar menyelesaikan penyimpanan
+        (tanda selesai perangkat terbaca), bukan sekadar perintah terkirim.
+        """
+
+    @abstractmethod
     async def list_pon_ports(self) -> list[PonPortInfo]: ...
 
     async def fetch_pon_oper_states(self) -> dict[tuple[int, int], str]:

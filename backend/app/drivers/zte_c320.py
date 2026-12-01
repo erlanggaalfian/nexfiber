@@ -285,6 +285,70 @@ class ZteC320Driver(OltDriver):
                                  message="OLT rejected command")
         return DriverResult(success=True, raw_command=command, raw_output=output)
 
+    async def _run_write(self, cli) -> tuple[str, str | None]:
+        """Jalankan `write` (simpan running-config ke startup) dan TUNGGU selesai.
+
+        Mengembalikan (output, jenis_gagal|None): None = tersimpan, "konfirmasi" =
+        perangkat menunggu konfirmasi (dijawab "n", kebijakan yang sama dengan
+        perintah lain), "ditolak" = output error perangkat, "tidak_selesai" =
+        tanda selesai tidak muncul / sesi putus / timeout.
+
+        Sukses HANYA bila output memuat tanda selesai perangkat
+        "Writing configuration into flash....[OK]" (terbukti di OLT produksi
+        2026-12-01: prompt kembali ~7 dtk sesudah `write`). Cara lama
+        (send_command_timing lalu sesi ditutup) MENGABORT write di tengah:
+        output berhenti di "Collecting configuration into memory..." dan
+        startup-config tidak berubah (dibuktikan probe marker VLAN 4094
+        2026-12-01) — jadi pembacaan di sini menunggu prompt kembali
+        (transport.show), bukan jeda tetap.
+        """
+        show = getattr(cli, "show", None)
+        try:
+            if show is not None:
+                out = await show("write", read_timeout=90)
+            else:
+                out = await cli.send_command("write")
+        except Exception:
+            # Prompt konfirmasi membuat pembacaan menunggu prompt perangkat
+            # sampai timeout; sesi yang putus di tengah write juga mendarat
+            # di sini. Jawab "n" sebisanya supaya tidak ada perintah yang
+            # menggantung menunggu jawaban.
+            try:
+                await cli.send_command("n")
+            except Exception:
+                pass
+            return "", "tidak_selesai"
+        if has_confirmation_prompt(out):
+            try:
+                out += "\n" + await cli.send_command("n")
+            except Exception:
+                pass
+            return out, "konfirmasi"
+        if is_error_output(out, ZTE_ERROR_PATTERNS):
+            return out, "ditolak"
+        if "[OK]" not in out:
+            return out, "tidak_selesai"
+        return out, None
+
+    async def save_config(self) -> DriverResult:
+        """Simpan running-config ke startup-config (`write` mode privileged).
+
+        Dipakai job terjadwal per jam: sukses hanya bila perangkat menjawab
+        tanda selesai [OK] (lihat _run_write) — tidak pernah dilaporkan
+        tersimpan padahal belum.
+        """
+        async with self._open_cli() as cli:
+            out, fail = await self._run_write(cli)
+        messages = {
+            "konfirmasi": "'write' menunggu konfirmasi; dibatalkan — "
+                          "konfigurasi belum tersimpan ke startup",
+            "ditolak": "'write' ditolak OLT — konfigurasi belum tersimpan ke startup",
+            "tidak_selesai": "'write' tidak selesai ([OK] tidak muncul) — "
+                             "konfigurasi belum tersimpan ke startup",
+        }
+        return DriverResult(success=fail is None, raw_command="write",
+                            raw_output=out, message=messages.get(fail, ""))
+
     async def _send_config(self, cli, commands: list[str], *, persist: bool = False,
                            ) -> DriverResult:
         """Kirim perintah config SATU PER SATU, berhenti pada error pertama.
@@ -296,12 +360,12 @@ class ZteC320Driver(OltDriver):
         running-config dan hilang bila OLT reboot. Default False, tapi semua
         pemanggil tulis-konfigurasi (authorize/modify/delete/set_state/VLAN/
         profil/port/set_onu_vlan) kini memakai persist=True; hanya reboot yang
-        tetap False karena bukan tulis konfigurasi. Pemanggil yang mengaktifkan
-        harus sadar: `write` sendiri belum pernah dijalankan lewat
-        driver ini (hanya terbukti lewat blok referensi), jadi bila `write`
-        menunggu konfirmasi atau ditolak, hasilnya dilaporkan GAGAL dengan pesan
-        "teraplikasi tapi belum tersimpan" — perintah yang sudah terkirim TIDAK
-        di-rollback, dan retry akan mengirim ulang perintah yang idempotent.
+        tetap False karena bukan tulis konfigurasi. Langkah `write` menunggu
+        tanda selesai perangkat [OK] lewat _run_write (terbukti di OLT produksi
+        2026-12-01); bila `write` menunggu konfirmasi, ditolak, atau tidak
+        selesai, hasilnya dilaporkan GAGAL dengan pesan "teraplikasi tapi belum
+        tersimpan" — perintah yang sudah terkirim TIDAK di-rollback, dan retry
+        akan mengirim ulang perintah yang idempotent.
 
         Alasan: `send_config_set` netmiko mengirim seluruh daftar lalu mengembalikan
         satu output gabungan — perintah yang ditolak di tengah tetap diikuti perintah
@@ -369,27 +433,22 @@ class ZteC320Driver(OltDriver):
             return DriverResult(success=True, raw_command=" ; ".join(sent),
                                 raw_output="\n".join(outputs))
         # Di luar mode config (privileged) — `write` di dalam mode config akan
-        # ditolak perangkat. Prompt konfirmasi TIDAK pernah dijawab "y" diam-diam
-        # (kebijakan yang sama dengan perintah lain di atas).
-        write_out = await cli.send_command("write")
+        # ditolak perangkat. _run_write menunggu tanda selesai [OK]; prompt
+        # konfirmasi TIDAK pernah dijawab "y" diam-diam (kebijakan yang sama
+        # dengan perintah lain di atas).
+        write_out, write_fail = await self._run_write(cli)
         outputs.append(write_out)
         sent.append("write")
-        if has_confirmation_prompt(write_out):
-            try:
-                outputs.append(await cli.send_command("n"))
-            except Exception:
-                pass
+        if write_fail is not None:
+            detail = {
+                "konfirmasi": "'write' menunggu konfirmasi; dibatalkan",
+                "ditolak": "'write' ditolak OLT",
+                "tidak_selesai": "'write' tidak selesai ([OK] tidak muncul)",
+            }[write_fail]
             return DriverResult(
                 success=False, raw_command=" ; ".join(sent),
                 raw_output="\n".join(outputs),
-                message="Perintah teraplikasi, tapi 'write' menunggu konfirmasi; "
-                        "dibatalkan — konfigurasi BELUM tersimpan ke startup "
-                        "(hilang bila OLT reboot)")
-        if is_error_output(write_out, ZTE_ERROR_PATTERNS):
-            return DriverResult(
-                success=False, raw_command=" ; ".join(sent),
-                raw_output="\n".join(outputs),
-                message="Perintah teraplikasi, tapi 'write' ditolak OLT — "
+                message=f"Perintah teraplikasi, tapi {detail} — "
                         "konfigurasi BELUM tersimpan ke startup "
                         "(hilang bila OLT reboot)")
         return DriverResult(success=True, raw_command=" ; ".join(sent),

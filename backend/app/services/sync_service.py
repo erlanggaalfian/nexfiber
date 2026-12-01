@@ -10,6 +10,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import CommandRejectedError
 from app.core.security import decrypt_secret, encrypt_secret
 from app.drivers.base import OltDriver
 from app.drivers.onu_report import wan_vlan_not_management
@@ -603,3 +604,29 @@ async def backup_olt_config(
     await db.flush()
     _mark_olt_ok(olt, now)
     return {"backup_id": backup.id, "size_bytes": backup.size_bytes}
+
+
+async def save_olt_config(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict:
+    """Simpan running-config OLT ke startup-config (`write`), terjadwal per jam
+    (keputusan pemilik 2026-12-01): perubahan dari jalur mana pun — termasuk
+    aplikasi lain di luar Nexfiber — tidak hilang bila OLT reboot.
+
+    Job GAGAL bila perangkat tidak menjawab tanda selesai [OK] (driver
+    save_config): save per jam yang diam-diam tidak menyimpan lebih berbahaya
+    daripada job merah yang terlihat. Log aktivitas ditulis dan di-commit
+    SEBELUM raise: _fail worker melakukan rollback lebih dulu, jadi log yang
+    belum commit akan hilang persis pada kegagalan yang paling perlu dicatat
+    (jebakan yang sama dengan penanda test_connection).
+    """
+    result = await driver.save_config()
+    await log_activity(
+        db, action="olt.save_config", entity_type="olt", entity_id=str(olt.id),
+        success=result.success, olt_id=olt.id,
+        raw_command=result.raw_command, raw_output=result.raw_output,
+        after={"saved": result.success},
+    )
+    if not result.success:
+        await db.commit()
+        raise CommandRejectedError(result.message or "'write' gagal")
+    _mark_olt_ok(olt, datetime.now(UTC))
+    return {"saved": True}

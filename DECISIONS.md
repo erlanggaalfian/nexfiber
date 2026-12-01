@@ -264,3 +264,13 @@ pakai 1 baris = 1 pasang down+up).
 - Tidak ada job `pending`/`running` untuk ONU itu.
 
 Setiap penghapusan dicatat ke `activity_logs` (aksi `onu.delete`, aktor sistem, `after.reason` diawali `auto:`) dan dihitung di hasil job (`onus_auto_deleted`, `auto_delete_skipped` per alasan: `snapshot_tidak_utuh`, `hilang_massal`, `job_berjalan`, `belum_pernah_terlihat`).
+
+## Auto save konfigurasi OLT per jam (keputusan pemilik, 2026-12-01)
+
+Pemilik memerintahkan: "buat auto save atau write di olt nya per 1 jam". Job baru `save_olt_config` terjadwal interval 60 menit untuk tiap OLT aktif: menjalankan `write` (running-config ke startup-config) lewat sesi CLI dengan kunci CLI yang sama seperti job tulis lain. Sukses hanya bila perangkat menjawab tanda selesai `Writing configuration into flash....[OK]`; kegagalan (ditolak, menunggu konfirmasi, tidak selesai) membuat job gagal dan tercatat `olt.save_config` dengan raw_command/raw_output, bukan sukses palsu. Anti-tumpuk: partial unique per OLT + `OLT_LEVEL_SINGLE_ACTIVE`.
+
+Bukti perangkat (OLT produksi WNG, 2026-12-01): `write` selesai ~7 detik dengan `[OK]` dan prompt kembali. Probe marker VLAN 4094 membuktikan jalur persist lama RUSAK: `_send_config(persist=True)` mengirim `write` via send_command_timing lalu sesi ditutup, write terabort di tengah ("Collecting configuration into memory...") dan startup-config tidak berubah, jadi perubahan konfigurasi lewat Nexfiber sebelumnya tidak akan selamat dari reboot OLT. Perbaikan: langkah write kini menunggu prompt kembali dan menuntut `[OK]` (`_run_write`, dipakai persist dan save_config). `write` tidak pernah dijalankan job tulis mana pun di produksi sebelum tanggal ini (0 job tulis sukses tercatat), jadi kerusakan itu laten dan belum pernah mengenai pelanggan.
+
+## Nama splitter/zona dari description tampil tanpa label asal (keputusan pemilik, 2026-12-01)
+
+Pemilik memerintahkan label "dari description perangkat" dihapus dan splitter dari description (contoh WNG-01B0102 pada ONU yang `splitter_id`-nya kosong) tampil di daftar seperti di detail. Aturan tampil kini: nama master dulu; master kosong jatuh ke token hasil parse description perangkat (kontrak `zone_/odb_` aplikasi referensi), tanpa label asal, sama di daftar, detail, dan ekspor. Ini murni tampilan: `splitter_id`/`zone_id` tidak diubah, filter per master tetap mengikuti FK, dan baris master tidak dibuat dari token description (pembuatan master tetap wilayah onboarding/operator).

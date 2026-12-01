@@ -106,6 +106,11 @@ def start_scheduler() -> AsyncIOScheduler:
     add("sync_olt_metrics", "interval", minutes=15)
     add("sync_unconfigured", "interval", minutes=1)
     add("backup_olt_config", "cron", hour=2)  # PRD only says "harian"; 02:00 = quiet hours
+    # Auto save konfigurasi OLT (`write` ke startup) per jam, keputusan pemilik
+    # 2026-12-01: perubahan dari jalur mana pun tidak hilang bila OLT reboot.
+    # Satu sesi CLI ~7 dtk per jam per OLT; anti-tumpuk lewat partial unique +
+    # OLT_LEVEL_SINGLE_ACTIVE.
+    add("save_olt_config", "interval", minutes=60)
     # Purge retensi data graph: 03:00, setelah backup, jauh dari jam sibuk.
     scheduler.add_job(purge_graph_data, "cron", hour=3, max_instances=1, coalesce=True)
     # Purge retensi log/jobs/backup: 03:30, setelah purge graph selesai.

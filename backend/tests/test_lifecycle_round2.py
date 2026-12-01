@@ -21,7 +21,10 @@ class FakeCli:
 
     async def send_command(self, command: str) -> str:
         self.sent.append(command)
-        return self.outputs.get(command, "")
+        # Perangkat nyata menjawab tanda selesai [OK] untuk `write`
+        # (terbukti OLT produksi 2026-12-01); tanpa itu persist gagal.
+        default = "Writing configuration into flash....[OK]" if command == "write" else ""
+        return self.outputs.get(command, default)
 
 
 def _driver(cli: FakeCli) -> ZteC320Driver:

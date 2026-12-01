@@ -334,3 +334,95 @@ async def test_fetch_inventory_reports_snapshot_completeness(monkeypatch):
     assert inv.state_total == len(states)
     assert inv.state_unresolved == 0
     assert len(inv.onus) == len(states)
+
+
+# --- save_config (`write`): sukses hanya bila perangkat menjawab [OK] ---
+# Bukti produksi 2026-12-01: output write utuh =
+# "Backuping old configuration into flash...\nCollecting configuration into
+# memory...\nWriting configuration into flash....[OK]" (~7 dtk). Cara lama
+# (send_command_timing lalu sesi tutup) mengabort write di tengah dan
+# startup-config tidak berubah (probe marker VLAN 4094).
+
+WRITE_OK = ("write\nBackuping old configuration into flash...\n"
+            "Collecting configuration into memory...\n"
+            "Writing configuration into flash....[OK]\nOLT#")
+
+
+class _WriteCli:
+    """CLI palsu dengan show() menunggu-prompt seperti transport nyata."""
+
+    def __init__(self, write_out=WRITE_OK, raise_on_write=False):
+        self.write_out = write_out
+        self.raise_on_write = raise_on_write
+        self.sent: list[str] = []
+
+    async def show(self, command: str, read_timeout: float = 60) -> str:
+        self.sent.append(command)
+        if self.raise_on_write:
+            raise TimeoutError("read timeout")
+        return self.write_out
+
+    async def send_command(self, command: str) -> str:
+        self.sent.append(command)
+        return ""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return None
+
+
+async def test_save_config_success_requires_ok_marker(monkeypatch):
+    driver = _driver()
+    cli = _WriteCli()
+    monkeypatch.setattr(driver, "_open_cli", lambda: cli)
+    result = await driver.save_config()
+    assert result.success is True
+    assert result.raw_command == "write"
+    assert "[OK]" in result.raw_output
+
+
+async def test_save_config_without_ok_is_failure(monkeypatch):
+    driver = _driver()
+    cli = _WriteCli("write\nBackuping old configuration into flash...\n"
+                    "Collecting configuration into memory...\nOLT#")
+    monkeypatch.setattr(driver, "_open_cli", lambda: cli)
+    result = await driver.save_config()
+    assert result.success is False
+    assert "tidak selesai" in result.message
+
+
+async def test_save_config_error_output_is_failure(monkeypatch):
+    driver = _driver()
+    cli = _WriteCli("%Error 20206: Unrecognized command")
+    monkeypatch.setattr(driver, "_open_cli", lambda: cli)
+    result = await driver.save_config()
+    assert result.success is False
+    assert "ditolak" in result.message
+
+
+async def test_save_config_timeout_is_failure(monkeypatch):
+    driver = _driver()
+    cli = _WriteCli(raise_on_write=True)
+    monkeypatch.setattr(driver, "_open_cli", lambda: cli)
+    result = await driver.save_config()
+    assert result.success is False
+    assert "n" in cli.sent  # jawaban batal sebisanya, bukan sukses palsu
+
+
+async def test_persist_waits_for_write_completion(monkeypatch):
+    """Persist _send_config memakai jalur tunggu-[OK] yang sama: write tanpa
+    [OK] = perintah teraplikasi tapi BELUM tersimpan (gagal), bukan sukses."""
+    driver = _driver()
+    cli = _WriteCli("write\nCollecting configuration into memory...\nOLT#")
+    monkeypatch.setattr(driver, "_open_cli", lambda: cli)
+    result = await driver.create_vlan(4094, "uji")
+    assert result.success is False
+    assert "BELUM tersimpan" in result.message
+
+    cli_ok = _WriteCli()
+    monkeypatch.setattr(driver, "_open_cli", lambda: cli_ok)
+    result = await driver.create_vlan(4094, "uji")
+    assert result.success is True
+    assert "write" in result.raw_command

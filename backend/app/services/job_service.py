@@ -28,6 +28,7 @@ from app.schemas.job import JobOut
 OLT_LEVEL_SINGLE_ACTIVE = {
     "set_vlan_ports", "set_port_config", "push_speed_profile",
     "sync_speed_profiles", "test_connection", "backup_olt_config",
+    "save_olt_config",
 }
 
 # Hasil job yang memuat kredensial pelanggan dan hanya boleh dibaca manager:

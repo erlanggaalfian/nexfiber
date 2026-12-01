@@ -108,6 +108,9 @@ async def backup_olt_config(db, job, olt, driver):
     triggered_by = f"user:{job.created_by}" if job.created_by else "schedule"
     return await sync_service.backup_olt_config(db, olt, driver, triggered_by)
 
+async def save_olt_config(db, job, olt, driver):
+    return await sync_service.save_olt_config(db, olt, driver)
+
 async def test_connection(db, job, olt, driver):
     """Dua boolean terpisah dari dua tes sungguhan (DECISIONS "Audit fitur SmartOLT").
 
@@ -166,6 +169,7 @@ HANDLERS: dict[str, Handler] = {
     "sync_unconfigured": sync_unconfigured,
     "sample_onu_traffic": sample_onu_traffic,
     "backup_olt_config": backup_olt_config,
+    "save_olt_config": save_olt_config,
     "test_connection": test_connection,
     "set_vlan_ports": set_vlan_ports,
     "set_port_config": set_port_config,
