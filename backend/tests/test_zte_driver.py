@@ -340,8 +340,8 @@ async def test_fetch_inventory_reports_snapshot_completeness(monkeypatch):
 # Bukti produksi 2026-12-01: output write utuh =
 # "Backuping old configuration into flash...\nCollecting configuration into
 # memory...\nWriting configuration into flash....[OK]" (~7 dtk). Cara lama
-# (send_command_timing lalu sesi tutup) mengabort write di tengah dan
-# startup-config tidak berubah (probe marker VLAN 4094).
+# (send_command_timing lalu sesi tutup) kembali pada "Collecting..." tanpa
+# tanda selesai pernah terbaca, jadi simpan tidak pernah terkonfirmasi.
 
 WRITE_OK = ("write\nBackuping old configuration into flash...\n"
             "Collecting configuration into memory...\n"

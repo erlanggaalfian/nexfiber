@@ -296,10 +296,11 @@ class ZteC320Driver(OltDriver):
         Sukses HANYA bila output memuat tanda selesai perangkat
         "Writing configuration into flash....[OK]" (terbukti di OLT produksi
         2026-12-01: prompt kembali ~7 dtk sesudah `write`). Cara lama
-        (send_command_timing lalu sesi ditutup) MENGABORT write di tengah:
-        output berhenti di "Collecting configuration into memory..." dan
-        startup-config tidak berubah (dibuktikan probe marker VLAN 4094
-        2026-12-01) — jadi pembacaan di sini menunggu prompt kembali
+        (send_command_timing lalu sesi ditutup) kembali pada "Collecting
+        configuration into memory..." (~2 dtk) tanpa tanda selesai pernah
+        terbaca, jadi keberhasilan simpan tidak pernah terkonfirmasi — dan
+        firmware ini tidak menyediakan perintah baca startup-config untuk
+        memeriksanya sesudahnya. Pembacaan di sini menunggu prompt kembali
         (transport.show), bukan jeda tetap.
         """
         show = getattr(cli, "show", None)
