@@ -2,8 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { MobileCard, TableCard } from "../crud";
-import { StatusBadge } from "../data";
+import { statusAccent } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
+import { StatusBadge } from "../ui/StatusBadge";
 import { Pagination } from "../ui/Pagination";
 import { api, qs, type OnuRow, type Page } from "../../lib/api";
 import { TabHead } from "./TabHead";
@@ -36,24 +37,30 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
         /* "Serial" dilebur ke kolom Pelanggan (Tahap 3): nama di atas, SN
            mono-num di bawah dalam sel yang sama. */
         columns={["Pelanggan", "PON", "Status", "Rx"]}
-        card={(o) => (
-          <MobileCard key={o.id}>
-            {/* Nama selebar kartu; status + Rx sebaris di bawahnya (pola
-                kartu Configured) supaya badge berlabel panjang tidak
-                menjepit nama. */}
-            <Link to={`/onu/${o.id}`} className="block break-words font-medium text-fiber hover:underline">
-              {o.customer_name ?? o.name ?? "—"}
-            </Link>
-            <div className="mt-1.5 flex flex-wrap items-center gap-2">
-              <StatusBadge status={o.status} reason={o.last_down_reason} withLabel />
-              {/* Rx ONU lewat OpticalBadge (dot + angka, tanpa bar segmen). */}
-              <OpticalBadge dbm={o.rx_power_dbm} />
-            </div>
-            <p className="mt-1.5 truncate font-mono-num text-xs text-muted">
-              {o.serial_number} · {o.slot}/{o.port}:{o.onu_index ?? "—"}
-            </p>
-          </MobileCard>
-        )}
+        card={(o) => {
+          /* Desain ulang kartu 2026-12-01, pola sama dengan kartu
+             Configured: aksen tepi status, nama 15px, status kiri / Rx
+             kanan, sebab hanya bila ONU tidak online dan bukan nama
+             statusnya sendiri, meta satu baris terpotong rapi. */
+          const showReason = o.status !== "online" && o.last_down_reason && o.last_down_reason !== o.status;
+          return (
+            <MobileCard key={o.id} className={statusAccent(o.status)}>
+              <Link to={`/onu/${o.id}`} className="line-clamp-2 block text-[15px] font-semibold leading-snug text-fiber hover:underline">
+                {o.customer_name ?? o.name ?? "—"}
+              </Link>
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <StatusBadge status={o.status} withLabel />
+                <OpticalBadge dbm={o.rx_power_dbm} />
+              </div>
+              {showReason && (
+                <p className="mt-1.5 truncate text-xs text-muted">Sebab: <span className="font-mono-num">{o.last_down_reason}</span></p>
+              )}
+              <p className="mt-2 truncate font-mono-num text-xs text-muted">
+                {o.serial_number} · {o.slot}/{o.port}:{o.onu_index ?? "—"}
+              </p>
+            </MobileCard>
+          );
+        }}
         empty="Belum ada ONU terdaftar di OLT ini."
         emptyAction={(
           <Link to={`/configured?olt_id=${oltId}`} className="text-fiber hover:underline">

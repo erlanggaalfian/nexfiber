@@ -31,6 +31,21 @@ export function statusTone(status: string): string {
   return ONU_STATUS[status]?.[2] ?? "text-idle";
 }
 
+/** Kelas aksen tepi kiri kartu mobile per nada status (desain ulang kartu
+ *  2026-12-01): garis 3px berwarna status supaya daftar bisa dipindai
+ *  sekilas tanpa membaca badge. Satu pemetaan di sini, dipakai kartu
+ *  Configured dan Daftar ONU. */
+export function statusAccent(status: string): string {
+  const map: Record<string, string> = {
+    "text-up": "border-l-up",
+    "text-down": "border-l-down",
+    "text-warn": "border-l-warn",
+    "text-offline": "border-l-offline",
+    "text-idle": "border-l-idle",
+  };
+  return `border-l-[3px] ${map[statusTone(status)] ?? "border-l-idle"}`;
+}
+
 /** `reason` dipakai saat ada keterangan tambahan dari perangkat (mis. last_down_reason):
  *  ikut masuk tooltip + label pembaca layar, tidak mengubah ikon. */
 export function StatusBadge(

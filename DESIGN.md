@@ -1202,3 +1202,12 @@ Dari screenshot Configured pemilik (nama "Sdr Reza" runtuh vertikal per huruf, t
 7. **Tab bar OltDetail**: scrollbar disembunyikan (tetap bisa digeser).
 8. **Log**: input cari `w-full sm:w-64` (sebaris penuh di HP).
 9. **Kartu Settings + VLAN + Splitters**: jarak antar baris meta diseragamkan (mt-1/mt-0.5, tombol mt-2) mengikuti kartu Configured.
+
+### 15.14 Desain ulang kartu daftar mobile (2026-12-01 21:13 WIB)
+
+Pemilik menilai daftar kartu mobile masih sangat berantakan (badge terpotong di tengah kata "(d…", badge LOS yatim di baris sendiri, baris serial membungkus dengan PON menggantung, hierarki datar) dan meminta desain ulang. Yang berubah:
+
+1. **Tray + kartu mandiri**: daftar mobile TableCard bukan lagi baris `divide-y` dalam satu lembar. Section menjadi tray `bg-subtle` di HP (`max-md:bg-subtle`), tiap baris adalah kartu putih mandiri (`rounded-xl border bg-surface`, gap 10px, padding tray 10px). Berlaku semua daftar mobile (Configured, Unconfigured, Log, Daftar ONU, VLAN, Settings, Splitters) lewat MobileCard + TableCard bersama. Desktop tidak berubah.
+2. **Aksen status**: kartu ONU mendapat garis tepi kiri 3px berwarna nada status (`statusAccent` di data.tsx: up/down/warn/offline/idle) supaya status terbaca sekilas saat memindai daftar.
+3. **Hierarki kartu ONU** (Configured + Daftar ONU): nama 15px semibold maks 2 baris + checkbox; baris status kiri / Rx kanan (rata konsisten antar kartu, tidak lagi membungkus acak); meta satu baris terpotong rapi dengan urutan SN · PON · tipe · OLT (PON tidak lagi menggantung di baris kedua); baris VLAN · Terlihat.
+4. **Sebab terakhir**: tidak lagi menempel di badge sebagai "(…)" (sumber potongan di tengah kata dan kebingungan "Online (dying_gasp)"). Ditampilkan sebagai baris "Sebab: …" hanya bila ONU tidak online dan sebabnya bukan nama statusnya sendiri; sebab tetap ada di tabel desktop dan halaman detail.

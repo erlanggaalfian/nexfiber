@@ -15,7 +15,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import {
   Confirm, FilterChip, MobileCard, MultiFilter, TableCard, filterInput, input,
 } from "../components/crud";
-import { PageTitle, RX_BUCKETS, fmtAgo, nf } from "../components/data";
+import { PageTitle, RX_BUCKETS, fmtAgo, nf, statusAccent } from "../components/data";
 import { OpticalBadge } from "../components/ui/OpticalBadge";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { Button } from "../components/ui/button";
@@ -76,14 +76,22 @@ type ConfiguredRowProps = {
  *  `checked` boolean, callback useCallback. Baris hanya me-render ulang bila
  *  datanya berubah atau checkbox-nya di-toggle. */
 const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNavigate }: ConfiguredRowProps) {
+  const statusKey = o.admin_state === "disabled" ? "disabled" : o.status;
+  /* Sebab terakhir (last_down_reason) hanya ditampilkan bila ONU sedang
+     tidak online dan sebabnya bukan sekadar nama statusnya sendiri:
+     "Online (dying_gasp)" membingungkan (sebab lama menempel di status
+     sehat) dan "(position_reused_by_new_serial)" membuat badge terpotong
+     di tengah kata. Sebab tetap ada di tabel desktop + halaman detail. */
+  const showReason = o.status !== "online" && o.last_down_reason && o.last_down_reason !== o.status;
   return (
-    <MobileCard onClick={() => onNavigate(o.id)}>
-      {/* Baris nama selebar kartu (checkbox saja di kanan): badge status
-          berlabel panjang ("Offline (position_reused_by_new_serial)")
-          dulu menjepit nama sampai runtuh per huruf (screenshot
-          2026-12-01). Status kini sebaris dengan badge Rx di bawah nama. */}
+    <MobileCard onClick={() => onNavigate(o.id)} className={statusAccent(statusKey)}>
+      {/* Desain ulang kartu 2026-12-01: hierarki tegas empat lapis —
+          nama 15px (maks 2 baris) + checkbox; status kiri / Rx kanan
+          (rata konsisten antar kartu); sebab bila relevan; dua baris meta
+          satu baris terpotong rapi (SN · PON · tipe · OLT, lalu VLAN ·
+          Terlihat). Aksen tepi kiri berwarna status untuk pemindaian cepat. */}
       <div className="flex items-start justify-between gap-2">
-        <span className="min-w-0 flex-1 break-words font-semibold text-ink">{o.customer_name ?? o.name ?? "—"}</span>
+        <span className="line-clamp-2 min-w-0 flex-1 text-[15px] font-semibold leading-snug text-ink">{o.customer_name ?? o.name ?? "—"}</span>
         <span className="-m-2 shrink-0 p-2" onClick={(e) => e.stopPropagation()}>
           <input
             className="size-5 shrink-0"
@@ -94,19 +102,20 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
           />
         </span>
       </div>
-      <div className="mt-1.5 flex flex-wrap items-center gap-2">
-        <StatusBadge status={o.admin_state === "disabled" ? "disabled" : o.status}
-                     reason={o.last_down_reason} withLabel />
+      <div className="mt-2 flex items-center justify-between gap-2">
+        <StatusBadge status={statusKey} withLabel />
         {/* Rx ONU lewat OpticalBadge: dot 6px + angka dBm (bar segmen dihapus
             2026-12-01 atas perintah pemilik, badge kini hanya dot + angka). */}
         <OpticalBadge dbm={o.rx_power_dbm} />
       </div>
-      <p className="mt-1.5 break-words font-mono-num text-xs text-muted">
-        {o.serial_number}{o.onu_type ? ` · ${o.onu_type}` : ""} · {o.olt_name} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}
+      {showReason && (
+        <p className="mt-1.5 truncate text-xs text-muted">Sebab: <span className="font-mono-num">{o.last_down_reason}</span></p>
+      )}
+      <p className="mt-2 truncate font-mono-num text-xs text-muted">
+        {o.serial_number} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}{o.onu_type ? ` · ${o.onu_type}` : ""} · {o.olt_name}
       </p>
-      <p className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-        <span className="font-mono-num text-muted">VLAN {o.vlan_number ?? "—"}</span>
-        <span className="text-muted">Terlihat <span className="font-mono-num">{fmtAgo(o.last_seen_at)}</span></span>
+      <p className="mt-0.5 text-xs text-muted">
+        VLAN <span className="font-mono-num">{o.vlan_number ?? "—"}</span> · Terlihat <span className="font-mono-num">{fmtAgo(o.last_seen_at)}</span>
       </p>
     </MobileCard>
   );

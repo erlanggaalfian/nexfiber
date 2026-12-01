@@ -103,8 +103,12 @@ export function JobTrace({ jobId }: { jobId: number | null }) {
  *  (divide-y), dengan napas vertikal py-3. Pola yang sama dipakai semua
  *  `card` di bawah supaya daftar HP tidak ditulis ulang per halaman
  *  dengan struktur berbeda-beda. */
-export function MobileCard({ children, onClick }: { children: ReactNode; onClick?: () => void }) {
-  const cls = "px-4 py-3.5";
+export function MobileCard({ children, onClick, className = "" }: { children: ReactNode; onClick?: () => void; className?: string }) {
+  /* Kartu mandiri (desain ulang 2026-12-01): tiap baris mobile adalah kartu
+     putih berborder di atas tray bg-subtle TableCard, bukan baris divide-y
+     dalam satu lembar — daftar terasa seperti aplikasi. `className` untuk
+     aksen status (border-l berwarna) dari pemakai. */
+  const cls = `rounded-xl border border-subtle bg-surface px-4 py-3.5 ${className}`;
   /* Bukan <button>: satu-satunya MobileCard yang bisa diklik (Configured) berisi
    *  checkbox di dalamnya, jadi <button> akan menelankan konten interaktif dan
    *  berisiko merusak checkbox itu. Sebagai gantinya: role + tabIndex + keyboard
@@ -184,7 +188,7 @@ export function TableCard<T>({ query, columns, empty, emptyAction, row, card, lo
     return () => io.disconnect();
   }, [windowing, rows.length]);
   return (
-    <section className="entrance w-full overflow-hidden rounded-xl border border-subtle bg-surface shadow-sm">
+    <section className="entrance w-full overflow-hidden rounded-xl border border-subtle bg-surface shadow-sm max-md:bg-subtle">
       {query.isPending ? (
         <Skeleton text={loadingText} rows={4} />
       ) : query.isError ? (
@@ -194,7 +198,10 @@ export function TableCard<T>({ query, columns, empty, emptyAction, row, card, lo
       ) : (
         <>
           {card && (
-            <div className="divide-y divide-line/60 md:hidden">{shownRows.map(card)}</div>
+            /* Mobile: tray bg-subtle berisi kartu putih terpisah (gap 10px),
+               pola daftar aplikasi — bukan lagi baris divide-y dalam satu
+               lembar (desain ulang 2026-12-01 atas perintah pemilik). */
+            <div className="flex flex-col gap-2.5 p-2.5 md:hidden">{shownRows.map(card)}</div>
           )}
           <div className={`overflow-x-auto ${card ? "hidden md:block" : ""}`}>
             <table className="tbl">
