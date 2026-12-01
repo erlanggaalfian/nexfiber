@@ -140,7 +140,7 @@ export function Unconfigured() {
    * sama tidak muncul dua kali. Tombol selalu aktif, tidak lagi mati saat
    * filter "Semua OLT" (oltId awal ""). */
   const scanButton = (
-    <Button onClick={() => rescan.mutate()} disabled={rescan.isPending}>
+    <Button className="max-md:order-3 max-md:basis-full" onClick={() => rescan.mutate()} disabled={rescan.isPending}>
       {rescan.isPending ? "Meminta scan ..." : "Scan ulang"}
     </Button>
   );
@@ -148,10 +148,15 @@ export function Unconfigured() {
 
   return (
     <>
-      <PageTitle title="Unconfigured" icon={<PlusCircle size={16} />}>
-        <span className="text-muted">{nf.format((pending.data ?? []).length)} ONU</span>
-        <span className="text-muted">Scan terakhir {fmtDateTime(lastSeen)}</span>
-        {!isEmpty && scanButton}
+      {/* Mobile: dua baris penuh lebar yang disengaja (pola Configured) —
+          jumlah ONU kiri + waktu scan terakhir kanan sebaris, tombol Scan
+          selebar baris di bawahnya. Desktop tetap sebaris. */}
+      <PageTitle title="Unconfigured" icon={<PlusCircle size={16} />} actionsClassName="max-md:basis-full">
+        <div className="flex w-full flex-wrap items-center gap-2">
+          <span className="shrink-0 text-muted">{nf.format((pending.data ?? []).length)} ONU</span>
+          <span className="ml-auto whitespace-nowrap text-muted">Scan terakhir {fmtDateTime(lastSeen)}</span>
+          {!isEmpty && scanButton}
+        </div>
       </PageTitle>
 
       <div className="mb-3 flex flex-wrap items-center gap-2">

@@ -27,8 +27,8 @@ export function OltPonTable({ ports }: { ports: PonPort[] }) {
                 <span className="font-mono-num font-medium">{p.slot}/{p.port}</span>
                 <StatusBadge status={p.oper_state === "up" ? "online" : "offline"} withLabel />
               </div>
-              <p className="text-xs text-muted"><UsageBar used={p.onu_count} capacity={p.capacity} /></p>
-              <p className="font-mono-num text-xs text-muted">{fmtDateTime(p.last_sync_at)}</p>
+              <p className="mt-1 text-xs text-muted"><UsageBar used={p.onu_count} capacity={p.capacity} /></p>
+              <p className="mt-1 font-mono-num text-xs text-muted">{fmtDateTime(p.last_sync_at)}</p>
             </MobileCard>
           )}
           empty="Belum ada port PON tersinkron. Jalankan Refresh untuk memindai OLT."

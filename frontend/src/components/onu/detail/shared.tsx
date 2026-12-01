@@ -125,7 +125,10 @@ export function Block(
     <section id={id} className={`entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-4 sm:p-5 ${className}`}>
       <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line pb-2.5">
         <SectionHeader icon={<TitleIcon title={title} />} title={title} />
-        {badge}
+        {/* min-w-0: badge status beralasan panjang (mis. "Offline
+            (position_reused_by_new_serial)") menyusut + truncate di mobile,
+            bukan mendesak judul/aksi keluar baris. */}
+        {badge && <span className="min-w-0">{badge}</span>}
         {action && <div className="ml-auto flex flex-wrap items-center gap-2">{action}</div>}
       </div>
       {children}

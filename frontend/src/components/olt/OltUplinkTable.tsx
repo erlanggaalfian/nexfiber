@@ -34,7 +34,7 @@ export function OltUplinkTable({ query, onEdit }: {
             <p><span className="text-muted">Admin</span><br />{p.admin_status ?? "—"}</p>
             <p><span className="text-muted">Auto nego</span><br />{p.auto_nego ?? "—"}</p>
           </div>
-          <Button size="sm" variant="quiet" className="mt-1" onClick={() => onEdit(p)}>Edit</Button>
+          <Button size="sm" variant="quiet" className="mt-2" onClick={() => onEdit(p)}>Edit</Button>
         </MobileCard>
       )}
       empty="Tidak ada port uplink terbaca di OLT ini."

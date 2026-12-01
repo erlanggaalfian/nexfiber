@@ -28,8 +28,8 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
                 <span className="font-mono-num font-medium">Slot {c.slot}</span>
                 <span className="text-xs text-muted">{c.status ?? "—"}</span>
               </div>
-              <p className="truncate text-xs text-muted">{c.real_type ?? c.cfg_type ?? "—"}</p>
-              <p className="font-mono-num text-xs text-muted">
+              <p className="mt-1 truncate text-xs text-muted">{c.real_type ?? c.cfg_type ?? "—"}</p>
+              <p className="mt-1 font-mono-num text-xs text-muted">
                 Port {c.port_count ?? "—"} · CPU {pct(c.cpu_pct)} · RAM {pct(c.ram_pct)}
               </p>
             </MobileCard>

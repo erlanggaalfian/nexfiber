@@ -129,7 +129,9 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
       </div>
 
       <h3 className="mb-3 text-sm font-medium">Hapus manual</h3>
-      <div className="grid grid-cols-2 gap-3">
+      {/* Input tanggal native sempit di 2 kolom mobile: tumpuk 1 kolom di
+          bawah sm, berdampingan mulai sm. */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="Dari tanggal">
           <input aria-label={`Dari tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" max={todayWib()}
                  value={form.date_from} onChange={(e) => change("date_from", e.target.value)} />
@@ -138,7 +140,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
           <input aria-label={`Sampai tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" max={todayWib()}
                  value={form.date_to} onChange={(e) => change("date_to", e.target.value)} />
         </Field>
-        <div className="col-span-2">
+        <div className="sm:col-span-2">
           <Field label="OLT (opsional)">
             <select aria-label={`OLT ${meta.title}`} className={input} value={form.olt_id}
                     onChange={(e) => change("olt_id", e.target.value)}>
@@ -148,7 +150,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
           </Field>
         </div>
         {isSuperadmin && (
-          <div className="col-span-2">
+          <div className="sm:col-span-2">
             <Field label="ID OLT terhapus (opsional)">
               <input aria-label={`ID OLT terhapus ${meta.title}`} className={`${input} font-mono-num`} inputMode="numeric"
                      value={form.deleted_olt_id}

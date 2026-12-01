@@ -254,7 +254,7 @@ export function UserManagement() {
           onChange={(e) => setQ(e.target.value)}
           placeholder="Cari username atau nama"
           aria-label="Cari username atau nama"
-          className={`${filterInput} w-60`}
+          className={`${filterInput} w-full sm:w-60`}
         />
         <select
           value={role}

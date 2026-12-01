@@ -466,11 +466,10 @@ export function OnuDetail() {
     port_configs: d.port_configs ?? null,
   };
   return (
-    // Padding bawah mobile = tinggi bar aksi sticky (~65px: tombol 48px + py-2 +
-    // border) + safe-area iPhone, supaya section terakhir tidak tertutup bar — di
-    // ponsel berponi, pb-20 mentah kalah oleh tinggi bar + safe-area (65+34px).
-    // Desktop tetap tanpa padding bawah tambahan.
-    <div className="space-y-3 pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-0">
+    // Tanpa padding bawah tambahan: main Layout sudah memberi ruang untuk
+    // bottom bar mobile; padding ekstra era bar aksi melayang (dihapus
+    // 2026-12-01) hanya menyisakan ruang kosong berlebih di akhir halaman.
+    <div className="space-y-3">
       {/* Judul halaman hanya untuk pembaca layar: teksnya diminta dihapus dari tampilan
           (desktop maupun mobile), heading dipertahankan demi hierarki aksesibilitas. */}
       <h1 className="sr-only">Detail ONU</h1>

@@ -144,7 +144,7 @@ export function OnuTypes() {
 
       <div className="mb-3 flex flex-wrap gap-2">
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
-               placeholder="Cari tipe ONU" aria-label="Cari tipe ONU" className={`${filterInput} w-60`} />
+               placeholder="Cari tipe ONU" aria-label="Cari tipe ONU" className={`${filterInput} w-full sm:w-60`} />
         <select value={pon} onChange={(e) => setPon(e.target.value)} aria-label="Filter PON type"
                 className={filterInput}>
           <option value="">Semua PON type</option>
@@ -173,7 +173,7 @@ export function OnuTypes() {
             </p>
             <p className="mt-0.5 text-xs text-muted">{label(CAPABILITIES, t.capability)}</p>
             {canWrite && (
-              <div className="mt-1 flex flex-wrap gap-2">
+              <div className="mt-2 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Edit</Button>
                 <Button size="sm" variant="danger" onClick={() => setDel(t)}>Hapus</Button>
               </div>

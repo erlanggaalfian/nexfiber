@@ -154,7 +154,7 @@ export function OnuDiagnosticsPanel(
   // di kolom 140px kiri), bukan SectionHeader/SectionHead yang tak punya
   // subjudul — dijaga tests/onu-detail.check.mjs.
   return (
-      <section id="diagnostik" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5">
+      <section id="diagnostik" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-4 sm:p-5">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="lg:w-[140px] lg:shrink-0">
             <h2 className="flex items-center gap-1.5 text-lg font-semibold text-ink"><TitleIcon title="Diagnostik" />Diagnostik</h2>

@@ -327,7 +327,7 @@ export function OltManagement() {
           onChange={(e) => setQ(e.target.value)}
           placeholder="Cari nama, IP, tipe"
           aria-label="Cari nama, IP, tipe"
-          className={`${filterInput} w-60`}
+          className={`${filterInput} w-full sm:w-60`}
         />
       </div>
 

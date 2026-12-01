@@ -1224,3 +1224,17 @@ Perintah pemilik: kartu mobile lebih simpel, status cukup logonya saja (tanpa te
 2. **Muka kartu ONU** (Configured + Daftar ONU): nama 15px + checkbox/tautan; baris logo status + Rx + PON (mono) + tombol chevron. Tidak ada lagi teks status, baris Sebab, baris serial, maupun baris VLAN/Terlihat di muka kartu.
 3. **Dropdown detail** (chevron, `aria-expanded`, animasi rise 150ms): grid 2 kolom Serial, Tipe ONU, OLT (Configured), VLAN, Terlihat (Configured), dan Sebab bila ONU tidak online dan sebabnya bukan nama statusnya sendiri. Ketuk kartu tetap membuka detail; chevron tidak memicu navigasi.
 4. Aksen tepi kiri berwarna status (§15.14) dipertahankan.
+
+### 15.17 Sapuan kerapian mobile seluruh halaman (2026-12-01, perintah pemilik "analisa bagian bagian lain dan perbaiki yang belum rapi di mobile")
+
+Audit kode menyeluruh atas semua permukaan mobile (15 TableCard semua punya renderer kartu; tidak ada grid multi-kolom mobile selain bottom nav; viewport meta benar). Temuan yang diperbaiki, tanpa mengubah data/fitur:
+
+1. **Header Unconfigured** mengikuti pola Configured: `actionsClassName="max-md:basis-full"` + pembungkus — jumlah ONU kiri, "Scan terakhir …" kanan (nowrap), tombol Scan selebar baris di bawahnya. Sebelumnya ketiganya berdesakan dan membungkus tidak rapi.
+2. **Input cari Settings** (User Management, OLT Management, ONU Types): `w-60` → `w-full sm:w-60`, selebar baris di mobile.
+3. **GraphData**: grid tanggal "Hapus manual" menumpuk 1 kolom di mobile (`grid-cols-1 sm:grid-cols-2`); input tanggal native terlalu sempit di 2 kolom 343px.
+4. **OnuDetail**: padding bawah ekstra era bar aksi melayang (`pb-[calc(5rem+…)]`) dihapus; `main` Layout sudah memberi ruang untuk bottom bar, sisanya hanya ruang kosong berlebih.
+5. **Panel Diagnostik**: `p-5` → `p-4 sm:p-5`, sejajar Block lain.
+6. **Header Block (detail ONU)**: badge status dibungkus `min-w-0` supaya kapsul beralasan panjang menyusut + truncate di mobile, bukan mendesak judul/aksi.
+7. **Ritme spasi kartu**: baris meta kartu PON + kartu Slot OLT diberi `mt-1`; tombol Edit kartu Uplink dan baris tombol kartu ONU Types `mt-1` → `mt-2`, sejajar kartu lain.
+
+Area yang diaudit dan dinyatakan sudah rapi tanpa perubahan: Dashboard, kartu Configured/Daftar ONU, panel Hardware/Service/Optik/Identitas detail ONU, grafik SVG (lebar penuh), tab OLT (Konfigurasi, Monitoring, Interfaces, VLAN), Health Strip, banner progres sinkron, semua modal (Field menumpuk, footer bertumpuk), MultiFilter (Radix collision), Pagination dua baris, Login/Setup, Lainnya, AuthorizeOnu, bar aksi bulk Configured (sticky di atas bottom bar, membungkus rapi).
