@@ -68,7 +68,6 @@ import type { ModalOnu, OnuModalState } from "../components/onu/modals/OnuAction
 const OnuActionModals = lazy(() =>
   import("../components/onu/modals/OnuActionModals").then((m) => ({ default: m.OnuActionModals })));
 import { ErrorState, Skeleton } from "../components/data";
-import { Button } from "../components/ui/button";
 import {
   api, ApiError, qs, type OnuLog, type OnuType, type SignalPoint,
   type TrafficHistoryPoint, type Vlan,
@@ -522,29 +521,10 @@ export function OnuDetail() {
 
       <OnuActionsCard d={d} logs={logs} isManager={isManager} onAction={setModal} />
 
-      {/* Bar aksi sticky mobile-only: hanya aksi rutin (Reboot, Resync config) +
-          anchor ke section Aksi penuh. Aksi destruktif (Nonaktifkan / Restore /
-          Hapus) TIDAK PERNAH di bar ini. Reboot/Resync tetap memakai varian
-          destructive (rose, §15.8) karena keduanya aksi berbahaya — bukan
-          primary. Desktop tidak berubah (bar md:hidden). Sejak bottom bar
-          selalu tampil (2026-12-01), bar ini menumpuk DI ATAS bottom bar
-          (bottom = tinggi nav 4rem + safe-area), bukan lagi bottom-0 yang
-          bertabrakan dengannya; spacer sesudahnya memberi ruang scroll
-          supaya konten terakhir tidak tertutup dua bar. */}
-      <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 flex items-center gap-2 border-t bg-surface px-3 py-2 md:hidden">
-        <Button className="grow" size="sm" variant="destructive"
-                onClick={() => setModal({ kind: "reboot" })}>
-          Reboot
-        </Button>
-        <Button className="grow" size="sm" variant="destructive"
-                onClick={() => setModal({ kind: "resync-config" })}>
-          Resync config
-        </Button>
-        <a href="#aksi-onu" className="flex min-h-11 shrink-0 items-center px-1 text-sm font-medium text-fiber hover:underline">
-          Semua aksi
-        </a>
-      </div>
-      <div aria-hidden className="h-16 md:hidden" />
+      {/* Bar aksi melayang mobile (Reboot / Resync config / Semua aksi)
+          DIHAPUS 2026-12-01 21:20 WIB atas perintah pemilik: aksi yang sama
+          sudah ada di seksi Aksi ONU di halaman ini, bar melayang hanya
+          menduplikasinya dan memakan ruang di atas bottom bar. */}
 
       {/* Semua modal aksi ONU dirender satu kali di sini; isinya dipilih oleh `modal`. */}
       <Suspense fallback={null}>

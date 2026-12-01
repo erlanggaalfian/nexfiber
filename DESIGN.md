@@ -1211,3 +1211,7 @@ Pemilik menilai daftar kartu mobile masih sangat berantakan (badge terpotong di 
 2. **Aksen status**: kartu ONU mendapat garis tepi kiri 3px berwarna nada status (`statusAccent` di data.tsx: up/down/warn/offline/idle) supaya status terbaca sekilas saat memindai daftar.
 3. **Hierarki kartu ONU** (Configured + Daftar ONU): nama 15px semibold maks 2 baris + checkbox; baris status kiri / Rx kanan (rata konsisten antar kartu, tidak lagi membungkus acak); meta satu baris terpotong rapi dengan urutan SN · PON · tipe · OLT (PON tidak lagi menggantung di baris kedua); baris VLAN · Terlihat.
 4. **Sebab terakhir**: tidak lagi menempel di badge sebagai "(…)" (sumber potongan di tengah kata dan kebingungan "Online (dying_gasp)"). Ditampilkan sebagai baris "Sebab: …" hanya bila ONU tidak online dan sebabnya bukan nama statusnya sendiri; sebab tetap ada di tabel desktop dan halaman detail.
+
+### 15.15 Bar aksi melayang Detail ONU dihapus (2026-12-01 21:20 WIB)
+
+Bar aksi melayang mobile di Detail ONU (Reboot / Resync config / Semua aksi, menumpuk di atas bottom bar sejak §15.13) DIHAPUS atas perintah pemilik: aksi yang sama sudah ada di seksi Aksi ONU pada halaman yang sama, bar melayang hanya menduplikasinya. Spacer scroll-nya ikut dihapus; padding bawah konten utama (6rem + safe-area) tetap cukup untuk bottom bar.
