@@ -199,10 +199,18 @@ class OnuSnapshot:
 class OltInventory:
     """Isi nyata OLT yang dibaca read-only dalam satu sesi CLI: ONU yang sudah
     terdaftar (configured) + VLAN yang ada di perangkat.
+
+    `state_total` = jumlah baris ONU pada pembacaan state perangkat;
+    `state_unresolved` = baris state yang serialnya TIDAK berhasil dibaca
+    (mis. baseinfo satu PON gagal). Keduanya penanda keutuhan snapshot:
+    rekonsiliasi yang menghapus baris DB hanya boleh jalan bila
+    state_total > 0 dan state_unresolved == 0.
     """
 
     onus: list[OnuSnapshot]
     vlan_ids: list[int]
+    state_total: int = 0
+    state_unresolved: int = 0
 
 @dataclass
 class OnuStatusSample:

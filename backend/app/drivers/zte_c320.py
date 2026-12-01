@@ -686,9 +686,11 @@ class ZteC320Driver(OltDriver):
         wan_vlans = _parse_onu_wan_vlan(config_out)
         management_ips = _parse_onu_management_ips(config_out)
         onus = []
+        unresolved = 0
         for snap in states:
             serial, onu_type = baseinfo.get((snap.slot, snap.port, snap.onu_id), (None, None))
             if not serial:
+                unresolved += 1
                 continue  # tanpa SN tidak bisa jadi baris onus (kunci uq_onu_olt_serial)
             snap.serial_number, snap.onu_type = serial, onu_type
             snap.name, snap.description = metadata.get(
@@ -700,7 +702,8 @@ class ZteC320Driver(OltDriver):
             snap.wan_vlan = wan_vlans.get((snap.slot, snap.port, snap.onu_id))
             snap.management_ips = management_ips.get((snap.slot, snap.port, snap.onu_id))
             onus.append(snap)
-        return OltInventory(onus=onus, vlan_ids=_parse_vlan_summary(vlan_out))
+        return OltInventory(onus=onus, vlan_ids=_parse_vlan_summary(vlan_out),
+                            state_total=len(states), state_unresolved=unresolved)
 
     async def fetch_onu_status(self) -> list[OnuStatusSample]:
         samples: list[OnuStatusSample] = []

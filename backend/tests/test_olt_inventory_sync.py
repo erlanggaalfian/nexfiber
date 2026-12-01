@@ -532,3 +532,122 @@ def test_metrics_job_is_the_single_inventory_entrypoint():
     assert "sync_olt_metrics" in handlers.HANDLERS
     assert "sync_inventory" not in handlers.HANDLERS
     assert "_adopt_inventory" in sync_service.sync_olt_metrics.__code__.co_names
+
+
+# --- auto-hapus ONU yang sudah tidak ada di OLT (keputusan pemilik 2026-12-01) ---
+
+def _auto_delete_db(existing_rows, active_job_onu_ids=()):
+    """`_Db` + baris ONU existing + daftar onu_id berjob aktif + flush untuk log_activity."""
+    class _DbAuto(_Db):
+        async def flush(self):
+            return None
+
+        async def execute(self, stmt):
+            text = str(stmt)
+            if "FROM jobs" in text:
+                class _Rj(_Result):
+                    def scalars(self_inner):
+                        return iter(active_job_onu_ids)
+                return _Rj()
+            if "FROM onus" in text and text.strip().lower().startswith("select"):
+                class _Ro(_Result):
+                    def scalars(self_inner):
+                        return iter(existing_rows)
+                return _Ro()
+            return await super().execute(stmt)
+    return _DbAuto()
+
+
+def _db_onu(id_, serial, *, last_sync_at="seen"):
+    row = _ExistingOnu(serial)
+    row.id = id_
+    row.deleted_at = None
+    row.customer_name = f"Pelanggan {id_}"
+    row.last_sync_at = datetime.now(UTC) if last_sync_at == "seen" else None
+    return row
+
+
+def _complete_inv(serials, *, unresolved=0):
+    return OltInventory(
+        onus=[OnuSnapshot(slot=6, port=1, onu_id=i + 1, serial_number=s, status="online")
+              for i, s in enumerate(serials)],
+        vlan_ids=[],
+        state_total=len(serials) + unresolved,
+        state_unresolved=unresolved,
+    )
+
+
+async def test_auto_delete_removes_onu_missing_from_olt():
+    """Pelanggan dicabut dari OLT -> baris DB ikut ter-soft-delete + tercatat di log."""
+    keep = _db_onu(4, "TESTSN00000004")
+    gone = _db_onu(5, "TESTSN00000005")
+    db = _auto_delete_db([keep, gone])
+    out = await sync_service._adopt_inventory(
+        db, _Olt(), _InventoryDriver(_complete_inv(["TESTSN00000004"])), datetime.now(UTC))
+    assert out["onus_auto_deleted"] == 1
+    assert out["auto_delete_skipped"] == {}
+    assert gone.deleted_at is not None
+    assert keep.deleted_at is None
+    logs = [o for o in db.added if getattr(o, "action", None) == "onu.delete"]
+    assert len(logs) == 1
+    assert logs[0].onu_id == 5 and logs[0].user_id is None
+    assert logs[0].after["reason"].startswith("auto:")
+
+
+async def test_auto_delete_skips_incomplete_snapshot():
+    """Satu baris state gagal ter-resolve serialnya (baseinfo PON gagal) -> tidak ada hapus."""
+    gone = _db_onu(5, "TESTSN00000005")
+    inv = _complete_inv(["TESTSN00000004"], unresolved=1)
+    db = _auto_delete_db([_db_onu(4, "TESTSN00000004"), gone])
+    out = await sync_service._adopt_inventory(db, _Olt(), _InventoryDriver(inv),
+                                              datetime.now(UTC))
+    assert out["onus_auto_deleted"] == 0
+    assert out["auto_delete_skipped"] == {"snapshot_tidak_utuh": 1}
+    assert gone.deleted_at is None
+
+
+async def test_auto_delete_skips_empty_snapshot():
+    """State perangkat kosong (OLT baru reboot/parse gagal) tidak boleh menghapus apa pun."""
+    gone = _db_onu(5, "TESTSN00000005")
+    inv = OltInventory(onus=[], vlan_ids=[], state_total=0, state_unresolved=0)
+    db = _auto_delete_db([gone])
+    out = await sync_service._adopt_inventory(db, _Olt(), _InventoryDriver(inv),
+                                              datetime.now(UTC))
+    assert out["onus_auto_deleted"] == 0
+    assert out["auto_delete_skipped"] == {"snapshot_tidak_utuh": 1}
+    assert gone.deleted_at is None
+
+
+async def test_auto_delete_skips_never_seen_onu():
+    """Baris authorize yang belum pernah terkonfirmasi di perangkat bukan kandidat hapus."""
+    gone = _db_onu(5, "TESTSN00000005", last_sync_at=None)
+    db = _auto_delete_db([_db_onu(4, "TESTSN00000004"), gone])
+    out = await sync_service._adopt_inventory(
+        db, _Olt(), _InventoryDriver(_complete_inv(["TESTSN00000004"])), datetime.now(UTC))
+    assert out["onus_auto_deleted"] == 0
+    assert out["auto_delete_skipped"] == {"belum_pernah_terlihat": 1}
+    assert gone.deleted_at is None
+
+
+async def test_auto_delete_skips_onu_with_active_job():
+    """ONU dengan job pending/running tidak dihapus di tengah jalan."""
+    gone = _db_onu(5, "TESTSN00000005")
+    db = _auto_delete_db([_db_onu(4, "TESTSN00000004"), gone], active_job_onu_ids=(5,))
+    out = await sync_service._adopt_inventory(
+        db, _Olt(), _InventoryDriver(_complete_inv(["TESTSN00000004"])), datetime.now(UTC))
+    assert out["onus_auto_deleted"] == 0
+    assert out["auto_delete_skipped"] == {"job_berjalan": 1}
+    assert gone.deleted_at is None
+
+
+async def test_auto_delete_skips_mass_disappearance():
+    """Hilang massal (>10 dan >20% baris) = hampir pasti gangguan baca: lewati semua."""
+    rows = [_db_onu(4, "TESTSN00000004")] + [
+        _db_onu(100 + i, f"TESTSN{100 + i:08d}") for i in range(12)
+    ]
+    db = _auto_delete_db(rows)
+    out = await sync_service._adopt_inventory(
+        db, _Olt(), _InventoryDriver(_complete_inv(["TESTSN00000004"])), datetime.now(UTC))
+    assert out["onus_auto_deleted"] == 0
+    assert out["auto_delete_skipped"] == {"hilang_massal": 12}
+    assert all(r.deleted_at is None for r in rows)

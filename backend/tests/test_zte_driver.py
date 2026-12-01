@@ -279,3 +279,58 @@ async def test_fetch_interfaces_probes_cards_when_ifdescr_empty(monkeypatch):
     # Kartu PON slot 6 ditolak di port 1 untuk kedua awalan -> tidak diprobe 8x.
     assert seen.count("show interface port-status xgei_1/6/1") == 1
     assert "show interface port-status xgei_1/6/2" not in seen
+
+
+async def test_fetch_inventory_reports_snapshot_completeness(monkeypatch):
+    """Penanda keutuhan snapshot untuk penjaga auto-hapus: state_total = semua baris
+    state, state_unresolved = baris yang serialnya gagal dibaca (baseinfo PON gagal)."""
+    from app.drivers.zte_c320 import _parse_onu_state
+
+    driver = _driver()
+    state_text = (FIXTURES / "zte_show_gpon_onu_state.txt").read_text()
+    baseinfo_text = (FIXTURES / "zte_show_gpon_onu_baseinfo.txt").read_text()
+    states = _parse_onu_state(state_text)
+    on_62 = [s for s in states if (s.slot, s.port) == (6, 2)]
+    assert on_62  # fixture memang punya ONU di 6/2
+
+    def make_cli(baseinfo_62: str):
+        class FakeCli:
+            async def send_command(self, command: str) -> str:
+                if command == "show gpon onu state":
+                    return state_text
+                if command == "show vlan summary":
+                    return (FIXTURES / "zte_show_vlan_summary.txt").read_text()
+                if command == "show running-config":
+                    return (FIXTURES / "zte_show_running_config_inventory.txt").read_text()
+                if command.endswith("gpon-olt_1/6/1"):
+                    return baseinfo_text
+                if command.endswith("gpon-olt_1/6/2"):
+                    return baseinfo_62
+                return "%Error 20202: Invalid input detected at '^' marker."
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_exc):
+                return None
+
+        return FakeCli()
+
+    # Baseinfo 6/2 ditolak perangkat: ONU 6/2 tidak ter-resolve -> snapshot tidak utuh.
+    monkeypatch.setattr(driver, "_open_cli",
+                        lambda: make_cli("%Error 20203: Incomplete command"))
+    inv = await driver.fetch_inventory()
+    assert inv.state_total == len(states)
+    assert inv.state_unresolved == len(on_62)
+    assert len(inv.onus) == inv.state_total - inv.state_unresolved
+
+    # Baseinfo 6/2 lengkap: semua baris state ter-resolve -> snapshot utuh.
+    full_62 = "\n".join(
+        f"gpon-onu_1/6/2:{s.onu_id}    HG8145V5    sn      SN:TESTSN{s.onu_id:08d}         ready"
+        for s in on_62
+    )
+    monkeypatch.setattr(driver, "_open_cli", lambda: make_cli(full_62))
+    inv = await driver.fetch_inventory()
+    assert inv.state_total == len(states)
+    assert inv.state_unresolved == 0
+    assert len(inv.onus) == len(states)

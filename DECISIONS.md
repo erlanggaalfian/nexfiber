@@ -249,3 +249,18 @@ pakai 1 baris = 1 pasang down+up).
 **Latar**: dua laporan bug (2026-10-28 dan 2026-10-29) — header tabel menumpuk/menimpa data (baris ghost di atas header, teks setengah terpotong di area header, tombol aksi melayang di atas header "Aksi"). Akar: `position: sticky` + pembungkus `overflow-x-auto` tidak pernah konsisten antar browser (Chrome mem-paint baris di atas header; browser lain sticky tidak menempel sama sekali). Pemicu tambahan: bundel basi di tab SPA.
 
 **Keputusan**: `position: sticky` untuk thead/th dihapus permanen dari CSS terpusat (`styles/index.css` blok TABEL TERPUSAT) — `.tbl--sticky` hanya memberi latar `--bg-surface` pada header sekarang. Jangan tambahkan kembali `position: sticky`/`top`/z-index pada `th`/`thead`, dan jangan kembalikan `border-collapse: collapse`. Bila suatu saat header "harus menempel" diminta lagi, diskusikan dulu dengan user — jawaban terakhir yang tercatat: konten tidak boleh tertutup.
+
+## Auto-hapus ONU yang sudah tidak ada di OLT (keputusan pemilik, 2026-12-01)
+
+**Aturan**: saat sinkron inventaris (`_adopt_inventory`, berjalan dalam `sync_olt_metrics` tiap 15 menit dan sinkron manual), baris `onus` yang serialnya tidak ada lagi di snapshot inventaris OLT di-soft-delete (`deleted_at`) otomatis. Contoh: pelanggan dicabut dari OLT, barisnya ikut hilang dari aplikasi tanpa hapus manual.
+
+**Latar**: sikap lama adopsi adalah INSERT/UPDATE saja ("tidak ada delete supaya data pelanggan aman kalau perangkat membalas sebagian"), sehingga ONU yang sudah dicabut tinggal selamanya sebagai baris hantu berstatus offline. Pemilik membalikkan sikap itu 2026-12-01: yang sudah tidak ada di OLT harus ikut terhapus di database aplikasi.
+
+**Keputusan**: soft-delete, bukan hard-delete — baris bisa dipulihkan, serial/posisi bebas dipakai ulang (partial unique `deleted_at IS NULL`), dan pola sama dengan hapus manual. Auto-hapus hanya jalan bila semua penjaga terpenuhi, kegagalan penjaga berarti lewati siklus itu, bukan hapus sebagian:
+
+- Snapshot utuh: `state_total > 0` dan `state_unresolved == 0` (setiap baris state perangkat ter-resolve serialnya; satu `baseinfo` PON gagal = tidak ada penghapusan siklus itu). Penanda keutuhan di `OltInventory.state_total/state_unresolved`, diisi driver dari pembacaan state + baseinfo.
+- Tidak massal: kandidat terhapus <= max(10, 20% baris aktif OLT itu). Hilang massal hampir pasti gangguan baca/kartu, bukan churn pelanggan; operator yang memutuskan manual.
+- Pernah terkonfirmasi di perangkat: `last_sync_at` terisi. Baris authorize yang belum pernah terlihat (job gagal/belum selesai) bukan "sudah tidak ada di OLT" dan tidak disentuh.
+- Tidak ada job `pending`/`running` untuk ONU itu.
+
+Setiap penghapusan dicatat ke `activity_logs` (aksi `onu.delete`, aktor sistem, `after.reason` diawali `auto:`) dan dihitung di hasil job (`onus_auto_deleted`, `auto_delete_skipped` per alasan: `snapshot_tidak_utuh`, `hilang_massal`, `job_berjalan`, `belum_pernah_terlihat`).

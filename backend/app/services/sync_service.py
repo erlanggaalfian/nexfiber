@@ -13,10 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import decrypt_secret, encrypt_secret
 from app.drivers.base import OltDriver
 from app.drivers.onu_report import wan_vlan_not_management
+from app.models.job import Job
 from app.models.olt import Olt, OltConfigBackup, PonPort
 from app.models.onu import Onu, OnuSignalHistory
 from app.models.unconfigured_onu import UnconfiguredOnu
 from app.models.vlan import Vlan
+from app.repositories.activity_log_repo import log_activity
 from app.services import onboarding_sync
 
 
@@ -240,8 +242,21 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
     baris ganda dan tidak ada job yang gagal karena IntegrityError. Urutan iterasi
     diurutkan serial supaya dua proses mengunci baris dalam urutan sama (anti-deadlock).
 
-    Hanya INSERT/UPDATE: tidak ada delete ONU/VLAN supaya data pelanggan aman kalau suatu
-    saat perangkat membalas sebagian.
+    INSERT/UPDATE seperti dulu, DITAMBAH auto-hapus (keputusan pemilik 2026-12-01,
+    membalikkan sikap lama "tidak ada delete supaya data pelanggan aman"): baris DB
+    yang serialnya tidak ada lagi di snapshot inventaris di-soft-delete
+    (`deleted_at`), supaya pelanggan yang sudah dicabut dari OLT tidak tinggal
+    sebagai baris hantu. Soft-delete = bisa dipulihkan dan serial/posisinya bebas
+    dipakai ulang (partial unique). Penjaga supaya pembacaan sebagian tidak
+    menghapus data yang sah — auto-hapus hanya jalan bila SEMUA terpenuhi:
+    snapshot utuh (state perangkat terbaca >0 baris dan setiap baris state
+    ter-resolve serialnya; satu baseinfo PON gagal = seluruh auto-hapus siklus
+    ini dilewati), jumlah kandidat tidak massal (<= max(10, 20% baris DB OLT
+    ini) — hilang massal hampir pasti gangguan baca/kartu, bukan churn), ONU
+    pernah terkonfirmasi di perangkat (`last_sync_at` terisi; baris authorize
+    yang belum pernah terlihat tidak disentuh), dan tidak ada job
+    pending/running untuk ONU itu. Setiap penghapusan dicatat ke activity log
+    (aksi `onu.delete`, aktor sistem) dan dihitung di hasil job.
     """
     inv = await driver.fetch_inventory()
     await _upsert_pon_ports(db, olt.id, {(s.slot, s.port): None for s in inv.onus}, now)
@@ -363,6 +378,59 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
         if snap.status == "online":
             onu.last_seen_at = now
         updated += 1
+    # Auto-hapus baris DB yang sudah tidak ada di OLT (keputusan pemilik
+    # 2026-12-01): pelanggan dicabut dari perangkat -> barisnya ikut hilang
+    # dari aplikasi pada sinkron inventaris berikutnya. Semua penjaga di
+    # docstring fungsi ini; kegagalan penjaga = lewati, bukan hapus sebagian.
+    seen_serials = {s.serial_number for s in inv.onus}
+    missing = [onu for serial, onu in existing.items() if serial not in seen_serials]
+    auto_deleted = 0
+    auto_delete_skipped: dict[str, int] = {}
+
+    def _skip_auto_delete(reason: str, count: int = 1) -> None:
+        auto_delete_skipped[reason] = auto_delete_skipped.get(reason, 0) + count
+
+    if missing:
+        snapshot_complete = (
+            inv.state_total > 0
+            and inv.state_unresolved == 0
+            and len(seen_serials) == inv.state_total
+        )
+        if not snapshot_complete:
+            _skip_auto_delete("snapshot_tidak_utuh", len(missing))
+        else:
+            active_onu_ids = set((await db.execute(
+                select(Job.onu_id).where(
+                    Job.olt_id == olt.id,
+                    Job.status.in_(("pending", "running")),
+                    Job.onu_id.is_not(None),
+                )
+            )).scalars())
+            candidates = []
+            for onu in missing:
+                if onu.id in active_onu_ids:
+                    _skip_auto_delete("job_berjalan")
+                elif onu.last_sync_at is None:
+                    # Belum pernah terkonfirmasi di perangkat (mis. authorize
+                    # gagal/belum selesai): bukan "sudah tidak ada di OLT".
+                    _skip_auto_delete("belum_pernah_terlihat")
+                else:
+                    candidates.append(onu)
+            if len(candidates) > max(10, len(existing) // 5):
+                _skip_auto_delete("hilang_massal", len(candidates))
+                candidates = []
+            for onu in sorted(candidates, key=lambda o: o.serial_number):
+                onu.deleted_at = now
+                auto_deleted += 1
+                await log_activity(
+                    db, action="onu.delete", entity_type="onu",
+                    entity_id=str(onu.id), success=True,
+                    olt_id=olt.id, onu_id=onu.id,
+                    before={"serial_number": onu.serial_number,
+                            "customer_name": onu.customer_name,
+                            "name": onu.name, "status": onu.status},
+                    after={"reason": "auto: tidak ada di OLT saat sinkron inventaris"},
+                )
     vlans_added = 0
     for vid in inv.vlan_ids:
         stmt = insert(Vlan).values(olt_id=olt.id, vlan_id=vid, name=f"VLAN{vid}")
@@ -371,6 +439,8 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
         vlans_added += res.rowcount or 0
     return {"onus_added": added, "onus_updated": updated,
             "onus_skipped_unknown_port": skipped, "vlans_added": vlans_added,
+            "onus_auto_deleted": auto_deleted,
+            "auto_delete_skipped": auto_delete_skipped,
             "vlans_on_device": len(inv.vlan_ids),
             # Bukti seberapa banyak metadata yang MEMANG dibaca dari perangkat (bukan tebakan).
             "onus_with_device_name": with_name, "onus_with_device_description": with_descr,
