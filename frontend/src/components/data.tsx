@@ -126,9 +126,9 @@ export function Panel({ title, action, children, className = "" }: { title?: Rea
  *  ia jadi konten kiri yang terlihat (h1 tersembunyi) berdampingan dengan
  *  aksi di kanan — satu baris header ringkas ala aplikasi, bukan tombol
  *  melayang sendirian di atas baris meta terpisah. */
-export function PageTitle({ title, icon, meta, children }: { title: string; icon?: ReactNode; meta?: ReactNode; children?: ReactNode }) {
+export function PageTitle({ title, icon, meta, actionsClassName = "", children }: { title: string; icon?: ReactNode; meta?: ReactNode; actionsClassName?: string; children?: ReactNode }) {
   return (
-    <div className="mb-3 flex min-h-12 flex-wrap items-center justify-between gap-3 max-lg:min-h-0">
+    <div className="mb-3 flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-3 max-lg:min-h-0 max-md:gap-y-0">
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
         {icon && <span className="max-lg:hidden"><IconTile icon={icon} size="sm" /></span>}
         <div className="min-w-0">
@@ -136,7 +136,7 @@ export function PageTitle({ title, icon, meta, children }: { title: string; icon
           {meta && <p className="text-sm leading-snug text-muted">{meta}</p>}
         </div>
       </div>
-      {children && <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">{children}</div>}
+      {children && <div className={`flex min-w-0 flex-wrap items-center justify-end gap-2 ${actionsClassName}`}>{children}</div>}
     </div>
   );
 }

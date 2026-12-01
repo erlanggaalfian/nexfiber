@@ -489,22 +489,28 @@ export function Configured() {
 
   return (
     <>
-      <PageTitle title="Configured" icon={<ListBullets size={16} />}>
-        <span className="shrink-0 font-mono-num text-muted">{nf.format(total)} ONU</span>
-        {isManager && (
-          <select
-            aria-label="Sync pelanggan dari OLT"
-            className={`${filterInput} max-w-56`}
-            value=""
-            onChange={(e) => e.target.value && syncCustomers.mutate(e.target.value)}
-          >
-            <option value="">Sync pelanggan …</option>
-            {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-          </select>
-        )}
-        <Button onClick={() => exportCsv.mutate()} disabled={exportCsv.isPending}>
-          {exportCsv.isPending ? "Menyiapkan …" : "Export CSV"}
-        </Button>
+      {/* Mobile: judul sr-only, aksi jadi dua baris penuh lebar yang
+          disengaja — jumlah ONU kiri + Export CSV kanan, select Sync
+          selebar baris di bawahnya (sebelumnya Export CSV menggantung
+          sendirian hasil wrap). Desktop tetap sebaris. */}
+      <PageTitle title="Configured" icon={<ListBullets size={16} />} actionsClassName="max-md:basis-full">
+        <div className="flex w-full flex-wrap items-center gap-2">
+          <span className="shrink-0 font-mono-num text-muted">{nf.format(total)} ONU</span>
+          {isManager && (
+            <select
+              aria-label="Sync pelanggan dari OLT"
+              className={`${filterInput} max-md:order-3 max-md:basis-full sm:max-w-56`}
+              value=""
+              onChange={(e) => e.target.value && syncCustomers.mutate(e.target.value)}
+            >
+              <option value="">Sync pelanggan …</option>
+              {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+            </select>
+          )}
+          <Button className="max-md:ml-auto" onClick={() => exportCsv.mutate()} disabled={exportCsv.isPending}>
+            {exportCsv.isPending ? "Menyiapkan …" : "Export CSV"}
+          </Button>
+        </div>
       </PageTitle>
 
       {/* Desktop (≥768px): filter bar terstruktur dalam satu panel
