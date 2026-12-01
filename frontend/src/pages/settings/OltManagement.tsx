@@ -338,10 +338,10 @@ export function OltManagement() {
               <Link to={`/olt/${o.id}`} className="min-w-0 truncate font-medium text-fiber hover:underline">{o.name}</Link>
               <StatusBadge status={o.status} withLabel />
             </div>
-            <p className="truncate font-mono-num text-xs text-muted">{o.host} · {o.model}</p>
-            <p className="font-mono-num text-xs text-muted">ONU {o.onu_count} · {fmtDateTime(o.last_sync_at)}</p>
-            {o.last_error && <p className="truncate text-xs text-muted">{o.last_error}</p>}
-            <div className="mt-1 flex flex-wrap gap-2">
+            <p className="mt-1 truncate font-mono-num text-xs text-muted">{o.host} · {o.model}</p>
+            <p className="mt-0.5 font-mono-num text-xs text-muted">ONU {o.onu_count} · {fmtDateTime(o.last_sync_at)}</p>
+            {o.last_error && <p className="mt-0.5 truncate text-xs text-muted">{o.last_error}</p>}
+            <div className="mt-2 flex flex-wrap gap-2">
               <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Edit</Button>
               <Button size="sm" variant="quiet" onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>{recheckLabel(o)}</Button>
               <Button size="sm" variant="danger" onClick={() => setRemove(o)}>Hapus</Button>

@@ -85,7 +85,7 @@ export function OltDetail() {
           tidak tembus. */}
       {/* Tab gaya clean underline (Precision Utility): tab aktif garis bawah 2px
           bg-brand + teks brand tegas; nonaktif muted. Urutan tab dipertahankan. */}
-      <div className="sticky top-14 z-20 mb-3 flex gap-1 overflow-x-auto border-b bg-surface" role="tablist">
+      <div className="sticky top-14 z-20 mb-3 flex gap-1 overflow-x-auto border-b bg-surface [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist">
         {tabs.map((t) => (
           <button
             key={t}

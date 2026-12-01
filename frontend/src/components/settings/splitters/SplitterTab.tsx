@@ -41,10 +41,10 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
         card={(s: Splitter) => (
           <MobileCard key={s.id}>
             <p className="truncate font-medium">{s.name}</p>
-            <p className="truncate font-mono-num text-xs text-muted">
+            <p className="mt-1 truncate font-mono-num text-xs text-muted">
               {s.code ?? "—"} · {s.type.toUpperCase()} · {s.zone_name ?? "—"}
             </p>
-            <p className="text-xs text-muted">
+            <p className="mt-1 text-xs text-muted">
               <UsageBar used={s.onu_count} capacity={s.capacity} />
               {s.capacity === null && <span className="ml-2 text-xs text-down">Kapasitas belum diisi</span>}
             </p>

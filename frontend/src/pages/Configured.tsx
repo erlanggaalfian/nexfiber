@@ -78,9 +78,13 @@ type ConfiguredRowProps = {
 const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNavigate }: ConfiguredRowProps) {
   return (
     <MobileCard onClick={() => onNavigate(o.id)}>
-      <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 break-words font-semibold text-ink">{o.customer_name ?? o.name ?? "—"}</span>
-        <span className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
+      {/* Baris nama selebar kartu (checkbox saja di kanan): badge status
+          berlabel panjang ("Offline (position_reused_by_new_serial)")
+          dulu menjepit nama sampai runtuh per huruf (screenshot
+          2026-12-01). Status kini sebaris dengan badge Rx di bawah nama. */}
+      <div className="flex items-start justify-between gap-2">
+        <span className="min-w-0 flex-1 break-words font-semibold text-ink">{o.customer_name ?? o.name ?? "—"}</span>
+        <span className="-m-2 shrink-0 p-2" onClick={(e) => e.stopPropagation()}>
           <input
             className="size-5 shrink-0"
             type="checkbox"
@@ -88,17 +92,19 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
             checked={checked}
             onChange={(e) => onToggle(o.serial_number, e.target.checked)}
           />
-          <StatusBadge status={o.admin_state === "disabled" ? "disabled" : o.status}
-                       reason={o.last_down_reason} withLabel />
         </span>
+      </div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+        <StatusBadge status={o.admin_state === "disabled" ? "disabled" : o.status}
+                     reason={o.last_down_reason} withLabel />
+        {/* Rx ONU lewat OpticalBadge: dot 6px + angka dBm (bar segmen dihapus
+            2026-12-01 atas perintah pemilik, badge kini hanya dot + angka). */}
+        <OpticalBadge dbm={o.rx_power_dbm} />
       </div>
       <p className="mt-1.5 break-words font-mono-num text-xs text-muted">
         {o.serial_number}{o.onu_type ? ` · ${o.onu_type}` : ""} · {o.olt_name} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}
       </p>
-      <p className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-        {/* Rx ONU lewat OpticalBadge: dot 6px + angka dBm (bar segmen dihapus
-            2026-12-01 atas perintah pemilik, badge kini hanya dot + angka). */}
-        <OpticalBadge dbm={o.rx_power_dbm} />
+      <p className="mt-1 flex flex-wrap items-center gap-2 text-xs">
         <span className="font-mono-num text-muted">VLAN {o.vlan_number ?? "—"}</span>
         <span className="text-muted">Terlihat <span className="font-mono-num">{fmtAgo(o.last_seen_at)}</span></span>
       </p>
@@ -443,11 +449,11 @@ export function Configured() {
   return (
     <>
       <PageTitle title="Configured" icon={<ListBullets size={16} />}>
-        <span className="font-mono-num text-muted">{nf.format(total)} ONU</span>
+        <span className="shrink-0 font-mono-num text-muted">{nf.format(total)} ONU</span>
         {isManager && (
           <select
             aria-label="Sync pelanggan dari OLT"
-            className={filterInput}
+            className={`${filterInput} max-w-56`}
             value=""
             onChange={(e) => e.target.value && syncCustomers.mutate(e.target.value)}
           >

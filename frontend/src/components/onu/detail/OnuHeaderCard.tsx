@@ -59,9 +59,9 @@ function RxBox({ title, value }: { title: string; value: number | null }) {
 /** Satu sel metrik optik polos (Jarak kabel): label + nilai mono besar + satuan,
  *  tanpa badge bucket (tidak ada bucket untuk nilai ini). Kartu yang sama dengan
  *  RxBox supaya sel-sel grid optik sejajar (§5C). */
-function OpticMetric({ title, value, unit }: { title: string; value: string | null; unit?: string }) {
+function OpticMetric({ title, value, unit, className = "" }: { title: string; value: string | null; unit?: string; className?: string }) {
   return (
-    <div className="min-w-0 rounded-xl border border-subtle bg-subtle p-4">
+    <div className={`min-w-0 rounded-xl border border-subtle bg-subtle p-4 ${className}`}>
       <div className="mb-1.5">
         <span className="text-xs font-medium leading-tight text-muted">{title}</span>
       </div>
@@ -124,7 +124,7 @@ export function OnuHeaderCard(
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
               <RxBox title="ONU Rx 1490nm" value={d.rx_power_dbm} />
               <RxBox title="OLT Rx 1310nm" value={d.olt_rx_power_dbm} />
-              <OpticMetric title="Jarak kabel" value={d.distance_m === null ? null : fmtDistance(d.distance_m)} />
+              <OpticMetric title="Jarak kabel" value={d.distance_m === null ? null : fmtDistance(d.distance_m)} className="col-span-2 lg:col-span-1" />
             </div>
           </div>
           {/* Telemetri 5 baris dalam satu kartu (mock): label grid 140px, titik status kecil

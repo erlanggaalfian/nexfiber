@@ -284,11 +284,11 @@ export function UserManagement() {
                 {u.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </div>
-            <p className="truncate font-mono-num text-xs text-muted">
+            <p className="mt-1 truncate font-mono-num text-xs text-muted">
               {u.username} · {ROLE_LABEL[u.role]}
               {u.admin_username ? ` · ${u.admin_username}` : ""}
             </p>
-            <div className="mt-1 flex flex-wrap gap-2">
+            <div className="mt-2 flex flex-wrap gap-2">
               <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Edit</Button>
               <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Reset password</Button>
               {u.id !== me.id && (u.is_active ? (

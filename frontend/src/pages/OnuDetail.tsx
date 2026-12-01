@@ -526,8 +526,12 @@ export function OnuDetail() {
           anchor ke section Aksi penuh. Aksi destruktif (Nonaktifkan / Restore /
           Hapus) TIDAK PERNAH di bar ini. Reboot/Resync tetap memakai varian
           destructive (rose, §15.8) karena keduanya aksi berbahaya — bukan
-          primary. Desktop tidak berubah (bar md:hidden). */}
-      <div className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-2 border-t bg-surface px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:hidden">
+          primary. Desktop tidak berubah (bar md:hidden). Sejak bottom bar
+          selalu tampil (2026-12-01), bar ini menumpuk DI ATAS bottom bar
+          (bottom = tinggi nav 4rem + safe-area), bukan lagi bottom-0 yang
+          bertabrakan dengannya; spacer sesudahnya memberi ruang scroll
+          supaya konten terakhir tidak tertutup dua bar. */}
+      <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 flex items-center gap-2 border-t bg-surface px-3 py-2 md:hidden">
         <Button className="grow" size="sm" variant="destructive"
                 onClick={() => setModal({ kind: "reboot" })}>
           Reboot
@@ -540,6 +544,7 @@ export function OnuDetail() {
           Semua aksi
         </a>
       </div>
+      <div aria-hidden className="h-16 md:hidden" />
 
       {/* Semua modal aksi ONU dirender satu kali di sini; isinya dipilih oleh `modal`. */}
       <Suspense fallback={null}>

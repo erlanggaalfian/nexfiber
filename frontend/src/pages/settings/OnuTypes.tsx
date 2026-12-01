@@ -167,11 +167,11 @@ export function OnuTypes() {
                 {t.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </div>
-            <p className="font-mono-num text-xs text-muted">
+            <p className="mt-1 font-mono-num text-xs text-muted">
               {label(PON_TYPES, t.pon_type)} · ONU {t.onu_count} · Eth {t.eth_ports} · WiFi {t.wifi_ssids}
               {t.voip_ports ? ` · VoIP ${t.voip_ports}` : ""}{t.catv ? " · CATV" : ""}
             </p>
-            <p className="text-xs text-muted">{label(CAPABILITIES, t.capability)}</p>
+            <p className="mt-0.5 text-xs text-muted">{label(CAPABILITIES, t.capability)}</p>
             {canWrite && (
               <div className="mt-1 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Edit</Button>

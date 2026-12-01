@@ -41,9 +41,9 @@ export function StatusBadge(
   const color = statusTone(status);
   const full = reason ? `${label} (${reason})` : label;
   return (
-    <span className={`inline-flex items-center gap-1.5 ${color}`} title={full}>
-      <Ikon size={18} aria-hidden />
-      <span className={withLabel ? "" : "sr-only"}>{full}</span>
+    <span className={`inline-flex max-w-full min-w-0 items-center gap-1.5 ${color}`} title={full}>
+      <Ikon size={18} aria-hidden className="shrink-0" />
+      <span className={withLabel ? "truncate" : "sr-only"}>{full}</span>
     </span>
   );
 }
@@ -121,7 +121,7 @@ export function PageTitle({ title, icon, meta, children }: { title: string; icon
           {meta && <p className="text-sm leading-snug text-muted">{meta}</p>}
         </div>
       </div>
-      {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
+      {children && <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">{children}</div>}
     </div>
   );
 }

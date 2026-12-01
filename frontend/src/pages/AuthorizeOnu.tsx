@@ -504,9 +504,11 @@ export function AuthorizeOnu() {
             baris gagal tersebut, atau hapus barisnya dulu bila ingin mulai dari awal.
           </p>
         )}
-        {/* DESIGN §12.4 HP: tombol Otorisasi penuh lebar sticky di bawah layar
-            (halaman ini tanpa navigasi bawah, jadi bottom-0 aman + safe-area). */}
-        <div className="mt-3 flex justify-end gap-2 max-md:sticky max-md:bottom-0 max-md:z-30 max-md:-mx-3 max-md:border-t max-md:bg-app max-md:px-3 max-md:py-3 max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+        {/* DESIGN §12.4 HP: tombol Otorisasi penuh lebar sticky di bawah layar.
+            Sejak bottom bar selalu tampil (2026-12-01), sticky menempel DI
+            ATAS bottom bar (bottom = 4rem + safe-area), bukan bottom-0 yang
+            tertutup nav; -mx-4 mengikuti padding konten mobile 16px. */}
+        <div className="mt-3 flex justify-end gap-2 max-md:sticky max-md:bottom-[calc(4rem+env(safe-area-inset-bottom))] max-md:z-30 max-md:-mx-4 max-md:border-t max-md:bg-app max-md:px-4 max-md:py-3">
           <Button className="max-md:flex-1" onClick={() => navigate("/unconfigured")}>Batal</Button>
           {jobFailed ? (
             <Button type="button" variant="fiber" className="max-md:flex-1" disabled={resync.isPending || jobBusy}

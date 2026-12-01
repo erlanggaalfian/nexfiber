@@ -217,7 +217,7 @@ export function Logs() {
         {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
       </select>
       <input type="search" value={q} onChange={(e) => patch({ q: e.target.value })}
-             placeholder="Cari aksi, user, serial ONU" className={`${filterInput} w-64`} />
+             placeholder="Cari aksi, user, serial ONU" className={`${filterInput} w-full sm:w-64`} />
       <select value={userId} onChange={(e) => patch({ user_id: e.target.value })}
               aria-label="User" className={filterInput}>
         <option value="">Semua user</option>

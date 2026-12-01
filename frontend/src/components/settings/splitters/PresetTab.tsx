@@ -37,15 +37,15 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
         card={(p) => (
           <MobileCard key={p.id}>
             <p className="truncate font-medium">{p.name}</p>
-            <p className="truncate text-xs text-muted">
+            <p className="mt-1 truncate text-xs text-muted">
               {onuTypes.find((t) => t.id === p.onu_type_id)?.name ?? p.onu_type_id}
               {p.vlan != null ? ` · VLAN ${p.vlan}` : ""}
             </p>
-            <p className="truncate text-xs text-muted">
+            <p className="mt-0.5 truncate text-xs text-muted">
               {p.download_profile ?? "—"} / {p.upload_profile ?? "—"} · {p.onu_mode}/{p.wan_mode}
             </p>
             {isManager && (
-              <div className="mt-1 flex flex-wrap gap-2">
+              <div className="mt-2 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Edit</Button>
                 <Button size="sm" variant="danger" onClick={() => onDelete(p)}>Hapus</Button>
               </div>

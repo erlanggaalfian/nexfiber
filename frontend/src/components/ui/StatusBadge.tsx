@@ -49,7 +49,7 @@ export function StatusBadge({
   const tone = statusTone(status);
   const pill = PILL[tone] ?? PILL["text-idle"];
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${pill} ${className}`}>
+    <span className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${pill} ${className}`}>
       {withLabel && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />}
       <DataStatusBadge status={status} reason={reason} withLabel={withLabel} />
     </span>

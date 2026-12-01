@@ -278,10 +278,10 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
               <span className="min-w-0 truncate font-medium">{v.name}</span>
               <span className="shrink-0 font-mono-num text-xs text-muted">VLAN {v.vlan_id}</span>
             </div>
-            <p className="truncate font-mono-num text-xs text-muted">
+            <p className="mt-1 truncate font-mono-num text-xs text-muted">
               {v.type} · {v.tag_action} · {v.olt_id === null ? "Global" : "OLT"} · {portCountLabel(v)}
             </p>
-            <div className="mt-1 flex flex-wrap gap-2">
+            <div className="mt-2 flex flex-wrap gap-2">
               <Button size="sm" variant="quiet" disabled={v.olt_id === null} onClick={() => setPorts(v)}>Port</Button>
               <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Edit</Button>
               <Button size="sm" variant="quiet" onClick={() => setRemove(v)}>Hapus</Button>

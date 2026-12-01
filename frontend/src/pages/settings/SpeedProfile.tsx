@@ -246,11 +246,11 @@ export function SpeedProfile() {
                 {p.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </div>
-            <p className="font-mono-num text-xs text-muted">
+            <p className="mt-1 font-mono-num text-xs text-muted">
               <span title={`${p.speed_kbps} kbps`}>{mbps(p.speed_kbps)}</span> · {p.olt_name ?? "Semua OLT"} · VLAN {p.vlan_id ?? "—"} · ONU {p.onu_count}
             </p>
             {canWrite && (
-              <div className="mt-1 flex flex-wrap gap-2">
+              <div className="mt-2 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: p })}>Edit</Button>
                 <Button size="sm" variant="quiet" disabled={!p.olt_id || push.isPending} title={!p.olt_id ? "Pilih OLT dulu" : undefined} onClick={() => { setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
                 <Button size="sm" variant="danger" onClick={() => setDel(p)}>Hapus</Button>

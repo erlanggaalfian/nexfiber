@@ -33,14 +33,14 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
         card={(zn: Zone) => (
           <MobileCard key={zn.id}>
             <p className="truncate font-medium">{zn.name}</p>
-            <p className="truncate font-mono-num text-xs text-muted">
+            <p className="mt-1 truncate font-mono-num text-xs text-muted">
               {zn.external_id ?? "—"} · Splitter {zn.splitter_count} · ONU {zn.onu_count}
             </p>
-            <p className="truncate font-mono-num text-xs text-muted">
+            <p className="mt-0.5 truncate font-mono-num text-xs text-muted">
               {zn.latitude != null && zn.longitude != null ? `${zn.latitude}, ${zn.longitude}` : "—"}
             </p>
             {isManager && (
-              <div className="mt-1 flex flex-wrap gap-2">
+              <div className="mt-2 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => onEdit(zn)}>Edit</Button>
                 <Button size="sm" variant="danger" onClick={() => onDelete(zn)}>Hapus</Button>
               </div>

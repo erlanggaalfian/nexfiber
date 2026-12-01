@@ -38,19 +38,19 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
         columns={["Pelanggan", "PON", "Status", "Rx"]}
         card={(o) => (
           <MobileCard key={o.id}>
-            <div className="flex items-center justify-between gap-2">
-              <Link to={`/onu/${o.id}`} className="min-w-0 truncate font-medium text-fiber hover:underline">
-                {o.customer_name ?? o.name ?? "—"}
-              </Link>
+            {/* Nama selebar kartu; status + Rx sebaris di bawahnya (pola
+                kartu Configured) supaya badge berlabel panjang tidak
+                menjepit nama. */}
+            <Link to={`/onu/${o.id}`} className="block break-words font-medium text-fiber hover:underline">
+              {o.customer_name ?? o.name ?? "—"}
+            </Link>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
               <StatusBadge status={o.status} reason={o.last_down_reason} withLabel />
-            </div>
-            <p className="truncate font-mono-num text-xs text-muted">
-              {o.serial_number} · {o.slot}/{o.port}:{o.onu_index ?? "—"}
-            </p>
-            {/* PON sudah tampil di baris serial di atas — tidak diulang lagi.
-                Rx ONU lewat OpticalBadge (dot + angka, tanpa bar segmen). */}
-            <p className="text-xs">
+              {/* Rx ONU lewat OpticalBadge (dot + angka, tanpa bar segmen). */}
               <OpticalBadge dbm={o.rx_power_dbm} />
+            </div>
+            <p className="mt-1.5 truncate font-mono-num text-xs text-muted">
+              {o.serial_number} · {o.slot}/{o.port}:{o.onu_index ?? "—"}
             </p>
           </MobileCard>
         )}
