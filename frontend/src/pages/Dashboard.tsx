@@ -73,7 +73,7 @@ function KpiGrid({ d, isManager, changed }: { d: Dash; isManager: boolean; chang
             {d.unconfigured > 0
               ? <span className="text-warn">menunggu otorisasi</span>
               : <span>tidak ada antrean</span>}
-            <Link to="/unconfigured" className={buttonClass("secondary", "sm")}>
+            <Link to="/unconfigured" className={`${buttonClass("secondary", "sm")} max-sm:w-full`}>
               <MagnifyingGlass size={14} aria-hidden /> Scan baru
             </Link>
           </>
@@ -160,12 +160,12 @@ function SignalCard({ onu_by_signal, changed, hovered, onHover }: {
         {buckets.map((b) => (
           <Link key={b.key} to={b.to} aria-label={`Sinyal ${b.label}: ${nf.format(b.value)} ONU`}
             {...hoverProps(b.key)}
-            className={`flex flex-col gap-1 rounded-xl border border-line/60 p-3 transition duration-200 ease-out motion-reduce:transition-none hover:border-line-strong active:bg-subtle ${b.key === "los" ? "max-sm:col-span-2" : ""} ${changed.has(b.key) ? "bg-sunken" : "bg-surface"} ${dim(b.key, false)}`}>
+            className={`flex flex-col gap-1 rounded-xl border border-line/60 p-3 transition duration-200 ease-out motion-reduce:transition-none hover:border-line-strong active:bg-subtle max-sm:flex-row max-sm:items-center max-sm:justify-between max-sm:py-2.5 ${b.key === "los" ? "max-sm:col-span-2" : ""} ${changed.has(b.key) ? "bg-sunken" : "bg-surface"} ${dim(b.key, false)}`}>
             <span className="flex items-center gap-1.5 text-xs text-muted">
               <span className={`size-2 shrink-0 rounded-full ${b.color}`} aria-hidden />
               {b.label}
             </span>
-            <span className="font-mono-num text-xl leading-none font-bold tracking-display sm:text-2xl">{nf.format(b.value)}</span>
+            <span className="font-mono-num text-xl leading-none font-bold tracking-display max-sm:text-lg sm:text-2xl">{nf.format(b.value)}</span>
           </Link>
         ))}
       </div>
@@ -301,12 +301,20 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
             className="flex items-center gap-2.5 rounded-lg border border-line/60 bg-sunken p-3 text-sm hover:border-line-strong"
           >
             <IconTile icon={<TileIcon size={16} />} tint={tile.tint} size="sm" />
-            <span className="flex min-w-0 items-center gap-1.5 truncate">
-              <span className={`size-1.5 shrink-0 ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
-              <span className="shrink-0 text-muted">{l.username ?? "sistem"}</span>
-              <span className="truncate">{LOG_CATEGORIES.find((c) => c.value === l.category)?.label ?? l.category}</span>
-              {l.onu_serial && <span className="min-w-0 truncate font-mono-num text-muted">{l.onu_serial}</span>}
-              {l.olt_name && <span className="text-muted">@ {l.olt_name}</span>}
+            {/* Mobile: dua baris (pelaku+kategori, lalu serial @ OLT) supaya
+                tidak ada teks terpotong di tengah kata; desktop satu baris
+                seperti sebelumnya. */}
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-1.5">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className={`size-1.5 shrink-0 ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
+                <span className="shrink-0 text-muted">{l.username ?? "sistem"}</span>
+                <span className="truncate">{LOG_CATEGORIES.find((c) => c.value === l.category)?.label ?? l.category}</span>
+              </span>
+              {(l.onu_serial || l.olt_name) && (
+                <span className="truncate font-mono-num text-xs text-muted sm:text-sm">
+                  {l.onu_serial}{l.onu_serial && l.olt_name ? " " : ""}{l.olt_name ? `@ ${l.olt_name}` : ""}
+                </span>
+              )}
             </span>
             <span className="shrink-0 font-mono-num text-xs text-muted">{fmtAgo(l.created_at)}</span>
           </Link>
@@ -409,7 +417,7 @@ export function Dashboard() {
             duduk di kiri sejajar tombol Refresh (satu baris header ringkas),
             di desktop di bawah h1 seperti sebelumnya. Kedua waktu memakai
             .font-mono-num (audit §5A). */}
-        <PageTitle title="Dashboard" meta={<>Diperbarui <span className="font-mono-num">{updatedLabel}</span> · Poll OLT terakhir <span className="font-mono-num">{pollLabel}</span></>}>
+        <PageTitle title="Dashboard" meta={<><span className="block sm:inline">Diperbarui <span className="font-mono-num">{updatedLabel}</span></span><span className="hidden sm:inline"> · </span><span className="block sm:inline">Poll OLT terakhir <span className="font-mono-num">{pollLabel}</span></span></>}>
           <Button variant="fiber" onClick={() => q.refetch()} disabled={q.isFetching}>
             <ArrowClockwise size={16} /> Refresh
           </Button>

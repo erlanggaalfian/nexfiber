@@ -586,7 +586,7 @@ export function Layout() {
   }, [searchOpen]);
   return (
     <ToastProvider>
-    <div className="min-h-dvh">
+    <div className="min-h-dvh overflow-x-clip">
       <a href="#konten" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-surface focus:p-2">
         Langsung ke konten
       </a>
