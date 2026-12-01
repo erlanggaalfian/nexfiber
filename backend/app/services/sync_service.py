@@ -23,10 +23,17 @@ from app.services import onboarding_sync
 
 
 async def _onus_by_position(db: AsyncSession, olt_id: int) -> dict[tuple[int, int, int], Onu]:
+    # Baris tanpa onu_index (authorize menunggu ID, atau posisi dipakai ulang
+    # serial baru) tidak punya posisi perangkat: tidak akan pernah cocok
+    # dengan sampel, dan kunci None-nya membuat sorted() di sync_onu_status
+    # meledak ('<' int vs NoneType) — insiden produksi 2026-12-01 19:23-22:23,
+    # poll status gagal tiap menit sampai barisnya ter-auto-hapus. Pola guard
+    # sama dengan onboarding_sync._onus_by_position.
     rows = await db.execute(
         select(PonPort.slot, PonPort.port, Onu)
         .join(Onu, Onu.pon_port_id == PonPort.id)
-        .where(Onu.olt_id == olt_id, Onu.deleted_at.is_(None))
+        .where(Onu.olt_id == olt_id, Onu.deleted_at.is_(None),
+               Onu.onu_index.is_not(None))
     )
     return {(slot, port, onu.onu_index): onu for slot, port, onu in rows}
 
