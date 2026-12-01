@@ -253,12 +253,18 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
   const [debounced, setDebounced] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setQ("");
     setDebounced("");
     setActive(0);
+    // Ingat elemen yang fokus sebelum palette terbuka (tombol pemicu atau
+    // elemen lain saat dibuka lewat Ctrl+K), supaya fokus bisa kembali
+    // ke sana saat palette ditutup tanpa navigasi.
+    const prev = document.activeElement;
+    restoreFocusRef.current = prev instanceof HTMLElement && prev !== inputRef.current ? prev : null;
     if (shouldAutoFocus()) inputRef.current?.focus();
     document.body.style.overflow = "hidden";
     return () => {
@@ -309,6 +315,10 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
   const oltHits = hits.filter((h) => h.kind === "olt");
 
   if (!open) return null;
+  const close = () => {
+    onClose();
+    restoreFocusRef.current?.focus();
+  };
   const go = (hit: SearchHit) => {
     onClose();
     navigate(hit.to);
@@ -327,7 +337,7 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
       if (hits[active]) go(hits[active]);
     } else if (e.key === "Escape") {
       e.preventDefault();
-      onClose();
+      close();
     }
   };
   const row = (hit: SearchHit, index: number) => (
@@ -348,7 +358,7 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
       <button
         type="button"
         aria-label="Tutup pencarian"
-        onClick={onClose}
+        onClick={close}
         className="absolute inset-0 cursor-default bg-black/60"
       />
       <div className="entrance relative mx-auto mt-[10vh] w-[calc(100%-2rem)] max-w-[560px] overflow-hidden rounded-lg border border-subtle bg-surface shadow-modal">
