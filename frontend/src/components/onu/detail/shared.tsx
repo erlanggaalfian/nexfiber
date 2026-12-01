@@ -369,9 +369,9 @@ export type OnuServiceVlan = {
 export type DetailWithVlans = Detail & {
   service_vlans?: OnuServiceVlan[] | null;
   /** Hasil parse `description` ONU di perangkat (read-only; belum tentu = kolom operator).
-   *  Dipakai hanya sebagai sumber kedua saat kolom master kosong, dan selalu ditandai
-   *  asalnya — placeholder master yang kosong tidak boleh menutupi nilai nyata yang memang
-   *  ada di description perangkat. `authorized_on` murni dari penanda `_authd_`: kalau
+   *  Dipakai hanya sebagai sumber kedua saat kolom master kosong — placeholder master
+   *  yang kosong tidak boleh menutupi nilai nyata yang memang ada di description
+   *  perangkat. `authorized_on` murni dari penanda `_authd_`: kalau
    *  backend mengirim null, barisnya "—" dan TIDAK diturunkan dari registered_at. */
   device_metadata?: {
     zone?: string | null;
@@ -382,20 +382,16 @@ export type DetailWithVlans = Detail & {
   } | null;
 };
 
-/** Nilai + penanda asal: kolom master dulu; kalau kosong pakai hasil parse `description`
- *  perangkat dan beri label asalnya. `null` di keduanya = "—". Keduanya tidak pernah
- *  ditampilkan sebagai hal yang sama. */
+/** Nilai dari kolom master dulu; kalau kosong pakai hasil parse `description`
+ *  perangkat (token zone_/descr_/odb_ dari aplikasi referensi). `null` di
+ *  keduanya = "—". Label penanda asal dihapus atas perintah pemilik
+ *  2026-12-01: nilai description tampil apa adanya seperti nilai master. */
 export function fromMasterOrDescription(master: unknown, parsed: string | null | undefined) {
   const m = master === null || master === undefined || master === "" ? null : String(master);
   if (m !== null) return <>{m}</>;
   const p = parsed === null || parsed === undefined || parsed === "" ? null : parsed;
   if (p === null) return DASH;
-  return (
-    <>
-      <span>{p}</span>
-      <span className="text-faint">dari description perangkat</span>
-    </>
-  );
+  return <>{p}</>;
 }
 
 export const isManagementVlan = (v: OnuServiceVlan) => v.is_management === true;

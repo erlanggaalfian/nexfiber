@@ -89,6 +89,16 @@ def _row(onu: Onu, olt_name: str, slot: int, port: int, download_profile_name: s
          upload_profile_name: str | None = None, vlan_number: int | None = None,
          zone_name: str | None = None, splitter_name: str | None = None,
          preset_name: str | None = None, registered_by_name: str | None = None) -> dict:
+    # Nama zona/splitter: master dulu; master kosong -> token hasil parse
+    # description perangkat (kontrak SmartOLT zone_/odb_), supaya daftar dan
+    # detail menampilkan nilai yang sama (keputusan pemilik 2026-12-01:
+    # splitter dari description tampil di daftar, bukan "—"). Ini hanya
+    # tampilan: splitter_id/zone_id tidak diubah, filter per master tetap
+    # mengikuti FK, dan baris master tidak dibuat dari sini.
+    if zone_name is None or splitter_name is None:
+        meta = parse_device_description(onu.description)
+        zone_name = zone_name or meta.zone
+        splitter_name = splitter_name or meta.splitter
     data = {c: getattr(onu, c) for c in OnuDetail.model_fields if hasattr(onu, c)}
     data["ip_address"] = str(onu.ip_address) if onu.ip_address else None
     data["wan_ip_address"] = str(onu.wan_ip_address) if onu.wan_ip_address else None

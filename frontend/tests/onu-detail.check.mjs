@@ -184,9 +184,11 @@ check("VLAN terpasang = daftar; VLAN management disembunyikan tanpa nomor hardco
   assert.ok(page.includes("in_master === false"), "VLAN luar master ditandai, bukan disembunyikan");
 });
 
-check("metadata description dipakai hanya saat master kosong + ditandai asalnya", () => {
+check("metadata description dipakai hanya saat master kosong, tanpa label asal", () => {
   assert.ok(page.includes("device_metadata"), "kontrak metadata perangkat");
-  assert.ok(page.includes("dari description perangkat"), "penanda asal");
+  // Label asal "dari description perangkat" dihapus atas perintah pemilik
+  // 2026-12-01: nilai description tampil apa adanya seperti nilai master.
+  assert.ok(!page.includes("dari description perangkat"), "label asal masih tampil");
   for (const f of ["meta?.zone", "meta?.address", "meta?.splitter", "meta?.authorized_on"]) {
     assert.ok(page.includes(f), f);
   }
