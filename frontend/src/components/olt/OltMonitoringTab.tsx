@@ -16,7 +16,7 @@ function Metric({ label, value, fill }: { label: string; value: string; fill?: n
   const width = fill === null || fill === undefined ? 0 : Math.min(Math.max(fill, 0), 100);
   const tone = width >= 90 ? "bg-down" : width >= 75 ? "bg-warn" : "bg-fiber";
   return (
-    <div className="bg-surface p-5">
+    <div className="bg-surface p-4 sm:p-5">
       <p className="text-xxs font-medium uppercase tracking-wider text-muted">{label}</p>
       <p className="font-mono-num text-metric font-semibold">{value}</p>
       {fill !== undefined && (

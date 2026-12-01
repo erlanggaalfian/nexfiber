@@ -26,7 +26,7 @@ export function Card({
 }) {
   return (
     <section
-      className={`entrance rounded-xl border border-line bg-surface p-6 shadow-none ${interactive ? "hover-lift" : ""} ${className}`}
+      className={`entrance rounded-xl border border-line bg-surface p-4 shadow-none sm:p-6 ${interactive ? "hover-lift" : ""} ${className}`}
     >
       {children}
     </section>

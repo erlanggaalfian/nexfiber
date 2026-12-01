@@ -78,12 +78,12 @@ export function KpiCard({
   const body = (
     <>
       <p className="text-xxs font-semibold uppercase tracking-wider text-muted">{label}</p>
-      <p className="mt-2 text-kpi leading-none font-bold font-mono-num tracking-[-0.015em] text-ink">{value}</p>
-      {context && <div className="mt-3 flex items-center gap-1.5 text-xs font-medium text-muted">{context}</div>}
-      {foot && <div className="mt-3">{foot}</div>}
+      <p className="mt-1.5 text-2xl leading-none font-bold font-mono-num tracking-[-0.015em] text-ink sm:mt-2 sm:text-kpi">{value}</p>
+      {context && <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs font-medium text-muted sm:mt-3">{context}</div>}
+      {foot && <div className="mt-2 sm:mt-3">{foot}</div>}
     </>
   );
-  const cls = `rounded-xl border border-line p-5 shadow-none transition-colors duration-[var(--motion-hover)] ease-out motion-reduce:transition-none ${changed ? "bg-sunken" : "bg-surface"}`;
+  const cls = `rounded-xl border border-line p-4 shadow-none transition-colors duration-[var(--motion-hover)] ease-out motion-reduce:transition-none sm:p-5 ${changed ? "bg-sunken" : "bg-surface"}`;
   if (to) {
     return (
       <Link to={to} className={`${cls} hover-lift entrance block`} aria-label={label}>

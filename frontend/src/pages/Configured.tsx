@@ -92,10 +92,10 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
                        reason={o.last_down_reason} withLabel />
         </span>
       </div>
-      <p className="break-words font-mono-num text-xs text-muted">
+      <p className="mt-1.5 break-words font-mono-num text-xs text-muted">
         {o.serial_number}{o.onu_type ? ` · ${o.onu_type}` : ""} · {o.olt_name} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}
       </p>
-      <p className="flex flex-wrap items-center gap-2 text-xs">
+      <p className="mt-2 flex flex-wrap items-center gap-2 text-xs">
         {/* Rx ONU lewat OpticalBadge: dot 6px + angka dBm (bar segmen dihapus
             2026-12-01 atas perintah pemilik, badge kini hanya dot + angka). */}
         <OpticalBadge dbm={o.rx_power_dbm} />
@@ -500,7 +500,7 @@ export function Configured() {
           panel filter lipat mobile supaya selalu 1 klik). Bentuk tombol
           rounded-md biasa (DESIGN §6: tanpa pill kapsul); pill aktif solid
           fiber, sisanya secondary — pola yang sama dengan Pagination aktif. */}
-      <div role="group" aria-label="Filter cepat ONU" className="mb-3 flex flex-wrap items-center gap-2">
+      <div role="group" aria-label="Filter cepat ONU" className="mb-3 flex flex-wrap items-center gap-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:pb-1 max-sm:[&>*]:shrink-0">
         <Button size="sm" variant={quickFilter === "all" ? "fiber" : "secondary"}
           aria-pressed={quickFilter === "all"} onClick={() => patch({ status: [], signal: [] })}>Semua</Button>
         <Button size="sm" variant={quickFilter === "online" ? "fiber" : "secondary"}

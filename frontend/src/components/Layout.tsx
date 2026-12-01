@@ -540,7 +540,7 @@ function BottomNav({ pending }: { pending: number }) {
               scrollTo({ top: 0 });
               qc.invalidateQueries();
             }}
-            className={`flex h-16 flex-col items-center justify-center gap-1 text-xs ${active ? "font-semibold text-ink" : "font-medium text-secondary"}`}
+            className={`flex h-16 flex-col items-center justify-center gap-1 text-[11px] leading-none transition-colors duration-[var(--motion-hover)] active:bg-subtle motion-reduce:transition-none ${active ? "font-semibold text-ink" : "font-medium text-secondary"}`}
           >
             <span className="relative flex h-8 w-14 items-center justify-center">
               <span
@@ -610,7 +610,7 @@ export function Layout() {
           di atas ground tinted; isi padding 24px. Mobile (<1024px): frame hilang,
           lembar jadi layar (tanpa inset/radius), top bar 56px di atas ground. */}
       <div className="mx-auto max-w-[1440px] lg:p-2">
-        <main id="konten" className="bg-surface p-6 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:rounded-sheet lg:pb-6">
+        <main id="konten" className="bg-surface p-4 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:p-6 lg:rounded-sheet lg:pb-6">
           <Outlet />
         </main>
       </div>

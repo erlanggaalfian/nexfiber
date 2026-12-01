@@ -31,17 +31,17 @@ const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: Unco
   return (
     <MobileCard>
       <p className="truncate font-mono-num font-semibold">{p.serial_number}</p>
-      <p className="truncate text-xs text-muted">
+      <p className="mt-1.5 truncate text-xs text-muted">
         {p.olt_name} · <span className="font-mono-num">{p.slot}/{p.port}</span>
         {p.onu_type ? <> · <span className="font-mono-num">{p.onu_type}</span></> : ""}
       </p>
-      <p className="text-xs text-muted">
+      <p className="mt-1 text-xs text-muted">
         Pertama <span className="font-mono-num">{fmtAgo(p.first_seen_at)}</span>
         {" · "}Terlihat <span className="font-mono-num">{fmtAgo(p.last_seen_at)}</span>
       </p>
       {/* Aksi tunggal halaman ini memakai tombol isi fiber (DESIGN §12.3,
           audit §5B), penuh lebar di kartu mobile. */}
-      <Button variant="fiber" className="mt-1 w-full"
+      <Button variant="fiber" className="mt-2.5 w-full"
               onClick={() => onAuthorize(p.olt_id, p.serial_number)}>
         Otorisasi
       </Button>

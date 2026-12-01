@@ -90,7 +90,7 @@ export function Section(
   // Precision Utility: padding p-5, radius rounded-xl, header via SectionHeader.
   if (card) {
     return (
-      <section id={id} className={`entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 ${className}`}>
+      <section id={id} className={`entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-4 sm:p-5 ${className}`}>
         <SectionHeader icon={<TitleIcon title={label} />} title={label}
           actions={action ?? (note ? <span className="font-mono-num text-xs text-muted">{note}</span> : undefined)}
           className="mb-3 border-b border-line pb-2.5" />
@@ -122,7 +122,7 @@ export function Block(
   { title: string; badge?: React.ReactNode; action?: React.ReactNode; children: React.ReactNode; className?: string; id?: string },
 ) {
   return (
-    <section id={id} className={`entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 ${className}`}>
+    <section id={id} className={`entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-4 sm:p-5 ${className}`}>
       <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line pb-2.5">
         <SectionHeader icon={<TitleIcon title={title} />} title={title} />
         {badge}

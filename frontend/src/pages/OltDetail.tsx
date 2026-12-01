@@ -63,7 +63,7 @@ export function OltDetail() {
           <ArrowLeft size={16} className="inline" /> OLT
         </Link>
       </PageTitle>
-      <div className="entrance mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-subtle bg-surface p-5">
+      <div className="entrance mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-subtle bg-surface p-4 sm:p-5">
         <StatusBadge status={d.status} withLabel />
         <span className="min-w-0 break-all font-mono-num text-sm">{d.host}</span>
         <span className="text-sm text-muted">{d.vendor} {d.model}</span>

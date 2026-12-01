@@ -104,7 +104,7 @@ export function JobTrace({ jobId }: { jobId: number | null }) {
  *  `card` di bawah supaya daftar HP tidak ditulis ulang per halaman
  *  dengan struktur berbeda-beda. */
 export function MobileCard({ children, onClick }: { children: ReactNode; onClick?: () => void }) {
-  const cls = "px-3 py-3";
+  const cls = "px-4 py-3.5";
   /* Bukan <button>: satu-satunya MobileCard yang bisa diklik (Configured) berisi
    *  checkbox di dalamnya, jadi <button> akan menelankan konten interaktif dan
    *  berisiko merusak checkbox itu. Sebagai gantinya: role + tabIndex + keyboard
@@ -121,7 +121,7 @@ export function MobileCard({ children, onClick }: { children: ReactNode; onClick
       }
     : undefined;
   return onClick ? (
-    <article onClick={onClick} onKeyDown={onKeyDown} role="button" tabIndex={0} className={`${cls} cursor-pointer transition-transform duration-150 ease-out motion-reduce:transition-none active:scale-[0.99]`}>{children}</article>
+    <article onClick={onClick} onKeyDown={onKeyDown} role="button" tabIndex={0} className={`${cls} cursor-pointer transition duration-150 ease-out motion-reduce:transition-none active:scale-[0.99] active:bg-subtle`}>{children}</article>
   ) : (
     <article className={cls}>{children}</article>
   );

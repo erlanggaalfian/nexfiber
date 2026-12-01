@@ -31,13 +31,14 @@ function KpiGrid({ d, isManager, changed }: { d: Dash; isManager: boolean; chang
     .map((s) => `status=${s}`).join("&");
   const onlinePct = total > 0 ? Math.round((online / total) * 100) : 0;
   return (
-    // Kartu terpisah (pola KPI dashboard-design), grid 1 kolom HP,
-    // 2 kolom sm, 4 kolom lg, gap-3 (ritme halaman), rata kiri.
+    // Kartu terpisah (pola KPI dashboard-design), grid 2 kolom HP (tile
+    // ringkas ala aplikasi, sejak 2026-12-01 — 1 kolom penuh membuat
+    // kartu terasa kosong dan scroll panjang), 4 kolom lg, rata kiri.
     // tracking-display di sini diwariskan ke angka besar KpiCard
     // (letter-spacing -0.015em, class didefinisikan Tahap 0; angka hidup
     // di dalam KpiCard milik Tahap 1, jadi tidak bisa ditempel langsung).
     // Label uppercase menimpa warisan ini dengan tracking-wider sendiri.
-    <div className="stagger grid grid-cols-1 gap-3 tracking-display sm:grid-cols-2 lg:grid-cols-4">
+    <div className="stagger grid grid-cols-2 gap-2.5 tracking-display sm:gap-3 lg:grid-cols-4">
       {/* olt_by_status dihitung dari OLT aktif saja, sedangkan tabel OLT di bawah
           menampilkan semua OLT non-terhapus — labelnya dibuat jujur, bukan "Total".
           Subteks hijau + dot STATIS (audit §5A: dot live pulse diterjemahkan
@@ -129,7 +130,7 @@ function SignalCard({ onu_by_signal, changed, hovered, onHover }: {
   const dim = (key: string, inset: boolean) =>
     hovered === key ? `ring-2 ${inset ? "ring-inset" : ""} ring-fiber` : hovered ? "opacity-45" : "";
   return (
-    <section className="entrance rounded-2xl border border-line/60 bg-surface p-5">
+    <section className="entrance rounded-2xl border border-line/60 bg-surface p-4 sm:p-5">
       <header className="flex items-center justify-between gap-2">
         <h2 className="text-base font-semibold">Kualitas sinyal</h2>
         <span className="rounded-full border border-line bg-sunken px-2.5 py-0.5 text-xs text-muted">
@@ -155,16 +156,16 @@ function SignalCard({ onu_by_signal, changed, hovered, onHover }: {
       </div>
       {/* Grid 5 kartu kecil: dot warna semantik + angka .font-mono-num besar,
           tiap kartu tautan ke daftar ONU terfilter yang sama dengan segmen bar. */}
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
         {buckets.map((b) => (
           <Link key={b.key} to={b.to} aria-label={`Sinyal ${b.label}: ${nf.format(b.value)} ONU`}
             {...hoverProps(b.key)}
-            className={`flex flex-col gap-1 rounded-xl border border-line/60 p-3 transition duration-200 ease-out motion-reduce:transition-none hover:border-line-strong ${changed.has(b.key) ? "bg-sunken" : "bg-surface"} ${dim(b.key, false)}`}>
+            className={`flex flex-col gap-1 rounded-xl border border-line/60 p-3 transition duration-200 ease-out motion-reduce:transition-none hover:border-line-strong active:bg-subtle ${b.key === "los" ? "max-sm:col-span-2" : ""} ${changed.has(b.key) ? "bg-sunken" : "bg-surface"} ${dim(b.key, false)}`}>
             <span className="flex items-center gap-1.5 text-xs text-muted">
               <span className={`size-2 shrink-0 rounded-full ${b.color}`} aria-hidden />
               {b.label}
             </span>
-            <span className="font-mono-num text-2xl leading-none font-bold tracking-display">{nf.format(b.value)}</span>
+            <span className="font-mono-num text-xl leading-none font-bold tracking-display sm:text-2xl">{nf.format(b.value)}</span>
           </Link>
         ))}
       </div>
@@ -219,15 +220,15 @@ function OltTable({ olts }: { olts: OltRow[] }) {
     <>
     <div className="grid divide-y divide-line/60 md:hidden">
       {sorted.map((o) => (
-        <Link key={o.id} to={`/olt/${o.id}`} className="block px-3 py-3">
+        <Link key={o.id} to={`/olt/${o.id}`} className="block px-4 py-3.5 transition-colors duration-[var(--motion-hover)] active:bg-subtle motion-reduce:transition-none">
           <div className="flex items-center justify-between gap-2">
             <span className="min-w-0 truncate font-semibold text-ink">{o.name}</span>
             <StatusBadge status={o.status} withLabel />
           </div>
-          <p className="font-mono-num text-xs text-muted">
+          <p className="mt-1.5 font-mono-num text-xs text-muted">
             ONU <OnuRatioBar online={o.onu_online} count={o.onu_count} />
           </p>
-          <p className="font-mono-num text-xs text-muted">
+          <p className="mt-1 font-mono-num text-xs text-muted">
             CPU {o.cpu_pct == null ? "—" : `${o.cpu_pct.toFixed(0)}%`} · RAM {o.ram_pct == null ? "—" : `${o.ram_pct.toFixed(0)}%`} · Suhu <TempPill c={o.temperature_c} />
           </p>
         </Link>
@@ -322,21 +323,21 @@ function DashboardSkeleton() {
   return (
     <div className="flex flex-col gap-4" aria-busy>
       <p className="text-muted">Menarik data dari OLT …</p>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
         {Array.from({ length: 4 }, (_, i) => (
-          <div key={i} className="rounded-card border border-line/60 bg-surface p-5">
+          <div key={i} className="rounded-card border border-line/60 bg-surface p-4 sm:p-5">
             <div className="h-4 bg-sunken" />
             <div className="mt-2 h-9 bg-sunken" />
             <div className="mt-4 h-4 bg-sunken" />
           </div>
         ))}
       </div>
-      <div className="rounded-2xl border border-line/60 bg-surface p-5" aria-hidden>
+      <div className="rounded-2xl border border-line/60 bg-surface p-4 sm:p-5" aria-hidden>
         <div className="h-5 w-32 bg-sunken" />
         <div className="mt-4 h-3 rounded-full bg-sunken" />
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
           {Array.from({ length: 5 }, (_, i) => (
-            <div key={i} className="h-14 rounded-xl bg-sunken" />
+            <div key={i} className={`h-14 rounded-xl bg-sunken ${i === 4 ? "max-sm:col-span-2" : ""}`} />
           ))}
         </div>
       </div>
@@ -404,18 +405,16 @@ export function Dashboard() {
           luar supaya letter-spacing -0.015em (class Tahap 0) diwariskan ke
           h1 di dalam PageTitle. Tombol Refresh fiber (audit §5A). */}
       <div className="tracking-display">
-        <PageTitle title="Dashboard">
+        {/* Meta waktu lewat prop `meta` PageTitle (2026-12-01): di mobile ia
+            duduk di kiri sejajar tombol Refresh (satu baris header ringkas),
+            di desktop di bawah h1 seperti sebelumnya. Kedua waktu memakai
+            .font-mono-num (audit §5A). */}
+        <PageTitle title="Dashboard" meta={<>Diperbarui <span className="font-mono-num">{updatedLabel}</span> · Poll OLT terakhir <span className="font-mono-num">{pollLabel}</span></>}>
           <Button variant="fiber" onClick={() => q.refetch()} disabled={q.isFetching}>
             <ArrowClockwise size={16} /> Refresh
           </Button>
         </PageTitle>
       </div>
-      {/* Baris meta 14px, selalu terlihat di semua lebar di bawah judul
-          (dulu: disembunyikan di <768px di balik judul yang diketuk).
-          Kedua waktu memakai .font-mono-num (audit §5A). */}
-      <p className="mb-3 text-base text-muted">
-        Diperbarui <span className="font-mono-num">{updatedLabel}</span> · Poll OLT terakhir <span className="font-mono-num">{pollLabel}</span>
-      </p>
       {q.isPending ? (
         <DashboardSkeleton />
       ) : q.isError ? (
@@ -438,7 +437,7 @@ export function Dashboard() {
               di sini berupa tautan, bukan tombol; bentuk rounded-md secondary
               seperti pill Configured yang tidak aktif (DESIGN §6: tanpa pill
               kapsul). */}
-          <div role="group" aria-label="Filter cepat ONU" className="flex flex-wrap items-center gap-2">
+          <div role="group" aria-label="Filter cepat ONU" className="flex flex-wrap items-center gap-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:pb-1 max-sm:[&>*]:shrink-0">
             <Link to="/configured" className={buttonClass("secondary", "sm")}>Semua</Link>
             <Link to="/configured?status=online" className={buttonClass("secondary", "sm")}>Online</Link>
             <Link to="/configured?status=los" className={buttonClass("secondary", "sm")}
@@ -462,13 +461,13 @@ export function Dashboard() {
               Di bawah itu kembali satu kolom bertumpuk. */}
           <div className="grid items-start gap-3 lg:grid-cols-3">
             <section className="entrance overflow-hidden rounded-card border border-line bg-surface lg:col-span-2">
-              <div className="border-b border-line-strong px-6 py-4">
+              <div className="border-b border-line-strong px-4 py-3 sm:px-6 sm:py-4">
                 <SectionHead icon={<Broadcast size={16} />} title="OLT" />
               </div>
               <OltTable olts={q.data.olts} />
             </section>
             <section className="entrance rounded-card border border-line/60 bg-surface">
-              <div className="border-b border-line-strong px-3 py-3">
+              <div className="border-b border-line-strong px-4 py-3">
                 <SectionHead icon={<Clock size={16} />} tint="warn" title="Aktivitas terbaru"
                   right={<Link to="/logs" className="text-sm text-fiber hover:underline">Lihat semua</Link>} />
               </div>

@@ -86,14 +86,15 @@ export function Bar({ pct, tone = "bg-fiber", className = "w-12" }: { pct: numbe
  *  itu punya pekerjaan berbeda, jadi tidak disatukan. Judul kartu tetap uppercase
  *  mikro (DESIGN §8 menang; perubahan judul section text-fiber → text-lg ink
  *  Tahap 2 hanya menyentuh Section di OnuDetail, bukan Panel ini (lihat
- *  laporan Tahap 2). Panel punya padding default p-6 (24px, Tahap 2);
+ *  laporan Tahap 2). Panel punya padding default p-4 di mobile, p-6 di
+ *  sm ke atas (24px, Tahap 2; mobile dipadatkan 2026-12-01);
  *  caller yang memberi className sendiri tetap di-append terakhir. Perhatian
  *  untuk verifikasi visual parent: tidak ada caller Panel yang memberi padding
  *  berbeda, jadi p-6 ini berlaku ke semua Panel termasuk yang di OltDetail yang
  *  isinya sudah px-4 sendiri (Row) — tampilannya perlu dicek, bukan diasumsikan. */
 export function Panel({ title, action, children, className = "" }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={`entrance rounded-card border border-line/60 bg-surface p-6 ${className}`}>
+    <section className={`entrance rounded-card border border-line/60 bg-surface p-4 sm:p-6 ${className}`}>
       {title && (
         <header className="flex items-center justify-between gap-2 pb-2">
           <h2 className="text-xs font-medium uppercase tracking-[0.02em] text-muted">{title}</h2>
@@ -105,15 +106,22 @@ export function Panel({ title, action, children, className = "" }: { title?: Rea
   );
 }
 
-/** DESIGN 11 title row. On mobile the top bar already shows the title, so h1 is visually hidden there. */
-export function PageTitle({ title, icon, children }: { title: string; icon?: ReactNode; children?: ReactNode }) {
+/** DESIGN 11 title row. On mobile the top bar already shows the title, so h1 is visually hidden there.
+ *  `meta` (opsional): baris keterangan kecil di bawah judul desktop; di mobile
+ *  ia jadi konten kiri yang terlihat (h1 tersembunyi) berdampingan dengan
+ *  aksi di kanan — satu baris header ringkas ala aplikasi, bukan tombol
+ *  melayang sendirian di atas baris meta terpisah. */
+export function PageTitle({ title, icon, meta, children }: { title: string; icon?: ReactNode; meta?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="mb-3 flex min-h-12 flex-wrap items-center justify-between gap-2 max-lg:mb-0 max-lg:min-h-0">
-      <div className="flex min-w-0 items-center gap-2.5">
+    <div className="mb-3 flex min-h-12 flex-wrap items-center justify-between gap-3 max-lg:min-h-0">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
         {icon && <span className="max-lg:hidden"><IconTile icon={icon} size="sm" /></span>}
-        <h1 className="text-xl font-bold max-lg:sr-only">{title}</h1>
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold max-lg:sr-only">{title}</h1>
+          {meta && <p className="text-sm leading-snug text-muted">{meta}</p>}
+        </div>
       </div>
-      {children && <div className="flex items-center gap-2 max-lg:ml-auto">{children}</div>}
+      {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
     </div>
   );
 }
