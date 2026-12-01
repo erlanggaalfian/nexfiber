@@ -1,4 +1,4 @@
-import { ArrowLeft, CaretDown, Check, List, MagnifyingGlass, Monitor, Moon, Sun, Warning, WaveSine, X } from "@phosphor-icons/react";
+import { ArrowLeft, CaretDown, Check, MagnifyingGlass, Monitor, Moon, Sun, Warning, WaveSine, X } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DropdownMenu, Popover } from "radix-ui";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -421,133 +421,6 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
   );
 }
 
-/** AUDIT §4.1 zona kiri (mobile/tablet): drawer navigasi berisi item nav
- *  yang sudah ada — tab utama (HEADER + Logs, dari lib/nav), grup Pengaturan
- *  (settingsFor sesuai peran, sama seperti SettingsMenu/Lainnya), dan grup
- *  Akun. Bukan sidebar desktop: hanya dirender di bawah lg, menutup saat
- *  tautan diklik atau Esc ditekan. Backdrop bg-black/60 tanpa blur (glass
- *  hanya di top bar, DESIGN §15.4 terjemahan #2). */
-function NavDrawer({ open, onClose, onClosed, pending }: { open: boolean; onClose: () => void; onClosed?: () => void; pending: number }) {
-  const { me, logout } = useAuth();
-  const { pathname } = useLocation();
-  const [visible, setVisible] = useState(false);
-  const [mounted, setMounted] = useState(false);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  const onClosedRef = useRef(onClosed);
-  onClosedRef.current = onClosed;
-  const closeTimer = useRef<number | undefined>(undefined);
-  useEffect(() => {
-    if (!open) return undefined;
-    window.clearTimeout(closeTimer.current);
-    setMounted(true);
-    const raf = requestAnimationFrame(() => requestAnimationFrame(() => setVisible(true)));
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
-    return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener("keydown", onKey);
-      // Keluar: tetap terpasang selama slide-out 250ms (motion-panel),
-      // baru unmount + kembalikan fokus ke pemicu lewat onClosed.
-      setVisible(false);
-      closeTimer.current = window.setTimeout(() => {
-        setMounted(false);
-        document.body.style.overflow = "";
-        onClosedRef.current?.();
-      }, 250);
-    };
-  }, [open]);
-  if (!mounted) return null;
-  const drawerItem = (active: boolean) =>
-    `relative flex h-12 items-center gap-3 rounded-md px-3 text-sm transition-colors duration-[var(--motion-hover)] motion-reduce:transition-none ${
-      active ? "bg-subtle font-semibold text-ink before:absolute before:left-0 before:top-1/2 before:h-5 before:w-[2px] before:-translate-y-1/2 before:rounded-full before:bg-brand" : "font-medium text-secondary hover:bg-subtle hover:text-primary"
-    }`;
-  const items = HEADER;
-  return (
-    <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu navigasi" id="nav-drawer">
-      <button
-        type="button"
-        aria-label="Tutup menu navigasi"
-        onClick={onClose}
-        className={`absolute inset-0 cursor-default bg-black/60 transition-opacity duration-[var(--motion-panel)] ease-out motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}
-      />
-      <aside
-        className={`absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col border-r border-subtle bg-surface shadow-modal transition-transform duration-[var(--motion-panel)] ease-out motion-reduce:transition-none ${visible ? "translate-x-0" : "-translate-x-full"}`}
-      >
-        <div className="flex h-14 shrink-0 items-center gap-2 border-b border-subtle px-4">
-          <Link to="/" onClick={onClose} className="flex min-w-0 flex-1 items-center gap-2 text-[15px] font-semibold text-primary">
-            <WaveSine size={20} aria-hidden className="shrink-0 text-brand" /> Nexfiber
-          </Link>
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex size-11 shrink-0 items-center justify-center rounded-sm text-secondary transition-colors duration-[var(--motion-hover)] hover:bg-subtle hover:text-primary motion-reduce:transition-none"
-            aria-label="Tutup menu navigasi"
-          >
-            <X size={20} aria-hidden />
-          </button>
-        </div>
-        <nav aria-label="Menu utama" className="min-h-0 flex-1 overflow-y-auto p-2">
-          <ul>
-            {items.map((i) => {
-              const Ic = i.icon;
-              const active = pathname === i.to;
-              return (
-                <li key={i.to}>
-                  <NavLink to={i.to} end={i.to === "/"} onClick={onClose} aria-current={active ? "page" : undefined} className={drawerItem(active)}>
-                    <Ic size={20} aria-hidden className="shrink-0" />
-                    <span className="flex-1">{i.label}</span>
-                    {i.to === "/unconfigured" && <Badge n={pending} />}
-                  </NavLink>
-                </li>
-              );
-            })}
-          </ul>
-          <h2 className="px-3 pb-1 pt-4 text-xs font-semibold uppercase tracking-wider text-secondary">Pengaturan</h2>
-          <ul>
-            {settingsFor(me.role).map((i) => {
-              const Ic = i.icon;
-              const active = pathname === i.to;
-              return (
-                <li key={i.to}>
-                  {i.soon ? (
-                    <span className={`${drawerItem(false)} text-faint`} aria-disabled>
-                      <Ic size={20} aria-hidden className="shrink-0" />
-                      <span className="flex-1">{i.label}</span>
-                      <span className="text-xs">Segera</span>
-                    </span>
-                  ) : (
-                    <NavLink to={i.to} onClick={onClose} aria-current={active ? "page" : undefined} className={drawerItem(active)}>
-                      <Ic size={20} aria-hidden className="shrink-0" />
-                      <span className="flex-1">{i.label}</span>
-                    </NavLink>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          <h2 className="px-3 pb-1 pt-4 text-xs font-semibold uppercase tracking-wider text-secondary">Akun</h2>
-          <ul>
-            <li>
-              <Link to="/akun/password" onClick={onClose} className={drawerItem(pathname === "/akun/password")}>
-                Ganti password
-              </Link>
-            </li>
-            <li>
-              <button type="button" onClick={logout} className={`${drawerItem(false)} w-full text-down`}>
-                Logout
-              </button>
-            </li>
-          </ul>
-        </nav>
-      </aside>
-    </div>
-  );
-}
-
 /** AUDIT §4.1: top bar sticky 56px (h-14) dengan glass halus — bg-surface/80
  *  + backdrop-blur-md, border-b border-subtle, z-30 — di desktop dan mobile.
  *  Tiga zona: kiri logo + nav atas desktop (tetap, DESIGN §11), tengah
@@ -595,14 +468,15 @@ function pageSection(path: string): string | null {
   return null;
 }
 
-function MobileTopBar({ isTab, title, section, disconnected, onSearchOpen, onMenuOpen, menuBtnRef }: {
+/** Top bar mobile: tanpa hamburger sejak 2026-12-01 — navigasi mobile
+ *  hanya bottom bar (drawer lama menduplikasi tab bawah + halaman Lainnya).
+ *  Kiri: tombol kembali (halaman turunan) + judul; kanan: status, cari, avatar. */
+function MobileTopBar({ isTab, title, section, disconnected, onSearchOpen }: {
   isTab: boolean;
   title: string;
   section: string | null;
   disconnected: boolean;
   onSearchOpen: () => void;
-  onMenuOpen: () => void;
-  menuBtnRef: { current: HTMLButtonElement | null };
 }) {
   const navigate = useNavigate();
   // Bila tidak ada riwayat kembali (mis. dibuka langsung lewat URL), kembali ke
@@ -610,16 +484,6 @@ function MobileTopBar({ isTab, title, section, disconnected, onSearchOpen, onMen
   const goBack = () => { window.history.length > 1 ? navigate(-1) : navigate("/"); };
   return (
     <header className="sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-1 border-b border-subtle bg-surface/80 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-md lg:hidden">
-      <button
-        type="button"
-        ref={menuBtnRef}
-        onClick={onMenuOpen}
-        className="-ml-1 flex size-12 shrink-0 items-center justify-center rounded-sm text-primary transition-colors duration-[var(--motion-hover)] hover:bg-subtle motion-reduce:transition-none"
-        aria-label="Buka menu navigasi"
-        aria-controls="nav-drawer"
-      >
-        <List size={20} aria-hidden />
-      </button>
       {!isTab && (
         <button onClick={goBack} className="flex size-12 shrink-0 items-center justify-center rounded-sm transition-colors duration-[var(--motion-hover)] hover:bg-subtle motion-reduce:transition-none" aria-label="Kembali">
           <ArrowLeft size={20} />
@@ -642,24 +506,37 @@ function MobileTopBar({ isTab, title, section, disconnected, onSearchOpen, onMen
   );
 }
 
+/** Tab aktif menurut section halaman: halaman turunan menyorot tab induknya
+ *  (Detail ONU -> Configured, pengaturan/detail OLT/akun -> Lainnya) supaya
+ *  bottom bar yang kini selalu tampil tetap menunjukkan posisi pengguna. */
+function activeTabTo(path: string): string {
+  if (path === "/") return "/";
+  if (path.startsWith("/unconfigured")) return "/unconfigured";
+  if (path.startsWith("/configured") || path.startsWith("/onu/")) return "/configured";
+  if (path.startsWith("/logs")) return "/logs";
+  return "/lainnya";
+}
+
 function BottomNav({ pending }: { pending: number }) {
   const { pathname } = useLocation();
   const qc = useQueryClient();
+  const activeTo = activeTabTo(pathname);
   return (
     <nav
       aria-label="Menu utama"
       className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-subtle bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
     >
       {TABS.map((t) => {
-        const active = pathname === t.to;
+        const active = activeTo === t.to;
+        const exact = pathname === t.to;
         const Ic = t.icon;
         return (
           <Link
             key={t.to}
             to={t.to}
-            aria-current={active ? "page" : undefined}
+            aria-current={active ? (exact ? "page" : "true") : undefined}
             onClick={() => {
-              if (!active) return;
+              if (!exact) return;
               scrollTo({ top: 0 });
               qc.invalidateQueries();
             }}
@@ -687,8 +564,6 @@ export function Layout() {
   const { pathname } = useLocation();
   const isTab = TABS.some((t) => t.to === pathname);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const menuBtnRef = useRef<HTMLButtonElement | null>(null);
   // Shortcut global Quick Search (DESIGN §13): Cmd/Ctrl+K membuka/menutup,
   // "/" membuka bila tidak sedang mengetik di field. Palette sendiri
   // menangani Esc dan panah/Enter di inputnya.
@@ -728,21 +603,18 @@ export function Layout() {
         section={pageSection(pathname)}
         disconnected={disconnected}
         onSearchOpen={() => setSearchOpen(true)}
-        onMenuOpen={() => setDrawerOpen(true)}
-        menuBtnRef={menuBtnRef}
       />
-      <NavDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} onClosed={() => menuBtnRef.current?.focus()} pending={pending} />
       <QuickSearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} />
       {/* Lembar halaman (framed-sheet, Tahap 2): satu-satunya wadah tingkat halaman.
           Desktop: lembar putih inset 8px (p-2 pembungkus) radius 16px tanpa shadow
           di atas ground tinted; isi padding 24px. Mobile (<1024px): frame hilang,
           lembar jadi layar (tanpa inset/radius), top bar 56px di atas ground. */}
       <div className="mx-auto max-w-[1440px] lg:p-2">
-        <main id="konten" className={`bg-surface p-6 lg:rounded-sheet ${isTab ? "pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-6" : "pb-[calc(1.5rem+env(safe-area-inset-bottom))] lg:pb-6"}`}>
+        <main id="konten" className="bg-surface p-6 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:rounded-sheet lg:pb-6">
           <Outlet />
         </main>
       </div>
-      {isTab && <BottomNav pending={pending} />}
+      <BottomNav pending={pending} />
     </div>
     </ToastProvider>
   );
