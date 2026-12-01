@@ -8,7 +8,7 @@
  *  Bucket sinyal TIDAK dihitung di halaman ini: nilai dBm dirender lewat OpticalBadge dan
  *  filternya dikirim ke backend (app/core/signal.py). Satu definisi bucket saja.
  */
-import { ListBullets } from "@phosphor-icons/react";
+import { CaretDown, ListBullets } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
@@ -76,20 +76,20 @@ type ConfiguredRowProps = {
  *  `checked` boolean, callback useCallback. Baris hanya me-render ulang bila
  *  datanya berubah atau checkbox-nya di-toggle. */
 const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNavigate }: ConfiguredRowProps) {
+  const [open, setOpen] = useState(false);
   const statusKey = o.admin_state === "disabled" ? "disabled" : o.status;
-  /* Sebab terakhir (last_down_reason) hanya ditampilkan bila ONU sedang
-     tidak online dan sebabnya bukan sekadar nama statusnya sendiri:
-     "Online (dying_gasp)" membingungkan (sebab lama menempel di status
-     sehat) dan "(position_reused_by_new_serial)" membuat badge terpotong
-     di tengah kata. Sebab tetap ada di tabel desktop + halaman detail. */
+  /* Sebab terakhir hanya masuk dropdown detail, dan hanya bila ONU tidak
+     online serta sebabnya bukan nama statusnya sendiri: di muka kartu
+     logo status sudah cukup menunjukkan keadaan (perintah pemilik
+     2026-12-01), sebab lengkap tetap di halaman detail. */
   const showReason = o.status !== "online" && o.last_down_reason && o.last_down_reason !== o.status;
+  const pon = `${o.slot}/${o.port}${o.onu_index === null ? "" : `:${o.onu_index}`}`;
   return (
     <MobileCard onClick={() => onNavigate(o.id)} className={statusAccent(statusKey)}>
-      {/* Desain ulang kartu 2026-12-01: hierarki tegas empat lapis —
-          nama 15px (maks 2 baris) + checkbox; status kiri / Rx kanan
-          (rata konsisten antar kartu); sebab bila relevan; dua baris meta
-          satu baris terpotong rapi (SN · PON · tipe · OLT, lalu VLAN ·
-          Terlihat). Aksen tepi kiri berwarna status untuk pemindaian cepat. */}
+      {/* Kartu simpel (perintah pemilik 2026-12-01): muka kartu hanya nama,
+          logo status (ikon saja), Rx, dan PON. Detail yang kurang penting
+          (serial, tipe, OLT, VLAN, terlihat, sebab) masuk dropdown di
+          balik tombol chevron supaya daftar bersih dan mudah dipindai. */}
       <div className="flex items-start justify-between gap-2">
         <span className="line-clamp-2 min-w-0 flex-1 text-[15px] font-semibold leading-snug text-ink">{o.customer_name ?? o.name ?? "—"}</span>
         <span className="-m-2 shrink-0 p-2" onClick={(e) => e.stopPropagation()}>
@@ -102,21 +102,53 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
           />
         </span>
       </div>
-      <div className="mt-2 flex items-center justify-between gap-2">
-        <StatusBadge status={statusKey} withLabel />
-        {/* Rx ONU lewat OpticalBadge: dot 6px + angka dBm (bar segmen dihapus
-            2026-12-01 atas perintah pemilik, badge kini hanya dot + angka). */}
+      <div className="mt-2 flex items-center gap-2">
+        <StatusBadge status={statusKey} reason={o.last_down_reason} withLabel={false} />
+        {/* Rx ONU lewat OpticalBadge: dot 6px + angka dBm. */}
         <OpticalBadge dbm={o.rx_power_dbm} />
+        <span className="font-mono-num text-xs text-muted">{pon}</span>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={`Detail ${o.customer_name ?? o.name ?? o.serial_number}`}
+          onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
+          className="ml-auto flex size-9 shrink-0 items-center justify-center rounded-full text-muted transition duration-150 ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle"
+        >
+          <CaretDown size={16} aria-hidden className={`transition-transform duration-150 ease-out motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
+        </button>
       </div>
-      {showReason && (
-        <p className="mt-1.5 truncate text-xs text-muted">Sebab: <span className="font-mono-num">{o.last_down_reason}</span></p>
+      {open && (
+        <div className="mt-2.5 animate-[entrance-rise_150ms_ease-out] border-t border-subtle/70 pt-2.5 motion-reduce:animate-none">
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
+            <div>
+              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Serial</dt>
+              <dd className="mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink">{o.serial_number}</dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Tipe ONU</dt>
+              <dd className="mt-0.5 truncate text-[13px] font-medium text-ink">{o.onu_type ?? "—"}</dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">OLT</dt>
+              <dd className="mt-0.5 truncate text-[13px] font-medium text-ink">{o.olt_name}</dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">VLAN</dt>
+              <dd className="mt-0.5 font-mono-num text-[13px] font-medium text-ink">{o.vlan_number ?? "—"}</dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Terlihat</dt>
+              <dd className="mt-0.5 text-[13px] font-medium text-ink">{fmtAgo(o.last_seen_at)}</dd>
+            </div>
+            {showReason && (
+              <div className="col-span-2">
+                <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Sebab</dt>
+                <dd className="mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink">{o.last_down_reason}</dd>
+              </div>
+            )}
+          </dl>
+        </div>
       )}
-      <p className="mt-2 truncate font-mono-num text-xs text-muted">
-        {o.serial_number} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}{o.onu_type ? ` · ${o.onu_type}` : ""} · {o.olt_name}
-      </p>
-      <p className="mt-0.5 text-xs text-muted">
-        VLAN <span className="font-mono-num">{o.vlan_number ?? "—"}</span> · Terlihat <span className="font-mono-num">{fmtAgo(o.last_seen_at)}</span>
-      </p>
     </MobileCard>
   );
 });

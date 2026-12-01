@@ -48,9 +48,20 @@ export function StatusBadge({
 }) {
   const tone = statusTone(status);
   const pill = PILL[tone] ?? PILL["text-idle"];
+  /* Tanpa label (kartu mobile + kolom Status tabel): ikon saja dalam
+     lingkaran bertint 32px — logo status cukup menunjukkan keadaan,
+     label penuh tetap di tooltip + pembaca layar (perintah pemilik
+     2026-12-01: status mobile cukup logonya). */
+  if (!withLabel) {
+    return (
+      <span className={`inline-flex size-8 shrink-0 items-center justify-center rounded-full border ${pill} ${className}`}>
+        <DataStatusBadge status={status} reason={reason} withLabel={false} />
+      </span>
+    );
+  }
   return (
     <span className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${pill} ${className}`}>
-      {withLabel && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />}
+      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
       <DataStatusBadge status={status} reason={reason} withLabel={withLabel} />
     </span>
   );

@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { CaretDown } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { MobileCard, TableCard } from "../crud";
@@ -8,6 +9,60 @@ import { StatusBadge } from "../ui/StatusBadge";
 import { Pagination } from "../ui/Pagination";
 import { api, qs, type OnuRow, type Page } from "../../lib/api";
 import { TabHead } from "./TabHead";
+
+/** Kartu mobile Daftar ONU: pola simpel yang sama dengan kartu Configured
+ *  (perintah pemilik 2026-12-01) — muka kartu hanya nama, logo status,
+ *  Rx, dan PON; serial + sebab masuk dropdown chevron. Komponen tersendiri
+ *  (bukan arrow inline) supaya state buka/tutup sah sebagai hook. */
+function DaftarOnuCard({ o }: { o: OnuRow }) {
+  const [open, setOpen] = useState(false);
+  const showReason = o.status !== "online" && o.last_down_reason && o.last_down_reason !== o.status;
+  return (
+    <MobileCard className={statusAccent(o.status)}>
+      <Link to={`/onu/${o.id}`} className="line-clamp-2 block text-[15px] font-semibold leading-snug text-fiber hover:underline">
+        {o.customer_name ?? o.name ?? "—"}
+      </Link>
+      <div className="mt-2 flex items-center gap-2">
+        <StatusBadge status={o.status} reason={o.last_down_reason} withLabel={false} />
+        <OpticalBadge dbm={o.rx_power_dbm} />
+        <span className="font-mono-num text-xs text-muted">{o.slot}/{o.port}:{o.onu_index ?? "—"}</span>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={`Detail ${o.customer_name ?? o.name ?? o.serial_number}`}
+          onClick={() => setOpen((v) => !v)}
+          className="ml-auto flex size-9 shrink-0 items-center justify-center rounded-full text-muted transition duration-150 ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle"
+        >
+          <CaretDown size={16} aria-hidden className={`transition-transform duration-150 ease-out motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
+        </button>
+      </div>
+      {open && (
+        <div className="mt-2.5 animate-[entrance-rise_150ms_ease-out] border-t border-subtle/70 pt-2.5 motion-reduce:animate-none">
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
+            <div>
+              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Serial</dt>
+              <dd className="mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink">{o.serial_number}</dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Tipe ONU</dt>
+              <dd className="mt-0.5 truncate text-[13px] font-medium text-ink">{o.onu_type ?? "—"}</dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">VLAN</dt>
+              <dd className="mt-0.5 font-mono-num text-[13px] font-medium text-ink">{o.vlan_number ?? "—"}</dd>
+            </div>
+            {showReason && (
+              <div className="col-span-2">
+                <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Sebab</dt>
+                <dd className="mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink">{o.last_down_reason}</dd>
+              </div>
+            )}
+          </dl>
+        </div>
+      )}
+    </MobileCard>
+  );
+}
 
 /** Tab Daftar ONU Detail OLT: tabel ringkas ONU di OLT ini, dipaginasi. */
 export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
@@ -37,30 +92,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
         /* "Serial" dilebur ke kolom Pelanggan (Tahap 3): nama di atas, SN
            mono-num di bawah dalam sel yang sama. */
         columns={["Pelanggan", "PON", "Status", "Rx"]}
-        card={(o) => {
-          /* Desain ulang kartu 2026-12-01, pola sama dengan kartu
-             Configured: aksen tepi status, nama 15px, status kiri / Rx
-             kanan, sebab hanya bila ONU tidak online dan bukan nama
-             statusnya sendiri, meta satu baris terpotong rapi. */
-          const showReason = o.status !== "online" && o.last_down_reason && o.last_down_reason !== o.status;
-          return (
-            <MobileCard key={o.id} className={statusAccent(o.status)}>
-              <Link to={`/onu/${o.id}`} className="line-clamp-2 block text-[15px] font-semibold leading-snug text-fiber hover:underline">
-                {o.customer_name ?? o.name ?? "—"}
-              </Link>
-              <div className="mt-2 flex items-center justify-between gap-2">
-                <StatusBadge status={o.status} withLabel />
-                <OpticalBadge dbm={o.rx_power_dbm} />
-              </div>
-              {showReason && (
-                <p className="mt-1.5 truncate text-xs text-muted">Sebab: <span className="font-mono-num">{o.last_down_reason}</span></p>
-              )}
-              <p className="mt-2 truncate font-mono-num text-xs text-muted">
-                {o.serial_number} · {o.slot}/{o.port}:{o.onu_index ?? "—"}
-              </p>
-            </MobileCard>
-          );
-        }}
+        card={(o) => <DaftarOnuCard key={o.id} o={o} />}
         empty="Belum ada ONU terdaftar di OLT ini."
         emptyAction={(
           <Link to={`/configured?olt_id=${oltId}`} className="text-fiber hover:underline">

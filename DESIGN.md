@@ -1215,3 +1215,12 @@ Pemilik menilai daftar kartu mobile masih sangat berantakan (badge terpotong di 
 ### 15.15 Bar aksi melayang Detail ONU dihapus (2026-12-01 21:20 WIB)
 
 Bar aksi melayang mobile di Detail ONU (Reboot / Resync config / Semua aksi, menumpuk di atas bottom bar sejak §15.13) DIHAPUS atas perintah pemilik: aksi yang sama sudah ada di seksi Aksi ONU pada halaman yang sama, bar melayang hanya menduplikasinya. Spacer scroll-nya ikut dihapus; padding bawah konten utama (6rem + safe-area) tetap cukup untuk bottom bar.
+
+### 15.16 Kartu ONU simpel: logo status + dropdown detail (2026-12-01 21:24 WIB)
+
+Perintah pemilik: kartu mobile lebih simpel, status cukup logonya saja (tanpa teks Online/Offline dan tanpa "offline karena apa" di muka kartu), yang kurang penting masuk dropdown, hasil bersih.
+
+1. **Status = logo saja**: `ui/StatusBadge` tanpa label kini lingkaran bertint 32px berisi ikon status (label penuh tetap di tooltip + pembaca layar). Berlaku di kartu mobile dan kolom Status tabel Configured (satu-satunya pemakai tanpa label). Badge berlabel (halaman detail, tabel Daftar ONU) tidak berubah.
+2. **Muka kartu ONU** (Configured + Daftar ONU): nama 15px + checkbox/tautan; baris logo status + Rx + PON (mono) + tombol chevron. Tidak ada lagi teks status, baris Sebab, baris serial, maupun baris VLAN/Terlihat di muka kartu.
+3. **Dropdown detail** (chevron, `aria-expanded`, animasi rise 150ms): grid 2 kolom Serial, Tipe ONU, OLT (Configured), VLAN, Terlihat (Configured), dan Sebab bila ONU tidak online dan sebabnya bukan nama statusnya sendiri. Ketuk kartu tetap membuka detail; chevron tidak memicu navigasi.
+4. Aksen tepi kiri berwarna status (§15.14) dipertahankan.
