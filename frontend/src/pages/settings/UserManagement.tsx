@@ -1,7 +1,7 @@
 import { MagnifyingGlass, Users } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Navigate } from "react-router";
 import * as z from "zod";
@@ -19,14 +19,26 @@ export type UserRow = {
   must_change_password: boolean; last_login_at: string | null; created_at: string;
 };
 
-const schema = z.object({
+const baseSchema = z.object({
   username: z.string().min(3, "Minimal 3 karakter").max(64, "Maksimal 64 karakter").regex(/^[a-zA-Z0-9_.-]+$/, "Hanya huruf, angka, . _ -"),
   full_name: z.string().min(1, "Wajib diisi").max(255, "Maksimal 255 karakter"),
   password: z.string().max(128, "Maksimal 128 karakter").refine((v) => v === "" || v.length >= 12, "Minimal 12 karakter"),
   role: z.enum(["superadmin", "admin", "user"]),
   admin_id: z.string(),
 });
-type Form = z.infer<typeof schema>;
+type Form = z.infer<typeof baseSchema>;
+
+// Syarat yang bergantung konteks masuk skema lewat superRefine supaya
+// galatnya tampil pada submit yang sama dengan galat isian lain:
+// kata sandi wajib saat buat (kosong hanya sah saat ubah), Admin induk
+// wajib untuk peran Pengguna yang dibuat Superadmin.
+const makeSchema = (isCreate: boolean, isSuper: boolean) =>
+  baseSchema.superRefine((f, ctx) => {
+    if (isCreate && !f.password)
+      ctx.addIssue({ code: "custom", path: ["password"], message: "Wajib diisi" });
+    if (isSuper && f.role === "user" && !f.admin_id)
+      ctx.addIssue({ code: "custom", path: ["admin_id"], message: "Pilih Admin induk" });
+  });
 
 const useUsers = (role: string, enabled: boolean) =>
   useQuery({ queryKey: ["users", role], queryFn: () => api<UserRow[]>(`/api/users${qs({ role })}`), enabled });
@@ -44,7 +56,8 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
     queryFn: () => api<UserRow[]>("/api/users?role=admin"),
     enabled: isSuper,
   });
-  const { register, handleSubmit, watch, setValue, setError, formState } = useForm<Form>({
+  const schema = useMemo(() => makeSchema(!edit, isSuper), [edit, isSuper]);
+  const { register, handleSubmit, watch, setValue, formState } = useForm<Form>({
     resolver: zodResolver(schema),
     defaultValues: {
       username: edit?.username ?? "",
@@ -115,15 +128,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
       dirty={formState.isDirty || picked !== null}
       disabled={edit ? !(formState.isDirty || picked !== null) : false}
       onClose={onClose}
-      onSubmit={() => void handleSubmit((f) => {
-        // Syarat yang tidak diketahui skema: kata sandi wajib saat buat
-        // (kosong hanya sah saat ubah), Admin induk wajib untuk peran
-        // Pengguna yang dibuat Superadmin. Tanpa ini keduanya lolos ke
-        // backend dan galatnya tampil sebagai pesan umum.
-        if (!edit && !f.password) { setError("password", { message: "Wajib diisi" }); return; }
-        if (isSuper && f.role === "user" && !f.admin_id) { setError("admin_id", { message: "Pilih Admin induk" }); return; }
-        save.mutate(f);
-      })()}
+      onSubmit={() => void handleSubmit((f) => save.mutate(f))()}
       busy={save.isPending}
       error={save.isError ? save.error.message : undefined}
     >

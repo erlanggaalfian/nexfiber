@@ -100,8 +100,9 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
       <Field label="Kecepatan (kbps)" error={formState.errors.speed_kbps?.message}>
         <input className={`${input} font-mono-num`} type="number" min={64} {...register("speed_kbps")} />
         {/* Padanan Mbps yang sama dengan tabel profil, supaya 20000 kbps
-            tidak perlu dihitung manual (pola petunjuk interval Lanjutan). */}
-        {Number(watch("speed_kbps")) > 0 && (
+            tidak perlu dihitung manual (pola petunjuk interval Lanjutan).
+            Di bawah 1000 kbps padanannya 0,0 Mbps, jadi petunjuk disembunyikan. */}
+        {Number(watch("speed_kbps")) >= 1000 && (
           <span className="mt-1 block text-xs text-faint">Setara {profileMbps(Number(watch("speed_kbps")))}</span>
         )}
       </Field>
