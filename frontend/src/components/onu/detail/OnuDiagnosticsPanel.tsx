@@ -20,7 +20,7 @@ import type { OnuModalState } from "../modals/OnuActionModals";
 import type { OnuLog } from "../../../lib/api";
 import type { TrafficPoint } from "../../../lib/traffic";
 import {
-  axisTick, CardHead, downCauseLabel, LastLogPopover, mbps, niceTop, oltUnreachable, onuOnline, Section, TRAFFIC_MS,
+  axisTick, CardHead, LastLogPopover, mbps, niceTop, oltUnreachable, onuOnline, Section, TRAFFIC_MS,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
 
@@ -29,7 +29,7 @@ export type DiagView = "status" | "running" | "software";
 
 export const DIAG_LABEL: Record<DiagView, string> = {
   status: "Get Status",
-  running: "Show running-config",
+  running: "Lihat running-config",
   software: "SW info",
 };
 
@@ -185,7 +185,7 @@ function RxLiveChart({ points }: { points: RxLivePoint[] }) {
   );
 }
 
-/** Popup output CLI satu bingkai untuk Get Status, Show running-config, dan
+/** Popup output CLI satu bingkai untuk Get Status, Lihat running-config, dan
  *  SW info: terminal hitam netral, bar perintah mono dari `raw_command` hasil
  *  job (perintah nyata yang dijalankan backend), tombol Salin menyalin teks
  *  output. Selama job berjalan isi terminal adalah status pembacaan. */
@@ -286,10 +286,19 @@ export function OnuDiagnosticsPanel(
   // terjangkau karena tidak ada perangkat yang menjawab.
   const online = onuOnline(d);
   const oltDown = oltUnreachable(d);
+  // Frasa sebab untuk kalimat LIVE: ditulis utuh per status supaya
+  // singkatan (LOS, PowerDown) tidak rusak oleh toLowerCase menyeluruh.
+  const liveCause = d.status === "los"
+    ? "kabel fiber putus (LOS)"
+    : d.status === "dying_gasp" || d.status === "power_off"
+      ? "listrik pelanggan mati (PowerDown)"
+      : d.status === "unknown"
+        ? "statusnya belum diketahui"
+        : "tidak merespons";
   const liveNote = oltDown
     ? "LIVE belum tersedia: OLT tidak terjangkau."
     : !online
-      ? `LIVE belum tersedia: ONU ${downCauseLabel(d).toLowerCase()}${d.last_down_at ? ` sejak ${fmtDateTime(d.last_down_at)}` : ""}.`
+      ? `LIVE belum tersedia: ONU ${liveCause}${d.last_down_at ? ` sejak ${fmtDateTime(d.last_down_at)}` : ""}.`
       : null;
   const run = (view: DiagView) => { setCliOpen(true); onRunDiag(view); };
   const cliView = diagRunView ?? diagView;
@@ -553,7 +562,7 @@ export function OnuActionsCard(
         {deviceBlocked && (
           <p className="mt-2 text-sm text-muted">
             {oltUnreachable(d)
-              ? `OLT ${d.olt_name} tidak terjangkau: Reboot, Resync config, Restore default, dan Nonaktifkan belum dapat dijalankan. Pindah PON, Ganti ONU, dan Hapus tetap tersedia.`
+              ? `OLT ${d.olt_name} tidak terjangkau: Reboot, Sinkron ulang, Setelan pabrik, dan Nonaktifkan belum dapat dijalankan. Pindah PON, Ganti ONU, dan Hapus tetap tersedia.`
               : "Status ONU belum diketahui: aksi perangkat belum dapat dijalankan sampai status terbaca. Pindah PON, Ganti ONU, dan Hapus tetap tersedia."}
           </p>
         )}

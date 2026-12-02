@@ -117,7 +117,6 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
     !Number.isFinite(times[i]) || tEnd === tStart ? 50 : ((times[i] - tStart) / (tEnd - tStart)) * 100;
   const y = (v: number) => 100 - ((v - min) / span) * 100;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => max - f * span);
-  const range = `${fmtDateTime(points[0].sampled_at)} → ${fmtDateTime(points[points.length - 1].sampled_at)}`;
   // Titik sah terakhir (ONU Rx dulu, fallback OLT Rx) untuk baris "Terakhir".
   const lastRxPoint = [...points].reverse().find((p) => validRx(p.rx_power_dbm) || validRx(p.olt_rx_power_dbm));
   const lastRxValue = lastRxPoint
@@ -174,9 +173,7 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
             );
           })}
         </svg>
-        <p className="mt-1.5 flex flex-wrap justify-between gap-x-2 px-1 font-mono-num text-[11px] text-faint">
-          <span>dBm</span><span>{range}</span>
-        </p>
+        <p className="mt-1.5 px-1 font-mono-num text-[11px] text-faint">dBm</p>
         <TimeAxis tStart={tStart} tEnd={tEnd} />
       </div>
     </div>
@@ -314,7 +311,6 @@ function TrafficHistoryChart({ points, drop }: { points: TrafficHistoryPoint[]; 
     flush();
     return { lines, dots };
   };
-  const span = `${fmtDateTime(points[0].sampled_at)} → ${fmtDateTime(points[points.length - 1].sampled_at)}`;
   // Sampel terakhir yang lajunya diketahui di minimal satu arah.
   const lastTraffic = [...points].reverse().find((p) => p.in_bps !== null || p.out_bps !== null);
   return (
@@ -354,9 +350,7 @@ function TrafficHistoryChart({ points, drop }: { points: TrafficHistoryPoint[]; 
                     className="fill-fiber" vectorEffect="non-scaling-stroke" />
           ))}
         </svg>
-        <p className="mt-1.5 flex flex-wrap justify-between gap-x-2 px-1 font-mono-num text-[11px] text-faint">
-          <span>Mbps</span><span>{span}</span>
-        </p>
+        <p className="mt-1.5 px-1 font-mono-num text-[11px] text-faint">Mbps</p>
         <TimeAxis tStart={tStart} tEnd={tEnd} />
       </div>
     </div>
@@ -500,7 +494,6 @@ export function OnuOpticalCard(
   return (
       <section id="trafik" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 sm:p-6">
         <SectionHeader icon={<TitleIcon title="Trafik & Histori Sinyal" />} title="Trafik & Histori Sinyal"
-          actions={<span className="font-mono-num text-xs text-muted">Trafik {RANGE_TITLE[range]} · Sinyal {RANGE_TITLE[srange]}</span>}
           className="mb-3 border-b border-line pb-2.5" />
         <div className="stagger grid gap-5 lg:grid-cols-2">
           <ChartCard title={`Trafik ${RANGE_TITLE[range]}`}
