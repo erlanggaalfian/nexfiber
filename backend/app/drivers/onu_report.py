@@ -8,6 +8,17 @@ menjawab sebuah blok, blok itu ditulis `NOT_REPORTED` atau pesan error perangkat
 adanya. TIDAK ADA nilai contoh/demo yang diisikan — aplikasi referensi melakukan itu
 (MAC `ec6c.b532.be20`, `eth_0/1 auto unlock 1632 0`, `pots_0/1 none`) dan itu bug, bukan
 fitur.
+
+Format blok Status (perintah pemilik 2026-12-02): tiap blok di-parse dari keluaran
+perangkat lalu dirender sebagai tabel/daftar terformat seperti contoh pemilik
+(Optical status dua baris gelombang, ONU details daftar field, History tabel
+authpass/offline, WAN per host + PPPoE, LAN tabel port, VLAN tabel, MAC tabel).
+Nilai selalu dari perangkat: field yang tidak dilaporkan perangkat tidak ditulis,
+dan blok yang gagal di-parse jatuh ke teks perangkat apa adanya (`block_text`).
+Satu-satunya pemetaan label: sebab histori `LOSi` -> "Optical Interference" dan
+`DyingGasp` -> "Power Fail" (istilah contoh pemilik); sebab lain diteruskan apa
+adanya. Durasi sesi PPPoE tidak ditulis karena tidak ada perintah terverifikasi
+yang melaporkannya.
 """
 
 import re
@@ -76,37 +87,252 @@ def render(blocks: list[tuple[str, str]]) -> str:
     return "\n\n".join(f"{title}\n{body}" for title, body in blocks).strip()
 
 
-# --- Status (9 blok) ---------------------------------------------------------------
+# --- Status (7 blok terformat) ------------------------------------------------------
 
-_HISTORY_RE = re.compile(
-    r"^[ \t]*(?:Authpass|Online/Offline)?\s*History\s*:?\s*$(.*?)"
-    r"(?=^\s*\S+\s*:\s|\Z)",
-    re.I | re.M | re.S,
-)
+def _kv_map(text: str) -> dict[str, str]:
+    """Peta label -> nilai dari baris `Label: nilai` (label boleh berindentasi,
+    spasi sebelum titik dua ditoleransi seperti keluaran equip). Baris pertama
+    per label menang; baris tanpa titik dua dilewati."""
+    out: dict[str, str] = {}
+    for line in clean_output(text).split("\n"):
+        m = re.match(r"^\s*([A-Za-z][^:]{1,40}?)\s*:\s*(.*)$", line)
+        if m and m.group(1).strip() not in out:
+            out[m.group(1).strip()] = m.group(2).strip()
+    return out
 
 
-def history_block(detail_info: str) -> str:
-    """Blok `History` diambil dari keluaran `show gpon onu detail-info` yang sama.
-
-    Tidak ada command tambahan: histori authpass/offline memang bagian dari output itu.
-    """
-    match = _HISTORY_RE.search((detail_info or "").replace("\r", ""))
-    if match is None:
-        return NOT_REPORTED
-    return block_text(match.group(1))
+_ATT_UP_RE = re.compile(
+    r"^\s*up\s+Rx\s*:\s*(-?[\d.]+)\(dbm\)\s+Tx\s*:\s*(-?[\d.]+)\(dbm\)\s+(-?[\d.]+)\(dB\)",
+    re.I | re.M)
+_ATT_DOWN_RE = re.compile(
+    r"^\s*down\s+Tx\s*:\s*(-?[\d.]+)\(dbm\)\s+Rx\s*:\s*(-?[\d.]+)\(dbm\)\s+(-?[\d.]+)\(dB\)",
+    re.I | re.M)
+_ATT_1310_RE = re.compile(
+    r"^\s*1310nm\s+Rx\s*:\s*(-?[\d.]+)\(dbm\)\s+Tx\s*:\s*(-?[\d.]+)\(dbm\)\s+(-?[\d.]+)\(dB\)",
+    re.I | re.M)
+_ATT_1490_RE = re.compile(
+    r"^\s*1490nm\s+Tx\s*:\s*(-?[\d.]+)\(dbm\)\s+Rx\s*:\s*(-?[\d.]+)\(dbm\)\s+(-?[\d.]+)\(dB\)",
+    re.I | re.M)
 
 
 def optical_block(attenuation: str, olt_rx_dbm: float | None) -> str:
-    """Blok 1: keluaran attenuation apa adanya + satu baris Rx OLT dari SNMP bila ada.
+    """Blok 1: tabel gelombang 1310/1490 dari `show pon power attenuation`.
 
-    Nilai SNMP dibaca lewat jalur optical yang sudah ada di driver (DRY: tidak ada
-    pembacaan OID kedua di modul ini).
+    Perangkat melaporkan baris `up` (1310nm: Rx OLT, Tx ONU) dan `down`
+    (1490nm: Tx OLT, Rx ONU) beserta atenuasinya; nilai diteruskan apa
+    adanya. Bila tabel tidak ter-parse, jatuh ke teks perangkat + baris Rx
+    OLT SNMP bila ada (jalur lama).
     """
+    text = clean_output(attenuation)
+    up = _ATT_UP_RE.search(text) or _ATT_1310_RE.search(text)
+    down = _ATT_DOWN_RE.search(text) or _ATT_1490_RE.search(text)
+    if up and down:
+        rows = [
+            f"{'Wavelength':<12}{'OLT':<22}{'ONU':<21}Attenuation",
+            f"{'1310nm':<12}{f'Rx :{up.group(1)}(dbm)':<22}{f'Tx:{up.group(2)}(dbm)':<21}{up.group(3)}(dB)",
+            f"{'1490nm':<12}{f'Tx :{down.group(1)}(dbm)':<22}{f'Rx:{down.group(2)}(dbm)':<21}{down.group(3)}(dB)",
+        ]
+        return "\n".join(rows)
     body = block_text(attenuation)
     if olt_rx_dbm is None:
         return body
     line = f"1310nm OLT Rx for this ONU: {olt_rx_dbm:.2f} (dBm) [SNMP]"
     return line if body == NOT_REPORTED else f"{body}\n{line}"
+
+
+def details_block(detail_info: str, equip: str = "") -> str:
+    """Blok 2: daftar field ONU details (urutan contoh pemilik).
+
+    Vendor ID / HW Version / Detected ONU type dari `remote-onu equip`
+    (Vendor ID fallback 4 huruf pertama serial, turunan baku SN GPON);
+    sisanya dari `detail-info`. Field kosong tidak ditulis. Tanpa serial
+    ter-parse = jatuh ke teks perangkat apa adanya.
+    """
+    detail = _kv_map(detail_info)
+    serial = detail.get("Serial number", "")
+    if not serial:
+        return block_text(detail_info)
+    eq = _kv_map(equip)
+    fields = [
+        ("Vendor ID", eq.get("Vendor ID") or serial[:4]),
+        ("HW Version", eq.get("Version", "")),
+        ("Detected ONU type", eq.get("Model", "")),
+        ("Name", detail.get("Name", "")),
+        ("Type", detail.get("Type", "")),
+        ("State", detail.get("State", "")),
+        ("Current channel", detail.get("Current channel", "")),
+        ("Admin state", detail.get("Admin state", "")),
+        ("Phase state", detail.get("Phase state", "")),
+        ("Serial number", serial),
+        ("Description", detail.get("Description", "")),
+        ("ONU Status", detail.get("ONU Status", "")),
+        ("ONU Distance", detail.get("ONU Distance", "")),
+        ("Online Duration", detail.get("Online Duration", "")),
+    ]
+    return "\n".join(f"{label + ':':<21}{value}" for label, value in fields if value)
+
+
+_HISTORY_ROW_RE = re.compile(
+    r"^\s*(\d+)\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+(.*)$", re.M)
+_HISTORY_OFFLINE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s*(.*)$")
+_HISTORY_CAUSES = {"LOSi": "Optical Interference", "DyingGasp": "Power Fail"}
+
+
+def history_block(detail_info: str) -> str:
+    """Blok 3: tabel histori authpass/offline dari `detail-info` yang sama.
+
+    Baris offline `0000-00-00 00:00:00` berarti ONU sedang online. Sebab
+    `LOSi`/`DyingGasp` dipetakan ke istilah contoh pemilik; sebab lain apa
+    adanya. Tanpa baris histori ter-parse = NOT_REPORTED.
+    """
+    rows: list[str] = []
+    for num, authpass, rest in _HISTORY_ROW_RE.findall(clean_output(detail_info)):
+        rest = rest.strip()
+        off = _HISTORY_OFFLINE_RE.match(rest)
+        if off and off.group(1) != "0000-00-00 00:00:00":
+            cause = _HISTORY_CAUSES.get(off.group(2).strip(), off.group(2).strip())
+            rows.append(f"{int(num):>2}   {authpass}    {off.group(1):<24}{cause}".rstrip())
+        elif off or rest.startswith("ONU is currently online"):
+            rows.append(f"{int(num):>2}   {authpass}    ONU is currently online")
+    if not rows:
+        return NOT_REPORTED
+    header = "     Authpass Time          OfflineTime             Cause"
+    return "\n".join([header, *rows])
+
+
+def _host_field(block: str, label: str) -> str:
+    m = re.search(rf"{re.escape(label)}:\s*(\S+)", block, re.I)
+    return m.group(1) if m else ""
+
+
+_PPPOE_NAT_RE = re.compile(r"^\s*pppoe\s+(\d+)\s+nat\s+(\w+)", re.I | re.M)
+
+
+def wan_block(ip_host: str, running: str = "") -> str:
+    """Blok 4: WAN per host dari `remote-onu ip-host` + blok PPPoE.
+
+    Host aktif (Current IP bukan 0.0.0.0) ditulis lengkap (MAC, IPv4, mask,
+    gateway, DNS 1); host kosong hanya baris WAN ID. Blok PPPoE dari baris
+    `pppoe N nat ... user ...` running-config: status connected bila host
+    N punya IP aktif. Tanpa blok host ter-parse = teks perangkat apa adanya.
+    """
+    blocks = list(_HOST_BLOCK_RE.finditer(clean_output(ip_host)))
+    if not blocks:
+        return block_text(ip_host)
+    lines: list[str] = []
+    active: dict[int, bool] = {}
+    for block in blocks:
+        host_id = int(block.group(1))
+        body = block.group(2)
+        ip = _host_field(body, "Current IP address")
+        is_active = bool(ip) and ip != "0.0.0.0"
+        active[host_id] = is_active
+        lines.append(f"{'WAN ID:':<18}{host_id}")
+        if not is_active:
+            continue
+        for label, value in (
+            ("MAC address", _host_field(body, "MAC address")),
+            ("IPv4 address", ip),
+            ("Subnet mask", _host_field(body, "Current mask")),
+            ("Default gateway", _host_field(body, "Current gateway")),
+            ("DNS server 1", _host_field(body, "Current primary DNS")),
+        ):
+            if value:
+                lines.append(f"{label + ':':<18}{value}")
+    pppoe = parse_pppoe(running)
+    if pppoe:
+        nat = _PPPOE_NAT_RE.search(running or "")
+        wan_id = int(nat.group(1)) if nat else 1
+        lines.append("")
+        lines.append(f"{'PPPoE WAN:':<18}{wan_id}")
+        if nat:
+            lines.append(f"{'NAT:':<18}{nat.group(2)}")
+        lines.append(f"{'Username:':<18}{pppoe[0]}")
+        lines.append(f"{'Status:':<18}{'connected' if active.get(wan_id) else 'disconnected'}")
+    return "\n".join(lines)
+
+
+_ETH_BLOCK_RE = re.compile(r"Interface\s*:\s*(eth_\S+)(.*?)(?=Interface\s*:|$)", re.I | re.S)
+_ETH_ROW_RE = re.compile(r"^(eth_\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s*$", re.M)
+
+
+def _eth_ports(eth: str) -> list[tuple[str, str, str, str, str]]:
+    """(port, speed, admin, max-frame, changes) dari keluaran interface eth,
+    bentuk blok per interface maupun bentuk tabel."""
+    text = clean_output(eth)
+    ports: list[tuple[str, str, str, str, str]] = []
+    for port, body in _ETH_BLOCK_RE.findall(text):
+        kv = _kv_map(body)
+        ports.append((
+            port,
+            kv.get("Speed config") or kv.get("Speed status", ""),
+            kv.get("Admin status", ""),
+            kv.get("Max frame", ""),
+            kv.get("Status changes", ""),
+        ))
+    if not ports:
+        ports = [tuple(row) for row in _ETH_ROW_RE.findall(text)]
+    return ports
+
+
+def lan_block(eth: str) -> str:
+    """Blok 5: tabel port LAN dari `remote-onu interface eth`."""
+    ports = _eth_ports(eth)
+    if not ports:
+        return block_text(eth)
+    rows = [f"{'Port':<14}{'Speed':<13}{'Admin':<10}{'Max-frame':<11}Status changes"]
+    rows += [f"{p:<14}{s:<13}{a:<10}{m:<11}{c}".rstrip() for p, s, a, m, c in ports]
+    return "\n".join(rows)
+
+
+_VLAN_ROW_RE = re.compile(r"^(eth_\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s*$", re.M)
+
+
+def vlan_block(vlan: str, eth: str = "") -> str:
+    """Blok 6: tabel VLAN realtime per port eth.
+
+    Firmware ini menolak `remote-onu vlan` (%Error 20202): port eth dikenal
+    dari keluaran interface eth, dan mode/VLAN per port memang tidak
+    dilaporkan perangkat, jadi barisnya N/A / -- (bukan VLAN karangan).
+    Bila perintah suatu saat menjawab tabel, barisnya dirender apa adanya.
+    """
+    text = clean_output(vlan)
+    parsed = [tuple(row) for row in _VLAN_ROW_RE.findall(text)]
+    if parsed:
+        rows = [f"{'Interface':<14}{'Mode':<12}{'VLAN-ID':<11}{'Def-Prio':<12}Vlan-list"]
+        rows += [f"{i:<14}{m:<12}{v:<11}{d:<12}{lst}".rstrip() for i, m, v, d, lst in parsed]
+        return "\n".join(rows)
+    ports = [p for p, *_ in _eth_ports(eth)]
+    if not ports:
+        return block_text(vlan)
+    rows = [f"{'Interface':<14}{'Mode':<12}{'VLAN-ID':<11}{'Def-Prio':<12}Vlan-list"]
+    rows += [f"{p:<14}{'N/A':<12}{'--':<11}{'--':<12}--" for p in ports]
+    return "\n".join(rows)
+
+
+_MAC_ROW_RE = re.compile(
+    r"^([0-9a-fA-F]{4}\.[0-9a-fA-F]{4}\.[0-9a-fA-F]{4}|[0-9a-fA-F:]{17})"
+    r"\s+(\d+)\s+(\S+)\s+(\S+)\s+vport\s+(\d+)", re.M)
+
+
+def _mac_colon(mac: str) -> str:
+    if ":" in mac:
+        return mac.lower()
+    digits = mac.replace(".", "").lower()
+    return ":".join(digits[i:i + 2] for i in range(0, 12, 2))
+
+
+def mac_block(macs: str) -> str:
+    """Blok 7: tabel MAC dari `show mac gpon onu`, MAC ditulis format kolon."""
+    parsed = _MAC_ROW_RE.findall(clean_output(macs))
+    if not parsed:
+        return block_text(macs)
+    rows = [f"{'Mac address':<20}{'Vlan':<6}{'Type':<10}{'Port':<25}Vc"]
+    rows += [
+        f"{_mac_colon(mac):<20}{vlan:<6}{typ:<10}{port:<25}vport {vc}"
+        for mac, vlan, typ, port, vc in parsed
+    ]
+    return "\n".join(rows)
 
 
 _HOST_BLOCK_RE = re.compile(r"host\s+id\s*:\s*(\d+)(.*?)(?=host\s+id\s*:|$)", re.I | re.S)
@@ -171,16 +397,16 @@ def _parse_host_ip(report: str, running: str, management_vlans: set[int],
 
 
 def status_report(*, attenuation: str, detail_info: str, ip_host: str,
-                  eth: str, vlan: str, macs: str,
-                  olt_rx_dbm: float | None = None) -> str:
+                  eth: str, vlan: str, macs: str, equip: str = "",
+                  running: str = "", olt_rx_dbm: float | None = None) -> str:
     bodies = (
         optical_block(attenuation, olt_rx_dbm),
-        block_text(detail_info),
+        details_block(detail_info, equip),
         history_block(detail_info),
-        block_text(ip_host),
-        block_text(eth),
-        block_text(vlan),
-        block_text(macs),
+        wan_block(ip_host, running),
+        lan_block(eth),
+        vlan_block(vlan, eth),
+        mac_block(macs),
     )
     return render(list(zip(STATUS_BLOCKS, bodies, strict=True)))
 

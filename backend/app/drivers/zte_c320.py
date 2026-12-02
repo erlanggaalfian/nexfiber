@@ -1033,9 +1033,13 @@ class ZteC320Driver(OltDriver):
         eth-status / `show mac gpon-onu_…` seperti aplikasi referensi) karena bentuk
         referensi terdaftar DITOLAK di NEXFIBER-CLI-REFERENCE §"Ditolak".
         `remote-onu vlan` belum tercatat di CLI-REFERENCE: kalau perangkat menolak,
-        pesan errornya ditampilkan apa adanya, tidak diganti data contoh.
+        blok VLAN dirender N/A per port eth (mode/VLAN per port memang tidak
+        dilaporkan), bukan data contoh.
         Perintah `remote-onu catv` dan `remote-onu voip` DIHAPUS 2026-11-30 atas
         perintah pemilik (tidak dipakai; catv selalu ditolak perangkat ini).
+        `remote-onu equip` + `show onu running config` ditambah 2026-12-02
+        untuk format output contoh pemilik: Vendor/HW/Detected type dari
+        equip, blok PPPoE (NAT + username) dari running-config.
         """
         iface = f"gpon-onu_1/{slot}/{port}:{onu_id}"
         commands = [
@@ -1045,15 +1049,18 @@ class ZteC320Driver(OltDriver):
             f"show gpon remote-onu interface eth {iface}",
             f"show gpon remote-onu vlan {iface}",
             f"show mac gpon onu {iface}",
+            f"show gpon remote-onu equip {iface}",
+            f"show onu running config {iface}",
         ]
         async with self._open_cli() as cli:
             outputs = [await cli.show(command) for command in commands]
-        attenuation, detail_info, ip_host, eth, vlan, macs = outputs
+        attenuation, detail_info, ip_host, eth, vlan, macs, equip, running = outputs
         return OnuReport(
             view="status",
             output=onu_report.status_report(
                 attenuation=attenuation, detail_info=detail_info,
                 ip_host=ip_host, eth=eth, vlan=vlan, macs=macs,
+                equip=equip, running=running,
             ),
             raw_command=" ; ".join(commands),
         )

@@ -169,6 +169,62 @@ Mac address         Vlan  Type      Port                     Vc
 0011.2233.4455      100   Dynamic   gpon-onu_1/4/1:11        vport 1
 """
 
+# Bentuk keluaran perangkat nyata (C320, ditangkap 2026-12-02; nilai diganti
+# sintetis): attenuation baris up/down, detail-info berindentasi + histori
+# LOSi/DyingGasp, eth blok per interface, MAC format titik.
+ATTENUATION_REAL = """\
+           OLT                  ONU              Attenuation
+--------------------------------------------------------------------------
+ up      Rx :-27.500(dbm)      Tx:2.500(dbm)        30.000(dB)
+
+ down    Tx :6.000(dbm)        Rx:-21.500(dbm)      27.500(dB)
+"""
+
+DETAIL_REAL = """\
+ONU interface:         gpon-onu_1/4/1:11
+  Name:                Rumah A
+  Type:                F660
+  State:               ready
+  Current channel:     1(GPON)
+  Admin state:         enable
+  Phase state:         working
+  Serial number:       TESTSN000011
+  Description:         zone_Uji_descr_Jalan Uji_odb_TST-01A0101_authd_20260101
+  ONU Status:          enable
+  ONU Distance:        1832m
+  Online Duration:     3h 04m 31s
+------------------------------------------
+       Authpass Time          OfflineTime             Cause
+   1   2026-08-05 14:53:24    2026-08-05 14:54:00     LOSi
+   2   2026-08-05 14:54:10    2026-08-06 10:10:55     DyingGasp
+   3   2026-08-06 10:14:46    0000-00-00 00:00:00
+"""
+
+ETH_BLOCKS = """\
+Interface      : eth_0/1
+Speed status   : auto
+Admin status   : unlock
+Speed config   : auto
+Max frame      : 1632
+Status changes : 3
+
+Interface      : eth_0/2
+Speed status   : 100
+Admin status   : lock
+Speed config   : 100
+Max frame      : 1518
+Status changes : 1
+"""
+
+MACS_REAL = """\
+Total mac address : 2
+
+Mac address      Vlan  Type      Port	                  Vc
+-------------------------------------------------------------------------------
+0011.2233.4455   100   Dynamic   gpon-onu_1/4/1:11        vport 1
+0011.2233.4466   200   Dynamic   gpon-onu_1/4/1:11        vport 2
+"""
+
 OLT_IFACE_CONFIG = """\
 ZXAN#show running-config interface gpon-olt_1/4/1
 Building configuration...
@@ -254,11 +310,16 @@ def test_status_report_block_titles_and_order_are_the_contract():
     assert output.startswith("Optical status\n")
 
 
-def test_status_report_appends_snmp_olt_rx_line():
+def test_status_report_snmp_line_only_when_attenuation_unparsable():
+    # Tabel attenuation ter-parse: Rx OLT sudah dilaporkan perangkat,
+    # baris SNMP tidak ditambahkan.
     output = _status_output(olt_rx_dbm=-18.24)
-    assert "1310nm OLT Rx for this ONU: -18.24 (dBm) [SNMP]" in output
-    # tanpa nilai SNMP baris itu tidak muncul (bukan "N/A" palsu)
-    assert "[SNMP]" not in _status_output()
+    assert "1310nm      Rx :-18.240(dbm)" in output
+    assert "[SNMP]" not in output
+    # Attenuation tidak ter-parse: baris SNMP tetap jadi sumber Rx OLT.
+    fallback = onu_report.optical_block("teks bebas tanpa tabel", -18.24)
+    assert "1310nm OLT Rx for this ONU: -18.24 (dBm) [SNMP]" in fallback
+    assert "[SNMP]" not in onu_report.optical_block("teks bebas tanpa tabel", None)
 
 
 def test_status_report_history_comes_from_detail_info_without_extra_command():
@@ -280,6 +341,76 @@ def test_status_report_empty_device_answers_never_fabricate_demo_data():
         assert f"{title}\n{onu_report.NOT_REPORTED}" in output
     for demo in REFERENCE_DEMO_STRINGS:
         assert demo not in output
+
+
+def test_optical_table_from_up_down_rows():
+    body = onu_report.optical_block(ATTENUATION_REAL, None)
+    assert body.split("\n") == [
+        "Wavelength  OLT                   ONU                  Attenuation",
+        "1310nm      Rx :-27.500(dbm)      Tx:2.500(dbm)        30.000(dB)",
+        "1490nm      Tx :6.000(dbm)        Rx:-21.500(dbm)      27.500(dB)",
+    ]
+
+
+def test_details_block_fields_from_detail_and_equip():
+    body = onu_report.details_block(DETAIL_REAL, EQUIP)
+    assert "Vendor ID:           ZTEG" in body
+    assert "HW Version:          V5.3" in body
+    assert "Detected ONU type:   F660" in body
+    assert "Name:                Rumah A" in body
+    assert "Current channel:     1(GPON)" in body
+    assert "Serial number:       TESTSN000011" in body
+    assert "ONU Distance:        1832m" in body
+    assert "Online Duration:     3h 04m 31s" in body
+    # field perangkat di luar daftar contoh tidak ikut tampil
+    assert "ONU interface" not in body
+
+
+def test_history_block_maps_causes_and_online_row():
+    body = onu_report.history_block(DETAIL_REAL)
+    assert " 1   2026-08-05 14:53:24    2026-08-05 14:54:00     Optical Interference" in body
+    assert " 2   2026-08-05 14:54:10    2026-08-06 10:10:55     Power Fail" in body
+    assert " 3   2026-08-06 10:14:46    ONU is currently online" in body
+    assert "LOSi" not in body and "DyingGasp" not in body
+
+
+def test_wan_block_active_stub_and_pppoe():
+    body = onu_report.wan_block(IP_HOST_PRODUCTION, ONU_MNG_CONFIG)
+    assert "WAN ID:           1" in body
+    assert "MAC address:      0055.a1b2.c3d4" in body
+    assert "IPv4 address:     172.29.74.88" in body
+    assert "Subnet mask:      255.255.255.255" in body
+    assert "Default gateway:  172.29.28.60" in body
+    assert "DNS server 1:     103.163.102.102" in body
+    assert "PPPoE WAN:        1" in body
+    assert "NAT:              enable" in body
+    assert "Username:         fixture@example.invalid" in body
+    assert "Status:           connected" in body
+    # password PPPoE tidak pernah ikut ke output Status
+    assert "SECRET-NOT-REAL" not in body
+
+
+def test_lan_block_from_interface_blocks():
+    body = onu_report.lan_block(ETH_BLOCKS)
+    assert "Port          Speed        Admin     Max-frame  Status changes" in body
+    assert "eth_0/1       auto         unlock    1632       3" in body
+    assert "eth_0/2       100          lock      1518       1" in body
+
+
+def test_vlan_block_error_falls_back_to_na_rows_from_eth():
+    body = onu_report.vlan_block(ERROR_OUT, ETH_BLOCKS)
+    assert "Interface     Mode        VLAN-ID    Def-Prio    Vlan-list" in body
+    assert "eth_0/1       N/A         --         --          --" in body
+    assert "eth_0/2       N/A         --         --          --" in body
+    assert "%Error" not in body
+
+
+def test_mac_block_converts_dotted_to_colon():
+    body = onu_report.mac_block(MACS_REAL)
+    assert "Mac address         Vlan  Type      Port                     Vc" in body
+    assert "00:11:22:33:44:55   100   Dynamic   gpon-onu_1/4/1:11        vport 1" in body
+    assert "00:11:22:33:44:66   200   Dynamic   gpon-onu_1/4/1:11        vport 2" in body
+    assert "Total mac address" not in body
 
 
 def test_running_config_report_has_three_blocks_separated_by_bang():
@@ -345,7 +476,8 @@ def test_software_report_shows_regions_when_device_reports_them():
 def _status_output(olt_rx_dbm=None) -> str:
     return onu_report.status_report(
         attenuation=ATTENUATION, detail_info=DETAIL_INFO, ip_host=IP_HOST,
-        eth=ETH, vlan=VLAN, macs=MACS, olt_rx_dbm=olt_rx_dbm,
+        eth=ETH, vlan=VLAN, macs=MACS, equip=EQUIP, running=ONU_MNG_CONFIG,
+        olt_rx_dbm=olt_rx_dbm,
     )
 
 
@@ -402,6 +534,8 @@ async def test_driver_status_report_uses_allowed_commands_in_one_session():
         f"show gpon remote-onu interface eth {iface}": ETH,
         f"show gpon remote-onu vlan {iface}": VLAN,
         f"show mac gpon onu {iface}": MACS,
+        f"show gpon remote-onu equip {iface}": EQUIP,
+        f"show onu running config {iface}": ONU_MNG_CONFIG,
     }
     driver, log, sessions = _driver(replies)
 
