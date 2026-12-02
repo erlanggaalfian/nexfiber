@@ -55,6 +55,15 @@ export function LocationModal(
   const coordsValid = coordOk(f.latitude, -90, 90) && coordOk(f.longitude, -180, 180)
     && (f.latitude.trim() === "") === (f.longitude.trim() === "");
   const portValid = f.splitter_port.trim() === "" || Number(f.splitter_port) >= 1;
+  // Alasan Simpan mati tampil di bawah isian penyebabnya, pola Field settings.
+  const pairIncomplete = (f.latitude.trim() === "") !== (f.longitude.trim() === "");
+  const latError = !coordOk(f.latitude, -90, 90)
+    ? "Lintang harus angka -90 sampai 90."
+    : pairIncomplete && f.latitude.trim() === "" ? "Isi Lintang dan Bujur sekaligus, atau kosongkan keduanya." : undefined;
+  const lonError = !coordOk(f.longitude, -180, 180)
+    ? "Bujur harus angka -180 sampai 180."
+    : pairIncomplete && f.longitude.trim() === "" ? "Isi Lintang dan Bujur sekaligus, atau kosongkan keduanya." : undefined;
+  const portError = !portValid ? "Port splitter harus 1 atau lebih." : undefined;
 
   const locate = () => {
     if (!navigator.geolocation) {
@@ -102,7 +111,7 @@ export function LocationModal(
           {splitters.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </Select>
       </Row>
-      <Row label="Port splitter">
+      <Row label="Port splitter" error={portError}>
         {portCount > 0 ? (
           <Select value={f.splitter_port} placeholder="Tanpa port" label="Port splitter" mono
                   onChange={(v) => set("splitter_port", v)}>
@@ -127,28 +136,25 @@ export function LocationModal(
         <input className={field} value={f.contact} aria-label="Kontak"
                onChange={(e) => set("contact", e.target.value)} />
       </Row>
-      <Row label="Lintang">
+      <Row label="Lintang" error={latError}>
         <input className={`${field} font-mono-num`} value={f.latitude} placeholder="-6.200000" aria-label="Lintang"
                onChange={(e) => set("latitude", e.target.value)} />
       </Row>
-      <Row label="Bujur">
+      <Row label="Bujur" error={lonError}>
         <input className={`${field} font-mono-num`} value={f.longitude} placeholder="106.816660" aria-label="Bujur"
                onChange={(e) => set("longitude", e.target.value)} />
       </Row>
-      {/* Acuan: tombol lokasi + tautan peta sebaris di bawah Longitude.
-          Sejajar kolom kontrol Row (label col-span-3) via grid yang sama —
-          tanpa nilai arbitrary pl-[25%]. */}
-      <div className="sm:grid sm:grid-cols-12">
-        <div className="flex flex-wrap items-center gap-3 sm:col-span-9 sm:col-start-4">
+      {/* Tombol lokasi + tautan peta sebaris di bawah Bujur, sejajar tepi
+          kiri isian (label Row kini di atas isian, bukan kolom samping). */}
+      <div className="flex flex-wrap items-center gap-3">
         <Button size="md" onClick={locate}>Ambil lokasi saat ini</Button>
-        {hasCoords && (
+        {hasCoords && coordsValid && (
           <a className="text-sm text-fiber hover:underline" target="_blank" rel="noreferrer"
              href={`https://www.openstreetmap.org/?mlat=${f.latitude}&mlon=${f.longitude}#map=17/${f.latitude}/${f.longitude}`}>
             Buka di Peta
           </a>
         )}
         {geoMsg && <span className="text-xs text-muted">{geoMsg}</span>}
-        </div>
       </div>
     </ModalShell>
   );

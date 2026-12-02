@@ -145,7 +145,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
                 error={formState.errors.password?.message}
               >
                 <PasswordInput label="Kata sandi" value={watch("password") ?? ""}
-                               onChange={(v) => setValue("password", v, { shouldValidate: true })} />
+                               onChange={(v) => setValue("password", v, { shouldValidate: true, shouldDirty: true })} />
               </Field>
               {mayPickRole && (
                 <Field label="Peran">

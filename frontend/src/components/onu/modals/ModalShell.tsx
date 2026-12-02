@@ -50,7 +50,7 @@ export function HelpPanel({ children }: { children: ReactNode }) {
  *  menerima prop `id` dan meneruskannya ke kontrol pertamanya; elemen DOM
  *  (input/select) menerima id langsung. Anak non-elemen (teks statis) dibiarkan
  *  apa adanya. htmlFor yang menggantung tidak berefek, label tetap terbaca. */
-export function Row({ label, children, hint }: { label: string; children: ReactNode; hint?: ReactNode }) {
+export function Row({ label, children, hint, error }: { label: string; children: ReactNode; hint?: ReactNode; error?: string }) {
   const id = useId();
   const control = isValidElement(children)
     ? cloneElement(children as ReactElement<{ id?: string }>, { id })
@@ -60,7 +60,11 @@ export function Row({ label, children, hint }: { label: string; children: ReactN
       <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-primary">{label}</label>
       <div className="min-w-0">
         {control}
-        {hint && <div className="mt-1.5">{typeof hint === "string" ? <Help>{hint}</Help> : hint}</div>}
+        {/* Galat isian tampil di bawah kontrolnya, pola yang sama dengan
+            Field settings: Simpan tidak lagi mati tanpa penjelasan. */}
+        {error
+          ? <span className="mt-1.5 block text-xs text-down">{error}</span>
+          : hint && <div className="mt-1.5">{typeof hint === "string" ? <Help>{hint}</Help> : hint}</div>}
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { HardDrives, MagnifyingGlass } from "@phosphor-icons/react";
+import { HardDrives, MagnifyingGlass, Warning } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, Fragment, useEffect, useRef } from "react";
@@ -76,7 +76,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       const currentPort = getValues("cli_port");
       const prevDefault = prevProtocol.current === "ssh" ? "22" : "23";
       if (currentPort === prevDefault) {
-        setValue("cli_port", protocol === "ssh" ? "22" : "23");
+        setValue("cli_port", protocol === "ssh" ? "22" : "23", { shouldDirty: true });
       }
       prevProtocol.current = protocol;
     }
@@ -180,28 +180,32 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         </Field>
       </div>
       {watch("cli_protocol") === "telnet" && (
-        <p className="text-xs text-down">
-          Telnet mengirim kredensial CLI tanpa enkripsi (plaintext). Pakai hanya
-          di jaringan lokal tepercaya; bila memungkinkan, pakai SSH.
+        <p className="mb-3 flex items-start gap-1.5 text-xs text-warn">
+          <Warning size={13} aria-hidden className="mt-0.5 shrink-0" />
+          <span>Telnet mengirim kredensial CLI tanpa enkripsi (plaintext). Pakai hanya
+          di jaringan lokal tepercaya; bila memungkinkan, pakai SSH.</span>
         </p>
       )}
       <Field label="Nama pengguna CLI" error={formState.errors.cli_username?.message}>
         <input className={input} autoComplete="off" {...register("cli_username")} />
       </Field>
+      {/* shouldDirty wajib pada setValue kata sandi: tanpa itu RHF tidak
+          menandai form kotor, Simpan tetap mati dan guard buang perubahan
+          tidak menyala walau kata sandi baru sudah diketik. */}
       <Field label={edit ? "Kata sandi CLI (kosong = tidak diubah)" : "Kata sandi CLI"}
              error={formState.errors.cli_password?.message}>
         <PasswordInput label="Kata sandi CLI" value={watch("cli_password") ?? ""}
-                       onChange={(v) => setValue("cli_password", v, { shouldValidate: true })} />
+                       onChange={(v) => setValue("cli_password", v, { shouldValidate: true, shouldDirty: true })} />
       </Field>
       <Field label={edit ? "Community SNMP (baca) (kosong = tetap)" : "Community SNMP (baca)"}
              error={formState.errors.snmp_community?.message}>
         <PasswordInput label="Community SNMP (baca)" value={watch("snmp_community") ?? ""}
-                       onChange={(v) => setValue("snmp_community", v, { shouldValidate: true })} />
+                       onChange={(v) => setValue("snmp_community", v, { shouldValidate: true, shouldDirty: true })} />
       </Field>
       <Field label={edit ? "Community SNMP (tulis) (kosong = tetap)" : "Community SNMP (tulis)"}
              error={formState.errors.snmp_community_rw?.message}>
         <PasswordInput label="Community SNMP (tulis)" value={watch("snmp_community_rw") ?? ""}
-                       onChange={(v) => setValue("snmp_community_rw", v, { shouldValidate: true })} />
+                       onChange={(v) => setValue("snmp_community_rw", v, { shouldValidate: true, shouldDirty: true })} />
       </Field>
       {/* Pemilik utama hanya ditampilkan sebagai teks statis, bukan field yang
           bisa diedit. Akses OLT per user diatur Superadmin di

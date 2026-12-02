@@ -19,7 +19,7 @@ const MODES = [
   { value: "hybrid", label: "Hybrid" }, { value: "trunk", label: "Trunk" },
 ];
 const AUTH = [
-  { value: "wpa2", label: "WPA2" }, { value: "auto", label: "Auto" }, { value: "open", label: "Open" },
+  { value: "wpa2", label: "WPA2" }, { value: "auto", label: "Otomatis" }, { value: "open", label: "Terbuka" },
 ];
 
 /** Lihat EthPortCurrent: backend saat ini tidak mengirim konfigurasi port,
@@ -87,6 +87,17 @@ export function WifiPortModal(
     || (vlanRequired && vlan === "") || (showAllowed && allowed.length === 0)
     || (auth !== "open" && pass.trim() === "");
   const modeLabel = MODES.find((m) => m.value === init.mode)?.label ?? init.mode;
+  const curModeLabel = MODES.find((m) => m.value === mode)?.label ?? mode;
+  // Alasan Simpan mati tampil di bawah isian penyebabnya (pola Field
+  // settings), bukan mati diam-diam: operator tahu yang harus diperbaiki.
+  const vlanError = changed && vlanRequired && vlan === ""
+    ? `Mode ${curModeLabel} wajib memilih VLAN.` : undefined;
+  const allowedError = changed && showAllowed && allowed.length === 0
+    ? "Pilih minimal satu VLAN yang diizinkan." : undefined;
+  const ssidError = ssidBad
+    ? "SSID maksimal 32 karakter, tanpa tanda tanya, kutip, dan spasi khusus." : undefined;
+  const passError = passBad
+    ? "Kata sandi harus 8 sampai 63 karakter, tanpa spasi dan tanda tanya." : undefined;
 
   return (
     <ModalShell title={`Konfigurasi port WiFi wifi_0/${port}`} icon={icon} subtitle={subtitle} action="Simpan"
@@ -126,18 +137,18 @@ export function WifiPortModal(
         <Radios name={`wifi-${port}-mode`} value={mode} onChange={setMode} options={MODES} />
       </Row>
       {vlanRequired && (
-        <Row label="VLAN-ID">
-          <Select value={vlan} onChange={setVlan} placeholder="Tanpa VLAN" label="VLAN-ID" mono>
+        <Row label="VLAN-ID" error={vlanError}>
+          <Select value={vlan} onChange={setVlan} placeholder="Pilih VLAN" label="VLAN-ID" mono>
             {vlanList.map((v) => <option key={v.number} value={v.number}>{v.number} - {v.name}</option>)}
           </Select>
         </Row>
       )}
       {showAllowed && (
-        <Row label="Daftar VLAN yang diizinkan">
+        <Row label="Daftar VLAN yang diizinkan" error={allowedError}>
           <VlanMulti label="Daftar VLAN yang diizinkan" options={vlanList} value={allowed} onChange={setAllowed} />
         </Row>
       )}
-      <Row label="SSID" hint="Kosong = SSID lama dipertahankan, bukan dihapus.">
+      <Row label="SSID" hint="Kosong = SSID lama dipertahankan, bukan dihapus." error={ssidError}>
         <input className={field} value={ssid} aria-label="SSID" autoComplete="off" maxLength={32}
                onChange={(e) => setSsid(e.target.value)} />
       </Row>
@@ -147,25 +158,22 @@ export function WifiPortModal(
         </div>
       )}
       <Row label="Mode autentikasi"
-           hint={<Help>Kemampuan autentikasi belum dilaporkan oleh ONU.</Help>}>
+           hint={<Help>{auth === "open"
+             ? "Kemampuan autentikasi belum dilaporkan oleh ONU."
+             : "Enkripsi AES. Kemampuan autentikasi belum dilaporkan oleh ONU."}</Help>}>
         <Select value={auth} onChange={setAuth} label="Mode autentikasi">
           {AUTH.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
         </Select>
       </Row>
       {auth === "open" && (
         <div className="mb-3.5">
-          <Help warn>Auth lama di perangkat tidak bisa dihapus (batas firmware); memilih Open tidak menghapus kunci WPA lama.</Help>
+          <Help warn>Auth lama di perangkat tidak bisa dihapus (batas firmware); memilih Terbuka tidak menghapus kunci WPA lama.</Help>
         </div>
       )}
       {auth !== "open" && (
-        <>
-          <Row label="Enkripsi">
-            <span className="font-mono-num text-sm text-muted">AES</span>
-          </Row>
-          <Row label="Kata sandi baru" hint="Wajib diisi untuk WPA2/Auto.">
-            <PasswordInput label="Kata sandi WiFi" value={pass} onChange={setPass} />
-          </Row>
-        </>
+        <Row label="Kata sandi baru" hint="Wajib diisi untuk WPA2/Otomatis, 8 sampai 63 karakter." error={passError}>
+          <PasswordInput label="Kata sandi WiFi" value={pass} onChange={setPass} />
+        </Row>
       )}
     </ModalShell>
   );

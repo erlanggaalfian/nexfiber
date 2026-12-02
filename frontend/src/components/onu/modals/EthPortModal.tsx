@@ -75,6 +75,13 @@ export function EthPortModal(
   const disabled = !changed || (vlanRequired && vlan === "")
     || (showAllowed && allowed.length === 0);
   const modeLabel = MODES.find((m) => m.value === init.mode)?.label ?? init.mode;
+  const curModeLabel = MODES.find((m) => m.value === mode)?.label ?? mode;
+  // Alasan Simpan mati tampil di bawah isian penyebabnya, pola yang sama
+  // dengan popup WiFi dan Field settings.
+  const vlanError = changed && vlanRequired && vlan === ""
+    ? `Mode ${curModeLabel} wajib memilih VLAN.` : undefined;
+  const allowedError = changed && showAllowed && allowed.length === 0
+    ? "Pilih minimal satu VLAN yang diizinkan." : undefined;
   const dhcpLabel = DHCP.find((d) => d.value === init.dhcp)?.label ?? init.dhcp;
 
   return (
@@ -104,14 +111,14 @@ export function EthPortModal(
         <Radios name={`eth-${port}-mode`} value={mode} onChange={setMode} options={MODES} />
       </Row>
       {usesVlan && (
-        <Row label="VLAN-ID">
-          <Select value={vlan} onChange={setVlan} placeholder="Tanpa VLAN" label="VLAN-ID" mono>
+        <Row label="VLAN-ID" error={vlanError}>
+          <Select value={vlan} onChange={setVlan} placeholder="Pilih VLAN" label="VLAN-ID" mono>
             {vlanList.map((v) => <option key={v.number} value={v.number}>{v.number} - {v.name}</option>)}
           </Select>
         </Row>
       )}
       {showAllowed && (
-        <Row label="Daftar VLAN yang diizinkan">
+        <Row label="Daftar VLAN yang diizinkan" error={allowedError}>
           <VlanMulti label="Daftar VLAN yang diizinkan" options={vlanList} value={allowed} onChange={setAllowed} />
         </Row>
       )}

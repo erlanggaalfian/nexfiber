@@ -48,8 +48,12 @@ export function MgmtIpModal(
   // Sebelumnya manual selalu memakai /24 tanpa field: jaringan management yang bukan
   // /24 tidak bisa diisi dengan benar. Default tetap 255.255.255.0.
   const [netmask, setNetmask] = useState("255.255.255.0");
-  const netmaskOk = /^(\d{1,3}\.){3}\d{1,3}$/.test(netmask)
-    && netmask.split(".").every((o) => Number(o) <= 255);
+  const ipv4Ok = (v: string) => /^(\d{1,3}\.){3}\d{1,3}$/.test(v)
+    && v.split(".").every((o) => Number(o) <= 255);
+  const netmaskOk = ipv4Ok(netmask);
+  // IP manual divalidasi di klien seperti pool IP settings: format salah
+  // tidak lagi lolos ke backend dan kembali sebagai galat umum.
+  const ipOk = ipv4Ok(ip.trim());
   const pools = useQuery({
     queryKey: ["ip-pools", oltId],
     queryFn: () => api<IpPool[]>(`/api/ip-pools?olt_id=${oltId}`),
@@ -62,9 +66,13 @@ export function MgmtIpModal(
     setNetmask(netmaskOf(pool.cidr));
   };
   const unchanged = mode === initMode && ip === (current.ip ?? "") && netmask === "255.255.255.0";
+  const ipError = mode === "manual" && ip.trim() !== "" && !ipOk
+    ? "Alamat IP harus format IPv4, contoh 192.168.1.10." : undefined;
+  const netmaskError = mode === "manual" && !netmaskOk
+    ? "Netmask harus format IPv4, contoh 255.255.255.0." : undefined;
   return (
     <ModalShell title="Perbarui IP manajemen dan VoIP" action="Simpan" {...c} dirty={!unchanged}
-                disabled={unchanged || mode === "" || (mode === "manual" && (ip.trim() === "" || !netmaskOk))}
+                disabled={unchanged || mode === "" || (mode === "manual" && (!ipOk || !netmaskOk))}
                 onSubmit={() => onSubmit({
                   mode,
                   ip: mode === "manual" ? ip.trim() : null,
@@ -93,11 +101,11 @@ export function MgmtIpModal(
               </select>
             </Row>
           )}
-          <Row label="Alamat IP manajemen">
+          <Row label="Alamat IP manajemen" error={ipError}>
             <input className={`${field} font-mono-num`} value={ip} autoComplete="off" aria-label="Alamat IP manajemen"
                    onChange={(e) => setIp(e.target.value.trim())} />
           </Row>
-          <Row label="Netmask" hint="Isi sesuai jaringan manajemen bila bukan /24.">
+          <Row label="Netmask" hint="Isi sesuai jaringan manajemen bila bukan /24." error={netmaskError}>
             <input className={`${field} font-mono-num`} value={netmask} autoComplete="off" aria-label="Netmask"
                    onChange={(e) => setNetmask(e.target.value.trim())} />
           </Row>
