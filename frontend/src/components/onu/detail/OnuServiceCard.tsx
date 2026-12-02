@@ -79,7 +79,7 @@ export function OnuServiceCard(
             {/* Nexfiber belum punya profil ACS/TR-069 internal (DECISIONS.md), jadi nilainya
                 selalu `Inactive` apa adanya dengan titik netral — bukan badge "via Mgmt IP"
                 milik aplikasi lain. */}
-            <DRow label="Profil TR069" value={<>Inactive <span className="text-faint">· Segera rilis</span></>} dot="idle" />
+            <DRow label="Profil TR069" value={<>Tidak aktif <span className="text-faint">· Segera rilis</span></>} dot="idle" />
             <DRow label="Otentikasi" value={d.auth_type === "loid" ? `LOID · ${dash(d.loid)}` : d.auth_type.toUpperCase()} />
             <DRow label="VLAN terpasang" value={
               vlanList === null ? (

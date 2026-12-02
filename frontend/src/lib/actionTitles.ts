@@ -46,7 +46,7 @@ export const ACTION_TITLES: Record<string, string> = {
   "olt.settings_update": "Perbarui pengaturan OLT",
   "olt.set_user_access": "Atur akses OLT pengguna",
   "olt.pon_max_onus": "Atur maks ONU port PON",
-  "olt.pon_change_zone": "Ubah zone port PON",
+  "olt.pon_change_zone": "Ubah zona port PON",
   "olt.pon_reboot_onus": "Restart ONU satu port PON",
   "olt.set_port_config": "Atur port OLT",
   "olt.push_port_config": "Dorong konfigurasi port ke OLT",

@@ -90,10 +90,10 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
       <Field label="VLAN (opsional)" error={formState.errors.vlan?.message}>
         <input className={`${input} font-mono-num`} inputMode="numeric" {...register("vlan")} />
       </Field>
-      <Field label="Profile download (opsional)">
+      <Field label="Profil download (opsional)">
         <input className={input} autoComplete="off" {...register("download_profile")} />
       </Field>
-      <Field label="Profile upload (opsional)">
+      <Field label="Profil upload (opsional)">
         <input className={input} autoComplete="off" {...register("upload_profile")} />
       </Field>
       {/* Tahap 3D: satu kolom di bawah sm supaya field tidak sempit di bottom
@@ -109,13 +109,13 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
           <select className={input} {...register("wan_mode")}>
             <option value="webpage">Melalui halaman web ONU</option>
             <option value="dhcp">DHCP</option>
-            <option value="static">Static IP</option>
+            <option value="static">IP statis</option>
             <option value="pppoe">PPPoE</option>
           </select>
         </Field>
-        <Field label="Zone (opsional)">
+        <Field label="Zona (opsional)">
           <select className={input} {...register("zone_id")}>
-            <option value="">Tanpa zone</option>
+            <option value="">Tanpa zona</option>
             {zones.map((zn) => <option key={zn.id} value={zn.id}>{zn.name}</option>)}
           </select>
         </Field>
@@ -127,7 +127,7 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
         </Field>
       </div>
       <p className="text-xs text-muted">
-        Splitter harus berada di zone yang dipilih, backend menolak pasangan yang tidak cocok.
+        Splitter harus berada di zona yang dipilih, backend menolak pasangan yang tidak cocok.
       </p>
     </Drawer>
   );

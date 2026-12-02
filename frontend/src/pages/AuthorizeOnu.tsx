@@ -45,8 +45,8 @@ const isNumIn = (v: string, min: number, max: number) => {
 
 const schema = z.object({
   onu_type_id: z.string().min(1, "Pilih tipe ONU"),
-  download_speed_profile_id: z.string().min(1, "Pilih profile download"),
-  upload_speed_profile_id: z.string().min(1, "Pilih profile upload"),
+  download_speed_profile_id: z.string().min(1, "Pilih profil unduh"),
+  upload_speed_profile_id: z.string().min(1, "Pilih profil unggah"),
   vlan_id: z.string().min(1, "Pilih VLAN"),
   onu_mode: z.enum(["routing", "bridging"]),
   wan_mode: z.enum(["webpage", "dhcp", "static", "pppoe"]),
@@ -308,7 +308,7 @@ export function AuthorizeOnu() {
 
   return (
     <>
-      <Link to="/unconfigured" className="mb-2 inline-block text-fiber hover:underline">← Unconfigured</Link>
+      <Link to="/unconfigured" className="mb-2 hidden text-fiber hover:underline lg:inline-block">← Unconfigured</Link>
       <PageTitle title="Otorisasi ONU"
                  meta={`ONU terdeteksi pada OLT ${onu.olt_name}, lengkapi data lalu simpan`} />
       {note && <p className="mb-3 text-muted" role="status">{note}</p>}
@@ -384,11 +384,11 @@ export function AuthorizeOnu() {
                   <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Mode ONU">
                     {(["routing", "bridging"] as const).map((m) => (
                       <label key={m}
-                             className={`flex h-[42px] cursor-pointer items-center gap-2 rounded-md border px-3.5 text-sm ${
+                             className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-md border px-3.5 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none lg:h-[42px] lg:min-h-0 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-fiber ${
                                onuMode === m
                                  ? "border-brand bg-brand-soft font-semibold text-brand"
                                  : "border-strong bg-surface text-ink hover:bg-sunken"}`}>
-                        <input type="radio" value={m} {...register("onu_mode")} />
+                        <input type="radio" className="size-4 shrink-0 accent-brand" value={m} {...register("onu_mode")} />
                         {m === "routing" ? "Routing" : "Bridging"}
                       </label>
                     ))}
@@ -400,7 +400,7 @@ export function AuthorizeOnu() {
                     <select className={input} {...register("wan_mode")}>
                       <option value="webpage">Melalui halaman web ONU</option>
                       <option value="dhcp">DHCP</option>
-                      <option value="static">Static IP</option>
+                      <option value="static">IP statis</option>
                       <option value="pppoe">PPPoE</option>
                     </select>
                     <PresetTag show={isFromPreset("wan_mode")} />
@@ -426,7 +426,7 @@ export function AuthorizeOnu() {
                 </Field>
                 <Field label="Zona">
                   <select className={input} {...register("zone_id")}>
-                    <option value="">Tanpa zone</option>
+                    <option value="">Tanpa zona</option>
                     {(zones.data ?? []).map((zn) => <option key={zn.id} value={zn.id}>{zn.name}</option>)}
                   </select>
                   <PresetTag show={isFromPreset("zone_id")} />
@@ -448,7 +448,7 @@ export function AuthorizeOnu() {
                 </Field>
                 <Field label="Kecepatan unduh *" error={formState.errors.download_speed_profile_id?.message}>
                   <select className={input} {...register("download_speed_profile_id")}>
-                    <option value="">Pilih profile download</option>
+                    <option value="">Pilih profil unduh</option>
                     {(profiles.data ?? []).filter((sp) => sp.direction === "download").map((sp) => (
                       <option key={sp.id} value={sp.id}>{sp.name} · {(sp.speed_kbps / 1000).toFixed(0)} Mbps</option>
                     ))}
@@ -457,7 +457,7 @@ export function AuthorizeOnu() {
                 </Field>
                 <Field label="Kecepatan unggah *" error={formState.errors.upload_speed_profile_id?.message}>
                   <select className={input} {...register("upload_speed_profile_id")}>
-                    <option value="">Pilih profile upload</option>
+                    <option value="">Pilih profil unggah</option>
                     {(profiles.data ?? []).filter((sp) => sp.direction === "upload").map((sp) => (
                       <option key={sp.id} value={sp.id}>{sp.name} · {(sp.speed_kbps / 1000).toFixed(0)} Mbps</option>
                     ))}
@@ -496,23 +496,23 @@ export function AuthorizeOnu() {
           <Card className="lg:sticky lg:top-20">
             <SectionHeader title="Ringkasan" />
             <dl className="mt-4 grid gap-2">
-              {sumRow("Serial number", <span className="font-mono-num font-semibold">{onu.serial_number}</span>)}
+              {sumRow("Nomor seri", <span className="font-mono-num font-semibold">{onu.serial_number}</span>)}
               {sumRow("OLT / PON", <span className="font-mono-num">{onu.olt_name} · {onu.slot}/{onu.port}</span>)}
               {sumRow("Tipe ONU", typeName)}
               {sumRow("VLAN", <span className="font-mono-num">{vlanText}</span>)}
               {sumRow("Kecepatan", `Unduh ${speedText("download")} / Unggah ${speedText("upload")}`)}
               {sumRow("Mode", wanText ? `${modeText} · ${wanText}` : modeText)}
-              {sumRow("Zone / Splitter", locationText)}
+              {sumRow("Zona / Splitter", locationText)}
               {sumRow("Nama pelanggan", values.customer_name || EMPTY)}
             </dl>
             {jobFailed ? (
               <Button type="button" variant="fiber" className="mt-4 w-full" disabled={resync.isPending || jobBusy}
                       onClick={() => resync.mutate()}>
-                {resync.isPending ? "Mengirim resync ..." : "Resync (perbaiki baris gagal)"}
+                {resync.isPending ? "Mengirim sinkron ulang ..." : "Sinkron ulang (perbaiki baris gagal)"}
               </Button>
             ) : (
               <Button type="submit" variant="fiber" className="mt-4 w-full" disabled={jobBusy}>
-                {jobBusy ? "Mengirim ke OLT ..." : "Simpan dan authorize"}
+                {jobBusy ? "Mengirim ke OLT ..." : "Simpan dan otorisasi"}
               </Button>
             )}
             <Button className="mt-2 w-full" onClick={() => navigate("/unconfigured")}>Batal</Button>
@@ -530,7 +530,7 @@ export function AuthorizeOnu() {
         {jobFailed && (
           <p className="mt-3 text-muted" role="status">
             Baris ONU gagal ini sudah ada di database, jadi mengirim authorize yang sama
-            akan ditolak duplikat serial. Pakai Resync untuk meng-authorize ulang
+            akan ditolak duplikat nomor seri. Pakai Sinkron ulang untuk mengotorisasi ulang
             baris gagal tersebut, atau hapus barisnya dulu bila ingin mulai dari awal.
           </p>
         )}
@@ -541,11 +541,11 @@ export function AuthorizeOnu() {
           {jobFailed ? (
             <Button type="button" variant="fiber" className="max-md:flex-1" disabled={resync.isPending || jobBusy}
                     onClick={() => resync.mutate()}>
-              {resync.isPending ? "Mengirim resync ..." : "Resync (perbaiki baris gagal)"}
+              {resync.isPending ? "Mengirim sinkron ulang ..." : "Sinkron ulang (perbaiki baris gagal)"}
             </Button>
           ) : (
             <Button type="submit" variant="fiber" className="max-md:flex-1" disabled={jobBusy}>
-              {jobBusy ? "Mengirim ke OLT ..." : "Simpan dan authorize"}
+              {jobBusy ? "Mengirim ke OLT ..." : "Simpan dan otorisasi"}
             </Button>
           )}
         </div>

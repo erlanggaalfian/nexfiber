@@ -31,8 +31,8 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
                  placeholder="Cari splitter" aria-label="Cari splitter" className={`${filterInput} w-full pl-9`} />
         </span>
         <select value={zoneId} onChange={(e) => onZoneIdChange(e.target.value)}
-                aria-label="Filter zone" className={`${filterInput} max-lg:order-3 max-lg:w-full`}>
-          <option value="">Semua zone</option>
+                aria-label="Filter zona" className={`${filterInput} max-lg:order-3 max-lg:w-full`}>
+          <option value="">Semua zona</option>
           {zones.map((zn) => <option key={zn.id} value={zn.id}>{zn.name}</option>)}
         </select>
       </FilterBar>
@@ -43,11 +43,11 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
         emptyAction={emptyAction}
         columns={[
           { label: "Nama", className: "w-[18%]" },
-          { label: "External ID", className: "hidden w-[14%] xl:table-cell" },
+          { label: "ID eksternal", className: "hidden w-[14%] xl:table-cell" },
           { label: "Tipe", className: "w-[10%]" },
           { label: "Induk", className: "hidden w-[14%] xl:table-cell" },
           { label: "Koordinat", className: "hidden w-[14%] text-right lg:table-cell" },
-          { label: "Penggunaan", className: "w-[18%]" }, { label: "Zone", className: "w-[12%]" },
+          { label: "Penggunaan", className: "w-[18%]" }, { label: "Zona", className: "w-[12%]" },
           { label: "Aksi", className: "w-[12%] text-right" },
         ]}
         card={(s: Splitter) => (
@@ -58,7 +58,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
             </p>
             <p className="mt-1 text-xs text-muted">
               <UsageBar used={s.onu_count} capacity={s.capacity} />
-              {s.capacity === null && <span className="ml-2 text-xs text-down">Kapasitas belum diisi</span>}
+              {s.capacity === null && <span className="ml-2 text-[11px] text-warn">Kapasitas belum diisi</span>}
             </p>
             {/* Baris ke-4 (di luar maks 3 baris DESIGN §12.10): Induk +
               Koordinat tidak punya halaman detail baca-saja di halaman ini
@@ -87,7 +87,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
             <td>
               <UsageBar used={s.onu_count} capacity={s.capacity} />
               {s.capacity === null && (
-                <span className="ml-2 text-xs text-down">Kapasitas belum diisi</span>
+                <span className="mt-0.5 block text-[11px] text-warn">Kapasitas belum diisi</span>
               )}
             </td>
             <td>{s.zone_name ?? "—"}</td>

@@ -118,7 +118,7 @@ export function Splitters() {
       <PageTitle title="Splitters & Zone" icon={<TreeStructure size={16} aria-hidden />}>
         <span className="max-lg:hidden">{!isEmpty && addButton}</span>
       </PageTitle>
-      <p className="mb-4 text-sm text-secondary">Splitter, zone, dan preset ONU untuk pemetaan jaringan distribusi.</p>
+      <p className="mb-4 text-sm text-secondary">Splitter, zona, dan preset ONU untuk pemetaan jaringan distribusi.</p>
 
       <div className="mb-4">
         <PillTabs
@@ -202,8 +202,8 @@ export function Splitters() {
         <Confirm
           title={`Hapus ${delZone.name}?`}
           body={delZone.splitter_count + delZone.onu_count > 0
-            ? "Zone masih dipakai splitter atau ONU, penghapusan akan ditolak."
-            : "Zone dihapus permanen. Penghapusan juga ditolak bila zone masih dipakai preset."}
+            ? "Zona masih dipakai splitter atau ONU, penghapusan akan ditolak."
+            : "Zona dihapus permanen. Penghapusan juga ditolak bila zona masih dipakai preset."}
           action="Hapus"
           busy={removeZone.isPending}
           error={removeZone.error?.message}

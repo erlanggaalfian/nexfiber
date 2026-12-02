@@ -255,8 +255,8 @@ export function UserManagement() {
             type="search"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Cari username atau nama"
-            aria-label="Cari username atau nama"
+            placeholder="Cari nama pengguna atau nama"
+            aria-label="Cari nama pengguna atau nama"
             className={`${filterInput} w-full pl-9`}
           />
         </span>

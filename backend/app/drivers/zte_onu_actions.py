@@ -89,7 +89,7 @@ SUPPORTED_KINDS: dict[str, tuple[bool, str | None]] = {
 #: kind -> alasan 501. Sintaks belum terbukti di perangkat; jangan dikarang.
 UNSUPPORTED_KINDS: dict[str, str] = {
     "onu-mode": (
-        "Routing/bridging + WAN (DHCP/static/PPPoE) belum terbukti: perintah wan, wan-ip, "
+        "Routing/bridging dan WAN (DHCP, IP statis, PPPoE) belum terbukti: perintah wan, wan-ip, "
         "dan pppoe hanya ada di ONU ber-VEIP mode TR069 dan ditolak di ONU uji. "
         "Butuh transkrip asli."
     ),

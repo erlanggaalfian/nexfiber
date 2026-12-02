@@ -25,16 +25,16 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
         <span className="relative w-60 max-lg:w-auto max-lg:flex-1">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input type="search" value={q} onChange={(e) => onQChange(e.target.value)}
-                 placeholder="Cari zone" aria-label="Cari zone" className={`${filterInput} w-full pl-9`} />
+                 placeholder="Cari zona" aria-label="Cari zona" className={`${filterInput} w-full pl-9`} />
         </span>
       </FilterBar>
       <TableCard
         query={query}
-        loadingText="Memuat zone ..."
-        empty="Belum ada zone."
+        loadingText="Memuat zona ..."
+        empty="Belum ada zona."
         emptyAction={emptyAction}
         columns={[
-          { label: "Nama", className: "w-[22%]" }, { label: "External ID", className: "w-[18%]" },
+          { label: "Nama", className: "w-[22%]" }, { label: "ID eksternal", className: "w-[18%]" },
           { label: "Splitter", className: "w-[12%] text-right" }, { label: "ONU", className: "w-[12%] text-right" },
           { label: "Koordinat", className: "hidden w-[18%] text-right lg:table-cell" },
           { label: "Aksi", className: "w-[14%] text-right" },

@@ -36,13 +36,13 @@ export const orNone = (v: unknown) =>
   v === null || v === undefined || v === "" ? NONE : <>{String(v)}</>;
 
 /** Mode WAN yang dikenal aplikasi referensi: default `Melalui halaman web ONU`, lalu DHCP /
- *  Static IP / PPPoE untuk ONU yang mendukungnya. Nilai di luar daftar ini DITAMPILKAN APA
+ *  IP statis / PPPoE untuk ONU yang mendukungnya. Nilai di luar daftar ini DITAMPILKAN APA
  *  ADANYA (bukan error, bukan dipaksa ke salah satu label) supaya mode baru dari perangkat
  *  tetap terbaca operator. Huruf kapital ada di teks label, BUKAN `text-transform` CSS. */
 export const WAN_MODE_LABEL: Record<string, string> = {
   webpage: "Melalui halaman web ONU",
   dhcp: "DHCP",
-  static: "Static IP",
+  static: "IP statis",
   pppoe: "PPPoE",
 };
 /** Mode yang menampilkan IP WAN + baris PPPoE. `webpage` sengaja tidak punya IP. */
@@ -56,9 +56,9 @@ export const ONU_MODE_LABEL: Record<string, string> = { routing: "Routing", brid
 export const onuLabel = (mode: string | null) =>
   mode === null || mode === "" ? null : (ONU_MODE_LABEL[mode.toLowerCase()] ?? mode);
 
-/** Mode IP manajemen pada acuan: `Static` / `DHCP`. Nilai lain tampil apa adanya. */
+/** Mode IP manajemen: `Statis` / `DHCP`. Nilai lain tampil apa adanya. */
 export const MGMT_MODE_LABEL: Record<string, string> = {
-  static: "Static", dhcp: "DHCP", inactive: "Inactive",
+  static: "Statis", dhcp: "DHCP", inactive: "Tidak aktif",
 };
 
 /** Interval sampel counter trafik saat LIVE aktif (proposal §5: 5 detik, bukan 3). */

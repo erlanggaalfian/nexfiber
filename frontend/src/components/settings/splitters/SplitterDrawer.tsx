@@ -102,7 +102,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
       <Field label="Nama" error={formState.errors.name?.message}>
         <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
       </Field>
-      <Field label="External ID"><input className={input} autoComplete="off" {...register("code")} /></Field>
+      <Field label="ID eksternal"><input className={input} autoComplete="off" {...register("code")} /></Field>
       {/* Tahap 3D: satu kolom di bawah sm supaya field tidak sempit di bottom
         sheet mobile; desktop (viewport >= 640px) tetap 2 kolom. */}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -117,9 +117,9 @@ export function SplitterDrawer({ edit, zones, onClose }: {
           </select>
         </Field>
       </div>
-      <Field label="Zone" error={formState.errors.zone_id?.message}>
+      <Field label="Zona" error={formState.errors.zone_id?.message}>
         <select className={input} {...register("zone_id")}>
-          <option value="">Pilih zone</option>
+          <option value="">Pilih zona</option>
           {zones.map((zn) => <option key={zn.id} value={zn.id}>{zn.name}</option>)}
         </select>
       </Field>

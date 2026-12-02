@@ -102,9 +102,9 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
     ["Simpan konfigurasi", "Otomatis tiap jam, atau tombol Simpan konfigurasi"],
     ["Sinkron terakhir", fmtDateTime(d.last_sync_at)],
     ...(extra ? ([
-      ["Ambang sinyal warning", `${extra.signal_warn_dbm} dBm`],
+      ["Ambang sinyal peringatan", `${extra.signal_warn_dbm} dBm`],
       ["Ambang sinyal kritis", `${extra.signal_critical_dbm} dBm`],
-      ["Tolak authorize di bawah", extra.reject_below_dbm === null ? "Tanpa batas" : `${extra.reject_below_dbm} dBm`],
+      ["Tolak otorisasi di bawah", extra.reject_below_dbm === null ? "Tanpa batas" : `${extra.reject_below_dbm} dBm`],
       ["Server NTP", extra.ntp_servers.join(", ") || "—"],
       ["Modul IPTV", extra.iptv_enabled ? "Aktif" : "Nonaktif"],
       ["SNMP traps", extra.snmp_traps_enabled ? "Aktif" : "Nonaktif"],

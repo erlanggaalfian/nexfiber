@@ -180,7 +180,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
           di jaringan lokal tepercaya; bila memungkinkan, pakai SSH.
         </p>
       )}
-      <Field label="Username CLI" error={formState.errors.cli_username?.message}>
+      <Field label="Nama pengguna CLI" error={formState.errors.cli_username?.message}>
         <input className={input} autoComplete="off" {...register("cli_username")} />
       </Field>
       <Field label={edit ? "Kata sandi CLI (kosong = tidak diubah)" : "Kata sandi CLI"}

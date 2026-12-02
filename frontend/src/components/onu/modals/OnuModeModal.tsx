@@ -3,7 +3,7 @@
  *  Field kondisional sama seperti acuan:
  *  - `Bridging` tidak punya WAN mode/IP/PPPoE (seluruh blok routing disembunyikan);
  *  - `Melalui halaman web ONU` tidak punya sumber IP maupun PPPoE;
- *  - `Static IP` memunculkan sumber IP (pool/manual) + alamat IP;
+ *  - `IP statis` memunculkan sumber IP (pool/manual) + alamat IP;
  *  - `PPPoE` memunculkan username + password (tombol mata) saja.
  *  Username/password PPPoE terisi dari data ONU hasil sinkron running-config (password
  *  plaintext hanya dikirim backend ke role manager); keduanya tetap hanya di state lokal
@@ -31,7 +31,7 @@ export type OnuModeBody = {
 const WAN_MODES = [
   { value: "webpage", label: "Melalui halaman web ONU" },
   { value: "dhcp", label: "DHCP" },
-  { value: "static", label: "Static IP" },
+  { value: "static", label: "IP statis" },
   { value: "pppoe", label: "PPPoE" },
 ] as const;
 

@@ -342,7 +342,7 @@ check("mode setup WAN: 4 mode acuan dipetakan, nilai tak dikenal apa adanya", ()
   // Label persis daftar aplikasi referensi; huruf kapital ada di TEKS, bukan CSS uppercase.
   const map = page.slice(page.indexOf("const WAN_MODE_LABEL"), page.indexOf("/** Mode yang menampilkan"));
   for (const [k, v] of [
-    ["webpage", "Melalui halaman web ONU"], ["dhcp", "DHCP"], ["static", "Static IP"], ["pppoe", "PPPoE"],
+    ["webpage", "Melalui halaman web ONU"], ["dhcp", "DHCP"], ["static", "IP statis"], ["pppoe", "PPPoE"],
   ]) {
     assert.ok(map.includes(`${k}: "${v}"`), `${k} -> ${v}`);
   }
@@ -380,7 +380,7 @@ check("baris spesifikasi koneksi memakai label hasil rename (tabel pemilik)", ()
   }
   // Tanpa data: TR069 `Inactive`, Mgmt IP mode kosong = "None" (keputusan user: bukan
   // "belum terbaca", bukan fakta karangan), dan mode "—" redup.
-  assert.ok(page.includes('label="Profil TR069" value={<>Inactive'), "Profil TR069 Inactive");
+  assert.ok(page.includes('label="Profil TR069" value={<>Tidak aktif'), "Profil TR069 Tidak aktif");
   assert.ok(page.includes('mgmtMode === null ? <span className="text-faint">None</span>'),
             "Mgmt IP kosong = None");
   assert.ok(page.includes("wanMode === null ? DASH"), "Setup WAN kosong = — redup");

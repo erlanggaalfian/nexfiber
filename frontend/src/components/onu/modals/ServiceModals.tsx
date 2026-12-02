@@ -74,15 +74,15 @@ export function MgmtIpModal(
         <Radios name="mgmt-mode" value={mode} onChange={setMode} autoFocus
                 options={[
                   { value: "pool", label: "Otomatis (pool)" },
-                  { value: "manual", label: "Static IP" },
+                  { value: "manual", label: "IP statis" },
                   { value: "release", label: "Lepaskan" },
                 ]} />
       </Row>
       {mode === "manual" && (
         <>
           {mgmtPools.length > 0 && (
-            <Row label="Ambil dari pool management" hint="Mengisi IP bebas berikutnya dan netmask pool.">
-              <select className={field} defaultValue="" aria-label="Pool management"
+            <Row label="Ambil dari pool manajemen" hint="Mengisi IP bebas berikutnya dan netmask pool.">
+              <select className={field} defaultValue="" aria-label="Pool manajemen"
                       onChange={(e) => pickPool(e.target.value)}>
                 <option value="">Pilih pool</option>
                 {mgmtPools.map((p) => (
@@ -97,7 +97,7 @@ export function MgmtIpModal(
             <input className={`${field} font-mono-num`} value={ip} autoComplete="off" aria-label="Alamat IP manajemen"
                    onChange={(e) => setIp(e.target.value.trim())} />
           </Row>
-          <Row label="Netmask" hint="Isi sesuai jaringan management bila bukan /24.">
+          <Row label="Netmask" hint="Isi sesuai jaringan manajemen bila bukan /24.">
             <input className={`${field} font-mono-num`} value={netmask} autoComplete="off" aria-label="Netmask"
                    onChange={(e) => setNetmask(e.target.value.trim())} />
           </Row>
