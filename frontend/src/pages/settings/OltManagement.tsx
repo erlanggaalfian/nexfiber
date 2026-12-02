@@ -322,7 +322,9 @@ export function OltManagement() {
       </PageTitle>
       <p className="mb-4 text-sm text-secondary">
         {olts.isSuccess
-          ? `${(olts.data ?? []).length} OLT terdaftar · ${connected} terhubung · ${(olts.data ?? []).length - connected} tidak terhubung`
+          ? searching
+            ? `${(olts.data ?? []).length} OLT cocok dengan pencarian.`
+            : `${(olts.data ?? []).length} OLT terdaftar · ${connected} terhubung · ${(olts.data ?? []).length - connected} tidak terhubung`
           : "OLT yang terhubung ke aplikasi, beserta status koneksi dan sinkronisasi terakhir."}
       </p>
 
