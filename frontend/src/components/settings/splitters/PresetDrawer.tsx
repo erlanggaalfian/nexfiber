@@ -134,12 +134,14 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
         <input className={`${input} font-mono-num`} inputMode="numeric" {...register("vlan")} />
       </Field>
       <Field label="Profil download (opsional)">
-        <select className={input} {...register("download_profile")}>
+        {/* Terkendali oleh nilai formulir: pilihan tiba async, select
+            tak terkendali kehilangan nilai tersimpan saat opsi diganti. */}
+        <select className={input} {...register("download_profile")} value={downloadProfile ?? ""}>
           {profileOptions("download", downloadProfile)}
         </select>
       </Field>
       <Field label="Profil upload (opsional)">
-        <select className={input} {...register("upload_profile")}>
+        <select className={input} {...register("upload_profile")} value={uploadProfile ?? ""}>
           {profileOptions("upload", uploadProfile)}
         </select>
       </Field>
