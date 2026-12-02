@@ -6,7 +6,7 @@ import { useForm } from "react-hook-form";
 import { Link, Navigate, useNavigate } from "react-router";
 import * as z from "zod";
 import { Bar, PageTitle, StatusBadge, fmtDateTime } from "../../components/data";
-import { Drawer, Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
+import { CheckField, Drawer, Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { ConfirmShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { OltSyncProgressRow } from "../../components/OltSyncProgress";
 import { Button, buttonClass } from "../../components/ui/button";
@@ -125,6 +125,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       title={edit ? `Ubah ${edit.name}` : "Tambah OLT"}
       onClose={onClose}
       dirty={formState.isDirty}
+      disabled={edit ? !formState.isDirty : false}
       onSubmit={handleSubmit((f) => {
         // Secret wajib saat create (backend min 1), opsional saat edit
         // (kosong = kredensial lama dipertahankan) — Zod tidak tahu mode edit.
@@ -146,13 +147,9 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         <input className={input} autoComplete="off" {...register("location")} />
       </Field>
       {edit && (
-        <Field label="Status">
-          {/* Baris checkbox sama dengan ONU Types: target sentuh 48px di mobile. */}
-          <label className="flex cursor-pointer items-center gap-2 rounded-sm px-1 py-1 hover:bg-sunken max-md:py-3">
-            <input type="checkbox" {...register("is_active")} />
-            Aktif (sinkron berjalan)
-          </label>
-        </Field>
+        <CheckField label="Aktif (sinkron berjalan)">
+          <input type="checkbox" className="size-4 shrink-0 accent-brand" {...register("is_active")} />
+        </CheckField>
       )}
       <Field label="Alamat IP" error={formState.errors.host?.message}>
         <input className={`${input} font-mono-num`} autoComplete="off" {...register("host")} />
@@ -186,9 +183,9 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       <Field label="Username CLI" error={formState.errors.cli_username?.message}>
         <input className={input} autoComplete="off" {...register("cli_username")} />
       </Field>
-      <Field label={edit ? "Password CLI (kosong = tidak diubah)" : "Password CLI"}
+      <Field label={edit ? "Kata sandi CLI (kosong = tidak diubah)" : "Kata sandi CLI"}
              error={formState.errors.cli_password?.message}>
-        <PasswordInput label="Password CLI" value={watch("cli_password") ?? ""}
+        <PasswordInput label="Kata sandi CLI" value={watch("cli_password") ?? ""}
                        onChange={(v) => setValue("cli_password", v, { shouldValidate: true })} />
       </Field>
       <div className="grid grid-cols-2 gap-3">

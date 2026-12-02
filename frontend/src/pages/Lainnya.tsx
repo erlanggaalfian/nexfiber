@@ -54,7 +54,7 @@ export function Lainnya() {
       <Group title="Akun">
         <li>
           <Link to="/akun/password" className={`${row} hover:bg-subtle`}>
-            <Key size={20} /> <span className="flex-1">Ubah Password</span> <CaretRight size={16} className="text-faint" />
+            <Key size={20} /> <span className="flex-1">Ubah kata sandi</span> <CaretRight size={16} className="text-faint" />
           </Link>
         </li>
         <li className={row}>

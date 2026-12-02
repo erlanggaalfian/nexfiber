@@ -408,10 +408,10 @@ export function AuthorizeOnu() {
                 )}
                 {onuMode === "routing" && wanMode === "pppoe" && (
                   <>
-                    <Field label="PPPoE username *" error={formState.errors.pppoe_username?.message}>
+                    <Field label="Nama pengguna PPPoE *" error={formState.errors.pppoe_username?.message}>
                       <input className={input} autoComplete="off" {...register("pppoe_username")} />
                     </Field>
-                    <Field label="PPPoE password">
+                    <Field label="Kata sandi PPPoE">
                       <input className={input} type="password" autoComplete="new-password"
                              {...register("pppoe_password")} />
                     </Field>
@@ -424,7 +424,7 @@ export function AuthorizeOnu() {
                   </select>
                   <PresetTag show={isFromPreset("vlan_id")} />
                 </Field>
-                <Field label="Zone">
+                <Field label="Zona">
                   <select className={input} {...register("zone_id")}>
                     <option value="">Tanpa zone</option>
                     {(zones.data ?? []).map((zn) => <option key={zn.id} value={zn.id}>{zn.name}</option>)}
@@ -473,12 +473,12 @@ export function AuthorizeOnu() {
                 <Field label="Nama pelanggan *" error={formState.errors.customer_name?.message}>
                   <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("customer_name")} />
                 </Field>
-                <Field label="Customer ID *" error={formState.errors.customer_id?.message}>
+                <Field label="ID pelanggan *" error={formState.errors.customer_id?.message}>
                   <input className={input} autoComplete="off" {...register("customer_id")} />
                 </Field>
                 <Field label="Kontak (HP/WA)"><input className={input} autoComplete="off" {...register("contact")} /></Field>
                 <Field label="Alamat"><input className={input} autoComplete="off" {...register("address")} /></Field>
-                <Field label="ONU External ID"><input className={input} autoComplete="off" {...register("external_id")} /></Field>
+                <Field label="ID eksternal ONU"><input className={input} autoComplete="off" {...register("external_id")} /></Field>
               </div>
               <p className="mt-1 mb-1.5 text-xs font-semibold text-muted">Koordinat</p>
               <div className="grid gap-x-4 sm:grid-cols-2 [&>label]:mb-3.5">

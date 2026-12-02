@@ -1,6 +1,6 @@
 import { WaveSine } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 import { Button } from "../components/ui/button";
 import { ThemeToggle } from "../components/Layout";
@@ -48,10 +48,11 @@ export function PasswordField({ label, hint, value, onChange, autoComplete, plac
   label: string; hint?: string; value: string; onChange: (v: string) => void;
   autoComplete: string; placeholder?: string; minLength?: number;
 }) {
+  const id = useId();
   return (
     <div className="mb-4">
-      <span className="mb-1.5 block text-sm font-medium text-ink">{label}</span>
-      <PasswordInput label={label} value={value} onChange={onChange}
+      <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-ink">{label}</label>
+      <PasswordInput id={id} label={label} value={value} onChange={onChange}
                      autoComplete={autoComplete} placeholder={placeholder} />
       {hint && <span className="mt-1.5 block text-xs text-muted">{hint}</span>}
       {minLength !== undefined && value.length > 0 && value.length < minLength && (
@@ -69,7 +70,7 @@ export const useSetupNeeded = () =>
 export function mapLoginError(message: string): string {
   const m = message.toLowerCase();
   if (m.includes("username atau password") || m.includes("password salah") || m.includes("kredensial")) {
-    return "Nama pengguna atau password salah.";
+    return "Nama pengguna atau kata sandi salah.";
   }
   if (m.includes("nonaktif") || m.includes("dinonaktifkan") || m.includes("disabled") || m.includes("tidak aktif")) {
     return "Akun dinonaktifkan. Hubungi admin.";
@@ -122,7 +123,7 @@ export function Login() {
       <p className="mb-5 text-sm text-muted">Kelola OLT dan ONU dari satu tempat.</p>
       <Field label="Nama pengguna" name="username" autoFocus={shouldAutoFocus()} autoComplete="username"
              placeholder="contoh: operator1" />
-      <PasswordField label="Password" value={password} onChange={setPassword}
+      <PasswordField label="Kata sandi" value={password} onChange={setPassword}
                      autoComplete="current-password" hint="Kata sandi akun Anda." />
       {error && <p className="mb-3 text-down" role="alert">{error}</p>}
       <Button type="submit" variant="fiber" className="w-full justify-center" disabled={busy} busy={busy}>

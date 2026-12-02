@@ -50,6 +50,6 @@ export function pageTitle(path: string) {
   if (path.startsWith("/unconfigured/authorize")) return "Otorisasi ONU";
   if (path.startsWith("/onu/")) return "Detail ONU";
   if (path.startsWith("/olt/")) return "Detail OLT";
-  if (path === "/akun/password") return "Ganti password";
+  if (path === "/akun/password") return "Ubah kata sandi";
   return "Nexfiber";
 }

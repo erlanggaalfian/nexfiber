@@ -165,7 +165,7 @@ function AvatarMenu() {
           </div>
           <DropdownMenu.Separator className="my-1 h-px bg-line" />
           <DropdownMenu.Item asChild className={menuItem}>
-            <Link to="/akun/password">Ganti password</Link>
+            <Link to="/akun/password">Ubah kata sandi</Link>
           </DropdownMenu.Item>
           <DropdownMenu.Label className="px-2 pt-1.5 text-xs text-secondary">Tema</DropdownMenu.Label>
           <DropdownMenu.RadioGroup value={theme} onValueChange={(v) => setTheme(v as Theme)}>
@@ -573,7 +573,7 @@ function SettingsSheet({ open, onClose }: { open: boolean; onClose: () => void }
             <li>
               <Link to="/akun/password" onClick={onClose} aria-current={pathname === "/akun/password" ? "page" : undefined}
                     className={`${rowCls} ${pathname === "/akun/password" ? "bg-brand-soft font-semibold text-brand" : ""}`}>
-                <Key size={20} aria-hidden /> <span className="flex-1">Ubah Password</span>
+                <Key size={20} aria-hidden /> <span className="flex-1">Ubah kata sandi</span>
                 <CaretRight size={16} aria-hidden className="text-faint" />
               </Link>
             </li>

@@ -115,6 +115,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
     <DrawerShell
       title={edit ? `Ubah ${edit.username}` : "Tambah pengguna"}
       dirty={formState.isDirty || picked !== null}
+      disabled={edit ? !(formState.isDirty || picked !== null) : false}
       onClose={onClose}
       onSubmit={() => void handleSubmit((f) => save.mutate(f))()}
       busy={save.isPending}
@@ -129,10 +130,10 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
                 <input className={input} autoComplete="off" {...register("full_name")} />
               </Field>
               <Field
-                label={edit ? "Password baru (kosong = tidak diubah)" : "Password"}
+                label={edit ? "Kata sandi baru (kosong = tidak diubah)" : "Kata sandi"}
                 error={formState.errors.password?.message}
               >
-                <PasswordInput label="Password" value={watch("password") ?? ""}
+                <PasswordInput label="Kata sandi" value={watch("password") ?? ""}
                                onChange={(v) => setValue("password", v, { shouldValidate: true })} />
               </Field>
               {mayPickRole && (
@@ -299,7 +300,7 @@ export function UserManagement() {
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Ubah</Button>
-              <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Reset password</Button>
+              <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Atur ulang kata sandi</Button>
               {u.id !== me.id && (u.is_active ? (
                 <Button size="sm" variant="quiet" onClick={() => setOff(u)}>Nonaktifkan</Button>
               ) : (
@@ -335,7 +336,7 @@ export function UserManagement() {
                   tanggal di sebelahnya; di kolom sempit aksi turun baris. */}
               <div className="flex flex-wrap justify-end gap-x-2 gap-y-1">
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Ubah</Button>
-                <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Reset password</Button>
+                <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Atur ulang kata sandi</Button>
                 {u.id !== me.id && (
                   u.is_active ? (
                     <Button size="sm" variant="quiet" onClick={() => setOff(u)}>Nonaktifkan</Button>
@@ -387,9 +388,9 @@ export function UserManagement() {
       )}
       {reset && (
         <Confirm
-          title={`Reset password ${reset.username}?`}
-          body="Password lama langsung tidak berlaku; password sementara ditampilkan sekali dan wajib diganti saat login berikutnya."
-          action="Reset"
+          title={`Atur ulang kata sandi ${reset.username}?`}
+          body="Kata sandi lama langsung tidak berlaku; kata sandi sementara ditampilkan sekali dan wajib diganti saat masuk berikutnya."
+          action="Atur ulang"
           busy={resetPw.isPending}
           error={resetPw.error?.message}
           onConfirm={() => resetPw.mutate(reset)}
@@ -397,7 +398,7 @@ export function UserManagement() {
         />
       )}
       {temp && (
-        <ModalShell title="Password sementara" onClose={() => setTemp("")} closeLabel="Selesai">
+        <ModalShell title="Kata sandi sementara" onClose={() => setTemp("")} closeLabel="Selesai">
           <p className="mb-3 text-muted">Catat sekarang; tidak bisa dilihat lagi.</p>
           <p className="rounded-sm bg-sunken px-2 py-1.5 font-mono-num select-all">{temp}</p>
         </ModalShell>

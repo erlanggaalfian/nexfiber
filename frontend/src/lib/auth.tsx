@@ -1,6 +1,6 @@
 import { WaveSine } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useId, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router";
 import { PageTitle } from "../components/data";
 import { PasswordInput } from "../components/onu/modals/ModalShell";
@@ -28,10 +28,11 @@ export async function login(username: string, password: string) {
 function PwField({ label, hint, value, onChange, autoComplete }: {
   label: string; hint?: string; value: string; onChange: (v: string) => void; autoComplete: string;
 }) {
+  const id = useId();
   return (
     <div className="mb-4">
-      <span className="mb-1.5 block text-sm font-medium text-ink">{label}</span>
-      <PasswordInput label={label} value={value} onChange={onChange} autoComplete={autoComplete} />
+      <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-ink">{label}</label>
+      <PasswordInput id={id} label={label} value={value} onChange={onChange} autoComplete={autoComplete} />
       {hint && <span className="mt-1.5 block text-xs text-muted">{hint}</span>}
     </div>
   );
@@ -61,26 +62,26 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
   const strengthHint = newPw.length < 12
     ? `Minimal 12 karakter${newPw.length > 0 ? `, kurang ${12 - newPw.length} lagi` : ""}. Gunakan campuran huruf, angka, dan simbol.`
     : newPw === confirm && confirm.length > 0
-      ? "Password baru sama dan memenuhi syarat."
-      : "Panjang memenuhi syarat. Ulangi password yang sama di bawah.";
+      ? "Kata sandi baru sama dan memenuhi syarat."
+      : "Panjang memenuhi syarat. Ulangi kata sandi yang sama di bawah.";
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (newPw.length < 12) return setError("Password baru minimal 12 karakter");
-    if (newPw !== confirm) return setError("Password baru tidak sama");
+    if (newPw.length < 12) return setError("Kata sandi baru minimal 12 karakter");
+    if (newPw !== confirm) return setError("Kata sandi baru tidak sama");
     setBusy(true);
     setError("");
     try {
       await change.mutateAsync({ old_password: oldPw, new_password: newPw });
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Ganti password gagal");
+      setError(err instanceof Error ? err.message : "Ganti kata sandi gagal");
       setBusy(false);
     }
   }
   const fields = (
     <>
-      <PwField label="Password saat ini" value={oldPw} onChange={setOldPw} autoComplete="current-password" />
-      <PwField label="Password baru" value={newPw} onChange={setNewPw} autoComplete="new-password"
+      <PwField label="Kata sandi saat ini" value={oldPw} onChange={setOldPw} autoComplete="current-password" />
+      <PwField label="Kata sandi baru" value={newPw} onChange={setNewPw} autoComplete="new-password"
                hint={strengthHint} />
       {newPw.length > 0 && (
         <div className="-mt-1 mb-3" aria-hidden>
@@ -92,24 +93,26 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
           <p className="mt-1 text-xs text-muted">Kekuatan: {strengthLabel || "Lemah"}</p>
         </div>
       )}
-      <PwField label="Ulangi password baru" value={confirm} onChange={setConfirm} autoComplete="new-password"
-               hint={mismatch ? "Password baru belum sama." : "Ketik ulang password baru yang sama."} />
+      <PwField label="Ulangi kata sandi baru" value={confirm} onChange={setConfirm} autoComplete="new-password"
+               hint={mismatch ? "Kata sandi baru belum sama." : "Ketik ulang kata sandi baru yang sama."} />
       {error && <p className="mb-3 text-down" role="alert">{error}</p>}
     </>
   );
   if (page) {
     return (
-      <>
-        <PageTitle title="Ubah Password" meta="Password akun masuk Nexfiber" />
-        <form onSubmit={submit} className="entrance w-full max-w-[560px] rounded-card border border-subtle bg-surface p-6 shadow-card sm:p-7">
+      // Judul dan kartu satu kolom 560px: tepi judul sejajar tepi kartu,
+      // ruang kosong di kanan terbaca sebagai ruang napas, bukan sisa.
+      <div className="w-full max-w-[560px]">
+        <PageTitle title="Ubah kata sandi" meta="Kata sandi akun masuk Nexfiber" />
+        <form onSubmit={submit} className="entrance w-full rounded-card border border-subtle bg-surface p-6 shadow-card sm:p-7">
           {fields}
           <div className="mt-2 flex justify-end">
-            <Button type="submit" variant="fiber" disabled={busy || !canSave} busy={busy}>
-              {busy ? "Menyimpan ..." : "Simpan password"}
+            <Button type="submit" variant="fiber" className="max-md:w-full" disabled={busy || !canSave} busy={busy}>
+              {busy ? "Menyimpan ..." : "Simpan kata sandi"}
             </Button>
           </div>
         </form>
-      </>
+      </div>
     );
   }
   return (
@@ -121,11 +124,11 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
           </span>
           Nexfiber
         </p>
-        <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">{title ?? "Password Anda harus diganti"}</h1>
-        <p className="mb-5 text-sm text-muted">Ganti password sementara dengan password baru untuk masuk.</p>
+        <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">{title ?? "Kata sandi Anda harus diganti"}</h1>
+        <p className="mb-5 text-sm text-muted">Ganti kata sandi sementara dengan kata sandi baru untuk masuk.</p>
         {fields}
         <Button type="submit" variant="fiber" className="w-full justify-center" disabled={busy || !canSave} busy={busy}>
-          {busy ? "Menyimpan ..." : "Ganti password"}
+          {busy ? "Menyimpan ..." : "Ganti kata sandi"}
         </Button>
       </form>
     </main>
@@ -140,7 +143,7 @@ export function ChangePasswordPage() {
   return (
     <ChangePasswordForm
       page
-      title="Ubah Password"
+      title="Ubah kata sandi"
       onDone={() => {
         setToken(null);
         qc.clear();

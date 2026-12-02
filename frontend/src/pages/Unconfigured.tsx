@@ -185,7 +185,9 @@ export function Unconfigured() {
       <PageTitle title="Unconfigured" icon={<PlusCircle size={16} />} actionsClassName="max-md:basis-full">
         <div className="flex w-full flex-wrap items-center gap-2">
           <span className="shrink-0 text-muted">{nf.format((pending.data ?? []).length)} ONU</span>
-          <span className="ml-auto whitespace-nowrap text-muted">Scan terakhir {fmtDateTime(lastSeen)}</span>
+          {/* Waktu scan hanya diketahui dari baris antrean; antrean kosong
+              tidak berarti belum pernah scan, jadi jangan tampilkan strip. */}
+          <span className="ml-auto whitespace-nowrap text-muted">{lastSeen ? `Scan terakhir ${fmtDateTime(lastSeen)}` : "Antrean kosong"}</span>
           {!isEmpty && scanButton}
         </div>
       </PageTitle>
@@ -216,7 +218,8 @@ export function Unconfigured() {
         query={listQuery}
         loadingText="Memuat ONU belum terdaftar ..."
         empty={needle !== "" ? `Tidak ada ONU cocok dengan "${q.trim()}".`
-          : `Tidak ada ONU baru. Scan terakhir ${fmtDateTime(lastSeen)}.`}
+          : lastSeen ? `Tidak ada ONU baru. Scan terakhir ${fmtDateTime(lastSeen)}.`
+          : "Tidak ada ONU baru. Antrean kosong."}
         emptyAction={scanButton}
         /* "Tipe deteksi" dilebur ke kolom Nomor seri (Tahap 3): SN di atas,
            tipe di bawah dalam sel yang sama. */

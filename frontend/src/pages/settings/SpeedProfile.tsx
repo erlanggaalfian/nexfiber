@@ -85,17 +85,18 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
 
   return (
     <Drawer
-      title={edit ? `Ubah ${edit.name}` : `Tambah profile ${direction === "download" ? "download" : "upload"}`}
+      title={edit ? `Ubah ${edit.name}` : `Tambah profil ${direction === "download" ? "download" : "upload"}`}
       onClose={onClose}
       dirty={formState.isDirty}
+      disabled={edit ? !formState.isDirty : false}
       onSubmit={handleSubmit((f) => save.mutate(f))}
       busy={save.isPending}
       error={save.error?.message}
     >
-      <Field label="Nama profile" error={formState.errors.name?.message}>
+      <Field label="Nama profil" error={formState.errors.name?.message}>
         <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
       </Field>
-      <Field label="Speed (kbps)" error={formState.errors.speed_kbps?.message}>
+      <Field label="Kecepatan (kbps)" error={formState.errors.speed_kbps?.message}>
         <input className={`${input} font-mono-num`} type="number" min={64} {...register("speed_kbps")} />
       </Field>
       <Field label="OLT">

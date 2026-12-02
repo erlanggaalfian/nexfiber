@@ -46,6 +46,7 @@ export function ZoneDrawer({ edit, onClose }: { edit: Zone | null; onClose: () =
       title={edit ? `Ubah ${edit.name}` : "Tambah zone"}
       onClose={onClose}
       dirty={formState.isDirty}
+      disabled={edit ? !formState.isDirty : false}
       onSubmit={handleSubmit((f) => save.mutate(f))}
       busy={save.isPending}
       error={save.error?.message}

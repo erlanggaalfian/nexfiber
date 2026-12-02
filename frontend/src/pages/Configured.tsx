@@ -168,7 +168,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
               <dd className={metaMono}>{o.splitter_name ?? "None"}</dd>
             </div>
             <div>
-              <dt className={metaLabel}>Zone</dt>
+              <dt className={metaLabel}>Zona</dt>
               <dd className={metaValue}>{o.zone_name ?? "—"}</dd>
             </div>
             {showReason && (
@@ -399,7 +399,7 @@ export function Configured() {
     }
   };
   const chipTitle: Record<MultiKey, string> = {
-    status: "Status", signal: "Sinyal", olt_id: "OLT", vlan_id: "VLAN", zone_id: "Zone",
+    status: "Status", signal: "Sinyal", olt_id: "OLT", vlan_id: "VLAN", zone_id: "Zona",
     splitter_id: "Splitter", download_speed_profile_id: "Profile DN", upload_speed_profile_id: "Profile UP",
     onu_type: "Tipe",
   };
@@ -442,7 +442,7 @@ export function Configured() {
     <>
       <input
         className={`${input} min-w-56 flex-1 sm:max-w-md`}
-        placeholder="Nama, SN, alamat, PPPoE, external ID …"
+        placeholder="Nama, SN, alamat, PPPoE, ID eksternal …"
         value={searchText}
         aria-label="Cari ONU"
         onChange={(e) => setSearchText(e.target.value)}
@@ -475,7 +475,7 @@ export function Configured() {
                 .map((p) => ({ value: String(p.id), label: p.name }))} />
             <MultiFilter label="VLAN" value={multi.vlan_id} onChange={(v) => patch({ vlan_id: v })}
               options={(vlans.data ?? []).map((v) => ({ value: String(v.id), label: `VLAN ${v.vlan_id} · ${v.name}` }))} />
-            <MultiFilter label="Zone" value={multi.zone_id} onChange={(v) => patch({ zone_id: v })}
+            <MultiFilter label="Zona" value={multi.zone_id} onChange={(v) => patch({ zone_id: v })}
               options={(zones.data ?? []).map((z) => ({ value: String(z.id), label: z.name }))} />
             <MultiFilter label="Splitter" value={multi.splitter_id}
               onChange={(v) => patch({ splitter_id: v })}
@@ -561,7 +561,7 @@ export function Configured() {
           "Nama pelanggan", "OLT · PON",
           { label: "VLAN", className: "text-right" },
           { label: "Splitter", className: "hidden lg:table-cell" },
-          { label: "Zone", className: "hidden lg:table-cell" },
+          { label: "Zona", className: "hidden lg:table-cell" },
           { label: "Rx ONU", className: "text-right" },
           { label: "Rx OLT", className: "hidden text-right lg:table-cell" }]}
         card={(o: OnuRow) => (

@@ -92,6 +92,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
       title={edit ? `Ubah ${edit.name}` : "Tambah splitter"}
       onClose={onClose}
       dirty={formState.isDirty}
+      disabled={edit ? !formState.isDirty : false}
       onSubmit={handleSubmit((f) => save.mutate(f))}
       busy={save.isPending}
       busyLabel="Menyimpan ..."

@@ -19,8 +19,8 @@ export function Setup() {
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
-    if (password.length < 12) return setError("Password minimal 12 karakter");
-    if (password !== confirm) return setError("Password tidak sama");
+    if (password.length < 12) return setError("Kata sandi minimal 12 karakter");
+    if (password !== confirm) return setError("Kata sandi tidak sama");
     setBusy(true);
     setError("");
     try {
@@ -66,12 +66,12 @@ export function Setup() {
              pattern="[A-Za-z0-9_.\-]{3,64}" placeholder="superadmin"
              hint="3 sampai 64 karakter: huruf, angka, titik, garis bawah, atau strip." />
       <Field label="Nama" name="full_name" autoComplete="name" hint="Nama lengkap pemilik akun superadmin." />
-      <PasswordField label="Password" value={password} onChange={setPassword}
+      <PasswordField label="Kata sandi" value={password} onChange={setPassword}
                      autoComplete="new-password" minLength={12}
                      hint="Minimal 12 karakter. Gunakan campuran huruf, angka, dan simbol." />
-      <PasswordField label="Ulangi password" value={confirm} onChange={setConfirm}
+      <PasswordField label="Ulangi kata sandi" value={confirm} onChange={setConfirm}
                      autoComplete="new-password"
-                     hint={mismatch ? "Password belum sama." : "Ketik ulang password yang sama."} />
+                     hint={mismatch ? "Kata sandi belum sama." : "Ketik ulang kata sandi yang sama."} />
       {error && <p className="mb-3 text-down" role="alert">{error}</p>}
       <Button type="submit" variant="fiber" className="w-full justify-center" disabled={busy} busy={busy}>
         {busy ? "Membuat ..." : "Buat Superadmin"}

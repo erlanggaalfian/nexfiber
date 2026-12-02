@@ -6,7 +6,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
-import { Confirm, Drawer, Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
+import { CheckField, Confirm, Drawer, Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { PageTitle } from "../../components/data";
 import { Button } from "../../components/ui/button";
 import { api, qs, type OnuType } from "../../lib/api";
@@ -64,11 +64,12 @@ function OnuTypeDrawer({ edit, onClose }: { edit: OnuType | null; onClose: () =>
       title={edit ? `Ubah ${edit.name}` : "Tambah tipe ONU"}
       onClose={onClose}
       dirty={formState.isDirty}
+      disabled={edit ? !formState.isDirty : false}
       onSubmit={handleSubmit((f) => save.mutate(f))}
       busy={save.isPending}
       error={save.error?.message}
     >
-      <Field label="PON type">
+      <Field label="Tipe PON">
         <select className={input} {...register("pon_type")}>
           {PON_TYPES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
         </select>
@@ -81,22 +82,20 @@ function OnuTypeDrawer({ edit, onClose }: { edit: OnuType | null; onClose: () =>
         <Field label="SSID WiFi"><input className={`${input} font-mono-num`} type="number" min={0} {...register("wifi_ssids")} /></Field>
         <Field label="Port VoIP"><input className={`${input} font-mono-num`} type="number" min={0} {...register("voip_ports")} /></Field>
       </div>
-      <Field label="Capability">
+      <Field label="Kemampuan">
         <select className={input} {...register("capability")}>
           {CAPABILITIES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
         </select>
       </Field>
-      {/* Checkbox di dalam Field supaya label terikat ke kontrol seperti field
-          lain; teks label tidak diulang di dalam baris checkbox. */}
-      <Field label="CATV">
-        <input type="checkbox" {...register("catv")} />
-      </Field>
-      <Field label="Izinkan custom profile">
-        <input type="checkbox" {...register("allow_custom_profiles")} />
-      </Field>
-      <Field label="Aktif">
-        <input type="checkbox" {...register("is_active")} />
-      </Field>
+      <CheckField label="CATV">
+        <input type="checkbox" className="size-4 shrink-0 accent-brand" {...register("catv")} />
+      </CheckField>
+      <CheckField label="Izinkan profil kustom">
+        <input type="checkbox" className="size-4 shrink-0 accent-brand" {...register("allow_custom_profiles")} />
+      </CheckField>
+      <CheckField label="Aktif">
+        <input type="checkbox" className="size-4 shrink-0 accent-brand" {...register("is_active")} />
+      </CheckField>
     </Drawer>
   );
 }
@@ -148,9 +147,9 @@ export function OnuTypes() {
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
                  placeholder="Cari tipe ONU" aria-label="Cari tipe ONU" className={`${filterInput} w-full pl-9`} />
         </span>
-        <select value={pon} onChange={(e) => setPon(e.target.value)} aria-label="Filter PON type"
+        <select value={pon} onChange={(e) => setPon(e.target.value)} aria-label="Filter tipe PON"
                 className={filterInput}>
-          <option value="">Semua PON type</option>
+          <option value="">Semua tipe PON</option>
           {PON_TYPES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
         </select>
       </div>
@@ -161,10 +160,10 @@ export function OnuTypes() {
         empty="Belum ada tipe ONU."
         emptyAction={addButton ?? undefined}
         columns={[
-          { label: "PON type", className: "w-[12%]" }, { label: "ONU type", className: "w-[20%]" },
+          { label: "Tipe PON", className: "w-[12%]" }, { label: "Tipe ONU", className: "w-[20%]" },
           { label: "ONU", className: "w-[8%] text-right" }, { label: "Ethernet", className: "w-[10%] text-right" },
           { label: "WiFi", className: "w-[8%] text-right" }, { label: "VoIP", className: "w-[8%] text-right" },
-          { label: "CATV", className: "w-[8%] text-center" }, { label: "Capability", className: "w-[14%]" },
+          { label: "CATV", className: "w-[8%] text-center" }, { label: "Kemampuan", className: "w-[14%]" },
           { label: "Status", className: "w-[10%] text-center" }, { label: "Aksi", className: "w-[10%] text-right" },
         ]}
         card={(t: OnuType) => (
