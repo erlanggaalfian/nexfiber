@@ -76,7 +76,7 @@ const LogCardView = memo(function LogCardView({ l, onOpen }: LogRowProps) {
   return (
     <MobileCard onClick={() => onOpen(l)}>
       <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 truncate font-semibold">{l.action}</span>
+        <span className="min-w-0 truncate font-semibold" title={l.action}>{actionTitle(l.action)}</span>
         <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${l.success ? "border-up/20 bg-up/10 text-up" : "border-down/20 bg-down/10 text-down"}`}>
           <span className={`size-1.5 shrink-0 rounded-full ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
           {l.success ? "Sukses" : "Gagal"}
@@ -85,6 +85,7 @@ const LogCardView = memo(function LogCardView({ l, onOpen }: LogRowProps) {
       <p className="mt-1.5 truncate text-xs text-muted">
         {l.username ?? "sistem"}{l.olt_name ? ` · ${l.olt_name}` : ""}
         {l.onu_serial ? <> · <span className="font-mono-num">{l.onu_serial}</span></> : ""}
+        {" · "}<span className="font-mono-num">{l.action}</span>
       </p>
       <p className="mt-1 font-mono-num text-xs text-muted">
         {fmtDateTime(l.created_at)} · {fmtAgo(l.created_at)}
@@ -123,7 +124,10 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
         </span>
       </td>
       <td>
-        <span className="block max-w-64 truncate font-semibold" title={l.action}>{l.action}</span>
+        {/* Keterangan bahasa operator di atas, kode aksi mentah kecil di
+            bawahnya untuk penelusuran, bukan kode mentah sebagai judul. */}
+        <span className="block max-w-64 truncate font-semibold" title={l.action}>{actionTitle(l.action)}</span>
+        <span className="block max-w-64 truncate font-mono-num text-xs text-muted">{l.action}</span>
       </td>
       <td className="text-center">
         <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${l.success ? "border-up/20 bg-up/10 text-up" : "border-down/20 bg-down/10 text-down"}`}>

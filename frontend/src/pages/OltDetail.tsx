@@ -108,8 +108,10 @@ export function OltDetail() {
   return (
     <>
       <PageTitle title={d.name}>
-        <Link to="/settings/olts" className="text-brand hover:underline">
-          <ArrowLeft size={16} className="inline" /> OLT
+        {/* Mobile sudah punya panah kembali di header aplikasi; tautan ini
+            hanya untuk desktop supaya tidak ada dua tombol kembali. */}
+        <Link to="/settings/olts" className="hidden items-center gap-1 text-brand hover:underline lg:inline-flex">
+          <ArrowLeft size={16} aria-hidden /> OLT
         </Link>
       </PageTitle>
       <div className="entrance mb-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-card border border-subtle bg-surface p-5 shadow-card">
@@ -123,7 +125,7 @@ export function OltDetail() {
                 sama dengan jadwal per jam, endpoint ditambah 2026-12-02). */}
             <Button size="sm" onClick={() => saveConfig.mutate()} disabled={saveConfig.isPending || unreachable}
                     title={unreachable ? "OLT tidak terjangkau, konfigurasi belum dapat disimpan ke perangkat" : undefined}>
-              {saveConfig.isPending ? "Mengantre ..." : "Save configuration"}
+              {saveConfig.isPending ? "Mengantre ..." : "Simpan konfigurasi"}
             </Button>
             <Button size="sm" variant="fiber" onClick={() => syncAll.mutate()} disabled={syncAll.isPending}>
               <ArrowClockwise size={14} aria-hidden /> {syncAll.isPending ? "Mengantre ..." : unreachable ? "Coba sinkronkan" : "Sinkronkan"}

@@ -12,8 +12,11 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : "Gagal");
 
 /** Tabel port PON Detail OLT. Kolom mengikuti prototipe: status, jumlah ONU
  *  online, beban kapasitas, rata-rata sinyal, Tx, suhu, maks ONU. Aksi
- *  Configure (maks ONU), Change Zone, dan Reboot ONUs hanya pengelola dan
- *  memakai endpoint backend 2026-12-02. */
+ *  Atur (maks ONU), Ubah zone, dan Reboot ONU hanya pengelola dan memakai
+ *  endpoint backend 2026-12-02. Status port tiga keadaan jujur: oper_state
+ *  "up" = Online, "down" = Offline, null (SNMP belum terbaca) = Belum
+ *  diketahui, bukan Offline. */
+const ponStatus = (p: PonPort) => (p.oper_state === "up" ? "online" : p.oper_state === "down" ? "offline" : "unknown");
 export function OltPonTable({ ports, oltId, isManager }: {
   ports: PonPort[]; oltId: number; isManager: boolean;
 }) {
@@ -45,9 +48,9 @@ export function OltPonTable({ ports, oltId, isManager }: {
   const query = { isPending: false, isError: false, error: null, data: ports, refetch: () => {} };
   const actions = (p: PonPort) => isManager ? (
     <div className="flex flex-wrap gap-2">
-      <Button size="sm" onClick={() => { setConfigure(p); setMaxOnus(p.max_onus ? String(p.max_onus) : ""); }}>Configure</Button>
-      <Button size="sm" onClick={() => { setZoneFor(p); setZoneId(""); }}>Change Zone</Button>
-      <Button size="sm" onClick={() => setRebootFor(p)}>Reboot ONUs</Button>
+      <Button size="sm" onClick={() => { setConfigure(p); setMaxOnus(p.max_onus ? String(p.max_onus) : ""); }}>Atur</Button>
+      <Button size="sm" onClick={() => { setZoneFor(p); setZoneId(""); }}>Ubah zone</Button>
+      <Button size="sm" onClick={() => setRebootFor(p)}>Reboot ONU</Button>
     </div>
   ) : null;
   return (
@@ -68,7 +71,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
             <MobileCard key={p.id}>
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono-num font-medium">{ponLabel(p.slot, p.port)}</span>
-                <StatusBadge status={p.oper_state === "up" ? "online" : "offline"} withLabel />
+                <StatusBadge status={ponStatus(p)} withLabel />
               </div>
               <p className="mt-1 text-xs text-muted"><UsageBar used={p.onu_count} capacity={p.capacity} /></p>
               <p className="mt-1 font-mono-num text-xs text-muted">
@@ -82,7 +85,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
           row={(p) => (
             <tr key={p.id}>
               <td className="font-mono-num font-semibold">{ponLabel(p.slot, p.port)}</td>
-              <td><StatusBadge status={p.oper_state === "up" ? "online" : "offline"} withLabel /></td>
+              <td><StatusBadge status={ponStatus(p)} withLabel /></td>
               <td className="text-right">
                 <span className="block font-mono-num">{p.online_count} / {p.onu_count}</span>
                 <UsageBar used={p.onu_count} capacity={p.capacity} />
@@ -99,7 +102,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
           )}
       />
       {configure && (
-        <Drawer title={`Configure PON ${ponLabel(configure.slot, configure.port)}`} onClose={() => setConfigure(null)}
+        <Drawer title={`Atur PON ${ponLabel(configure.slot, configure.port)}`} onClose={() => setConfigure(null)}
                 onSubmit={() => patch.mutate({ p: configure, body: { max_onus: maxOnus ? Number(maxOnus) : null } })}
                 busy={patch.isPending} error={patch.isError ? errText(patch.error) : undefined}>
           <Field label="Maks ONU per port (kosong = ikut pengaturan OLT)">
@@ -110,7 +113,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
         </Drawer>
       )}
       {zoneFor && (
-        <Drawer title={`Change Zone PON ${ponLabel(zoneFor.slot, zoneFor.port)}`} onClose={() => setZoneFor(null)}
+        <Drawer title={`Ubah zone PON ${ponLabel(zoneFor.slot, zoneFor.port)}`} onClose={() => setZoneFor(null)}
                 onSubmit={() => changeZone.mutate({ p: zoneFor, zone_id: zoneId ? Number(zoneId) : null })}
                 busy={changeZone.isPending} error={changeZone.isError ? errText(changeZone.error) : undefined}>
           <Field label="Zone untuk semua ONU di port ini">
@@ -124,7 +127,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
       {rebootFor && (
         <Confirm title={`Reboot semua ONU di PON ${ponLabel(rebootFor.slot, rebootFor.port)}?`}
                  body={`${rebootFor.online_count} ONU online akan diantrekan reboot satu per satu lewat job. Pelanggan terputus sesaat.`}
-                 action="Reboot ONUs" onClose={() => setRebootFor(null)} busy={reboot.isPending}
+                 action="Reboot ONU" onClose={() => setRebootFor(null)} busy={reboot.isPending}
                  error={reboot.isError ? errText(reboot.error) : undefined}
                  onConfirm={() => reboot.mutate(rebootFor)} />
       )}

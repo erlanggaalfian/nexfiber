@@ -46,19 +46,46 @@ export function statusAccent(status: string): string {
   return `border-l-[3px] ${map[statusTone(status)] ?? "border-l-idle"}`;
 }
 
-/** `reason` dipakai saat ada keterangan tambahan dari perangkat (mis. last_down_reason):
- *  ikut masuk tooltip + label pembaca layar, tidak mengubah ikon. */
+/** Label Indonesia untuk kode sebab putus mentah perangkat
+ *  (`onus.last_down_reason`). Satu sumber: badge status, meta kartu
+ *  Configured, dan sebab putus Detail ONU memakai peta ini, bukan
+ *  menampilkan kode mentah seperti "dying_gasp" ke operator. */
+const REASON_LABEL: Record<string, string> = {
+  los: "Kabel fiber putus (LOS)",
+  dying_gasp: "Dying Gasp",
+  power_off: "Mati listrik",
+  offline: "Tidak merespons",
+  unknown: "Belum diketahui",
+  position_reused_by_new_serial: "Posisi dipakai serial baru",
+};
+
+export function reasonLabel(reason: string | null | undefined): string | null {
+  const r = (reason ?? "").trim();
+  if (!r) return null;
+  return REASON_LABEL[r] ?? r.replace(/_/g, " ");
+}
+
+/** `reason` = sebab putus TERAKHIR dari perangkat (`last_down_reason`).
+ *  Saat ONU online sebab itu riwayat, bukan keadaan kini: label tampil
+ *  hanya "Online" dan sebabnya pindah ke tooltip ("putus terakhir: ..."),
+ *  supaya tidak terbaca "Online (dying_gasp)". Saat tidak online, sebab
+ *  ikut label hanya bila menambah informasi di luar label statusnya
+ *  (status dying_gasp + sebab dying_gasp tidak didobelkan). */
 export function StatusBadge(
   { status, reason, withLabel = true }:
   { status: string; reason?: string | null; withLabel?: boolean },
 ) {
   const [label, Ikon] = ONU_STATUS[status] ?? ["Belum diketahui", Question, "text-idle"];
   const color = statusTone(status);
-  const full = reason ? `${label} (${reason})` : label;
+  const sebab = reasonLabel(reason);
+  const showSebab = sebab !== null && status !== "online"
+    && (reason ?? "").trim() !== status && !label.includes(sebab);
+  const visible = showSebab ? `${label} (${sebab})` : label;
+  const full = sebab && status === "online" ? `${label} · putus terakhir: ${sebab}` : visible;
   return (
     <span className={`inline-flex max-w-full min-w-0 items-center gap-1.5 ${color}`} title={full}>
       <Ikon size={18} aria-hidden className="shrink-0" />
-      <span className={withLabel ? "truncate" : "sr-only"}>{full}</span>
+      <span className={withLabel ? "truncate" : "sr-only"}>{visible}</span>
     </span>
   );
 }

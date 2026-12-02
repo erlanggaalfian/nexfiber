@@ -15,7 +15,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import {
   Confirm, FilterChip, MobileCard, MultiFilter, TableCard, filterInput, input,
 } from "../components/crud";
-import { PageTitle, RX_BUCKETS, nf, ponLabel, statusAccent } from "../components/data";
+import { PageTitle, RX_BUCKETS, nf, ponLabel, reasonLabel, statusAccent } from "../components/data";
 import { OpticalBadge } from "../components/ui/OpticalBadge";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { Button } from "../components/ui/button";
@@ -174,7 +174,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
             {showReason && (
               <div className="col-span-2">
                 <dt className={metaLabel}>Sebab</dt>
-                <dd className={metaMono}>{o.last_down_reason}</dd>
+                <dd className={metaMono}>{reasonLabel(o.last_down_reason)}</dd>
               </div>
             )}
           </dl>

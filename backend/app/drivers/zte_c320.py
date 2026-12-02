@@ -14,6 +14,7 @@ fetch_inventory + optical (Rx ONU/OLT) sekarang TERVERIFIKASI terhadap OLT SBI
 (read-only 2026-10-24) — lihat tests/test_olt_inventory_sync.py.
 """
 
+import logging
 import re
 
 from app.drivers import onu_report
@@ -956,28 +957,18 @@ class ZteC320Driver(OltDriver):
             descr_rows = await self._snmp.bulkwalk(OID_IF_DESCR)
             oper_rows = await self._snmp.bulkwalk(OID_IF_OPER_STATUS)
         except Exception:
+            logger.warning("fetch_pon_oper_states: walk SNMP gagal", exc_info=True)
             return {}
-        pon_by_ifindex: dict[int, tuple[int, int]] = {}
-        for oid, value in descr_rows:
-            descr = str(value)
-            if not descr.startswith("gpon-olt_"):
-                continue
-            try:
-                slot, port = _parse_slot_port(descr)
-            except (ValueError, IndexError):
-                continue
-            try:
-                pon_by_ifindex[int(oid.rsplit(".", 1)[1])] = (slot, port)
-            except ValueError:
-                continue
-        out: dict[tuple[int, int], str] = {}
-        for oid, value in oper_rows:
-            try:
-                key = pon_by_ifindex.get(int(oid.rsplit(".", 1)[1]))
-            except ValueError:
-                continue
-            if key is not None:
-                out[key] = "up" if str(value).strip() == "1" else "down"
+        out = _parse_pon_oper_states(descr_rows, oper_rows)
+        if not out:
+            # Kosong berarti oper_state tetap NULL dan UI wajib menampilkan
+            # "belum diketahui", bukan offline. Catat hitungan barisnya supaya
+            # sebabnya (descr tak cocok vs walk kosong) bisa dibedakan dari log.
+            logger.warning(
+                "fetch_pon_oper_states: tidak ada port PON terpetakan "
+                "(descr=%d baris, oper=%d baris)",
+                len(descr_rows), len(oper_rows),
+            )
         return out
 
     async def list_onu_ids(self, slot: int, port: int) -> list[int]:
@@ -1259,11 +1250,51 @@ def build_authorize_commands(req: AuthorizeRequest) -> list[str]:
     commands.append("exit")
     return commands
 
+logger = logging.getLogger(__name__)
+
+
 def _parse_slot_port(iface: str) -> tuple[int, int]:
     # "gpon-olt_1/3/6" -> rack is always 1 in these transcripts; slot=3, port=6.
     rack_slot_port = iface.split("_", 1)[1]
     _rack, slot, port = rack_slot_port.split("/")
     return int(slot), int(port)
+
+
+def _ifindex_of(oid: str) -> int | None:
+    try:
+        return int(str(oid).rstrip(".").rsplit(".", 1)[1])
+    except (ValueError, IndexError):
+        return None
+
+
+def _parse_pon_oper_states(descr_rows, oper_rows) -> dict[tuple[int, int], str]:
+    """Petakan hasil walk ifDescr + ifOperStatus menjadi {(slot, port): up/down}.
+
+    Toleran terhadap variasi bentuk nilai SNMP antar firmware/stack: descr
+    boleh berhuruf besar atau berkuotasi, nilai oper boleh "1", "up(1)", atau
+    integer 1. Baris yang tidak bisa dipetakan dilewati, bukan ditebak.
+    """
+    pon_by_ifindex: dict[int, tuple[int, int]] = {}
+    for oid, value in descr_rows:
+        descr = str(value).strip().strip("'\"").lower()
+        if not descr.startswith("gpon-olt_"):
+            continue
+        try:
+            slot, port = _parse_slot_port(descr)
+        except (ValueError, IndexError):
+            continue
+        idx = _ifindex_of(oid)
+        if idx is not None:
+            pon_by_ifindex[idx] = (slot, port)
+    out: dict[tuple[int, int], str] = {}
+    for oid, value in oper_rows:
+        idx = _ifindex_of(oid)
+        key = pon_by_ifindex.get(idx) if idx is not None else None
+        if key is None:
+            continue
+        m = re.search(r"\d+", str(value))
+        out[key] = "up" if m and m.group() == "1" else "down"
+    return out
 
 _UNCFG_ROW_RE = re.compile(r"(?:gpon-onu_)?(\d+/\d+/\d+):\d+\s+(\S+)(?:\s+(\S+))?")
 # Format asli (verifikasi live, driver SmartOLT): "gpon-onu_1/2/1:1  <SN>  <type>" —

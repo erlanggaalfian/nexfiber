@@ -11,7 +11,8 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { Popover } from "radix-ui";
-import { fmtDateTime, nf } from "../../data";
+import { fmtDateTime, nf, reasonLabel } from "../../data";
+import { actionTitle } from "../../../lib/actionTitles";
 import { TitleIcon } from "../icons";
 import type { OnuDetail as Detail, OnuLog } from "../../../lib/api";
 import { SectionHeader } from "../../ui/SectionHeader";
@@ -152,12 +153,15 @@ export function DRow(
       <span className={`text-xs font-semibold ${ROW_LH} text-muted`}>{label}</span>
       <span className={`flex min-w-0 flex-wrap items-center gap-1.5 ${onEdit ? "pr-11 " : ""}${ROW_LH} text-sm text-muted`}>
         {dot && <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${TONE_DOT[dot]}`} />}
-        {/* Nilai biru = titik buka popup yang sama dengan pensil (prototipe).
+        {/* Nilai yang bisa diedit = titik buka popup yang sama dengan pensil.
+            Warnanya tinta biasa (bukan cobalt penuh) supaya satu kartu tidak
+            penuh teks biru seperti tautan; affordance edit dibaca dari
+            pensil yang selalu terlihat + sorot cobalt saat hover/fokus.
             Hanya untuk nilai teks polos: nilai yang sudah memuat tautan/tombol
             sendiri (chip IP, mata kata sandi) tidak dibungkus tombol lain. */}
         {linkValue && onEdit ? (
           <button type="button" onClick={onEdit} aria-label={label}
-                  className="min-w-0 text-left font-medium text-fiber hover:underline">
+                  className="min-w-0 text-left font-medium text-ink transition-colors duration-150 hover:text-fiber hover:underline focus-visible:text-fiber focus-visible:underline">
             {value}
           </button>
         ) : value}
@@ -211,17 +215,13 @@ export function TRow(
 /** Pop up "Log aksi terakhir": dibuka dari bawah blok aksi, isinya entri log terakhir ONU ini.
  *  Tiap baris = deskripsi aksi (tautan ke `/logs?q=<serial>`) + waktu + hasil. Teks deskripsi
  *  diturunkan dari `action` yang dikirim backend, bukan daftar karangan. */
-export const LOG_DESC: Record<string, string> = {
-  "onu.update_info": "Update location details",
-  "onu.refresh_detail": "Refresh ONU details",
-  "onu.authorize": "Authorize ONU",
-  "onu.reboot": "Reboot ONU",
-  "onu.delete": "Delete ONU",
-  "onu.restore_factory": "Restore ONU to factory defaults",
-};
-/** `onu.action.eth-port` -> "Eth port", `onu.read_status` -> "Read status". */
+/** Deskripsi aksi log memakai peta judul Indonesia bersama
+ *  (`lib/actionTitles.ts`, sumber yang sama dengan halaman Log), bukan
+ *  daftar Inggris terpisah. Aksi tak dikenal jatuh ke bentuk terbaca dari
+ *  ekor kodenya, bukan dikarang. */
 export const logDesc = (action: string) => {
-  if (LOG_DESC[action]) return LOG_DESC[action];
+  const title = actionTitle(action);
+  if (title !== action) return title;
   const tail = action.replace(/^onu\.(action\.)?/, "").replace(/[-_]/g, " ");
   return tail === "" ? action : tail.charAt(0).toUpperCase() + tail.slice(1);
 };
@@ -261,7 +261,7 @@ export function LastLogPopover(
           </ul>
           {rows.length > 0 && (
             <Link className="inline-block px-2 py-1 text-xs text-fiber hover:underline" to={href}>
-              Buka di Logs
+              Buka di Log
             </Link>
           )}
         </Popover.Content>
@@ -295,8 +295,8 @@ export const oltUnreachable = (d: { olt_status?: string }) =>
 /** Sebab putus terakhir dalam bahasa operator; sebab kosong dari perangkat
  *  berarti ONU berhenti merespons (prototipe putaran 17). */
 export function downCauseLabel(d: { status: string; last_down_reason: string | null }): string {
-  const r = (d.last_down_reason ?? "").trim();
-  if (r) return r;
+  const sebab = reasonLabel(d.last_down_reason);
+  if (sebab) return sebab;
   if (d.status === "los") return "Kabel fiber putus (LOS)";
   if (d.status === "dying_gasp" || d.status === "power_off") return "PowerDown";
   if (d.status === "unknown") return "Belum diketahui";

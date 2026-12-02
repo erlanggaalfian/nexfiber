@@ -3,7 +3,7 @@ import { CaretDown } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { MobileCard, TableCard } from "../crud";
-import { statusAccent, ponLabel } from "../data";
+import { reasonLabel, statusAccent, ponLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { StatusBadge } from "../ui/StatusBadge";
 import { Pagination } from "../ui/Pagination";
@@ -54,7 +54,7 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
             {showReason && (
               <div className="col-span-2">
                 <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Sebab</dt>
-                <dd className="mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink">{o.last_down_reason}</dd>
+                <dd className="mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink">{reasonLabel(o.last_down_reason)}</dd>
               </div>
             )}
           </dl>

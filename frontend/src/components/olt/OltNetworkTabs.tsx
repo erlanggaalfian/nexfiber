@@ -315,7 +315,7 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
         <Field label="Interval scan unconfigured (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={v.polling_unconfigured_seconds} onChange={num("polling_unconfigured_seconds")} /></Field>
         <Field label="Interval sampel trafik (menit)"><input className={`${input} font-mono-num`} type="number" min={1} max={60} value={v.traffic_sample_minutes} onChange={num("traffic_sample_minutes")} /></Field>
       </div>
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+      <div className="mt-4 grid items-start gap-4 sm:grid-cols-2">
         <div className="rounded-xl border border-subtle bg-subtle p-5">
           <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium">
             <input type="checkbox" checked={v.auto_save_config_enabled} onChange={toggle("auto_save_config_enabled")} />
@@ -337,7 +337,7 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
       <div className="mt-5 flex flex-wrap gap-2.5">
         <Button variant="fiber" busy={save.isPending} disabled={form === null}
                 onClick={() => form && save.mutate(form)}>Simpan</Button>
-        <Button busy={saveConfig.isPending} onClick={() => saveConfig.mutate()}>Save configuration</Button>
+        <Button busy={saveConfig.isPending} onClick={() => saveConfig.mutate()}>Simpan konfigurasi ke OLT</Button>
       </div>
       <p className="mt-3 text-sm text-muted">Perubahan interval berlaku setelah worker dimulai ulang. Sakelar simpan otomatis dan hapus otomatis berlaku langsung.</p>
     </TabShell>

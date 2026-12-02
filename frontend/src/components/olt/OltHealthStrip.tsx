@@ -11,8 +11,9 @@ import type { OltDetail as Detail } from "../../lib/api";
  *    `Metric` di OltMonitoringTab. Duplikasi angka disengaja: mengekstraknya
  *    berarti menyentuh file Tahap 2 di luar cakupan tahap ini; bila ambang
  *    berubah, ubah di kedua tempat.
- *  - Port PON down: `oper_state !== "up"` — pemetaan yang sama dengan
- *    OltPonTable (`up` = online, sisanya offline, termasuk null).
+ *  - Port PON down: hanya `oper_state === "down"`. Nilai null berarti
+ *    SNMP belum terbaca (bukan port mati): dihitung terpisah sebagai
+ *    peringatan "status port belum terbaca", tidak pernah diklaim down.
  *  - Kartu offline: `cards[].status === "offline"` saja. Status kartu adalah
  *    token mentah `show card` (parser `zte_c320._parse_cards`, lowercased)
  *    yang kosakatanya tidak terverifikasi di repo, jadi nilai lain tidak
@@ -74,13 +75,22 @@ function collectItems(d: Detail): Item[] {
   const cpu = loadItem("CPU", d.cpu_pct);
   const ram = loadItem("RAM", d.ram_pct);
   for (const it of [cpu, ram]) if (it) (it.severity === "down" ? down : warn).push(it);
-  const ponDown = d.pon_ports.filter((p) => p.oper_state !== "up");
+  const ponDown = d.pon_ports.filter((p) => p.oper_state === "down");
   if (ponDown.length > 0) {
     const names = ponDown.slice(0, 3).map((p) => ponLabel(p.slot, p.port));
     down.push({
       severity: "down",
       title: `${nf.format(ponDown.length)} port PON down`,
       detail: ponDown.length > 3 ? `${names.join(", ")} +${ponDown.length - 3} lagi` : names.join(", "),
+    });
+  }
+  const ponUnknown = d.pon_ports.filter((p) => p.oper_state !== "up" && p.oper_state !== "down");
+  if (ponUnknown.length > 0) {
+    const names = ponUnknown.slice(0, 3).map((p) => ponLabel(p.slot, p.port));
+    warn.push({
+      severity: "warn",
+      title: `Status ${nf.format(ponUnknown.length)} port PON belum terbaca`,
+      detail: ponUnknown.length > 3 ? `${names.join(", ")} +${ponUnknown.length - 3} lagi` : names.join(", "),
     });
   }
   const cardsDown = d.cards.filter((c) => c.status === "offline");

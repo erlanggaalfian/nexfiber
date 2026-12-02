@@ -80,7 +80,10 @@ export function KpiCard({
   const body = (
     <>
       <div className="flex items-start justify-between gap-3">
-        <p className="pt-1 text-xxs font-semibold uppercase tracking-wider text-muted">{label}</p>
+        {/* min-h dua baris di bawah lg: label panjang ("TIDAK ONLINE")
+            membungkus dua baris di kartu 2 kolom mobile; tanpa ruang
+            cadangan ini angka kartu sebelahnya tidak sejajar. */}
+        <p className="min-h-[2.75em] pt-1 text-xxs leading-snug font-semibold uppercase tracking-wider text-muted lg:min-h-0">{label}</p>
         <IconTile icon={icon} tint={tint} size="md" />
       </div>
       <p className="mt-3 text-2xl leading-none font-bold font-mono-num tracking-[-0.015em] text-ink sm:text-kpi">{value}</p>

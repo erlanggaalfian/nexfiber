@@ -17,10 +17,11 @@
  */
 import { useEffect, useState } from "react";
 import { useOltSync, useSyncAll, isSyncActive, syncSummary } from "../lib/oltSync";
+import { syncElapsedMs, syncFinishedAt } from "../lib/oltSyncStages";
 import { formatJobError } from "../lib/jobError";
 import { useAuth } from "../lib/auth";
 import { Button } from "./ui/button";
-import { Bar, nf } from "./data";
+import { Bar, fmtDateTime, nf } from "./data";
 
 /** "mm:ss" (di bawah satu jam) atau "h:mm:ss". */
 function formatElapsed(ms: number) {
@@ -37,14 +38,10 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
   const q = useOltSync(oltId);
   const retry = useSyncAll(oltId);
 
-  /* Waktu berjalan: detak 1 detik hanya selama sinkron aktif, dihitung dari
-     tahap pertama yang mulai. Hook wajib di atas early return, jadi dihitung
-     dari q.data (boleh belum ada). */
-  const firstStart =
-    q.data?.stages
-      .map((st) => st.started_at)
-      .filter((t): t is string => t !== null)
-      .sort()[0] ?? null;
+  /* Waktu berjalan: detak 1 detik hanya selama sinkron aktif. Run yang
+     sudah selesai menampilkan DURASI run-nya (syncElapsedMs), bukan selisih
+     ke sekarang, supaya catatan run lama tidak tampil ratusan jam. Hook
+     wajib di atas early return, jadi dihitung dari q.data (boleh belum ada). */
   const ticking = q.data !== undefined && q.data !== null && isSyncActive(q.data);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -52,7 +49,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [ticking]);
-  const elapsedMs = firstStart === null ? 0 : Math.max(0, now - new Date(firstStart).getTime());
+  const elapsedMs = q.data ? syncElapsedMs(q.data, now) : 0;
 
   if (q.unavailable) {
     return showIdle ? <p className="text-xs text-muted">Progres sinkron belum tersedia.</p> : null;
@@ -64,6 +61,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
   const active = isSyncActive(s);
   if (!active && s.state === "success" && !showIdle) return null;
 
+  const finishedAt = active ? null : syncFinishedAt(s);
   const head = active
     ? `Sinkron ${done}/${total}${running ? `: ${running.label}` : ""}`
     : s.state === "failed"
@@ -71,6 +69,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
       : `Sinkron selesai ${total}/${total}`;
   const tone = s.state === "failed" ? "bg-down" : "bg-brand";
   const elapsed = formatElapsed(elapsedMs);
+  const elapsedTitle = active ? "Waktu berjalan sejak sinkron dimulai" : "Durasi sinkron terakhir";
 
   /* Pita ringkas Precision Utility: satu baris polos tanpa kotak/border
      (bukan kartu di dalam baris tabel), teks muted. Garis progres tipis
@@ -79,11 +78,16 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
      persen dan tone bg-brand tetap dari Bar. */
   return (
     <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-      <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-x-3">
-        <span className="min-w-0 flex-1 truncate" title={head}>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 sm:flex-nowrap">
+        <span className="min-w-0 flex-1 max-sm:basis-full sm:truncate" title={head}>
           <span className={s.state === "failed" ? "text-down" : ""}>
             {head}
-            {onu !== null && <span className="ml-1 font-mono">ONU {nf.format(onu)}</span>}
+            {/* Jumlah ONU hanya selama run aktif: sesudah selesai angka itu
+                milik run lama dan menyesatkan di samping status kini. */}
+            {active && onu !== null && <span className="ml-1 font-mono">ONU {nf.format(onu)}</span>}
+            {finishedAt !== null && (
+              <span className="ml-1 font-mono">· {fmtDateTime(finishedAt)}</span>
+            )}
           </span>
         </span>
         <span className="block h-[2px] w-24 shrink-0 overflow-hidden rounded-full">
@@ -92,8 +96,8 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
         <span className="w-[4ch] shrink-0 text-right font-mono tabular-nums">{Math.round(pct)}%</span>
         <span
           className="min-w-[5ch] shrink-0 text-right font-mono tabular-nums text-muted"
-          title="Waktu berjalan sejak sinkron dimulai"
-          aria-label={`Waktu berjalan ${elapsed}`}
+          title={elapsedTitle}
+          aria-label={`${elapsedTitle} ${elapsed}`}
         >
           {elapsed}
         </span>

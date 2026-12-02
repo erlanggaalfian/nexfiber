@@ -34,6 +34,27 @@ const ONU_COUNT_KEY = "onu_status";
 
 export const isSyncActive = (s: OltSyncStatus) => ACTIVE_STATES.has(s.state);
 
+/** Waktu selesai tahap terakhir run ini (ISO), atau null bila belum ada
+ *  tahap yang selesai. */
+export function syncFinishedAt(s: OltSyncStatus): string | null {
+  const done = s.stages.map((st) => st.finished_at).filter((t): t is string => t !== null).sort();
+  return done.length > 0 ? done[done.length - 1] : null;
+}
+
+/** Durasi run sinkron dalam ms. Run aktif: sekarang dikurangi tahap
+ *  pertama mulai. Run selesai/gagal: tahap terakhir selesai dikurangi
+ *  tahap pertama mulai, BUKAN sekarang dikurangi mulai — run lama yang
+ *  catatannya masih tersimpan (mis. onboarding) tidak boleh tampil
+ *  berjalan ratusan jam. */
+export function syncElapsedMs(s: OltSyncStatus, nowMs: number): number {
+  const starts = s.stages.map((st) => st.started_at).filter((t): t is string => t !== null).sort();
+  if (starts.length === 0) return 0;
+  const start = new Date(starts[0]).getTime();
+  if (isSyncActive(s)) return Math.max(0, nowMs - start);
+  const finished = syncFinishedAt(s);
+  return finished === null ? 0 : Math.max(0, new Date(finished).getTime() - start);
+}
+
 /** Ringkasan satu baris: "Sinkron 3/6: Status ONU — ONU 246". */
 export function syncSummary(s: OltSyncStatus) {
   const done = s.stages.filter((st) => SETTLED.has(st.status)).length;

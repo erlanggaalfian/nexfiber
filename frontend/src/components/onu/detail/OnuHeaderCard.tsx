@@ -211,7 +211,7 @@ export function OnuIdentityCard(
                 {/* "History" pada acuan = tautan ke riwayat ONU; di Nexfiber riwayatnya ada
                     di halaman Logs, dicari lewat param `q` yang memang dipakai halaman itu. */}
                 <Link className="text-fiber hover:underline" to={`/logs?q=${encodeURIComponent(d.serial_number)}`}>
-                  History
+                  Riwayat
                 </Link>
               </>
             } />

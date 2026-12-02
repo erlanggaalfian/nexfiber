@@ -513,7 +513,11 @@ check("Log aksi terakhir = POP UP dari tombol kepala blok Aksi ONU, entri menaut
   assert.ok(!page.includes('<Panel title="Log aksi terakhir"'), "tabel log lama masih dirender");
   // Entri = deskripsi aksi + tautan ke halaman Logs tersaring serial ONU ini.
   assert.ok(page.includes("`/logs?q=${encodeURIComponent(serial)}`"), "tautan /logs?q=<serial>");
-  assert.ok(page.includes('"onu.update_info": "Update location details"'),
+  // Deskripsi aksi dari peta judul Indonesia bersama (sumber yang sama
+  // dengan halaman Log), bukan daftar Inggris terpisah di komponen ini.
+  const titles = readFileSync(join(here, "..", "src", "lib", "actionTitles.ts"), "utf8");
+  assert.ok(page.includes("actionTitle(action)"), "logDesc tidak memakai actionTitle bersama");
+  assert.ok(titles.includes('"onu.update_info": "Perbarui detail lokasi"'),
             "deskripsi aksi diturunkan dari action backend");
   // Isinya dari endpoint log ONU yang sudah ada, bukan endpoint baru.
   assert.ok(page.includes("/logs?limit="), "sumber log bukan endpoint ONU yang ada");

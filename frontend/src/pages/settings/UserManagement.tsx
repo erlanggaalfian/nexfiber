@@ -278,11 +278,11 @@ export function UserManagement() {
         empty="Belum ada user."
         emptyAction={addButton}
         columns={[
-          { label: "Username", className: "w-[16%]" }, { label: "Nama", className: "w-[16%]" },
-          { label: "Peran", className: "w-[12%]" }, { label: "Admin induk", className: "w-[12%]" },
-          { label: "OLT", className: "w-[8%] text-right" }, { label: "Aktif", className: "w-[8%] text-center" },
-          { label: "Login terakhir", className: "w-[12%] text-right" }, { label: "Dibuat", className: "w-[10%] text-right" },
-          { label: "Aksi", className: "w-[12%] text-right" },
+          { label: "Username", className: "w-[13%]" }, { label: "Nama", className: "w-[14%]" },
+          { label: "Peran", className: "w-[10%]" }, { label: "Admin induk", className: "w-[10%]" },
+          { label: "OLT", className: "w-[6%] text-right" }, { label: "Aktif", className: "w-[8%] text-center" },
+          { label: "Login terakhir", className: "w-[11%] text-right" }, { label: "Dibuat", className: "w-[10%] text-right" },
+          { label: "Aksi", className: "w-[18%] text-right" },
         ]}
         card={(u) => (
           <MobileCard key={u.id}>
@@ -328,10 +328,12 @@ export function UserManagement() {
                 {u.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </td>
-            <td className="font-mono-num text-right">{fmtDateTime(u.last_login_at)}</td>
-            <td className="font-mono-num text-right">{fmtDateTime(u.created_at)}</td>
+            <td className="font-mono-num whitespace-nowrap text-right">{fmtDateTime(u.last_login_at)}</td>
+            <td className="font-mono-num whitespace-nowrap text-right">{fmtDateTime(u.created_at)}</td>
             <td className="text-right">
-              <div className="flex justify-end gap-2">
+              {/* flex-wrap: empat aksi tidak boleh meluber menimpa kolom
+                  tanggal di sebelahnya; di kolom sempit aksi turun baris. */}
+              <div className="flex flex-wrap justify-end gap-x-2 gap-y-1">
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Edit</Button>
                 <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Reset password</Button>
                 {u.id !== me.id && (

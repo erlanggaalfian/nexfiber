@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { isSyncActive, syncSummary } from "../src/lib/oltSyncStages.ts";
+import { isSyncActive, syncElapsedMs, syncFinishedAt, syncSummary } from "../src/lib/oltSyncStages.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = (...p) => readFileSync(join(here, "..", "src", ...p), "utf8");
@@ -70,6 +70,23 @@ check("jumlah ONU hanya dari tahap onu_status, bukan tahap onu_* lain", () => {
     stage("onu_status", "running", null),
   ]));
   assert.equal(s.onu, null, "hitungan tahap lain tidak boleh dipakai sebagai jumlah ONU");
+});
+
+check("durasi run selesai dihitung dari mulai sampai selesai, bukan sampai sekarang", () => {
+  const timed = (key, status, started_at, finished_at) =>
+    ({ key, label: key, status, started_at, finished_at, error: null, count: null, job_id: null });
+  const old = status("success", [
+    timed("test_connection", "success", "2026-10-24T19:00:54Z", "2026-10-24T19:01:48Z"),
+    timed("onu_metadata", "success", null, "2026-10-24T19:05:14Z"),
+  ]);
+  const now = new Date("2026-12-02T22:00:00Z").getTime();
+  assert.equal(syncElapsedMs(old, now), 260_000, "run lama 4 menit 20 detik, bukan ratusan jam");
+  assert.equal(syncFinishedAt(old), "2026-10-24T19:05:14Z");
+  const running = status("running", [
+    timed("test_connection", "running", "2026-12-02T21:59:00Z", null),
+  ]);
+  assert.equal(syncElapsedMs(running, now), 60_000, "run aktif dihitung sampai sekarang");
+  assert.equal(syncElapsedMs(status("pending", []), now), 0);
 });
 
 check("state aktif hanya pending/running", () => {

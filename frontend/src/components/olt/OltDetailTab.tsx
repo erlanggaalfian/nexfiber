@@ -99,7 +99,7 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
     ["Nama sistem (sysName)", d.sys_name ?? "—"],
     ["Lokasi sistem (sysLocation)", d.sys_location ?? "—"],
     ["Kapasitas", `${d.pon_port_count} port PON x ${d.max_onu_per_port} ONU`],
-    ["Simpan konfigurasi", "Otomatis tiap jam, atau tombol Save configuration"],
+    ["Simpan konfigurasi", "Otomatis tiap jam, atau tombol Simpan konfigurasi"],
     ["Sinkron terakhir", fmtDateTime(d.last_sync_at)],
     ...(extra ? ([
       ["Ambang sinyal warning", `${extra.signal_warn_dbm} dBm`],
