@@ -310,13 +310,6 @@ export function Configured() {
     onError: (e: Error) => setDownloadError(e.message),
   });
 
-  const syncCustomers = useMutation({
-    mutationFn: (oltId: string) =>
-      api<{ job_id: number }>(`/api/onus/sync${qsMulti({ olt_id: oltId })}`, { method: "POST" }),
-    onSuccess: (r) => setNote({ text: `Job sync pelanggan #${r.job_id} dibuat.`, warn: false }),
-    onError: (e: Error) => setNote({ text: e.message, warn: true }),
-  });
-
   const runBulk = useMutation({
     mutationFn: (action: BulkAction) =>
       api<BulkActionResult>("/api/onus/bulk", {
@@ -460,24 +453,13 @@ export function Configured() {
 
   return (
     <>
-      {/* Mobile: judul sr-only, aksi jadi dua baris penuh lebar yang
-          disengaja — jumlah ONU kiri + Export CSV kanan, select Sync
-          selebar baris di bawahnya (sebelumnya Export CSV menggantung
-          sendirian hasil wrap). Desktop tetap sebaris. */}
+      {/* Mobile: judul sr-only, aksi satu baris penuh lebar yang disengaja:
+          jumlah ONU kiri + Export CSV kanan. Select "Sync pelanggan"
+          dihapus 2026-12-02 atas perintah pemilik (job status yang sama
+          sudah jalan otomatis tiap 1 menit). Desktop tetap sebaris. */}
       <PageTitle title="Configured" icon={<ListBullets size={16} />} actionsClassName="max-md:basis-full">
         <div className="flex w-full flex-wrap items-center gap-2">
           <span className="shrink-0 font-mono-num text-muted">{nf.format(total)} ONU</span>
-          {isManager && (
-            <select
-              aria-label="Sync pelanggan dari OLT"
-              className={`${filterInput} max-md:order-3 max-md:basis-full sm:max-w-56`}
-              value=""
-              onChange={(e) => e.target.value && syncCustomers.mutate(e.target.value)}
-            >
-              <option value="">Sync pelanggan …</option>
-              {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-            </select>
-          )}
           <Button className="max-md:ml-auto" onClick={() => exportCsv.mutate()} disabled={exportCsv.isPending}>
             {exportCsv.isPending ? "Menyiapkan …" : "Export CSV"}
           </Button>
