@@ -6,7 +6,7 @@
  *  grafik hanya menggambar sampel yang benar-benar tersimpan di DB.
  */
 import type { UseQueryResult } from "@tanstack/react-query";
-import { ChartSkeleton, ErrorState, fmtDateTime } from "../../data";
+import { ChartSkeleton, ErrorState, RX_BUCKETS, fmtDateTime } from "../../data";
 import type { SignalPoint, TrafficHistoryPoint } from "../../../lib/api";
 import { SectionHeader } from "../../ui/SectionHeader";
 import { SegmentedControl } from "../../ui/SegmentedControl";
@@ -183,7 +183,7 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
     {/* Label garis ambang: kolom gutter Y hanya berisi angka tick, jadi labelnya
         ditulis sebagai baris keterangan di bawah grafik (bukan di dalam SVG yang
         non-uniform scale) — tetap text-faint 10px, tanpa tooltip/zoom/library baru. */}
-    <p className="px-1 font-mono-num text-[10px] text-faint">Garis putus: −25 Fair · −27 Weak · −28 Critical</p>
+    <p className="px-1 font-mono-num text-[10px] text-faint">Garis putus: −25 {RX_BUCKETS.fair.label} · −27 {RX_BUCKETS.weak.label} · −28 {RX_BUCKETS.critical.label}</p>
     {drop && (
       <p className="px-1 font-mono-num text-[10px] text-down">
         {DROP_LABEL[drop.status] ?? drop.status} {dropWhen(drop.since)} · tanpa bacaan sejak itu
@@ -234,12 +234,12 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
   return (
     <div className="mt-2">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <span className="text-xs font-medium">Status History (Uptime)</span>
+        <span className="text-xs font-medium">Riwayat status (uptime)</span>
         <span className="font-mono-num text-[10px] text-faint">{points.length} bacaan · {downs} tidak online</span>
       </div>
       {longest.count > 0 && (
         <p className="mb-1 font-mono-num text-[10px] text-faint">
-          Downtime terpanjang: {longest.count} bacaan · {fmtDateTime(longest.start)} → {fmtDateTime(longest.end)}
+          Putus terpanjang: {longest.count} bacaan · {fmtDateTime(longest.start)} → {fmtDateTime(longest.end)}
         </p>
       )}
       <p className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-num text-[10px] text-faint">

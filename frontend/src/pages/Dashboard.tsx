@@ -256,10 +256,10 @@ function AttentionCard({ d }: { d: Dash }) {
  *  bucket itu di bar DAN di statistik, bucket lain diredupkan. Segmen
  *  dan statistik sama-sama tautan ke Configured terfilter. */
 const SIGNAL_ORDER = [
-  { key: "good", label: "Baik", range: "> -25 dBm", color: RX_BUCKETS.good.color, text: "text-up", tick: "-25" },
-  { key: "fair", label: "Cukup", range: "-25 s/d -27", color: RX_BUCKETS.fair.color, text: "text-warn", tick: "-27" },
-  { key: "weak", label: "Lemah", range: "-27 s/d -28", color: RX_BUCKETS.weak.color, text: "text-warn", tick: "-28 dBm" },
-  { key: "critical", label: "Kritis", range: "≤ -28 dBm", color: RX_BUCKETS.critical.color, text: "text-down", tick: null },
+  { key: "good", label: RX_BUCKETS.good.label, range: "-8 s/d -25", color: RX_BUCKETS.good.color, text: "text-up", tick: "-25" },
+  { key: "fair", label: RX_BUCKETS.fair.label, range: "-25 s/d -27", color: RX_BUCKETS.fair.color, text: "text-warn", tick: "-27" },
+  { key: "weak", label: RX_BUCKETS.weak.label, range: "-27 s/d -28", color: RX_BUCKETS.weak.color, text: "text-warn", tick: "-28 dBm" },
+  { key: "critical", label: RX_BUCKETS.critical.label, range: "≤ -28 atau > -8", color: RX_BUCKETS.critical.color, text: "text-down", tick: null },
   { key: "los", label: "LOS", range: "tanpa sinyal", color: "bg-signal-los", text: "text-ink", tick: null },
 ] as const;
 
@@ -276,6 +276,8 @@ function SignalCard({ d, changed, hovered, onHover }: {
     to: `/configured?signal=${b.key}`,
     changedKey: b.key === "los" ? "sigLos" : b.key,
   }));
+  // Total ONU terklasifikasi (termasuk LOS tanpa bacaan): penyebut bar.
+  // Disebut "terukur" hanya yang punya bacaan Rx, jadi teksnya "ONU" saja.
   const measured = buckets.reduce((a, b) => a + b.value, 0);
   const unknown = d.onu_by_status.unknown ?? 0;
   const hoverProps = (key: string) => ({
@@ -306,7 +308,7 @@ function SignalCard({ d, changed, hovered, onHover }: {
     <Card>
       <SectionHead icon={<Pulse size={16} />} title="Distribusi sinyal Rx"
         right={<span className="text-sm text-muted">
-          <span className="font-mono-num">{nf.format(measured)}</span> ONU terukur
+          <span className="font-mono-num">{nf.format(measured)}</span> ONU
           {unknown > 0 && <> · <span className="font-mono-num">{nf.format(unknown)}</span> belum terukur</>}
         </span>} />
       {/* Bar bertumpuk setinggi 26px seperti prototipe. Hanya bucket > 0

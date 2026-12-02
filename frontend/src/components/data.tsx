@@ -122,11 +122,13 @@ export function rxBucket(dbm: number | null): RxBucket | null {
   return "good";
 }
 
+/** Label bucket Indonesia satu sumber: dipakai kapsul Rx, filter Configured,
+ *  distribusi Dashboard, dan legenda grafik sinyal. */
 export const RX_BUCKETS: Record<RxBucket, { label: string; color: string }> = {
-  critical: { label: "Critical", color: "bg-signal-critical" },
-  weak: { label: "Weak", color: "bg-signal-weak" },
-  fair: { label: "Fair", color: "bg-signal-fair" },
-  good: { label: "Good", color: "bg-signal-good" },
+  critical: { label: "Kritis", color: "bg-signal-critical" },
+  weak: { label: "Lemah", color: "bg-signal-weak" },
+  fair: { label: "Cukup", color: "bg-signal-fair" },
+  good: { label: "Baik", color: "bg-signal-good" },
 };
 
 /** SATU bar bersama (DRY): dipakai UsageBar (crud.tsx) dan OltSyncProgress.
