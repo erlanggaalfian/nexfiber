@@ -298,7 +298,11 @@ export function downCauseLabel(d: { status: string; last_down_reason: string | n
   const sebab = reasonLabel(d.last_down_reason);
   if (sebab) return sebab;
   if (d.status === "los") return "Kabel fiber putus (LOS)";
-  if (d.status === "dying_gasp" || d.status === "power_off") return "PowerDown";
+  // Cadangan tanpa sebab perangkat memakai label yang sama dengan
+  // reasonLabel untuk status itu, supaya ONU yang sama tidak tampil
+  // "Dying Gasp" saat sebabnya terbaca dan "PowerDown" saat tidak.
+  if (d.status === "dying_gasp") return "Dying Gasp";
+  if (d.status === "power_off") return "Mati listrik";
   if (d.status === "unknown") return "Belum diketahui";
   return "Tidak merespons";
 }

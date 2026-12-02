@@ -14,7 +14,7 @@ import { useForm } from "react-hook-form";
 import { Link, useNavigate, useParams } from "react-router";
 import * as z from "zod";
 import { Field, input } from "../components/crud";
-import { ErrorState, PageTitle, Skeleton } from "../components/data";
+import { ErrorState, PageTitle, Skeleton, profileMbps } from "../components/data";
 import { Card } from "../components/ui/Card";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { shouldAutoFocus } from "../lib/desktopFocus";
@@ -124,7 +124,7 @@ export function AuthorizeOnu() {
   const [jobId, setJobId] = useState<number | null>(null);
   const [presetId, setPresetId] = useState(ALL);
   const [presetName, setPresetName] = useState("");
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState<{ text: string; warn: boolean } | null>(null);
 
   const pending = useQuery({
     queryKey: ["pending", oltId],
@@ -145,7 +145,7 @@ export function AuthorizeOnu() {
   const splitters = useQuery({ queryKey: ["splitters", "all"], queryFn: () => api<Splitter[]>("/api/splitters") });
   const presets = useQuery({ queryKey: ["onu-presets"], queryFn: () => api<OnuPreset[]>("/api/onu-presets") });
 
-  const { register, handleSubmit, watch, reset, getValues, formState } = useForm<Form>({
+  const { register, handleSubmit, watch, reset, getValues, setValue, formState } = useForm<Form>({
     resolver: zodResolver(schema), defaultValues: DEFAULTS,
   });
   const wanMode = watch("wan_mode");
@@ -160,6 +160,10 @@ export function AuthorizeOnu() {
     queryFn: () => api<SplitterDetail>(`/api/splitters/${splitterId}`),
     enabled: !!splitterId,
   });
+
+  // Port splitter milik splitter yang dipilih: mengganti splitter
+  // mengosongkan port supaya nomor port splitter lama tidak ikut terkirim.
+  useEffect(() => { setValue("splitter_port", ""); }, [splitterId, setValue]);
 
   // "Gunakan preset": isi otomatis field di bawah (PRD 3.4.4).
   useEffect(() => {
@@ -220,9 +224,9 @@ export function AuthorizeOnu() {
     onSuccess: (p) => {
       qc.invalidateQueries({ queryKey: ["onu-presets"] });
       setPresetName("");
-      setNote(`Preset "${p.name}" disimpan.`);
+      setNote({ text: `Preset "${p.name}" disimpan.`, warn: false });
     },
-    onError: (e: Error) => setNote(e.message),
+    onError: (e: Error) => setNote({ text: e.message, warn: true }),
   });
 
   // Resync untuk baris gagal: authorize ulang dari form yang sama PASTI ditolak
@@ -232,7 +236,7 @@ export function AuthorizeOnu() {
   const resync = useMutation({
     mutationFn: () => api<{ job_id: number }>(`/api/onus/${serial}/resync`, { method: "POST" }),
     onSuccess: (r) => setJobId(r.job_id),
-    onError: (e: Error) => setNote(e.message),
+    onError: (e: Error) => setNote({ text: e.message, warn: true }),
   });
 
   const job = useJob(jobId);
@@ -289,7 +293,7 @@ export function AuthorizeOnu() {
   const speedText = (direction: "download" | "upload") => {
     const s = (profiles.data ?? []).find((x) => x.direction === direction &&
       String(x.id) === values[direction === "download" ? "download_speed_profile_id" : "upload_speed_profile_id"]);
-    return s ? `${s.name} · ${(s.speed_kbps / 1000).toFixed(0)} Mbps` : EMPTY;
+    return s ? `${s.name} · ${profileMbps(s.speed_kbps)}` : EMPTY;
   };
   const zoneName = (zones.data ?? []).find((zn) => String(zn.id) === values.zone_id)?.name;
   const splitterName = (splitters.data ?? []).find((s) => String(s.id) === values.splitter_id)?.name;
@@ -311,7 +315,11 @@ export function AuthorizeOnu() {
       <Link to="/unconfigured" className="mb-2 hidden text-fiber hover:underline lg:inline-block">← Unconfigured</Link>
       <PageTitle title="Otorisasi ONU"
                  meta={`ONU terdeteksi pada OLT ${onu.olt_name}, lengkapi data lalu simpan`} />
-      {note && <p className="mb-3 text-muted" role="status">{note}</p>}
+      {note && (
+        <p className={`mb-3 text-sm ${note.warn ? "text-down" : "text-muted"}`} role={note.warn ? "alert" : "status"}>
+          {note.text}
+        </p>
+      )}
 
       <form onSubmit={handleSubmit((f) => authorize.mutate(f))}>
         {/* Dua kolom desktop: empat bagian form di kiri, kartu Ringkasan
@@ -438,19 +446,38 @@ export function AuthorizeOnu() {
                   </select>
                   <PresetTag show={isFromPreset("splitter_id")} />
                 </Field>
-                <Field label="Port splitter">
-                  <select className={input} {...register("splitter_port")} disabled={!splitterId}>
-                    <option value="">—</option>
-                    {Array.from({ length: splitter?.capacity ?? 0 }, (_, i) => i + 1)
-                      .filter((pt) => !usedPorts.has(pt))
-                      .map((pt) => <option key={pt} value={pt}>{pt}</option>)}
-                  </select>
+                <Field label="Port splitter"
+                       error={formState.errors.splitter_port?.message
+                         ?? (values.splitter_port && usedPorts.has(Number(values.splitter_port))
+                           ? "Port ini sudah dipakai ONU lain" : undefined)}>
+                  {splitter?.capacity ? (
+                    <select className={input} {...register("splitter_port")}>
+                      <option value="">—</option>
+                      {Array.from({ length: splitter.capacity }, (_, i) => i + 1)
+                        .filter((pt) => !usedPorts.has(pt))
+                        .map((pt) => <option key={pt} value={pt}>{pt}</option>)}
+                    </select>
+                  ) : (
+                    <>
+                      {/* Kapasitas splitter belum diisi (mayoritas splitter):
+                          port tetap bisa diisi manual, bukan dropdown kosong
+                          yang membuat port tidak pernah bisa dipilih. */}
+                      <input className={`${input} font-mono-num`} type="number" min={1} inputMode="numeric"
+                             placeholder={splitterId ? "Nomor port" : "Pilih splitter dulu"}
+                             disabled={!splitterId} {...register("splitter_port")} />
+                      {splitterId && (
+                        <span className="mt-1 block text-xs text-faint">
+                          Kapasitas splitter ini belum diisi, isi nomor port manual.
+                        </span>
+                      )}
+                    </>
+                  )}
                 </Field>
                 <Field label="Kecepatan unduh *" error={formState.errors.download_speed_profile_id?.message}>
                   <select className={input} {...register("download_speed_profile_id")}>
                     <option value="">Pilih profil unduh</option>
                     {(profiles.data ?? []).filter((sp) => sp.direction === "download").map((sp) => (
-                      <option key={sp.id} value={sp.id}>{sp.name} · {(sp.speed_kbps / 1000).toFixed(0)} Mbps</option>
+                      <option key={sp.id} value={sp.id}>{sp.name} · {profileMbps(sp.speed_kbps)}</option>
                     ))}
                   </select>
                   <PresetTag show={isFromPreset("download_speed_profile_id")} />
@@ -459,7 +486,7 @@ export function AuthorizeOnu() {
                   <select className={input} {...register("upload_speed_profile_id")}>
                     <option value="">Pilih profil unggah</option>
                     {(profiles.data ?? []).filter((sp) => sp.direction === "upload").map((sp) => (
-                      <option key={sp.id} value={sp.id}>{sp.name} · {(sp.speed_kbps / 1000).toFixed(0)} Mbps</option>
+                      <option key={sp.id} value={sp.id}>{sp.name} · {profileMbps(sp.speed_kbps)}</option>
                     ))}
                   </select>
                   <PresetTag show={isFromPreset("upload_speed_profile_id")} />
@@ -485,9 +512,17 @@ export function AuthorizeOnu() {
                 <Field label="Latitude"><input className={input} inputMode="decimal" {...register("latitude")} /></Field>
                 <Field label="Longitude"><input className={input} inputMode="decimal" {...register("longitude")} /></Field>
               </div>
-              <Button onClick={() => navigator.geolocation?.getCurrentPosition((pos) =>
-                reset({ ...getValues(), latitude: String(pos.coords.latitude),
-                        longitude: String(pos.coords.longitude) }))}>
+              <Button onClick={() => {
+                if (!navigator.geolocation) {
+                  setNote({ text: "GPS tidak tersedia di perangkat ini. Isi koordinat manual.", warn: true });
+                  return;
+                }
+                navigator.geolocation.getCurrentPosition(
+                  (pos) => reset({ ...getValues(), latitude: String(pos.coords.latitude),
+                                    longitude: String(pos.coords.longitude) }),
+                  () => setNote({ text: "Lokasi tidak bisa dibaca. Izinkan akses lokasi atau isi koordinat manual.", warn: true }),
+                );
+              }}>
                 Gunakan GPS
               </Button>
             </Card>

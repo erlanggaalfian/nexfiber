@@ -49,10 +49,13 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
     }
   }, [job.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
   const statusRows = Object.entries(d.onu_by_status).sort((a, b) => b[1] - a[1]);
+  // Tombol mati selama job perbarui berjalan, bukan hanya saat permintaan
+  // terkirim: klik berulang tidak menumpuk job yang sama.
+  const jobBusy = jobId !== null && !(job.data && DONE.has(job.data.status));
   return (
     <>
       <TabHead title="Monitoring" action={isManager ? (
-        <Button size="sm" onClick={() => refresh.mutate()} disabled={refresh.isPending}>
+        <Button size="sm" onClick={() => refresh.mutate()} disabled={refresh.isPending || jobBusy} busy={refresh.isPending || jobBusy}>
           <ArrowClockwise size={14} aria-hidden /> Perbarui metrik
         </Button>
       ) : undefined} />

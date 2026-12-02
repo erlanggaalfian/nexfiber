@@ -90,7 +90,10 @@ export function OltPonTable({ ports, oltId, isManager }: {
               <td className="font-mono-num font-semibold">{ponLabel(p.slot, p.port)}</td>
               <td><StatusBadge status={ponStatus(p)} withLabel /></td>
               <td className="text-right">
-                <span className="block font-mono-num">{p.online_count} / {p.onu_count}</span>
+                {/* Baris pertama jumlah online, bar di bawahnya memuat
+                    total ONU terhadap kapasitas: angka total tidak
+                    diulang dua kali dalam satu sel. */}
+                <span className="block font-mono-num">{p.online_count} online</span>
                 <UsageBar used={p.onu_count} capacity={p.capacity} />
               </td>
               <td className="text-right font-mono-num">{p.avg_rx_dbm === null ? "—" : `${fmt1(p.avg_rx_dbm)} dBm`}</td>

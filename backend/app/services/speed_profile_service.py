@@ -168,7 +168,9 @@ async def create_profile(db: AsyncSession, body: SpeedProfileCreate,
     if await _duplicate_exists(db, name, body.direction, body.olt_id, None):
         raise ConflictError(
             f"Speed profile '{name}' ({body.direction}) sudah ada untuk OLT ini")
-    profile = SpeedProfile(**body.model_dump(), name=name)
+    data = body.model_dump()
+    data["name"] = name
+    profile = SpeedProfile(**data)
     db.add(profile)
     try:
         await db.flush()

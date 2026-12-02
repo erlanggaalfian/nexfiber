@@ -6,7 +6,7 @@
  *  grafik hanya menggambar sampel yang benar-benar tersimpan di DB.
  */
 import type { UseQueryResult } from "@tanstack/react-query";
-import { ChartSkeleton, ErrorState, RX_BUCKETS, fmtDateTime } from "../../data";
+import { ChartSkeleton, ErrorState, RX_BUCKETS, dropLabel, dropWhen, fmtDateTime } from "../../data";
 import type { SignalPoint, TrafficHistoryPoint } from "../../../lib/api";
 import { SectionHeader } from "../../ui/SectionHeader";
 import { SegmentedControl } from "../../ui/SegmentedControl";
@@ -149,7 +149,7 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
     <p className="px-1 font-mono-num text-[10px] text-faint">Garis putus: −25 {RX_BUCKETS.fair.label} · −27 {RX_BUCKETS.weak.label} · −28 {RX_BUCKETS.critical.label}</p>
     {drop && (
       <p className="px-1 font-mono-num text-[10px] text-down">
-        {DROP_LABEL[drop.status] ?? drop.status} {dropWhen(drop.since)} · tanpa bacaan sejak itu
+        {dropLabel(drop.status)} {dropWhen(drop.since)} · tanpa bacaan sejak itu
       </p>
     )}
     {lastRxPoint && lastRxValue !== null && (
@@ -194,7 +194,7 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
     const worst = chunk.some((p) => p.status === "los" || p.status === "dying_gasp")
       ? "bg-down" : on < chunk.length ? "bg-warn" : "bg-fiber";
     const title = chunk.length === 1
-      ? `${new Date(chunk[0].sampled_at).toLocaleString("id-ID")} · ${chunk[0].status === "online" ? "Online" : (DROP_LABEL[chunk[0].status] ?? chunk[0].status)}`
+      ? `${new Date(chunk[0].sampled_at).toLocaleString("id-ID")} · ${chunk[0].status === "online" ? "Online" : (dropLabel(chunk[0].status))}`
       : `${fmtDateTime(chunk[0].sampled_at)} sampai ${fmtDateTime(chunk[chunk.length - 1].sampled_at)} · ${on} dari ${chunk.length} bacaan online`;
     blocks.push({ title, tone: worst });
   }
@@ -342,7 +342,7 @@ function TrafficHistoryChart({ points, drop }: { points: TrafficHistoryPoint[]; 
     )}
     {drop && (
       <p className="px-1 font-mono-num text-[10px] text-down">
-        {DROP_LABEL[drop.status] ?? drop.status} {dropWhen(drop.since)} · trafik kini 0 Mbps, garis putus sejak itu
+        {dropLabel(drop.status)} {dropWhen(drop.since)} · trafik kini 0 Mbps, garis putus sejak itu
       </p>
     )}
     </>
@@ -426,21 +426,6 @@ function trailingDrop(points: SignalPoint[]): DropInfo | null {
   return drop && Number.isFinite(drop.t) ? drop : null;
 }
 
-const DROP_LABEL: Record<string, string> = {
-  los: "LOS, kabel fiber putus", dying_gasp: "PowerDown", power_off: "PowerDown",
-  offline: "Tidak merespons", unknown: "Belum diketahui",
-};
-
-/** Label waktu penanda: jam saja bila hari yang sama, bertanggal bila beda
- *  hari (prototipe putaran 17). */
-function dropWhen(iso: string): string {
-  const d = new Date(iso);
-  const now = new Date();
-  const sameDay = d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-  const time = d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
-  return sameDay ? time : `${d.getDate()}/${d.getMonth() + 1} ${time}`;
-}
-
 /** VLAN terpasang = DAFTAR, bukan satu nilai. Sumbernya seluruh `service-port` ONU di
  *  running-config (mis. 15 dan 100 sekaligus). Backend mengirimnya sebagai
  *  `service_vlans` pada detail ONU — kontrak milik track metadata ONU
@@ -488,7 +473,7 @@ export function OnuOpticalCard(
                 <LegendRow color="bg-line-strong" label="Sampel dengan laju terbaca"
                   value={tStats ? String(tStats.count) : "0"} />
                 {drop && (
-                  <LegendRow color="bg-down" label={`Trafik kini (${DROP_LABEL[drop.status] ?? drop.status} ${dropWhen(drop.since)})`}
+                  <LegendRow color="bg-down" label={`Trafik kini (${dropLabel(drop.status)} ${dropWhen(drop.since)})`}
                     value="0 Mbps" />
                 )}
               </>

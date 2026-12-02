@@ -465,11 +465,11 @@ export function Configured() {
               options={SIGNAL_OPTIONS} />
             <MultiFilter label="Tipe" value={multi.onu_type} onChange={(v) => patch({ onu_type: v })}
               options={onuTypes} />
-            <MultiFilter label="Profile download" value={multi.download_speed_profile_id}
+            <MultiFilter label="Profil download" value={multi.download_speed_profile_id}
               onChange={(v) => patch({ download_speed_profile_id: v })}
               options={(profiles.data ?? []).filter((p) => p.direction === "download")
                 .map((p) => ({ value: String(p.id), label: p.name }))} />
-            <MultiFilter label="Profile upload" value={multi.upload_speed_profile_id}
+            <MultiFilter label="Profil upload" value={multi.upload_speed_profile_id}
               onChange={(v) => patch({ upload_speed_profile_id: v })}
               options={(profiles.data ?? []).filter((p) => p.direction === "upload")
                 .map((p) => ({ value: String(p.id), label: p.name }))} />

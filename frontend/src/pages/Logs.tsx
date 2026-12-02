@@ -22,7 +22,7 @@ export const LOG_CATEGORIES: { value: string; label: string }[] = [
   { value: "service", label: "Ubah layanan" },
   { value: "delete", label: "Hapus" },
   { value: "olt", label: "OLT" },
-  { value: "user", label: "User" },
+  { value: "user", label: "Pengguna" },
   { value: "login", label: "Login" },
 ];
 const CATEGORIES = LOG_CATEGORIES;
@@ -40,7 +40,7 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
           dialog di 390px; serial pakai break-all karena tanpa spasi. */}
       <dl className="mb-4 grid grid-cols-2 gap-x-4 gap-y-2 text-sm [&>dd]:min-w-0 [&>dd]:break-words">
         <dt className="text-muted">Waktu</dt><dd className="font-mono-num">{new Date(log.created_at).toLocaleString("id-ID")}</dd>
-        <dt className="text-muted">User</dt><dd>{log.username ?? "sistem"}</dd>
+        <dt className="text-muted">Pengguna</dt><dd>{log.username ?? "sistem"}</dd>
         <dt className="text-muted">OLT</dt><dd>{log.olt_name ?? "—"}</dd>
         <dt className="text-muted">ONU</dt><dd className="break-all font-mono-num">{log.onu_serial ?? "—"}</dd>
         <dt className="text-muted">Hasil</dt><dd>{log.success ? "Sukses" : "Gagal"}</dd>
@@ -243,8 +243,8 @@ export function Logs() {
         {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
       </select>
       <select value={userId} onChange={(e) => patch({ user_id: e.target.value })}
-              aria-label="User" className={filterInput}>
-        <option value="">Semua user</option>
+              aria-label="Pengguna" className={filterInput}>
+        <option value="">Semua pengguna</option>
         {(users.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}
       </select>
       <label className="flex items-center gap-1 text-xs text-muted">
@@ -286,7 +286,7 @@ export function Logs() {
         emptyAction={hasFilter ? (
           <Button variant="quiet" onClick={clearFilters}>Hapus filter</Button>
         ) : undefined}
-        columns={[{ label: "Waktu", className: "text-right" }, "User", "Target OLT", "Target ONU", "Kategori", "Keterangan", { label: "Hasil", className: "text-center" }]}
+        columns={[{ label: "Waktu", className: "text-right" }, "Pengguna", "Target OLT", "Target ONU", "Kategori", "Keterangan", { label: "Hasil", className: "text-center" }]}
         card={(l: LogRow) => (
           <LogCardView key={l.id} l={l} onOpen={openDetail} />
         )}

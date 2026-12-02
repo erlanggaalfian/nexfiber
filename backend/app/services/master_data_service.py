@@ -121,7 +121,9 @@ async def create_zone(db: AsyncSession, body: ZoneCreate, user: User) -> ZoneOut
     name = _clean_zone_name(body.name)
     if await repo.zone_name_taken(db, owner_id, name, None):
         raise ConflictError(f"Zone '{name}' sudah ada")
-    zone = Zone(owner_id=owner_id, **body.model_dump(), name=name)
+    data = body.model_dump()
+    data["name"] = name
+    zone = Zone(owner_id=owner_id, **data)
     await _save(db, zone, action="zone.create", entity="zone", user=user,
                 after={**body.model_dump(mode="json"), "name": name})
     return await get_zone(db, zone.id, user)
@@ -181,9 +183,11 @@ async def create_onu_type(db: AsyncSession, body: OnuTypeCreate, user: User) -> 
     name = _clean_name(body.name) or body.name
     if await repo.onu_type_name_taken(db, name, None):
         raise ConflictError(f"Tipe ONU '{name}' sudah ada")
-    onu_type = OnuType(**body.model_dump(), name=name)
+    data = body.model_dump()
+    data["name"] = name
+    onu_type = OnuType(**data)
     await _save(db, onu_type, action="onu_type.create", entity="onu_type", user=user,
-                after=body.model_dump(mode="json"))
+                after={**body.model_dump(mode="json"), "name": name})
     return await get_onu_type(db, onu_type.id)
 
 
@@ -631,9 +635,11 @@ async def create_preset(db: AsyncSession, body: OnuPresetCreate, user: User) -> 
     if await repo.preset_name_taken(db, owner_id, name):
         raise ConflictError(f"Preset '{name}' sudah ada")
     await _validate_preset_refs(db, body, user)
-    preset = OnuPreset(owner_id=owner_id, **body.model_dump(), name=name)
+    data = body.model_dump()
+    data["name"] = name
+    preset = OnuPreset(owner_id=owner_id, **data)
     await _save(db, preset, action="onu_preset.create", entity="onu_preset", user=user,
-                after=body.model_dump(mode="json"))
+                after={**body.model_dump(mode="json"), "name": name})
     return _preset_out(preset)
 
 

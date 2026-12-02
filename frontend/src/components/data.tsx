@@ -260,3 +260,30 @@ export const nf = new Intl.NumberFormat("id-ID");
  *  bercampur titik dan koma. Format mesin (CSV) tidak memakai ini. */
 export const fmt1 = (v: number) => v.toFixed(1).replace(".", ",");
 export const fmt2 = (v: number) => v.toFixed(2).replace(".", ",");
+
+/** Kecepatan profil dari kbps: desimal koma satu angka bila ada pecahan,
+ *  utuh bila bulat (307,2 Mbps, 100 Mbps). Satu sumber untuk halaman
+ *  Speed Profile, dropdown Authorize, dan drawer Preset supaya angka
+ *  yang sama tidak tampil 307 di satu tempat dan 307,2 di tempat lain. */
+export const profileMbps = (kbps: number) =>
+  `${(kbps / 1000).toFixed(kbps % 1000 ? 1 : 0).replace(".", ",")} Mbps`;
+
+/** Label putus per status ONU untuk penanda grafik (Detail ONU dan
+ *  Graph Data memakai peta yang sama, bukan dua salinan): dying_gasp
+ *  dan power_off sama-sama listrik pelanggan mati, label gabungannya
+ *  PowerDown mengikuti istilah Dashboard. */
+const DROP_LABEL: Record<string, string> = {
+  los: "LOS, kabel fiber putus", dying_gasp: "PowerDown", power_off: "PowerDown",
+  offline: "Tidak merespons", unknown: "Belum diketahui",
+};
+export const dropLabel = (status: string) => DROP_LABEL[status] ?? status;
+
+/** Label waktu penanda putus: jam saja bila hari yang sama, bertanggal
+ *  bila beda hari (prototipe putaran 17). */
+export function dropWhen(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  const sameDay = d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+  const time = d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return sameDay ? time : `${d.getDate()}/${d.getMonth() + 1} ${time}`;
+}

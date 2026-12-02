@@ -52,7 +52,15 @@ function StatusCell({ c }: { c: OltCard }) {
       </span>
     );
   }
-  return <>{c.status ?? "—"}</>;
+  // Status kosong atau kosakata perangkat yang belum dikenal: jujur
+  // "Belum diketahui" seperti status port PON, nilai mentahnya tetap
+  // bisa dilihat lewat tooltip untuk penelusuran.
+  return (
+    <span className={`${pill} border-subtle bg-subtle text-muted`} title={c.status ?? undefined}>
+      <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-idle" />
+      Belum diketahui
+    </span>
+  );
 }
 
 /** Tabel kartu/board OLT (tab Konfigurasi Detail OLT). Data sudah ada di

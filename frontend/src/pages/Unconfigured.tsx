@@ -57,7 +57,7 @@ const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: Unco
           <dd className={metaValue}>{fmtAgo(p.first_seen_at)}</dd>
         </div>
         <div>
-          <dt className={metaLabel}>Terlihat</dt>
+          <dt className={metaLabel}>Terakhir terlihat</dt>
           <dd className={metaValue}>{fmtAgo(p.last_seen_at)}</dd>
         </div>
       </dl>
@@ -82,10 +82,9 @@ const UnconfiguredRow = memo(function UnconfiguredRow({ p, onAuthorize }: Unconf
       <td className="text-left">
         <span className="inline-block max-w-44 truncate rounded-full border border-line bg-sunken px-2 py-0.5 text-xs font-medium text-muted" title={p.olt_name}>{p.olt_name}</span>
       </td>
-      {/* Slot & Port PON rata kiri seperti kolom lain (DESIGN §12.3),
-          tapi nilainya teknis: .font-mono-num. */}
-      <td className="font-mono-num">{p.slot}</td>
-      <td className="font-mono-num">{p.port}</td>
+      {/* PON satu kolom format penuh rak/slot/port seperti kartu mobile
+          dan daftar ONU lain, bukan slot dan port terpisah. */}
+      <td className="font-mono-num">{ponLabel(p.slot, p.port)}</td>
       {/* Identitas berpasangan (dokumen §5.3, Tahap 3 Precision Utility):
           SN mono-num semibold di atas, tipe deteksi mono-num muted di bawah
           — satu kolom, tanpa menghilangkan satu pun titik data. */}
@@ -94,7 +93,7 @@ const UnconfiguredRow = memo(function UnconfiguredRow({ p, onAuthorize }: Unconf
         <span className="block font-mono-num text-xs text-muted">{p.onu_type ?? "—"}</span>
       </td>
       <td className="text-right font-mono-num whitespace-nowrap">{fmtDateTime(p.first_seen_at)}</td>
-      <td className="text-right font-mono-num whitespace-nowrap">{fmtAgo(p.last_seen_at)}</td>
+      <td className="text-right font-mono-num whitespace-nowrap" title={fmtDateTime(p.last_seen_at)}>{fmtAgo(p.last_seen_at)}</td>
       <td className="text-right">
         <Button variant="fiber" size="sm"
                 onClick={() => onAuthorize(p.olt_id, p.serial_number)}>
@@ -217,15 +216,16 @@ export function Unconfigured() {
       <TableCard
         query={listQuery}
         loadingText="Memuat ONU belum terdaftar ..."
+        /* Waktu scan dan keadaan antrean sudah tampil di kepala halaman,
+           jadi teks kosong tidak mengulanginya. */
         empty={needle !== "" ? `Tidak ada ONU cocok dengan "${q.trim()}".`
-          : lastSeen ? `Tidak ada ONU baru. Scan terakhir ${fmtDateTime(lastSeen)}.`
-          : "Tidak ada ONU baru. Antrean kosong."}
+          : "Tidak ada ONU baru terdeteksi."}
         emptyAction={scanButton}
         /* "Tipe deteksi" dilebur ke kolom Nomor seri (Tahap 3): SN di atas,
            tipe di bawah dalam sel yang sama. */
-        columns={["OLT", "Slot", "Port PON", "Nomor seri",
+        columns={["OLT", "PON", "Nomor seri",
           { label: "Pertama terlihat", className: "text-right" },
-          { label: "Terlihat", className: "text-right" },
+          { label: "Terakhir terlihat", className: "text-right" },
           { label: "Aksi", className: "text-right" }]}
         card={(p: PendingOnu) => (
           <UnconfiguredCard key={p.id} p={p} onAuthorize={goAuthorize} />

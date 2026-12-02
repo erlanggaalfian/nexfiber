@@ -49,8 +49,13 @@ export function Setup() {
       <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">Setup awal</h1>
       <p className="mb-5 text-sm text-muted">Buat akun superadmin pertama untuk memulai.</p>
       <div aria-busy>
+        {/* Kerangka mengikuti bentuk formulir aslinya: bar label kecil
+            di atas bar isian, supaya kartu tidak meloncat saat form tampil. */}
         {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="mb-4 h-[42px] rounded-md bg-sunken" />
+          <div key={i} className="mb-4">
+            <div className="mb-1.5 h-4 w-28 rounded bg-sunken" />
+            <div className="h-[42px] rounded-md bg-sunken" />
+          </div>
         ))}
         <div className="h-[42px] rounded-md bg-sunken" />
       </div>
@@ -71,8 +76,9 @@ export function Setup() {
                      hint="Minimal 12 karakter. Gunakan campuran huruf, angka, dan simbol." />
       <PasswordField label="Ulangi kata sandi" value={confirm} onChange={setConfirm}
                      autoComplete="new-password"
-                     hint={mismatch ? "Kata sandi belum sama." : "Ketik ulang kata sandi yang sama."} />
-      {error && <p className="mb-3 text-down" role="alert">{error}</p>}
+                     hint="Ketik ulang kata sandi yang sama."
+                     error={mismatch ? "Kata sandi belum sama." : undefined} />
+      {error && <p className="mb-3 text-sm text-down" role="alert">{error}</p>}
       <Button type="submit" variant="fiber" className="w-full justify-center" disabled={busy} busy={busy}>
         {busy ? "Membuat ..." : "Buat Superadmin"}
       </Button>

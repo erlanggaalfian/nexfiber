@@ -36,7 +36,11 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
   const pageRows = all.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
   // Label mode dari sumber bersama Detail ONU: nilai mentah routing/webpage
   // tidak tampil apa adanya ke operator.
-  const modeText = (p: OnuPreset) => `${onuLabel(p.onu_mode) ?? "—"} · ${wanLabel(p.wan_mode) ?? "—"}`;
+  // Mode WAN tidak berlaku saat Bridging (Authorize mengirim null),
+  // jadi labelnya tidak ikut ditampilkan untuk preset Bridging.
+  const modeText = (p: OnuPreset) => p.onu_mode === "bridging"
+    ? (onuLabel(p.onu_mode) ?? "—")
+    : `${onuLabel(p.onu_mode) ?? "—"} · ${wanLabel(p.wan_mode) ?? "—"}`;
   const typeName = (p: OnuPreset) => onuTypes.find((t) => t.id === p.onu_type_id)?.name ?? "—";
   return (
     <>

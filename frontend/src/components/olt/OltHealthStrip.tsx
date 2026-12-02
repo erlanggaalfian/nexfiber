@@ -93,7 +93,7 @@ function collectItems(d: Detail): Item[] {
       detail: ponUnknown.length > 3 ? `${names.join(", ")} +${ponUnknown.length - 3} lagi` : names.join(", "),
     });
   }
-  const cardsDown = d.cards.filter((c) => c.status === "offline");
+  const cardsDown = d.cards.filter((c) => (c.status ?? "").toLowerCase().includes("offline"));
   if (cardsDown.length > 0) {
     down.push({
       severity: "down",

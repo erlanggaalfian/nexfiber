@@ -3,7 +3,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Confirm, Field, filterInput, input } from "../../components/crud";
-import { ChartSkeleton, ErrorState, PageTitle, Skeleton, fmtDateTime, nf, ponLabel } from "../../components/data";
+import { ChartSkeleton, ErrorState, PageTitle, Skeleton, dropLabel, dropWhen, fmtDateTime, nf, ponLabel } from "../../components/data";
 import { TimeAxis, axisTick, niceTop } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
 import { KpiCard } from "../../components/ui/KpiCard";
@@ -159,19 +159,6 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
       </div>
     </div>
   );
-}
-
-/** Label putus per ONU untuk kartu grafik: status + waktu putus bertanggal. */
-const DROP_LABEL: Record<string, string> = {
-  los: "LOS, kabel fiber putus", dying_gasp: "PowerDown", power_off: "PowerDown",
-  offline: "Tidak merespons", unknown: "Belum diketahui",
-};
-function dropWhen(iso: string): string {
-  const d = new Date(iso);
-  const now = new Date();
-  const sameDay = d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-  const time = d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
-  return sameDay ? time : `${d.getDate()}/${d.getMonth() + 1} ${time}`;
 }
 
 /* Lebar keranjang agregat server per rentang (RANGES backend
@@ -353,7 +340,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                           baris supaya baris Rx sejajar antar kartu sebaris. */}
                       <p className="mt-2 min-h-4 font-mono-num text-[11px] text-down">
                         {dropped
-                          ? `${DROP_LABEL[o.status] ?? o.status} ${dropWhen(o.last_down_at as string)} · trafik kini 0 Mbps`
+                          ? `${dropLabel(o.status)} ${dropWhen(o.last_down_at as string)} · trafik kini 0 Mbps`
                           : ""}
                       </p>
                       <p className="mt-2 flex items-center justify-between gap-2 text-xs text-muted">

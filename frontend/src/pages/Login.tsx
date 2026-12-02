@@ -44,8 +44,8 @@ export function Field({ label, hint, ...rest }: { label: string; hint?: string }
 
 /** Isian kata sandi auth: tombol mata dari PasswordInput bersama,
  *  petunjuk persisten di bawahnya. Nilai dipegang state pemanggil. */
-export function PasswordField({ label, hint, value, onChange, autoComplete, placeholder, minLength }: {
-  label: string; hint?: string; value: string; onChange: (v: string) => void;
+export function PasswordField({ label, hint, error, value, onChange, autoComplete, placeholder, minLength }: {
+  label: string; hint?: string; error?: string; value: string; onChange: (v: string) => void;
   autoComplete: string; placeholder?: string; minLength?: number;
 }) {
   const id = useId();
@@ -55,6 +55,7 @@ export function PasswordField({ label, hint, value, onChange, autoComplete, plac
       <PasswordInput id={id} label={label} value={value} onChange={onChange}
                      autoComplete={autoComplete} placeholder={placeholder} />
       {hint && <span className="mt-1.5 block text-xs text-muted">{hint}</span>}
+      {error && <span className="mt-1.5 block text-xs text-down" role="alert">{error}</span>}
       {minLength !== undefined && value.length > 0 && value.length < minLength && (
         <span className="mt-1.5 block text-xs text-down">Minimal {minLength} karakter.</span>
       )}
@@ -124,8 +125,8 @@ export function Login() {
       <Field label="Nama pengguna" name="username" autoFocus={shouldAutoFocus()} autoComplete="username"
              placeholder="contoh: operator1" />
       <PasswordField label="Kata sandi" value={password} onChange={setPassword}
-                     autoComplete="current-password" hint="Kata sandi akun Anda." />
-      {error && <p className="mb-3 text-down" role="alert">{error}</p>}
+                     autoComplete="current-password" />
+      {error && <p className="mb-3 text-sm text-down" role="alert">{error}</p>}
       <Button type="submit" variant="fiber" className="w-full justify-center" disabled={busy} busy={busy}>
         {busy ? "Masuk ..." : "Masuk"}
       </Button>

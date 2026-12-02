@@ -12,7 +12,7 @@
 import { CaretDown } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link } from "react-router";
-import { fmt1, fmt2, fmtDateTime, rxBucket, RX_BUCKETS } from "../../data";
+import { fmt1, fmt2, fmtDateTime, rxBucket, RX_BUCKETS, statusLabel } from "../../data";
 import { StatusBadge } from "../../ui/StatusBadge";
 import type { OnuType } from "../../../lib/api";
 import type { OnuModalState } from "../modals/OnuActionModals";
@@ -100,6 +100,12 @@ export function OnuHeaderCard(
     rxText,
     d.distance_m === null ? null : `jarak ${fmtDistance(d.distance_m)}`,
   ].filter(Boolean).join(" · ");
+  // Sebab di pill terakhir-terlihat hanya tampil bila menambah info di
+  // luar label status di sebelahnya (status Dying Gasp tidak diulang
+  // sebagai sebab "Dying Gasp" pada pill yang sama barisnya).
+  const cause = downCauseLabel(d);
+  const statusText = statusLabel(statusKey);
+  const showCause = cause !== statusText && cause !== statusText.split(" · ")[0];
   return (
     <section id="perangkat" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 sm:p-6">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
@@ -110,7 +116,7 @@ export function OnuHeaderCard(
             kartu, bukan hanya di telemetri (prototipe putaran 16-17). */}
         {!onuOnline(d) && (
           <span className="rounded-full border border-subtle bg-sunken px-2 py-0.5 text-xs font-medium text-secondary">
-            {d.last_seen_at ? `Terakhir terlihat ${fmtDateTime(d.last_seen_at)}` : "Belum pernah terlihat"} · {downCauseLabel(d)}
+            {d.last_seen_at ? `Terakhir terlihat ${fmtDateTime(d.last_seen_at)}` : "Belum pernah terlihat"}{showCause ? ` · ${cause}` : ""}
           </span>
         )}
         <span className="min-w-0 text-xs text-faint">{summary}</span>

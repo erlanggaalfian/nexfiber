@@ -5,13 +5,14 @@
  *  terikat zone/splitter, jadi ini tempatnya yang paling masuk akal tanpa
  *  menambah route baru. */
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import * as z from "zod";
 import { Drawer, Field, input } from "../../crud";
+import { profileMbps } from "../../data";
 import {
-  api, type OnuPreset, type OnuType, type Splitter, type Zone,
+  api, type OnuPreset, type OnuType, type SpeedProfile, type Splitter, type Zone,
 } from "../../../lib/api";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
 
@@ -55,6 +56,31 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
   // preset lama yang zonanya belum dipilih.
   const zoneId = useWatch({ control, name: "zone_id" });
   const splitterId = useWatch({ control, name: "splitter_id" });
+  const onuMode = useWatch({ control, name: "onu_mode" });
+  const downloadProfile = useWatch({ control, name: "download_profile" });
+  const uploadProfile = useWatch({ control, name: "upload_profile" });
+  // Profil kecepatan dipilih dari daftar nyata per arah, bukan teks bebas:
+  // preset menyimpan nama profil dan Authorize mencocokkannya per nama,
+  // jadi salah ketik membuat preset diam-diam tidak mengisi kecepatan.
+  const profiles = useQuery({
+    queryKey: ["speed-profiles", "all"],
+    queryFn: () => api<SpeedProfile[]>("/api/speed-profiles"),
+  });
+  const profileOptions = (direction: "download" | "upload", current: string) => {
+    const rows = (profiles.data ?? []).filter((p) => p.direction === direction);
+    const known = rows.some((p) => p.name === current);
+    return (
+      <>
+        <option value="">Tanpa profil</option>
+        {rows.map((p) => (
+          <option key={p.id} value={p.name}>{p.name} · {profileMbps(p.speed_kbps)}</option>
+        ))}
+        {/* Nama lama yang tidak ada lagi di daftar tetap tampil supaya
+            nilai tersimpan tidak hilang diam-diam saat drawer dibuka. */}
+        {current && !known && <option value={current}>{current}</option>}
+      </>
+    );
+  };
   const splitterOptions = splitters.filter((sp) =>
     !zoneId || String(sp.zone_id) === zoneId || String(sp.id) === splitterId);
   useEffect(() => {
@@ -108,10 +134,14 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
         <input className={`${input} font-mono-num`} inputMode="numeric" {...register("vlan")} />
       </Field>
       <Field label="Profil download (opsional)">
-        <input className={input} autoComplete="off" {...register("download_profile")} />
+        <select className={input} {...register("download_profile")}>
+          {profileOptions("download", downloadProfile)}
+        </select>
       </Field>
       <Field label="Profil upload (opsional)">
-        <input className={input} autoComplete="off" {...register("upload_profile")} />
+        <select className={input} {...register("upload_profile")}>
+          {profileOptions("upload", uploadProfile)}
+        </select>
       </Field>
       {/* Tahap 3D: satu kolom di bawah sm supaya field tidak sempit di bottom
         sheet mobile; desktop (viewport >= 640px) tetap 2 kolom. */}
@@ -122,14 +152,19 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
             <option value="bridging">Bridging</option>
           </select>
         </Field>
-        <Field label="Mode WAN">
-          <select className={input} {...register("wan_mode")}>
-            <option value="webpage">Melalui halaman web ONU</option>
-            <option value="dhcp">DHCP</option>
-            <option value="static">IP statis</option>
-            <option value="pppoe">PPPoE</option>
-          </select>
-        </Field>
+        {/* Mode WAN hanya berlaku saat Routing, sama seperti formulir
+            Authorize: saat Bridging isian ini disembunyikan supaya tidak
+            terbaca seolah ikut diterapkan. */}
+        {onuMode === "routing" && (
+          <Field label="Mode WAN">
+            <select className={input} {...register("wan_mode")}>
+              <option value="webpage">Melalui halaman web ONU</option>
+              <option value="dhcp">DHCP</option>
+              <option value="static">IP statis</option>
+              <option value="pppoe">PPPoE</option>
+            </select>
+          </Field>
+        )}
         <Field label="Zona (opsional)">
           <select className={input} {...register("zone_id")}>
             <option value="">Tanpa zona</option>

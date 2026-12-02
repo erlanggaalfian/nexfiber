@@ -313,7 +313,7 @@ function SignalCard({ d, changed, hovered, onHover }: {
       <SectionHead icon={<Pulse size={16} />} title="Distribusi sinyal Rx"
         right={<span className="text-sm text-muted">
           <span className="font-mono-num">{nf.format(measured)}</span> ONU
-          {unknown > 0 && <> · <span className="font-mono-num">{nf.format(unknown)}</span> belum terukur</>}
+          {unknown > 0 && <> · <span className="font-mono-num">{nf.format(unknown)}</span> status belum diketahui</>}
         </span>} />
       {/* Bar bertumpuk setinggi 26px seperti prototipe. Hanya bucket > 0
           yang dirender sebagai segmen, supaya tidak ada tautan selebar 0
