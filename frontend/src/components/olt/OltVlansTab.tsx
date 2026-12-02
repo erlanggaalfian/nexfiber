@@ -17,10 +17,10 @@ const TAG_ACTIONS = ["tag", "transparent", "translate"] as const;
 /** Label tampil nilai mentah backend (satu sumber untuk tabel, kartu
  *  mobile, dan pilihan drawer). */
 const TYPE_LABEL: Record<string, string> = {
-  internet: "Internet", management: "Management", voip: "VoIP", iptv: "IPTV", other: "Lainnya",
+  internet: "Internet", management: "Manajemen", voip: "VoIP", iptv: "IPTV", other: "Lainnya",
 };
 const TAG_LABEL: Record<string, string> = {
-  tag: "Tag", transparent: "Transparan", translate: "Translate",
+  tag: "Tag", transparent: "Transparan", translate: "Alihkan",
 };
 const typeLabel = (t: string) => TYPE_LABEL[t] ?? t;
 const tagLabel = (t: string) => TAG_LABEL[t] ?? t;
@@ -106,6 +106,8 @@ function VlanDrawer({ oltId, edit, onClose }: { oltId: number; edit: Vlan | null
       onClose={onClose}
       onSubmit={handleSubmit((f) => save.mutate(f))}
       busy={save.isPending || jobId !== null}
+      dirty={formState.isDirty && jobId === null}
+      disabled={edit ? !formState.isDirty : false}
       error={save.error?.message}
     >
       <Field label="Nomor VLAN (1-4094)" error={formState.errors.vlan_id?.message}>
@@ -154,7 +156,10 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
 }) {
   const qc = useQueryClient();
   const [value, setValue] = useState<Record<string, string>>(() => ({ ...vlan.uplink_ports }));
+  const [initial, setInitial] = useState<Record<string, string>>(() => ({ ...vlan.uplink_ports }));
   const [jobId, setJobId] = useState<number | null>(null);
+  const dirty = JSON.stringify(Object.fromEntries(Object.entries(value).filter(([, v]) => v !== "")))
+    !== JSON.stringify(Object.fromEntries(Object.entries(initial).filter(([, v]) => v !== "")));
   // Port yang tersimpan di DB tapi tidak ada di daftar sinkron tetap dirender:
   // kalau tidak, penugasan lama tidak terlihat dan tidak bisa diubah.
   const allPorts = [...new Set([...ports, ...Object.keys(vlan.uplink_ports ?? {})])];
@@ -176,6 +181,9 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
   useEffect(() => {
     if (jobId !== null && job.data && DONE.has(job.data.status)) {
       qc.invalidateQueries({ queryKey: ["olts", oltId, "vlans"] });
+      // Job sukses: nilai kini jadi titik awal baru, jadi Simpan mati lagi
+      // dan penutupan tidak kena penjaga buang perubahan.
+      if (job.data.status === "success") setInitial({ ...value });
     }
   }, [job.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -185,6 +193,8 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
       onClose={onClose}
       onSubmit={() => save.mutate()}
       busy={save.isPending}
+      dirty={dirty}
+      disabled={!dirty || allPorts.length === 0}
       error={save.error?.message}
     >
       {allPorts.length === 0 ? (

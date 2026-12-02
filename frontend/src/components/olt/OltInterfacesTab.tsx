@@ -32,6 +32,8 @@ function PortConfigDrawer({ oltId, port, onClose }: {
     port.duplex === "half" ? "half" : port.duplex === "full" ? "full" : "",
   );
   const [jobId, setJobId] = useState<number | null>(null);
+  const [initial, setInitial] = useState({ autoNego, speed, duplex });
+  const dirty = autoNego !== initial.autoNego || speed !== initial.speed || duplex !== initial.duplex;
   const canSave = autoNego !== "unknown"
     && (autoNego === "enable" || (speed !== "" && duplex !== ""));
 
@@ -51,6 +53,7 @@ function PortConfigDrawer({ oltId, port, onClose }: {
   useEffect(() => {
     if (jobId !== null && job.data && DONE.has(job.data.status)) {
       qc.invalidateQueries({ queryKey: ["olts", oltId, "interfaces"] });
+      if (job.data.status === "success") setInitial({ autoNego, speed, duplex });
     }
   }, [job.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -59,36 +62,38 @@ function PortConfigDrawer({ oltId, port, onClose }: {
     <Drawer
       title={`Konfigurasi ${port.name}`}
       onClose={onClose}
-      onSubmit={() => { if (canSave) save.mutate(); }}
+      onSubmit={() => { if (canSave && dirty) save.mutate(); }}
       busy={save.isPending}
-      error={!canSave ? "Status live port ini tidak diketahui; pilih nilai auto nego/kecepatan/duplex yang sebenarnya sebelum menyimpan." : save.error?.message}
+      dirty={dirty}
+      disabled={!canSave || !dirty}
+      error={!canSave ? "Status live port ini tidak diketahui; pilih nilai negosiasi otomatis, kecepatan, dan dupleks yang sebenarnya sebelum menyimpan." : save.error?.message}
     >
-      <Field label="Auto negotiation">
+      <Field label="Negosiasi otomatis">
         <select className={input} value={autoNego} onChange={(e) => setAutoNego(e.target.value)}>
           <option value="unknown" disabled>Tidak diketahui</option>
-          <option value="enable">Enable</option>
-          <option value="disable">Disable</option>
+          <option value="enable">Aktif</option>
+          <option value="disable">Nonaktif</option>
         </select>
       </Field>
       {autoNego === "disable" && (
         <>
-          <Field label="Speed (Mbps)">
+          <Field label="Kecepatan (Mbps)">
             <select className={input} value={speed} onChange={(e) => setSpeed(e.target.value)}>
               <option value="" disabled>Tidak diketahui</option>
               {speeds.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </Field>
-          <Field label="Duplex">
+          <Field label="Dupleks">
             <select className={input} value={duplex} onChange={(e) => setDuplex(e.target.value)}>
               <option value="" disabled>Tidak diketahui</option>
-              {DUPLEXES.map((dx) => <option key={dx} value={dx}>{dx}</option>)}
+              {DUPLEXES.map((dx) => <option key={dx} value={dx}>{dx === "full" ? "Penuh" : "Setengah"}</option>)}
             </select>
           </Field>
         </>
       )}
       <p className="text-xs text-muted">
         {autoNego === "enable"
-          ? "Speed dan duplex ditentukan perangkat saat auto negotiation aktif."
+          ? "Kecepatan dan dupleks ditentukan perangkat saat negosiasi otomatis aktif."
           : "Menyimpan mengantre job push ke OLT; port akan putus sesaat saat berubah."}
       </p>
       <JobTrace jobId={jobId} />

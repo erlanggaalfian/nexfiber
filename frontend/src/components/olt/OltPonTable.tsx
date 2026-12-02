@@ -38,7 +38,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
     mutationFn: (v: { p: PonPort; zone_id: number | null }) =>
       api<{ updated_onus: number }>(`/api/olts/${oltId}/pon-ports/${v.p.slot}/${v.p.port}/zone`,
         { method: "POST", json: { zone_id: v.zone_id } }),
-    onSuccess: (r) => { invalidate(); toast.success(`Zone diubah untuk ${r.updated_onus} ONU`); setZoneFor(null); },
+    onSuccess: (r) => { invalidate(); toast.success(`Zona diubah untuk ${r.updated_onus} ONU`); setZoneFor(null); },
   });
   const reboot = useMutation({
     mutationFn: (p: PonPort) =>
@@ -49,7 +49,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
   const actions = (p: PonPort) => isManager ? (
     <div className="flex flex-wrap gap-2">
       <Button size="sm" onClick={() => { setConfigure(p); setMaxOnus(p.max_onus ? String(p.max_onus) : ""); }}>Atur</Button>
-      <Button size="sm" onClick={() => { setZoneFor(p); setZoneId(""); }}>Ubah zone</Button>
+      <Button size="sm" onClick={() => { setZoneFor(p); setZoneId(""); }}>Ubah zona</Button>
       <Button size="sm" onClick={() => setRebootFor(p)}>Reboot ONU</Button>
     </div>
   ) : null;
@@ -74,9 +74,10 @@ export function OltPonTable({ ports, oltId, isManager }: {
                 <StatusBadge status={ponStatus(p)} withLabel />
               </div>
               <p className="mt-1 text-xs text-muted"><UsageBar used={p.onu_count} capacity={p.capacity} /></p>
-              <p className="mt-1 font-mono-num text-xs text-muted">
-                online {p.online_count} · sinyal {p.avg_rx_dbm === null ? "—" : `${p.avg_rx_dbm.toFixed(1)} dBm`} · {fmtDateTime(p.last_sync_at)}
+              <p className="mt-1.5 font-mono-num text-xs text-muted">
+                {p.online_count} online dari {p.onu_count} ONU · sinyal {p.avg_rx_dbm === null ? "—" : `${p.avg_rx_dbm.toFixed(1)} dBm`}
               </p>
+              <p className="mt-0.5 font-mono-num text-xs text-faint">sinkron terakhir {fmtDateTime(p.last_sync_at)}</p>
               {actions(p) && <div className="mt-3">{actions(p)}</div>}
             </MobileCard>
           )}
@@ -104,24 +105,30 @@ export function OltPonTable({ ports, oltId, isManager }: {
       {configure && (
         <Drawer title={`Atur PON ${ponLabel(configure.slot, configure.port)}`} onClose={() => setConfigure(null)}
                 onSubmit={() => patch.mutate({ p: configure, body: { max_onus: maxOnus ? Number(maxOnus) : null } })}
-                busy={patch.isPending} error={patch.isError ? errText(patch.error) : undefined}>
+                busy={patch.isPending}
+                dirty={maxOnus !== (configure.max_onus ? String(configure.max_onus) : "")}
+                disabled={maxOnus === (configure.max_onus ? String(configure.max_onus) : "")}
+                error={patch.isError ? errText(patch.error) : undefined}>
           <Field label="Maks ONU per port (kosong = ikut pengaturan OLT)">
             <input className={`${input} font-mono-num`} type="number" min={1} max={256} value={maxOnus}
                    onChange={(e) => setMaxOnus(e.target.value)} />
           </Field>
-          <p className="text-sm text-muted">Admin state, range, dan rogue ONU detect belum bisa diubah dari sini karena perintah perangkatnya belum terverifikasi.</p>
+          <p className="text-sm text-muted">Status admin, rentang, dan deteksi ONU liar belum bisa diubah dari sini karena perintah perangkatnya belum terverifikasi.</p>
         </Drawer>
       )}
       {zoneFor && (
-        <Drawer title={`Ubah zone PON ${ponLabel(zoneFor.slot, zoneFor.port)}`} onClose={() => setZoneFor(null)}
-                onSubmit={() => changeZone.mutate({ p: zoneFor, zone_id: zoneId ? Number(zoneId) : null })}
-                busy={changeZone.isPending} error={changeZone.isError ? errText(changeZone.error) : undefined}>
-          <Field label="Zone untuk semua ONU di port ini">
+        <Drawer title={`Ubah zona PON ${ponLabel(zoneFor.slot, zoneFor.port)}`} onClose={() => setZoneFor(null)}
+                onSubmit={() => changeZone.mutate({ p: zoneFor, zone_id: zoneId === "none" ? null : Number(zoneId) })}
+                busy={changeZone.isPending} dirty={zoneId !== ""} disabled={zoneId === ""}
+                error={changeZone.isError ? errText(changeZone.error) : undefined}>
+          <Field label="Zona untuk semua ONU di port ini">
             <select className={input} value={zoneId} onChange={(e) => setZoneId(e.target.value)}>
-              <option value="">Tanpa zone</option>
+              <option value="" disabled>Pilih zona</option>
+              <option value="none">Tanpa zona (lepas dari semua ONU di port ini)</option>
               {(zones.data ?? []).map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
             </select>
           </Field>
+          <p className="text-sm text-muted">Zona tersimpan per ONU dan bisa berbeda antar ONU di port yang sama. Pilihan di sini menimpa zona semua ONU aktif di port ini, jadi zona tujuan wajib dipilih secara eksplisit.</p>
         </Drawer>
       )}
       {rebootFor && (

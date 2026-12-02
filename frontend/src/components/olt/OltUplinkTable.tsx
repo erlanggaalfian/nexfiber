@@ -33,7 +33,7 @@ const adminLabel = (v: string | null) => {
   return v;
 };
 const duplexLabel = (v: string | null) =>
-  v === null ? "—" : v.toLowerCase().includes("full") ? "full duplex" : v.toLowerCase().includes("half") ? "half duplex" : v;
+  v === null ? "—" : v.toLowerCase().includes("full") ? "dupleks penuh" : v.toLowerCase().includes("half") ? "dupleks setengah" : v;
 const negoLabel = (v: string | null) =>
   v === null ? "—" : v.toLowerCase().includes("enable") ? "Aktif" : v.toLowerCase().includes("disable") ? "Nonaktif" : v;
 
@@ -53,7 +53,7 @@ export function OltUplinkTable({ query, onEdit }: {
         { label: "PVID", className: "w-[8%] text-right" },
         { label: "Mode dan VLAN", className: "w-[16%]" },
         { label: "MTU", className: "w-[8%] text-right" },
-        { label: "Auto nego", className: "w-[10%]" },
+        { label: "Negosiasi otomatis", className: "w-[10%]" },
         { label: "Kecepatan", className: "w-[10%] text-right" },
         { label: "Link", className: "w-[10%]" },
         { label: "Aksi", className: "w-[8%] text-right" },
@@ -65,15 +65,15 @@ export function OltUplinkTable({ query, onEdit }: {
             <LinkChip up={p.link === "up"} />
           </div>
           {p.link !== "up" ? (
-            <p className="mt-2 text-sm text-muted">Port down, belum ada tautan. Kecepatan dan duplex tidak terbaca.</p>
+            <p className="mt-2 text-sm text-muted">Port down, belum ada tautan. Kecepatan dan dupleks tidak terbaca.</p>
           ) : (
             <div className="mt-1 grid grid-cols-2 gap-2 text-xs">
               <p><span className="text-muted">Media</span><br />{mediaLabel(p.media)}</p>
               <p><span className="text-muted">PVID</span><br /><span className="font-mono-num">{p.pvid ?? "—"}</span></p>
               <p><span className="text-muted">Kecepatan</span><br /><span className="font-mono-num">{p.speed ?? "—"}</span></p>
-              <p><span className="text-muted">Duplex</span><br />{duplexLabel(p.duplex)}</p>
+              <p><span className="text-muted">Dupleks</span><br />{duplexLabel(p.duplex)}</p>
               <p><span className="text-muted">Admin</span><br />{adminLabel(p.admin_status)}</p>
-              <p><span className="text-muted">Auto nego</span><br />{negoLabel(p.auto_nego)}</p>
+              <p><span className="text-muted">Negosiasi otomatis</span><br />{negoLabel(p.auto_nego)}</p>
               <p><span className="text-muted">Deskripsi</span><br />{p.description ?? "—"}</p>
               <p><span className="text-muted">Mode</span><br />{p.mode ?? "—"}{p.tagged_vlans ? ` · tag ${p.tagged_vlans}` : ""}</p>
             </div>
