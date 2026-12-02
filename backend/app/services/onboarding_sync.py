@@ -17,10 +17,12 @@ Idempoten: aman dipanggil berulang. Nilai yang SUDAH terisi tidak pernah ditimpa
 isian manual operator menang (kecuali `distance_m`, murni telemetri perangkat).
 
 Izin pembuatan master data: untuk Zone dan Splitter/ODP, nama yang ditemukan di
-`description` dibuat sebagai baris master baru bila belum ada. User BELUM memberi izin
-eksplisit untuk ini, jadi default `create_master=True` hanya dipakai pemanggil onboarding
-OLT baru; pemanggil lain bisa mengirim `create_master=False` untuk hanya memasangkan ke
-master yang sudah ada.
+`description` dibuat sebagai baris master baru bila belum ada. Pemilik memberi
+izin eksplisit 2026-12-02 ("setiap ada odp baru atau ada pelanggan dengan
+odb_xxxx maka akan otomatis membuat odp baru di aplikasinya", berlaku juga
+zone, tipe ONU, speed profile, dan master lain): pemanggil berkala mengirim
+`create_master=True`. `create_master=False` tersisa untuk pemanggil yang hanya
+boleh memasangkan ke master yang sudah ada.
 """
 
 from __future__ import annotations

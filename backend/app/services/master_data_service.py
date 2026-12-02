@@ -423,7 +423,9 @@ async def get_or_create_zone(db: AsyncSession, owner_id: int, name: str,
 # Kode ODP operator: `WNG-01B0301` (3 huruf area, 2 digit, 1 huruf, 3-4 digit). Kode ini
 # identitas ODP yang stabil; teks sesudahnya cuma label yang ditulis tak konsisten di
 # perangkat (spasi vs `_`, huruf besar/kecil, terpotong batas panjang description OLT).
-_ODP_CODE_RE = re.compile(r"^\s*([A-Za-z]{2,5}-\d{2}[A-Za-z]\d{3,5})(?![A-Za-z0-9])[\s_\-]*(.*)$", re.S)
+# Dash sesudah huruf area opsional: `WNG01B0301` adalah ODP yang sama
+# (keputusan pemilik 2026-12-02), kode dikanonikkan ke bentuk ber-dash.
+_ODP_CODE_RE = re.compile(r"^\s*([A-Za-z]{2,5})-?(\d{2}[A-Za-z]\d{3,5})(?![A-Za-z0-9])[\s_\-]*(.*)$", re.S)
 
 
 def split_odp_name(name: str) -> tuple[str | None, str]:
@@ -431,10 +433,11 @@ def split_odp_name(name: str) -> tuple[str | None, str]:
     m = _ODP_CODE_RE.match(name or "")
     if not m:
         return None, " ".join((name or "").replace("_", " ").split())
-    label = " ".join(m.group(2).replace("_", " ").split()).strip(" -")
+    code = f"{m.group(1).upper()}-{m.group(2).upper()}"
+    label = " ".join(m.group(3).replace("_", " ").split()).strip(" -")
     # sisa token `_authd_` yang terpotong batas panjang description OLT
     label = re.sub(r"\s(?:au|aut|auth|authd)$", "", label, flags=re.I)
-    return m.group(1).upper(), label
+    return code, label
 
 
 def splitter_key(name: str, zone_id: int | None = None) -> tuple:
@@ -476,8 +479,12 @@ async def get_or_create_splitter(db: AsyncSession, name: str, *, zone_id: int | 
     if code:
         full = f"{code}-{label}" if label else code
         # Filter akhir di Python (kode bisa ada di `code` ATAU awalan nama); SQL hanya menyempit.
+        # Nama tersimpan bisa tanpa dash (`WNG01B0301`), jadi saring dua bentuk awalan.
         rows = (await db.execute(
-            select(Splitter).where(Splitter.name.ilike(f"{code}%")))).scalars()
+            select(Splitter).where(or_(
+                Splitter.name.ilike(f"{code}%"),
+                Splitter.name.ilike(f"{code.replace('-', '')}%"),
+            )))).scalars()
         cands = [c for c in rows
                  if split_odp_name(c.name)[0] == code
                  and (olt_id is None or c.olt_id in (olt_id, None))
@@ -505,6 +512,42 @@ async def get_or_create_splitter(db: AsyncSession, name: str, *, zone_id: int | 
     db.add(splitter)
     await db.flush()
     return splitter
+
+
+# Nama tipe kapabilitas dari SmartOLT mengkodekan layout port-nya sendiri:
+# `ONU-type-eth-4-pots-2-catv-0` = 4 eth, 2 pots (voip), tanpa catv.
+_ONU_TYPE_LAYOUT_RE = re.compile(r"eth-(\d+)-pots-(\d+)-catv-(\d+)", re.I)
+
+
+async def get_or_create_onu_type(db: AsyncSession, name: str) -> OnuType | None:
+    """Baris katalog Tipe ONU bernama ini (case-insensitive); dibuat bila belum ada.
+
+    Dipakai sinkron inventaris: tipe yang dilaporkan perangkat untuk ONU-nya
+    adalah master yang sah (keputusan pemilik 2026-12-02, master dibuat
+    otomatis saat ada pelanggan yang memakainya). Layout port diambil dari
+    nama kapabilitas bila terkode di nama; selain itu bentuk umum armada
+    (4 eth, 4 ssid, bridging+routing, sama seperti baris ALL-ONT) dan
+    operator memperhalusnya di Settings > Tipe ONU.
+    """
+    name = (name or "").strip()
+    if not name:
+        return None
+    existing = await db.scalar(
+        select(OnuType).where(func.lower(OnuType.name) == name.lower()))
+    if existing is not None:
+        return existing
+    layout = _ONU_TYPE_LAYOUT_RE.search(name)
+    onu_type = OnuType(
+        name=name[:100],
+        eth_ports=int(layout.group(1)) if layout else 4,
+        wifi_ssids=4,
+        voip_ports=int(layout.group(2)) if layout else 0,
+        catv=bool(int(layout.group(3))) if layout else False,
+        capability="bridging_routing",
+    )
+    db.add(onu_type)
+    await db.flush()
+    return onu_type
 
 
 # --- onu presets -------------------------------------------------------------

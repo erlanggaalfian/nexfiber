@@ -20,7 +20,7 @@ from app.models.onu import Onu, OnuSignalHistory
 from app.models.unconfigured_onu import UnconfiguredOnu
 from app.models.vlan import Vlan
 from app.repositories.activity_log_repo import log_activity
-from app.services import onboarding_sync
+from app.services import master_data_service, onboarding_sync
 
 
 async def _onus_by_position(db: AsyncSession, olt_id: int) -> dict[tuple[int, int, int], Onu]:
@@ -239,10 +239,10 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
     `customer_name ?? name`, jadi label perangkat langsung terlihat tanpa mengarang.
 
     TIDAK ADA di perangkat: zone dan splitter/ODP. ZTE C300/C320 tidak punya field untuk
-    itu dan `description` di OLT ini bukan format terstruktur (35/39 teks alamat bebas,
-    hanya 3 memuat token `zone_`, 0 memuat ODB/ODP). Karena itu `zone_id`/`splitter_id`
-    DIBIARKAN NULL — relasinya harus dibuat operator lewat Detail ONU > Pelanggan > Ubah,
-    bukan ditebak dari teks.
+    itu; relasinya diturunkan dari token `zone_`/`odb_` di `description` oleh
+    `sync_onu_metadata` (dipanggil sesudah adopsi di job metrics), yang sejak
+    2026-12-02 membuat baris master Zone/Splitter otomatis bila belum ada lalu
+    menautkan ONU-nya. Adopsi sendiri tidak menulis zone_id/splitter_id.
 
     Aman untuk dua proses menulis bersamaan: baris ONU baru dibuat dengan
     `INSERT ... ON CONFLICT DO NOTHING` pada unique (olt_id, serial_number) — kalau proses
@@ -280,6 +280,11 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             management_vlans[vlan.vlan_id] = vlan
     added = updated = skipped = 0
     with_name = with_descr = with_pppoe = with_wan_vlan = with_management = 0
+    # Katalog Tipe ONU: tipe yang dilaporkan perangkat adalah master yang sah;
+    # baris katalog dibuat otomatis saat ada ONU yang memakainya (keputusan
+    # pemilik 2026-12-02). Cache per nama supaya satu siklus tidak query berulang.
+    type_cache: dict[str, int | None] = {}
+    types_linked = 0
     for snap in sorted(inv.onus, key=lambda s: s.serial_number):
         if snap.name:
             with_name += 1
@@ -303,6 +308,13 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             if management_vlans else None
         if mgmt:
             with_management += 1
+        type_id: int | None = None
+        if snap.onu_type:
+            key = snap.onu_type.lower()
+            if key not in type_cache:
+                type_row = await master_data_service.get_or_create_onu_type(db, snap.onu_type)
+                type_cache[key] = type_row.id if type_row else None
+            type_id = type_cache[key]
         onu = existing.get(snap.serial_number)
         if onu is None:
             # Bentrok posisi PON yang dipakai ulang: serial baru menempati posisi
@@ -327,6 +339,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             stmt = insert(Onu).values(
                 olt_id=olt.id, pon_port_id=pon_port_id, onu_index=snap.onu_id,
                 serial_number=snap.serial_number, auth_type="sn", onu_type=snap.onu_type,
+                onu_type_id=type_id,
                 name=_clip(snap.name, 100), description=_clip(snap.description, 128),
                 status=snap.status, config_state="success",
                 admin_state=snap.admin_state or "enabled",
@@ -344,7 +357,16 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             continue
         onu.pon_port_id, onu.onu_index = pon_port_id, snap.onu_id
         onu.status, onu.last_sync_at = snap.status, now
-        onu.onu_type = onu.onu_type or snap.onu_type
+        if snap.onu_type and onu.onu_type_id is None:
+            # Belum terikat katalog operator: tipe perangkat adalah sumber
+            # kebenaran. Segarkan stringnya (memperbaiki nama terpotong dari
+            # parser lama) dan tautkan ke katalog.
+            onu.onu_type = snap.onu_type
+            onu.onu_type_id = type_id
+            if type_id is not None:
+                types_linked += 1
+        elif not onu.onu_type:
+            onu.onu_type = snap.onu_type
         # Isian operator menang: hanya tulis kalau kolomnya masih kosong.
         onu.name = onu.name or _clip(snap.name, 100)
         onu.description = onu.description or _clip(snap.description, 128)
@@ -447,6 +469,8 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
         vlans_added += res.rowcount or 0
     return {"onus_added": added, "onus_updated": updated,
             "onus_skipped_unknown_port": skipped, "vlans_added": vlans_added,
+            "onu_types_linked": types_linked,
+            "onu_types_resolved": len([v for v in type_cache.values() if v is not None]),
             "onus_auto_deleted": auto_deleted,
             "auto_delete_skipped": auto_delete_skipped,
             "vlans_on_device": len(inv.vlan_ids),
@@ -466,9 +490,12 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
     # seluruh OLT. Tanpa langkah ini `onus.service_vlan_ids` tidak pernah terisi dan modal
     # "Update attached VLANs" selalu terbuka tanpa centang: `sync_onu_metadata` sudah ada
     # dan sudah diuji, tapi TIDAK PERNAH dipanggil dari job manapun (grep kosong).
-    # `create_master=False`: job berkala tidak boleh membuat baris Zone/Splitter baru —
-    # izin itu khusus onboarding OLT baru (DECISIONS).
-    metadata = await onboarding_sync.sync_onu_metadata(db, olt, driver, create_master=False)
+    # `create_master=True` (keputusan pemilik 2026-12-02, membalikkan aturan
+    # lama): token `zone_`/`odb_` di description perangkat adalah master yang
+    # sah — baris Zone/Splitter dibuat otomatis saat ada pelanggan yang
+    # memakainya, lalu ONU ditautkan. Speed profile dan VLAN sudah lebih dulu
+    # berperilaku sama lewat provisioning/adopsi.
+    metadata = await onboarding_sync.sync_onu_metadata(db, olt, driver, create_master=True)
     now = datetime.now(UTC)
     health = await driver.fetch_health()
     # Jangan timpa data baik dengan None/[] saat SNMP gagal sesaat: fetch_health

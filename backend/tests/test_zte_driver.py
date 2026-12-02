@@ -281,6 +281,27 @@ async def test_fetch_interfaces_probes_cards_when_ifdescr_empty(monkeypatch):
     assert "show interface port-status xgei_1/6/2" not in seen
 
 
+async def test_parse_baseinfo_joins_wrapped_type_column():
+    """Nama tipe yang melebihi lebar kolom Type dipecah perangkat ke baris
+    lanjutan berindentasi; parser menggabungkannya kembali utuh (transkrip
+    nyata OLT WNG 2026-12-02)."""
+    from app.drivers.zte_c320 import _parse_onu_baseinfo
+
+    text = (
+        "gpon-onu_1/2/4:21   ZTE-F660V5. sn      SN:ZTEGC70B7894         ready\n"
+        "                    0                                           \n"
+        "gpon-onu_1/2/4:42   ALL-ONT     sn      SN:FHTTC239AE18         ready\n"
+        "gpon-onu_1/2/4:43   ONU-type-et sn      SN:ZTEGD33BFF21         ready\n"
+        "                    h-4-pots-2-                                 \n"
+        "                    catv-0                                      \n"
+        "OLT_32O_WNG#\n"
+    )
+    rows = _parse_onu_baseinfo(text)
+    assert rows[(2, 4, 21)] == ("ZTEGC70B7894", "ZTE-F660V5.0")
+    assert rows[(2, 4, 42)] == ("FHTTC239AE18", "ALL-ONT")
+    assert rows[(2, 4, 43)] == ("ZTEGD33BFF21", "ONU-type-eth-4-pots-2-catv-0")
+
+
 async def test_fetch_inventory_reports_snapshot_completeness(monkeypatch):
     """Penanda keutuhan snapshot untuk penjaga auto-hapus: state_total = semua baris
     state, state_unresolved = baris yang serialnya gagal dibaca (baseinfo PON gagal)."""

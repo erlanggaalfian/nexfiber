@@ -156,6 +156,14 @@ class _Db:
     def add(self, obj):
         self.added.append(obj)
 
+    async def scalar(self, stmt):
+        return None  # katalog tipe ONU kosong: get_or_create membuat baris baru
+
+    async def flush(self):
+        for obj in self.added:
+            if getattr(obj, "id", None) is None:
+                obj.id = 500 + len([o for o in self.added if getattr(o, "id", None) is not None])
+
 
 class _InventoryDriver:
     def __init__(self, inv: OltInventory):
@@ -184,10 +192,60 @@ async def test_adopt_inventory_creates_onu_rows_and_vlans():
     assert out["onus_added"] == 2
     assert out["onus_skipped_unknown_port"] == 0
     assert out["vlans_on_device"] == 2
-    serials = sorted(o.serial_number for o in db.added)
+    onu_rows = [o for o in db.added if hasattr(o, "serial_number")]
+    serials = sorted(o.serial_number for o in onu_rows)
     assert serials == ["TESTSN00000001", "TESTSN00000007"]
-    assert {o.status for o in db.added} == {"online", "dying_gasp"}
-    assert all(o.config_state == "success" and o.onu_index in (1, 7) for o in db.added)
+    assert {o.status for o in onu_rows} == {"online", "dying_gasp"}
+    assert all(o.config_state == "success" and o.onu_index in (1, 7) for o in onu_rows)
+    # Tipe perangkat menjadi master katalog otomatis dan baris ONU tertaut.
+    type_rows = [o for o in db.added if o.__class__.__name__ == "OnuType"]
+    assert [t.name for t in type_rows] == ["ALL-ONT"]
+    assert all(o.onu_type_id == type_rows[0].id for o in onu_rows)
+
+
+async def test_adopt_inventory_refreshes_truncated_type_and_links_catalog():
+    """Baris lama dengan nama tipe terpotong parser lama (`ONU-type-et`) diperbaiki
+    dari snapshot utuh lalu ditautkan ke katalog; baris terikat katalog operator
+    tidak disentuh."""
+    from datetime import UTC, datetime
+
+    class _ExistingOnu:
+        serial_number = "TESTSN00000003"
+        pon_port_id = onu_index = None
+        status = "unknown"
+        last_sync_at = last_seen_at = None
+        onu_type = "ONU-type-et"  # terpotong parser lama
+        onu_type_id = None
+        admin_state = "enabled"
+        name = description = None
+
+    existing = _ExistingOnu()
+
+    class _DbWithRow(_Db):
+        async def execute(self, stmt):
+            text = str(stmt)
+            if "pon_ports" in text and text.strip().lower().startswith("select"):
+                return iter(self.pon_rows)
+
+            class _R(_Result):
+                def scalars(self_inner):
+                    return iter([existing])
+
+            return _R()
+
+    inv = OltInventory(
+        onus=[OnuSnapshot(slot=6, port=1, onu_id=3, serial_number="TESTSN00000003",
+                          status="online", onu_type="ONU-type-eth-4-pots-2-catv-0")],
+        vlan_ids=[], state_total=1, state_unresolved=0,
+    )
+    db = _DbWithRow()
+    out = await sync_service._adopt_inventory(db, _Olt(), _InventoryDriver(inv),
+                                              datetime.now(UTC))
+    assert existing.onu_type == "ONU-type-eth-4-pots-2-catv-0"
+    type_rows = [o for o in db.added if o.__class__.__name__ == "OnuType"]
+    assert [t.name for t in type_rows] == ["ONU-type-eth-4-pots-2-catv-0"]
+    assert existing.onu_type_id == type_rows[0].id
+    assert out["onu_types_linked"] == 1
 
 
 async def test_adopt_inventory_fills_device_metadata_without_guessing_zone():

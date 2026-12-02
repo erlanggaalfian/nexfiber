@@ -1309,11 +1309,31 @@ def _parse_onu_state(output: str) -> list[OnuSnapshot]:
         ))
     return snapshots
 
+# Baris lanjutan kolom Type baseinfo yang terpotong lebar kolom perangkat:
+# hanya fragmen nama tipe, berindentasi sejajar kolom Type, tanpa isi lain.
+_BASEINFO_CONT_RE = re.compile(r"^\s{10,}(\S+)\s*$")
+
+
 def _parse_onu_baseinfo(output: str) -> dict[tuple[int, int, int], tuple[str, str | None]]:
-    """`show gpon onu baseinfo gpon-olt_<pon>` -> {(slot, port, onu_id): (SN, tipe)}."""
+    """`show gpon onu baseinfo gpon-olt_<pon>` -> {(slot, port, onu_id): (SN, tipe)}.
+
+    Nama tipe yang lebih panjang dari lebar kolom Type dipecah perangkat ke
+    baris lanjutan berindentasi di bawah baris ONU-nya (transkrip nyata OLT
+    WNG 2026-12-02: `ONU-type-et` + `h-4-pots-2-` + `catv-0`). Fragmen itu
+    digabung kembali supaya nama tipe tersimpan utuh, bukan terpotong.
+    """
     rows: dict[tuple[int, int, int], tuple[str, str | None]] = {}
-    for m in _ONU_BASEINFO_ROW_RE.finditer(output):
+    lines = output.splitlines()
+    for i, line in enumerate(lines):
+        m = _ONU_BASEINFO_ROW_RE.match(line)
+        if not m:
+            continue
         _rack, slot, port, onu_id, onu_type, serial = m.groups()
+        for cont in lines[i + 1:]:
+            cm = _BASEINFO_CONT_RE.match(cont)
+            if not cm:
+                break
+            onu_type += cm.group(1)
         rows[(int(slot), int(port), int(onu_id))] = (serial, onu_type)
     return rows
 

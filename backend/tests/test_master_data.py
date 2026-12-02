@@ -138,3 +138,33 @@ def test_splitter_name_variants_share_identity():
     assert split_odp_name("WNG-01B0307-_Barat_Mie")[1] == "Barat Mie"
     assert split_odp_name("Gudang Pusat") == (None, "Gudang Pusat")
     assert splitter_key("Gudang_Pusat", 3) == splitter_key("gudang pusat", 3) != splitter_key("gudang pusat", 4)
+    # Tanpa dash = ODP yang sama (keputusan pemilik 2026-12-02): kode dikanonikkan.
+    assert split_odp_name("WNG01B0102") == ("WNG-01B0102", "")
+    assert split_odp_name("WNG01B0102-Bulusulur") == ("WNG-01B0102", "Bulusulur")
+    assert splitter_key("WNG01B0102", 101) == splitter_key("WNG-01B0102-Lokasi", 101) \
+        == splitter_key("WNG-01B0102", 101)
+
+
+async def test_get_or_create_onu_type_parses_capability_layout():
+    """Tipe kapabilitas mengkodekan layout port-nya; tipe model memakai bentuk umum."""
+    from app.services.master_data_service import get_or_create_onu_type
+
+    class _Db:
+        def __init__(self):
+            self.added = []
+
+        async def scalar(self, stmt):
+            return None
+
+        def add(self, obj):
+            self.added.append(obj)
+
+        async def flush(self):
+            self.added[-1].id = 9
+
+    db = _Db()
+    row = await get_or_create_onu_type(db, "ONU-type-eth-4-pots-2-catv-0")
+    assert (row.eth_ports, row.voip_ports, row.catv) == (4, 2, False)
+    row = await get_or_create_onu_type(db, "HG8145V5")
+    assert (row.eth_ports, row.wifi_ssids, row.capability) == (4, 4, "bridging_routing")
+    assert await get_or_create_onu_type(db, "  ") is None
