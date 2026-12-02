@@ -69,7 +69,7 @@ export const useSetupNeeded = () =>
 export function mapLoginError(message: string): string {
   const m = message.toLowerCase();
   if (m.includes("username atau password") || m.includes("password salah") || m.includes("kredensial")) {
-    return "Username atau password salah.";
+    return "Nama pengguna atau password salah.";
   }
   if (m.includes("nonaktif") || m.includes("dinonaktifkan") || m.includes("disabled") || m.includes("tidak aktif")) {
     return "Akun dinonaktifkan. Hubungi admin.";
