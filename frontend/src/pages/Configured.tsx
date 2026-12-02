@@ -112,7 +112,10 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
       <div className="flex items-start gap-3">
         <StatusBadge status={statusKey} reason={o.last_down_reason} withLabel={false} />
         <div className="min-w-0 flex-1">
-          <span className="line-clamp-2 text-[15px] font-semibold leading-snug text-ink">{o.customer_name ?? o.name ?? "—"}</span>
+          {/* Tiga baris: klaster checkbox+chevron 88px menyempitkan kolom nama,
+              dua baris memotong nama panjang seperti "Bapak Gatot suharto
+              (terminal Ngadirojo)" yang sebelumnya utuh. */}
+          <span className="line-clamp-3 text-[15px] font-semibold leading-snug text-ink">{o.customer_name ?? o.name ?? "—"}</span>
           <span className="mt-0.5 block truncate font-mono-num text-xs text-muted">{o.serial_number}</span>
         </div>
         {/* Klaster kontrol kanan: checkbox dan chevron sama-sama target
