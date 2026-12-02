@@ -4,7 +4,7 @@ import { Navigate, useNavigate } from "react-router";
 import { Button } from "../components/ui/button";
 import { api, setToken } from "../lib/api";
 import { shouldAutoFocus } from "../lib/desktopFocus";
-import { AuthCard, Field, PasswordField, useSetupNeeded } from "./Login";
+import { AuthCard, AuthSkeleton, Field, PasswordField, useSetupNeeded } from "./Login";
 
 /** PRD 3.4.1: creates the first Superadmin; the backend answers 404 once any user exists. */
 export function Setup() {
@@ -42,24 +42,10 @@ export function Setup() {
     }
   }
 
-  // Saat query pending tampilkan skeleton kartu yang sama bentuknya dengan
-  // form (judul + 4 baris field abu-abu + tombol), bukan layar kosong.
+  // Saat query pending tampilkan kerangka kartu auth bersama yang sama
+  // bentuknya dengan form (4 field berpetunjuk + tombol).
   if (setup.isPending) return (
-    <AuthCard onSubmit={(e) => e.preventDefault()}>
-      <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">Setup awal</h1>
-      <p className="mb-5 text-sm text-muted">Buat akun superadmin pertama untuk memulai.</p>
-      <div aria-busy>
-        {/* Kerangka mengikuti bentuk formulir aslinya: bar label kecil
-            di atas bar isian, supaya kartu tidak meloncat saat form tampil. */}
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="mb-4">
-            <div className="mb-1.5 h-4 w-28 rounded bg-sunken" />
-            <div className="h-[42px] rounded-md bg-sunken" />
-          </div>
-        ))}
-        <div className="h-[42px] rounded-md bg-sunken" />
-      </div>
-    </AuthCard>
+    <AuthSkeleton title="Setup awal" subtitle="Buat akun superadmin pertama untuk memulai." fields={4} hints />
   );
   if (!setup.data?.needed) return <Navigate to="/login" replace />;
   const mismatch = confirm.length > 0 && password !== confirm;

@@ -16,7 +16,7 @@ import { ArrowClockwise, ArrowLeft, Broadcast, Globe, LinkBreak, Thermometer } f
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router";
 import {
-  ErrorState, PageTitle, Skeleton, StatusBadge, fmtDateTime, nf,
+  ErrorState, PageTitle, Skeleton, StatusBadge, fmtDateTime, nf, vendorLabel,
 } from "../components/data";
 import { OltSyncProgress } from "../components/OltSyncProgress";
 import { Button } from "../components/ui/button";
@@ -117,7 +117,7 @@ export function OltDetail() {
       <div className="entrance mb-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-card border border-subtle bg-surface p-5 shadow-card">
         <StatusBadge status={d.status} withLabel />
         <span className="min-w-0 break-all font-mono-num text-sm">{d.host}</span>
-        <span className="text-sm text-muted">{d.vendor} {d.model}</span>
+        <span className="text-sm text-muted">{vendorLabel(d.vendor)} {d.model}</span>
         {isManager && (
           <span className="ml-auto flex flex-wrap items-center gap-2">
             {/* Sinkronkan = POST /api/olts/{id}/sync-all. Save configuration

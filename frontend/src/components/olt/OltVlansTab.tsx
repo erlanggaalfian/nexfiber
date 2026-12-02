@@ -7,6 +7,7 @@ import {
   Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, input,
 } from "../crud";
 import { Button } from "../ui/button";
+import { Pagination } from "../ui/Pagination";
 import { api, qs, type Vlan } from "../../lib/api";
 import { DONE, useJob } from "../../lib/jobs";
 import { TabHead } from "./TabHead";
@@ -34,9 +35,9 @@ const vlanNum = (min: number, max: number, label: string) =>
 const vlanSchema = z.object({
   vlan_id: z.string().refine(
     (v) => /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 4094, "Angka 1-4094"),
-  name: z.string().min(1).max(100),
+  name: z.string().min(1, "Nama wajib diisi").max(100, "Nama maksimal 100 karakter"),
   type: z.enum(VLAN_TYPES),
-  description: z.string().max(255),
+  description: z.string().max(255, "Deskripsi maksimal 255 karakter"),
   gemport: z.string().refine(
     (v) => v === "" || (/^\d+$/.test(v) && Number(v) >= 1), "GEM port harus >= 1"),
   tag_action: z.enum(TAG_ACTIONS),
@@ -99,19 +100,22 @@ function VlanDrawer({ oltId, edit, onClose }: { oltId: number; edit: Vlan | null
       if (job.data.status === "success") onClose();
     }
   }, [job.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Job selesai tapi gagal: jejak CLI tetap tampil, tetapi Simpan hidup
+  // lagi supaya operator bisa mencoba ulang tanpa menutup drawer.
+  const jobRunning = jobId !== null && !(job.data && DONE.has(job.data.status));
 
   return (
     <Drawer
       title={edit ? `Ubah VLAN ${edit.vlan_id}` : "Tambah VLAN"}
       onClose={onClose}
       onSubmit={handleSubmit((f) => save.mutate(f))}
-      busy={save.isPending || jobId !== null}
-      dirty={formState.isDirty && jobId === null}
+      busy={save.isPending || jobRunning}
+      dirty={formState.isDirty && !jobRunning}
       disabled={edit ? !formState.isDirty : false}
       error={save.error?.message}
     >
       <Field label="Nomor VLAN (1-4094)" error={formState.errors.vlan_id?.message}>
-        <input className={input} {...register("vlan_id")} disabled={!!edit} inputMode="numeric" />
+        <input className={`${input} font-mono-num`} {...register("vlan_id")} disabled={!!edit} inputMode="numeric" />
       </Field>
       <Field label="Nama" error={formState.errors.name?.message}>
         <input className={input} {...register("name")} />
@@ -127,10 +131,10 @@ function VlanDrawer({ oltId, edit, onClose }: { oltId: number; edit: Vlan | null
         </select>
       </Field>
       <Field label="GEM port (opsional)" error={formState.errors.gemport?.message}>
-        <input className={input} {...register("gemport")} inputMode="numeric" />
+        <input className={`${input} font-mono-num`} {...register("gemport")} inputMode="numeric" />
       </Field>
       <Field label="User VLAN (opsional)" error={formState.errors.user_vlan?.message}>
-        <input className={input} {...register("user_vlan")} inputMode="numeric" />
+        <input className={`${input} font-mono-num`} {...register("user_vlan")} inputMode="numeric" />
       </Field>
       <Field label="Deskripsi" error={formState.errors.description?.message}>
         <input className={input} {...register("description")} />
@@ -232,9 +236,12 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
 }
 
 /** Tab VLANs Detail OLT: tabel VLAN + drawer tambah/edit + drawer port uplink. */
+const PAGE_SIZE = 20;
+
 export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts: string[] }) {
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
   const [edit, setEdit] = useState<Vlan | null>(null);
   const [adding, setAdding] = useState(false);
   const [ports, setPorts] = useState<Vlan | null>(null);
@@ -290,7 +297,13 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
     v.name.toLowerCase().includes(needle)
     || String(v.vlan_id).includes(needle)
     || typeLabel(v.type).toLowerCase().includes(needle));
-  const tableQuery = { ...vlanQuery, data: filtered };
+  // Terpaginasi 20 per halaman seperti daftar master lain (Splitter,
+  // Profil kecepatan): daftar VLAN satu OLT bisa puluhan baris.
+  const rows = filtered ?? [];
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const safePage = Math.min(page, pages);
+  const pageRows = rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const tableQuery = { ...vlanQuery, data: q.data ? pageRows : filtered };
 
   return (
     <>
@@ -301,7 +314,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
         <input
           type="search"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => { setSearch(e.target.value); setPage(1); }}
           placeholder="Cari nama, nomor, atau tipe VLAN"
           aria-label="Cari VLAN"
           className={`${input} max-w-sm`}
@@ -328,12 +341,13 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
               <span className="shrink-0 font-mono-num text-xs text-muted">VLAN {v.vlan_id}</span>
             </div>
             <p className="mt-1 truncate text-xs text-muted">
-              {typeLabel(v.type)} · {tagLabel(v.tag_action)} · {v.olt_id === null ? "Global" : "OLT"} · {portCountLabel(v)}
+              {[typeLabel(v.type), tagLabel(v.tag_action), v.olt_id === null ? "Global" : "OLT",
+                uplinkEntries(v).length > 0 ? portCountLabel(v) : null].filter(Boolean).join(" · ")}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" variant="quiet" disabled={v.olt_id === null} onClick={() => setPorts(v)}>Port</Button>
               <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Ubah</Button>
-              <Button size="sm" variant="quiet" onClick={() => setRemove(v)}>Hapus</Button>
+              <Button size="sm" variant="danger" onClick={() => setRemove(v)}>Hapus</Button>
             </div>
           </MobileCard>
         )}
@@ -363,12 +377,20 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
                         title={v.olt_id === null ? "VLAN global tidak punya port uplink" : undefined}
                         onClick={() => setPorts(v)}>Port</Button>
                 <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Ubah</Button>
-                <Button size="sm" variant="quiet" onClick={() => setRemove(v)}>Hapus</Button>
+                <Button size="sm" variant="danger" onClick={() => setRemove(v)}>Hapus</Button>
               </div>
             </td>
           </tr>
         )}
       />
+      {pages > 1 && (
+        <div className="mt-4 flex flex-col items-center gap-2">
+          <p className="text-sm text-muted">
+            Menampilkan {(safePage - 1) * PAGE_SIZE + 1} sampai {(safePage - 1) * PAGE_SIZE + pageRows.length} dari {rows.length} VLAN.
+          </p>
+          <Pagination page={safePage} pages={pages} onPage={setPage} />
+        </div>
+      )}
       {(adding || edit) && (
         <VlanDrawer oltId={oltId} edit={edit} onClose={() => { setAdding(false); setEdit(null); }} />
       )}

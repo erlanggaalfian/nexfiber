@@ -261,6 +261,15 @@ export const nf = new Intl.NumberFormat("id-ID");
 export const fmt1 = (v: number) => v.toFixed(1).replace(".", ",");
 export const fmt2 = (v: number) => v.toFixed(2).replace(".", ",");
 
+/** Nama vendor OLT tampil dengan kapital mereknya (data backend huruf
+ *  kecil: zte, cdata, ...). Satu sumber untuk kepala Detail OLT, tab
+ *  Detail OLT, dan Graph Data supaya tidak tampil "zte C320". */
+const VENDOR_LABEL: Record<string, string> = {
+  zte: "ZTE", cdata: "CDATA", fiberhome: "FiberHome", huawei: "Huawei", vsol: "VSOL",
+};
+export const vendorLabel = (v: string) =>
+  VENDOR_LABEL[v.toLowerCase()] ?? (v ? v[0].toUpperCase() + v.slice(1) : v);
+
 /** Kecepatan profil dari kbps: desimal koma satu angka bila ada pecahan,
  *  utuh bila bulat (307,2 Mbps, 100 Mbps). Satu sumber untuk halaman
  *  Speed Profile, dropdown Authorize, dan drawer Preset supaya angka

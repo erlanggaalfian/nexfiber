@@ -88,7 +88,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
           <>
             <div className="hidden overflow-x-auto md:block">
               <table className="tbl tbl--fixed">
-                <thead><tr><th className="w-[18%]">Nama</th><th className="w-[17%]">Rentang</th><th className="w-[12%]">Jenis</th><th className="w-[13%] text-right">Terpakai</th><th className="w-[9%] text-right">Bebas</th><th className="w-[15%]">IP bebas berikutnya</th><th className="w-[16%]">Aksi</th></tr></thead>
+                <thead><tr><th className="w-[16%]">Nama</th><th className="w-[15%]">Rentang</th><th className="w-[10%]">Jenis</th><th className="w-[12%] text-right">Terpakai</th><th className="w-[8%] text-right">Bebas</th><th className="w-[13%]">IP bebas berikutnya</th><th className="w-[10%]">Catatan</th><th className="w-[16%] text-right">Aksi</th></tr></thead>
                 <tbody>
                   {q.data.map((p) => (
                     <tr key={p.id}>
@@ -98,8 +98,9 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
                       <td className="text-right font-mono-num">{nf.format(p.used_addresses)} / {nf.format(p.total_addresses)}</td>
                       <td className="text-right font-mono-num">{nf.format(p.free_addresses)}</td>
                       <td className="font-mono-num">{p.next_free_ip ?? "—"}</td>
-                      <td><div className="flex gap-2">
-                        <Button size="sm" onClick={() => open(p)}>Ubah</Button>
+                      <td className="max-w-40 truncate" title={p.note ?? undefined}>{p.note ?? "—"}</td>
+                      <td><div className="flex justify-end gap-2">
+                        <Button size="sm" variant="quiet" onClick={() => open(p)}>Ubah</Button>
                         <Button size="sm" variant="danger" onClick={() => setDel(p)}>Hapus</Button>
                       </div></td>
                     </tr>
@@ -113,8 +114,10 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
                   <p className="font-semibold">{p.name}</p>
                   <p className="font-mono-num text-sm text-muted">{p.cidr} · {p.kind === "wan" ? "WAN" : "Manajemen"}</p>
                   <p className="mt-2 text-sm">Terpakai {nf.format(p.used_addresses)} dari {nf.format(p.total_addresses)} · bebas {nf.format(p.free_addresses)}</p>
+                  <p className="mt-1 text-sm text-muted">IP bebas berikutnya <span className="font-mono-num">{p.next_free_ip ?? "—"}</span></p>
+                  {p.note && <p className="mt-1 text-sm text-muted">{p.note}</p>}
                   <div className="mt-3 flex gap-2">
-                    <Button size="sm" onClick={() => open(p)}>Ubah</Button>
+                    <Button size="sm" variant="quiet" onClick={() => open(p)}>Ubah</Button>
                     <Button size="sm" variant="danger" onClick={() => setDel(p)}>Hapus</Button>
                   </div>
                 </MobileCard>
@@ -179,15 +182,16 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
           <>
             <div className="hidden overflow-x-auto md:block">
               <table className="tbl tbl--fixed">
-                <thead><tr><th className="w-[30%]">Nama</th><th className="w-[24%]">Jaringan</th><th className="w-[24%]">Untuk</th><th className="w-[22%]">Aksi</th></tr></thead>
+                <thead><tr><th className="w-[24%]">Nama</th><th className="w-[20%]">Jaringan</th><th className="w-[20%]">Untuk</th><th className="w-[16%]">Catatan</th><th className="w-[20%] text-right">Aksi</th></tr></thead>
                 <tbody>
                   {q.data.map((a) => (
                     <tr key={a.id}>
                       <td className="font-semibold">{a.name}</td>
                       <td className="font-mono-num">{a.cidr}</td>
                       <td>{a.purpose === "wan" ? "Akses remote WAN" : "Manajemen"}</td>
-                      <td><div className="flex gap-2">
-                        <Button size="sm" onClick={() => open(a)}>Ubah</Button>
+                      <td className="max-w-40 truncate" title={a.note ?? undefined}>{a.note ?? "—"}</td>
+                      <td><div className="flex justify-end gap-2">
+                        <Button size="sm" variant="quiet" onClick={() => open(a)}>Ubah</Button>
                         <Button size="sm" variant="danger" onClick={() => setDel(a)}>Hapus</Button>
                       </div></td>
                     </tr>
@@ -203,7 +207,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
                   <p className="mt-2 text-sm">{a.purpose === "wan" ? "Akses remote WAN" : "Manajemen"}</p>
                   {a.note && <p className="mt-1 text-sm text-muted">{a.note}</p>}
                   <div className="mt-3 flex gap-2">
-                    <Button size="sm" onClick={() => open(a)}>Ubah</Button>
+                    <Button size="sm" variant="quiet" onClick={() => open(a)}>Ubah</Button>
                     <Button size="sm" variant="danger" onClick={() => setDel(a)}>Hapus</Button>
                   </div>
                 </MobileCard>
@@ -270,15 +274,17 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
           <>
             <div className="hidden overflow-x-auto md:block">
               <table className="tbl tbl--fixed">
-                <thead><tr><th className="w-[30%]">Nama</th><th className="w-[26%]">Server SIP</th><th className="w-[22%]">Codec</th><th className="w-[22%]">Aksi</th></tr></thead>
+                <thead><tr><th className="w-[30%]">Nama</th><th className="w-[26%]">Server SIP</th><th className="w-[22%]">Codec</th><th className="w-[22%] text-right">Aksi</th></tr></thead>
                 <tbody>
                   {q.data.map((v) => (
                     <tr key={v.id}>
-                      <td className="font-semibold">{v.name}{v.is_default ? " · bawaan" : ""}</td>
+                      <td className="font-semibold">{v.name}{v.is_default && (
+                        <span className="ml-2 inline-flex items-center rounded-full border border-brand-soft bg-brand-soft px-2 py-0.5 align-middle text-xs font-medium text-brand">Bawaan</span>
+                      )}</td>
                       <td className="font-mono-num">{v.sip_server}:{v.sip_port}</td>
                       <td>{v.codecs.join(", ")}</td>
-                      <td><div className="flex gap-2">
-                        <Button size="sm" onClick={() => open(v)}>Ubah</Button>
+                      <td><div className="flex justify-end gap-2">
+                        <Button size="sm" variant="quiet" onClick={() => open(v)}>Ubah</Button>
                         <Button size="sm" variant="danger" onClick={() => setDel(v)}>Hapus</Button>
                       </div></td>
                     </tr>
@@ -289,11 +295,13 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
             <div className="flex flex-col gap-4 md:hidden">
               {q.data.map((v) => (
                 <MobileCard key={v.id}>
-                  <p className="font-semibold">{v.name}{v.is_default ? " · bawaan" : ""}</p>
+                  <p className="font-semibold">{v.name}{v.is_default && (
+                    <span className="ml-2 inline-flex items-center rounded-full border border-brand-soft bg-brand-soft px-2 py-0.5 align-middle text-xs font-medium text-brand">Bawaan</span>
+                  )}</p>
                   <p className="font-mono-num text-sm text-muted">{v.sip_server}:{v.sip_port}</p>
                   <p className="mt-2 text-sm">Codec {v.codecs.join(", ")}</p>
                   <div className="mt-3 flex gap-2">
-                    <Button size="sm" onClick={() => open(v)}>Ubah</Button>
+                    <Button size="sm" variant="quiet" onClick={() => open(v)}>Ubah</Button>
                     <Button size="sm" variant="danger" onClick={() => setDel(v)}>Hapus</Button>
                   </div>
                 </MobileCard>
@@ -357,8 +365,14 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
   if (q.isPending) return <Skeleton rows={4} text="Memuat pengaturan lanjutan ..." />;
   if (q.isError) return <ErrorState message={`Gagal memuat: ${errText(q.error)}`} onRetry={() => q.refetch()} />;
   const v = form ?? q.data;
+  // Isian dikosongkan disimpan sebagai 0 dan ditampilkan kosong (bukan
+  // angka 0 yang menyesatkan); Simpan mati sampai semua interval valid.
   const num = (key: keyof AdvancedSettings) => (e: React.ChangeEvent<HTMLInputElement>) =>
-    setForm({ ...v, [key]: Number(e.target.value) });
+    setForm({ ...v, [key]: e.target.value === "" ? 0 : Number(e.target.value) });
+  const numVal = (n: number) => (n === 0 ? "" : n);
+  const valid = v.polling_status_seconds >= 30 && v.polling_optical_seconds >= 60
+    && v.polling_unconfigured_seconds >= 30 && v.traffic_sample_minutes >= 1
+    && v.traffic_sample_minutes <= 60 && v.auto_save_config_minutes >= 5;
   const toggle = (key: keyof AdvancedSettings) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm({ ...v, [key]: e.target.checked });
   // Kotor hanya bila nilai benar-benar beda dari tersimpan (mengubah lalu
@@ -368,10 +382,10 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
   return (
     <TabShell title="Lanjutan">
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Interval polling status ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={v.polling_status_seconds} onChange={num("polling_status_seconds")} /></Field>
-        <Field label="Interval polling optik dan metrik (detik)"><input className={`${input} font-mono-num`} type="number" min={60} value={v.polling_optical_seconds} onChange={num("polling_optical_seconds")} /></Field>
-        <Field label="Interval scan unconfigured (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={v.polling_unconfigured_seconds} onChange={num("polling_unconfigured_seconds")} /></Field>
-        <Field label="Interval sampel trafik (menit)"><input className={`${input} font-mono-num`} type="number" min={1} max={60} value={v.traffic_sample_minutes} onChange={num("traffic_sample_minutes")} /></Field>
+        <Field label="Interval polling status ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={numVal(v.polling_status_seconds)} onChange={num("polling_status_seconds")} /></Field>
+        <Field label="Interval polling optik dan metrik (detik)"><input className={`${input} font-mono-num`} type="number" min={60} value={numVal(v.polling_optical_seconds)} onChange={num("polling_optical_seconds")} /></Field>
+        <Field label="Interval scan unconfigured (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={numVal(v.polling_unconfigured_seconds)} onChange={num("polling_unconfigured_seconds")} /></Field>
+        <Field label="Interval sampel trafik (menit)"><input className={`${input} font-mono-num`} type="number" min={1} max={60} value={numVal(v.traffic_sample_minutes)} onChange={num("traffic_sample_minutes")} /></Field>
       </div>
       <div className="mt-4 grid items-start gap-4 sm:grid-cols-2">
         <div className="rounded-xl border border-subtle bg-subtle p-5">
@@ -380,7 +394,7 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
             Simpan konfigurasi OLT otomatis
           </label>
           <div className="mt-3">
-            <Field label="Interval simpan otomatis (menit)"><input className={`${input} font-mono-num`} type="number" min={5} value={v.auto_save_config_minutes} onChange={num("auto_save_config_minutes")} /></Field>
+            <Field label="Interval simpan otomatis (menit)"><input className={`${input} font-mono-num`} type="number" min={5} value={numVal(v.auto_save_config_minutes)} onChange={num("auto_save_config_minutes")} /></Field>
           </div>
         </div>
         <div className="rounded-xl border border-subtle bg-subtle p-5">
@@ -392,8 +406,9 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
         </div>
       </div>
       {save.isError && <p className="mt-2 text-sm text-down" role="alert">{errText(save.error)}</p>}
+      {dirty && !valid && <p className="mt-2 text-sm text-down" role="alert">Interval belum valid: status minimal 30 detik, optik minimal 60 detik, scan minimal 30 detik, sampel trafik 1 sampai 60 menit, simpan otomatis minimal 5 menit.</p>}
       <div className="mt-5 flex flex-wrap gap-2.5">
-        <Button variant="fiber" busy={save.isPending} disabled={!dirty}
+        <Button variant="fiber" busy={save.isPending} disabled={!dirty || !valid}
                 onClick={() => form && save.mutate(form)}>Simpan</Button>
         {dirty && <Button variant="secondary" onClick={() => setForm(null)}>Urungkan perubahan</Button>}
         <Button busy={saveConfig.isPending} onClick={() => saveConfig.mutate()}>Simpan konfigurasi ke OLT</Button>
@@ -420,8 +435,18 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
       onClose();
     },
   });
-  if (q.isPending) return <Skeleton rows={3} text="Memuat pengaturan ..." />;
-  if (q.isError) return <ErrorState message={`Gagal memuat: ${errText(q.error)}`} onRetry={() => q.refetch()} />;
+  // Keadaan muat dan gagal tetap di dalam drawer yang sama supaya tidak
+  // muncul sebagai blok lepas di halaman dan selalu bisa ditutup.
+  if (q.isPending) return (
+    <Drawer title="Ubah pengaturan OLT" onClose={onClose} onSubmit={() => {}} disabled>
+      <Skeleton rows={3} text="Memuat pengaturan ..." />
+    </Drawer>
+  );
+  if (q.isError) return (
+    <Drawer title="Ubah pengaturan OLT" onClose={onClose} onSubmit={() => {}} disabled>
+      <ErrorState message={`Gagal memuat: ${errText(q.error)}`} onRetry={() => q.refetch()} />
+    </Drawer>
+  );
   const d = q.data;
   const val = (key: string, fallback: string) => form[key] ?? fallback;
   const set = (key: string) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: e.target.value });
@@ -487,7 +512,7 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Ambang sinyal peringatan (dBm)"><input className={`${input} font-mono-num`} type="number" step="0.1" value={val("signal_warn_dbm", String(d.signal_warn_dbm))} onChange={set("signal_warn_dbm")} /></Field>
         <Field label="Ambang sinyal kritis (dBm)"><input className={`${input} font-mono-num`} type="number" step="0.1" value={val("signal_critical_dbm", String(d.signal_critical_dbm))} onChange={set("signal_critical_dbm")} /></Field>
-        <Field label="Tolak otorisasi di bawah (dBm, kosong = tanpa batas)"><input className={`${input} font-mono-num`} type="number" step="0.1" value={val("reject_below_dbm", d.reject_below_dbm === null ? "" : String(d.reject_below_dbm))} onChange={set("reject_below_dbm")} /></Field>
+        <Field label="Tolak otorisasi di bawah (dBm)"><input className={`${input} font-mono-num`} type="number" step="0.1" placeholder="Kosong = tanpa batas" value={val("reject_below_dbm", d.reject_below_dbm === null ? "" : String(d.reject_below_dbm))} onChange={set("reject_below_dbm")} /></Field>
         <Field label="Maks ONU per port"><input className={`${input} font-mono-num`} type="number" min={1} max={256} value={val("max_onu_per_port", String(d.max_onu_per_port))} onChange={set("max_onu_per_port")} /></Field>
       </div>
       <Field label="Server NTP (pisah koma)"><input className={`${input} font-mono-num`} value={val("ntp_servers", d.ntp_servers.join(", "))} onChange={set("ntp_servers")} /></Field>

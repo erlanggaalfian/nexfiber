@@ -125,6 +125,9 @@ export function AuthorizeOnu() {
   const [presetId, setPresetId] = useState(ALL);
   const [presetName, setPresetName] = useState("");
   const [note, setNote] = useState<{ text: string; warn: boolean } | null>(null);
+  // Catatan GPS terpisah dari catatan preset di atas formulir: pesan GPS
+  // tampil di bawah tombol GPS, bukan di atas halaman yang sudah tergulir.
+  const [gpsNote, setGpsNote] = useState<string | null>(null);
 
   const pending = useQuery({
     queryKey: ["pending", oltId],
@@ -452,7 +455,7 @@ export function AuthorizeOnu() {
                            ? "Port ini sudah dipakai ONU lain" : undefined)}>
                   {splitter?.capacity ? (
                     <select className={input} {...register("splitter_port")}>
-                      <option value="">—</option>
+                      <option value="">Pilih port</option>
                       {Array.from({ length: splitter.capacity }, (_, i) => i + 1)
                         .filter((pt) => !usedPorts.has(pt))
                         .map((pt) => <option key={pt} value={pt}>{pt}</option>)}
@@ -509,22 +512,26 @@ export function AuthorizeOnu() {
               </div>
               <p className="mt-1 mb-1.5 text-xs font-semibold text-muted">Koordinat</p>
               <div className="grid gap-x-4 sm:grid-cols-2 [&>label]:mb-3.5">
-                <Field label="Latitude"><input className={input} inputMode="decimal" {...register("latitude")} /></Field>
-                <Field label="Longitude"><input className={input} inputMode="decimal" {...register("longitude")} /></Field>
+                <Field label="Latitude"><input className={`${input} font-mono-num`} inputMode="decimal" {...register("latitude")} /></Field>
+                <Field label="Longitude"><input className={`${input} font-mono-num`} inputMode="decimal" {...register("longitude")} /></Field>
               </div>
               <Button onClick={() => {
                 if (!navigator.geolocation) {
-                  setNote({ text: "GPS tidak tersedia di perangkat ini. Isi koordinat manual.", warn: true });
+                  setGpsNote("GPS tidak tersedia di perangkat ini. Isi koordinat manual.");
                   return;
                 }
                 navigator.geolocation.getCurrentPosition(
-                  (pos) => reset({ ...getValues(), latitude: String(pos.coords.latitude),
-                                    longitude: String(pos.coords.longitude) }),
-                  () => setNote({ text: "Lokasi tidak bisa dibaca. Izinkan akses lokasi atau isi koordinat manual.", warn: true }),
+                  (pos) => {
+                    setGpsNote(null);
+                    setValue("latitude", String(pos.coords.latitude), { shouldDirty: true });
+                    setValue("longitude", String(pos.coords.longitude), { shouldDirty: true });
+                  },
+                  () => setGpsNote("Lokasi tidak bisa dibaca. Izinkan akses lokasi atau isi koordinat manual."),
                 );
               }}>
                 Gunakan GPS
               </Button>
+              {gpsNote && <p className="mt-2 text-sm text-down" role="alert">{gpsNote}</p>}
             </Card>
           </div>
 
@@ -540,17 +547,20 @@ export function AuthorizeOnu() {
               {sumRow("Zona / Splitter", locationText)}
               {sumRow("Nama pelanggan", values.customer_name || EMPTY)}
             </dl>
+            {/* Mobile memakai bar aksi lengket di bawah, jadi tombol di
+                kartu Ringkasan hanya tampil di desktop supaya aksi utama
+                tidak dobel saat guliran mencapai akhir formulir. */}
             {jobFailed ? (
-              <Button type="button" variant="fiber" className="mt-4 w-full" disabled={resync.isPending || jobBusy}
+              <Button type="button" variant="fiber" className="mt-4 w-full max-md:hidden" disabled={resync.isPending || jobBusy}
                       onClick={() => resync.mutate()}>
                 {resync.isPending ? "Mengirim sinkron ulang ..." : "Sinkron ulang (perbaiki baris gagal)"}
               </Button>
             ) : (
-              <Button type="submit" variant="fiber" className="mt-4 w-full" disabled={jobBusy}>
+              <Button type="submit" variant="fiber" className="mt-4 w-full max-md:hidden" disabled={jobBusy}>
                 {jobBusy ? "Mengirim ke OLT ..." : "Simpan dan otorisasi"}
               </Button>
             )}
-            <Button className="mt-2 w-full" onClick={() => navigate("/unconfigured")}>Batal</Button>
+            <Button className="mt-2 w-full max-md:hidden" onClick={() => navigate("/unconfigured")}>Batal</Button>
             <p className="mt-3 text-xs text-faint">
               Setelah disimpan, ONU berpindah ke daftar Configured dan konfigurasi dikirim ke OLT sebagai job.
             </p>

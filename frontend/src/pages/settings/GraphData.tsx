@@ -3,7 +3,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Confirm, Field, filterInput, input } from "../../components/crud";
-import { ChartSkeleton, ErrorState, PageTitle, Skeleton, dropLabel, dropWhen, fmtDateTime, nf, ponLabel } from "../../components/data";
+import { ChartSkeleton, ErrorState, PageTitle, Skeleton, dropLabel, dropWhen, fmtDateTime, nf, ponLabel, vendorLabel } from "../../components/data";
 import { TimeAxis, axisTick, niceTop } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
 import { KpiCard } from "../../components/ui/KpiCard";
@@ -267,7 +267,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
             </p>
           )}
           <section className="entrance rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
-            <h2 className="mb-4 text-base font-semibold text-ink">OLT {d.name} · {d.vendor} {d.model}</h2>
+            <h2 className="mb-4 text-base font-semibold text-ink">OLT {d.name} · {vendorLabel(d.vendor)} {d.model}</h2>
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="rounded-xl border border-subtle bg-subtle p-4">
                 <h3 className="mb-2 text-sm font-semibold text-ink">Trafik OLT {d.name}</h3>

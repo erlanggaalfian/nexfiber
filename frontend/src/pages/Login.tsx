@@ -66,6 +66,31 @@ export function PasswordField({ label, hint, error, value, onChange, autoComplet
 export const useSetupNeeded = () =>
   useQuery({ queryKey: ["setup"], queryFn: () => api<{ needed: boolean }>("/api/auth/setup"), staleTime: Infinity });
 
+/** Kerangka muat kartu auth selagi status setup awal diperiksa: bentuknya
+ *  mengikuti formulir (bar label, bar isian 42px, bar petunjuk bila ada,
+ *  tombol) supaya kartu tidak meloncat dan formulir masuk tidak berkedip
+ *  sebelum pengalihan ke Setup pada instalasi baru. */
+export function AuthSkeleton({ title, subtitle, fields, hints = false }: {
+  title: string; subtitle: string; fields: number; hints?: boolean;
+}) {
+  return (
+    <AuthCard onSubmit={(e) => e.preventDefault()}>
+      <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">{title}</h1>
+      <p className="mb-5 text-sm text-muted">{subtitle}</p>
+      <div aria-busy className="animate-pulse motion-reduce:animate-none">
+        {Array.from({ length: fields }, (_, i) => (
+          <div key={i} className="mb-4">
+            <div className="mb-1.5 h-4 w-28 rounded bg-sunken" />
+            <div className="h-[42px] rounded-md bg-sunken" />
+            {hints && <div className="mt-1.5 h-3 w-2/3 rounded bg-sunken" />}
+          </div>
+        ))}
+        <div className="h-[42px] rounded-md bg-sunken" />
+      </div>
+    </AuthCard>
+  );
+}
+
 /** Pesan error login mentah backend dipetakan ke kalimat umum Indonesia;
  *  pesan spesifik (mis. lockout dengan durasi) tampil apa adanya. */
 export function mapLoginError(message: string): string {
@@ -117,6 +142,9 @@ export function Login() {
     }
   }
 
+  if (setup.isPending) return (
+    <AuthSkeleton title="Masuk" subtitle="Kelola OLT dan ONU dari satu tempat." fields={2} />
+  );
   if (setup.data?.needed) return <Navigate to="/setup" replace />;
   return (
     <AuthCard onSubmit={submit}>

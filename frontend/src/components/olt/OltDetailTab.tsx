@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { MobileCard, TableCard } from "../crud";
-import { StatusBadge, fmtDateTime, nf, ponLabel } from "../data";
+import { StatusBadge, fmt1, fmtDateTime, nf, ponLabel, vendorLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { StatusBadge as OnuStatusBadge } from "../ui/StatusBadge";
 import { api, qs, type OltDetail as Detail, type OnuRow, type OltSettings, type Page } from "../../lib/api";
@@ -86,30 +86,32 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
     enabled: isManager,
   });
   const extra = settingsQ.data;
-  const settings: [string, string][] = [
-    ["Nama", d.name],
-    ["Alamat IP", d.host],
-    ["Protokol CLI", d.cli_protocol.toUpperCase()],
-    ["Port CLI", String(d.cli_port)],
-    ["Nama pengguna CLI", d.cli_username],
-    ["Kata sandi CLI", "Tersimpan terenkripsi"],
-    ["Port SNMP", String(d.snmp_port)],
-    ["Community SNMP", "Tersimpan terenkripsi"],
-    ["Versi software", d.software_version ?? "—"],
-    ["Nama sistem (sysName)", d.sys_name ?? "—"],
-    ["Lokasi sistem (sysLocation)", d.sys_location ?? "—"],
-    ["Kapasitas", `${d.pon_port_count} port PON x ${d.max_onu_per_port} ONU`],
-    ["Simpan konfigurasi", "Otomatis tiap jam, atau tombol Simpan konfigurasi"],
-    ["Sinkron terakhir", fmtDateTime(d.last_sync_at)],
+  // Nilai teknis (IP, port, angka, versi) mono; nilai kalimat biasa
+  // memakai huruf normal supaya tabel tidak terasa seperti keluaran CLI.
+  const settings: [string, string, boolean][] = [
+    ["Nama", d.name, false],
+    ["Alamat IP", d.host, true],
+    ["Protokol CLI", d.cli_protocol.toUpperCase(), true],
+    ["Port CLI", String(d.cli_port), true],
+    ["Nama pengguna CLI", d.cli_username, true],
+    ["Kata sandi CLI", "Tersimpan terenkripsi", false],
+    ["Port SNMP", String(d.snmp_port), true],
+    ["Community SNMP", "Tersimpan terenkripsi", false],
+    ["Versi software", d.software_version ?? "—", true],
+    ["Nama sistem (sysName)", d.sys_name ?? "—", true],
+    ["Lokasi sistem (sysLocation)", d.sys_location ?? "—", false],
+    ["Kapasitas", `${nf.format(d.pon_port_count)} port PON × ${nf.format(d.max_onu_per_port)} ONU`, false],
+    ["Simpan konfigurasi", "Otomatis tiap jam, atau tombol Simpan konfigurasi", false],
+    ["Sinkron terakhir", fmtDateTime(d.last_sync_at), true],
     ...(extra ? ([
-      ["Ambang sinyal peringatan", `${extra.signal_warn_dbm} dBm`],
-      ["Ambang sinyal kritis", `${extra.signal_critical_dbm} dBm`],
-      ["Tolak otorisasi di bawah", extra.reject_below_dbm === null ? "Tanpa batas" : `${extra.reject_below_dbm} dBm`],
-      ["Server NTP", extra.ntp_servers.join(", ") || "—"],
-      ["Modul IPTV", extra.iptv_enabled ? "Aktif" : "Nonaktif"],
-      ["SNMP traps", extra.snmp_traps_enabled ? "Aktif" : "Nonaktif"],
-      ["Catatan koneksi", extra.connection_note ?? "—"],
-    ] as [string, string][]) : []),
+      ["Ambang sinyal peringatan", `${fmt1(extra.signal_warn_dbm)} dBm`, true],
+      ["Ambang sinyal kritis", `${fmt1(extra.signal_critical_dbm)} dBm`, true],
+      ["Tolak otorisasi di bawah", extra.reject_below_dbm === null ? "Tanpa batas" : `${fmt1(extra.reject_below_dbm)} dBm`, extra.reject_below_dbm !== null],
+      ["Server NTP", extra.ntp_servers.join(", ") || "—", true],
+      ["Modul IPTV", extra.iptv_enabled ? "Aktif" : "Nonaktif", false],
+      ["SNMP traps", extra.snmp_traps_enabled ? "Aktif" : "Nonaktif", false],
+      ["Catatan koneksi", extra.connection_note ?? "—", false],
+    ] as [string, string, boolean][]) : []),
   ];
   return (
     <>
@@ -118,7 +120,7 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
         <h3 className="mb-4 text-base font-semibold text-ink">Informasi OLT</h3>
         <dl className="grid grid-cols-2 gap-x-6 gap-y-5 lg:grid-cols-4">
           <InfoItem label="Nama" value={d.name} />
-          <InfoItem label="Model" value={`${d.vendor} ${d.model}`} />
+          <InfoItem label="Model" value={`${vendorLabel(d.vendor)} ${d.model}`} />
           <InfoItem label="Status" value={<StatusBadge status={d.status} withLabel />} />
           <InfoItem label="Uptime" value={d.status !== "online" && d.uptime_seconds !== null ? `${fmtUptime(d.uptime_seconds)} (terakhir)` : fmtUptime(d.uptime_seconds)} mono />
           <InfoItem label="Alamat manajemen" value={d.host} mono />
@@ -148,10 +150,10 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
                 <tr><th scope="col" className="w-[38%]">Pengaturan</th><th scope="col">Nilai</th></tr>
               </thead>
               <tbody>
-                {settings.map(([label, value]) => (
+                {settings.map(([label, value, mono]) => (
                   <tr key={label}>
                     <td className="text-muted">{label}</td>
-                    <td className="font-mono-num break-words">{value}</td>
+                    <td className={`break-words ${mono ? "font-mono-num" : ""}`}>{value}</td>
                   </tr>
                 ))}
               </tbody>
