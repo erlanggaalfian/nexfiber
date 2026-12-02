@@ -63,10 +63,10 @@ const schema = z.object({
     message: "Port splitter harus angka ≥ 1",
   }),
   latitude: z.string().refine((v) => isNumIn(v, -90, 90), {
-    message: "Latitude harus angka -90 s.d. 90",
+    message: "Lintang harus angka -90 s.d. 90",
   }),
   longitude: z.string().refine((v) => isNumIn(v, -180, 180), {
-    message: "Longitude harus angka -180 s.d. 180",
+    message: "Bujur harus angka -180 s.d. 180",
   }),
 }).refine((f) => f.onu_mode !== "routing" || f.wan_mode !== "pppoe" || f.pppoe_username.length > 0, {
   // Mode WAN hanya dirender saat Routing; tanpa cek onu_mode, Bridging gagal validasi di
@@ -512,8 +512,8 @@ export function AuthorizeOnu() {
               </div>
               <p className="mt-1 mb-1.5 text-xs font-semibold text-muted">Koordinat</p>
               <div className="grid gap-x-4 sm:grid-cols-2 [&>label]:mb-3.5">
-                <Field label="Latitude"><input className={`${input} font-mono-num`} inputMode="decimal" {...register("latitude")} /></Field>
-                <Field label="Longitude"><input className={`${input} font-mono-num`} inputMode="decimal" {...register("longitude")} /></Field>
+                <Field label="Lintang"><input className={`${input} font-mono-num`} inputMode="decimal" {...register("latitude")} /></Field>
+                <Field label="Bujur"><input className={`${input} font-mono-num`} inputMode="decimal" {...register("longitude")} /></Field>
               </div>
               <Button onClick={() => {
                 if (!navigator.geolocation) {

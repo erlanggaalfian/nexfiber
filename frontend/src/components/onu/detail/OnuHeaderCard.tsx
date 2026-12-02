@@ -102,10 +102,14 @@ export function OnuHeaderCard(
   ].filter(Boolean).join(" · ");
   // Sebab di pill terakhir-terlihat hanya tampil bila menambah info di
   // luar label status di sebelahnya (status Dying Gasp tidak diulang
-  // sebagai sebab "Dying Gasp" pada pill yang sama barisnya).
+  // sebagai sebab "Dying Gasp" pada pill yang sama barisnya). Sebab yang
+  // sama dengan statusnya sendiri (reason "los" pada status LOS) juga
+  // tidak menambah info: pill status sudah berbunyi "kabel/serat putus",
+  // jadi pill terakhir terlihat cukup memuat waktunya.
   const cause = downCauseLabel(d);
   const statusText = statusLabel(statusKey);
-  const showCause = cause !== statusText && cause !== statusText.split(" · ")[0];
+  const showCause = d.last_down_reason !== d.status && d.status !== "los"
+    && cause !== statusText && cause !== statusText.split(" · ")[0];
   return (
     <section id="perangkat" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 sm:p-6">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}

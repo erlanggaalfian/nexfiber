@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { CaretDown } from "@phosphor-icons/react";
-import { useState } from "react";
+import { CaretDown, MagnifyingGlass } from "@phosphor-icons/react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { MobileCard, TableCard } from "../crud";
+import { MobileCard, TableCard, filterInput } from "../crud";
 import { reasonLabel, statusAccent, ponLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { StatusBadge } from "../ui/StatusBadge";
@@ -70,9 +70,13 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
   // diam-diam terpotong. Sekarang paginasi penuh (page/total dari endpoint)
   // dengan ukuran 50 per halaman — halaman lain tetap bisa dibuka.
   const [page, setPage] = useState(1);
+  // Pencarian nama/SN memakai parameter q endpoint yang sama dengan
+  // Configured; halaman kembali ke 1 setiap pencarian berubah.
+  const [term, setTerm] = useState("");
+  useEffect(() => { setPage(1); }, [term]);
   const q = useQuery({
-    queryKey: ["onus", { olt_id: oltId, page }],
-    queryFn: () => api<Page<OnuRow>>(`/api/onus${qs({ olt_id: oltId, page, size: 50 })}`),
+    queryKey: ["onus", { olt_id: oltId, page, q: term.trim() }],
+    queryFn: () => api<Page<OnuRow>>(`/api/onus${qs({ olt_id: oltId, page, size: 50, q: term.trim() })}`),
   });
   const rows = { ...q, data: q.data?.items };
   const total = q.data?.total ?? 0;
@@ -87,14 +91,27 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
           Buka di Configured
         </Link>
       } />
+      <div className="mb-4">
+        <span className="relative block w-full sm:w-72">
+          <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
+          <input type="search" value={term} onChange={(e) => setTerm(e.target.value)}
+                 placeholder="Cari nama atau serial ONU" aria-label="Cari nama atau serial ONU"
+                 className={`${filterInput} w-full pl-9`} />
+        </span>
+      </div>
       <TableCard
         query={rows}
         /* "Serial" dilebur ke kolom Pelanggan (Tahap 3): nama di atas, SN
-           mono-num di bawah dalam sel yang sama. */
-        columns={["Pelanggan", "PON", "Status", "Rx"]}
+           mono-num di bawah dalam sel yang sama. Lebar kolom dijumlahkan
+           100 persen dan Rx rata kanan seperti kolom angka lain, supaya
+           tabel tidak renggang di tengah. */
+        columns={[
+          { label: "Pelanggan", className: "w-[40%]" }, { label: "PON", className: "w-[15%]" },
+          { label: "Status", className: "w-[25%]" }, { label: "Rx", className: "w-[20%] text-right" },
+        ]}
         card={(o) => <DaftarOnuCard key={o.id} o={o} />}
-        empty="Belum ada ONU terdaftar di OLT ini."
-        emptyAction={(
+        empty={term.trim() !== "" ? "Tidak ada ONU yang cocok dengan pencarian." : "Belum ada ONU terdaftar di OLT ini."}
+        emptyAction={term.trim() !== "" ? undefined : (
           <Link to={`/configured?olt_id=${oltId}`} className="text-fiber hover:underline">
             Buka di Configured
           </Link>
@@ -106,18 +123,21 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
                 semibold (tautan ke detail, sama seperti kartu mobile) di
                 atas, SN mono-num muted di bawah. */}
             <td>
-              <Link to={`/onu/${o.id}`} className="block max-w-56 truncate text-sm font-semibold text-fiber hover:underline">
+              <Link to={`/onu/${o.id}`} title={o.customer_name ?? o.name ?? undefined}
+                    className="block truncate text-sm font-semibold text-fiber hover:underline">
                 {o.customer_name ?? o.name ?? "—"}
               </Link>
               <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>
             </td>
             <td className="font-mono-num">{ponLabel(o.slot, o.port, o.onu_index)}</td>
             <td><StatusBadge status={o.status} reason={o.last_down_reason} withLabel /></td>
-            <td><OpticalBadge dbm={o.rx_power_dbm} status={o.status} /></td>
+            <td className="text-right"><OpticalBadge dbm={o.rx_power_dbm} status={o.status} /></td>
           </tr>
         )}
       />
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+      {/* Footer mengikuti pola Configured: mobile menumpuk (hitungan di
+          tengah, pagination dua baris di bawahnya), desktop sebaris. */}
+      <div className="mt-4 flex flex-col items-center gap-3 sm:flex-row sm:flex-wrap sm:justify-between">
         <p className="text-xs text-muted">
           Menampilkan {from} sampai {to} dari {total} ONU.
         </p>

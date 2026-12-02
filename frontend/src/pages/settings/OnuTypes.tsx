@@ -131,8 +131,11 @@ export function OnuTypes() {
   ) : null;
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
    * disembunyikan saat empty state tampil supaya tombol yang sama tidak
-   * muncul dua kali; tombol di emptyAction tetap. */
-  const isEmpty = types.isSuccess && rows.length === 0;
+   * muncul dua kali; tombol di emptyAction tetap. Pencarian/filter aktif
+   * bukan keadaan kosong sungguhan: teks kosong menyatakan tidak ada
+   * yang cocok dan tombol judul tetap tampil. */
+  const filtering = q.trim() !== "" || pon !== "";
+  const isEmpty = types.isSuccess && rows.length === 0 && !filtering;
 
   return (
     <>
@@ -157,8 +160,8 @@ export function OnuTypes() {
       <TableCard
         query={{ ...types, data: rows }}
         loadingText="Memuat tipe ONU ..."
-        empty="Belum ada tipe ONU."
-        emptyAction={addButton ?? undefined}
+        empty={filtering ? "Tidak ada tipe ONU yang cocok dengan pencarian." : "Belum ada tipe ONU."}
+        emptyAction={filtering ? undefined : addButton ?? undefined}
         columns={[
           { label: "Tipe PON", className: "w-[10%]" }, { label: "Tipe ONU", className: "w-[17%]" },
           { label: "ONU", className: "w-[7%] text-right" }, { label: "Ethernet", className: "w-[9%] text-right" },

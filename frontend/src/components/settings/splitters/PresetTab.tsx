@@ -54,8 +54,8 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
       <TableCard
         query={{ ...query, data: pageRows }}
         loadingText="Memuat preset ..."
-        empty="Belum ada preset."
-        emptyAction={emptyAction}
+        empty={q.trim() !== "" ? "Tidak ada preset yang cocok dengan pencarian." : "Belum ada preset."}
+        emptyAction={q.trim() !== "" ? undefined : emptyAction}
         columns={[
           { label: "Nama", className: "w-[20%]" }, { label: "Tipe ONU", className: "w-[18%]" },
           { label: "VLAN", className: "w-[10%] text-right" }, { label: "Download", className: "w-[14%]" },

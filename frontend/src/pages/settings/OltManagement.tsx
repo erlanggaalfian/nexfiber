@@ -309,8 +309,11 @@ export function OltManagement() {
   );
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
    * disembunyikan saat empty state tampil supaya tombol yang sama tidak
-   * muncul dua kali; tombol di emptyAction tetap. */
-  const isEmpty = olts.isSuccess && (olts.data ?? []).length === 0;
+   * muncul dua kali; tombol di emptyAction tetap. Pencarian aktif bukan
+   * keadaan kosong sungguhan: teks kosong menyatakan tidak ada yang
+   * cocok dan tombol judul tetap tampil. */
+  const searching = q.trim() !== "";
+  const isEmpty = olts.isSuccess && (olts.data ?? []).length === 0 && !searching;
 
   return (
     <>
@@ -360,8 +363,8 @@ export function OltManagement() {
         )}
         query={olts}
         columns={columns}
-        empty="Belum ada OLT."
-        emptyAction={addButton}
+        empty={searching ? "Tidak ada OLT yang cocok dengan pencarian." : "Belum ada OLT."}
+        emptyAction={searching ? undefined : addButton}
         loadingText="Memuat OLT ..."
         row={(o: OltRow) => (
           <Fragment key={o.id}>

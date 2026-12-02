@@ -244,14 +244,24 @@ export const ponLabel = (slot: number, port: number, onuIndex?: number | null) =
   `1/${slot}/${port}${onuIndex === undefined ? "" : `:${onuIndex ?? "—"}`}`;
 
 /** Waktu relatif Indonesia, pola wireframe Unconfigured ("2 mnt"): menit
- *  "mnt", jam "jam", hari "h". Dipakai Logs, Unconfigured, Configured. */
+ *  "mnt", jam "jam", hari "hari" (bukan "h" yang terbaca jam). Di bawah
+ *  satu menit tampil "baru saja", bukan "0 mnt". Dipakai Logs,
+ *  Unconfigured, Configured, dan tab Port PON. */
 export function fmtAgo(iso: string | null) {
   if (!iso) return "—";
   const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
-  if (m < 60) return `${Math.max(m, 0)} mnt`;
+  if (m < 1) return "baru saja";
+  if (m < 60) return `${m} mnt`;
   if (m < 1440) return `${Math.floor(m / 60)} jam`;
-  return `${Math.floor(m / 1440)} h`;
+  return `${Math.floor(m / 1440)} hari`;
 }
+
+/** Label peran tampil satu sumber (menu avatar Layout dan halaman
+ *  pengguna): peran "user" tampil "Pengguna" di semua permukaan,
+ *  bukan "User" di satu tempat dan "Pengguna" di tempat lain. */
+export const ROLE_LABEL: Record<string, string> = {
+  superadmin: "Superadmin", admin: "Admin", user: "Pengguna",
+};
 
 export const nf = new Intl.NumberFormat("id-ID");
 

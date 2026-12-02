@@ -30,7 +30,7 @@ export function Pagination({
   const numbers = pageWindow(page, pages);
   return (
     <nav
-      aria-label="Pagination"
+      aria-label="Paginasi"
       className={`flex flex-wrap items-center justify-center gap-x-2 gap-y-2 sm:justify-start ${className}`}
     >
       <div className="flex items-center gap-2">

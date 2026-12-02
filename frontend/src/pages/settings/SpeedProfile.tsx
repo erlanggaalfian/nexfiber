@@ -202,7 +202,10 @@ export function SpeedProfile() {
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
    * disembunyikan saat empty state tampil supaya tombol yang sama tidak
    * muncul dua kali; tombol di emptyAction tetap. */
-  const isEmpty = profiles.isSuccess && rows.length === 0;
+  /* Pencarian aktif bukan keadaan kosong sungguhan: teks kosong
+   * menyatakan tidak ada yang cocok dan tombol judul tetap tampil. */
+  const searching = needle !== "";
+  const isEmpty = profiles.isSuccess && rows.length === 0 && !searching;
 
   return (
     <>
@@ -243,8 +246,8 @@ export function SpeedProfile() {
       <TableCard
         query={{ ...profiles, data: pageRows }}
         loadingText="Memuat profil kecepatan ..."
-        empty={`Belum ada profil kecepatan ${direction === "download" ? "download" : "upload"}.`}
-        emptyAction={addButton ?? undefined}
+        empty={searching ? "Tidak ada profil yang cocok dengan pencarian." : `Belum ada profil kecepatan ${direction === "download" ? "download" : "upload"}.`}
+        emptyAction={searching ? undefined : addButton ?? undefined}
         columns={[
           { label: "Nama", className: "w-[24%]" }, { label: "Kecepatan", className: "w-[14%] text-right" },
           { label: "OLT", className: "w-[16%]" }, { label: "VLAN", className: "w-[10%] text-right" },

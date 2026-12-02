@@ -10,10 +10,8 @@ import { useJobStream } from "../lib/jobs";
 import { HEADER, TABS, pageTitle, settingsFor } from "../lib/nav";
 import { CaretRight, ClockCounterClockwise, Key } from "@phosphor-icons/react";
 import { THEMES, useTheme, type Theme } from "../lib/theme";
-import { fmtTime, ponLabel, statusDot, statusLabel } from "./data";
+import { ROLE_LABEL, fmtTime, ponLabel, statusDot, statusLabel } from "./data";
 import { ToastProvider } from "./ui/Toast";
-
-const ROLE_LABEL = { superadmin: "Superadmin", admin: "Admin", user: "User" };
 const overlay = "z-50 rounded-md border border-subtle bg-surface p-1 shadow-overlay";
 const menuItem =
   "flex h-9 cursor-pointer items-center gap-2 rounded-sm px-2 text-sm text-primary outline-none data-[highlighted]:bg-subtle data-[highlighted]:outline-2 data-[highlighted]:outline-solid data-[highlighted]:outline-focus max-lg:min-h-12";

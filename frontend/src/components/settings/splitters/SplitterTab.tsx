@@ -33,6 +33,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
   const safePage = Math.min(page, pages);
   const pageRows = all.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
   const anyNoCapacity = all.some((s) => s.capacity === null);
+  const filtering = q.trim() !== "" || zoneId !== "";
   return (
     <>
       <FilterBar addAction={addAction}>
@@ -55,8 +56,8 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
       <TableCard
         query={{ ...query, data: pageRows }}
         loadingText="Memuat splitter ..."
-        empty="Belum ada splitter."
-        emptyAction={emptyAction}
+        empty={filtering ? "Tidak ada splitter yang cocok dengan pencarian." : "Belum ada splitter."}
+        emptyAction={filtering ? undefined : emptyAction}
         columns={[
           { label: "Nama", className: "w-[22%]" },
           { label: "ID eksternal", className: "hidden w-[13%] xl:table-cell" },

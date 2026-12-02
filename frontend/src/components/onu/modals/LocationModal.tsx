@@ -127,12 +127,12 @@ export function LocationModal(
         <input className={field} value={f.contact} aria-label="Kontak"
                onChange={(e) => set("contact", e.target.value)} />
       </Row>
-      <Row label="Latitude">
-        <input className={`${field} font-mono-num`} value={f.latitude} placeholder="-6.200000" aria-label="Latitude"
+      <Row label="Lintang">
+        <input className={`${field} font-mono-num`} value={f.latitude} placeholder="-6.200000" aria-label="Lintang"
                onChange={(e) => set("latitude", e.target.value)} />
       </Row>
-      <Row label="Longitude">
-        <input className={`${field} font-mono-num`} value={f.longitude} placeholder="106.816660" aria-label="Longitude"
+      <Row label="Bujur">
+        <input className={`${field} font-mono-num`} value={f.longitude} placeholder="106.816660" aria-label="Bujur"
                onChange={(e) => set("longitude", e.target.value)} />
       </Row>
       {/* Acuan: tombol lokasi + tautan peta sebaris di bawah Longitude.

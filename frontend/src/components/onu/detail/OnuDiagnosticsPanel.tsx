@@ -328,6 +328,8 @@ export function OnuDiagnosticsPanel(
     // CSV dari titik nyata sesi LIVE: laju trafik per sampel counter, Rx dari
     // sampel detail terakhir pada atau sebelum waktu titik itu (kadens
     // berbeda, nilai tidak diinterpolasi).
+    // Pemisah koma dan desimal titik, sama seperti ekspor CSV backend
+    // (csv.writer): satu format mesin untuk semua berkas CSV aplikasi.
     const rows = trafficPoints.map((p) => {
       const rx = [...rxPoints].reverse().find((r) => r.t <= p.t) ?? null;
       return [
@@ -335,9 +337,9 @@ export function OnuDiagnosticsPanel(
         p.inMbps.toFixed(3), p.outMbps.toFixed(3),
         rx?.rx === null || rx?.rx === undefined ? "" : rx.rx.toFixed(2),
         rx?.oltRx === null || rx?.oltRx === undefined ? "" : rx.oltRx.toFixed(2),
-      ].join(";");
+      ].join(",");
     });
-    const blob = new Blob([["waktu;download_mbps;upload_mbps;onu_rx_dbm;olt_rx_dbm", ...rows].join("\n")],
+    const blob = new Blob([["waktu,download_mbps,upload_mbps,onu_rx_dbm,olt_rx_dbm", ...rows].join("\n")],
       { type: "text/csv" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");

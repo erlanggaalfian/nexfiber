@@ -41,8 +41,8 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
       <TableCard
         query={{ ...query, data: pageRows }}
         loadingText="Memuat zona ..."
-        empty="Belum ada zona."
-        emptyAction={emptyAction}
+        empty={q.trim() !== "" ? "Tidak ada zona yang cocok dengan pencarian." : "Belum ada zona."}
+        emptyAction={q.trim() !== "" ? undefined : emptyAction}
         columns={[
           { label: "Nama", className: "w-[24%]" }, { label: "ID eksternal", className: "w-[20%]" },
           { label: "Splitter", className: "w-[12%] text-right" }, { label: "ONU", className: "w-[12%] text-right" },

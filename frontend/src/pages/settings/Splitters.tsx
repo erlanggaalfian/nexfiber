@@ -106,13 +106,15 @@ export function Splitters() {
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
    * disembunyikan saat empty state tampil supaya tombol yang sama tidak
    * muncul dua kali; tombol di emptyAction tetap. Kondisi mengikuti tab
-   * aktif, sama dengan data TableCard tab itu. */
+   * aktif dan data TANPA filter: pencarian/filter aktif bukan keadaan
+   * kosong sungguhan, tombol tambah tetap tampil di judul/baris filter
+   * dan teks kosong tab menyatakan tidak ada yang cocok. */
   const isEmpty =
     tab === "splitter"
-      ? splitters.isSuccess && (splitters.data ?? []).length === 0
+      ? splitters.isSuccess && (splitters.data ?? []).length === 0 && q.trim() === "" && zoneId === ""
       : tab === "zone"
-        ? zones.isSuccess && zoneRows.length === 0
-        : presets.isSuccess && presetRows.length === 0;
+        ? zones.isSuccess && (zones.data ?? []).length === 0
+        : presets.isSuccess && (presets.data ?? []).length === 0;
   /* Tombol tambah di baris filter sticky mobile (Tahap 3D): node yang sama
    * dengan tombol judul, tapi hanya bila daftar tidak kosong — aturan dedup
    * yang sama seperti tombol judul (saat kosong tombolnya ada di emptyAction

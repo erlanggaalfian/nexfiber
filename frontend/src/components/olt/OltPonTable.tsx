@@ -46,6 +46,11 @@ export function OltPonTable({ ports, oltId, isManager }: {
     onSuccess: (r) => { toast.success(`${r.queued} reboot diantrekan, ${r.skipped} dilewati`); setRebootFor(null); },
   });
   const query = { isPending: false, isError: false, error: null, data: ports, refetch: () => {} };
+  // Kolom Tx/Suhu hanya tampil bila perangkat melaporkan nilainya pada
+  // port mana pun: dua kolom strip penuh terlihat belum selesai dan
+  // memakan ruang napas tabel. Begitu ada bacaan, kolomnya kembali.
+  const hasTx = ports.some((p) => p.tx_power_dbm !== null);
+  const hasTemp = ports.some((p) => p.temperature_c !== null);
   const actions = (p: PonPort) => isManager ? (
     <div className="flex flex-wrap gap-2">
       <Button size="sm" onClick={() => { setConfigure(p); setMaxOnus(p.max_onus ? String(p.max_onus) : ""); }}>Atur</Button>
@@ -61,11 +66,13 @@ export function OltPonTable({ ports, oltId, isManager }: {
       <TableCard
           query={query}
           columns={[
-                    { label: "PON", className: "w-[10%]" }, { label: "Status", className: "w-[12%]" },
-                    { label: "ONU online", className: "w-[18%] text-right" },
-                    { label: "Rata-rata sinyal", className: "w-[14%] text-right" },
-                    { label: "Tx", className: "w-[10%] text-right" }, { label: "Suhu", className: "w-[8%] text-right" },
-                    { label: "Sinkron terakhir", className: "w-[14%] text-right" },
+                    { label: "PON", className: hasTx || hasTemp ? "w-[10%]" : "w-[12%]" },
+                    { label: "Status", className: hasTx || hasTemp ? "w-[12%]" : "w-[16%]" },
+                    { label: "ONU online", className: hasTx || hasTemp ? "w-[18%] text-right" : "w-[24%] text-right" },
+                    { label: "Rata-rata sinyal", className: hasTx || hasTemp ? "w-[14%] text-right" : "w-[18%] text-right" },
+                    ...(hasTx ? [{ label: "Tx", className: "w-[10%] text-right" }] : []),
+                    ...(hasTemp ? [{ label: "Suhu", className: "w-[8%] text-right" }] : []),
+                    { label: "Sinkron terakhir", className: hasTx || hasTemp ? "w-[14%] text-right" : "w-[16%] text-right" },
                     ...(isManager ? [{ label: "Aksi", className: "w-[14%] text-right" }] : [])]}
           card={(p) => (
             <MobileCard key={p.id}>
@@ -78,6 +85,16 @@ export function OltPonTable({ ports, oltId, isManager }: {
                 <span>{p.online_count} online dari {p.onu_count} ONU</span>
                 <span aria-hidden>·</span>
                 <span className="whitespace-nowrap">sinyal {p.avg_rx_dbm === null ? "—" : `${fmt1(p.avg_rx_dbm)} dBm`}</span>
+                {/* Tx/suhu ikut tampil di kartu bila perangkat melaporkannya,
+                    sama seperti kolom desktop; kosong tidak ditulis. */}
+                {p.tx_power_dbm !== null && (<>
+                  <span aria-hidden>·</span>
+                  <span className="whitespace-nowrap">Tx {fmt1(p.tx_power_dbm)} dBm</span>
+                </>)}
+                {p.temperature_c !== null && (<>
+                  <span aria-hidden>·</span>
+                  <span className="whitespace-nowrap">{p.temperature_c.toFixed(0)}°C</span>
+                </>)}
               </p>
               <p className="mt-0.5 font-mono-num text-xs text-faint">sinkron terakhir {fmtDateTime(p.last_sync_at)}</p>
               {actions(p) && <div className="mt-3">{actions(p)}</div>}
@@ -97,8 +114,8 @@ export function OltPonTable({ ports, oltId, isManager }: {
                 <UsageBar used={p.onu_count} capacity={p.capacity} />
               </td>
               <td className="text-right font-mono-num">{p.avg_rx_dbm === null ? "—" : `${fmt1(p.avg_rx_dbm)} dBm`}</td>
-              <td className="text-right font-mono-num">{p.tx_power_dbm === null ? "—" : `${fmt1(p.tx_power_dbm)} dBm`}</td>
-              <td className="text-right font-mono-num">{p.temperature_c === null ? "—" : `${p.temperature_c.toFixed(0)}°C`}</td>
+              {hasTx && <td className="text-right font-mono-num">{p.tx_power_dbm === null ? "—" : `${fmt1(p.tx_power_dbm)} dBm`}</td>}
+              {hasTemp && <td className="text-right font-mono-num">{p.temperature_c === null ? "—" : `${p.temperature_c.toFixed(0)}°C`}</td>}
               <td className="text-right">
                 <span className="block font-mono-num whitespace-nowrap">{fmtDateTime(p.last_sync_at)}</span>
                 <span className="block font-mono-num text-xs whitespace-nowrap text-muted">{fmtAgo(p.last_sync_at)}</span>

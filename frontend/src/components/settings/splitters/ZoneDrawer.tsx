@@ -58,8 +58,8 @@ export function ZoneDrawer({ edit, onClose }: { edit: Zone | null; onClose: () =
       {/* Tahap 3D: satu kolom di bawah sm supaya field lat/long tidak sempit
         di bottom sheet mobile; desktop (viewport >= 640px) tetap 2 kolom. */}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <Field label="Latitude" error={formState.errors.latitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("latitude")} /></Field>
-        <Field label="Longitude" error={formState.errors.longitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("longitude")} /></Field>
+        <Field label="Lintang" error={formState.errors.latitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("latitude")} /></Field>
+        <Field label="Bujur" error={formState.errors.longitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("longitude")} /></Field>
       </div>
     </Drawer>
   );

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { Navigate } from "react-router";
 import * as z from "zod";
-import { PageTitle, fmtDateTime } from "../../components/data";
+import { PageTitle, ROLE_LABEL, fmtDateTime } from "../../components/data";
 import { Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { ConfirmShell, DrawerShell, ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
@@ -18,8 +18,6 @@ export type UserRow = {
   admin_username: string | null; olt_count: number; is_active: boolean;
   must_change_password: boolean; last_login_at: string | null; created_at: string;
 };
-
-const ROLE_LABEL: Record<Role, string> = { superadmin: "Superadmin", admin: "Admin", user: "Pengguna" };
 
 const schema = z.object({
   username: z.string().min(3).max(64).regex(/^[a-zA-Z0-9_.-]+$/, "Hanya huruf, angka, . _ -"),
@@ -139,9 +137,9 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
               {mayPickRole && (
                 <Field label="Peran">
                   <select className={input} {...register("role")}>
-                    <option value="user">User</option>
-                    <option value="admin">Admin</option>
-                    {isSuper && <option value="superadmin">Superadmin</option>}
+                    <option value="user">{ROLE_LABEL.user}</option>
+                    <option value="admin">{ROLE_LABEL.admin}</option>
+                    {isSuper && <option value="superadmin">{ROLE_LABEL.superadmin}</option>}
                   </select>
                 </Field>
               )}
@@ -238,8 +236,11 @@ export function UserManagement() {
   );
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
    * disembunyikan saat empty state tampil supaya tombol yang sama tidak
-   * muncul dua kali; tombol di emptyAction tetap. */
-  const isEmpty = users.isSuccess && rows.length === 0;
+   * muncul dua kali; tombol di emptyAction tetap. Pencarian/filter aktif
+   * bukan keadaan kosong sungguhan: tombol judul tetap tampil dan teks
+   * kosong menyatakan tidak ada yang cocok, bukan "belum ada". */
+  const filtering = term !== "" || role !== "";
+  const isEmpty = users.isSuccess && rows.length === 0 && !filtering;
 
   return (
     <>
@@ -267,17 +268,17 @@ export function UserManagement() {
           className={filterInput}
         >
           <option value="">Semua peran</option>
-          {me.role === "superadmin" && <option value="superadmin">Superadmin</option>}
-          {me.role === "superadmin" && <option value="admin">Admin</option>}
-          <option value="user">User</option>
+          {me.role === "superadmin" && <option value="superadmin">{ROLE_LABEL.superadmin}</option>}
+          {me.role === "superadmin" && <option value="admin">{ROLE_LABEL.admin}</option>}
+          <option value="user">{ROLE_LABEL.user}</option>
         </select>
       </div>
 
       <TableCard
         query={{ ...users, data: rows }}
-        loadingText="Memuat user ..."
-        empty="Belum ada user."
-        emptyAction={addButton}
+        loadingText="Memuat pengguna ..."
+        empty={filtering ? "Tidak ada pengguna yang cocok dengan pencarian." : "Belum ada pengguna."}
+        emptyAction={filtering ? undefined : addButton}
         columns={[
           { label: "Nama pengguna", className: "w-[13%]" }, { label: "Nama", className: "w-[14%]" },
           { label: "Peran", className: "w-[10%]" }, { label: "Admin induk", className: "w-[10%]" },
