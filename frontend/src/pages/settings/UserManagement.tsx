@@ -295,10 +295,10 @@ export function UserManagement() {
         emptyAction={filtering ? undefined : addButton}
         columns={[
           { label: "Nama pengguna", className: "w-[10%]" }, { label: "Nama", className: "w-[10%]" },
-          { label: "Peran", className: "w-[9%]" }, { label: "Admin induk", className: "w-[7%]" },
+          { label: "Peran", className: "w-[9%]" }, { label: "Admin induk", className: "w-[8%]" },
           { label: "OLT", className: "w-[5%] text-right" }, { label: "Aktif", className: "w-[8%] text-center" },
           { label: "Login terakhir", className: "w-[10%] text-right" }, { label: "Dibuat", className: "w-[10%] text-right" },
-          { label: "Aksi", className: "w-[31%] text-right" },
+          { label: "Aksi", className: "w-[30%] text-right" },
         ]}
         card={(u) => (
           <MobileCard key={u.id}>
