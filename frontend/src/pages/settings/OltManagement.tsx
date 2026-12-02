@@ -18,22 +18,22 @@ const inRange = (min: number, max: number) =>
   z.string().refine(
     (v) => /^\d+$/.test(v) && Number(v) >= min && Number(v) <= max, `Angka ${min}-${max}`);
 const schema = z.object({
-  name: z.string().min(1).max(100),
+  name: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
   // Regex saja tidak cukup: "999.1.1.1" lolos regex tapi ditolak backend (IPv4Address).
   host: z.string().refine(
     (v) => /^(\d{1,3}\.){3}\d{1,3}$/.test(v) && v.split(".").every((o) => Number(o) <= 255),
     "Format IPv4 tidak valid"),
-  model: z.string().min(1).max(50),
+  model: z.string().min(1, "Wajib diisi").max(50, "Maksimal 50 karakter"),
   cli_protocol: z.enum(["ssh", "telnet"]),
   cli_port: inRange(1, 65535),
-  cli_username: z.string().min(1).max(100),
-  cli_password: z.string().max(128),
+  cli_username: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
+  cli_password: z.string().max(128, "Maksimal 128 karakter"),
   snmp_port: inRange(1, 65535),
-  snmp_community: z.string().max(128),
-  snmp_community_rw: z.string().max(128),
+  snmp_community: z.string().max(128, "Maksimal 128 karakter"),
+  snmp_community_rw: z.string().max(128, "Maksimal 128 karakter"),
   pon_port_count: inRange(1, 128),
   max_onu_per_port: inRange(1, 256),
-  location: z.string().max(255),
+  location: z.string().max(255, "Maksimal 255 karakter"),
   is_active: z.boolean(),
 });
 type Form = z.infer<typeof schema>;
@@ -143,7 +143,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       <Field label="Nama" error={formState.errors.name?.message}>
         <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
       </Field>
-      <Field label="Lokasi">
+      <Field label="Lokasi" error={formState.errors.location?.message}>
         <input className={input} autoComplete="off" {...register("location")} />
       </Field>
       {edit && (
@@ -154,8 +154,10 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       <Field label="Alamat IP" error={formState.errors.host?.message}>
         <input className={`${input} font-mono-num`} autoComplete="off" {...register("host")} />
       </Field>
+      {/* Enam isian berpasangan dua kolom: Port CLI tidak lagi sendirian
+          separuh lebar dengan sel kosong di sebelahnya. */}
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Tipe OLT">
+        <Field label="Tipe OLT" error={formState.errors.model?.message}>
           <input className={input} autoComplete="off" {...register("model")} />
         </Field>
         <Field label="Jumlah port PON" error={formState.errors.pon_port_count?.message}>
@@ -173,6 +175,9 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         <Field label="Port CLI" error={formState.errors.cli_port?.message}>
           <input className={`${input} font-mono-num`} type="number" min={1} max={65535} {...register("cli_port")} />
         </Field>
+        <Field label="Port SNMP" error={formState.errors.snmp_port?.message}>
+          <input className={`${input} font-mono-num`} type="number" min={1} max={65535} {...register("snmp_port")} />
+        </Field>
       </div>
       {watch("cli_protocol") === "telnet" && (
         <p className="text-xs text-down">
@@ -188,17 +193,13 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         <PasswordInput label="Kata sandi CLI" value={watch("cli_password") ?? ""}
                        onChange={(v) => setValue("cli_password", v, { shouldValidate: true })} />
       </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Port SNMP" error={formState.errors.snmp_port?.message}>
-          <input className={`${input} font-mono-num`} type="number" min={1} max={65535} {...register("snmp_port")} />
-        </Field>
-        <Field label={edit ? "Community SNMP (baca) (kosong = tetap)" : "Community SNMP (baca)"}
-               error={formState.errors.snmp_community?.message}>
-          <PasswordInput label="Community SNMP (baca)" value={watch("snmp_community") ?? ""}
-                         onChange={(v) => setValue("snmp_community", v, { shouldValidate: true })} />
-        </Field>
-      </div>
-      <Field label={edit ? "Community SNMP (tulis) (kosong = tetap)" : "Community SNMP (tulis)"}>
+      <Field label={edit ? "Community SNMP (baca) (kosong = tetap)" : "Community SNMP (baca)"}
+             error={formState.errors.snmp_community?.message}>
+        <PasswordInput label="Community SNMP (baca)" value={watch("snmp_community") ?? ""}
+                       onChange={(v) => setValue("snmp_community", v, { shouldValidate: true })} />
+      </Field>
+      <Field label={edit ? "Community SNMP (tulis) (kosong = tetap)" : "Community SNMP (tulis)"}
+             error={formState.errors.snmp_community_rw?.message}>
         <PasswordInput label="Community SNMP (tulis)" value={watch("snmp_community_rw") ?? ""}
                        onChange={(v) => setValue("snmp_community_rw", v, { shouldValidate: true })} />
       </Field>
@@ -206,8 +207,10 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
           bisa diedit. Akses OLT per user diatur Superadmin di
           Settings > User Management (checklist OLT), satu tempat untuk olt_access. */}
       <div className="mb-3">
-        <p className="mb-1 text-muted">Pemilik utama</p>
-        <p>{edit ? edit.owner_name : me.full_name}</p>
+        {/* Label mengikuti gaya label Field (12px medium muted), bukan
+            teks isi yang lebih besar dari label isian lain. */}
+        <p className="mb-1 text-xs font-medium text-muted">Pemilik utama</p>
+        <p className="text-sm text-ink">{edit ? edit.owner_name : me.full_name}</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={() => test.mutate()} disabled={test.isPending || !watch("snmp_community")}>

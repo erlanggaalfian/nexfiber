@@ -275,7 +275,12 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
               <X size={16} aria-hidden />
             </Dialog.Close>
           </div>
+          {/* noValidate: validasi bawaan browser (tooltip bahasa browser
+              untuk min/max/required) menghalangi pesan galat aplikasi
+              berbahasa Indonesia di bawah isian; semua form di shell ini
+              memvalidasi sendiri (zod/manual) dan menampilkan galatnya. */}
           <form
+            noValidate
             onSubmit={(e) => { e.preventDefault(); onSubmit?.(); }}
             className="flex min-h-0 flex-1 flex-col"
           >

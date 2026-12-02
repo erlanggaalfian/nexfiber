@@ -16,16 +16,16 @@ const RATIOS = ["1:2", "1:4", "1:8", "1:16", "1:32", "1:64"] as const;
 const TYPES = [["odc", "ODC"], ["odp", "ODP"]] as const;
 
 const splitterSchema = z.object({
-  name: z.string().min(1, "Wajib diisi").max(100),
+  name: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
   type: z.enum(["odc", "odp"]),
   ratio: z.enum(RATIOS),
   zone_id: z.string().min(1, "Pilih zona"),
   parent_id: z.string(),
-  code: z.string().max(50),
-  location: z.string().max(255),
+  code: z.string().max(50, "Maksimal 50 karakter"),
+  location: z.string().max(255, "Maksimal 255 karakter"),
   latitude: coord(-90, 90),
   longitude: coord(-180, 180),
-  notes: z.string().max(500),
+  notes: z.string().max(500, "Maksimal 500 karakter"),
 });
 type SplitterForm = z.infer<typeof splitterSchema>;
 
@@ -102,7 +102,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
       <Field label="Nama" error={formState.errors.name?.message}>
         <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
       </Field>
-      <Field label="ID eksternal"><input className={input} autoComplete="off" {...register("code")} /></Field>
+      <Field label="ID eksternal" error={formState.errors.code?.message}><input className={input} autoComplete="off" {...register("code")} /></Field>
       {/* Tahap 3D: satu kolom di bawah sm supaya field tidak sempit di bottom
         sheet mobile; desktop (viewport >= 640px) tetap 2 kolom. */}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -111,7 +111,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
             {TYPES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
           </select>
         </Field>
-        <Field label="Ratio">
+        <Field label="Rasio">
           <select className={`${input} font-mono-num`} {...register("ratio")}>
             {RATIOS.map((r) => <option key={r} value={r}>{r}</option>)}
           </select>
@@ -132,12 +132,12 @@ export function SplitterDrawer({ edit, zones, onClose }: {
           {parents.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
       </Field>
-      <Field label="Lokasi"><input className={input} autoComplete="off" {...register("location")} /></Field>
+      <Field label="Lokasi" error={formState.errors.location?.message}><input className={input} autoComplete="off" {...register("location")} /></Field>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <Field label="Lintang" error={formState.errors.latitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("latitude")} /></Field>
         <Field label="Bujur" error={formState.errors.longitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("longitude")} /></Field>
       </div>
-      <Field label="Catatan"><input className={input} {...register("notes")} /></Field>
+      <Field label="Catatan" error={formState.errors.notes?.message}><input className={input} {...register("notes")} /></Field>
 
       {edit && (
         <div className="mt-2">
@@ -147,6 +147,9 @@ export function SplitterDrawer({ edit, zones, onClose }: {
           ) : detail.data?.onus.length ? (
             <div className="overflow-x-auto">
               <table className="tbl">
+                <thead>
+                  <tr><th scope="col" className="text-right">Port</th><th scope="col">Serial</th><th scope="col">Nama pelanggan</th></tr>
+                </thead>
                 <tbody>
                   {detail.data.onus.map((o) => (
                     <tr key={o.id}>

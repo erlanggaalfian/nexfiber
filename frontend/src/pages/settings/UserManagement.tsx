@@ -20,9 +20,9 @@ export type UserRow = {
 };
 
 const schema = z.object({
-  username: z.string().min(3).max(64).regex(/^[a-zA-Z0-9_.-]+$/, "Hanya huruf, angka, . _ -"),
-  full_name: z.string().min(1).max(255),
-  password: z.string().max(128).refine((v) => v === "" || v.length >= 12, "Minimal 12 karakter"),
+  username: z.string().min(3, "Minimal 3 karakter").max(64, "Maksimal 64 karakter").regex(/^[a-zA-Z0-9_.-]+$/, "Hanya huruf, angka, . _ -"),
+  full_name: z.string().min(1, "Wajib diisi").max(255, "Maksimal 255 karakter"),
+  password: z.string().max(128, "Maksimal 128 karakter").refine((v) => v === "" || v.length >= 12, "Minimal 12 karakter"),
   role: z.enum(["superadmin", "admin", "user"]),
   admin_id: z.string(),
 });
@@ -44,7 +44,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
     queryFn: () => api<UserRow[]>("/api/users?role=admin"),
     enabled: isSuper,
   });
-  const { register, handleSubmit, watch, setValue, formState } = useForm<Form>({
+  const { register, handleSubmit, watch, setValue, setError, formState } = useForm<Form>({
     resolver: zodResolver(schema),
     defaultValues: {
       username: edit?.username ?? "",
@@ -115,7 +115,15 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
       dirty={formState.isDirty || picked !== null}
       disabled={edit ? !(formState.isDirty || picked !== null) : false}
       onClose={onClose}
-      onSubmit={() => void handleSubmit((f) => save.mutate(f))()}
+      onSubmit={() => void handleSubmit((f) => {
+        // Syarat yang tidak diketahui skema: kata sandi wajib saat buat
+        // (kosong hanya sah saat ubah), Admin induk wajib untuk peran
+        // Pengguna yang dibuat Superadmin. Tanpa ini keduanya lolos ke
+        // backend dan galatnya tampil sebagai pesan umum.
+        if (!edit && !f.password) { setError("password", { message: "Wajib diisi" }); return; }
+        if (isSuper && f.role === "user" && !f.admin_id) { setError("admin_id", { message: "Pilih Admin induk" }); return; }
+        save.mutate(f);
+      })()}
       busy={save.isPending}
       error={save.isError ? save.error.message : undefined}
     >
@@ -144,8 +152,8 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
                 </Field>
               )}
               {isSuper && role === "user" && (
-                <Field label="Admin induk">
-                  <select className={input} required {...register("admin_id")}>
+                <Field label="Admin induk" error={formState.errors.admin_id?.message}>
+                  <select className={input} {...register("admin_id")}>
                     <option value="">Pilih Admin</option>
                     {(admins.data ?? []).map((a) => (
                       <option key={a.id} value={a.id}>{a.username}</option>
@@ -168,6 +176,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
                         >
                           <input
                             type="checkbox"
+                            className="size-4 shrink-0 accent-brand"
                             checked={oltIds.includes(o.id)}
                             onChange={() => toggleOlt(o.id)}
                           />
@@ -178,7 +187,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
                     </div>
                   )}
                   <span className="mt-1 block text-xs text-muted">
-                    OLT milik user ini tetap bisa dikelola walau tidak dicentang.
+                    OLT milik pengguna ini tetap bisa dikelola walau tidak dicentang.
                   </span>
                 </Field>
               )}

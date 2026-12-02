@@ -24,10 +24,10 @@ const label = (pairs: readonly (readonly [string, string])[], v: string) =>
 
 const schema = z.object({
   pon_type: z.enum(["gpon", "epon", "xgpon", "xgspon"]),
-  name: z.string().min(1, "Wajib diisi").max(100),
-  eth_ports: z.coerce.number().int().min(0).max(32),
-  wifi_ssids: z.coerce.number().int().min(0).max(32),
-  voip_ports: z.coerce.number().int().min(0).max(32),
+  name: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
+  eth_ports: z.coerce.number("Harus berupa angka").int("Harus bilangan bulat").min(0, "Minimal 0").max(32, "Maksimal 32"),
+  wifi_ssids: z.coerce.number("Harus berupa angka").int("Harus bilangan bulat").min(0, "Minimal 0").max(32, "Maksimal 32"),
+  voip_ports: z.coerce.number("Harus berupa angka").int("Harus bilangan bulat").min(0, "Minimal 0").max(32, "Maksimal 32"),
   catv: z.boolean(),
   capability: z.enum(["bridging", "bridging_routing"]),
   allow_custom_profiles: z.boolean(),
@@ -77,10 +77,10 @@ function OnuTypeDrawer({ edit, onClose }: { edit: OnuType | null; onClose: () =>
       <Field label="Nama tipe ONU (sama dengan nama di OLT)" error={formState.errors.name?.message}>
         <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
       </Field>
-      <div className="grid grid-cols-3 gap-2 max-md:grid-cols-1">
-        <Field label="Port Ethernet"><input className={`${input} font-mono-num`} type="number" min={0} {...register("eth_ports")} /></Field>
-        <Field label="SSID WiFi"><input className={`${input} font-mono-num`} type="number" min={0} {...register("wifi_ssids")} /></Field>
-        <Field label="Port VoIP"><input className={`${input} font-mono-num`} type="number" min={0} {...register("voip_ports")} /></Field>
+      <div className="grid grid-cols-3 gap-3 max-md:grid-cols-1">
+        <Field label="Port Ethernet" error={formState.errors.eth_ports?.message}><input className={`${input} font-mono-num`} type="number" min={0} max={32} {...register("eth_ports")} /></Field>
+        <Field label="SSID WiFi" error={formState.errors.wifi_ssids?.message}><input className={`${input} font-mono-num`} type="number" min={0} max={32} {...register("wifi_ssids")} /></Field>
+        <Field label="Port VoIP" error={formState.errors.voip_ports?.message}><input className={`${input} font-mono-num`} type="number" min={0} max={32} {...register("voip_ports")} /></Field>
       </div>
       <Field label="Kemampuan">
         <select className={input} {...register("capability")}>

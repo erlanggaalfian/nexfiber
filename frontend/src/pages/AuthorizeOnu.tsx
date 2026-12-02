@@ -50,13 +50,13 @@ const schema = z.object({
   vlan_id: z.string().min(1, "Pilih VLAN"),
   onu_mode: z.enum(["routing", "bridging"]),
   wan_mode: z.enum(["webpage", "dhcp", "static", "pppoe"]),
-  pppoe_username: z.string().max(100),
-  pppoe_password: z.string().max(100),
-  customer_name: z.string().min(1, "Wajib diisi").max(255),
-  customer_id: z.string().min(1, "Wajib diisi").max(50),
-  contact: z.string().max(100),
-  address: z.string().max(500),
-  external_id: z.string().max(50),
+  pppoe_username: z.string().max(100, "Maksimal 100 karakter"),
+  pppoe_password: z.string().max(100, "Maksimal 100 karakter"),
+  customer_name: z.string().min(1, "Wajib diisi").max(255, "Maksimal 255 karakter"),
+  customer_id: z.string().min(1, "Wajib diisi").max(50, "Maksimal 50 karakter"),
+  contact: z.string().max(100, "Maksimal 100 karakter"),
+  address: z.string().max(500, "Maksimal 500 karakter"),
+  external_id: z.string().max(50, "Maksimal 50 karakter"),
   zone_id: z.string(),
   splitter_id: z.string(),
   splitter_port: z.string().refine((v) => v === "" || (/^\d+$/.test(v) && Number(v) >= 1), {
@@ -324,7 +324,9 @@ export function AuthorizeOnu() {
         </p>
       )}
 
-      <form onSubmit={handleSubmit((f) => authorize.mutate(f))}>
+      {/* noValidate: galat zod berbahasa Indonesia di bawah isian yang
+          tampil, bukan tooltip validasi bawaan browser. */}
+      <form noValidate onSubmit={handleSubmit((f) => authorize.mutate(f))}>
         {/* Dua kolom desktop: empat bagian form di kiri, kartu Ringkasan
             lengket di kanan berisi tombol Simpan dan authorize + Batal.
             Mobile satu kolom, Ringkasan menumpuk di bawah form. Semua field,

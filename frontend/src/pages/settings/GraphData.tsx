@@ -445,6 +445,15 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
     setDeleted(null);
   };
 
+  // Rentang tidak sah dicegah di klien dengan kalimat yang sama seperti
+  // backend: sebelumnya Pratinjau tetap aktif dan galat baru muncul
+  // sesudah permintaan terkirim.
+  const dateError = form.date_from && form.date_to && form.date_from > form.date_to
+    ? "Tanggal awal tidak boleh setelah tanggal akhir."
+    : form.date_to && form.date_to > todayWib()
+      ? "Tanggal akhir tidak boleh di masa depan."
+      : "";
+
   const changeRetention = (days: number) => {
     // Mempersingkat = data lama ikut terhapus: retensi baru > 0 dan lebih
     // ketat dari yang berjalan (termasuk dari nonaktif ke jumlah hari).
@@ -467,7 +476,9 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
       </dl>
       {(stat?.rows ?? 0) === 0 && <p className="mb-5 text-sm text-muted">Belum ada data histori.</p>}
 
-      <div className="mb-6 rounded-sm bg-sunken p-3">
+      {/* Label Field membawa mb-3 sendiri; di dalam kotak ini margin itu
+          membuat bantalan bawah lebih tebal dari atasnya. */}
+      <div className="mb-6 rounded-sm bg-sunken p-3 [&_label]:mb-0">
         <Field label="Retensi auto-delete">
           <select
             aria-label={`Retensi ${meta.title}`}
@@ -499,7 +510,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
           <Field label="OLT (opsional)">
             <select aria-label={`OLT ${meta.title}`} className={input} value={form.olt_id}
                     onChange={(e) => change("olt_id", e.target.value)}>
-              <option value="">Semua OLT dalam scope</option>
+              <option value="">Semua OLT dalam cakupan</option>
               {olts.map((olt) => <option key={olt.id} value={olt.id}>{olt.name}</option>)}
             </select>
           </Field>
@@ -522,13 +533,16 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
           </div>
         )}
       </div>
+      {dateError && <p role="alert" className="mt-2 text-xs text-down">{dateError}</p>}
       <div className="mt-3 flex min-h-8 flex-wrap items-center justify-between gap-3">
         <p aria-live="polite" className="text-sm text-muted">
-          {preview && `${number.format(preview.total)} baris ditemukan`}
+          {preview && `${number.format(preview.total)} baris ditemukan.`}
           {deleted && `${number.format(deleted.total)} baris dihapus.`}
+          {!preview && !deleted && (!form.date_from || !form.date_to) && "Isi kedua tanggal untuk pratinjau."}
         </p>
         <div className="flex gap-2">
-          <Button size="sm" disabled={!form.date_from || !form.date_to || previewDelete.isPending}
+          <Button size="sm" variant="primary" busy={previewDelete.isPending}
+                  disabled={!form.date_from || !form.date_to || !!dateError || previewDelete.isPending}
                   onClick={() => previewDelete.mutate()}>Pratinjau</Button>
           {preview && preview.total > 0 && (
             <Button size="sm" variant="danger" onClick={() => setConfirm(true)}>Hapus</Button>
@@ -631,14 +645,14 @@ export function GraphData() {
       </div>
       {tab === "grafik" ? (
         olts.isPending ? (
-          <Skeleton text="Memuat data graph…" rows={6} />
+          <Skeleton text="Memuat data grafik ..." rows={6} />
         ) : olts.isError ? (
           <ErrorState message={olts.error.message} onRetry={() => olts.refetch()} />
         ) : (
           <GraphCharts olts={olts.data ?? []} />
         )
       ) : stats.isPending || retention.isPending || olts.isPending ? (
-        <Skeleton text="Memuat data graph…" rows={6} />
+        <Skeleton text="Memuat data grafik ..." rows={6} />
       ) : failed || !retention.data ? (
         <ErrorState message={failed?.message ?? "Gagal memuat"} onRetry={() => {
           stats.refetch(); retention.refetch(); olts.refetch();

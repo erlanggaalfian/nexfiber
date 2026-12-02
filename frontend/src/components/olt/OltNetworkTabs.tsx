@@ -18,6 +18,17 @@ import { useToast } from "../ui/Toast";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : "Gagal menyimpan");
 
+/** Validasi klien drawer jaringan: bentuk IPv4 dan CIDR dicek di sini
+ *  supaya galat tampil di bawah isian dengan kalimat Indonesia, bukan
+ *  sebagai pesan umum sesudah permintaan terkirim. Backend tetap
+ *  penegak terakhir (mis. CIDR tumpang tindih). */
+const ipv4Valid = (v: string) =>
+  /^(\d{1,3}\.){3}\d{1,3}$/.test(v) && v.split(".").every((o) => Number(o) <= 255);
+const cidrValid = (v: string) => {
+  const [ip, prefix] = v.split("/");
+  return ipv4Valid(ip ?? "") && /^\d+$/.test(prefix ?? "") && Number(prefix) <= 32;
+};
+
 function TabShell({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
   return (
     <Card>
@@ -62,16 +73,25 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
   const [del, setDel] = useState<IpPool | null>(null);
   const [form, setForm] = useState<PoolForm>({ name: "", cidr: "", kind: "wan", gateway: "", note: "" });
   const [initial, setInitial] = useState<PoolForm>(form);
+  const [tried, setTried] = useState(false);
   const open = (p: IpPool | null) => {
-    setEdit(p); setAdding(p === null);
+    setEdit(p); setAdding(p === null); setTried(false);
     const f = p ? { name: p.name, cidr: p.cidr, kind: p.kind, gateway: p.gateway ?? "", note: p.note ?? "" }
               : { name: "", cidr: "", kind: "wan" as const, gateway: "", note: "" };
     setForm(f); setInitial(f);
   };
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
-  const submit = () => save.mutate(
-    { id: edit?.id, body: { ...form, olt_id: oltId, gateway: form.gateway || null, note: form.note || null } },
-    { onSuccess: () => { setEdit(null); setAdding(false); } });
+  const errors = {
+    name: !form.name.trim() ? "Wajib diisi" : "",
+    cidr: !form.cidr.trim() ? "Wajib diisi" : !cidrValid(form.cidr.trim()) ? "Format CIDR tidak valid, contoh 172.29.64.0/22" : "",
+    gateway: form.gateway.trim() && !ipv4Valid(form.gateway.trim()) ? "Format IPv4 tidak valid" : "",
+  };
+  const submit = () => {
+    if (errors.name || errors.cidr || errors.gateway) { setTried(true); return; }
+    save.mutate(
+      { id: edit?.id, body: { ...form, olt_id: oltId, gateway: form.gateway || null, note: form.note || null } },
+      { onSuccess: () => { setEdit(null); setAdding(false); } });
+  };
   return (
     <TabShell title="Pool IP ONU" action={<Button variant="fiber" onClick={() => open(null)}>Tambah pool</Button>}>
       {q.isPending ? <Skeleton rows={3} text="Memuat pool IP ..." />
@@ -129,14 +149,14 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
         <Drawer title={edit ? "Ubah pool IP" : "Tambah pool IP"} onClose={() => { setEdit(null); setAdding(false); }}
                 onSubmit={submit} busy={save.isPending} dirty={dirty} disabled={edit ? !dirty : false}
                 error={save.isError ? errText(save.error) : undefined}>
-          <Field label="Nama pool"><input className={input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-          <Field label="Rentang CIDR"><input className={`${input} font-mono-num`} placeholder="172.29.64.0/22" value={form.cidr} onChange={(e) => setForm({ ...form, cidr: e.target.value })} /></Field>
+          <Field label="Nama pool" error={tried ? errors.name || undefined : undefined}><input className={input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+          <Field label="Rentang CIDR" error={tried ? errors.cidr || undefined : undefined}><input className={`${input} font-mono-num`} placeholder="172.29.64.0/22" value={form.cidr} onChange={(e) => setForm({ ...form, cidr: e.target.value })} /></Field>
           <Field label="Jenis">
             <select className={input} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as PoolForm["kind"] })}>
               <option value="wan">WAN</option><option value="management">Manajemen</option>
             </select>
           </Field>
-          <Field label="Gateway (opsional)"><input className={`${input} font-mono-num`} value={form.gateway} onChange={(e) => setForm({ ...form, gateway: e.target.value })} /></Field>
+          <Field label="Gateway (opsional)" error={tried ? errors.gateway || undefined : undefined}><input className={`${input} font-mono-num`} value={form.gateway} onChange={(e) => setForm({ ...form, gateway: e.target.value })} /></Field>
           <Field label="Catatan (opsional)"><input className={input} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></Field>
         </Drawer>
       )}
@@ -161,16 +181,24 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
   const [del, setDel] = useState<RemoteAcl | null>(null);
   const [form, setForm] = useState<AclForm>({ name: "", cidr: "", purpose: "wan", note: "" });
   const [initial, setInitial] = useState<AclForm>(form);
+  const [tried, setTried] = useState(false);
   const open = (a: RemoteAcl | null) => {
-    setEdit(a); setAdding(a === null);
+    setEdit(a); setAdding(a === null); setTried(false);
     const f = a ? { name: a.name, cidr: a.cidr, purpose: a.purpose, note: a.note ?? "" }
               : { name: "", cidr: "", purpose: "wan" as const, note: "" };
     setForm(f); setInitial(f);
   };
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
-  const submit = () => save.mutate(
-    { id: edit?.id, body: { ...form, olt_id: oltId, note: form.note || null } },
-    { onSuccess: () => { setEdit(null); setAdding(false); } });
+  const errors = {
+    name: !form.name.trim() ? "Wajib diisi" : "",
+    cidr: !form.cidr.trim() ? "Wajib diisi" : !cidrValid(form.cidr.trim()) ? "Format CIDR tidak valid, contoh 172.16.152.0/24" : "",
+  };
+  const submit = () => {
+    if (errors.name || errors.cidr) { setTried(true); return; }
+    save.mutate(
+      { id: edit?.id, body: { ...form, olt_id: oltId, note: form.note || null } },
+      { onSuccess: () => { setEdit(null); setAdding(false); } });
+  };
   return (
     <TabShell title="ACL Remote" action={<Button variant="fiber" onClick={() => open(null)}>Tambah ACL</Button>}>
       <p className="mb-4 text-sm text-muted">Daftar jaringan yang diizinkan akses remote. Penerapan ke perangkat menunggu verifikasi perintah CLI; daftar ini menjadi acuan pilihan pada popup WAN.</p>
@@ -219,8 +247,8 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
         <Drawer title={edit ? "Ubah ACL" : "Tambah ACL"} onClose={() => { setEdit(null); setAdding(false); }}
                 onSubmit={submit} busy={save.isPending} dirty={dirty} disabled={edit ? !dirty : false}
                 error={save.isError ? errText(save.error) : undefined}>
-          <Field label="Nama ACL"><input className={input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-          <Field label="Jaringan CIDR"><input className={`${input} font-mono-num`} placeholder="172.16.152.0/24" value={form.cidr} onChange={(e) => setForm({ ...form, cidr: e.target.value })} /></Field>
+          <Field label="Nama ACL" error={tried ? errors.name || undefined : undefined}><input className={input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+          <Field label="Jaringan CIDR" error={tried ? errors.cidr || undefined : undefined}><input className={`${input} font-mono-num`} placeholder="172.16.152.0/24" value={form.cidr} onChange={(e) => setForm({ ...form, cidr: e.target.value })} /></Field>
           <Field label="Untuk">
             <select className={input} value={form.purpose} onChange={(e) => setForm({ ...form, purpose: e.target.value as AclForm["purpose"] })}>
               <option value="wan">Akses remote WAN</option><option value="management">Manajemen</option>
@@ -251,8 +279,9 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
   const [del, setDel] = useState<VoipProfile | null>(null);
   const [form, setForm] = useState<VoipForm>({ name: "", sip_server: "", sip_port: 5060, codecs: ["G.711"], is_default: false });
   const [initial, setInitial] = useState<VoipForm>(form);
+  const [tried, setTried] = useState(false);
   const open = (v: VoipProfile | null) => {
-    setEdit(v); setAdding(v === null);
+    setEdit(v); setAdding(v === null); setTried(false);
     const f = v ? { name: v.name, sip_server: v.sip_server, sip_port: v.sip_port, codecs: [...v.codecs], is_default: v.is_default }
               : { name: "", sip_server: "", sip_port: 5060, codecs: ["G.711"], is_default: false };
     setForm(f); setInitial(f);
@@ -260,9 +289,18 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
   const toggleCodec = (c: string) =>
     setForm({ ...form, codecs: form.codecs.includes(c) ? form.codecs.filter((x) => x !== c) : [...form.codecs, c] });
-  const submit = () => save.mutate(
-    { id: edit?.id, body: { ...form, olt_id: oltId } },
-    { onSuccess: () => { setEdit(null); setAdding(false); } });
+  const errors = {
+    name: !form.name.trim() ? "Wajib diisi" : "",
+    sip_server: !form.sip_server.trim() ? "Wajib diisi" : "",
+    sip_port: !Number.isInteger(form.sip_port) || form.sip_port < 1 || form.sip_port > 65535 ? "Port harus 1 sampai 65535" : "",
+    codecs: form.codecs.length === 0 ? "Pilih minimal satu codec" : "",
+  };
+  const submit = () => {
+    if (errors.name || errors.sip_server || errors.sip_port || errors.codecs) { setTried(true); return; }
+    save.mutate(
+      { id: edit?.id, body: { ...form, olt_id: oltId } },
+      { onSuccess: () => { setEdit(null); setAdding(false); } });
+  };
   return (
     <TabShell title="Profil VoIP" action={<Button variant="fiber" onClick={() => open(null)}>Tambah profil VoIP</Button>}>
       <p className="mb-4 text-sm text-muted">Master server SIP untuk layanan suara. Pengaktifan VoIP per ONU tetap lewat aksi VoIP di Detail ONU.</p>
@@ -311,12 +349,12 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
         )}
       {(adding || edit) && (
         <Drawer title={edit ? "Ubah profil VoIP" : "Tambah profil VoIP"} onClose={() => { setEdit(null); setAdding(false); }}
-                onSubmit={submit} busy={save.isPending} dirty={dirty} disabled={edit ? !dirty : form.codecs.length === 0}
+                onSubmit={submit} busy={save.isPending} dirty={dirty} disabled={edit ? !dirty : false}
                 error={save.isError ? errText(save.error) : undefined}>
-          <Field label="Nama profil"><input className={input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-          <Field label="Server SIP"><input className={`${input} font-mono-num`} value={form.sip_server} onChange={(e) => setForm({ ...form, sip_server: e.target.value })} /></Field>
-          <Field label="Port SIP"><input className={`${input} font-mono-num`} type="number" min={1} max={65535} value={form.sip_port} onChange={(e) => setForm({ ...form, sip_port: Number(e.target.value) })} /></Field>
-          <Field label="Codec">
+          <Field label="Nama profil" error={tried ? errors.name || undefined : undefined}><input className={input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+          <Field label="Server SIP" error={tried ? errors.sip_server || undefined : undefined}><input className={`${input} font-mono-num`} value={form.sip_server} onChange={(e) => setForm({ ...form, sip_server: e.target.value })} /></Field>
+          <Field label="Port SIP" error={tried ? errors.sip_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" min={1} max={65535} value={form.sip_port} onChange={(e) => setForm({ ...form, sip_port: Number(e.target.value) })} /></Field>
+          <Field label="Codec" error={tried ? errors.codecs || undefined : undefined}>
             <div className="flex flex-wrap gap-4 py-1">
               {CODECS.map((c) => (
                 <label key={c} className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
@@ -430,6 +468,7 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
   const toast = useToast();
   const q = useQuery({ queryKey: ["olt-settings", oltId], queryFn: () => api<OltSettings>(`/api/olts/${oltId}/settings`) });
   const [form, setForm] = useState<Record<string, string>>({});
+  const [tried, setTried] = useState(false);
   const save = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
       api<OltSettings>(`/api/olts/${oltId}/settings`, { method: "PATCH", json: body }),
@@ -480,7 +519,35 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
     }
     return v !== fb;
   });
+  // Isian angka/nama yang dikosongkan tidak boleh diam-diam dilewati
+  // body (Simpan tampak berhasil padahal nilai lama bertahan): galat
+  // tampil di bawah isian dan pengiriman berhenti.
+  const portError = (v: string) =>
+    !/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 65535 ? "Port harus 1 sampai 65535" : "";
+  const numError = (v: string) => (v.trim() === "" || !Number.isFinite(Number(v)) ? "Harus berupa angka" : "");
+  // Rentang yang sama dengan skema backend (-40 s.d. 10 dBm), dan ambang
+  // kritis harus di bawah ambang peringatan (lebih negatif): tanpa cek
+  // silang ini pasangan terbalik tersimpan dan peringatan tidak pernah
+  // mendahului kritis.
+  const dbmError = (v: string) =>
+    numError(v) || (Number(v) < -40 || Number(v) > 10 ? "Harus -40 sampai 10 dBm" : "");
+  const errors = {
+    name: !val("name", d.name).trim() ? "Wajib diisi" : "",
+    host: !ipv4Valid(val("host", d.host).trim()) ? "Format IPv4 tidak valid" : "",
+    cli_port: portError(val("cli_port", String(d.cli_port))),
+    snmp_port: portError(val("snmp_port", String(d.snmp_port))),
+    signal_warn_dbm: dbmError(val("signal_warn_dbm", String(d.signal_warn_dbm))),
+    signal_critical_dbm: dbmError(val("signal_critical_dbm", String(d.signal_critical_dbm)))
+      || (Number(val("signal_critical_dbm", String(d.signal_critical_dbm))) >= Number(val("signal_warn_dbm", String(d.signal_warn_dbm)))
+        ? "Ambang kritis harus di bawah ambang peringatan" : ""),
+    reject_below_dbm: val("reject_below_dbm", d.reject_below_dbm === null ? "" : String(d.reject_below_dbm)).trim() === ""
+      ? "" : dbmError(val("reject_below_dbm", "")),
+    max_onu_per_port: !/^\d+$/.test(val("max_onu_per_port", String(d.max_onu_per_port)))
+      || Number(val("max_onu_per_port", String(d.max_onu_per_port))) < 1
+      || Number(val("max_onu_per_port", String(d.max_onu_per_port))) > 256 ? "Harus 1 sampai 256" : "",
+  };
   const submit = () => {
+    if (Object.values(errors).some(Boolean)) { setTried(true); return; }
     const body: Record<string, unknown> = {};
     const textKeys = ["name", "host", "cli_username", "cli_password", "snmp_community"];
     for (const k of textKeys) if (form[k]) body[k] = form[k];
@@ -504,21 +571,21 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
     <Drawer title="Ubah pengaturan OLT" onClose={onClose} onSubmit={submit}
             busy={save.isPending} dirty={dirty} disabled={!dirty}
             error={save.isError ? errText(save.error) : undefined}>
-      <Field label="Nama OLT"><input className={input} value={val("name", d.name)} onChange={set("name")} /></Field>
-      <Field label="Alamat manajemen"><input className={`${input} font-mono-num`} value={val("host", d.host)} onChange={set("host")} /></Field>
+      <Field label="Nama OLT" error={tried ? errors.name || undefined : undefined}><input className={input} value={val("name", d.name)} onChange={set("name")} /></Field>
+      <Field label="Alamat manajemen" error={tried ? errors.host || undefined : undefined}><input className={`${input} font-mono-num`} value={val("host", d.host)} onChange={set("host")} /></Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Port CLI"><input className={`${input} font-mono-num`} type="number" value={val("cli_port", String(d.cli_port))} onChange={set("cli_port")} /></Field>
-        <Field label="Port SNMP"><input className={`${input} font-mono-num`} type="number" value={val("snmp_port", String(d.snmp_port))} onChange={set("snmp_port")} /></Field>
+        <Field label="Port CLI" error={tried ? errors.cli_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" value={val("cli_port", String(d.cli_port))} onChange={set("cli_port")} /></Field>
+        <Field label="Port SNMP" error={tried ? errors.snmp_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" value={val("snmp_port", String(d.snmp_port))} onChange={set("snmp_port")} /></Field>
       </div>
       <Field label="Nama pengguna CLI baru (kosongkan bila tidak berubah)"><input className={input} autoComplete="off" value={val("cli_username", "")} onChange={set("cli_username")} placeholder="Tersimpan, tidak ditampilkan" /></Field>
       <Field label="Kata sandi CLI baru (kosongkan bila tidak berubah)"><input className={input} type="password" autoComplete="new-password" value={val("cli_password", "")} onChange={set("cli_password")} placeholder="Tersimpan terenkripsi" /></Field>
       <Field label="Community SNMP baru (kosongkan bila tidak berubah)"><input className={input} type="password" autoComplete="new-password" value={val("snmp_community", "")} onChange={set("snmp_community")} placeholder="Tersimpan terenkripsi" /></Field>
       <Field label="Catatan koneksi"><input className={input} value={val("connection_note", d.connection_note ?? "")} onChange={set("connection_note")} placeholder="VPN tunnel, route, dan sebagainya" /></Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Ambang sinyal peringatan (dBm)"><input className={`${input} font-mono-num`} type="number" step="0.1" value={val("signal_warn_dbm", String(d.signal_warn_dbm))} onChange={set("signal_warn_dbm")} /></Field>
-        <Field label="Ambang sinyal kritis (dBm)"><input className={`${input} font-mono-num`} type="number" step="0.1" value={val("signal_critical_dbm", String(d.signal_critical_dbm))} onChange={set("signal_critical_dbm")} /></Field>
-        <Field label="Tolak otorisasi di bawah (dBm)"><input className={`${input} font-mono-num`} type="number" step="0.1" placeholder="Kosong = tanpa batas" value={val("reject_below_dbm", d.reject_below_dbm === null ? "" : String(d.reject_below_dbm))} onChange={set("reject_below_dbm")} /></Field>
-        <Field label="Maks ONU per port"><input className={`${input} font-mono-num`} type="number" min={1} max={256} value={val("max_onu_per_port", String(d.max_onu_per_port))} onChange={set("max_onu_per_port")} /></Field>
+        <Field label="Ambang sinyal peringatan (dBm)" error={tried ? errors.signal_warn_dbm || undefined : undefined}><input className={`${input} font-mono-num`} type="number" step="0.1" value={val("signal_warn_dbm", String(d.signal_warn_dbm))} onChange={set("signal_warn_dbm")} /></Field>
+        <Field label="Ambang sinyal kritis (dBm)" error={tried ? errors.signal_critical_dbm || undefined : undefined}><input className={`${input} font-mono-num`} type="number" step="0.1" value={val("signal_critical_dbm", String(d.signal_critical_dbm))} onChange={set("signal_critical_dbm")} /></Field>
+        <Field label="Tolak otorisasi di bawah (dBm)" error={tried ? errors.reject_below_dbm || undefined : undefined}><input className={`${input} font-mono-num`} type="number" step="0.1" placeholder="Kosong = tanpa batas" value={val("reject_below_dbm", d.reject_below_dbm === null ? "" : String(d.reject_below_dbm))} onChange={set("reject_below_dbm")} /></Field>
+        <Field label="Maks ONU per port" error={tried ? errors.max_onu_per_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" min={1} max={256} value={val("max_onu_per_port", String(d.max_onu_per_port))} onChange={set("max_onu_per_port")} /></Field>
       </div>
       <Field label="Server NTP (pisah koma)"><input className={`${input} font-mono-num`} value={val("ntp_servers", d.ntp_servers.join(", "))} onChange={set("ntp_servers")} /></Field>
       <CheckField label="Modul IPTV aktif">

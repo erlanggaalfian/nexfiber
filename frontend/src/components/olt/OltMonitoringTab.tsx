@@ -23,8 +23,12 @@ function Metric({ label, value, fill, note }: { label: string; value: string; fi
       {/* Nilai panjang (uptime "211 hari 20 jam") memakai ukuran lebih
           kecil supaya tidak membungkus kata per kata di kartu mobile. */}
       <p className={`mt-2 font-mono-num font-semibold text-ink ${value.length > 10 ? "text-2xl leading-snug" : "text-metric"}`}>{value}</p>
-      {fill !== undefined ? (
+      {fill !== undefined && fill !== null ? (
         <Bar pct={width} tone={tone} className="mt-3 w-full" />
+      ) : fill === null ? (
+        // Tanpa bacaan bar kosong terbaca sebagai 0 persen; keadaan
+        // jujurnya catatan seperti kartu Suhu dan Uptime.
+        <p className="mt-3 text-xs text-muted">belum terbaca pada sinkron terakhir</p>
       ) : note ? (
         <p className="mt-3 text-xs text-muted">{note}</p>
       ) : null}

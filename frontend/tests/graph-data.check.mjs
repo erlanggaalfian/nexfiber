@@ -26,6 +26,6 @@ check("retensi dan alur pratinjau-konfirmasi-hapus terhubung API", () => {
 check("tanggal dibatasi hari WIB dan OLT opsional", () => {
   assert.match(page, /timeZone: "Asia\/Jakarta"/);
   assert.match(page, /max={todayWib\(\)}/);
-  assert.match(page, /Semua OLT dalam scope/);
+  assert.match(page, /Semua OLT dalam cakupan/);
 });
 console.log(`\n${passed} pemeriksaan Graph Data lulus`);

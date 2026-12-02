@@ -102,6 +102,13 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
               <p className="mt-1 font-mono-num text-xs text-muted">
                 Port {c.port_count ?? "—"} · CPU {pct(c.cpu_pct)} · RAM {pct(c.ram_pct)}
               </p>
+              {/* Versi HW/SW kolom desktop tidak boleh hilang di mobile:
+                  kartu mobile satu-satunya permukaan kartu di layar kecil. */}
+              {(c.hardware_version || c.software_version) && (
+                <p className="mt-1 font-mono-num text-xs text-muted">
+                  HW {c.hardware_version ?? "—"} · SW {c.software_version ?? "—"}
+                </p>
+              )}
             </MobileCard>
           )}
           empty="Data kartu belum tersinkron."

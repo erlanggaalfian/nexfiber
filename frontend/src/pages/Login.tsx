@@ -19,7 +19,9 @@ export function AuthCard({ onSubmit, children }: { onSubmit: (e: FormEvent<HTMLF
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center bg-canvas p-4">
       <ThemeToggle className="fixed right-4 top-4" />
-      <form onSubmit={onSubmit} className="entrance w-full max-w-[420px] rounded-card border border-subtle bg-surface p-7 shadow-modal sm:p-8">
+      {/* noValidate: pesan kosong/pattern ditangani submit dengan kalimat
+          Indonesia, bukan tooltip validasi bawaan browser. */}
+      <form noValidate onSubmit={onSubmit} className="entrance w-full max-w-[420px] rounded-card border border-subtle bg-surface p-7 shadow-modal sm:p-8">
         <p className="flex items-center gap-2.5 text-lg font-semibold text-ink">
           <span className="flex size-10 items-center justify-center rounded-md border border-brand-soft bg-brand-soft text-brand" aria-hidden>
             <WaveSine size={22} />
@@ -115,6 +117,10 @@ export function Login() {
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
+    if (!String(f.get("username") ?? "").trim() || !password) {
+      setError("Isi nama pengguna dan kata sandi.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {

@@ -19,6 +19,10 @@ export function Setup() {
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
+    if (!/^[A-Za-z0-9_.\-]{3,64}$/.test(String(f.get("username") ?? ""))) {
+      return setError("Nama pengguna harus 3 sampai 64 karakter: huruf, angka, titik, garis bawah, atau strip.");
+    }
+    if (!String(f.get("full_name") ?? "").trim()) return setError("Nama wajib diisi.");
     if (password.length < 12) return setError("Kata sandi minimal 12 karakter");
     if (password !== confirm) return setError("Kata sandi tidak sama");
     setBusy(true);

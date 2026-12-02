@@ -24,11 +24,11 @@ const PAGE_SIZE = 20;
 const nullable = (v: string) => (v === "" ? null : v);
 
 const schema = z.object({
-  name: z.string().min(1, "Wajib diisi").max(100),
-  speed_kbps: z.coerce.number().int().min(64).max(10_000_000),
+  name: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
+  speed_kbps: z.coerce.number("Harus berupa angka").int("Harus bilangan bulat").min(64, "Minimal 64 kbps").max(10_000_000, "Maksimal 10.000.000 kbps"),
   olt_id: z.string(),
   vlan_db_id: z.string(),
-  description: z.string().max(255),
+  description: z.string().max(255, "Maksimal 255 karakter"),
   is_active: z.string().default("true"),
 });
 type Form = z.input<typeof schema>;
@@ -99,6 +99,11 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
       </Field>
       <Field label="Kecepatan (kbps)" error={formState.errors.speed_kbps?.message}>
         <input className={`${input} font-mono-num`} type="number" min={64} {...register("speed_kbps")} />
+        {/* Padanan Mbps yang sama dengan tabel profil, supaya 20000 kbps
+            tidak perlu dihitung manual (pola petunjuk interval Lanjutan). */}
+        {Number(watch("speed_kbps")) > 0 && (
+          <span className="mt-1 block text-xs text-faint">Setara {profileMbps(Number(watch("speed_kbps")))}</span>
+        )}
       </Field>
       <Field label="OLT">
         <select className={input} {...register("olt_id")}>
@@ -108,13 +113,13 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
         </select>
       </Field>
       <Field label="VLAN">
-        <select className={`${input} font-mono-num`} {...register("vlan_db_id")}>
+        <select className={input} {...register("vlan_db_id")}>
           <option value={ALL}>Tanpa VLAN</option>
           {vlanFallback && <option value={String(edit!.vlan_db_id)}>VLAN tidak tersedia (id {edit!.vlan_db_id})</option>}
           {vlanRows.map((v) => <option key={v.id} value={v.id}>{v.vlan_id} · {v.name}</option>)}
         </select>
       </Field>
-      <Field label="Keterangan">
+      <Field label="Keterangan" error={formState.errors.description?.message}>
         <input className={input} autoComplete="off" {...register("description")} />
       </Field>
       {edit && (

@@ -425,14 +425,17 @@ export function timeTicks(tStart: number, tEnd: number): string[] {
 
 /** Baris tick sumbu waktu. Di layar sempit tick ganjil disembunyikan:
  *  lima label jam+tanggal tidak muat di 390px dan teksnya bertumpuk
- *  menjadi rangkaian tak terbaca; tick awal, tengah, dan akhir cukup. */
+ *  menjadi rangkaian tak terbaca; tick awal, tengah, dan akhir cukup.
+ *  Tick terakhir selalu tampil: pada rentang seminggu (8 label harian)
+ *  tick terakhir berindeks ganjil, dan menyembunyikannya membuat sumbu
+ *  terbaca berhenti sehari sebelum data terakhir. */
 export function TimeAxis({ tStart, tEnd, className = "" }: { tStart: number; tEnd: number; className?: string }) {
   const ticks = timeTicks(tStart, tEnd);
   if (ticks.length === 0) return null;
   return (
     <p className={`flex justify-between px-1 font-mono-num text-[10px] text-faint ${className}`} aria-hidden>
       {ticks.map((t, i) => (
-        <span key={i} className={`whitespace-nowrap ${i % 2 === 1 ? "max-sm:hidden" : ""}`}>{t}</span>
+        <span key={i} className={`whitespace-nowrap ${i % 2 === 1 && i !== ticks.length - 1 ? "max-sm:hidden" : ""}`}>{t}</span>
       ))}
     </p>
   );

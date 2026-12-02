@@ -17,13 +17,13 @@ import {
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
 
 const presetSchema = z.object({
-  name: z.string().min(1, "Wajib diisi").max(100),
+  name: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
   onu_type_id: z.string().min(1, "Pilih tipe ONU"),
   vlan: z.string().refine(
     (v) => v === "" || (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 4094),
     "VLAN harus 1-4094"),
-  download_profile: z.string().max(50),
-  upload_profile: z.string().max(50),
+  download_profile: z.string().max(50, "Maksimal 50 karakter"),
+  upload_profile: z.string().max(50, "Maksimal 50 karakter"),
   onu_mode: z.enum(["routing", "bridging"]),
   wan_mode: z.enum(["webpage", "dhcp", "static", "pppoe"]),
   zone_id: z.string(),
@@ -133,14 +133,14 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
       <Field label="VLAN (opsional)" error={formState.errors.vlan?.message}>
         <input className={`${input} font-mono-num`} inputMode="numeric" {...register("vlan")} />
       </Field>
-      <Field label="Profil download (opsional)">
+      <Field label="Profil download (opsional)" error={formState.errors.download_profile?.message}>
         {/* Terkendali oleh nilai formulir: pilihan tiba async, select
             tak terkendali kehilangan nilai tersimpan saat opsi diganti. */}
         <select className={input} {...register("download_profile")} value={downloadProfile ?? ""}>
           {profileOptions("download", downloadProfile)}
         </select>
       </Field>
-      <Field label="Profil upload (opsional)">
+      <Field label="Profil upload (opsional)" error={formState.errors.upload_profile?.message}>
         <select className={input} {...register("upload_profile")} value={uploadProfile ?? ""}>
           {profileOptions("upload", uploadProfile)}
         </select>
