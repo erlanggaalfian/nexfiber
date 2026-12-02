@@ -129,9 +129,9 @@ export function VoipEnableModal(
         <span className="font-mono-num text-sm text-muted">pots_0/{port}</span>
       </Row>
       <Help>
-        Hanya protokol VoIP yang diatur dari OLT (`voip protocol sip`). Akun SIP
-        (nomor dan sandi) tidak diprovisi lewat CLI OLT karena tidak ada sintaksnya
-        yang terbukti, jadi field itu sengaja tidak ditampilkan.
+        Hanya protokol VoIP yang diatur dari OLT (voip protocol sip). Akun SIP
+        (nomor dan sandi) tidak diprovisi lewat CLI OLT karena sintaksnya belum
+        terbukti, jadi isian itu sengaja tidak ditampilkan.
       </Help>
     </ModalShell>
   );

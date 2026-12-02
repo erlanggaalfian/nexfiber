@@ -91,7 +91,7 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
   const settings: [string, string, boolean][] = [
     ["Nama", d.name, false],
     ["Alamat IP", d.host, true],
-    ["Protokol CLI", d.cli_protocol.toUpperCase(), true],
+    ["Protokol CLI", d.cli_protocol === "ssh" ? "SSH" : d.cli_protocol === "telnet" ? "Telnet" : d.cli_protocol.toUpperCase(), true],
     ["Port CLI", String(d.cli_port), true],
     ["Nama pengguna CLI", d.cli_username, true],
     ["Kata sandi CLI", "Tersimpan terenkripsi", false],

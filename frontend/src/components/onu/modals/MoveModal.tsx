@@ -42,13 +42,21 @@ export function MoveModal(
       </Row>
       <Row label="PON tujuan">
         <Select value={target} onChange={setTarget} placeholder="Pilih PON ..." label="PON tujuan" autoFocus mono>
-          {ports.map((p) => (
-            <option key={p.id} value={`${p.slot}/${p.port}`}>
-              {ponLabel(p.slot, p.port)} ({p.onu_count}/{p.capacity} ONU)
-            </option>
-          ))}
+          {ports.map((p) => {
+            // PON penuh tidak bisa menerima ONU pindahan: matikan pilihannya
+            // di sini, bukan gagal di perangkat sesudah job berjalan.
+            const full = p.onu_count >= p.capacity;
+            return (
+              <option key={p.id} value={`${p.slot}/${p.port}`} disabled={full}>
+                {ponLabel(p.slot, p.port)} ({p.onu_count}/{p.capacity} ONU){full ? " · penuh" : ""}
+              </option>
+            );
+          })}
         </Select>
       </Row>
+      {ports.length > 0 && ports.every((p) => p.onu_count >= p.capacity) && (
+        <p className="text-sm text-muted">Semua PON lain penuh, ONU ini belum bisa dipindah.</p>
+      )}
       {ponPorts.isError && (
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-sm text-down">Daftar PON gagal dimuat.</p>

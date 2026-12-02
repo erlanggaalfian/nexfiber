@@ -30,7 +30,10 @@ export function OnuTypeModal(
   return (
     <ModalShell title="Ubah tipe ONU" action="Ubah" {...c} dirty={!unchanged} disabled={unchanged || id === "" || !idInList}
                 onSubmit={() => id !== "" && idInList && onSubmit({ onu_type_id: Number(id) })}>
-      <Row label="Tipe ONU">
+      <Row label="Tipe ONU" error={
+        id !== "" && !idInList ? "Tipe tersimpan tidak aktif lagi. Pilih tipe aktif."
+        : id === "" && current !== null ? "Pilih tipe ONU." : undefined
+      }>
         <Select value={id} onChange={setId} placeholder="Pilih tipe ..." label="Tipe ONU" autoFocus>
           {(options?.onu_types ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </Select>
@@ -45,11 +48,15 @@ export function ExternalIdModal(
 ) {
   const [v, setV] = useState(current ?? "");
   // Backend max_length 50: batasi di input supaya kesalahan tertangkap sebelum submit.
+  // Bandingkan sesudah trim: spasi saja bukan perubahan (nilai efektifnya null),
+  // jadi Simpan tidak aktif untuk penghapusan yang sebenarnya tidak mengubah apa pun.
+  const effective = v.trim() === "" ? null : v.trim();
+  const unchanged = effective === current;
   return (
-    <ModalShell title="Perbarui ID eksternal ONU" action="Simpan" {...c} dirty={v !== (current ?? "")}
-                disabled={v === (current ?? "") || v.trim().length > 50}
-                onSubmit={() => onSubmit({ external_id: v.trim() === "" ? null : v.trim() })}>
-      <Row label="ID eksternal ONU">
+    <ModalShell title="Perbarui ID eksternal ONU" action="Simpan" {...c} dirty={!unchanged}
+                disabled={unchanged || v.trim().length > 50}
+                onSubmit={() => onSubmit({ external_id: effective })}>
+      <Row label="ID eksternal ONU" hint={current ? "Maksimal 50 karakter. Kosongkan untuk menghapus." : "Maksimal 50 karakter."}>
         <input className={`${field} font-mono-num`} value={v} autoComplete="off" aria-label="ID eksternal ONU" autoFocus={shouldAutoFocus()}
                maxLength={50} onChange={(e) => setV(e.target.value)} />
       </Row>
@@ -95,7 +102,7 @@ export function SpeedProfileModal(
                   download_profile: dn === "" ? null : Number(dn),
                   upload_profile: up === "" ? null : Number(up),
                 })}>
-      <Row label="Profil download">
+      <Row label="Profil download" error={dnStale ? "Profil tersimpan tidak aktif lagi. Pilih profil aktif." : undefined}>
         <Select value={dn} onChange={setDn} autoFocus
                 placeholder={current.download === null ? "Pilih profil ..." : "Jangan ubah"}
                 label="Profil download">
@@ -103,7 +110,10 @@ export function SpeedProfileModal(
           {byDir("download").map((p) => <option key={p.id} value={p.id}>{p.name}{p.speed_kbps ? ` · ${profileMbps(p.speed_kbps)}` : ""}</option>)}
         </Select>
       </Row>
-      <Row label="Profil upload">
+      <Row label="Profil upload" error={
+        upStale ? "Profil tersimpan tidak aktif lagi. Pilih profil aktif."
+        : dn === "" && up === "" && !unchanged ? "Pilih minimal satu profil untuk diubah." : undefined
+      }>
         <Select value={up} onChange={setUp}
                 placeholder={current.upload === null ? "Pilih profil ..." : "Jangan ubah"}
                 label="Profil upload">
