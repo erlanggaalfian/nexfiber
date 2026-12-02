@@ -76,11 +76,15 @@ CLI_BUSY_RETRY = timedelta(seconds=5)
 # per OLT (kunci advisory lintas proses): dua sesi config bersamaan bisa
 # menyisipkan perintah yang saling bertabrakan. Job CLI baca-saja (sinkron
 # inventaris/unconfigured, diagnostik, backup baca, test_connection) berjalan
-# PARALEL sampai batas sesi per OLT di bawah — keputusan pemilik 2026-12-02:
-# "berjalan paralel, lalu kalau OLT menolak baru di tunda dulu sampai ada yang
-# selesai". Penolakan sesi oleh OLT (koneksi ditolak/reset, login gagal saat
-# sesi lain aktif) menunda job tanpa menghitung gagal; kegagalan koneksi saat
-# tidak ada sesi lain aktif tetap kegagalan sungguhan.
+# PARALEL tanpa batas sesi per OLT — keputusan pemilik 2026-12-02: "berjalan
+# paralel, lalu kalau OLT menolak baru di tunda dulu sampai ada yang selesai"
+# dan "jangan ada maksimal 3 sesi CLI per OLT, tapi maksimal sampai cli olt
+# menolak". Jadi satu-satunya penunda sesi baca adalah penolakan perangkat
+# itu sendiri (koneksi ditolak/reset, login gagal saat sesi lain aktif):
+# job ditunda tanpa menghitung gagal; kegagalan koneksi saat tidak ada sesi
+# lain aktif tetap kegagalan sungguhan. Batas efektif tinggal slot job
+# worker (MAX_PARALLEL_JOBS). Hitungan sesi aktif dipertahankan hanya untuk
+# membedakan penolakan karena sesi lain dari kegagalan sungguhan.
 WRITE_CLI_JOBS = frozenset({
     "authorize_onu", "delete_onu", "reboot_onu", "set_state",
     "apply_speed_profile", "resync_onu", "set_onu_vlan", "replace_onu",
@@ -89,9 +93,6 @@ WRITE_CLI_JOBS = frozenset({
     "save_olt_config", "tr069_push",
 })
 
-# Batas sesi CLI bersamaan per OLT (baca + tulis). Di atas batas ini job
-# ditunda sampai ada sesi yang selesai, bukan ditolak OLT lebih dulu.
-CLI_SESSIONS_PER_OLT = 3
 _cli_sessions: dict[int, int] = {}
 _cli_sessions_guard = asyncio.Lock()
 
@@ -109,12 +110,12 @@ def _is_session_refusal(exc: Exception) -> bool:
     return isinstance(exc, (OSError, EOFError)) or type(exc).__name__ in _REFUSAL_EXCEPTION_NAMES
 
 
-async def _acquire_cli_slot(olt_id: int) -> bool:
+async def _acquire_cli_slot(olt_id: int) -> None:
+    """Catat satu sesi CLI aktif. Tidak ada batas per OLT: sesi dibuka
+    sebanyak job paralel yang berjalan, perangkat yang menentukan batasnya
+    lewat penolakan sesi."""
     async with _cli_sessions_guard:
-        if _cli_sessions.get(olt_id, 0) >= CLI_SESSIONS_PER_OLT:
-            return False
         _cli_sessions[olt_id] = _cli_sessions.get(olt_id, 0) + 1
-        return True
 
 
 async def _release_cli_slot(olt_id: int) -> None:
@@ -192,14 +193,10 @@ async def run_job(job_id: int, olt_id: int | None) -> None:
                 async with lock:
                     await _execute_with_heartbeat(db, job, olt)
                 return
-            # Job CLI: baca berjalan paralel sampai batas sesi per OLT; tulis
-            # diserialkan kunci advisory lintas proses (satu sesi config aktif).
-            # Batas sesi penuh = tunda tanpa dihitung gagal, sama seperti kunci
-            # tulis yang sedang dipegang job lain.
-            if not await _acquire_cli_slot(olt.id):
-                await job_repo.requeue_unpenalized(
-                    db, job, CLI_BUSY_RETRY, "Menunggu sesi CLI OLT yang sedang dipakai")
-                return
+            # Job CLI: baca berjalan paralel tanpa batas sesi per OLT (perangkat
+            # yang menentukan batasnya lewat penolakan sesi); tulis diserialkan
+            # kunci advisory lintas proses (satu sesi config aktif).
+            await _acquire_cli_slot(olt.id)
             try:
                 if job.job_type in WRITE_CLI_JOBS:
                     async with olt_cli_lock(olt.id) as acquired:

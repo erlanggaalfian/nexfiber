@@ -1,7 +1,8 @@
 """Konkurensi CLI worker (keputusan pemilik 2026-12-02): job CLI baca
-berjalan paralel sampai 3 sesi per OLT, job tulis tetap serial lewat kunci
-advisory, dan penolakan sesi oleh OLT menunda job (bukan gagal) selama ada
-sesi lain yang aktif.
+berjalan paralel tanpa batas sesi per OLT (perangkat yang menentukan
+batasnya lewat penolakan sesi), job tulis tetap serial lewat kunci
+advisory, dan penolakan sesi oleh OLT menunda job (bukan gagal) selama
+ada sesi lain yang aktif.
 
 Sebelumnya SEMUA job CLI per OLT diserialkan satu sesi: scan unconfigured
 tiap menit (~15 dtk) dan metrics 15 menit (~150 dtk) membuat job lain
@@ -108,8 +109,9 @@ async def test_write_job_requeues_when_write_lock_busy(monkeypatch):
     assert job.attempts == 0  # antre, bukan gagal: percobaan tidak terbakar
 
 
-async def test_session_cap_requeues_read_job(monkeypatch):
-    """Sesi CLI per OLT penuh (3): job berikutnya ditunda sampai ada yang selesai."""
+async def test_no_session_cap_per_olt(monkeypatch):
+    """Tidak ada batas sesi CLI per OLT: banyak sesi baca bersamaan semuanya
+    jalan; batasnya hanya penolakan perangkat itu sendiri."""
     job = _job("read_onu_status")
     called = []
 
@@ -117,12 +119,11 @@ async def test_session_cap_requeues_read_job(monkeypatch):
         called.append(job_.id)
         return {"ok": True}
 
-    worker._cli_sessions[31] = worker.CLI_SESSIONS_PER_OLT
+    worker._cli_sessions[31] = 20  # jauh di atas batas lama 3
     _wire(monkeypatch, job, handler)
     await worker.run_job(job.id, job.olt_id)
-    assert called == []
-    assert job.status == "pending"
-    assert "Menunggu sesi CLI" in job.error_message
+    assert called == [job.id]
+    assert job.status == "success"
 
 
 async def test_refusal_with_active_session_postpones(monkeypatch):
