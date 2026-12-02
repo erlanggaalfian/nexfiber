@@ -376,13 +376,16 @@ export function OnuDiagnosticsPanel(
                 Lihat output
               </Button>
             )}
-            {/* LIVE nonaktif bergaya abu-abu netral; aktif hijau dengan teks
-                sangat gelap supaya kontras terbaca (prototipe putaran 14-15). */}
+            {/* LIVE netral seperti tombol sekunder lain; titik hijau menjadi
+                penanda ketersediaan, tint hijau lembut hanya saat aktif.
+                Isi hijau penuh sebelumnya mendominasi kartu dan tidak berubah
+                antara keadaan siap dan aktif. */}
             <Button className="min-h-11 min-w-[110px] lg:min-h-0" size="sm" variant="secondary"
                     aria-pressed={live} onClick={onToggleLive} disabled={!online}
                     title={liveNote ?? undefined}
-                    style={online ? { backgroundColor: "var(--color-up)", borderColor: "var(--color-up)", color: "#052e16" } : undefined}>
-              LIVE!
+                    style={live ? { backgroundColor: "color-mix(in srgb, var(--color-up) 18%, var(--bg-surface))", borderColor: "var(--color-up)" } : undefined}>
+              <span aria-hidden className={`size-2 shrink-0 rounded-full ${online ? "bg-up" : "bg-idle"}`} />
+              LIVE
             </Button>
           </div>
         </div>
@@ -508,7 +511,7 @@ export function OnuActionsCard(
           <Button className="min-h-11 grow sm:grow-0" size="sm" variant="secondary"
                   disabled={deviceBlocked} title={deviceBlocked ? blockedTitle : undefined}
                   onClick={() => onAction({ kind: "resync-config" })}>
-            Resync config
+            Sinkron ulang
           </Button>
           {isManager && (
             <Button className="min-h-11 grow sm:grow-0" size="sm" variant="secondary"
@@ -527,7 +530,7 @@ export function OnuActionsCard(
               <Button className="min-h-11 grow sm:grow-0" size="sm" variant="danger"
                       disabled={deviceBlocked} title={deviceBlocked ? blockedTitle : undefined}
                       onClick={() => onAction({ kind: "restore-factory" })}>
-                Restore default
+                Setelan pabrik
               </Button>
             )}
             <Button className="min-h-11 grow sm:grow-0" size="sm"
@@ -545,7 +548,7 @@ export function OnuActionsCard(
           </span>
         </div>
         <p className="mt-3 text-xs text-faint">
-          Semua aksi membuat job ke OLT dan menunggu hasilnya. Restore default dan Hapus meminta ketik serial sebagai konfirmasi.
+          Semua aksi membuat job ke OLT dan menunggu hasilnya. Setelan pabrik dan Hapus meminta ketik serial sebagai konfirmasi.
         </p>
         {deviceBlocked && (
           <p className="mt-2 text-sm text-muted">

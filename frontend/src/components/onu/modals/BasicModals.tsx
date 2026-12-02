@@ -25,11 +25,12 @@ export function OnuTypeModal(
   // Tipe nonaktif tidak ada di opsi (backend memfilter is_active): nilai awal seperti
   // itu tidak boleh bisa dikirim ulang — Save mati sampai tipe aktif dipilih.
   const idInList = (options?.onu_types ?? []).some((t) => String(t.id) === id);
+  const unchanged = id === (current === null ? "" : String(current));
   return (
-    <ModalShell title="Ubah tipe ONU" action="Ubah" {...c} dirty={id !== (current === null ? "" : String(current))} disabled={id === "" || !idInList}
+    <ModalShell title="Ubah tipe ONU" action="Ubah" {...c} dirty={!unchanged} disabled={unchanged || id === "" || !idInList}
                 onSubmit={() => id !== "" && idInList && onSubmit({ onu_type_id: Number(id) })}>
-      <Row label="ONU type">
-        <Select value={id} onChange={setId} placeholder="Pilih tipe ..." label="ONU type" autoFocus>
+      <Row label="Tipe ONU">
+        <Select value={id} onChange={setId} placeholder="Pilih tipe ..." label="Tipe ONU" autoFocus>
           {(options?.onu_types ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </Select>
       </Row>
@@ -45,10 +46,10 @@ export function ExternalIdModal(
   // Backend max_length 50: batasi di input supaya kesalahan tertangkap sebelum submit.
   return (
     <ModalShell title="Perbarui ID eksternal ONU" action="Simpan" {...c} dirty={v !== (current ?? "")}
-                disabled={v.trim().length > 50}
+                disabled={v === (current ?? "") || v.trim().length > 50}
                 onSubmit={() => onSubmit({ external_id: v.trim() === "" ? null : v.trim() })}>
-      <Row label="ONU external ID">
-        <input className={`${field} font-mono-num`} value={v} autoComplete="off" aria-label="ONU external ID" autoFocus={shouldAutoFocus()}
+      <Row label="ID eksternal ONU">
+        <input className={`${field} font-mono-num`} value={v} autoComplete="off" aria-label="ID eksternal ONU" autoFocus={shouldAutoFocus()}
                maxLength={50} onChange={(e) => setV(e.target.value)} />
       </Row>
     </ModalShell>
@@ -84,25 +85,27 @@ export function SpeedProfileModal(
   // jadi labelnya mengikuti ada tidaknya nilai awal: "Jangan ubah" bila sudah ada,
   // "Pilih profil ..." bila memang masih kosong. Save mati bila kedua arah kosong,
   // sama seperti validasi backend "Pilih minimal satu profile".
+  const unchanged = dn === (current.download === null ? "" : String(current.download))
+    && up === (current.upload === null ? "" : String(current.upload));
   return (
-    <ModalShell title="Konfigurasi speed profile" action="Simpan" {...c} dirty={dn !== (current.download === null ? "" : String(current.download)) || up !== (current.upload === null ? "" : String(current.upload))}
-                disabled={(dn === "" && up === "") || dnStale || upStale}
+    <ModalShell title="Konfigurasi profil kecepatan" action="Simpan" {...c} dirty={!unchanged}
+                disabled={unchanged || (dn === "" && up === "") || dnStale || upStale}
                 onSubmit={() => onSubmit({
                   download_profile: dn === "" ? null : Number(dn),
                   upload_profile: up === "" ? null : Number(up),
                 })}>
-      <Row label="Download speed">
+      <Row label="Profil download">
         <Select value={dn} onChange={setDn} autoFocus
                 placeholder={current.download === null ? "Pilih profil ..." : "Jangan ubah"}
-                label="Download speed">
+                label="Profil download">
           {fallback(dn, currentName?.download)}
           {byDir("download").map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </Select>
       </Row>
-      <Row label="Upload speed">
+      <Row label="Profil upload">
         <Select value={up} onChange={setUp}
                 placeholder={current.upload === null ? "Pilih profil ..." : "Jangan ubah"}
-                label="Upload speed">
+                label="Profil upload">
           {fallback(up, currentName?.upload)}
           {byDir("upload").map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </Select>

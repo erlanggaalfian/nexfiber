@@ -15,8 +15,8 @@ const MODES = [
   { value: "transparent", label: "Transparent" },
 ];
 const DHCP = [
-  { value: "none", label: "No control" }, { value: "isp", label: "From ISP" },
-  { value: "onu", label: "From ONU" }, { value: "forbidden", label: "Forbidden" },
+  { value: "none", label: "Tanpa kontrol" }, { value: "isp", label: "Dari ISP" },
+  { value: "onu", label: "Dari ONU" }, { value: "forbidden", label: "Dilarang" },
 ];
 
 /** Konfigurasi port saat ini — opsional karena backend saat ini TIDAK
@@ -111,8 +111,8 @@ export function EthPortModal(
         </Row>
       )}
       {showAllowed && (
-        <Row label="Allowed VLANs list">
-          <VlanMulti label="Allowed VLANs list" options={vlanList} value={allowed} onChange={setAllowed} />
+        <Row label="Daftar VLAN yang diizinkan">
+          <VlanMulti label="Daftar VLAN yang diizinkan" options={vlanList} value={allowed} onChange={setAllowed} />
         </Row>
       )}
       <Row label="DHCP">

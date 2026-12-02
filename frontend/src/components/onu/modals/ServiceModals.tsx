@@ -61,20 +61,21 @@ export function MgmtIpModal(
     if (pool.next_free_ip) setIp(pool.next_free_ip);
     setNetmask(netmaskOf(pool.cidr));
   };
+  const unchanged = mode === initMode && ip === (current.ip ?? "") && netmask === "255.255.255.0";
   return (
-    <ModalShell title="Perbarui IP Management dan VoIP" action="Simpan" {...c} dirty={mode !== initMode || ip !== (current.ip ?? "") || netmask !== "255.255.255.0"}
-                disabled={mode === "" || (mode === "manual" && (ip.trim() === "" || !netmaskOk))}
+    <ModalShell title="Perbarui IP manajemen dan VoIP" action="Simpan" {...c} dirty={!unchanged}
+                disabled={unchanged || mode === "" || (mode === "manual" && (ip.trim() === "" || !netmaskOk))}
                 onSubmit={() => onSubmit({
                   mode,
                   ip: mode === "manual" ? ip.trim() : null,
                   netmask: mode === "manual" ? netmask.trim() : undefined,
                 })}>
-      <Row label="Mgmt IP mode" hint={mode === "" ? "Pilih aksi: mode perangkat saat ini tidak bisa dipetakan ke perintah ini" : undefined}>
+      <Row label="Mode IP manajemen" hint={mode === "" ? "Pilih aksi: mode perangkat saat ini tidak bisa dipetakan ke perintah ini" : undefined}>
         <Radios name="mgmt-mode" value={mode} onChange={setMode} autoFocus
                 options={[
-                  { value: "pool", label: "Auto-assign (pool)" },
+                  { value: "pool", label: "Otomatis (pool)" },
                   { value: "manual", label: "Static IP" },
-                  { value: "release", label: "Release" },
+                  { value: "release", label: "Lepaskan" },
                 ]} />
       </Row>
       {mode === "manual" && (
@@ -92,8 +93,8 @@ export function MgmtIpModal(
               </select>
             </Row>
           )}
-          <Row label="Management IP address">
-            <input className={`${field} font-mono-num`} value={ip} autoComplete="off" aria-label="Management IP address"
+          <Row label="Alamat IP manajemen">
+            <input className={`${field} font-mono-num`} value={ip} autoComplete="off" aria-label="Alamat IP manajemen"
                    onChange={(e) => setIp(e.target.value.trim())} />
           </Row>
           <Row label="Netmask" hint="Isi sesuai jaringan management bila bukan /24.">
@@ -135,8 +136,9 @@ export function IptvModal(
   const [on, setOn] = useState<"on" | "off">(current ? "on" : "off");
   return (
     <ModalShell title="Perbarui IPTV" action="Simpan" {...c} dirty={(on === "on") !== current}
+                disabled={(on === "on") === current}
                 onSubmit={() => onSubmit({ enabled: on === "on" })}>
-      <Row label="IPTV status">
+      <Row label="Status IPTV">
         <Radios name="iptv-status" value={on} onChange={setOn} autoFocus
                 options={[{ value: "off", label: "Nonaktif" }, { value: "on", label: "Aktif" }]} />
       </Row>

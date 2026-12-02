@@ -15,7 +15,7 @@
  *  Label baris mengikuti TABEL RENAME pemilik (Bahasa Indonesia: `Tipe ONU`,
  *  `Preset konfigurasi`, `VLAN terpasang`, `Mode ONU`, `Setup WAN`, ...); akronim teknis
  *  (OLT/ONU/SN/PPPoE/TR069/VLAN/WiFi/IP) tetap. Kredensial PPPoE DUA baris terpisah
- *  (`Username PPPoE` / `Password PPPoE`); kata sandi mask default `**********` dengan
+ *  (`Nama pengguna PPPoE` / `Kata sandi PPPoE`); kata sandi mask default `**********` dengan
  *  satu tombol mata.
  *
  *  Penyesuaian pemilik terhadap desain acuan (sengaja TIDAK diikuti):

@@ -125,7 +125,7 @@ export function OnuModeModal(
 
   return (
     <ModalShell title="Perbarui mode ONU" icon={icon} subtitle={subtitle} action="Simpan" supported={supported} note={note}
-                busy={busy} error={error} onClose={onClose} dirty={dirty}
+                busy={busy} error={error} onClose={onClose} dirty={dirty} disabled={!dirty}
                 onSubmit={() => onSubmit({
                   wan_vlan: wanVlan === "" ? null : Number(wanVlan),
                   onu_mode: mode,
@@ -141,7 +141,7 @@ export function OnuModeModal(
                 })}>
       {/* Ringkasan nilai saat ini adalah data, bukan hint: 13px text-ink
           dengan nilai mono, seperti ringkasan Eth/WiFi. */}
-      <p className="mb-3.5 text-sm text-ink">Konfigurasi saat ini: <span className="font-mono-num">{init.mode} · {init.wanMode} · WAN VLAN {init.wanVlan === "" ? "—" : init.wanVlan}</span>{unread && ". Config method / sumber IP / akses remote belum dibaca dari perangkat, diisi nilai baru."}</p>
+      <p className="mb-3.5 text-sm text-ink">Konfigurasi saat ini: <span className="font-mono-num">{init.mode} · {init.wanMode} · WAN VLAN {init.wanVlan === "" ? "—" : init.wanVlan}</span>{unread && ". Metode konfigurasi, sumber IP, dan akses jarak jauh belum dibaca dari perangkat, diisi nilai baru."}</p>
       <Row label="WAN VLAN-ID"
            hint={<Help warn>
              Setelah WAN VLAN-ID diubah, periksa setelan port Ethernet dan perbarui VLAN sesuai kebutuhan.
@@ -154,13 +154,13 @@ export function OnuModeModal(
           ))}
         </Select>
       </Row>
-      <Row label="ONU mode">
+      <Row label="Mode ONU">
         <Radios name="onu-mode" value={mode} onChange={setMode}
                 options={[{ value: "routing", label: "Routing" }, { value: "bridging", label: "Bridging" }]} />
       </Row>
       {routing && (
         <>
-          <Row label="WAN mode">
+          <Row label="Mode WAN">
             <Radios name="wan-mode" value={wanMode} onChange={setWanMode}
                     options={WAN_MODES.map((m) => ({
                       value: m.value,
@@ -168,7 +168,7 @@ export function OnuModeModal(
                       disabled: allowed.length > 0 && !allowed.includes(m.value),
                     }))} />
           </Row>
-          <Row label="Config method">
+          <Row label="Metode konfigurasi">
             <Radios name="config-method" value={cfg} onChange={setCfg}
                     options={[
                       { value: "omci", label: "OMCI" },
@@ -177,7 +177,7 @@ export function OnuModeModal(
           </Row>
           {isStatic && (
             <>
-              <Row label="WAN IP source">
+              <Row label="Sumber IP WAN">
                 <Radios name="wan-ip-source" value={ipSource} onChange={setIpSource}
                         options={[{ value: "pool", label: "Dari pool IP" }, { value: "manual", label: "IP manual" }]} />
               </Row>
@@ -196,9 +196,9 @@ export function OnuModeModal(
                 </Row>
               )}
               {ipSource === "manual" && (
-                <Row label="WAN IP address">
+                <Row label="Alamat IP WAN">
                   <input className={`${field} font-mono-num`} value={ip} inputMode="numeric" autoComplete="off"
-                         aria-label="WAN IP address" placeholder="10.0.0.2"
+                         aria-label="Alamat IP WAN" placeholder="10.0.0.2"
                          onChange={(e) => setIp(e.target.value.trim())} />
                 </Row>
               )}
@@ -206,17 +206,17 @@ export function OnuModeModal(
           )}
           {isPppoe && (
             <>
-              <Row label="Username">
-                <input className={field} value={user} autoComplete="off" aria-label="PPPoE username"
+              <Row label="Nama pengguna PPPoE">
+                <input className={field} value={user} autoComplete="off" aria-label="Nama pengguna PPPoE"
                        onChange={(e) => setUser(e.target.value.trim())} />
               </Row>
-              <Row label="Password">
-                <PasswordInput label="PPPoE password" value={pass} onChange={setPass} />
+              <Row label="Kata sandi PPPoE">
+                <PasswordInput label="Kata sandi PPPoE" value={pass} onChange={setPass} />
               </Row>
             </>
           )}
-          <Row label="WAN remote access">
-            <Select value={remote} onChange={setRemote} label="WAN remote access">
+          <Row label="Akses jarak jauh WAN">
+            <Select value={remote} onChange={setRemote} label="Akses jarak jauh WAN">
               {REMOTE.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
             </Select>
           </Row>

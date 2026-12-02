@@ -130,10 +130,10 @@ export function OnuServiceCard(
                 "Update ONU mode" (satu form untuk mode WAN + kredensial PPPoE). */}
             {isPppoe && (
               <>
-                <DRow label="Username PPPoE" value={
+                <DRow label="Nama pengguna PPPoE" value={
                   d.pppoe_username ? <span className="font-mono-num">{d.pppoe_username}</span> : DASH
                 } onEdit={() => onAction({ kind: "onu-mode" })} linkValue />
-                <DRow label="Password PPPoE" value={<PppoePassword key={d.serial_number} password={d.pppoe_password ?? null} />}
+                <DRow label="Kata sandi PPPoE" value={<PppoePassword key={d.serial_number} password={d.pppoe_password ?? null} />}
                       onEdit={() => onAction({ kind: "onu-mode" })} />
               </>
             )}
@@ -176,14 +176,14 @@ export function OnuSpeedProfileCard(
                 <td className="text-left align-middle font-medium text-ink">Internet</td>
                 <td className="text-left align-middle font-mono-num text-muted">{vlanText ?? "—"}</td>
                 <td className="truncate text-left align-middle font-mono-num"
-                    title={`${dnName} (${dnDev})`}>
+                    title={dnDev !== dnName ? `${dnName} (${dnDev})` : dnName}>
                   <span className="font-semibold text-fiber">{dnName}</span>
-                  <span className="ml-2 text-xs text-faint">({dnDev})</span>
+                  {dnDev !== dnName && <span className="ml-2 text-xs text-faint">({dnDev})</span>}
                 </td>
                 <td className="truncate text-left align-middle font-mono-num"
-                    title={`${upName} (${upDev})`}>
+                    title={upDev !== upName ? `${upName} (${upDev})` : upName}>
                   <span className="font-semibold text-fiber">{upName}</span>
-                  <span className="ml-2 text-xs text-faint">({upDev})</span>
+                  {upDev !== upName && <span className="ml-2 text-xs text-faint">({upDev})</span>}
                 </td>
                 <td className="text-center align-middle">
                   <ConfigureLink label="Konfigurasi profil kecepatan"
@@ -197,12 +197,12 @@ export function OnuSpeedProfileCard(
           <div className="min-w-0">
             <p className="text-xs text-muted">Download</p>
             <p className="truncate font-mono-num text-fiber">{dnName}</p>
-            <p className="truncate font-mono-num text-xs text-faint">({dnDev})</p>
+            {dnDev !== dnName && <p className="truncate font-mono-num text-xs text-faint">({dnDev})</p>}
           </div>
           <div className="min-w-0 border-l pl-3">
             <p className="text-xs text-muted">Upload</p>
             <p className="truncate font-mono-num text-fiber">{upName}</p>
-            <p className="truncate font-mono-num text-xs text-faint">({upDev})</p>
+            {upDev !== upName && <p className="truncate font-mono-num text-xs text-faint">({upDev})</p>}
           </div>
           <div className="col-span-2 mt-1 flex items-center justify-between">
             <span className="font-mono-num text-xs text-muted">VLAN {vlanText ?? "—"}</span>

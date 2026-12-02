@@ -133,8 +133,8 @@ export function WifiPortModal(
         </Row>
       )}
       {showAllowed && (
-        <Row label="Allowed VLANs list">
-          <VlanMulti label="Allowed VLANs list" options={vlanList} value={allowed} onChange={setAllowed} />
+        <Row label="Daftar VLAN yang diizinkan">
+          <VlanMulti label="Daftar VLAN yang diizinkan" options={vlanList} value={allowed} onChange={setAllowed} />
         </Row>
       )}
       <Row label="SSID" hint="Kosong = SSID lama dipertahankan, bukan dihapus.">
@@ -146,9 +146,9 @@ export function WifiPortModal(
           <Help warn>SSID berspasi bisa terpotong di CLI OLT (perintah dipisah spasi).</Help>
         </div>
       )}
-      <Row label="Auth mode"
+      <Row label="Mode autentikasi"
            hint={<Help>Kemampuan autentikasi belum dilaporkan oleh ONU.</Help>}>
-        <Select value={auth} onChange={setAuth} label="Auth mode">
+        <Select value={auth} onChange={setAuth} label="Mode autentikasi">
           {AUTH.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
         </Select>
       </Row>
@@ -159,11 +159,11 @@ export function WifiPortModal(
       )}
       {auth !== "open" && (
         <>
-          <Row label="Encryption">
+          <Row label="Enkripsi">
             <span className="font-mono-num text-sm text-muted">AES</span>
           </Row>
-          <Row label="New password" hint="Wajib diisi untuk WPA2/Auto.">
-            <PasswordInput label="Password WiFi" value={pass} onChange={setPass} />
+          <Row label="Kata sandi baru" hint="Wajib diisi untuk WPA2/Auto.">
+            <PasswordInput label="Kata sandi WiFi" value={pass} onChange={setPass} />
           </Row>
         </>
       )}

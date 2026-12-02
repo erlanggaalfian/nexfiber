@@ -78,9 +78,11 @@ export function LocationModal(
     );
   };
 
+  const dirty = JSON.stringify(f) !== JSON.stringify({ zone_id: str(current.zone_id), splitter_id: str(current.splitter_id), splitter_port: str(current.splitter_port), customer_name: str(current.customer_name), address: str(current.address), contact: str(current.contact), latitude: str(current.latitude), longitude: str(current.longitude) });
+
   return (
-    <ModalShell title="Perbarui detail lokasi" icon={icon} action="Simpan" busy={busy} error={error} dirty={JSON.stringify(f) !== JSON.stringify({ zone_id: str(current.zone_id), splitter_id: str(current.splitter_id), splitter_port: str(current.splitter_port), customer_name: str(current.customer_name), address: str(current.address), contact: str(current.contact), latitude: str(current.latitude), longitude: str(current.longitude) })}
-                onClose={onClose} disabled={!coordsValid || !portValid}
+    <ModalShell title="Perbarui detail lokasi" icon={icon} action="Simpan" busy={busy} error={error} dirty={dirty}
+                onClose={onClose} disabled={!dirty || !coordsValid || !portValid}
                 onSubmit={() => onSubmit({
                   zone_id: num(f.zone_id), splitter_id: num(f.splitter_id),
                   splitter_port: num(f.splitter_port),
@@ -88,8 +90,8 @@ export function LocationModal(
                   contact: text(f.contact),
                   latitude: num(f.latitude), longitude: num(f.longitude),
                 })}>
-      <Row label="Zone">
-        <Select value={f.zone_id} placeholder="Tanpa zone" label="Zone" autoFocus
+      <Row label="Zona">
+        <Select value={f.zone_id} placeholder="Tanpa zona" label="Zona" autoFocus
                 onChange={(v) => setF((p) => ({ ...p, zone_id: v, splitter_id: "", splitter_port: "" }))}>
           {(options?.zones ?? []).map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
         </Select>

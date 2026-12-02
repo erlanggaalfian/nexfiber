@@ -133,7 +133,7 @@ check("urutan blok mengikuti mock: Status Perangkat full-width dulu, Identitas |
   inFile("OnuServiceCard.tsx", 'label="Profil Kecepatan"');
   inFile("OnuHardwareCard.tsx", 'label="Port Ethernet"');
   inFile("OnuHardwareCard.tsx", 'label="WiFi (WLAN)"');
-  inFile("OnuDiagnosticsPanel.tsx", "Restore default");
+  inFile("OnuDiagnosticsPanel.tsx", "Setelan pabrik");
 });
 
 check("diagnostik memakai endpoint kontrak backend + view sebagai body", () => {
@@ -319,7 +319,7 @@ check("chip IP terpisah: Setup WAN pakai wanIpLive, Mgmt IP tetap ipLive", () =>
   // NON-management, sumber chip Setup WAN.
   assert.ok(page.includes("const wanIpLive = liveWanIp ?? d.wan_ip_address"),
             "sumber tunggal wanIpLive");
-  const wanRow = page.slice(page.indexOf('label="Setup WAN"'), page.indexOf('label="Username PPPoE"'));
+  const wanRow = page.slice(page.indexOf('label="Setup WAN"'), page.indexOf('label="Nama pengguna PPPoE"'));
   assert.ok(wanRow.includes("wanIpLive"), "chip Setup WAN tanpa wanIpLive");
   assert.ok(!wanRow.includes("ipLive"), "chip Setup WAN masih memakai IP management");
   const mgmtRow = page.slice(page.indexOf('label="Mgmt IP"'), page.indexOf('label="Profil TR069"'));
@@ -357,10 +357,10 @@ check("mode setup WAN: 4 mode acuan dipetakan, nilai tak dikenal apa adanya", ()
 
 check("baris PPPoE hanya untuk mode pppoe; kredensial dari backend (manager)", () => {
   // Username + kata sandi kini DUA baris terpisah (mock), password mask default + tombol mata.
-  const i = page.lastIndexOf('label="Username PPPoE"');
+  const i = page.lastIndexOf('label="Nama pengguna PPPoE"');
   assert.notEqual(i, -1, "baris PPPoE hilang");
   assert.ok(page.slice(i - 600, i).includes("{isPppoe && ("), "baris PPPoE tanpa penjaga mode");
-  assert.ok(page.includes('label="Password PPPoE"'), "baris Password PPPoE terpisah hilang");
+  assert.ok(page.includes('label="Kata sandi PPPoE"'), "baris Kata sandi PPPoE terpisah hilang");
   assert.ok(page.includes('const isPppoe = (d.wan_mode ?? "").toLowerCase() === "pppoe"'),
             "penjaga mode pppoe");
   assert.ok(page.includes("d.pppoe_password"), "kata sandi PPPoE tidak dirender");
@@ -369,13 +369,13 @@ check("baris PPPoE hanya untuk mode pppoe; kredensial dari backend (manager)", (
 
 check("baris spesifikasi koneksi memakai label hasil rename (tabel pemilik)", () => {
   for (const l of [
-    "Profil TR069", "Mgmt IP", "VLAN terpasang", "Mode ONU", "Setup WAN", "Username PPPoE",
+    "Profil TR069", "Mgmt IP", "VLAN terpasang", "Mode ONU", "Setup WAN", "Nama pengguna PPPoE", "Kata sandi PPPoE",
   ]) {
     assert.ok(page.includes(`label="${l}"`), `baris hilang: ${l}`);
   }
   // Label Inggris lama tidak boleh tertinggal (termasuk dua baris PPPoE yang kini gabung).
   for (const l of ["TR069 Profile", "Attached VLANs", "ONU mode", "WAN setup mode",
-                   "PPPoE username", "PPPoE password", "Mode setup WAN", "Akses remote WAN"]) {
+                   "PPPoE username", "PPPoE password", "Username PPPoE", "Password PPPoE", "Mode setup WAN", "Akses remote WAN"]) {
     assert.ok(!page.includes(`label="${l}"`), `label lama masih ada: ${l}`);
   }
   // Tanpa data: TR069 `Inactive`, Mgmt IP mode kosong = "None" (keputusan user: bukan

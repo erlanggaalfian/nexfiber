@@ -34,9 +34,10 @@ export function AttachedVlansModal(
   const hidden = vlans.filter((v) => !shown.some((o) => o.number === v));
   return (
     <ModalShell title="Perbarui VLAN terpasang" icon={icon} subtitle={subtitle} action="Simpan" supported={supported} note={note} dirty={vlans.join(",") !== current.join(",")}
+                disabled={vlans.join(",") === current.join(",")}
                 busy={busy} error={error} onClose={onClose} onSubmit={() => onSubmit(vlans)}>
-      <Row label="VLANs">
-        <VlanMulti label="VLANs" options={shown} value={vlans} onChange={setVlans} autoFocus />
+      <Row label="VLAN">
+        <VlanMulti label="VLAN" options={shown} value={vlans} onChange={setVlans} autoFocus />
       </Row>
       {/* Acuan: catatan di panel penuh lebar di bawah multiselect, bukan hint kecil. */}
       <HelpPanel>

@@ -14,7 +14,7 @@ export type ConfirmKind = "reboot" | "disable" | "enable" | "resync-config" | "r
 
 const TEXT: Record<ConfirmKind, { title: string; body: string; action: string; danger?: boolean; warn?: boolean }> = {
   reboot: {
-    title: "Restart ONU", action: "Restart", warn: true,
+    title: "Reboot ONU", action: "Reboot", warn: true,
     body: "ONU mati sekitar satu menit lalu hidup kembali.",
   },
   disable: {
