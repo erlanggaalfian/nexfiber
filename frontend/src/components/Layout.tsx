@@ -210,9 +210,10 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
 
 type SearchHit = { key: string; kind: "onu" | "olt"; title: string; sub: string; to: string };
 
-/** AUDIT §4.1 zona tengah: pemicu Quick Search ringan. Desktop: tombol
- *  mirip input (240px, 32px, placeholder + hint ⌘K, DESIGN §11); mobile:
- *  tombol ikon saja. Palette-nya di QuickSearchPalette di bawah. */
+/** AUDIT §4.1: pemicu Quick Search ringan. Desktop: tombol mirip input
+ *  di klaster kanan top bar (sejajar pill status, tema, avatar), tinggi
+ *  36px, placeholder + hint ⌘K (DESIGN §11); mobile: tombol ikon saja.
+ *  Palette-nya di QuickSearchPalette di bawah. */
 function QuickSearchTrigger({ onOpen, compact = false }: { onOpen: () => void; compact?: boolean }) {
   if (compact) {
     return (
@@ -231,12 +232,12 @@ function QuickSearchTrigger({ onOpen, compact = false }: { onOpen: () => void; c
     <button
       type="button"
       onClick={onOpen}
-      className="flex h-8 w-44 min-w-0 items-center gap-2 rounded-md border border-subtle bg-surface px-2.5 text-sm text-secondary transition-colors duration-[var(--motion-hover)] hover:bg-subtle hover:text-primary motion-reduce:transition-none xl:w-60"
+      className="flex h-9 w-56 min-w-0 items-center gap-2 rounded-lg border border-subtle bg-subtle px-3 text-sm text-secondary transition-colors duration-[var(--motion-hover)] hover:border-strong hover:bg-surface hover:text-primary motion-reduce:transition-none xl:w-72"
       aria-label="Cari ONU atau OLT (Ctrl+K)"
     >
-      <MagnifyingGlass size={14} aria-hidden className="shrink-0" />
+      <MagnifyingGlass size={15} aria-hidden className="shrink-0" />
       <span className="min-w-0 flex-1 truncate text-left">Cari SN, nama, OLT…</span>
-      <kbd className="hidden shrink-0 rounded-sm border border-subtle px-1 font-mono text-xs xl:block">⌘K</kbd>
+      <kbd className="hidden shrink-0 rounded border border-subtle bg-surface px-1.5 py-0.5 font-mono text-[11px] leading-none xl:block">⌘K</kbd>
     </button>
   );
 }
@@ -443,10 +444,12 @@ function DesktopHeader({ pending, disconnected, onSearchOpen }: { pending: numbe
           <SettingsMenu />
           <NavLink to="/logs" className={({ isActive }) => menuClass(isActive)}>Logs</NavLink>
         </nav>
-        <div className="flex min-w-0 flex-1 justify-center">
-          <QuickSearchTrigger onOpen={onSearchOpen} />
-        </div>
+        {/* Klaster kanan: cari + status + tema + avatar satu grup sejajar.
+            Cari tidak lagi di zona tengah flex-1: nav kiri yang lebar
+            membuatnya terlihat melayang kanan-tengah (perintah pemilik
+            2026-12-02, letak lebih pas di klaster utilitas kanan). */}
         <div className="ml-auto flex shrink-0 items-center gap-2">
+          <QuickSearchTrigger onOpen={onSearchOpen} />
           <StatusPill disconnected={disconnected} />
           <ThemeToggle />
           <AvatarMenu />
