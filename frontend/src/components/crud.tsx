@@ -40,7 +40,7 @@ export function Field({ label, error, children }: { label: string; error?: strin
  *  pemanggil (register/checked tetap milik pemanggil). */
 export function CheckField({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="mb-3">
+    <div className="mb-1.5">
       <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm text-ink hover:bg-sunken">
         {children}
         <span>{label}</span>

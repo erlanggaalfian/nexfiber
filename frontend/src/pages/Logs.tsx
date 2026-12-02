@@ -249,12 +249,12 @@ export function Logs() {
       </select>
       <label className="flex items-center gap-1 text-xs text-muted">
         Dari
-        <input type="date" value={since} onChange={(e) => patch({ since: e.target.value })}
+        <input type="date" lang="id-ID" value={since} onChange={(e) => patch({ since: e.target.value })}
                aria-label="Dari tanggal" className={filterInput} />
       </label>
       <label className="flex items-center gap-1 text-xs text-muted">
         Sampai
-        <input type="date" value={until} onChange={(e) => patch({ until: e.target.value })}
+        <input type="date" lang="id-ID" value={until} onChange={(e) => patch({ until: e.target.value })}
                aria-label="Sampai tanggal" className={filterInput} />
       </label>
       <select value={size} onChange={(e) => patch({ size: e.target.value })}

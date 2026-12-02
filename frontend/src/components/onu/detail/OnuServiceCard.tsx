@@ -51,7 +51,7 @@ export function OnuServiceCard(
             <div className="mb-2">
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-muted">Level sinyal Rx</span>
-                <span className="font-mono-num text-[11px] text-faint">Rx normal −8,0 s/d −27,0 dBm</span>
+                <span className="font-mono-num text-[11px] text-faint">Baik −8 s/d −25 dBm</span>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <RxBox title="ONU Rx 1490nm" value={d.rx_power_dbm} status={d.admin_state === "disabled" ? "disabled" : d.status} />
@@ -79,8 +79,8 @@ export function OnuServiceCard(
             {/* Nexfiber belum punya profil ACS/TR-069 internal (DECISIONS.md), jadi nilainya
                 selalu `Inactive` apa adanya dengan titik netral — bukan badge "via Mgmt IP"
                 milik aplikasi lain. */}
-            <DRow label="Profil TR069" value={<>Tidak aktif <span className="text-faint">· Segera rilis</span></>} dot="idle" />
-            <DRow label="Otentikasi" value={d.auth_type === "loid" ? `LOID · ${dash(d.loid)}` : d.auth_type.toUpperCase()} />
+            <DRow label="Profil TR-069" value={<>Tidak aktif <span className="text-faint">· Segera rilis</span></>} dot="idle" />
+            <DRow label="Autentikasi" value={d.auth_type === "loid" ? `LOID · ${dash(d.loid)}` : d.auth_type.toUpperCase()} />
             <DRow label="VLAN terpasang" value={
               vlanList === null ? (
                 <>

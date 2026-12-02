@@ -436,7 +436,7 @@ export function OnuDiagnosticsPanel(
         {live && (
           <ModalShell title="LIVE · Pantau realtime" wide onClose={onToggleLive} closeLabel="Tutup">
             <CardHead title="Ringkasan realtime"
-                      note={`${trafficPoints.length} sampel trafik · tiap ${TRAFFIC_MS / 1000}s`} />
+                      note={`${trafficPoints.length} sampel trafik · tiap ${TRAFFIC_MS / 1000} detik`} />
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-sm border border-subtle bg-subtle px-2 py-1 text-xs font-semibold text-up">
                 <span aria-hidden className="h-2 w-2 rounded-full bg-up" />
@@ -460,7 +460,7 @@ export function OnuDiagnosticsPanel(
               {rxTile("Upload", latest ? mbps(latest.outMbps) : "—")}
             </div>
             <div className="mt-4 rounded-xl border border-subtle bg-subtle p-3">
-              <CardHead title="Sinyal realtime" note={`${rxPoints.length} sampel · tiap 15s`} />
+              <CardHead title="Sinyal realtime" note={`${rxPoints.length} sampel · tiap 15 detik`} />
               <RxLiveChart points={rxPoints} />
               <div className="mt-2 flex flex-wrap items-center gap-3 border-t pt-2 font-mono-num text-xs">
                 <span className="flex items-center gap-1.5">
@@ -474,24 +474,26 @@ export function OnuDiagnosticsPanel(
               </div>
             </div>
             <div className="mt-3 rounded-xl border border-subtle bg-subtle p-3">
-              <CardHead title="Trafik realtime" note={`${trafficPoints.length} sampel · tiap ${TRAFFIC_MS / 1000}s`} />
+              <CardHead title="Trafik realtime" note={`${trafficPoints.length} sampel · tiap ${TRAFFIC_MS / 1000} detik`} />
               <LiveChart points={trafficPoints} />
+              {/* Urutan legenda dan baris mengikuti tile ringkasan dan
+                  legenda grafik histori: download (cobalt) dulu, lalu upload. */}
               <div className="mt-2 flex flex-wrap items-center gap-3 border-t pt-2 font-mono-num text-xs">
-                <span className="flex items-center gap-1.5">
-                  <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-sm bg-ink" />
-                  Upload
-                </span>
                 <span className="flex items-center gap-1.5">
                   <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-sm bg-fiber" />
                   Download
                 </span>
+                <span className="flex items-center gap-1.5">
+                  <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-sm bg-ink" />
+                  Upload
+                </span>
               </div>
               <div className="mt-1.5 flex flex-col">
+                <LiveRow dir="down" label="Kecepatan unduh" color="text-fiber"
+                         speed={latest?.inMbps ?? null} max={liveMax?.in ?? null} />
                 {/* out_octets = KELUAR dari ONU = upload pelanggan (schemas/onu_traffic.py). */}
                 <LiveRow dir="up" label="Kecepatan unggah" color="text-ink"
                          speed={latest?.outMbps ?? null} max={liveMax?.out ?? null} />
-                <LiveRow dir="down" label="Kecepatan unduh" color="text-fiber"
-                         speed={latest?.inMbps ?? null} max={liveMax?.in ?? null} />
               </div>
               {trafficError && <p className="mt-2 text-xs text-down">{trafficError}</p>}
               <p className="mt-2 text-xs text-faint">

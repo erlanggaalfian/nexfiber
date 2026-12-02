@@ -63,13 +63,18 @@ type Series = { label: string; line: string; dot: string; swatch: string; points
  *  waktu nyata (awal dan akhir rentang). Garis putus di nilai kosong dan
  *  di celah sampel yang panjang, tidak pernah digambar sebagai nol.
  *  Skala rapi memakai niceTop/axisTick bersama Detail ONU. */
-function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTick, emptyText, dropT, loading = false }: {
+function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTick, emptyText, dropT, loading = false, domain }: {
   series: Series[]; unit: string; lo: number; hi: number; gapMs: number;
   height?: string; fmtY?: (v: number) => string; emptyText: string;
   /** Cap waktu putus terakhir: garis penanda bertanggal (prototipe 16-17). */
   dropT?: number | null;
   /** Sampel masih dimuat: skeleton berbentuk grafik, bukan teks polos. */
   loading?: boolean;
+  /** Jendela waktu bersama rentang terpilih: tanpa ini tiap grafik kecil
+   *  menskala sumbunya ke titik pertama-terakhirnya sendiri, sehingga ONU
+   *  yang baru terdata 3 hari tampil seolah 30 hari penuh dan tidak bisa
+   *  dibandingkan antar kartu. */
+  domain?: { start: number; end: number };
 }) {
   const all = series.flatMap((s) => s.points.filter((p) => p.v !== null));
   if (all.length < 2) {
@@ -84,8 +89,8 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
     return <p className="py-8 text-center text-sm text-muted">{emptyText}</p>;
   }
   const times = series.flatMap((s) => s.points.map((p) => p.t)).filter(Number.isFinite);
-  const tStart = Math.min(...times);
-  const tEnd = Math.max(...times);
+  const tStart = domain?.start ?? Math.min(...times);
+  const tEnd = domain?.end ?? Math.max(...times);
   const span = hi - lo || 1;
   const x = (t: number) => (tEnd === tStart ? 50 : ((t - tStart) / (tEnd - tStart)) * 100);
   const y = (v: number) => 100 - ((v - lo) / span) * 100;
@@ -101,6 +106,7 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
       current = [];
     };
     for (const p of s.points) {
+      if (p.t < tStart || p.t > tEnd) { flush(); prevT = p.t; continue; }
       if (p.v === null || (prevT !== null && p.t - prevT > gapMs)) flush();
       if (p.v !== null) current.push(`${x(p.t)},${y(p.v)}`);
       prevT = p.t;
@@ -149,7 +155,7 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
           <TimeAxis tStart={tStart} tEnd={tEnd} />
         </div>
       </div>
-      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+      <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
         {series.map((s) => (
           <span key={s.label} className="inline-flex items-center gap-1.5">
             <span aria-hidden className={`inline-block h-2.5 w-2.5 rounded-sm ${s.swatch}`} />
@@ -238,6 +244,17 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
   const online = d?.onu_by_status.online ?? 0;
   const los = d?.onu_by_status.los ?? 0;
   const historiesPending = oltTraffic.isPending || oltSignal.isPending;
+  // Jendela waktu bersama: ujungnya titik terakhir dari semua seri halaman
+  // ini (agregat + grafik kecil), awalnya ujung dikurangi rentang terpilih.
+  // Semua grafik memakai jendela yang sama supaya sumbu waktu bisa
+  // dibandingkan dan masa sebelum ONU terdata tampil sebagai ruang kosong.
+  const RANGE_MS: Record<ChartRange, number> = { "24h": 24 * 3600e3, "7d": 7 * 24 * 3600e3, "30d": 30 * 24 * 3600e3 };
+  const windowEnd = Math.max(
+    0,
+    ...aggTraffic.down.map((p) => p.t), ...aggSignal.map((p) => p.t),
+    ...traffic.flatMap((q) => (q.data ?? []).map((p) => Date.parse(p.sampled_at))),
+  );
+  const chartDomain = windowEnd > 0 ? { start: windowEnd - RANGE_MS[range], end: windowEnd } : undefined;
 
   if (olts.length === 0) {
     return <p className="text-sm text-muted">Belum ada OLT. Tambahkan OLT di OLT Management untuk melihat grafiknya.</p>;
@@ -273,7 +290,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 <h3 className="mb-2 text-sm font-semibold text-ink">Trafik OLT {d.name}</h3>
                 <LineChart
                   unit="Mbps" lo={0} hi={niceTop(trafficPeak)} gapMs={AGG_BUCKET_MS[range] * 2.5}
-                  loading={historiesPending}
+                  loading={historiesPending} domain={chartDomain}
                   emptyText="Belum ada sampel trafik. Tunggu sinkron berikutnya."
                   series={[
                     { label: "Download", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggTraffic.down },
@@ -286,7 +303,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 <LineChart
                   unit="dBm" lo={signalLo} hi={signalHi} gapMs={AGG_BUCKET_MS[range] * 2.5}
                   fmtY={(v) => v.toFixed(1).replace(".", ",")}
-                  loading={historiesPending}
+                  loading={historiesPending} domain={chartDomain}
                   emptyText="Belum ada sampel Rx. Tunggu sinkron berikutnya."
                   series={[
                     { label: "Rata-rata ONU Rx", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggSignal },
@@ -330,20 +347,29 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                         </div>
                         <StatusBadge status={o.status} reason={o.last_down_reason} withLabel={false} />
                       </div>
-                      <LineChart
-                        unit="Mbps" lo={0} hi={niceTop(peak)} gapMs={15 * 60 * 1000} height="h-28"
-                        loading={traffic[i]?.isPending ?? false}
-                        emptyText="Belum ada sampel trafik."
-                        series={trafficSeries(pts)} dropT={dropT}
-                      />
+                      {pts.length >= 2 && peak === 0 && !(traffic[i]?.isPending ?? false) ? (
+                        /* Semua sampel nol: garis rata di dasar sumbu terbaca
+                           seperti sumbu itu sendiri. Keadaan jujurnya teks,
+                           setinggi area grafik supaya kartu tetap sejajar. */
+                        <div className="flex h-[9.75rem] items-center justify-center px-2 text-center text-sm text-muted">
+                          Semua sampel 0 Mbps pada rentang ini.
+                        </div>
+                      ) : (
+                        <LineChart
+                          unit="Mbps" lo={0} hi={niceTop(peak)} gapMs={15 * 60 * 1000} height="h-28"
+                          loading={traffic[i]?.isPending ?? false}
+                          emptyText="Belum ada sampel trafik."
+                          series={trafficSeries(pts)} dropT={dropT} domain={chartDomain}
+                        />
+                      )}
                       {/* Slot catatan putus selalu dicadangkan setinggi satu
                           baris supaya baris Rx sejajar antar kartu sebaris. */}
-                      <p className="mt-2 min-h-4 font-mono-num text-[11px] text-down">
+                      <p className="mt-1.5 min-h-[1.125rem] font-mono-num text-[11px] text-down">
                         {dropped
                           ? `${dropLabel(o.status)} ${dropWhen(o.last_down_at as string)} · trafik kini 0 Mbps`
                           : ""}
                       </p>
-                      <p className="mt-2 flex items-center justify-between gap-2 text-xs text-muted">
+                      <p className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted">
                         <span className="font-mono-num">Rx {o.rx_power_dbm === null ? "—" : `${o.rx_power_dbm.toFixed(1).replace(".", ",")} dBm`}</span>
                         <Link to={`/onu/${o.id}`} className={`${buttonClass("quiet", "sm")} min-h-10`}>Buka Detail ONU</Link>
                       </p>
@@ -462,11 +488,11 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
           bawah sm, berdampingan mulai sm. */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="Dari tanggal">
-          <input aria-label={`Dari tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" max={todayWib()}
+          <input aria-label={`Dari tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" lang="id-ID" max={todayWib()}
                  value={form.date_from} onChange={(e) => change("date_from", e.target.value)} />
         </Field>
         <Field label="Sampai tanggal">
-          <input aria-label={`Sampai tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" max={todayWib()}
+          <input aria-label={`Sampai tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" lang="id-ID" max={todayWib()}
                  value={form.date_to} onChange={(e) => change("date_to", e.target.value)} />
         </Field>
         <div className="sm:col-span-2">

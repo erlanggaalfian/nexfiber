@@ -370,6 +370,11 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
   const num = (key: keyof AdvancedSettings) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm({ ...v, [key]: e.target.value === "" ? 0 : Number(e.target.value) });
   const numVal = (n: number) => (n === 0 ? "" : n);
+  // Padanan manusia untuk interval detik besar (900 terbaca sebagai
+  // 15 menit tanpa hitung mental); di bawah semenit tidak perlu.
+  const humanSecs = (n: number) => n >= 3600
+    ? `Setara ${(n / 3600).toFixed(n % 3600 ? 1 : 0).replace(".", ",")} jam`
+    : n >= 60 ? `Setara ${(n / 60).toFixed(n % 60 ? 1 : 0).replace(".", ",")} menit` : "";
   const valid = v.polling_status_seconds >= 30 && v.polling_optical_seconds >= 60
     && v.polling_unconfigured_seconds >= 30 && v.traffic_sample_minutes >= 1
     && v.traffic_sample_minutes <= 60 && v.auto_save_config_minutes >= 5;
@@ -382,9 +387,9 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
   return (
     <TabShell title="Lanjutan">
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Interval sinkron status ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={numVal(v.polling_status_seconds)} onChange={num("polling_status_seconds")} /></Field>
-        <Field label="Interval sinkron optik dan metrik (detik)"><input className={`${input} font-mono-num`} type="number" min={60} value={numVal(v.polling_optical_seconds)} onChange={num("polling_optical_seconds")} /></Field>
-        <Field label="Interval scan unconfigured (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={numVal(v.polling_unconfigured_seconds)} onChange={num("polling_unconfigured_seconds")} /></Field>
+        <Field label="Interval sinkron status ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={numVal(v.polling_status_seconds)} onChange={num("polling_status_seconds")} />{humanSecs(v.polling_status_seconds) && <span className="mt-1 block text-xs text-faint">{humanSecs(v.polling_status_seconds)}</span>}</Field>
+        <Field label="Interval sinkron optik dan metrik (detik)"><input className={`${input} font-mono-num`} type="number" min={60} value={numVal(v.polling_optical_seconds)} onChange={num("polling_optical_seconds")} />{humanSecs(v.polling_optical_seconds) && <span className="mt-1 block text-xs text-faint">{humanSecs(v.polling_optical_seconds)}</span>}</Field>
+        <Field label="Interval scan unconfigured (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={numVal(v.polling_unconfigured_seconds)} onChange={num("polling_unconfigured_seconds")} />{humanSecs(v.polling_unconfigured_seconds) && <span className="mt-1 block text-xs text-faint">{humanSecs(v.polling_unconfigured_seconds)}</span>}</Field>
         <Field label="Interval sampel trafik (menit)"><input className={`${input} font-mono-num`} type="number" min={1} max={60} value={numVal(v.traffic_sample_minutes)} onChange={num("traffic_sample_minutes")} /></Field>
       </div>
       <div className="mt-4 grid items-start gap-4 sm:grid-cols-2">

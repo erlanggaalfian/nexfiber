@@ -249,10 +249,12 @@ export function SpeedProfile() {
         empty={searching ? "Tidak ada profil yang cocok dengan pencarian." : `Belum ada profil kecepatan ${direction === "download" ? "download" : "upload"}.`}
         emptyAction={searching ? undefined : addButton ?? undefined}
         columns={[
-          { label: "Nama", className: "w-[24%]" }, { label: "Kecepatan", className: "w-[14%] text-right" },
-          { label: "OLT", className: "w-[16%]" }, { label: "VLAN", className: "w-[10%] text-right" },
-          { label: "ONU", className: "w-[10%] text-right" }, { label: "Status", className: "w-[12%] text-center" },
-          { label: "Aksi", className: "w-[14%] text-right" },
+          /* Aksi 26%: tiga aksi (Ubah, Simpan ke OLT, Hapus) butuh
+             ~250px; 14% lama membuat Ubah menempel ke kolom Status. */
+          { label: "Nama", className: "w-[22%]" }, { label: "Kecepatan", className: "w-[13%] text-right" },
+          { label: "OLT", className: "w-[13%]" }, { label: "VLAN", className: "w-[8%] text-right" },
+          { label: "ONU", className: "w-[7%] text-right" }, { label: "Status", className: "w-[11%] text-center" },
+          { label: "Aksi", className: "w-[26%] text-right" },
         ]}
         card={(p: SpeedProfileRow) => (
           <MobileCard key={p.id}>
@@ -269,7 +271,7 @@ export function SpeedProfile() {
             {canWrite && (
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: p })}>Ubah</Button>
-                <Button size="sm" variant="quiet" disabled={!p.olt_id || push.isPending} title={!p.olt_id ? "Pilih OLT dulu" : undefined} onClick={() => { setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
+                <Button size="sm" variant="quiet" disabled={!p.olt_id || push.isPending} title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Ubah profil dan pilih OLT-nya untuk mendorong." : undefined} onClick={() => { setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
                 <Button size="sm" variant="danger" onClick={() => setDel(p)}>Hapus</Button>
               </div>
             )}
@@ -292,7 +294,7 @@ export function SpeedProfile() {
               {canWrite ? (
                 <div className="flex justify-end gap-2">
                   <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: p })}>Ubah</Button>
-                  <Button size="sm" variant="quiet" disabled={!p.olt_id || push.isPending} title={!p.olt_id ? "Pilih OLT dulu" : undefined}
+                  <Button size="sm" variant="quiet" disabled={!p.olt_id || push.isPending} title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Ubah profil dan pilih OLT-nya untuk mendorong." : undefined}
                           onClick={() => { setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
                   <Button size="sm" variant="danger" onClick={() => setDel(p)}>Hapus</Button>
                 </div>

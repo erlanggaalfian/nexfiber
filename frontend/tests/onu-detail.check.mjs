@@ -221,7 +221,7 @@ check("penanda TR-069 tidak jadi tombol aktif (prasyarat ACS internal belum ada)
   assert.ok(!page.includes("tr069_profile"));
 });
 
-check("password PPPoE tampil (dari backend, manager saja) dan TR069 bertanda segera rilis", () => {
+check("password PPPoE tampil (dari backend, manager saja) dan TR-069 bertanda segera rilis", () => {
   assert.ok(page.includes("d.pppoe_password"));
   assert.ok(page.includes("Segera rilis"));
 });
@@ -322,7 +322,7 @@ check("chip IP terpisah: Setup WAN pakai wanIpLive, Mgmt IP tetap ipLive", () =>
   const wanRow = page.slice(page.indexOf('label="Setup WAN"'), page.indexOf('label="Nama pengguna PPPoE"'));
   assert.ok(wanRow.includes("wanIpLive"), "chip Setup WAN tanpa wanIpLive");
   assert.ok(!wanRow.includes("ipLive"), "chip Setup WAN masih memakai IP management");
-  const mgmtRow = page.slice(page.indexOf('label="Mgmt IP"'), page.indexOf('label="Profil TR069"'));
+  const mgmtRow = page.slice(page.indexOf('label="Mgmt IP"'), page.indexOf('label="Profil TR-069"'));
   assert.ok(mgmtRow.includes("ipLive"), "chip Mgmt IP kehilangan ipLive");
   assert.ok(!mgmtRow.includes("wanIpLive"), "chip Mgmt IP memakai IP WAN");
   // Satu POST refresh mengisi dua kolom: guard memicu bila SALAH SATU masih kosong.
@@ -369,7 +369,7 @@ check("baris PPPoE hanya untuk mode pppoe; kredensial dari backend (manager)", (
 
 check("baris spesifikasi koneksi memakai label hasil rename (tabel pemilik)", () => {
   for (const l of [
-    "Profil TR069", "Mgmt IP", "VLAN terpasang", "Mode ONU", "Setup WAN", "Nama pengguna PPPoE", "Kata sandi PPPoE",
+    "Profil TR-069", "Mgmt IP", "VLAN terpasang", "Mode ONU", "Setup WAN", "Nama pengguna PPPoE", "Kata sandi PPPoE",
   ]) {
     assert.ok(page.includes(`label="${l}"`), `baris hilang: ${l}`);
   }
@@ -378,9 +378,9 @@ check("baris spesifikasi koneksi memakai label hasil rename (tabel pemilik)", ()
                    "PPPoE username", "PPPoE password", "Username PPPoE", "Password PPPoE", "Mode setup WAN", "Akses remote WAN"]) {
     assert.ok(!page.includes(`label="${l}"`), `label lama masih ada: ${l}`);
   }
-  // Tanpa data: TR069 `Inactive`, Mgmt IP mode kosong = "None" (keputusan user: bukan
+  // Tanpa data: TR-069 `Inactive`, Mgmt IP mode kosong = "None" (keputusan user: bukan
   // "belum terbaca", bukan fakta karangan), dan mode "—" redup.
-  assert.ok(page.includes('label="Profil TR069" value={<>Tidak aktif'), "Profil TR069 Tidak aktif");
+  assert.ok(page.includes('label="Profil TR-069" value={<>Tidak aktif'), "Profil TR-069 Tidak aktif");
   assert.ok(page.includes('mgmtMode === null ? <span className="text-faint">None</span>'),
             "Mgmt IP kosong = None");
   assert.ok(page.includes("wanMode === null ? DASH"), "Setup WAN kosong = — redup");

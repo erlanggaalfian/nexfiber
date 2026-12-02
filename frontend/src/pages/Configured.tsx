@@ -235,10 +235,11 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
           data (kolom "Serial number" lama dilebur ke sini; sortir server
           tetap sort=serial). */}
       <td className="text-left">
-        <span className="block max-w-56 break-words text-sm font-semibold text-ink" title={o.customer_name ?? o.name ?? undefined}>
+        <span className="block break-words text-sm font-semibold text-ink" title={o.customer_name ?? o.name ?? undefined}>
           {o.customer_name ?? o.name ?? "—"}
         </span>
-        <span className="block font-mono-num text-xs text-muted">
+        <span className="block break-words font-mono-num text-xs text-muted"
+              title={o.onu_type ? `${o.serial_number} · ${o.onu_type}` : o.serial_number}>
           {o.serial_number}{o.onu_type ? ` · ${o.onu_type}` : ""}
         </span>
       </td>
@@ -250,12 +251,12 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
       </td>
       <td className="text-right font-mono-num">{o.vlan_number ?? "—"}</td>
       <td className="hidden text-left lg:table-cell">
-        <span className="block max-w-56 break-words" title={o.splitter_name ?? undefined}>
+        <span className="block break-words" title={o.splitter_name ?? undefined}>
           {o.splitter_name ?? <span className="italic text-faint">None</span>}
         </span>
       </td>
       <td className="hidden text-left lg:table-cell">
-        <span className="block max-w-36 break-words" title={o.zone_name ?? undefined}>
+        <span className="block break-words" title={o.zone_name ?? undefined}>
           {o.zone_name ?? "—"}
         </span>
       </td>
@@ -569,11 +570,11 @@ export function Configured() {
              Splitter dilebarkan dari Zona karena nama ODP panjang dan
              membungkus dua baris hampir di semua baris, sedangkan Zona
              pendek dan menyisakan ruang kosong. */
-          { label: "Nama pelanggan", className: "w-[24%]" },
-          { label: "OLT · PON", className: "w-[15%]" },
+          { label: "Nama pelanggan", className: "w-[26%]" },
+          { label: "OLT · PON", className: "w-[13%]" },
           { label: "VLAN", className: "w-[7%] text-right" },
-          { label: "Splitter", className: "hidden w-[18%] lg:table-cell" },
-          { label: "Zona", className: "hidden w-[11%] lg:table-cell" },
+          { label: "Splitter", className: "hidden w-[20%] lg:table-cell" },
+          { label: "Zona", className: "hidden w-[9%] lg:table-cell" },
           { label: "Rx ONU", className: "w-[8%] text-right" },
           { label: "Rx OLT", className: "hidden w-[6%] text-right lg:table-cell" }]}
         card={(o: OnuRow) => (

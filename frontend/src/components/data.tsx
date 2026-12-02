@@ -210,8 +210,17 @@ export function Skeleton({ rows = 3, text }: { rows?: number; text: string }) {
 export function ChartSkeleton() {
   return (
     <div className="p-4" aria-busy>
-      <div className="h-36 rounded-md border border-line/40 bg-sunken/20" />
-      <div className="mt-2 h-1 rounded-sm bg-sunken/20" />
+      <span className="sr-only">Memuat grafik</span>
+      {/* Latar sunken penuh + garis kisi: versi /20 nyaris tak terlihat di
+          mode gelap (sunken #1e1e1e di atas surface #141414) sehingga
+          keadaan memuat terbaca sebagai grafik kosong yang rusak. */}
+      <div className="flex h-36 flex-col justify-between rounded-md border border-line bg-sunken px-3 py-4" aria-hidden>
+        <div className="border-t border-line" />
+        <div className="border-t border-line" />
+        <div className="border-t border-line" />
+        <div className="border-t border-line" />
+      </div>
+      <div className="mt-2 h-1 rounded-sm bg-line" aria-hidden />
     </div>
   );
 }

@@ -174,7 +174,7 @@ export function OnuModeModal(
             <Radios name="config-method" value={cfg} onChange={setCfg}
                     options={[
                       { value: "omci", label: "OMCI" },
-                      { value: "tr069", label: "TR069", disabled: true },
+                      { value: "tr069", label: "TR-069", disabled: true },
                     ]} />
           </Row>
           {isStatic && (

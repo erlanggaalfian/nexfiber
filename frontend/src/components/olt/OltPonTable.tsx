@@ -51,8 +51,16 @@ export function OltPonTable({ ports, oltId, isManager }: {
   // memakan ruang napas tabel. Begitu ada bacaan, kolomnya kembali.
   const hasTx = ports.some((p) => p.tx_power_dbm !== null);
   const hasTemp = ports.some((p) => p.temperature_c !== null);
+  // Lebar kolom berjumlah 100% saat Aksi tampil: Aksi mengambil sisa
+  // supaya tiga tombolnya sebaris, kolom lain menyusut saat Tx/Suhu
+  // ikut tampil. Kelas ditulis literal (Tailwind tidak memindai
+  // interpolasi dinamis).
+  const aksiClass = hasTx && hasTemp ? "w-[23%] text-right"
+    : hasTx ? "w-[30%] text-right"
+    : hasTemp ? "w-[32%] text-right"
+    : "w-[25%] text-right";
   const actions = (p: PonPort) => isManager ? (
-    <div className="flex flex-wrap gap-2">
+    <div className="flex flex-wrap gap-2 lg:justify-end">
       <Button size="sm" onClick={() => { setConfigure(p); setMaxOnus(p.max_onus ? String(p.max_onus) : ""); }}>Atur</Button>
       <Button size="sm" onClick={() => { setZoneFor(p); setZoneId(""); }}>Ubah zona</Button>
       <Button size="sm" onClick={() => setRebootFor(p)}>Reboot ONU</Button>
@@ -66,14 +74,14 @@ export function OltPonTable({ ports, oltId, isManager }: {
       <TableCard
           query={query}
           columns={[
-                    { label: "PON", className: hasTx || hasTemp ? "w-[10%]" : "w-[12%]" },
-                    { label: "Status", className: hasTx || hasTemp ? "w-[12%]" : "w-[16%]" },
-                    { label: "ONU online", className: hasTx || hasTemp ? "w-[18%] text-right" : "w-[24%] text-right" },
-                    { label: "Rata-rata sinyal", className: hasTx || hasTemp ? "w-[14%] text-right" : "w-[18%] text-right" },
-                    ...(hasTx ? [{ label: "Tx", className: "w-[10%] text-right" }] : []),
-                    ...(hasTemp ? [{ label: "Suhu", className: "w-[8%] text-right" }] : []),
-                    { label: "Sinkron terakhir", className: hasTx || hasTemp ? "w-[14%] text-right" : "w-[16%] text-right" },
-                    ...(isManager ? [{ label: "Aksi", className: "w-[14%] text-right" }] : [])]}
+                    { label: "PON", className: hasTx || hasTemp ? "w-[9%]" : "w-[11%]" },
+                    { label: "Status", className: hasTx || hasTemp ? "w-[11%]" : "w-[13%]" },
+                    { label: "ONU online", className: hasTx || hasTemp ? "w-[16%] text-right" : "w-[20%] text-right" },
+                    { label: "Rata-rata sinyal", className: hasTx || hasTemp ? "w-[12%] text-right" : "w-[16%] text-right" },
+                    ...(hasTx ? [{ label: "Tx", className: "w-[9%] text-right" }] : []),
+                    ...(hasTemp ? [{ label: "Suhu", className: "w-[7%] text-right" }] : []),
+                    { label: "Sinkron terakhir", className: hasTx || hasTemp ? "w-[13%] text-right" : "w-[15%] text-right" },
+                    ...(isManager ? [{ label: "Aksi", className: aksiClass }] : [])]}
           card={(p) => (
             <MobileCard key={p.id}>
               <div className="flex items-center justify-between gap-2">

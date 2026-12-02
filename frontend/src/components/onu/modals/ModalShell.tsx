@@ -225,7 +225,7 @@ const SHEET =
    di index.css tetap menang seperti sebelumnya; prefers-reduced-motion
    dimatikan global oleh index.css untuk konten dialog. */
 const CENTER =
-  "top-1/2 left-1/2 max-h-[85dvh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl data-[state=open]:animate-[dialog-zoom-in_var(--motion-panel)_ease-out] data-[state=closed]:animate-[dialog-zoom-out_150ms_ease-in] motion-reduce:animate-none";
+  "top-1/2 left-1/2 max-h-[92dvh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl data-[state=open]:animate-[dialog-zoom-in_var(--motion-panel)_ease-out] data-[state=closed]:animate-[dialog-zoom-out_150ms_ease-in] motion-reduce:animate-none";
 /* TIDAK ADA lagi varian drawer/samping (permintaan user 2026-10-28: semua
  * pop up — Settings maupun edit — di tengah, seragam dengan modal ONU dan
  * dialog konfirmasi. Varian drawer kanan 480px dihapus supaya tidak ada
