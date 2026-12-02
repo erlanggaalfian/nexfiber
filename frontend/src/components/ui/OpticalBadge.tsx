@@ -67,9 +67,11 @@ export function OpticalBadge({
   }
 
   if (dbm === null && status !== undefined && status !== "los") {
+    // Sama persis dengan tampilan Rx OLT tanpa bacaan: "—" polos mewarisi
+    // ukuran dan warna teks selnya, bukan hyphen kecil abu-abu.
     return (
-      <span className={`font-mono-num text-xs text-muted ${className}`} title="Rx: tanpa bacaan">
-        -
+      <span className={`font-mono-num ${className}`} title="Rx: tanpa bacaan">
+        —
       </span>
     );
   }

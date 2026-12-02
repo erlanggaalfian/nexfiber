@@ -104,8 +104,8 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
       </div>
       <div className="mt-2 flex items-center gap-2">
         <StatusBadge status={statusKey} reason={o.last_down_reason} withLabel={false} />
-        {/* Rx ONU lewat OpticalBadge: dot 6px + angka dBm; ONU mati tampil "-". */}
-        <OpticalBadge dbm={o.rx_power_dbm} status={statusKey} />
+        {/* Rx ONU lewat OpticalBadge: dot 6px + angka dBm; ONU mati tampil "—". */}
+        <OpticalBadge dbm={o.rx_power_dbm} status={statusKey} className="text-xs text-muted" />
         <span className="font-mono-num text-xs text-muted">{pon}</span>
         <button
           type="button"

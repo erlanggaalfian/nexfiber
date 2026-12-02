@@ -27,8 +27,8 @@ function RxBox({ title, value, status }: { title: string; value: number | null; 
   const b = rxBucket(value);
   const meta = b ? RX_BUCKETS[b] : null;
   // Tanpa bacaan: LOS hanya untuk serat putus (status los); ONU mati lain
-  // tampil "-" (keputusan pemilik 2026-12-02), bukan angka karangan.
-  const noReading = value === null ? (status === "los" ? "LOS" : "-") : null;
+  // tampil "—" (keputusan pemilik 2026-12-02), bukan angka karangan.
+  const noReading = value === null ? (status === "los" ? "LOS" : "—") : null;
   // Nilai kritis ditonjolkan merah kuat supaya terbaca sekilas.
   const strong = b === "critical";
   const tone = b === "good" ? "text-up" : b ? "text-warn" : "text-muted";
