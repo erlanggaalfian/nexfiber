@@ -76,8 +76,8 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
           columns={[
             { label: "Slot", className: "w-[22%]" },
             { label: "Port", className: "w-[10%] text-right" },
-            { label: "HW", className: "hidden w-[16%] lg:table-cell" },
-            { label: "SW", className: "hidden w-[14%] lg:table-cell" },
+            { label: "Versi HW", className: "hidden w-[16%] lg:table-cell" },
+            { label: "Versi SW", className: "hidden w-[14%] lg:table-cell" },
             { label: "CPU", className: "w-[12%] text-right" },
             { label: "RAM", className: "w-[12%] text-right" },
             { label: "Status", className: "w-[14%]" },

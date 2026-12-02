@@ -290,7 +290,7 @@ export function UserManagement() {
             <div className="flex items-center justify-between gap-2">
               <span className="min-w-0 truncate font-medium">{u.full_name}</span>
               <span className="inline-flex shrink-0 items-center gap-1.5 text-xs">
-                <span className={`size-1.5 shrink-0 ${u.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
+                <span className={`size-1.5 shrink-0 rounded-full ${u.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
                 {u.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </div>
@@ -325,7 +325,7 @@ export function UserManagement() {
             <td className="font-mono-num text-right">{u.role === "user" ? "—" : u.olt_count}</td>
             <td className="text-center">
               <span className="inline-flex items-center gap-1.5">
-                <span className={`size-1.5 shrink-0 ${u.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
+                <span className={`size-1.5 shrink-0 rounded-full ${u.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
                 {u.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </td>

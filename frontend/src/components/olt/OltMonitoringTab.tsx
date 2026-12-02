@@ -20,7 +20,9 @@ function Metric({ label, value, fill, note }: { label: string; value: string; fi
   return (
     <div className="rounded-card border border-subtle bg-surface p-5 shadow-card">
       <p className="text-xxs font-semibold uppercase tracking-wider text-muted">{label}</p>
-      <p className="mt-2 font-mono-num text-metric font-semibold text-ink">{value}</p>
+      {/* Nilai panjang (uptime "211 hari 20 jam") memakai ukuran lebih
+          kecil supaya tidak membungkus kata per kata di kartu mobile. */}
+      <p className={`mt-2 font-mono-num font-semibold text-ink ${value.length > 10 ? "text-2xl leading-snug" : "text-metric"}`}>{value}</p>
       {fill !== undefined ? (
         <Bar pct={width} tone={tone} className="mt-3 w-full" />
       ) : note ? (
@@ -69,8 +71,11 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
           <p className="text-sm text-muted">Belum ada ONU terdaftar di OLT ini.</p>
         ) : (
           <ul className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
-            {statusRows.map(([status, count]) => (
-              <li key={status} className="flex items-center justify-between gap-3 border-b border-subtle py-2 last:border-0 sm:[&:nth-last-child(2)]:border-0">
+            {statusRows.map(([status, count], i) => (
+              // Garis pemisah hanya di atas baris terakhir: di dua kolom
+              // baris terakhir berisi 2 item (genap) atau 1 item (ganjil),
+              // jadi yang dihilangkan garisnya dihitung dari jumlah item.
+              <li key={status} className={`flex items-center justify-between gap-3 border-subtle py-2 ${i === statusRows.length - 1 ? "" : "border-b"} ${i >= statusRows.length - (statusRows.length % 2 === 0 ? 2 : 1) ? "sm:border-b-0" : ""}`}>
                 <StatusBadge status={status} withLabel />
                 <span className="font-mono-num text-sm font-semibold text-ink">{nf.format(count)}</span>
               </li>

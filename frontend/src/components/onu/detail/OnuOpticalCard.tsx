@@ -62,7 +62,18 @@ function timeTicks(tStart: number, tEnd: number): string[] {
   const fmt = (ms: number) => (span <= 48 * 3600_000
     ? new Date(ms).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false })
     : new Date(ms).toLocaleDateString("id-ID", { day: "2-digit", month: "short" }));
-  return [0, 0.25, 0.5, 0.75, 1].map((f) => fmt(tStart + f * span));
+  const labels = [0, 0.25, 0.5, 0.75, 1].map((f) => fmt(tStart + f * span));
+  // Rentang 24 jam melintasi tengah malam: tick pertama dan terakhir
+  // membawa tanggal supaya jam yang sama di dua hari tidak tertukar.
+  if (span <= 48 * 3600_000) {
+    const d = (ms: number) => {
+      const dt = new Date(ms);
+      return `${dt.getDate()}/${dt.getMonth() + 1}`;
+    };
+    labels[0] = `${d(tStart)} ${labels[0]}`;
+    labels[labels.length - 1] = `${d(tEnd)} ${labels[labels.length - 1]}`;
+  }
+  return labels;
 }
 
 function TimeAxis({ tStart, tEnd }: { tStart: number; tEnd: number }) {
@@ -128,7 +139,7 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
       {/* Label sumbu Y di luar SVG: SVG non-uniform scale, teks di dalamnya ikut melar.
           Gutter w-10 supaya label 11px ("-27.5") tidak terpotong di tepi. */}
       <div className="flex h-36 w-10 shrink-0 flex-col justify-between py-1 text-right font-mono-num text-[11px] text-faint">
-        {ticks.map((t, i) => <span key={i}>{t.toFixed(1)}</span>)}
+        {ticks.map((t, i) => <span key={i}>{comma(t, 1)}</span>)}
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-36 w-full" role="img"
@@ -214,8 +225,24 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
       if (run.count > longest.count) longest = { count: run.count, start: run.start, end: p.sampled_at };
     } else run = { count: 0, start: "" };
   });
-  const tone = (s: string) =>
-    s === "online" ? "bg-fiber" : s === "los" || s === "dying_gasp" ? "bg-down" : "bg-warn";
+  // Pita digambar per blok waktu, bukan per bacaan: 30 hari berarti ±2800
+  // bacaan, dan blok per bacaan dengan celah 1px membuat pita tampil polos
+  // abu (celah mendominasi, blok merah tidak terlihat). Maksimal 120 blok;
+  // blok campuran mengambil nada terburuk di dalamnya (putus > tidak
+  // merespons > online) dan judul blok menyebut hitungan onlinenya.
+  const MAX_BLOCKS = 120;
+  const groupSize = Math.max(1, Math.ceil(points.length / MAX_BLOCKS));
+  const blocks: { title: string; tone: string }[] = [];
+  for (let i = 0; i < points.length; i += groupSize) {
+    const chunk = points.slice(i, i + groupSize);
+    const on = chunk.filter((p) => p.status === "online").length;
+    const worst = chunk.some((p) => p.status === "los" || p.status === "dying_gasp")
+      ? "bg-down" : on < chunk.length ? "bg-warn" : "bg-fiber";
+    const title = chunk.length === 1
+      ? `${new Date(chunk[0].sampled_at).toLocaleString("id-ID")} · ${chunk[0].status === "online" ? "Online" : (DROP_LABEL[chunk[0].status] ?? chunk[0].status)}`
+      : `${fmtDateTime(chunk[0].sampled_at)} sampai ${fmtDateTime(chunk[chunk.length - 1].sampled_at)} · ${on} dari ${chunk.length} bacaan online`;
+    blocks.push({ title, tone: worst });
+  }
   // Durasi dari selisih cap waktu antar sampel berurutan: legenda menyebut
   // berapa lama online dan tidak online dalam rentang ini.
   let onlineMs = 0, downMs = 0;
@@ -231,7 +258,7 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
   return (
     <div className="mt-2">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <span className="text-xs font-medium">Riwayat status (uptime)</span>
+        <span className="text-xs font-medium">Riwayat status</span>
         <span className="font-mono-num text-[10px] text-faint">{points.length} bacaan · {downs} tidak online</span>
       </div>
       {longest.count > 0 && (
@@ -243,11 +270,10 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
         <span className="flex items-center gap-1"><span aria-hidden className="inline-block size-2 rounded-full bg-fiber" />Online {dur(onlineMs)}</span>
         <span className="flex items-center gap-1"><span aria-hidden className="inline-block size-2 rounded-full bg-down" />Tidak online {dur(downMs)}</span>
       </p>
-      <div className="flex h-2 w-full gap-px overflow-hidden rounded-sm bg-line-strong" role="img"
-           aria-label={`Status history ONU: ${points.length} bacaan, ${downs} tidak online`}>
-        {points.map((p, i) => (
-          <span key={i} title={`${new Date(p.sampled_at).toLocaleString("id-ID")} · ${p.status}`}
-                className={`flex-1 ${p.status === "online" ? "bg-fiber" : tone(p.status)}`} />
+      <div className="flex h-2 w-full overflow-hidden rounded-sm bg-line-strong" role="img"
+           aria-label={`Riwayat status ONU: ${points.length} bacaan, ${downs} tidak online`}>
+        {blocks.map((b, i) => (
+          <span key={i} title={b.title} className={`flex-1 ${b.tone}`} />
         ))}
       </div>
       <p className="mt-1 flex justify-between font-mono-num text-[10px] text-faint" aria-hidden>
@@ -500,9 +526,9 @@ export function OnuOpticalCard(
             toggle={<RangeToggle value={range} onChange={onRange} aria="Rentang histori trafik" />}
             legend={
               <>
-                <LegendRow color="bg-fiber" label={`Download maks · rata-rata (${range})`}
+                <LegendRow color="bg-fiber" label={`Download maks · rata-rata (${RANGE_TITLE[range].replace(" terakhir", "")})`}
                   value={tStats ? `${mbpsId(tStats.downMax)} · ${mbpsId(tStats.downAvg)}` : "—"} />
-                <LegendRow color="bg-ink" label={`Upload maks · rata-rata (${range})`}
+                <LegendRow color="bg-ink" label={`Upload maks · rata-rata (${RANGE_TITLE[range].replace(" terakhir", "")})`}
                   value={tStats ? `${mbpsId(tStats.upMax)} · ${mbpsId(tStats.upAvg)}` : "—"} />
                 <LegendRow color="bg-line-strong" label="Sampel dengan laju terbaca"
                   value={tStats ? String(tStats.count) : "0"} />

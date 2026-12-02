@@ -139,7 +139,7 @@ export function OnuTypes() {
       <PageTitle title="ONU Types" icon={<Cpu size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
-      <p className="mb-4 text-sm text-secondary">Katalog tipe ONU: port Ethernet, SSID WiFi, port VoIP, dan capability.</p>
+      <p className="mb-4 text-sm text-secondary">Katalog tipe ONU: port Ethernet, SSID WiFi, port VoIP, dan kemampuan.</p>
 
       <div className="mb-4 flex flex-wrap gap-2">
         <span className="relative w-full sm:w-72">
@@ -160,18 +160,18 @@ export function OnuTypes() {
         empty="Belum ada tipe ONU."
         emptyAction={addButton ?? undefined}
         columns={[
-          { label: "Tipe PON", className: "w-[12%]" }, { label: "Tipe ONU", className: "w-[20%]" },
-          { label: "ONU", className: "w-[8%] text-right" }, { label: "Ethernet", className: "w-[10%] text-right" },
-          { label: "WiFi", className: "w-[8%] text-right" }, { label: "VoIP", className: "w-[8%] text-right" },
-          { label: "CATV", className: "w-[8%] text-center" }, { label: "Kemampuan", className: "w-[14%]" },
-          { label: "Status", className: "w-[10%] text-center" }, { label: "Aksi", className: "w-[10%] text-right" },
+          { label: "Tipe PON", className: "w-[10%]" }, { label: "Tipe ONU", className: "w-[17%]" },
+          { label: "ONU", className: "w-[7%] text-right" }, { label: "Ethernet", className: "w-[9%] text-right" },
+          { label: "WiFi", className: "w-[7%] text-right" }, { label: "VoIP", className: "w-[7%] text-right" },
+          { label: "CATV", className: "w-[8%] text-center" }, { label: "Kemampuan", className: "w-[13%]" },
+          { label: "Status", className: "w-[10%] text-center" }, { label: "Aksi", className: "w-[12%] text-right" },
         ]}
         card={(t: OnuType) => (
           <MobileCard key={t.id}>
             <div className="flex items-center justify-between gap-2">
               <span className="min-w-0 truncate font-medium">{t.name}</span>
               <span className="inline-flex shrink-0 items-center gap-1.5 text-xs">
-                <span className={`size-1.5 shrink-0 ${t.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
+                <span className={`size-1.5 shrink-0 rounded-full ${t.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
                 {t.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </div>
@@ -198,14 +198,14 @@ export function OnuTypes() {
             <td className="font-mono-num text-right">{t.voip_ports}</td>
             <td className="text-center">
               <span className="inline-flex items-center gap-1.5">
-                <span className={`size-1.5 shrink-0 ${t.catv ? "bg-up" : "bg-idle"}`} aria-hidden />
+                <span className={`size-1.5 shrink-0 rounded-full ${t.catv ? "bg-up" : "bg-idle"}`} aria-hidden />
                 {t.catv ? "Ya" : "Tidak"}
               </span>
             </td>
             <td>{label(CAPABILITIES, t.capability)}</td>
             <td className="text-center">
               <span className="inline-flex items-center gap-1.5">
-                <span className={`size-1.5 shrink-0 ${t.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
+                <span className={`size-1.5 shrink-0 rounded-full ${t.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
                 {t.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </td>

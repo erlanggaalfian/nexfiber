@@ -3,8 +3,9 @@
  *  mobile (FilterBar), kolom sekunder disembunyikan di bawah breakpoint
  *  (pola DESIGN §9 / Configured), dan kartu mobile memuat semua data. */
 import { MagnifyingGlass } from "@phosphor-icons/react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { MobileCard, TableCard, UsageBar, filterInput } from "../../crud";
+import { Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
 import type { Splitter, Zone } from "../../../lib/api";
 import { FilterBar } from "./FilterBar";
@@ -22,6 +23,16 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
   onEdit: (s: Splitter) => void;
   onDelete: (s: Splitter) => void;
 }) {
+  // Daftar splitter bisa puluhan baris: terpaginasi 20 per halaman,
+  // halaman kembali ke 1 setiap filter berubah.
+  const PAGE_SIZE = 20;
+  const [page, setPage] = useState(1);
+  useEffect(() => { setPage(1); }, [q, zoneId]);
+  const all = query.data ?? [];
+  const pages = Math.max(1, Math.ceil(all.length / PAGE_SIZE));
+  const safePage = Math.min(page, pages);
+  const pageRows = all.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const anyNoCapacity = all.some((s) => s.capacity === null);
   return (
     <>
       <FilterBar addAction={addAction}>
@@ -36,19 +47,24 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
           {zones.map((zn) => <option key={zn.id} value={zn.id}>{zn.name}</option>)}
         </select>
       </FilterBar>
+      {anyNoCapacity && (
+        <p className="mb-3 text-sm text-muted">
+          Sebagian splitter belum punya kapasitas. Isi lewat Ubah supaya bar penggunaan tampil.
+        </p>
+      )}
       <TableCard
-        query={query}
+        query={{ ...query, data: pageRows }}
         loadingText="Memuat splitter ..."
         empty="Belum ada splitter."
         emptyAction={emptyAction}
         columns={[
-          { label: "Nama", className: "w-[18%]" },
-          { label: "ID eksternal", className: "hidden w-[14%] xl:table-cell" },
-          { label: "Tipe", className: "w-[10%]" },
-          { label: "Induk", className: "hidden w-[14%] xl:table-cell" },
-          { label: "Koordinat", className: "hidden w-[14%] text-right lg:table-cell" },
-          { label: "Penggunaan", className: "w-[18%]" }, { label: "Zona", className: "w-[12%]" },
-          { label: "Aksi", className: "w-[12%] text-right" },
+          { label: "Nama", className: "w-[16%]" },
+          { label: "ID eksternal", className: "hidden w-[13%] xl:table-cell" },
+          { label: "Tipe", className: "w-[9%]" },
+          { label: "Induk", className: "hidden w-[13%] xl:table-cell" },
+          { label: "Koordinat", className: "hidden w-[13%] text-right lg:table-cell" },
+          { label: "Penggunaan", className: "w-[16%]" }, { label: "Zona", className: "w-[10%]" },
+          { label: "Aksi", className: "w-[10%] text-right" },
         ]}
         card={(s: Splitter) => (
           <MobileCard key={s.id}>
@@ -58,7 +74,6 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
             </p>
             <p className="mt-1 text-xs text-muted">
               <UsageBar used={s.onu_count} capacity={s.capacity} />
-              {s.capacity === null && <span className="ml-2 text-[11px] text-warn">Kapasitas belum diisi</span>}
             </p>
             {/* Baris ke-4 (di luar maks 3 baris DESIGN §12.10): Induk +
               Koordinat tidak punya halaman detail baca-saja di halaman ini
@@ -86,9 +101,6 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
             </td>
             <td>
               <UsageBar used={s.onu_count} capacity={s.capacity} />
-              {s.capacity === null && (
-                <span className="mt-0.5 block text-[11px] text-warn">Kapasitas belum diisi</span>
-              )}
             </td>
             <td>{s.zone_name ?? "—"}</td>
             <td className="text-right">
@@ -102,6 +114,14 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
           </tr>
         )}
       />
+      {pages > 1 && (
+        <div className="mt-4 flex flex-col items-center gap-2">
+          <p className="text-sm text-muted">
+            Menampilkan {(safePage - 1) * PAGE_SIZE + 1} sampai {(safePage - 1) * PAGE_SIZE + pageRows.length} dari {all.length} splitter.
+          </p>
+          <Pagination page={safePage} pages={pages} onPage={setPage} />
+        </div>
+      )}
     </>
   );
 }

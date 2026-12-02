@@ -494,7 +494,7 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
               <IconTile icon={<TileIcon size={16} />} tint={tile.tint} size="sm" />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex min-w-0 items-center gap-1.5">
-                  <span className={`size-1.5 shrink-0 ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
+                  <span className={`size-1.5 shrink-0 rounded-full ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
                   <span className="shrink-0 text-muted">{l.username ?? "sistem"}</span>
                   <span className="truncate">{LOG_CATEGORIES.find((c) => c.value === l.category)?.label ?? l.category}</span>
                 </span>

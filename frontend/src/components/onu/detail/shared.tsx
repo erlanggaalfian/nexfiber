@@ -378,9 +378,10 @@ export function niceTop(peak: number) {
   return 10 * pow;
 }
 
-// Tick < 1 Mbps dengan 2 desimal (0.05 Mbps sebelumnya tampil "0.0" dan tak terbedakan).
+// Tick < 1 Mbps dengan 2 desimal (0,05 Mbps sebelumnya tampil "0,0" dan tak
+// terbedakan). Desimal koma seperti seluruh angka lain di aplikasi.
 export const axisTick = (v: number) =>
-  v === 0 ? "0" : v < 1 ? v.toFixed(2).replace(/0+$/, "").replace(/\.$/, "") : String(Number(v.toFixed(1)));
+  (v === 0 ? "0" : v < 1 ? v.toFixed(2).replace(/0+$/, "").replace(/\.$/, "") : String(Number(v.toFixed(1)))).replace(".", ",");
 
 /** VLAN terpasang = DAFTAR, bukan satu nilai. Sumbernya seluruh `service-port` ONU di
  *  running-config (mis. 15 dan 100 sekaligus). Backend mengirimnya sebagai

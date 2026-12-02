@@ -6,20 +6,22 @@
 import { Gauge, MagnifyingGlass } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
 import { Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { PageTitle } from "../../components/data";
 import { Button } from "../../components/ui/button";
+import { Pagination } from "../../components/ui/Pagination";
 import { PillTabs } from "../../components/ui/PillTabs";
 import { api, qs, type Olt, type SpeedProfileRow, type Vlan } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { shouldAutoFocus } from "../../lib/desktopFocus";
 
 const ALL = "";
-const mbps = (kbps: number) => `${(kbps / 1000).toFixed(kbps % 1000 ? 1 : 0)} Mbps`;
+const mbps = (kbps: number) => `${(kbps / 1000).toFixed(kbps % 1000 ? 1 : 0).replace(".", ",")} Mbps`;
+const PAGE_SIZE = 20;
 const nullable = (v: string) => (v === "" ? null : v);
 
 const schema = z.object({
@@ -185,10 +187,17 @@ export function SpeedProfile() {
   const rows = (profiles.data ?? [])
     .filter((p) => p.direction === direction)
     .filter((p) => !needle || p.name.toLowerCase().includes(needle));
+  // Daftar profil bisa puluhan baris: terpaginasi 20 per halaman seperti
+  // daftar lain, halaman kembali ke 1 setiap filter berubah.
+  const [page, setPage] = useState(1);
+  useEffect(() => { setPage(1); }, [q, direction, oltId]);
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const safePage = Math.min(page, pages);
+  const pageRows = rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   const addButton = canWrite ? (
     <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>
-      + Tambah profile {direction === "download" ? "download" : "upload"}
+      + Tambah profil {direction === "download" ? "download" : "upload"}
     </Button>
   ) : null;
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
@@ -201,7 +210,7 @@ export function SpeedProfile() {
       <PageTitle title="Speed Profile" icon={<Gauge size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
-      <p className="mb-4 text-sm text-secondary">Profile kecepatan download dan upload yang bisa didorong ke OLT. Tiap ONU memasangkan satu profile download dan satu profile upload.</p>
+      <p className="mb-4 text-sm text-secondary">Profil kecepatan download dan upload yang bisa didorong ke OLT. Tiap ONU memasangkan satu profil download dan satu profil upload.</p>
 
       <div className="mb-4">
         <PillTabs
@@ -221,7 +230,7 @@ export function SpeedProfile() {
         <span className="relative w-full sm:w-64">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
-                 placeholder="Cari profile" aria-label="Cari profile" className={`${filterInput} w-full pl-9`} />
+                 placeholder="Cari profil" aria-label="Cari profil" className={`${filterInput} w-full pl-9`} />
         </span>
         {canWrite && (
           <Button onClick={() => sync.mutate()} disabled={!oltId || sync.isPending}>
@@ -233,12 +242,12 @@ export function SpeedProfile() {
       <JobTrace jobId={pushJob} />
 
       <TableCard
-        query={{ ...profiles, data: rows }}
-        loadingText="Memuat speed profile ..."
-        empty={`Belum ada speed profile ${direction === "download" ? "download" : "upload"}.`}
+        query={{ ...profiles, data: pageRows }}
+        loadingText="Memuat profil kecepatan ..."
+        empty={`Belum ada profil kecepatan ${direction === "download" ? "download" : "upload"}.`}
         emptyAction={addButton ?? undefined}
         columns={[
-          { label: "Nama", className: "w-[24%]" }, { label: "Speed", className: "w-[14%] text-right" },
+          { label: "Nama", className: "w-[24%]" }, { label: "Kecepatan", className: "w-[14%] text-right" },
           { label: "OLT", className: "w-[16%]" }, { label: "VLAN", className: "w-[10%] text-right" },
           { label: "ONU", className: "w-[10%] text-right" }, { label: "Status", className: "w-[12%] text-center" },
           { label: "Aksi", className: "w-[14%] text-right" },
@@ -248,7 +257,7 @@ export function SpeedProfile() {
             <div className="flex items-center justify-between gap-2">
               <span className="min-w-0 truncate font-medium">{p.name}</span>
               <span className="inline-flex shrink-0 items-center gap-1.5 text-xs">
-                <span className={`size-1.5 shrink-0 ${p.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
+                <span className={`size-1.5 shrink-0 rounded-full ${p.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
                 {p.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </div>
@@ -273,7 +282,7 @@ export function SpeedProfile() {
             <td className="font-mono-num text-right">{p.onu_count}</td>
             <td className="text-center">
               <span className="inline-flex items-center gap-1.5">
-                <span className={`size-1.5 shrink-0 ${p.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
+                <span className={`size-1.5 shrink-0 rounded-full ${p.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
                 {p.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </td>
@@ -290,6 +299,14 @@ export function SpeedProfile() {
           </tr>
         )}
       />
+      {pages > 1 && (
+        <div className="mt-4 flex flex-col items-center gap-2">
+          <p className="text-sm text-muted">
+            Menampilkan {(safePage - 1) * PAGE_SIZE + 1} sampai {(safePage - 1) * PAGE_SIZE + pageRows.length} dari {rows.length} profil.
+          </p>
+          <Pagination page={safePage} pages={pages} onPage={setPage} />
+        </div>
+      )}
 
       {drawer && (
         <ProfileDrawer edit={drawer.edit} direction={direction} olts={olts.data ?? []}

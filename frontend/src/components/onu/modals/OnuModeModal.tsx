@@ -100,9 +100,6 @@ export function OnuModeModal(
   const [user, setUser] = useState(init.user);
   const [pass, setPass] = useState(init.pass);
   const [remote, setRemote] = useState(init.remote);
-  const dirty = wanVlan !== init.wanVlan || mode !== init.mode || wanMode !== init.wanMode
-    || cfg !== init.cfg || ipSource !== init.ipSource || ip !== init.ip || user !== init.user
-    || pass !== init.pass || remote !== init.remote;
   const unread = current.config_method == null && current.wan_ip_source == null
     && current.wan_ip == null && current.wan_remote_access == null;
 
@@ -122,6 +119,11 @@ export function OnuModeModal(
   const wanPools = (pools.data ?? []).filter((p) => p.kind === "wan");
   const [poolId, setPoolId] = useState("");
   const pickedPool = wanPools.find((p) => String(p.id) === poolId);
+  // Memilih pool saja sudah perubahan (IP WAN berasal dari pool itu), jadi
+  // poolId ikut dihitung: tanpa ini Simpan tetap mati sesudah pool dipilih.
+  const dirty = wanVlan !== init.wanVlan || mode !== init.mode || wanMode !== init.wanMode
+    || cfg !== init.cfg || ipSource !== init.ipSource || ip !== init.ip || user !== init.user
+    || pass !== init.pass || remote !== init.remote || poolId !== "";
 
   return (
     <ModalShell title="Perbarui mode ONU" icon={icon} subtitle={subtitle} action="Simpan" supported={supported} note={note}
@@ -141,7 +143,7 @@ export function OnuModeModal(
                 })}>
       {/* Ringkasan nilai saat ini adalah data, bukan hint: 13px text-ink
           dengan nilai mono, seperti ringkasan Eth/WiFi. */}
-      <p className="mb-3.5 text-sm text-ink">Konfigurasi saat ini: <span className="font-mono-num">{init.mode} · {init.wanMode} · WAN VLAN {init.wanVlan === "" ? "—" : init.wanVlan}</span>{unread && ". Metode konfigurasi, sumber IP, dan akses jarak jauh belum dibaca dari perangkat, diisi nilai baru."}</p>
+      <p className="mb-3.5 text-sm text-ink">Konfigurasi saat ini: <span className="font-mono-num">{init.mode === "bridging" ? "Bridging" : "Routing"} · {WAN_MODES.find((m) => m.value === init.wanMode)?.label ?? init.wanMode} · WAN VLAN {init.wanVlan === "" ? "—" : init.wanVlan}</span>{unread && ". Metode konfigurasi, sumber IP, dan akses jarak jauh belum dibaca dari perangkat, diisi nilai baru."}</p>
       <Row label="WAN VLAN-ID"
            hint={<Help warn>
              Setelah WAN VLAN-ID diubah, periksa setelan port Ethernet dan perbarui VLAN sesuai kebutuhan.

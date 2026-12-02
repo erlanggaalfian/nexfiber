@@ -277,11 +277,15 @@ export function TableCard<T>({ query, columns, empty, emptyAction, row, card, lo
 /** Pola "5/8" + bar 48x4 (DESIGN 12.8), sama seperti signal bar.
  *  Bar-nya kini Bar bersama dari data.tsx (bukan salinan markup sendiri). */
 export function UsageBar({ used, capacity }: { used: number; capacity: number | null }) {
-  const pct = capacity ? Math.min(used / capacity, 1) * 100 : 0;
+  // Kapasitas belum diisi: tampilkan hitungan ONU saja. Bar kosong dan
+  // peringatan berulang di setiap baris membuat tabel ramai tanpa menambah
+  // informasi; pengingat mengisi kapasitas cukup satu baris di halaman.
+  if (!capacity) return <span className="font-mono-num">{used} ONU</span>;
+  const pct = Math.min(used / capacity, 1) * 100;
   return (
     <span className="flex w-full min-w-28 items-center gap-2 font-mono-num">
       <Bar pct={pct} tone={pct >= 100 ? "bg-down" : pct >= 90 ? "bg-warn" : "bg-fiber"} className="min-w-12 flex-1" />
-      <span className="shrink-0">{used}/{capacity ?? "—"}</span>
+      <span className="shrink-0">{used}/{capacity}</span>
     </span>
   );
 }

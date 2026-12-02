@@ -90,7 +90,7 @@ SUPPORTED_KINDS: dict[str, tuple[bool, str | None]] = {
 UNSUPPORTED_KINDS: dict[str, str] = {
     "onu-mode": (
         "Routing/bridging dan WAN (DHCP, IP statis, PPPoE) belum terbukti: perintah wan, wan-ip, "
-        "dan pppoe hanya ada di ONU ber-VEIP mode TR069 dan ditolak di ONU uji. "
+        "dan PPPoE hanya ada di ONU ber-VEIP mode TR069 dan ditolak di ONU uji. "
         "Butuh transkrip asli."
     ),
     "iptv": (

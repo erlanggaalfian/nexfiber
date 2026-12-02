@@ -41,7 +41,7 @@ const bytes = (value: number | null) => {
   let n = value / 1024;
   let unit = units[0];
   for (let i = 1; i < units.length && n >= 1024; i += 1) { n /= 1024; unit = units[i]; }
-  return `${n.toFixed(n >= 10 ? 0 : 1)} ${unit}`;
+  return `${n.toFixed(n >= 10 ? 0 : 1).replace(".", ",")} ${unit}`;
 };
 const todayWib = () => new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit",
@@ -142,10 +142,10 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
               );
             })}
           </svg>
-          <p className="mt-1.5 flex justify-between gap-2 px-1 font-mono-num text-[11px] text-faint">
-            <span>{unit}</span>
-            <span className="truncate">{fmtDateTime(new Date(tStart).toISOString())} → {fmtDateTime(new Date(tEnd).toISOString())}</span>
-          </p>
+          {/* Satuan saja: rentang waktu sudah terbaca dari tick sumbu di
+              bawahnya (tick pertama dan terakhir bertanggal), baris rentang
+              terpisah membuat area sumbu padat dan bertumpuk. */}
+          <p className="mt-1.5 px-1 font-mono-num text-[11px] text-faint">{unit}</p>
           <p className="flex justify-between px-1 font-mono-num text-[10px] text-faint" aria-hidden>
             {timeTicks(tStart, tEnd).map((t, i) => <span key={i}>{t}</span>)}
           </p>
@@ -182,7 +182,18 @@ function timeTicks(tStart: number, tEnd: number): string[] {
   const fmt = (ms: number) => (span <= 48 * 3600_000
     ? new Date(ms).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false })
     : new Date(ms).toLocaleDateString("id-ID", { day: "2-digit", month: "short" }));
-  return [0, 0.25, 0.5, 0.75, 1].map((f) => fmt(tStart + f * span));
+  const labels = [0, 0.25, 0.5, 0.75, 1].map((f) => fmt(tStart + f * span));
+  // Rentang 24 jam melintasi tengah malam: tick pertama dan terakhir
+  // membawa tanggal supaya jam yang sama di dua hari tidak tertukar.
+  if (span <= 48 * 3600_000) {
+    const d = (ms: number) => {
+      const dt = new Date(ms);
+      return `${dt.getDate()}/${dt.getMonth() + 1}`;
+    };
+    labels[0] = `${d(tStart)} ${labels[0]}`;
+    labels[labels.length - 1] = `${d(tEnd)} ${labels[labels.length - 1]}`;
+  }
+  return labels;
 }
 
 /** Label putus per ONU untuk kartu grafik: status + waktu putus bertanggal. */
@@ -322,7 +333,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 <h3 className="mb-2 text-sm font-semibold text-ink">Sinyal OLT {d.name}</h3>
                 <LineChart
                   unit="dBm" lo={signalLo} hi={signalHi} gapMs={AGG_BUCKET_MS[range] * 2.5}
-                  fmtY={(v) => v.toFixed(1)}
+                  fmtY={(v) => v.toFixed(1).replace(".", ",")}
                   loading={historiesPending}
                   emptyText="Belum ada sampel Rx. Tunggu poll berikutnya."
                   series={[
@@ -373,11 +384,13 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                         emptyText="Belum ada sampel trafik."
                         series={trafficSeries(pts)} dropT={dropT}
                       />
-                      {dropped && (
-                        <p className="mt-2 font-mono-num text-[11px] text-down">
-                          {DROP_LABEL[o.status] ?? o.status} {dropWhen(o.last_down_at as string)} · trafik kini 0 Mbps
-                        </p>
-                      )}
+                      {/* Slot catatan putus selalu dicadangkan setinggi satu
+                          baris supaya baris Rx sejajar antar kartu sebaris. */}
+                      <p className="mt-2 min-h-4 font-mono-num text-[11px] text-down">
+                        {dropped
+                          ? `${DROP_LABEL[o.status] ?? o.status} ${dropWhen(o.last_down_at as string)} · trafik kini 0 Mbps`
+                          : ""}
+                      </p>
                       <p className="mt-2 flex items-center justify-between gap-2 text-xs text-muted">
                         <span className="font-mono-num">Rx {o.rx_power_dbm === null ? "—" : `${o.rx_power_dbm.toFixed(1).replace(".", ",")} dBm`}</span>
                         <Link to={`/onu/${o.id}`} className={`${buttonClass("quiet", "sm")} min-h-10`}>Buka Detail ONU</Link>
