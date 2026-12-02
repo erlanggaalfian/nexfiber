@@ -378,40 +378,13 @@ export function Configured() {
     onu_type: "Tipe",
   };
   const activeChips = MULTI_KEYS.flatMap((k) => multi[k].map((v) => ({ key: k, value: v })));
-  /** Quick-filter pills (Tahap 3A, UX-01): 1 klik, memakai state filter URL
-   *  yang sudah ada (multi.status / multi.signal via patch), tanpa filter
-   *  baru. Tiap pill mengisi SATU dimensi dan mengosongkan dimensi lain
-   *  supaya pill saling eksklusif; filter lain (OLT, VLAN, cari, ...) tidak
-   *  disentuh. "Redaman Tinggi" = semua bucket RX_BUCKETS kecuali "good",
-   *  yaitu bucket yang dikembalikan rxBucket untuk Rx di bawah -25 dBm
-   *  (Fair, Weak, Critical); bucket Critical di situ juga mencakup Rx di
-   *  atas -8 dBm (kelewat kuat) karena filter backend hanya mengenal
-   *  bucket, bukan rentang — keduanya tetap butuh triase. "LOS" memakai
-   *  filter STATUS los (FO cut, kabel/serat putus) sejak 2026-12-01,
-   *  BUKAN lagi filter sinyal: filter sinyal lama (Rx tanpa bacaan)
-   *  ikut menangkap ONU offline dan dying_gasp, jadi daftar LOS berisi
-   *  ONU yang sebenarnya Down / PowerDown. Tautan lama ?signal=los
-   *  (mis. segmen LOS kartu distribusi sinyal Dashboard) tetap jalan
-   *  sebagai filter sinyal, tapi pill LOS tidak lagi menyala untuknya
-   *  karena isi pill dan isi tautan itu kini berbeda. "Down" = status
-   *  offline. "PowerDown" = status dying_gasp +
-   *  power_off (keduanya kondisi listrik pelanggan mati: dying gasp =
-   *  alarm terakhir saat listrik padam, power_off = mati listrik; di DB
-   *  saat ini 30 dying_gasp, 0 power_off). "Unknown" = status unknown
-   *  (saat ini 0 baris, tetap disediakan atas perintah pemilik). */
-  const HIGH_LOSS_SIGNAL = (Object.keys(RX_BUCKETS) as (keyof typeof RX_BUCKETS)[])
-    .filter((b) => b !== "good");
-  const sameSet = (a: string[], b: readonly string[]) =>
-    a.length === b.length && b.every((v) => a.includes(v));
-  const quickFilter: "all" | "online" | "los" | "down" | "powerDown" | "unknown" | "highLoss" | null =
-    multi.status.length === 0 && multi.signal.length === 0 ? "all"
-    : sameSet(multi.status, ["online"]) && multi.signal.length === 0 ? "online"
-    : sameSet(multi.status, ["los"]) && multi.signal.length === 0 ? "los"
-    : sameSet(multi.status, ["offline"]) && multi.signal.length === 0 ? "down"
-    : sameSet(multi.status, ["dying_gasp", "power_off"]) && multi.signal.length === 0 ? "powerDown"
-    : sameSet(multi.status, ["unknown"]) && multi.signal.length === 0 ? "unknown"
-    : multi.status.length === 0 && sameSet(multi.signal, HIGH_LOSS_SIGNAL) ? "highLoss"
-    : null;
+  /* Filter status hanya lewat MultiFilter "Status" (perintah pemilik
+   * 2026-12-02: baris pill cepat Semua/Online/LOS/Down/PowerDown/Unknown/
+   * Redaman Tinggi dihapus). Semantiknya tidak berubah: LOS = status los
+   * (FO cut), Down = offline, PowerDown = dying_gasp + power_off,
+   * redaman tinggi = filter Sinyal Fair+Weak+Critical di Filter lainnya.
+   * Tautan Dashboard ?status=... tetap jalan dan tercermin di dropdown
+   * Status + chip filter aktif. */
   // Opsi tipe = gabungan katalog + nilai yang muncul di baris. Mengganti opsi
   // sepenuhnya dengan katalog TIDAK aman: Onu.onu_type adalah string bebas
   // (nama katalog saat authorize, tapi bisa juga tipe pending/legacy seperti
@@ -546,30 +519,6 @@ export function Configured() {
           Export CSV hanya mengekspor 50.000 dari {nf.format(total)} baris (batas backend).
         </p>
       )}
-
-      {/* Quick-filter pills, tepat di atas tabel (semua viewport, di luar
-          panel filter lipat mobile supaya selalu 1 klik). Bentuk tombol
-          rounded-md biasa (DESIGN §6: tanpa pill kapsul); pill aktif solid
-          fiber, sisanya secondary — pola yang sama dengan Pagination aktif. */}
-      <div role="group" aria-label="Filter cepat ONU" className="mb-3 flex flex-wrap items-center gap-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:pb-1 max-sm:[&>*]:shrink-0">
-        <Button size="sm" variant={quickFilter === "all" ? "fiber" : "secondary"}
-          aria-pressed={quickFilter === "all"} onClick={() => patch({ status: [], signal: [] })}>Semua</Button>
-        <Button size="sm" variant={quickFilter === "online" ? "fiber" : "secondary"}
-          aria-pressed={quickFilter === "online"} onClick={() => patch({ status: ["online"], signal: [] })}>Online</Button>
-        <Button size="sm" variant={quickFilter === "los" ? "fiber" : "secondary"}
-          aria-pressed={quickFilter === "los"} onClick={() => patch({ status: ["los"], signal: [] })}
-          title="Hanya ONU dengan status LOS (FO cut)">LOS</Button>
-        <Button size="sm" variant={quickFilter === "down" ? "fiber" : "secondary"}
-          aria-pressed={quickFilter === "down"} onClick={() => patch({ status: ["offline"], signal: [] })}>Down</Button>
-        <Button size="sm" variant={quickFilter === "powerDown" ? "fiber" : "secondary"}
-          aria-pressed={quickFilter === "powerDown"} onClick={() => patch({ status: ["dying_gasp", "power_off"], signal: [] })}
-          title="Listrik pelanggan mati: Dying Gasp + Mati listrik">PowerDown</Button>
-        <Button size="sm" variant={quickFilter === "unknown" ? "fiber" : "secondary"}
-          aria-pressed={quickFilter === "unknown"} onClick={() => patch({ status: ["unknown"], signal: [] })}>Unknown</Button>
-        <Button size="sm" variant={quickFilter === "highLoss" ? "fiber" : "secondary"}
-          aria-pressed={quickFilter === "highLoss"} onClick={() => patch({ status: [], signal: [...HIGH_LOSS_SIGNAL] })}
-          title="Rx di bawah -25 dBm: Fair, Weak, Critical">Redaman Tinggi</Button>
-      </div>
 
       <TableCard
         query={{ ...onus, data: rows }}
