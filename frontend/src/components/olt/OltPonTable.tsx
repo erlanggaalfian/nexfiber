@@ -74,8 +74,10 @@ export function OltPonTable({ ports, oltId, isManager }: {
                 <StatusBadge status={ponStatus(p)} withLabel />
               </div>
               <p className="mt-1 text-xs text-muted"><UsageBar used={p.onu_count} capacity={p.capacity} /></p>
-              <p className="mt-1.5 font-mono-num text-xs text-muted">
-                {p.online_count} online dari {p.onu_count} ONU · sinyal {p.avg_rx_dbm === null ? "—" : `${p.avg_rx_dbm.toFixed(1)} dBm`}
+              <p className="mt-1.5 flex flex-wrap gap-x-1.5 font-mono-num text-xs text-muted">
+                <span>{p.online_count} online dari {p.onu_count} ONU</span>
+                <span aria-hidden>·</span>
+                <span className="whitespace-nowrap">sinyal {p.avg_rx_dbm === null ? "—" : `${p.avg_rx_dbm.toFixed(1)} dBm`}</span>
               </p>
               <p className="mt-0.5 font-mono-num text-xs text-faint">sinkron terakhir {fmtDateTime(p.last_sync_at)}</p>
               {actions(p) && <div className="mt-3">{actions(p)}</div>}
