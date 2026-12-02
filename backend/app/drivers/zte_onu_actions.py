@@ -89,12 +89,13 @@ SUPPORTED_KINDS: dict[str, tuple[bool, str | None]] = {
 #: kind -> alasan 501. Sintaks belum terbukti di perangkat; jangan dikarang.
 UNSUPPORTED_KINDS: dict[str, str] = {
     "onu-mode": (
-        "Routing/bridging + WAN (DHCP/static/PPPoE) belum terbukti: `wan`/`wan-ip`/`pppoe` "
-        "hanya ada di ONU ber-VEIP mode TR069 dan ditolak di ONU uji. Butuh transkrip asli."
+        "Routing/bridging + WAN (DHCP/static/PPPoE) belum terbukti: perintah wan, wan-ip, "
+        "dan pppoe hanya ada di ONU ber-VEIP mode TR069 dan ditolak di ONU uji. "
+        "Butuh transkrip asli."
     ),
     "iptv": (
-        "`iptv` di interface ONU butuh profil IPTV (channel/package/right-mode) yang belum "
-        "ada di Nexfiber; tanpa profil, perintah ditolak OLT."
+        "Perintah iptv di interface ONU butuh profil IPTV (channel/package/right-mode) "
+        "yang belum ada di Nexfiber; tanpa profil, perintah ditolak OLT."
     ),
 }
 

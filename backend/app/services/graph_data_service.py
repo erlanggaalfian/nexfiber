@@ -261,6 +261,25 @@ RANGES = {"1d": (24, 30), "2d": (48, 60), "1w": (168, 240), "1m": (720, 720)}
 """Rentang -> (jam ke belakang, menit per bucket)."""
 
 
+def _covered_buckets(rows: list) -> list:
+    """Buang bucket agregat yang cakupan ONU-nya jauh di bawah bucket lain.
+
+    Rata-rata OLT/PON dari segelintir ONU menyesatkan: bucket terakhir yang
+    baru berisi bacaan sesaat satu ONU (mis. Get Status menulis sampel sinyal
+    satu ONU sebelum sinkron massal berikutnya mendarat) tampil sebagai
+    lonjakan rata-rata OLT. Bucket dipertahankan hanya bila jumlah ONU
+    berbeda di dalamnya minimal separuh cakupan terbesar seri ini; seri satu
+    ONU (cakupan maksimum 1) tidak pernah dibuang. Baris berbentuk
+    (bucket, ..., jumlah_onu_berbeda)."""
+    if not rows:
+        return rows
+    peak = max(r[-1] for r in rows)
+    if peak <= 1:
+        return rows
+    floor = peak / 2
+    return [r for r in rows if r[-1] >= floor]
+
+
 async def series(db: AsyncSession, user: User, kind: str, range_key: str,
                  olt_id: int | None = None, onu_serial: str | None = None):
     """Rata-rata per bucket: trafik = rata-rata bps ONU dalam cakupan,
@@ -276,26 +295,28 @@ async def series(db: AsyncSession, user: User, kind: str, range_key: str,
     model = MODELS[kind]
 
     bucket = func.date_bin(timedelta(minutes=bucket_min), model.sampled_at, start)
+    covered = func.count(func.distinct(model.onu_id))
     if kind == "traffic":
-        stmt = (select(bucket, func.avg(model.in_bps), func.avg(model.out_bps))
+        stmt = (select(bucket, func.avg(model.in_bps), func.avg(model.out_bps), covered)
                 .where(*_range_filter(model, start, end, onu_ids))
                 .group_by(bucket).order_by(bucket))
         points = [GraphSeriesPoint(sampled_at=ts,
                                    download_bps=int(d) if d is not None else None,
                                    upload_bps=int(u) if u is not None else None)
-                  for ts, d, u in await db.execute(stmt)]
+                  for ts, d, u, _n in _covered_buckets(list(await db.execute(stmt)))]
     else:
         # Rata-rata hanya dari Rx sah (negatif, lihat core.signal.valid_rx_dbm):
         # artefak >= 0 pada baris lama tidak boleh menarik rata-rata ke atas.
         stmt = (select(bucket,
                        func.avg(case((model.rx_power_dbm < 0, model.rx_power_dbm))),
-                       func.avg(case((model.olt_rx_power_dbm < 0, model.olt_rx_power_dbm))))
+                       func.avg(case((model.olt_rx_power_dbm < 0, model.olt_rx_power_dbm))),
+                       covered)
                 .where(*_range_filter(model, start, end, onu_ids))
                 .group_by(bucket).order_by(bucket))
         points = [GraphSeriesPoint(sampled_at=ts,
                                    rx_dbm=round(float(r), 2) if r is not None else None,
                                    olt_rx_dbm=round(float(o), 2) if o is not None else None)
-                  for ts, r, o in await db.execute(stmt)]
+                  for ts, r, o, _n in _covered_buckets(list(await db.execute(stmt)))]
     return GraphSeries(kind=kind, range=range_key, points=points)
 
 
@@ -323,7 +344,8 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
         raise NotFoundError(f"Port PON {slot}/{port} tidak ditemukan")
     model = MODELS["traffic"]
     bucket = func.date_bin(timedelta(minutes=bucket_min), model.sampled_at, start)
-    stmt = (select(bucket, func.avg(model.in_bps), func.avg(model.out_bps))
+    stmt = (select(bucket, func.avg(model.in_bps), func.avg(model.out_bps),
+                   func.count(func.distinct(model.onu_id)))
             .join(Onu, Onu.id == model.onu_id)
             .where(Onu.pon_port_id == pon.id, model.sampled_at >= start,
                    model.sampled_at <= end)
@@ -331,5 +353,5 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
     points = [GraphSeriesPoint(sampled_at=ts,
                                download_bps=int(d) if d is not None else None,
                                upload_bps=int(u) if u is not None else None)
-              for ts, d, u in await db.execute(stmt)]
+              for ts, d, u, _n in _covered_buckets(list(await db.execute(stmt)))]
     return GraphSeries(kind="traffic", range=range_key, points=points)

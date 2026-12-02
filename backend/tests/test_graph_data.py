@@ -206,6 +206,17 @@ def test_series_ranges_cover_prototype_windows():
     assert RANGES["1d"][0] == 24 and RANGES["1m"][0] == 720
 
 
+def test_covered_buckets_drops_sparse_edge_bucket():
+    # Bucket terakhir berisi bacaan satu ONU sebelum sinkron massal mendarat:
+    # rata-ratanya bukan rata-rata OLT dan tidak boleh tampil sebagai lonjakan.
+    rows = [("t1", -22.7, -25.2, 226), ("t2", -22.8, -25.2, 227), ("t3", -19.7, -22.3, 1)]
+    assert svc._covered_buckets(rows) == rows[:2]
+    # Seri satu ONU tidak pernah dibuang.
+    single = [("t1", -20.0, -21.0, 1), ("t2", -20.5, -21.5, 1)]
+    assert svc._covered_buckets(single) == single
+    assert svc._covered_buckets([]) == []
+
+
 def test_delete_request_accepts_onu_scope():
     from datetime import date
 
