@@ -274,3 +274,9 @@ Bukti perangkat (OLT produksi WNG, 2026-12-01): `write` selesai ~7 detik dengan 
 ## Nama splitter/zona dari description tampil tanpa label asal (keputusan pemilik, 2026-12-01)
 
 Pemilik memerintahkan label "dari description perangkat" dihapus dan splitter dari description (contoh WNG-01B0102 pada ONU yang `splitter_id`-nya kosong) tampil di daftar seperti di detail. Aturan tampil kini: nama master dulu; master kosong jatuh ke token hasil parse description perangkat (kontrak `zone_/odb_` aplikasi referensi), tanpa label asal, sama di daftar, detail, dan ekspor. Ini murni tampilan: `splitter_id`/`zone_id` tidak diubah, filter per master tetap mengikuti FK, dan baris master tidak dibuat dari token description (pembuatan master tetap wilayah onboarding/operator).
+
+## Job CLI baca berjalan paralel, tulis tetap serial (keputusan pemilik, 2026-12-02)
+
+Pemilik melihat antrean job tertunda dan memerintahkan: "berjalan paralel, lalu kalau OLT menolak baru di tunda dulu sampai ada yang selesai". Sebelumnya semua job CLI per OLT diserialkan satu sesi (kunci advisory): scan unconfigured tiap menit (~15 detik) dan metrics tiap 15 menit (~150 detik) membuat job CLI lain menunggu berulang, terukur sesi CLI sibuk sekitar 40 persen waktu.
+
+Aturan baru: job CLI baca-saja (sinkron inventaris/unconfigured, diagnostik, backup baca, test_connection) berjalan paralel sampai 3 sesi CLI per OLT; job yang mengubah konfigurasi perangkat tetap serial satu sesi config aktif lewat kunci advisory yang sama (dua sesi config bersamaan bisa menyisipkan perintah yang bertabrakan). Batas 3 sesi penuh menunda job sampai ada sesi selesai. Bila OLT menolak sesi baru (koneksi ditolak/reset/ditutup, login gagal) selagi sesi lain aktif, job ditunda tanpa dihitung gagal; kegagalan koneksi tanpa sesi lain aktif tetap kegagalan sungguhan dengan retry/backoff biasa. Worker sendiri sudah paralel (8 slot job); yang berubah adalah serialisasi per OLT-nya.

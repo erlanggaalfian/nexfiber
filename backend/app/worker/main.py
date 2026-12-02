@@ -72,6 +72,68 @@ SNMP_ONLY_JOBS = frozenset({"sync_onu_status", "sync_onu_optical", "sample_onu_t
 # OLT sedang dipakai sesi CLI lain: bukan error, cuma antre. Coba lagi sebentar lagi.
 CLI_BUSY_RETRY = timedelta(seconds=5)
 
+# Job CLI yang MENGUBAH konfigurasi perangkat. Hanya job ini yang diserialkan
+# per OLT (kunci advisory lintas proses): dua sesi config bersamaan bisa
+# menyisipkan perintah yang saling bertabrakan. Job CLI baca-saja (sinkron
+# inventaris/unconfigured, diagnostik, backup baca, test_connection) berjalan
+# PARALEL sampai batas sesi per OLT di bawah — keputusan pemilik 2026-12-02:
+# "berjalan paralel, lalu kalau OLT menolak baru di tunda dulu sampai ada yang
+# selesai". Penolakan sesi oleh OLT (koneksi ditolak/reset, login gagal saat
+# sesi lain aktif) menunda job tanpa menghitung gagal; kegagalan koneksi saat
+# tidak ada sesi lain aktif tetap kegagalan sungguhan.
+WRITE_CLI_JOBS = frozenset({
+    "authorize_onu", "delete_onu", "reboot_onu", "set_state",
+    "apply_speed_profile", "resync_onu", "set_onu_vlan", "replace_onu",
+    "restore_factory", "create_vlan", "delete_vlan", "push_speed_profile",
+    "sync_speed_profiles", "set_vlan_ports", "set_port_config",
+    "save_olt_config", "tr069_push",
+})
+
+# Batas sesi CLI bersamaan per OLT (baca + tulis). Di atas batas ini job
+# ditunda sampai ada sesi yang selesai, bukan ditolak OLT lebih dulu.
+CLI_SESSIONS_PER_OLT = 3
+_cli_sessions: dict[int, int] = {}
+_cli_sessions_guard = asyncio.Lock()
+
+# Nama exception netmiko untuk sesi yang ditolak/ditutup perangkat saat login.
+# Dicek lewat nama supaya worker tidak terikat tipe transport tertentu.
+_REFUSAL_EXCEPTION_NAMES = frozenset({
+    "NetmikoAuthenticationException", "NetmikoTimeoutException",
+})
+
+
+def _is_session_refusal(exc: Exception) -> bool:
+    """True bila kegagalan berbentuk penolakan sesi oleh perangkat (koneksi
+    ditolak/reset/ditutup, timeout koneksi, login gagal), bukan penolakan
+    perintah atau validasi."""
+    return isinstance(exc, (OSError, EOFError)) or type(exc).__name__ in _REFUSAL_EXCEPTION_NAMES
+
+
+async def _acquire_cli_slot(olt_id: int) -> bool:
+    async with _cli_sessions_guard:
+        if _cli_sessions.get(olt_id, 0) >= CLI_SESSIONS_PER_OLT:
+            return False
+        _cli_sessions[olt_id] = _cli_sessions.get(olt_id, 0) + 1
+        return True
+
+
+async def _release_cli_slot(olt_id: int) -> None:
+    async with _cli_sessions_guard:
+        remaining = _cli_sessions.get(olt_id, 1) - 1
+        if remaining > 0:
+            _cli_sessions[olt_id] = remaining
+        else:
+            _cli_sessions.pop(olt_id, None)
+
+
+def _active_cli_sessions(olt_id: int | None) -> int:
+    """Sesi CLI yang sedang aktif untuk OLT ini (slot job penilai sudah
+    dilepas di finally sebelum penilaian penolakan, jadi hitungan ini murni
+    sesi milik job lain)."""
+    if olt_id is None:
+        return 0
+    return _cli_sessions.get(olt_id, 0)
+
 def _concurrency() -> int:
     """Berapa job paralel per proses worker. Dibatasi di bawah pool koneksi DB (10+5)
     supaya API/scheduler selalu kebagian koneksi."""
@@ -130,19 +192,46 @@ async def run_job(job_id: int, olt_id: int | None) -> None:
                 async with lock:
                     await _execute_with_heartbeat(db, job, olt)
                 return
-            # Kunci lintas proses: satu OLT = satu sesi CLI, OLT lain tidak terpengaruh.
-            # try_ (tanpa menunggu) supaya tidak ada deadlock dan slot tidak tertahan;
-            # job dikembalikan ke antrean tanpa dihitung gagal.
-            async with olt_cli_lock(olt.id) as acquired:
-                if not acquired:
-                    log.info("OLT %s sedang dipakai sesi CLI lain; job %s diantre ulang",
-                             olt.id, job_id)
-                    await job_repo.requeue_unpenalized(
-                        db, job, CLI_BUSY_RETRY, "Menunggu sesi CLI OLT yang sedang dipakai"
-                    )
-                    return
-                await _execute_with_heartbeat(db, job, olt)
+            # Job CLI: baca berjalan paralel sampai batas sesi per OLT; tulis
+            # diserialkan kunci advisory lintas proses (satu sesi config aktif).
+            # Batas sesi penuh = tunda tanpa dihitung gagal, sama seperti kunci
+            # tulis yang sedang dipegang job lain.
+            if not await _acquire_cli_slot(olt.id):
+                await job_repo.requeue_unpenalized(
+                    db, job, CLI_BUSY_RETRY, "Menunggu sesi CLI OLT yang sedang dipakai")
+                return
+            try:
+                if job.job_type in WRITE_CLI_JOBS:
+                    async with olt_cli_lock(olt.id) as acquired:
+                        if not acquired:
+                            log.info("OLT %s sedang dipakai sesi tulis CLI lain; job %s diantre ulang",
+                                     olt.id, job_id)
+                            await job_repo.requeue_unpenalized(
+                                db, job, CLI_BUSY_RETRY, "Menunggu sesi CLI OLT yang sedang dipakai"
+                            )
+                            return
+                        await _execute_with_heartbeat(db, job, olt)
+                else:
+                    await _execute_with_heartbeat(db, job, olt)
+            finally:
+                await _release_cli_slot(olt.id)
         except Exception as exc:
+            # OLT menolak sesi baru selagi sesi lain aktif: tunda sampai ada
+            # yang selesai, bukan gagal (keputusan pemilik 2026-12-02).
+            # Rollback dulu supaya tulisan parsial handler tidak ikut commit
+            # oleh requeue; tanpa sesi lain aktif, kegagalan yang sama adalah
+            # kegagalan sungguhan dan jatuh ke _fail seperti biasa.
+            if (job is not None and job.job_type not in SNMP_ONLY_JOBS
+                    and _is_session_refusal(exc) and _active_cli_sessions(olt_id) > 0):
+                await db.rollback()
+                job = await db.get(Job, job_id, populate_existing=True)
+                if job is not None and job.status == "running":
+                    log.info("OLT %s menolak sesi CLI job %s; ditunda sampai sesi lain selesai",
+                             olt_id, job_id)
+                    await job_repo.requeue_unpenalized(
+                        db, job, CLI_BUSY_RETRY,
+                        "OLT menolak sesi CLI baru; ditunda sampai sesi lain selesai")
+                    return
             log.warning("job %s (%s) failed: %s", job_id, job.job_type, exc)
             await _fail(db, job_id, exc)
 
