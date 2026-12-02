@@ -18,10 +18,10 @@ import type { OnuDetail as Detail, OnuLog } from "../../../lib/api";
 import { SectionHeader } from "../../ui/SectionHeader";
 
 export const dash = (v: unknown) => (v === null || v === undefined || v === "" ? "—" : String(v));
-export const mbps = (v: number) => `${v < 10 ? v.toFixed(2) : v.toFixed(1)} Mbps`;
 /** Nilai legenda statistik memakai desimal koma seperti gaya pemilik (`5,38 Mbps · 0,28`). */
 export const comma = (v: number, digits: number) => v.toFixed(digits).replace(".", ",");
 export const mbpsId = (v: number) => `${comma(v, v < 10 ? 2 : 1)} Mbps`;
+export const mbps = mbpsId;
 
 /** Nilai kosong baris spesifikasi koneksi: konvensi `dash()` ("—") yang diredupkan. */
 export const DASH = <span className="text-faint">—</span>;
@@ -367,7 +367,7 @@ export function IpLink({ ip, title }: { ip: string; title?: string }) {
 
 export function fmtDistance(m: number | null) {
   if (m === null) return "—";
-  return m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${nf.format(m)} m`;
+  return m >= 1000 ? `${comma(m / 1000, 2)} km` : `${nf.format(m)} m`;
 }
 
 /** Batas atas sumbu yang "rapi": 1, 2, 5 × 10^n tepat di atas nilai puncak. */
@@ -382,6 +382,57 @@ export function niceTop(peak: number) {
 // terbedakan). Desimal koma seperti seluruh angka lain di aplikasi.
 export const axisTick = (v: number) =>
   (v === 0 ? "0" : v < 1 ? v.toFixed(2).replace(/0+$/, "").replace(/\.$/, "") : String(Number(v.toFixed(1)))).replace(".", ",");
+
+/** Label sumbu waktu grafik histori: lima titik merata dari awal sampai akhir
+ *  rentang. Rentang pendek memakai jam, rentang panjang memakai tanggal.
+ *  Satu sumber untuk Detail ONU dan Graph Data (sebelumnya dua salinan). */
+export function timeTicks(tStart: number, tEnd: number): string[] {
+  if (!Number.isFinite(tStart) || !Number.isFinite(tEnd) || tEnd <= tStart) return [];
+  const span = tEnd - tStart;
+  // Rentang sekitar seminggu: satu label per hari supaya label mingguan
+  // tidak melompat tak beraturan (prototipe putaran 17).
+  if (span > 4 * 24 * 3600_000 && span <= 9 * 24 * 3600_000) {
+    const labels: string[] = [];
+    const first = new Date(tStart);
+    first.setHours(0, 0, 0, 0);
+    for (let t = first.getTime(); t <= tEnd && labels.length < 9; t += 24 * 3600_000) {
+      if (t >= tStart - 12 * 3600_000) {
+        labels.push(new Date(t).toLocaleDateString("id-ID", { day: "numeric", month: "numeric" }));
+      }
+    }
+    if (labels.length >= 3) return labels;
+  }
+  const fmt = (ms: number) => (span <= 48 * 3600_000
+    ? new Date(ms).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false })
+    : new Date(ms).toLocaleDateString("id-ID", { day: "2-digit", month: "short" }));
+  const labels = [0, 0.25, 0.5, 0.75, 1].map((f) => fmt(tStart + f * span));
+  // Rentang 24 jam melintasi tengah malam: tick pertama dan terakhir
+  // membawa tanggal supaya jam yang sama di dua hari tidak tertukar.
+  if (span <= 48 * 3600_000) {
+    const d = (ms: number) => {
+      const dt = new Date(ms);
+      return `${dt.getDate()}/${dt.getMonth() + 1}`;
+    };
+    labels[0] = `${d(tStart)} ${labels[0]}`;
+    labels[labels.length - 1] = `${d(tEnd)} ${labels[labels.length - 1]}`;
+  }
+  return labels;
+}
+
+/** Baris tick sumbu waktu. Di layar sempit tick ganjil disembunyikan:
+ *  lima label jam+tanggal tidak muat di 390px dan teksnya bertumpuk
+ *  menjadi rangkaian tak terbaca; tick awal, tengah, dan akhir cukup. */
+export function TimeAxis({ tStart, tEnd, className = "" }: { tStart: number; tEnd: number; className?: string }) {
+  const ticks = timeTicks(tStart, tEnd);
+  if (ticks.length === 0) return null;
+  return (
+    <p className={`flex justify-between px-1 font-mono-num text-[10px] text-faint ${className}`} aria-hidden>
+      {ticks.map((t, i) => (
+        <span key={i} className={`whitespace-nowrap ${i % 2 === 1 ? "max-sm:hidden" : ""}`}>{t}</span>
+      ))}
+    </p>
+  );
+}
 
 /** VLAN terpasang = DAFTAR, bukan satu nilai. Sumbernya seluruh `service-port` ONU di
  *  running-config (mis. 15 dan 100 sekaligus). Backend mengirimnya sebagai

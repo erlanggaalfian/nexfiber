@@ -58,7 +58,7 @@ export function OnuServiceCard(
                 <RxBox title="OLT Rx 1310nm" value={d.olt_rx_power_dbm} status={d.admin_state === "disabled" ? "disabled" : d.status} />
               </div>
             </div>
-            {/* Mgmt IP mengikuti mock: "<Static|DHCP> - vlan: N" + chip IP hijau menuju
+            {/* Mgmt IP: "<Static|DHCP> · VLAN N" + chip IP hijau menuju
                 Web GUI ONU. Mode kosong = perangkat tak melaporkan → tampil "None"
                 (bukan fakta `Inactive`, bukan "belum terbaca"). */}
             <DRow label="Mgmt IP" value={
@@ -66,7 +66,7 @@ export function OnuServiceCard(
                 {mgmtMode === null ? <span className="text-faint">None</span> : (
                   <span>
                     {mgmtMode}
-                    {d.mgmt_vlan != null && ` - vlan: ${d.mgmt_vlan}`}
+                    {d.mgmt_vlan != null && ` · VLAN ${d.mgmt_vlan}`}
                   </span>
                 )}
                 {/* IP live tetap ditampilkan meski mode null: IP yang berhasil dibaca

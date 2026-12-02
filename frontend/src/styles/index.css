@@ -336,9 +336,13 @@
      di dalam sebuah sel (bila ada) tidak ikut kena aturan ini.
    - Aturan basis ditulis dengan :where() supaya utility per-sel (text-center,
      font-mono, hidden lg:table-cell, w-[...]) tetap bisa meng-override.
-   - Modifier yang tersisa hanya .tbl, .tbl--fixed, dan .tbl--roomy. */
+   - Modifier yang tersisa hanya .tbl, .tbl--fixed, dan .tbl--roomy.
+   - Blok ini WAJIB di @layer components: CSS tanpa layer mengalahkan
+     @layer utilities Tailwind v4 tanpa peduli spesifisitas :where(),
+     sehingga utility per-sel seperti text-right tidak pernah menang
+     (kolom angka tampil rata kiri walau ditandai text-right). */
 
-
+@layer components {
 .tbl {
   border-collapse: separate;
   border-spacing: 0;
@@ -393,6 +397,7 @@
 .tbl--roomy > thead > tr > th,
 .tbl--roomy > tbody > tr > td {
   padding: 1.25rem 0.875rem;
+}
 }
 
 .dark .shadow-overlay { --tw-shadow: 0 4px 12px rgba(28, 27, 24, 0.35); }

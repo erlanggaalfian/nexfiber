@@ -11,7 +11,7 @@ import type { SignalPoint, TrafficHistoryPoint } from "../../../lib/api";
 import { SectionHeader } from "../../ui/SectionHeader";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { TitleIcon } from "../icons";
-import { axisTick, comma, mbpsId, niceTop } from "./shared";
+import { TimeAxis, axisTick, comma, mbpsId, niceTop } from "./shared";
 
 export type RangeKey = "24h" | "7d" | "30d";
 const RANGES = [["24h", "24 jam"], ["7d", "7 hari"], ["30d", "30 hari"]] as const;
@@ -39,51 +39,6 @@ function rxStats(points: SignalPoint[], field: "rx_power_dbm" | "olt_rx_power_db
     downs,
     count: values.length,
   };
-}
-
-/** Label sumbu waktu grafik histori: lima titik merata dari awal sampai akhir
- *  rentang. Rentang pendek memakai jam, rentang panjang memakai tanggal. */
-function timeTicks(tStart: number, tEnd: number): string[] {
-  if (!Number.isFinite(tStart) || !Number.isFinite(tEnd) || tEnd <= tStart) return [];
-  const span = tEnd - tStart;
-  // Rentang sekitar seminggu: satu label per hari supaya label mingguan
-  // tidak melompat tak beraturan (prototipe putaran 17).
-  if (span > 4 * 24 * 3600_000 && span <= 9 * 24 * 3600_000) {
-    const labels: string[] = [];
-    const first = new Date(tStart);
-    first.setHours(0, 0, 0, 0);
-    for (let t = first.getTime(); t <= tEnd && labels.length < 9; t += 24 * 3600_000) {
-      if (t >= tStart - 12 * 3600_000) {
-        labels.push(new Date(t).toLocaleDateString("id-ID", { day: "numeric", month: "numeric" }));
-      }
-    }
-    if (labels.length >= 3) return labels;
-  }
-  const fmt = (ms: number) => (span <= 48 * 3600_000
-    ? new Date(ms).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false })
-    : new Date(ms).toLocaleDateString("id-ID", { day: "2-digit", month: "short" }));
-  const labels = [0, 0.25, 0.5, 0.75, 1].map((f) => fmt(tStart + f * span));
-  // Rentang 24 jam melintasi tengah malam: tick pertama dan terakhir
-  // membawa tanggal supaya jam yang sama di dua hari tidak tertukar.
-  if (span <= 48 * 3600_000) {
-    const d = (ms: number) => {
-      const dt = new Date(ms);
-      return `${dt.getDate()}/${dt.getMonth() + 1}`;
-    };
-    labels[0] = `${d(tStart)} ${labels[0]}`;
-    labels[labels.length - 1] = `${d(tEnd)} ${labels[labels.length - 1]}`;
-  }
-  return labels;
-}
-
-function TimeAxis({ tStart, tEnd }: { tStart: number; tEnd: number }) {
-  const ticks = timeTicks(tStart, tEnd);
-  if (ticks.length === 0) return null;
-  return (
-    <p className="flex justify-between px-1 font-mono-num text-[10px] text-faint" aria-hidden>
-      {ticks.map((t, i) => <span key={i}>{t}</span>)}
-    </p>
-  );
 }
 
 /** Grafik Rx: sparkline SVG dari histori, ambang sebagai garis putus.
@@ -143,7 +98,7 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-36 w-full" role="img"
-             aria-label={`Grafik Rx ONU dan OLT, ${all.length} titik, terendah ${dataMin.toFixed(1)} dBm`}>
+             aria-label={`Grafik Rx ONU dan OLT, ${all.length} titik, terendah ${comma(dataMin, 1)} dBm`}>
           {ticks.map((t, i) => (
             <line key={i} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                   strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
@@ -198,7 +153,7 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
       </p>
     )}
     {lastRxPoint && lastRxValue !== null && (
-      <p className="px-1 font-mono-num text-[10px] text-faint">Terakhir: {lastRxValue.toFixed(1)} dBm · {fmtDateTime(lastRxPoint.sampled_at)}</p>
+      <p className="px-1 font-mono-num text-[10px] text-faint">Terakhir: {comma(lastRxValue, 1)} dBm · {fmtDateTime(lastRxPoint.sampled_at)}</p>
     )}
     <StatusStrip points={points} />
     </>
@@ -349,7 +304,7 @@ function TrafficHistoryChart({ points, drop }: { points: TrafficHistoryPoint[]; 
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-36 w-full" role="img"
-             aria-label={`Grafik histori trafik, ${rated.length} sampel, puncak ${peak.toFixed(2)} Mbps`}>
+             aria-label={`Grafik histori trafik, ${rated.length} sampel, puncak ${comma(peak, 2)} Mbps`}>
           {ticks.map((t) => (
             <line key={t} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                   strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
@@ -432,12 +387,12 @@ function ChartCard(
 
 function LegendRow({ color, label, value }: { color: string; label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
       <span className="flex items-center gap-2 text-muted">
-        <span aria-hidden className={`inline-block size-2 rounded-full ${color}`} />
+        <span aria-hidden className={`inline-block size-2 shrink-0 rounded-full ${color}`} />
         {label}
       </span>
-      <span className="font-mono-num font-medium text-ink">{value}</span>
+      <span className="font-mono-num font-medium whitespace-nowrap text-ink">{value}</span>
     </div>
   );
 }

@@ -3,8 +3,9 @@
  *  mobile (FilterBar), Koordinat disembunyikan di bawah lg (pola DESIGN §9),
  *  dan kartu mobile memuat koordinat sebagai baris ke-3. */
 import { MagnifyingGlass } from "@phosphor-icons/react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { MobileCard, TableCard, filterInput } from "../../crud";
+import { Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
 import type { Zone } from "../../../lib/api";
 import { FilterBar } from "./FilterBar";
@@ -19,6 +20,15 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
   onEdit: (zn: Zone) => void;
   onDelete: (zn: Zone) => void;
 }) {
+  // Pola pagination yang sama dengan tab Splitter: 20 per halaman,
+  // halaman kembali ke 1 setiap pencarian berubah.
+  const PAGE_SIZE = 20;
+  const [page, setPage] = useState(1);
+  useEffect(() => { setPage(1); }, [q]);
+  const all = query.data ?? [];
+  const pages = Math.max(1, Math.ceil(all.length / PAGE_SIZE));
+  const safePage = Math.min(page, pages);
+  const pageRows = all.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
   return (
     <>
       <FilterBar addAction={addAction}>
@@ -29,25 +39,27 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
         </span>
       </FilterBar>
       <TableCard
-        query={query}
+        query={{ ...query, data: pageRows }}
         loadingText="Memuat zona ..."
         empty="Belum ada zona."
         emptyAction={emptyAction}
         columns={[
-          { label: "Nama", className: "w-[22%]" }, { label: "ID eksternal", className: "w-[18%]" },
+          { label: "Nama", className: "w-[24%]" }, { label: "ID eksternal", className: "w-[20%]" },
           { label: "Splitter", className: "w-[12%] text-right" }, { label: "ONU", className: "w-[12%] text-right" },
           { label: "Koordinat", className: "hidden w-[18%] text-right lg:table-cell" },
           { label: "Aksi", className: "w-[14%] text-right" },
         ]}
         card={(zn: Zone) => (
           <MobileCard key={zn.id}>
-            <p className="truncate font-medium">{zn.name}</p>
+            <p className="font-medium leading-snug break-words">{zn.name}</p>
             <p className="mt-1 truncate font-mono-num text-xs text-muted">
-              {zn.external_id ?? "—"} · Splitter {zn.splitter_count} · ONU {zn.onu_count}
+              {[zn.external_id, `Splitter ${zn.splitter_count}`, `ONU ${zn.onu_count}`].filter(Boolean).join(" · ")}
             </p>
-            <p className="mt-0.5 truncate font-mono-num text-xs text-muted">
-              {zn.latitude != null && zn.longitude != null ? `${zn.latitude}, ${zn.longitude}` : "—"}
-            </p>
+            {zn.latitude != null && zn.longitude != null && (
+              <p className="mt-0.5 truncate font-mono-num text-xs text-muted">
+                {`${zn.latitude}, ${zn.longitude}`}
+              </p>
+            )}
             {isManager && (
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => onEdit(zn)}>Ubah</Button>
@@ -76,6 +88,14 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
           </tr>
         )}
       />
+      {pages > 1 && (
+        <div className="mt-4 flex flex-col items-center gap-2">
+          <p className="text-sm text-muted">
+            Menampilkan {(safePage - 1) * PAGE_SIZE + 1} sampai {(safePage - 1) * PAGE_SIZE + pageRows.length} dari {all.length} zona.
+          </p>
+          <Pagination page={safePage} pages={pages} onPage={setPage} />
+        </div>
+      )}
     </>
   );
 }

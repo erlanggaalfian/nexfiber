@@ -58,12 +58,18 @@ def encode_perf_ifindex(slot: int, port: int, rack: int = 1, shelf: int = 1) -> 
     return (1 << 28) | (rack << 24) | (shelf << 16) | (slot << 8) | port
 
 
+def _wait_text(wait_s: float) -> str:
+    """Sisa tunggu batas laju untuk pesan operator: desimal koma Indonesia,
+    tidak pernah "0.0" (tunggu sekecil apa pun tetap di atas nol)."""
+    return f"{max(wait_s, 0.1):.1f}".replace(".", ",")
+
+
 def _check_rate_limit(onu_id: int, now: float | None = None) -> None:
     now = time.monotonic() if now is None else now
     previous = _last_read.get(onu_id)
     if previous is not None and now - previous < MIN_INTERVAL_S:
         wait = round(MIN_INTERVAL_S - (now - previous), 1)
-        raise RateLimitedError(f"Terlalu cepat; coba lagi dalam {wait} detik")
+        raise RateLimitedError(f"Terlalu cepat; coba lagi dalam {_wait_text(wait)} detik")
     if len(_last_read) >= _MAX_TRACKED and onu_id not in _last_read:
         # Buang entri tertua supaya dict tidak tumbuh tanpa batas.
         oldest = min(_last_read.items(), key=lambda kv: kv[1])[0]
@@ -162,7 +168,7 @@ def _check_live_rate_limit(onu_id: int, now: float | None = None) -> None:
     previous = _live_last_read.get(onu_id)
     if previous is not None and now - previous < LIVE_MIN_INTERVAL_S:
         wait = round(LIVE_MIN_INTERVAL_S - (now - previous), 1)
-        raise RateLimitedError(f"Terlalu cepat; coba lagi dalam {wait} detik")
+        raise RateLimitedError(f"Terlalu cepat; coba lagi dalam {_wait_text(wait)} detik")
     if len(_live_last_read) >= _MAX_TRACKED and onu_id not in _live_last_read:
         oldest = min(_live_last_read.items(), key=lambda kv: kv[1])[0]
         del _live_last_read[oldest]

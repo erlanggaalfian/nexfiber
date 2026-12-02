@@ -19,7 +19,7 @@ const splitterSchema = z.object({
   name: z.string().min(1, "Wajib diisi").max(100),
   type: z.enum(["odc", "odp"]),
   ratio: z.enum(RATIOS),
-  zone_id: z.string().min(1, "Pilih zone"),
+  zone_id: z.string().min(1, "Pilih zona"),
   parent_id: z.string(),
   code: z.string().max(50),
   location: z.string().max(255),

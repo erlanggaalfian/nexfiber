@@ -13,7 +13,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { Button } from "../../ui/button";
 import { ModalShell } from "../modals/ModalShell";
-import { fmtDateTime } from "../../data";
+import { fmt1, fmt2, fmtDateTime } from "../../data";
 import { jobStatusLabel } from "../../../lib/jobs";
 import { TitleIcon } from "../icons";
 import type { OnuModalState } from "../modals/OnuActionModals";
@@ -81,7 +81,7 @@ function LiveChart({ points }: { points: TrafficPoint[] }) {
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-40 w-full" role="img"
-             aria-label={`Grafik trafik LIVE, ${points.length} sampel, puncak ${peak.toFixed(2)} Mbps`}>
+             aria-label={`Grafik trafik LIVE, ${points.length} sampel, puncak ${fmt2(peak)} Mbps`}>
           {ticks.map((t) => (
             <line key={t} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                   strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
@@ -100,8 +100,8 @@ function LiveChart({ points }: { points: TrafficPoint[] }) {
         <p className="mt-1.5 flex flex-wrap justify-between gap-x-2 px-1 font-mono-num text-[11px] text-faint">
           <span>Mbps</span><span>{range}</span>
         </p>
-        <p className="flex justify-between px-1 font-mono-num text-[10px] text-faint" aria-hidden>
-          <span>{fmtClock(tStart)}</span><span>{fmtClock((tStart + tEnd) / 2)}</span><span>{fmtClock(tEnd)}</span>
+        <p className={`flex px-1 font-mono-num text-[10px] text-faint ${clockTicks(tStart, tEnd).length === 1 ? "justify-center" : "justify-between"}`} aria-hidden>
+          {clockTicks(tStart, tEnd).map((t, i) => <span key={i}>{t}</span>)}
         </p>
       </div>
     </div>
@@ -117,6 +117,13 @@ function LiveChart({ points }: { points: TrafficPoint[] }) {
 /** Jam dinding HH:mm:ss untuk label sumbu waktu grafik realtime. */
 const fmtClock = (ms: number) =>
   new Date(ms).toLocaleTimeString("id-ID", { hour12: false });
+
+/** Label waktu awal, tengah, akhir sumbu realtime. Sampel tunggal membuat
+ *  ketiganya sama persis: label dobel dibuang supaya sumbu tidak menulis
+ *  jam yang sama tiga kali. */
+const clockTicks = (tStart: number, tEnd: number): string[] =>
+  [fmtClock(tStart), fmtClock((tStart + tEnd) / 2), fmtClock(tEnd)]
+    .filter((t, i, all) => i === 0 || t !== all[i - 1]);
 
 /** Satu sampel Rx realtime: nilai detail ONU yang dimuat ulang tiap 15 detik
  *  saat LIVE aktif (bukan bacaan 2 detik: bulkwalk OLT butuh 9-12 detik). */
@@ -157,7 +164,7 @@ function RxLiveChart({ points }: { points: RxLivePoint[] }) {
   return (
     <div className="flex gap-2">
       <div className="flex h-32 w-12 shrink-0 flex-col justify-between py-0.5 text-right font-mono-num text-[11px] text-faint">
-        {ticks.map((t, i) => <span key={i}>{t.toFixed(1)}</span>)}
+        {ticks.map((t, i) => <span key={i}>{fmt1(t)}</span>)}
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-32 w-full" role="img"
@@ -178,7 +185,7 @@ function RxLiveChart({ points }: { points: RxLivePoint[] }) {
           ))}
         </svg>
         <p className="mt-1.5 flex flex-wrap justify-between gap-x-2 px-1 font-mono-num text-[11px] text-faint">
-          <span>dBm</span><span>{fmtClock(tStart)}</span><span>{fmtClock((tStart + tEnd) / 2)}</span><span>{fmtClock(tEnd)}</span>
+          <span>dBm</span>{clockTicks(tStart, tEnd).map((t, i) => <span key={i}>{t}</span>)}
         </p>
       </div>
     </div>
@@ -445,8 +452,8 @@ export function OnuDiagnosticsPanel(
               </span>
             </div>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {rxTile("ONU Rx 1490 nm", lastRx?.rx === null || lastRx?.rx === undefined ? "—" : `${lastRx.rx.toFixed(2)} dBm`)}
-              {rxTile("OLT Rx 1310 nm", lastRx?.oltRx === null || lastRx?.oltRx === undefined ? "—" : `${lastRx.oltRx.toFixed(2)} dBm`)}
+              {rxTile("ONU Rx 1490 nm", lastRx?.rx === null || lastRx?.rx === undefined ? "—" : `${fmt2(lastRx.rx)} dBm`)}
+              {rxTile("OLT Rx 1310 nm", lastRx?.oltRx === null || lastRx?.oltRx === undefined ? "—" : `${fmt2(lastRx.oltRx)} dBm`)}
               {rxTile("Download", latest ? mbps(latest.inMbps) : "—")}
               {rxTile("Upload", latest ? mbps(latest.outMbps) : "—")}
             </div>

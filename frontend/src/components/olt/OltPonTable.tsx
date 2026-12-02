@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, type PonPort, type Zone } from "../../lib/api";
 import { Confirm, Drawer, Field, MobileCard, TableCard, UsageBar, input } from "../crud";
-import { StatusBadge, fmtAgo, fmtDateTime, ponLabel } from "../data";
+import { StatusBadge, fmt1, fmtAgo, fmtDateTime, ponLabel } from "../data";
 import { SectionHead } from "../ui/KpiCard";
 import { Button } from "../ui/button";
 import { useToast } from "../ui/Toast";
@@ -77,7 +77,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
               <p className="mt-1.5 flex flex-wrap gap-x-1.5 font-mono-num text-xs text-muted">
                 <span>{p.online_count} online dari {p.onu_count} ONU</span>
                 <span aria-hidden>·</span>
-                <span className="whitespace-nowrap">sinyal {p.avg_rx_dbm === null ? "—" : `${p.avg_rx_dbm.toFixed(1)} dBm`}</span>
+                <span className="whitespace-nowrap">sinyal {p.avg_rx_dbm === null ? "—" : `${fmt1(p.avg_rx_dbm)} dBm`}</span>
               </p>
               <p className="mt-0.5 font-mono-num text-xs text-faint">sinkron terakhir {fmtDateTime(p.last_sync_at)}</p>
               {actions(p) && <div className="mt-3">{actions(p)}</div>}
@@ -93,8 +93,8 @@ export function OltPonTable({ ports, oltId, isManager }: {
                 <span className="block font-mono-num">{p.online_count} / {p.onu_count}</span>
                 <UsageBar used={p.onu_count} capacity={p.capacity} />
               </td>
-              <td className="text-right font-mono-num">{p.avg_rx_dbm === null ? "—" : `${p.avg_rx_dbm.toFixed(1)} dBm`}</td>
-              <td className="text-right font-mono-num">{p.tx_power_dbm === null ? "—" : `${p.tx_power_dbm.toFixed(1)} dBm`}</td>
+              <td className="text-right font-mono-num">{p.avg_rx_dbm === null ? "—" : `${fmt1(p.avg_rx_dbm)} dBm`}</td>
+              <td className="text-right font-mono-num">{p.tx_power_dbm === null ? "—" : `${fmt1(p.tx_power_dbm)} dBm`}</td>
               <td className="text-right font-mono-num">{p.temperature_c === null ? "—" : `${p.temperature_c.toFixed(0)}°C`}</td>
               <td className="text-right">
                 <span className="block font-mono-num whitespace-nowrap">{fmtDateTime(p.last_sync_at)}</span>

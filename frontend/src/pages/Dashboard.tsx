@@ -16,7 +16,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { ErrorState, PageTitle, RX_BUCKETS, fmtAgo, fmtTime, nf, ponLabel } from "../components/data";
+import { ErrorState, PageTitle, RX_BUCKETS, fmt1, fmtAgo, fmtTime, nf, ponLabel } from "../components/data";
 import { Button, buttonClass } from "../components/ui/button";
 import { Card } from "../components/ui/Card";
 import { IconTile, KpiCard, SectionHead } from "../components/ui/KpiCard";
@@ -163,7 +163,7 @@ function buildAttention(d: Dash): AttnItem[] {
   for (const a of d.attention ?? []) {
     const meta = ATTN_KIND[a.kind] ?? ATTN_KIND.down;
     const rxVal = a.rx_power_dbm === null ? null : Number(a.rx_power_dbm);
-    const rx = rxVal === null || Number.isNaN(rxVal) ? "" : ` · Rx ${rxVal.toFixed(1)} dBm`;
+    const rx = rxVal === null || Number.isNaN(rxVal) ? "" : ` · Rx ${fmt1(rxVal)} dBm`;
     const down = a.kind === "los" || a.kind === "powerdown" || a.kind === "down";
     items.push({
       key: `onu-${a.onu_id}`, icon: meta.icon, tint: meta.tint,

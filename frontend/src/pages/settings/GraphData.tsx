@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Confirm, Field, filterInput, input } from "../../components/crud";
 import { ChartSkeleton, ErrorState, PageTitle, Skeleton, fmtDateTime, nf, ponLabel } from "../../components/data";
-import { axisTick, niceTop } from "../../components/onu/detail/shared";
+import { TimeAxis, axisTick, niceTop } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
 import { KpiCard } from "../../components/ui/KpiCard";
 import { Pagination } from "../../components/ui/Pagination";
@@ -146,9 +146,7 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
               bawahnya (tick pertama dan terakhir bertanggal), baris rentang
               terpisah membuat area sumbu padat dan bertumpuk. */}
           <p className="mt-1.5 px-1 font-mono-num text-[11px] text-faint">{unit}</p>
-          <p className="flex justify-between px-1 font-mono-num text-[10px] text-faint" aria-hidden>
-            {timeTicks(tStart, tEnd).map((t, i) => <span key={i}>{t}</span>)}
-          </p>
+          <TimeAxis tStart={tStart} tEnd={tEnd} />
         </div>
       </div>
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
@@ -161,39 +159,6 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
       </div>
     </div>
   );
-}
-
-/** Label sumbu waktu: jam untuk rentang pendek, satu label per hari untuk
- *  rentang sekitar seminggu, tanggal untuk yang lebih panjang. */
-function timeTicks(tStart: number, tEnd: number): string[] {
-  if (!Number.isFinite(tStart) || !Number.isFinite(tEnd) || tEnd <= tStart) return [];
-  const span = tEnd - tStart;
-  if (span > 4 * 24 * 3600_000 && span <= 9 * 24 * 3600_000) {
-    const labels: string[] = [];
-    const first = new Date(tStart);
-    first.setHours(0, 0, 0, 0);
-    for (let t = first.getTime(); t <= tEnd && labels.length < 9; t += 24 * 3600_000) {
-      if (t >= tStart - 12 * 3600_000) {
-        labels.push(new Date(t).toLocaleDateString("id-ID", { day: "numeric", month: "numeric" }));
-      }
-    }
-    if (labels.length >= 3) return labels;
-  }
-  const fmt = (ms: number) => (span <= 48 * 3600_000
-    ? new Date(ms).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false })
-    : new Date(ms).toLocaleDateString("id-ID", { day: "2-digit", month: "short" }));
-  const labels = [0, 0.25, 0.5, 0.75, 1].map((f) => fmt(tStart + f * span));
-  // Rentang 24 jam melintasi tengah malam: tick pertama dan terakhir
-  // membawa tanggal supaya jam yang sama di dua hari tidak tertukar.
-  if (span <= 48 * 3600_000) {
-    const d = (ms: number) => {
-      const dt = new Date(ms);
-      return `${dt.getDate()}/${dt.getMonth() + 1}`;
-    };
-    labels[0] = `${d(tStart)} ${labels[0]}`;
-    labels[labels.length - 1] = `${d(tEnd)} ${labels[labels.length - 1]}`;
-  }
-  return labels;
 }
 
 /** Label putus per ONU untuk kartu grafik: status + waktu putus bertanggal. */

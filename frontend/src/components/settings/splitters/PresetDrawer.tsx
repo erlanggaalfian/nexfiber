@@ -6,7 +6,8 @@
  *  menambah route baru. */
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
+import { useEffect } from "react";
+import { useForm, useWatch } from "react-hook-form";
 import * as z from "zod";
 import { Drawer, Field, input } from "../../crud";
 import {
@@ -34,7 +35,7 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const { register, handleSubmit, formState } = useForm<PresetForm>({
+  const { register, handleSubmit, formState, control, setValue } = useForm<PresetForm>({
     resolver: zodResolver(presetSchema),
     defaultValues: {
       name: edit?.name ?? "",
@@ -48,6 +49,22 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
       splitter_id: edit?.splitter_id ? String(edit.splitter_id) : "",
     },
   });
+  // Pilihan splitter mengikuti zona terpilih: pasangan zona dan splitter
+  // yang tidak cocok ditolak backend, jadi pilihan yang pasti ditolak
+  // tidak ditawarkan. Splitter tersimpan tetap tampil saat mengubah
+  // preset lama yang zonanya belum dipilih.
+  const zoneId = useWatch({ control, name: "zone_id" });
+  const splitterId = useWatch({ control, name: "splitter_id" });
+  const splitterOptions = splitters.filter((sp) =>
+    !zoneId || String(sp.zone_id) === zoneId || String(sp.id) === splitterId);
+  useEffect(() => {
+    if (!zoneId || !splitterId) return;
+    const current = splitters.find((sp) => String(sp.id) === splitterId);
+    if (current && String(current.zone_id) !== zoneId) {
+      setValue("splitter_id", "", { shouldDirty: true });
+    }
+  }, [zoneId, splitterId, splitters, setValue]);
+
   const save = useMutation({
     mutationFn: (f: PresetForm) => {
       const body = {
@@ -122,12 +139,12 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
         <Field label="Splitter (opsional)">
           <select className={input} {...register("splitter_id")}>
             <option value="">Tanpa splitter</option>
-            {splitters.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {splitterOptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
         </Field>
       </div>
       <p className="text-xs text-muted">
-        Splitter harus berada di zona yang dipilih, backend menolak pasangan yang tidak cocok.
+        Pilihan splitter mengikuti zona yang dipilih.
       </p>
     </Drawer>
   );

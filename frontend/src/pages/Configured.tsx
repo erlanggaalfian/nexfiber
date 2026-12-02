@@ -15,7 +15,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import {
   Confirm, FilterChip, MobileCard, MultiFilter, TableCard, filterInput, input,
 } from "../components/crud";
-import { PageTitle, RX_BUCKETS, nf, ponLabel, reasonLabel, statusAccent } from "../components/data";
+import { PageTitle, RX_BUCKETS, fmt1, nf, ponLabel, reasonLabel, statusAccent } from "../components/data";
 import { OpticalBadge } from "../components/ui/OpticalBadge";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { Button } from "../components/ui/button";
@@ -161,7 +161,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
             </div>
             <div>
               <dt className={metaLabel}>Rx OLT</dt>
-              <dd className={metaMono}>{o.olt_rx_power_dbm === null ? "—" : Number(o.olt_rx_power_dbm).toFixed(1)}</dd>
+              <dd className={metaMono}>{o.olt_rx_power_dbm === null ? "—" : fmt1(Number(o.olt_rx_power_dbm))}</dd>
             </div>
             <div>
               <dt className={metaLabel}>Splitter</dt>
@@ -258,7 +258,7 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
         <RxValue o={o} />
       </td>
       <td className="font-mono-num hidden text-right lg:table-cell">
-        {o.olt_rx_power_dbm === null ? "—" : Number(o.olt_rx_power_dbm).toFixed(1)}
+        {o.olt_rx_power_dbm === null ? "—" : fmt1(Number(o.olt_rx_power_dbm))}
       </td>
     </tr>
   );
@@ -576,7 +576,7 @@ export function Configured() {
 
       <div className="mt-5 flex flex-col items-center gap-3 text-muted sm:flex-row sm:flex-wrap sm:justify-between">
         <span className="font-mono-num">
-          {total === 0 ? "0" : `${(page - 1) * size + 1} sampai ${Math.min(page * size, total)}`} dari {nf.format(total)}
+          {total === 0 ? "0" : `${(page - 1) * size + 1} sampai ${Math.min(page * size, total)}`} dari {nf.format(total)} ONU
         </span>
         <div className="flex flex-col items-center gap-3 sm:flex-row">
           <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p }, false)} />

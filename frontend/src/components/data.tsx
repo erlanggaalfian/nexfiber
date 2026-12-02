@@ -254,3 +254,9 @@ export function fmtAgo(iso: string | null) {
 }
 
 export const nf = new Intl.NumberFormat("id-ID");
+
+/** Desimal koma Indonesia untuk nilai ukur tampil (dBm, Mbps, km): satu
+ *  sumber supaya pill Rx, angka besar Detail ONU, dan tabel tidak lagi
+ *  bercampur titik dan koma. Format mesin (CSV) tidak memakai ini. */
+export const fmt1 = (v: number) => v.toFixed(1).replace(".", ",");
+export const fmt2 = (v: number) => v.toFixed(2).replace(".", ",");

@@ -1,4 +1,4 @@
-import { RX_BUCKETS, rxBucket, type RxBucket } from "../data";
+import { RX_BUCKETS, fmt1, rxBucket, type RxBucket } from "../data";
 
 /** Warna TEKS angka sinyal memakai token status (DESIGN.md §15.4):
  *  warna bucket sinyal (`--signal-*`) sebagai teks gagal AA di tema
@@ -59,9 +59,9 @@ export function OpticalBadge({
     return (
       <span
         className={`inline-flex items-center gap-1.5 rounded-full border border-line bg-subtle px-2 py-0.5 font-mono-num text-xs font-medium text-ink ${className}`}
-        title={dbm === null ? "Tx: tanpa bacaan" : `Tx ${dbm.toFixed(1)} dBm`}
+        title={dbm === null ? "Tx: tanpa bacaan" : `Tx ${fmt1(dbm)} dBm`}
       >
-        {dbm === null ? "—" : dbm.toFixed(1)}
+        {dbm === null ? "—" : fmt1(dbm)}
       </span>
     );
   }
@@ -82,8 +82,8 @@ export function OpticalBadge({
   const textCls = bucket ? BUCKET_TEXT[bucket] : "text-down";
   const dotCls = meta ? meta.color : "bg-signal-los";
   const pill = pillFor(dotCls);
-  const value = dbm === null ? "LOS" : dbm.toFixed(1);
-  const title = dbm === null ? "Rx: LOS" : `Rx ${dbm.toFixed(1)} dBm (${label})`;
+  const value = dbm === null ? "LOS" : fmt1(dbm);
+  const title = dbm === null ? "Rx: LOS" : `Rx ${fmt1(dbm)} dBm (${label})`;
 
   return (
     <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono-num text-xs font-medium ${pill} ${textCls} ${className}`} title={title}>

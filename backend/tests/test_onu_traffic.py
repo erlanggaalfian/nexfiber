@@ -223,6 +223,8 @@ def test_rate_limit_rejects_second_read_within_window():
     with pytest.raises(RateLimitedError) as exc:
         svc._check_rate_limit(1, now=100.0 + svc.MIN_INTERVAL_S - 0.1)
     assert exc.value.status_code == 429
+    # Pesan operator memakai desimal koma dan tidak pernah "0.0 detik".
+    assert "0,1 detik" in exc.value.message
 
 
 def test_rate_limit_allows_after_window_and_is_per_onu():

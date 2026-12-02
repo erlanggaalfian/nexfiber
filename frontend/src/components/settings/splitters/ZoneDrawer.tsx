@@ -43,7 +43,7 @@ export function ZoneDrawer({ edit, onClose }: { edit: Zone | null; onClose: () =
 
   return (
     <Drawer
-      title={edit ? `Ubah ${edit.name}` : "Tambah zone"}
+      title={edit ? `Ubah ${edit.name}` : "Tambah zona"}
       onClose={onClose}
       dirty={formState.isDirty}
       disabled={edit ? !formState.isDirty : false}

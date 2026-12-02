@@ -58,19 +58,19 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
         empty="Belum ada splitter."
         emptyAction={emptyAction}
         columns={[
-          { label: "Nama", className: "w-[16%]" },
+          { label: "Nama", className: "w-[22%]" },
           { label: "ID eksternal", className: "hidden w-[13%] xl:table-cell" },
-          { label: "Tipe", className: "w-[9%]" },
-          { label: "Induk", className: "hidden w-[13%] xl:table-cell" },
-          { label: "Koordinat", className: "hidden w-[13%] text-right lg:table-cell" },
-          { label: "Penggunaan", className: "w-[16%]" }, { label: "Zona", className: "w-[10%]" },
+          { label: "Tipe", className: "w-[8%]" },
+          { label: "Induk", className: "hidden w-[11%] xl:table-cell" },
+          { label: "Koordinat", className: "hidden w-[11%] text-right lg:table-cell" },
+          { label: "Penggunaan", className: "w-[15%]" }, { label: "Zona", className: "w-[10%]" },
           { label: "Aksi", className: "w-[10%] text-right" },
         ]}
         card={(s: Splitter) => (
           <MobileCard key={s.id}>
-            <p className="truncate font-medium">{s.name}</p>
+            <p className="font-medium leading-snug break-words">{s.name}</p>
             <p className="mt-1 truncate font-mono-num text-xs text-muted">
-              {s.code ?? "—"} · {s.type.toUpperCase()} · {s.zone_name ?? "—"}
+              {[s.code, s.type.toUpperCase(), s.zone_name].filter(Boolean).join(" · ")}
             </p>
             <p className="mt-1 text-xs text-muted">
               <UsageBar used={s.onu_count} capacity={s.capacity} />
@@ -78,10 +78,16 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
             {/* Baris ke-4 (di luar maks 3 baris DESIGN §12.10): Induk +
               Koordinat tidak punya halaman detail baca-saja di halaman ini
               (drawer edit hanya untuk manager), jadi kartu adalah satu-satunya
-              jalan bagi peran baca-saja untuk mencapai kedua data itu. */}
-            <p className="truncate font-mono-num text-xs text-muted">
-              Induk {s.parent_name ?? "—"} · {s.latitude != null && s.longitude != null ? `${s.latitude}, ${s.longitude}` : "—"}
-            </p>
+              jalan bagi peran baca-saja untuk mencapai kedua data itu.
+              Baris hanya tampil bila salah satunya terisi: "Induk — · —"
+              berulang di semua kartu hanya menambah keramaian. */}
+            {(s.parent_name || (s.latitude != null && s.longitude != null)) && (
+              <p className="truncate font-mono-num text-xs text-muted">
+                {[s.parent_name ? `Induk ${s.parent_name}` : null,
+                  s.latitude != null && s.longitude != null ? `${s.latitude}, ${s.longitude}` : null,
+                ].filter(Boolean).join(" · ")}
+              </p>
+            )}
             {isManager && (
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => onEdit(s)}>Ubah</Button>

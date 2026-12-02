@@ -51,6 +51,13 @@ export function Splitters() {
     queryKey: ["splitters", q, zoneId],
     queryFn: () => api<Splitter[]>(`/api/splitters${qs({ q, zone_id: zoneId })}`),
   });
+  // Drawer preset butuh daftar splitter PENUH: daftar tab Splitter di atas
+  // tersaring pencarian dan filter zona tab itu, sehingga pilihan splitter
+  // preset ikut menyempit tanpa alasan.
+  const allSplitters = useQuery({
+    queryKey: ["splitters", "all"],
+    queryFn: () => api<Splitter[]>("/api/splitters"),
+  });
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["splitters"] });
     qc.invalidateQueries({ queryKey: ["zones"] });
@@ -93,7 +100,7 @@ export function Splitters() {
     tab === "splitter"
       ? <Button variant="fiber" onClick={() => setSplitterDrawer({ edit: null })}>+ Tambah splitter</Button>
       : tab === "zone"
-        ? <Button variant="fiber" onClick={() => setZoneDrawer({ edit: null })}>+ Tambah zone</Button>
+        ? <Button variant="fiber" onClick={() => setZoneDrawer({ edit: null })}>+ Tambah zona</Button>
         : <Button variant="fiber" onClick={() => setPresetDrawer({ edit: null })}>+ Tambah preset</Button>
   ) : null;
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
@@ -123,7 +130,7 @@ export function Splitters() {
       <div className="mb-4">
         <PillTabs
           label="Tab Splitters dan Zone"
-          tabs={[{ value: "splitter", label: "Splitter" }, { value: "zone", label: "Zone" }, { value: "preset", label: "Preset" }] as const}
+          tabs={[{ value: "splitter", label: "Splitter" }, { value: "zone", label: "Zona" }, { value: "preset", label: "Preset" }] as const}
           value={tab}
           onChange={setTab}
         />
@@ -171,7 +178,7 @@ export function Splitters() {
       {zoneDrawer && <ZoneDrawer edit={zoneDrawer.edit} onClose={() => setZoneDrawer(null)} />}
       {presetDrawer && (
         <PresetDrawer edit={presetDrawer.edit} zones={zones.data ?? []}
-                      splitters={splitters.data ?? []} types={onuTypes.data ?? []}
+                      splitters={allSplitters.data ?? []} types={onuTypes.data ?? []}
                       onClose={() => setPresetDrawer(null)} />
       )}
       {delPreset && (

@@ -12,7 +12,7 @@
 import { CaretDown } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link } from "react-router";
-import { fmtDateTime, rxBucket, RX_BUCKETS } from "../../data";
+import { fmt1, fmt2, fmtDateTime, rxBucket, RX_BUCKETS } from "../../data";
 import { StatusBadge } from "../../ui/StatusBadge";
 import type { OnuType } from "../../../lib/api";
 import type { OnuModalState } from "../modals/OnuActionModals";
@@ -54,7 +54,7 @@ export function RxBox({ title, value, status }: { title: string; value: number |
             --text-*: initial dan hanya mendefinisikan xs/sm/base/lg/xl/metric), jadi
             nilai lama dirender 13px, bukan ~24px. dBm 1 desimal di semua permukaan. */}
         <span className={`font-mono-num text-metric font-bold tracking-display ${strong ? "text-down" : tone}`}>
-          {value === null ? noReading : value.toFixed(1)}
+          {value === null ? noReading : fmt1(value)}
         </span>
         {value !== null && <span className="font-mono-num text-xs text-faint">dBm</span>}
       </div>
@@ -93,7 +93,7 @@ export function OnuHeaderCard(
   const statusKey = d.admin_state === "disabled" ? "disabled" : d.status;
   const rxText = d.rx_power_dbm === null
     ? (statusKey === "los" ? "Rx LOS" : "Rx tanpa bacaan")
-    : `Rx ${d.rx_power_dbm.toFixed(1)} dBm`;
+    : `Rx ${fmt1(d.rx_power_dbm)} dBm`;
   const summary = [
     "Kondisi fisik dan riwayat",
     d.onu_type ? d.onu_type : "Tipe belum terdaftar",
@@ -135,7 +135,7 @@ export function OnuHeaderCard(
               <TRow label="Status konfigurasi" dot={stateTone(d.config_state)}>{orDash(d.config_state)}</TRow>
               <TRow label="Bias laser">
                 {d.bias_current_ma === null ? DASH : (
-                  <span className="font-mono-num">{`${Number(d.bias_current_ma).toFixed(2)} mA`}</span>
+                  <span className="font-mono-num">{`${fmt2(Number(d.bias_current_ma))} mA`}</span>
                 )}
               </TRow>
               <TRow label="Terakhir online">

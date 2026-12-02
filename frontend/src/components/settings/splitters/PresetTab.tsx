@@ -5,8 +5,10 @@
  *  dan tabel sudah muat dari lg ke atas bila Mode disembunyikan; di bawah lg
  *  keduanya tetap ada di kartu mobile. */
 import { MagnifyingGlass } from "@phosphor-icons/react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { MobileCard, TableCard, filterInput } from "../../crud";
+import { onuLabel, wanLabel } from "../../onu/detail/shared";
+import { Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
 import type { OnuPreset, OnuType } from "../../../lib/api";
 import { FilterBar } from "./FilterBar";
@@ -23,6 +25,19 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
   onEdit: (p: OnuPreset) => void;
   onDelete: (p: OnuPreset) => void;
 }) {
+  // Pola pagination yang sama dengan tab Splitter: 20 per halaman,
+  // halaman kembali ke 1 setiap pencarian berubah.
+  const PAGE_SIZE = 20;
+  const [page, setPage] = useState(1);
+  useEffect(() => { setPage(1); }, [q]);
+  const all = query.data ?? [];
+  const pages = Math.max(1, Math.ceil(all.length / PAGE_SIZE));
+  const safePage = Math.min(page, pages);
+  const pageRows = all.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  // Label mode dari sumber bersama Detail ONU: nilai mentah routing/webpage
+  // tidak tampil apa adanya ke operator.
+  const modeText = (p: OnuPreset) => `${onuLabel(p.onu_mode) ?? "—"} · ${wanLabel(p.wan_mode) ?? "—"}`;
+  const typeName = (p: OnuPreset) => onuTypes.find((t) => t.id === p.onu_type_id)?.name ?? "—";
   return (
     <>
       <FilterBar addAction={addAction}>
@@ -33,7 +48,7 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
         </span>
       </FilterBar>
       <TableCard
-        query={query}
+        query={{ ...query, data: pageRows }}
         loadingText="Memuat preset ..."
         empty="Belum ada preset."
         emptyAction={emptyAction}
@@ -45,13 +60,13 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
         ]}
         card={(p) => (
           <MobileCard key={p.id}>
-            <p className="truncate font-medium">{p.name}</p>
+            <p className="font-medium leading-snug break-words">{p.name}</p>
             <p className="mt-1 truncate text-xs text-muted">
-              {onuTypes.find((t) => t.id === p.onu_type_id)?.name ?? p.onu_type_id}
+              {typeName(p)}
               {p.vlan != null ? ` · VLAN ${p.vlan}` : ""}
             </p>
             <p className="mt-0.5 truncate text-xs text-muted">
-              {p.download_profile ?? "—"} / {p.upload_profile ?? "—"} · {p.onu_mode}/{p.wan_mode}
+              {p.download_profile ?? "—"} / {p.upload_profile ?? "—"} · {modeText(p)}
             </p>
             {isManager && (
               <div className="mt-3 flex flex-wrap gap-2">
@@ -64,11 +79,11 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
         row={(p) => (
           <tr key={p.id}>
             <td className="font-semibold">{p.name}</td>
-            <td>{onuTypes.find((t) => t.id === p.onu_type_id)?.name ?? p.onu_type_id}</td>
+            <td>{typeName(p)}</td>
             <td className="font-mono-num text-right">{p.vlan ?? "—"}</td>
             <td>{p.download_profile ?? "—"}</td>
             <td>{p.upload_profile ?? "—"}</td>
-            <td className="hidden lg:table-cell">{p.onu_mode}/{p.wan_mode}</td>
+            <td className="hidden lg:table-cell">{modeText(p)}</td>
             <td className="text-right">
               {isManager ? (
                 <div className="flex justify-end gap-2">
@@ -80,6 +95,14 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
           </tr>
         )}
       />
+      {pages > 1 && (
+        <div className="mt-4 flex flex-col items-center gap-2">
+          <p className="text-sm text-muted">
+            Menampilkan {(safePage - 1) * PAGE_SIZE + 1} sampai {(safePage - 1) * PAGE_SIZE + pageRows.length} dari {all.length} preset.
+          </p>
+          <Pagination page={safePage} pages={pages} onPage={setPage} />
+        </div>
+      )}
     </>
   );
 }
