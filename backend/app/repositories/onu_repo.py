@@ -20,6 +20,8 @@ from app.models.vlan import Vlan
 from app.models.zone import Zone
 
 DOWN_STATUSES = ("offline", "los", "dying_gasp", "power_off")
+# Status PowerDown/Down untuk daftar perlu perhatian; nilai harus anggota enum onu_status.
+ATTENTION_DOWN_STATUSES = ("dying_gasp", "power_off", "offline")
 SORT_COLUMNS = {
     "serial": Onu.serial_number,
     "customer": Onu.customer_name,
@@ -263,7 +265,7 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> list
             Onu.status == "los",
             bucket_filter(Onu.rx_power_dbm, "weak"),
             bucket_filter(Onu.rx_power_dbm, "critical"),
-            Onu.status.in_(("powerdown", "down")),
+            Onu.status.in_(ATTENTION_DOWN_STATUSES),
         ))
     )
     rows = list(await db.execute(scoped(stmt, Onu.olt_id, scope)))
@@ -277,7 +279,7 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> list
             return (1, rx if rx is not None else 0.0)
         if bucket == "weak":
             return (2, rx if rx is not None else 0.0)
-        if status == "powerdown":
+        if status in ("dying_gasp", "power_off"):
             return (3, 0.0)
         return (4, 0.0)
 
@@ -291,7 +293,7 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> list
             kind = "critical"
         elif rx_bucket(rx) == "weak":
             kind = "weak"
-        elif status == "powerdown":
+        elif status in ("dying_gasp", "power_off"):
             kind = "powerdown"
         else:
             kind = "down"

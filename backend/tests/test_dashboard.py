@@ -71,3 +71,12 @@ async def test_dashboard_scoped_signal_and_olts() -> None:
             await db.execute(delete(User).where(User.id.in_([admin_a.id, admin_b.id])))
             await db.commit()
         await engine.dispose()
+
+
+def test_attention_statuses_are_valid_enum_values() -> None:
+    """Regresi 2026-12-02: attention_onus memakai "powerdown"/"down" yang bukan
+    anggota enum onu_status sehingga /api/dashboard 500 di produksi."""
+    from app.models.onu import OnuStatus
+    from app.repositories.onu_repo import ATTENTION_DOWN_STATUSES
+
+    assert set(ATTENTION_DOWN_STATUSES) <= set(OnuStatus.enums)
