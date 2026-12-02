@@ -374,6 +374,38 @@ def test_history_block_maps_causes_and_online_row():
     assert "LOSi" not in body and "DyingGasp" not in body
 
 
+DETAIL_OFFLINE = DETAIL_REAL.replace("Phase state:         working", "Phase state:         dying_gasp").replace(
+    "   3   2026-08-06 10:14:46    0000-00-00 00:00:00",
+    "   3   2026-08-06 10:14:46    2026-08-06 12:58:00")
+
+
+def test_history_block_empty_cause_is_tidak_merespons():
+    body = onu_report.history_block(DETAIL_OFFLINE)
+    assert "2026-08-06 12:58:00     Tidak merespons" in body
+
+
+def test_status_report_offline_onu_shows_na_optical_and_wan():
+    output = onu_report.status_report(
+        attenuation=ATTENUATION_REAL, detail_info=DETAIL_OFFLINE,
+        ip_host=IP_HOST_PRODUCTION, eth=ETH_BLOCKS, vlan="", macs="",
+        running=ONU_MNG_CONFIG)
+    assert "Rx :N/A" in output and "Tx:N/A" in output
+    assert "ONU tidak online, level optik tidak terukur." in output
+    assert "-21.500" not in output
+    assert "IPv4 address:     N/A" in output
+    assert "172.29.74.88" not in output
+    assert "Status:           disconnected" in output
+
+
+def test_status_report_online_onu_keeps_measured_optical():
+    output = onu_report.status_report(
+        attenuation=ATTENUATION_REAL, detail_info=DETAIL_REAL,
+        ip_host=IP_HOST_PRODUCTION, eth=ETH_BLOCKS, vlan="", macs="",
+        running=ONU_MNG_CONFIG)
+    assert "Rx:-21.500(dbm)" in output
+    assert "IPv4 address:     172.29.74.88" in output
+
+
 def test_wan_block_active_stub_and_pppoe():
     body = onu_report.wan_block(IP_HOST_PRODUCTION, ONU_MNG_CONFIG)
     assert "WAN ID:           1" in body

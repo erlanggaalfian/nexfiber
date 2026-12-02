@@ -127,6 +127,11 @@ class OnuDetail(OnuRow):
     # `[]` = ONU memang tidak punya service-port. Sumber centang awal modal
     # "Update attached VLANs" dan VLAN WAN "Update ONU mode".
     service_vlans: list[OnuServiceVlan] | None = None
+    # Keadaan OLT pemilik ONU ini (enum olt_status + sinkron terakhir):
+    # Detail ONU memakainya untuk banner "OLT tidak terjangkau" dan
+    # menonaktifkan aksi perangkat, tanpa panggilan tambahan.
+    olt_status: str = "online"
+    olt_last_sync_at: datetime | None = None
     # Hasil parse `description` perangkat (read-only, sumber kedua saat kolom
     # master kosong; frontend sudah menampilkannya dengan label asal).
     device_metadata: DeviceMetadataOut | None = None

@@ -252,12 +252,15 @@ async def count_by_signal(db: AsyncSession, scope: Scope) -> dict[str, int]:
     return counts
 
 async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> list[dict]:
-    """ONU paling perlu perhatian: LOS lebih dulu, lalu Rx kritis/lemah,
-    lalu PowerDown/Down. Batas bucket dari core.signal (satu sumber)."""
+    """ONU paling perlu perhatian: LOS lebih dulu, lalu Down, PowerDown,
+    Rx kritis, Rx lemah (urutan prototipe putaran 17 supaya Down dan
+    PowerDown tidak tenggelam di bawah Rx lemah). Batas bucket dari
+    core.signal (satu sumber)."""
 
     stmt = (
         select(Onu.id, Onu.serial_number, Onu.customer_name, Onu.name, Onu.status,
-               Onu.rx_power_dbm, Onu.last_down_reason, Olt.name, PonPort.slot, PonPort.port)
+               Onu.rx_power_dbm, Onu.last_down_reason, Onu.last_down_at,
+               Olt.name, PonPort.slot, PonPort.port)
         .join(Olt, Olt.id == Onu.olt_id)
         .join(PonPort, PonPort.id == Onu.pon_port_id)
         .where(Onu.deleted_at.is_(None))
@@ -271,36 +274,41 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> list
     rows = list(await db.execute(scoped(stmt, Onu.olt_id, scope)))
 
     def rank(r) -> tuple:
-        _id, _sn, _cust, _name, status, rx, _reason, _olt, _slot, _port = r
+        _id, _sn, _cust, _name, status, rx, _reason, _down_at, _olt, _slot, _port = r
         if status == "los":
             return (0, 0.0)
+        if status == "offline":
+            return (1, 0.0)
+        if status in ("dying_gasp", "power_off"):
+            return (2, 0.0)
         bucket = rx_bucket(rx)
         if bucket == "critical":
-            return (1, rx if rx is not None else 0.0)
+            return (3, rx if rx is not None else 0.0)
         if bucket == "weak":
-            return (2, rx if rx is not None else 0.0)
-        if status in ("dying_gasp", "power_off"):
-            return (3, 0.0)
-        return (4, 0.0)
+            return (4, rx if rx is not None else 0.0)
+        return (5, 0.0)
 
     rows.sort(key=rank)
     out = []
     for r in rows[:limit]:
-        onu_id, sn, cust, name, status, rx, reason, olt_name, slot, port = r
+        onu_id, sn, cust, name, status, rx, reason, down_at, olt_name, slot, port = r
         if status == "los":
             kind = "los"
+        elif status == "offline":
+            kind = "down"
+        elif status in ("dying_gasp", "power_off"):
+            kind = "powerdown"
         elif rx_bucket(rx) == "critical":
             kind = "critical"
         elif rx_bucket(rx) == "weak":
             kind = "weak"
-        elif status in ("dying_gasp", "power_off"):
-            kind = "powerdown"
         else:
             kind = "down"
         out.append({
             "onu_id": onu_id, "serial_number": sn,
             "customer_name": cust or name, "status": status, "kind": kind,
             "rx_power_dbm": float(rx) if rx is not None else None, "last_down_reason": reason,
+            "last_down_at": down_at.isoformat() if down_at else None,
             "olt_name": olt_name, "slot": slot, "port": port,
         })
     return out

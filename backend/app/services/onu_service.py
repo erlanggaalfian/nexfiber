@@ -241,6 +241,10 @@ async def get_onu(db: AsyncSession, serial: str, user: User) -> OnuDetail:
         authorized_on=meta.authorized_on.isoformat() if meta.authorized_on else None,
         structured=meta.structured)
     detail.service_vlans = await _service_vlans(db, row[0])
+    olt = await db.get(Olt, row[0].olt_id)
+    if olt is not None:
+        detail.olt_status = olt.status
+        detail.olt_last_sync_at = olt.last_sync_at
     detail.mgmt_vlan = next((v.vlan_id for v in detail.service_vlans or [] if v.is_management), None)
     _apply_mode_defaults(detail)
     # Password PPPoE = kredensial pelanggan: sama seperti running-config, manager saja.

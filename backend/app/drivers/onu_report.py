@@ -190,7 +190,10 @@ def history_block(detail_info: str) -> str:
         rest = rest.strip()
         off = _HISTORY_OFFLINE_RE.match(rest)
         if off and off.group(1) != "0000-00-00 00:00:00":
-            cause = _HISTORY_CAUSES.get(off.group(2).strip(), off.group(2).strip())
+            cause_raw = off.group(2).strip()
+            # Sebab kosong dari perangkat = ONU berhenti merespons tanpa
+            # sebab optik/dying-gasp yang dilaporkan (prototipe putaran 17).
+            cause = _HISTORY_CAUSES.get(cause_raw, cause_raw or "Tidak merespons")
             rows.append(f"{int(num):>2}   {authpass}    {off.group(1):<24}{cause}".rstrip())
         elif off or rest.startswith("ONU is currently online"):
             rows.append(f"{int(num):>2}   {authpass}    ONU is currently online")
@@ -396,14 +399,59 @@ def _parse_host_ip(report: str, running: str, management_vlans: set[int],
     return None
 
 
+def _onu_online(detail_info: str) -> bool:
+    """ONU online menurut perangkat: `Phase state: working` di detail-info.
+
+    Tanpa baris Phase state, anggap online supaya perilaku lama tidak
+    berubah hanya karena format keluaran bergeser; N/A hanya untuk ONU
+    yang perangkat nyatakan tidak working."""
+    phase = _kv_map(detail_info).get("Phase state", "")
+    return phase == "" or phase.lower() == "working"
+
+
+def optical_block_offline() -> str:
+    """Blok optik ONU tidak online: Tx/Rx tidak terukur, tampil N/A
+    (bukan nilai lama yang seolah bacaan kini)."""
+    rows = [
+        f"{'Wavelength':<12}{'OLT':<22}{'ONU':<21}Attenuation",
+        f"{'1310nm':<12}{'Rx :N/A':<22}{'Tx:N/A':<21}N/A",
+        f"{'1490nm':<12}{'Tx :N/A':<22}{'Rx:N/A':<21}N/A",
+        "ONU tidak online, level optik tidak terukur.",
+    ]
+    return "\n".join(rows)
+
+
+def wan_block_offline(ip_host: str, running: str = "") -> str:
+    """Blok WAN ONU tidak online: host tetap didaftar, IP host N/A dan
+    PPPoE disconnected, karena IP lama bukan IP yang sedang terpasang."""
+    blocks = list(_HOST_BLOCK_RE.finditer(clean_output(ip_host)))
+    if not blocks:
+        return block_text(ip_host)
+    lines: list[str] = []
+    for block in blocks:
+        lines.append(f"{'WAN ID:':<18}{int(block.group(1))}")
+        lines.append(f"{'IPv4 address:':<18}N/A")
+    pppoe = parse_pppoe(running)
+    if pppoe:
+        nat = _PPPOE_NAT_RE.search(running or "")
+        lines.append("")
+        lines.append(f"{'PPPoE WAN:':<18}{int(nat.group(1)) if nat else 1}")
+        if nat:
+            lines.append(f"{'NAT:':<18}{nat.group(2)}")
+        lines.append(f"{'Username:':<18}{pppoe[0]}")
+        lines.append(f"{'Status:':<18}disconnected")
+    return "\n".join(lines)
+
+
 def status_report(*, attenuation: str, detail_info: str, ip_host: str,
                   eth: str, vlan: str, macs: str, equip: str = "",
                   running: str = "", olt_rx_dbm: float | None = None) -> str:
+    online = _onu_online(detail_info)
     bodies = (
-        optical_block(attenuation, olt_rx_dbm),
+        optical_block(attenuation, olt_rx_dbm) if online else optical_block_offline(),
         details_block(detail_info, equip),
         history_block(detail_info),
-        wan_block(ip_host, running),
+        wan_block(ip_host, running) if online else wan_block_offline(ip_host, running),
         lan_block(eth),
         vlan_block(vlan, eth),
         mac_block(macs),
