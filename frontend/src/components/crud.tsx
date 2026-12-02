@@ -34,12 +34,27 @@ export function Field({ label, error, children }: { label: string; error?: strin
   );
 }
 
-export function Drawer({ title, onClose, onSubmit, busy, error, dirty, children }: {
+/** Baris checkbox satu pola untuk semua form settings: kotak dan label
+ *  sebaris dalam satu target sentuh 44px (label di atas kotak sendirian
+ *  membuat target kecil dan ruang vertikal terbuang). Anak = input checkbox
+ *  pemanggil (register/checked tetap milik pemanggil). */
+export function CheckField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="mb-3">
+      <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm text-ink hover:bg-sunken">
+        {children}
+        <span>{label}</span>
+      </label>
+    </div>
+  );
+}
+
+export function Drawer({ title, onClose, onSubmit, busy, error, dirty, disabled, children }: {
   title: string; onClose: () => void; onSubmit: () => void; busy?: boolean; error?: string;
-  dirty?: boolean; children: ReactNode;
+  dirty?: boolean; disabled?: boolean; children: ReactNode;
 }) {
   return (
-    <DrawerShell title={title} onClose={onClose} onSubmit={onSubmit} busy={busy} error={error} dirty={dirty}>
+    <DrawerShell title={title} onClose={onClose} onSubmit={onSubmit} busy={busy} error={error} dirty={dirty} disabled={disabled}>
       {children}
     </DrawerShell>
   );

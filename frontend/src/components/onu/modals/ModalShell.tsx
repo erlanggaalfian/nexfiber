@@ -66,21 +66,30 @@ export function Row({ label, children, hint }: { label: string; children: ReactN
   );
 }
 
-/** Pilihan radio acuan `radio-inline`: sebaris dengan jarak 16px di `sm` ke atas, menumpuk di
- *  390px supaya label panjang ("Melalui halaman web ONU") tidak pecah tak rapi. */
+/** Pilihan radio berbentuk pill, pola yang sama dengan radio Mode ONU di
+ *  Authorize: pill terpilih berbingkai cobalt dengan latar brand-soft,
+ *  target sentuh 44px di mobile dan 38px di desktop, membungkus rapi untuk
+ *  label panjang ("Melalui halaman web ONU"). Input radio tetap terlihat
+ *  dan bisa difokus keyboard (ring pada pill lewat has-[:focus-visible]). */
 export function Radios<T extends string>(
   { name, value, options, onChange, autoFocus, id }:
   { name: string; value: T; options: { value: T; label: string; disabled?: boolean }[]; onChange: (v: T) => void; autoFocus?: boolean; id?: string },
 ) {
   return (
-    <div className="flex min-h-9 flex-col gap-1.5 py-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-1.5">
+    <div className="flex flex-wrap gap-2 py-0.5">
       {options.map((o, i) => (
-        <label key={o.value} className="flex cursor-pointer items-center gap-1.5 text-sm max-md:min-h-11">
+        <label key={o.value}
+               className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-md border px-3.5 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none lg:min-h-[38px] has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-fiber ${
+                 value === o.value
+                   ? "border-brand bg-brand-soft font-semibold text-brand"
+                   : "border-strong bg-surface text-ink hover:bg-sunken"
+               } ${o.disabled ? "cursor-not-allowed opacity-50" : ""}`}>
           <input type="radio" name={name} value={o.value} checked={value === o.value}
+                 className="size-4 shrink-0 accent-brand"
                  disabled={o.disabled} autoFocus={autoFocus && i === 0 && shouldAutoFocus()}
                  id={id && i === 0 ? id : undefined}
                  onChange={() => onChange(o.value)} />
-          <span className={o.disabled ? "text-faint" : ""}>{o.label}</span>
+          <span>{o.label}</span>
         </label>
       ))}
     </div>
@@ -147,21 +156,21 @@ export function VlanMulti(
           {allShown ? "Kosongkan" : "Pilih semua"}
         </Button>
       </div>
-      <div className="max-h-44 overflow-y-auto p-1">
+      <div className="max-h-52 overflow-y-auto p-1.5">
         {shown.length === 0 && (
-          <p className="p-1 text-xs text-muted">
+          <p className="p-1.5 text-xs text-muted">
             {options.length === 0 ? "Belum ada VLAN" : "Tidak cocok"}
           </p>
         )}
         {shown.map((o) => (
-          <label key={o.number} className="flex cursor-pointer items-center gap-2 rounded-sm px-1 py-0.5 text-sm hover:bg-sunken max-md:py-3">
-            <input type="checkbox" checked={value.includes(o.number)} onChange={() => toggle(o.number)} />
+          <label key={o.number} className="flex cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm hover:bg-sunken max-md:min-h-11">
+            <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={value.includes(o.number)} onChange={() => toggle(o.number)} />
             <span className="truncate font-mono-num text-xs">{o.number} - {o.name}</span>
           </label>
         ))}
       </div>
       {value.length > 0 && (
-        <p className="border-t px-2 py-1 font-mono-num text-xs text-muted">{value.join(", ")}</p>
+        <p className="border-t px-2.5 py-2 font-mono-num text-xs text-muted">Terpilih: {value.join(", ")}</p>
       )}
     </div>
   );
@@ -380,12 +389,19 @@ export function ModalShell({
           {/* Tanpa tombol aksi, tombol tutup yang jadi aksi utama. */}
           {!onSubmit && <Button size="md" variant="fiber" onClick={requestClose} className="max-md:order-2">{closeLabel}</Button>}
           {onSubmit && (
-            <Button size="md" type="submit" className="max-md:order-1"
-                    variant={danger || warn ? "destructive" : "fiber"}
-                    busy={busy}
-                    disabled={busy || unsupported || disabled}>
-              {busy ? busyLabel : action}
-            </Button>
+            <>
+              {/* Batal selalu terlihat (bukan hanya silang/Esc): satu tombol
+                  utama tetap aksi simpan, Batal sekunder di kirinya. */}
+              <Button size="md" variant="secondary" onClick={requestClose} className="max-md:order-2">
+                {closeLabel}
+              </Button>
+              <Button size="md" type="submit" className="max-md:order-1"
+                      variant={danger || warn ? "destructive" : "fiber"}
+                      busy={busy}
+                      disabled={busy || unsupported || disabled}>
+                {busy ? busyLabel : action}
+              </Button>
+            </>
           )}
         </>
       }
@@ -409,7 +425,7 @@ export function ModalShell({
  *  pemakai tidak perlu diubah; yang berubah hanya posisinya. */
 export function DrawerShell({
   title, icon, subtitle, onClose, onSubmit, busy, error, disabled, dirty,
-  action = "Simpan", busyLabel = "Menyimpan ...", children,
+  action = "Simpan", busyLabel = "Menyimpan ...", closeLabel = "Batal", children,
 }: {
   title: ReactNode; icon?: ReactNode; subtitle?: ReactNode; onClose: () => void; onSubmit: () => void;
   busy?: boolean; error?: string | null; disabled?: boolean; dirty?: boolean;
@@ -425,9 +441,14 @@ export function DrawerShell({
       onClose={requestClose}
       onSubmit={onSubmit}
       footer={
-        <Button size="md" type="submit" variant="fiber" busy={busy} disabled={busy || disabled} className="max-md:order-1">
-          {busy ? busyLabel : action}
-        </Button>
+        <>
+          <Button size="md" variant="secondary" onClick={requestClose} className="max-md:order-2">
+            {closeLabel}
+          </Button>
+          <Button size="md" type="submit" variant="fiber" busy={busy} disabled={busy || disabled} className="max-md:order-1">
+            {busy ? busyLabel : action}
+          </Button>
+        </>
       }
     >
       {children}
@@ -443,7 +464,7 @@ export function DrawerShell({
  *  dialog baca-saja tetap "Tutup" lewat prop closeLabel yang sudah ada. */
 export function ConfirmShell({
   title, body, action, onConfirm, onClose, error, busy, disabled, danger = true,
-  dirty, children,
+  closeLabel = "Batal", dirty, children,
 }: {
   title: ReactNode; body?: ReactNode; action: string;
   onConfirm: () => void; onClose: () => void;
@@ -459,10 +480,17 @@ export function ConfirmShell({
       width="max-w-[400px]"
       onSubmit={onConfirm}
       footer={
-        <Button size="md" type="submit" variant={danger ? "destructive" : "fiber"}
-                busy={busy} disabled={busy || disabled} className="max-md:order-1">
-          {action}
-        </Button>
+        <>
+          {/* Batal terlihat jelas di samping aksi destruktif: jalan keluar
+              tidak boleh hanya silang kecil di pojok. */}
+          <Button size="md" variant="secondary" onClick={requestClose} className="max-md:order-2">
+            {closeLabel}
+          </Button>
+          <Button size="md" type="submit" variant={danger ? "destructive" : "fiber"}
+                  busy={busy} disabled={busy || disabled} className="max-md:order-1">
+            {action}
+          </Button>
+        </>
       }
     >
       {body && <p className="text-sm text-muted">{body}</p>}
