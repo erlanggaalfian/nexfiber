@@ -28,6 +28,16 @@ from app.schemas.network_masters import (
 )
 
 
+def _is_unique_violation(exc: IntegrityError) -> bool:
+    """Hanya pelanggaran unik (nama dobel) yang menjadi 409 "nama sudah
+    dipakai". IntegrityError lain (mis. NOT NULL karena skema migrasi
+    tertinggal dari model) harus tampil sebagai galat sungguhan, bukan
+    disamarkan jadi konflik nama."""
+    orig = exc.orig
+    code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    return code == "23505" or "unique" in str(orig).lower()
+
+
 def _scope_filter(stmt, model, user: User):
     scope = scope_olt_ids(user)
     if scope is None:
@@ -101,7 +111,9 @@ async def create_ip_pool(db: AsyncSession, body: IpPoolIn, user: User) -> IpPool
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError("Nama pool sudah dipakai") from exc
+        if _is_unique_violation(exc):
+            raise ConflictError("Nama pool sudah dipakai") from exc
+        raise
     await log_activity(db, action="ip_pool.create", entity_type="ip_pool",
                        entity_id=str(pool.id), success=True, user_id=user.id,
                        olt_id=pool.olt_id, after={"name": pool.name, "cidr": str(pool.cidr)})
@@ -121,7 +133,9 @@ async def update_ip_pool(db: AsyncSession, pool_id: int, body: IpPoolIn, user: U
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError("Nama pool sudah dipakai") from exc
+        if _is_unique_violation(exc):
+            raise ConflictError("Nama pool sudah dipakai") from exc
+        raise
     await log_activity(db, action="ip_pool.update", entity_type="ip_pool",
                        entity_id=str(pool.id), success=True, user_id=user.id,
                        olt_id=pool.olt_id, after={"name": pool.name})
@@ -158,7 +172,9 @@ async def create_acl(db: AsyncSession, body: RemoteAclIn, user: User) -> RemoteA
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError("Nama ACL sudah dipakai") from exc
+        if _is_unique_violation(exc):
+            raise ConflictError("Nama ACL sudah dipakai") from exc
+        raise
     await log_activity(db, action="remote_acl.create", entity_type="remote_acl",
                        entity_id=str(row.id), success=True, user_id=user.id,
                        olt_id=row.olt_id, after={"name": row.name, "cidr": str(row.cidr)})
@@ -179,7 +195,9 @@ async def update_acl(db: AsyncSession, acl_id: int, body: RemoteAclIn, user: Use
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError("Nama ACL sudah dipakai") from exc
+        if _is_unique_violation(exc):
+            raise ConflictError("Nama ACL sudah dipakai") from exc
+        raise
     await log_activity(db, action="remote_acl.update", entity_type="remote_acl",
                        entity_id=str(row.id), success=True, user_id=user.id,
                        olt_id=row.olt_id, after={"name": row.name})
@@ -220,7 +238,9 @@ async def create_voip_profile(db: AsyncSession, body: VoipProfileIn, user: User)
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError("Nama profil VoIP sudah dipakai") from exc
+        if _is_unique_violation(exc):
+            raise ConflictError("Nama profil VoIP sudah dipakai") from exc
+        raise
     await log_activity(db, action="voip_profile.create", entity_type="voip_profile",
                        entity_id=str(row.id), success=True, user_id=user.id,
                        olt_id=row.olt_id, after={"name": row.name})
@@ -245,7 +265,9 @@ async def update_voip_profile(db: AsyncSession, profile_id: int, body: VoipProfi
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError("Nama profil VoIP sudah dipakai") from exc
+        if _is_unique_violation(exc):
+            raise ConflictError("Nama profil VoIP sudah dipakai") from exc
+        raise
     await log_activity(db, action="voip_profile.update", entity_type="voip_profile",
                        entity_id=str(row.id), success=True, user_id=user.id,
                        olt_id=row.olt_id, after={"name": row.name})
