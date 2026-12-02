@@ -1,5 +1,5 @@
 /** Configured — PRD 3.4.5, wireframe DESIGN 12.5. Daftar ONU terkonfigurasi: cari, filter
- *  multi-pilih (tersimpan di URL), aksi massal, Export CSV yang mengikuti filter aktif.
+ *  multi-pilih (tersimpan di URL), aksi massal, Ekspor CSV yang mengikuti filter aktif.
  *
  *  Semua tabel/dropdown/konfirmasi memakai komponen bersama di components/crud.tsx dan
  *  data.tsx — jangan menulis markup tabel/drawer sendiri di sini (itu yang membuat halaman
@@ -15,7 +15,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import {
   Confirm, FilterChip, MobileCard, MultiFilter, TableCard, filterInput, input,
 } from "../components/crud";
-import { PageTitle, RX_BUCKETS, fmt1, nf, ponLabel, reasonLabel, statusAccent } from "../components/data";
+import { PageTitle, RX_BUCKETS, fmt1, nf, ponLabel, profileMbps, reasonLabel, statusAccent } from "../components/data";
 import { OpticalBadge } from "../components/ui/OpticalBadge";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { Button } from "../components/ui/button";
@@ -352,11 +352,22 @@ export function Configured() {
     onError: (e: Error) => setDownloadError(e.message),
   });
 
+  /* Aksi set_state massal mengikuti keadaan pilihan: semua terpilih sudah
+   * nonaktif (admin_state disabled) berarti maksudnya mengaktifkan kembali,
+   * bukan mengirim job nonaktif yang tidak mengubah apa pun. Pilihan
+   * campuran tetap Nonaktifkan. Hanya baris halaman tampil yang diketahui
+   * keadaannya; pilihan dari halaman lain membuat hitungan tidak lengkap
+   * dan jatuh ke Nonaktifkan. */
+  const pickedRows = (onus.data?.items ?? []).filter((o) => picked.includes(o.serial_number));
+  const bulkEnable = picked.length > 0 && pickedRows.length === picked.length
+    && pickedRows.every((o) => o.admin_state === "disabled");
+  const bulkLabel = (a: BulkAction) => (a === "set_state" ? (bulkEnable ? "Aktifkan" : "Nonaktifkan") : BULK_LABELS[a]);
+
   const runBulk = useMutation({
     mutationFn: (action: BulkAction) =>
       api<BulkActionResult>("/api/onus/bulk", {
         method: "POST",
-        json: { serials: picked, action, ...(action === "set_state" ? { enabled: false } : {}) },
+        json: { serials: picked, action, ...(action === "set_state" ? { enabled: bulkEnable } : {}) },
       }),
     onSuccess: (r) => {
       // Tanpa optimistic update (AGENTS.md): baris baru berubah setelah job selesai.
@@ -409,7 +420,7 @@ export function Configured() {
   };
   const chipTitle: Record<MultiKey, string> = {
     status: "Status", signal: "Sinyal", olt_id: "OLT", vlan_id: "VLAN", zone_id: "Zona",
-    splitter_id: "Splitter", download_speed_profile_id: "Profile DN", upload_speed_profile_id: "Profile UP",
+    splitter_id: "Splitter", download_speed_profile_id: "Profil download", upload_speed_profile_id: "Profil upload",
     onu_type: "Tipe",
   };
   const activeChips = MULTI_KEYS.flatMap((k) => multi[k].map((v) => ({ key: k, value: v })));
@@ -477,11 +488,11 @@ export function Configured() {
             <MultiFilter label="Profil download" value={multi.download_speed_profile_id}
               onChange={(v) => patch({ download_speed_profile_id: v })}
               options={(profiles.data ?? []).filter((p) => p.direction === "download")
-                .map((p) => ({ value: String(p.id), label: p.name }))} />
+                .map((p) => ({ value: String(p.id), label: `${p.name} · ${profileMbps(p.speed_kbps)}` }))} />
             <MultiFilter label="Profil upload" value={multi.upload_speed_profile_id}
               onChange={(v) => patch({ upload_speed_profile_id: v })}
               options={(profiles.data ?? []).filter((p) => p.direction === "upload")
-                .map((p) => ({ value: String(p.id), label: p.name }))} />
+                .map((p) => ({ value: String(p.id), label: `${p.name} · ${profileMbps(p.speed_kbps)}` }))} />
             <MultiFilter label="VLAN" value={multi.vlan_id} onChange={(v) => patch({ vlan_id: v })}
               options={(vlans.data ?? []).map((v) => ({ value: String(v.id), label: `VLAN ${v.vlan_id} · ${v.name}` }))} />
             <MultiFilter label="Zona" value={multi.zone_id} onChange={(v) => patch({ zone_id: v })}
@@ -510,7 +521,7 @@ export function Configured() {
         <div className="flex w-full flex-wrap items-center gap-2">
           <span className="shrink-0 font-mono-num text-muted">{nf.format(total)} ONU</span>
           <Button className="max-md:ml-auto" onClick={() => exportCsv.mutate()} disabled={exportCsv.isPending}>
-            {exportCsv.isPending ? "Menyiapkan …" : "Export CSV"}
+            {exportCsv.isPending ? "Menyiapkan …" : "Ekspor CSV"}
           </Button>
         </div>
       </PageTitle>
@@ -551,7 +562,7 @@ export function Configured() {
       )}
       {total > 50000 && (
         <p className="mb-4 text-warn" role="status">
-          Export CSV hanya mengekspor 50.000 dari {nf.format(total)} baris (batas backend).
+          Ekspor CSV hanya mengekspor 50.000 dari {nf.format(total)} baris (batas backend).
         </p>
       )}
 
@@ -605,7 +616,7 @@ export function Configured() {
           <span className="font-mono-num font-semibold">{picked.length} dipilih</span>
           <Button size="sm" onClick={() => setBulk("reboot_onu")}>Reboot</Button>
           <Button size="sm" onClick={() => setBulk("resync_onu")}>Sinkron ulang</Button>
-          <Button size="sm" onClick={() => setBulk("set_state")}>Nonaktifkan</Button>
+          <Button size="sm" onClick={() => setBulk("set_state")}>{bulkEnable ? "Aktifkan" : "Nonaktifkan"}</Button>
           <Button size="sm" variant="quiet" onClick={() => setPicked([])}>Batal pilih</Button>
           {/* Hapus dipisah visual ke ujung kanan bar (ml-auto): satu-satunya
               aksi destruktif di bar ini, jangan berderet dengan aksi rutin. */}
@@ -617,13 +628,17 @@ export function Configured() {
 
       {bulk && (
         <Confirm
-          title={`${BULK_LABELS[bulk]} ${picked.length} ONU?`}
+          title={`${bulkLabel(bulk)} ${picked.length} ONU?`}
           body={`Satu job dibuat per ONU dan dijalankan oleh worker. ${
             bulk === "delete_onu"
-              ? "ONU dihapus dari OLT dan di-soft-delete di Nexfiber."
-              : "Perubahan baru terlihat setelah job selesai."
+              ? "ONU dihapus dari OLT dan dari daftar Nexfiber. Riwayat sinyal tetap tersimpan."
+              : bulk === "set_state"
+                ? bulkEnable
+                  ? "Layanan ONU diaktifkan kembali di OLT. Perubahan baru terlihat setelah job selesai."
+                  : "Semua layanan ONU dimatikan di OLT. Perubahan baru terlihat setelah job selesai."
+                : "Perubahan baru terlihat setelah job selesai."
           }`}
-          action={BULK_LABELS[bulk]}
+          action={bulkLabel(bulk)}
           busy={runBulk.isPending}
           error={runBulk.error?.message}
           onConfirm={() => runBulk.mutate(bulk)}

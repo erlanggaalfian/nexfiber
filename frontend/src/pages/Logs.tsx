@@ -47,17 +47,19 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
       </dl>
       {log.raw_command && (
         <>
-          <p className="mb-1 text-xs text-muted">Command dikirim</p>
-          <pre className="mb-4 max-h-48 overflow-auto rounded-md bg-sunken p-3 font-mono text-xs">{log.raw_command}</pre>
+          <p className="mb-1 text-xs text-muted">Perintah dikirim</p>
+          {/* Perintah satu baris panjang dibungkus, bukan digeser menyamping
+              sampai terpotong di tepi dialog. */}
+          <pre className="mb-4 max-h-48 overflow-auto rounded-md bg-sunken p-3 font-mono text-xs whitespace-pre-wrap break-all">{log.raw_command}</pre>
         </>
       )}
       {log.raw_output && (
         <>
           <p className="mb-1 text-xs text-muted">Respons perangkat</p>
-          <pre className="mb-4 max-h-48 overflow-auto rounded-md bg-sunken p-3 font-mono text-xs">{log.raw_output}</pre>
+          <pre className="mb-4 max-h-48 overflow-auto rounded-md bg-sunken p-3 font-mono text-xs whitespace-pre-wrap break-words">{log.raw_output}</pre>
         </>
       )}
-      {!log.raw_command && !log.raw_output && <p className="text-muted">Tidak ada command perangkat untuk aksi ini.</p>}
+      {!log.raw_command && !log.raw_output && <p className="text-muted">Tidak ada perintah perangkat untuk aksi ini.</p>}
     </ModalShell>
   );
 }
@@ -203,6 +205,10 @@ export function Logs() {
   // penentu tombol "Hapus filter" di empty state. Reset lewat setParams
   // kosong juga mengembalikan page ke 1.
   const hasFilter = q !== "" || oltId !== "" || category !== "" || result !== "" || userId !== "" || since !== "" || until !== "";
+  /* Rentang tanggal terbalik (Dari sesudah Sampai) selalu menghasilkan 0 log
+   * dari backend; tanpa keterangan, keadaan kosongnya terbaca seperti log
+   * memang tidak ada. Peringatkan seketika dan tawarkan tukar tanggal. */
+  const dateReversed = since !== "" && until !== "" && since > until;
   // Hitungan kepala lipat mobile hanya filter lanjutan di dalamnya;
   // pencarian dan kategori selalu terlihat di toolbar.
   const activeFilterCount = [oltId, userId, since, until].filter((v) => v !== "").length;
@@ -279,10 +285,19 @@ export function Logs() {
         {secondaryControls()}
       </MobileFilterHead>
 
+      {dateReversed && (
+        <p role="status" className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 text-sm font-semibold text-warn">
+          Tanggal Dari lebih akhir dari tanggal Sampai, jadi tidak ada log yang ditampilkan.
+          <Button variant="quiet" size="sm" onClick={() => patch({ since: until, until: since })}>
+            Tukar tanggal
+          </Button>
+        </p>
+      )}
+
       <TableCard
         query={{ ...logs, data: logs.data?.items }}
         loadingText="Memuat log ..."
-        empty="Belum ada log yang cocok dengan filter ini."
+        empty={dateReversed ? "Rentang tanggal terbalik. Tukar tanggalnya untuk melihat log." : "Belum ada log yang cocok dengan filter ini."}
         emptyAction={hasFilter ? (
           <Button variant="quiet" onClick={clearFilters}>Hapus filter</Button>
         ) : undefined}

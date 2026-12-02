@@ -121,7 +121,7 @@ for (const [view, width, height] of [["desktop-1440", 1440, 900], ["mobile-390",
   // Elemen kunci halaman: baris data + kontrol halaman terlihat.
   assert.ok(await page.getByText("Pelanggan Kedua").first().isVisible(), `${view}: baris kedua tidak terlihat`);
   assert.ok(await page.getByLabel("Cari ONU").isVisible(), `${view}: kotak cari tidak terlihat`);
-  assert.ok(await page.getByRole("button", { name: "Export CSV" }).isVisible(), `${view}: tombol Export CSV tidak terlihat`);
+  assert.ok(await page.getByRole("button", { name: "Ekspor CSV" }).isVisible(), `${view}: tombol Ekspor CSV tidak terlihat`);
   if (view === "desktop-1440") {
     assert.ok(await page.getByText("Nama pelanggan", { exact: true }).first().isVisible(),
       `${view}: header kolom "Nama pelanggan" tidak terlihat`);

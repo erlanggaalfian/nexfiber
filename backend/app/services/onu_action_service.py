@@ -161,7 +161,8 @@ async def config_options(db: AsyncSession, onu_id: int, user: User) -> dict:
                        "ports": s.capacity} for s in splitters],
         # Sector belum jadi tabel sendiri di Nexfiber (dipakai zone sebagai sektor).
         "sectors": [{"id": z.id, "name": z.name} for z in zones],
-        "speed_profiles": [{"id": p.id, "name": p.name, "direction": p.direction}
+        "speed_profiles": [{"id": p.id, "name": p.name, "direction": p.direction,
+                             "speed_kbps": p.speed_kbps}
                             for p in profiles],
         "onu_types": [{"id": t.id, "name": t.name} for t in onu_types],
         "wan_modes": ["webpage", "dhcp", "static", "pppoe"],

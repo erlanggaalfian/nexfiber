@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
 import type { OnuConfigOptions } from "../../../lib/onuActions";
+import { profileMbps } from "../../data";
 import { ModalShell, Row, Select, field } from "./ModalShell";
 
 type Common = {
@@ -99,7 +100,7 @@ export function SpeedProfileModal(
                 placeholder={current.download === null ? "Pilih profil ..." : "Jangan ubah"}
                 label="Profil download">
           {fallback(dn, currentName?.download)}
-          {byDir("download").map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          {byDir("download").map((p) => <option key={p.id} value={p.id}>{p.name}{p.speed_kbps ? ` · ${profileMbps(p.speed_kbps)}` : ""}</option>)}
         </Select>
       </Row>
       <Row label="Profil upload">
@@ -107,7 +108,7 @@ export function SpeedProfileModal(
                 placeholder={current.upload === null ? "Pilih profil ..." : "Jangan ubah"}
                 label="Profil upload">
           {fallback(up, currentName?.upload)}
-          {byDir("upload").map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          {byDir("upload").map((p) => <option key={p.id} value={p.id}>{p.name}{p.speed_kbps ? ` · ${profileMbps(p.speed_kbps)}` : ""}</option>)}
         </Select>
       </Row>
     </ModalShell>
@@ -127,9 +128,17 @@ export function ReplaceSnModal(
       <Row label="SN saat ini">
         <span className="font-mono-num text-sm text-muted">{currentSn}</span>
       </Row>
-      <Row label="SN">
-        <input className={`${field} font-mono-num`} value={sn} autoComplete="off" aria-label="SN baru" autoFocus={shouldAutoFocus()}
+      <Row label="Nomor seri baru">
+        <input className={`${field} font-mono-num`} value={sn} autoComplete="off" aria-label="Nomor seri baru" autoFocus={shouldAutoFocus()}
+               placeholder="Nomor seri ONU pengganti"
                onChange={(e) => setSn(e.target.value.trim().toUpperCase())} />
+        {sn !== "" && !ok && (
+          <span className="mt-1.5 block text-xs text-down">
+            {sn === currentSn.toUpperCase()
+              ? "Nomor seri baru sama dengan nomor seri saat ini."
+              : "Nomor seri harus 8 sampai 20 huruf kapital atau angka."}
+          </span>
+        )}
       </Row>
     </ModalShell>
   );

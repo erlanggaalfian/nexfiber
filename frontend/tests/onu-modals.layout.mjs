@@ -185,7 +185,7 @@ for (const [view, width, height] of [["desktop-1440", 1440, 1200], ["mobile-390"
     if (name === "delete" || name === "restore-factory") {
       const btn = dialog.getByRole("button", { name: name === "delete" ? "Delete" : "Restore to factory defaults" });
       assert.equal(await btn.isDisabled(), true, `${name}/${view}: tombol harus mati sebelum konfirmasi`);
-      await dialog.getByLabel("Konfirmasi serial number").fill(detail.serial_number);
+      await dialog.getByLabel("Konfirmasi nomor seri").fill(detail.serial_number);
       assert.equal(await btn.isDisabled(), false, `${name}/${view}: tombol harus hidup setelah SN cocok`);
     }
 

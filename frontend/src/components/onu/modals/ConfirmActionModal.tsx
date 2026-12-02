@@ -119,13 +119,13 @@ export function ConfirmActionModal(
       {needsTyped && (
         <label className="mt-4 block">
           <span className="mb-1.5 block text-sm font-semibold text-ink">
-            Ketik serial number untuk konfirmasi
+            Ketik nomor seri untuk konfirmasi
           </span>
           <input className={`${field} font-mono-num`} value={typed} autoComplete="off" placeholder={serial} autoFocus={shouldAutoFocus()}
-                 aria-label="Konfirmasi serial number"
+                 aria-label="Konfirmasi nomor seri"
                  onChange={(e) => setTyped(e.target.value.trim())} />
           {typed !== "" && typed !== serial && (
-            <span className="mt-1.5 block text-xs text-down">Serial number belum cocok.</span>
+            <span className="mt-1.5 block text-xs text-down">Nomor seri belum cocok.</span>
           )}
         </label>
       )}

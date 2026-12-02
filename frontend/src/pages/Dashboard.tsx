@@ -24,7 +24,7 @@ import type { KpiTint } from "../components/ui/KpiCard";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { api, type Dashboard as Dash, type OltRow } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { LOG_CATEGORIES } from "./Logs";
+import { actionTitle } from "../lib/actionTitles";
 
 const sum = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + b, 0);
 
@@ -486,8 +486,10 @@ const ACTIVITY_TILES: Record<string, { icon: Icon; tint: KpiTint }> = {
 };
 
 /** Aktivitas terbaru: 10 log terakhir, tiap baris link ke Logs (difilter
- *  serial ONU bila ada). Dot sukses/gagal dipertahankan karena tile
- *  membawa kategori, bukan status sukses. */
+ *  serial ONU bila ada). Judul baris adalah judul aksi yang sama dengan
+ *  halaman Log (actionTitle bersama), bukan label kategori: kategori
+ *  "Layanan dan data" tidak memberi tahu aksi apa yang terjadi. Tile ikon
+ *  tetap per kategori, dot tetap status sukses/gagal. */
 function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
   if (items.length === 0) return <p className="mt-4 text-muted">Belum ada aktivitas.</p>;
   return (
@@ -499,14 +501,14 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
           <li key={l.id}>
             <Link
               to={l.onu_serial ? `/logs?q=${encodeURIComponent(l.onu_serial)}` : "/logs"}
-              className="flex items-center gap-2.5 rounded-lg border border-line/60 bg-sunken p-3.5 text-sm hover:border-line-strong"
+              className="flex h-full items-center gap-2.5 rounded-lg border border-line/60 bg-sunken p-3.5 text-sm hover:border-line-strong"
             >
               <IconTile icon={<TileIcon size={16} />} tint={tile.tint} size="sm" />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className={`size-1.5 shrink-0 rounded-full ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
                   <span className="shrink-0 text-muted">{l.username ?? "sistem"}</span>
-                  <span className="truncate">{LOG_CATEGORIES.find((c) => c.value === l.category)?.label ?? l.category}</span>
+                  <span className="truncate" title={l.action}>{actionTitle(l.action)}</span>
                 </span>
                 {(l.onu_serial || l.olt_name) && (
                   <span className="truncate font-mono-num text-xs text-muted">

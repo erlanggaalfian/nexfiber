@@ -461,7 +461,7 @@ export function OnuDetail() {
     diagRunning && diagJob.data?.status === "pending" ? (diagJob.data?.error_message ?? "") : "";
   const diagText = () => {
     if (diagRunning) {
-      return `Sedang membaca dari OLT ... ${diagSecs}s`;
+      return `Sedang membaca dari OLT ... ${diagSecs} detik`;
     }
     if (diagOutput && (diagOutputView === null || diagOutputView === diagView)) return diagOutput;
     if (diagJob.data?.status === "failed") {

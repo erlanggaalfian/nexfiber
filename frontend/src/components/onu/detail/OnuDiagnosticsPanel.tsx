@@ -214,7 +214,7 @@ function CliModal(
   };
   return (
     <ModalShell title={DIAG_LABEL[view]} wide onClose={onClose} closeLabel="Tutup"
-                subtitle={jobId !== null ? `Job #${jobId}${status ? ` · ${jobStatusLabel(status)}` : ""}${running ? ` · ${secs}s` : ""}` : undefined}>
+                subtitle={jobId !== null ? `Job #${jobId}${status ? ` · ${jobStatusLabel(status)}` : ""}${running ? ` · ${secs} detik` : ""}` : undefined}>
       <p className="mb-3 text-xs text-muted">
         {view === "running"
           ? "Job baca ke OLT, khusus pengelola dan tercatat di log."

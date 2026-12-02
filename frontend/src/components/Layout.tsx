@@ -174,7 +174,7 @@ function AvatarMenu() {
             ))}
           </DropdownMenu.RadioGroup>
           <DropdownMenu.Separator className="my-1 h-px bg-line" />
-          <DropdownMenu.Item onSelect={logout} className={menuItem}>Logout</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={logout} className={menuItem}>Keluar</DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

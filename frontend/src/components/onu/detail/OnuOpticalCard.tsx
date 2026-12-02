@@ -259,6 +259,16 @@ function TrafficHistoryChart({ points, drop }: { points: TrafficHistoryPoint[]; 
     );
   }
   const peak = Math.max(...rated.flatMap((p) => [p.in_bps ?? 0, p.out_bps ?? 0])) / 1e6;
+  if (peak === 0) {
+    /* Semua sampel nol: garis rata di dasar sumbu terbaca seperti sumbu itu
+     * sendiri (keadaan yang sama ditangani teks di kartu Graph Data).
+     * Keadaan jujurnya teks setinggi area grafik. */
+    return (
+      <p className="flex h-44 items-center justify-center px-2 text-center text-muted">
+        Semua sampel 0 Mbps pada rentang ini.
+      </p>
+    );
+  }
   const top = niceTop(peak);
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * top);
   // Sumbu waktu nyata, seperti RxChart: indeks seragam menyembunyikan celah sampler.

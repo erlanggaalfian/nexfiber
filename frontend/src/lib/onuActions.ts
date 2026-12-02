@@ -41,7 +41,7 @@ export type OnuConfigOptions = {
   zones: { id: number; name: string }[];
   splitters: { id: number; name: string; zone_id: number | null; ports: number | null }[];
   sectors: { id: number; name: string }[];
-  speed_profiles: { id: number; name: string; direction?: string | null }[];
+  speed_profiles: { id: number; name: string; direction?: string | null; speed_kbps?: number }[];
   onu_types: { id: number; name: string }[];
   wan_modes: string[];
 };

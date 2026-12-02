@@ -38,7 +38,7 @@ export function MoveModal(
                 disabled={picked === undefined}
                 onSubmit={() => picked && onSubmit({ board: picked.slot, port: picked.port })}>
       <Row label="PON saat ini">
-        <span className="font-mono-num text-sm text-muted">{currentSlot}/{currentPort}</span>
+        <span className="font-mono-num text-sm text-muted">{ponLabel(currentSlot, currentPort)}</span>
       </Row>
       <Row label="PON tujuan">
         <Select value={target} onChange={setTarget} placeholder="Pilih PON ..." label="PON tujuan" autoFocus mono>
