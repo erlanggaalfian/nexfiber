@@ -194,7 +194,7 @@ export function OnuIdentityCard(
             <DRow label="Splitter" onEdit={() => onAction({ kind: "location" })} value={
               d.splitter_name
                 ? `${d.splitter_name}${d.splitter_port ? ` · port ${d.splitter_port}` : ""}`
-                : fromMasterOrDescription(null, meta?.splitter)
+                : orNone(meta?.splitter)
             } />
             {/* Baris Sektor disembunyikan (keputusan #8, Tahap 5): nilainya selalu
                 None karena belum ada kolomnya di master data Nexfiber, bukan

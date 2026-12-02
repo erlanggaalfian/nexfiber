@@ -208,7 +208,7 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
       <td className="text-right font-mono-num">{o.vlan_number ?? "—"}</td>
       <td className="hidden text-left lg:table-cell">
         <span className="block max-w-40 break-words" title={o.splitter_name ?? undefined}>
-          {o.splitter_name ?? "—"}
+          {o.splitter_name ?? "None"}
         </span>
       </td>
       <td className="hidden text-left lg:table-cell">
