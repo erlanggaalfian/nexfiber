@@ -48,7 +48,8 @@ from app.drivers.types import (
 # SNMP OIDs (standard GPON ifTable + ZTE enterprise MIB). Not vendor-secret; pulled from
 # public ZTE MIB documentation. ifindex is pon_ports.ifindex, resolved by the caller.
 OID_IF_OPER_STATUS = "1.3.6.1.2.1.2.2.1.8"  # ifOperStatus: 1=up, 2=down
-OID_IF_DESCR = "1.3.6.1.2.1.2.2.1.2"  # ifDescr, e.g. "gpon-olt_1/3/6"
+OID_IF_DESCR = "1.3.6.1.2.1.2.2.1.2"  # ifDescr; di C320 produksi berisi deskripsi operator port
+OID_IF_NAME = "1.3.6.1.2.1.31.1.1.1.1"  # ifName, e.g. "gpon_1/2/1" (terverifikasi WNG 2026-12-02)
 
 # Kesehatan OLT (NEXFIBER-SNMP-OID.md, ditandai terverifikasi di sana).
 OID_SYS_UPTIME = "1.3.6.1.2.1.1.3"  # sysUpTime, satuan 1/100 detik
@@ -947,27 +948,32 @@ class ZteC320Driver(OltDriver):
         ]
 
     async def fetch_pon_oper_states(self) -> dict[tuple[int, int], str]:
-        """ifOperStatus (OID_IF_OPER_STATUS, sudah ada tapi tidak pernah dipakai) per
-        PON: ifDescr memetakan ifindex -> gpon-olt_<rack>/<slot>/<port>, lalu
-        ifOperStatus memberi 1=up / selain itu down. Best-effort: SNMP gagal ->
-        {} (pemanggil membiarkan oper_state lama, bukan menimpa dengan None).
-        Bukan bagian interface OltDriver (types.py di luar kepemilikan Area 2);
-        sync_service memanggilnya lewat getattr dan melewatinya bila tidak ada."""
+        """ifOperStatus per PON: ifName memetakan ifindex -> gpon_<rack>/<slot>/<port>,
+        lalu ifOperStatus memberi 1=up / selain itu down. ifName (bukan ifDescr)
+        karena di C320 produksi ifDescr port GPON berisi deskripsi operator
+        ("OTB-A.6-..."), sedangkan ifName tetap nama antarmuka; terverifikasi
+        read-only di OLT WNG 2026-12-02. ifDescr hanya cadangan bila walk
+        ifName kosong (firmware lama yang menaruh nama di ifDescr).
+        Best-effort: SNMP gagal -> {} (pemanggil membiarkan oper_state lama,
+        bukan menimpa dengan None). Bukan bagian interface OltDriver;
+        sync_service memanggilnya lewat getattr."""
         try:
-            descr_rows = await self._snmp.bulkwalk(OID_IF_DESCR)
+            name_rows = await self._snmp.bulkwalk(OID_IF_NAME)
+            if not name_rows:
+                name_rows = await self._snmp.bulkwalk(OID_IF_DESCR)
             oper_rows = await self._snmp.bulkwalk(OID_IF_OPER_STATUS)
         except Exception:
             logger.warning("fetch_pon_oper_states: walk SNMP gagal", exc_info=True)
             return {}
-        out = _parse_pon_oper_states(descr_rows, oper_rows)
+        out = _parse_pon_oper_states(name_rows, oper_rows)
         if not out:
             # Kosong berarti oper_state tetap NULL dan UI wajib menampilkan
             # "belum diketahui", bukan offline. Catat hitungan barisnya supaya
-            # sebabnya (descr tak cocok vs walk kosong) bisa dibedakan dari log.
+            # sebabnya (nama tak cocok vs walk kosong) bisa dibedakan dari log.
             logger.warning(
                 "fetch_pon_oper_states: tidak ada port PON terpetakan "
-                "(descr=%d baris, oper=%d baris)",
-                len(descr_rows), len(oper_rows),
+                "(nama=%d baris, oper=%d baris)",
+                len(name_rows), len(oper_rows),
             )
         return out
 
@@ -1267,25 +1273,27 @@ def _ifindex_of(oid: str) -> int | None:
         return None
 
 
-def _parse_pon_oper_states(descr_rows, oper_rows) -> dict[tuple[int, int], str]:
-    """Petakan hasil walk ifDescr + ifOperStatus menjadi {(slot, port): up/down}.
+_PON_IF_NAME_RE = re.compile(r"^gpon(?:-olt)?_\d+/(\d+)/(\d+)$")
 
-    Toleran terhadap variasi bentuk nilai SNMP antar firmware/stack: descr
-    boleh berhuruf besar atau berkuotasi, nilai oper boleh "1", "up(1)", atau
-    integer 1. Baris yang tidak bisa dipetakan dilewati, bukan ditebak.
+
+def _parse_pon_oper_states(name_rows, oper_rows) -> dict[tuple[int, int], str]:
+    """Petakan hasil walk nama antarmuka + ifOperStatus menjadi {(slot, port): up/down}.
+
+    Nama diterima dalam dua bentuk nyata: ifName "gpon_1/2/1" (C320 WNG)
+    dan ifDescr "gpon-olt_1/2/1" (firmware lama). Deskripsi operator
+    ("OTB-A.6-...") dan antarmuka non-GPON (gei/xgei/Mng) dilewati.
+    Nilai oper boleh "1", "up(1)", atau integer 1. Baris yang tidak bisa
+    dipetakan dilewati, bukan ditebak.
     """
     pon_by_ifindex: dict[int, tuple[int, int]] = {}
-    for oid, value in descr_rows:
-        descr = str(value).strip().strip("'\"").lower()
-        if not descr.startswith("gpon-olt_"):
-            continue
-        try:
-            slot, port = _parse_slot_port(descr)
-        except (ValueError, IndexError):
+    for oid, value in name_rows:
+        name = str(value).strip().strip("'\"").lower()
+        m = _PON_IF_NAME_RE.match(name)
+        if not m:
             continue
         idx = _ifindex_of(oid)
         if idx is not None:
-            pon_by_ifindex[idx] = (slot, port)
+            pon_by_ifindex[idx] = (int(m.group(1)), int(m.group(2)))
     out: dict[tuple[int, int], str] = {}
     for oid, value in oper_rows:
         idx = _ifindex_of(oid)
