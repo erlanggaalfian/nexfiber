@@ -274,9 +274,8 @@ async def series(db: AsyncSession, user: User, kind: str, range_key: str,
     start = end - timedelta(hours=hours)
     onu_ids = await _onu_ids(db, user, olt_id, onu_serial)
     model = MODELS[kind]
-    from sqlalchemy import Interval, cast
 
-    bucket = func.date_bin(cast(f"{bucket_min} minutes", Interval), model.sampled_at, start)
+    bucket = func.date_bin(timedelta(minutes=bucket_min), model.sampled_at, start)
     if kind == "traffic":
         stmt = (select(bucket, func.avg(model.in_bps), func.avg(model.out_bps))
                 .where(*_range_filter(model, start, end, onu_ids))
@@ -304,7 +303,6 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
     lewat _onu_ids (di luar cakupan = 404)."""
     from datetime import UTC, datetime, timedelta
 
-    from sqlalchemy import Interval, cast
 
     from app.core.exceptions import NotFoundError
     from app.models.pon_port import PonPort
@@ -320,7 +318,7 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
     if pon is None:
         raise NotFoundError(f"Port PON {slot}/{port} tidak ditemukan")
     model = MODELS["traffic"]
-    bucket = func.date_bin(cast(f"{bucket_min} minutes", Interval), model.sampled_at, start)
+    bucket = func.date_bin(timedelta(minutes=bucket_min), model.sampled_at, start)
     stmt = (select(bucket, func.avg(model.in_bps), func.avg(model.out_bps))
             .join(Onu, Onu.id == model.onu_id)
             .where(Onu.pon_port_id == pon.id, model.sampled_at >= start,

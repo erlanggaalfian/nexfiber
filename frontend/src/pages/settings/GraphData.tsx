@@ -7,6 +7,7 @@ import { ErrorState, PageTitle, Skeleton, fmtDateTime, nf } from "../../componen
 import { axisTick, niceTop } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
 import { KpiCard } from "../../components/ui/KpiCard";
+import { Pagination } from "../../components/ui/Pagination";
 import { PillTabs } from "../../components/ui/PillTabs";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import {
@@ -160,6 +161,7 @@ const trafficSeries = (points: TrafficHistoryPoint[]): Series[] => [
 function GraphCharts({ olts }: { olts: Olt[] }) {
   const [oltId, setOltId] = useState<number | null>(null);
   const [range, setRange] = useState<ChartRange>("24h");
+  const [onuPage, setOnuPage] = useState(1);
   useEffect(() => {
     if (oltId === null && olts.length > 0) setOltId(olts[0].id);
   }, [olts, oltId]);
@@ -170,8 +172,8 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
     enabled: oltId !== null,
   });
   const onus = useQuery({
-    queryKey: ["onus", { olt_id: oltId, graph: true }],
-    queryFn: () => api<Page<OnuRow>>(`/api/onus${qs({ olt_id: oltId ?? "", page: 1, size: 12 })}`),
+    queryKey: ["onus", { olt_id: oltId, graph: true, page: onuPage }],
+    queryFn: () => api<Page<OnuRow>>(`/api/onus${qs({ olt_id: oltId ?? "", page: onuPage, size: 12 })}`),
     enabled: oltId !== null,
   });
   const rows = onus.data?.items ?? [];
@@ -215,7 +217,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <select value={oltId ?? ""} onChange={(e) => setOltId(Number(e.target.value))}
+        <select value={oltId ?? ""} onChange={(e) => { setOltId(Number(e.target.value)); setOnuPage(1); }}
                 aria-label="Pilih OLT" className={filterInput}>
           {olts.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select>
@@ -264,7 +266,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
               </div>
             </div>
             <p className="mt-3 text-xs text-muted">
-              Agregat dihitung server dari seluruh ONU OLT ini: trafik rata-rata laju per keranjang waktu, sinyal rata-rata Rx per keranjang waktu. Grafik kecil di bawah menampilkan {rows.length} ONU pertama.
+              Agregat dihitung server dari seluruh ONU OLT ini: trafik rata-rata laju per keranjang waktu, sinyal rata-rata Rx per keranjang waktu. Grafik kecil di bawah menampilkan seluruh ONU OLT ini per halaman.
             </p>
             <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
               <KpiCard label="Total ONU" value={nf.format(d.onu_count)} context={`kapasitas ${nf.format(d.pon_port_count * d.max_onu_per_port)}`} icon={<Broadcast size={16} aria-hidden />} />
@@ -277,7 +279,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
           <section className="entrance mt-5">
             <h2 className="mb-1 text-base font-semibold text-ink">Grafik per ONU pada OLT {d.name}</h2>
             <p className="mb-4 text-sm text-muted">
-              Menampilkan {rows.length} dari {nf.format(onus.data?.total ?? 0)} ONU. Buka Detail ONU untuk riwayat lengkapnya.
+              Menampilkan {rows.length ? (onuPage - 1) * 12 + 1 : 0}–{(onuPage - 1) * 12 + rows.length} dari {nf.format(onus.data?.total ?? 0)} ONU. Buka Detail ONU untuk riwayat lengkapnya.
             </p>
             {rows.length === 0 ? (
               <p className="text-sm text-muted">Belum ada ONU terdaftar di OLT ini.</p>
@@ -309,6 +311,11 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                     </article>
                   );
                 })}
+              </div>
+            )}
+            {Math.ceil((onus.data?.total ?? 0) / 12) > 1 && (
+              <div className="mt-5 flex justify-center">
+                <Pagination page={onuPage} pages={Math.ceil((onus.data?.total ?? 0) / 12)} onPage={setOnuPage} />
               </div>
             )}
           </section>
