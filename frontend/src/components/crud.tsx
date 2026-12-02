@@ -323,7 +323,7 @@ export function MultiFilter({ label, options, value, onChange }: {
           align="start"
           sideOffset={4}
           collisionPadding={8}
-          className="z-50 flex max-h-72 w-56 flex-col rounded-md border bg-surface p-2 shadow-overlay data-[state=open]:animate-[fade-in_200ms_ease-out]"
+          className="z-50 flex max-h-72 w-72 max-w-[calc(100vw-1rem)] flex-col rounded-md border bg-surface p-2 shadow-overlay data-[state=open]:animate-[fade-in_200ms_ease-out]"
         >
           {options.length > SEARCH_MIN && (
             <input
@@ -342,9 +342,11 @@ export function MultiFilter({ label, options, value, onChange }: {
               <p className="p-1 text-muted">{options.length === 0 ? "Belum ada pilihan" : "Tidak cocok"}</p>
             )}
             {shown.map((o) => (
-              <label key={o.value} className="flex cursor-pointer items-center gap-2 rounded-sm px-1 py-1 hover:bg-sunken max-md:py-3">
-                <input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} />
-                <span className="truncate">{o.label}</span>
+              <label key={o.value} className="flex cursor-pointer items-start gap-2 rounded-sm px-1 py-1 hover:bg-sunken max-md:py-3">
+                <input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} className="mt-0.5 shrink-0" />
+                {/* Label panjang (nama profil + kecepatan) membungkus utuh,
+                    bukan terpotong titik-titik di tengah kecepatan. */}
+                <span className="min-w-0 leading-snug break-words">{o.label}</span>
               </label>
             ))}
           </div>
