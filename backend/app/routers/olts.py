@@ -5,6 +5,12 @@ from app.core.db import get_db
 from app.core.deps import get_current_user, require_roles
 from app.core.rbac import MANAGERS
 from app.models.user import User
+from app.schemas.olt_settings import (
+    AdvancedSettingsOut,
+    AdvancedSettingsUpdate,
+    OltSettingsOut,
+    OltSettingsUpdate,
+)
 from app.schemas.olt import (
     InterfaceOut,
     JobAccepted,
@@ -16,7 +22,10 @@ from app.schemas.olt import (
     OltTestRequest,
     OltTestResult,
     OltUpdate,
+    PonBulkResult,
     PonPortOut,
+    PonPortUpdate,
+    PonZoneChange,
     PortConfigRequest,
 )
 from app.services import olt_service
@@ -43,6 +52,19 @@ async def create_olt(body: OltCreate, db: AsyncSession = Depends(get_db),
 async def test_before_save(body: OltTestRequest, db: AsyncSession = Depends(get_db),
                            user: User = Depends(admin)):
     return await olt_service.test_connection(db, body, user)
+
+@router.get("/settings/advanced", response_model=AdvancedSettingsOut)
+async def get_advanced(db: AsyncSession = Depends(get_db), user: User = Depends(admin)):
+    """Pengaturan lanjutan sistem. Perubahan interval berlaku setelah worker
+    dimulai ulang; sakelar simpan otomatis dan hapus otomatis berlaku langsung."""
+    return await olt_service.advanced_settings_out(db)
+
+
+@router.patch("/settings/advanced", response_model=AdvancedSettingsOut)
+async def update_advanced(body: AdvancedSettingsUpdate, db: AsyncSession = Depends(get_db),
+                          user: User = Depends(admin)):
+    return await olt_service.update_advanced_settings(db, body, user)
+
 
 @router.get("/{olt_id}", response_model=OltOut)
 async def get_olt(olt_id: int, db: AsyncSession = Depends(get_db),
@@ -87,6 +109,51 @@ async def list_pon_ports(olt_id: int, db: AsyncSession = Depends(get_db),
                          user: User = Depends(get_current_user)):
     return await olt_service.list_pon_ports(db, olt_id, user)
 
+@router.patch("/{olt_id}/pon-ports/{slot}/{port}", response_model=PonPortOut)
+async def update_pon_port(olt_id: int, slot: int, port: int, body: PonPortUpdate,
+                          db: AsyncSession = Depends(get_db), user: User = Depends(admin)):
+    """Configure port PON: max ONUs per PON (metadata aplikasi). Field
+    perangkat dijawab 501 sampai perintah CLI-nya terverifikasi."""
+    return await olt_service.update_pon_port(db, olt_id, slot, port, body, user)
+
+
+@router.post("/{olt_id}/pon-ports/{slot}/{port}/zone", response_model=PonBulkResult)
+async def pon_change_zone(olt_id: int, slot: int, port: int, body: PonZoneChange,
+                          db: AsyncSession = Depends(get_db), user: User = Depends(admin)):
+    """Change ONUs Zone: pindahkan semua ONU aktif di port ini ke zone tujuan."""
+    return await olt_service.pon_change_zone(db, olt_id, slot, port, body, user)
+
+
+@router.post("/{olt_id}/pon-ports/{slot}/{port}/reboot-onus", response_model=PonBulkResult,
+             status_code=status.HTTP_202_ACCEPTED)
+async def pon_reboot_onus(olt_id: int, slot: int, port: int,
+                          db: AsyncSession = Depends(get_db), user: User = Depends(admin)):
+    """Reboot ONUs: antre job reboot_onu untuk ONU online di port ini."""
+    return await olt_service.pon_reboot_onus(db, olt_id, slot, port, user)
+
+
+@router.post("/{olt_id}/slots/{slot}/reboot-onus", response_model=PonBulkResult,
+             status_code=status.HTTP_202_ACCEPTED)
+async def slot_reboot_onus(olt_id: int, slot: int,
+                           db: AsyncSession = Depends(get_db), user: User = Depends(admin)):
+    """Reboot all ONUs on slot: antre job reboot_onu untuk ONU online di slot ini."""
+    return await olt_service.slot_reboot_onus(db, olt_id, slot, user)
+
+
+@router.post("/{olt_id}/cards/{slot}/reboot")
+async def card_reboot(olt_id: int, slot: int,
+                      db: AsyncSession = Depends(get_db), user: User = Depends(admin)):
+    """Reboot kartu: 501 sampai perintah CLI-nya terverifikasi di perangkat."""
+    await olt_service.card_reboot(db, olt_id, slot, user)
+
+
+@router.post("/{olt_id}/lag")
+async def create_lag(olt_id: int,
+                     db: AsyncSession = Depends(get_db), user: User = Depends(admin)):
+    """Create LAG: 501 sampai perintah CLI-nya terverifikasi di perangkat."""
+    await olt_service.create_lag(db, olt_id, user)
+
+
 @router.get("/{olt_id}/interfaces", response_model=list[InterfaceOut])
 async def list_interfaces(olt_id: int, db: AsyncSession = Depends(get_db),
                           user: User = Depends(admin)):
@@ -117,9 +184,35 @@ async def refresh_metrics(olt_id: int, db: AsyncSession = Depends(get_db),
     job_id = await olt_service.enqueue_olt_job(db, olt_id, "sync_olt_metrics", user)
     return JobAccepted(job_id=job_id)
 
+@router.post("/{olt_id}/save-config", response_model=JobAccepted,
+             status_code=status.HTTP_202_ACCEPTED)
+async def save_config(olt_id: int, db: AsyncSession = Depends(get_db),
+                      user: User = Depends(admin)):
+    """Save configuration: antre job save_olt_config yang sama dengan jadwal
+    per jam (write ke startup, sukses hanya dengan tanda [OK] perangkat)."""
+    job_id = await olt_service.enqueue_olt_job(db, olt_id, "save_olt_config", user)
+    return JobAccepted(job_id=job_id)
+
+
 @router.post("/{olt_id}/backup", response_model=JobAccepted,
              status_code=status.HTTP_202_ACCEPTED)
 async def backup_config(olt_id: int, db: AsyncSession = Depends(get_db),
                         user: User = Depends(admin)):
     job_id = await olt_service.enqueue_olt_job(db, olt_id, "backup_olt_config", user)
     return JobAccepted(job_id=job_id)
+
+
+@router.get("/{olt_id}/settings", response_model=OltSettingsOut)
+async def get_olt_settings(olt_id: int, db: AsyncSession = Depends(get_db),
+                           user: User = Depends(admin)):
+    """Pengaturan OLT: kredensial hanya penanda keberadaan, tidak pernah nilai aslinya."""
+    return await olt_service.get_olt_settings(db, olt_id, user)
+
+
+@router.patch("/{olt_id}/settings", response_model=OltSettingsOut)
+async def update_olt_settings(olt_id: int, body: OltSettingsUpdate,
+                              db: AsyncSession = Depends(get_db),
+                              user: User = Depends(admin)):
+    return await olt_service.update_olt_settings(db, olt_id, body, user)
+
+

@@ -88,6 +88,7 @@ class OltRow(OltOut):
     access_user_ids: list[int] = []
     onu_count: int
     onu_online: int
+    onu_los: int = 0
     cpu_pct: float | None = None
     ram_pct: float | None = None
     temperature_c: float | None = None
@@ -101,6 +102,34 @@ class PonPortOut(BaseModel):
     onu_count: int
     capacity: int
     last_sync_at: datetime | None
+    # Pengayaan prototipe 2026-12-02: semua dari data sinkron dan hitungan DB.
+    description: str | None = None
+    admin_state: str | None = None
+    tx_power_dbm: float | None = None
+    temperature_c: float | None = None
+    online_count: int = 0
+    avg_rx_dbm: float | None = None
+    max_onus: int | None = None
+
+
+class PonPortUpdate(BaseModel):
+    """Configure port PON. `max_onus` adalah metadata aplikasi; field
+    perangkat (admin_state, range_m, rogue_detect) dijawab 501 sampai
+    perintah CLI-nya terverifikasi di perangkat nyata."""
+
+    max_onus: int | None = Field(None, ge=1, le=256)
+    admin_state: str | None = None
+    range_m: int | None = None
+    rogue_detect: bool | None = None
+
+
+class PonZoneChange(BaseModel):
+    zone_id: int
+
+
+class PonBulkResult(BaseModel):
+    affected: int
+    job_ids: list[int] = []
 
 class OltCardOut(BaseModel):
     """Satu baris olts.cards (JSONB). Bentuknya mengikuti drivers.types.OltCard."""
@@ -128,6 +157,12 @@ class InterfaceOut(BaseModel):
     flow_ctrl: str | None = None
     admin_status: str | None = None
     link: str | None = None
+    # Dari stanza interface pada cadangan konfigurasi terakhir (bukan bacaan
+    # live): None bila belum ada cadangan atau barisnya tidak ada.
+    description: str | None = None
+    mtu: int | None = None
+    mode: str | None = None
+    tagged_vlans: str | None = None
 
 
 class PortConfigRequest(BaseModel):

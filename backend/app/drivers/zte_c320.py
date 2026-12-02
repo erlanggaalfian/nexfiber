@@ -1715,3 +1715,45 @@ def _parse_equip(output: str,
         elif label == "model" and hardware is None:
             hardware = value[:50]
     return active, standby, hardware
+
+
+_INTERFACE_STANZA_RE = re.compile(r"^interface\s+(x?gei[_-]\d+/\d+/\d+)\s*$", re.M | re.I)
+
+
+def parse_uplink_config(config_text: str) -> dict[str, dict]:
+    """Ambil description, mtu, mode, dan tagged VLAN per port uplink dari
+    teks running-config. Hanya baris yang benar-benar ada di stanza yang
+    dilaporkan; field tanpa baris tetap None, tidak ditebak."""
+    out: dict[str, dict] = {}
+    matches = list(_INTERFACE_STANZA_RE.finditer(config_text or ""))
+    for i, m in enumerate(matches):
+        name = normalize_uplink_name(m.group(1))
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(config_text)
+        block = config_text[m.end():end]
+        entry: dict = {"description": None, "mtu": None, "mode": None,
+                       "tagged_vlans": None, "pvid": None}
+        for line in block.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("description "):
+                entry["description"] = stripped[len("description "):].strip() or None
+            elif stripped.startswith("mtu "):
+                try:
+                    entry["mtu"] = int(stripped.split()[1])
+                except (IndexError, ValueError):
+                    pass
+            elif stripped.startswith("switchport mode "):
+                entry["mode"] = stripped[len("switchport mode "):].strip() or None
+            elif stripped.startswith("switchport vlan "):
+                rest = stripped[len("switchport vlan "):].strip()
+                parts = rest.split()
+                if len(parts) >= 2 and parts[-1] == "tag":
+                    entry["tagged_vlans"] = " ".join(parts[:-1])
+                elif len(parts) >= 2 and parts[-1] == "untag":
+                    try:
+                        entry["pvid"] = int(parts[0].split(",")[0])
+                    except ValueError:
+                        pass
+            elif stripped == "exit" or stripped == "!":
+                break
+        out[name] = entry
+    return out

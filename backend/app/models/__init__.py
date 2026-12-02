@@ -2,6 +2,7 @@ from app.models.activity_log import ActivityLog
 from app.models.job import Job
 from app.models.olt import Olt, OltAccess, OltConfigBackup, PonPort
 from app.models.onu import Onu, OnuSignalHistory, OnuTrafficHistory
+from app.models.network_masters import IpPool, RemoteAcl, VoipProfile
 from app.models.onu_preset import OnuPreset
 from app.models.onu_type import OnuType
 from app.models.setting import Setting
@@ -20,6 +21,9 @@ __all__ = [
     "OltConfigBackup",
     "PonPort",
     "Onu",
+    "IpPool",
+    "RemoteAcl",
+    "VoipProfile",
     "OnuPreset",
     "OnuSignalHistory",
     "OnuTrafficHistory",

@@ -18,6 +18,7 @@ async def list_logs(
     olt_id: int | None = None,
     user_id: int | None = None,
     category: LogCategory | None = None,
+    success: bool | None = None,
     since: datetime | None = None,
     until: datetime | None = None,
     page: int = Query(1, ge=1),
@@ -27,5 +28,5 @@ async def list_logs(
 ):
     return await activity_log_service.search_logs(
         db, user, q=q, olt_id=olt_id, user_id=user_id, category=category,
-        since=since, until=until, page=page, size=size,
+        since=since, until=until, page=page, size=size, success=success,
     )

@@ -351,7 +351,12 @@ async def main() -> None:
             asyncio.get_running_loop().add_signal_handler(sig, stop.set)
         except NotImplementedError:  # Windows dev box; Ctrl+C still raises KeyboardInterrupt
             pass
-    scheduler = start_scheduler()
+    from app.core.db import SessionLocal
+    from app.services.olt_service import get_advanced_settings
+
+    async with SessionLocal() as _db:
+        _advanced = await get_advanced_settings(_db)
+    scheduler = start_scheduler(_advanced)
     log.info("worker %s started", WORKER_NAME)
     try:
         await run(stop)

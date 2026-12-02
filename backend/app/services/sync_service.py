@@ -421,6 +421,12 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
         auto_delete_skipped[reason] = auto_delete_skipped.get(reason, 0) + count
 
     if missing:
+        from app.services.olt_service import get_advanced_settings
+
+        if not (await get_advanced_settings(db))["auto_delete_missing_enabled"]:
+            _skip_auto_delete("dimatikan_pengaturan", len(missing))
+            missing = []
+    if missing:
         snapshot_complete = (
             inv.state_total > 0
             and inv.state_unresolved == 0

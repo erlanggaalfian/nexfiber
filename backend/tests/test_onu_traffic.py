@@ -261,7 +261,60 @@ def test_endpoint_registered_with_no_store():
     from app.routers import onu_traffic as router_mod
 
     paths = {r.path for r in router_mod.router.routes if isinstance(r, APIRoute)}
-    assert paths == {"/api/onus/{serial}/traffic", "/api/onus/{serial}/traffic/history"}
+    assert paths == {"/api/onus/{serial}/traffic", "/api/onus/{serial}/traffic/history", "/api/onus/{serial}/live"}
     assert "no-store" in inspect.getsource(router_mod)
     main_src = (Path(__file__).resolve().parents[1] / "app" / "main.py").read_text()
     assert "onu_traffic" in main_src
+
+
+# --- LIVE gabungan optik + trafik (popup LIVE prototipe 2026-12-02) ---
+
+def _live_rows(up, down, onu_rx_raw=5000, olt_rx_raw=-23768):
+    rows = _rows(up=up, down=down)
+    rows[f"{svc.OID_ONU_RX_POWER}.{IFINDEX}"] = [
+        (f"{svc.OID_ONU_RX_POWER}.{IFINDEX}.{ONU_INDEX}.1", onu_rx_raw)]
+    rows[f"{svc.OID_OLT_RX_POWER}.{IFINDEX}"] = [
+        (f"{svc.OID_OLT_RX_POWER}.{IFINDEX}.{ONU_INDEX}", olt_rx_raw)]
+    return rows
+
+
+async def test_read_live_returns_optical_and_counters(monkeypatch):
+    db = _patch(monkeypatch, row=_row(), rows=_live_rows(Counter64(2_000), Counter64(8_000_000)))
+    svc._live_last_read.clear(); svc._live_prev.clear()
+    sample = await svc.read_live(db, "TEST0001", user=_test_user())
+    assert sample.rx_power_dbm == -20.0        # raw 5000 -> 5000*0.002-30
+    assert sample.olt_rx_power_dbm == -23.77   # raw -23768 -> dBm*1000
+    assert sample.in_octets == "8000000"
+    assert sample.out_octets == "2000"
+    assert sample.download_bps is None         # sampel pertama: belum ada laju
+    assert sample.upload_bps is None
+
+
+async def test_read_live_computes_bps_from_previous(monkeypatch):
+    db = _patch(monkeypatch, row=_row(), rows=_live_rows(Counter64(2_000), Counter64(8_000_000)))
+    svc._live_last_read.clear(); svc._live_prev.clear()
+    await svc.read_live(db, "TEST0001", user=_test_user())
+    # Sampel kedua 2 detik kemudian: download +250_000 octet, upload +125_000.
+    svc._live_prev[42] = (svc._live_prev[42][0] - 2.0, 8_000_000, 2_000, 64, 64)
+    svc._live_last_read[42] -= 2.0
+    db2 = _patch(monkeypatch, row=_row(), rows=_live_rows(Counter64(127_000), Counter64(8_250_000)))
+    sample = await svc.read_live(db2, "TEST0001", user=_test_user())
+    assert sample.download_bps is not None and 990_000 < sample.download_bps <= 1_000_000
+    assert sample.upload_bps is not None and 495_000 < sample.upload_bps <= 500_000
+
+
+async def test_read_live_rate_limited(monkeypatch):
+    db = _patch(monkeypatch, row=_row(), rows=_live_rows(Counter64(1), Counter64(2)))
+    svc._live_last_read.clear(); svc._live_prev.clear()
+    await svc.read_live(db, "TEST0001", user=_test_user())
+    with pytest.raises(RateLimitedError):
+        await svc.read_live(db, "TEST0001", user=_test_user())
+
+
+async def test_read_live_dead_onu_rx_is_none_not_zero(monkeypatch):
+    db = _patch(monkeypatch, row=_row(),
+                rows=_live_rows(Counter64(1), Counter64(2), onu_rx_raw=65535, olt_rx_raw=-80000))
+    svc._live_last_read.clear(); svc._live_prev.clear()
+    sample = await svc.read_live(db, "TEST0001", user=_test_user())
+    assert sample.rx_power_dbm is None
+    assert sample.olt_rx_power_dbm is None

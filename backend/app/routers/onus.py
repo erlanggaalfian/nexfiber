@@ -244,6 +244,9 @@ async def speed_profile(serial: str, body: SpeedProfileBody, db: AsyncSession = 
     return JobAccepted(job_id=job_id)
 
 @router.delete("/{serial}", **ACCEPTED)
-async def delete(serial: str, db: AsyncSession = Depends(get_db),
+async def delete(serial: str, reason: str | None = None, details: str | None = None,
+                 db: AsyncSession = Depends(get_db),
                  user: User = Depends(require_roles(MANAGERS))):
-    return JobAccepted(job_id=await onu_service.enqueue_onu_job(db, serial, "delete_onu", user))
+    payload = {"reason": reason, "details": details} if reason else None
+    return JobAccepted(job_id=await onu_service.enqueue_onu_job(
+        db, serial, "delete_onu", user, payload))

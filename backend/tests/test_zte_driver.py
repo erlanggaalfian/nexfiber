@@ -447,3 +447,27 @@ async def test_persist_waits_for_write_completion(monkeypatch):
     result = await driver.create_vlan(4094, "uji")
     assert result.success is True
     assert "write" in result.raw_command
+
+
+def test_parse_uplink_config_reads_stanza_fields():
+    from app.drivers.zte_c320 import parse_uplink_config
+
+    text = """interface gei_1/10/1
+ description SmartGroup1 / LAG member
+ mtu 1600
+ switchport mode trunk
+ switchport vlan 1,200 tag
+ switchport vlan 1 untag
+ exit
+interface xgei_1/19/1
+ description Uplink_SFP+Switch_TGR
+ switchport mode trunk
+ switchport vlan 1,15,39,100,200 tag
+ exit
+"""
+    parsed = parse_uplink_config(text)
+    assert parsed["gei_1/10/1"]["description"] == "SmartGroup1 / LAG member"
+    assert parsed["gei_1/10/1"]["mtu"] == 1600
+    assert parsed["gei_1/10/1"]["tagged_vlans"] == "1,200"
+    assert parsed["xgei_1/19/1"]["tagged_vlans"] == "1,15,39,100,200"
+    assert parsed["xgei_1/19/1"]["mtu"] is None  # tidak ada barisnya, tidak ditebak

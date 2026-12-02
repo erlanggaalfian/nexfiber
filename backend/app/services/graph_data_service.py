@@ -120,7 +120,19 @@ def _window(date_from: date, date_to: date) -> tuple[datetime, datetime]:
     return start, end
 
 
-async def _onu_ids(db: AsyncSession, user: User, olt_id: int | None):
+async def _onu_ids(db: AsyncSession, user: User, olt_id: int | None,
+                   onu_serial: str | None = None):
+    if onu_serial:
+        scope = scope_olt_ids(user)
+        stmt = select(Onu.id).where(Onu.serial_number == onu_serial.upper())
+        if scope is not None:
+            stmt = stmt.where(Onu.olt_id.in_(scope))
+        found = (await db.execute(stmt)).scalar_one_or_none()
+        if found is None:
+            from app.core.exceptions import NotFoundError
+
+            raise NotFoundError(f"ONU {onu_serial} tidak ditemukan")
+        return select(Onu.id).where(Onu.id == found)
     """Subquery ONU yang boleh disentuh. `None` = semua ONU (Superadmin tanpa filter OLT).
 
     OLT di luar cakupan dijawab 404, pola sama dengan endpoint ONU/OLT lain (PRD 3.7).
@@ -182,7 +194,7 @@ async def _by_olt(db: AsyncSession, kinds: list[str], start: datetime, end: date
 
 async def preview_delete(db: AsyncSession, body, user: User) -> GraphDeleteResult:
     start, end = _window(body.date_from, body.date_to)
-    onu_ids = await _onu_ids(db, user, body.olt_id)
+    onu_ids = await _onu_ids(db, user, body.olt_id, getattr(body, "onu_serial", None))
     counts: dict[str, int] = {}
     for kind in dict.fromkeys(body.kinds):
         model = MODELS[kind]
@@ -196,7 +208,7 @@ async def preview_delete(db: AsyncSession, body, user: User) -> GraphDeleteResul
 async def delete_range(db: AsyncSession, body, user: User) -> GraphDeleteResult:
     """Hard-delete. Tidak ada undo, jadi UI wajib memakai pratinjau + konfirmasi."""
     start, end = _window(body.date_from, body.date_to)
-    onu_ids = await _onu_ids(db, user, body.olt_id)
+    onu_ids = await _onu_ids(db, user, body.olt_id, getattr(body, "onu_serial", None))
     # Rincian per OLT diambil SEBELUM penghapusan (filter sama): setelah baris
     # dihapus tidak ada lagi yang bisa dihitung. Total per jenis di bawah tetap
     # dari hitungan batch yang benar-benar terhapus, bukan dari snapshot ini.
@@ -241,3 +253,81 @@ async def purge_expired(db: AsyncSession, now: datetime | None = None) -> dict[s
         cutoff = now - timedelta(days=days)
         purged[kind] = await _delete_batched(db, model, [model.sampled_at < cutoff])
     return purged
+
+
+# --- Seri grafik agregat (prototipe 2026-12-02) ---
+
+RANGES = {"1d": (24, 30), "2d": (48, 60), "1w": (168, 240), "1m": (720, 720)}
+"""Rentang -> (jam ke belakang, menit per bucket)."""
+
+
+async def series(db: AsyncSession, user: User, kind: str, range_key: str,
+                 olt_id: int | None = None, onu_serial: str | None = None):
+    """Rata-rata per bucket: trafik = rata-rata bps ONU dalam cakupan,
+    sinyal = rata-rata Rx. Bucket tanpa data tidak dikirim (garis putus)."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.schemas.graph_data import GraphSeries, GraphSeriesPoint
+
+    hours, bucket_min = RANGES.get(range_key, RANGES["1d"])
+    end = datetime.now(UTC)
+    start = end - timedelta(hours=hours)
+    onu_ids = await _onu_ids(db, user, olt_id, onu_serial)
+    model = MODELS[kind]
+    from sqlalchemy import Interval, cast
+
+    bucket = func.date_bin(cast(f"{bucket_min} minutes", Interval), model.sampled_at, start)
+    if kind == "traffic":
+        stmt = (select(bucket, func.avg(model.in_bps), func.avg(model.out_bps))
+                .where(*_range_filter(model, start, end, onu_ids))
+                .group_by(bucket).order_by(bucket))
+        points = [GraphSeriesPoint(sampled_at=ts,
+                                   download_bps=int(d) if d is not None else None,
+                                   upload_bps=int(u) if u is not None else None)
+                  for ts, d, u in await db.execute(stmt)]
+    else:
+        stmt = (select(bucket, func.avg(model.rx_power_dbm), func.avg(model.olt_rx_power_dbm))
+                .where(*_range_filter(model, start, end, onu_ids))
+                .group_by(bucket).order_by(bucket))
+        points = [GraphSeriesPoint(sampled_at=ts,
+                                   rx_dbm=round(float(r), 2) if r is not None else None,
+                                   olt_rx_dbm=round(float(o), 2) if o is not None else None)
+                  for ts, r, o in await db.execute(stmt)]
+    return GraphSeries(kind=kind, range=range_key, points=points)
+
+
+
+async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: int,
+                             port: int, range_key: str):
+    """Trafik satu port PON: rata-rata laju ONU-ONU di port itu per bucket
+    waktu, dari histori yang sama dengan Graph Data. Cakupan OLT diperiksa
+    lewat _onu_ids (di luar cakupan = 404)."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import Interval, cast
+
+    from app.core.exceptions import NotFoundError
+    from app.models.pon_port import PonPort
+    from app.schemas.graph_data import GraphSeries, GraphSeriesPoint
+
+    hours, bucket_min = RANGES.get(range_key, RANGES["1d"])
+    end = datetime.now(UTC)
+    start = end - timedelta(hours=hours)
+    await _onu_ids(db, user, olt_id)  # 404 bila OLT di luar cakupan
+    pon = (await db.execute(
+        select(PonPort).where(PonPort.olt_id == olt_id, PonPort.slot == slot,
+                              PonPort.port == port))).scalar_one_or_none()
+    if pon is None:
+        raise NotFoundError(f"Port PON {slot}/{port} tidak ditemukan")
+    model = MODELS["traffic"]
+    bucket = func.date_bin(cast(f"{bucket_min} minutes", Interval), model.sampled_at, start)
+    stmt = (select(bucket, func.avg(model.in_bps), func.avg(model.out_bps))
+            .join(Onu, Onu.id == model.onu_id)
+            .where(Onu.pon_port_id == pon.id, model.sampled_at >= start,
+                   model.sampled_at <= end)
+            .group_by(bucket).order_by(bucket))
+    points = [GraphSeriesPoint(sampled_at=ts,
+                               download_bps=int(d) if d is not None else None,
+                               upload_bps=int(u) if u is not None else None)
+              for ts, d, u in await db.execute(stmt)]
+    return GraphSeries(kind="traffic", range=range_key, points=points)

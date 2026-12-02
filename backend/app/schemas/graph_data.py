@@ -30,6 +30,25 @@ class GraphDeleteRequest(BaseModel):
     date_from: date
     date_to: date
     olt_id: int | None = None
+    # Cakupan per ONU (prototipe 2026-12-02): serial ONU; bila diisi, hapus
+    # hanya histori ONU itu (tetap dibatasi scope OLT pengguna).
+    onu_serial: str | None = None
+
+
+class GraphSeriesPoint(BaseModel):
+    sampled_at: datetime
+    download_bps: int | None = None
+    upload_bps: int | None = None
+    rx_dbm: float | None = None
+    olt_rx_dbm: float | None = None
+
+
+class GraphSeries(BaseModel):
+    """Seri grafik agregat per OLT atau per ONU, dirata-rata per bucket waktu."""
+
+    kind: GraphKind
+    range: str
+    points: list[GraphSeriesPoint]
 
 
 class GraphDeleteByOlt(BaseModel):

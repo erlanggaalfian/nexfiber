@@ -72,6 +72,9 @@ class Olt(TimestampMixin, Base):
     cards: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     # Nama port uplink hasil scan (gei_1/5/1, ...), pilihan port di tab VLANs.
     uplink_ports: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    # Pengaturan per OLT (prototipe 2026-12-02): ambang sinyal, batas reject
+    # authorize, NTP, IPTV, traps. Kredensial tetap kolom terenkripsi terpisah.
+    settings: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
@@ -107,6 +110,10 @@ class PonPort(TimestampMixin, Base):
     tx_power_dbm: Mapped[float | None] = mapped_column(Numeric(6, 2), nullable=True)
     rx_power_dbm: Mapped[float | None] = mapped_column(Numeric(6, 2), nullable=True)
     temperature_c: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
+    # Batas ONU per port yang diatur operator (prototipe 2026-12-02); None =
+    # pakai olts.max_onu_per_port. Hanya metadata aplikasi untuk beban dan
+    # penjagaan authorize, bukan perintah ke perangkat.
+    max_onus: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # onu_count DIHAPUS pada migrasi area4-2026-10-28: tidak pernah dibaca/
     # ditulis kode mana pun — PonPortOut.onu_count diisi dari hitungan query
     # di olt_repo/olt_service, bukan dari kolom ini.

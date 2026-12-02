@@ -1,0 +1,267 @@
+"""Master jaringan (pool IP, ACL remote, profil VoIP) untuk UI prototipe.
+
+Pemakaian pool dihitung dari IP nyata ONU (wan_ip_address untuk pool WAN,
+ip_address untuk pool management) yang berada di dalam CIDR pool, dibatasi
+scope OLT pengguna. IP bebas berikutnya adalah alamat host pertama yang
+belum dipakai ONU mana pun dalam scope dan bukan gateway pool.
+"""
+
+import ipaddress
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import ConflictError, NotFoundError, ValidationAppError
+from app.core.rbac import scope_olt_ids
+from app.models.network_masters import IpPool, RemoteAcl, VoipProfile
+from app.models.onu import Onu
+from app.models.user import User
+from app.repositories.activity_log_repo import log_activity
+from app.schemas.network_masters import (
+    IpPoolIn,
+    IpPoolOut,
+    RemoteAclIn,
+    RemoteAclOut,
+    VoipProfileIn,
+    VoipProfileOut,
+)
+
+
+def _scope_filter(stmt, model, user: User):
+    scope = scope_olt_ids(user)
+    if scope is None:
+        return stmt
+    return stmt.where((model.olt_id.is_(None)) | (model.olt_id.in_(scope)))
+
+
+async def _check_olt_scope(db: AsyncSession, olt_id: int | None, user: User) -> None:
+    if olt_id is None:
+        return
+    scope = scope_olt_ids(user)
+    if scope is not None and olt_id not in scope:
+        raise NotFoundError("OLT tidak ditemukan")
+
+
+async def _used_ips(db: AsyncSession, pool: IpPool, user: User) -> set[ipaddress.IPv4Address]:
+    network = ipaddress.ip_network(str(pool.cidr), strict=False)
+    column = Onu.wan_ip_address if pool.kind == "wan" else Onu.ip_address
+    stmt = select(column).where(Onu.deleted_at.is_(None), column.is_not(None))
+    scope = scope_olt_ids(user)
+    if scope is not None:
+        stmt = stmt.where(Onu.olt_id.in_(scope))
+    if pool.olt_id is not None:
+        stmt = stmt.where(Onu.olt_id == pool.olt_id)
+    used: set[ipaddress.IPv4Address] = set()
+    for (value,) in await db.execute(stmt):
+        try:
+            ip = ipaddress.ip_address(str(value))
+        except ValueError:
+            continue
+        if isinstance(ip, ipaddress.IPv4Address) and ip in network:
+            used.add(ip)
+    return used
+
+
+def _pool_out(pool: IpPool, used: set[ipaddress.IPv4Address]) -> IpPoolOut:
+    network = ipaddress.ip_network(str(pool.cidr), strict=False)
+    hosts = list(network.hosts()) if network.num_addresses <= 65536 else []
+    total = max(network.num_addresses - 2, 0) if network.prefixlen < 31 else network.num_addresses
+    next_free = None
+    gateway = None
+    if pool.gateway:
+        try:
+            gateway = ipaddress.ip_address(pool.gateway)
+        except ValueError:
+            gateway = None
+    for host in hosts:
+        if host not in used and host != gateway:
+            next_free = str(host)
+            break
+    return IpPoolOut(
+        id=pool.id, name=pool.name, cidr=str(pool.cidr), kind=pool.kind,
+        olt_id=pool.olt_id, gateway=pool.gateway, note=pool.note,
+        total_addresses=total, used_addresses=len(used),
+        free_addresses=max(total - len(used), 0), next_free_ip=next_free)
+
+
+async def list_ip_pools(db: AsyncSession, user: User, olt_id: int | None = None) -> list[IpPoolOut]:
+    stmt = _scope_filter(select(IpPool).order_by(IpPool.name), IpPool, user)
+    if olt_id is not None:
+        stmt = stmt.where((IpPool.olt_id.is_(None)) | (IpPool.olt_id == olt_id))
+    pools = list((await db.execute(stmt)).scalars().all())
+    return [_pool_out(pool, await _used_ips(db, pool, user)) for pool in pools]
+
+
+async def create_ip_pool(db: AsyncSession, body: IpPoolIn, user: User) -> IpPoolOut:
+    await _check_olt_scope(db, body.olt_id, user)
+    pool = IpPool(**body.model_dump())
+    db.add(pool)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise ConflictError("Nama pool sudah dipakai") from exc
+    await log_activity(db, action="ip_pool.create", entity_type="ip_pool",
+                       entity_id=str(pool.id), success=True, user_id=user.id,
+                       olt_id=pool.olt_id, after={"name": pool.name, "cidr": str(pool.cidr)})
+    await db.commit()
+    return _pool_out(pool, await _used_ips(db, pool, user))
+
+
+async def update_ip_pool(db: AsyncSession, pool_id: int, body: IpPoolIn, user: User) -> IpPoolOut:
+    pool = await db.get(IpPool, pool_id)
+    if pool is None:
+        raise NotFoundError("Pool IP tidak ditemukan")
+    await _check_olt_scope(db, pool.olt_id, user)
+    await _check_olt_scope(db, body.olt_id, user)
+    for key, value in body.model_dump().items():
+        setattr(pool, key, value)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise ConflictError("Nama pool sudah dipakai") from exc
+    await log_activity(db, action="ip_pool.update", entity_type="ip_pool",
+                       entity_id=str(pool.id), success=True, user_id=user.id,
+                       olt_id=pool.olt_id, after={"name": pool.name})
+    await db.commit()
+    return _pool_out(pool, await _used_ips(db, pool, user))
+
+
+async def delete_ip_pool(db: AsyncSession, pool_id: int, user: User) -> None:
+    pool = await db.get(IpPool, pool_id)
+    if pool is None:
+        raise NotFoundError("Pool IP tidak ditemukan")
+    await _check_olt_scope(db, pool.olt_id, user)
+    await log_activity(db, action="ip_pool.delete", entity_type="ip_pool",
+                       entity_id=str(pool.id), success=True, user_id=user.id,
+                       olt_id=pool.olt_id, after={"name": pool.name})
+    await db.delete(pool)
+    await db.commit()
+
+
+async def list_acls(db: AsyncSession, user: User, olt_id: int | None = None) -> list[RemoteAclOut]:
+    stmt = _scope_filter(select(RemoteAcl).order_by(RemoteAcl.name), RemoteAcl, user)
+    if olt_id is not None:
+        stmt = stmt.where((RemoteAcl.olt_id.is_(None)) | (RemoteAcl.olt_id == olt_id))
+    rows = list((await db.execute(stmt)).scalars().all())
+    return [RemoteAclOut(id=r.id, name=r.name, cidr=str(r.cidr), purpose=r.purpose,
+                         olt_id=r.olt_id, note=r.note) for r in rows]
+
+
+async def create_acl(db: AsyncSession, body: RemoteAclIn, user: User) -> RemoteAclOut:
+    await _check_olt_scope(db, body.olt_id, user)
+    row = RemoteAcl(**body.model_dump())
+    db.add(row)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise ConflictError("Nama ACL sudah dipakai") from exc
+    await log_activity(db, action="remote_acl.create", entity_type="remote_acl",
+                       entity_id=str(row.id), success=True, user_id=user.id,
+                       olt_id=row.olt_id, after={"name": row.name, "cidr": str(row.cidr)})
+    await db.commit()
+    return RemoteAclOut(id=row.id, name=row.name, cidr=str(row.cidr), purpose=row.purpose,
+                        olt_id=row.olt_id, note=row.note)
+
+
+async def update_acl(db: AsyncSession, acl_id: int, body: RemoteAclIn, user: User) -> RemoteAclOut:
+    row = await db.get(RemoteAcl, acl_id)
+    if row is None:
+        raise NotFoundError("ACL tidak ditemukan")
+    await _check_olt_scope(db, row.olt_id, user)
+    await _check_olt_scope(db, body.olt_id, user)
+    for key, value in body.model_dump().items():
+        setattr(row, key, value)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise ConflictError("Nama ACL sudah dipakai") from exc
+    await log_activity(db, action="remote_acl.update", entity_type="remote_acl",
+                       entity_id=str(row.id), success=True, user_id=user.id,
+                       olt_id=row.olt_id, after={"name": row.name})
+    await db.commit()
+    return RemoteAclOut(id=row.id, name=row.name, cidr=str(row.cidr), purpose=row.purpose,
+                        olt_id=row.olt_id, note=row.note)
+
+
+async def delete_acl(db: AsyncSession, acl_id: int, user: User) -> None:
+    row = await db.get(RemoteAcl, acl_id)
+    if row is None:
+        raise NotFoundError("ACL tidak ditemukan")
+    await _check_olt_scope(db, row.olt_id, user)
+    await log_activity(db, action="remote_acl.delete", entity_type="remote_acl",
+                       entity_id=str(row.id), success=True, user_id=user.id,
+                       olt_id=row.olt_id, after={"name": row.name})
+    await db.delete(row)
+    await db.commit()
+
+
+async def list_voip_profiles(db: AsyncSession, user: User, olt_id: int | None = None) -> list[VoipProfileOut]:
+    stmt = _scope_filter(select(VoipProfile).order_by(VoipProfile.name), VoipProfile, user)
+    if olt_id is not None:
+        stmt = stmt.where((VoipProfile.olt_id.is_(None)) | (VoipProfile.olt_id == olt_id))
+    rows = list((await db.execute(stmt)).scalars().all())
+    return [VoipProfileOut(id=r.id, name=r.name, sip_server=r.sip_server, sip_port=r.sip_port,
+                           codecs=list(r.codecs or []), olt_id=r.olt_id,
+                           is_default=r.is_default, note=r.note) for r in rows]
+
+
+async def create_voip_profile(db: AsyncSession, body: VoipProfileIn, user: User) -> VoipProfileOut:
+    await _check_olt_scope(db, body.olt_id, user)
+    if not body.codecs:
+        raise ValidationAppError("Pilih minimal satu codec")
+    row = VoipProfile(**body.model_dump())
+    db.add(row)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise ConflictError("Nama profil VoIP sudah dipakai") from exc
+    await log_activity(db, action="voip_profile.create", entity_type="voip_profile",
+                       entity_id=str(row.id), success=True, user_id=user.id,
+                       olt_id=row.olt_id, after={"name": row.name})
+    await db.commit()
+    return VoipProfileOut(id=row.id, name=row.name, sip_server=row.sip_server,
+                          sip_port=row.sip_port, codecs=list(row.codecs or []),
+                          olt_id=row.olt_id, is_default=row.is_default, note=row.note)
+
+
+async def update_voip_profile(db: AsyncSession, profile_id: int, body: VoipProfileIn,
+                              user: User) -> VoipProfileOut:
+    row = await db.get(VoipProfile, profile_id)
+    if row is None:
+        raise NotFoundError("Profil VoIP tidak ditemukan")
+    await _check_olt_scope(db, row.olt_id, user)
+    await _check_olt_scope(db, body.olt_id, user)
+    if not body.codecs:
+        raise ValidationAppError("Pilih minimal satu codec")
+    for key, value in body.model_dump().items():
+        setattr(row, key, value)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise ConflictError("Nama profil VoIP sudah dipakai") from exc
+    await log_activity(db, action="voip_profile.update", entity_type="voip_profile",
+                       entity_id=str(row.id), success=True, user_id=user.id,
+                       olt_id=row.olt_id, after={"name": row.name})
+    await db.commit()
+    return VoipProfileOut(id=row.id, name=row.name, sip_server=row.sip_server,
+                          sip_port=row.sip_port, codecs=list(row.codecs or []),
+                          olt_id=row.olt_id, is_default=row.is_default, note=row.note)
+
+
+async def delete_voip_profile(db: AsyncSession, profile_id: int, user: User) -> None:
+    row = await db.get(VoipProfile, profile_id)
+    if row is None:
+        raise NotFoundError("Profil VoIP tidak ditemukan")
+    await _check_olt_scope(db, row.olt_id, user)
+    await log_activity(db, action="voip_profile.delete", entity_type="voip_profile",
+                       entity_id=str(row.id), success=True, user_id=user.id,
+                       olt_id=row.olt_id, after={"name": row.name})
+    await db.delete(row)
+    await db.commit()

@@ -96,7 +96,7 @@ def _category_condition(category: str):
     raise ValueError(f"Kategori log tidak dikenal: {category}")
 
 
-def _apply_filters(stmt, *, q, olt_id, user_id, actions, category, since, until):
+def _apply_filters(stmt, *, q, olt_id, user_id, actions, category, since, until, success=None):
     if q:
         like = f"%{q}%"
         stmt = stmt.where(or_(ActivityLog.action.ilike(like), ActivityLog.entity_id.ilike(like),
@@ -113,6 +113,8 @@ def _apply_filters(stmt, *, q, olt_id, user_id, actions, category, since, until)
         stmt = stmt.where(ActivityLog.created_at >= since)
     if until:
         stmt = stmt.where(ActivityLog.created_at <= until)
+    if success is not None:
+        stmt = stmt.where(ActivityLog.success.is_(success))
     return stmt
 
 
@@ -156,9 +158,9 @@ async def search(db: AsyncSession, scope: Scope, *, q: str | None, olt_id: int |
                  user_id: int | None, actions: list[str] | None = None,
                  category: str | None = None, since: datetime | None = None,
                  until: datetime | None = None, page: int = 1, size: int = 50,
-                 viewer_id: int | None = None) -> tuple[list, int]:
+                 viewer_id: int | None = None, success: bool | None = None) -> tuple[list, int]:
     filters = dict(q=q, olt_id=olt_id, user_id=user_id, actions=actions, category=category,
-                   since=since, until=until)
+                   since=since, until=until, success=success)
     total = await db.scalar(_scoped_logs(_apply_filters(
         select(func.count(ActivityLog.id)).outerjoin(User, User.id == ActivityLog.user_id)
         .outerjoin(Onu, Onu.id == ActivityLog.onu_id), **filters,

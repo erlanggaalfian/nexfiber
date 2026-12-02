@@ -51,3 +51,22 @@ class OnuTrafficPoint(BaseModel):
     sampled_at: datetime
     in_bps: int | None = Field(description="bit/detik MASUK ke ONU = download pelanggan")
     out_bps: int | None = Field(description="bit/detik KELUAR dari ONU = upload pelanggan")
+
+
+class OnuLiveSample(BaseModel):
+    """Satu sampel popup LIVE (prototipe 2026-12-02): optik + trafik satu ONU
+    dibaca SNMP dalam satu sesi. Laju dihitung backend dari sampel LIVE
+    sebelumnya untuk ONU yang sama; `null` pada sampel pertama, counter
+    reset, atau jeda terlalu panjang. Rx `null` berarti OLT tidak melaporkan
+    bacaan (ONU mati), bukan nol."""
+
+    serial_number: str
+    sampled_at: datetime
+    rx_power_dbm: float | None = Field(description="Rx ONU (1490nm) dBm")
+    olt_rx_power_dbm: float | None = Field(description="Rx di OLT (1310nm) dBm")
+    in_octets: str
+    out_octets: str
+    in_counter_bits: Literal[32, 64]
+    out_counter_bits: Literal[32, 64]
+    download_bps: int | None = None
+    upload_bps: int | None = None

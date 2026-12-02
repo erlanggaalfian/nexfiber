@@ -22,10 +22,11 @@ def _row(log, username, olt_name, onu_serial) -> LogRow:
 async def search_logs(db: AsyncSession, user: User, *, q: str | None, olt_id: int | None,
                       user_id: int | None, category: LogCategory | None,
                       since: datetime | None, until: datetime | None,
-                      page: int, size: int) -> LogPage:
+                      page: int, size: int, success: bool | None = None) -> LogPage:
     rows, total = await activity_log_repo.search(
         db, scope_olt_ids(user), q=q, olt_id=olt_id, user_id=user_id,
         category=category, since=since, until=until, page=page, size=size,
+        success=success,
         viewer_id=user.id,
     )
     return LogPage(items=[_row(*r) for r in rows], total=total, page=page, size=size)

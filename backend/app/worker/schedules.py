@@ -21,6 +21,12 @@ log = logging.getLogger("nexfiber.schedules")
 SYNC_PRIORITY = 200
 
 async def enqueue_for_active_olts(job_type: str) -> None:
+    if job_type == "save_olt_config":
+        from app.services.olt_service import get_advanced_settings
+
+        async with SessionLocal() as db:
+            if not (await get_advanced_settings(db))["auto_save_config_enabled"]:
+                return
     async with SessionLocal() as db:
         olt_ids = (await db.execute(
             select(Olt.id).where(Olt.is_active.is_(True), Olt.deleted_at.is_(None))
@@ -89,28 +95,31 @@ async def create_next_activity_log_partition(today: date | None = None) -> None:
     log.info("activity_logs partition ready: %s", name)
 
 
-def start_scheduler() -> AsyncIOScheduler:
+def start_scheduler(advanced: dict | None = None) -> AsyncIOScheduler:
+    # Interval dari pengaturan lanjutan (dibaca worker saat mulai; perubahan
+    # interval berlaku setelah worker dimulai ulang, sakelar berlaku langsung).
+    adv = advanced or {}
     scheduler = AsyncIOScheduler()
     def add(job_type: str, trigger: str, **when: int) -> None:
         scheduler.add_job(enqueue_for_active_olts, trigger, args=[job_type],
                           max_instances=1, coalesce=True, **when)
 
-    add("sync_onu_status", "interval", minutes=1)
+    add("sync_onu_status", "interval", seconds=int(adv.get("polling_status_seconds", 60)))
     # Histori trafik: sampel counter per ONU, 2 bulkwalk per OLT per siklus (bukan per
     # ONU). 5 menit = kompromi yang dipakai aplikasi referensi: cukup halus untuk grafik
     # 24 jam, cukup jarang supaya 30 hari × 1000 ONU tetap wajar di tabel biasa.
     add("sample_onu_traffic", "interval",
-        minutes=traffic_history_service.SAMPLE_INTERVAL_MINUTES)
+        minutes=int(adv.get("traffic_sample_minutes", traffic_history_service.SAMPLE_INTERVAL_MINUTES)))
     # DECISIONS "Job & scheduling": optical + kesehatan OLT satu job (sync_olt_metrics),
     # satu koneksi per OLT tiap 15 menit. Jangan tambah job sync_olt_health terpisah.
-    add("sync_olt_metrics", "interval", minutes=15)
-    add("sync_unconfigured", "interval", minutes=1)
+    add("sync_olt_metrics", "interval", seconds=int(adv.get("polling_optical_seconds", 900)))
+    add("sync_unconfigured", "interval", seconds=int(adv.get("polling_unconfigured_seconds", 60)))
     add("backup_olt_config", "cron", hour=2)  # PRD only says "harian"; 02:00 = quiet hours
     # Auto save konfigurasi OLT (`write` ke startup) per jam, keputusan pemilik
     # 2026-12-01: perubahan dari jalur mana pun tidak hilang bila OLT reboot.
     # Satu sesi CLI ~7 dtk per jam per OLT; anti-tumpuk lewat partial unique +
     # OLT_LEVEL_SINGLE_ACTIVE.
-    add("save_olt_config", "interval", minutes=60)
+    add("save_olt_config", "interval", minutes=int(adv.get("auto_save_config_minutes", 60)))
     # Purge retensi data graph: 03:00, setelah backup, jauh dari jam sibuk.
     scheduler.add_job(purge_graph_data, "cron", hour=3, max_instances=1, coalesce=True)
     # Purge retensi log/jobs/backup: 03:30, setelah purge graph selesai.

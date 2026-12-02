@@ -197,3 +197,20 @@ def test_default_retention_and_wib_inclusive_window():
     start, end = svc._window(date(2026, 1, 1), date(2026, 1, 2))
     assert start.isoformat() == "2026-01-01T00:00:00+07:00"
     assert end.isoformat() == "2026-01-03T00:00:00+07:00"
+
+
+def test_series_ranges_cover_prototype_windows():
+    from app.services.graph_data_service import RANGES
+
+    assert set(RANGES) == {"1d", "2d", "1w", "1m"}
+    assert RANGES["1d"][0] == 24 and RANGES["1m"][0] == 720
+
+
+def test_delete_request_accepts_onu_scope():
+    from datetime import date
+
+    from app.schemas.graph_data import GraphDeleteRequest
+
+    body = GraphDeleteRequest(kinds=["traffic"], date_from=date(2026, 12, 1),
+                              date_to=date(2026, 12, 2), onu_serial="ZTEG0001")
+    assert body.onu_serial == "ZTEG0001"

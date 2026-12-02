@@ -249,6 +249,61 @@ async def count_by_signal(db: AsyncSession, scope: Scope) -> dict[str, int]:
         counts[rx_bucket(rx)] += 1
     return counts
 
+async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> list[dict]:
+    """ONU paling perlu perhatian: LOS lebih dulu, lalu Rx kritis/lemah,
+    lalu PowerDown/Down. Batas bucket dari core.signal (satu sumber)."""
+
+    stmt = (
+        select(Onu.id, Onu.serial_number, Onu.customer_name, Onu.name, Onu.status,
+               Onu.rx_power_dbm, Onu.last_down_reason, Olt.name, PonPort.slot, PonPort.port)
+        .join(Olt, Olt.id == Onu.olt_id)
+        .join(PonPort, PonPort.id == Onu.pon_port_id)
+        .where(Onu.deleted_at.is_(None))
+        .where(or_(
+            Onu.status == "los",
+            bucket_filter(Onu.rx_power_dbm, "weak"),
+            bucket_filter(Onu.rx_power_dbm, "critical"),
+            Onu.status.in_(("powerdown", "down")),
+        ))
+    )
+    rows = list(await db.execute(scoped(stmt, Onu.olt_id, scope)))
+
+    def rank(r) -> tuple:
+        _id, _sn, _cust, _name, status, rx, _reason, _olt, _slot, _port = r
+        if status == "los":
+            return (0, 0.0)
+        bucket = rx_bucket(rx)
+        if bucket == "critical":
+            return (1, rx if rx is not None else 0.0)
+        if bucket == "weak":
+            return (2, rx if rx is not None else 0.0)
+        if status == "powerdown":
+            return (3, 0.0)
+        return (4, 0.0)
+
+    rows.sort(key=rank)
+    out = []
+    for r in rows[:limit]:
+        onu_id, sn, cust, name, status, rx, reason, olt_name, slot, port = r
+        if status == "los":
+            kind = "los"
+        elif rx_bucket(rx) == "critical":
+            kind = "critical"
+        elif rx_bucket(rx) == "weak":
+            kind = "weak"
+        elif status == "powerdown":
+            kind = "powerdown"
+        else:
+            kind = "down"
+        out.append({
+            "onu_id": onu_id, "serial_number": sn,
+            "customer_name": cust or name, "status": status, "kind": kind,
+            "rx_power_dbm": rx, "last_down_reason": reason,
+            "olt_name": olt_name, "slot": slot, "port": port,
+        })
+    return out
+
+
 def _global_or_scoped(stmt: Select, col, olt_id: int | None, scope: Scope) -> Select:
     """Rows with olt_id NULL are global; per-OLT rows follow the OLT scope."""
     if olt_id:

@@ -25,6 +25,7 @@ from app.routers import (
     graph_data,
     jobs,
     master_data,
+    network_masters,
     olts,
     onu_actions,
     onu_by_id,
@@ -106,6 +107,8 @@ for module in (auth, olts, onu_by_id, onu_actions, onu_traffic, onus, jobs, mast
                onu_types, splitters, vlans, speed_profiles, onu_presets, activity_logs,
                graph_data):
     app.include_router(module.router)
+for router in (network_masters.pools, network_masters.acls, network_masters.voip):
+    app.include_router(router)
 
 
 @app.api_route("/api/{full_path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])

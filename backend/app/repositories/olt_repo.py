@@ -26,6 +26,15 @@ def _olt_onu_count():
         .scalar_subquery()
     )
 
+def _olt_onu_los_count():
+    return (
+        select(func.count(Onu.id))
+        .join(PonPort, Onu.pon_port_id == PonPort.id)
+        .where(PonPort.olt_id == Olt.id, Onu.deleted_at.is_(None), Onu.status == "los")
+        .scalar_subquery()
+    )
+
+
 def _olt_onu_online_count():
     return (
         select(func.count(Onu.id))
@@ -39,7 +48,7 @@ async def list_rows(db: AsyncSession, scope: Scope, search: str | None = None):
     name + jumlah ONU total/online + kesehatan (cpu/ram/suhu), satu query dipakai dua halaman."""
     owner = aliased(User)
     stmt = (
-        select(Olt, owner.full_name, _olt_onu_count(), _olt_onu_online_count())
+        select(Olt, owner.full_name, _olt_onu_count(), _olt_onu_online_count(), _olt_onu_los_count())
         .join(owner, Olt.owner_id == owner.id)
         .where(Olt.deleted_at.is_(None))
         .order_by(Olt.name)
@@ -76,13 +85,33 @@ def _onu_count():
         .scalar_subquery()
     )
 
-async def list_pon_ports(db: AsyncSession, olt_id: int) -> list[tuple[PonPort, int]]:
+def _onu_online_count():
+    return (
+        select(func.count(Onu.id))
+        .where(Onu.pon_port_id == PonPort.id, Onu.deleted_at.is_(None), Onu.status == "online")
+        .scalar_subquery()
+    )
+
+
+def _onu_avg_rx():
+    return (
+        select(func.avg(Onu.rx_power_dbm))
+        .where(Onu.pon_port_id == PonPort.id, Onu.deleted_at.is_(None),
+               Onu.rx_power_dbm.is_not(None))
+        .scalar_subquery()
+    )
+
+
+async def list_pon_ports(db: AsyncSession, olt_id: int) -> list[tuple[PonPort, int, int, float | None]]:
     stmt = (
-        select(PonPort, _onu_count())
+        select(PonPort, _onu_count(), _onu_online_count(), _onu_avg_rx())
         .where(PonPort.olt_id == olt_id)
         .order_by(PonPort.slot, PonPort.port)
     )
-    return [(pon, count) for pon, count in await db.execute(stmt)]
+    return [
+        (pon, count, online, float(avg) if avg is not None else None)
+        for pon, count, online, avg in await db.execute(stmt)
+    ]
 
 async def access_user_ids(db: AsyncSession, olt_id: int) -> list[int]:
     """Admin/Superadmin dengan akses tambahan ke satu OLT (bukan pemilik utama)."""
@@ -147,3 +176,9 @@ async def count_by_status(db: AsyncSession, scope: Scope) -> dict[str, int]:
 async def last_sync_at(db: AsyncSession, scope: Scope):
     stmt = select(func.max(Olt.last_sync_at)).where(Olt.deleted_at.is_(None))
     return await db.scalar(scoped(stmt, Olt.id, scope))
+
+
+async def get_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int) -> PonPort | None:
+    stmt = select(PonPort).where(PonPort.olt_id == olt_id, PonPort.slot == slot,
+                                 PonPort.port == port)
+    return (await db.execute(stmt)).scalar_one_or_none()

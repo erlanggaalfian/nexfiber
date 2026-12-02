@@ -15,7 +15,7 @@ from typing import Literal
 from app.core.db import get_db
 from app.core.deps import get_current_user
 from app.models.user import User
-from app.schemas.onu_traffic import OnuTrafficPoint, OnuTrafficSample
+from app.schemas.onu_traffic import OnuLiveSample, OnuTrafficPoint, OnuTrafficSample
 from app.services import onu_traffic_service
 from app.services import onu_traffic_history_service as history_service
 
@@ -44,3 +44,19 @@ async def onu_traffic(
 ) -> OnuTrafficSample:
     response.headers["Cache-Control"] = "no-store"
     return await onu_traffic_service.read_sample(db, serial, user)
+
+
+@router.get("/{serial}/live", response_model=OnuLiveSample)
+async def onu_live(
+    serial: str,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> OnuLiveSample:
+    """Sampel popup LIVE: Rx ONU, Rx OLT, dan laju trafik satu ONU dari SNMP.
+
+    Dipolling popup tiap 2 detik; backend menegakkan jeda minimal 2 detik
+    per ONU (429 bila lebih cepat). Laju null pada sampel pertama.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    return await onu_traffic_service.read_live(db, serial, user)

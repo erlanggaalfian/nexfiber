@@ -23,4 +23,5 @@ async def summary(db: AsyncSession, user: User) -> dict:
         "last_poll_at": await olt_repo.last_sync_at(db, scope),
         "olts": await olt_service.list_rows(db, user),
         "recent_activity": recent.items,
+        "attention": await onu_repo.attention_onus(db, scope),
     }

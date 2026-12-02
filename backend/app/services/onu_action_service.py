@@ -340,6 +340,10 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         elif kind == "speed-profile":
             payload = {"download_speed_profile_id": body.get("download_profile"),
                        "upload_speed_profile_id": body.get("upload_profile")}
+        elif kind == "delete":
+            # Alasan hapus dari popup (prototipe 2026-12-02); divalidasi di
+            # _validate_job_payload (other wajib rincian).
+            payload = {"reason": body.get("reason"), "details": body.get("details")}
         job_id = await onu_service.enqueue_onu_job(
             db, onu.serial_number, JOB_KINDS[kind], user, payload)
         return {"ok": True, "executed": False, "job_id": job_id,

@@ -13,6 +13,7 @@ from app.core.exceptions import (
     CommandRejectedError,
     ConflictError,
     NotFoundError,
+    NotSupportedError,
     ValidationAppError,
 )
 from app.core.rbac import MANAGERS, SUPERADMIN, scope_olt_ids
@@ -20,7 +21,7 @@ from app.core.security import encrypt_secret
 from app.core.db import olt_cli_lock
 from app.drivers.factory import build_driver
 from app.drivers.transport.snmp import SnmpTransport
-from app.drivers.zte_c320 import build_port_config_commands, normalize_uplink_name
+from app.drivers.zte_c320 import build_port_config_commands, normalize_uplink_name, parse_uplink_config
 from app.repositories import job_repo
 from app.drivers.types import debug_log
 from app.models.job import Job
@@ -28,6 +29,12 @@ from app.models.olt import Olt
 from app.models.user import User
 from app.repositories import olt_repo
 from app.repositories.activity_log_repo import log_activity
+from app.schemas.olt_settings import (
+    AdvancedSettingsOut,
+    AdvancedSettingsUpdate,
+    OltSettingsOut,
+    OltSettingsUpdate,
+)
 from app.schemas.olt import (
     InterfaceOut,
     OltCardOut,
@@ -39,7 +46,10 @@ from app.schemas.olt import (
     OltTestRequest,
     OltTestResult,
     OltUpdate,
+    PonBulkResult,
     PonPortOut,
+    PonPortUpdate,
+    PonZoneChange,
     PortConfigRequest,
 )
 from app.services import job_service, olt_onboarding
@@ -79,9 +89,9 @@ async def list_rows(db: AsyncSession, user: User, search: str | None = None) -> 
     return [
         OltRow(**OltOut.model_validate(olt).model_dump(), owner_name=owner_name,
                access_user_ids=access.get(olt.id, []),
-               onu_count=onu_count, onu_online=onu_online,
+               onu_count=onu_count, onu_online=onu_online, onu_los=onu_los,
                cpu_pct=olt.cpu_pct, ram_pct=olt.ram_pct, temperature_c=olt.temperature_c)
-        for olt, owner_name, onu_count, onu_online in rows
+        for olt, owner_name, onu_count, onu_online, onu_los in rows
     ]
 
 async def _manager(db: AsyncSession, user_id: int) -> User:
@@ -284,8 +294,27 @@ async def list_interfaces(db: AsyncSession, olt_id: int, user: User) -> list[Int
         if not acquired:
             raise ConflictError(
                 f"OLT {olt_id} sedang dipakai sesi CLI lain; coba lagi sesaat lagi")
-        return [InterfaceOut(**asdict(row))
-                for row in await build_driver(olt).fetch_interfaces()]
+        rows = await build_driver(olt).fetch_interfaces()
+    from sqlalchemy import select
+
+    from app.models.olt import OltConfigBackup
+
+    latest = (await db.execute(
+        select(OltConfigBackup.config_text)
+        .where(OltConfigBackup.olt_id == olt.id)
+        .order_by(OltConfigBackup.taken_at.desc()).limit(1))).scalar_one_or_none()
+    config = parse_uplink_config(latest or "")
+    out = []
+    for row in rows:
+        data = asdict(row)
+        extra = config.get(row.name) or {}
+        for key in ("description", "mtu", "mode", "tagged_vlans"):
+            if extra.get(key) is not None:
+                data[key] = extra[key]
+        if data.get("pvid") is None and extra.get("pvid") is not None:
+            data["pvid"] = extra["pvid"]
+        out.append(InterfaceOut(**data))
+    return out
 
 
 async def set_port_config(db: AsyncSession, olt_id: int, port: str, body: PortConfigRequest,
@@ -400,10 +429,126 @@ async def list_pon_ports(db: AsyncSession, olt_id: int, user: User) -> list[PonP
 def _pon_ports(olt: Olt, rows) -> list[PonPortOut]:
     return [
         PonPortOut(id=pon.id, slot=pon.slot, port=pon.port, ifindex=pon.ifindex,
-                   oper_state=pon.oper_state, onu_count=count, capacity=olt.max_onu_per_port,
-                   last_sync_at=pon.last_sync_at)
-        for pon, count in rows
+                   oper_state=pon.oper_state, onu_count=count,
+                   capacity=pon.max_onus or olt.max_onu_per_port,
+                   last_sync_at=pon.last_sync_at,
+                   description=pon.description, admin_state=pon.admin_state,
+                   tx_power_dbm=float(pon.tx_power_dbm) if pon.tx_power_dbm is not None else None,
+                   temperature_c=float(pon.temperature_c) if pon.temperature_c is not None else None,
+                   online_count=online, avg_rx_dbm=avg_rx, max_onus=pon.max_onus)
+        for pon, count, online, avg_rx in rows
     ]
+
+
+async def _get_pon(db: AsyncSession, olt_id: int, slot: int, port: int, user: User):
+    await get_olt(db, olt_id, user)
+    pon = await olt_repo.get_pon_port(db, olt_id, slot, port)
+    if pon is None:
+        raise NotFoundError(f"Port PON {slot}/{port} tidak ditemukan di OLT ini")
+    return pon
+
+
+async def update_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int,
+                          body: PonPortUpdate, user: User) -> PonPortOut:
+    """Configure port PON: max_onus disimpan sebagai metadata aplikasi;
+    field perangkat dijawab 501 (perintah CLI belum terverifikasi)."""
+    if body.admin_state is not None or body.range_m is not None or body.rogue_detect is not None:
+        raise NotSupportedError(
+            "Konfigurasi perangkat port PON (admin state, range, rogue ONU detect) "
+            "belum terverifikasi perintah CLI-nya di perangkat nyata")
+    pon = await _get_pon(db, olt_id, slot, port, user)
+    if body.max_onus is not None:
+        pon.max_onus = body.max_onus
+        await log_activity(db, action="olt.pon_max_onus", entity_type="olt",
+                           entity_id=str(olt_id), success=True, user_id=user.id,
+                           olt_id=olt_id, after={"slot": slot, "port": port,
+                                                 "max_onus": body.max_onus})
+        await db.commit()
+    olt = await get_olt(db, olt_id, user)
+    rows = await olt_repo.list_pon_ports(db, olt_id)
+    return next(p for p in _pon_ports(olt, rows) if p.slot == slot and p.port == port)
+
+
+async def pon_change_zone(db: AsyncSession, olt_id: int, slot: int, port: int,
+                          body: PonZoneChange, user: User) -> PonBulkResult:
+    """Pindahkan semua ONU aktif di satu port PON ke zone lain (data aplikasi;
+    zone adalah master Nexfiber, bukan konfigurasi perangkat)."""
+    from sqlalchemy import select, update
+
+    from app.models.onu import Onu
+    from app.models.zone import Zone
+
+    pon = await _get_pon(db, olt_id, slot, port, user)
+    zone = await db.get(Zone, body.zone_id)
+    if zone is None or zone.deleted_at is not None:
+        raise NotFoundError("Zone tidak ditemukan")
+    result = await db.execute(
+        update(Onu).where(Onu.pon_port_id == pon.id, Onu.deleted_at.is_(None))
+        .values(zone_id=body.zone_id))
+    await log_activity(db, action="olt.pon_change_zone", entity_type="olt",
+                       entity_id=str(olt_id), success=True, user_id=user.id,
+                       olt_id=olt_id, after={"slot": slot, "port": port,
+                                             "zone_id": body.zone_id,
+                                             "affected": result.rowcount or 0})
+    await db.commit()
+    return PonBulkResult(affected=result.rowcount or 0)
+
+
+async def _reboot_onus(db: AsyncSession, olt_id: int, user: User,
+                       slot: int | None, port: int | None) -> PonBulkResult:
+    """Antre job reboot_onu yang sudah ada untuk ONU aktif terpilih; job per
+    ONU yang sudah antre dilewati (indeks anti-numpuk), bukan gagal total."""
+    from sqlalchemy import select
+
+    from app.models.onu import Onu
+    from app.models.olt import PonPort
+
+    await get_olt(db, olt_id, user)
+    stmt = (select(Onu).join(PonPort, Onu.pon_port_id == PonPort.id)
+            .where(PonPort.olt_id == olt_id, Onu.deleted_at.is_(None),
+                   Onu.status == "online", Onu.onu_index.is_not(None)))
+    if slot is not None:
+        stmt = stmt.where(PonPort.slot == slot)
+    if port is not None:
+        stmt = stmt.where(PonPort.port == port)
+    onus = list((await db.execute(stmt)).scalars().all())
+    job_ids: list[int] = []
+    for onu in onus:
+        try:
+            job = await job_service.enqueue(db, "reboot_onu", olt_id=olt_id,
+                                            onu_id=onu.id, created_by=user.id)
+            job_ids.append(job.id)
+        except ConflictError:
+            continue
+    await log_activity(db, action="olt.pon_reboot_onus", entity_type="olt",
+                       entity_id=str(olt_id), success=True, user_id=user.id,
+                       olt_id=olt_id, after={"slot": slot, "port": port,
+                                             "jobs": len(job_ids)})
+    await db.commit()
+    return PonBulkResult(affected=len(job_ids), job_ids=job_ids)
+
+
+async def pon_reboot_onus(db: AsyncSession, olt_id: int, slot: int, port: int,
+                          user: User) -> PonBulkResult:
+    await _get_pon(db, olt_id, slot, port, user)
+    return await _reboot_onus(db, olt_id, user, slot, port)
+
+
+async def slot_reboot_onus(db: AsyncSession, olt_id: int, slot: int,
+                           user: User) -> PonBulkResult:
+    return await _reboot_onus(db, olt_id, user, slot, None)
+
+
+async def card_reboot(db: AsyncSession, olt_id: int, slot: int, user: User) -> None:
+    await get_olt(db, olt_id, user)
+    raise NotSupportedError(
+        "Reboot kartu OLT belum terverifikasi perintah CLI-nya di perangkat nyata")
+
+
+async def create_lag(db: AsyncSession, olt_id: int, user: User) -> None:
+    await get_olt(db, olt_id, user)
+    raise NotSupportedError(
+        "Pembuatan LAG uplink belum terverifikasi perintah CLI-nya di perangkat nyata")
 
 async def get_detail(db: AsyncSession, olt_id: int, user: User) -> OltDetail:
     """Semua yang dibutuhkan halaman Detail OLT dalam satu query set (PRD 3.4.7).
@@ -430,3 +575,137 @@ async def get_detail(db: AsyncSession, olt_id: int, user: User) -> OltDetail:
         pon_ports=_pon_ports(olt, await olt_repo.list_pon_ports(db, olt_id)),
         uplink_ports=list(olt.uplink_ports or []),
     )
+
+
+# --- Pengaturan OLT dan lanjutan (prototipe 2026-12-02) ---
+
+OLT_SETTINGS_DEFAULTS = {
+    "connection_note": None,
+    "signal_warn_dbm": -30.0,
+    "signal_critical_dbm": -32.0,
+    "reject_below_dbm": None,
+    "ntp_servers": [],
+    "iptv_enabled": True,
+    "max_igmp_channels": None,
+    "snmp_traps_enabled": True,
+}
+
+ADVANCED_DEFAULTS = {
+    "polling_status_seconds": 60,
+    "polling_optical_seconds": 900,
+    "polling_unconfigured_seconds": 60,
+    "traffic_sample_minutes": 5,
+    "auto_save_config_enabled": True,
+    "auto_save_config_minutes": 60,
+    "auto_delete_missing_enabled": True,
+}
+ADVANCED_KEY = "advanced_settings"
+
+
+def _settings_out(olt: Olt) -> OltSettingsOut:
+    merged = {**OLT_SETTINGS_DEFAULTS, **(olt.settings or {})}
+    return OltSettingsOut(
+        olt_id=olt.id, name=olt.name, host=str(olt.host), vendor=str(olt.vendor),
+        model=olt.model, cli_protocol=str(olt.cli_protocol), cli_port=olt.cli_port,
+        cli_username_masked="********" if olt.cli_username else "",
+        has_cli_password=bool(olt.cli_password_enc),
+        has_cli_enable_password=bool(olt.cli_enable_password_enc),
+        snmp_version=olt.snmp_version, snmp_port=olt.snmp_port,
+        has_snmp_community=bool(olt.snmp_community_enc),
+        has_snmp_community_rw=bool(olt.snmp_community_rw_enc),
+        max_onu_per_port=olt.max_onu_per_port,
+        software_version=olt.software_version, hardware_version=olt.firmware_version,
+        connection_note=merged["connection_note"],
+        signal_warn_dbm=float(merged["signal_warn_dbm"]),
+        signal_critical_dbm=float(merged["signal_critical_dbm"]),
+        reject_below_dbm=merged["reject_below_dbm"],
+        ntp_servers=list(merged["ntp_servers"] or []),
+        iptv_enabled=bool(merged["iptv_enabled"]),
+        max_igmp_channels=merged["max_igmp_channels"],
+        snmp_traps_enabled=bool(merged["snmp_traps_enabled"]),
+    )
+
+
+async def get_olt_settings(db: AsyncSession, olt_id: int, user: User) -> OltSettingsOut:
+    return _settings_out(await get_olt(db, olt_id, user))
+
+
+async def update_olt_settings(db: AsyncSession, olt_id: int, body: OltSettingsUpdate,
+                              user: User) -> OltSettingsOut:
+    olt = await get_olt(db, olt_id, user)
+    data = body.model_dump(exclude_unset=True)
+    changed: list[str] = []
+    for field in ("name", "host", "cli_protocol", "cli_port", "cli_username",
+                  "snmp_version", "snmp_port", "max_onu_per_port"):
+        if field in data and data[field] is not None:
+            setattr(olt, field, data[field])
+            changed.append(field)
+    for field, column in SECRET_FIELDS.items():
+        if data.get(field):
+            setattr(olt, column, encrypt_secret(data[field]))
+            changed.append(field)
+    settings = dict(olt.settings or {})
+    for key in OLT_SETTINGS_DEFAULTS:
+        if key in data and data[key] is not None:
+            settings[key] = data[key]
+            changed.append(key)
+    if data.get("clear_reject_below"):
+        settings["reject_below_dbm"] = None
+        changed.append("reject_below_dbm")
+    olt.settings = settings
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise ConflictError("Host dan port CLI sudah dipakai OLT aktif lain") from exc
+    await log_activity(db, action="olt.settings_update", entity_type="olt",
+                       entity_id=str(olt_id), success=True, user_id=user.id,
+                       olt_id=olt_id, after={"changed": sorted(set(changed))})
+    await db.commit()
+    return _settings_out(olt)
+
+
+async def get_advanced_settings(db: AsyncSession) -> dict:
+    from sqlalchemy import select
+
+    from app.models.setting import Setting
+
+    rows = (await db.execute(
+        select(Setting).where(Setting.key == ADVANCED_KEY))).scalars()
+    row = next(iter(rows), None)
+    stored = row.value if row is not None and isinstance(row.value, dict) else {}
+    return {**ADVANCED_DEFAULTS, **stored}
+
+
+async def advanced_settings_out(db: AsyncSession) -> AdvancedSettingsOut:
+    return AdvancedSettingsOut(**await get_advanced_settings(db))
+
+
+async def update_advanced_settings(db: AsyncSession, body: AdvancedSettingsUpdate,
+                                   user: User) -> AdvancedSettingsOut:
+    from app.models.setting import Setting
+
+    current = await get_advanced_settings(db)
+    data = body.model_dump(exclude_unset=True)
+    interval_keys = {"polling_status_seconds", "polling_optical_seconds",
+                     "polling_unconfigured_seconds", "traffic_sample_minutes",
+                     "auto_save_config_minutes"}
+    restart = any(k in data and data[k] != current.get(k) for k in interval_keys)
+    current.update({k: v for k, v in data.items() if v is not None})
+    from sqlalchemy import select
+
+    rows = (await db.execute(
+        select(Setting).where(Setting.key == ADVANCED_KEY))).scalars()
+    row = next(iter(rows), None)
+    if row is None:
+        row = Setting(key=ADVANCED_KEY, value=current,
+                      description="Pengaturan lanjutan: interval polling dan otomatisasi")
+        db.add(row)
+    else:
+        row.value = current
+    row.updated_by = user.id
+    await log_activity(db, action="settings.advanced_update", entity_type="setting",
+                       entity_id=ADVANCED_KEY, success=True, user_id=user.id,
+                       after={"changed": sorted(data.keys())})
+    await db.commit()
+    return AdvancedSettingsOut(**current, requires_worker_restart=restart)

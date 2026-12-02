@@ -479,6 +479,9 @@ async def create_and_enqueue_authorize(db: AsyncSession, body: AuthorizeBody, us
     await db.commit()
     return job.id
 
+DELETE_REASONS = {"pelanggan_berhenti", "perangkat_rusak", "pindah_layanan", "duplikat", "other"}
+
+
 async def _validate_job_payload(db: AsyncSession, onu: Onu, job_type: str,
                                 payload: dict | None) -> None:
     """Validasi di sisi API supaya kesalahan input ketahuan sebelum jadi job gagal."""
@@ -506,6 +509,14 @@ async def _validate_job_payload(db: AsyncSession, onu: Onu, job_type: str,
                     f"Speed profile {pid} belum di-push ke OLT (tidak ada device_profile_id)")
         if not payload.get("download_speed_profile_id") and not payload.get("upload_speed_profile_id"):
             raise ValidationAppError("Pilih minimal satu profile (download/upload)")
+    elif job_type == "delete_onu":
+        # Alasan hapus (prototipe 2026-12-02): opsional, tetapi "other"
+        # wajib membawa rincian supaya catatan hapus tidak kosong makna.
+        reason = payload.get("reason")
+        if reason is not None and reason not in DELETE_REASONS:
+            raise ValidationAppError("Alasan hapus tidak dikenal")
+        if reason == "other" and not str(payload.get("details") or "").strip():
+            raise ValidationAppError("Alasan Other wajib diisi rinciannya")
     elif job_type == "set_onu_vlan":
         if payload.get("vlan_id") is None:
             raise ValidationAppError("set_onu_vlan butuh vlan_id")
@@ -767,6 +778,13 @@ async def delete_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
                                   raw_output=result.raw_output,
                                   message="Sudah tidak ada di perangkat (idempoten)")
     await _record(db, job, onu, "onu.delete", result)
+    reason = job.payload.get("reason")
+    if reason:
+        await log_activity(db, action="onu.delete_reason", entity_type="onu",
+                           entity_id=str(onu.id), success=True, user_id=job.created_by,
+                           job_id=job.id, olt_id=onu.olt_id, onu_id=onu.id,
+                           after={"reason": reason,
+                                  "details": job.payload.get("details")})
     onu.deleted_at = datetime.now(UTC)
     return _result(result)
 
