@@ -89,7 +89,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
     // Drawer edit Splitter memakai ModalShell `wide` (760px, sama seperti
     // EthPortModal) supaya tabel ONU terpasang muat; drawer lain tetap 600px.
     <ModalShell
-      title={edit ? `Edit ${edit.name}` : "Tambah splitter"}
+      title={edit ? `Ubah ${edit.name}` : "Tambah splitter"}
       onClose={onClose}
       dirty={formState.isDirty}
       onSubmit={handleSubmit((f) => save.mutate(f))}

@@ -3,7 +3,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Confirm, Field, filterInput, input } from "../../components/crud";
-import { ErrorState, PageTitle, Skeleton, fmtDateTime, nf, ponLabel } from "../../components/data";
+import { ChartSkeleton, ErrorState, PageTitle, Skeleton, fmtDateTime, nf, ponLabel } from "../../components/data";
 import { axisTick, niceTop } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
 import { KpiCard } from "../../components/ui/KpiCard";
@@ -63,14 +63,24 @@ type Series = { label: string; line: string; dot: string; swatch: string; points
  *  waktu nyata (awal dan akhir rentang). Garis putus di nilai kosong dan
  *  di celah sampel yang panjang, tidak pernah digambar sebagai nol.
  *  Skala rapi memakai niceTop/axisTick bersama Detail ONU. */
-function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTick, emptyText, dropT }: {
+function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTick, emptyText, dropT, loading = false }: {
   series: Series[]; unit: string; lo: number; hi: number; gapMs: number;
   height?: string; fmtY?: (v: number) => string; emptyText: string;
   /** Cap waktu putus terakhir: garis penanda bertanggal (prototipe 16-17). */
   dropT?: number | null;
+  /** Sampel masih dimuat: skeleton berbentuk grafik, bukan teks polos. */
+  loading?: boolean;
 }) {
   const all = series.flatMap((s) => s.points.filter((p) => p.v !== null));
   if (all.length < 2) {
+    if (loading) {
+      return (
+        <div>
+          <span className="sr-only">Memuat grafik</span>
+          <ChartSkeleton />
+        </div>
+      );
+    }
     return <p className="py-8 text-center text-sm text-muted">{emptyText}</p>;
   }
   const times = series.flatMap((s) => s.points.map((p) => p.t)).filter(Number.isFinite);
@@ -246,7 +256,8 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
     up: (oltTraffic.data?.points ?? []).map((p) => ({ t: Date.parse(p.sampled_at), v: p.upload_bps === null ? null : p.upload_bps / 1e6 })),
   }), [oltTraffic.data]);
   const aggSignal = useMemo(
-    () => (oltSignal.data?.points ?? []).map((p) => ({ t: Date.parse(p.sampled_at), v: p.rx_dbm })),
+    // Rx sah hanya negatif; rata-rata >= 0 dari backend lama jadi celah.
+    () => (oltSignal.data?.points ?? []).map((p) => ({ t: Date.parse(p.sampled_at), v: p.rx_dbm !== null && p.rx_dbm < 0 ? p.rx_dbm : null })),
     [oltSignal.data],
   );
   const trafficPeak = Math.max(0, ...aggTraffic.down.map((p) => p.v ?? 0), ...aggTraffic.up.map((p) => p.v ?? 0));
@@ -292,7 +303,8 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 <h3 className="mb-2 text-sm font-semibold text-ink">Trafik OLT {d.name}</h3>
                 <LineChart
                   unit="Mbps" lo={0} hi={niceTop(trafficPeak)} gapMs={TRAFFIC_BUCKET_MS * 3}
-                  emptyText={historiesPending ? "Memuat sampel trafik ..." : "Belum ada sampel trafik. Tunggu poll berikutnya."}
+                  loading={historiesPending}
+                  emptyText="Belum ada sampel trafik. Tunggu poll berikutnya."
                   series={[
                     { label: "Download", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggTraffic.down },
                     { label: "Upload", line: "text-ink", dot: "fill-ink", swatch: "bg-ink", points: aggTraffic.up },
@@ -304,7 +316,8 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 <LineChart
                   unit="dBm" lo={signalLo} hi={signalHi} gapMs={SIGNAL_BUCKET_MS * 3}
                   fmtY={(v) => v.toFixed(1)}
-                  emptyText={historiesPending ? "Memuat sampel sinyal ..." : "Belum ada sampel Rx. Tunggu poll berikutnya."}
+                  loading={historiesPending}
+                  emptyText="Belum ada sampel Rx. Tunggu poll berikutnya."
                   series={[
                     { label: "Rata-rata ONU Rx", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggSignal },
                   ]}
@@ -349,7 +362,8 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                       </div>
                       <LineChart
                         unit="Mbps" lo={0} hi={niceTop(peak)} gapMs={15 * 60 * 1000} height="h-28"
-                        emptyText={traffic[i]?.isPending ? "Memuat ..." : "Belum ada sampel trafik."}
+                        loading={traffic[i]?.isPending ?? false}
+                        emptyText="Belum ada sampel trafik."
                         series={trafficSeries(pts)} dropT={dropT}
                       />
                       {dropped && (
@@ -357,8 +371,8 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                           {DROP_LABEL[o.status] ?? o.status} {dropWhen(o.last_down_at as string)} · trafik kini 0 Mbps
                         </p>
                       )}
-                      <p className="mt-2 flex items-center justify-between gap-2 font-mono-num text-xs text-muted">
-                        <span>Rx {o.rx_power_dbm === null ? "—" : `${o.rx_power_dbm.toFixed(1).replace(".", ",")} dBm`}</span>
+                      <p className="mt-2 flex items-center justify-between gap-2 text-xs text-muted">
+                        <span className="font-mono-num">Rx {o.rx_power_dbm === null ? "—" : `${o.rx_power_dbm.toFixed(1).replace(".", ",")} dBm`}</span>
                         <Link to={`/onu/${o.id}`} className={`${buttonClass("quiet", "sm")} min-h-10`}>Buka Detail ONU</Link>
                       </p>
                     </article>

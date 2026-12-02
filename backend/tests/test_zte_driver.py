@@ -139,7 +139,9 @@ def test_real_transcripts_have_varying_onu_type(fixture, onu_type):
 def test_decode_onu_rx_dbm_handles_signed_16bit_and_sentinel():
     assert _decode_onu_rx_dbm(2147483647) is None  # SNMP "not available"
     assert _decode_onu_rx_dbm(65536 - 1292) == pytest.approx(-32.58)  # raw 64244 -> -1292 raw units
-    assert _decode_onu_rx_dbm(15000) == pytest.approx(0.0)  # (15000*0.002)-30 = 0
+    # (15000*0.002)-30 = 0: Rx nyata selalu negatif, 0 dBm artefak belum terukur.
+    assert _decode_onu_rx_dbm(15000) is None
+    assert _decode_onu_rx_dbm(14750) == pytest.approx(-0.5)  # kelewat kuat tapi negatif: sah
     assert _decode_onu_rx_dbm("not-a-number") is None
     # Sentinel ONU mati: semua 32 ONU phase los/dyingGasp di WNG raw 65535. Dulu lolos
     # sebagai -30.02 dBm (konversi signed -> -1) dan tampil seperti Rx sah.

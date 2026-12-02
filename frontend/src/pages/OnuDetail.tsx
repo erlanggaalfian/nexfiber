@@ -140,7 +140,10 @@ function useLiveSample(serial: string, enabled: boolean, paused: boolean) {
         if (!alive) return;
         setError(null);
         const t = Date.parse(s.sampled_at) || Date.now();
-        setRxPoints((p) => [...p, { t, rx: s.rx_power_dbm, oltRx: s.olt_rx_power_dbm }].slice(-TRAFFIC_KEEP));
+        // Rx sah hanya negatif; artefak >= 0 jadi celah (backend sudah
+        // menjaganya, ini menutup sampel dari versi backend lama).
+        const sah = (v: number | null) => (v !== null && v < 0 ? v : null);
+        setRxPoints((p) => [...p, { t, rx: sah(s.rx_power_dbm), oltRx: sah(s.olt_rx_power_dbm) }].slice(-TRAFFIC_KEEP));
         const down = s.download_bps;
         const up = s.upload_bps;
         if (down !== null && up !== null) {
@@ -220,7 +223,7 @@ function PrimaryVlanModal({ serial, oltId, currentVlanId, onClose, onDone }: {
                 value={selected} onChange={(e) => setSelected(e.target.value)}>
           <option value="">Pilih VLAN ...</option>
           {rows.map((v) => (
-            <option key={v.id} value={v.id}>VLAN {v.vlan_id}{v.name ? ` — ${v.name}` : ""}</option>
+            <option key={v.id} value={v.id}>VLAN {v.vlan_id}{v.name ? ` · ${v.name}` : ""}</option>
           ))}
         </select>
       </Field>

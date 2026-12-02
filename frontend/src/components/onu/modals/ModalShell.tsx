@@ -393,7 +393,7 @@ export function ModalShell({
       {children}
       {unsupported && (
         <p className="mt-2 text-xs text-warn" role="status">
-          Belum didukung{note ? ` — ${note}` : ""}
+          Belum didukung{note ? `: ${note}` : ""}
         </p>
       )}
       {error && <ModalError>{error}</ModalError>}

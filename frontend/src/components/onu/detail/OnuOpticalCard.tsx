@@ -19,10 +19,17 @@ const RANGE_TITLE: Record<RangeKey, string> = {
   "24h": "24 jam terakhir", "7d": "7 hari terakhir", "30d": "30 hari terakhir",
 };
 
+/** Rx sah hanya negatif (daya terima GPON sesudah rugi splitter selalu
+ *  di bawah 0 dBm). Nilai >= 0 adalah artefak "belum terukur" pada baris
+ *  histori lama: diperlakukan sebagai celah, bukan lonjakan ke 0 dBm.
+ *  Backend sudah menull-kan nilai itu di API; penjaga ini menutup data
+ *  cache lama. Satu definisi untuk statistik dan grafik di berkas ini. */
+const validRx = (v: number | null): v is number => v !== null && v < 0;
+
 /** Ringkasan histori satu garis Rx (ONU atau OLT): terendah / rata-rata / tertinggi
  *  + jumlah bacaan tidak online. Dipanggil sekali per garis, field jadi parameter. */
 function rxStats(points: SignalPoint[], field: "rx_power_dbm" | "olt_rx_power_dbm") {
-  const values = points.map((p) => p[field]).filter((v): v is number => v !== null);
+  const values = points.map((p) => p[field]).filter(validRx);
   const downs = points.filter((p) => p.status !== "online").length;
   if (values.length === 0) return null;
   return {
@@ -81,7 +88,7 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
   // titik tunggal digambar sebagai lingkaran. Pesan kosong hanya untuk 0 bacaan Rx total.
   const series = SERIES.map((s) => ({
     ...s,
-    values: points.map((p) => p[s.field]).filter((v): v is number => v !== null),
+    values: points.map((p) => p[s.field]).filter(validRx),
   }));
   const all = series.flatMap((s) => s.values);
   if (all.length === 0) {
@@ -111,10 +118,10 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
   const y = (v: number) => 100 - ((v - min) / span) * 100;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => max - f * span);
   const range = `${fmtDateTime(points[0].sampled_at)} → ${fmtDateTime(points[points.length - 1].sampled_at)}`;
-  // Titik non-null terakhir (ONU Rx dulu, fallback OLT Rx) untuk baris "Terakhir".
-  const lastRxPoint = [...points].reverse().find((p) => p.rx_power_dbm !== null || p.olt_rx_power_dbm !== null);
+  // Titik sah terakhir (ONU Rx dulu, fallback OLT Rx) untuk baris "Terakhir".
+  const lastRxPoint = [...points].reverse().find((p) => validRx(p.rx_power_dbm) || validRx(p.olt_rx_power_dbm));
   const lastRxValue = lastRxPoint
-    ? (lastRxPoint.rx_power_dbm !== null ? lastRxPoint.rx_power_dbm : lastRxPoint.olt_rx_power_dbm)
+    ? (validRx(lastRxPoint.rx_power_dbm) ? lastRxPoint.rx_power_dbm : lastRxPoint.olt_rx_power_dbm)
     : null;
   return (
     <>
@@ -145,13 +152,13 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
             // titik null dibuang lalu ujungnya disambung, sehingga LOS tidak terlihat.
             // Segmen satu titik digambar sebagai lingkaran (polyline 1 titik tak terlihat).
             if (s.values.length === 1) {
-              const i = points.findIndex((p) => p[s.field] !== null);
+              const i = points.findIndex((p) => validRx(p[s.field]));
               return <circle key={s.label} cx={x(i)} cy={y(s.values[0])} r="1.2" className={s.dot} vectorEffect="non-scaling-stroke" />;
             }
             const segments: string[][] = [];
             let current: string[] = [];
             points.forEach((p, i) => {
-              if (p[s.field] === null) { if (current.length) segments.push(current); current = []; }
+              if (!validRx(p[s.field])) { if (current.length) segments.push(current); current = []; }
               else current.push(`${x(i)},${y(p[s.field] as number)}`);
             });
             if (current.length) segments.push(current);

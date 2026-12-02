@@ -122,7 +122,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
 
   return (
     <Drawer
-      title={edit ? `Edit ${edit.name}` : "Tambah OLT"}
+      title={edit ? `Ubah ${edit.name}` : "Tambah OLT"}
       onClose={onClose}
       dirty={formState.isDirty}
       onSubmit={handleSubmit((f) => {
@@ -355,7 +355,7 @@ export function OltManagement() {
             </p>
             {o.last_error && <p className="mt-1 truncate text-xs text-muted">{o.last_error}</p>}
             <div className="mt-3 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
-              <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Edit</Button>
+              <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Ubah</Button>
               <Button size="sm" variant="quiet" onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>{recheckLabel(o)}</Button>
               <Button size="sm" variant="danger" onClick={() => setRemove(o)}>Hapus</Button>
             </div>
@@ -394,7 +394,7 @@ export function OltManagement() {
             <td className="text-right">
               <div className="flex justify-end gap-2" onClick={(e) => e.stopPropagation()}>
                 <Link to={`/olt/${o.id}`} className={buttonClass("quiet", "sm")}>OLT Detail</Link>
-                <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Edit</Button>
+                <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Ubah</Button>
                 <Button size="sm" variant="quiet" onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>
                   {recheckLabel(o)}
                 </Button>

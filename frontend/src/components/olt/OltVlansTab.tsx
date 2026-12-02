@@ -14,6 +14,17 @@ import { TabHead } from "./TabHead";
 const VLAN_TYPES = ["internet", "management", "voip", "iptv", "other"] as const;
 const TAG_ACTIONS = ["tag", "transparent", "translate"] as const;
 
+/** Label tampil nilai mentah backend (satu sumber untuk tabel, kartu
+ *  mobile, dan pilihan drawer). */
+const TYPE_LABEL: Record<string, string> = {
+  internet: "Internet", management: "Management", voip: "VoIP", iptv: "IPTV", other: "Lainnya",
+};
+const TAG_LABEL: Record<string, string> = {
+  tag: "Tag", transparent: "Transparan", translate: "Translate",
+};
+const typeLabel = (t: string) => TYPE_LABEL[t] ?? t;
+const tagLabel = (t: string) => TAG_LABEL[t] ?? t;
+
 type VlanForm = z.infer<typeof vlanSchema>;
 const vlanNum = (min: number, max: number, label: string) =>
   z.string().refine(
@@ -91,7 +102,7 @@ function VlanDrawer({ oltId, edit, onClose }: { oltId: number; edit: Vlan | null
 
   return (
     <Drawer
-      title={edit ? `Edit VLAN ${edit.vlan_id}` : "Tambah VLAN"}
+      title={edit ? `Ubah VLAN ${edit.vlan_id}` : "Tambah VLAN"}
       onClose={onClose}
       onSubmit={handleSubmit((f) => save.mutate(f))}
       busy={save.isPending || jobId !== null}
@@ -105,12 +116,12 @@ function VlanDrawer({ oltId, edit, onClose }: { oltId: number; edit: Vlan | null
       </Field>
       <Field label="Tipe">
         <select className={input} {...register("type")}>
-          {VLAN_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+          {VLAN_TYPES.map((t) => <option key={t} value={t}>{typeLabel(t)}</option>)}
         </select>
       </Field>
-      <Field label="Tag action">
+      <Field label="Aksi tag">
         <select className={input} {...register("tag_action")}>
-          {TAG_ACTIONS.map((t) => <option key={t} value={t}>{t}</option>)}
+          {TAG_ACTIONS.map((t) => <option key={t} value={t}>{tagLabel(t)}</option>)}
         </select>
       </Field>
       <Field label="GEM port (opsional)" error={formState.errors.gemport?.message}>
@@ -124,7 +135,7 @@ function VlanDrawer({ oltId, edit, onClose }: { oltId: number; edit: Vlan | null
       </Field>
       {edit && (
         <p className="text-xs text-muted">
-          Deskripsi, GEM port, tag action, dan user VLAN hanya tersimpan di database, dan tipe VLAN yang masih dirujuk tidak bisa diubah sebelum rujukannya dilepas.
+          Deskripsi, GEM port, aksi tag, dan user VLAN hanya tersimpan di database, dan tipe VLAN yang masih dirujuk tidak bisa diubah sebelum rujukannya dilepas.
         </p>
       )}
       {!edit && (
@@ -178,7 +189,7 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
     >
       {allPorts.length === 0 ? (
         <p className="text-muted">
-          Daftar port uplink belum tersinkron. Jalankan Refresh di tab Monitoring dulu.
+          Daftar port uplink belum tersinkron. Jalankan Perbarui metrik di tab Monitoring dulu.
         </p>
       ) : (
         allPorts.map((port) => (
@@ -213,6 +224,7 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
 /** Tab VLANs Detail OLT: tabel VLAN + drawer tambah/edit + drawer port uplink. */
 export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts: string[] }) {
   const qc = useQueryClient();
+  const [search, setSearch] = useState("");
   const [edit, setEdit] = useState<Vlan | null>(null);
   const [adding, setAdding] = useState(false);
   const [ports, setPorts] = useState<Vlan | null>(null);
@@ -261,20 +273,43 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
       ? new Error(`Gagal memuat VLAN: ${q.error.message}. Periksa koneksi ke OLT lalu coba lagi.`)
       : null,
   };
+  // Pencarian lokal: daftar VLAN satu OLT bisa puluhan baris; saring
+  // nama/nomor/tipe di klien tanpa panggilan tambahan.
+  const needle = search.trim().toLowerCase();
+  const filtered = needle === "" || !q.data ? q.data : q.data.filter((v) =>
+    v.name.toLowerCase().includes(needle)
+    || String(v.vlan_id).includes(needle)
+    || typeLabel(v.type).toLowerCase().includes(needle));
+  const tableQuery = { ...vlanQuery, data: filtered };
 
   return (
     <>
       <TabHead title="VLAN" action={
         <Button variant="fiber" onClick={() => setAdding(true)}>Tambah VLAN</Button>
       } />
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Cari nama, nomor, atau tipe VLAN"
+          aria-label="Cari VLAN"
+          className={`${input} max-w-sm`}
+        />
+        {q.data && (
+          <p className="text-sm text-muted">
+            {needle === "" ? `${q.data.length} VLAN` : `${filtered?.length ?? 0} dari ${q.data.length} VLAN`}
+          </p>
+        )}
+      </div>
       <TableCard
-        query={vlanQuery}
+        query={tableQuery}
         /* "Nama" dilebur ke kolom VLAN (Tahap 3): nama di atas, nomor VLAN
            mono-num di bawah dalam sel yang sama. */
         columns={[
           { label: "VLAN", className: "w-[18%]" }, { label: "Tipe", className: "w-[14%]" },
           { label: "Tag", className: "w-[16%]" }, { label: "Port uplink", className: "w-[22%]" },
-          { label: "Cakupan", className: "w-[16%]" }, { label: "", className: "w-[14%]" },
+          { label: "Cakupan", className: "w-[16%]" }, { label: "Aksi", className: "w-[14%] text-right" },
         ]}
         card={(v) => (
           <MobileCard key={v.id}>
@@ -282,17 +317,17 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
               <span className="min-w-0 truncate font-medium">{v.name}</span>
               <span className="shrink-0 font-mono-num text-xs text-muted">VLAN {v.vlan_id}</span>
             </div>
-            <p className="mt-1 truncate font-mono-num text-xs text-muted">
-              {v.type} · {v.tag_action} · {v.olt_id === null ? "Global" : "OLT"} · {portCountLabel(v)}
+            <p className="mt-1 truncate text-xs text-muted">
+              {typeLabel(v.type)} · {tagLabel(v.tag_action)} · {v.olt_id === null ? "Global" : "OLT"} · {portCountLabel(v)}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" variant="quiet" disabled={v.olt_id === null} onClick={() => setPorts(v)}>Port</Button>
-              <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Edit</Button>
+              <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Ubah</Button>
               <Button size="sm" variant="quiet" onClick={() => setRemove(v)}>Hapus</Button>
             </div>
           </MobileCard>
         )}
-        empty="Belum ada VLAN untuk OLT ini."
+        empty={needle === "" ? "Belum ada VLAN untuk OLT ini." : "Tidak ada VLAN yang cocok dengan pencarian."}
         loadingText="Memuat VLAN ..."
         row={(v) => (
           <tr key={v.id}>
@@ -302,8 +337,8 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
               <span className="block max-w-56 truncate text-sm font-semibold" title={v.name}>{v.name}</span>
               <span className="block font-mono-num text-xs text-muted">VLAN {v.vlan_id}</span>
             </td>
-            <td>{v.type}</td>
-            <td>{v.tag_action}</td>
+            <td>{typeLabel(v.type)}</td>
+            <td>{tagLabel(v.tag_action)}</td>
             <td className="font-mono-num text-xs">
               {uplinkEntries(v).length === 0 ? "—" : uplinkEntries(v).map(([p, m]) => (
                 <span key={p} className="mr-2 whitespace-nowrap">
@@ -317,7 +352,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
                 <Button size="sm" variant="quiet" disabled={v.olt_id === null}
                         title={v.olt_id === null ? "VLAN global tidak punya port uplink" : undefined}
                         onClick={() => setPorts(v)}>Port</Button>
-                <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Edit</Button>
+                <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Ubah</Button>
                 <Button size="sm" variant="quiet" onClick={() => setRemove(v)}>Hapus</Button>
               </div>
             </td>

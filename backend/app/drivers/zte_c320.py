@@ -182,7 +182,10 @@ def _decode_onu_rx_dbm(value: object) -> float | None:
     if raw >= 32768:
         raw -= 65536
     dbm = round(raw * 0.002 - 30.0, 2)
-    return dbm if -40 <= dbm <= 10 else None
+    # Rx GPON nyata selalu negatif (daya terima sesudah rugi splitter);
+    # hasil >= 0 (mis. raw 15000 -> 0,0) adalah artefak "belum terukur",
+    # bukan pengukuran: tampil sebagai celah, jangan sebagai lonjakan 0 dBm.
+    return dbm if -40 <= dbm < 0 else None
 
 def _decode_olt_rx_dbm(value: object) -> float | None:
     """Tabel 1082.500 melaporkan dBm * 1000 (nilai NEGATIF apa adanya).
@@ -201,7 +204,8 @@ def _decode_olt_rx_dbm(value: object) -> float | None:
     if raw in {2147483647, -80000, 0}:
         return None
     dbm = round(raw / 1000, 2)
-    return dbm if -40 <= dbm <= 10 else None
+    # Sama seperti Rx ONU: daya terima nyata selalu negatif; >= 0 artefak.
+    return dbm if -40 <= dbm < 0 else None
 
 def decode_service_port_vlan(raw: object) -> int | None:
     """Nilai tabel VLAN service-port -> nomor VLAN 1..4094, atau None kalau tak masuk akal.
@@ -1633,6 +1637,15 @@ def _dbm(value: str) -> float | None:
     except ValueError:
         return None
 
+def _rx_dbm(value: str) -> float | None:
+    """Rx dari teks CLI: daya terima GPON nyata selalu negatif.
+
+    CLI mencetak 0.00 saat tidak ada bacaan; nilai >= 0 adalah artefak
+    "belum terukur" (sama seperti decoder SNMP), jadi None. Tx tidak
+    lewat sini karena daya kirim memang positif."""
+    v = _dbm(value)
+    return v if v is not None and v < 0 else None
+
 def _meters(value: str) -> int | None:
     # "1832 m" / "1.83(km)"
     token = value.split("(")[0].split()[0] if value else ""
@@ -1679,11 +1692,11 @@ def _parse_onu_detail_info(output: str) -> OnuLiveDetail:
         elif "online duration" in label or label == "uptime":
             detail.online_duration_s = _duration_seconds(value)
         elif "rx optical power" in label or label == "onu rx power":
-            detail.rx_power_dbm = _dbm(value)
+            detail.rx_power_dbm = _rx_dbm(value)
         elif "tx optical power" in label or label == "onu tx power":
             detail.tx_power_dbm = _dbm(value)
         elif "olt rx" in label:
-            detail.olt_rx_power_dbm = _dbm(value)
+            detail.olt_rx_power_dbm = _rx_dbm(value)
         elif "temperature" in label:
             detail.temperature_c = _dbm(value)
         elif "voltage" in label or "supply voltage" in label:
@@ -1712,20 +1725,20 @@ def _parse_attenuation(output: str, rx: float | None, tx: float | None,
         label, value = pair
         label = label.replace(" ", "").replace("-", "").replace("_", "")
         if "oltrx" in label:
-            olt_rx = olt_rx if olt_rx is not None else _dbm(value)
+            olt_rx = olt_rx if olt_rx is not None else _rx_dbm(value)
         elif "onurx" in label:
-            rx = rx if rx is not None else _dbm(value)
+            rx = rx if rx is not None else _rx_dbm(value)
         elif "onutx" in label or label.endswith("tx"):
             tx = tx if tx is not None else _dbm(value)
     if rx is None or tx is None:
         m = re.search(r"1490nm\s+Tx\s*:\s*(\S+)\s+Rx\s*:\s*([-]?\d+\.?\d*)", output, re.I)
         if m:
             tx = tx if tx is not None else _dbm(m.group(1))
-            rx = rx if rx is not None else _dbm(m.group(2))
+            rx = rx if rx is not None else _rx_dbm(m.group(2))
     if olt_rx is None:
         m = re.search(r"1310nm\s+Rx\s*:\s*([-]?\d+\.?\d*)", output, re.I)
         if m:
-            olt_rx = _dbm(m.group(1))
+            olt_rx = _rx_dbm(m.group(1))
     return rx, tx, olt_rx
 
 def _parse_equip(output: str,

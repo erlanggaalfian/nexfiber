@@ -12,7 +12,7 @@ puluhan juta baris menahan lock tabel dan membuat sampler ikut gagal.
 
 from datetime import UTC, date, datetime, timedelta, timezone
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import case, delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -285,7 +285,11 @@ async def series(db: AsyncSession, user: User, kind: str, range_key: str,
                                    upload_bps=int(u) if u is not None else None)
                   for ts, d, u in await db.execute(stmt)]
     else:
-        stmt = (select(bucket, func.avg(model.rx_power_dbm), func.avg(model.olt_rx_power_dbm))
+        # Rata-rata hanya dari Rx sah (negatif, lihat core.signal.valid_rx_dbm):
+        # artefak >= 0 pada baris lama tidak boleh menarik rata-rata ke atas.
+        stmt = (select(bucket,
+                       func.avg(case((model.rx_power_dbm < 0, model.rx_power_dbm))),
+                       func.avg(case((model.olt_rx_power_dbm < 0, model.olt_rx_power_dbm))))
                 .where(*_range_filter(model, start, end, onu_ids))
                 .group_by(bucket).order_by(bucket))
         points = [GraphSeriesPoint(sampled_at=ts,

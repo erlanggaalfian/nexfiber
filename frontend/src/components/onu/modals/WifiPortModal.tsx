@@ -114,7 +114,7 @@ export function WifiPortModal(
         {current ? (
           <Help>Terakhir ditulis Nexfiber: <span className="font-mono-num">{init.enabled ? "Aktif" : "Nonaktif"} · {modeLabel} · VLAN {init.vlan === "" ? "—" : init.vlan} · SSID {init.ssid === "" ? "—" : init.ssid}</span>. Modal ini menulis ulang konfigurasi port dari nilai di bawah.</Help>
         ) : (
-          <Help>Konfigurasi saat ini belum dibaca dari perangkat — nilai di bawah adalah nilai baru yang akan ditulis, bukan konfigurasi saat ini. Simpan aktif setelah ada perubahan.</Help>
+          <Help>Konfigurasi saat ini belum dibaca dari perangkat. Nilai di bawah adalah nilai baru yang akan ditulis, bukan konfigurasi saat ini. Simpan aktif setelah ada perubahan.</Help>
         )}
       </div>
       <Row label="Status">

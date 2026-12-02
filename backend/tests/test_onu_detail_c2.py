@@ -207,6 +207,17 @@ def test_parse_attenuation_only_fills_missing():
     assert rx2 == -30.0
 
 
+def test_parse_attenuation_zero_rx_is_no_reading():
+    # CLI mencetak 0.00 saat tidak ada bacaan: Rx >= 0 bukan pengukuran,
+    # Tx positif tetap sah.
+    output = "1490nm Tx: 2.50 Rx: 0.00\n1310nm Rx: 0.00\n"
+    rx, tx, olt_rx = _parse_attenuation(output, None, None, None)
+    assert (rx, tx, olt_rx) == (None, 2.50, None)
+    d = _parse_onu_detail_info("Rx Optical Power: 0.00(dbm)\nTx Optical Power: 2.10(dbm)\n")
+    assert d.rx_power_dbm is None
+    assert d.tx_power_dbm == 2.10
+
+
 def test_parse_attenuation_falls_back_to_nm_format():
     # Format alternatif (verifikasi live di OLT nyata) saat label key:value absen.
     output = "1490nm Tx: 2.50 Rx: -21.30\n1310nm Rx: -16.80\n"

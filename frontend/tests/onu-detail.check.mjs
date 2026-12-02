@@ -415,19 +415,19 @@ check("blok Identitas memakai label hasil rename + `None` untuk nilai kosong", (
   assert.ok(page.includes("function fromMasterOrDescription"), "sumber nilai tetap data nyata");
 });
 
-check("panel LIVE hanya dirender saat LIVE aktif, Pps/Avg size '—' tanpa counter paket", () => {
-  const i = page.indexOf('<CardHead title="LIVE traffic"');
+check("panel LIVE hanya dirender saat LIVE aktif, Pps/ukuran rata-rata '—' tanpa counter paket", () => {
+  const i = page.indexOf('<CardHead title="Ringkasan realtime"');
   assert.notEqual(i, -1, "panel LIVE hilang");
   assert.ok(page.slice(i - 400, i).includes("{live && ("), "panel LIVE tanpa penjaga `live`");
   assert.ok(i < page.indexOf('title="Trafik & Histori Sinyal"'), "panel harus sebelum kartu trafik");
-  // Upload = out_octets (keluar dari ONU), download = in_octets — kontrak backend.
-  assert.ok(page.includes('label="Kecepatan upload"') && page.includes("latest?.outMbps"), "Kecepatan upload = out");
-  assert.ok(page.includes('label="D Speed"') && page.includes("latest?.inMbps"), "D Speed = in");
-  // Max = puncak sejak LIVE dinyalakan, dihitung dari titik nyata.
-  assert.ok(page.includes("Math.max(...traffic.points.map((p) => p.outMbps))"), "Max upload");
-  // Pps / Avg size tidak punya sumber data: harus "—" literal, bukan rumus karangan.
+  // Unggah = out_octets (keluar dari ONU), unduh = in_octets: kontrak backend.
+  assert.ok(page.includes('label="Kecepatan unggah"') && page.includes("latest?.outMbps"), "Kecepatan unggah = out");
+  assert.ok(page.includes('label="Kecepatan unduh"') && page.includes("latest?.inMbps"), "Kecepatan unduh = in");
+  // Maks = puncak sejak LIVE dinyalakan, dihitung dari titik nyata.
+  assert.ok(page.includes("Math.max(...traffic.points.map((p) => p.outMbps))"), "Maks unggah");
+  // Pps / ukuran rata-rata tidak punya sumber data: harus "—" literal, bukan rumus karangan.
   assert.ok(page.includes('cell("Pps", "—")'), "Pps harus —");
-  assert.ok(page.includes('cell("Avg size", "—")'), "Avg size harus —");
+  assert.ok(page.includes('cell("Ukuran rata-rata", "—")'), "Ukuran rata-rata harus —");
 });
 
 check("kartu Traffic history menggambar sampel tersimpan, bukan angka karangan", () => {

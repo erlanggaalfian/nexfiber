@@ -21,6 +21,22 @@ function LinkChip({ up }: { up: boolean }) {
   );
 }
 
+/** Label Indonesia nilai mentah perangkat (media/admin/duplex/nego):
+ *  teks perangkat seperti "Admin activate" tidak tampil apa adanya. */
+const mediaLabel = (v: string | null) =>
+  v === null ? "—" : v.toLowerCase().includes("optic") ? "Optik" : v.toLowerCase().includes("electric") ? "Elektrik" : v;
+const adminLabel = (v: string | null) => {
+  if (v === null) return "—";
+  const s = v.toLowerCase();
+  if (s.includes("deactivate") || s.includes("disable")) return "admin nonaktif";
+  if (s.includes("activate") || s.includes("enable")) return "admin aktif";
+  return v;
+};
+const duplexLabel = (v: string | null) =>
+  v === null ? "—" : v.toLowerCase().includes("full") ? "full duplex" : v.toLowerCase().includes("half") ? "half duplex" : v;
+const negoLabel = (v: string | null) =>
+  v === null ? "—" : v.toLowerCase().includes("enable") ? "Aktif" : v.toLowerCase().includes("disable") ? "Nonaktif" : v;
+
 /** Tabel port uplink (tab Interfaces Detail OLT). Dibaca live dari OLT,
  *  jadi query-nya dilempar dari tab, bukan dibuat di sini. */
 export function OltUplinkTable({ query, onEdit }: {
@@ -38,7 +54,7 @@ export function OltUplinkTable({ query, onEdit }: {
         { label: "Mode dan VLAN", className: "w-[16%]" },
         { label: "MTU", className: "w-[8%] text-right" },
         { label: "Auto nego", className: "w-[10%]" },
-        { label: "Speed", className: "w-[10%] text-right" },
+        { label: "Kecepatan", className: "w-[10%] text-right" },
         { label: "Link", className: "w-[10%]" },
         { label: "Aksi", className: "w-[8%] text-right" },
       ]}
@@ -52,17 +68,17 @@ export function OltUplinkTable({ query, onEdit }: {
             <p className="mt-2 text-sm text-muted">Port down, belum ada tautan. Kecepatan dan duplex tidak terbaca.</p>
           ) : (
             <div className="mt-1 grid grid-cols-2 gap-2 text-xs">
-              <p><span className="text-muted">Media</span><br /><span className="font-mono-num">{p.media ?? "—"}</span></p>
+              <p><span className="text-muted">Media</span><br />{mediaLabel(p.media)}</p>
               <p><span className="text-muted">PVID</span><br /><span className="font-mono-num">{p.pvid ?? "—"}</span></p>
-              <p><span className="text-muted">Speed</span><br /><span className="font-mono-num">{p.speed ?? "—"}</span></p>
-              <p><span className="text-muted">Duplex</span><br /><span className="font-mono-num">{p.duplex ?? "—"}</span></p>
-              <p><span className="text-muted">Admin</span><br />{p.admin_status ?? "—"}</p>
-              <p><span className="text-muted">Auto nego</span><br />{p.auto_nego ?? "—"}</p>
+              <p><span className="text-muted">Kecepatan</span><br /><span className="font-mono-num">{p.speed ?? "—"}</span></p>
+              <p><span className="text-muted">Duplex</span><br />{duplexLabel(p.duplex)}</p>
+              <p><span className="text-muted">Admin</span><br />{adminLabel(p.admin_status)}</p>
+              <p><span className="text-muted">Auto nego</span><br />{negoLabel(p.auto_nego)}</p>
               <p><span className="text-muted">Deskripsi</span><br />{p.description ?? "—"}</p>
               <p><span className="text-muted">Mode</span><br />{p.mode ?? "—"}{p.tagged_vlans ? ` · tag ${p.tagged_vlans}` : ""}</p>
             </div>
           )}
-          <Button size="sm" variant="quiet" className="mt-2" onClick={() => onEdit(p)}>Edit</Button>
+          <Button size="sm" variant="quiet" className="mt-2" onClick={() => onEdit(p)}>Ubah</Button>
         </MobileCard>
       )}
       empty="Tidak ada port uplink terbaca di OLT ini."
@@ -73,8 +89,8 @@ export function OltUplinkTable({ query, onEdit }: {
               di atas, media dan admin mono-num muted di bawah. */}
           <td>
             <span className="block font-mono-num text-sm font-semibold">{p.name}</span>
-            <span className="block font-mono-num text-xs text-muted">
-              {p.media ?? "—"}{p.admin_status ? ` · Admin ${p.admin_status}` : ""}
+            <span className="block truncate text-xs text-muted">
+              {mediaLabel(p.media)}{p.admin_status ? ` · ${adminLabel(p.admin_status)}` : ""}
             </span>
           </td>
           <td className="max-w-56 truncate">{p.description ?? "—"}</td>
@@ -84,16 +100,16 @@ export function OltUplinkTable({ query, onEdit }: {
             <span className="block font-mono-num text-xs text-muted">{p.tagged_vlans ? `tag ${p.tagged_vlans}` : ""}</span>
           </td>
           <td className="font-mono-num text-right">{p.mtu ?? "—"}</td>
-          <td>{p.auto_nego ?? "—"}</td>
-          {/* Speed + duplex berpasangan: kecepatan mono di atas, duplex
-              mono muted di bawah. */}
+          <td>{negoLabel(p.auto_nego)}</td>
+          {/* Kecepatan + duplex berpasangan: kecepatan mono di atas,
+              duplex muted di bawah. */}
           <td className="text-right">
             <span className="block font-mono-num">{p.speed ?? "—"}</span>
-            <span className="block font-mono-num text-xs text-muted">{p.duplex ?? "—"}</span>
+            <span className="block text-xs text-muted">{duplexLabel(p.duplex)}</span>
           </td>
           <td><LinkChip up={p.link === "up"} /></td>
           <td className="text-right">
-            <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Edit</Button>
+            <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Ubah</Button>
           </td>
         </tr>
       )}

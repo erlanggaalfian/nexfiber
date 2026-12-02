@@ -12,19 +12,43 @@ function cardFunction(c: OltCard): string | null {
   if (!t) return null;
   if (t.startsWith("PRWH") || t.includes("POWER") || t.includes("PWR")) return "Kartu daya";
   if (t.startsWith("GTGO") || t.startsWith("GTGH") || t.includes("GPON") || t.includes("PON")) return "Kartu layanan GPON";
-  if (t.startsWith("SCXN") || t.includes("CONTROL") || t.includes("MAIN") || t.includes("CTRL")) return "Kartu kontrol";
+  if (t.startsWith("SCXN") || t.startsWith("SMXA") || t.startsWith("SMXB") || t.includes("CONTROL") || t.includes("MAIN") || t.includes("CTRL")) return "Kartu kontrol";
   if (t.startsWith("HUVQ") || t.includes("UPLINK") || t.includes("GEI") || t.includes("XGEI")) return "Kartu uplink";
   return null;
 }
 
 const isStandby = (c: OltCard) => (c.status ?? "").toLowerCase().includes("standby");
 const isOffline = (c: OltCard) => (c.status ?? "").toLowerCase().includes("offline");
+const isInservice = (c: OltCard) => {
+  const s = (c.status ?? "").toLowerCase();
+  return s.includes("inservice") || s.includes("in service") || s === "online" || s === "normal";
+};
 
+/** Status kartu sebagai pill Indonesia seragam (pola chip tautan uplink):
+ *  nilai mentah perangkat seperti "inservice" tidak tampil apa adanya. */
 function StatusCell({ c }: { c: OltCard }) {
+  const pill = "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium";
+  if (isInservice(c)) {
+    return (
+      <span className={`${pill} border-up/20 bg-up/10 text-up`}>
+        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-up" />
+        Aktif
+      </span>
+    );
+  }
   if (isStandby(c)) {
     return (
-      <span className="inline-flex items-center rounded-full border border-subtle bg-subtle px-2 py-0.5 text-xs font-medium text-muted">
+      <span className={`${pill} border-subtle bg-subtle text-muted`}>
+        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-idle" />
         Cadangan
+      </span>
+    );
+  }
+  if (isOffline(c)) {
+    return (
+      <span className={`${pill} border-down/20 bg-down/10 text-down`}>
+        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-down" />
+        Offline
       </span>
     );
   }

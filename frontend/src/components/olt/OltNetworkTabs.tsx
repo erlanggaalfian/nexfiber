@@ -8,8 +8,10 @@ import { useState } from "react";
 import {
   api, type AdvancedSettings, type IpPool, type OltSettings, type RemoteAcl, type VoipProfile,
 } from "../../lib/api";
+import { Globe, PhoneCall, ShieldCheck } from "@phosphor-icons/react";
 import { Confirm, Drawer, Field, MobileCard, input } from "../crud";
-import { Empty, ErrorState, Skeleton, nf } from "../data";
+import { ErrorState, Skeleton, nf } from "../data";
+import { EmptyState } from "../ui/EmptyState";
 import { Button } from "../ui/button";
 import { Card } from "../ui/Card";
 import { useToast } from "../ui/Toast";
@@ -19,8 +21,9 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : "Gagal menyimp
 function TabShell({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
   return (
     <Card>
+      {/* Judul sejajar TabHead tab lain (text-lg), bukan h3 lebih kecil. */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-base font-semibold text-ink">{title}</h3>
+        <h2 className="text-lg font-semibold text-ink">{title}</h2>
         {action}
       </div>
       {children}
@@ -70,12 +73,19 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
     <TabShell title="Pool IP ONU" action={<Button variant="fiber" onClick={() => open(null)}>Tambah pool</Button>}>
       {q.isPending ? <Skeleton rows={3} text="Memuat pool IP ..." />
         : q.isError ? <ErrorState message={`Gagal memuat pool: ${errText(q.error)}`} onRetry={() => q.refetch()} />
-        : q.data.length === 0 ? <Empty>Belum ada pool IP. Pool dipakai pilihan IP statis pada popup WAN dan Mgmt IP.</Empty>
+        : q.data.length === 0 ? (
+          <EmptyState
+            icon={<Globe size={22} aria-hidden />}
+            message="Belum ada pool IP."
+          >
+            <p className="text-sm text-muted">Pool dipakai pilihan IP statis pada popup WAN dan Mgmt IP.</p>
+          </EmptyState>
+        )
         : (
           <>
             <div className="hidden overflow-x-auto md:block">
               <table className="tbl tbl--fixed">
-                <thead><tr><th className="w-[20%]">Nama</th><th className="w-[18%]">Rentang</th><th className="w-[12%]">Jenis</th><th className="w-[14%] text-right">Terpakai</th><th className="w-[10%] text-right">Bebas</th><th className="w-[16%]">IP bebas berikutnya</th><th className="w-[16%]">Aksi</th></tr></thead>
+                <thead><tr><th className="w-[18%]">Nama</th><th className="w-[17%]">Rentang</th><th className="w-[12%]">Jenis</th><th className="w-[13%] text-right">Terpakai</th><th className="w-[9%] text-right">Bebas</th><th className="w-[15%]">IP bebas berikutnya</th><th className="w-[16%]">Aksi</th></tr></thead>
                 <tbody>
                   {q.data.map((p) => (
                     <tr key={p.id}>
@@ -156,26 +166,43 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
       <p className="mb-4 text-sm text-muted">Daftar jaringan yang diizinkan akses remote. Penerapan ke perangkat menunggu verifikasi perintah CLI; daftar ini menjadi acuan pilihan pada popup WAN.</p>
       {q.isPending ? <Skeleton rows={3} text="Memuat ACL ..." />
         : q.isError ? <ErrorState message={`Gagal memuat ACL: ${errText(q.error)}`} onRetry={() => q.refetch()} />
-        : q.data.length === 0 ? <Empty>Belum ada ACL remote.</Empty>
-        : (
-          <div className="overflow-x-auto">
-            <table className="tbl tbl--fixed">
-              <thead><tr><th className="w-[30%]">Nama</th><th className="w-[24%]">Jaringan</th><th className="w-[24%]">Untuk</th><th className="w-[22%]">Aksi</th></tr></thead>
-              <tbody>
-                {q.data.map((a) => (
-                  <tr key={a.id}>
-                    <td className="font-semibold">{a.name}</td>
-                    <td className="font-mono-num">{a.cidr}</td>
-                    <td>{a.purpose === "wan" ? "Akses remote WAN" : "Management"}</td>
-                    <td><div className="flex gap-2">
-                      <Button size="sm" onClick={() => open(a)}>Ubah</Button>
-                      <Button size="sm" variant="danger" onClick={() => setDel(a)}>Hapus</Button>
-                    </div></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        : q.data.length === 0 ? (
+          <EmptyState icon={<ShieldCheck size={22} aria-hidden />} message="Belum ada ACL remote." />
+        ) : (
+          <>
+            <div className="hidden overflow-x-auto md:block">
+              <table className="tbl tbl--fixed">
+                <thead><tr><th className="w-[30%]">Nama</th><th className="w-[24%]">Jaringan</th><th className="w-[24%]">Untuk</th><th className="w-[22%]">Aksi</th></tr></thead>
+                <tbody>
+                  {q.data.map((a) => (
+                    <tr key={a.id}>
+                      <td className="font-semibold">{a.name}</td>
+                      <td className="font-mono-num">{a.cidr}</td>
+                      <td>{a.purpose === "wan" ? "Akses remote WAN" : "Management"}</td>
+                      <td><div className="flex gap-2">
+                        <Button size="sm" onClick={() => open(a)}>Ubah</Button>
+                        <Button size="sm" variant="danger" onClick={() => setDel(a)}>Hapus</Button>
+                      </div></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex flex-col gap-4 md:hidden">
+              {q.data.map((a) => (
+                <MobileCard key={a.id}>
+                  <p className="font-semibold">{a.name}</p>
+                  <p className="font-mono-num text-sm text-muted">{a.cidr}</p>
+                  <p className="mt-2 text-sm">{a.purpose === "wan" ? "Akses remote WAN" : "Management"}</p>
+                  {a.note && <p className="mt-1 text-sm text-muted">{a.note}</p>}
+                  <div className="mt-3 flex gap-2">
+                    <Button size="sm" onClick={() => open(a)}>Ubah</Button>
+                    <Button size="sm" variant="danger" onClick={() => setDel(a)}>Hapus</Button>
+                  </div>
+                </MobileCard>
+              ))}
+            </div>
+          </>
         )}
       {(adding || edit) && (
         <Drawer title={edit ? "Ubah ACL" : "Tambah ACL"} onClose={() => { setEdit(null); setAdding(false); }}
@@ -226,26 +253,42 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
       <p className="mb-4 text-sm text-muted">Master server SIP untuk layanan suara. Pengaktifan VoIP per ONU tetap lewat aksi VoIP di Detail ONU.</p>
       {q.isPending ? <Skeleton rows={3} text="Memuat profil VoIP ..." />
         : q.isError ? <ErrorState message={`Gagal memuat profil: ${errText(q.error)}`} onRetry={() => q.refetch()} />
-        : q.data.length === 0 ? <Empty>Belum ada profil VoIP.</Empty>
-        : (
-          <div className="overflow-x-auto">
-            <table className="tbl tbl--fixed">
-              <thead><tr><th className="w-[30%]">Nama</th><th className="w-[26%]">Server SIP</th><th className="w-[22%]">Codec</th><th className="w-[22%]">Aksi</th></tr></thead>
-              <tbody>
-                {q.data.map((v) => (
-                  <tr key={v.id}>
-                    <td className="font-semibold">{v.name}{v.is_default ? " · bawaan" : ""}</td>
-                    <td className="font-mono-num">{v.sip_server}:{v.sip_port}</td>
-                    <td>{v.codecs.join(", ")}</td>
-                    <td><div className="flex gap-2">
-                      <Button size="sm" onClick={() => open(v)}>Ubah</Button>
-                      <Button size="sm" variant="danger" onClick={() => setDel(v)}>Hapus</Button>
-                    </div></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        : q.data.length === 0 ? (
+          <EmptyState icon={<PhoneCall size={22} aria-hidden />} message="Belum ada profil VoIP." />
+        ) : (
+          <>
+            <div className="hidden overflow-x-auto md:block">
+              <table className="tbl tbl--fixed">
+                <thead><tr><th className="w-[30%]">Nama</th><th className="w-[26%]">Server SIP</th><th className="w-[22%]">Codec</th><th className="w-[22%]">Aksi</th></tr></thead>
+                <tbody>
+                  {q.data.map((v) => (
+                    <tr key={v.id}>
+                      <td className="font-semibold">{v.name}{v.is_default ? " · bawaan" : ""}</td>
+                      <td className="font-mono-num">{v.sip_server}:{v.sip_port}</td>
+                      <td>{v.codecs.join(", ")}</td>
+                      <td><div className="flex gap-2">
+                        <Button size="sm" onClick={() => open(v)}>Ubah</Button>
+                        <Button size="sm" variant="danger" onClick={() => setDel(v)}>Hapus</Button>
+                      </div></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex flex-col gap-4 md:hidden">
+              {q.data.map((v) => (
+                <MobileCard key={v.id}>
+                  <p className="font-semibold">{v.name}{v.is_default ? " · bawaan" : ""}</p>
+                  <p className="font-mono-num text-sm text-muted">{v.sip_server}:{v.sip_port}</p>
+                  <p className="mt-2 text-sm">Codec {v.codecs.join(", ")}</p>
+                  <div className="mt-3 flex gap-2">
+                    <Button size="sm" onClick={() => open(v)}>Ubah</Button>
+                    <Button size="sm" variant="danger" onClick={() => setDel(v)}>Hapus</Button>
+                  </div>
+                </MobileCard>
+              ))}
+            </div>
+          </>
         )}
       {(adding || edit) && (
         <Drawer title={edit ? "Ubah profil VoIP" : "Tambah profil VoIP"} onClose={() => { setEdit(null); setAdding(false); }}

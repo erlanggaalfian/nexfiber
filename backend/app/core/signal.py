@@ -22,6 +22,14 @@ CRITICAL_DBM = -28.0
 BUCKETS = ("good", "fair", "weak", "critical", "los")
 
 
+def valid_rx_dbm(dbm: float | None) -> float | None:
+    """Rx sah hanya nilai negatif: daya terima GPON sesudah rugi splitter
+    selalu di bawah 0 dBm. Nilai >= 0 adalah artefak "belum terukur"
+    (SNMP raw glitch / CLI mencetak 0.00), bukan pengukuran, jadi
+    diperlakukan sebagai tanpa bacaan di histori dan agregat."""
+    return dbm if dbm is not None and dbm < 0 else None
+
+
 def rx_bucket(dbm: float | None) -> str:
     if dbm is None:
         return "los"

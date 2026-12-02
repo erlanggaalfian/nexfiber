@@ -607,7 +607,7 @@ export function Dashboard() {
       <div className="tracking-display">
         <PageTitle title="Dashboard" meta={<><span className="block sm:inline">Diperbarui <span className="font-mono-num">{updatedLabel}</span></span><span className="hidden sm:inline"> · </span><span className="block sm:inline">Poll OLT terakhir <span className="font-mono-num">{pollLabel}</span></span></>}>
           <Button variant="fiber" onClick={() => q.refetch()} disabled={q.isFetching}>
-            <ArrowClockwise size={16} /> Refresh
+            <ArrowClockwise size={16} /> Perbarui
           </Button>
         </PageTitle>
       </div>

@@ -232,7 +232,9 @@ export function OnuActionModals(
           icon={ACTION_ICON["location"]}
           current={{
             zone_id: onu.zone_id, splitter_id: onu.splitter_id, splitter_port: onu.splitter_port,
-            customer_name: onu.customer_name,
+            // Nama tampil di info adalah customer_name ?? name (nama dari
+            // OLT); formulir harus menunjukkan nama yang sama, bukan kosong.
+            customer_name: onu.customer_name ?? onu.name,
             address: onu.address, contact: onu.contact,
             latitude: onu.latitude, longitude: onu.longitude,
           }}

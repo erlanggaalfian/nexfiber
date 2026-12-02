@@ -6,7 +6,7 @@ import { CaretDown, X } from "@phosphor-icons/react";
 import { Popover } from "radix-ui";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
-import { DONE, useJob } from "../lib/jobs";
+import { DONE, jobStatusLabel, useJob } from "../lib/jobs";
 import { ConfirmShell, DrawerShell } from "./onu/modals/ModalShell";
 import { Bar, Empty, ErrorState, Skeleton } from "./data";
 import { Button } from "./ui/button";
@@ -78,8 +78,8 @@ export function JobTrace({ jobId }: { jobId: number | null }) {
        latar sunken; status gagal tetap terbaca lewat teks text-down. */
     <div className="mt-3 rounded-sm bg-sunken px-3 py-2 text-xs">
       <p className={failed ? "text-down" : "text-muted"}>
-        Job #{jobId}: {job?.status ?? "menunggu"}
-        {job?.error_message ? ` — ${job.error_message}` : ""}
+        Job #{jobId}: {jobStatusLabel(job?.status)}
+        {job?.error_message ? `: ${job.error_message}` : ""}
       </p>
       {trace ? (
         <details className="mt-1">

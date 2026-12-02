@@ -61,7 +61,7 @@ function OnuTypeDrawer({ edit, onClose }: { edit: OnuType | null; onClose: () =>
 
   return (
     <Drawer
-      title={edit ? `Edit ${edit.name}` : "Tambah tipe ONU"}
+      title={edit ? `Ubah ${edit.name}` : "Tambah tipe ONU"}
       onClose={onClose}
       dirty={formState.isDirty}
       onSubmit={handleSubmit((f) => save.mutate(f))}
@@ -183,7 +183,7 @@ export function OnuTypes() {
             <p className="mt-0.5 text-xs text-muted">{label(CAPABILITIES, t.capability)}</p>
             {canWrite && (
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Edit</Button>
+                <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Ubah</Button>
                 <Button size="sm" variant="danger" onClick={() => setDel(t)}>Hapus</Button>
               </div>
             )}
@@ -213,7 +213,7 @@ export function OnuTypes() {
             <td className="text-right">
               {canWrite ? (
                 <div className="flex justify-end gap-2">
-                  <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Edit</Button>
+                  <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Ubah</Button>
                   <Button size="sm" variant="danger" onClick={() => setDel(t)}>Hapus</Button>
                 </div>
               ) : "—"}

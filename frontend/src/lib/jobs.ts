@@ -4,6 +4,21 @@ import { api, getToken, type Job } from "./api";
 
 export const DONE = new Set(["success", "failed", "cancelled"]);
 
+/** Label Indonesia status job (satu sumber untuk JobTrace dan popup
+ *  diagnostik; nilai mentah backend tidak tampil ke operator). */
+const JOB_STATUS_LABEL: Record<string, string> = {
+  pending: "mengantre",
+  running: "berjalan",
+  success: "selesai",
+  failed: "gagal",
+  cancelled: "dibatalkan",
+};
+
+export function jobStatusLabel(status: string | null | undefined): string {
+  if (!status) return "menunggu";
+  return JOB_STATUS_LABEL[status] ?? status;
+}
+
 function invalidateFor(qc: QueryClient, job: Job) {
   qc.setQueryData(["jobs", job.id], job);
   if (!DONE.has(job.status)) return;

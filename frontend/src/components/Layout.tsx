@@ -10,9 +10,8 @@ import { useJobStream } from "../lib/jobs";
 import { HEADER, TABS, pageTitle, settingsFor } from "../lib/nav";
 import { CaretRight, ClockCounterClockwise, Key } from "@phosphor-icons/react";
 import { THEMES, useTheme, type Theme } from "../lib/theme";
-import { fmtTime } from "./data";
+import { fmtTime, ponLabel, statusDot, statusLabel } from "./data";
 import { ToastProvider } from "./ui/Toast";
-import { ponLabel } from "./data";
 
 const ROLE_LABEL = { superadmin: "Superadmin", admin: "Admin", user: "User" };
 const overlay = "z-50 rounded-md border border-subtle bg-surface p-1 shadow-overlay";
@@ -210,7 +209,7 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
   );
 }
 
-type SearchHit = { key: string; kind: "onu" | "olt"; title: string; sub: string; to: string };
+type SearchHit = { key: string; kind: "onu" | "olt"; title: string; sub: string; to: string; status: string };
 
 /** AUDIT §4.1: pemicu Quick Search ringan. Desktop: tombol mirip input
  *  di klaster kanan top bar (sejajar pill status, tema, avatar), tinggi
@@ -299,8 +298,9 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
         key: `onu-${o.id}`,
         kind: "onu",
         title: o.serial_number,
-        sub: `${o.customer_name ?? o.name ?? "Tanpa nama"} · ${o.olt_name} ${ponLabel(o.slot, o.port, o.onu_index)}`,
+        sub: `${o.customer_name ?? o.name ?? "Tanpa nama"} · ${statusLabel(o.status)} · ${o.olt_name} ${ponLabel(o.slot, o.port, o.onu_index)}`,
         to: `/onu/${o.id}`,
+        status: o.status,
       });
     }
     for (const o of olts.data ?? []) {
@@ -308,8 +308,9 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
         key: `olt-${o.id}`,
         kind: "olt",
         title: o.name,
-        sub: `${o.host} · ${o.onu_online}/${o.onu_count} ONU online`,
+        sub: `${o.host} · ${statusLabel(o.status)} · ${o.onu_online}/${o.onu_count} ONU online`,
         to: `/olt/${o.id}`,
+        status: o.status,
       });
     }
     return out;
@@ -351,8 +352,11 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
         onMouseEnter={() => setActive(index)}
         className={`block w-full rounded-sm px-3 py-2 text-left transition-colors duration-[var(--motion-hover)] motion-reduce:transition-none ${index === active ? "bg-subtle" : ""}`}
       >
-        <span className={`block truncate text-sm font-semibold ${hit.kind === "onu" ? "font-mono-num" : ""}`}>{hit.title}</span>
-        <span className="block truncate text-xs text-secondary">{hit.sub}</span>
+        <span className="flex items-center gap-2">
+          <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(hit.status)}`} />
+          <span className={`truncate text-sm font-semibold ${hit.kind === "onu" ? "font-mono-num" : ""}`}>{hit.title}</span>
+        </span>
+        <span className="mt-0.5 block truncate pl-3.5 text-xs text-secondary">{hit.sub}</span>
       </button>
     </li>
   );
@@ -678,7 +682,7 @@ export function Layout() {
       {disconnected && (
         <p className="flex items-center justify-center gap-1.5 border-l-2 border-warn bg-sunken px-4 py-2 text-center text-xs text-warn" role="status">
           <Warning size={14} aria-hidden className="shrink-0" />
-          <span>Koneksi update job terputus — pembaruan job mungkin tertunda sampai koneksi pulih.</span>
+          <span>Koneksi update job terputus. Pembaruan job mungkin tertunda sampai koneksi pulih.</span>
         </p>
       )}
       <DesktopHeader pending={pending} disconnected={disconnected} onSearchOpen={() => setSearchOpen(true)} />

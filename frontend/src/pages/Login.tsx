@@ -121,9 +121,9 @@ export function Login() {
       <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">Masuk</h1>
       <p className="mb-5 text-sm text-muted">Kelola OLT dan ONU dari satu tempat.</p>
       <Field label="Nama pengguna" name="username" autoFocus={shouldAutoFocus()} autoComplete="username"
-             placeholder="contoh: operator1" hint="Nama pengguna akun Nexfiber Anda." />
+             placeholder="contoh: operator1" />
       <PasswordField label="Password" value={password} onChange={setPassword}
-                     autoComplete="current-password" hint="Kata sandi akun Anda. Gunakan tombol mata untuk melihatnya." />
+                     autoComplete="current-password" hint="Kata sandi akun Anda." />
       {error && <p className="mb-3 text-down" role="alert">{error}</p>}
       <Button type="submit" variant="fiber" className="w-full justify-center" disabled={busy} busy={busy}>
         {busy ? "Masuk ..." : "Masuk"}

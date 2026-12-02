@@ -17,14 +17,16 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** DESIGN 11.1 tab 5: Settings (per role) + Akun. */
+/** DESIGN 11.1 tab 5: Settings (per role) + Akun. Lebar dibatasi supaya
+ *  daftar menu tidak membentang penuh di desktop; di mobile tetap
+ *  selebar layar. */
 export function Lainnya() {
   const { me, logout } = useAuth();
   const [theme, setTheme] = useTheme();
   return (
-    <>
+    <div className="mx-auto w-full max-w-3xl">
       <PageTitle title="Pengaturan" />
-      <Group title="Pengaturan">
+      <Group title="Sistem">
         {settingsFor(me.role).map((i) => {
           const Ic = i.icon;
           return (
@@ -42,10 +44,10 @@ export function Lainnya() {
           );
         })}
       </Group>
-      <Group title="Lainnya">
+      <Group title="Aktivitas">
         <li>
           <Link to="/logs" className={`${row} hover:bg-subtle`}>
-            <ClockCounterClockwise size={20} /> <span className="flex-1">Logs</span> <CaretRight size={16} className="text-faint" />
+            <ClockCounterClockwise size={20} /> <span className="flex-1">Log</span> <CaretRight size={16} className="text-faint" />
           </Link>
         </li>
       </Group>
@@ -68,10 +70,10 @@ export function Lainnya() {
         </li>
         <li>
           <button onClick={logout} className={`${row} w-full text-down hover:bg-subtle`}>
-            <SignOut size={20} /> Logout
+            <SignOut size={20} /> Keluar
           </button>
         </li>
       </Group>
-    </>
+    </div>
   );
 }

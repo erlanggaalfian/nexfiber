@@ -55,7 +55,7 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
             </p>
             {isManager && (
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Edit</Button>
+                <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Ubah</Button>
                 <Button size="sm" variant="danger" onClick={() => onDelete(p)}>Hapus</Button>
               </div>
             )}
@@ -72,7 +72,7 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
             <td className="text-right">
               {isManager ? (
                 <div className="flex justify-end gap-2">
-                  <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Edit</Button>
+                  <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Ubah</Button>
                   <Button size="sm" variant="danger" onClick={() => onDelete(p)}>Hapus</Button>
                 </div>
               ) : "—"}

@@ -70,7 +70,7 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
   });
   return (
     <Drawer
-      title={edit ? `Edit ${edit.name}` : "Tambah preset"}
+      title={edit ? `Ubah ${edit.name}` : "Tambah preset"}
       onClose={onClose}
       dirty={formState.isDirty}
       onSubmit={handleSubmit((f) => save.mutate(f))}

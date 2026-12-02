@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useArrowNav } from "../../lib/arrowNav";
 
 /** Tab pill bersama (arah prototipe 2026-12-02): tab aktif terisi cobalt,
@@ -15,29 +16,54 @@ export function PillTabs<T extends string>({
   label: string;
 }) {
   const itemProps = useArrowNav(tabs.map((t) => t.value), value, onChange);
+  const listRef = useRef<HTMLDivElement>(null);
+  const activeRef = useRef<HTMLButtonElement>(null);
+  // Tab aktif harus selalu terlihat: deep-link ?tab= dan perpindahan
+  // keyboard bisa menaruh pill aktif di luar layar mobile. Gulir hanya
+  // wadahnya (bukan halaman) dan hanya bila pill belum utuh terlihat.
+  useEffect(() => {
+    const list = listRef.current;
+    const btn = activeRef.current;
+    if (!list || !btn) return;
+    const left = btn.offsetLeft;
+    const right = left + btn.offsetWidth;
+    if (left < list.scrollLeft || right > list.scrollLeft + list.clientWidth) {
+      list.scrollTo({ left: left - (list.clientWidth - btn.offsetWidth) / 2, behavior: "smooth" });
+    }
+  }, [value]);
   return (
     <div
+      ref={listRef}
       role="tablist"
       aria-label={label}
       className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
-      {tabs.map((t) => (
-        <button
-          key={t.value}
-          type="button"
-          role="tab"
-          aria-selected={value === t.value}
-          {...itemProps(t.value)}
-          onClick={() => onChange(t.value)}
-          className={`min-h-11 shrink-0 rounded-full border px-4 text-sm whitespace-nowrap transition-colors duration-150 ease-out motion-reduce:transition-none ${
-            value === t.value
-              ? "border-brand bg-brand font-semibold text-on-fiber"
-              : "border-subtle bg-surface font-medium text-muted hover:border-strong hover:text-ink"
-          }`}
-        >
-          {t.label}
-        </button>
-      ))}
+      {tabs.map((t) => {
+        const nav = itemProps(t.value);
+        return (
+          <button
+            key={t.value}
+            // Ref digabung: navigasi panah dan penanda pill aktif.
+            ref={(el) => {
+              nav.ref(el);
+              if (value === t.value) activeRef.current = el;
+            }}
+            type="button"
+            role="tab"
+            aria-selected={value === t.value}
+            tabIndex={nav.tabIndex}
+            onKeyDown={nav.onKeyDown}
+            onClick={() => onChange(t.value)}
+            className={`min-h-11 shrink-0 rounded-full border px-4 text-sm whitespace-nowrap transition-colors duration-150 ease-out motion-reduce:transition-none ${
+              value === t.value
+                ? "border-brand bg-brand font-semibold text-on-fiber"
+                : "border-subtle bg-surface font-medium text-muted hover:border-strong hover:text-ink"
+            }`}
+          >
+            {t.label}
+          </button>
+        );
+      })}
     </div>
   );
 }

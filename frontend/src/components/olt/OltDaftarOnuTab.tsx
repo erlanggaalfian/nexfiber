@@ -119,8 +119,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
       />
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-muted">
-          Menampilkan {from}–{to} dari {total} ONU
-          {total > 200 ? " — daftar ini dipaginasi, halaman lain bisa dibuka." : ""}
+          Menampilkan {from} sampai {to} dari {total} ONU.
         </p>
         <Pagination page={page} pages={pages} onPage={(p) => setPage(p)} />
       </div>

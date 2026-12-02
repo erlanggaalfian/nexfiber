@@ -16,8 +16,8 @@ import { Button } from "./ui/button";
 const ONU_STATUS: Record<string, [label: string, icon: Icon, color: string]> = {
   online: ["Online", Globe, "text-up"],
   offline: ["Offline", GlobeX, "text-offline"],
-  los: ["LOS — kabel/serat putus", LinkBreak, "text-down"],
-  dying_gasp: ["Dying Gasp — listrik pelanggan mati", Plug, "text-down"],
+  los: ["LOS · kabel/serat putus", LinkBreak, "text-down"],
+  dying_gasp: ["Dying Gasp · listrik pelanggan mati", Plug, "text-down"],
   power_off: ["Mati listrik", Power, "text-down"],
   disabled: ["Dinonaktifkan operator", Prohibit, "text-idle"],
   unknown: ["Belum diketahui", Question, "text-idle"],
@@ -31,10 +31,29 @@ export function statusTone(status: string): string {
   return ONU_STATUS[status]?.[2] ?? "text-idle";
 }
 
+/** Label teks kanonik satu status (Quick Search): dari peta yang sama
+ *  dengan badge, bukan salinan label kedua. */
+export function statusLabel(status: string): string {
+  return ONU_STATUS[status]?.[0] ?? "Belum diketahui";
+}
+
 /** Kelas aksen tepi kiri kartu mobile per nada status (desain ulang kartu
  *  2026-12-01): garis 3px berwarna status supaya daftar bisa dipindai
  *  sekilas tanpa membaca badge. Satu pemetaan di sini, dipakai kartu
  *  Configured dan Daftar ONU. */
+/** Kelas titik status 6px per nada (Quick Search): satu pemetaan dari
+ *  nada kanonik yang sama dengan badge, bukan warna kedua. */
+export function statusDot(status: string): string {
+  const map: Record<string, string> = {
+    "text-up": "bg-up",
+    "text-down": "bg-down",
+    "text-warn": "bg-warn",
+    "text-offline": "bg-offline",
+    "text-idle": "bg-idle",
+  };
+  return map[statusTone(status)] ?? "bg-idle";
+}
+
 export function statusAccent(status: string): string {
   const map: Record<string, string> = {
     "text-up": "border-l-up",
@@ -206,7 +225,7 @@ export function ErrorState({ message, cause, onRetry }: { message: string; cause
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <div className="flex flex-wrap items-center gap-3 p-4 text-muted">{children}</div>;
+  return <div className="flex flex-wrap items-center justify-center gap-3 p-6 text-center text-muted">{children}</div>;
 }
 
 // en-GB gives HH:MM with a colon; id-ID would print 19.15.

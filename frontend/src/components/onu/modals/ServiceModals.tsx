@@ -121,7 +121,7 @@ export function VoipEnableModal(
       </Row>
       <Help>
         Hanya protokol VoIP yang diatur dari OLT (`voip protocol sip`). Akun SIP
-        (nomor dan sandi) tidak diprovisi lewat CLI OLT — tidak ada sintaksnya
+        (nomor dan sandi) tidak diprovisi lewat CLI OLT karena tidak ada sintaksnya
         yang terbukti, jadi field itu sengaja tidak ditampilkan.
       </Help>
     </ModalShell>

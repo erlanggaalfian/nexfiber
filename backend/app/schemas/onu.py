@@ -1,9 +1,9 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from app.core.signal import BUCKETS
+from app.core.signal import BUCKETS, valid_rx_dbm
 
 # Bucket RX: nilainya dari app.core.signal (satu definisi untuk seluruh backend).
 SignalBucket = Literal[BUCKETS]  # type: ignore[valid-type]
@@ -279,6 +279,13 @@ class SignalPoint(BaseModel):
     source: str | None = None
 
     model_config = {"from_attributes": True}
+
+    # Baris histori lama bisa menyimpan artefak Rx >= 0 (belum terukur);
+    # API menyajikannya sebagai tanpa bacaan supaya grafik jujur.
+    @field_validator("rx_power_dbm", "olt_rx_power_dbm", mode="before")
+    @classmethod
+    def _rx_sah(cls, v: float | None) -> float | None:
+        return valid_rx_dbm(v)
 
 class OnuLog(BaseModel):
     id: int

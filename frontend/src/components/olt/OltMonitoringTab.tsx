@@ -2,7 +2,8 @@ import { ArrowClockwise } from "@phosphor-icons/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { JobTrace } from "../crud";
-import { Bar, Panel, StatusBadge, nf } from "../data";
+import { Bar, Panel, nf } from "../data";
+import { StatusBadge } from "../ui/StatusBadge";
 import { Button } from "../ui/button";
 import { api, type OltDetail as Detail } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -10,17 +11,21 @@ import { DONE, useJob } from "../../lib/jobs";
 import { TabHead } from "./TabHead";
 import { fmtUptime, pct } from "./oltFormat";
 
-/** Satu kartu metrik: angka besar + bar, pola kartu KPI halaman ini. */
-function Metric({ label, value, fill }: { label: string; value: string; fill?: number | null }) {
+/** Satu kartu metrik: angka besar + bar, pola kartu KPI halaman ini.
+ *  Kartu tanpa bar membawa catatan kecil supaya tinggi isi sejajar
+ *  kartu berbar di baris yang sama. */
+function Metric({ label, value, fill, note }: { label: string; value: string; fill?: number | null; note?: string }) {
   const width = fill === null || fill === undefined ? 0 : Math.min(Math.max(fill, 0), 100);
   const tone = width >= 90 ? "bg-down" : width >= 75 ? "bg-warn" : "bg-brand";
   return (
     <div className="rounded-card border border-subtle bg-surface p-5 shadow-card">
       <p className="text-xxs font-semibold uppercase tracking-wider text-muted">{label}</p>
       <p className="mt-2 font-mono-num text-metric font-semibold text-ink">{value}</p>
-      {fill !== undefined && (
+      {fill !== undefined ? (
         <Bar pct={width} tone={tone} className="mt-3 w-full" />
-      )}
+      ) : note ? (
+        <p className="mt-3 text-xs text-muted">{note}</p>
+      ) : null}
     </div>
   );
 }
@@ -46,7 +51,7 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
     <>
       <TabHead title="Monitoring" action={isManager ? (
         <Button size="sm" onClick={() => refresh.mutate()} disabled={refresh.isPending}>
-          <ArrowClockwise size={14} aria-hidden /> Refresh
+          <ArrowClockwise size={14} aria-hidden /> Perbarui metrik
         </Button>
       ) : undefined} />
       <div className="stagger mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
@@ -55,8 +60,9 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
         <Metric
           label="Suhu"
           value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`}
+          note="suhu perangkat saat sinkron terakhir"
         />
-        <Metric label="Uptime" value={fmtUptime(d.uptime_seconds)} />
+        <Metric label="Uptime" value={fmtUptime(d.uptime_seconds)} note="tanpa restart perangkat" />
       </div>
       <Panel title="Status ONU" className="mb-4">
         {statusRows.length === 0 ? (
@@ -73,7 +79,7 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
         )}
       </Panel>
       {refresh.isError && (
-        <Panel title="Refresh gagal" className="mb-4">
+        <Panel title="Perbarui metrik gagal" className="mb-4">
           <p className="text-down">{refresh.error.message}</p>
         </Panel>
       )}

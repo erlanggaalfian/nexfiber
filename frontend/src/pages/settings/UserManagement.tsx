@@ -113,7 +113,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
 
   return (
     <DrawerShell
-      title={edit ? `Edit ${edit.username}` : "Tambah user"}
+      title={edit ? `Ubah ${edit.username}` : "Tambah pengguna"}
       dirty={formState.isDirty || picked !== null}
       onClose={onClose}
       onSubmit={() => void handleSubmit((f) => save.mutate(f))()}
@@ -121,7 +121,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
       error={save.isError ? save.error.message : undefined}
     >
               {!edit && (
-                <Field label="Username" error={formState.errors.username?.message}>
+                <Field label="Nama pengguna" error={formState.errors.username?.message}>
                   <input className={`${input} font-mono-num`} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("username")} />
                 </Field>
               )}
@@ -233,7 +233,7 @@ export function UserManagement() {
   if (!isManager) return <Navigate to="/" replace />;
 
   const addButton = (
-    <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>+ Tambah user</Button>
+    <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>+ Tambah pengguna</Button>
   );
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
    * disembunyikan saat empty state tampil supaya tombol yang sama tidak
@@ -278,7 +278,7 @@ export function UserManagement() {
         empty="Belum ada user."
         emptyAction={addButton}
         columns={[
-          { label: "Username", className: "w-[13%]" }, { label: "Nama", className: "w-[14%]" },
+          { label: "Nama pengguna", className: "w-[13%]" }, { label: "Nama", className: "w-[14%]" },
           { label: "Peran", className: "w-[10%]" }, { label: "Admin induk", className: "w-[10%]" },
           { label: "OLT", className: "w-[6%] text-right" }, { label: "Aktif", className: "w-[8%] text-center" },
           { label: "Login terakhir", className: "w-[11%] text-right" }, { label: "Dibuat", className: "w-[10%] text-right" },
@@ -298,7 +298,7 @@ export function UserManagement() {
               {u.admin_username ? ` · ${u.admin_username}` : ""}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Edit</Button>
+              <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Ubah</Button>
               <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Reset password</Button>
               {u.id !== me.id && (u.is_active ? (
                 <Button size="sm" variant="quiet" onClick={() => setOff(u)}>Nonaktifkan</Button>
@@ -334,7 +334,7 @@ export function UserManagement() {
               {/* flex-wrap: empat aksi tidak boleh meluber menimpa kolom
                   tanggal di sebelahnya; di kolom sempit aksi turun baris. */}
               <div className="flex flex-wrap justify-end gap-x-2 gap-y-1">
-                <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Edit</Button>
+                <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Ubah</Button>
                 <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Reset password</Button>
                 {u.id !== me.id && (
                   u.is_active ? (

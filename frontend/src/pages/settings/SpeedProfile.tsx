@@ -85,7 +85,7 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
 
   return (
     <Drawer
-      title={edit ? `Edit ${edit.name}` : `Tambah profile ${direction === "download" ? "download" : "upload"}`}
+      title={edit ? `Ubah ${edit.name}` : `Tambah profile ${direction === "download" ? "download" : "upload"}`}
       onClose={onClose}
       dirty={formState.isDirty}
       onSubmit={handleSubmit((f) => save.mutate(f))}
@@ -256,7 +256,7 @@ export function SpeedProfile() {
             </p>
             {canWrite && (
               <div className="mt-2 flex flex-wrap gap-2">
-                <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: p })}>Edit</Button>
+                <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: p })}>Ubah</Button>
                 <Button size="sm" variant="quiet" disabled={!p.olt_id || push.isPending} title={!p.olt_id ? "Pilih OLT dulu" : undefined} onClick={() => { setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
                 <Button size="sm" variant="danger" onClick={() => setDel(p)}>Hapus</Button>
               </div>
@@ -279,7 +279,7 @@ export function SpeedProfile() {
             <td className="text-right">
               {canWrite ? (
                 <div className="flex justify-end gap-2">
-                  <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: p })}>Edit</Button>
+                  <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: p })}>Ubah</Button>
                   <Button size="sm" variant="quiet" disabled={!p.olt_id || push.isPending} title={!p.olt_id ? "Pilih OLT dulu" : undefined}
                           onClick={() => { setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
                   <Button size="sm" variant="danger" onClick={() => setDel(p)}>Hapus</Button>

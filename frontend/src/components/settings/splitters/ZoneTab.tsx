@@ -50,7 +50,7 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
             </p>
             {isManager && (
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" variant="quiet" onClick={() => onEdit(zn)}>Edit</Button>
+                <Button size="sm" variant="quiet" onClick={() => onEdit(zn)}>Ubah</Button>
                 <Button size="sm" variant="danger" onClick={() => onDelete(zn)}>Hapus</Button>
               </div>
             )}
@@ -68,7 +68,7 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
             <td className="text-right">
               {isManager ? (
                 <div className="flex justify-end gap-2">
-                  <Button size="sm" variant="quiet" onClick={() => onEdit(zn)}>Edit</Button>
+                  <Button size="sm" variant="quiet" onClick={() => onEdit(zn)}>Ubah</Button>
                   <Button size="sm" variant="danger" onClick={() => onDelete(zn)}>Hapus</Button>
                 </div>
               ) : "—"}

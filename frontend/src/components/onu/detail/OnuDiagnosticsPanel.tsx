@@ -14,6 +14,7 @@ import { Link } from "react-router";
 import { Button } from "../../ui/button";
 import { ModalShell } from "../modals/ModalShell";
 import { fmtDateTime } from "../../data";
+import { jobStatusLabel } from "../../../lib/jobs";
 import { TitleIcon } from "../icons";
 import type { OnuModalState } from "../modals/OnuActionModals";
 import type { OnuLog } from "../../../lib/api";
@@ -206,7 +207,7 @@ function CliModal(
   };
   return (
     <ModalShell title={DIAG_LABEL[view]} wide onClose={onClose} closeLabel="Tutup"
-                subtitle={jobId !== null ? `Job #${jobId}${status ? ` · ${status}` : ""}${running ? ` · ${secs}s` : ""}` : undefined}>
+                subtitle={jobId !== null ? `Job #${jobId}${status ? ` · ${jobStatusLabel(status)}` : ""}${running ? ` · ${secs}s` : ""}` : undefined}>
       <p className="mb-3 text-xs text-muted">
         {view === "running"
           ? "Job baca ke OLT, khusus manager dan tercatat di log."
@@ -255,9 +256,9 @@ function LiveRow(
         {label}
       </span>
       <span className={`font-semibold ${color}`}>{speed === null ? "—" : mbps(speed)}</span>
-      {cell("Max", max === null ? "—" : mbps(max))}
+      {cell("Maks", max === null ? "—" : mbps(max))}
       {cell("Pps", "—")}
-      {cell("Avg size", "—")}
+      {cell("Ukuran rata-rata", "—")}
     </div>
   );
 }
@@ -413,7 +414,7 @@ export function OnuDiagnosticsPanel(
             Menutup popup menghentikan LIVE (polling berhenti). */}
         {live && (
           <ModalShell title="LIVE · Pantau realtime" wide onClose={onToggleLive} closeLabel="Tutup">
-            <CardHead title="LIVE traffic"
+            <CardHead title="Ringkasan realtime"
                       note={`${trafficPoints.length} sampel trafik · tiap ${TRAFFIC_MS / 1000}s`} />
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-sm border border-subtle bg-subtle px-2 py-1 text-xs font-semibold text-up">
@@ -466,15 +467,14 @@ export function OnuDiagnosticsPanel(
               </div>
               <div className="mt-1.5 flex flex-col">
                 {/* out_octets = KELUAR dari ONU = upload pelanggan (schemas/onu_traffic.py). */}
-                <LiveRow dir="up" label="Kecepatan upload" color="text-ink"
+                <LiveRow dir="up" label="Kecepatan unggah" color="text-ink"
                          speed={latest?.outMbps ?? null} max={liveMax?.out ?? null} />
-                <LiveRow dir="down" label="D Speed" color="text-fiber"
+                <LiveRow dir="down" label="Kecepatan unduh" color="text-fiber"
                          speed={latest?.inMbps ?? null} max={liveMax?.in ?? null} />
               </div>
               {trafficError && <p className="mt-2 text-xs text-down">{trafficError}</p>}
               <p className="mt-2 text-xs text-faint">
-                Pps dan Avg size butuh counter PAKET per-ONU yang belum ada di kontrak
-                backend (hanya octet yang dikirim), jadi keduanya tampil "—".
+                Pps dan ukuran rata-rata belum tersedia dari counter OLT.
               </p>
             </div>
           </ModalShell>

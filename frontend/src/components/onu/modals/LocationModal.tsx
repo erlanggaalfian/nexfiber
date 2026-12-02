@@ -113,8 +113,8 @@ export function LocationModal(
                  aria-label="Port splitter" onChange={(e) => set("splitter_port", e.target.value)} />
         )}
       </Row>
-      <Row label="Nama">
-        <input className={field} value={f.customer_name} aria-label="Nama"
+      <Row label="Nama pelanggan">
+        <input className={field} value={f.customer_name} aria-label="Nama pelanggan"
                onChange={(e) => set("customer_name", e.target.value)} />
       </Row>
       <Row label="Alamat atau komentar">
