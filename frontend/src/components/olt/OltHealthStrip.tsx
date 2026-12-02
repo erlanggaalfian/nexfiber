@@ -80,7 +80,7 @@ function collectItems(d: Detail): Item[] {
     const names = ponDown.slice(0, 3).map((p) => ponLabel(p.slot, p.port));
     down.push({
       severity: "down",
-      title: `${nf.format(ponDown.length)} port PON down`,
+      title: `${nf.format(ponDown.length)} port PON tidak aktif`,
       detail: ponDown.length > 3 ? `${names.join(", ")} +${ponDown.length - 3} lagi` : names.join(", "),
     });
   }

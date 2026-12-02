@@ -178,7 +178,7 @@ export function OltDetail() {
 
       {/* Tab pill menempel di bawah header aplikasi (bukan header tabel;
           thead tabel tidak pernah sticky, putusan terkunci 2026-10-29). */}
-      <div className="sticky top-14 z-20 mb-4 bg-app py-2">
+      <div className="sticky top-14 z-20 mb-4 rounded-xl bg-app p-2">
         <PillTabs
           label="Tab Detail OLT"
           tabs={tabs.map((t) => ({ value: t, label: t === "Daftar ONU" ? `Daftar ONU · ${nf.format(d.onu_count)}` : t }))}

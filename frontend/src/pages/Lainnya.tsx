@@ -57,7 +57,7 @@ export function Lainnya() {
             <Key size={20} /> <span className="flex-1">Ubah kata sandi</span> <CaretRight size={16} className="text-faint" />
           </Link>
         </li>
-        <li className={row}>
+        <li className={`${row} py-2`}>
           <Palette size={20} /> <span>Tema</span>
           <select
             value={theme}

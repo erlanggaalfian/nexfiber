@@ -113,10 +113,20 @@ function KpiGrid({ d, changed }: { d: Dash; changed: ReadonlySet<string> }) {
         icon={<LinkBreak size={20} />} tint="down" to="/configured?status=los" changed={changed.has("los")} />
       <KpiCard label="Tidak online" value={<CountUp value={notOnline} />}
         context={<>
-          {/* Frasa dijaga utuh dengan span nowrap supaya tidak terputus di
-              tengah pada kartu sempit (prototipe putaran 10). */}
-          <span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(powerDown)}</span> PowerDown</span> · <span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(down)}</span> Down</span>
-          {unknown > 0 && <> · <span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(unknown)}</span> belum diketahui</span></>}
+          {/* Rincian hanya segmen yang tidak nol dan jumlahnya sama dengan
+              angka kartu: LOS ikut dihitung di sini karena angka Tidak
+              online mencakupnya (sebelumnya "24 PowerDown · 0 Down" di
+              bawah angka 25). Frasa dijaga utuh dengan span nowrap supaya
+              tidak terputus di tengah pada kartu sempit. */}
+          {[
+            ...(powerDown > 0 ? [{ n: powerDown, label: "PowerDown" }] : []),
+            ...(down > 0 ? [{ n: down, label: "Down" }] : []),
+            ...(los > 0 ? [{ n: los, label: "LOS" }] : []),
+            ...(unknown > 0 ? [{ n: unknown, label: "belum diketahui" }] : []),
+          ].map((s, i) => (
+            <span key={s.label}>{i > 0 && " · "}<span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(s.n)}</span> {s.label}</span></span>
+          ))}
+          {notOnline === 0 && "semua ONU online"}
         </>}
         icon={<Plug size={20} />} tint="idle" to={`/configured?${notOnlineQuery}`} changed={changed.has("notOnline")} />
     </div>
@@ -175,7 +185,7 @@ function buildAttention(d: Dash): AttnItem[] {
   for (const o of d.olts.filter((x) => x.status !== "online")) {
     items.push({
       key: `olt-${o.id}`, icon: Broadcast, tint: "down", title: o.name,
-      why: "OLT gagal dipolling, data ONU di bawahnya mungkin kedaluwarsa.",
+      why: "OLT gagal disinkronkan, data ONU di bawahnya mungkin kedaluwarsa.",
       chip: o.status === "unreachable" ? "Tak terjangkau" : "Offline",
       to: `/olt/${o.id}`, action: "Detail",
     });
@@ -611,7 +621,7 @@ export function Dashboard() {
   return (
     <>
       <div className="tracking-display">
-        <PageTitle title="Dashboard" meta={<><span className="block sm:inline">Diperbarui <span className="font-mono-num">{updatedLabel}</span></span><span className="hidden sm:inline"> · </span><span className="block sm:inline">Poll OLT terakhir <span className="font-mono-num">{pollLabel}</span></span></>}>
+        <PageTitle title="Dashboard" meta={<><span className="block sm:inline">Diperbarui <span className="font-mono-num">{updatedLabel}</span></span><span className="hidden sm:inline"> · </span><span className="block sm:inline">Sinkron OLT terakhir <span className="font-mono-num">{pollLabel}</span></span></>}>
           <Button variant="fiber" onClick={() => q.refetch()} disabled={q.isFetching}>
             <ArrowClockwise size={16} /> Perbarui
           </Button>
@@ -627,7 +637,7 @@ export function Dashboard() {
           {oltsGagal.length > 0 && (
             <div role="alert" className="entrance flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 sm:px-5">
               <p className="text-sm font-semibold text-warn">
-                <span className="font-mono-num">{oltsGagal.length}</span> dari <span className="font-mono-num">{q.data.olts.length}</span> OLT gagal dipolling. Data di bawah mungkin kedaluwarsa.
+                <span className="font-mono-num">{oltsGagal.length}</span> dari <span className="font-mono-num">{q.data.olts.length}</span> OLT gagal disinkronkan. Data di bawah mungkin kedaluwarsa.
               </p>
               <p className="text-xs text-muted">{oltsGagal.map((o) => o.name).join(" · ")}</p>
             </div>

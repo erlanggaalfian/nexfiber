@@ -30,7 +30,7 @@ export type DiagView = "status" | "running" | "software";
 export const DIAG_LABEL: Record<DiagView, string> = {
   status: "Get Status",
   running: "Lihat running-config",
-  software: "SW info",
+  software: "Info perangkat lunak",
 };
 
 /** Grafik trafik LIVE: dua polyline dari delta counter nyata, sumbu Y Mbps berskala otomatis
@@ -217,7 +217,7 @@ function CliModal(
                 subtitle={jobId !== null ? `Job #${jobId}${status ? ` · ${jobStatusLabel(status)}` : ""}${running ? ` · ${secs}s` : ""}` : undefined}>
       <p className="mb-3 text-xs text-muted">
         {view === "running"
-          ? "Job baca ke OLT, khusus manager dan tercatat di log."
+          ? "Job baca ke OLT, khusus pengelola dan tercatat di log."
           : "Job baca ke OLT, hasil dibaca langsung dari perangkat."}
       </p>
       {msg && <p className="mb-2 text-sm text-warn" role="status">{msg}</p>}
@@ -408,7 +408,7 @@ export function OnuDiagnosticsPanel(
           </div>
         </div>
         <p className="mt-2.5 text-xs text-faint">
-          Job baca ke OLT · running-config khusus manager dan tercatat · LIVE memeriksa trafik tiap {TRAFFIC_MS / 1000} detik dan Rx tiap 15 detik
+          Job baca ke OLT · running-config khusus pengelola dan tercatat · LIVE memeriksa trafik tiap {TRAFFIC_MS / 1000} detik dan Rx tiap 15 detik
         </p>
         {oltDown && (
           <p className="mt-2 text-sm text-muted">

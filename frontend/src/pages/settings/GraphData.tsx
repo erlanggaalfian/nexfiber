@@ -274,7 +274,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 <LineChart
                   unit="Mbps" lo={0} hi={niceTop(trafficPeak)} gapMs={AGG_BUCKET_MS[range] * 2.5}
                   loading={historiesPending}
-                  emptyText="Belum ada sampel trafik. Tunggu poll berikutnya."
+                  emptyText="Belum ada sampel trafik. Tunggu sinkron berikutnya."
                   series={[
                     { label: "Download", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggTraffic.down },
                     { label: "Upload", line: "text-ink", dot: "fill-ink", swatch: "bg-ink", points: aggTraffic.up },
@@ -287,7 +287,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                   unit="dBm" lo={signalLo} hi={signalHi} gapMs={AGG_BUCKET_MS[range] * 2.5}
                   fmtY={(v) => v.toFixed(1).replace(".", ",")}
                   loading={historiesPending}
-                  emptyText="Belum ada sampel Rx. Tunggu poll berikutnya."
+                  emptyText="Belum ada sampel Rx. Tunggu sinkron berikutnya."
                   series={[
                     { label: "Rata-rata ONU Rx", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggSignal },
                   ]}

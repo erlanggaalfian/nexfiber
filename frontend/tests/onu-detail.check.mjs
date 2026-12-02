@@ -364,7 +364,7 @@ check("baris PPPoE hanya untuk mode pppoe; kredensial dari backend (manager)", (
   assert.ok(page.includes('const isPppoe = (d.wan_mode ?? "").toLowerCase() === "pppoe"'),
             "penjaga mode pppoe");
   assert.ok(page.includes("d.pppoe_password"), "kata sandi PPPoE tidak dirender");
-  assert.ok(page.includes("Hanya untuk manager"), "keterangan kata sandi tanpa nilai hilang");
+  assert.ok(page.includes("Hanya untuk pengelola"), "keterangan kata sandi tanpa nilai hilang");
 });
 
 check("baris spesifikasi koneksi memakai label hasil rename (tabel pemilik)", () => {
@@ -445,7 +445,7 @@ check("kartu Traffic history menggambar sampel tersimpan, bukan angka karangan",
   // Sampel tanpa laju memutus garis; tidak pernah diganti 0.
   assert.ok(chart.includes("if (v === null)") && chart.includes("current = []"),
             "titik null tidak memutus garis");
-  assert.ok(chart.includes("Belum ada sampel trafik") && chart.includes("Tunggu poll berikutnya"),
+  assert.ok(chart.includes("Belum ada sampel trafik") && chart.includes("Tunggu sinkron berikutnya"),
             "pesan kosong harus menyebut sebab dan satu aksi");
   assert.ok(!/in_bps\s*\?\?\s*0\s*\)\s*\/\s*1e6/.test(chart), "laju null diganti nol");
 });

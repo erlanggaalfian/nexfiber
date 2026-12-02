@@ -382,8 +382,8 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
   return (
     <TabShell title="Lanjutan">
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Interval polling status ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={numVal(v.polling_status_seconds)} onChange={num("polling_status_seconds")} /></Field>
-        <Field label="Interval polling optik dan metrik (detik)"><input className={`${input} font-mono-num`} type="number" min={60} value={numVal(v.polling_optical_seconds)} onChange={num("polling_optical_seconds")} /></Field>
+        <Field label="Interval sinkron status ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={numVal(v.polling_status_seconds)} onChange={num("polling_status_seconds")} /></Field>
+        <Field label="Interval sinkron optik dan metrik (detik)"><input className={`${input} font-mono-num`} type="number" min={60} value={numVal(v.polling_optical_seconds)} onChange={num("polling_optical_seconds")} /></Field>
         <Field label="Interval scan unconfigured (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={numVal(v.polling_unconfigured_seconds)} onChange={num("polling_unconfigured_seconds")} /></Field>
         <Field label="Interval sampel trafik (menit)"><input className={`${input} font-mono-num`} type="number" min={1} max={60} value={numVal(v.traffic_sample_minutes)} onChange={num("traffic_sample_minutes")} /></Field>
       </div>

@@ -337,7 +337,7 @@ export function CardHead({ title, note, action }: { title: string; note?: string
  *  keterangan jujur `Hanya untuk manager`, tanpa tombol mata — tidak diganti contoh. */
 export function PppoePassword({ password }: { password: string | null }) {
   const [shown, setShown] = useState(false);
-  if (!password) return <span className="text-faint">Hanya untuk manager</span>;
+  if (!password) return <span className="text-faint">Hanya untuk pengelola</span>;
   return (
     <>
       <span className={`font-mono-num text-ink ${shown ? "" : "tracking-wider"}`}>

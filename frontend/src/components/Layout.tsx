@@ -128,7 +128,7 @@ function StatusPill({ disconnected, compact = false }: { disconnected: boolean; 
             <dd>{alive ? "Aktif" : "Mati"} · {fmtTime(q.data?.worker_heartbeat_at ?? null)}</dd>
             <dt className="text-secondary">Job antre</dt>
             <dd className="font-mono">{q.data?.jobs_pending ?? "—"}</dd>
-            <dt className="text-secondary">Poll terakhir</dt>
+            <dt className="text-secondary">Sinkron terakhir</dt>
             <dd className="font-mono">{fmtTime(q.data?.last_poll_at ?? null)}</dd>
             <dt className="text-secondary">Update job</dt>
             <dd className={disconnected ? "text-warn" : undefined}>{disconnected ? "Terputus" : "Terhubung"}</dd>
@@ -235,7 +235,7 @@ function QuickSearchTrigger({ onOpen, compact = false }: { onOpen: () => void; c
       aria-label="Cari ONU atau OLT (Ctrl+K)"
     >
       <MagnifyingGlass size={15} aria-hidden className="shrink-0" />
-      <span className="min-w-0 flex-1 truncate text-left">Cari SN, nama, OLT…</span>
+      <span className="min-w-0 flex-1 truncate text-left">Cari SN, nama pelanggan, OLT…</span>
       <kbd className="hidden shrink-0 rounded border border-subtle bg-surface px-1.5 py-0.5 font-mono text-[11px] leading-none xl:block">⌘K</kbd>
     </button>
   );
@@ -364,7 +364,7 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
         type="button"
         aria-label="Tutup pencarian"
         onClick={close}
-        className="absolute inset-0 cursor-default bg-black/60"
+        className="absolute inset-0 cursor-default bg-black/40 backdrop-blur-[3px]"
       />
       <div className="entrance relative mx-auto mt-[10vh] w-[calc(100%-2rem)] max-w-[560px] overflow-hidden rounded-lg border border-subtle bg-surface shadow-modal">
         <div className="flex h-12 items-center gap-2 border-b border-subtle px-4">
@@ -380,7 +380,7 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
             aria-activedescendant={hits[active]?.key}
             placeholder="Cari SN, nama pelanggan, OLT…"
             aria-label="Cari SN, nama pelanggan, OLT"
-            className="min-w-0 flex-1 bg-transparent text-base text-primary outline-none placeholder:text-faint"
+            className="min-w-0 flex-1 bg-transparent text-base text-primary outline-none placeholder:text-faint focus:shadow-none"
           />
           {q && (
             <button

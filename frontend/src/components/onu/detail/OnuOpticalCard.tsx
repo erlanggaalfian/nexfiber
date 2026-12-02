@@ -61,7 +61,7 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
     return (
       <>
         <p className="py-6 text-center text-muted">
-          Belum ada sampel Rx. Tunggu poll berikutnya.
+          Belum ada sampel Rx. Tunggu sinkron berikutnya.
         </p>
         <StatusStrip points={points} />
       </>
@@ -253,8 +253,8 @@ function TrafficHistoryChart({ points, drop }: { points: TrafficHistoryPoint[]; 
     return (
       <p className="py-10 text-center text-muted">
         {points.length === 0
-          ? "Belum ada sampel trafik. Tunggu poll berikutnya."
-          : "Sampel trafik belum cukup. Tunggu poll berikutnya."}
+          ? "Belum ada sampel trafik. Tunggu sinkron berikutnya."
+          : "Sampel trafik belum cukup. Tunggu sinkron berikutnya."}
       </p>
     );
   }
@@ -337,7 +337,7 @@ function TrafficHistoryChart({ points, drop }: { points: TrafficHistoryPoint[]; 
     </div>
     {lastTraffic && (
       <p className="px-1 font-mono-num text-[10px] text-faint">
-        Terakhir: Download {lastTraffic.in_bps !== null ? mbpsId(lastTraffic.in_bps / 1e6) : "—"} · Upload {lastTraffic.out_bps !== null ? mbpsId(lastTraffic.out_bps / 1e6) : "—"} · {fmtDateTime(lastTraffic.sampled_at)}
+        Terakhir: <span className="whitespace-nowrap">Download {lastTraffic.in_bps !== null ? mbpsId(lastTraffic.in_bps / 1e6) : "—"}</span> · <span className="whitespace-nowrap">Upload {lastTraffic.out_bps !== null ? mbpsId(lastTraffic.out_bps / 1e6) : "—"}</span> · <span className="whitespace-nowrap">{fmtDateTime(lastTraffic.sampled_at)}</span>
       </p>
     )}
     {drop && (
@@ -392,7 +392,13 @@ function LegendRow({ color, label, value }: { color: string; label: string; valu
         <span aria-hidden className={`inline-block size-2 shrink-0 rounded-full ${color}`} />
         {label}
       </span>
-      <span className="font-mono-num font-medium whitespace-nowrap text-ink">{value}</span>
+      {/* Nilai berpasangan ("maks X · rata-rata Y") dibungkus per pasangan
+          supaya di mobile turun baris utuh, tidak terputus di tengah angka. */}
+      <span className="font-mono-num font-medium text-ink">
+        {value.split(" · ").map((seg, i) => (
+          <span key={i}>{i > 0 && " · "}<span className="whitespace-nowrap">{seg}</span></span>
+        ))}
+      </span>
     </div>
   );
 }
@@ -466,10 +472,10 @@ export function OnuOpticalCard(
             toggle={<RangeToggle value={range} onChange={onRange} aria="Rentang histori trafik" />}
             legend={
               <>
-                <LegendRow color="bg-fiber" label={`Download maks · rata-rata (${RANGE_TITLE[range].replace(" terakhir", "")})`}
-                  value={tStats ? `${mbpsId(tStats.downMax)} · ${mbpsId(tStats.downAvg)}` : "—"} />
-                <LegendRow color="bg-ink" label={`Upload maks · rata-rata (${RANGE_TITLE[range].replace(" terakhir", "")})`}
-                  value={tStats ? `${mbpsId(tStats.upMax)} · ${mbpsId(tStats.upAvg)}` : "—"} />
+                <LegendRow color="bg-fiber" label={`Download (${RANGE_TITLE[range].replace(" terakhir", "")})`}
+                  value={tStats ? `maks ${mbpsId(tStats.downMax)} · rata-rata ${mbpsId(tStats.downAvg)}` : "—"} />
+                <LegendRow color="bg-ink" label={`Upload (${RANGE_TITLE[range].replace(" terakhir", "")})`}
+                  value={tStats ? `maks ${mbpsId(tStats.upMax)} · rata-rata ${mbpsId(tStats.upAvg)}` : "—"} />
                 <LegendRow color="bg-line-strong" label="Sampel dengan laju terbaca"
                   value={tStats ? String(tStats.count) : "0"} />
                 {drop && (
@@ -494,13 +500,13 @@ export function OnuOpticalCard(
             toggle={<RangeToggle value={srange} onChange={onSrange} aria="Rentang histori sinyal" />}
             legend={
               <>
-                <LegendRow color="bg-fiber" label="ONU Rx 1490nm (min · rata-rata · maks)"
+                <LegendRow color="bg-fiber" label="ONU Rx 1490nm"
                   value={stats
-                    ? `${comma(stats.min, 1)} · ${comma(stats.avg, 1)} · ${comma(stats.max, 1)}`
+                    ? `min ${comma(stats.min, 1)} · rata-rata ${comma(stats.avg, 1)} · maks ${comma(stats.max, 1)}`
                     : "—"} />
-                <LegendRow color="bg-ink" label="OLT Rx 1310nm (min · rata-rata · maks)"
+                <LegendRow color="bg-ink" label="OLT Rx 1310nm"
                   value={oltStats
-                    ? `${comma(oltStats.min, 1)} · ${comma(oltStats.avg, 1)} · ${comma(oltStats.max, 1)}`
+                    ? `min ${comma(oltStats.min, 1)} · rata-rata ${comma(oltStats.avg, 1)} · maks ${comma(oltStats.max, 1)}`
                     : "—"} />
               </>
             }>

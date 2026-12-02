@@ -61,7 +61,7 @@ export function Drawer({ title, onClose, onSubmit, busy, error, dirty, disabled,
 }
 
 /** Dialog konfirmasi kecil lewat ConfirmShell (ModalShell): SATU backdrop
- *  `bg-black/40 blur 2px` dari ModalFrame, tanpa backdrop sendiri di sini.
+ *  `bg-black/40 blur 3px` dari ModalFrame, tanpa backdrop sendiri di sini.
  *  `danger` default true (Hapus): pemanggil yang aksinya BUKAN destruktif
  *  (mis. Simpan retensi GraphData) wajib mengisi danger={false} supaya tombol
  *  aksinya primary cobalt, bukan rose. */

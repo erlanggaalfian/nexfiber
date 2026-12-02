@@ -205,7 +205,7 @@ export function Select(
  * ------------------------------------------------------------------------- */
 /* Precision Utility (dokumen §5.5, DESIGN §15.8 butir 7, Tahap 5): SATU
  *  backdrop lembut untuk SEMUA modal aplikasi — bg-black/40 +
- *  backdrop-blur-[2px], fade 150ms ease-out. MENGGANTIKAN backdrop frosted
+ *  backdrop-blur-[3px], fade 150ms ease-out. MENGGANTIKAN backdrop frosted
  *  audit §4.2 (bg-slate-950/55 dark:bg-slate-950/75 backdrop-blur-sm):
  *  frosted berat diturunkan jadi gelap lembut dengan blur 2px saja. */
 const OVERLAY =

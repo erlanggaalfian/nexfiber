@@ -5,12 +5,14 @@
  *  dan tabel sudah muat dari lg ke atas bila Mode disembunyikan; di bawah lg
  *  keduanya tetap ada di kartu mobile. */
 import { MagnifyingGlass } from "@phosphor-icons/react";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { MobileCard, TableCard, filterInput } from "../../crud";
+import { profileMbps } from "../../data";
 import { onuLabel, wanLabel } from "../../onu/detail/shared";
 import { Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
-import type { OnuPreset, OnuType } from "../../../lib/api";
+import { api, type OnuPreset, type OnuType, type SpeedProfile } from "../../../lib/api";
 import { FilterBar } from "./FilterBar";
 import type { TableQuery } from "./types";
 
@@ -42,6 +44,19 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
     ? (onuLabel(p.onu_mode) ?? "—")
     : `${onuLabel(p.onu_mode) ?? "—"} · ${wanLabel(p.wan_mode) ?? "—"}`;
   const typeName = (p: OnuPreset) => onuTypes.find((t) => t.id === p.onu_type_id)?.name ?? "—";
+  // Kecepatan profil ikut tampil di samping namanya, sama seperti pilihan
+  // di drawer preset: nama profil saja tidak menyebut lajunya. Query yang
+  // sama dengan drawer (kunci ["speed-profiles", "all"]) supaya tidak ada
+  // pengambilan ganda.
+  const profiles = useQuery({
+    queryKey: ["speed-profiles", "all"],
+    queryFn: () => api<SpeedProfile[]>("/api/speed-profiles"),
+  });
+  const profileText = (name: string | null, direction: "download" | "upload") => {
+    if (!name) return "—";
+    const hit = (profiles.data ?? []).find((p) => p.direction === direction && p.name === name);
+    return hit ? <>{name} <span className="text-muted">· {profileMbps(hit.speed_kbps)}</span></> : name;
+  };
   return (
     <>
       <FilterBar addAction={addAction}>
@@ -57,9 +72,9 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
         empty={q.trim() !== "" ? "Tidak ada preset yang cocok dengan pencarian." : "Belum ada preset."}
         emptyAction={q.trim() !== "" ? undefined : emptyAction}
         columns={[
-          { label: "Nama", className: "w-[20%]" }, { label: "Tipe ONU", className: "w-[18%]" },
-          { label: "VLAN", className: "w-[10%] text-right" }, { label: "Download", className: "w-[14%]" },
-          { label: "Upload", className: "w-[14%]" }, { label: "Mode", className: "hidden w-[12%] lg:table-cell" },
+          { label: "Nama", className: "w-[18%]" }, { label: "Tipe ONU", className: "w-[16%]" },
+          { label: "VLAN", className: "w-[8%] text-right" }, { label: "Download", className: "w-[17%]" },
+          { label: "Upload", className: "w-[17%]" }, { label: "Mode", className: "hidden w-[12%] lg:table-cell" },
           { label: "Aksi", className: "w-[12%] text-right" },
         ]}
         card={(p) => (
@@ -69,8 +84,8 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
               {typeName(p)}
               {p.vlan != null ? ` · VLAN ${p.vlan}` : ""}
             </p>
-            <p className="mt-0.5 truncate text-xs text-muted">
-              {p.download_profile ?? "—"} / {p.upload_profile ?? "—"} · {modeText(p)}
+            <p className="mt-0.5 text-xs leading-relaxed text-muted">
+              {profileText(p.download_profile, "download")} / {profileText(p.upload_profile, "upload")} · {modeText(p)}
             </p>
             {isManager && (
               <div className="mt-3 flex flex-wrap gap-2">
@@ -85,8 +100,8 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
             <td className="font-semibold">{p.name}</td>
             <td>{typeName(p)}</td>
             <td className="font-mono-num text-right">{p.vlan ?? "—"}</td>
-            <td>{p.download_profile ?? "—"}</td>
-            <td>{p.upload_profile ?? "—"}</td>
+            <td>{profileText(p.download_profile, "download")}</td>
+            <td>{profileText(p.upload_profile, "upload")}</td>
             <td className="hidden lg:table-cell">{modeText(p)}</td>
             <td className="text-right">
               {isManager ? (

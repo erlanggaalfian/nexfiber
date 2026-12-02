@@ -115,24 +115,29 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
           <span className="line-clamp-2 text-[15px] font-semibold leading-snug text-ink">{o.customer_name ?? o.name ?? "—"}</span>
           <span className="mt-0.5 block truncate font-mono-num text-xs text-muted">{o.serial_number}</span>
         </div>
-        <span className="-m-3 shrink-0 p-3" onClick={(e) => e.stopPropagation()}>
-          <input
-            className="size-5 shrink-0"
-            type="checkbox"
-            aria-label={`Pilih ${o.serial_number}`}
-            checked={checked}
-            onChange={(e) => onToggle(o.serial_number, e.target.checked)}
-          />
-        </span>
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-label={`Detail ${o.customer_name ?? o.name ?? o.serial_number}`}
-          onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
-          className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted transition duration-150 ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle"
-        >
-          <CaretDown size={16} aria-hidden className={`transition-transform duration-150 ease-out motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
-        </button>
+        {/* Klaster kontrol kanan: checkbox dan chevron sama-sama target
+            44px dan sejajar tengah, bukan checkbox menempel atas dengan
+            chevron melayang di bawahnya. */}
+        <div className="flex shrink-0 items-center">
+          <span className="flex size-11 items-center justify-center" onClick={(e) => e.stopPropagation()}>
+            <input
+              className="size-5 shrink-0"
+              type="checkbox"
+              aria-label={`Pilih ${o.serial_number}`}
+              checked={checked}
+              onChange={(e) => onToggle(o.serial_number, e.target.checked)}
+            />
+          </span>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={`Detail ${o.customer_name ?? o.name ?? o.serial_number}`}
+            onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
+            className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted transition duration-150 ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle"
+          >
+            <CaretDown size={16} aria-hidden className={`transition-transform duration-150 ease-out motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
+          </button>
+        </div>
       </div>
       <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
         <div>
@@ -165,7 +170,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
             </div>
             <div>
               <dt className={metaLabel}>Splitter</dt>
-              <dd className={metaMono}>{o.splitter_name ?? "None"}</dd>
+              <dd className={metaMono}>{o.splitter_name ?? <span className="italic text-faint">None</span>}</dd>
             </div>
             <div>
               <dt className={metaLabel}>Zona</dt>
@@ -242,12 +247,12 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
       </td>
       <td className="text-right font-mono-num">{o.vlan_number ?? "—"}</td>
       <td className="hidden text-left lg:table-cell">
-        <span className="block max-w-40 break-words" title={o.splitter_name ?? undefined}>
-          {o.splitter_name ?? "None"}
+        <span className="block max-w-56 break-words" title={o.splitter_name ?? undefined}>
+          {o.splitter_name ?? <span className="italic text-faint">None</span>}
         </span>
       </td>
       <td className="hidden text-left lg:table-cell">
-        <span className="block max-w-40 break-words" title={o.zone_name ?? undefined}>
+        <span className="block max-w-36 break-words" title={o.zone_name ?? undefined}>
           {o.zone_name ?? "—"}
         </span>
       </td>
@@ -442,7 +447,7 @@ export function Configured() {
     <>
       <input
         className={`${input} min-w-56 flex-1 sm:max-w-md`}
-        placeholder="Nama, SN, alamat, PPPoE, ID eksternal …"
+        placeholder="Nama, SN, alamat, PPPoE, ID eksternal…"
         value={searchText}
         aria-label="Cari ONU"
         onChange={(e) => setSearchText(e.target.value)}
@@ -554,16 +559,20 @@ export function Configured() {
           { label: "", header: (
             <input type="checkbox" className="size-5" aria-label="Pilih semua di halaman ini" checked={allPicked}
                    onChange={(e) => setPicked(e.target.checked ? rows.map((r) => r.serial_number) : [])} />
-          ), className: "text-center" },
-          { label: "Status", className: "text-center" },
+          ), className: "w-[4%] text-center" },
+          { label: "Status", className: "w-[7%] text-center" },
           /* "Serial number ↑" dilebur ke kolom Nama pelanggan (Tahap 3);
-             sortir server tetap sort=serial di query. */
-          "Nama pelanggan", "OLT · PON",
-          { label: "VLAN", className: "text-right" },
-          { label: "Splitter", className: "hidden lg:table-cell" },
-          { label: "Zona", className: "hidden lg:table-cell" },
-          { label: "Rx ONU", className: "text-right" },
-          { label: "Rx OLT", className: "hidden text-right lg:table-cell" }]}
+             sortir server tetap sort=serial di query. Lebar tetap 100%:
+             Splitter dilebarkan dari Zona karena nama ODP panjang dan
+             membungkus dua baris hampir di semua baris, sedangkan Zona
+             pendek dan menyisakan ruang kosong. */
+          { label: "Nama pelanggan", className: "w-[24%]" },
+          { label: "OLT · PON", className: "w-[15%]" },
+          { label: "VLAN", className: "w-[7%] text-right" },
+          { label: "Splitter", className: "hidden w-[18%] lg:table-cell" },
+          { label: "Zona", className: "hidden w-[11%] lg:table-cell" },
+          { label: "Rx ONU", className: "w-[8%] text-right" },
+          { label: "Rx OLT", className: "hidden w-[6%] text-right lg:table-cell" }]}
         card={(o: OnuRow) => (
           <ConfiguredCard key={o.id} o={o} checked={pickedSet.has(o.serial_number)}
                           onToggle={togglePick} onNavigate={goOnu} />

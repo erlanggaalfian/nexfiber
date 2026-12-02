@@ -19,7 +19,7 @@ export const LOG_CATEGORIES: { value: string; label: string }[] = [
   { value: "", label: "Semua kategori" },
   { value: "authorize", label: "Otorisasi" },
   { value: "reboot", label: "Reboot" },
-  { value: "service", label: "Ubah layanan" },
+  { value: "service", label: "Layanan dan data" },
   { value: "delete", label: "Hapus" },
   { value: "olt", label: "OLT" },
   { value: "user", label: "Pengguna" },
