@@ -27,6 +27,17 @@ import type { OnuType } from "../../../lib/api";
 import { ConfigureLink, DRow, Section } from "./shared";
 import type { DetailWithVlans } from "./shared";
 
+/** Pill status port: Aktif hijau, Nonaktif netral, belum dibaca "—". */
+function PortStatus({ enabled }: { enabled: boolean | null }) {
+  if (enabled === null) return <span className="text-faint">—</span>;
+  return (
+    <span className={`inline-flex items-center rounded-sm border px-2 py-0.5 text-xs font-medium ${
+      enabled ? "border-up/40 text-up" : "border-line text-muted"}`}>
+      {enabled ? "Aktif" : "Nonaktif"}
+    </span>
+  );
+}
+
 /** Label mode port Ethernet (dipakai tabel desktop + kartu mobile). */
 const ETH_MODE_LABEL: Record<string, string> = {
   lan: "LAN", access: "Access", hybrid: "Hybrid", trunk: "Trunk", transparent: "Transparent",
@@ -72,10 +83,11 @@ export function OnuHardwareCard(
               <table className="tbl tbl--fixed tbl--roomy">
                 <thead>
                   <tr>
-                    <th className="w-[30%]">Port</th>
-                    <th className="w-[30%]">Status</th>
+                    <th className="w-[24%]">Port</th>
+                    <th className="w-[22%]">Status admin</th>
                     <th className="w-[20%]">Mode</th>
-                    <th className="w-[20%] text-center">Aksi</th>
+                    <th className="w-[20%]">DHCP</th>
+                    <th className="w-[14%] text-center">Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -87,8 +99,9 @@ export function OnuHardwareCard(
                         <span className="block font-semibold text-ink">LAN {i + 1}</span>
                         <span className="block font-mono-num text-xs text-faint">eth_0/{i + 1}</span>
                       </td>
-                      <td className="text-muted">{cfg ? (cfg.enabled ? "Aktif" : "Nonaktif") : "—"}</td>
+                      <td><PortStatus enabled={cfg ? cfg.enabled : null} /></td>
                       <td className="text-muted">{cfg?.mode ? ETH_MODE_LABEL[cfg.mode] ?? cfg.mode : "—"}</td>
+                      <td className="text-muted">{cfg?.dhcp ? cfg.dhcp : "—"}</td>
                       <td className="text-center">
                         <ConfigureLink label={`Konfigurasi eth_0/${i + 1}`}
                                        onClick={() => onAction({ kind: "eth-port", port: i + 1 })} />
@@ -112,9 +125,10 @@ export function OnuHardwareCard(
                     <ConfigureLink label={`Konfigurasi eth_0/${i + 1}`}
                                    onClick={() => onAction({ kind: "eth-port", port: i + 1 })} />
                   </div>
-                  <div className="mt-1 grid grid-cols-2 gap-2 text-xs">
-                    <p><span className="text-muted">Status</span><br />{cfg ? (cfg.enabled ? "Aktif" : "Nonaktif") : "—"}</p>
+                  <div className="mt-1 grid grid-cols-3 gap-2 text-xs">
+                    <p><span className="text-muted">Status</span><br /><PortStatus enabled={cfg ? cfg.enabled : null} /></p>
                     <p><span className="text-muted">Mode</span><br />{cfg?.mode ? ETH_MODE_LABEL[cfg.mode] ?? cfg.mode : "—"}</p>
+                    <p><span className="text-muted">DHCP</span><br />{cfg?.dhcp ? cfg.dhcp : "—"}</p>
                   </div>
                 </article>
                 );
@@ -137,9 +151,11 @@ export function OnuHardwareCard(
               <table className="tbl tbl--fixed tbl--roomy">
                 <thead>
                   <tr>
-                    <th className="w-[40%]">Radio</th>
-                    <th className="w-[40%]">Status</th>
-                    <th className="w-[20%] text-center">Aksi</th>
+                    <th className="w-[24%]">Port</th>
+                    <th className="w-[22%]">Status admin</th>
+                    <th className="w-[20%]">Mode</th>
+                    <th className="w-[20%]">SSID</th>
+                    <th className="w-[14%] text-center">Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -151,7 +167,9 @@ export function OnuHardwareCard(
                         <span className="block font-semibold text-ink">SSID {i + 1}</span>
                         <span className="block font-mono-num text-xs text-faint">wifi_0/{i + 1}</span>
                       </td>
-                      <td className="text-muted">{cfg ? (cfg.enabled ? "Aktif" : "Nonaktif") + (cfg.ssid ? ` · ${cfg.ssid}` : "") : "—"}</td>
+                      <td><PortStatus enabled={cfg ? cfg.enabled : null} /></td>
+                      <td className="text-muted">{cfg?.mode ? ETH_MODE_LABEL[cfg.mode] ?? cfg.mode : "—"}</td>
+                      <td className="font-mono-num text-muted">{cfg?.ssid ? cfg.ssid : "—"}</td>
                       <td className="text-center">
                         <ConfigureLink label={`Konfigurasi wifi_0/${i + 1}`}
                                        onClick={() => onAction({ kind: "wifi-port", port: i + 1 })} />
@@ -175,7 +193,11 @@ export function OnuHardwareCard(
                     <ConfigureLink label={`Konfigurasi wifi_0/${i + 1}`}
                                    onClick={() => onAction({ kind: "wifi-port", port: i + 1 })} />
                   </div>
-                  <p className="mt-1 text-xs"><span className="text-muted">Status</span><br />{cfg ? (cfg.enabled ? "Aktif" : "Nonaktif") + (cfg.ssid ? ` · ${cfg.ssid}` : "") : "—"}</p>
+                  <div className="mt-1 grid grid-cols-3 gap-2 text-xs">
+                    <p><span className="text-muted">Status</span><br /><PortStatus enabled={cfg ? cfg.enabled : null} /></p>
+                    <p><span className="text-muted">Mode</span><br />{cfg?.mode ? ETH_MODE_LABEL[cfg.mode] ?? cfg.mode : "—"}</p>
+                    <p><span className="text-muted">SSID</span><br /><span className="font-mono-num">{cfg?.ssid ? cfg.ssid : "—"}</span></p>
+                  </div>
                 </article>
                 );
               })}
@@ -201,8 +223,15 @@ export function OnuExtraServicesCard(
   },
 ) {
   return (
-      <Section label="Layanan Tambahan" card id="layanan">
+      <Section label="CATV, VoIP, dan IPTV" card id="layanan">
         <div className="flex flex-col">
+          <DRow label="CATV" value={
+            specs?.catv
+              ? <span className="text-up">Didukung</span>
+              : specs
+                ? <span className="text-faint italic">Tidak didukung tipe ONU</span>
+                : <span className="text-faint">Tipe ONU belum terdaftar</span>
+          } />
           <DRow label="Layanan VoIP" value={
             specs
               ? (specs.voip_ports > 0
@@ -211,19 +240,12 @@ export function OnuExtraServicesCard(
               : <span className="text-faint">Tipe ONU belum terdaftar</span>
           } onEdit={specs && specs.voip_ports > 0
             ? () => onAction({ kind: "voip-enable", port: 1 })
-            : undefined} />
+            : undefined} linkValue />
           <DRow label="IPTV" value={
             <span className="inline-flex items-center rounded border border-line bg-sunken px-2 py-0.5 text-xs font-medium text-muted">
               Segera
             </span>
           } onEdit={() => onAction({ kind: "iptv" })} />
-          <DRow label="CATV" value={
-            specs?.catv
-              ? <span className="text-up">Didukung</span>
-              : specs
-                ? <span className="text-faint italic">Tidak didukung tipe ONU</span>
-                : <span className="text-faint">Tipe ONU belum terdaftar</span>
-          } />
         </div>
       </Section>  );
 }

@@ -34,20 +34,20 @@ export function Pagination({
       className={`flex flex-wrap items-center justify-center gap-x-2 gap-y-2 sm:justify-start ${className}`}
     >
       <div className="flex items-center gap-2">
-        <Button size="sm" className="min-w-11" disabled={page <= 1} onClick={() => onPage(1)} aria-label="Halaman pertama">
+        <Button size="sm" className="min-h-11 min-w-11" disabled={page <= 1} onClick={() => onPage(1)} aria-label="Halaman pertama">
           «
         </Button>
-        <Button size="sm" className="min-w-11" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Halaman sebelumnya">
+        <Button size="sm" className="min-h-11 min-w-11" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Halaman sebelumnya">
           ‹
         </Button>
       </div>
-      <div className="order-3 flex w-full items-center justify-center gap-1 sm:order-none sm:w-auto">
+      <div className="order-3 flex w-full items-center justify-center gap-1.5 sm:order-none sm:w-auto">
         {numbers.map((n) => (
           <Button
             key={n}
             size="sm"
             variant={n === page ? "primary" : "quiet"}
-            className="min-w-11 font-mono-num"
+            className="min-h-11 min-w-11 font-mono-num"
             aria-label={`Halaman ${n}`}
             aria-current={n === page ? "page" : undefined}
             onClick={() => onPage(n)}
@@ -57,10 +57,10 @@ export function Pagination({
         ))}
       </div>
       <div className="flex items-center gap-2">
-        <Button size="sm" className="min-w-11" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Halaman berikutnya">
+        <Button size="sm" className="min-h-11 min-w-11" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Halaman berikutnya">
           ›
         </Button>
-        <Button size="sm" className="min-w-11" disabled={page >= pages} onClick={() => onPage(pages)} aria-label="Halaman terakhir">
+        <Button size="sm" className="min-h-11 min-w-11" disabled={page >= pages} onClick={() => onPage(pages)} aria-label="Halaman terakhir">
           »
         </Button>
       </div>

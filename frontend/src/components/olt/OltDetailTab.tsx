@@ -1,0 +1,169 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { Link } from "react-router";
+import { MobileCard, TableCard } from "../crud";
+import { StatusBadge, fmtDateTime, nf } from "../data";
+import { OpticalBadge } from "../ui/OpticalBadge";
+import { StatusBadge as OnuStatusBadge } from "../ui/StatusBadge";
+import { api, qs, type OltDetail as Detail, type OnuRow, type OltSettings, type Page } from "../../lib/api";
+import { TabHead } from "./TabHead";
+import { OltSettingsModal } from "./OltNetworkTabs";
+import { Button } from "../ui/button";
+import { fmtUptime } from "./oltFormat";
+
+function InfoItem({ label, value, mono = false }: { label: string; value: React.ReactNode; mono?: boolean }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs font-medium text-muted">{label}</dt>
+      <dd className={`mt-1 min-w-0 break-words text-sm font-medium text-ink ${mono ? "font-mono-num" : ""}`}>{value}</dd>
+    </div>
+  );
+}
+
+/** Pratinjau 10 ONU pertama OLT ini (pola prototipe "ONU pada OLT ini").
+ *  Daftar lengkapnya tetap di tab Daftar ONU dan Configured. */
+function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void }) {
+  const q = useQuery({
+    queryKey: ["onus", { olt_id: oltId, preview: true }],
+    queryFn: () => api<Page<OnuRow>>(`/api/onus${qs({ olt_id: oltId, page: 1, size: 10 })}`),
+  });
+  const rows = { ...q, data: q.data?.items };
+  const total = q.data?.total ?? 0;
+  return (
+    <section className="entrance mt-5">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-base font-semibold text-ink">ONU pada OLT ini</h3>
+        <button type="button" onClick={onOpenAll} className="text-sm font-medium text-brand hover:underline">
+          Lihat semua {nf.format(total)} ONU
+        </button>
+      </div>
+      <TableCard
+        query={rows}
+        columns={["Pelanggan", "PON", "Status", { label: "Rx", className: "text-right" }]}
+        card={(o) => (
+          <MobileCard key={o.id}>
+            <Link to={`/onu/${o.id}`} className="block truncate font-medium text-brand hover:underline">
+              {o.customer_name ?? o.name ?? "—"}
+            </Link>
+            <p className="mt-1 truncate font-mono-num text-xs text-muted">{o.serial_number}</p>
+            <div className="mt-2 flex items-center gap-2">
+              <OnuStatusBadge status={o.status} reason={o.last_down_reason} withLabel />
+              <span className="ml-auto font-mono-num text-xs text-muted">{o.slot}/{o.port}:{o.onu_index ?? "—"}</span>
+            </div>
+          </MobileCard>
+        )}
+        empty="Belum ada ONU terdaftar di OLT ini."
+        loadingText="Memuat ONU ..."
+        row={(o) => (
+          <tr key={o.id}>
+            <td>
+              <Link to={`/onu/${o.id}`} className="block max-w-56 truncate text-sm font-semibold text-brand hover:underline">
+                {o.customer_name ?? o.name ?? "—"}
+              </Link>
+              <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>
+            </td>
+            <td className="font-mono-num">{o.slot}/{o.port}:{o.onu_index ?? "—"}</td>
+            <td><OnuStatusBadge status={o.status} reason={o.last_down_reason} withLabel /></td>
+            <td className="text-right"><OpticalBadge dbm={o.rx_power_dbm} status={o.status} /></td>
+          </tr>
+        )}
+      />
+    </section>
+  );
+}
+
+/** Tab Detail OLT: informasi dua kolom dari data detail yang sama, tabel
+ *  pengaturan OLT (data tab Konfigurasi lama, hanya pengelola), dan
+ *  pratinjau ONU. Kredensial tidak pernah dikirim backend ke frontend,
+ *  jadi baris kredensial hanya menyatakan tersimpan terenkripsi. */
+export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
+  d: Detail; oltId: number; isManager: boolean; onOpenOnuTab: () => void;
+}) {
+  const [editSettings, setEditSettings] = useState(false);
+  const settingsQ = useQuery({
+    queryKey: ["olt-settings", oltId],
+    queryFn: () => api<OltSettings>(`/api/olts/${oltId}/settings`),
+    enabled: isManager,
+  });
+  const extra = settingsQ.data;
+  const settings: [string, string][] = [
+    ["Nama", d.name],
+    ["Alamat IP", d.host],
+    ["Protokol CLI", d.cli_protocol.toUpperCase()],
+    ["Port CLI", String(d.cli_port)],
+    ["Nama pengguna CLI", d.cli_username],
+    ["Kata sandi CLI", "Tersimpan terenkripsi"],
+    ["Port SNMP", String(d.snmp_port)],
+    ["Community SNMP", "Tersimpan terenkripsi"],
+    ["Versi software", d.software_version ?? "—"],
+    ["Nama sistem (sysName)", d.sys_name ?? "—"],
+    ["Lokasi sistem (sysLocation)", d.sys_location ?? "—"],
+    ["Kapasitas", `${d.pon_port_count} port PON x ${d.max_onu_per_port} ONU`],
+    ["Simpan konfigurasi", "Otomatis tiap jam, atau tombol Save configuration"],
+    ["Sinkron terakhir", fmtDateTime(d.last_sync_at)],
+    ...(extra ? ([
+      ["Ambang sinyal warning", `${extra.signal_warn_dbm} dBm`],
+      ["Ambang sinyal kritis", `${extra.signal_critical_dbm} dBm`],
+      ["Tolak authorize di bawah", extra.reject_below_dbm === null ? "Tanpa batas" : `${extra.reject_below_dbm} dBm`],
+      ["Server NTP", extra.ntp_servers.join(", ") || "—"],
+      ["Modul IPTV", extra.iptv_enabled ? "Aktif" : "Nonaktif"],
+      ["SNMP traps", extra.snmp_traps_enabled ? "Aktif" : "Nonaktif"],
+      ["Catatan koneksi", extra.connection_note ?? "—"],
+    ] as [string, string][]) : []),
+  ];
+  return (
+    <>
+      <TabHead title="Detail OLT" />
+      <section className="entrance rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
+        <h3 className="mb-4 text-base font-semibold text-ink">Informasi OLT</h3>
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+          <InfoItem label="Nama" value={d.name} />
+          <InfoItem label="Model" value={`${d.vendor} ${d.model}`} />
+          <InfoItem label="Status" value={<StatusBadge status={d.status} withLabel />} />
+          <InfoItem label="Uptime" value={fmtUptime(d.uptime_seconds)} mono />
+          <InfoItem label="Alamat manajemen" value={d.host} mono />
+          <InfoItem label="Lokasi" value={d.location ?? "—"} />
+          <InfoItem label="Pemilik" value={d.owner_name} />
+          <InfoItem label="Kredensial" value="Tersimpan terenkripsi" />
+          <InfoItem label="Versi software" value={d.software_version ?? "—"} mono />
+          <InfoItem label="Sinkron terakhir" value={fmtDateTime(d.last_sync_at)} mono />
+        </dl>
+        {d.last_error && (
+          <p className="mt-4 rounded-md bg-subtle px-3 py-2 text-sm text-down" role="alert">
+            Kesalahan terakhir: {d.last_error}
+          </p>
+        )}
+      </section>
+
+      {editSettings && <OltSettingsModal oltId={oltId} onClose={() => setEditSettings(false)} />}
+      {isManager && (
+        <section className="entrance mt-5 rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-base font-semibold text-ink">Pengaturan OLT</h3>
+            <Button size="sm" variant="fiber" onClick={() => setEditSettings(true)}>Ubah pengaturan</Button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="tbl">
+              <thead>
+                <tr><th scope="col">Pengaturan</th><th scope="col">Nilai</th></tr>
+              </thead>
+              <tbody>
+                {settings.map(([label, value]) => (
+                  <tr key={label}>
+                    <td className="text-muted">{label}</td>
+                    <td className="font-mono-num break-words">{value}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-3 text-xs text-muted">
+            Kata sandi dan community SNMP tidak pernah ditampilkan, hanya tersimpan terenkripsi; isian baru menggantikan yang lama.
+          </p>
+        </section>
+      )}
+
+      <OnuPreview oltId={oltId} onOpenAll={onOpenOnuTab} />
+    </>
+  );
+}

@@ -1,6 +1,6 @@
 import { ArrowLeft, CaretDown, Check, MagnifyingGlass, Monitor, Moon, Sun, Warning, WaveSine, X } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { DropdownMenu, Popover } from "radix-ui";
+import { Dialog, DropdownMenu, Popover } from "radix-ui";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { api, qs, type OltRow, type OnuRow, type Page, type PendingOnu, type SystemStatus } from "../lib/api";
@@ -8,6 +8,7 @@ import { useAuth } from "../lib/auth";
 import { shouldAutoFocus } from "../lib/desktopFocus";
 import { useJobStream } from "../lib/jobs";
 import { HEADER, TABS, pageTitle, settingsFor } from "../lib/nav";
+import { CaretRight, ClockCounterClockwise, Key } from "@phosphor-icons/react";
 import { THEMES, useTheme, type Theme } from "../lib/theme";
 import { fmtTime } from "./data";
 import { ToastProvider } from "./ui/Toast";
@@ -516,23 +517,109 @@ function activeTabTo(path: string): string {
   if (path === "/") return "/";
   if (path.startsWith("/unconfigured")) return "/unconfigured";
   if (path.startsWith("/configured") || path.startsWith("/onu/")) return "/configured";
-  if (path.startsWith("/logs")) return "/logs";
   return "/lainnya";
+}
+
+/** Sheet Pengaturan mobile (prototipe 2026-12-02): daftar menu pengaturan
+ *  per peran, Logs, dan Ubah Password. Item Phase 2 tampil nonaktif. */
+function SettingsSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { me } = useAuth();
+  const { pathname } = useLocation();
+  const rowCls = "flex min-h-12 items-center gap-3 rounded-md px-3 text-base text-primary hover:bg-subtle";
+  return (
+    <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[3px] data-[state=open]:animate-[fade-in_150ms_ease-out] motion-reduce:animate-none lg:hidden" />
+        <Dialog.Content className="fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-xl border-t border-subtle bg-surface px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-modal data-[state=open]:animate-[sheet-in_var(--motion-panel)_ease-out] motion-reduce:animate-none lg:hidden">
+          <div className="mb-2 flex items-center justify-between">
+            <Dialog.Title className="text-lg font-semibold text-primary">Pengaturan</Dialog.Title>
+            <Dialog.Close className="flex size-11 items-center justify-center rounded-sm text-muted hover:bg-subtle" aria-label="Tutup">
+              <X size={18} aria-hidden />
+            </Dialog.Close>
+          </div>
+          <ul className="flex flex-col gap-1">
+            {settingsFor(me.role).map((i) => {
+              const Ic = i.icon;
+              const active = pathname.startsWith(i.to);
+              return (
+                <li key={i.to}>
+                  {i.soon ? (
+                    <span className={`${rowCls} text-faint`} aria-disabled>
+                      <Ic size={20} aria-hidden /> <span className="flex-1">{i.label}</span>
+                      <span className="text-xs">Segera</span>
+                    </span>
+                  ) : (
+                    <Link to={i.to} onClick={onClose} aria-current={active ? "page" : undefined}
+                          className={`${rowCls} ${active ? "bg-brand-soft font-semibold text-brand" : ""}`}>
+                      <Ic size={20} aria-hidden /> <span className="flex-1">{i.label}</span>
+                      <CaretRight size={16} aria-hidden className="text-faint" />
+                    </Link>
+                  )}
+                </li>
+              );
+            })}
+            <li>
+              <Link to="/logs" onClick={onClose} aria-current={pathname.startsWith("/logs") ? "page" : undefined}
+                    className={`${rowCls} ${pathname.startsWith("/logs") ? "bg-brand-soft font-semibold text-brand" : ""}`}>
+                <ClockCounterClockwise size={20} aria-hidden /> <span className="flex-1">Logs</span>
+                <CaretRight size={16} aria-hidden className="text-faint" />
+              </Link>
+            </li>
+            <li>
+              <Link to="/akun/password" onClick={onClose} aria-current={pathname === "/akun/password" ? "page" : undefined}
+                    className={`${rowCls} ${pathname === "/akun/password" ? "bg-brand-soft font-semibold text-brand" : ""}`}>
+                <Key size={20} aria-hidden /> <span className="flex-1">Ubah Password</span>
+                <CaretRight size={16} aria-hidden className="text-faint" />
+              </Link>
+            </li>
+          </ul>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
 }
 
 function BottomNav({ pending }: { pending: number }) {
   const { pathname } = useLocation();
   const qc = useQueryClient();
   const activeTo = activeTabTo(pathname);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const tabCls = (active: boolean) =>
+    `flex h-16 flex-col items-center justify-center gap-1 text-[11px] leading-none transition-colors duration-[var(--motion-hover)] active:bg-subtle motion-reduce:transition-none ${active ? "font-semibold text-brand" : "font-medium text-secondary"}`;
+  const tabInner = (t: (typeof TABS)[number], active: boolean) => {
+    const Ic = t.icon;
+    return (
+      <>
+        <span className="relative flex h-8 w-14 items-center justify-center">
+          <span
+            className={`absolute inset-0 rounded-nav bg-brand-soft transition-transform duration-[var(--motion-hover)] ease-out motion-reduce:transition-none ${active ? "scale-100" : "scale-0"}`}
+            aria-hidden
+          />
+          <Ic size={24} aria-hidden weight={active ? "fill" : "regular"} className={`relative ${active ? "text-brand" : ""}`} />
+          {t.to === "/unconfigured" && <Badge n={pending} className="absolute -top-1 right-1" />}
+        </span>
+        {t.label}
+      </>
+    );
+  };
   return (
+    <>
     <nav
       aria-label="Menu utama"
-      className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-subtle bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-subtle bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
     >
       {TABS.map((t) => {
         const active = activeTo === t.to;
         const exact = pathname === t.to;
-        const Ic = t.icon;
+        if (t.to === "/lainnya") {
+          return (
+            <button key={t.to} type="button" onClick={() => setSheetOpen(true)}
+                    aria-current={active ? "true" : undefined} aria-haspopup="dialog"
+                    className={tabCls(active)}>
+              {tabInner(t, active)}
+            </button>
+          );
+        }
         return (
           <Link
             key={t.to}
@@ -543,21 +630,15 @@ function BottomNav({ pending }: { pending: number }) {
               scrollTo({ top: 0 });
               qc.invalidateQueries();
             }}
-            className={`flex h-16 flex-col items-center justify-center gap-1 text-[11px] leading-none transition-colors duration-[var(--motion-hover)] active:bg-subtle motion-reduce:transition-none ${active ? "font-semibold text-ink" : "font-medium text-secondary"}`}
+            className={tabCls(active)}
           >
-            <span className="relative flex h-8 w-14 items-center justify-center">
-              <span
-                className={`absolute inset-0 rounded-nav bg-subtle transition-transform duration-[var(--motion-hover)] ease-out motion-reduce:transition-none ${active ? "scale-100" : "scale-0"}`}
-                aria-hidden
-              />
-              <Ic size={24} aria-hidden weight={active ? "fill" : "regular"} className={`relative ${active ? "text-ink" : ""}`} />
-              {t.to === "/unconfigured" && <Badge n={pending} className="absolute -top-1 right-1" />}
-            </span>
-            {t.label}
+            {tabInner(t, active)}
           </Link>
         );
       })}
     </nav>
+    <SettingsSheet open={sheetOpen} onClose={() => setSheetOpen(false)} />
+    </>
   );
 }
 
@@ -613,7 +694,7 @@ export function Layout() {
           di atas ground tinted; isi padding 24px. Mobile (<1024px): frame hilang,
           lembar jadi layar (tanpa inset/radius), top bar 56px di atas ground. */}
       <div className="mx-auto max-w-[1440px] lg:p-2">
-        <main id="konten" className="bg-surface p-4 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:p-6 lg:rounded-sheet lg:pb-6">
+        <main id="konten" className="bg-surface p-5 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:p-8 lg:rounded-sheet lg:px-8 lg:py-9 lg:pb-14">
           <Outlet />
         </main>
       </div>

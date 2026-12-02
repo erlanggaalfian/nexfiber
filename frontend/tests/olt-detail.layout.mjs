@@ -1,8 +1,8 @@
 /** Pemeriksaan tata letak Detail OLT di browser nyata (desktop 1440x900 + mobile 390x844).
  *
  *  Yang diperiksa: Top Bar baru 56px (sticky, AUDIT §4.1), tidak ada overflow
- *  horizontal di kedua viewport, strip metrik Monitoring + tab bar tanpa elemen
- *  terpotong, serta drawer Tambah VLAN di tab VLANs: drawer muncul di atas
+ *  horizontal di kedua viewport, strip metrik tab Monitoring + tab bar tanpa elemen
+ *  terpotong, serta drawer Tambah VLAN di tab VLAN: drawer muncul di atas
  *  backdrop lembut terpadu (dokumen §5.5 / DESIGN §15.8 butir 7, Tahap 5:
  *  bg-black/40 blur 2px), lebarnya tidak melebihi viewport,
  *  dan menutup dengan Escape.
@@ -105,23 +105,24 @@ for (const [view, width, height] of [["desktop-1440", 1440, 900], ["mobile-390",
 
   await assertNoOverflow(page, view, "monitoring");
 
-  // Elemen kunci tab Monitoring: nama OLT, strip metrik, kelima tab.
+  // Elemen kunci: nama OLT, strip metrik di tab Monitoring, semua tab baru.
   assert.ok(await page.getByText("OLT-UJI").first().isVisible(), `${view}: nama OLT tidak terlihat`);
+  await page.getByRole("tab", { name: /^Monitoring/ }).click();
   for (const label of ["CPU", "RAM", "Suhu", "Uptime"]) {
     assert.ok(await page.getByText(label, { exact: true }).first().isVisible(),
       `${view}: metrik "${label}" tidak terlihat`);
   }
-  for (const tab of ["Monitoring", "VLANs", "Interfaces", "Konfigurasi", "Daftar ONU"]) {
+  for (const tab of ["Detail OLT", "Kartu OLT", "Port PON", "Uplink", "VLAN", "Daftar ONU", "Pool IP", "ACL Remote", "Profil VoIP", "Monitoring", "Lanjutan"]) {
     assert.ok(await page.getByRole("tab", { name: new RegExp(`^${tab}`) }).isVisible(),
       `${view}: tab "${tab}" tidak terlihat`);
   }
   await page.screenshot({ path: `${OUT}-${view}-monitoring.png`, fullPage: true });
 
-  // Tab VLANs + drawer Tambah VLAN: drawer di atas backdrop lembut terpadu
+  // Tab VLAN + drawer Tambah VLAN: drawer di atas backdrop lembut terpadu
   // (dokumen §5.5 / DESIGN §15.8 butir 7, Tahap 5: bg-black/40 blur 2px,
   // menggantikan frosted AUDIT §4.2), lebar tidak melebihi viewport, tutup
   // dengan Escape.
-  await page.getByRole("tab", { name: /^VLANs/ }).click();
+  await page.getByRole("tab", { name: /^VLAN$/ }).click();
   await page.waitForSelector("text=Tambah VLAN", { timeout: 5_000 });
   await assertNoOverflow(page, view, "vlans");
   await page.getByRole("button", { name: "Tambah VLAN" }).click();

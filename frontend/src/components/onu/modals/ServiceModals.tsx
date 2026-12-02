@@ -8,8 +8,17 @@
  *  tidak ada sintaksnya yang terbukti, jadi modal ini tidak lagi menampilkan
  *  field nomor/sandi yang dulu dikirim lalu dibuang diam-diam.
  */
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { api, type IpPool } from "../../../lib/api";
 import { ModalShell, Help, Radios, Row, field } from "./ModalShell";
+/** Netmask dari panjang prefix CIDR pool, mis. /22 -> 255.255.252.0. */
+function netmaskOf(cidr: string): string {
+  const bits = Number(cidr.split("/")[1] ?? 24);
+  const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+  return [24, 16, 8, 0].map((s) => (mask >>> s) & 0xff).join(".");
+}
+
 
 type Common = {
   supported: boolean | null;
@@ -20,8 +29,9 @@ type Common = {
 };
 
 export function MgmtIpModal(
-  { current, onSubmit, ...c }:
+  { current, oltId, onSubmit, ...c }:
   Common & {
+    oltId: number;
     // Mode tampilan perangkat (inactive/static/dhcp) dipetakan ke mode perintah
     // backend: static -> manual, inactive -> release. Mode dhcp tidak punya padanan
     // perintah `mgmt-ip`, jadi dibiarkan kosong sampai operator memilih aksi.
@@ -40,6 +50,17 @@ export function MgmtIpModal(
   const [netmask, setNetmask] = useState("255.255.255.0");
   const netmaskOk = /^(\d{1,3}\.){3}\d{1,3}$/.test(netmask)
     && netmask.split(".").every((o) => Number(o) <= 255);
+  const pools = useQuery({
+    queryKey: ["ip-pools", oltId],
+    queryFn: () => api<IpPool[]>(`/api/ip-pools?olt_id=${oltId}`),
+  });
+  const mgmtPools = (pools.data ?? []).filter((p) => p.kind === "management");
+  const pickPool = (id: string) => {
+    const pool = mgmtPools.find((p) => String(p.id) === id);
+    if (!pool) return;
+    if (pool.next_free_ip) setIp(pool.next_free_ip);
+    setNetmask(netmaskOf(pool.cidr));
+  };
   return (
     <ModalShell title="Perbarui IP Management dan VoIP" action="Simpan" {...c} dirty={mode !== initMode || ip !== (current.ip ?? "") || netmask !== "255.255.255.0"}
                 disabled={mode === "" || (mode === "manual" && (ip.trim() === "" || !netmaskOk))}
@@ -58,6 +79,19 @@ export function MgmtIpModal(
       </Row>
       {mode === "manual" && (
         <>
+          {mgmtPools.length > 0 && (
+            <Row label="Ambil dari pool management" hint="Mengisi IP bebas berikutnya dan netmask pool.">
+              <select className={field} defaultValue="" aria-label="Pool management"
+                      onChange={(e) => pickPool(e.target.value)}>
+                <option value="">Pilih pool</option>
+                {mgmtPools.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} · {p.cidr} · bebas {p.free_addresses}
+                  </option>
+                ))}
+              </select>
+            </Row>
+          )}
           <Row label="Management IP address">
             <input className={`${field} font-mono-num`} value={ip} autoComplete="off" aria-label="Management IP address"
                    onChange={(e) => setIp(e.target.value.trim())} />

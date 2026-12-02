@@ -281,7 +281,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
             <p className="mt-1 truncate font-mono-num text-xs text-muted">
               {v.type} · {v.tag_action} · {v.olt_id === null ? "Global" : "OLT"} · {portCountLabel(v)}
             </p>
-            <div className="mt-2 flex flex-wrap gap-2">
+            <div className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" variant="quiet" disabled={v.olt_id === null} onClick={() => setPorts(v)}>Port</Button>
               <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Edit</Button>
               <Button size="sm" variant="quiet" onClick={() => setRemove(v)}>Hapus</Button>
@@ -309,11 +309,13 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
             </td>
             <td>{v.olt_id === null ? "Global" : "OLT"}</td>
             <td className="text-right whitespace-nowrap">
-              <Button size="sm" variant="quiet" disabled={v.olt_id === null}
-                      title={v.olt_id === null ? "VLAN global tidak punya port uplink" : undefined}
-                      onClick={() => setPorts(v)}>Port</Button>
-              <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Edit</Button>
-              <Button size="sm" variant="quiet" onClick={() => setRemove(v)}>Hapus</Button>
+              <div className="flex justify-end gap-2">
+                <Button size="sm" variant="quiet" disabled={v.olt_id === null}
+                        title={v.olt_id === null ? "VLAN global tidak punya port uplink" : undefined}
+                        onClick={() => setPorts(v)}>Port</Button>
+                <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Edit</Button>
+                <Button size="sm" variant="quiet" onClick={() => setRemove(v)}>Hapus</Button>
+              </div>
             </td>
           </tr>
         )}

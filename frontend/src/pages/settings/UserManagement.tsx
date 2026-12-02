@@ -1,4 +1,4 @@
-import { Users } from "@phosphor-icons/react";
+import { MagnifyingGlass, Users } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -245,17 +245,20 @@ export function UserManagement() {
       <PageTitle title="User Management" icon={<Users size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
-      <p className="mb-3 text-sm text-secondary">Pengguna aplikasi, peran, dan OLT yang boleh mereka kelola.</p>
+      <p className="mb-4 text-sm text-secondary">Pengguna aplikasi, peran, dan OLT yang boleh mereka kelola.</p>
 
-      <div className="mb-3 flex flex-wrap gap-2">
-        <input
-          type="search"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Cari username atau nama"
-          aria-label="Cari username atau nama"
-          className={`${filterInput} w-full sm:w-60`}
-        />
+      <div className="mb-4 flex flex-wrap gap-2">
+        <span className="relative w-full sm:w-72">
+          <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
+          <input
+            type="search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Cari username atau nama"
+            aria-label="Cari username atau nama"
+            className={`${filterInput} w-full pl-9`}
+          />
+        </span>
         <select
           value={role}
           onChange={(e) => setRole(e.target.value)}
@@ -284,11 +287,11 @@ export function UserManagement() {
                 {u.is_active ? "Aktif" : "Nonaktif"}
               </span>
             </div>
-            <p className="mt-1 truncate font-mono-num text-xs text-muted">
+            <p className="mt-1.5 truncate font-mono-num text-xs text-muted">
               {u.username} · {ROLE_LABEL[u.role]}
               {u.admin_username ? ` · ${u.admin_username}` : ""}
             </p>
-            <div className="mt-2 flex flex-wrap gap-2">
+            <div className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Edit</Button>
               <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Reset password</Button>
               {u.id !== me.id && (u.is_active ? (
@@ -306,7 +309,11 @@ export function UserManagement() {
           <tr key={u.id}>
             <td className="font-mono-num">{u.username}</td>
             <td className="font-semibold">{u.full_name}</td>
-            <td>{ROLE_LABEL[u.role]}</td>
+            <td>
+              <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${u.role === "superadmin" ? "border-warn/20 bg-warn/10 text-warn" : "border-subtle bg-subtle text-secondary"}`}>
+                {ROLE_LABEL[u.role]}
+              </span>
+            </td>
             <td>{u.admin_username ?? "—"}</td>
             <td className="font-mono-num text-right">{u.role === "user" ? "—" : u.olt_count}</td>
             <td className="text-center">

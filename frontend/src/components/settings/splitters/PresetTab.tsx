@@ -4,6 +4,7 @@
  *  Download/Upload sengaja TIDAK disembunyikan: keduanya data penentu preset
  *  dan tabel sudah muat dari lg ke atas bila Mode disembunyikan; di bawah lg
  *  keduanya tetap ada di kartu mobile. */
+import { MagnifyingGlass } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import { MobileCard, TableCard, filterInput } from "../../crud";
 import { Button } from "../../ui/button";
@@ -25,8 +26,11 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
   return (
     <>
       <FilterBar addAction={addAction}>
-        <input type="search" value={q} onChange={(e) => onQChange(e.target.value)}
-               placeholder="Cari preset" aria-label="Cari preset" className={`${filterInput} w-60 max-lg:w-auto max-lg:flex-1`} />
+        <span className="relative w-60 max-lg:w-auto max-lg:flex-1">
+          <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
+          <input type="search" value={q} onChange={(e) => onQChange(e.target.value)}
+                 placeholder="Cari preset" aria-label="Cari preset" className={`${filterInput} w-full pl-9`} />
+        </span>
       </FilterBar>
       <TableCard
         query={query}
@@ -45,7 +49,7 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
               {p.download_profile ?? "—"} / {p.upload_profile ?? "—"} · {p.onu_mode}/{p.wan_mode}
             </p>
             {isManager && (
-              <div className="mt-2 flex flex-wrap gap-2">
+              <div className="mt-3 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Edit</Button>
                 <Button size="sm" variant="danger" onClick={() => onDelete(p)}>Hapus</Button>
               </div>

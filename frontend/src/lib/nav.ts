@@ -1,5 +1,5 @@
 import {
-  Broadcast, ChartLine, ClockCounterClockwise, Cpu, DotsThreeCircle, Gauge, HardDrives, House,
+  Broadcast, ChartLine, ClockCounterClockwise, Cpu, Gauge, GearSix, HardDrives, House,
   ListBullets, PlusCircle, ShieldCheck, TreeStructure, Users, type Icon,
 } from "@phosphor-icons/react";
 import type { Role } from "./api";
@@ -31,8 +31,16 @@ export const HEADER: NavItem[] = [
   { label: "Logs", to: "/logs", icon: ClockCounterClockwise },
 ];
 
-/** DESIGN 11.1: bottom tabs; only these 5 pages show the bottom bar. */
-export const TABS: NavItem[] = [...HEADER, { label: "Lainnya", to: "/lainnya", icon: DotsThreeCircle }];
+/** Navigasi bawah mobile 4 tab (prototipe 2026-12-02, menggantikan 5 tab
+ *  DESIGN 11.1): Dashboard, Unconfigured, Configured, Pengaturan. Tab
+ *  Pengaturan membuka sheet berisi menu pengaturan, Logs, dan Ubah Password;
+ *  rutenya tetap /lainnya sebagai halaman cadangan. */
+export const TABS: NavItem[] = [
+  HEADER[0],
+  HEADER[1],
+  HEADER[2],
+  { label: "Pengaturan", to: "/lainnya", icon: GearSix },
+];
 
 export function pageTitle(path: string) {
   const tab = TABS.find((t) => t.to === path);

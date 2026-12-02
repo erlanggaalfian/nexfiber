@@ -2,7 +2,7 @@
  *  sama dengan Configured.tsx: state tersimpan di URL. Klik baris = dialog detail dengan
  *  command/response mentah (password sudah dimask backend sebelum disimpan).
  */
-import { ClockCounterClockwise } from "@phosphor-icons/react";
+import { ClockCounterClockwise, MagnifyingGlass } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { memo, useCallback, useDeferredValue, useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -38,7 +38,7 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
       {/* dd dipaksa min-w-0 + break-words: di grid 2 kolom, nilai default
           grid (min-width auto) membuat serial/nama panjang meluber keluar
           dialog di 390px; serial pakai break-all karena tanpa spasi. */}
-      <dl className="mb-3 grid grid-cols-2 gap-1 text-sm [&>dd]:min-w-0 [&>dd]:break-words">
+      <dl className="mb-4 grid grid-cols-2 gap-x-4 gap-y-2 text-sm [&>dd]:min-w-0 [&>dd]:break-words">
         <dt className="text-muted">Waktu</dt><dd className="font-mono-num">{new Date(log.created_at).toLocaleString("id-ID")}</dd>
         <dt className="text-muted">User</dt><dd>{log.username ?? "sistem"}</dd>
         <dt className="text-muted">OLT</dt><dd>{log.olt_name ?? "—"}</dd>
@@ -48,13 +48,13 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
       {log.raw_command && (
         <>
           <p className="mb-1 text-xs text-muted">Command dikirim</p>
-          <pre className="mb-3 max-h-48 overflow-auto rounded-sm bg-sunken p-2 font-mono text-xs">{log.raw_command}</pre>
+          <pre className="mb-4 max-h-48 overflow-auto rounded-md bg-sunken p-3 font-mono text-xs">{log.raw_command}</pre>
         </>
       )}
       {log.raw_output && (
         <>
           <p className="mb-1 text-xs text-muted">Respons perangkat</p>
-          <pre className="mb-3 max-h-48 overflow-auto rounded-sm bg-sunken p-2 font-mono text-xs">{log.raw_output}</pre>
+          <pre className="mb-4 max-h-48 overflow-auto rounded-md bg-sunken p-3 font-mono text-xs">{log.raw_output}</pre>
         </>
       )}
       {!log.raw_command && !log.raw_output && <p className="text-muted">Tidak ada command perangkat untuk aksi ini.</p>}
@@ -77,8 +77,8 @@ const LogCardView = memo(function LogCardView({ l, onOpen }: LogRowProps) {
     <MobileCard onClick={() => onOpen(l)}>
       <div className="flex items-center justify-between gap-2">
         <span className="min-w-0 truncate font-semibold">{l.action}</span>
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs">
-          <span className={`size-1.5 shrink-0 ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
+        <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${l.success ? "border-up/20 bg-up/10 text-up" : "border-down/20 bg-down/10 text-down"}`}>
+          <span className={`size-1.5 shrink-0 rounded-full ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
           {l.success ? "Sukses" : "Gagal"}
         </span>
       </div>
@@ -126,8 +126,8 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
         <span className="block max-w-64 truncate font-semibold" title={l.action}>{l.action}</span>
       </td>
       <td className="text-center">
-        <span className="inline-flex items-center gap-1.5">
-          <span className={`size-1.5 shrink-0 ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
+        <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${l.success ? "border-up/20 bg-up/10 text-up" : "border-down/20 bg-down/10 text-down"}`}>
+          <span className={`size-1.5 shrink-0 rounded-full ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
           {l.success ? "Sukses" : "Gagal"}
         </span>
       </td>
@@ -150,6 +150,7 @@ export function Logs() {
   const openDetail = useCallback((l: LogRow) => setDetail(l), []);
   const oltId = params.get("olt_id") ?? "";
   const category = params.get("category") ?? "";
+  const result = params.get("result") ?? ""; // "", "sukses", "gagal" -> param success backend
   // Filter yang sudah didukung backend tapi belum diekspos UI: user_id, since,
   // until, size. Param URL lama (tanpa keempatnya) tetap jalan: nilainya kosong
   // dan tidak dikirim. Tanggal di URL memakai format YYYY-MM-DD; ke backend
@@ -174,9 +175,10 @@ export function Logs() {
   const olts = useQuery({ queryKey: ["olts"], queryFn: () => api<Olt[]>("/api/olts") });
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/api/users") });
   const logs = useQuery({
-    queryKey: ["logs", deferredQ, oltId, category, page, userId, since, until, size],
+    queryKey: ["logs", deferredQ, oltId, category, result, page, userId, since, until, size],
     queryFn: () => api<LogPage>(`/api/logs${qs({
       q: deferredQ, olt_id: oltId, category, page, size,
+      success: result === "sukses" ? "true" : result === "gagal" ? "false" : "",
       user_id: userId,
       since: since ? `${since}T00:00:00` : "",
       until: until ? `${until}T23:59:59` : "",
@@ -196,28 +198,46 @@ export function Logs() {
   // Filter aktif (tanpa per halaman): dipakai hitungan MobileFilterHead dan
   // penentu tombol "Hapus filter" di empty state. Reset lewat setParams
   // kosong juga mengembalikan page ke 1.
-  const hasFilter = q !== "" || oltId !== "" || category !== "" || userId !== "" || since !== "" || until !== "";
-  const activeFilterCount = [q, oltId, category, userId, since, until].filter((v) => v !== "").length;
+  const hasFilter = q !== "" || oltId !== "" || category !== "" || result !== "" || userId !== "" || since !== "" || until !== "";
+  // Hitungan kepala lipat mobile hanya filter lanjutan di dalamnya;
+  // pencarian dan kategori selalu terlihat di toolbar.
+  const activeFilterCount = [oltId, userId, since, until].filter((v) => v !== "").length;
   const clearFilters = () => setParams(new URLSearchParams(), { replace: true });
 
-  /* Kontrol filter dipakai dua cabang (DRY, tanpa salinan logika): desktop
-   * di dalam panel "Filter", mobile di dalam MobileFilterHead. Keduanya
-   * terikat state URL yang sama sehingga perilaku filter identik. Fungsi
-   * render biasa (bukan komponen) supaya tidak me-remount dan input cari
-   * tidak kehilangan fokus saat mengetik. */
-  const filterControls = () => (
+  /* Toolbar di luar kartu (arah prototipe): pencarian berikon dan filter
+   * kategori selalu terlihat; filter lanjutan (OLT, user, tanggal, jumlah
+   * per halaman) sebaris di desktop dan terlipat di MobileFilterHead pada
+   * mobile. Keduanya terikat state URL yang sama. Fungsi render biasa
+   * (bukan komponen) supaya input cari tidak kehilangan fokus saat mengetik.
+   * Filter hasil Sukses/Gagal memakai parameter success GET /api/logs
+   * (ditambah 2026-12-02). */
+  const primaryControls = () => (
     <>
+      <span className="relative min-w-52 flex-1 sm:max-w-sm">
+        <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
+        <input type="search" value={q} onChange={(e) => patch({ q: e.target.value })}
+               placeholder="Cari aksi, user, serial ONU" aria-label="Cari aksi, user, serial ONU"
+               className={`${filterInput} w-full pl-9`} />
+      </span>
       <select value={category} onChange={(e) => patch({ category: e.target.value })}
               aria-label="Kategori" className={filterInput}>
         {CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
       </select>
+      <select value={result} onChange={(e) => patch({ result: e.target.value })}
+              aria-label="Hasil" className={filterInput}>
+        <option value="">Semua hasil</option>
+        <option value="sukses">Sukses</option>
+        <option value="gagal">Gagal</option>
+      </select>
+    </>
+  );
+  const secondaryControls = () => (
+    <>
       <select value={oltId} onChange={(e) => patch({ olt_id: e.target.value })}
               aria-label="OLT" className={filterInput}>
         <option value="">Semua OLT</option>
         {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
       </select>
-      <input type="search" value={q} onChange={(e) => patch({ q: e.target.value })}
-             placeholder="Cari aksi, user, serial ONU" className={`${filterInput} w-full sm:w-64`} />
       <select value={userId} onChange={(e) => patch({ user_id: e.target.value })}
               aria-label="User" className={filterInput}>
         <option value="">Semua user</option>
@@ -246,19 +266,13 @@ export function Logs() {
         <span className="text-muted">{nf.format(total)} log</span>
       </PageTitle>
 
-      {/* Desktop (≥768px): ketujuh kontrol filter dalam satu panel
-          berbingkai tipis berjudul kecil, pola yang sama dengan panel
-          "Filter lainnya" di Configured. */}
-      <div className="mb-3 hidden rounded-lg border border-subtle bg-surface p-3 md:block">
-        <p className="mb-2 text-xs font-semibold text-muted">Filter</p>
-        <div className="flex flex-wrap items-center gap-2">
-          {filterControls()}
-        </div>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        {primaryControls()}
+        <span className="max-md:hidden md:contents">{secondaryControls()}</span>
       </div>
-      {/* Mobile (<768px): kepala lipat "Filter · N aktif" berisi kontrol
-          yang sama persis. */}
-      <MobileFilterHead activeCount={activeFilterCount} className="mb-3">
-        {filterControls()}
+      {/* Mobile (<768px): filter lanjutan terlipat di kepala "Filter · N aktif". */}
+      <MobileFilterHead activeCount={activeFilterCount} className="mb-4">
+        {secondaryControls()}
       </MobileFilterHead>
 
       <TableCard
@@ -277,7 +291,7 @@ export function Logs() {
         )}
       />
 
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-muted">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-muted">
         <span className="font-mono-num">{total === 0 ? "0" : `${(page - 1) * size + 1}–${Math.min(page * size, total)}`} dari {nf.format(total)}</span>
         <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p })} />
       </div>

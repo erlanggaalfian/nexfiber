@@ -1,4 +1,4 @@
-import { CaretRight, Key, Palette, SignOut } from "@phosphor-icons/react";
+import { CaretRight, ClockCounterClockwise, Key, Palette, SignOut } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { PageTitle } from "../components/data";
@@ -10,7 +10,7 @@ const row = "flex min-h-12 items-center gap-3 px-4 text-base";
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="entrance mb-4">
+    <section className="entrance mb-5">
       <h2 className="mb-1 px-1 text-xs text-muted">{title}</h2>
       <ul className="divide-y rounded-lg border border-subtle bg-surface">{children}</ul>
     </section>
@@ -23,7 +23,7 @@ export function Lainnya() {
   const [theme, setTheme] = useTheme();
   return (
     <>
-      <PageTitle title="Lainnya" />
+      <PageTitle title="Pengaturan" />
       <Group title="Pengaturan">
         {settingsFor(me.role).map((i) => {
           const Ic = i.icon;
@@ -42,10 +42,17 @@ export function Lainnya() {
           );
         })}
       </Group>
+      <Group title="Lainnya">
+        <li>
+          <Link to="/logs" className={`${row} hover:bg-subtle`}>
+            <ClockCounterClockwise size={20} /> <span className="flex-1">Logs</span> <CaretRight size={16} className="text-faint" />
+          </Link>
+        </li>
+      </Group>
       <Group title="Akun">
         <li>
           <Link to="/akun/password" className={`${row} hover:bg-subtle`}>
-            <Key size={20} /> <span className="flex-1">Ganti password</span> <CaretRight size={16} className="text-faint" />
+            <Key size={20} /> <span className="flex-1">Ubah Password</span> <CaretRight size={16} className="text-faint" />
           </Link>
         </li>
         <li className={row}>
@@ -54,7 +61,7 @@ export function Lainnya() {
             value={theme}
             onChange={(e) => setTheme(e.target.value as Theme)}
             aria-label="Tema"
-            className="h-8 max-md:h-12 min-w-0 flex-1 rounded-sm border border-border-strong bg-surface px-3 text-sm"
+            className="h-[42px] min-w-0 flex-1 rounded-md border border-strong bg-surface px-3.5 text-sm"
           >
             {THEMES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>

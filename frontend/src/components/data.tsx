@@ -109,7 +109,7 @@ export function Bar({ pct, tone = "bg-fiber", className = "w-12" }: { pct: numbe
  *  isinya sudah px-4 sendiri (Row) — tampilannya perlu dicek, bukan diasumsikan. */
 export function Panel({ title, action, children, className = "" }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={`entrance rounded-card border border-line/60 bg-surface p-4 sm:p-6 ${className}`}>
+    <section className={`entrance rounded-card border border-line bg-surface p-5 shadow-card sm:p-6 ${className}`}>
       {title && (
         <header className="flex items-center justify-between gap-2 pb-2">
           <h2 className="text-xs font-medium uppercase tracking-[0.02em] text-muted">{title}</h2>
@@ -128,7 +128,7 @@ export function Panel({ title, action, children, className = "" }: { title?: Rea
  *  melayang sendirian di atas baris meta terpisah. */
 export function PageTitle({ title, icon, meta, actionsClassName = "", children }: { title: string; icon?: ReactNode; meta?: ReactNode; actionsClassName?: string; children?: ReactNode }) {
   return (
-    <div className="mb-3 flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-3 max-lg:min-h-0 max-md:gap-y-0">
+    <div className="mb-5 flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-3 max-lg:min-h-0">
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
         {icon && <span className="max-lg:hidden"><IconTile icon={icon} size="sm" /></span>}
         <div className="min-w-0">

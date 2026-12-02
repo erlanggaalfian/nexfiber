@@ -124,11 +124,11 @@ check("urutan blok mengikuti mock: Status Perangkat full-width dulu, Identitas |
     const src = readFileSync(join(DETAIL_DIR, f), "utf8");
     assert.ok(src.includes(m), `${f} kehilangan ${m}`);
   };
-  inFile("OnuHeaderCard.tsx", 'title="Status Perangkat"');
-  inFile("OnuHeaderCard.tsx", 'title="Identitas"');
+  inFile("OnuHeaderCard.tsx", ">Perangkat</span>");
+  inFile("OnuHeaderCard.tsx", 'title="Informasi ONU"');
   inFile("OnuHeaderCard.tsx", 'label="OLT"');
-  inFile("OnuServiceCard.tsx", 'title="Jaringan & Layanan"');
-  inFile("OnuDiagnosticsPanel.tsx", ">Diagnostik</h2>");
+  inFile("OnuServiceCard.tsx", 'title="Status dan Layanan"');
+  inFile("OnuDiagnosticsPanel.tsx", ">Status</h2>");
   inFile("OnuOpticalCard.tsx", 'title="Trafik & Histori Sinyal"');
   inFile("OnuServiceCard.tsx", 'label="Profil Kecepatan"');
   inFile("OnuHardwareCard.tsx", 'label="Port Ethernet"');
@@ -463,7 +463,7 @@ check("ilustrasi panel belakang dari katalog ONU Types, tidak digambar saat tipe
 });
 
 check("blok Layanan + Aksi mengikuti pola label/nilai, tombol berbahaya tetap manager-only", () => {
-  for (const m of ['label="Layanan Tambahan"', 'label="Aksi ONU"', 'label="Layanan VoIP"', 'label="IPTV"', 'label="CATV"']) {
+  for (const m of ['label="CATV, VoIP, dan IPTV"', 'label="Aksi perangkat"', 'label="Layanan VoIP"', 'label="IPTV"', 'label="CATV"']) {
     assert.ok(page.includes(m), m);
   }
 });
@@ -499,7 +499,7 @@ check("6 aksi yang dibuang pemilik tidak ada lagi (tombol, handler, maupun state
 
 check("Log aksi terakhir = POP UP dari tombol kepala blok Aksi ONU, entri menaut ke /logs?q=<serial>", () => {
   // Pemicunya di DALAM <Section label="Aksi ONU"> (tombol di kanan judul, acuan mock).
-  const sec = page.indexOf('<Section label="Aksi ONU"');
+  const sec = page.indexOf('<Section label="Aksi perangkat"');
   const trigger = page.indexOf("<LastLogPopover", sec);
   assert.notEqual(trigger, -1, "pemicu pop up log tidak ada di blok Aksi");
   assert.ok(trigger < page.indexOf("</Section>", sec), "pemicu di luar blok Aksi");

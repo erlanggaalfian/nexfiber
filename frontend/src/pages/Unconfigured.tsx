@@ -7,7 +7,7 @@
  *  tidak menyimpan Rx (ONU belum diotorisasi, belum ada entri optical). skipped: kolom Rx,
  *  tambah kalau sync_unconfigured mulai merekam Rx.
  */
-import { PlusCircle } from "@phosphor-icons/react";
+import { PlusCircle, MagnifyingGlass } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useState } from "react";
 import { useNavigate } from "react-router";
@@ -27,21 +27,43 @@ type UnconfiguredRowProps = {
  *  ulang halaman, tapi data baris (identitas referensial dari cache React
  *  Query) tidak berubah — tanpa memo, 2×N elemen baris dihitung ulang tiap
  *  poll. Callback `onAuthorize` stabil (useCallback) supaya memo tidak batal. */
+/* Label metadata kartu mobile: uppercase 11px muted di atas nilai mono
+   (pola .umeta prototipe). Satu gaya dipakai semua sel metadata kartu
+   halaman ini supaya tidak ada variasi label per sel. */
+const metaLabel = "text-[11px] font-medium uppercase tracking-wide text-muted";
+const metaValue = "mt-0.5 truncate font-mono-num text-sm font-medium text-ink";
+
 const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: UnconfiguredRowProps) {
   return (
-    <MobileCard>
-      <p className="truncate font-mono-num font-semibold">{p.serial_number}</p>
-      <p className="mt-1.5 truncate text-xs text-muted">
-        {p.olt_name} · <span className="font-mono-num">{p.slot}/{p.port}</span>
-        {p.onu_type ? <> · <span className="font-mono-num">{p.onu_type}</span></> : ""}
-      </p>
-      <p className="mt-1 text-xs text-muted">
-        Pertama <span className="font-mono-num">{fmtAgo(p.first_seen_at)}</span>
-        {" · "}Terlihat <span className="font-mono-num">{fmtAgo(p.last_seen_at)}</span>
-      </p>
-      {/* Aksi tunggal halaman ini memakai tombol isi fiber (DESIGN §12.3,
-          audit §5B), penuh lebar di kartu mobile. */}
-      <Button variant="fiber" className="mt-2.5 w-full"
+    /* Bantalan kartu 20px dari MobileCard (p-5). Jarak antar kartu 16px:
+       tray TableCard memberi gap 10px, ditambah mb 6px di sini (kartu
+       terakhir tanpa margin) tanpa mengubah komponen bersama. */
+    <MobileCard className="mb-1.5 last:mb-0">
+      <div className="flex items-center gap-2.5">
+        <p className="min-w-0 flex-1 truncate font-mono-num text-[15px] font-semibold text-ink">{p.serial_number}</p>
+        <span className="shrink-0 rounded-full border border-line bg-sunken px-2 py-0.5 text-xs font-medium text-muted">{p.olt_name}</span>
+      </div>
+      <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
+        <div>
+          <dt className={metaLabel}>PON</dt>
+          <dd className={metaValue}>{p.slot}/{p.port}</dd>
+        </div>
+        <div>
+          <dt className={metaLabel}>Tipe deteksi</dt>
+          <dd className={metaValue}>{p.onu_type ?? "—"}</dd>
+        </div>
+        <div>
+          <dt className={metaLabel}>Pertama terlihat</dt>
+          <dd className={metaValue}>{fmtAgo(p.first_seen_at)}</dd>
+        </div>
+        <div>
+          <dt className={metaLabel}>Terlihat</dt>
+          <dd className={metaValue}>{fmtAgo(p.last_seen_at)}</dd>
+        </div>
+      </dl>
+      {/* Aksi tunggal halaman ini memakai tombol isi fiber, penuh lebar
+          dengan jarak lega dari metadata dan tinggi sentuh 48px. */}
+      <Button variant="fiber" className="mt-4 min-h-12 w-full"
               onClick={() => onAuthorize(p.olt_id, p.serial_number)}>
         Otorisasi
       </Button>
@@ -58,7 +80,7 @@ const UnconfiguredRow = memo(function UnconfiguredRow({ p, onAuthorize }: Unconf
       style={{ contentVisibility: "auto", containIntrinsicSize: "auto 56px" }}
     >
       <td className="text-left">
-        <span className="block max-w-44 truncate" title={p.olt_name}>{p.olt_name}</span>
+        <span className="inline-block max-w-44 truncate rounded-full border border-line bg-sunken px-2 py-0.5 text-xs font-medium text-muted" title={p.olt_name}>{p.olt_name}</span>
       </td>
       {/* Slot & Port PON rata kiri seperti kolom lain (DESIGN §12.3),
           tapi nilainya teknis: .font-mono-num. */}
@@ -73,7 +95,7 @@ const UnconfiguredRow = memo(function UnconfiguredRow({ p, onAuthorize }: Unconf
       </td>
       <td className="text-right font-mono-num whitespace-nowrap">{fmtDateTime(p.first_seen_at)}</td>
       <td className="text-right font-mono-num whitespace-nowrap">{fmtAgo(p.last_seen_at)}</td>
-      <td className="text-center">
+      <td className="text-right">
         <Button variant="fiber" size="sm"
                 onClick={() => onAuthorize(p.olt_id, p.serial_number)}>
           Otorisasi
@@ -87,6 +109,7 @@ export function Unconfigured() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [oltId, setOltId] = useState(ALL);
+  const [q, setQ] = useState("");
   /* Nota job sebagai baris status (kotak + semibold, gaya yang sama dengan
    * banner sebagian gagal di Dashboard): warn bila gagal, netral bila sukses. */
   const [note, setNote] = useState<{ text: string; warn: boolean } | null>(null);
@@ -130,6 +153,14 @@ export function Unconfigured() {
   });
 
   const lastSeen = (pending.data ?? []).map((p) => p.last_seen_at).sort().at(-1) ?? null;
+  // Pencarian menyaring daftar yang sudah dimuat penuh dari backend
+  // (endpoint pending tidak berpaginasi), jadi hasilnya lengkap.
+  const needle = q.trim().toLowerCase();
+  const filtered = needle === "" ? (pending.data ?? [])
+    : (pending.data ?? []).filter((p) =>
+        [p.serial_number, p.onu_type ?? "", p.olt_name ?? ""]
+          .some((v) => v.toLowerCase().includes(needle)));
+  const listQuery = { ...pending, data: filtered };
   /* Navigasi stabil supaya memo baris tidak batal tiap render. */
   const goAuthorize = useCallback((oltId: number, serial: string) => {
     navigate(`/unconfigured/authorize/${oltId}/${serial}`);
@@ -159,31 +190,40 @@ export function Unconfigured() {
         </div>
       </PageTitle>
 
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+      {/* Toolbar lega mengikuti prototipe: gap 12px, jarak ke tabel 20px;
+          select selebar baris di mobile, 256px di desktop. */}
+      <div className="mb-5 flex flex-wrap items-center gap-3">
+        <span className="relative min-w-52 flex-1 sm:max-w-sm">
+          <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
+                 placeholder="Cari serial, tipe, atau OLT" aria-label="Cari serial, tipe, atau OLT"
+                 className={`${filterInput} w-full pl-9`} />
+        </span>
         <select value={oltId} onChange={(e) => { setOltId(e.target.value); setNote(null); }}
-                aria-label="Tampilkan per OLT" className={filterInput}>
+                aria-label="Tampilkan per OLT" className={`${filterInput} w-full sm:w-64`}>
           <option value={ALL}>Semua OLT</option>
           {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select>
       </div>
 
       {note && (
-        <p role="status" className={`mb-3 rounded-md border px-3 py-2 text-sm font-semibold ${note.warn ? "border-warn/30 bg-warn/10 text-warn" : "border-line bg-sunken"}`}>
+        <p role="status" className={`mb-5 rounded-xl border px-4 py-3 text-sm font-semibold ${note.warn ? "border-warn/30 bg-warn/10 text-warn" : "border-line bg-sunken"}`}>
           {note.text}
         </p>
       )}
 
       <TableCard
-        query={pending}
+        query={listQuery}
         loadingText="Memuat ONU belum terdaftar ..."
-        empty={`Tidak ada ONU baru. Scan terakhir ${fmtDateTime(lastSeen)}.`}
+        empty={needle !== "" ? `Tidak ada ONU cocok dengan "${q.trim()}".`
+          : `Tidak ada ONU baru. Scan terakhir ${fmtDateTime(lastSeen)}.`}
         emptyAction={scanButton}
         /* "Tipe deteksi" dilebur ke kolom Nomor seri (Tahap 3): SN di atas,
            tipe di bawah dalam sel yang sama. */
         columns={["OLT", "Slot", "Port PON", "Nomor seri",
           { label: "Pertama terlihat", className: "text-right" },
           { label: "Terlihat", className: "text-right" },
-          { label: "Aksi", className: "text-center" }]}
+          { label: "Aksi", className: "text-right" }]}
         card={(p: PendingOnu) => (
           <UnconfiguredCard key={p.id} p={p} onAuthorize={goAuthorize} />
         )}

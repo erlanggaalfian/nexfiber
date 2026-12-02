@@ -214,7 +214,7 @@ export function OnuActionModals(
         );
       }
       return (
-        <OnuModeModal {...common("onu-mode")} options={options.data}
+        <OnuModeModal {...common("onu-mode")} options={options.data} oltId={onu.olt_id}
           current={{
             wan_vlan: onu.wan_vlan ?? null,
             attached_vlans: onu.attached_vlans,
@@ -276,7 +276,7 @@ export function OnuActionModals(
       );
     case "mgmt-ip":
       return (
-        <MgmtIpModal {...common("mgmt-ip")}
+        <MgmtIpModal {...common("mgmt-ip")} oltId={onu.olt_id}
           current={{ mode: onu.mgmt_ip_mode, ip: onu.ip_address }}
           onSubmit={(body) => act("mgmt-ip", { ...body })} />
       );
@@ -313,7 +313,7 @@ export function OnuActionModals(
     default:
       return (
         <ConfirmActionModal kind={state.kind} serial={onu.serial_number}
-          {...common(state.kind)} onConfirm={(kind) => act(kind)} />
+          {...common(state.kind)} onConfirm={(kind, body) => act(kind, body)} />
       );
   }
 }

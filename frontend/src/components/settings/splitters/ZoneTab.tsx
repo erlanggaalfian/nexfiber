@@ -2,6 +2,7 @@
  *  pages/settings/Splitters.tsx, Tahap 2C). Tahap 3D: baris filter sticky di
  *  mobile (FilterBar), Koordinat disembunyikan di bawah lg (pola DESIGN §9),
  *  dan kartu mobile memuat koordinat sebagai baris ke-3. */
+import { MagnifyingGlass } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import { MobileCard, TableCard, filterInput } from "../../crud";
 import { Button } from "../../ui/button";
@@ -21,8 +22,11 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
   return (
     <>
       <FilterBar addAction={addAction}>
-        <input type="search" value={q} onChange={(e) => onQChange(e.target.value)}
-               placeholder="Cari zone" aria-label="Cari zone" className={`${filterInput} w-60 max-lg:w-auto max-lg:flex-1`} />
+        <span className="relative w-60 max-lg:w-auto max-lg:flex-1">
+          <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
+          <input type="search" value={q} onChange={(e) => onQChange(e.target.value)}
+                 placeholder="Cari zone" aria-label="Cari zone" className={`${filterInput} w-full pl-9`} />
+        </span>
       </FilterBar>
       <TableCard
         query={query}
@@ -40,7 +44,7 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
               {zn.latitude != null && zn.longitude != null ? `${zn.latitude}, ${zn.longitude}` : "—"}
             </p>
             {isManager && (
-              <div className="mt-2 flex flex-wrap gap-2">
+              <div className="mt-3 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => onEdit(zn)}>Edit</Button>
                 <Button size="sm" variant="danger" onClick={() => onDelete(zn)}>Hapus</Button>
               </div>

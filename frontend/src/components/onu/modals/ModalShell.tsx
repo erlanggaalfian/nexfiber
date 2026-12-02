@@ -20,7 +20,7 @@ import { IconTile } from "../../ui/KpiCard";
  *  crud.input (`bg-subtle border-subtle text-primary`, diselaraskan Tahap 5)
  *  — penyelarasan yang dulu ditunda ke agen §3 sudah mendarat. */
 export const field =
-  "h-8 max-md:h-12 w-full min-w-0 rounded-md border border-subtle bg-subtle px-3 text-sm text-primary";
+  "h-[42px] w-full min-w-0 rounded-md border border-strong bg-surface px-3.5 text-sm text-primary";
 export const selectCls = field;
 
 /** Kotak catatan acuan (`.help-block` di dalam panel): kartu `surface` di atas badan `sunken`. */
@@ -56,9 +56,9 @@ export function Row({ label, children, hint }: { label: string; children: ReactN
     ? cloneElement(children as ReactElement<{ id?: string }>, { id })
     : children;
   return (
-    <div className="mb-3.5 grid gap-1 sm:grid-cols-12 sm:items-center sm:gap-x-4">
-      <label htmlFor={id} className="text-sm font-semibold text-primary sm:col-span-3 sm:text-right">{label}</label>
-      <div className="min-w-0 sm:col-span-9">
+    <div className="mb-3.5">
+      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-primary">{label}</label>
+      <div className="min-w-0">
         {control}
         {hint && <div className="mt-1.5">{typeof hint === "string" ? <Help>{hint}</Help> : hint}</div>}
       </div>
@@ -90,14 +90,14 @@ export function Radios<T extends string>(
 /** Kata sandi: hanya di state lokal pemanggil, tombol mata untuk melihat sementara.
  *  Tidak pernah ditulis ke URL/console — komponen ini tidak menyimpan apa pun sendiri. */
 export function PasswordInput(
-  { value, onChange, placeholder, label, id }:
-  { value: string; onChange: (v: string) => void; placeholder?: string; label: string; id?: string },
+  { value, onChange, placeholder, label, id, autoComplete = "new-password", name }:
+  { value: string; onChange: (v: string) => void; placeholder?: string; label: string; id?: string; autoComplete?: string; name?: string },
 ) {
   const [shown, setShown] = useState(false);
   return (
     <span className="relative flex items-center">
       <input className={`${field} pr-11`} type={shown ? "text" : "password"} value={value}
-             autoComplete="new-password" placeholder={placeholder} aria-label={label} id={id}
+             autoComplete={autoComplete} placeholder={placeholder} aria-label={label} id={id} name={name}
              onChange={(e) => onChange(e.target.value)} />
       {/* Target sentuh 44px (DESIGN §9): tombol 44×44 terpusat di dalam input,
           jadi di desktop (input 32px) ia sedikit meluber vertikal, tapi tetap
@@ -200,7 +200,7 @@ export function Select(
  *  audit §4.2 (bg-slate-950/55 dark:bg-slate-950/75 backdrop-blur-sm):
  *  frosted berat diturunkan jadi gelap lembut dengan blur 2px saja. */
 const OVERLAY =
-  "fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px] data-[state=open]:animate-[fade-in_150ms_ease-out] data-[state=closed]:animate-[dialog-fade-out_150ms_ease-in] motion-reduce:animate-none";
+  "fixed inset-0 z-40 bg-black/40 backdrop-blur-[3px] data-[state=open]:animate-[fade-in_150ms_ease-out] data-[state=closed]:animate-[dialog-fade-out_150ms_ease-in] motion-reduce:animate-none";
 const PANEL = "fixed z-50 flex flex-col overflow-hidden border border-subtle bg-surface shadow-modal";
 /** Mobile (<768px, sama dengan batas kartu DESIGN §12.10): tempel ke bawah
  *  layar, sudut atas membulat, animasi naik, hormati safe-area. */
@@ -247,7 +247,7 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
         <Dialog.Content
           className={`${PANEL} ${CENTER} ${width} ${SHEET}`}
         >
-          <div className="flex items-start justify-between gap-3 border-b border-subtle px-5 py-4">
+          <div className="flex items-start justify-between gap-3 border-b border-subtle px-6 py-5">
             {branded ? (
               <div className="flex min-w-0 items-start gap-2.5">
                 {icon && <IconTile icon={icon} size="sm" />}
@@ -271,13 +271,13 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
             className="flex min-h-0 flex-1 flex-col"
           >
             {/* Badan lebih teredam dari header+footer supaya form menonjol. */}
-            <div className="min-h-0 flex-1 overflow-y-auto bg-subtle px-5 py-4">{children}</div>
+            <div className="min-h-0 flex-1 overflow-y-auto bg-surface px-6 py-5">{children}</div>
             {/* HP: footer jadi kolom tombol penuh lebar (target sentuh 48px dari
                 Button) supaya aksi tidak berdesakan di kanan sheet.
                 Selektor keturunan (bukan anak langsung): tombol `extra`
                 ModalShell dibungkus <span>, jadi [&>button] dulu melewatkannya
                 dan tombol itu tidak penuh lebar di HP. */}
-            <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-subtle bg-[var(--bg-subtle)]/60 px-5 py-4 max-md:flex-col max-md:items-stretch max-md:[&button]:w-full">
+            <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-subtle bg-surface px-6 py-4 max-md:flex-col max-md:items-stretch max-md:[&button]:w-full">
               {footer}
             </div>
           </form>
@@ -378,7 +378,7 @@ export function ModalShell({
               di kiri lewat mr-auto. */}
           {extra && <span className="mr-auto max-md:order-3">{extra}</span>}
           {/* Tanpa tombol aksi, tombol tutup yang jadi aksi utama. */}
-          <Button size="md" variant={onSubmit ? "ghost" : "fiber"} onClick={requestClose} className="max-md:order-2">{closeLabel}</Button>
+          {!onSubmit && <Button size="md" variant="fiber" onClick={requestClose} className="max-md:order-2">{closeLabel}</Button>}
           {onSubmit && (
             <Button size="md" type="submit" className="max-md:order-1"
                     variant={danger || warn ? "destructive" : "fiber"}
@@ -409,7 +409,7 @@ export function ModalShell({
  *  pemakai tidak perlu diubah; yang berubah hanya posisinya. */
 export function DrawerShell({
   title, icon, subtitle, onClose, onSubmit, busy, error, disabled, dirty,
-  action = "Simpan", busyLabel = "Menyimpan ...", closeLabel = "Batal", children,
+  action = "Simpan", busyLabel = "Menyimpan ...", children,
 }: {
   title: ReactNode; icon?: ReactNode; subtitle?: ReactNode; onClose: () => void; onSubmit: () => void;
   busy?: boolean; error?: string | null; disabled?: boolean; dirty?: boolean;
@@ -425,12 +425,9 @@ export function DrawerShell({
       onClose={requestClose}
       onSubmit={onSubmit}
       footer={
-        <>
-          <Button size="md" variant="ghost" onClick={requestClose} className="max-md:order-2">{closeLabel}</Button>
-          <Button size="md" type="submit" variant="fiber" busy={busy} disabled={busy || disabled} className="max-md:order-1">
-            {busy ? busyLabel : action}
-          </Button>
-        </>
+        <Button size="md" type="submit" variant="fiber" busy={busy} disabled={busy || disabled} className="max-md:order-1">
+          {busy ? busyLabel : action}
+        </Button>
       }
     >
       {children}
@@ -446,7 +443,7 @@ export function DrawerShell({
  *  dialog baca-saja tetap "Tutup" lewat prop closeLabel yang sudah ada. */
 export function ConfirmShell({
   title, body, action, onConfirm, onClose, error, busy, disabled, danger = true,
-  closeLabel = "Batal", dirty, children,
+  dirty, children,
 }: {
   title: ReactNode; body?: ReactNode; action: string;
   onConfirm: () => void; onClose: () => void;
@@ -462,13 +459,10 @@ export function ConfirmShell({
       width="max-w-[400px]"
       onSubmit={onConfirm}
       footer={
-        <>
-          <Button size="md" variant="ghost" onClick={requestClose} className="max-md:order-2">{closeLabel}</Button>
-          <Button size="md" type="submit" variant={danger ? "destructive" : "fiber"}
-                  busy={busy} disabled={busy || disabled} className="max-md:order-1">
-            {action}
-          </Button>
-        </>
+        <Button size="md" type="submit" variant={danger ? "destructive" : "fiber"}
+                busy={busy} disabled={busy || disabled} className="max-md:order-1">
+          {action}
+        </Button>
       }
     >
       {body && <p className="text-sm text-muted">{body}</p>}

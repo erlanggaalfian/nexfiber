@@ -90,7 +90,7 @@ export function Section(
   // Precision Utility: padding p-5, radius rounded-xl, header via SectionHeader.
   if (card) {
     return (
-      <section id={id} className={`entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-4 sm:p-5 ${className}`}>
+      <section id={id} className={`entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 sm:p-6 ${className}`}>
         <SectionHeader icon={<TitleIcon title={label} />} title={label}
           actions={action ?? (note ? <span className="font-mono-num text-xs text-muted">{note}</span> : undefined)}
           className="mb-3 border-b border-line pb-2.5" />
@@ -118,13 +118,14 @@ export function Section(
  *  `action` = grup tombol di sisi kanan judul (mis. `Muat ulang` pada blok Status).
  *  Precision Utility: padding p-5, radius rounded-xl, header via SectionHeader. */
 export function Block(
-  { title, badge, action, children, className = "", id }:
-  { title: string; badge?: React.ReactNode; action?: React.ReactNode; children: React.ReactNode; className?: string; id?: string },
+  { title, sub, badge, action, children, className = "", id }:
+  { title: string; sub?: string; badge?: React.ReactNode; action?: React.ReactNode; children: React.ReactNode; className?: string; id?: string },
 ) {
   return (
-    <section id={id} className={`entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-4 sm:p-5 ${className}`}>
+    <section id={id} className={`entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 sm:p-6 ${className}`}>
       <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line pb-2.5">
         <SectionHeader icon={<TitleIcon title={title} />} title={title} />
+        {sub && <span className="text-xs text-faint">{sub}</span>}
         {/* min-w-0: badge status beralasan panjang (mis. "Offline
             (position_reused_by_new_serial)") menyusut + truncate di mobile,
             bukan mendesak judul/aksi keluar baris. */}
@@ -142,8 +143,8 @@ export function Block(
  *  terlihat redup (bukan hanya saat hover, supaya affordance edit terbaca di sentuh juga),
  *  target sentuh 44x44 di mobile. `aria-label`-nya label baris itu sendiri. */
 export function DRow(
-  { label, value, dot, onEdit }:
-  { label: string; value: React.ReactNode; dot?: "up" | "warn" | "down" | "idle"; onEdit?: () => void },
+  { label, value, dot, onEdit, linkValue }:
+  { label: string; value: React.ReactNode; dot?: "up" | "warn" | "down" | "idle"; onEdit?: () => void; linkValue?: boolean },
 ) {
   const shape = `relative grid w-full lg:grid-cols-[140px_1fr] lg:items-baseline ${ROW_GAP} ${onEdit ? "min-h-[44px] lg:min-h-0" : ""}`;
   return (
@@ -151,7 +152,15 @@ export function DRow(
       <span className={`text-xs font-semibold ${ROW_LH} text-muted`}>{label}</span>
       <span className={`flex min-w-0 flex-wrap items-center gap-1.5 ${onEdit ? "pr-11 " : ""}${ROW_LH} text-sm text-muted`}>
         {dot && <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${TONE_DOT[dot]}`} />}
-        {value}
+        {/* Nilai biru = titik buka popup yang sama dengan pensil (prototipe).
+            Hanya untuk nilai teks polos: nilai yang sudah memuat tautan/tombol
+            sendiri (chip IP, mata kata sandi) tidak dibungkus tombol lain. */}
+        {linkValue && onEdit ? (
+          <button type="button" onClick={onEdit} aria-label={label}
+                  className="min-w-0 text-left font-medium text-fiber hover:underline">
+            {value}
+          </button>
+        ) : value}
       </span>
       {onEdit && (
         <button

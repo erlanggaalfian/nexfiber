@@ -75,6 +75,23 @@ type ConfiguredRowProps = {
  *  kali. Memo hanya berguna karena props-nya stabil: `o` dari cache,
  *  `checked` boolean, callback useCallback. Baris hanya me-render ulang bila
  *  datanya berubah atau checkbox-nya di-toggle. */
+/* Label metadata kartu mobile: uppercase 11px muted di atas nilai
+   (pola .drow prototipe). Satu gaya dipakai semua sel metadata kartu
+   halaman ini supaya tidak ada variasi label per sel. */
+const metaLabel = "text-[11px] font-medium uppercase tracking-wide text-muted";
+const metaValue = "mt-0.5 truncate text-[13px] font-medium text-ink";
+const metaMono = "mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink";
+
+/** Rx ONU: nilai null tampil strip (prototipe rxPill), bukan kapsul LOS;
+ *  status LOS tetap terbaca dari ikon status. Nilai terukur lewat
+ *  OpticalBadge bersama (dot bucket + angka dBm). */
+function RxValue({ o }: { o: OnuRow }) {
+  if (o.rx_power_dbm === null) {
+    return <span className="font-mono-num" title="Rx: tanpa bacaan">—</span>;
+  }
+  return <OpticalBadge dbm={o.rx_power_dbm} status={o.admin_state === "disabled" ? "disabled" : o.status} />;
+}
+
 const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNavigate }: ConfiguredRowProps) {
   const [open, setOpen] = useState(false);
   const statusKey = o.admin_state === "disabled" ? "disabled" : o.status;
@@ -85,14 +102,20 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
   const showReason = o.status !== "online" && o.last_down_reason && o.last_down_reason !== o.status;
   const pon = `${o.slot}/${o.port}${o.onu_index === null ? "" : `:${o.onu_index}`}`;
   return (
-    <MobileCard onClick={() => onNavigate(o.id)} className={statusAccent(statusKey)}>
-      {/* Kartu simpel (perintah pemilik 2026-12-01): muka kartu hanya nama,
-          logo status (ikon saja), Rx, dan PON. Detail yang kurang penting
-          (serial, tipe, OLT, VLAN, sebab) masuk dropdown di
-          balik tombol chevron supaya daftar bersih dan mudah dipindai. */}
-      <div className="flex items-start justify-between gap-2">
-        <span className="line-clamp-2 min-w-0 flex-1 text-[15px] font-semibold leading-snug text-ink">{o.customer_name ?? o.name ?? "—"}</span>
-        <span className="-m-2 shrink-0 p-2" onClick={(e) => e.stopPropagation()}>
+    /* Bantalan kartu 20px dari MobileCard (p-5). Jarak antar kartu 16px:
+       tray TableCard memberi gap 10px, ditambah mb 6px di sini (kartu
+       terakhir tanpa margin) tanpa mengubah komponen bersama. */
+    <MobileCard onClick={() => onNavigate(o.id)} className={`${statusAccent(statusKey)} mb-1.5 last:mb-0`}>
+      {/* Muka kartu mengikuti prototipe: ikon status, nama + serial,
+          checkbox pilih, chevron detail, lalu metadata Rx dan PON dua
+          kolom berlabel kecil. Detail lain masuk dropdown chevron. */}
+      <div className="flex items-start gap-3">
+        <StatusBadge status={statusKey} reason={o.last_down_reason} withLabel={false} />
+        <div className="min-w-0 flex-1">
+          <span className="line-clamp-2 text-[15px] font-semibold leading-snug text-ink">{o.customer_name ?? o.name ?? "—"}</span>
+          <span className="mt-0.5 block truncate font-mono-num text-xs text-muted">{o.serial_number}</span>
+        </div>
+        <span className="-m-3 shrink-0 p-3" onClick={(e) => e.stopPropagation()}>
           <input
             className="size-5 shrink-0"
             type="checkbox"
@@ -101,45 +124,57 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
             onChange={(e) => onToggle(o.serial_number, e.target.checked)}
           />
         </span>
-      </div>
-      <div className="mt-2 flex items-center gap-2">
-        <StatusBadge status={statusKey} reason={o.last_down_reason} withLabel={false} />
-        {/* Rx ONU lewat OpticalBadge: dot 6px + angka dBm; ONU mati tampil "—". */}
-        <OpticalBadge dbm={o.rx_power_dbm} status={statusKey} className="text-xs text-muted" />
-        <span className="font-mono-num text-xs text-muted">{pon}</span>
         <button
           type="button"
           aria-expanded={open}
           aria-label={`Detail ${o.customer_name ?? o.name ?? o.serial_number}`}
           onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
-          className="ml-auto flex size-9 shrink-0 items-center justify-center rounded-full text-muted transition duration-150 ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle"
+          className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted transition duration-150 ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle"
         >
           <CaretDown size={16} aria-hidden className={`transition-transform duration-150 ease-out motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
         </button>
       </div>
+      <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
+        <div>
+          <dt className={metaLabel}>Rx ONU</dt>
+          <dd className="mt-1"><RxValue o={o} /></dd>
+        </div>
+        <div>
+          <dt className={metaLabel}>PON</dt>
+          <dd className={metaMono}>{o.olt_name} · {pon}</dd>
+        </div>
+      </dl>
       {open && (
-        <div className="mt-2.5 animate-[entrance-rise_150ms_ease-out] border-t border-subtle/70 pt-2.5 motion-reduce:animate-none">
-          <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
+        <div className="mt-4 animate-[entrance-rise_150ms_ease-out] border-t border-subtle/70 pt-3.5 motion-reduce:animate-none">
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
             <div>
-              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Serial</dt>
-              <dd className="mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink">{o.serial_number}</dd>
+              <dt className={metaLabel}>Tipe ONU</dt>
+              <dd className={metaValue}>{o.onu_type ?? "—"}</dd>
             </div>
             <div>
-              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Tipe ONU</dt>
-              <dd className="mt-0.5 truncate text-[13px] font-medium text-ink">{o.onu_type ?? "—"}</dd>
+              <dt className={metaLabel}>OLT</dt>
+              <dd className={metaValue}>{o.olt_name}</dd>
             </div>
             <div>
-              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">OLT</dt>
-              <dd className="mt-0.5 truncate text-[13px] font-medium text-ink">{o.olt_name}</dd>
+              <dt className={metaLabel}>VLAN</dt>
+              <dd className={metaMono}>{o.vlan_number ?? "—"}</dd>
             </div>
             <div>
-              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">VLAN</dt>
-              <dd className="mt-0.5 font-mono-num text-[13px] font-medium text-ink">{o.vlan_number ?? "—"}</dd>
+              <dt className={metaLabel}>Rx OLT</dt>
+              <dd className={metaMono}>{o.olt_rx_power_dbm === null ? "—" : Number(o.olt_rx_power_dbm).toFixed(1)}</dd>
+            </div>
+            <div>
+              <dt className={metaLabel}>Splitter</dt>
+              <dd className={metaMono}>{o.splitter_name ?? "None"}</dd>
+            </div>
+            <div>
+              <dt className={metaLabel}>Zone</dt>
+              <dd className={metaValue}>{o.zone_name ?? "—"}</dd>
             </div>
             {showReason && (
               <div className="col-span-2">
-                <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Sebab</dt>
-                <dd className="mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink">{o.last_down_reason}</dd>
+                <dt className={metaLabel}>Sebab</dt>
+                <dd className={metaMono}>{o.last_down_reason}</dd>
               </div>
             )}
           </dl>
@@ -216,13 +251,11 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
           {o.zone_name ?? "—"}
         </span>
       </td>
-      {/* Rx ONU lewat OpticalBadge (data.tsx, satu definisi bucket
-          RX_BUCKETS); sel ini hanya memberi rata kanan. ONU mati tampil
-          "-" polos, kapsul LOS hanya untuk serat putus (status los).
-          Rx OLT sengaja TETAP angka polos: null di sana berarti "belum
-          terukur" ("—"), bukan LOS. */}
+      {/* Rx ONU: nilai terukur lewat OpticalBadge (satu definisi bucket
+          RX_BUCKETS); nilai null tampil strip seperti prototipe, status
+          LOS terbaca dari kolom Status. Rx OLT angka polos, null strip. */}
       <td className="text-right font-mono-num">
-        <OpticalBadge dbm={o.rx_power_dbm} status={o.admin_state === "disabled" ? "disabled" : o.status} />
+        <RxValue o={o} />
       </td>
       <td className="font-mono-num hidden text-right lg:table-cell">
         {o.olt_rx_power_dbm === null ? "—" : Number(o.olt_rx_power_dbm).toFixed(1)}
@@ -398,10 +431,17 @@ export function Configured() {
    * identik — hanya wadahnya yang berbeda di bawah 768px. Fungsi render biasa
    * (bukan komponen) supaya tidak me-remount dan input cari tidak kehilangan
    * fokus saat mengetik. */
+  /* Reset semua filter: satu fungsi dipakai tombol Reset di toolbar dan
+     tombol "Hapus semua filter" di baris chip aktif. */
+  const resetFilters = () => {
+    setSearchText("");
+    setParams(new URLSearchParams(), { replace: true });
+  };
+
   const filterControls = () => (
     <>
       <input
-        className={`${input} max-w-xs`}
+        className={`${input} min-w-56 flex-1 sm:max-w-md`}
         placeholder="Nama, SN, alamat, PPPoE, external ID …"
         value={searchText}
         aria-label="Cari ONU"
@@ -418,9 +458,9 @@ export function Configured() {
         /* Filter lanjutan dikelompokkan dalam satu panel berbingkai tipis
          * berjudul kecil, supaya baris filter tidak lagi terasa padat. Semua
          * 7 filter, urutan, label, dan perilaku dipertahankan. */
-        <div className="w-full rounded-lg border border-subtle bg-subtle p-3">
-          <p className="mb-2 text-xs font-semibold text-muted">Filter lainnya</p>
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="w-full rounded-xl border border-subtle bg-subtle p-4">
+          <p className="mb-3 text-xs font-semibold text-muted">Filter lainnya</p>
+          <div className="flex flex-wrap items-center gap-3">
             <MultiFilter label="Sinyal" value={multi.signal} onChange={(v) => patch({ signal: v })}
               options={SIGNAL_OPTIONS} />
             <MultiFilter label="Tipe" value={multi.onu_type} onChange={(v) => patch({ onu_type: v })}
@@ -444,7 +484,7 @@ export function Configured() {
         </div>
       )}
       {(activeChips.length > 0 || q) && (
-        <Button variant="quiet" size="sm" onClick={() => { setSearchText(""); setParams(new URLSearchParams(), { replace: true }); }}>
+        <Button variant="quiet" size="sm" onClick={resetFilters}>
           Reset
         </Button>
       )}
@@ -466,21 +506,22 @@ export function Configured() {
         </div>
       </PageTitle>
 
-      {/* Desktop (≥768px): filter bar terstruktur dalam satu panel
-          (audit §5B): search + filter OLT/Status sebaris, filter lanjutan
-          di dalam panel "Filter lainnya", tanpa filter baru/dihapus. */}
-      <div className="mb-3 hidden flex-wrap items-center gap-2 rounded-2xl border border-subtle bg-surface p-4 md:flex">
+      {/* Desktop (≥768px): toolbar lega tanpa kotak panel seperti
+          prototipe, search memanjang + filter OLT/Status sebaris, filter
+          lanjutan tetap dilipat di panel "Filter lainnya". Jarak antar
+          kontrol 12px, jarak ke tabel 20px. */}
+      <div className="mb-5 hidden flex-wrap items-center gap-3 md:flex">
         {filterControls()}
       </div>
-      {/* Mobile (<768px): pola lipat adopsi vibekoding §3.3 — kepala "Filter · N aktif"
-          + panel berisi kontrol yang sama persis. Sebelumnya kontrol tampil inline
-          membungkus di mobile; perilaku filter tidak berubah, hanya wadahnya. */}
-      <MobileFilterHead activeCount={activeChips.length} className="mb-3">
+      {/* Mobile (<768px): kepala "Filter · N aktif" + panel berisi kontrol
+          yang sama persis; perilaku filter tidak berubah, hanya wadahnya. */}
+      <MobileFilterHead activeCount={activeChips.length} className="mb-5">
         {filterControls()}
       </MobileFilterHead>
 
       {activeChips.length > 0 && (
-        <div className="mb-3 flex flex-wrap items-center gap-1">
+        <div className="mb-5 flex flex-wrap items-center gap-2">
+          <span className="text-sm text-muted">Filter aktif</span>
           {activeChips.map(({ key, value }) => (
             <FilterChip
               key={`${key}:${value}`}
@@ -488,16 +529,19 @@ export function Configured() {
               onRemove={() => patch({ [key]: multi[key].filter((v) => v !== value) })}
             />
           ))}
+          <Button variant="quiet" size="sm" onClick={resetFilters}>
+            Hapus semua filter
+          </Button>
         </div>
       )}
 
       {(note || downloadError) && (
-        <p role="status" className={`mb-3 rounded-md border px-3 py-2 text-sm font-semibold ${(note?.warn || !note) ? "border-warn/30 bg-warn/10 text-warn" : "border-line bg-sunken"}`}>
+        <p role="status" className={`mb-5 rounded-xl border px-4 py-3 text-sm font-semibold ${(note?.warn || !note) ? "border-warn/30 bg-warn/10 text-warn" : "border-line bg-sunken"}`}>
           {note?.text ?? downloadError}
         </p>
       )}
       {total > 50000 && (
-        <p className="mb-2 text-warn" role="status">
+        <p className="mb-4 text-warn" role="status">
           Export CSV hanya mengekspor 50.000 dari {nf.format(total)} baris (batas backend).
         </p>
       )}
@@ -530,11 +574,11 @@ export function Configured() {
         )}
       />
 
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-muted">
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-muted">
         <span className="font-mono-num">
           {total === 0 ? "0" : `${(page - 1) * size + 1}–${Math.min(page * size, total)}`} dari {nf.format(total)}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
           <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p }, false)} />
           <select aria-label="Jumlah per halaman" className={filterInput} value={size}
                   onChange={(e) => patch({ size: e.target.value })}>
@@ -544,7 +588,7 @@ export function Configured() {
       </div>
 
       {picked.length > 0 && (
-        <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-subtle bg-surface p-2 shadow-overlay lg:bottom-0">
+        <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 mt-4 flex flex-wrap items-center gap-2.5 rounded-xl border border-subtle bg-surface p-3 shadow-overlay lg:bottom-0">
           <span className="font-mono-num font-semibold">{picked.length} dipilih</span>
           <Button size="sm" onClick={() => setBulk("reboot_onu")}>Reboot</Button>
           <Button size="sm" onClick={() => setBulk("resync_onu")}>Resync config</Button>

@@ -1,11 +1,11 @@
-import { HardDrives } from "@phosphor-icons/react";
+import { HardDrives, MagnifyingGlass } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, Fragment, useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
-import { Link, Navigate } from "react-router";
+import { Link, Navigate, useNavigate } from "react-router";
 import * as z from "zod";
-import { PageTitle, StatusBadge, fmtDateTime } from "../../components/data";
+import { Bar, PageTitle, StatusBadge, fmtDateTime } from "../../components/data";
 import { Drawer, Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { ConfirmShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { OltSyncProgressRow } from "../../components/OltSyncProgress";
@@ -276,6 +276,7 @@ function DeleteDialog({ olt, onClose }: { olt: OltRow; onClose: () => void }) {
 export function OltManagement() {
   const { me } = useAuth();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const [q, setQ] = useState("");
   const [drawer, setDrawer] = useState<{ edit: OltRow | null } | null>(null);
   const [remove, setRemove] = useState<OltRow | null>(null);
@@ -300,7 +301,8 @@ export function OltManagement() {
     recheckTarget === o.id && recheck.isPending ? "Mengecek …" : "Cek koneksi";
   const columns = ["Nama OLT", { label: "Alamat IP", className: "text-right" }, "Tipe",
     ...(isSuper ? ["Pemilik"] : []),
-    { label: "Status koneksi", className: "text-center" }, { label: "ONU", className: "text-right" }, { label: "Sinkron terakhir", className: "text-right" }, { label: "Aksi", className: "text-right" }];
+    { label: "Status koneksi", className: "text-center" }, { label: "ONU online", className: "text-right" }, { label: "Suhu", className: "text-right" }, { label: "Sinkron terakhir", className: "text-right" }, { label: "Aksi", className: "text-right" }];
+  const connected = (olts.data ?? []).filter((o) => o.status === "online").length;
 
   // Peran User tidak punya halaman ini (PRD 3.7); backend juga menolak 403.
   if (!allowed) return <Navigate to="/" replace />;
@@ -318,30 +320,39 @@ export function OltManagement() {
       <PageTitle title="OLT Management" icon={<HardDrives size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
-      <p className="mb-3 text-sm text-secondary">OLT yang terhubung ke aplikasi, beserta status koneksi dan sinkronisasi terakhir.</p>
+      <p className="mb-4 text-sm text-secondary">
+        {olts.isSuccess
+          ? `${(olts.data ?? []).length} OLT terdaftar · ${connected} terhubung · ${(olts.data ?? []).length - connected} tidak terhubung`
+          : "OLT yang terhubung ke aplikasi, beserta status koneksi dan sinkronisasi terakhir."}
+      </p>
 
-      <div className="mb-3 flex flex-wrap gap-2">
-        <input
-          type="search"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Cari nama, IP, tipe"
-          aria-label="Cari nama, IP, tipe"
-          className={`${filterInput} w-full sm:w-60`}
-        />
+      <div className="mb-4 flex flex-wrap gap-2">
+        <span className="relative w-full sm:w-72">
+          <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
+          <input
+            type="search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Cari nama, IP, tipe"
+            aria-label="Cari nama, IP, tipe"
+            className={`${filterInput} w-full pl-9`}
+          />
+        </span>
       </div>
 
       <TableCard
         card={(o: OltRow) => (
-          <MobileCard key={o.id}>
+          <MobileCard key={o.id} onClick={() => navigate(`/olt/${o.id}`)}>
             <div className="flex items-center justify-between gap-2">
-              <Link to={`/olt/${o.id}`} className="min-w-0 truncate font-medium text-fiber hover:underline">{o.name}</Link>
+              <span className="min-w-0 truncate font-semibold text-ink">{o.name}</span>
               <StatusBadge status={o.status} withLabel />
             </div>
-            <p className="mt-1 truncate font-mono-num text-xs text-muted">{o.host} · {o.model}</p>
-            <p className="mt-0.5 font-mono-num text-xs text-muted">ONU {o.onu_count} · {fmtDateTime(o.last_sync_at)}</p>
-            {o.last_error && <p className="mt-0.5 truncate text-xs text-muted">{o.last_error}</p>}
-            <div className="mt-2 flex flex-wrap gap-2">
+            <p className="mt-1.5 truncate font-mono-num text-xs text-muted">{o.host} · {o.model}</p>
+            <p className="mt-1 font-mono-num text-xs text-muted">
+              {o.onu_online}/{o.onu_count} online{o.onu_los > 0 ? ` · ${o.onu_los} LOS` : ""}{o.temperature_c !== null ? ` · ${Number(o.temperature_c).toFixed(0)}°C` : ""} · {fmtDateTime(o.last_sync_at)}
+            </p>
+            {o.last_error && <p className="mt-1 truncate text-xs text-muted">{o.last_error}</p>}
+            <div className="mt-3 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
               <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Edit</Button>
               <Button size="sm" variant="quiet" onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>{recheckLabel(o)}</Button>
               <Button size="sm" variant="danger" onClick={() => setRemove(o)}>Hapus</Button>
@@ -355,9 +366,9 @@ export function OltManagement() {
         loadingText="Memuat OLT ..."
         row={(o: OltRow) => (
           <Fragment key={o.id}>
-          <tr>
+          <tr className="cursor-pointer" onClick={() => navigate(`/olt/${o.id}`)}>
             <td className="font-semibold">
-              <Link to={`/olt/${o.id}`} className="text-fiber hover:underline">{o.name}</Link>
+              <Link to={`/olt/${o.id}`} className="text-brand hover:underline" onClick={(e) => e.stopPropagation()}>{o.name}</Link>
             </td>
             <td className="font-mono-num text-right">{o.host}</td>
             <td>{o.model}</td>
@@ -366,10 +377,16 @@ export function OltManagement() {
               <StatusBadge status={o.status} withLabel />
               {o.last_error && <span className="ml-2 text-xs text-muted">{o.last_error}</span>}
             </td>
-            <td className="font-mono-num text-right">{o.onu_count}</td>
+            <td className="text-right">
+              <span className="inline-flex items-center gap-2 font-mono-num">
+                <Bar pct={o.onu_count > 0 ? (o.onu_online / o.onu_count) * 100 : 0} tone="bg-brand" className="w-12" />
+                {o.onu_online}/{o.onu_count}{o.onu_los > 0 ? <span className="ml-2 font-semibold text-down">{o.onu_los} LOS</span> : null}
+              </span>
+            </td>
+            <td className="font-mono-num text-right">{o.temperature_c === null ? "—" : `${Number(o.temperature_c).toFixed(0)}°C`}</td>
             <td className="font-mono-num text-right">{fmtDateTime(o.last_sync_at)}</td>
             <td className="text-right">
-              <div className="flex justify-end gap-2">
+              <div className="flex justify-end gap-2" onClick={(e) => e.stopPropagation()}>
                 <Link to={`/olt/${o.id}`} className={buttonClass("quiet", "sm")}>OLT Detail</Link>
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Edit</Button>
                 <Button size="sm" variant="quiet" onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>

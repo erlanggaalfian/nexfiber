@@ -16,7 +16,7 @@ export function FilterBar({ addAction, children }: {
   children: ReactNode;
 }) {
   return (
-    <div className="mb-3 flex flex-wrap items-center gap-2 max-lg:sticky max-lg:top-[calc(3.5rem+env(safe-area-inset-top))] max-lg:z-20 max-lg:-mx-6 max-lg:border-b max-lg:border-line max-lg:bg-surface max-lg:px-6 max-lg:py-2">
+    <div className="mb-4 flex flex-wrap items-center gap-2 max-lg:sticky max-lg:top-[calc(3.5rem+env(safe-area-inset-top))] max-lg:z-20 max-lg:-mx-6 max-lg:border-b max-lg:border-line max-lg:bg-surface max-lg:px-6 max-lg:py-2">
       {children}
       {addAction ? <span className="ml-auto shrink-0 lg:hidden">{addAction}</span> : null}
     </div>

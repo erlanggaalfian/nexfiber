@@ -9,11 +9,14 @@
  *  `Identitas | Jaringan & Layanan`: halaman merender keduanya di dalam satu
  *  grid `lg:grid-cols-12`, jadi kartu identitas tidak dipisah ke berkas sendiri.
  */
+import { CaretDown } from "@phosphor-icons/react";
+import { useState } from "react";
 import { Link } from "react-router";
 import { fmtDateTime, rxBucket, RX_BUCKETS } from "../../data";
 import { StatusBadge } from "../../ui/StatusBadge";
-import { Button } from "../../ui/button";
+import type { OnuType } from "../../../lib/api";
 import type { OnuModalState } from "../modals/OnuActionModals";
+import { OnuHardwareRearPanel } from "./OnuHardwareCard";
 import {
   Block, DASH, dash, DRow, fmtDistance, fromMasterOrDescription, orDash, orNone,
   stateTone, TRow,
@@ -23,7 +26,7 @@ import type { DetailWithVlans } from "./shared";
 /** Satu kartu sinyal Rx (mock `.so-meter` versi baru): nama arah + badge bucket di atas,
  *  nilai mono besar di bawah. Lebar mengikuti grid dua kolom induknya. Bucket & warna
  *  tetap dari RX_BUCKETS bersama (tidak pernah dihitung ulang di halaman ini). */
-function RxBox({ title, value, status }: { title: string; value: number | null; status: string }) {
+export function RxBox({ title, value, status }: { title: string; value: number | null; status: string }) {
   const b = rxBucket(value);
   const meta = b ? RX_BUCKETS[b] : null;
   // Tanpa bacaan: LOS hanya untuk serat putus (status los); ONU mati lain
@@ -79,78 +82,66 @@ function OpticMetric({ title, value, unit, className = "" }: { title: string; va
 }
 
 export function OnuHeaderCard(
-  { d, live, liveMs, isFetching, onReload }:
-  {
-    d: DetailWithVlans; live: boolean;
-    liveMs: number; isFetching: boolean; onReload: () => void;
-  },
+  { d, specs }:
+  { d: DetailWithVlans; specs: OnuType | undefined },
 ) {
-  // Badge status pindah ke sini dari strip identitas yang dihapus (§15.6):
-  // admin_state disabled menang atas status perangkat. Kapsul ramping Tahap 1
-  // (`ui/StatusBadge`): badge tampil di sisi kiri header (samping judul),
-  // terpisah dari grup tombol aksi di kanan (prop `badge` Block).
+  // Baris Perangkat bisa dilipat (prototipe): tertutup secara bawaan, kepala
+  // memuat ringkasan kondisi fisik. Isi = panel port fisik + telemetri yang
+  // sebelumnya tampil terbuka di blok Status Perangkat. Badge status tetap
+  // di kepala: admin_state disabled menang atas status perangkat.
+  const [open, setOpen] = useState(false);
   const statusKey = d.admin_state === "disabled" ? "disabled" : d.status;
+  const rxText = d.rx_power_dbm === null
+    ? (statusKey === "los" ? "Rx LOS" : "Rx tanpa bacaan")
+    : `Rx ${d.rx_power_dbm.toFixed(1)} dBm`;
+  const summary = [
+    "Kondisi fisik dan riwayat",
+    d.onu_type ? d.onu_type : "Tipe belum terdaftar",
+    rxText,
+    d.distance_m === null ? null : `jarak ${fmtDistance(d.distance_m)}`,
+  ].filter(Boolean).join(" · ");
   return (
-    <>
-      {/* 1. BAGIAN ATAS mengikuti mock: blok `Status Perangkat` full-width (kartu `Level
-          Sinyal Rx` dua kolom + kartu telemetri 6 baris), lalu dua blok bersebelahan
-          `Identitas` | `Jaringan & Layanan` (masing-masing `lg:col-span-6` pada grid 12
-          kolom). Menumpuk berurutan di bawah `lg`. Nilai kosong tetap `None` miring (blok
-          identitas) atau "—" redup. */}
-      <Block
-        title="Status Perangkat"
-        id="status"
-        badge={<StatusBadge status={statusKey} reason={d.last_down_reason} withLabel />}
-        action={
-          <div className="flex flex-wrap items-center gap-2">
-            {live && (
-              <span className="font-mono-num text-xs text-fiber">auto-refresh {liveMs / 1000}s</span>
-            )}
-            <Button size="sm" variant="quiet" onClick={onReload} disabled={isFetching}>
-              {isFetching ? "Memuat ..." : "Muat ulang"}
-            </Button>
-          </div>
-        }
-      >
-        <div className="flex flex-col gap-3">
-          {/* Grid metrik optik (§5C): RX ONU + OLT RX memakai RxBox (badge bucket +
-              segmen), Jarak kabel memakai sel polos — ketiganya kartu rounded-xl
-              bg-subtle yang sama supaya kontras di Dark Mode. TX ONU, Suhu, dan
-              Voltase TIDAK masuk grid ini: keputusan pemilik yang dijaga
-              `tests/onu-detail.check.mjs` melarang ketiganya dirender.
-              Rentang normal di kanan judul hanya berlaku untuk Rx. */}
-          <div>
-            <div className="mb-1.5 flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-muted">Status optik</span>
-              <span className="font-mono-num text-[11px] text-faint">Rx normal −8,0 s/d −27,0 dBm</span>
+    <section id="perangkat" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 sm:p-6">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
+              className="flex w-full flex-wrap items-center gap-x-2.5 gap-y-2 text-left">
+        <span className="text-lg font-semibold text-ink">Perangkat</span>
+        <StatusBadge status={statusKey} reason={d.last_down_reason} withLabel />
+        <span className="min-w-0 text-xs text-faint">{summary}</span>
+        <CaretDown size={16} aria-hidden
+                   className={`ml-auto shrink-0 text-muted transition-transform duration-150 ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <div className="mt-4 flex flex-col gap-4 border-t border-line pt-4">
+          {/* Panel port fisik dari katalog ONU Types (satu-satunya penurunan
+              specs + port_configs ada di OnuHardwareRearPanel). */}
+          <OnuHardwareRearPanel specs={specs} portConfigs={d.port_configs ?? null}
+                                online={d.status === "online" && d.admin_state !== "disabled"} />
+          <div className="grid gap-4 lg:grid-cols-2">
+            <OpticMetric title="Jarak kabel" value={d.distance_m === null ? null : fmtDistance(d.distance_m)} />
+            {/* Telemetri dalam satu kartu: label grid 140px, titik status kecil
+                untuk nilai berstatus, nilai kosong "—" redup. */}
+            <div className="divide-y divide-line rounded-xl border border-subtle bg-subtle px-4 text-xs">
+              <TRow label="Info SW">
+                {d.software_version ? <span className="font-mono-num">{d.software_version}</span> : DASH}
+              </TRow>
+              <TRow label="Status match" dot={stateTone(d.match_state)}>{orDash(d.match_state)}</TRow>
+              <TRow label="Status konfigurasi" dot={stateTone(d.config_state)}>{orDash(d.config_state)}</TRow>
+              <TRow label="Bias laser">
+                {d.bias_current_ma === null ? DASH : (
+                  <span className="font-mono-num">{`${Number(d.bias_current_ma).toFixed(2)} mA`}</span>
+                )}
+              </TRow>
+              <TRow label="Terakhir online">
+                {d.last_seen_at ? <span className="font-mono-num">{fmtDateTime(d.last_seen_at)}</span> : DASH}
+              </TRow>
+              <TRow label="Terakhir down">
+                {d.last_down_at ? `${dash(d.last_down_reason)} · ${fmtDateTime(d.last_down_at)}` : DASH}
+              </TRow>
             </div>
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-              <RxBox title="ONU Rx 1490nm" value={d.rx_power_dbm} status={statusKey} />
-              <RxBox title="OLT Rx 1310nm" value={d.olt_rx_power_dbm} status={statusKey} />
-              <OpticMetric title="Jarak kabel" value={d.distance_m === null ? null : fmtDistance(d.distance_m)} className="col-span-2 lg:col-span-1" />
-            </div>
-          </div>
-          {/* Telemetri 5 baris dalam satu kartu (mock): label grid 140px, titik status kecil
-              untuk nilai berstatus, nilai kosong "—" redup. Jarak kabel pindah ke grid
-              metrik optik di atas, jadi tidak diulang di sini. */}
-          <div className="divide-y divide-line rounded-xl border border-subtle bg-subtle px-4 text-xs">
-            <TRow label="Status match" dot={stateTone(d.match_state)}>{orDash(d.match_state)}</TRow>
-            <TRow label="Status konfigurasi" dot={stateTone(d.config_state)}>{orDash(d.config_state)}</TRow>
-            <TRow label="Bias laser">
-              {d.bias_current_ma === null ? DASH : (
-                <span className="font-mono-num">{`${Number(d.bias_current_ma).toFixed(2)} mA`}</span>
-              )}
-            </TRow>
-            <TRow label="Terakhir online">
-              {d.last_seen_at ? <span className="font-mono-num">{fmtDateTime(d.last_seen_at)}</span> : DASH}
-            </TRow>
-            <TRow label="Terakhir down">
-              {d.last_down_at ? `${dash(d.last_down_reason)} · ${fmtDateTime(d.last_down_at)}` : DASH}
-            </TRow>
           </div>
         </div>
-      </Block>
-    </>
+      )}
+    </section>
   );
 }
 
@@ -163,7 +154,7 @@ export function OnuIdentityCard(
 ) {
   const meta = d.device_metadata ?? null;
   return (
-        <Block title="Identitas" id="identitas" className="lg:col-span-6"
+        <Block title="Informasi ONU" sub="Koneksi dan pelanggan" id="identitas" className="h-full lg:col-span-6"
                action={<span className="font-mono-num text-xs text-faint">ID: {d.id}</span>}>
           <div className="flex flex-col gap-1">
             <DRow label="OLT" value={
@@ -175,9 +166,9 @@ export function OnuIdentityCard(
               </Link>
             } />
             <DRow label="SN" value={<span className="rounded border border-line bg-sunken px-1.5 py-0.5 font-mono-num font-semibold text-fiber">{d.serial_number}</span>}
-                  onEdit={isManager ? () => onAction({ kind: "replace-sn" }) : undefined} />
+                  onEdit={isManager ? () => onAction({ kind: "replace-sn" }) : undefined} linkValue />
             <DRow label="Tipe ONU" value={orNone(d.onu_type)}
-                  onEdit={isManager ? () => onAction({ kind: "onu-type" }) : undefined} />
+                  onEdit={isManager ? () => onAction({ kind: "onu-type" }) : undefined} linkValue />
             <DRow label="Preset konfigurasi" value={orNone(d.preset_name)} />
             {/* Nama pelanggan: customer_name, fallback name (ONU 702: customer_name
                 kosong di DB, name "Sdr Sulistyo Adhi Negoro" — tanpa fallback baris
@@ -185,13 +176,13 @@ export function OnuIdentityCard(
                 tidak lagi dipakai — hanya alamat hasil parse (meta?.address) bila
                 backend mengirim device_metadata; bila master kosong dan metadata
                 tidak ada, tampil "—". */}
-            <DRow label="Nama pelanggan" value={orNone(d.customer_name || d.name)} onEdit={() => onAction({ kind: "location" })} />
+            <DRow label="Nama pelanggan" value={orNone(d.customer_name || d.name)} onEdit={() => onAction({ kind: "location" })} linkValue />
             <DRow label="Alamat"
                   value={fromMasterOrDescription(d.address, meta?.address)}
-                  onEdit={() => onAction({ kind: "location" })} />
-            <DRow label="Kontak" value={orNone(d.contact)} onEdit={() => onAction({ kind: "location" })} />
-            <DRow label="Zona" value={fromMasterOrDescription(d.zone_name, meta?.zone)} onEdit={() => onAction({ kind: "location" })} />
-            <DRow label="Splitter" onEdit={() => onAction({ kind: "location" })} value={
+                  onEdit={() => onAction({ kind: "location" })} linkValue />
+            <DRow label="Kontak" value={orNone(d.contact)} onEdit={() => onAction({ kind: "location" })} linkValue />
+            <DRow label="Zona" value={fromMasterOrDescription(d.zone_name, meta?.zone)} onEdit={() => onAction({ kind: "location" })} linkValue />
+            <DRow label="Splitter" onEdit={() => onAction({ kind: "location" })} linkValue value={
               d.splitter_name
                 ? `${d.splitter_name}${d.splitter_port ? ` · port ${d.splitter_port}` : ""}`
                 : orNone(meta?.splitter)
@@ -200,7 +191,7 @@ export function OnuIdentityCard(
                 None karena belum ada kolomnya di master data Nexfiber, bukan
                 penghilangan informasi. */}
             <DRow label="ID eksternal" value={orNone(d.external_id)}
-                  onEdit={() => onAction({ kind: "external-id" })} />
+                  onEdit={() => onAction({ kind: "external-id" })} linkValue />
             <DRow label="Tanggal otorisasi" value={
               <>
                 {fromMasterOrDescription(

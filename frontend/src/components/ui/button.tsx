@@ -30,7 +30,7 @@ const VARIANTS = {
 };
 /* DESIGN §8: tinggi kontrol desktop 28/32/40px; di bawah 768px semua tombol
    naik ke target sentuh 48px (DESIGN §9) lewat min-height, bukan tinggi baru. */
-const SIZES = { sm: "h-7 px-2 max-md:min-h-12", md: "h-8 px-3 max-md:min-h-12", lg: "h-10 px-4 max-md:min-h-12" };
+const SIZES = { sm: "h-9 px-3 max-md:min-h-11", md: "h-10 px-4 max-md:min-h-11", lg: "h-11 px-5 max-md:min-h-11" };
 
 type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: keyof typeof VARIANTS;

@@ -1,33 +1,49 @@
-/** Detail OLT (PRD 3.4.7, DESIGN 12). Satu halaman, tab Monitoring / VLANs / Konfigurasi /
- *  Daftar ONU. Role user hanya melihat Monitoring dan Daftar ONU.
+/** Detail OLT (PRD 3.4.7, DESIGN 12). Susunan tab mengikuti prototipe
+ *  sejauh fiturnya ada di backend: Detail OLT, Kartu OLT, Port PON,
+ *  Uplink, VLAN, Daftar ONU, Pool IP, ACL Remote, Profil VoIP,
+ *  Monitoring, Lanjutan (backend master ditambah 2026-12-02). Peran
+ *  user melihat Detail OLT, Port PON,
+ *  Daftar ONU, dan Monitoring; tabel pengaturan di tab Detail OLT hanya
+ *  untuk pengelola.
  *
- *  Halaman ini hanya komposisi: judul, strip status, health strip, tab bar,
- *  dan sakelar tab.
- *  Isi tiap tab tinggal di components/olt/ (OltMonitoringTab, OltVlansTab,
- *  OltInterfacesTab, OltKonfigurasiTab, OltDaftarOnuTab). Semua tabel/drawer
- *  memakai komponen bersama di components/crud.tsx dan data.tsx — jangan
- *  menulis markup tabel atau drawer sendiri di sini, itu yang membuat halaman kehilangan
- *  animasi MOTION 2 (lihat bug UserManagement sebelumnya).
+ *  Halaman ini hanya komposisi: judul, strip status, kartu KPI, strip
+ *  kesehatan, tab pill, dan sakelar tab. Isi tiap tab tinggal di
+ *  components/olt/. Tab aktif tersimpan di URL (?tab=), dengan pemetaan
+ *  nama tab lama (VLANs, Interfaces, Konfigurasi) supaya tautan lama
+ *  tetap membuka tab yang sama isinya.
  */
-import { ArrowLeft } from "@phosphor-icons/react";
-import { useQuery } from "@tanstack/react-query";
+import { ArrowClockwise, ArrowLeft, Broadcast, Globe, LinkBreak, Thermometer } from "@phosphor-icons/react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router";
 import {
-  ErrorState, PageTitle, Skeleton, StatusBadge, nf,
+  ErrorState, PageTitle, Skeleton, StatusBadge, fmtDateTime, nf,
 } from "../components/data";
 import { OltSyncProgress } from "../components/OltSyncProgress";
+import { Button } from "../components/ui/button";
+import { KpiCard } from "../components/ui/KpiCard";
+import { PillTabs } from "../components/ui/PillTabs";
 import { useAuth } from "../lib/auth";
 import { api, type OltDetail as Detail } from "../lib/api";
+import { useSyncAll } from "../lib/oltSync";
 import { OltHealthStrip } from "../components/olt/OltHealthStrip";
+import { OltDetailTab } from "../components/olt/OltDetailTab";
+import { OltCardsTable } from "../components/olt/OltCardsTable";
+import { OltPonTable } from "../components/olt/OltPonTable";
 import { OltMonitoringTab } from "../components/olt/OltMonitoringTab";
 import { OltVlansTab } from "../components/olt/OltVlansTab";
 import { OltInterfacesTab } from "../components/olt/OltInterfacesTab";
-import { OltKonfigurasiTab } from "../components/olt/OltKonfigurasiTab";
 import { OltDaftarOnuTab } from "../components/olt/OltDaftarOnuTab";
+import { OltAclsTab, OltAdvancedTab, OltPoolsTab, OltVoipTab } from "../components/olt/OltNetworkTabs";
 
-const TABS = ["Monitoring", "VLANs", "Interfaces", "Konfigurasi", "Daftar ONU"] as const;
+const TABS = ["Detail OLT", "Kartu OLT", "Port PON", "Uplink", "VLAN", "Daftar ONU", "Pool IP", "ACL Remote", "Profil VoIP", "Monitoring", "Lanjutan"] as const;
 type Tab = (typeof TABS)[number];
-const MANAGER_ONLY: Tab[] = ["VLANs", "Interfaces", "Konfigurasi"];
+const MANAGER_ONLY: Tab[] = ["Kartu OLT", "Uplink", "VLAN", "Pool IP", "ACL Remote", "Profil VoIP", "Lanjutan"];
+/** Nama tab sebelum penyelarasan prototipe, dipetakan ke tab barunya. */
+const LEGACY: Record<string, Tab> = {
+  VLANs: "VLAN",
+  Interfaces: "Uplink",
+  Konfigurasi: "Detail OLT",
+};
 
 export function OltDetail() {
   const { id } = useParams();
@@ -35,13 +51,18 @@ export function OltDetail() {
   const { isManager } = useAuth();
   const tabs = isManager ? TABS : TABS.filter((t) => !MANAGER_ONLY.includes(t));
   const [params, setParams] = useSearchParams();
-  const tabParam = params.get("tab") as Tab | null;
-  const tab: Tab = tabParam !== null && tabs.includes(tabParam) ? tabParam : "Monitoring";
+  const rawTab = params.get("tab");
+  const tabParam = (rawTab !== null && rawTab in LEGACY ? LEGACY[rawTab] : rawTab) as Tab | null;
+  const tab: Tab = tabParam !== null && tabs.includes(tabParam) ? tabParam : "Detail OLT";
   const setTab = (t: Tab) => {
     const p = new URLSearchParams(params);
-    if (t === "Monitoring") p.delete("tab"); else p.set("tab", t);
+    if (t === "Detail OLT") p.delete("tab"); else p.set("tab", t);
     setParams(p, { replace: true });
   };
+  const syncAll = useSyncAll(oltId);
+  const saveConfig = useMutation({
+    mutationFn: () => api(`/api/olts/${oltId}/save-config`, { method: "POST" }),
+  });
 
   const q = useQuery({
     queryKey: ["olts", oltId, "detail"],
@@ -55,58 +76,95 @@ export function OltDetail() {
   }
   const d = q.data;
   const online = d.onu_by_status.online ?? 0;
+  const los = d.onu_by_status.los ?? 0;
+  const onlinePct = d.onu_count > 0 ? (online / d.onu_count) * 100 : 0;
 
   return (
     <>
       <PageTitle title={d.name}>
-        <Link to="/settings/olts" className="text-fiber hover:underline">
+        <Link to="/settings/olts" className="text-brand hover:underline">
           <ArrowLeft size={16} className="inline" /> OLT
         </Link>
       </PageTitle>
-      <div className="entrance mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-subtle bg-surface p-4 sm:p-5">
+      <div className="entrance mb-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-card border border-subtle bg-surface p-5 shadow-card">
         <StatusBadge status={d.status} withLabel />
         <span className="min-w-0 break-all font-mono-num text-sm">{d.host}</span>
         <span className="text-sm text-muted">{d.vendor} {d.model}</span>
-        <span className="ml-auto text-sm">
-          <span className="font-mono-num font-semibold">{nf.format(online)}</span>
-          <span className="text-muted"> / {nf.format(d.onu_count)} ONU online</span>
-        </span>
-        {/* Progres sinkron otomatis; satu baris penuh di mobile maupun desktop. */}
+        {isManager && (
+          <span className="ml-auto flex flex-wrap items-center gap-2">
+            {/* Sinkronkan = POST /api/olts/{id}/sync-all. Save configuration
+                = POST /api/olts/{id}/save-config (job save_olt_config yang
+                sama dengan jadwal per jam, endpoint ditambah 2026-12-02). */}
+            <Button size="sm" onClick={() => saveConfig.mutate()} disabled={saveConfig.isPending}>
+              {saveConfig.isPending ? "Mengantre ..." : "Save configuration"}
+            </Button>
+            <Button size="sm" variant="fiber" onClick={() => syncAll.mutate()} disabled={syncAll.isPending}>
+              <ArrowClockwise size={14} aria-hidden /> {syncAll.isPending ? "Mengantre ..." : "Sinkronkan"}
+            </Button>
+          </span>
+        )}
         <OltSyncProgress oltId={oltId} showIdle />
+        {syncAll.isError && (
+          <p className="w-full text-sm text-down" role="alert">Sinkronkan gagal: {syncAll.error.message}</p>
+        )}
       </div>
 
-      {/* Health Strip (UX-04): anomali dari data detail yang sama, di atas tab. */}
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+        <KpiCard
+          label="Total ONU"
+          value={nf.format(d.onu_count)}
+          context={`kapasitas ${nf.format(d.pon_port_count * d.max_onu_per_port)}`}
+          icon={<Broadcast size={16} aria-hidden />}
+        />
+        <KpiCard
+          label="Online"
+          value={nf.format(online)}
+          context={`${onlinePct.toFixed(1).replace(".", ",")}% dari total`}
+          icon={<Globe size={16} aria-hidden />}
+          tint="up"
+        />
+        <KpiCard
+          label="LOS"
+          value={nf.format(los)}
+          context="kabel fiber putus"
+          icon={<LinkBreak size={16} aria-hidden />}
+          tint={los > 0 ? "down" : "idle"}
+        />
+        <KpiCard
+          label="Suhu"
+          value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`}
+          context={`sinkron ${fmtDateTime(d.last_sync_at)}`}
+          icon={<Thermometer size={16} aria-hidden />}
+          tint="warn"
+        />
+      </div>
+
       <OltHealthStrip d={d} />
 
-      {/* z-20 di bawah header aplikasi z-40. thead tabel sudah tidak sticky
-          (putusan user 2026-10-29), jadi bar tab ini tidak mungkin bersaing
-          offset dengan header tabel. top-14 = header aplikasi 56px (D5 revisi
-          2026-11-30); bg-surface penuh supaya konten yang lewat di bawah
-          tidak tembus. */}
-      {/* Tab gaya clean underline (Precision Utility): tab aktif garis bawah 2px
-          bg-brand + teks brand tegas; nonaktif muted. Urutan tab dipertahankan. */}
-      <div className="sticky top-14 z-20 mb-3 flex gap-1 overflow-x-auto border-b bg-surface [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist">
-        {tabs.map((t) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            aria-selected={tab === t}
-            onClick={() => setTab(t)}
-            className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none max-lg:min-h-12 ${
-              tab === t ? "border-brand font-semibold text-brand" : "border-transparent text-muted hover:text-ink"
-            }`}
-          >
-            {t === "Daftar ONU" ? `Daftar ONU · ${nf.format(d.onu_count)}` : t}
-          </button>
-        ))}
+      {/* Tab pill menempel di bawah header aplikasi (bukan header tabel;
+          thead tabel tidak pernah sticky, putusan terkunci 2026-10-29). */}
+      <div className="sticky top-14 z-20 mb-4 bg-app py-2">
+        <PillTabs
+          label="Tab Detail OLT"
+          tabs={tabs.map((t) => ({ value: t, label: t === "Daftar ONU" ? `Daftar ONU · ${nf.format(d.onu_count)}` : t }))}
+          value={tab}
+          onChange={setTab}
+        />
       </div>
 
-      {tab === "Monitoring" && <OltMonitoringTab d={d} oltId={oltId} />}
-      {tab === "VLANs" && <OltVlansTab oltId={oltId} uplinkPorts={d.uplink_ports} />}
-      {tab === "Interfaces" && <OltInterfacesTab oltId={oltId} />}
-      {tab === "Konfigurasi" && <OltKonfigurasiTab d={d} />}
+      {tab === "Detail OLT" && (
+        <OltDetailTab d={d} oltId={oltId} isManager={isManager} onOpenOnuTab={() => setTab("Daftar ONU")} />
+      )}
+      {tab === "Kartu OLT" && <OltCardsTable cards={d.cards} />}
+      {tab === "Port PON" && <OltPonTable ports={d.pon_ports} oltId={oltId} isManager={isManager} />}
+      {tab === "Uplink" && <OltInterfacesTab oltId={oltId} />}
+      {tab === "VLAN" && <OltVlansTab oltId={oltId} uplinkPorts={d.uplink_ports} />}
       {tab === "Daftar ONU" && <OltDaftarOnuTab oltId={oltId} />}
+      {tab === "Pool IP" && <OltPoolsTab oltId={oltId} />}
+      {tab === "ACL Remote" && <OltAclsTab oltId={oltId} />}
+      {tab === "Profil VoIP" && <OltVoipTab oltId={oltId} />}
+      {tab === "Monitoring" && <OltMonitoringTab d={d} oltId={oltId} />}
+      {tab === "Lanjutan" && <OltAdvancedTab oltId={oltId} />}
     </>
   );
 }

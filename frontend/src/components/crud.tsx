@@ -16,12 +16,12 @@ import { Button } from "./ui/button";
    768px naik ke 48px (target sentuh DESIGN §9). min-w-0 mencegah input
    meluber di grid sempit (mis. lat/long AuthorizeOnu). */
 export const input =
-  "h-8 max-md:h-12 w-full min-w-0 rounded-md border border-subtle bg-subtle px-3 text-sm text-primary";
+  "h-[42px] w-full min-w-0 rounded-md border border-strong bg-surface px-3.5 text-sm text-primary";
 /* Dipertahankan untuk halaman yang masih memakainya; TableCard sendiri tidak
    lagi memakai token ini — padding selnya diatur .tbl di index.css. */
 export const cell = "px-3 py-2 text-left align-middle";
 export const filterInput =
-  "h-8 max-md:h-12 min-w-0 rounded-md border border-subtle bg-subtle px-3 text-sm text-primary placeholder:text-faint";
+  "h-[42px] min-w-0 rounded-md border border-strong bg-surface px-3.5 text-sm text-primary placeholder:text-faint";
 
 export function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
   return (
@@ -108,7 +108,7 @@ export function MobileCard({ children, onClick, className = "" }: { children: Re
      putih berborder di atas tray bg-subtle TableCard, bukan baris divide-y
      dalam satu lembar — daftar terasa seperti aplikasi. `className` untuk
      aksen status (border-l berwarna) dari pemakai. */
-  const cls = `rounded-xl border border-subtle bg-surface px-4 py-3.5 ${className}`;
+  const cls = `rounded-xl border border-subtle bg-surface p-5 shadow-card ${className}`;
   /* Bukan <button>: satu-satunya MobileCard yang bisa diklik (Configured) berisi
    *  checkbox di dalamnya, jadi <button> akan menelankan konten interaktif dan
    *  berisiko merusak checkbox itu. Sebagai gantinya: role + tabIndex + keyboard
@@ -188,7 +188,7 @@ export function TableCard<T>({ query, columns, empty, emptyAction, row, card, lo
     return () => io.disconnect();
   }, [windowing, rows.length]);
   return (
-    <section className="entrance w-full overflow-hidden rounded-xl border border-subtle bg-surface shadow-sm max-md:bg-subtle">
+    <section className="entrance w-full overflow-hidden rounded-xl border border-subtle bg-surface shadow-card max-md:border-0 max-md:bg-transparent max-md:shadow-none">
       {query.isPending ? (
         <Skeleton text={loadingText} rows={4} />
       ) : query.isError ? (

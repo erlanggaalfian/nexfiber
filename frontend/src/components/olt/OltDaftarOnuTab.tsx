@@ -117,7 +117,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
           </tr>
         )}
       />
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-muted">
           Menampilkan {from}–{to} dari {total} ONU
           {total > 200 ? " — daftar ini dipaginasi, halaman lain bisa dibuka." : ""}

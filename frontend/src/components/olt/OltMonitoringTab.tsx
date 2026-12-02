@@ -2,38 +2,34 @@ import { ArrowClockwise } from "@phosphor-icons/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { JobTrace } from "../crud";
-import { Bar, Panel } from "../data";
+import { Bar, Panel, StatusBadge, nf } from "../data";
 import { Button } from "../ui/button";
 import { api, type OltDetail as Detail } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { DONE, useJob } from "../../lib/jobs";
 import { TabHead } from "./TabHead";
-import { OltPonTable } from "./OltPonTable";
 import { fmtUptime, pct } from "./oltFormat";
 
-/** Satu angka besar + bar, pola sama dengan sel Dashboard (DESIGN 12.2). */
+/** Satu kartu metrik: angka besar + bar, pola kartu KPI halaman ini. */
 function Metric({ label, value, fill }: { label: string; value: string; fill?: number | null }) {
   const width = fill === null || fill === undefined ? 0 : Math.min(Math.max(fill, 0), 100);
-  const tone = width >= 90 ? "bg-down" : width >= 75 ? "bg-warn" : "bg-fiber";
+  const tone = width >= 90 ? "bg-down" : width >= 75 ? "bg-warn" : "bg-brand";
   return (
-    <div className="bg-surface p-4 sm:p-5">
-      <p className="text-xxs font-medium uppercase tracking-wider text-muted">{label}</p>
-      <p className="font-mono-num text-metric font-semibold">{value}</p>
+    <div className="rounded-card border border-subtle bg-surface p-5 shadow-card">
+      <p className="text-xxs font-semibold uppercase tracking-wider text-muted">{label}</p>
+      <p className="mt-2 font-mono-num text-metric font-semibold text-ink">{value}</p>
       {fill !== undefined && (
-        <Bar pct={width} tone={tone} className="mt-1 w-full" />
+        <Bar pct={width} tone={tone} className="mt-3 w-full" />
       )}
     </div>
   );
 }
 
-/** Tab Monitoring Detail OLT: strip metrik, tabel port PON, refresh metrik. */
+/** Tab Monitoring Detail OLT: metrik kesehatan, distribusi status ONU,
+ *  dan refresh metrik. Tabel port PON kini tabnya sendiri. */
 export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
   const { isManager } = useAuth();
   const qc = useQueryClient();
-  // Pola sama dengan PortsDrawer: simpan job_id, tampilkan JobTrace, dan
-  // refresh detail HANYA saat job SELESAI — sebelumnya job_id dibuang di
-  // onSuccess dan refresh.error tidak pernah dirender, jadi gagal refresh
-  // tidak terlihat di tab ini.
   const [jobId, setJobId] = useState<number | null>(null);
   const refresh = useMutation({
     mutationFn: () => api<{ job_id: number }>(`/api/olts/${oltId}/refresh-metrics`, { method: "POST" }),
@@ -45,14 +41,15 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
       qc.invalidateQueries({ queryKey: ["olts", oltId, "detail"] });
     }
   }, [job.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const statusRows = Object.entries(d.onu_by_status).sort((a, b) => b[1] - a[1]);
   return (
     <>
       <TabHead title="Monitoring" action={isManager ? (
         <Button size="sm" onClick={() => refresh.mutate()} disabled={refresh.isPending}>
-          <ArrowClockwise size={14} /> Refresh
+          <ArrowClockwise size={14} aria-hidden /> Refresh
         </Button>
       ) : undefined} />
-      <div className="stagger mb-3 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-subtle bg-line lg:grid-cols-4">
+      <div className="stagger mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
         <Metric label="CPU" value={pct(d.cpu_pct)} fill={d.cpu_pct} />
         <Metric label="RAM" value={pct(d.ram_pct)} fill={d.ram_pct} />
         <Metric
@@ -61,15 +58,28 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
         />
         <Metric label="Uptime" value={fmtUptime(d.uptime_seconds)} />
       </div>
-      <OltPonTable ports={d.pon_ports} />
+      <Panel title="Status ONU" className="mb-4">
+        {statusRows.length === 0 ? (
+          <p className="text-sm text-muted">Belum ada ONU terdaftar di OLT ini.</p>
+        ) : (
+          <ul className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+            {statusRows.map(([status, count]) => (
+              <li key={status} className="flex items-center justify-between gap-3 border-b border-subtle py-2 last:border-0 sm:[&:nth-last-child(2)]:border-0">
+                <StatusBadge status={status} withLabel />
+                <span className="font-mono-num text-sm font-semibold text-ink">{nf.format(count)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
       {refresh.isError && (
-        <Panel title="Refresh gagal">
+        <Panel title="Refresh gagal" className="mb-4">
           <p className="text-down">{refresh.error.message}</p>
         </Panel>
       )}
       <JobTrace jobId={jobId} />
       {d.last_error && (
-        <Panel title="Kesalahan terakhir">
+        <Panel title="Kesalahan terakhir" className="mt-4">
           <p className="text-down">{d.last_error}</p>
         </Panel>
       )}

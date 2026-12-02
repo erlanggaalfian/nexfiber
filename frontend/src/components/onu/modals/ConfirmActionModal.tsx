@@ -53,13 +53,16 @@ export function ConfirmActionModal(
     error?: string | null;
     icon?: ReactNode;
     onClose: () => void;
-    onConfirm: (kind: ActionKind) => void;
+    onConfirm: (kind: ActionKind, body?: Record<string, unknown>) => void;
   },
 ) {
   const t = TEXT[kind];
   const needsTyped = NEEDS_TYPED.includes(kind);
   const [typed, setTyped] = useState("");
-  const ok = !needsTyped || typed === serial;
+  const [reason, setReason] = useState("pelanggan_berhenti");
+  const [details, setDetails] = useState("");
+  const reasonOk = kind !== "delete" || reason !== "other" || details.trim() !== "";
+  const ok = (!needsTyped || typed === serial) && reasonOk;
   /** Ikon peringatan audit §4.3: merah untuk aksi destruktif (Delete/Factory
    *  Reset), amber untuk Reboot — supaya operator tidak salah klik. Ikon
    *  Phosphor `Warning` yang sama dipakai ModalShell; tanpa dependency baru.
@@ -67,10 +70,11 @@ export function ConfirmActionModal(
    *  dibawa tombol aksi (warn/danger) seperti sebelumnya. */
   const alertTone = t.danger ? "down" : kind === "reboot" ? "warn" : null;
   return (
-    <ModalShell title={t.title} icon={icon} action={t.action} danger={t.danger} warn={t.warn} dirty={typed !== ""}
+    <ModalShell title={t.title} icon={icon} action={t.action} danger={t.danger} warn={t.warn} dirty={typed !== "" || details !== ""}
                 supported={supported} note={note}
                 busy={busy} error={error} disabled={!ok} onClose={onClose}
-                onSubmit={() => ok && onConfirm(kind)}>
+                onSubmit={() => ok && onConfirm(kind,
+                  kind === "delete" ? { reason, details: details.trim() || null } : undefined)}>
       {/* Acuan: teks konfirmasi satu paragraf di badan modal, tanpa baris label.
           Isyarat bahaya dibawa tombol aksinya saja, bukan warna teks badan. */}
       <div className="flex items-start gap-3">
@@ -86,6 +90,32 @@ export function ConfirmActionModal(
         )}
         <p className="min-w-0 flex-1 text-sm text-ink">{t.body}</p>
       </div>
+      {kind === "delete" && (
+        <>
+          <label className="mt-4 block">
+            <span className="mb-1.5 block text-sm font-semibold text-ink">Alasan hapus</span>
+            <select className={field} value={reason} aria-label="Alasan hapus"
+                    onChange={(e) => setReason(e.target.value)}>
+              <option value="pelanggan_berhenti">Pelanggan berhenti</option>
+              <option value="perangkat_rusak">Perangkat rusak</option>
+              <option value="pindah_layanan">Pindah layanan</option>
+              <option value="duplikat">Duplikat</option>
+              <option value="other">Lainnya</option>
+            </select>
+          </label>
+          {reason === "other" && (
+            <label className="mt-3 block">
+              <span className="mb-1.5 block text-sm font-semibold text-ink">Rincian alasan (wajib)</span>
+              <input className={field} value={details} autoComplete="off"
+                     aria-label="Rincian alasan hapus"
+                     onChange={(e) => setDetails(e.target.value)} />
+              {details.trim() === "" && (
+                <span className="mt-1.5 block text-xs text-down">Alasan Lainnya wajib diisi rinciannya.</span>
+              )}
+            </label>
+          )}
+        </>
+      )}
       {needsTyped && (
         <label className="mt-4 block">
           <span className="mb-1.5 block text-sm font-semibold text-ink">

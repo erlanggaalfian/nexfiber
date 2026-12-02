@@ -3,7 +3,7 @@
  *  Opsi A: satu baris = satu arah. Tab Download/Upload (pola sama dengan Splitter & Zone)
  *  — dua master data terpisah, bukan satu list dengan kolom arah.
  */
-import { Gauge } from "@phosphor-icons/react";
+import { Gauge, MagnifyingGlass } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -13,6 +13,7 @@ import * as z from "zod";
 import { Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { PageTitle } from "../../components/data";
 import { Button } from "../../components/ui/button";
+import { PillTabs } from "../../components/ui/PillTabs";
 import { api, qs, type Olt, type SpeedProfileRow, type Vlan } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { shouldAutoFocus } from "../../lib/desktopFocus";
@@ -184,10 +185,6 @@ export function SpeedProfile() {
     .filter((p) => p.direction === direction)
     .filter((p) => !needle || p.name.toLowerCase().includes(needle));
 
-  // Sama dengan tab Splitters: 32px desktop, 48px di mobile (target sentuh).
-  const tabClass = (t: string) =>
-    `h-8 max-md:min-h-12 px-3 text-sm ${direction === t ? "border-b-2 border-fiber font-medium" : "text-muted"}`;
-
   const addButton = canWrite ? (
     <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>
       + Tambah profile {direction === "download" ? "download" : "upload"}
@@ -203,25 +200,28 @@ export function SpeedProfile() {
       <PageTitle title="Speed Profile" icon={<Gauge size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
-      <p className="mb-3 text-sm text-secondary">Profile kecepatan download dan upload yang bisa didorong ke OLT.</p>
+      <p className="mb-4 text-sm text-secondary">Profile kecepatan download dan upload yang bisa didorong ke OLT. Tiap ONU memasangkan satu profile download dan satu profile upload.</p>
 
-      <div className="mb-3 flex gap-1 border-b" role="tablist">
-        <button type="button" role="tab" aria-selected={direction === "download"} className={tabClass("download")} onClick={() => setDirection("download")}>
-          Download
-        </button>
-        <button type="button" role="tab" aria-selected={direction === "upload"} className={tabClass("upload")} onClick={() => setDirection("upload")}>
-          Upload
-        </button>
+      <div className="mb-4">
+        <PillTabs
+          label="Arah speed profile"
+          tabs={[{ value: "download", label: "Download" }, { value: "upload", label: "Upload" }] as const}
+          value={direction}
+          onChange={setDirection}
+        />
       </div>
 
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
         <select value={oltId} onChange={(e) => { setOltId(e.target.value); setNote(""); setNoteError(false); }}
                 aria-label="Pilih OLT" className={filterInput}>
           <option value={ALL}>Semua OLT</option>
           {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select>
-        <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
-               placeholder="Cari profile" aria-label="Cari profile" className={`${filterInput} w-60`} />
+        <span className="relative w-full sm:w-64">
+          <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
+                 placeholder="Cari profile" aria-label="Cari profile" className={`${filterInput} w-full pl-9`} />
+        </span>
         {canWrite && (
           <Button onClick={() => sync.mutate()} disabled={!oltId || sync.isPending}>
             {sync.isPending ? "Membaca ..." : "Baca dari OLT"}

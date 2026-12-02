@@ -87,7 +87,7 @@ for (const [view, width, height] of [["desktop-1440", 1440, 900], ["mobile-390",
   await page.setViewportSize({ width, height });
   await page.goto(`${BASE}/configured`, { waitUntil: "networkidle" });
   // Penanda siap-render yang stabil: nama pelanggan baris pertama.
-  await page.waitForSelector("text=Pelanggan Uji Dengan Nama Yang Sangat Panjang Sekali", { timeout: 20_000 });
+  await page.waitForSelector("text=Pelanggan Uji Dengan Nama Yang Sangat Panjang Sekali >> visible=true", { timeout: 20_000 });
 
   // Top Bar baru (AUDIT §4.1): sticky, 56px (h-14), menempel di atas.
   const bar = await page.evaluate(() => {

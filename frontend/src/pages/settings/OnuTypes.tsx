@@ -1,5 +1,5 @@
 /** Settings -> ONU Types (PRD 3.4.10). Katalog global: Superadmin kelola, peran lain baca saja. */
-import { Cpu } from "@phosphor-icons/react";
+import { Cpu, MagnifyingGlass } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -140,11 +140,14 @@ export function OnuTypes() {
       <PageTitle title="ONU Types" icon={<Cpu size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
-      <p className="mb-3 text-sm text-secondary">Katalog tipe ONU: port Ethernet, SSID WiFi, port VoIP, dan capability.</p>
+      <p className="mb-4 text-sm text-secondary">Katalog tipe ONU: port Ethernet, SSID WiFi, port VoIP, dan capability.</p>
 
-      <div className="mb-3 flex flex-wrap gap-2">
-        <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
-               placeholder="Cari tipe ONU" aria-label="Cari tipe ONU" className={`${filterInput} w-full sm:w-60`} />
+      <div className="mb-4 flex flex-wrap gap-2">
+        <span className="relative w-full sm:w-72">
+          <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
+                 placeholder="Cari tipe ONU" aria-label="Cari tipe ONU" className={`${filterInput} w-full pl-9`} />
+        </span>
         <select value={pon} onChange={(e) => setPon(e.target.value)} aria-label="Filter PON type"
                 className={filterInput}>
           <option value="">Semua PON type</option>
@@ -173,7 +176,7 @@ export function OnuTypes() {
             </p>
             <p className="mt-0.5 text-xs text-muted">{label(CAPABILITIES, t.capability)}</p>
             {canWrite && (
-              <div className="mt-2 flex flex-wrap gap-2">
+              <div className="mt-3 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Edit</Button>
                 <Button size="sm" variant="danger" onClick={() => setDel(t)}>Hapus</Button>
               </div>

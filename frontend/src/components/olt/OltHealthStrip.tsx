@@ -120,7 +120,7 @@ export function OltHealthStrip({ d }: { d: Detail }) {
   const online = d.onu_by_status.online ?? 0;
   if (items.length === 0) {
     return (
-      <div className="entrance mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-subtle bg-surface p-4" role="status">
+      <div className="entrance mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-subtle bg-surface p-4" role="status">
         <span className="size-2 shrink-0 rounded-full bg-up" aria-hidden />
         <span className="text-sm font-semibold text-ink">Semua sehat</span>
         <span className="text-sm text-muted">
@@ -131,7 +131,7 @@ export function OltHealthStrip({ d }: { d: Detail }) {
   }
   return (
     <div
-      className="entrance mb-3 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border border-subtle bg-surface p-4"
+      className="entrance mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border border-subtle bg-surface p-4"
       role="status"
     >
       {items.map((it) => (

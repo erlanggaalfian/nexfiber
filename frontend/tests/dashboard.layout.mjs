@@ -2,7 +2,7 @@
  *
  *  Yang diperiksa: Top Bar baru 56px (sticky, AUDIT §4.1), tidak ada overflow
  *  horizontal di kedua viewport, 4 kartu KPI sejajar di desktop dan bertumpuk
- *  di mobile, kartu Kualitas sinyal + tabel OLT ter-render tanpa elemen terpotong.
+ *  di mobile, kartu Distribusi sinyal Rx + Daftar OLT ter-render tanpa elemen terpotong.
  *
  *  Respons API di-stub HANYA untuk render halaman di harness ini — tidak ada data contoh
  *  yang masuk ke kode aplikasi. Dashboard tidak punya pemicu modal, jadi tidak ada
@@ -30,7 +30,7 @@ const dashboard = {
     firmware_version: "V1.0", cli_protocol: "ssh", cli_port: 22, cli_username: "admin",
     snmp_port: 161, pon_port_count: 4, max_onu_per_port: 64, location: null,
     status: "online", last_sync_at: "2026-11-30T14:00:00Z", last_error: null, is_active: true,
-    owner_id: 1, owner_name: "demo", access_user_ids: [], onu_count: 3, onu_online: 2,
+    owner_id: 1, owner_name: "demo", access_user_ids: [], onu_count: 3, onu_online: 2, onu_los: 0,
     cpu_pct: 12, ram_pct: 41, temperature_c: 44,
   }],
   recent_activity: [{
@@ -38,6 +38,7 @@ const dashboard = {
     category: "authorize", olt_id: 10, olt_name: "OLT-UJI", onu_id: 91, onu_serial: "AAAA00000001",
     entity_type: "onu", entity_id: "AAAA00000001", success: true, raw_command: null, raw_output: null,
   }],
+  attention: [],
 };
 
 const routes = [
@@ -66,9 +67,9 @@ let checks = 0;
 for (const [view, width, height] of [["desktop-1440", 1440, 900], ["mobile-390", 390, 844]]) {
   await page.setViewportSize({ width, height });
   await page.goto(`${BASE}/`, { waitUntil: "networkidle" });
-  // Penanda siap-render yang stabil: kartu Kualitas sinyal hanya ada setelah
+  // Penanda siap-render yang stabil: kartu Distribusi sinyal Rx hanya ada setelah
   // Dashboard benar-benar ter-render.
-  await page.waitForSelector("text=Kualitas sinyal", { timeout: 20_000 });
+  await page.waitForSelector("text=Distribusi sinyal Rx", { timeout: 20_000 });
 
   // Top Bar baru (AUDIT §4.1): sticky, 56px (h-14), menempel di atas.
   const bar = await page.evaluate(() => {
@@ -100,7 +101,7 @@ for (const [view, width, height] of [["desktop-1440", 1440, 900], ["mobile-390",
   assert.deepEqual(over.leaves, [], `${view}: elemen daun terpotong di kanan`);
 
   // Elemen kunci halaman harus terlihat.
-  for (const label of ["OLT Aktif", "ONU Online", "ONU Tidak Online", "Unconfigured", "Kualitas sinyal", "Aktivitas terakhir"]) {
+  for (const label of ["Total ONU", "Online", "LOS", "Tidak online", "Distribusi sinyal Rx", "Perlu perhatian", "Daftar OLT", "Ringkasan jaringan", "Aktivitas terbaru"]) {
     assert.ok(await page.getByText(label, { exact: true }).first().isVisible(),
       `${view}: label "${label}" tidak terlihat`);
   }
@@ -108,7 +109,7 @@ for (const [view, width, height] of [["desktop-1440", 1440, 900], ["mobile-390",
 
   // 4 kartu KPI: sejajar satu baris di desktop, bertumpuk di mobile.
   const kpiY = [];
-  for (const label of ["OLT Aktif", "ONU Online", "ONU Tidak Online", "Unconfigured"]) {
+  for (const label of ["Total ONU", "Online", "LOS", "Tidak online"]) {
     const box = await page.getByText(label, { exact: true }).first().boundingBox();
     assert.ok(box, `${view}: kartu KPI "${label}" tanpa bounding box`);
     kpiY.push(Math.round(box.y));

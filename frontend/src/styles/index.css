@@ -2,8 +2,11 @@
 /* Self-host lewat @fontsource-variable (tanpa CDN, AGENTS.md): paket variable
    tidak menyediakan file latin-only, jadi dipakai import standar; browser
    hanya mengunduh subset yang dibutuhkan (unicode-range per @font-face). */
-@import "@fontsource-variable/inter";
-@import "@fontsource-variable/jetbrains-mono";
+@import "@fontsource-variable/ibm-plex-sans";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+@import "@fontsource/ibm-plex-mono/600.css";
+@import "@fontsource/ibm-plex-mono/700.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -81,8 +84,8 @@
 
   --tracking-display: -0.015em;
 
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
   --text-*: initial;
   --text-xxs: 11px;
@@ -103,18 +106,19 @@
   --text-kpi--line-height: 36px;
 
   --radius-*: initial;
-  --radius-sm: 3px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 12px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
   --radius-card: 16px;
   --radius-sheet: 16px;
   --radius-nav: 16px;
 
   --shadow-*: initial;
-  --shadow-overlay: 0 4px 12px rgba(28, 27, 24, 0.14);
-  --shadow-modal: 0 12px 32px rgba(28, 27, 24, 0.22);
-  --shadow-hover-lift: 0 6px 16px rgba(28, 27, 24, 0.12);
+  --shadow-overlay: 0 4px 12px rgba(15, 29, 51, 0.10);
+  --shadow-modal: 0 16px 40px rgba(15, 29, 51, 0.18);
+  --shadow-hover-lift: 0 8px 20px rgba(15, 29, 51, 0.12);
+  --shadow-card: 0 1px 2px rgba(15, 29, 51, 0.05), 0 4px 16px -6px rgba(15, 29, 51, 0.10);
 
   --motion-micro: 100ms;
   --motion-hover: 150ms;
@@ -125,7 +129,11 @@
 }
 
 :root {
-  /* Lapisan 1, primitive kanonik: token Precision Utility (§15.8,
+  /* Arah desain prototipe (keputusan pengguna 2026-12-02, DESIGN.md §16):
+     simpel, elegan, modern, ruang napas lega; palet terang biru-abu lembut
+     dengan aksen cobalt #1D4ED8, gelap hitam dan abu tua netral tanpa ungu,
+     font IBM Plex Sans dan IBM Plex Mono. Token di bawah mengikuti prototipe.
+     Lapisan 1, primitive kanonik: token Precision Utility (§15.8,
      2026-12-01, dokumen ANALISIS-UI-UX-PANDUAN-DESAIN-ANTI-SLOP-2026-12-01
      §3) — palet Slate/Zinc + brand cobalt, MENGGANTIKAN token spec audit
      §1.3 (2026-11-30, hijau fiber #0F5C4A). Ini SATU-SATUNYA sumber nilai
@@ -136,20 +144,20 @@
      bawah TIDAK menulis ulang ketiganya (menulis var(--surface) /
      var(--line-strong) / var(--muted) ke nama yang sama akan jadi
      rujukan melingkar dan membuat nilainya invalid). */
-  --bg-canvas: #f8fafc;
+  --bg-canvas: #f5f8fc;
   --bg-surface: #ffffff;
-  --bg-subtle: #f1f5f9;
-  --border-subtle: #e2e8f0;
-  --border-strong: #75867c; /* Belum dipetakan ke Slate (bukan di spec §3):
+  --bg-subtle: #edf2f9;
+  --border-subtle: #dfe8f3;
+  --border-strong: #c9d7ea; /* Belum dipetakan ke Slate (bukan di spec §3):
      dipertahankan dari Tahap 3F (3.85:1 di putih, lolos 3:1 WCAG 1.4.11). */
-  --text-primary: #0f172a;
-  --text-secondary: #64748b;
-  --text-muted: #64748b; /* Slate 500: 4.76:1 di surface, 4.55:1 di canvas —
+  --text-primary: #0f1d33;
+  --text-secondary: #33475f;
+  --text-muted: #5b6b80; /* Slate 500: 4.76:1 di surface, 4.55:1 di canvas —
      lolos AA 4.5:1, turun tipis dari 5.19:1 token lama #5f7168 (lihat §15.8). */
-  --brand-primary: #2563eb;
-  --brand-hover: #1d4ed8;
-  --brand-soft: rgba(37, 99, 235, 0.1);
-  --brand-text: #2563eb;
+  --brand-primary: #1d4ed8;
+  --brand-hover: #1e40af;
+  --brand-soft: #e3edfd;
+  --brand-text: #1d4ed8;
   /* Token sinyal (§15.8): Fair dan Weak kini SATU warna amber, Critical
      dan LOS kini SATU warna rose (dokumen §3.B; threshold TIDAK berubah,
      lihat backend/app/core/signal.py). Good sama di kedua tema. HANYA
@@ -160,15 +168,15 @@
   --signal-good: #10b981;
   --signal-fair: #f59e0b;
   --signal-weak: #f59e0b;
-  --signal-critical: #f43f5e;
-  --signal-los: #f43f5e;
+  --signal-critical: #dc2626;
+  --signal-los: #dc2626;
   /* Amber KINI semantik warning (§15.8, membalik §15.2 #1: amber bukan
      lagi warna aksi berbahaya). Pemakai bg-amber/text-amber di komponen
      (button primary, badge Layout, komentar ConfirmActionModal/Dashboard)
      BELUM dikonversi di sini — itu tugas tahap lain. */
-  --destructive: #e11d48;
+  --destructive: #dc2626;
   --on-destructive: #ffffff;
-  --st-offline: #71717a;
+  --st-offline: #64748b;
   /* Alias token lama -> token spec. Nilai lama yang berubah: ground
      #f6f8f7 -> #f8fafc; brand fiber #0f5c4a -> cobalt #2563eb (§15.8,
      membalik D7 §15.3); muted ikut --text-muted (#5f7168 -> #64748b). */
@@ -179,7 +187,7 @@
   --rule-line: var(--border-subtle);
   --ink: var(--text-primary);
   --muted: var(--text-muted);
-  --faint: #7a8288; /* Diterangkan dari #6e7275 (4.85:1) supaya tetap lebih
+  --faint: #8496b0; /* Diterangkan dari #6e7275 (4.85:1) supaya tetap lebih
      terang dari muted baru #64748B (4.76:1): kini 3.91:1 di surface,
      hierarki muted > faint benar lagi (lihat §15.8). */
   --line-strong: var(--border-strong);
@@ -190,10 +198,10 @@
      dipertahankan sampai pemakainya dikonversi tahap lain. */
   --on-fiber: #ffffff;
   --on-down: #ffffff;
-  --chart-blue: #2f70bb;
-  --st-up: #1f6b3a;
-  --st-warn: #8a5b00;
-  --st-down: #a02020;
+  --chart-blue: #1d4ed8;
+  --st-up: #047857;
+  --st-warn: #b45309;
+  --st-down: #dc2626;
   --st-idle: var(--muted);
   /* Lapisan 2, semantic: peran. Nama lama dipertahankan supaya utility yang
      dipakai komponen (bg-app, bg-sunken, border-line, text-muted, ...) tidak
@@ -224,27 +232,27 @@
      Tahap 0); skrip inline + meta di index.html masih nilai lama
      (#ffffff/#111b18) dan perlu disentuh tahap lain (di luar file
      Tahap 0 ini). */
-  --bg-canvas: #09090b;
-  --bg-surface: #111114;
-  --bg-subtle: #18181b;
-  --border-subtle: #27272a;
-  --border-strong: #557363; /* Belum dipetakan ke Zinc (bukan di spec §3):
+  --bg-canvas: #0a0a0a;
+  --bg-surface: #141414;
+  --bg-subtle: #1e1e1e;
+  --border-subtle: #262626;
+  --border-strong: #383838; /* Belum dipetakan ke Zinc (bukan di spec §3):
      dipertahankan (3.37:1 di surface, lolos 3:1 WCAG 1.4.11). */
-  --text-primary: #fafafa;
-  --text-secondary: #a1a1aa;
-  --text-muted: #a1a1aa;
-  --brand-primary: #3b82f6;
-  --brand-hover: #60a5fa;
-  --brand-soft: rgba(59, 130, 246, 0.14);
-  --brand-text: #60a5fa;
+  --text-primary: #f2f2f2;
+  --text-secondary: #c9c9c9;
+  --text-muted: #9a9a9a;
+  --brand-primary: #5b8def;
+  --brand-hover: #7ba7f5;
+  --brand-soft: #1e2a3d;
+  --brand-text: #a9c2ff;
   --signal-good: #10b981;
   --signal-fair: #fbbf24;
   --signal-weak: #fbbf24;
-  --signal-critical: #fb7185;
-  --signal-los: #fb7185;
-  --destructive: #e11d48;
+  --signal-critical: #f87171;
+  --signal-los: #f87171;
+  --destructive: #dc2626;
   --on-destructive: #ffffff;
-  --st-offline: #a1a1aa;
+  --st-offline: #8a8a8a;
   --ground: var(--bg-canvas);
   --surface: var(--bg-surface);
   --raised: var(--bg-subtle);
@@ -252,19 +260,19 @@
   --rule-line: var(--border-subtle);
   --ink: var(--text-primary);
   --muted: var(--text-muted);
-  --faint: #8e8b82; /* 5.53:1 di surface, tetap lebih gelap dari muted
+  --faint: #7d7d7d; /* 5.53:1 di surface, tetap lebih gelap dari muted
      gelap #a1a1aa (7.35:1) — hierarki benar, tidak diubah. */
   --line-strong: var(--border-strong);
   --fiber: var(--brand-primary);
   --amber: #fbbf24;
   --on-amber: #1b1c19;
-  --on-fiber: #131412;
-  --on-down: #131412;
-  --chart-blue: #6ea8dd;
-  --st-up: #56b870;
-  --st-warn: #d9a33a;
-  --st-down: #e4707a;
-  --st-idle: #8e8b82;
+  --on-fiber: #0a0a0a;
+  --on-down: #0a0a0a;
+  --chart-blue: #5b8def;
+  --st-up: #34d399;
+  --st-warn: #fbbf24;
+  --st-down: #f87171;
+  --st-idle: #7d7d7d;
   /* Bayangan lebih pekat di tema gelap, tetap hitam netral (bukan glow).
      Ini mengubah pemakaian var(--shadow-*) seperti hover-lift; untuk utility
      shadow-overlay/shadow-modal Tailwind (nilainya di-inline dari @theme),
@@ -272,7 +280,7 @@
   --shadow-overlay: 0 4px 12px rgba(28, 27, 24, 0.35);
   --shadow-modal: 0 12px 32px rgba(28, 27, 24, 0.5);
   --shadow-hover-lift: 0 6px 16px rgba(28, 27, 24, 0.3);
-  --focus: var(--amber);
+  --focus: var(--brand-primary);
   color-scheme: dark;
 }
 
@@ -345,18 +353,18 @@
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--text-muted);
-  padding: 0.625rem 0.875rem;
+  padding: 0.8125rem 0.875rem;
   text-align: left;
   vertical-align: middle;
   /* Satu-satunya garis struktural tabel: pemisah header yang jelas,
      lebih kuat dari hairline antar-baris. Fill 50% --bg-subtle sejak
      §15.8 (terjemahan "bg-muted/50" dokumen §5.3; MENGGANTIKAN fill
      penuh --bg-subtle revisi §1 2026-11-30). */
-  background: color-mix(in srgb, var(--bg-subtle) 50%, var(--bg-surface));
+  background: var(--bg-subtle);
   border-bottom: 1px solid var(--border-strong);
 }
 :where(.tbl) > tbody > tr > td {
-  padding: 0.625rem 0.875rem;
+  padding: 0.8125rem 0.875rem;
   text-align: left;
   vertical-align: middle;
   /* Hairline saja antar-baris; tanpa kotak per baris. */
@@ -370,7 +378,7 @@
    Tint 40% --brand-soft (spec §3.3 audit 2026-11-30, menggantikan 55%
    --bg-sunken). */
 :where(.tbl) > tbody > tr:hover {
-  background: color-mix(in srgb, var(--brand-soft) 40%, var(--bg-surface));
+  background: color-mix(in srgb, var(--brand-soft) 55%, var(--bg-surface));
 }
 
 .tbl--fixed {
@@ -416,6 +424,11 @@
   }
   input::placeholder, textarea::placeholder {
     color: var(--text-faint);
+  }
+  input:not([type="checkbox"]):not([type="radio"]):focus, select:focus, textarea:focus {
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 3px var(--brand-soft);
+    outline: none;
   }
   /* Scrollbar berbasis token (Firefox + WebKit): thumb --border-strong,
      track transparan, supaya tidak ada bilah putih mencolok di dark. */
@@ -493,6 +506,14 @@
 @keyframes entrance-rise {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
+}
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes pop-in {
+  from { opacity: 0; transform: scale(0.96) translateY(6px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
 /* Dropdown filter/aksi (MOTION 2: muncul cepat, tanpa gerak besar). */

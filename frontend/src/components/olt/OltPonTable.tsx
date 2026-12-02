@@ -1,26 +1,67 @@
 import { Broadcast } from "@phosphor-icons/react";
-import { MobileCard, TableCard, UsageBar } from "../crud";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { api, type PonPort, type Zone } from "../../lib/api";
+import { Confirm, Drawer, Field, MobileCard, TableCard, UsageBar, input } from "../crud";
 import { StatusBadge, fmtAgo, fmtDateTime } from "../data";
 import { SectionHead } from "../ui/KpiCard";
-import type { PonPort } from "../../lib/api";
+import { Button } from "../ui/button";
+import { useToast } from "../ui/Toast";
 
-/** Tabel port PON (tab Monitoring Detail OLT). Data sudah ada di detail OLT,
- *  jadi query-nya objek statis — bukan panggilan API sendiri. */
-export function OltPonTable({ ports }: { ports: PonPort[] }) {
-  const query = {
-    isPending: false, isError: false, error: null, data: ports, refetch: () => {},
-  };
+const errText = (e: unknown) => (e instanceof Error ? e.message : "Gagal");
+
+/** Tabel port PON Detail OLT. Kolom mengikuti prototipe: status, jumlah ONU
+ *  online, beban kapasitas, rata-rata sinyal, Tx, suhu, maks ONU. Aksi
+ *  Configure (maks ONU), Change Zone, dan Reboot ONUs hanya pengelola dan
+ *  memakai endpoint backend 2026-12-02. */
+export function OltPonTable({ ports, oltId, isManager }: {
+  ports: PonPort[]; oltId: number; isManager: boolean;
+}) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [configure, setConfigure] = useState<PonPort | null>(null);
+  const [maxOnus, setMaxOnus] = useState("");
+  const [zoneFor, setZoneFor] = useState<PonPort | null>(null);
+  const [zoneId, setZoneId] = useState("");
+  const [rebootFor, setRebootFor] = useState<PonPort | null>(null);
+  const zones = useQuery({ queryKey: ["zones"], queryFn: () => api<Zone[]>("/api/zones"), enabled: isManager });
+  const invalidate = () => qc.invalidateQueries({ queryKey: ["olts", oltId, "detail"] });
+  const patch = useMutation({
+    mutationFn: (v: { p: PonPort; body: unknown }) =>
+      api(`/api/olts/${oltId}/pon-ports/${v.p.slot}/${v.p.port}`, { method: "PATCH", json: v.body }),
+    onSuccess: () => { invalidate(); toast.success("Port PON tersimpan"); setConfigure(null); },
+  });
+  const changeZone = useMutation({
+    mutationFn: (v: { p: PonPort; zone_id: number | null }) =>
+      api<{ updated_onus: number }>(`/api/olts/${oltId}/pon-ports/${v.p.slot}/${v.p.port}/zone`,
+        { method: "POST", json: { zone_id: v.zone_id } }),
+    onSuccess: (r) => { invalidate(); toast.success(`Zone diubah untuk ${r.updated_onus} ONU`); setZoneFor(null); },
+  });
+  const reboot = useMutation({
+    mutationFn: (p: PonPort) =>
+      api<{ queued: number; skipped: number }>(`/api/olts/${oltId}/pon-ports/${p.slot}/${p.port}/reboot-onus`, { method: "POST" }),
+    onSuccess: (r) => { toast.success(`${r.queued} reboot diantrekan, ${r.skipped} dilewati`); setRebootFor(null); },
+  });
+  const query = { isPending: false, isError: false, error: null, data: ports, refetch: () => {} };
+  const actions = (p: PonPort) => isManager ? (
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" onClick={() => { setConfigure(p); setMaxOnus(p.max_onus ? String(p.max_onus) : ""); }}>Configure</Button>
+      <Button size="sm" onClick={() => { setZoneFor(p); setZoneId(""); }}>Change Zone</Button>
+      <Button size="sm" onClick={() => setRebootFor(p)}>Reboot ONUs</Button>
+    </div>
+  ) : null;
   return (
-    /* Panel lama dihapus bingkainya: isinya HANYA tabel, dan kartu tabel
-        baru dari TableCard akan menjadi bingkai ganda bila Panel dipertahankan.
-        Judul dipertahankan polos; tombol Refresh pindah ke kepala tab. */
-    <section className="entrance mb-3">
-      <div className="mb-2">
+    <section className="entrance mb-4">
+      <div className="mb-3">
         <SectionHead icon={<Broadcast size={16} />} title="Port PON" />
       </div>
       <TableCard
           query={query}
-          columns={["PON", "Status", "ONU", "Sinkron terakhir"]}
+          columns={["PON", "Status", { label: "ONU online", className: "text-right" },
+                    { label: "Rata-rata sinyal", className: "text-right" },
+                    { label: "Tx", className: "text-right" }, { label: "Suhu", className: "text-right" },
+                    { label: "Sinkron terakhir", className: "text-right" },
+                    ...(isManager ? [{ label: "Aksi", className: "text-right" }] : [])]}
           card={(p) => (
             <MobileCard key={p.id}>
               <div className="flex items-center justify-between gap-2">
@@ -28,25 +69,63 @@ export function OltPonTable({ ports }: { ports: PonPort[] }) {
                 <StatusBadge status={p.oper_state === "up" ? "online" : "offline"} withLabel />
               </div>
               <p className="mt-1 text-xs text-muted"><UsageBar used={p.onu_count} capacity={p.capacity} /></p>
-              <p className="mt-1 font-mono-num text-xs text-muted">{fmtDateTime(p.last_sync_at)}</p>
+              <p className="mt-1 font-mono-num text-xs text-muted">
+                online {p.online_count} · sinyal {p.avg_rx_dbm === null ? "—" : `${p.avg_rx_dbm.toFixed(1)} dBm`} · {fmtDateTime(p.last_sync_at)}
+              </p>
+              {actions(p) && <div className="mt-3">{actions(p)}</div>}
             </MobileCard>
           )}
-          empty="Belum ada port PON tersinkron. Jalankan Refresh untuk memindai OLT."
+          empty="Belum ada port PON tersinkron. Jalankan Sinkronkan untuk memindai OLT."
           loadingText="Memuat port PON ..."
           row={(p) => (
             <tr key={p.id}>
               <td className="font-mono-num font-semibold">{p.slot}/{p.port}</td>
               <td><StatusBadge status={p.oper_state === "up" ? "online" : "offline"} withLabel /></td>
-              <td><UsageBar used={p.onu_count} capacity={p.capacity} /></td>
-              {/* Waktu berpasangan (dokumen §5.3, Tahap 3): sinkron absolut
-                  mono di atas, relatif mono muted di bawah. */}
+              <td className="text-right">
+                <span className="block font-mono-num">{p.online_count} / {p.onu_count}</span>
+                <UsageBar used={p.onu_count} capacity={p.capacity} />
+              </td>
+              <td className="text-right font-mono-num">{p.avg_rx_dbm === null ? "—" : `${p.avg_rx_dbm.toFixed(1)} dBm`}</td>
+              <td className="text-right font-mono-num">{p.tx_power_dbm === null ? "—" : `${p.tx_power_dbm.toFixed(1)} dBm`}</td>
+              <td className="text-right font-mono-num">{p.temperature_c === null ? "—" : `${p.temperature_c.toFixed(0)}°C`}</td>
               <td className="text-right">
                 <span className="block font-mono-num whitespace-nowrap">{fmtDateTime(p.last_sync_at)}</span>
                 <span className="block font-mono-num text-xs whitespace-nowrap text-muted">{fmtAgo(p.last_sync_at)}</span>
               </td>
+              {isManager && <td className="text-right">{actions(p)}</td>}
             </tr>
           )}
       />
+      {configure && (
+        <Drawer title={`Configure PON ${configure.slot}/${configure.port}`} onClose={() => setConfigure(null)}
+                onSubmit={() => patch.mutate({ p: configure, body: { max_onus: maxOnus ? Number(maxOnus) : null } })}
+                busy={patch.isPending} error={patch.isError ? errText(patch.error) : undefined}>
+          <Field label="Maks ONU per port (kosong = ikut pengaturan OLT)">
+            <input className={`${input} font-mono-num`} type="number" min={1} max={256} value={maxOnus}
+                   onChange={(e) => setMaxOnus(e.target.value)} />
+          </Field>
+          <p className="text-sm text-muted">Admin state, range, dan rogue ONU detect belum bisa diubah dari sini karena perintah perangkatnya belum terverifikasi.</p>
+        </Drawer>
+      )}
+      {zoneFor && (
+        <Drawer title={`Change Zone PON ${zoneFor.slot}/${zoneFor.port}`} onClose={() => setZoneFor(null)}
+                onSubmit={() => changeZone.mutate({ p: zoneFor, zone_id: zoneId ? Number(zoneId) : null })}
+                busy={changeZone.isPending} error={changeZone.isError ? errText(changeZone.error) : undefined}>
+          <Field label="Zone untuk semua ONU di port ini">
+            <select className={input} value={zoneId} onChange={(e) => setZoneId(e.target.value)}>
+              <option value="">Tanpa zone</option>
+              {(zones.data ?? []).map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+            </select>
+          </Field>
+        </Drawer>
+      )}
+      {rebootFor && (
+        <Confirm title={`Reboot semua ONU di PON ${rebootFor.slot}/${rebootFor.port}?`}
+                 body={`${rebootFor.online_count} ONU online akan diantrekan reboot satu per satu lewat job. Pelanggan terputus sesaat.`}
+                 action="Reboot ONUs" onClose={() => setRebootFor(null)} busy={reboot.isPending}
+                 error={reboot.isError ? errText(reboot.error) : undefined}
+                 onConfirm={() => reboot.mutate(rebootFor)} />
+      )}
     </section>
   );
 }

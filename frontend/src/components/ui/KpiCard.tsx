@@ -57,6 +57,8 @@ export function KpiCard({
   value,
   context,
   foot,
+  icon,
+  tint = "fiber",
   to,
   changed = false,
 }: {
@@ -77,8 +79,11 @@ export function KpiCard({
 }) {
   const body = (
     <>
-      <p className="text-xxs font-semibold uppercase tracking-wider text-muted">{label}</p>
-      <p className="mt-1.5 text-2xl leading-none font-bold font-mono-num tracking-[-0.015em] text-ink sm:mt-2 sm:text-kpi">{value}</p>
+      <div className="flex items-start justify-between gap-3">
+        <p className="pt-1 text-xxs font-semibold uppercase tracking-wider text-muted">{label}</p>
+        <IconTile icon={icon} tint={tint} size="md" />
+      </div>
+      <p className="mt-3 text-2xl leading-none font-bold font-mono-num tracking-[-0.015em] text-ink sm:text-kpi">{value}</p>
       {/* mt-auto: konteks menempel di dasar kartu supaya baris konteks
           sejajar antar kartu dalam satu baris grid (tile 2 kolom mobile
           dan 4 kolom desktop sama-sama rata, tidak ada ruang kosong
@@ -87,7 +92,7 @@ export function KpiCard({
       {foot && <div className="mt-2 sm:mt-3">{foot}</div>}
     </>
   );
-  const cls = `flex flex-col rounded-xl border border-line p-4 shadow-none transition-colors duration-[var(--motion-hover)] ease-out motion-reduce:transition-none sm:p-5 ${changed ? "bg-sunken" : "bg-surface"}`;
+  const cls = `flex flex-col rounded-xl border border-line p-5 shadow-card transition-colors duration-[var(--motion-hover)] ease-out motion-reduce:transition-none ${changed ? "bg-sunken" : "bg-surface"}`;
   if (to) {
     return (
       <Link to={to} className={`${cls} hover-lift entrance`} aria-label={label}>

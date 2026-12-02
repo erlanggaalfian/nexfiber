@@ -13,9 +13,9 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
   return (
     /* Sama seperti Port PON: Panel hanya membungkus tabel, bingkainya dihapus
         supaya tidak ganda dengan kartu TableCard; judul dipertahankan polos. */
-    <section className="entrance mb-3">
-      <div className="mb-2">
-        <SectionHead icon={<Cpu size={16} />} title="Kartu" />
+    <section className="entrance mb-4">
+      <div className="mb-3">
+        <SectionHead icon={<Cpu size={16} />} title="Kartu OLT" />
       </div>
       <TableCard
         query={query}

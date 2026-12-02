@@ -19,7 +19,7 @@ export function OltUplinkTable({ query, onEdit }: {
       query={query}
       /* "Media" dilebur ke kolom Port dan "Duplex" ke kolom Speed (Tahap 3):
          pasangan vertikal dalam satu sel, tanpa menghilangkan data. */
-      columns={["Port", { label: "PVID", className: "text-right" }, "Auto nego", "Speed", "Admin", "Link", ""]}
+      columns={["Port", "Deskripsi", { label: "PVID", className: "text-right" }, "Mode dan VLAN", { label: "MTU", className: "text-right" }, "Auto nego", { label: "Speed", className: "text-right" }, "Admin", "Link", { label: "Aksi", className: "text-right" }]}
       card={(p) => (
         <MobileCard key={p.name}>
           <div className="flex items-center justify-between gap-2">
@@ -33,6 +33,8 @@ export function OltUplinkTable({ query, onEdit }: {
             <p><span className="text-muted">Duplex</span><br /><span className="font-mono-num">{p.duplex ?? "—"}</span></p>
             <p><span className="text-muted">Admin</span><br />{p.admin_status ?? "—"}</p>
             <p><span className="text-muted">Auto nego</span><br />{p.auto_nego ?? "—"}</p>
+            <p><span className="text-muted">Deskripsi</span><br />{p.description ?? "—"}</p>
+            <p><span className="text-muted">Mode</span><br />{p.mode ?? "—"}{p.tagged_vlans ? ` · tag ${p.tagged_vlans}` : ""}</p>
           </div>
           <Button size="sm" variant="quiet" className="mt-2" onClick={() => onEdit(p)}>Edit</Button>
         </MobileCard>
@@ -47,7 +49,13 @@ export function OltUplinkTable({ query, onEdit }: {
             <span className="block font-mono-num text-sm font-semibold">{p.name}</span>
             <span className="block font-mono-num text-xs text-muted">{p.media ?? "—"}</span>
           </td>
+          <td className="max-w-56 truncate">{p.description ?? "—"}</td>
           <td className="font-mono-num text-right">{p.pvid ?? "—"}</td>
+          <td>
+            <span className="block">{p.mode ?? "—"}</span>
+            <span className="block font-mono-num text-xs text-muted">{p.tagged_vlans ? `tag ${p.tagged_vlans}` : ""}</span>
+          </td>
+          <td className="font-mono-num text-right">{p.mtu ?? "—"}</td>
           <td>{p.auto_nego ?? "—"}</td>
           {/* Speed + duplex berpasangan: kecepatan mono di atas, duplex
               mono muted di bawah. */}

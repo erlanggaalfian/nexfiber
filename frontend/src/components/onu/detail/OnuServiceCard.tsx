@@ -7,20 +7,19 @@
  *  satu tempat; posisi dan tampilannya di blok ini tidak berubah.
  */
 import type { OnuModalState } from "../modals/OnuActionModals";
-import type { OnuType } from "../../../lib/api";
 import { cleanProfileName } from "../../../lib/profileName";
 import {
   Block, ConfigureLink, DASH, dash, DRow, IpLink, MGMT_MODE_LABEL, onuLabel,
   PppoePassword, Section, serviceVlans, wanLabel,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
-import { OnuHardwareRearPanel } from "./OnuHardwareCard";
+import { RxBox } from "./OnuHeaderCard";
 
 
 export function OnuServiceCard(
-  { d, specs, ipLive, wanIpLive, isManager, onAction, onVlanPrimer }:
+  { d, ipLive, wanIpLive, isManager, onAction, onVlanPrimer }:
   {
-    d: DetailWithVlans; specs: OnuType | undefined;
+    d: DetailWithVlans;
     ipLive: string | null | undefined; wanIpLive: string | null | undefined;
     isManager: boolean; onAction: (state: OnuModalState) => void;
     onVlanPrimer: () => void;
@@ -41,13 +40,20 @@ export function OnuServiceCard(
     ? null
     : (MGMT_MODE_LABEL[d.mgmt_ip_mode.toLowerCase()] ?? d.mgmt_ip_mode);
   return (
-        <Block title="Jaringan & Layanan" id="jaringan" className="lg:col-span-6">
+        <Block title="Status dan Layanan" sub="WAN dan manajemen" id="jaringan" className="h-full lg:col-span-6">
           <div className="flex flex-col gap-1">
-            {/* Panel Port Fisik (mock) = versi padat OnuRearPanel: PON menyala, LAN1..N,
-                Reset, Power + chip "1 PON · N LAN". Hanya bila katalog ONU Types tahu
-                jumlah port nyatanya — lebih baik kosong daripada port karangan. */}
-            <OnuHardwareRearPanel specs={specs} portConfigs={d.port_configs ?? null}
-                                  online={d.status === "online" && d.admin_state !== "disabled"} />
+            {/* Level sinyal Rx (prototipe): dua kotak ONU Rx + OLT Rx di kepala
+                kartu. Bucket tetap dari RX_BUCKETS bersama lewat RxBox. */}
+            <div className="mb-2">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-muted">Level sinyal Rx</span>
+                <span className="font-mono-num text-[11px] text-faint">Rx normal −8,0 s/d −27,0 dBm</span>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <RxBox title="ONU Rx 1490nm" value={d.rx_power_dbm} status={d.admin_state === "disabled" ? "disabled" : d.status} />
+                <RxBox title="OLT Rx 1310nm" value={d.olt_rx_power_dbm} status={d.admin_state === "disabled" ? "disabled" : d.status} />
+              </div>
+            </div>
             {/* Mgmt IP mengikuti mock: "<Static|DHCP> - vlan: N" + chip IP hijau menuju
                 Web GUI ONU. Mode kosong = perangkat tak melaporkan → tampil "None"
                 (bukan fakta `Inactive`, bukan "belum terbaca"). */}
@@ -95,11 +101,11 @@ export function OnuServiceCard(
               )
             } onEdit={() => onAction({ kind: "attached-vlans" })} />
             <DRow label="VLAN primer" value={dash(d.vlan_number)}
-                  onEdit={isManager ? onVlanPrimer : undefined} />
+                  onEdit={isManager ? onVlanPrimer : undefined} linkValue />
             {/* Mode ONU: nilai efektif dari backend (CLI atau default `routing`), cukup
                 modenya saja — nomor VLAN sudah tampil di baris VLAN terpasang. */}
             <DRow label="Mode ONU" value={onuMode === null ? DASH : onuMode}
-                  onEdit={() => onAction({ kind: "onu-mode" })} />
+                  onEdit={() => onAction({ kind: "onu-mode" })} linkValue />
             {/* Setup WAN: label mode dari WAN_MODE_LABEL (huruf kapital di teks, bukan
                 CSS uppercase) + chip IP tab baru — IP dari host di VLAN NON-management
                 (`wanIpLive`), BUKAN IP management. `webpage` tidak punya IP WAN; IP WAN
@@ -121,8 +127,8 @@ export function OnuServiceCard(
             {isPppoe && (
               <>
                 <DRow label="Username PPPoE" value={
-                  d.pppoe_username ? <span className="font-mono-num text-ink">{d.pppoe_username}</span> : DASH
-                } onEdit={() => onAction({ kind: "onu-mode" })} />
+                  d.pppoe_username ? <span className="font-mono-num">{d.pppoe_username}</span> : DASH
+                } onEdit={() => onAction({ kind: "onu-mode" })} linkValue />
                 <DRow label="Password PPPoE" value={<PppoePassword key={d.serial_number} password={d.pppoe_password ?? null} />}
                       onEdit={() => onAction({ kind: "onu-mode" })} />
               </>
@@ -135,28 +141,45 @@ export function OnuSpeedProfileCard(
   { d, onAction }:
   { d: DetailWithVlans; onAction: (state: OnuModalState) => void },
 ) {
+  // Kolom mengikuti prototipe (Layanan, VLAN, Unduh, Unggah, Aksi) sejauh
+  // data asli mendukung: satu baris Internet dari profil yang terpasang dan
+  // daftar VLAN layanan nyata. Baris Manajemen prototipe tidak dibuat karena
+  // Nexfiber tidak punya profil manajemen per-ONU (nomor VLAN manajemen juga
+  // tidak pernah di-hardcode di halaman ini).
+  const vlanList = serviceVlans(d);
+  const vlanText = vlanList && vlanList.length > 0
+    ? vlanList.map((v) => v.vlan_id).join(", ")
+    : null;
+  const dnName = dash(d.download_profile_name);
+  const upName = dash(d.upload_profile_name);
+  const dnDev = dash(cleanProfileName(d.line_profile_id));
+  const upDev = dash(cleanProfileName(d.srv_profile_id));
   return (
       <Section label="Profil Kecepatan" note="Rate-limit QoS" card id="profil">
         <div className="mb-2 hidden overflow-x-auto md:block">
           <table className="tbl tbl--fixed">
             <thead>
               <tr>
-                <th className="w-[42%] text-left align-middle">Download</th>
-                <th className="w-[42%] text-left align-middle">Upload</th>
-                <th className="w-[16%] text-center align-middle">Aksi</th>
+                <th className="w-[18%] text-left align-middle">Layanan</th>
+                <th className="w-[14%] text-left align-middle">VLAN</th>
+                <th className="w-[27%] text-left align-middle">Download</th>
+                <th className="w-[27%] text-left align-middle">Upload</th>
+                <th className="w-[14%] text-center align-middle">Aksi</th>
               </tr>
             </thead>
             <tbody>
               <tr>
+                <td className="text-left align-middle font-medium text-ink">Internet</td>
+                <td className="text-left align-middle font-mono-num text-muted">{vlanText ?? "—"}</td>
                 <td className="truncate text-left align-middle font-mono-num"
-                    title={`${dash(d.download_profile_name)} (${dash(cleanProfileName(d.line_profile_id))})`}>
-                  <span className="font-semibold text-fiber">{dash(d.download_profile_name)}</span>
-                  <span className="ml-2 text-xs text-faint">({dash(cleanProfileName(d.line_profile_id))})</span>
+                    title={`${dnName} (${dnDev})`}>
+                  <span className="font-semibold text-fiber">{dnName}</span>
+                  <span className="ml-2 text-xs text-faint">({dnDev})</span>
                 </td>
                 <td className="truncate text-left align-middle font-mono-num"
-                    title={`${dash(d.upload_profile_name)} (${dash(cleanProfileName(d.srv_profile_id))})`}>
-                  <span className="font-semibold text-fiber">{dash(d.upload_profile_name)}</span>
-                  <span className="ml-2 text-xs text-faint">({dash(cleanProfileName(d.srv_profile_id))})</span>
+                    title={`${upName} (${upDev})`}>
+                  <span className="font-semibold text-fiber">{upName}</span>
+                  <span className="ml-2 text-xs text-faint">({upDev})</span>
                 </td>
                 <td className="text-center align-middle">
                   <ConfigureLink label="Konfigurasi profil kecepatan"
@@ -169,15 +192,16 @@ export function OnuSpeedProfileCard(
         <div className="grid min-w-0 grid-cols-2 gap-x-3 rounded-lg bg-sunken/20 px-3 py-2 md:hidden">
           <div className="min-w-0">
             <p className="text-xs text-muted">Download</p>
-            <p className="truncate font-mono-num text-fiber">{dash(d.download_profile_name)}</p>
-            <p className="truncate font-mono-num text-xs text-faint">({dash(cleanProfileName(d.line_profile_id))})</p>
+            <p className="truncate font-mono-num text-fiber">{dnName}</p>
+            <p className="truncate font-mono-num text-xs text-faint">({dnDev})</p>
           </div>
           <div className="min-w-0 border-l pl-3">
             <p className="text-xs text-muted">Upload</p>
-            <p className="truncate font-mono-num text-fiber">{dash(d.upload_profile_name)}</p>
-            <p className="truncate font-mono-num text-xs text-faint">({dash(cleanProfileName(d.srv_profile_id))})</p>
+            <p className="truncate font-mono-num text-fiber">{upName}</p>
+            <p className="truncate font-mono-num text-xs text-faint">({upDev})</p>
           </div>
-          <div className="col-span-2 mt-1 flex justify-end">
+          <div className="col-span-2 mt-1 flex items-center justify-between">
+            <span className="font-mono-num text-xs text-muted">VLAN {vlanText ?? "—"}</span>
             <ConfigureLink label="Konfigurasi profil kecepatan"
                            onClick={() => onAction({ kind: "speed-profile" })} />
           </div>

@@ -5,44 +5,59 @@ import { Navigate, useNavigate, useSearchParams } from "react-router";
 import { Button } from "../components/ui/button";
 import { ThemeToggle } from "../components/Layout";
 import { input } from "../components/crud";
+import { PasswordInput } from "../components/onu/modals/ModalShell";
 import { api, setToken } from "../lib/api";
 import { login } from "../lib/auth";
 import { shouldAutoFocus } from "../lib/desktopFocus";
 
-/* Kartu auth memakai token input bersama (crud.input, DESIGN §8: 32px
-   desktop, 48px di bawah 768px) — dulu string ini diduplikasi di sini dengan
-   radius lama, sehingga radius sistem bisa menyimpang lagi. Tombol submit
-   mengikuti tinggi tombol default, bukan 40px terpisah. */
-
-/** DESIGN 12.1: one card for Login and Setup. Halaman auth tanpa top bar,
- *  jadi tombol toggle tema (DESIGN §3/§15.3, D1) ada di sudut kanan atas
- *  halaman, memakai ThemeToggle yang sama dengan top bar desktop. */
+/** DESIGN 12.1: satu kartu untuk Login dan Setup. Halaman auth tanpa top
+ *  bar, jadi tombol toggle tema ada di sudut kanan atas halaman, memakai
+ *  ThemeToggle yang sama dengan top bar desktop. Kartu mengikuti
+ *  prototipe: logo gelombang cobalt, label di atas isian, petunjuk
+ *  persisten di bawah isian, tombol utama penuh lebar di tengah. */
 export function AuthCard({ onSubmit, children }: { onSubmit: (e: FormEvent<HTMLFormElement>) => void; children: ReactNode }) {
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-canvas p-4">
+    <main className="flex min-h-dvh flex-col items-center justify-center bg-canvas p-4">
       <ThemeToggle className="fixed right-4 top-4" />
-      <p className="flex items-center gap-2 text-lg font-semibold">
-        <WaveSine size={20} className="text-fiber" /> Nexfiber
-      </p>
-      {/* Kartu auth audit §5D: rounded-card = 16px (padanan rounded-2xl di
-          tema ini; rounded-2xl tidak ada karena --radius-*: initial),
-          shadow-modal = bayangan besar tema (padanan shadow-lg yang juga
-          tidak ada di tema). Token surface/border dual-mode, jadi kartu
-          aman di terang dan gelap; identitas brand tetap fiber #0F5C4A
-          (terang) / #10b981 (gelap) lewat text-fiber. */}
-      <form onSubmit={onSubmit} className="entrance w-full max-w-[360px] rounded-card border border-subtle bg-surface p-6 shadow-modal sm:p-8">
+      <form onSubmit={onSubmit} className="entrance w-full max-w-[420px] rounded-card border border-subtle bg-surface p-7 shadow-modal sm:p-8">
+        <p className="flex items-center gap-2.5 text-lg font-semibold text-ink">
+          <span className="flex size-10 items-center justify-center rounded-md border border-brand-soft bg-brand-soft text-brand" aria-hidden>
+            <WaveSine size={22} />
+          </span>
+          Nexfiber
+        </p>
         {children}
       </form>
     </main>
   );
 }
 
-export function Field({ label, ...rest }: { label: string } & React.InputHTMLAttributes<HTMLInputElement>) {
+export function Field({ label, hint, ...rest }: { label: string; hint?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
   return (
     <label className="mb-4 block">
-      <span className="mb-1 block text-muted">{label}</span>
+      <span className="mb-1.5 block text-sm font-medium text-ink">{label}</span>
       <input required className={input} {...rest} />
+      {hint && <span className="mt-1.5 block text-xs text-muted">{hint}</span>}
     </label>
+  );
+}
+
+/** Isian kata sandi auth: tombol mata dari PasswordInput bersama,
+ *  petunjuk persisten di bawahnya. Nilai dipegang state pemanggil. */
+export function PasswordField({ label, hint, value, onChange, autoComplete, placeholder, minLength }: {
+  label: string; hint?: string; value: string; onChange: (v: string) => void;
+  autoComplete: string; placeholder?: string; minLength?: number;
+}) {
+  return (
+    <div className="mb-4">
+      <span className="mb-1.5 block text-sm font-medium text-ink">{label}</span>
+      <PasswordInput label={label} value={value} onChange={onChange}
+                     autoComplete={autoComplete} placeholder={placeholder} />
+      {hint && <span className="mt-1.5 block text-xs text-muted">{hint}</span>}
+      {minLength !== undefined && value.length > 0 && value.length < minLength && (
+        <span className="mt-1.5 block text-xs text-down">Minimal {minLength} karakter.</span>
+      )}
+    </div>
   );
 }
 
@@ -68,6 +83,7 @@ export function Login() {
   const setup = useSetupNeeded();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [password, setPassword] = useState("");
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -75,7 +91,7 @@ export function Login() {
     setBusy(true);
     setError("");
     try {
-      await login(String(f.get("username")), String(f.get("password")));
+      await login(String(f.get("username")), password);
       const next = params.get("next");
       // Validasi next yang ketat: hanya path internal absolut, bukan
       // //evil.com (redirect protokol-relatif), bukan /\evil.com, dan bukan
@@ -102,13 +118,17 @@ export function Login() {
   if (setup.data?.needed) return <Navigate to="/setup" replace />;
   return (
     <AuthCard onSubmit={submit}>
-      <h1 className="mb-4 text-xl font-semibold">Masuk</h1>
-      <Field label="Username" name="username" autoFocus={shouldAutoFocus()} autoComplete="username" />
-      <Field label="Password" name="password" type="password" autoComplete="current-password" />
+      <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">Masuk</h1>
+      <p className="mb-5 text-sm text-muted">Kelola OLT dan ONU dari satu tempat.</p>
+      <Field label="Nama pengguna" name="username" autoFocus={shouldAutoFocus()} autoComplete="username"
+             placeholder="contoh: operator1" hint="Nama pengguna akun Nexfiber Anda." />
+      <PasswordField label="Password" value={password} onChange={setPassword}
+                     autoComplete="current-password" hint="Kata sandi akun Anda. Gunakan tombol mata untuk melihatnya." />
       {error && <p className="mb-3 text-down" role="alert">{error}</p>}
-      <Button type="submit" variant="fiber" className="w-full" disabled={busy}>
+      <Button type="submit" variant="fiber" className="w-full justify-center" disabled={busy} busy={busy}>
         {busy ? "Masuk ..." : "Masuk"}
       </Button>
+      <p className="mt-4 text-center text-xs text-muted">Belum punya akun? Akun dibuat oleh admin Nexfiber.</p>
     </AuthCard>
   );
 }

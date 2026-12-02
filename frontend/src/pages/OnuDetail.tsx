@@ -74,16 +74,17 @@ import {
 } from "../lib/api";
 import { Field, JobTrace } from "../components/crud";
 import { ModalShell } from "../components/onu/modals/ModalShell";
+import { Button } from "../components/ui/button";
 import { useAuth } from "../lib/auth";
 import { DONE, useJob } from "../lib/jobs";
-import { deltaMbps, type TrafficPoint, type TrafficSample } from "../lib/traffic";
+import type { TrafficPoint } from "../lib/traffic";
 import {
-  attachedVlanNumbers, TRAFFIC_MS, type DetailWithVlans,
+  attachedVlanNumbers, type DetailWithVlans,
 } from "../components/onu/detail/shared";
 import { OnuHeaderCard, OnuIdentityCard } from "../components/onu/detail/OnuHeaderCard";
 import { OnuServiceCard, OnuSpeedProfileCard } from "../components/onu/detail/OnuServiceCard";
 import {
-  DIAG_LABEL, OnuActionsCard, OnuDiagnosticsPanel, type DiagView,
+  DIAG_LABEL, OnuActionsCard, OnuDiagnosticsPanel, type DiagView, type RxLivePoint,
 } from "../components/onu/detail/OnuDiagnosticsPanel";
 import { OnuOpticalCard, type RangeKey } from "../components/onu/detail/OnuOpticalCard";
 import { OnuExtraServicesCard, OnuHardwareCard } from "../components/onu/detail/OnuHardwareCard";
@@ -97,72 +98,74 @@ const LIVE_MAX_MS = 10 * 60_000;
 const TRAFFIC_KEEP = 120;
 
 
-/** LIVE trafik: ambil satu snapshot counter per interval, ubah jadi titik Mbps.
+/** LIVE realtime (prototipe 2026-12-02): polling GET /api/onus/{serial}/live
+ *  tiap 2 detik. Satu panggilan mengembalikan Rx ONU, Rx OLT, dan laju
+ *  download/upload yang dihitung backend dari sampel LIVE sebelumnya.
  *
- *  - berhenti total saat `enabled` false dan saat komponen unmount (interval di-clear,
- *    hasil fetch yang datang terlambat diabaikan lewat flag `alive`);
- *  - dijeda saat tab tidak terlihat (`document.hidden`) — tanpa menutup LIVE;
- *  - sampel pertama hanya baseline (tidak ada titik), delta dihitung di lib/traffic.ts;
- *  - sampel yang tidak bisa dipercaya (counter reset / wrap tak wajar) membuang baseline
- *    dan mulai lagi, bukan menggambar lonjakan palsu.
+ *  - berhenti total saat `enabled` false dan saat unmount; hasil fetch yang
+ *    datang terlambat diabaikan lewat flag `alive`;
+ *  - dijeda saat tab tidak terlihat dan saat `paused` (titik sesi dipertahankan);
+ *  - laju null (sampel pertama atau counter reset) tidak digambar sebagai titik;
+ *  - 429 dari batas laju backend ditangani sebagai jeda satu tick, bukan error
+ *    yang mengosongkan sesi.
  */
-function useLiveTraffic(serial: string, enabled: boolean) {
+type LiveSample = {
+  sampled_at: string; rx_power_dbm: number | null; olt_rx_power_dbm: number | null;
+  download_bps: number | null; upload_bps: number | null;
+};
+
+function useLiveSample(serial: string, enabled: boolean, paused: boolean) {
   const [points, setPoints] = useState<TrafficPoint[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [last, setLast] = useState<TrafficSample | null>(null);
-  const prev = useRef<TrafficSample | null>(null);
-  // Penjaga in-flight: satu bulkwalk bisa 9-12 detik sementara interval live 5 detik,
-  // jadi tanpa ini tick menumpuk dan baseline ditimpa sesuai urutan selesai.
+  const [rxPoints, setRxPoints] = useState<RxLivePoint[]>([]);
+    const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const lastSerial = useRef(serial);
 
   useEffect(() => {
-    // Serial berubah = ONU lain: titik sesi lama tidak boleh tercampur sesi baru.
-    setPoints([]);
-    setLast(null);
-    setError(null);
-    prev.current = null;
+    if (lastSerial.current !== serial) {
+      lastSerial.current = serial;
+      setPoints([]); setRxPoints([]); setError(null);
+    }
     if (!enabled) {
-      // Titik dibuang saat LIVE mati: "Max" di panel = maksimum sesi LIVE yang sedang jalan,
-      // bukan sisa sesi sebelumnya yang sudah tidak terlihat di grafik.
+      setPoints([]); setRxPoints([]); setError(null);
       return;
     }
+    if (paused) return;
     let alive = true;
     const tick = async () => {
-      // Tab tersembunyi: baseline basi — buang, supaya titik pertama setelah kembali
-      // tidak memakai sampel lama. deltaMbps juga menolak delta > 60 detik.
-      if (document.hidden) { prev.current = null; return; }
-      if (inFlight.current) return;
+      if (document.hidden || inFlight.current) return;
       inFlight.current = true;
       try {
-        const s = await api<TrafficSample>(`/api/onus/${serial}/traffic`);
+        const s = await api<LiveSample>(`/api/onus/${serial}/live`);
         if (!alive) return;
         setError(null);
-        setLast(s);
-        const before = prev.current;
-        prev.current = s;
-        if (!before) return;
-        const point = deltaMbps(before, s);
-        if (point === null) return; // counter reset/jump: baseline baru, tanpa titik palsu
-        setPoints((p) => [...p, point].slice(-TRAFFIC_KEEP));
+        const t = Date.parse(s.sampled_at) || Date.now();
+        setRxPoints((p) => [...p, { t, rx: s.rx_power_dbm, oltRx: s.olt_rx_power_dbm }].slice(-TRAFFIC_KEEP));
+        const down = s.download_bps;
+        const up = s.upload_bps;
+        if (down !== null && up !== null) {
+          setPoints((p) => [...p, {
+            t, inMbps: down / 1e6, outMbps: up / 1e6,
+          }].slice(-TRAFFIC_KEEP));
+        }
       } catch (e) {
-        // Fetch gagal juga membatalkan baseline: sampel berikutnya harus jadi baseline
-        // baru, bukan dibandingkan dengan sampel sebelum kegagalan.
-        prev.current = null;
-        if (alive) setError(e instanceof Error ? e.message : "Gagal membaca counter trafik");
+        if (!alive) return;
+        const msg = e instanceof Error ? e.message : "Gagal membaca sampel LIVE";
+        // Batas laju backend (429): tunggu tick berikutnya tanpa mengosongkan sesi.
+        if (!msg.includes("429")) setError(msg);
       } finally {
         inFlight.current = false;
       }
     };
     void tick();
-    const id = setInterval(() => void tick(), TRAFFIC_MS);
+    const id = setInterval(() => void tick(), 2000);
     return () => {
       alive = false;
       clearInterval(id);
-      prev.current = null;
     };
-  }, [serial, enabled]);
+  }, [serial, enabled, paused]);
 
-  return { points, error, last };
+  return { points, rxPoints, error };
 }
 
 /** Param URL `/onu/:id` boleh berupa **ID numerik** (tautan dari Detail OLT) atau serial
@@ -213,7 +216,7 @@ function PrimaryVlanModal({ serial, oltId, currentVlanId, onClose, onDone }: {
                 disabled={!selected || Number(selected) === currentVlanId}
                 onSubmit={() => save.mutate()}>
       <Field label="VLAN">
-        <select className="h-8 max-md:h-12 w-full rounded-sm border border-line bg-surface px-2"
+        <select className="h-[42px] w-full rounded-md border border-strong bg-surface px-3.5 text-sm"
                 value={selected} onChange={(e) => setSelected(e.target.value)}>
           <option value="">Pilih VLAN ...</option>
           {rows.map((v) => (
@@ -267,7 +270,10 @@ export function OnuDetail() {
   const [diagStart, setDiagStart] = useState<number | null>(null);
   const [diagSecs, setDiagSecs] = useState(0);
   const [live, setLive] = useState(false);
-
+  const [livePaused, setLivePaused] = useState(false);
+  /** Sampel Rx realtime popup LIVE: diambil dari pemuatan ulang detail tiap
+   *  LIVE_MS selama LIVE aktif (data nyata yang sama dengan kartu Rx). */
+  
   // Navigasi /onu/A -> /onu/B tanpa unmount: semua state sesi ONU lama harus dibuang,
   // kalau tidak chip IP, panel diagnostik, dan grafik LIVE milik A tampil di B.
   useEffect(() => {
@@ -281,6 +287,7 @@ export function OnuDetail() {
     setDiagStart(null);
     setDiagSecs(0);
     setLive(false);
+    setLivePaused(false);
     setModal(null);
     setVlanPrimerOpen(false);
   }, [routeKey]);
@@ -341,7 +348,11 @@ export function OnuDetail() {
     queryKey: ["onu-types"], queryFn: () => api<OnuType[]>("/api/onu-types"),
   });
   const diagJob = useJob(diagJobId);
-  const traffic = useLiveTraffic(serial, live && serial !== "");
+  const traffic = useLiveSample(serial, live && serial !== "", livePaused);
+
+  // Titik Rx sesi LIVE berasal dari sampel /live yang sama dengan trafik
+  // (kadens 2 detik), bukan lagi dari reload detail 15 detik.
+  const rxPoints = traffic.rxPoints;
 
   /** LIVE mati sendiri setelah LIVE_MAX_MS; mati juga saat halaman ditinggalkan. */
   useEffect(() => {
@@ -432,6 +443,7 @@ export function OnuDetail() {
   const diagResult = (diagJob.data?.result ?? {}) as Record<string, unknown>;
   const diagOutput = typeof diagResult.output === "string" ? diagResult.output : "";
   const diagOutputView = typeof diagResult.view === "string" ? diagResult.view : null;
+  const diagCommand = typeof diagResult.raw_command === "string" ? diagResult.raw_command : "";
   const diagStatus = diagJob.data?.status ?? (diagRunning ? "pending" : null);
   /** Alasan antrean saat job masih pending (mis. "Menunggu sesi CLI OLT yang sedang
    *  dipakai", ditulis worker saat requeue_unpenalized): tampil apa adanya. Hanya saat
@@ -469,7 +481,7 @@ export function OnuDetail() {
     // Tanpa padding bawah tambahan: main Layout sudah memberi ruang untuk
     // bottom bar mobile; padding ekstra era bar aksi melayang (dihapus
     // 2026-12-01) hanya menyisakan ruang kosong berlebih di akhir halaman.
-    <div className="space-y-3">
+    <div className="space-y-5">
       {/* Judul halaman hanya untuk pembaca layar: teksnya diminta dihapus dari tampilan
           (desktop maupun mobile), heading dipertahankan demi hierarki aksesibilitas. */}
       <h1 className="sr-only">Detail ONU</h1>
@@ -478,30 +490,41 @@ export function OnuDetail() {
         <p className="text-muted" role="status">{note}</p>
       )}
 
-      {/* Navigasi kembali (desktop saja — mobile sudah punya tombol ← di top bar, §11.1). */}
-      <Link to="/configured" className="mb-2 hidden text-sm text-fiber hover:underline md:inline-block">← Configured</Link>
+      {/* Baris kepala: navigasi kembali (desktop saja, mobile sudah punya
+          tombol kembali di top bar) dan satu-satunya tombol Muat ulang dari
+          OLT di kanan atas. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Link to="/configured" className="hidden text-sm text-fiber hover:underline md:inline-block">← Configured</Link>
+        <div className="ml-auto flex items-center gap-2 max-md:w-full">
+          {live && (
+            <span className="font-mono-num text-xs text-fiber">auto-refresh {LIVE_MS / 1000}s</span>
+          )}
+          <Button size="sm" variant="secondary" disabled={onu.isFetching} className="max-md:grow"
+                  onClick={() => { onu.refetch(); fetchIp(); }}>
+            {onu.isFetching ? "Memuat ..." : "Muat ulang dari OLT"}
+          </Button>
+        </div>
+      </div>
 
-      <OnuHeaderCard
-        d={d} live={live} liveMs={LIVE_MS}
-        isFetching={onu.isFetching} onReload={() => { onu.refetch(); fetchIp(); }}
-      />
+      <OnuHeaderCard d={d} specs={specs} />
 
-      <div className="entrance grid gap-3 lg:grid-cols-12 lg:items-start">
+      <div className="entrance grid gap-5 lg:grid-cols-12">
         <OnuIdentityCard d={d} onuIf={onuIf} isManager={isManager} onAction={setModal} />
         <OnuServiceCard
-          d={d} specs={specs} ipLive={ipLive} wanIpLive={wanIpLive} isManager={isManager}
+          d={d} ipLive={ipLive} wanIpLive={wanIpLive} isManager={isManager}
           onAction={setModal} onVlanPrimer={() => setVlanPrimerOpen(true)}
         />
       </div>
 
       <OnuDiagnosticsPanel
-        live={live} onToggleLive={() => setLive(!live)}
+        live={live} onToggleLive={() => { setLive(!live); setLivePaused(false); }}
+        livePaused={livePaused} onTogglePause={() => setLivePaused(!livePaused)}
         diagView={diagView} diagRunView={diagRunView} diagJobId={diagJobId}
         diagStatus={diagStatus} diagSecs={diagSecs} diagMsg={diagMsg} diagQueueMsg={diagQueueMsg}
-        diagRunning={diagRunning} diagText={diagText()} diagOutput={diagOutput}
+        diagRunning={diagRunning} diagText={diagText()} diagOutput={diagOutput} diagCommand={diagCommand}
         isManager={isManager} onRunDiag={runDiag}
         trafficPoints={traffic.points} trafficError={traffic.error}
-        latest={latest} liveMax={liveMax}
+        latest={latest} liveMax={liveMax} rxPoints={rxPoints}
       />
 
       <OnuOpticalCard
@@ -512,7 +535,7 @@ export function OnuDetail() {
 
       <OnuSpeedProfileCard d={d} onAction={setModal} />
 
-      <div className="grid items-start gap-3">
+      <div className="grid items-start gap-5">
         <OnuHardwareCard d={d} specs={specs} onAction={setModal} />
       </div>
 

@@ -118,6 +118,41 @@ export type Olt = {
 export type PonPort = {
   id: number; slot: number; port: number; ifindex: number | null; oper_state: string | null;
   onu_count: number; capacity: number; last_sync_at: string | null;
+  description: string | null; admin_state: string | null; tx_power_dbm: number | null;
+  temperature_c: number | null; online_count: number; avg_rx_dbm: number | null;
+  max_onus: number | null;
+};
+
+export type IpPool = {
+  id: number; name: string; cidr: string; kind: "wan" | "management"; olt_id: number | null;
+  gateway: string | null; note: string | null; total_addresses: number;
+  used_addresses: number; free_addresses: number; next_free_ip: string | null;
+};
+
+export type RemoteAcl = {
+  id: number; name: string; cidr: string; purpose: "wan" | "management";
+  olt_id: number | null; note: string | null;
+};
+
+export type VoipProfile = {
+  id: number; name: string; sip_server: string; sip_port: number; codecs: string[];
+  olt_id: number | null; is_default: boolean; note: string | null;
+};
+
+export type OltSettings = {
+  id: number; name: string; host: string; model: string; cli_port: number; snmp_port: number;
+  cli_username: string; has_cli_password: boolean; has_snmp_community: boolean;
+  has_snmp_community_rw: boolean; max_onu_per_port: number; signal_warn_dbm: number;
+  signal_critical_dbm: number; reject_below_dbm: number | null; ntp_servers: string[];
+  iptv_enabled: boolean; max_igmp_channels: number | null; snmp_traps_enabled: boolean;
+  connection_note: string | null;
+};
+
+export type AdvancedSettings = {
+  polling_status_seconds: number; polling_optical_seconds: number;
+  polling_unconfigured_seconds: number; traffic_sample_minutes: number;
+  auto_save_config_enabled: boolean; auto_save_config_minutes: number;
+  auto_delete_missing_enabled: boolean; requires_worker_restart: boolean;
 };
 
 /** Satu kartu/board OLT (olts.cards JSONB), tab Konfigurasi Detail OLT. */
@@ -142,6 +177,8 @@ export type OltInterface = {
   name: string; media: string | null; pvid: number | null; auto_nego: string | null;
   speed: string | null; duplex: string | null; flow_ctrl: string | null;
   admin_status: string | null; link: string | null;
+  description: string | null; mtu: number | null; mode: string | null;
+  tagged_vlans: string | null;
 };
 
 export type RxBucketFilter = "good" | "fair" | "weak" | "critical" | "los";
@@ -268,8 +305,15 @@ export type LogPage = { items: LogRow[]; total: number; page: number; size: numb
 
 export type OltRow = Olt & {
   owner_id: number; owner_name: string; access_user_ids: number[];
-  onu_count: number; onu_online: number;
+  onu_count: number; onu_online: number; onu_los: number;
   cpu_pct: number | null; ram_pct: number | null; temperature_c: number | null;
+};
+
+export type AttentionOnu = {
+  onu_id: number; serial_number: string; customer_name: string | null;
+  status: string; kind: "los" | "critical" | "weak" | "powerdown" | "down";
+  rx_power_dbm: number | null; last_down_reason: string | null;
+  olt_name: string; slot: number; port: number;
 };
 
 export type Dashboard = {
@@ -280,6 +324,7 @@ export type Dashboard = {
   last_poll_at: string | null;
   olts: OltRow[];
   recent_activity: LogRow[];
+  attention: AttentionOnu[];
 };
 
 export type SystemStatus = {

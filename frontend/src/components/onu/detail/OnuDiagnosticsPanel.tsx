@@ -7,9 +7,11 @@
  *  (Aksi tetap section terakhir, setelah Layanan Tambahan). Polling/SSE dan job
  *  tetap seperti semula: komponen ini hanya merender, state job tinggal di halaman.
  */
-import { ArrowDown, ArrowUp, Gear } from "@phosphor-icons/react";
+import { ArrowDown, ArrowUp, Check, Copy, Pause, Play } from "@phosphor-icons/react";
+import { useEffect, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Button } from "../../ui/button";
+import { ModalShell } from "../modals/ModalShell";
 import { fmtDateTime } from "../../data";
 import { TitleIcon } from "../icons";
 import type { OnuModalState } from "../modals/OnuActionModals";
@@ -93,8 +95,11 @@ function LiveChart({ points }: { points: TrafficPoint[] }) {
             </g>
           ))}
         </svg>
-        <p className="mt-1.5 flex justify-between px-1 font-mono-num text-[11px] text-faint">
+        <p className="mt-1.5 flex flex-wrap justify-between gap-x-2 px-1 font-mono-num text-[11px] text-faint">
           <span>Mbps</span><span>{range}</span>
+        </p>
+        <p className="flex justify-between px-1 font-mono-num text-[10px] text-faint" aria-hidden>
+          <span>{fmtClock(tStart)}</span><span>{fmtClock((tStart + tEnd) / 2)}</span><span>{fmtClock(tEnd)}</span>
         </p>
       </div>
     </div>
@@ -104,6 +109,126 @@ function LiveChart({ points }: { points: TrafficPoint[] }) {
       </p>
     )}
     </>
+  );
+}
+
+/** Jam dinding HH:mm:ss untuk label sumbu waktu grafik realtime. */
+const fmtClock = (ms: number) =>
+  new Date(ms).toLocaleTimeString("id-ID", { hour12: false });
+
+/** Satu sampel Rx realtime: nilai detail ONU yang dimuat ulang tiap 15 detik
+ *  saat LIVE aktif (bukan bacaan 2 detik: bulkwalk OLT butuh 9-12 detik). */
+export type RxLivePoint = { t: number; rx: number | null; oltRx: number | null };
+
+/** Grafik sinyal realtime di popup LIVE: dua garis dBm dari sampel Rx nyata,
+ *  sumbu satuan dBm di kiri dan label waktu di bawah. */
+function RxLiveChart({ points }: { points: RxLivePoint[] }) {
+  const values = points.flatMap((p) => [p.rx, p.oltRx]).filter((v): v is number => v !== null);
+  if (values.length < 2) {
+    return (
+      <p className="py-8 text-center text-muted">
+        Mengambil sampel Rx dari detail ONU setiap 15 detik. Butuh dua sampel sebelum garis bisa digambar.
+      </p>
+    );
+  }
+  const dataMin = Math.min(...values);
+  const dataMax = Math.max(...values);
+  const min = dataMin - 1;
+  const max = dataMax + 1;
+  const span = max - min;
+  const tStart = points[0].t;
+  const tEnd = points[points.length - 1].t;
+  const x = (i: number) => (tEnd === tStart ? 50 : ((points[i].t - tStart) / (tEnd - tStart)) * 100);
+  const y = (v: number) => 100 - ((v - min) / span) * 100;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => max - f * span);
+  const segments = (pick: (p: RxLivePoint) => number | null) => {
+    const segs: string[][] = [];
+    let current: string[] = [];
+    points.forEach((p, i) => {
+      const v = pick(p);
+      if (v === null) { if (current.length) segs.push(current); current = []; }
+      else current.push(`${x(i)},${y(v)}`);
+    });
+    if (current.length) segs.push(current);
+    return segs;
+  };
+  return (
+    <div className="flex gap-2">
+      <div className="flex h-32 w-12 shrink-0 flex-col justify-between py-0.5 text-right font-mono-num text-[11px] text-faint">
+        {ticks.map((t, i) => <span key={i}>{t.toFixed(1)}</span>)}
+      </div>
+      <div className="min-w-0 grow rounded-lg bg-surface p-1">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-32 w-full" role="img"
+             aria-label={`Grafik sinyal realtime, ${values.length} bacaan Rx`}>
+          {ticks.map((t, i) => (
+            <line key={i} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
+                  strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
+          ))}
+          {([["text-fiber", (p: RxLivePoint) => p.rx], ["text-ink", (p: RxLivePoint) => p.oltRx]] as const).map(([cls, pick]) => (
+            <g key={cls}>
+              {segments(pick).map((seg, si) =>
+                seg.length === 1
+                  ? <circle key={si} cx={seg[0].split(",")[0]} cy={seg[0].split(",")[1]} r="1.2" className={cls.replace("text-", "fill-")} vectorEffect="non-scaling-stroke" />
+                  : <polyline key={si} points={seg.join(" ")} fill="none" stroke="currentColor" strokeWidth="1.5"
+                              className={cls} vectorEffect="non-scaling-stroke" />
+              )}
+            </g>
+          ))}
+        </svg>
+        <p className="mt-1.5 flex flex-wrap justify-between gap-x-2 px-1 font-mono-num text-[11px] text-faint">
+          <span>dBm</span><span>{fmtClock(tStart)}</span><span>{fmtClock((tStart + tEnd) / 2)}</span><span>{fmtClock(tEnd)}</span>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** Popup output CLI satu bingkai untuk Get Status, Show running-config, dan
+ *  SW info: terminal hitam netral, bar perintah mono dari `raw_command` hasil
+ *  job (perintah nyata yang dijalankan backend), tombol Salin menyalin teks
+ *  output. Selama job berjalan isi terminal adalah status pembacaan. */
+function CliModal(
+  { view, jobId, status, secs, running, text, output, command, queueMsg, msg, onClose }:
+  {
+    view: DiagView; jobId: number | null; status: string | null; secs: number;
+    running: boolean; text: string; output: string; command: string;
+    queueMsg: string; msg: string; onClose: () => void;
+  },
+) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    if (!output) return;
+    void navigator.clipboard?.writeText(output).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  };
+  return (
+    <ModalShell title={DIAG_LABEL[view]} wide onClose={onClose} closeLabel="Tutup"
+                subtitle={jobId !== null ? `Job #${jobId}${status ? ` · ${status}` : ""}${running ? ` · ${secs}s` : ""}` : undefined}>
+      <p className="mb-3 text-xs text-muted">
+        {view === "running"
+          ? "Job baca ke OLT, khusus manager dan tercatat di log."
+          : "Job baca ke OLT, hasil dibaca langsung dari perangkat."}
+      </p>
+      {msg && <p className="mb-2 text-sm text-warn" role="status">{msg}</p>}
+      {queueMsg && <p className="mb-2 text-sm text-warn" role="status">{queueMsg}</p>}
+      <div className="overflow-hidden rounded-lg bg-[#101010]">
+        <div className="flex items-center gap-2 border-b border-[#2a2a2a] px-3 py-2">
+          <span className="min-w-0 grow truncate font-mono-num text-xs text-[#a3a3a3]" title={command || undefined}>
+            {command || (running ? "Menunggu perintah dari job ..." : DIAG_LABEL[view])}
+          </span>
+          <button type="button" onClick={copy} disabled={!output}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#404040] px-2.5 py-1 text-xs font-medium text-[#e5e5e5] transition-colors hover:bg-[#262626] disabled:opacity-40">
+            {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+            {copied ? "Tersalin" : "Salin"}
+          </button>
+        </div>
+        <pre className="max-h-[50vh] overflow-auto p-4 font-mono-num text-xs leading-relaxed whitespace-pre text-[#f5f5f5]">
+          {text}
+        </pre>
+      </div>
+    </ModalShell>
   );
 }
 
@@ -137,125 +262,200 @@ function LiveRow(
 }
 
 export function OnuDiagnosticsPanel(
-  { live, onToggleLive, diagView, diagRunView, diagJobId, diagStatus, diagSecs,
-    diagMsg, diagQueueMsg, diagRunning, diagText, diagOutput, isManager, onRunDiag,
-    trafficPoints, trafficError, latest, liveMax }:
+  { live, onToggleLive, livePaused, onTogglePause, diagView, diagRunView, diagJobId, diagStatus, diagSecs,
+    diagMsg, diagQueueMsg, diagRunning, diagText, diagOutput, diagCommand, isManager, onRunDiag,
+    trafficPoints, trafficError, latest, liveMax, rxPoints }:
   {
     live: boolean; onToggleLive: () => void;
+    livePaused: boolean; onTogglePause: () => void;
     diagView: DiagView | null; diagRunView: DiagView | null; diagJobId: number | null;
     diagStatus: string | null; diagSecs: number; diagMsg: string; diagQueueMsg: string;
-    diagRunning: boolean; diagText: string; diagOutput: string;
+    diagRunning: boolean; diagText: string; diagOutput: string; diagCommand: string;
     isManager: boolean; onRunDiag: (view: DiagView) => void;
     trafficPoints: TrafficPoint[]; trafficError: string | null;
     latest: TrafficPoint | null; liveMax: { out: number; in: number } | null;
+    rxPoints: RxLivePoint[];
   },
 ) {
-  // Header Diagnostik sengaja tetap <h2> literal gaya mock pemilik (judul + sub
-  // di kolom 140px kiri), bukan SectionHeader/SectionHead yang tak punya
-  // subjudul — dijaga tests/onu-detail.check.mjs.
+  const [cliOpen, setCliOpen] = useState(false);
+  const run = (view: DiagView) => { setCliOpen(true); onRunDiag(view); };
+  const cliView = diagRunView ?? diagView;
+  // Penghitung waktu berjalan popup LIVE (detik aktif, berhenti saat jeda).
+  const [liveSecs, setLiveSecs] = useState(0);
+  useEffect(() => { if (live) setLiveSecs(0); }, [live]);
+  useEffect(() => {
+    if (!live || livePaused) return;
+    const id = setInterval(() => setLiveSecs((v) => v + 1), 1000);
+    return () => clearInterval(id);
+  }, [live, livePaused]);
+  const lastRx = rxPoints.at(-1) ?? null;
+  const rxTile = (label: string, value: string) => (
+    <div className="rounded-xl border border-subtle bg-subtle p-3">
+      <p className="text-xs font-medium text-muted">{label}</p>
+      <p className="mt-1 font-mono-num text-lg font-bold text-ink">{value}</p>
+    </div>
+  );
+  const exportCsv = () => {
+    // CSV dari titik nyata sesi LIVE: laju trafik per sampel counter, Rx dari
+    // sampel detail terakhir pada atau sebelum waktu titik itu (kadens
+    // berbeda, nilai tidak diinterpolasi).
+    const rows = trafficPoints.map((p) => {
+      const rx = [...rxPoints].reverse().find((r) => r.t <= p.t) ?? null;
+      return [
+        new Date(p.t).toISOString(),
+        p.inMbps.toFixed(3), p.outMbps.toFixed(3),
+        rx?.rx === null || rx?.rx === undefined ? "" : rx.rx.toFixed(2),
+        rx?.oltRx === null || rx?.oltRx === undefined ? "" : rx.oltRx.toFixed(2),
+      ].join(";");
+    });
+    const blob = new Blob([["waktu;download_mbps;upload_mbps;onu_rx_dbm;olt_rx_dbm", ...rows].join("\n")],
+      { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "onu-live.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
   return (
-      <section id="diagnostik" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-4 sm:p-5">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="lg:w-[140px] lg:shrink-0">
-            <h2 className="flex items-center gap-1.5 text-lg font-semibold text-ink"><TitleIcon title="Diagnostik" />Diagnostik</h2>
-            <p className="mt-0.5 text-xs text-faint">Operasi & status live</p>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 grow">
-            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-1.5">
-              <div className="grid grid-cols-2 gap-2 [&>*:last-child:nth-child(odd)]:col-span-2 sm:flex sm:flex-wrap sm:gap-1.5">
-                <Button className="min-h-11 w-full lg:min-h-0 lg:w-auto" size="sm" variant="fiber"
-                        onClick={() => onRunDiag("status")} disabled={diagRunning}>
-                  {DIAG_LABEL.status}{diagRunning && diagRunView === "status" ? " ..." : ""}
-                </Button>
-                {/* Running-config utuh memuat nilai konfigurasi sensitif: tombolnya hanya dirender
-                    untuk admin/superadmin, dan backend tetap menolak role lain (403). */}
-                {isManager && (
-                  <Button className="min-h-11 w-full lg:min-h-0 lg:w-auto" size="sm" variant="secondary"
-                          onClick={() => onRunDiag("running")} disabled={diagRunning}>
-                    {DIAG_LABEL.running}{diagRunning && diagRunView === "running" ? " ..." : ""}
-                  </Button>
-                )}
-                <Button className="min-h-11 w-full lg:min-h-0 lg:w-auto" size="sm" variant="secondary"
-                        onClick={() => onRunDiag("software")} disabled={diagRunning}>
-                  {DIAG_LABEL.software}{diagRunning && diagRunView === "software" ? " ..." : ""}
-                </Button>
-              </div>
-              <div className="grid grid-cols-2 gap-2 [&>*:last-child:nth-child(odd)]:col-span-2 sm:ml-auto sm:flex sm:items-center sm:gap-1.5">
-                {/* Tombol TR-069 ada di acuan, tapi Nexfiber belum punya ACS internal
-                    (DECISIONS.md): dirender MATI dengan alasan yang jelas, bukan tombol yang
-                    menembak endpoint karangan. */}
-                <Button className="min-h-11 w-full lg:min-h-0 lg:w-auto" size="sm" variant="secondary" disabled
-                        title="Butuh profil ACS/TR-069 internal yang belum ada di Nexfiber">
-                TR-069
+      <section id="diagnostik" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 sm:p-6">
+        <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-line pb-2.5">
+          <h2 className="flex items-center gap-1.5 text-lg font-semibold text-ink"><TitleIcon title="Status" />Status</h2>
+          <p className="text-xs text-faint">Operasi baca dan pantau realtime</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button className="min-h-11 lg:min-h-0" size="sm" variant="fiber"
+                    onClick={() => run("status")} disabled={diagRunning}>
+              {DIAG_LABEL.status}{diagRunning && diagRunView === "status" ? " ..." : ""}
+            </Button>
+            {/* Running-config utuh memuat nilai konfigurasi sensitif: tombolnya hanya dirender
+                untuk admin/superadmin, dan backend tetap menolak role lain (403). */}
+            {isManager && (
+              <Button className="min-h-11 lg:min-h-0" size="sm" variant="secondary"
+                      onClick={() => run("running")} disabled={diagRunning}>
+                {DIAG_LABEL.running}{diagRunning && diagRunView === "running" ? " ..." : ""}
               </Button>
-                {diagView && diagOutput && !diagRunning && (
-                  <Button className="min-h-11 w-full lg:min-h-0 lg:w-auto" size="sm" variant="quiet"
-                          onClick={() => navigator.clipboard?.writeText(diagOutput)}>
-                    Salin
-                  </Button>
-                )}
-                <Button className={`min-h-11 w-full lg:min-h-0 lg:w-auto ${live ? "bg-sunken" : ""}`} size="sm"
-                        variant="secondary" aria-pressed={live}
-                        onClick={onToggleLive}>
-                  <Gear size={13} aria-hidden />
-                  LIVE
-                </Button>
-              </div>
-            </div>
+            )}
+            <Button className="min-h-11 lg:min-h-0" size="sm" variant="secondary"
+                    onClick={() => run("software")} disabled={diagRunning}>
+              {DIAG_LABEL.software}{diagRunning && diagRunView === "software" ? " ..." : ""}
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 sm:border-l sm:border-line sm:pl-2.5">
+            {/* Firmware dan TR-069 ada di acuan, tapi backend Nexfiber belum
+                mendukung keduanya: dirender MATI dengan alasan yang jelas,
+                bukan tombol yang menembak endpoint karangan. */}
+            <Button className="min-h-11 lg:min-h-0" size="sm" variant="secondary" disabled
+                    title="Belum didukung backend Nexfiber">
+              Firmware
+            </Button>
+            <Button className="min-h-11 lg:min-h-0" size="sm" variant="secondary" disabled
+                    title="Butuh profil ACS/TR-069 internal yang belum ada di Nexfiber">
+              TR-069
+            </Button>
+          </div>
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            {diagView && diagOutput && !cliOpen && (
+              <Button className="min-h-11 lg:min-h-0" size="sm" variant="quiet"
+                      onClick={() => setCliOpen(true)}>
+                Lihat output
+              </Button>
+            )}
+            <Button className="min-h-11 min-w-[110px] lg:min-h-0" size="sm" variant="secondary"
+                    aria-pressed={live} onClick={onToggleLive}
+                    style={{ backgroundColor: "var(--color-up)", borderColor: "var(--color-up)", color: "var(--bg-surface)" }}>
+              LIVE!
+            </Button>
           </div>
         </div>
-            {diagMsg && (
-              <p className="mt-2 text-sm text-warn" role="status">{diagMsg}</p>
-            )}
-            {/* Alasan antrean dari backend (mis. sesi CLI OLT sedang dipakai): tampil
-                hanya saat job masih pending, supaya penantian ada penjelasannya. */}
-            {diagQueueMsg && (
-              <p className="mt-2 text-sm text-warn" role="status">{diagQueueMsg}</p>
-            )}
-            {/* Panel realtime HANYA saat LIVE aktif (acuan screenshot ke-2): grafik Mbps +
-                dua baris ringkasan arah. Saat LIVE mati panel ini TIDAK dirender sama sekali. */}
-            {live && (
-              <div className="entrance mt-3 rounded-xl border border-subtle bg-subtle p-3">
-                <CardHead title="LIVE traffic"
-                          note={`${trafficPoints.length} sampel · tiap ${TRAFFIC_MS / 1000}s`} />
-                <LiveChart points={trafficPoints} />
-                <div className="mt-2 flex flex-wrap items-center gap-3 border-t pt-2 font-mono-num text-xs">
-                  <span className="flex items-center gap-1.5">
-                    <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-sm bg-ink" />
-                    Upload
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-sm bg-fiber" />
-                    Download
-                  </span>
-                </div>
-                <div className="mt-1.5 flex flex-col">
-                  {/* out_octets = KELUAR dari ONU = upload pelanggan (schemas/onu_traffic.py). */}
-                  <LiveRow dir="up" label="Kecepatan upload" color="text-ink"
-                           speed={latest?.outMbps ?? null} max={liveMax?.out ?? null} />
-                  <LiveRow dir="down" label="D Speed" color="text-fiber"
-                           speed={latest?.inMbps ?? null} max={liveMax?.in ?? null} />
-                </div>
-                {trafficError && <p className="mt-2 text-xs text-down">{trafficError}</p>}
-                <p className="mt-2 text-xs text-faint">
-                  Pps dan Avg size butuh counter PAKET per-ONU yang belum ada di kontrak
-                  backend (hanya octet yang dikirim), jadi keduanya tampil "—".
-                </p>
+        <p className="mt-2.5 text-xs text-faint">
+          Job baca ke OLT · running-config khusus manager dan tercatat · LIVE memeriksa trafik tiap {TRAFFIC_MS / 1000} detik dan Rx tiap 15 detik
+        </p>
+        {diagMsg && (
+          <p className="mt-2 text-sm text-warn" role="status">{diagMsg}</p>
+        )}
+        {/* Alasan antrean dari backend (mis. sesi CLI OLT sedang dipakai): tampil
+            hanya saat job masih pending, supaya penantian ada penjelasannya. */}
+        {diagQueueMsg && (
+          <p className="mt-2 text-sm text-warn" role="status">{diagQueueMsg}</p>
+        )}
+        {cliOpen && cliView && (
+          <CliModal view={cliView} jobId={diagJobId} status={diagStatus} secs={diagSecs}
+                    running={diagRunning} text={diagText} output={diagOutput} command={diagCommand}
+                    queueMsg={diagQueueMsg} msg={diagMsg} onClose={() => setCliOpen(false)} />
+        )}
+        {/* Popup pantau realtime HANYA saat LIVE aktif: nilai Rx + trafik nyata,
+            grafik Signal dan Traffic bergerak, jeda/lanjut, ekspor CSV.
+            Menutup popup menghentikan LIVE (polling berhenti). */}
+        {live && (
+          <ModalShell title="LIVE · Pantau realtime" wide onClose={onToggleLive} closeLabel="Tutup">
+            <CardHead title="LIVE traffic"
+                      note={`${trafficPoints.length} sampel trafik · tiap ${TRAFFIC_MS / 1000}s`} />
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-sm border border-subtle bg-subtle px-2 py-1 text-xs font-semibold text-up">
+                <span aria-hidden className="h-2 w-2 rounded-full bg-up" />
+                {livePaused ? "Jeda" : "Realtime"}
+              </span>
+              <span className="font-mono-num text-xs text-muted">berjalan {liveSecs} detik</span>
+              <span className="ml-auto flex gap-1.5">
+                <Button size="sm" variant="secondary" onClick={onTogglePause}>
+                  {livePaused ? <Play size={13} aria-hidden /> : <Pause size={13} aria-hidden />}
+                  {livePaused ? "Lanjut" : "Jeda"}
+                </Button>
+                <Button size="sm" variant="secondary" onClick={exportCsv} disabled={trafficPoints.length === 0}>
+                  CSV
+                </Button>
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {rxTile("ONU Rx 1490 nm", lastRx?.rx === null || lastRx?.rx === undefined ? "—" : `${lastRx.rx.toFixed(2)} dBm`)}
+              {rxTile("OLT Rx 1310 nm", lastRx?.oltRx === null || lastRx?.oltRx === undefined ? "—" : `${lastRx.oltRx.toFixed(2)} dBm`)}
+              {rxTile("Download", latest ? mbps(latest.inMbps) : "—")}
+              {rxTile("Upload", latest ? mbps(latest.outMbps) : "—")}
+            </div>
+            <div className="mt-4 rounded-xl border border-subtle bg-subtle p-3">
+              <CardHead title="Sinyal realtime" note={`${rxPoints.length} sampel · tiap 15s`} />
+              <RxLiveChart points={rxPoints} />
+              <div className="mt-2 flex flex-wrap items-center gap-3 border-t pt-2 font-mono-num text-xs">
+                <span className="flex items-center gap-1.5">
+                  <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-sm bg-fiber" />
+                  ONU Rx
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-sm bg-ink" />
+                  OLT Rx
+                </span>
               </div>
-            )}
-            {(diagView || diagRunning) && (
-              <>
-                <p className="mt-2 font-mono-num text-xs text-muted">
-                  {DIAG_LABEL[diagRunView ?? diagView ?? "status"]}
-                  {diagJobId !== null && ` · job #${diagJobId}`}
-                  {diagStatus && ` · ${diagStatus}`}
-                  {diagRunning && ` · ${diagSecs}s`}
-                </p>
-                <pre className="mt-1.5 max-h-[32rem] overflow-auto rounded-sm bg-sunken p-3 font-mono-num text-xs whitespace-pre">
-                  {diagText}
-                </pre>
-              </>
-            )}
+            </div>
+            <div className="mt-3 rounded-xl border border-subtle bg-subtle p-3">
+              <CardHead title="Trafik realtime" note={`${trafficPoints.length} sampel · tiap ${TRAFFIC_MS / 1000}s`} />
+              <LiveChart points={trafficPoints} />
+              <div className="mt-2 flex flex-wrap items-center gap-3 border-t pt-2 font-mono-num text-xs">
+                <span className="flex items-center gap-1.5">
+                  <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-sm bg-ink" />
+                  Upload
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-sm bg-fiber" />
+                  Download
+                </span>
+              </div>
+              <div className="mt-1.5 flex flex-col">
+                {/* out_octets = KELUAR dari ONU = upload pelanggan (schemas/onu_traffic.py). */}
+                <LiveRow dir="up" label="Kecepatan upload" color="text-ink"
+                         speed={latest?.outMbps ?? null} max={liveMax?.out ?? null} />
+                <LiveRow dir="down" label="D Speed" color="text-fiber"
+                         speed={latest?.inMbps ?? null} max={liveMax?.in ?? null} />
+              </div>
+              {trafficError && <p className="mt-2 text-xs text-down">{trafficError}</p>}
+              <p className="mt-2 text-xs text-faint">
+                Pps dan Avg size butuh counter PAKET per-ONU yang belum ada di kontrak
+                backend (hanya octet yang dikirim), jadi keduanya tampil "—".
+              </p>
+            </div>
+          </ModalShell>
+        )}
       </section>  );
 }
 
@@ -267,72 +467,50 @@ export function OnuActionsCard(
   },
 ) {
   return (
-      <Section label="Aksi ONU" card id="aksi-onu" action={<LastLogPopover query={logs} serial={d.serial_number} />}>
-        <div className="grid gap-3 lg:grid-cols-2">
-          <div className="flex flex-col justify-between rounded-lg bg-sunken/20 p-3.5">
-            <div>
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-muted">Aksi Operasional</span>
-                <span className="font-mono-num text-xs text-faint">Rutin &amp; sinkronisasi</span>
-              </div>
-              <p className="mb-3 text-xs text-faint">
-                Tindakan pemeliharaan standar tanpa menghapus profil langganan pelanggan.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 border-t border-line/60 pt-2"
-                 aria-label="Aksi operasional">
-              {/* Reboot / Resync config = aksi berbahaya: varian destructive (rose),
-                  bukan primary — amber bukan lagi warna aksi berbahaya (§15.8,
-                  membalik §15.2 #1). */}
-              <Button className="min-h-11 grow sm:grow-0" size="sm" variant="destructive"
-                      onClick={() => onAction({ kind: "reboot" })}>
-                Reboot
+      <Section label="Aksi perangkat" card id="aksi-onu" action={<LastLogPopover query={logs} serial={d.serial_number} />}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button className="min-h-11 grow sm:grow-0" size="sm" variant="secondary"
+                  onClick={() => onAction({ kind: "reboot" })}>
+            Reboot
+          </Button>
+          <Button className="min-h-11 grow sm:grow-0" size="sm" variant="secondary"
+                  onClick={() => onAction({ kind: "resync-config" })}>
+            Resync config
+          </Button>
+          {isManager && (
+            <Button className="min-h-11 grow sm:grow-0" size="sm" variant="secondary"
+                    onClick={() => onAction({ kind: "move" })}>
+              Pindah PON
+            </Button>
+          )}
+          {isManager && (
+            <Button className="min-h-11 grow sm:grow-0" size="sm" variant="secondary"
+                    onClick={() => onAction({ kind: "replace-sn" })}>
+              Ganti ONU
+            </Button>
+          )}
+          <span className="flex flex-wrap items-center gap-2 sm:border-l sm:border-down/40 sm:pl-3">
+            {isManager && (
+              <Button className="min-h-11 grow sm:grow-0" size="sm" variant="danger"
+                      onClick={() => onAction({ kind: "restore-factory" })}>
+                Restore default
               </Button>
-              <Button className="min-h-11 grow sm:grow-0" size="sm" variant="destructive"
-                      onClick={() => onAction({ kind: "resync-config" })}>
-                Resync config
+            )}
+            <Button className="min-h-11 grow sm:grow-0" size="sm"
+                    variant={d.admin_state === "disabled" ? "secondary" : "danger"}
+                    onClick={() => onAction({ kind: d.admin_state === "disabled" ? "enable" : "disable" })}>
+              {d.admin_state === "disabled" ? "Aktifkan ONU" : "Nonaktifkan ONU"}
+            </Button>
+            {isManager && (
+              <Button className="min-h-11 grow sm:grow-0" size="sm" variant="dangerSolid"
+                      onClick={() => onAction({ kind: "delete" })}>
+                Hapus
               </Button>
-              {isManager && (
-                <Button className="min-h-11 grow sm:grow-0" size="sm" variant="secondary"
-                        onClick={() => onAction({ kind: "move" })}>
-                  Pindah PON
-                </Button>
-              )}
-            </div>
-          </div>
-          <div className="flex flex-col justify-between rounded-lg border border-down p-3.5">
-            <div>
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-down">Aksi Destruktif</span>
-                <span className="rounded border border-down px-1.5 py-0.5 text-xs font-semibold text-down">
-                  Zona Kritis
-                </span>
-              </div>
-              <p className="mb-3 text-xs text-faint">
-                Operasi dapat memutus layanan Internet dan mereset konfigurasi ONU.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 border-t border-line/60 pt-2"
-                 aria-label="Aksi destruktif">
-              <Button className="min-h-11 grow sm:grow-0" size="sm"
-                      variant={d.admin_state === "disabled" ? "secondary" : "danger"}
-                      onClick={() => onAction({ kind: d.admin_state === "disabled" ? "enable" : "disable" })}>
-                {d.admin_state === "disabled" ? "Aktifkan ONU" : "Nonaktifkan ONU"}
-              </Button>
-              {isManager && (
-                <Button className="min-h-11 grow sm:grow-0" size="sm" variant="danger"
-                        onClick={() => onAction({ kind: "restore-factory" })}>
-                  Restore default
-                </Button>
-              )}
-              {isManager && (
-                <Button className="min-h-11 grow sm:grow-0" size="sm" variant="danger"
-                        onClick={() => onAction({ kind: "delete" })}>
-                  Hapus
-                </Button>
-              )}
-            </div>
-          </div>
+            )}
+          </span>
         </div>
+        <p className="mt-3 text-xs text-faint">
+          Semua aksi membuat job ke OLT dan menunggu hasilnya. Restore default dan Hapus meminta ketik serial sebagai konfirmasi.
+        </p>
       </Section>  );
 }

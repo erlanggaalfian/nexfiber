@@ -12,6 +12,7 @@ import { useSearchParams } from "react-router";
 import { Confirm } from "../../components/crud";
 import { PageTitle } from "../../components/data";
 import { Button } from "../../components/ui/button";
+import { PillTabs } from "../../components/ui/PillTabs";
 import {
   PresetDrawer, PresetTab, SplitterDrawer, SplitterTab, ZoneDrawer, ZoneTab,
 } from "../../components/settings/splitters";
@@ -78,9 +79,6 @@ export function Splitters() {
     },
   });
 
-  const tabClass = (t: string) =>
-    `h-8 max-md:min-h-12 px-3 text-sm ${tab === t ? "border-b-2 border-fiber font-medium" : "text-muted"}`;
-
   // Cari tab Zone/Preset menyaring di sisi klien (daftar sudah dimuat penuh),
   // pola kontrol yang sama seperti tab Splitter.
   const zoneNeedle = qZone.trim().toLowerCase();
@@ -120,12 +118,15 @@ export function Splitters() {
       <PageTitle title="Splitters & Zone" icon={<TreeStructure size={16} aria-hidden />}>
         <span className="max-lg:hidden">{!isEmpty && addButton}</span>
       </PageTitle>
-      <p className="mb-3 text-sm text-secondary">Splitter, zone, dan preset ONU untuk pemetaan jaringan distribusi.</p>
+      <p className="mb-4 text-sm text-secondary">Splitter, zone, dan preset ONU untuk pemetaan jaringan distribusi.</p>
 
-      <div className="mb-3 flex gap-1 border-b" role="tablist">
-        <button type="button" role="tab" aria-selected={tab === "splitter"} className={tabClass("splitter")} onClick={() => setTab("splitter")}>Splitter</button>
-        <button type="button" role="tab" aria-selected={tab === "zone"} className={tabClass("zone")} onClick={() => setTab("zone")}>Zone</button>
-        <button type="button" role="tab" aria-selected={tab === "preset"} className={tabClass("preset")} onClick={() => setTab("preset")}>Preset</button>
+      <div className="mb-4">
+        <PillTabs
+          label="Tab Splitters dan Zone"
+          tabs={[{ value: "splitter", label: "Splitter" }, { value: "zone", label: "Zone" }, { value: "preset", label: "Preset" }] as const}
+          value={tab}
+          onChange={setTab}
+        />
       </div>
 
       {tab === "preset" ? (

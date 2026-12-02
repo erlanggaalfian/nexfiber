@@ -33,6 +33,26 @@ function rxStats(points: SignalPoint[], field: "rx_power_dbm" | "olt_rx_power_db
   };
 }
 
+/** Label sumbu waktu grafik histori: lima titik merata dari awal sampai akhir
+ *  rentang. Rentang pendek memakai jam, rentang panjang memakai tanggal. */
+function timeTicks(tStart: number, tEnd: number): string[] {
+  if (!Number.isFinite(tStart) || !Number.isFinite(tEnd) || tEnd <= tStart) return [];
+  const fmt = (ms: number) => (tEnd - tStart <= 48 * 3600_000
+    ? new Date(ms).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false })
+    : new Date(ms).toLocaleDateString("id-ID", { day: "2-digit", month: "short" }));
+  return [0, 0.25, 0.5, 0.75, 1].map((f) => fmt(tStart + f * (tEnd - tStart)));
+}
+
+function TimeAxis({ tStart, tEnd }: { tStart: number; tEnd: number }) {
+  const ticks = timeTicks(tStart, tEnd);
+  if (ticks.length === 0) return null;
+  return (
+    <p className="flex justify-between px-1 font-mono-num text-[10px] text-faint" aria-hidden>
+      {ticks.map((t, i) => <span key={i}>{t}</span>)}
+    </p>
+  );
+}
+
 /** Grafik Rx: sparkline SVG dari histori, ambang sebagai garis putus.
  *  ponytail: tanpa library chart — satu polyline sudah menjawab "trennya turun atau tidak".
  *  skipped: tooltip per titik & zoom, tambah kalau operator memang memintanya. */
@@ -127,9 +147,10 @@ function RxChart({ points }: { points: SignalPoint[] }) {
             );
           })}
         </svg>
-        <p className="mt-1.5 flex justify-between px-1 font-mono-num text-[11px] text-faint">
+        <p className="mt-1.5 flex flex-wrap justify-between gap-x-2 px-1 font-mono-num text-[11px] text-faint">
           <span>dBm</span><span>{range}</span>
         </p>
+        <TimeAxis tStart={tStart} tEnd={tEnd} />
       </div>
     </div>
     {/* Label garis ambang: kolom gutter Y hanya berisi angka tick, jadi labelnya
@@ -276,9 +297,10 @@ function TrafficHistoryChart({ points }: { points: TrafficHistoryPoint[] }) {
                     className="fill-fiber" vectorEffect="non-scaling-stroke" />
           ))}
         </svg>
-        <p className="mt-1.5 flex justify-between px-1 font-mono-num text-[11px] text-faint">
+        <p className="mt-1.5 flex flex-wrap justify-between gap-x-2 px-1 font-mono-num text-[11px] text-faint">
           <span>Mbps</span><span>{span}</span>
         </p>
+        <TimeAxis tStart={tStart} tEnd={tEnd} />
       </div>
     </div>
     {lastTraffic && (
@@ -390,11 +412,11 @@ export function OnuOpticalCard(
   const oltStats = rxStats(signal.data ?? [], "olt_rx_power_dbm");
   const tStats = trafficStats(trafficHistory.data ?? []);
   return (
-      <section id="trafik" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5">
+      <section id="trafik" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 sm:p-6">
         <SectionHeader icon={<TitleIcon title="Trafik & Histori Sinyal" />} title="Trafik & Histori Sinyal"
           actions={<span className="font-mono-num text-xs text-muted">Trafik {RANGE_TITLE[range]} · Sinyal {RANGE_TITLE[srange]}</span>}
           className="mb-3 border-b border-line pb-2.5" />
-        <div className="stagger grid gap-3 lg:grid-cols-2">
+        <div className="stagger grid gap-5 lg:grid-cols-2">
           <ChartCard title={`Trafik ${RANGE_TITLE[range]}`}
             toggle={<RangeToggle value={range} onChange={onRange} aria="Rentang histori trafik" />}
             legend={

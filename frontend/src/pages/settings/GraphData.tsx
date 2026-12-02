@@ -1,10 +1,18 @@
-import { ChartLine } from "@phosphor-icons/react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { Confirm, Field, input } from "../../components/crud";
-import { ErrorState, PageTitle, Skeleton } from "../../components/data";
+import { Broadcast, ChartLine, Globe, LinkBreak, Thermometer } from "@phosphor-icons/react";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router";
+import { Confirm, Field, filterInput, input } from "../../components/crud";
+import { ErrorState, PageTitle, Skeleton, fmtDateTime, nf } from "../../components/data";
+import { axisTick, niceTop } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
-import { api, type Olt } from "../../lib/api";
+import { KpiCard } from "../../components/ui/KpiCard";
+import { PillTabs } from "../../components/ui/PillTabs";
+import { StatusBadge } from "../../components/ui/StatusBadge";
+import {
+  api, qs, type Olt, type OltDetail, type OnuRow, type Page,
+  type TrafficHistoryPoint,
+} from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 
 type Kind = "traffic" | "signal";
@@ -12,7 +20,7 @@ type Retention = { traffic: number; signal: number };
 type Stat = { kind: Kind; rows: number; oldest_at: string | null; newest_at: string | null; size_bytes: number | null };
 type DeleteByOlt = { olt_id: number; olt_name: string | null; deleted: Record<string, number>; total: number };
 type DeleteResult = { deleted: Record<string, number>; total: number; by_olt?: DeleteByOlt[] };
-type DeleteForm = { date_from: string; date_to: string; olt_id: string; deleted_olt_id: string };
+type DeleteForm = { date_from: string; date_to: string; olt_id: string; deleted_olt_id: string; onu_serial: string };
 
 const DAYS = [0, 7, 14, 30, 60, 90, 180];
 const META = {
@@ -36,11 +44,285 @@ const todayWib = () => new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit",
 }).format(new Date());
 
+type ChartRange = "24h" | "7d" | "30d";
+type GraphSeries = { kind: string; range: string;
+                     points: { sampled_at: string; download_bps: number | null;
+                               upload_bps: number | null; rx_dbm: number | null }[] };
+const RANGES: { value: ChartRange; label: string }[] = [
+  { value: "24h", label: "24 jam" },
+  { value: "7d", label: "7 hari" },
+  { value: "30d", label: "30 hari" },
+];
+type Pt = { t: number; v: number | null };
+type Series = { label: string; line: string; dot: string; swatch: string; points: Pt[] };
+
+/** Grafik garis generik halaman ini: sumbu Y berlabel satuan, sumbu X
+ *  waktu nyata (awal dan akhir rentang). Garis putus di nilai kosong dan
+ *  di celah sampel yang panjang, tidak pernah digambar sebagai nol.
+ *  Skala rapi memakai niceTop/axisTick bersama Detail ONU. */
+function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTick, emptyText }: {
+  series: Series[]; unit: string; lo: number; hi: number; gapMs: number;
+  height?: string; fmtY?: (v: number) => string; emptyText: string;
+}) {
+  const all = series.flatMap((s) => s.points.filter((p) => p.v !== null));
+  if (all.length < 2) {
+    return <p className="py-8 text-center text-sm text-muted">{emptyText}</p>;
+  }
+  const times = series.flatMap((s) => s.points.map((p) => p.t)).filter(Number.isFinite);
+  const tStart = Math.min(...times);
+  const tEnd = Math.max(...times);
+  const span = hi - lo || 1;
+  const x = (t: number) => (tEnd === tStart ? 50 : ((t - tStart) / (tEnd - tStart)) * 100);
+  const y = (v: number) => 100 - ((v - lo) / span) * 100;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => hi - f * span);
+  const segments = (s: Series) => {
+    const lines: string[] = [];
+    const dots: string[] = [];
+    let current: string[] = [];
+    let prevT: number | null = null;
+    const flush = () => {
+      if (current.length === 1) dots.push(current[0]);
+      else if (current.length > 1) lines.push(current.join(" "));
+      current = [];
+    };
+    for (const p of s.points) {
+      if (p.v === null || (prevT !== null && p.t - prevT > gapMs)) flush();
+      if (p.v !== null) current.push(`${x(p.t)},${y(p.v)}`);
+      prevT = p.t;
+    }
+    flush();
+    return { lines, dots };
+  };
+  return (
+    <div>
+      <div className="flex gap-2.5">
+        <div className={`flex ${height} w-11 shrink-0 flex-col justify-between py-1 text-right font-mono-num text-[11px] text-faint`}>
+          {ticks.map((t, i) => <span key={i}>{fmtY(t)}</span>)}
+        </div>
+        <div className="min-w-0 grow">
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={`${height} w-full`} role="img"
+               aria-label={`Grafik ${unit}, ${all.length} titik`}>
+            {ticks.map((t, i) => (
+              <line key={i} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
+                    strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
+            ))}
+            {series.map((s) => {
+              const seg = segments(s);
+              return (
+                <g key={s.label}>
+                  {seg.lines.map((pts, i) => (
+                    <polyline key={i} points={pts} fill="none" stroke="currentColor" strokeWidth="1.4"
+                              className={s.line} vectorEffect="non-scaling-stroke" />
+                  ))}
+                  {seg.dots.map((pt, i) => (
+                    <circle key={i} cx={pt.split(",")[0]} cy={pt.split(",")[1]} r="1.3"
+                            className={s.dot} vectorEffect="non-scaling-stroke" />
+                  ))}
+                </g>
+              );
+            })}
+          </svg>
+          <p className="mt-1.5 flex justify-between gap-2 px-1 font-mono-num text-[11px] text-faint">
+            <span>{unit}</span>
+            <span className="truncate">{fmtDateTime(new Date(tStart).toISOString())} → {fmtDateTime(new Date(tEnd).toISOString())}</span>
+          </p>
+        </div>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+        {series.map((s) => (
+          <span key={s.label} className="inline-flex items-center gap-1.5">
+            <span aria-hidden className={`inline-block h-2.5 w-2.5 rounded-sm ${s.swatch}`} />
+            {s.label}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const TRAFFIC_BUCKET_MS = 5 * 60 * 1000;
+const SIGNAL_BUCKET_MS = 15 * 60 * 1000;
+
+const trafficSeries = (points: TrafficHistoryPoint[]): Series[] => [
+  {
+    label: "Download", line: "text-brand", dot: "fill-brand", swatch: "bg-brand",
+    points: points.map((p) => ({ t: Date.parse(p.sampled_at), v: p.in_bps === null ? null : p.in_bps / 1e6 })),
+  },
+  {
+    label: "Upload", line: "text-ink", dot: "fill-ink", swatch: "bg-ink",
+    points: points.map((p) => ({ t: Date.parse(p.sampled_at), v: p.out_bps === null ? null : p.out_bps / 1e6 })),
+  },
+];
+
+/** Tab Grafik: agregat trafik dan sinyal per OLT dari endpoint
+ *  /api/settings/graph-data/series (dihitung server dari seluruh ONU
+ *  dalam cakupan), plus grafik kecil per ONU dari endpoint histori. */
+function GraphCharts({ olts }: { olts: Olt[] }) {
+  const [oltId, setOltId] = useState<number | null>(null);
+  const [range, setRange] = useState<ChartRange>("24h");
+  useEffect(() => {
+    if (oltId === null && olts.length > 0) setOltId(olts[0].id);
+  }, [olts, oltId]);
+
+  const detail = useQuery({
+    queryKey: ["olts", oltId, "detail"],
+    queryFn: () => api<OltDetail>(`/api/olts/${oltId}/detail`),
+    enabled: oltId !== null,
+  });
+  const onus = useQuery({
+    queryKey: ["onus", { olt_id: oltId, graph: true }],
+    queryFn: () => api<Page<OnuRow>>(`/api/onus${qs({ olt_id: oltId ?? "", page: 1, size: 12 })}`),
+    enabled: oltId !== null,
+  });
+  const rows = onus.data?.items ?? [];
+  const traffic = useQueries({
+    queries: rows.map((o) => ({
+      queryKey: ["onu-traffic-history", o.serial_number, range],
+      queryFn: () => api<TrafficHistoryPoint[]>(`/api/onus/${o.serial_number}/traffic/history?range=${range}`),
+    })),
+  });
+  const seriesRange = range === "24h" ? "1d" : range === "7d" ? "1w" : "1m";
+  const oltTraffic = useQuery({
+    queryKey: ["graph-series", "traffic", oltId, seriesRange],
+    queryFn: () => api<GraphSeries>(`/api/settings/graph-data/series${qs({ kind: "traffic", range: seriesRange, olt_id: oltId ?? "" })}`),
+    enabled: oltId !== null,
+  });
+  const oltSignal = useQuery({
+    queryKey: ["graph-series", "signal", oltId, seriesRange],
+    queryFn: () => api<GraphSeries>(`/api/settings/graph-data/series${qs({ kind: "signal", range: seriesRange, olt_id: oltId ?? "" })}`),
+    enabled: oltId !== null,
+  });
+  const aggTraffic = useMemo(() => ({
+    down: (oltTraffic.data?.points ?? []).map((p) => ({ t: Date.parse(p.sampled_at), v: p.download_bps === null ? null : p.download_bps / 1e6 })),
+    up: (oltTraffic.data?.points ?? []).map((p) => ({ t: Date.parse(p.sampled_at), v: p.upload_bps === null ? null : p.upload_bps / 1e6 })),
+  }), [oltTraffic.data]);
+  const aggSignal = useMemo(
+    () => (oltSignal.data?.points ?? []).map((p) => ({ t: Date.parse(p.sampled_at), v: p.rx_dbm })),
+    [oltSignal.data],
+  );
+  const trafficPeak = Math.max(0, ...aggTraffic.down.map((p) => p.v ?? 0), ...aggTraffic.up.map((p) => p.v ?? 0));
+  const signalValues = aggSignal.map((p) => p.v).filter((v): v is number => v !== null);
+  const signalLo = signalValues.length ? Math.min(Math.min(...signalValues) - 2.5, -27.25) : -30;
+  const signalHi = signalValues.length ? Math.max(Math.max(...signalValues) + 2.5, -24.75) : -20;
+  const d = detail.data;
+  const online = d?.onu_by_status.online ?? 0;
+  const los = d?.onu_by_status.los ?? 0;
+  const historiesPending = oltTraffic.isPending || oltSignal.isPending;
+
+  if (olts.length === 0) {
+    return <p className="text-sm text-muted">Belum ada OLT. Tambahkan OLT di OLT Management untuk melihat grafiknya.</p>;
+  }
+  return (
+    <>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <select value={oltId ?? ""} onChange={(e) => setOltId(Number(e.target.value))}
+                aria-label="Pilih OLT" className={filterInput}>
+          {olts.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+        </select>
+        <div className="ml-auto flex gap-1" role="tablist" aria-label="Rentang grafik">
+          {RANGES.map((r) => (
+            <button key={r.value} type="button" role="tab" aria-selected={range === r.value}
+                    onClick={() => setRange(r.value)}
+                    className={`min-h-11 rounded-full border px-3 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none ${range === r.value ? "border-brand bg-brand font-semibold text-on-fiber" : "border-subtle bg-surface font-medium text-muted hover:text-ink"}`}>
+              {r.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {detail.isPending || onus.isPending ? (
+        <Skeleton text="Memuat grafik ..." rows={5} />
+      ) : detail.isError || onus.isError ? (
+        <ErrorState message={`Gagal memuat grafik: ${(detail.error ?? onus.error)?.message ?? ""}`}
+                    onRetry={() => { detail.refetch(); onus.refetch(); }} />
+      ) : d ? (
+        <>
+          <section className="entrance rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
+            <h2 className="mb-4 text-base font-semibold text-ink">OLT {d.name} · {d.vendor} {d.model}</h2>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="rounded-xl border border-subtle bg-subtle p-4">
+                <h3 className="mb-2 text-sm font-semibold text-ink">Trafik OLT {d.name}</h3>
+                <LineChart
+                  unit="Mbps" lo={0} hi={niceTop(trafficPeak)} gapMs={TRAFFIC_BUCKET_MS * 3}
+                  emptyText={historiesPending ? "Memuat sampel trafik ..." : "Belum ada sampel trafik. Tunggu poll berikutnya."}
+                  series={[
+                    { label: "Download", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggTraffic.down },
+                    { label: "Upload", line: "text-ink", dot: "fill-ink", swatch: "bg-ink", points: aggTraffic.up },
+                  ]}
+                />
+              </div>
+              <div className="rounded-xl border border-subtle bg-subtle p-4">
+                <h3 className="mb-2 text-sm font-semibold text-ink">Sinyal OLT {d.name}</h3>
+                <LineChart
+                  unit="dBm" lo={signalLo} hi={signalHi} gapMs={SIGNAL_BUCKET_MS * 3}
+                  fmtY={(v) => v.toFixed(1)}
+                  emptyText={historiesPending ? "Memuat sampel sinyal ..." : "Belum ada sampel Rx. Tunggu poll berikutnya."}
+                  series={[
+                    { label: "Rata-rata ONU Rx", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggSignal },
+                  ]}
+                />
+              </div>
+            </div>
+            <p className="mt-3 text-xs text-muted">
+              Agregat dihitung server dari seluruh ONU OLT ini: trafik rata-rata laju per keranjang waktu, sinyal rata-rata Rx per keranjang waktu. Grafik kecil di bawah menampilkan {rows.length} ONU pertama.
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+              <KpiCard label="Total ONU" value={nf.format(d.onu_count)} context={`kapasitas ${nf.format(d.pon_port_count * d.max_onu_per_port)}`} icon={<Broadcast size={16} aria-hidden />} />
+              <KpiCard label="Online" value={nf.format(online)} context={d.onu_count > 0 ? `${((online / d.onu_count) * 100).toFixed(1).replace(".", ",")}% dari total` : "—"} icon={<Globe size={16} aria-hidden />} tint="up" />
+              <KpiCard label="LOS" value={nf.format(los)} context="kabel fiber putus" icon={<LinkBreak size={16} aria-hidden />} tint={los > 0 ? "down" : "idle"} />
+              <KpiCard label="Suhu" value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`} context={`sinkron ${fmtDateTime(d.last_sync_at)}`} icon={<Thermometer size={16} aria-hidden />} tint="warn" />
+            </div>
+          </section>
+
+          <section className="entrance mt-5">
+            <h2 className="mb-1 text-base font-semibold text-ink">Grafik per ONU pada OLT {d.name}</h2>
+            <p className="mb-4 text-sm text-muted">
+              Menampilkan {rows.length} dari {nf.format(onus.data?.total ?? 0)} ONU. Buka Detail ONU untuk riwayat lengkapnya.
+            </p>
+            {rows.length === 0 ? (
+              <p className="text-sm text-muted">Belum ada ONU terdaftar di OLT ini.</p>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 lg:gap-4 xl:grid-cols-3">
+                {rows.map((o, i) => {
+                  const pts = traffic[i]?.data ?? [];
+                  const peak = Math.max(0, ...pts.flatMap((p) => [(p.in_bps ?? 0) / 1e6, (p.out_bps ?? 0) / 1e6]));
+                  return (
+                    <article key={o.id} className="rounded-card border border-subtle bg-surface p-4 shadow-card">
+                      <div className="mb-2 flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <Link to={`/onu/${o.id}`} className="block truncate text-sm font-semibold text-brand hover:underline">
+                            {o.customer_name ?? o.name ?? "—"}
+                          </Link>
+                          <p className="truncate font-mono-num text-xs text-muted">{o.serial_number} · {o.slot}/{o.port}:{o.onu_index ?? "—"}</p>
+                        </div>
+                        <StatusBadge status={o.status} reason={o.last_down_reason} withLabel={false} />
+                      </div>
+                      <LineChart
+                        unit="Mbps" lo={0} hi={niceTop(peak)} gapMs={15 * 60 * 1000} height="h-28"
+                        emptyText={traffic[i]?.isPending ? "Memuat ..." : "Belum ada sampel trafik."}
+                        series={trafficSeries(pts)}
+                      />
+                      <p className="mt-2 font-mono-num text-xs text-muted">
+                        Rx {o.rx_power_dbm === null ? "—" : `${o.rx_power_dbm.toFixed(1).replace(".", ",")} dBm`} ·{" "}
+                        <Link to={`/onu/${o.id}`} className="text-brand hover:underline">Buka Detail ONU</Link>
+                      </p>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </>
+      ) : null}
+    </>
+  );
+}
+
 function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
   kind: Kind; stat: Stat | undefined; retention: Retention; olts: Olt[]; isSuperadmin: boolean;
 }) {
   const qc = useQueryClient();
-  const [form, setForm] = useState<DeleteForm>({ date_from: "", date_to: "", olt_id: "", deleted_olt_id: "" });
+  const [form, setForm] = useState<DeleteForm>({ date_from: "", date_to: "", olt_id: "", deleted_olt_id: "", onu_serial: "" });
   const [preview, setPreview] = useState<DeleteResult | null>(null);
   const [deleted, setDeleted] = useState<DeleteResult | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -55,6 +337,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
     kinds: [kind], date_from: form.date_from, date_to: form.date_to,
     olt_id: form.deleted_olt_id ? Number(form.deleted_olt_id)
       : form.olt_id ? Number(form.olt_id) : null,
+    onu_serial: form.onu_serial.trim() || null,
   };
   const saveRetention = useMutation({
     mutationFn: (days: number) => api<Retention>("/api/settings/graph-data/retention", {
@@ -99,7 +382,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
   };
 
   return (
-    <section data-graph-kind={kind} className="entrance w-full overflow-hidden rounded-xl border border-subtle bg-surface p-4 shadow-sm">
+    <section data-graph-kind={kind} className="entrance w-full overflow-hidden rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
       <div className="mb-4 flex items-center gap-2">
         <h2 className="text-base font-semibold">{meta.title}</h2>
       </div>
@@ -147,6 +430,13 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
               <option value="">Semua OLT dalam scope</option>
               {olts.map((olt) => <option key={olt.id} value={olt.id}>{olt.name}</option>)}
             </select>
+          </Field>
+        </div>
+        <div className="sm:col-span-2">
+          <Field label="Serial ONU (opsional, hanya ONU ini)">
+            <input aria-label={`Serial ONU ${meta.title}`} className={`${input} font-mono-num`}
+                   placeholder="mis. ZTEGCF02AD72" autoComplete="off"
+                   value={form.onu_serial} onChange={(e) => change("onu_serial", e.target.value)} />
           </Field>
         </div>
         {isSuperadmin && (
@@ -235,13 +525,22 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
 
 export function GraphData() {
   const { me } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "hapus" ? "hapus" : "grafik";
+  const setTab = (t: "grafik" | "hapus") => {
+    const p = new URLSearchParams(params);
+    if (t === "grafik") p.delete("tab"); else p.set("tab", t);
+    setParams(p, { replace: true });
+  };
   const stats = useQuery({
     queryKey: ["graph-data", "stats"],
     queryFn: () => api<Stat[]>("/api/settings/graph-data/stats"),
+    enabled: tab === "hapus",
   });
   const retention = useQuery({
     queryKey: ["graph-data", "retention"],
     queryFn: () => api<Retention>("/api/settings/graph-data/retention"),
+    enabled: tab === "hapus",
   });
   const olts = useQuery({ queryKey: ["olts"], queryFn: () => api<Olt[]>("/api/olts") });
   const failed = stats.error ?? retention.error ?? olts.error;
@@ -249,15 +548,31 @@ export function GraphData() {
   return (
     <>
       <PageTitle title="Graph Data" icon={<ChartLine size={16} aria-hidden />} />
-      <p className="mb-3 text-sm text-secondary">Retensi auto-delete dan hapus manual data histori trafik dan sinyal.</p>
-      {stats.isPending || retention.isPending || olts.isPending ? (
+      <p className="mb-4 text-sm text-secondary">Grafik trafik dan sinyal per OLT beserta ONU di dalamnya, dan hapus data histori.</p>
+      <div className="mb-4">
+        <PillTabs
+          label="Tab Graph Data"
+          tabs={[{ value: "grafik", label: "Grafik" }, { value: "hapus", label: "Hapus data histori" }] as const}
+          value={tab}
+          onChange={setTab}
+        />
+      </div>
+      {tab === "grafik" ? (
+        olts.isPending ? (
+          <Skeleton text="Memuat data graph…" rows={6} />
+        ) : olts.isError ? (
+          <ErrorState message={olts.error.message} onRetry={() => olts.refetch()} />
+        ) : (
+          <GraphCharts olts={olts.data ?? []} />
+        )
+      ) : stats.isPending || retention.isPending || olts.isPending ? (
         <Skeleton text="Memuat data graph…" rows={6} />
       ) : failed || !retention.data ? (
         <ErrorState message={failed?.message ?? "Gagal memuat"} onRetry={() => {
           stats.refetch(); retention.refetch(); olts.refetch();
         }} />
       ) : (
-        <div data-graph-grid className="grid gap-3 lg:grid-cols-2">
+        <div data-graph-grid className="grid gap-4 lg:grid-cols-2">
           {(["traffic", "signal"] as Kind[]).map((kind) => (
             <GraphCard key={kind} kind={kind} retention={retention.data}
                        stat={stats.data?.find((row) => row.kind === kind)} olts={olts.data ?? []}

@@ -9,7 +9,9 @@
  *  plaintext hanya dikirim backend ke role manager); keduanya tetap hanya di state lokal
  *  modal ini dan hilang saat modal ditutup.
  */
+import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
+import { api, type IpPool } from "../../../lib/api";
 import { type OnuConfigOptions } from "../../../lib/onuActions";
 import { wanVlanChoices } from "../../../lib/wanVlan";
 import { Help, ModalShell, PasswordInput, Radios, Row, Select, field } from "./ModalShell";
@@ -40,9 +42,10 @@ const REMOTE = [
 ];
 
 export function OnuModeModal(
-  { options, current, supported, note, busy, error, onClose, onSubmit, icon, subtitle }:
+  { options, current, oltId, supported, note, busy, error, onClose, onSubmit, icon, subtitle }:
   {
     options: OnuConfigOptions | undefined;
+    oltId: number;
     current: {
       /** VLAN WAN nyata perangkat (`onus.wan_vlan`). */
       wan_vlan: number | null;
@@ -112,6 +115,13 @@ export function OnuModeModal(
   /** Pilihan WAN VLAN = HANYA VLAN terpasang ONU + VLAN WAN yang sedang berlaku
    *  (lihat `wanVlanChoices`; diuji di `frontend/tests/onu-mode.check.mjs`). */
   const vlanChoices = wanVlanChoices(options?.vlans, current.attached_vlans, current.wan_vlan);
+  const pools = useQuery({
+    queryKey: ["ip-pools", oltId],
+    queryFn: () => api<IpPool[]>(`/api/ip-pools?olt_id=${oltId}`),
+  });
+  const wanPools = (pools.data ?? []).filter((p) => p.kind === "wan");
+  const [poolId, setPoolId] = useState("");
+  const pickedPool = wanPools.find((p) => String(p.id) === poolId);
 
   return (
     <ModalShell title="Perbarui mode ONU" icon={icon} subtitle={subtitle} action="Simpan" supported={supported} note={note}
@@ -122,7 +132,9 @@ export function OnuModeModal(
                   wan_mode: routing ? wanMode : "webpage",
                   config_method: cfg,
                   wan_ip_source: isStatic ? ipSource : null,
-                  wan_ip: isStatic && ipSource === "manual" ? text(ip) : null,
+                  wan_ip: isStatic
+                    ? (ipSource === "manual" ? text(ip) : pickedPool?.next_free_ip ?? null)
+                    : null,
                   pppoe_username: isPppoe ? text(user) : null,
                   pppoe_password: isPppoe ? text(pass) : null,
                   wan_remote_access: remote,
@@ -169,6 +181,20 @@ export function OnuModeModal(
                 <Radios name="wan-ip-source" value={ipSource} onChange={setIpSource}
                         options={[{ value: "pool", label: "Dari pool IP" }, { value: "manual", label: "IP manual" }]} />
               </Row>
+              {ipSource === "pool" && (
+                <Row label="Pool IP WAN"
+                     hint={pickedPool
+                       ? `IP bebas berikutnya ${pickedPool.next_free_ip ?? "tidak ada"} dari ${pickedPool.cidr}.`
+                       : "Pool dikelola di Detail OLT tab Pool IP."}>
+                  <Select value={poolId} onChange={setPoolId} label="Pool IP WAN" placeholder="Pilih pool">
+                    {wanPools.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} · {p.cidr} · bebas {p.free_addresses}
+                      </option>
+                    ))}
+                  </Select>
+                </Row>
+              )}
               {ipSource === "manual" && (
                 <Row label="WAN IP address">
                   <input className={`${field} font-mono-num`} value={ip} inputMode="numeric" autoComplete="off"

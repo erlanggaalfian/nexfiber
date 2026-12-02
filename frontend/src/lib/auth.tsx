@@ -1,6 +1,10 @@
+import { WaveSine } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router";
+import { PageTitle } from "../components/data";
+import { PasswordInput } from "../components/onu/modals/ModalShell";
+import { Button } from "../components/ui/button";
 import { api, getToken, setToken, type Me } from "./api";
 
 type Auth = { me: Me; isManager: boolean; logout: () => void };
@@ -21,19 +25,32 @@ export async function login(username: string, password: string) {
     password_hash berubah, jadi token sesi ini ikut diganti lewat login ulang
     sederhana: form ini memanggil change-password lalu memaksa login ulang
     dengan password baru supaya sesi berjalan dengan token yang baru. */
-function ChangePasswordForm({ onDone, title }: { onDone: () => void; title?: string }) {
+function PwField({ label, hint, value, onChange, autoComplete }: {
+  label: string; hint?: string; value: string; onChange: (v: string) => void; autoComplete: string;
+}) {
+  return (
+    <div className="mb-4">
+      <span className="mb-1.5 block text-sm font-medium text-ink">{label}</span>
+      <PasswordInput label={label} value={value} onChange={onChange} autoComplete={autoComplete} />
+      {hint && <span className="mt-1.5 block text-xs text-muted">{hint}</span>}
+    </div>
+  );
+}
+
+function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => void; title?: string; page?: boolean }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [oldPw, setOldPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [confirm, setConfirm] = useState("");
   const change = useMutation({
     mutationFn: (body: { old_password: string; new_password: string }) =>
       api<void>("/api/auth/change-password", { method: "POST", json: body }),
   });
+  const mismatch = confirm.length > 0 && newPw !== confirm;
+  const canSave = oldPw.length > 0 && newPw.length >= 12 && newPw === confirm;
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const oldPw = String(f.get("old_password"));
-    const newPw = String(f.get("new_password"));
-    const confirm = String(f.get("new_password_confirm"));
     if (newPw.length < 12) return setError("Password baru minimal 12 karakter");
     if (newPw !== confirm) return setError("Password baru tidak sama");
     setBusy(true);
@@ -46,30 +63,46 @@ function ChangePasswordForm({ onDone, title }: { onDone: () => void; title?: str
       setBusy(false);
     }
   }
+  const fields = (
+    <>
+      <PwField label="Password saat ini" value={oldPw} onChange={setOldPw} autoComplete="current-password" />
+      <PwField label="Password baru" value={newPw} onChange={setNewPw} autoComplete="new-password"
+               hint="Minimal 12 karakter. Gunakan campuran huruf, angka, dan simbol." />
+      <PwField label="Ulangi password baru" value={confirm} onChange={setConfirm} autoComplete="new-password"
+               hint={mismatch ? "Password baru belum sama." : "Ketik ulang password baru yang sama."} />
+      {error && <p className="mb-3 text-down" role="alert">{error}</p>}
+    </>
+  );
+  if (page) {
+    return (
+      <>
+        <PageTitle title="Ubah Password" meta="Password akun masuk Nexfiber" />
+        <form onSubmit={submit} className="entrance w-full max-w-[560px] rounded-card border border-subtle bg-surface p-6 shadow-card sm:p-7">
+          {fields}
+          <div className="mt-2 flex justify-end">
+            <Button type="submit" variant="fiber" disabled={busy || !canSave} busy={busy}>
+              {busy ? "Menyimpan ..." : "Simpan password"}
+            </Button>
+          </div>
+        </form>
+      </>
+    );
+  }
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center gap-4 p-4">
-      <form onSubmit={submit} className="w-full max-w-[360px] rounded-lg border border-line/60 bg-surface p-4">
-        <p className="mb-4 text-sm font-medium">{title ?? "Password Anda harus diganti"}</p>
-        <label className="mb-4 block">
-          <span className="mb-1 block text-muted">Password lama</span>
-          <input required name="old_password" type="password" autoComplete="current-password"
-                 className="h-8 max-md:h-12 w-full min-w-0 rounded-sm border border-line-strong bg-surface px-3 text-sm" />
-        </label>
-        <label className="mb-4 block">
-          <span className="mb-1 block text-muted">Password baru (min 12 karakter)</span>
-          <input required name="new_password" type="password" minLength={12} autoComplete="new-password"
-                 className="h-8 max-md:h-12 w-full min-w-0 rounded-sm border border-line-strong bg-surface px-3 text-sm" />
-        </label>
-        <label className="mb-4 block">
-          <span className="mb-1 block text-muted">Ulangi password baru</span>
-          <input required name="new_password_confirm" type="password" minLength={12} autoComplete="new-password"
-                 className="h-8 max-md:h-12 w-full min-w-0 rounded-sm border border-line-strong bg-surface px-3 text-sm" />
-        </label>
-        {error && <p className="mb-3 text-down" role="alert">{error}</p>}
-        <button type="submit" disabled={busy}
-                className="h-8 max-md:h-12 w-full rounded-sm bg-fiber px-4 text-sm font-medium text-white dark:text-on-fiber disabled:opacity-50">
+    <main className="flex min-h-dvh flex-col items-center justify-center bg-canvas p-4">
+      <form onSubmit={submit} className="entrance w-full max-w-[420px] rounded-card border border-subtle bg-surface p-7 shadow-modal sm:p-8">
+        <p className="flex items-center gap-2.5 text-lg font-semibold text-ink">
+          <span className="flex size-10 items-center justify-center rounded-md border border-brand-soft bg-brand-soft text-brand" aria-hidden>
+            <WaveSine size={22} />
+          </span>
+          Nexfiber
+        </p>
+        <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">{title ?? "Password Anda harus diganti"}</h1>
+        <p className="mb-5 text-sm text-muted">Ganti password sementara dengan password baru untuk masuk.</p>
+        {fields}
+        <Button type="submit" variant="fiber" className="w-full justify-center" disabled={busy || !canSave} busy={busy}>
           {busy ? "Menyimpan ..." : "Ganti password"}
-        </button>
+        </Button>
       </form>
     </main>
   );
@@ -82,7 +115,8 @@ export function ChangePasswordPage() {
   const qc = useQueryClient();
   return (
     <ChangePasswordForm
-      title="Ganti password"
+      page
+      title="Ubah Password"
       onDone={() => {
         setToken(null);
         qc.clear();
