@@ -295,10 +295,10 @@ export function UserManagement() {
         emptyAction={filtering ? undefined : addButton}
         columns={[
           { label: "Nama pengguna", className: "w-[10%]" }, { label: "Nama", className: "w-[10%]" },
-          { label: "Peran", className: "w-[9%]" }, { label: "Admin induk", className: "w-[8%]" },
+          { label: "Peran", className: "w-[9%]" }, { label: "Admin induk", className: "w-[7%]" },
           { label: "OLT", className: "w-[5%] text-right" }, { label: "Aktif", className: "w-[8%] text-center" },
           { label: "Login terakhir", className: "w-[10%] text-right" }, { label: "Dibuat", className: "w-[10%] text-right" },
-          { label: "Aksi", className: "w-[30%] text-right" },
+          { label: "Aksi", className: "w-[31%] text-right" },
         ]}
         card={(u) => (
           <MobileCard key={u.id}>
@@ -349,7 +349,7 @@ export function UserManagement() {
             <td className="text-right">
               {/* flex-wrap: empat aksi tidak boleh meluber menimpa kolom
                   tanggal di sebelahnya; di kolom sempit aksi turun baris. */}
-              <div className="flex flex-wrap justify-end gap-x-2 gap-y-1">
+              <div className="flex flex-wrap justify-end gap-x-1 gap-y-1">
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Ubah</Button>
                 <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Atur ulang kata sandi</Button>
                 {u.id !== me.id && (
