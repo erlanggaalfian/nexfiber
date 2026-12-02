@@ -113,8 +113,10 @@ function KpiGrid({ d, changed }: { d: Dash; changed: ReadonlySet<string> }) {
         icon={<LinkBreak size={20} />} tint="down" to="/configured?status=los" changed={changed.has("los")} />
       <KpiCard label="Tidak online" value={<CountUp value={notOnline} />}
         context={<>
-          <span className="font-mono-num">{nf.format(powerDown)}</span> PowerDown · <span className="font-mono-num">{nf.format(down)}</span> Down
-          {unknown > 0 && <> · <span className="font-mono-num">{nf.format(unknown)}</span> belum diketahui</>}
+          {/* Frasa dijaga utuh dengan span nowrap supaya tidak terputus di
+              tengah pada kartu sempit (prototipe putaran 10). */}
+          <span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(powerDown)}</span> PowerDown</span> · <span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(down)}</span> Down</span>
+          {unknown > 0 && <> · <span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(unknown)}</span> belum diketahui</span></>}
         </>}
         icon={<Plug size={20} />} tint="idle" to={`/configured?${notOnlineQuery}`} changed={changed.has("notOnline")} />
     </div>
@@ -148,14 +150,25 @@ function buildAttention(d: Dash): AttnItem[] {
   const onu = d.onu_by_status;
   const unknown = onu.unknown ?? 0;
   const items: AttnItem[] = [];
+  // "sejak HH.MM" untuk baris putus: bertanggal bila bukan hari ini
+  // (prototipe putaran 17), dari last_down_at endpoint dashboard.
+  const since = (iso: string | null | undefined) => {
+    if (!iso) return "";
+    const dt = new Date(iso);
+    const now = new Date();
+    const sameDay = dt.getDate() === now.getDate() && dt.getMonth() === now.getMonth() && dt.getFullYear() === now.getFullYear();
+    const time = dt.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
+    return ` sejak ${sameDay ? time : `${dt.getDate()}/${dt.getMonth() + 1} ${time}`}`;
+  };
   for (const a of d.attention ?? []) {
     const meta = ATTN_KIND[a.kind] ?? ATTN_KIND.down;
     const rxVal = a.rx_power_dbm === null ? null : Number(a.rx_power_dbm);
     const rx = rxVal === null || Number.isNaN(rxVal) ? "" : ` · Rx ${rxVal.toFixed(1)} dBm`;
+    const down = a.kind === "los" || a.kind === "powerdown" || a.kind === "down";
     items.push({
       key: `onu-${a.onu_id}`, icon: meta.icon, tint: meta.tint,
       title: a.customer_name ?? a.serial_number,
-      why: `${meta.label} · ${a.olt_name} PON ${a.slot}/${a.port}${rx}`,
+      why: `${meta.label} · ${a.olt_name} PON ${a.slot}/${a.port}${rx}${down ? since(a.last_down_at) : ""}`,
       chip: a.serial_number, to: `/onu/${a.onu_id}`, action: "Detail",
     });
   }

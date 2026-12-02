@@ -9,6 +9,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { ChartSkeleton, ErrorState, fmtDateTime } from "../../data";
 import type { SignalPoint, TrafficHistoryPoint } from "../../../lib/api";
 import { SectionHeader } from "../../ui/SectionHeader";
+import { SegmentedControl } from "../../ui/SegmentedControl";
 import { TitleIcon } from "../icons";
 import { axisTick, comma, mbpsId, niceTop } from "./shared";
 
@@ -37,10 +38,24 @@ function rxStats(points: SignalPoint[], field: "rx_power_dbm" | "olt_rx_power_db
  *  rentang. Rentang pendek memakai jam, rentang panjang memakai tanggal. */
 function timeTicks(tStart: number, tEnd: number): string[] {
   if (!Number.isFinite(tStart) || !Number.isFinite(tEnd) || tEnd <= tStart) return [];
-  const fmt = (ms: number) => (tEnd - tStart <= 48 * 3600_000
+  const span = tEnd - tStart;
+  // Rentang sekitar seminggu: satu label per hari supaya label mingguan
+  // tidak melompat tak beraturan (prototipe putaran 17).
+  if (span > 4 * 24 * 3600_000 && span <= 9 * 24 * 3600_000) {
+    const labels: string[] = [];
+    const first = new Date(tStart);
+    first.setHours(0, 0, 0, 0);
+    for (let t = first.getTime(); t <= tEnd && labels.length < 9; t += 24 * 3600_000) {
+      if (t >= tStart - 12 * 3600_000) {
+        labels.push(new Date(t).toLocaleDateString("id-ID", { day: "numeric", month: "numeric" }));
+      }
+    }
+    if (labels.length >= 3) return labels;
+  }
+  const fmt = (ms: number) => (span <= 48 * 3600_000
     ? new Date(ms).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false })
     : new Date(ms).toLocaleDateString("id-ID", { day: "2-digit", month: "short" }));
-  return [0, 0.25, 0.5, 0.75, 1].map((f) => fmt(tStart + f * (tEnd - tStart)));
+  return [0, 0.25, 0.5, 0.75, 1].map((f) => fmt(tStart + f * span));
 }
 
 function TimeAxis({ tStart, tEnd }: { tStart: number; tEnd: number }) {
@@ -56,7 +71,7 @@ function TimeAxis({ tStart, tEnd }: { tStart: number; tEnd: number }) {
 /** Grafik Rx: sparkline SVG dari histori, ambang sebagai garis putus.
  *  ponytail: tanpa library chart — satu polyline sudah menjawab "trennya turun atau tidak".
  *  skipped: tooltip per titik & zoom, tambah kalau operator memang memintanya. */
-function RxChart({ points }: { points: SignalPoint[] }) {
+function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | null }) {
   const SERIES = [
     { field: "rx_power_dbm", label: "ONU Rx", line: "text-fiber", dot: "fill-fiber" },
     { field: "olt_rx_power_dbm", label: "OLT Rx", line: "text-ink", dot: "fill-ink" },
@@ -120,6 +135,11 @@ function RxChart({ points }: { points: SignalPoint[] }) {
             <line key={t} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                   strokeWidth="0.4" strokeDasharray="2 2" className="text-muted" vectorEffect="non-scaling-stroke" />
           ))}
+          {drop && drop.t > tStart && drop.t < tEnd && (
+            <line x1={((drop.t - tStart) / (tEnd - tStart)) * 100} x2={((drop.t - tStart) / (tEnd - tStart)) * 100}
+                  y1="0" y2="100" stroke="currentColor" strokeWidth="0.5" strokeDasharray="3 2"
+                  className="text-down" vectorEffect="non-scaling-stroke" />
+          )}
           {series.map((s) => {
             // Garis diputus di null (LOS/offline), seperti grafik trafik — sebelumnya
             // titik null dibuang lalu ujungnya disambung, sehingga LOS tidak terlihat.
@@ -157,6 +177,11 @@ function RxChart({ points }: { points: SignalPoint[] }) {
         ditulis sebagai baris keterangan di bawah grafik (bukan di dalam SVG yang
         non-uniform scale) — tetap text-faint 10px, tanpa tooltip/zoom/library baru. */}
     <p className="px-1 font-mono-num text-[10px] text-faint">Garis putus: −25 Fair · −27 Weak · −28 Critical</p>
+    {drop && (
+      <p className="px-1 font-mono-num text-[10px] text-down">
+        {DROP_LABEL[drop.status] ?? drop.status} {dropWhen(drop.since)} · tanpa bacaan sejak itu
+      </p>
+    )}
     {lastRxPoint && lastRxValue !== null && (
       <p className="px-1 font-mono-num text-[10px] text-faint">Terakhir: {lastRxValue.toFixed(1)} dBm · {fmtDateTime(lastRxPoint.sampled_at)}</p>
     )}
@@ -187,6 +212,18 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
   });
   const tone = (s: string) =>
     s === "online" ? "bg-fiber" : s === "los" || s === "dying_gasp" ? "bg-down" : "bg-warn";
+  // Durasi dari selisih cap waktu antar sampel berurutan: legenda menyebut
+  // berapa lama online dan tidak online dalam rentang ini.
+  let onlineMs = 0, downMs = 0;
+  for (let i = 1; i < points.length; i++) {
+    const dt = Date.parse(points[i].sampled_at) - Date.parse(points[i - 1].sampled_at);
+    if (!Number.isFinite(dt) || dt <= 0) continue;
+    if (points[i - 1].status === "online") onlineMs += dt; else downMs += dt;
+  }
+  const dur = (ms: number) => {
+    const h = ms / 3600_000;
+    return h >= 1 ? `${h.toFixed(1).replace(".", ",")} jam` : `${Math.round(ms / 60_000)} menit`;
+  };
   return (
     <div className="mt-2">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
@@ -198,6 +235,10 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
           Downtime terpanjang: {longest.count} bacaan · {fmtDateTime(longest.start)} → {fmtDateTime(longest.end)}
         </p>
       )}
+      <p className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-num text-[10px] text-faint">
+        <span className="flex items-center gap-1"><span aria-hidden className="inline-block size-2 rounded-full bg-fiber" />Online {dur(onlineMs)}</span>
+        <span className="flex items-center gap-1"><span aria-hidden className="inline-block size-2 rounded-full bg-down" />Tidak online {dur(downMs)}</span>
+      </p>
       <div className="flex h-2 w-full gap-px overflow-hidden rounded-sm bg-line-strong" role="img"
            aria-label={`Status history ONU: ${points.length} bacaan, ${downs} tidak online`}>
         {points.map((p, i) => (
@@ -205,6 +246,10 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
                 className={`flex-1 ${p.status === "online" ? "bg-fiber" : tone(p.status)}`} />
         ))}
       </div>
+      <p className="mt-1 flex justify-between font-mono-num text-[10px] text-faint" aria-hidden>
+        <span>{fmtDateTime(points[0].sampled_at)}</span>
+        <span>{fmtDateTime(points[points.length - 1].sampled_at)}</span>
+      </p>
     </div>
   );
 }
@@ -217,7 +262,7 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
  *  ponytail: satu SVG polyline seperti RxChart/LiveChart, bukan library chart —
  *  pertanyaan operator ("kapan jenuh / kapan sepi") sudah terjawab garis.
  *  skipped: tooltip per titik, zoom; tambah kalau operator memintanya. */
-function TrafficHistoryChart({ points }: { points: TrafficHistoryPoint[] }) {
+function TrafficHistoryChart({ points, drop }: { points: TrafficHistoryPoint[]; drop?: DropInfo | null }) {
   const rated = points.filter((p) => p.in_bps !== null || p.out_bps !== null);
   if (rated.length < 2) {
     return (
@@ -280,6 +325,11 @@ function TrafficHistoryChart({ points }: { points: TrafficHistoryPoint[] }) {
             <line key={t} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                   strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
           ))}
+          {drop && drop.t > tStart && drop.t < tEnd && (
+            <line x1={((drop.t - tStart) / (tEnd - tStart)) * 100} x2={((drop.t - tStart) / (tEnd - tStart)) * 100}
+                  y1="0" y2="100" stroke="currentColor" strokeWidth="0.5" strokeDasharray="3 2"
+                  className="text-down" vectorEffect="non-scaling-stroke" />
+          )}
           {segments((p) => p.out_bps).lines.map((pts, i) => (
             <polyline key={`up-${i}`} points={pts} fill="none" stroke="currentColor"
                       strokeWidth="1.2" className="text-ink" vectorEffect="non-scaling-stroke" />
@@ -306,6 +356,11 @@ function TrafficHistoryChart({ points }: { points: TrafficHistoryPoint[] }) {
     {lastTraffic && (
       <p className="px-1 font-mono-num text-[10px] text-faint">
         Terakhir: Download {lastTraffic.in_bps !== null ? mbpsId(lastTraffic.in_bps / 1e6) : "—"} · Upload {lastTraffic.out_bps !== null ? mbpsId(lastTraffic.out_bps / 1e6) : "—"} · {fmtDateTime(lastTraffic.sampled_at)}
+      </p>
+    )}
+    {drop && (
+      <p className="px-1 font-mono-num text-[10px] text-down">
+        {DROP_LABEL[drop.status] ?? drop.status} {dropWhen(drop.since)} · trafik kini 0 Mbps, garis putus sejak itu
       </p>
     )}
     </>
@@ -360,25 +415,48 @@ function LegendRow({ color, label, value }: { color: string; label: string; valu
   );
 }
 
-/** Toggle rentang 24 jam / 7 hari / 30 hari gaya mock (segmen; aktif = permukaan + fiber).
- *  State lokal per kartu grafik; sumber data tetap endpoint histori/sinyal yang ada.
- *  Target sentuh 44px di mobile, segmen mengecil di desktop. */
+/** Toggle rentang 24 jam / 7 hari / 30 hari: segmented control bersama
+ *  dengan navigasi panah keyboard (prototipe putaran 13). */
 function RangeToggle(
   { value, onChange, aria }: { value: RangeKey; onChange: (v: RangeKey) => void; aria: string },
 ) {
   return (
-    <div role="tablist" aria-label={aria} className="flex flex-wrap gap-1 rounded-sm border border-subtle bg-surface p-0.5">
-      {RANGES.map(([v, label]) => (
-        <button key={v} type="button" role="tab" aria-selected={value === v}
-          onClick={() => onChange(v)}
-          className={`min-h-11 rounded-sm px-2 py-0.5 text-xs lg:min-h-0 ${value === v
-            ? "bg-subtle font-semibold text-fiber"
-            : "font-medium text-muted hover:text-ink"}`}>
-          {label}
-        </button>
-      ))}
-    </div>
+    <SegmentedControl
+      label={aria}
+      value={value}
+      onChange={onChange}
+      options={RANGES.map(([v, label]) => ({ value: v, label }))}
+    />
   );
+}
+
+/** Putus terakhir yang masih berjalan: rentetan sampel tidak online di ekor
+ *  histori sinyal. Penanda bertanggalnya digambar di kedua grafik dan
+ *  legendanya menyebut tanpa bacaan sejak kapan (prototipe putaran 16-17). */
+type DropInfo = { t: number; status: string; since: string };
+function trailingDrop(points: SignalPoint[]): DropInfo | null {
+  let drop: DropInfo | null = null;
+  for (let i = points.length - 1; i >= 0; i--) {
+    const p = points[i];
+    if (p.status === "online") break;
+    drop = { t: Date.parse(p.sampled_at), status: p.status, since: p.sampled_at };
+  }
+  return drop && Number.isFinite(drop.t) ? drop : null;
+}
+
+const DROP_LABEL: Record<string, string> = {
+  los: "LOS, kabel fiber putus", dying_gasp: "PowerDown", power_off: "PowerDown",
+  offline: "Tidak merespons", unknown: "Belum diketahui",
+};
+
+/** Label waktu penanda: jam saja bila hari yang sama, bertanggal bila beda
+ *  hari (prototipe putaran 17). */
+function dropWhen(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  const sameDay = d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+  const time = d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return sameDay ? time : `${d.getDate()}/${d.getMonth() + 1} ${time}`;
 }
 
 /** VLAN terpasang = DAFTAR, bukan satu nilai. Sumbernya seluruh `service-port` ONU di
@@ -408,6 +486,7 @@ export function OnuOpticalCard(
     trafficHistory: UseQueryResult<TrafficHistoryPoint[]>;
   },
 ) {
+  const drop = trailingDrop(signal.data ?? []);
   const stats = rxStats(signal.data ?? [], "rx_power_dbm");
   const oltStats = rxStats(signal.data ?? [], "olt_rx_power_dbm");
   const tStats = trafficStats(trafficHistory.data ?? []);
@@ -427,6 +506,10 @@ export function OnuOpticalCard(
                   value={tStats ? `${mbpsId(tStats.upMax)} · ${mbpsId(tStats.upAvg)}` : "—"} />
                 <LegendRow color="bg-line-strong" label="Sampel dengan laju terbaca"
                   value={tStats ? String(tStats.count) : "0"} />
+                {drop && (
+                  <LegendRow color="bg-down" label={`Trafik kini (${DROP_LABEL[drop.status] ?? drop.status} ${dropWhen(drop.since)})`}
+                    value="0 Mbps" />
+                )}
               </>
             }>
             {/* Sampel counter dikumpulkan sampler worker (job `sample_onu_traffic`, 5 menit
@@ -438,7 +521,7 @@ export function OnuOpticalCard(
             ) : trafficHistory.isError ? (
               <ErrorState message="Histori trafik gagal dimuat." onRetry={() => trafficHistory.refetch()} />
             ) : (
-              <TrafficHistoryChart points={trafficHistory.data ?? []} />
+              <TrafficHistoryChart points={trafficHistory.data ?? []} drop={drop} />
             )}
           </ChartCard>
           <ChartCard title={`Sinyal ${RANGE_TITLE[srange]}`} id="sinyal"
@@ -460,7 +543,7 @@ export function OnuOpticalCard(
             ) : signal.isError ? (
               <ErrorState message="Histori sinyal gagal dimuat." onRetry={() => signal.refetch()} />
             ) : (
-              <RxChart points={signal.data ?? []} />
+              <RxChart points={signal.data ?? []} drop={drop} />
             )}
           </ChartCard>
         </div>

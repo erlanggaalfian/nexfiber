@@ -33,7 +33,12 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
         loadingText="Memuat zone ..."
         empty="Belum ada zone."
         emptyAction={emptyAction}
-        columns={["Nama", "External ID", { label: "Splitter", className: "text-right" }, { label: "ONU", className: "text-right" }, { label: "Koordinat", className: "hidden lg:table-cell text-right" }, { label: "Aksi", className: "text-right" }]}
+        columns={[
+          { label: "Nama", className: "w-[22%]" }, { label: "External ID", className: "w-[18%]" },
+          { label: "Splitter", className: "w-[12%] text-right" }, { label: "ONU", className: "w-[12%] text-right" },
+          { label: "Koordinat", className: "hidden w-[18%] text-right lg:table-cell" },
+          { label: "Aksi", className: "w-[14%] text-right" },
+        ]}
         card={(zn: Zone) => (
           <MobileCard key={zn.id}>
             <p className="truncate font-medium">{zn.name}</p>

@@ -349,7 +349,9 @@ export function OltManagement() {
             </div>
             <p className="mt-1.5 truncate font-mono-num text-xs text-muted">{o.host} · {o.model}</p>
             <p className="mt-1 font-mono-num text-xs text-muted">
-              {o.onu_online}/{o.onu_count} online{o.onu_los > 0 ? ` · ${o.onu_los} LOS` : ""}{o.temperature_c !== null ? ` · ${Number(o.temperature_c).toFixed(0)}°C` : ""} · {fmtDateTime(o.last_sync_at)}
+              {o.status !== "online"
+                ? <>—/{o.onu_count} · status belum diketahui · {fmtDateTime(o.last_sync_at)}</>
+                : <>{o.onu_online}/{o.onu_count} online{o.onu_los > 0 ? ` · ${o.onu_los} LOS` : ""}{o.temperature_c !== null ? ` · ${Number(o.temperature_c).toFixed(0)}°C` : ""} · {fmtDateTime(o.last_sync_at)}</>}
             </p>
             {o.last_error && <p className="mt-1 truncate text-xs text-muted">{o.last_error}</p>}
             <div className="mt-3 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
@@ -378,10 +380,14 @@ export function OltManagement() {
               {o.last_error && <span className="ml-2 text-xs text-muted">{o.last_error}</span>}
             </td>
             <td className="text-right">
-              <span className="inline-flex items-center gap-2 font-mono-num">
-                <Bar pct={o.onu_count > 0 ? (o.onu_online / o.onu_count) * 100 : 0} tone="bg-brand" className="w-12" />
-                {o.onu_online}/{o.onu_count}{o.onu_los > 0 ? <span className="ml-2 font-semibold text-down">{o.onu_los} LOS</span> : null}
-              </span>
+              {o.status !== "online" ? (
+                <span className="font-mono-num text-muted">—/{o.onu_count}</span>
+              ) : (
+                <span className="inline-flex items-center gap-2 font-mono-num">
+                  <Bar pct={o.onu_count > 0 ? (o.onu_online / o.onu_count) * 100 : 0} tone="bg-brand" className="w-16" />
+                  {o.onu_online}/{o.onu_count}{o.onu_los > 0 ? <span className="ml-2 font-semibold text-down">{o.onu_los} LOS</span> : null}
+                </span>
+              )}
             </td>
             <td className="font-mono-num text-right">{o.temperature_c === null ? "—" : `${Number(o.temperature_c).toFixed(0)}°C`}</td>
             <td className="font-mono-num text-right">{fmtDateTime(o.last_sync_at)}</td>

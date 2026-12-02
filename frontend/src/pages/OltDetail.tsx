@@ -45,6 +45,24 @@ const LEGACY: Record<string, Tab> = {
   Konfigurasi: "Detail OLT",
 };
 
+/** Keadaan kosong tab live (Kartu, Port PON, Uplink) saat OLT tidak
+ *  terjangkau: data basi tidak ditampilkan seolah data kini. */
+function UnreachableTab({ title, lastSync, onSync, syncing }: {
+  title: string; lastSync: string; onSync: () => void; syncing: boolean;
+}) {
+  return (
+    <section className="entrance rounded-card border border-subtle bg-surface p-6 text-center shadow-card sm:p-8">
+      <h3 className="text-base font-semibold text-ink">{title} belum tersedia</h3>
+      <p className="mx-auto mt-2 max-w-md text-sm text-muted">
+        OLT tidak terjangkau, jadi {title.toLowerCase()} tidak dapat dibaca. Data terakhir sinkron {lastSync}.
+      </p>
+      <Button className="mt-4" size="sm" variant="fiber" onClick={onSync} disabled={syncing}>
+        <ArrowClockwise size={14} aria-hidden /> {syncing ? "Mengantre ..." : "Coba sinkronkan"}
+      </Button>
+    </section>
+  );
+}
+
 export function OltDetail() {
   const { id } = useParams();
   const oltId = Number(id);
@@ -77,7 +95,15 @@ export function OltDetail() {
   const d = q.data;
   const online = d.onu_by_status.online ?? 0;
   const los = d.onu_by_status.los ?? 0;
+  const unknown = d.onu_by_status.unknown ?? 0;
   const onlinePct = d.onu_count > 0 ? (online / d.onu_count) * 100 : 0;
+  // OLT tidak terjangkau (prototipe putaran 13-14): angka status ONU di
+  // bawahnya adalah data terakhir, bukan keadaan kini. KPI status tampil
+  // strip, tab live tampil keadaan kosong jujur, tab konfigurasi diberi
+  // catatan bahwa perubahan belum dapat dikirim ke OLT.
+  const unreachable = d.status !== "online";
+  const lastSync = fmtDateTime(d.last_sync_at);
+  const configTabs: Tab[] = ["Detail OLT", "VLAN", "Pool IP", "ACL Remote", "Profil VoIP", "Lanjutan"];
 
   return (
     <>
@@ -95,11 +121,12 @@ export function OltDetail() {
             {/* Sinkronkan = POST /api/olts/{id}/sync-all. Save configuration
                 = POST /api/olts/{id}/save-config (job save_olt_config yang
                 sama dengan jadwal per jam, endpoint ditambah 2026-12-02). */}
-            <Button size="sm" onClick={() => saveConfig.mutate()} disabled={saveConfig.isPending}>
+            <Button size="sm" onClick={() => saveConfig.mutate()} disabled={saveConfig.isPending || unreachable}
+                    title={unreachable ? "OLT tidak terjangkau, konfigurasi belum dapat disimpan ke perangkat" : undefined}>
               {saveConfig.isPending ? "Mengantre ..." : "Save configuration"}
             </Button>
             <Button size="sm" variant="fiber" onClick={() => syncAll.mutate()} disabled={syncAll.isPending}>
-              <ArrowClockwise size={14} aria-hidden /> {syncAll.isPending ? "Mengantre ..." : "Sinkronkan"}
+              <ArrowClockwise size={14} aria-hidden /> {syncAll.isPending ? "Mengantre ..." : unreachable ? "Coba sinkronkan" : "Sinkronkan"}
             </Button>
           </span>
         )}
@@ -108,6 +135,12 @@ export function OltDetail() {
           <p className="w-full text-sm text-down" role="alert">Sinkronkan gagal: {syncAll.error.message}</p>
         )}
       </div>
+
+      {unreachable && (
+        <p className="mb-4 rounded-card border border-down/30 bg-down/10 px-4 py-3 text-sm text-down" role="alert">
+          OLT tidak terjangkau. Data di bawah adalah data terakhir sinkron {lastSync}; status ONU belum dapat dipastikan sampai OLT menjawab lagi.
+        </p>
+      )}
 
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
         <KpiCard
@@ -118,22 +151,22 @@ export function OltDetail() {
         />
         <KpiCard
           label="Online"
-          value={nf.format(online)}
-          context={`${onlinePct.toFixed(1).replace(".", ",")}% dari total`}
+          value={unreachable ? "—" : nf.format(online)}
+          context={unreachable ? `${nf.format(unknown)} belum diketahui` : `${onlinePct.toFixed(1).replace(".", ",")}% dari total`}
           icon={<Globe size={16} aria-hidden />}
           tint="up"
         />
         <KpiCard
           label="LOS"
-          value={nf.format(los)}
-          context="kabel fiber putus"
+          value={unreachable ? "—" : nf.format(los)}
+          context={unreachable ? "belum diketahui" : "kabel fiber putus"}
           icon={<LinkBreak size={16} aria-hidden />}
-          tint={los > 0 ? "down" : "idle"}
+          tint={!unreachable && los > 0 ? "down" : "idle"}
         />
         <KpiCard
           label="Suhu"
           value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`}
-          context={`sinkron ${fmtDateTime(d.last_sync_at)}`}
+          context={unreachable ? `terakhir ${lastSync}` : `sinkron ${lastSync}`}
           icon={<Thermometer size={16} aria-hidden />}
           tint="warn"
         />
@@ -152,14 +185,32 @@ export function OltDetail() {
         />
       </div>
 
+      {unreachable && configTabs.includes(tab) && (
+        <p className="mb-4 rounded-card border border-subtle bg-subtle px-4 py-3 text-sm text-muted">
+          Yang tampil adalah konfigurasi tersimpan. Perubahan belum dapat dikirim ke OLT sampai OLT terjangkau lagi.
+        </p>
+      )}
       {tab === "Detail OLT" && (
         <OltDetailTab d={d} oltId={oltId} isManager={isManager} onOpenOnuTab={() => setTab("Daftar ONU")} />
       )}
-      {tab === "Kartu OLT" && <OltCardsTable cards={d.cards} />}
-      {tab === "Port PON" && <OltPonTable ports={d.pon_ports} oltId={oltId} isManager={isManager} />}
-      {tab === "Uplink" && <OltInterfacesTab oltId={oltId} />}
+      {tab === "Kartu OLT" && (unreachable
+        ? <UnreachableTab title="Kartu OLT" lastSync={lastSync} onSync={() => syncAll.mutate()} syncing={syncAll.isPending} />
+        : <OltCardsTable cards={d.cards} />)}
+      {tab === "Port PON" && (unreachable
+        ? <UnreachableTab title="Port PON" lastSync={lastSync} onSync={() => syncAll.mutate()} syncing={syncAll.isPending} />
+        : <OltPonTable ports={d.pon_ports} oltId={oltId} isManager={isManager} />)}
+      {tab === "Uplink" && (unreachable
+        ? <UnreachableTab title="Uplink" lastSync={lastSync} onSync={() => syncAll.mutate()} syncing={syncAll.isPending} />
+        : <OltInterfacesTab oltId={oltId} />)}
       {tab === "VLAN" && <OltVlansTab oltId={oltId} uplinkPorts={d.uplink_ports} />}
-      {tab === "Daftar ONU" && <OltDaftarOnuTab oltId={oltId} />}
+      {tab === "Daftar ONU" && (
+        <>
+          {unreachable && (
+            <p className="mb-4 text-sm text-muted">Daftar ONU di bawah adalah data terakhir sinkron {lastSync}.</p>
+          )}
+          <OltDaftarOnuTab oltId={oltId} />
+        </>
+      )}
       {tab === "Pool IP" && <OltPoolsTab oltId={oltId} />}
       {tab === "ACL Remote" && <OltAclsTab oltId={oltId} />}
       {tab === "Profil VoIP" && <OltVoipTab oltId={oltId} />}

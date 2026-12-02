@@ -199,6 +199,9 @@ export type OnuDetail = OnuRow & {
   contact: string | null; external_id: string | null;
   auth_type: string; loid: string | null; match_state: string | null;
   bias_current_ma: number | null; last_sync_at: string | null;
+  /** Keadaan OLT pemilik ONU (online/offline/unreachable) + sinkron
+   *  terakhirnya: banner dan penonaktifan aksi perangkat di Detail ONU. */
+  olt_status?: string; olt_last_sync_at?: string | null;
   preset_id: number | null; preset_name: string | null; onu_type_id: number | null;
   registered_by_name: string | null;
   tx_power_dbm: number | null; temperature_c: number | null; voltage_v: number | null;
@@ -313,6 +316,7 @@ export type AttentionOnu = {
   onu_id: number; serial_number: string; customer_name: string | null;
   status: string; kind: "los" | "critical" | "weak" | "powerdown" | "down";
   rx_power_dbm: number | null; last_down_reason: string | null;
+  last_down_at?: string | null;
   olt_name: string; slot: number; port: number;
 };
 

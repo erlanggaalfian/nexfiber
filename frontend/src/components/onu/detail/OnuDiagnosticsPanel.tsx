@@ -10,6 +10,7 @@
 import { ArrowDown, ArrowUp, Check, Copy, Pause, Play } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
+import { Link } from "react-router";
 import { Button } from "../../ui/button";
 import { ModalShell } from "../modals/ModalShell";
 import { fmtDateTime } from "../../data";
@@ -18,7 +19,7 @@ import type { OnuModalState } from "../modals/OnuActionModals";
 import type { OnuLog } from "../../../lib/api";
 import type { TrafficPoint } from "../../../lib/traffic";
 import {
-  axisTick, CardHead, LastLogPopover, mbps, niceTop, Section, TRAFFIC_MS,
+  axisTick, CardHead, downCauseLabel, LastLogPopover, mbps, niceTop, oltUnreachable, onuOnline, Section, TRAFFIC_MS,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
 
@@ -262,10 +263,11 @@ function LiveRow(
 }
 
 export function OnuDiagnosticsPanel(
-  { live, onToggleLive, livePaused, onTogglePause, diagView, diagRunView, diagJobId, diagStatus, diagSecs,
+  { d, live, onToggleLive, livePaused, onTogglePause, diagView, diagRunView, diagJobId, diagStatus, diagSecs,
     diagMsg, diagQueueMsg, diagRunning, diagText, diagOutput, diagCommand, isManager, onRunDiag,
     trafficPoints, trafficError, latest, liveMax, rxPoints }:
   {
+    d: DetailWithVlans;
     live: boolean; onToggleLive: () => void;
     livePaused: boolean; onTogglePause: () => void;
     diagView: DiagView | null; diagRunView: DiagView | null; diagJobId: number | null;
@@ -278,6 +280,16 @@ export function OnuDiagnosticsPanel(
   },
 ) {
   const [cliOpen, setCliOpen] = useState(false);
+  // Keadaan perangkat menentukan tombol mana yang jujur (prototipe putaran
+  // 15): LIVE hanya untuk ONU online; job baca menolak saat OLT tidak
+  // terjangkau karena tidak ada perangkat yang menjawab.
+  const online = onuOnline(d);
+  const oltDown = oltUnreachable(d);
+  const liveNote = oltDown
+    ? "LIVE belum tersedia: OLT tidak terjangkau."
+    : !online
+      ? `LIVE belum tersedia: ONU ${downCauseLabel(d).toLowerCase()}${d.last_down_at ? ` sejak ${fmtDateTime(d.last_down_at)}` : ""}.`
+      : null;
   const run = (view: DiagView) => { setCliOpen(true); onRunDiag(view); };
   const cliView = diagRunView ?? diagView;
   // Penghitung waktu berjalan popup LIVE (detik aktif, berhenti saat jeda).
@@ -326,19 +338,20 @@ export function OnuDiagnosticsPanel(
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <Button className="min-h-11 lg:min-h-0" size="sm" variant="fiber"
-                    onClick={() => run("status")} disabled={diagRunning}>
+                    onClick={() => run("status")} disabled={diagRunning || oltDown}
+                    title={oltDown ? "OLT tidak terjangkau, job baca tidak dapat dijalankan" : undefined}>
               {DIAG_LABEL.status}{diagRunning && diagRunView === "status" ? " ..." : ""}
             </Button>
             {/* Running-config utuh memuat nilai konfigurasi sensitif: tombolnya hanya dirender
                 untuk admin/superadmin, dan backend tetap menolak role lain (403). */}
             {isManager && (
               <Button className="min-h-11 lg:min-h-0" size="sm" variant="secondary"
-                      onClick={() => run("running")} disabled={diagRunning}>
+                      onClick={() => run("running")} disabled={diagRunning || oltDown}>
                 {DIAG_LABEL.running}{diagRunning && diagRunView === "running" ? " ..." : ""}
               </Button>
             )}
             <Button className="min-h-11 lg:min-h-0" size="sm" variant="secondary"
-                    onClick={() => run("software")} disabled={diagRunning}>
+                    onClick={() => run("software")} disabled={diagRunning || oltDown}>
               {DIAG_LABEL.software}{diagRunning && diagRunView === "software" ? " ..." : ""}
             </Button>
           </div>
@@ -362,9 +375,12 @@ export function OnuDiagnosticsPanel(
                 Lihat output
               </Button>
             )}
+            {/* LIVE nonaktif bergaya abu-abu netral; aktif hijau dengan teks
+                sangat gelap supaya kontras terbaca (prototipe putaran 14-15). */}
             <Button className="min-h-11 min-w-[110px] lg:min-h-0" size="sm" variant="secondary"
-                    aria-pressed={live} onClick={onToggleLive}
-                    style={{ backgroundColor: "var(--color-up)", borderColor: "var(--color-up)", color: "var(--bg-surface)" }}>
+                    aria-pressed={live} onClick={onToggleLive} disabled={!online}
+                    title={liveNote ?? undefined}
+                    style={online ? { backgroundColor: "var(--color-up)", borderColor: "var(--color-up)", color: "#052e16" } : undefined}>
               LIVE!
             </Button>
           </div>
@@ -372,6 +388,13 @@ export function OnuDiagnosticsPanel(
         <p className="mt-2.5 text-xs text-faint">
           Job baca ke OLT · running-config khusus manager dan tercatat · LIVE memeriksa trafik tiap {TRAFFIC_MS / 1000} detik dan Rx tiap 15 detik
         </p>
+        {oltDown && (
+          <p className="mt-2 text-sm text-muted">
+            OLT {d.olt_name} tidak terjangkau, job baca dan LIVE belum dapat dijalankan.{" "}
+            <Link className="font-medium text-fiber hover:underline" to={`/olt/${d.olt_id}`}>Buka Detail OLT untuk sinkron</Link>
+          </p>
+        )}
+        {!oltDown && liveNote && <p className="mt-2 text-sm text-muted">{liveNote}</p>}
         {diagMsg && (
           <p className="mt-2 text-sm text-warn" role="status">{diagMsg}</p>
         )}
@@ -399,11 +422,11 @@ export function OnuDiagnosticsPanel(
               </span>
               <span className="font-mono-num text-xs text-muted">berjalan {liveSecs} detik</span>
               <span className="ml-auto flex gap-1.5">
-                <Button size="sm" variant="secondary" onClick={onTogglePause}>
+                <Button size="sm" variant="secondary" className="min-h-10" onClick={onTogglePause}>
                   {livePaused ? <Play size={13} aria-hidden /> : <Pause size={13} aria-hidden />}
                   {livePaused ? "Lanjut" : "Jeda"}
                 </Button>
-                <Button size="sm" variant="secondary" onClick={exportCsv} disabled={trafficPoints.length === 0}>
+                <Button size="sm" variant="secondary" className="min-h-10" onClick={exportCsv} disabled={trafficPoints.length === 0}>
                   CSV
                 </Button>
               </span>
@@ -466,14 +489,24 @@ export function OnuActionsCard(
     isManager: boolean; onAction: (state: OnuModalState) => void;
   },
 ) {
+  // Aksi yang menulis ke perangkat nonaktif saat OLT tidak terjangkau atau
+  // status ONU belum diketahui: tidak ada perangkat yang menjawab job-nya.
+  // Pindah PON, Ganti ONU, dan Hapus tetap jalan karena ketiganya bekerja
+  // pada data dan alokasi, bukan perintah hidup ke ONU ini.
+  const deviceBlocked = oltUnreachable(d) || d.status === "unknown";
+  const blockedTitle = oltUnreachable(d)
+    ? "OLT tidak terjangkau"
+    : "Status ONU belum diketahui";
   return (
       <Section label="Aksi perangkat" card id="aksi-onu" action={<LastLogPopover query={logs} serial={d.serial_number} />}>
         <div className="flex flex-wrap items-center gap-2">
           <Button className="min-h-11 grow sm:grow-0" size="sm" variant="secondary"
+                  disabled={deviceBlocked} title={deviceBlocked ? blockedTitle : undefined}
                   onClick={() => onAction({ kind: "reboot" })}>
             Reboot
           </Button>
           <Button className="min-h-11 grow sm:grow-0" size="sm" variant="secondary"
+                  disabled={deviceBlocked} title={deviceBlocked ? blockedTitle : undefined}
                   onClick={() => onAction({ kind: "resync-config" })}>
             Resync config
           </Button>
@@ -492,12 +525,14 @@ export function OnuActionsCard(
           <span className="flex flex-wrap items-center gap-2 sm:border-l sm:border-down/40 sm:pl-3">
             {isManager && (
               <Button className="min-h-11 grow sm:grow-0" size="sm" variant="danger"
+                      disabled={deviceBlocked} title={deviceBlocked ? blockedTitle : undefined}
                       onClick={() => onAction({ kind: "restore-factory" })}>
                 Restore default
               </Button>
             )}
             <Button className="min-h-11 grow sm:grow-0" size="sm"
                     variant={d.admin_state === "disabled" ? "secondary" : "danger"}
+                    disabled={deviceBlocked} title={deviceBlocked ? blockedTitle : undefined}
                     onClick={() => onAction({ kind: d.admin_state === "disabled" ? "enable" : "disable" })}>
               {d.admin_state === "disabled" ? "Aktifkan ONU" : "Nonaktifkan ONU"}
             </Button>
@@ -512,5 +547,12 @@ export function OnuActionsCard(
         <p className="mt-3 text-xs text-faint">
           Semua aksi membuat job ke OLT dan menunggu hasilnya. Restore default dan Hapus meminta ketik serial sebagai konfirmasi.
         </p>
+        {deviceBlocked && (
+          <p className="mt-2 text-sm text-muted">
+            {oltUnreachable(d)
+              ? `OLT ${d.olt_name} tidak terjangkau: Reboot, Resync config, Restore default, dan Nonaktifkan belum dapat dijalankan. Pindah PON, Ganti ONU, dan Hapus tetap tersedia.`
+              : "Status ONU belum diketahui: aksi perangkat belum dapat dijalankan sampai status terbaca. Pindah PON, Ganti ONU, dan Hapus tetap tersedia."}
+          </p>
+        )}
       </Section>  );
 }

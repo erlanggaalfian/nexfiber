@@ -90,8 +90,8 @@ export const RX_BUCKETS: Record<RxBucket, { label: string; color: string }> = {
 export function Bar({ pct, tone = "bg-fiber", className = "w-12" }: { pct: number; tone?: string; className?: string }) {
   const clamped = Math.max(0, Math.min(100, pct));
   return (
-    <span className={`flex h-1 ${className} bg-sunken`} aria-hidden>
-      <span className={`h-1 transition-[width] duration-300 ease-out motion-reduce:transition-none ${tone}`} style={{ width: `${clamped}%` }} />
+    <span className={`flex h-[7px] overflow-hidden rounded-full ${className} bg-sunken`} aria-hidden>
+      <span className={`h-full transition-[width] duration-300 ease-out motion-reduce:transition-none ${tone}`} style={{ width: `${clamped}%` }} />
     </span>
   );
 }
@@ -188,6 +188,12 @@ const dateTimeFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "short", timeS
 
 export const fmtTime = (iso: string | null) => (iso ? timeFmt.format(new Date(iso)) : "—");
 export const fmtDateTime = (iso: string | null) => (iso ? dateTimeFmt.format(new Date(iso)) : "—");
+
+/** Label PON format penuh rak/slot/port[:indeks] (rak ZTE selalu 1),
+ *  sama di semua permukaan (prototipe putaran 14: desktop tidak lagi
+ *  membuang rak). Nilai API tetap slot/port terpisah. */
+export const ponLabel = (slot: number, port: number, onuIndex?: number | null) =>
+  `1/${slot}/${port}${onuIndex === undefined ? "" : `:${onuIndex ?? "—"}`}`;
 
 /** Waktu relatif Indonesia, pola wireframe Unconfigured ("2 mnt"): menit
  *  "mnt", jam "jam", hari "h". Dipakai Logs, Unconfigured, Configured. */

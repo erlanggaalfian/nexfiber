@@ -31,6 +31,7 @@ import { MoveModal } from "./MoveModal";
 import { OnuModeModal } from "./OnuModeModal";
 import { IptvModal, MgmtIpModal, VoipEnableModal } from "./ServiceModals";
 import { WifiPortModal } from "./WifiPortModal";
+import { ponLabel } from "../../data";
 
 export type OnuModalState =
   | { kind: "attached-vlans" }
@@ -175,7 +176,7 @@ export function OnuActionModals(
     subtitle: kind === "replace-sn"
       ? <span className="font-mono-num">{onu.serial_number}</span>
       : kind === "move"
-        ? <span className="font-mono-num">{onu.slot}/{onu.port}</span>
+        ? <span className="font-mono-num">{ponLabel(onu.slot, onu.port)}</span>
         : undefined,
   });
 

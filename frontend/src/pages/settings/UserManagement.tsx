@@ -19,7 +19,7 @@ export type UserRow = {
   must_change_password: boolean; last_login_at: string | null; created_at: string;
 };
 
-const ROLE_LABEL: Record<Role, string> = { superadmin: "Superadmin", admin: "Admin", user: "User" };
+const ROLE_LABEL: Record<Role, string> = { superadmin: "Superadmin", admin: "Admin", user: "Pengguna" };
 
 const schema = z.object({
   username: z.string().min(3).max(64).regex(/^[a-zA-Z0-9_.-]+$/, "Hanya huruf, angka, . _ -"),
@@ -277,7 +277,13 @@ export function UserManagement() {
         loadingText="Memuat user ..."
         empty="Belum ada user."
         emptyAction={addButton}
-        columns={["Username", "Nama", "Peran", "Admin induk", { label: "OLT", className: "text-right" }, { label: "Aktif", className: "text-center" }, { label: "Login terakhir", className: "text-right" }, { label: "Dibuat", className: "text-right" }, { label: "Aksi", className: "text-right" }]}
+        columns={[
+          { label: "Username", className: "w-[16%]" }, { label: "Nama", className: "w-[16%]" },
+          { label: "Peran", className: "w-[12%]" }, { label: "Admin induk", className: "w-[12%]" },
+          { label: "OLT", className: "w-[8%] text-right" }, { label: "Aktif", className: "w-[8%] text-center" },
+          { label: "Login terakhir", className: "w-[12%] text-right" }, { label: "Dibuat", className: "w-[10%] text-right" },
+          { label: "Aksi", className: "w-[12%] text-right" },
+        ]}
         card={(u) => (
           <MobileCard key={u.id}>
             <div className="flex items-center justify-between gap-2">

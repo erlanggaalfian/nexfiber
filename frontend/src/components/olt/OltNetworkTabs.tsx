@@ -74,8 +74,8 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
         : (
           <>
             <div className="hidden overflow-x-auto md:block">
-              <table className="tbl">
-                <thead><tr><th>Nama</th><th>Rentang</th><th>Jenis</th><th className="text-right">Terpakai</th><th className="text-right">Bebas</th><th>IP bebas berikutnya</th><th>Aksi</th></tr></thead>
+              <table className="tbl tbl--fixed">
+                <thead><tr><th className="w-[20%]">Nama</th><th className="w-[18%]">Rentang</th><th className="w-[12%]">Jenis</th><th className="w-[14%] text-right">Terpakai</th><th className="w-[10%] text-right">Bebas</th><th className="w-[16%]">IP bebas berikutnya</th><th className="w-[16%]">Aksi</th></tr></thead>
                 <tbody>
                   {q.data.map((p) => (
                     <tr key={p.id}>
@@ -159,8 +159,8 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
         : q.data.length === 0 ? <Empty>Belum ada ACL remote.</Empty>
         : (
           <div className="overflow-x-auto">
-            <table className="tbl">
-              <thead><tr><th>Nama</th><th>Jaringan</th><th>Untuk</th><th>Aksi</th></tr></thead>
+            <table className="tbl tbl--fixed">
+              <thead><tr><th className="w-[30%]">Nama</th><th className="w-[24%]">Jaringan</th><th className="w-[24%]">Untuk</th><th className="w-[22%]">Aksi</th></tr></thead>
               <tbody>
                 {q.data.map((a) => (
                   <tr key={a.id}>
@@ -229,8 +229,8 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
         : q.data.length === 0 ? <Empty>Belum ada profil VoIP.</Empty>
         : (
           <div className="overflow-x-auto">
-            <table className="tbl">
-              <thead><tr><th>Nama</th><th>Server SIP</th><th>Codec</th><th>Aksi</th></tr></thead>
+            <table className="tbl tbl--fixed">
+              <thead><tr><th className="w-[30%]">Nama</th><th className="w-[26%]">Server SIP</th><th className="w-[22%]">Codec</th><th className="w-[22%]">Aksi</th></tr></thead>
               <tbody>
                 {q.data.map((v) => (
                   <tr key={v.id}>
@@ -315,15 +315,24 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
         <Field label="Interval scan unconfigured (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={v.polling_unconfigured_seconds} onChange={num("polling_unconfigured_seconds")} /></Field>
         <Field label="Interval sampel trafik (menit)"><input className={`${input} font-mono-num`} type="number" min={1} max={60} value={v.traffic_sample_minutes} onChange={num("traffic_sample_minutes")} /></Field>
       </div>
-      <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
-        <input type="checkbox" checked={v.auto_save_config_enabled} onChange={toggle("auto_save_config_enabled")} />
-        Simpan konfigurasi OLT otomatis
-      </label>
-      <Field label="Interval simpan otomatis (menit)"><input className={`${input} font-mono-num`} type="number" min={5} value={v.auto_save_config_minutes} onChange={num("auto_save_config_minutes")} /></Field>
-      <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
-        <input type="checkbox" checked={v.auto_delete_missing_enabled} onChange={toggle("auto_delete_missing_enabled")} />
-        Hapus otomatis ONU yang hilang dari OLT
-      </label>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <div className="rounded-xl border border-subtle bg-subtle p-5">
+          <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium">
+            <input type="checkbox" checked={v.auto_save_config_enabled} onChange={toggle("auto_save_config_enabled")} />
+            Simpan konfigurasi OLT otomatis
+          </label>
+          <div className="mt-3">
+            <Field label="Interval simpan otomatis (menit)"><input className={`${input} font-mono-num`} type="number" min={5} value={v.auto_save_config_minutes} onChange={num("auto_save_config_minutes")} /></Field>
+          </div>
+        </div>
+        <div className="rounded-xl border border-subtle bg-subtle p-5">
+          <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium">
+            <input type="checkbox" checked={v.auto_delete_missing_enabled} onChange={toggle("auto_delete_missing_enabled")} />
+            Hapus otomatis ONU yang hilang dari OLT
+          </label>
+          <p className="mt-3 text-sm text-muted">ONU yang tidak ada lagi di inventaris OLT dihapus lunak saat sinkron, dengan penjaga snapshot utuh dan hilang massal.</p>
+        </div>
+      </div>
       {save.isError && <p className="mt-2 text-sm text-down" role="alert">{errText(save.error)}</p>}
       <div className="mt-5 flex flex-wrap gap-2.5">
         <Button variant="fiber" busy={save.isPending} disabled={form === null}

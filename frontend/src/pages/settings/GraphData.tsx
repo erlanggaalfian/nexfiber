@@ -3,13 +3,15 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Confirm, Field, filterInput, input } from "../../components/crud";
-import { ErrorState, PageTitle, Skeleton, fmtDateTime, nf } from "../../components/data";
+import { ErrorState, PageTitle, Skeleton, fmtDateTime, nf, ponLabel } from "../../components/data";
 import { axisTick, niceTop } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
 import { KpiCard } from "../../components/ui/KpiCard";
 import { Pagination } from "../../components/ui/Pagination";
 import { PillTabs } from "../../components/ui/PillTabs";
 import { StatusBadge } from "../../components/ui/StatusBadge";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { buttonClass } from "../../components/ui/button";
 import {
   api, qs, type Olt, type OltDetail, type OnuRow, type Page,
   type TrafficHistoryPoint,
@@ -61,9 +63,11 @@ type Series = { label: string; line: string; dot: string; swatch: string; points
  *  waktu nyata (awal dan akhir rentang). Garis putus di nilai kosong dan
  *  di celah sampel yang panjang, tidak pernah digambar sebagai nol.
  *  Skala rapi memakai niceTop/axisTick bersama Detail ONU. */
-function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTick, emptyText }: {
+function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTick, emptyText, dropT }: {
   series: Series[]; unit: string; lo: number; hi: number; gapMs: number;
   height?: string; fmtY?: (v: number) => string; emptyText: string;
+  /** Cap waktu putus terakhir: garis penanda bertanggal (prototipe 16-17). */
+  dropT?: number | null;
 }) {
   const all = series.flatMap((s) => s.points.filter((p) => p.v !== null));
   if (all.length < 2) {
@@ -107,6 +111,11 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
               <line key={i} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                     strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
             ))}
+            {dropT !== null && dropT !== undefined && dropT > tStart && dropT < tEnd && (
+              <line x1={x(dropT)} x2={x(dropT)} y1="0" y2="100" stroke="currentColor"
+                    strokeWidth="0.5" strokeDasharray="3 2" className="text-down"
+                    vectorEffect="non-scaling-stroke" />
+            )}
             {series.map((s) => {
               const seg = segments(s);
               return (
@@ -127,6 +136,9 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
             <span>{unit}</span>
             <span className="truncate">{fmtDateTime(new Date(tStart).toISOString())} → {fmtDateTime(new Date(tEnd).toISOString())}</span>
           </p>
+          <p className="flex justify-between px-1 font-mono-num text-[10px] text-faint" aria-hidden>
+            {timeTicks(tStart, tEnd).map((t, i) => <span key={i}>{t}</span>)}
+          </p>
         </div>
       </div>
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
@@ -139,6 +151,41 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
       </div>
     </div>
   );
+}
+
+/** Label sumbu waktu: jam untuk rentang pendek, satu label per hari untuk
+ *  rentang sekitar seminggu, tanggal untuk yang lebih panjang. */
+function timeTicks(tStart: number, tEnd: number): string[] {
+  if (!Number.isFinite(tStart) || !Number.isFinite(tEnd) || tEnd <= tStart) return [];
+  const span = tEnd - tStart;
+  if (span > 4 * 24 * 3600_000 && span <= 9 * 24 * 3600_000) {
+    const labels: string[] = [];
+    const first = new Date(tStart);
+    first.setHours(0, 0, 0, 0);
+    for (let t = first.getTime(); t <= tEnd && labels.length < 9; t += 24 * 3600_000) {
+      if (t >= tStart - 12 * 3600_000) {
+        labels.push(new Date(t).toLocaleDateString("id-ID", { day: "numeric", month: "numeric" }));
+      }
+    }
+    if (labels.length >= 3) return labels;
+  }
+  const fmt = (ms: number) => (span <= 48 * 3600_000
+    ? new Date(ms).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false })
+    : new Date(ms).toLocaleDateString("id-ID", { day: "2-digit", month: "short" }));
+  return [0, 0.25, 0.5, 0.75, 1].map((f) => fmt(tStart + f * span));
+}
+
+/** Label putus per ONU untuk kartu grafik: status + waktu putus bertanggal. */
+const DROP_LABEL: Record<string, string> = {
+  los: "LOS, kabel fiber putus", dying_gasp: "PowerDown", power_off: "PowerDown",
+  offline: "Tidak merespons", unknown: "Belum diketahui",
+};
+function dropWhen(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  const sameDay = d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+  const time = d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return sameDay ? time : `${d.getDate()}/${d.getMonth() + 1} ${time}`;
 }
 
 const TRAFFIC_BUCKET_MS = 5 * 60 * 1000;
@@ -221,14 +268,8 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 aria-label="Pilih OLT" className={filterInput}>
           {olts.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select>
-        <div className="ml-auto flex gap-1" role="tablist" aria-label="Rentang grafik">
-          {RANGES.map((r) => (
-            <button key={r.value} type="button" role="tab" aria-selected={range === r.value}
-                    onClick={() => setRange(r.value)}
-                    className={`min-h-11 rounded-full border px-3 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none ${range === r.value ? "border-brand bg-brand font-semibold text-on-fiber" : "border-subtle bg-surface font-medium text-muted hover:text-ink"}`}>
-              {r.label}
-            </button>
-          ))}
+        <div className="ml-auto">
+          <SegmentedControl label="Rentang grafik" value={range} onChange={setRange} options={RANGES} />
         </div>
       </div>
 
@@ -239,6 +280,11 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                     onRetry={() => { detail.refetch(); onus.refetch(); }} />
       ) : d ? (
         <>
+          {d.status !== "online" && (
+            <p className="mb-4 rounded-card border border-down/30 bg-down/10 px-4 py-3 text-sm text-down" role="alert">
+              OLT {d.name} tidak terjangkau. Grafik di bawah adalah histori tersimpan sampai sinkron terakhir {fmtDateTime(d.last_sync_at)}; status ONU kini belum diketahui.
+            </p>
+          )}
           <section className="entrance rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
             <h2 className="mb-4 text-base font-semibold text-ink">OLT {d.name} · {d.vendor} {d.model}</h2>
             <div className="grid gap-4 lg:grid-cols-2">
@@ -270,8 +316,8 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
             </p>
             <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
               <KpiCard label="Total ONU" value={nf.format(d.onu_count)} context={`kapasitas ${nf.format(d.pon_port_count * d.max_onu_per_port)}`} icon={<Broadcast size={16} aria-hidden />} />
-              <KpiCard label="Online" value={nf.format(online)} context={d.onu_count > 0 ? `${((online / d.onu_count) * 100).toFixed(1).replace(".", ",")}% dari total` : "—"} icon={<Globe size={16} aria-hidden />} tint="up" />
-              <KpiCard label="LOS" value={nf.format(los)} context="kabel fiber putus" icon={<LinkBreak size={16} aria-hidden />} tint={los > 0 ? "down" : "idle"} />
+              <KpiCard label="Online" value={d.status !== "online" ? "—" : nf.format(online)} context={d.status !== "online" ? `${nf.format(d.onu_by_status.unknown ?? 0)} belum diketahui` : d.onu_count > 0 ? `${((online / d.onu_count) * 100).toFixed(1).replace(".", ",")}% dari total` : "—"} icon={<Globe size={16} aria-hidden />} tint="up" />
+              <KpiCard label="LOS" value={d.status !== "online" ? "—" : nf.format(los)} context={d.status !== "online" ? "belum diketahui" : "kabel fiber putus"} icon={<LinkBreak size={16} aria-hidden />} tint={d.status === "online" && los > 0 ? "down" : "idle"} />
               <KpiCard label="Suhu" value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`} context={`sinkron ${fmtDateTime(d.last_sync_at)}`} icon={<Thermometer size={16} aria-hidden />} tint="warn" />
             </div>
           </section>
@@ -288,6 +334,8 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 {rows.map((o, i) => {
                   const pts = traffic[i]?.data ?? [];
                   const peak = Math.max(0, ...pts.flatMap((p) => [(p.in_bps ?? 0) / 1e6, (p.out_bps ?? 0) / 1e6]));
+                  const dropped = o.status !== "online" && o.last_down_at;
+                  const dropT = dropped ? Date.parse(o.last_down_at as string) : null;
                   return (
                     <article key={o.id} className="rounded-card border border-subtle bg-surface p-4 shadow-card">
                       <div className="mb-2 flex items-start justify-between gap-2">
@@ -295,18 +343,23 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                           <Link to={`/onu/${o.id}`} className="block truncate text-sm font-semibold text-brand hover:underline">
                             {o.customer_name ?? o.name ?? "—"}
                           </Link>
-                          <p className="truncate font-mono-num text-xs text-muted">{o.serial_number} · {o.slot}/{o.port}:{o.onu_index ?? "—"}</p>
+                          <p className="truncate font-mono-num text-xs text-muted">{o.serial_number} · {ponLabel(o.slot, o.port, o.onu_index)}</p>
                         </div>
                         <StatusBadge status={o.status} reason={o.last_down_reason} withLabel={false} />
                       </div>
                       <LineChart
                         unit="Mbps" lo={0} hi={niceTop(peak)} gapMs={15 * 60 * 1000} height="h-28"
                         emptyText={traffic[i]?.isPending ? "Memuat ..." : "Belum ada sampel trafik."}
-                        series={trafficSeries(pts)}
+                        series={trafficSeries(pts)} dropT={dropT}
                       />
-                      <p className="mt-2 font-mono-num text-xs text-muted">
-                        Rx {o.rx_power_dbm === null ? "—" : `${o.rx_power_dbm.toFixed(1).replace(".", ",")} dBm`} ·{" "}
-                        <Link to={`/onu/${o.id}`} className="text-brand hover:underline">Buka Detail ONU</Link>
+                      {dropped && (
+                        <p className="mt-2 font-mono-num text-[11px] text-down">
+                          {DROP_LABEL[o.status] ?? o.status} {dropWhen(o.last_down_at as string)} · trafik kini 0 Mbps
+                        </p>
+                      )}
+                      <p className="mt-2 flex items-center justify-between gap-2 font-mono-num text-xs text-muted">
+                        <span>Rx {o.rx_power_dbm === null ? "—" : `${o.rx_power_dbm.toFixed(1).replace(".", ",")} dBm`}</span>
+                        <Link to={`/onu/${o.id}`} className={`${buttonClass("quiet", "sm")} min-h-10`}>Buka Detail ONU</Link>
                       </p>
                     </article>
                   );

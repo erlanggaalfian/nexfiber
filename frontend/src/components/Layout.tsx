@@ -12,6 +12,7 @@ import { CaretRight, ClockCounterClockwise, Key } from "@phosphor-icons/react";
 import { THEMES, useTheme, type Theme } from "../lib/theme";
 import { fmtTime } from "./data";
 import { ToastProvider } from "./ui/Toast";
+import { ponLabel } from "./data";
 
 const ROLE_LABEL = { superadmin: "Superadmin", admin: "Admin", user: "User" };
 const overlay = "z-50 rounded-md border border-subtle bg-surface p-1 shadow-overlay";
@@ -298,7 +299,7 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
         key: `onu-${o.id}`,
         kind: "onu",
         title: o.serial_number,
-        sub: `${o.customer_name ?? o.name ?? "Tanpa nama"} · ${o.olt_name} ${o.slot}/${o.port}${o.onu_index === null ? "" : `:${o.onu_index}`}`,
+        sub: `${o.customer_name ?? o.name ?? "Tanpa nama"} · ${o.olt_name} ${ponLabel(o.slot, o.port, o.onu_index)}`,
         to: `/onu/${o.id}`,
       });
     }

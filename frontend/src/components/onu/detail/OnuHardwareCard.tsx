@@ -24,7 +24,7 @@
 import { OnuRearPanel } from "../OnuRearPanel";
 import type { OnuModalState } from "../modals/OnuActionModals";
 import type { OnuType } from "../../../lib/api";
-import { ConfigureLink, DRow, Section } from "./shared";
+import { ConfigureLink, DRow, oltUnreachable, Section } from "./shared";
 import type { DetailWithVlans } from "./shared";
 
 /** Pill status port: Aktif hijau, Nonaktif netral, belum dibaca "—". */
@@ -74,6 +74,9 @@ export function OnuHardwareCard(
     onAction: (state: OnuModalState) => void;
   },
 ) {
+  // Konfigurasi port menulis ke perangkat: nonaktif saat OLT tidak
+  // terjangkau atau status ONU belum diketahui (prototipe putaran 15).
+  const cfgBlocked = oltUnreachable(d) || d.status === "unknown";
   return (
     <>
         <Section label="Port Ethernet" note={specs ? specs.name : undefined} card id="port">
@@ -103,7 +106,7 @@ export function OnuHardwareCard(
                       <td className="text-muted">{cfg?.mode ? ETH_MODE_LABEL[cfg.mode] ?? cfg.mode : "—"}</td>
                       <td className="text-muted">{cfg?.dhcp ? cfg.dhcp : "—"}</td>
                       <td className="text-center">
-                        <ConfigureLink label={`Konfigurasi eth_0/${i + 1}`}
+                        <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi eth_0/${i + 1}`}
                                        onClick={() => onAction({ kind: "eth-port", port: i + 1 })} />
                       </td>
                     </tr>
@@ -122,7 +125,7 @@ export function OnuHardwareCard(
                       <p className="font-semibold text-ink">LAN {i + 1}</p>
                       <p className="truncate font-mono-num text-xs text-muted">eth_0/{i + 1}</p>
                     </div>
-                    <ConfigureLink label={`Konfigurasi eth_0/${i + 1}`}
+                    <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi eth_0/${i + 1}`}
                                    onClick={() => onAction({ kind: "eth-port", port: i + 1 })} />
                   </div>
                   <div className="mt-1 grid grid-cols-3 gap-2 text-xs">
@@ -171,7 +174,7 @@ export function OnuHardwareCard(
                       <td className="text-muted">{cfg?.mode ? ETH_MODE_LABEL[cfg.mode] ?? cfg.mode : "—"}</td>
                       <td className="font-mono-num text-muted">{cfg?.ssid ? cfg.ssid : "—"}</td>
                       <td className="text-center">
-                        <ConfigureLink label={`Konfigurasi wifi_0/${i + 1}`}
+                        <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi wifi_0/${i + 1}`}
                                        onClick={() => onAction({ kind: "wifi-port", port: i + 1 })} />
                       </td>
                     </tr>
@@ -190,7 +193,7 @@ export function OnuHardwareCard(
                       <p className="font-semibold text-ink">SSID {i + 1}</p>
                       <p className="truncate font-mono-num text-xs text-muted">wifi_0/{i + 1}</p>
                     </div>
-                    <ConfigureLink label={`Konfigurasi wifi_0/${i + 1}`}
+                    <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi wifi_0/${i + 1}`}
                                    onClick={() => onAction({ kind: "wifi-port", port: i + 1 })} />
                   </div>
                   <div className="mt-1 grid grid-cols-3 gap-2 text-xs">

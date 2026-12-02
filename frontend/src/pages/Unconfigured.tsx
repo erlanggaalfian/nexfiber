@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useState } from "react";
 import { useNavigate } from "react-router";
 import { MobileCard, TableCard, filterInput } from "../components/crud";
-import { PageTitle, fmtAgo, fmtDateTime, nf } from "../components/data";
+import { PageTitle, fmtAgo, fmtDateTime, nf, ponLabel } from "../components/data";
 import { Button } from "../components/ui/button";
 import { api, qs, type Olt, type PendingOnu } from "../lib/api";
 
@@ -46,7 +46,7 @@ const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: Unco
       <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
         <div>
           <dt className={metaLabel}>PON</dt>
-          <dd className={metaValue}>{p.slot}/{p.port}</dd>
+          <dd className={metaValue}>{ponLabel(p.slot, p.port)}</dd>
         </div>
         <div>
           <dt className={metaLabel}>Tipe deteksi</dt>

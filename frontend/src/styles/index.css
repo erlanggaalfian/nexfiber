@@ -241,8 +241,9 @@
   --text-primary: #f2f2f2;
   --text-secondary: #c9c9c9;
   --text-muted: #9a9a9a;
-  --brand-primary: #5b8def;
-  --brand-hover: #7ba7f5;
+  --brand-primary: #2563eb; /* Putaran 14: tombol utama gelap cobalt pekat
+     dengan teks putih (biru muda lama berteks putih hanya sekitar 3:1). */
+  --brand-hover: #3b82f6;
   --brand-soft: #1e2a3d;
   --brand-text: #a9c2ff;
   --signal-good: #10b981;
@@ -266,7 +267,7 @@
   --fiber: var(--brand-primary);
   --amber: #fbbf24;
   --on-amber: #1b1c19;
-  --on-fiber: #0a0a0a;
+  --on-fiber: #ffffff;
   --on-down: #0a0a0a;
   --chart-blue: #5b8def;
   --st-up: #34d399;
@@ -410,6 +411,14 @@
     outline: 2px solid var(--focus);
     outline-offset: 1px;
   }
+  /* Tab dan halaman aktif berlatar brand: cincin fokus brand di atasnya
+     tidak terlihat, jadi fokusnya memakai tinta (putih di tema gelap,
+     gelap di tema terang). Putaran 12 prototipe. */
+  [role="tab"][aria-selected="true"]:focus-visible,
+  [role="radio"][aria-checked="true"]:focus-visible,
+  [aria-current="page"]:focus-visible {
+    outline-color: var(--ink);
+  }
   /* Form control & scrollbar mengikuti token (§1.3 butir 4): tanpa ini,
      input/select/textarea dan scrollbar di dark mode tampil sebagai kotak
      putih mentah (nilai default browser). color-scheme sudah diatur di
@@ -424,6 +433,7 @@
   }
   input::placeholder, textarea::placeholder {
     color: var(--text-faint);
+    opacity: 1; /* placeholder tema gelap terbaca penuh, bukan pudar bawaan browser */
   }
   input:not([type="checkbox"]):not([type="radio"]):focus, select:focus, textarea:focus {
     border-color: var(--brand-primary);

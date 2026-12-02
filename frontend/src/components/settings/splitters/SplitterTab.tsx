@@ -41,7 +41,15 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
         loadingText="Memuat splitter ..."
         empty="Belum ada splitter."
         emptyAction={emptyAction}
-        columns={["Nama", { label: "External ID", className: "hidden xl:table-cell" }, "Tipe", { label: "Induk", className: "hidden xl:table-cell" }, { label: "Koordinat", className: "hidden lg:table-cell text-right" }, "Penggunaan", "Zone", { label: "Aksi", className: "text-right" }]}
+        columns={[
+          { label: "Nama", className: "w-[18%]" },
+          { label: "External ID", className: "hidden w-[14%] xl:table-cell" },
+          { label: "Tipe", className: "w-[10%]" },
+          { label: "Induk", className: "hidden w-[14%] xl:table-cell" },
+          { label: "Koordinat", className: "hidden w-[14%] text-right lg:table-cell" },
+          { label: "Penggunaan", className: "w-[18%]" }, { label: "Zone", className: "w-[12%]" },
+          { label: "Aksi", className: "w-[12%] text-right" },
+        ]}
         card={(s: Splitter) => (
           <MobileCard key={s.id}>
             <p className="truncate font-medium">{s.name}</p>

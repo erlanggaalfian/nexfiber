@@ -84,7 +84,7 @@ const LogCardView = memo(function LogCardView({ l, onOpen }: LogRowProps) {
       </div>
       <p className="mt-1.5 truncate text-xs text-muted">
         {l.username ?? "sistem"}{l.olt_name ? ` · ${l.olt_name}` : ""}
-        {l.onu_serial ? ` · ${l.onu_serial}` : ""}
+        {l.onu_serial ? <> · <span className="font-mono-num">{l.onu_serial}</span></> : ""}
       </p>
       <p className="mt-1 font-mono-num text-xs text-muted">
         {fmtDateTime(l.created_at)} · {fmtAgo(l.created_at)}

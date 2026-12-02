@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { MobileCard, TableCard } from "../crud";
-import { StatusBadge, fmtDateTime, nf } from "../data";
+import { StatusBadge, fmtDateTime, nf, ponLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { StatusBadge as OnuStatusBadge } from "../ui/StatusBadge";
 import { api, qs, type OltDetail as Detail, type OnuRow, type OltSettings, type Page } from "../../lib/api";
@@ -48,7 +48,7 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
             <p className="mt-1 truncate font-mono-num text-xs text-muted">{o.serial_number}</p>
             <div className="mt-2 flex items-center gap-2">
               <OnuStatusBadge status={o.status} reason={o.last_down_reason} withLabel />
-              <span className="ml-auto font-mono-num text-xs text-muted">{o.slot}/{o.port}:{o.onu_index ?? "—"}</span>
+              <span className="ml-auto font-mono-num text-xs text-muted">{ponLabel(o.slot, o.port, o.onu_index)}</span>
             </div>
           </MobileCard>
         )}
@@ -62,7 +62,7 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
               </Link>
               <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>
             </td>
-            <td className="font-mono-num">{o.slot}/{o.port}:{o.onu_index ?? "—"}</td>
+            <td className="font-mono-num">{ponLabel(o.slot, o.port, o.onu_index)}</td>
             <td><OnuStatusBadge status={o.status} reason={o.last_down_reason} withLabel /></td>
             <td className="text-right"><OpticalBadge dbm={o.rx_power_dbm} status={o.status} /></td>
           </tr>
@@ -116,11 +116,11 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
       <TabHead title="Detail OLT" />
       <section className="entrance rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
         <h3 className="mb-4 text-base font-semibold text-ink">Informasi OLT</h3>
-        <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-5 lg:grid-cols-4">
           <InfoItem label="Nama" value={d.name} />
           <InfoItem label="Model" value={`${d.vendor} ${d.model}`} />
           <InfoItem label="Status" value={<StatusBadge status={d.status} withLabel />} />
-          <InfoItem label="Uptime" value={fmtUptime(d.uptime_seconds)} mono />
+          <InfoItem label="Uptime" value={d.status !== "online" && d.uptime_seconds !== null ? `${fmtUptime(d.uptime_seconds)} (terakhir)` : fmtUptime(d.uptime_seconds)} mono />
           <InfoItem label="Alamat manajemen" value={d.host} mono />
           <InfoItem label="Lokasi" value={d.location ?? "—"} />
           <InfoItem label="Pemilik" value={d.owner_name} />
@@ -143,9 +143,9 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
             <Button size="sm" variant="fiber" onClick={() => setEditSettings(true)}>Ubah pengaturan</Button>
           </div>
           <div className="overflow-x-auto">
-            <table className="tbl">
+            <table className="tbl tbl--fixed">
               <thead>
-                <tr><th scope="col">Pengaturan</th><th scope="col">Nilai</th></tr>
+                <tr><th scope="col" className="w-[38%]">Pengaturan</th><th scope="col">Nilai</th></tr>
               </thead>
               <tbody>
                 {settings.map(([label, value]) => (

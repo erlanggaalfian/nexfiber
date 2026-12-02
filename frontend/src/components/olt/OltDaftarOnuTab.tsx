@@ -3,7 +3,7 @@ import { CaretDown } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { MobileCard, TableCard } from "../crud";
-import { statusAccent } from "../data";
+import { statusAccent, ponLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { StatusBadge } from "../ui/StatusBadge";
 import { Pagination } from "../ui/Pagination";
@@ -25,7 +25,7 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
       <div className="mt-2 flex items-center gap-2">
         <StatusBadge status={o.status} reason={o.last_down_reason} withLabel={false} />
         <OpticalBadge dbm={o.rx_power_dbm} status={o.status} className="text-xs text-muted" />
-        <span className="font-mono-num text-xs text-muted">{o.slot}/{o.port}:{o.onu_index ?? "—"}</span>
+        <span className="font-mono-num text-xs text-muted">{ponLabel(o.slot, o.port, o.onu_index)}</span>
         <button
           type="button"
           aria-expanded={open}
@@ -111,7 +111,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
               </Link>
               <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>
             </td>
-            <td className="font-mono-num">{o.slot}/{o.port}:{o.onu_index ?? "—"}</td>
+            <td className="font-mono-num">{ponLabel(o.slot, o.port, o.onu_index)}</td>
             <td><StatusBadge status={o.status} reason={o.last_down_reason} withLabel /></td>
             <td><OpticalBadge dbm={o.rx_power_dbm} status={o.status} /></td>
           </tr>

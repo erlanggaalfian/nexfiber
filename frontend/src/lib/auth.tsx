@@ -49,6 +49,20 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
   });
   const mismatch = confirm.length > 0 && newPw !== confirm;
   const canSave = oldPw.length > 0 && newPw.length >= 12 && newPw === confirm;
+  // Meter kekuatan password (prototipe putaran 13): 3 segmen dari panjang
+  // dan ragam karakter, petunjuk dinamis sisa karakter.
+  const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(newPw)).length;
+  const strength = newPw.length === 0 ? 0
+    : newPw.length >= 16 && classes >= 3 ? 3
+    : newPw.length >= 12 && classes >= 2 ? 2
+    : newPw.length >= 8 ? 1 : 0;
+  const strengthLabel = ["", "Cukup", "Kuat", "Sangat kuat"][strength];
+  const strengthTone = ["", "bg-warn", "bg-brand", "bg-up"][strength];
+  const strengthHint = newPw.length < 12
+    ? `Minimal 12 karakter${newPw.length > 0 ? `, kurang ${12 - newPw.length} lagi` : ""}. Gunakan campuran huruf, angka, dan simbol.`
+    : newPw === confirm && confirm.length > 0
+      ? "Password baru sama dan memenuhi syarat."
+      : "Panjang memenuhi syarat. Ulangi password yang sama di bawah.";
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (newPw.length < 12) return setError("Password baru minimal 12 karakter");
@@ -67,7 +81,17 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
     <>
       <PwField label="Password saat ini" value={oldPw} onChange={setOldPw} autoComplete="current-password" />
       <PwField label="Password baru" value={newPw} onChange={setNewPw} autoComplete="new-password"
-               hint="Minimal 12 karakter. Gunakan campuran huruf, angka, dan simbol." />
+               hint={strengthHint} />
+      {newPw.length > 0 && (
+        <div className="-mt-1 mb-3" aria-hidden>
+          <div className="flex gap-1">
+            {[1, 2, 3].map((i) => (
+              <span key={i} className={`h-1.5 flex-1 rounded-full ${i <= strength ? strengthTone : "bg-subtle"}`} />
+            ))}
+          </div>
+          <p className="mt-1 text-xs text-muted">Kekuatan: {strengthLabel || "Lemah"}</p>
+        </div>
+      )}
       <PwField label="Ulangi password baru" value={confirm} onChange={setConfirm} autoComplete="new-password"
                hint={mismatch ? "Password baru belum sama." : "Ketik ulang password baru yang sama."} />
       {error && <p className="mb-3 text-down" role="alert">{error}</p>}

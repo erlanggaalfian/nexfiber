@@ -15,7 +15,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import {
   Confirm, FilterChip, MobileCard, MultiFilter, TableCard, filterInput, input,
 } from "../components/crud";
-import { PageTitle, RX_BUCKETS, nf, statusAccent } from "../components/data";
+import { PageTitle, RX_BUCKETS, nf, ponLabel, statusAccent } from "../components/data";
 import { OpticalBadge } from "../components/ui/OpticalBadge";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { Button } from "../components/ui/button";
@@ -100,7 +100,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
      logo status sudah cukup menunjukkan keadaan (perintah pemilik
      2026-12-01), sebab lengkap tetap di halaman detail. */
   const showReason = o.status !== "online" && o.last_down_reason && o.last_down_reason !== o.status;
-  const pon = `${o.slot}/${o.port}${o.onu_index === null ? "" : `:${o.onu_index}`}`;
+  const pon = ponLabel(o.slot, o.port, o.onu_index);
   return (
     /* Bantalan kartu 20px dari MobileCard (p-5). Jarak antar kartu 16px:
        tray TableCard memberi gap 10px, ditambah mb 6px di sini (kartu
@@ -236,8 +236,8 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
       </td>
       <td className="font-mono-num text-left text-muted">
         <span className="block max-w-44 break-words"
-              title={`${o.olt_name} · ${o.slot}/${o.port}${o.onu_index === null ? "" : `:${o.onu_index}`}`}>
-          {o.olt_name} · {o.slot}/{o.port}{o.onu_index === null ? "" : `:${o.onu_index}`}
+              title={`${o.olt_name} · ${ponLabel(o.slot, o.port, o.onu_index)}`}>
+          {o.olt_name} · {ponLabel(o.slot, o.port, o.onu_index)}
         </span>
       </td>
       <td className="text-right font-mono-num">{o.vlan_number ?? "—"}</td>

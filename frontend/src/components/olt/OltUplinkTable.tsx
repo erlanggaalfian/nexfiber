@@ -1,5 +1,4 @@
 import { MobileCard, TableCard } from "../crud";
-import { StatusBadge } from "../data";
 import { Button } from "../ui/button";
 import type { OltInterface } from "../../lib/api";
 
@@ -9,6 +8,19 @@ export type UplinkQuery = {
   data?: OltInterface[]; refetch: () => void;
 };
 
+/** Chip status tautan uplink: port hidup "Aktif", mati "Down" (prototipe
+ *  putaran 12; label Online/Offline milik status ONU tidak dipakai di sini). */
+function LinkChip({ up }: { up: boolean }) {
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${
+      up ? "border-up/20 bg-up/10 text-up" : "border-down/20 bg-down/10 text-down"
+    }`}>
+      <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${up ? "bg-up" : "bg-down"}`} />
+      {up ? "Aktif" : "Down"}
+    </span>
+  );
+}
+
 /** Tabel port uplink (tab Interfaces Detail OLT). Dibaca live dari OLT,
  *  jadi query-nya dilempar dari tab, bukan dibuat di sini. */
 export function OltUplinkTable({ query, onEdit }: {
@@ -17,25 +29,39 @@ export function OltUplinkTable({ query, onEdit }: {
   return (
     <TableCard
       query={query}
-      /* "Media" dilebur ke kolom Port dan "Duplex" ke kolom Speed (Tahap 3):
-         pasangan vertikal dalam satu sel, tanpa menghilangkan data. */
-      columns={["Port", "Deskripsi", { label: "PVID", className: "text-right" }, "Mode dan VLAN", { label: "MTU", className: "text-right" }, "Auto nego", { label: "Speed", className: "text-right" }, "Admin", "Link", { label: "Aksi", className: "text-right" }]}
+      /* Media dan Admin dilebur ke subteks sel Port, Duplex ke Speed
+         (prototipe putaran 12): kolom Aksi muat utuh, lebar kolom tetap. */
+      columns={[
+        { label: "Port", className: "w-[16%]" },
+        { label: "Deskripsi", className: "w-[20%]" },
+        { label: "PVID", className: "w-[8%] text-right" },
+        { label: "Mode dan VLAN", className: "w-[16%]" },
+        { label: "MTU", className: "w-[8%] text-right" },
+        { label: "Auto nego", className: "w-[10%]" },
+        { label: "Speed", className: "w-[10%] text-right" },
+        { label: "Link", className: "w-[10%]" },
+        { label: "Aksi", className: "w-[8%] text-right" },
+      ]}
       card={(p) => (
         <MobileCard key={p.name}>
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono-num font-medium">{p.name}</span>
-            <StatusBadge status={p.link === "up" ? "online" : "offline"} withLabel />
+            <LinkChip up={p.link === "up"} />
           </div>
-          <div className="mt-1 grid grid-cols-2 gap-2 text-xs">
-            <p><span className="text-muted">Media</span><br /><span className="font-mono-num">{p.media ?? "—"}</span></p>
-            <p><span className="text-muted">PVID</span><br /><span className="font-mono-num">{p.pvid ?? "—"}</span></p>
-            <p><span className="text-muted">Speed</span><br /><span className="font-mono-num">{p.speed ?? "—"}</span></p>
-            <p><span className="text-muted">Duplex</span><br /><span className="font-mono-num">{p.duplex ?? "—"}</span></p>
-            <p><span className="text-muted">Admin</span><br />{p.admin_status ?? "—"}</p>
-            <p><span className="text-muted">Auto nego</span><br />{p.auto_nego ?? "—"}</p>
-            <p><span className="text-muted">Deskripsi</span><br />{p.description ?? "—"}</p>
-            <p><span className="text-muted">Mode</span><br />{p.mode ?? "—"}{p.tagged_vlans ? ` · tag ${p.tagged_vlans}` : ""}</p>
-          </div>
+          {p.link !== "up" ? (
+            <p className="mt-2 text-sm text-muted">Port down, belum ada tautan. Kecepatan dan duplex tidak terbaca.</p>
+          ) : (
+            <div className="mt-1 grid grid-cols-2 gap-2 text-xs">
+              <p><span className="text-muted">Media</span><br /><span className="font-mono-num">{p.media ?? "—"}</span></p>
+              <p><span className="text-muted">PVID</span><br /><span className="font-mono-num">{p.pvid ?? "—"}</span></p>
+              <p><span className="text-muted">Speed</span><br /><span className="font-mono-num">{p.speed ?? "—"}</span></p>
+              <p><span className="text-muted">Duplex</span><br /><span className="font-mono-num">{p.duplex ?? "—"}</span></p>
+              <p><span className="text-muted">Admin</span><br />{p.admin_status ?? "—"}</p>
+              <p><span className="text-muted">Auto nego</span><br />{p.auto_nego ?? "—"}</p>
+              <p><span className="text-muted">Deskripsi</span><br />{p.description ?? "—"}</p>
+              <p><span className="text-muted">Mode</span><br />{p.mode ?? "—"}{p.tagged_vlans ? ` · tag ${p.tagged_vlans}` : ""}</p>
+            </div>
+          )}
           <Button size="sm" variant="quiet" className="mt-2" onClick={() => onEdit(p)}>Edit</Button>
         </MobileCard>
       )}
@@ -43,11 +69,13 @@ export function OltUplinkTable({ query, onEdit }: {
       loadingText="Membaca port uplink dari OLT ..."
       row={(p) => (
         <tr key={p.name}>
-          {/* Port + media berpasangan (dokumen §5.3, Tahap 3): nama port
-              mono-num semibold di atas, media mono-num muted di bawah. */}
+          {/* Port + media + admin berpasangan: nama port mono-num semibold
+              di atas, media dan admin mono-num muted di bawah. */}
           <td>
             <span className="block font-mono-num text-sm font-semibold">{p.name}</span>
-            <span className="block font-mono-num text-xs text-muted">{p.media ?? "—"}</span>
+            <span className="block font-mono-num text-xs text-muted">
+              {p.media ?? "—"}{p.admin_status ? ` · Admin ${p.admin_status}` : ""}
+            </span>
           </td>
           <td className="max-w-56 truncate">{p.description ?? "—"}</td>
           <td className="font-mono-num text-right">{p.pvid ?? "—"}</td>
@@ -63,10 +91,7 @@ export function OltUplinkTable({ query, onEdit }: {
             <span className="block font-mono-num">{p.speed ?? "—"}</span>
             <span className="block font-mono-num text-xs text-muted">{p.duplex ?? "—"}</span>
           </td>
-          <td>{p.admin_status ?? "—"}</td>
-          <td>
-            <StatusBadge status={p.link === "up" ? "online" : "offline"} withLabel />
-          </td>
+          <td><LinkChip up={p.link === "up"} /></td>
           <td className="text-right">
             <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Edit</Button>
           </td>

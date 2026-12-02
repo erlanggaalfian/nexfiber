@@ -307,6 +307,12 @@ export function OnuDetail() {
   const fetchIp = () => {
     const id = onu.data?.id;
     if (!id) return;
+    // ONU tidak online atau OLT tidak terjangkau: membaca IP ke perangkat
+    // hanya akan gagal dan menimpa IP terakhir dengan kekosongan. IP yang
+    // tampil tetap bacaan terakhir dari cache (prototipe putaran 15).
+    const cur = onu.data;
+    if (!cur || cur.status !== "online" || cur.admin_state === "disabled"
+        || (cur.olt_status ?? "online") !== "online") return;
     api<{ ip_address: string | null; wan_ip_address: string | null }>(
       `/api/onus/${id}/refresh-ip`, { method: "POST" })
       .then((r) => {
@@ -500,11 +506,24 @@ export function OnuDetail() {
             <span className="font-mono-num text-xs text-fiber">auto-refresh {LIVE_MS / 1000}s</span>
           )}
           <Button size="sm" variant="secondary" disabled={onu.isFetching} className="max-md:grow"
-                  onClick={() => { onu.refetch(); fetchIp(); }}>
+                  onClick={() => {
+                    onu.refetch(); fetchIp();
+                    if (d.status !== "online" || d.admin_state === "disabled") {
+                      setNote(`ONU belum online, data yang tampil adalah data terakhir ${d.last_seen_at ? new Date(d.last_seen_at).toLocaleString("id-ID") : ""}.`);
+                    }
+                  }}>
             {onu.isFetching ? "Memuat ..." : "Muat ulang dari OLT"}
           </Button>
         </div>
       </div>
+
+      {(d.olt_status ?? "online") !== "online" && (
+        <p className="rounded-xl border border-down/30 bg-down/10 px-4 py-3 text-sm text-down" role="alert">
+          OLT {d.olt_name} tidak terjangkau. Data di bawah adalah data terakhir sinkron{" "}
+          {d.olt_last_sync_at ? new Date(d.olt_last_sync_at).toLocaleString("id-ID") : "belum pernah"};{" "}
+          <Link className="font-medium underline" to={`/olt/${d.olt_id}`}>buka Detail OLT untuk sinkron</Link>.
+        </p>
+      )}
 
       <OnuHeaderCard d={d} specs={specs} />
 
@@ -517,6 +536,7 @@ export function OnuDetail() {
       </div>
 
       <OnuDiagnosticsPanel
+        d={d}
         live={live} onToggleLive={() => { setLive(!live); setLivePaused(false); }}
         livePaused={livePaused} onTogglePause={() => setLivePaused(!livePaused)}
         diagView={diagView} diagRunView={diagRunView} diagJobId={diagJobId}

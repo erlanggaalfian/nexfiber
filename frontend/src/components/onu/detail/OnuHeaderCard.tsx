@@ -18,7 +18,7 @@ import type { OnuType } from "../../../lib/api";
 import type { OnuModalState } from "../modals/OnuActionModals";
 import { OnuHardwareRearPanel } from "./OnuHardwareCard";
 import {
-  Block, DASH, dash, DRow, fmtDistance, fromMasterOrDescription, orDash, orNone,
+  Block, DASH, downCauseLabel, DRow, fmtDistance, fromMasterOrDescription, onuOnline, orDash, orNone,
   stateTone, TRow,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
@@ -106,6 +106,13 @@ export function OnuHeaderCard(
               className="flex w-full flex-wrap items-center gap-x-2.5 gap-y-2 text-left">
         <span className="text-lg font-semibold text-ink">Perangkat</span>
         <StatusBadge status={statusKey} reason={d.last_down_reason} withLabel />
+        {/* ONU tidak online: terakhir terlihat dan sebabnya tampil di kepala
+            kartu, bukan hanya di telemetri (prototipe putaran 16-17). */}
+        {!onuOnline(d) && (
+          <span className="rounded-full border border-subtle bg-sunken px-2 py-0.5 text-xs font-medium text-secondary">
+            Terakhir terlihat {fmtDateTime(d.last_seen_at)} · {downCauseLabel(d)}
+          </span>
+        )}
         <span className="min-w-0 text-xs text-faint">{summary}</span>
         <CaretDown size={16} aria-hidden
                    className={`ml-auto shrink-0 text-muted transition-transform duration-150 ${open ? "rotate-180" : ""}`} />
@@ -135,7 +142,7 @@ export function OnuHeaderCard(
                 {d.last_seen_at ? <span className="font-mono-num">{fmtDateTime(d.last_seen_at)}</span> : DASH}
               </TRow>
               <TRow label="Terakhir down">
-                {d.last_down_at ? `${dash(d.last_down_reason)} · ${fmtDateTime(d.last_down_at)}` : DASH}
+                {d.last_down_at ? `${downCauseLabel(d)} · ${fmtDateTime(d.last_down_at)}` : DASH}
               </TRow>
             </div>
           </div>

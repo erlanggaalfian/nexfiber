@@ -236,7 +236,12 @@ export function SpeedProfile() {
         loadingText="Memuat speed profile ..."
         empty={`Belum ada speed profile ${direction === "download" ? "download" : "upload"}.`}
         emptyAction={addButton ?? undefined}
-        columns={["Nama", { label: "Speed", className: "text-right" }, "OLT", { label: "VLAN", className: "text-right" }, { label: "ONU", className: "text-right" }, { label: "Status", className: "text-center" }, { label: "Aksi", className: "text-right" }]}
+        columns={[
+          { label: "Nama", className: "w-[24%]" }, { label: "Speed", className: "w-[14%] text-right" },
+          { label: "OLT", className: "w-[16%]" }, { label: "VLAN", className: "w-[10%] text-right" },
+          { label: "ONU", className: "w-[10%] text-right" }, { label: "Status", className: "w-[12%] text-center" },
+          { label: "Aksi", className: "w-[14%] text-right" },
+        ]}
         card={(p: SpeedProfileRow) => (
           <MobileCard key={p.id}>
             <div className="flex items-center justify-between gap-2">

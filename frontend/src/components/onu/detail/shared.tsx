@@ -270,15 +270,47 @@ export function LastLogPopover(
   );
 }
 
-export function ConfigureLink({ label, onClick }: { label: string; onClick: () => void }) {
+export function ConfigureLink({ label, onClick, disabled = false }: { label: string; onClick: () => void; disabled?: boolean }) {
   // Ambang lg, bukan md: navigasi bawah sentuh berlaku sampai 1024px,
   // jadi target "Atur" harus tetap 44px di 768–1023px.
   return (
-    <button type="button" onClick={onClick} aria-label={label} title={label}
-            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 px-2 text-fiber hover:underline lg:min-h-0 lg:min-w-0 lg:px-0">
+    <button type="button" onClick={onClick} disabled={disabled} aria-label={label} title={label}
+            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 px-2 text-fiber hover:underline disabled:cursor-not-allowed disabled:text-faint disabled:no-underline lg:min-h-0 lg:min-w-0 lg:px-0">
       <PlusCircle size={13} aria-hidden />
       Atur
     </button>
+  );
+}
+
+/** ONU benar-benar online (status perangkat online dan tidak dinonaktifkan
+ *  admin): satu penentu untuk kejujuran Detail ONU (LIVE, tautan IP,
+ *  penanda terakhir terlihat). */
+export const onuOnline = (d: { status: string; admin_state: string }) =>
+  d.status === "online" && d.admin_state !== "disabled";
+
+/** OLT pemilik ONU tidak terjangkau: aksi perangkat tidak dapat dijalankan. */
+export const oltUnreachable = (d: { olt_status?: string }) =>
+  (d.olt_status ?? "online") !== "online";
+
+/** Sebab putus terakhir dalam bahasa operator; sebab kosong dari perangkat
+ *  berarti ONU berhenti merespons (prototipe putaran 17). */
+export function downCauseLabel(d: { status: string; last_down_reason: string | null }): string {
+  const r = (d.last_down_reason ?? "").trim();
+  if (r) return r;
+  if (d.status === "los") return "Kabel fiber putus (LOS)";
+  if (d.status === "dying_gasp" || d.status === "power_off") return "PowerDown";
+  if (d.status === "unknown") return "Belum diketahui";
+  return "Tidak merespons";
+}
+
+/** Chip IP tanpa tautan untuk ONU tidak online: IP lama ditandai terakhir,
+ *  bukan tautan hidup ke web ONU yang sedang mati. */
+export function IpStatic({ ip }: { ip: string }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-sm border border-subtle bg-sunken px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-muted"
+          title="IP terakhir terbaca, ONU sedang tidak online">
+      {ip} <span className="font-sans font-medium">(terakhir)</span>
+    </span>
   );
 }
 

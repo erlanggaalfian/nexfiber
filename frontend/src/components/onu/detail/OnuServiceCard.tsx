@@ -9,7 +9,7 @@
 import type { OnuModalState } from "../modals/OnuActionModals";
 import { cleanProfileName } from "../../../lib/profileName";
 import {
-  Block, ConfigureLink, DASH, dash, DRow, IpLink, MGMT_MODE_LABEL, onuLabel,
+  Block, ConfigureLink, DASH, dash, DRow, IpLink, IpStatic, MGMT_MODE_LABEL, onuLabel, onuOnline,
   PppoePassword, Section, serviceVlans, wanLabel,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
@@ -35,6 +35,10 @@ export function OnuServiceCard(
   const isPppoe = (d.wan_mode ?? "").toLowerCase() === "pppoe";
   /** `webpage` = konfigurasi dilakukan di halaman web ONU, tidak ada IP WAN yang dibaca OLT. */
   const wanHasIp = wanMode !== null && (d.wan_mode ?? "").toLowerCase() !== "webpage";
+  /** ONU tidak online: IP yang tampil adalah bacaan terakhir, chip-nya
+   *  tanpa tautan dan ditandai (terakhir) — tautan hidup ke web ONU yang
+   *  mati menyesatkan (prototipe putaran 15). */
+  const online = onuOnline(d);
   /** Mgmt IP hanya punya mode Static/DHCP di acuan; nilai lain tampil apa adanya. */
   const mgmtMode = d.mgmt_ip_mode === null || d.mgmt_ip_mode === ""
     ? null
@@ -67,9 +71,9 @@ export function OnuServiceCard(
                 )}
                 {/* IP live tetap ditampilkan meski mode null: IP yang berhasil dibaca
                     tidak boleh disembunyikan hanya karena modenya tidak dilaporkan. */}
-                {ipLive && (
-                  <IpLink ip={ipLive} title={`Buka Web GUI ONU (${ipLive})`} />
-                )}
+                {ipLive && (online
+                  ? <IpLink ip={ipLive} title={`Buka Web GUI ONU (${ipLive})`} />
+                  : <IpStatic ip={ipLive} />)}
               </>
             } onEdit={isManager ? () => onAction({ kind: "mgmt-ip" }) : undefined} />
             {/* Nexfiber belum punya profil ACS/TR-069 internal (DECISIONS.md), jadi nilainya
@@ -114,9 +118,9 @@ export function OnuServiceCard(
               wanMode === null ? DASH : (
                 <>
                   <span>{wanMode}</span>
-                  {wanHasIp && wanIpLive && (
-                    <IpLink ip={wanIpLive} title="Buka IP WAN modem di tab baru" />
-                  )}
+                  {wanHasIp && wanIpLive && (online
+                    ? <IpLink ip={wanIpLive} title="Buka IP WAN modem di tab baru" />
+                    : <IpStatic ip={wanIpLive} />)}
                 </>
               )
             } onEdit={() => onAction({ kind: "onu-mode" })} />

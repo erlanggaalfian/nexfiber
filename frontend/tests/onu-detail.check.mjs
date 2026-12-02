@@ -302,9 +302,11 @@ check("field yang dibuang pemilik tidak pernah dirender", () => {
   assert.ok(page.includes("href={`http://${ip}`}"), "IP harus jadi tautan lewat IpLink");
   // 4 kemunculan ipLive: definisi + 3 di baris Mgmt IP (penjaga, prop, judul tautan).
   // Baris Setup WAN memakai `wanIpLive` (lihat tes khusus di bawah).
-  // 8 = definisi + 3 di baris Mgmt IP + 2 plumbing prop di OnuServiceCard
-  // (destructure + tipe) + 2 di komposisi halaman (`ipLive={ipLive}`).
-  assert.equal((render.match(/ipLive/g) ?? []).length, 8, "ipLive dipakai di luar Mgmt IP");
+  // 9 = definisi + 4 di baris Mgmt IP (penjaga, prop IpLink, judul tautan,
+  // prop IpStatic untuk ONU tidak online) + 2 plumbing prop di
+  // OnuServiceCard (destructure + tipe) + 2 di komposisi halaman
+  // (`ipLive={ipLive}`).
+  assert.equal((render.match(/ipLive/g) ?? []).length, 9, "ipLive dipakai di luar Mgmt IP");
   // d.ip_address muncul 1x: fallback definisi ipLive. Guard useEffect memakai
   // `onu.data?.ip_address` (bukan `d.ip_address`) supaya sumber tampilan tetap lewat ipLive.
   assert.equal((render.match(/d\.ip_address/g) ?? []).length, 1, "sumber IP harus lewat ipLive");
@@ -326,9 +328,11 @@ check("chip IP terpisah: Setup WAN pakai wanIpLive, Mgmt IP tetap ipLive", () =>
   // Satu POST refresh mengisi dua kolom: guard memicu bila SALAH SATU masih kosong.
   assert.ok(page.includes("!onu.data?.ip_address || !onu.data?.wan_ip_address"),
             "guard refresh hanya salah satu kolom");
-  // 8 = definisi + komentar + 2 di baris Setup WAN + 2 plumbing prop di
-  // OnuServiceCard (destructure + tipe) + 2 di komposisi (`wanIpLive={wanIpLive}`).
-  assert.equal((render.match(/wanIpLive/g) ?? []).length, 8,
+  // 9 = definisi + komentar + 3 di baris Setup WAN (penjaga, prop IpLink,
+  // prop IpStatic untuk ONU tidak online) + 2 plumbing prop di
+  // OnuServiceCard (destructure + tipe) + 2 di komposisi
+  // (`wanIpLive={wanIpLive}`).
+  assert.equal((render.match(/wanIpLive/g) ?? []).length, 9,
                "wanIpLive hanya definisi + komentar + baris Setup WAN");
   assert.equal((render.match(/d\.wan_ip_address/g) ?? []).length, 1,
                "sumber IP WAN harus lewat wanIpLive");

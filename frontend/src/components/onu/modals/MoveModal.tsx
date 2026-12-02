@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type PonPort } from "../../../lib/api";
 import { Button } from "../../ui/button";
+import { ponLabel } from "../../data";
 import { ModalShell, Row, Select } from "./ModalShell";
 
 export function MoveModal(
@@ -43,7 +44,7 @@ export function MoveModal(
         <Select value={target} onChange={setTarget} placeholder="Pilih PON ..." label="PON tujuan" autoFocus mono>
           {ports.map((p) => (
             <option key={p.id} value={`${p.slot}/${p.port}`}>
-              {p.slot}/{p.port} ({p.onu_count}/{p.capacity} ONU)
+              {ponLabel(p.slot, p.port)} ({p.onu_count}/{p.capacity} ONU)
             </option>
           ))}
         </Select>

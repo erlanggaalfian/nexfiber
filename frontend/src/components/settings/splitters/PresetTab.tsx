@@ -37,7 +37,12 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
         loadingText="Memuat preset ..."
         empty="Belum ada preset."
         emptyAction={emptyAction}
-        columns={["Nama", "Tipe ONU", { label: "VLAN", className: "text-right" }, "Download", "Upload", { label: "Mode", className: "hidden lg:table-cell" }, { label: "Aksi", className: "text-right" }]}
+        columns={[
+          { label: "Nama", className: "w-[20%]" }, { label: "Tipe ONU", className: "w-[18%]" },
+          { label: "VLAN", className: "w-[10%] text-right" }, { label: "Download", className: "w-[14%]" },
+          { label: "Upload", className: "w-[14%]" }, { label: "Mode", className: "hidden w-[12%] lg:table-cell" },
+          { label: "Aksi", className: "w-[12%] text-right" },
+        ]}
         card={(p) => (
           <MobileCard key={p.id}>
             <p className="truncate font-medium">{p.name}</p>

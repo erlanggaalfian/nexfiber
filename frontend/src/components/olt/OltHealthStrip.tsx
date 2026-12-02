@@ -1,4 +1,4 @@
-import { nf } from "../data";
+import { nf, ponLabel } from "../data";
 import type { OltDetail as Detail } from "../../lib/api";
 
 /** Health Strip Detail OLT (AUDIT §5 Tahap 3, UX-04): ringkasan anomali di atas
@@ -76,7 +76,7 @@ function collectItems(d: Detail): Item[] {
   for (const it of [cpu, ram]) if (it) (it.severity === "down" ? down : warn).push(it);
   const ponDown = d.pon_ports.filter((p) => p.oper_state !== "up");
   if (ponDown.length > 0) {
-    const names = ponDown.slice(0, 3).map((p) => `${p.slot}/${p.port}`);
+    const names = ponDown.slice(0, 3).map((p) => ponLabel(p.slot, p.port));
     down.push({
       severity: "down",
       title: `${nf.format(ponDown.length)} port PON down`,

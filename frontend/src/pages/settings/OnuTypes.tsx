@@ -160,7 +160,13 @@ export function OnuTypes() {
         loadingText="Memuat tipe ONU ..."
         empty="Belum ada tipe ONU."
         emptyAction={addButton ?? undefined}
-        columns={["PON type", "ONU type", { label: "ONU", className: "text-right" }, { label: "Ethernet", className: "text-right" }, { label: "WiFi", className: "text-right" }, { label: "VoIP", className: "text-right" }, { label: "CATV", className: "text-center" }, "Capability", { label: "Status", className: "text-center" }, { label: "Aksi", className: "text-right" }]}
+        columns={[
+          { label: "PON type", className: "w-[12%]" }, { label: "ONU type", className: "w-[20%]" },
+          { label: "ONU", className: "w-[8%] text-right" }, { label: "Ethernet", className: "w-[10%] text-right" },
+          { label: "WiFi", className: "w-[8%] text-right" }, { label: "VoIP", className: "w-[8%] text-right" },
+          { label: "CATV", className: "w-[8%] text-center" }, { label: "Capability", className: "w-[14%]" },
+          { label: "Status", className: "w-[10%] text-center" }, { label: "Aksi", className: "w-[10%] text-right" },
+        ]}
         card={(t: OnuType) => (
           <MobileCard key={t.id}>
             <div className="flex items-center justify-between gap-2">

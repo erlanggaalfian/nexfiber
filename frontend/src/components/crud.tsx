@@ -204,7 +204,9 @@ export function TableCard<T>({ query, columns, empty, emptyAction, row, card, lo
             <div className="flex flex-col gap-2.5 p-2.5 md:hidden">{shownRows.map(card)}</div>
           )}
           <div className={`overflow-x-auto ${card ? "hidden md:block" : ""}`}>
-            <table className="tbl">
+            {/* Kolom berlebar persen (w-[..%]) memakai layout tetap supaya
+                tabel renggang tidak menyebar (prototipe putaran 12). */}
+            <table className={`tbl ${columns.some((c) => typeof c !== "string" && /w-\[/.test(c.className ?? "")) ? "tbl--fixed" : ""}`}>
               {/* Bahasa kartu 2026-10-29 (DESIGN §8): section di atas adalah
                *  SATU kartu lembut (audit §3.1 2026-11-30: w-full rounded-xl
                *  12px + border-subtle + bg-surface + shadow-sm, wrapper
@@ -262,9 +264,9 @@ export function TableCard<T>({ query, columns, empty, emptyAction, row, card, lo
 export function UsageBar({ used, capacity }: { used: number; capacity: number | null }) {
   const pct = capacity ? Math.min(used / capacity, 1) * 100 : 0;
   return (
-    <span className="inline-flex items-center gap-2 font-mono-num">
-      <Bar pct={pct} tone={pct >= 100 ? "bg-down" : "bg-fiber"} className="w-12" />
-      {used}/{capacity ?? "—"}
+    <span className="flex w-full min-w-28 items-center gap-2 font-mono-num">
+      <Bar pct={pct} tone={pct >= 100 ? "bg-down" : pct >= 90 ? "bg-warn" : "bg-fiber"} className="min-w-12 flex-1" />
+      <span className="shrink-0">{used}/{capacity ?? "—"}</span>
     </span>
   );
 }

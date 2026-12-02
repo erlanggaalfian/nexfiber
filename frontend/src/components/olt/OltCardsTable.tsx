@@ -4,6 +4,33 @@ import { SectionHead } from "../ui/KpiCard";
 import type { OltCard } from "../../lib/api";
 import { pct } from "./oltFormat";
 
+/** Label fungsi kartu dari tipe perangkat (prototipe putaran 12): tipe
+ *  ZTE yang dikenal dipetakan, sisanya ditebak dari kata kunci nama tipe
+ *  dan jatuh ke tipe apa adanya bila tidak dikenal. */
+function cardFunction(c: OltCard): string | null {
+  const t = (c.real_type ?? c.cfg_type ?? "").toUpperCase();
+  if (!t) return null;
+  if (t.startsWith("PRWH") || t.includes("POWER") || t.includes("PWR")) return "Kartu daya";
+  if (t.startsWith("GTGO") || t.startsWith("GTGH") || t.includes("GPON") || t.includes("PON")) return "Kartu layanan GPON";
+  if (t.startsWith("SCXN") || t.includes("CONTROL") || t.includes("MAIN") || t.includes("CTRL")) return "Kartu kontrol";
+  if (t.startsWith("HUVQ") || t.includes("UPLINK") || t.includes("GEI") || t.includes("XGEI")) return "Kartu uplink";
+  return null;
+}
+
+const isStandby = (c: OltCard) => (c.status ?? "").toLowerCase().includes("standby");
+const isOffline = (c: OltCard) => (c.status ?? "").toLowerCase().includes("offline");
+
+function StatusCell({ c }: { c: OltCard }) {
+  if (isStandby(c)) {
+    return (
+      <span className="inline-flex items-center rounded-full border border-subtle bg-subtle px-2 py-0.5 text-xs font-medium text-muted">
+        Cadangan
+      </span>
+    );
+  }
+  return <>{c.status ?? "—"}</>;
+}
+
 /** Tabel kartu/board OLT (tab Konfigurasi Detail OLT). Data sudah ada di
  *  detail OLT, jadi query-nya objek statis — bukan panggilan API sendiri. */
 export function OltCardsTable({ cards }: { cards: OltCard[] }) {
@@ -19,16 +46,27 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
       </div>
       <TableCard
         query={query}
-          /* "Tipe" dilebur ke kolom Slot (Tahap 3): slot di atas, tipe di
-             bawah dalam sel yang sama. */
-          columns={["Slot", { label: "Port", className: "text-right" }, { label: "HW", className: "hidden lg:table-cell" }, { label: "SW", className: "hidden lg:table-cell" }, { label: "CPU", className: "text-right" }, { label: "RAM", className: "text-right" }, "Status"]}
+          /* "Tipe" dilebur ke kolom Slot (Tahap 3): slot di atas, tipe dan
+             label fungsinya di bawah dalam sel yang sama. Lebar kolom tetap
+             supaya tabel tidak renggang (prototipe putaran 12). */
+          columns={[
+            { label: "Slot", className: "w-[22%]" },
+            { label: "Port", className: "w-[10%] text-right" },
+            { label: "HW", className: "hidden w-[16%] lg:table-cell" },
+            { label: "SW", className: "hidden w-[14%] lg:table-cell" },
+            { label: "CPU", className: "w-[12%] text-right" },
+            { label: "RAM", className: "w-[12%] text-right" },
+            { label: "Status", className: "w-[14%]" },
+          ]}
           card={(c) => (
-            <MobileCard key={c.slot}>
+            <MobileCard key={c.slot} className={isOffline(c) ? "opacity-60" : undefined}>
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono-num font-medium">Slot {c.slot}</span>
-                <span className="text-xs text-muted">{c.status ?? "—"}</span>
+                <span className="text-xs text-muted"><StatusCell c={c} /></span>
               </div>
-              <p className="mt-1 truncate text-xs text-muted">{c.real_type ?? c.cfg_type ?? "—"}</p>
+              <p className="mt-1 truncate text-xs text-muted">
+                {c.real_type ?? c.cfg_type ?? "—"}{cardFunction(c) ? ` · ${cardFunction(c)}` : ""}
+              </p>
               <p className="mt-1 font-mono-num text-xs text-muted">
                 Port {c.port_count ?? "—"} · CPU {pct(c.cpu_pct)} · RAM {pct(c.ram_pct)}
               </p>
@@ -37,19 +75,21 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
           empty="Data kartu belum tersinkron."
           loadingText="Memuat kartu ..."
           row={(c) => (
-            <tr key={c.slot}>
+            <tr key={c.slot} className={isOffline(c) ? "opacity-60" : undefined}>
               {/* Slot + tipe berpasangan (dokumen §5.3, Tahap 3): slot
-                  mono-num semibold di atas, tipe kartu muted di bawah. */}
+                  mono-num semibold di atas, tipe dan fungsi muted di bawah. */}
               <td>
                 <span className="block font-mono-num text-sm font-semibold">{c.slot}</span>
-                <span className="block text-xs text-muted">{c.real_type ?? c.cfg_type ?? "—"}</span>
+                <span className="block text-xs text-muted">
+                  {c.real_type ?? c.cfg_type ?? "—"}{cardFunction(c) ? ` · ${cardFunction(c)}` : ""}
+                </span>
               </td>
               <td className="font-mono-num text-right">{c.port_count ?? "—"}</td>
               <td className="hidden font-mono-num lg:table-cell">{c.hardware_version ?? "—"}</td>
               <td className="hidden font-mono-num lg:table-cell">{c.software_version ?? "—"}</td>
               <td className="font-mono-num text-right">{pct(c.cpu_pct)}</td>
               <td className="font-mono-num text-right">{pct(c.ram_pct)}</td>
-              <td>{c.status ?? "—"}</td>
+              <td><StatusCell c={c} /></td>
             </tr>
           )}
       />
