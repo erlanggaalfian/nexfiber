@@ -23,9 +23,12 @@ import type { DetailWithVlans } from "./shared";
 /** Satu kartu sinyal Rx (mock `.so-meter` versi baru): nama arah + badge bucket di atas,
  *  nilai mono besar di bawah. Lebar mengikuti grid dua kolom induknya. Bucket & warna
  *  tetap dari RX_BUCKETS bersama (tidak pernah dihitung ulang di halaman ini). */
-function RxBox({ title, value }: { title: string; value: number | null }) {
+function RxBox({ title, value, status }: { title: string; value: number | null; status: string }) {
   const b = rxBucket(value);
   const meta = b ? RX_BUCKETS[b] : null;
+  // Tanpa bacaan: LOS hanya untuk serat putus (status los); ONU mati lain
+  // tampil "-" (keputusan pemilik 2026-12-02), bukan angka karangan.
+  const noReading = value === null ? (status === "los" ? "LOS" : "-") : null;
   // Nilai kritis ditonjolkan merah kuat supaya terbaca sekilas.
   const strong = b === "critical";
   const tone = b === "good" ? "text-up" : b ? "text-warn" : "text-muted";
@@ -40,7 +43,7 @@ function RxBox({ title, value }: { title: string; value: number | null }) {
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
         <span className="text-xs font-medium leading-tight text-muted" title={title}>{title}</span>
         <span className={`shrink-0 rounded-sm border border-subtle bg-surface px-1.5 py-0.5 text-[10px] font-semibold ${strong ? "text-down" : tone}`}>
-          {meta ? meta.label : "LOS"}
+          {meta ? meta.label : noReading === "LOS" ? "LOS" : "Tanpa bacaan"}
         </span>
       </div>
       <div className="flex items-baseline gap-1.5">
@@ -48,7 +51,7 @@ function RxBox({ title, value }: { title: string; value: number | null }) {
             --text-*: initial dan hanya mendefinisikan xs/sm/base/lg/xl/metric), jadi
             nilai lama dirender 13px, bukan ~24px. dBm 1 desimal di semua permukaan. */}
         <span className={`font-mono-num text-metric font-bold tracking-display ${strong ? "text-down" : tone}`}>
-          {value === null ? "LOS" : value.toFixed(1)}
+          {value === null ? noReading : value.toFixed(1)}
         </span>
         {value !== null && <span className="font-mono-num text-xs text-faint">dBm</span>}
       </div>
@@ -122,8 +125,8 @@ export function OnuHeaderCard(
               <span className="font-mono-num text-[11px] text-faint">Rx normal −8,0 s/d −27,0 dBm</span>
             </div>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-              <RxBox title="ONU Rx 1490nm" value={d.rx_power_dbm} />
-              <RxBox title="OLT Rx 1310nm" value={d.olt_rx_power_dbm} />
+              <RxBox title="ONU Rx 1490nm" value={d.rx_power_dbm} status={statusKey} />
+              <RxBox title="OLT Rx 1310nm" value={d.olt_rx_power_dbm} status={statusKey} />
               <OpticMetric title="Jarak kabel" value={d.distance_m === null ? null : fmtDistance(d.distance_m)} className="col-span-2 lg:col-span-1" />
             </div>
           </div>

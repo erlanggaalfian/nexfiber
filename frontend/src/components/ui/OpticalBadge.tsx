@@ -40,12 +40,17 @@ const pillFor = (fill: string) => `${fill}/10 ${fill.replace("bg-", "border-")}/
 export function OpticalBadge({
   dbm,
   kind = "rx",
+  status,
   withLabel = false,
   className = "",
 }: {
   /** Nilai dBm; null = LOS (rx) atau tanpa bacaan (tx). */
   dbm: number | null;
   kind?: "rx" | "tx";
+  /** Status ONU (statusKey). Tanpa bacaan Rx pada ONU yang mati (status
+   *  selain `los`) tampil "-" polos, bukan kapsul LOS: LOS hanya untuk
+   *  serat putus (keputusan pemilik 2026-12-02). */
+  status?: string;
   /** Tampilkan label bucket ("Good", "Fair", ...) di samping angka. */
   withLabel?: boolean;
   className?: string;
@@ -57,6 +62,14 @@ export function OpticalBadge({
         title={dbm === null ? "Tx: tanpa bacaan" : `Tx ${dbm.toFixed(1)} dBm`}
       >
         {dbm === null ? "—" : dbm.toFixed(1)}
+      </span>
+    );
+  }
+
+  if (dbm === null && status !== undefined && status !== "los") {
+    return (
+      <span className={`font-mono-num text-xs text-muted ${className}`} title="Rx: tanpa bacaan">
+        -
       </span>
     );
   }

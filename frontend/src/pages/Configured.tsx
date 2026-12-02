@@ -15,7 +15,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import {
   Confirm, FilterChip, MobileCard, MultiFilter, TableCard, filterInput, input,
 } from "../components/crud";
-import { PageTitle, RX_BUCKETS, fmtAgo, nf, statusAccent } from "../components/data";
+import { PageTitle, RX_BUCKETS, nf, statusAccent } from "../components/data";
 import { OpticalBadge } from "../components/ui/OpticalBadge";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { Button } from "../components/ui/button";
@@ -88,7 +88,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
     <MobileCard onClick={() => onNavigate(o.id)} className={statusAccent(statusKey)}>
       {/* Kartu simpel (perintah pemilik 2026-12-01): muka kartu hanya nama,
           logo status (ikon saja), Rx, dan PON. Detail yang kurang penting
-          (serial, tipe, OLT, VLAN, terlihat, sebab) masuk dropdown di
+          (serial, tipe, OLT, VLAN, sebab) masuk dropdown di
           balik tombol chevron supaya daftar bersih dan mudah dipindai. */}
       <div className="flex items-start justify-between gap-2">
         <span className="line-clamp-2 min-w-0 flex-1 text-[15px] font-semibold leading-snug text-ink">{o.customer_name ?? o.name ?? "—"}</span>
@@ -104,8 +104,8 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
       </div>
       <div className="mt-2 flex items-center gap-2">
         <StatusBadge status={statusKey} reason={o.last_down_reason} withLabel={false} />
-        {/* Rx ONU lewat OpticalBadge: dot 6px + angka dBm. */}
-        <OpticalBadge dbm={o.rx_power_dbm} />
+        {/* Rx ONU lewat OpticalBadge: dot 6px + angka dBm; ONU mati tampil "-". */}
+        <OpticalBadge dbm={o.rx_power_dbm} status={statusKey} />
         <span className="font-mono-num text-xs text-muted">{pon}</span>
         <button
           type="button"
@@ -135,10 +135,6 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
             <div>
               <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">VLAN</dt>
               <dd className="mt-0.5 font-mono-num text-[13px] font-medium text-ink">{o.vlan_number ?? "—"}</dd>
-            </div>
-            <div>
-              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Terlihat</dt>
-              <dd className="mt-0.5 text-[13px] font-medium text-ink">{fmtAgo(o.last_seen_at)}</dd>
             </div>
             {showReason && (
               <div className="col-span-2">
@@ -221,14 +217,16 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
         </span>
       </td>
       {/* Rx ONU lewat OpticalBadge (data.tsx, satu definisi bucket
-          RX_BUCKETS); sel ini hanya memberi rata kanan. Rx OLT sengaja
-          TETAP angka polos: null di sana berarti "belum terukur" ("—"),
-          bukan LOS — OpticalBadge akan mengubahnya jadi "LOS" merah. */}
-      <td className="text-right font-mono-num"><OpticalBadge dbm={o.rx_power_dbm} /></td>
+          RX_BUCKETS); sel ini hanya memberi rata kanan. ONU mati tampil
+          "-" polos, kapsul LOS hanya untuk serat putus (status los).
+          Rx OLT sengaja TETAP angka polos: null di sana berarti "belum
+          terukur" ("—"), bukan LOS. */}
+      <td className="text-right font-mono-num">
+        <OpticalBadge dbm={o.rx_power_dbm} status={o.admin_state === "disabled" ? "disabled" : o.status} />
+      </td>
       <td className="font-mono-num hidden text-right lg:table-cell">
         {o.olt_rx_power_dbm === null ? "—" : Number(o.olt_rx_power_dbm).toFixed(1)}
       </td>
-      <td className="text-right font-mono-num">{fmtAgo(o.last_seen_at)}</td>
     </tr>
   );
 });
@@ -590,8 +588,7 @@ export function Configured() {
           { label: "Splitter", className: "hidden lg:table-cell" },
           { label: "Zone", className: "hidden lg:table-cell" },
           { label: "Rx ONU", className: "text-right" },
-          { label: "Rx OLT", className: "hidden text-right lg:table-cell" },
-          { label: "Terlihat", className: "text-right" }]}
+          { label: "Rx OLT", className: "hidden text-right lg:table-cell" }]}
         card={(o: OnuRow) => (
           <ConfiguredCard key={o.id} o={o} checked={pickedSet.has(o.serial_number)}
                           onToggle={togglePick} onNavigate={goOnu} />

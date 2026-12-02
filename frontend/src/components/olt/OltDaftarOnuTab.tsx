@@ -24,7 +24,7 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
       </Link>
       <div className="mt-2 flex items-center gap-2">
         <StatusBadge status={o.status} reason={o.last_down_reason} withLabel={false} />
-        <OpticalBadge dbm={o.rx_power_dbm} />
+        <OpticalBadge dbm={o.rx_power_dbm} status={o.status} />
         <span className="font-mono-num text-xs text-muted">{o.slot}/{o.port}:{o.onu_index ?? "—"}</span>
         <button
           type="button"
@@ -113,7 +113,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
             </td>
             <td className="font-mono-num">{o.slot}/{o.port}:{o.onu_index ?? "—"}</td>
             <td><StatusBadge status={o.status} reason={o.last_down_reason} withLabel /></td>
-            <td><OpticalBadge dbm={o.rx_power_dbm} /></td>
+            <td><OpticalBadge dbm={o.rx_power_dbm} status={o.status} /></td>
           </tr>
         )}
       />

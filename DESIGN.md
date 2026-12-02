@@ -1238,3 +1238,8 @@ Audit kode menyeluruh atas semua permukaan mobile (15 TableCard semua punya rend
 7. **Ritme spasi kartu**: baris meta kartu PON + kartu Slot OLT diberi `mt-1`; tombol Edit kartu Uplink dan baris tombol kartu ONU Types `mt-1` → `mt-2`, sejajar kartu lain.
 
 Area yang diaudit dan dinyatakan sudah rapi tanpa perubahan: Dashboard, kartu Configured/Daftar ONU, panel Hardware/Service/Optik/Identitas detail ONU, grafik SVG (lebar penuh), tab OLT (Konfigurasi, Monitoring, Interfaces, VLAN), Health Strip, banner progres sinkron, semua modal (Field menumpuk, footer bertumpuk), MultiFilter (Radix collision), Pagination dua baris, Login/Setup, Lainnya, AuthorizeOnu, bar aksi bulk Configured (sticky di atas bottom bar, membungkus rapi).
+
+### 15.18 Kolom Terlihat dihapus + Rx ONU mati tampil "-" (2026-12-02, perintah pemilik)
+
+1. **Kolom Terlihat Configured dihapus** dari tabel desktop dan dropdown kartu mobile. Halaman Unconfigured dan detail ONU tetap menampilkan terlihat (konteks discovery/diagnostik).
+2. **Rx tanpa bacaan**: kapsul LOS hanya untuk status `los` (serat putus). ONU mati lain (offline, dying_gasp, power_off, unknown, disabled) tampil "-" polos di OpticalBadge (prop `status`) dan RxBox detail (badge "Tanpa bacaan"). Konsisten dengan aturan LOS = FO cut saja (§15.10): kapsul LOS pada baris listrik mati menyesatkan. Segmen LOS grafik distribusi sinyal Dashboard tidak berubah (itu hitungan ONU tanpa bacaan Rx).

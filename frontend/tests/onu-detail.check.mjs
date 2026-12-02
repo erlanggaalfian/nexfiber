@@ -446,9 +446,9 @@ check("kartu Traffic history menggambar sampel tersimpan, bukan angka karangan",
   assert.ok(!/in_bps\s*\?\?\s*0\s*\)\s*\/\s*1e6/.test(chart), "laju null diganti nol");
 });
 
-check("Rx tanpa bacaan = LOS, bukan angka karangan", () => {
+check("Rx tanpa bacaan: LOS hanya serat putus, ONU mati lain tampil -, bukan angka karangan", () => {
   const fn = page.slice(page.indexOf("function RxBox"), page.indexOf("function RxChart"));
-  assert.ok(fn.includes('value === null ? "LOS"'), "null ditampilkan LOS");
+  assert.ok(fn.includes('status === "los" ? "LOS" : "-"'), "null hanya LOS untuk status los");
   // Tidak ada nilai cadangan yang mengganti bacaan kosong dengan angka.
   assert.ok(!/\?\?\s*-?\d/.test(fn), "nilai Rx punya fallback angka");
   assert.ok(!page.includes("rx_power_dbm ?? "), "rx_power_dbm punya fallback");
