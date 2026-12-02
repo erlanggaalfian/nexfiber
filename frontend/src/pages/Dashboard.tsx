@@ -260,7 +260,11 @@ const SIGNAL_ORDER = [
   { key: "fair", label: RX_BUCKETS.fair.label, range: "-25 s/d -27", color: RX_BUCKETS.fair.color, text: "text-warn", tick: "-27" },
   { key: "weak", label: RX_BUCKETS.weak.label, range: "-27 s/d -28", color: RX_BUCKETS.weak.color, text: "text-warn", tick: "-28 dBm" },
   { key: "critical", label: RX_BUCKETS.critical.label, range: "≤ -28 atau > -8", color: RX_BUCKETS.critical.color, text: "text-down", tick: null },
-  { key: "los", label: "LOS", range: "tanpa sinyal", color: "bg-signal-los", text: "text-ink", tick: null },
+  // Bucket kunci "los" dari backend menghitung ONU tanpa bacaan Rx
+  // (belum terukur + tidak online), bukan hanya serat putus. Labelnya
+  // "Tanpa bacaan" supaya tidak bertabrakan dengan KPI LOS (serat putus
+  // saja) di halaman yang sama; kuncinya tetap untuk filter backend.
+  { key: "los", label: "Tanpa bacaan", range: "belum terukur", color: "bg-signal-los", text: "text-ink", tick: null },
 ] as const;
 
 function SignalCard({ d, changed, hovered, onHover }: {

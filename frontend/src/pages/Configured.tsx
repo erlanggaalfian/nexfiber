@@ -42,7 +42,7 @@ const SIGNAL_OPTIONS = [
   ...(["good", "fair", "weak", "critical"] as const).map((b) => ({
     value: b, label: RX_BUCKETS[b].label,
   })),
-  { value: "los", label: "LOS / tanpa bacaan" },
+  { value: "los", label: "Tanpa bacaan" },
 ];
 
 const SIZES = [25, 50, 100, 200];
@@ -56,7 +56,7 @@ type BulkAction = "reboot_onu" | "resync_onu" | "set_state" | "delete_onu";
 
 const BULK_LABELS: Record<BulkAction, string> = {
   reboot_onu: "Reboot",
-  resync_onu: "Resync config",
+  resync_onu: "Sinkron ulang",
   set_state: "Nonaktifkan",
   delete_onu: "Hapus",
 };
@@ -574,11 +574,11 @@ export function Configured() {
         )}
       />
 
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-muted">
+      <div className="mt-5 flex flex-col items-center gap-3 text-muted sm:flex-row sm:flex-wrap sm:justify-between">
         <span className="font-mono-num">
           {total === 0 ? "0" : `${(page - 1) * size + 1} sampai ${Math.min(page * size, total)}`} dari {nf.format(total)}
         </span>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-col items-center gap-3 sm:flex-row">
           <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p }, false)} />
           <select aria-label="Jumlah per halaman" className={filterInput} value={size}
                   onChange={(e) => patch({ size: e.target.value })}>
@@ -591,7 +591,7 @@ export function Configured() {
         <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 mt-4 flex flex-wrap items-center gap-2.5 rounded-xl border border-subtle bg-surface p-3 shadow-overlay lg:bottom-0">
           <span className="font-mono-num font-semibold">{picked.length} dipilih</span>
           <Button size="sm" onClick={() => setBulk("reboot_onu")}>Reboot</Button>
-          <Button size="sm" onClick={() => setBulk("resync_onu")}>Resync config</Button>
+          <Button size="sm" onClick={() => setBulk("resync_onu")}>Sinkron ulang</Button>
           <Button size="sm" onClick={() => setBulk("set_state")}>Nonaktifkan</Button>
           <Button size="sm" variant="quiet" onClick={() => setPicked([])}>Batal pilih</Button>
           {/* Hapus dipisah visual ke ujung kanan bar (ml-auto): satu-satunya

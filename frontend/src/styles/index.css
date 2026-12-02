@@ -169,7 +169,9 @@
   --signal-fair: #f59e0b;
   --signal-weak: #f59e0b;
   --signal-critical: #dc2626;
-  --signal-los: #dc2626;
+  /* Tanpa bacaan: abu netral, bukan merah — bucket ini menghitung ONU
+     belum terukur dan tidak online, bukan hanya serat putus. */
+  --signal-los: #a3a3a3;
   /* Amber KINI semantik warning (§15.8, membalik §15.2 #1: amber bukan
      lagi warna aksi berbahaya). Pemakai bg-amber/text-amber di komponen
      (button primary, badge Layout, komentar ConfirmActionModal/Dashboard)
@@ -250,7 +252,7 @@
   --signal-fair: #fbbf24;
   --signal-weak: #fbbf24;
   --signal-critical: #f87171;
-  --signal-los: #f87171;
+  --signal-los: #737373;
   --destructive: #dc2626;
   --on-destructive: #ffffff;
   --st-offline: #8a8a8a;
