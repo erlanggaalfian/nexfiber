@@ -576,7 +576,7 @@ export function Configured() {
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-muted">
         <span className="font-mono-num">
-          {total === 0 ? "0" : `${(page - 1) * size + 1}–${Math.min(page * size, total)}`} dari {nf.format(total)}
+          {total === 0 ? "0" : `${(page - 1) * size + 1} sampai ${Math.min(page * size, total)}`} dari {nf.format(total)}
         </span>
         <div className="flex items-center gap-3">
           <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p }, false)} />

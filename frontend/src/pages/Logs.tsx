@@ -296,7 +296,7 @@ export function Logs() {
       />
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-muted">
-        <span className="font-mono-num">{total === 0 ? "0" : `${(page - 1) * size + 1}–${Math.min(page * size, total)}`} dari {nf.format(total)}</span>
+        <span className="font-mono-num">{total === 0 ? "0" : `${(page - 1) * size + 1} sampai ${Math.min(page * size, total)}`} dari {nf.format(total)}</span>
         <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p })} />
       </div>
 

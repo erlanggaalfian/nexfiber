@@ -198,8 +198,15 @@ function dropWhen(iso: string): string {
   return sameDay ? time : `${d.getDate()}/${d.getMonth() + 1} ${time}`;
 }
 
-const TRAFFIC_BUCKET_MS = 5 * 60 * 1000;
-const SIGNAL_BUCKET_MS = 15 * 60 * 1000;
+/* Lebar keranjang agregat server per rentang (RANGES backend
+ * graph_data_service: 1d 30 menit, 1w 240 menit, 1m 720 menit). Ambang
+ * celah garis harus mengikuti lebar itu; ambang tetap 5/15 menit membuat
+ * garis 30 hari putus di setiap titik menjadi deretan titik. */
+const AGG_BUCKET_MS: Record<ChartRange, number> = {
+  "24h": 30 * 60 * 1000,
+  "7d": 240 * 60 * 1000,
+  "30d": 720 * 60 * 1000,
+};
 
 const trafficSeries = (points: TrafficHistoryPoint[]): Series[] => [
   {
@@ -302,7 +309,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
               <div className="rounded-xl border border-subtle bg-subtle p-4">
                 <h3 className="mb-2 text-sm font-semibold text-ink">Trafik OLT {d.name}</h3>
                 <LineChart
-                  unit="Mbps" lo={0} hi={niceTop(trafficPeak)} gapMs={TRAFFIC_BUCKET_MS * 3}
+                  unit="Mbps" lo={0} hi={niceTop(trafficPeak)} gapMs={AGG_BUCKET_MS[range] * 2.5}
                   loading={historiesPending}
                   emptyText="Belum ada sampel trafik. Tunggu poll berikutnya."
                   series={[
@@ -314,7 +321,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
               <div className="rounded-xl border border-subtle bg-subtle p-4">
                 <h3 className="mb-2 text-sm font-semibold text-ink">Sinyal OLT {d.name}</h3>
                 <LineChart
-                  unit="dBm" lo={signalLo} hi={signalHi} gapMs={SIGNAL_BUCKET_MS * 3}
+                  unit="dBm" lo={signalLo} hi={signalHi} gapMs={AGG_BUCKET_MS[range] * 2.5}
                   fmtY={(v) => v.toFixed(1)}
                   loading={historiesPending}
                   emptyText="Belum ada sampel Rx. Tunggu poll berikutnya."
@@ -338,7 +345,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
           <section className="entrance mt-5">
             <h2 className="mb-1 text-base font-semibold text-ink">Grafik per ONU pada OLT {d.name}</h2>
             <p className="mb-4 text-sm text-muted">
-              Menampilkan {rows.length ? (onuPage - 1) * 12 + 1 : 0}–{(onuPage - 1) * 12 + rows.length} dari {nf.format(onus.data?.total ?? 0)} ONU. Buka Detail ONU untuk riwayat lengkapnya.
+              Menampilkan {rows.length ? (onuPage - 1) * 12 + 1 : 0} sampai {(onuPage - 1) * 12 + rows.length} dari {nf.format(onus.data?.total ?? 0)} ONU. Buka Detail ONU untuk riwayat lengkapnya.
             </p>
             {rows.length === 0 ? (
               <p className="text-sm text-muted">Belum ada ONU terdaftar di OLT ini.</p>
