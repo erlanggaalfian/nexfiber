@@ -300,7 +300,7 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> list
         out.append({
             "onu_id": onu_id, "serial_number": sn,
             "customer_name": cust or name, "status": status, "kind": kind,
-            "rx_power_dbm": rx, "last_down_reason": reason,
+            "rx_power_dbm": float(rx) if rx is not None else None, "last_down_reason": reason,
             "olt_name": olt_name, "slot": slot, "port": port,
         })
     return out

@@ -150,7 +150,8 @@ function buildAttention(d: Dash): AttnItem[] {
   const items: AttnItem[] = [];
   for (const a of d.attention ?? []) {
     const meta = ATTN_KIND[a.kind] ?? ATTN_KIND.down;
-    const rx = a.rx_power_dbm === null ? "" : ` · Rx ${a.rx_power_dbm.toFixed(1)} dBm`;
+    const rxVal = a.rx_power_dbm === null ? null : Number(a.rx_power_dbm);
+    const rx = rxVal === null || Number.isNaN(rxVal) ? "" : ` · Rx ${rxVal.toFixed(1)} dBm`;
     items.push({
       key: `onu-${a.onu_id}`, icon: meta.icon, tint: meta.tint,
       title: a.customer_name ?? a.serial_number,
