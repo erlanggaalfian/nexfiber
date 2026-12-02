@@ -110,7 +110,7 @@ export function OnuHeaderCard(
             kartu, bukan hanya di telemetri (prototipe putaran 16-17). */}
         {!onuOnline(d) && (
           <span className="rounded-full border border-subtle bg-sunken px-2 py-0.5 text-xs font-medium text-secondary">
-            Terakhir terlihat {fmtDateTime(d.last_seen_at)} · {downCauseLabel(d)}
+            {d.last_seen_at ? `Terakhir terlihat ${fmtDateTime(d.last_seen_at)}` : "Belum pernah terlihat"} · {downCauseLabel(d)}
           </span>
         )}
         <span className="min-w-0 text-xs text-faint">{summary}</span>

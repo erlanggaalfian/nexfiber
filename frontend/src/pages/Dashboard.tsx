@@ -16,7 +16,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { ErrorState, PageTitle, RX_BUCKETS, fmtAgo, fmtTime, nf } from "../components/data";
+import { ErrorState, PageTitle, RX_BUCKETS, fmtAgo, fmtTime, nf, ponLabel } from "../components/data";
 import { Button, buttonClass } from "../components/ui/button";
 import { Card } from "../components/ui/Card";
 import { IconTile, KpiCard, SectionHead } from "../components/ui/KpiCard";
@@ -168,7 +168,7 @@ function buildAttention(d: Dash): AttnItem[] {
     items.push({
       key: `onu-${a.onu_id}`, icon: meta.icon, tint: meta.tint,
       title: a.customer_name ?? a.serial_number,
-      why: `${meta.label} · ${a.olt_name} PON ${a.slot}/${a.port}${rx}${down ? since(a.last_down_at) : ""}`,
+      why: `${meta.label} · ${a.olt_name} PON ${ponLabel(a.slot, a.port)}${rx}${down ? since(a.last_down_at) : ""}`,
       chip: a.serial_number, to: `/onu/${a.onu_id}`, action: "Detail",
     });
   }
