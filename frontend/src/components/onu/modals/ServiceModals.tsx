@@ -78,7 +78,7 @@ export function MgmtIpModal(
                   ip: mode === "manual" ? ip.trim() : null,
                   netmask: mode === "manual" ? netmask.trim() : undefined,
                 })}>
-      <Row label="Mode IP manajemen" hint={mode === "" ? "Pilih aksi: mode perangkat saat ini tidak bisa dipetakan ke perintah ini" : undefined}>
+      <Row label="Mode IP manajemen" hint={mode === "" ? "Pilih aksi: mode perangkat saat ini tidak bisa dipetakan ke perintah ini." : undefined}>
         <Radios name="mgmt-mode" value={mode} onChange={setMode} autoFocus
                 options={[
                   { value: "pool", label: "Otomatis (pool)" },

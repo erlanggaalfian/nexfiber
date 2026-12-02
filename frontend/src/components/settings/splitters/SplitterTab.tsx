@@ -55,7 +55,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
       )}
       <TableCard
         query={{ ...query, data: pageRows }}
-        loadingText="Memuat splitter ..."
+        loadingText="Memuat splitter…"
         empty={filtering ? "Tidak ada splitter yang cocok dengan pencarian." : "Belum ada splitter."}
         emptyAction={filtering ? undefined : emptyAction}
         columns={[

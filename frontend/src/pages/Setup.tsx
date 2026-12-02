@@ -70,7 +70,7 @@ export function Setup() {
                      error={mismatch ? "Kata sandi belum sama." : undefined} />
       {error && <p className="mb-3 text-sm text-down" role="alert">{error}</p>}
       <Button type="submit" variant="fiber" className="w-full justify-center" disabled={busy} busy={busy}>
-        {busy ? "Membuat ..." : "Buat Superadmin"}
+        {busy ? "Membuat…" : "Buat Superadmin"}
       </Button>
     </AuthCard>
   );

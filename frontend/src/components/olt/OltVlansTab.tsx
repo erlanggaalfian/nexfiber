@@ -354,7 +354,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
           </MobileCard>
         )}
         empty={needle === "" ? "Belum ada VLAN untuk OLT ini." : "Tidak ada VLAN yang cocok dengan pencarian."}
-        loadingText="Memuat VLAN ..."
+        loadingText="Memuat VLAN…"
         row={(v) => (
           <tr key={v.id}>
             {/* Nama + nomor VLAN berpasangan (dokumen §5.3, Tahap 3): nama

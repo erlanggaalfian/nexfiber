@@ -34,7 +34,7 @@ export function OnuTypeModal(
         id !== "" && !idInList ? "Tipe tersimpan tidak aktif lagi. Pilih tipe aktif."
         : id === "" && current !== null ? "Pilih tipe ONU." : undefined
       }>
-        <Select value={id} onChange={setId} placeholder="Pilih tipe ..." label="Tipe ONU" autoFocus>
+        <Select value={id} onChange={setId} placeholder="Pilih tipe…" label="Tipe ONU" autoFocus>
           {(options?.onu_types ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </Select>
       </Row>
@@ -91,7 +91,7 @@ export function SpeedProfileModal(
   const upStale = up !== "" && !list.some((p) => String(p.id) === up);
   // Placeholder kosong = lewati arah itu (backend hanya mengubah arah yang terisi),
   // jadi labelnya mengikuti ada tidaknya nilai awal: "Jangan ubah" bila sudah ada,
-  // "Pilih profil ..." bila memang masih kosong. Save mati bila kedua arah kosong,
+  // "Pilih profil…" bila memang masih kosong. Save mati bila kedua arah kosong,
   // sama seperti validasi backend "Pilih minimal satu profile".
   const unchanged = dn === (current.download === null ? "" : String(current.download))
     && up === (current.upload === null ? "" : String(current.upload));
@@ -104,7 +104,7 @@ export function SpeedProfileModal(
                 })}>
       <Row label="Profil download" error={dnStale ? "Profil tersimpan tidak aktif lagi. Pilih profil aktif." : undefined}>
         <Select value={dn} onChange={setDn} autoFocus
-                placeholder={current.download === null ? "Pilih profil ..." : "Jangan ubah"}
+                placeholder={current.download === null ? "Pilih profil…" : "Jangan ubah"}
                 label="Profil download">
           {fallback(dn, currentName?.download)}
           {byDir("download").map((p) => <option key={p.id} value={p.id}>{p.name}{p.speed_kbps ? ` · ${profileMbps(p.speed_kbps)}` : ""}</option>)}
@@ -115,7 +115,7 @@ export function SpeedProfileModal(
         : dn === "" && up === "" && !unchanged ? "Pilih minimal satu profil untuk diubah." : undefined
       }>
         <Select value={up} onChange={setUp}
-                placeholder={current.upload === null ? "Pilih profil ..." : "Jangan ubah"}
+                placeholder={current.upload === null ? "Pilih profil…" : "Jangan ubah"}
                 label="Profil upload">
           {fallback(up, currentName?.upload)}
           {byDir("upload").map((p) => <option key={p.id} value={p.id}>{p.name}{p.speed_kbps ? ` · ${profileMbps(p.speed_kbps)}` : ""}</option>)}

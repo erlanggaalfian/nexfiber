@@ -521,7 +521,7 @@ export function Configured() {
         <div className="flex w-full flex-wrap items-center gap-2">
           <span className="shrink-0 font-mono-num text-muted">{nf.format(total)} ONU</span>
           <Button className="max-md:ml-auto" onClick={() => exportCsv.mutate()} disabled={exportCsv.isPending}>
-            {exportCsv.isPending ? "Menyiapkan …" : "Ekspor CSV"}
+            {exportCsv.isPending ? "Menyiapkan…" : "Ekspor CSV"}
           </Button>
         </div>
       </PageTitle>
@@ -568,11 +568,12 @@ export function Configured() {
 
       <TableCard
         query={{ ...onus, data: rows }}
-        loadingText="Memuat ONU terkonfigurasi …"
+        loadingText="Memuat ONU terkonfigurasi…"
         empty="Tidak ada ONU yang cocok dengan filter ini."
         columns={[
           { label: "", header: (
             <input type="checkbox" className="size-5" aria-label="Pilih semua di halaman ini" checked={allPicked}
+                   ref={(el) => { if (el) el.indeterminate = picked.length > 0 && !allPicked; }}
                    onChange={(e) => setPicked(e.target.checked ? rows.map((r) => r.serial_number) : [])} />
           ), className: "w-[4%] text-center" },
           { label: "Status", className: "w-[7%] text-center" },

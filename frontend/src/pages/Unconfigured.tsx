@@ -171,7 +171,7 @@ export function Unconfigured() {
    * filter "Semua OLT" (oltId awal ""). */
   const scanButton = (
     <Button className="max-md:order-3 max-md:basis-full" onClick={() => rescan.mutate()} disabled={rescan.isPending}>
-      {rescan.isPending ? "Meminta scan ..." : "Scan ulang"}
+      {rescan.isPending ? "Meminta scan…" : "Scan ulang"}
     </Button>
   );
   const isEmpty = pending.isSuccess && (pending.data ?? []).length === 0;
@@ -215,7 +215,7 @@ export function Unconfigured() {
 
       <TableCard
         query={listQuery}
-        loadingText="Memuat ONU belum terdaftar ..."
+        loadingText="Memuat ONU belum terdaftar…"
         /* Waktu scan dan keadaan antrean sudah tampil di kepala halaman,
            jadi teks kosong tidak mengulanginya. */
         empty={needle !== "" ? `Tidak ada ONU cocok dengan "${q.trim()}".`

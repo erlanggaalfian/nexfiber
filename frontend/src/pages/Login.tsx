@@ -162,7 +162,7 @@ export function Login() {
                      autoComplete="current-password" />
       {error && <p className="mb-3 text-sm text-down" role="alert">{error}</p>}
       <Button type="submit" variant="fiber" className="w-full justify-center" disabled={busy} busy={busy}>
-        {busy ? "Masuk ..." : "Masuk"}
+        {busy ? "Masuk…" : "Masuk"}
       </Button>
       <p className="mt-4 text-center text-xs text-muted">Belum punya akun? Akun dibuat oleh admin Nexfiber.</p>
     </AuthCard>

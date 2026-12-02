@@ -111,7 +111,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
       {/* sync-all butuh admin di backend; peran User hanya melihat progresnya. */}
       {s.state === "failed" && isManager && (
         <Button size="sm" onClick={() => retry.mutate()} disabled={retry.isPending}>
-          {retry.isPending ? "Mengantre ..." : "Coba lagi"}
+          {retry.isPending ? "Mengantre…" : "Coba lagi"}
         </Button>
       )}
       {retry.isError && <span className="basis-full text-down">{formatJobError(retry.error.message)}</span>}

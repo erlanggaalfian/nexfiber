@@ -94,7 +94,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
   };
   return (
     <TabShell title="Pool IP ONU" action={<Button variant="fiber" onClick={() => open(null)}>Tambah pool</Button>}>
-      {q.isPending ? <Skeleton rows={3} text="Memuat pool IP ..." />
+      {q.isPending ? <Skeleton rows={3} text="Memuat pool IP…" />
         : q.isError ? <ErrorState message={`Gagal memuat pool: ${errText(q.error)}`} onRetry={() => q.refetch()} />
         : q.data.length === 0 ? (
           <EmptyState
@@ -202,7 +202,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
   return (
     <TabShell title="ACL Remote" action={<Button variant="fiber" onClick={() => open(null)}>Tambah ACL</Button>}>
       <p className="mb-4 text-sm text-muted">Daftar jaringan yang diizinkan akses remote. Penerapan ke perangkat menunggu verifikasi perintah CLI; daftar ini menjadi acuan pilihan pada popup WAN.</p>
-      {q.isPending ? <Skeleton rows={3} text="Memuat ACL ..." />
+      {q.isPending ? <Skeleton rows={3} text="Memuat ACL…" />
         : q.isError ? <ErrorState message={`Gagal memuat ACL: ${errText(q.error)}`} onRetry={() => q.refetch()} />
         : q.data.length === 0 ? (
           <EmptyState icon={<ShieldCheck size={22} aria-hidden />} message="Belum ada ACL remote." />
@@ -304,7 +304,7 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
   return (
     <TabShell title="Profil VoIP" action={<Button variant="fiber" onClick={() => open(null)}>Tambah profil VoIP</Button>}>
       <p className="mb-4 text-sm text-muted">Master server SIP untuk layanan suara. Pengaktifan VoIP per ONU tetap lewat aksi VoIP di Detail ONU.</p>
-      {q.isPending ? <Skeleton rows={3} text="Memuat profil VoIP ..." />
+      {q.isPending ? <Skeleton rows={3} text="Memuat profil VoIP…" />
         : q.isError ? <ErrorState message={`Gagal memuat profil: ${errText(q.error)}`} onRetry={() => q.refetch()} />
         : q.data.length === 0 ? (
           <EmptyState icon={<PhoneCall size={22} aria-hidden />} message="Belum ada profil VoIP." />
@@ -400,7 +400,7 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
     mutationFn: () => api(`/api/olts/${oltId}/save-config`, { method: "POST" }),
     onSuccess: () => toast.success("Job simpan konfigurasi diantrekan"),
   });
-  if (q.isPending) return <Skeleton rows={4} text="Memuat pengaturan lanjutan ..." />;
+  if (q.isPending) return <Skeleton rows={4} text="Memuat pengaturan lanjutan…" />;
   if (q.isError) return <ErrorState message={`Gagal memuat: ${errText(q.error)}`} onRetry={() => q.refetch()} />;
   const v = form ?? q.data;
   // Isian dikosongkan disimpan sebagai 0 dan ditampilkan kosong (bukan
@@ -483,7 +483,7 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
   // muncul sebagai blok lepas di halaman dan selalu bisa ditutup.
   if (q.isPending) return (
     <Drawer title="Ubah pengaturan OLT" onClose={onClose} onSubmit={() => {}} disabled>
-      <Skeleton rows={3} text="Memuat pengaturan ..." />
+      <Skeleton rows={3} text="Memuat pengaturan…" />
     </Drawer>
   );
   if (q.isError) return (
@@ -533,7 +533,7 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
     numError(v) || (Number(v) < -40 || Number(v) > 10 ? "Harus -40 sampai 10 dBm" : "");
   const errors = {
     name: !val("name", d.name).trim() ? "Wajib diisi" : "",
-    host: !ipv4Valid(val("host", d.host).trim()) ? "Format IPv4 tidak valid" : "",
+    host: !val("host", d.host).trim() ? "Wajib diisi" : !ipv4Valid(val("host", d.host).trim()) ? "Format IPv4 tidak valid" : "",
     cli_port: portError(val("cli_port", String(d.cli_port))),
     snmp_port: portError(val("snmp_port", String(d.snmp_port))),
     signal_warn_dbm: dbmError(val("signal_warn_dbm", String(d.signal_warn_dbm))),

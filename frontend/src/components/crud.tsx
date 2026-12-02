@@ -4,8 +4,8 @@
  */
 import { CaretDown, X } from "@phosphor-icons/react";
 import { Popover } from "radix-ui";
-import type { ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import type { ReactElement, ReactNode } from "react";
+import { cloneElement, isValidElement, useEffect, useRef, useState } from "react";
 import { DONE, jobStatusLabel, useJob } from "../lib/jobs";
 import { ConfirmShell, DrawerShell } from "./onu/modals/ModalShell";
 import { Bar, Empty, ErrorState, Skeleton } from "./data";
@@ -24,11 +24,16 @@ export const filterInput =
   "h-[42px] min-w-0 rounded-md border border-strong bg-surface px-3.5 text-sm text-primary placeholder:text-faint";
 
 export function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
+  // Galat menandai pembungkus (bingkai merah dari index.css) dan kontrol
+  // DOM langsung dengan aria-invalid, pola yang sama dengan Row modal.
+  const control = error && isValidElement(children) && typeof children.type === "string"
+    ? cloneElement(children as ReactElement<{ "aria-invalid"?: boolean }>, { "aria-invalid": true })
+    : children;
   return (
-    <label className="mb-3 block">
+    <label className="mb-3 block" data-field-invalid={error ? "true" : undefined}>
       {/* Hierarki label-nilai dokumen §5: label 12px medium muted, nilai 13-14px. */}
       <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
-      {children}
+      {control}
       {error && <span className="mt-1 block text-xs text-down">{error}</span>}
     </label>
   );
@@ -328,7 +333,7 @@ export function MultiFilter({ label, options, value, onChange }: {
           {options.length > SEARCH_MIN && (
             <input
               className={`${input} mb-1`}
-              placeholder="Cari …"
+              placeholder="Cari…"
               aria-label={`Cari ${label}`}
               value={q}
               onChange={(e) => setQ(e.target.value)}

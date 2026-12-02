@@ -108,7 +108,7 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
           {fields}
           <div className="mt-2 flex justify-end">
             <Button type="submit" variant="fiber" className="max-md:w-full" disabled={busy || !canSave} busy={busy}>
-              {busy ? "Menyimpan ..." : "Simpan kata sandi"}
+              {busy ? "Menyimpan…" : "Simpan kata sandi"}
             </Button>
           </div>
         </form>
@@ -128,7 +128,7 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
         <p className="mb-5 text-sm text-muted">Ganti kata sandi sementara dengan kata sandi baru untuk masuk.</p>
         {fields}
         <Button type="submit" variant="fiber" className="w-full justify-center" disabled={busy || !canSave} busy={busy}>
-          {busy ? "Menyimpan ..." : "Ganti kata sandi"}
+          {busy ? "Menyimpan…" : "Ganti kata sandi"}
         </Button>
       </form>
     </main>
@@ -163,7 +163,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   // di SSE, supaya tidak ada refetch tiap job selesai.
   const q = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/api/auth/me"), enabled: !!token, staleTime: 60_000 });
   if (!token) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
-  if (q.isPending) return <p className="p-4 text-muted">Memuat sesi ...</p>;
+  if (q.isPending) return <p className="p-4 text-muted">Memuat sesi…</p>;
   if (q.isError) {
     // Jalan buntu sebelumnya: hanya teks error tanpa aksi apa pun.
     // 401 berarti token mati — arahkan ke login. Error lain (jaringan/server)

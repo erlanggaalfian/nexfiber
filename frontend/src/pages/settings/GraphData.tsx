@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Confirm, Field, filterInput, input } from "../../components/crud";
 import { ChartSkeleton, ErrorState, PageTitle, Skeleton, dropLabel, dropWhen, fmt1, fmtDateTime, nf, ponLabel, vendorLabel } from "../../components/data";
-import { TimeAxis, axisTick, niceTop } from "../../components/onu/detail/shared";
+import { TimeAxis, axisTick, axisTickLabels, niceTop } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
 import { KpiCard } from "../../components/ui/KpiCard";
 import { Pagination } from "../../components/ui/Pagination";
@@ -118,7 +118,7 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
     <div>
       <div className="flex gap-2.5">
         <div className={`flex ${height} w-11 shrink-0 flex-col justify-between py-1 text-right font-mono-num text-[11px] text-faint`}>
-          {ticks.map((t, i) => <span key={i}>{fmtY(t)}</span>)}
+          {(fmtY === axisTick ? axisTickLabels(ticks) : ticks.map((t) => fmtY(t))).map((label, i) => <span key={i}>{label}</span>)}
         </div>
         <div className="min-w-0 grow">
           <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={`${height} w-full`} role="img"
@@ -272,7 +272,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
       </div>
 
       {detail.isPending || onus.isPending ? (
-        <Skeleton text="Memuat grafik ..." rows={5} />
+        <Skeleton text="Memuat grafik…" rows={5} />
       ) : detail.isError || onus.isError ? (
         <ErrorState message={`Gagal memuat grafik: ${(detail.error ?? onus.error)?.message ?? ""}`}
                     onRetry={() => { detail.refetch(); onus.refetch(); }} />
@@ -645,14 +645,14 @@ export function GraphData() {
       </div>
       {tab === "grafik" ? (
         olts.isPending ? (
-          <Skeleton text="Memuat data grafik ..." rows={6} />
+          <Skeleton text="Memuat data grafik…" rows={6} />
         ) : olts.isError ? (
           <ErrorState message={olts.error.message} onRetry={() => olts.refetch()} />
         ) : (
           <GraphCharts olts={olts.data ?? []} />
         )
       ) : stats.isPending || retention.isPending || olts.isPending ? (
-        <Skeleton text="Memuat data grafik ..." rows={6} />
+        <Skeleton text="Memuat data grafik…" rows={6} />
       ) : failed || !retention.data ? (
         <ErrorState message={failed?.message ?? "Gagal memuat"} onRetry={() => {
           stats.refetch(); retention.refetch(); olts.refetch();

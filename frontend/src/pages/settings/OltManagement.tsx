@@ -20,7 +20,7 @@ const inRange = (min: number, max: number) =>
 const schema = z.object({
   name: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
   // Regex saja tidak cukup: "999.1.1.1" lolos regex tapi ditolak backend (IPv4Address).
-  host: z.string().refine(
+  host: z.string().min(1, "Wajib diisi").refine(
     (v) => /^(\d{1,3}\.){3}\d{1,3}$/.test(v) && v.split(".").every((o) => Number(o) <= 255),
     "Format IPv4 tidak valid"),
   model: z.string().min(1, "Wajib diisi").max(50, "Maksimal 50 karakter"),
@@ -218,7 +218,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={() => test.mutate()} disabled={test.isPending || !watch("snmp_community")}>
-          {test.isPending ? "Mengecek ..." : "Cek koneksi"}
+          {test.isPending ? "Mengecek…" : "Cek koneksi"}
         </Button>
         {!watch("snmp_community") && (
           <span className="text-muted">Isi community SNMP (baca) untuk cek koneksi</span>
@@ -293,7 +293,7 @@ export function OltManagement() {
   });
   // Cek koneksi per baris = job ke worker (DESIGN 13: aksi ke OLT tidak pernah sinkron).
   // Target baris yang diklik disimpan supaya label tombolnya saja yang berubah
-  // menjadi "Mengecek …" — tombol baris lain tetap mati selama mutasi bersama
+  // menjadi "Mengecek…" — tombol baris lain tetap mati selama mutasi bersama
   // berjalan (mencegah dua job bersamaan), tapi tidak lagi mati tanpa penjelasan.
   const [recheckTarget, setRecheckTarget] = useState<number | null>(null);
   const recheck = useMutation({
@@ -302,7 +302,7 @@ export function OltManagement() {
     onError: () => setRecheckTarget(null),
   });
   const recheckLabel = (o: OltRow) =>
-    recheckTarget === o.id && recheck.isPending ? "Mengecek …" : "Cek koneksi";
+    recheckTarget === o.id && recheck.isPending ? "Mengecek…" : "Cek koneksi";
   const columns = ["Nama OLT", { label: "Alamat IP", className: "text-right" }, "Tipe",
     ...(isSuper ? ["Pemilik"] : []),
     { label: "Status koneksi", className: "text-center" }, { label: "ONU online", className: "text-right" }, { label: "Suhu", className: "text-right" }, { label: "Sinkron terakhir", className: "text-right" }, { label: "Aksi", className: "text-right" }];
@@ -374,7 +374,7 @@ export function OltManagement() {
         columns={columns}
         empty={searching ? "Tidak ada OLT yang cocok dengan pencarian." : "Belum ada OLT."}
         emptyAction={searching ? undefined : addButton}
-        loadingText="Memuat OLT ..."
+        loadingText="Memuat OLT…"
         row={(o: OltRow) => (
           <Fragment key={o.id}>
           <tr className="cursor-pointer" onClick={() => navigate(`/olt/${o.id}`)}>

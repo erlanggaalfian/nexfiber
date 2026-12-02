@@ -94,7 +94,7 @@ export function OltUplinkTable({ query, onEdit }: {
         </MobileCard>
       )}
       empty="Tidak ada port uplink terbaca di OLT ini."
-      loadingText="Membaca port uplink dari OLT ..."
+      loadingText="Membaca port uplink dari OLT…"
       row={(p) => (
         <tr key={p.name}>
           {/* Port + media + admin berpasangan: nama port mono-num semibold

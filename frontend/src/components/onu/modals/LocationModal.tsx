@@ -70,7 +70,7 @@ export function LocationModal(
       setGeoMsg("Peramban tidak mendukung lokasi.");
       return;
     }
-    setGeoMsg("Mengambil lokasi ...");
+    setGeoMsg("Mengambil lokasi…");
     navigator.geolocation.getCurrentPosition(
       (p) => {
         setF((prev) => ({

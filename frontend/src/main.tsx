@@ -52,7 +52,7 @@ const SpeedProfile = lazy(() =>
   import("./pages/settings/SpeedProfile").then((m) => ({ default: m.SpeedProfile })));
 
 function PageFallback() {
-  return <Skeleton rows={4} text="Memuat halaman ..." />;
+  return <Skeleton rows={4} text="Memuat halaman…" />;
 }
 
 const queryClient = new QueryClient({

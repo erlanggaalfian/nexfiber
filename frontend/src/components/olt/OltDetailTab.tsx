@@ -53,7 +53,7 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
           </MobileCard>
         )}
         empty="Belum ada ONU terdaftar di OLT ini."
-        loadingText="Memuat ONU ..."
+        loadingText="Memuat ONU…"
         row={(o) => (
           <tr key={o.id}>
             <td>

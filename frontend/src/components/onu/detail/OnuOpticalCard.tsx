@@ -11,7 +11,7 @@ import type { SignalPoint, TrafficHistoryPoint } from "../../../lib/api";
 import { SectionHeader } from "../../ui/SectionHeader";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { TitleIcon } from "../icons";
-import { TimeAxis, axisTick, comma, mbpsId, niceTop } from "./shared";
+import { TimeAxis, axisTickLabels, comma, mbpsId, niceTop } from "./shared";
 
 export type RangeKey = "24h" | "7d" | "30d";
 const RANGES = [["24h", "24 jam"], ["7d", "7 hari"], ["30d", "30 hari"]] as const;
@@ -310,7 +310,7 @@ function TrafficHistoryChart({ points, drop }: { points: TrafficHistoryPoint[]; 
       {/* Label sumbu Y di luar SVG: SVG-nya non-uniform scale, teks di dalamnya ikut melar.
           Gutter w-10 supaya label 11px tidak terpotong di tepi. */}
       <div className="flex h-36 w-10 shrink-0 flex-col justify-between py-1 text-right font-mono-num text-[11px] text-faint">
-        {[...ticks].reverse().map((t, i) => <span key={i}>{axisTick(t)}</span>)}
+        {axisTickLabels([...ticks].reverse()).map((label, i) => <span key={i}>{label}</span>)}
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-36 w-full" role="img"

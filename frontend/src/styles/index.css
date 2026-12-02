@@ -447,6 +447,21 @@
     box-shadow: 0 0 0 3px var(--brand-soft);
     outline: none;
   }
+  /* Isian galat: bingkai merah mengikuti teks galat di bawahnya (Field
+     settings dan Row modal menandai pembungkusnya data-field-invalid),
+     supaya mata langsung tahu isian mana yang salah, bukan hanya
+     membaca teks merah kecil. Fokus tetap merah, bukan cobalt. */
+  [data-field-invalid="true"] input:not([type="checkbox"]):not([type="radio"]),
+  [data-field-invalid="true"] select,
+  [data-field-invalid="true"] textarea {
+    border-color: var(--st-down);
+  }
+  [data-field-invalid="true"] input:not([type="checkbox"]):not([type="radio"]):focus,
+  [data-field-invalid="true"] select:focus,
+  [data-field-invalid="true"] textarea:focus {
+    border-color: var(--st-down);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-down) 16%, transparent);
+  }
   /* Scrollbar berbasis token (Firefox + WebKit): thumb --border-strong,
      track transparan, supaya tidak ada bilah putih mencolok di dark. */
   * {

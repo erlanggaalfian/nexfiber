@@ -221,7 +221,7 @@ function PrimaryVlanModal({ serial, oltId, currentVlanId, onClose, onDone }: {
       <Field label="VLAN">
         <select className="h-[42px] w-full rounded-md border border-strong bg-surface px-3.5 text-sm"
                 value={selected} onChange={(e) => setSelected(e.target.value)}>
-          <option value="">Pilih VLAN ...</option>
+          <option value="">Pilih VLAN…</option>
           {rows.map((v) => (
             <option key={v.id} value={v.id}>VLAN {v.vlan_id}{v.name ? ` · ${v.name}` : ""}</option>
           ))}
@@ -417,7 +417,7 @@ export function OnuDetail() {
     return () => clearInterval(id);
   }, [diagRunning, diagStart]);
 
-  if (onu.isPending) return <Skeleton text="Memuat detail ONU ..." rows={6} />;
+  if (onu.isPending) return <Skeleton text="Memuat detail ONU…" rows={6} />;
   if (onu.isError || !onu.data) {
     return <ErrorState message={onu.error?.message ?? "Gagal memuat ONU"} onRetry={() => onu.refetch()} />;
   }
@@ -461,13 +461,13 @@ export function OnuDetail() {
     diagRunning && diagJob.data?.status === "pending" ? (diagJob.data?.error_message ?? "") : "";
   const diagText = () => {
     if (diagRunning) {
-      return `Sedang membaca dari OLT ... ${diagSecs} detik`;
+      return `Sedang membaca dari OLT… ${diagSecs} detik`;
     }
     if (diagOutput && (diagOutputView === null || diagOutputView === diagView)) return diagOutput;
     if (diagJob.data?.status === "failed") {
       return `Job #${diagJob.data.id} gagal: ${diagJob.data.error_message ?? "tanpa keterangan"}`;
     }
-    return `Menunggu hasil job pembacaan "${DIAG_LABEL[diagView ?? "status"]}" dari OLT ...`;
+    return `Menunggu hasil job pembacaan "${DIAG_LABEL[diagView ?? "status"]}" dari OLT…`;
   };
 
   /** Data yang dipakai modal aksi: subset detail, tanpa menyalin seluruh tipe halaman. */
@@ -515,7 +515,7 @@ export function OnuDetail() {
                       setNote(`ONU belum online, data yang tampil adalah data terakhir ${d.last_seen_at ? new Date(d.last_seen_at).toLocaleString("id-ID") : ""}.`);
                     }
                   }}>
-            {onu.isFetching ? "Memuat ..." : "Muat ulang dari OLT"}
+            {onu.isFetching ? "Memuat…" : "Muat ulang dari OLT"}
           </Button>
         </div>
       </div>

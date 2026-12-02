@@ -86,7 +86,7 @@ export function reasonLabel(reason: string | null | undefined): string | null {
 
 /** `reason` = sebab putus TERAKHIR dari perangkat (`last_down_reason`).
  *  Saat ONU online sebab itu riwayat, bukan keadaan kini: label tampil
- *  hanya "Online" dan sebabnya pindah ke tooltip ("putus terakhir: ..."),
+ *  hanya "Online" dan sebabnya pindah ke tooltip ("putus terakhir:…"),
  *  supaya tidak terbaca "Online (dying_gasp)". Saat tidak online, sebab
  *  ikut label hanya bila menambah informasi di luar label statusnya
  *  (status dying_gasp + sebab dying_gasp tidak didobelkan). */
@@ -261,6 +261,13 @@ export function fmtAgo(iso: string | null) {
   const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
   if (m < 1) return "baru saja";
   if (m < 60) return `${m} mnt`;
+  // Di bawah 3 jam sisa menit ikut disebut: "1 jam" untuk 103 menit
+  // menyembunyikan hampir satu jam, padahal log diurutkan per menit.
+  if (m < 180) {
+    const h = Math.floor(m / 60);
+    const rest = m % 60;
+    return rest ? `${h} jam ${rest} mnt` : `${h} jam`;
+  }
   if (m < 1440) return `${Math.floor(m / 60)} jam`;
   return `${Math.floor(m / 1440)} hari`;
 }

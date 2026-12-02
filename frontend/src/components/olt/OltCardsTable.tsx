@@ -112,7 +112,7 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
             </MobileCard>
           )}
           empty="Data kartu belum tersinkron."
-          loadingText="Memuat kartu ..."
+          loadingText="Memuat kartu…"
           row={(c) => (
             <tr key={c.slot} className={isOffline(c) ? "opacity-60" : undefined}>
               {/* Slot + tipe berpasangan (dokumen §5.3, Tahap 3): slot

@@ -159,7 +159,7 @@ export function OnuTypes() {
 
       <TableCard
         query={{ ...types, data: rows }}
-        loadingText="Memuat tipe ONU ..."
+        loadingText="Memuat tipe ONU…"
         empty={filtering ? "Tidak ada tipe ONU yang cocok dengan pencarian." : "Belum ada tipe ONU."}
         emptyAction={filtering ? undefined : addButton ?? undefined}
         columns={[

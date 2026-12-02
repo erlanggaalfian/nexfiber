@@ -57,7 +57,7 @@ function UnreachableTab({ title, lastSync, onSync, syncing }: {
         OLT tidak terjangkau, jadi {title.toLowerCase()} tidak dapat dibaca. Data terakhir sinkron {lastSync}.
       </p>
       <Button className="mt-4" size="sm" variant="fiber" onClick={onSync} disabled={syncing}>
-        <ArrowClockwise size={14} aria-hidden /> {syncing ? "Mengantre ..." : "Coba sinkronkan"}
+        <ArrowClockwise size={14} aria-hidden /> {syncing ? "Mengantre…" : "Coba sinkronkan"}
       </Button>
     </section>
   );
@@ -88,7 +88,7 @@ export function OltDetail() {
     enabled: Number.isFinite(oltId),
   });
 
-  if (q.isPending) return <Skeleton rows={4} text="Memuat Detail OLT ..." />;
+  if (q.isPending) return <Skeleton rows={4} text="Memuat Detail OLT…" />;
   if (q.isError) {
     return <ErrorState message={`Gagal memuat Detail OLT: ${q.error.message}`} onRetry={() => q.refetch()} />;
   }
@@ -125,10 +125,10 @@ export function OltDetail() {
                 sama dengan jadwal per jam, endpoint ditambah 2026-12-02). */}
             <Button size="sm" onClick={() => saveConfig.mutate()} disabled={saveConfig.isPending || unreachable}
                     title={unreachable ? "OLT tidak terjangkau, konfigurasi belum dapat disimpan ke perangkat" : undefined}>
-              {saveConfig.isPending ? "Mengantre ..." : "Simpan konfigurasi"}
+              {saveConfig.isPending ? "Mengantre…" : "Simpan konfigurasi"}
             </Button>
             <Button size="sm" variant="fiber" onClick={() => syncAll.mutate()} disabled={syncAll.isPending}>
-              <ArrowClockwise size={14} aria-hidden /> {syncAll.isPending ? "Mengantre ..." : unreachable ? "Coba sinkronkan" : "Sinkronkan"}
+              <ArrowClockwise size={14} aria-hidden /> {syncAll.isPending ? "Mengantre…" : unreachable ? "Coba sinkronkan" : "Sinkronkan"}
             </Button>
           </span>
         )}

@@ -245,7 +245,7 @@ export function LastLogPopover(
             shadow-overlay, item 36px/48px sentuh) — bukan panel kustom. */}
         <Popover.Content align="start" sideOffset={4} collisionPadding={8}
           className="z-50 w-[min(26rem,calc(100vw-2rem))] rounded-md border bg-surface p-1 shadow-overlay data-[state=open]:animate-[fade-in_150ms_ease-out]">
-          {query.isPending && <p className="p-2 text-muted">Memuat log ...</p>}
+          {query.isPending && <p className="p-2 text-muted">Memuat log…</p>}
           {query.isError && <p className="p-2 text-down">{query.error?.message}</p>}
           {!query.isPending && !query.isError && rows.length === 0 && (
             <p className="p-2 text-muted">Belum ada log untuk ONU ini.</p>
@@ -386,6 +386,16 @@ export function niceTop(peak: number) {
 // terbedakan). Desimal koma seperti seluruh angka lain di aplikasi.
 export const axisTick = (v: number) =>
   (v === 0 ? "0" : v < 1 ? v.toFixed(2).replace(/0+$/, "").replace(/\.$/, "") : String(Number(v.toFixed(1)))).replace(".", ",");
+
+/** Label satu sumbu utuh dengan jumlah desimal yang sama di semua tick:
+ *  axisTick per nilai menghasilkan sumbu campuran ("5, 3,8, 2,5, 1,3, 0")
+ *  yang terlihat tidak rapi. Sumbu bilangan bulat tetap tanpa desimal,
+ *  sumbu di bawah 1 memakai 2 desimal, selebihnya 1 desimal. */
+export function axisTickLabels(ticks: number[]): string[] {
+  const hi = Math.max(...ticks.map((t) => Math.abs(t)));
+  const decimals = ticks.every((t) => Number.isInteger(t)) ? 0 : hi < 1 ? 2 : 1;
+  return ticks.map((t) => t.toFixed(decimals).replace(".", ","));
+}
 
 /** Label sumbu waktu grafik histori: lima titik merata dari awal sampai akhir
  *  rentang. Rentang pendek memakai jam, rentang panjang memakai tanggal.

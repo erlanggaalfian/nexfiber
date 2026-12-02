@@ -68,7 +68,7 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
       </FilterBar>
       <TableCard
         query={{ ...query, data: pageRows }}
-        loadingText="Memuat preset ..."
+        loadingText="Memuat preset…"
         empty={q.trim() !== "" ? "Tidak ada preset yang cocok dengan pencarian." : "Belum ada preset."}
         emptyAction={q.trim() !== "" ? undefined : emptyAction}
         columns={[

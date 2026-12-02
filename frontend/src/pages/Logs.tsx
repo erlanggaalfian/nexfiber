@@ -34,7 +34,7 @@ const DEFAULT_SIZE = 50;
  *  `lib/actionTitles.ts` (dipakai juga dialog status job OnuActionModals). */
 function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
   return (
-    <ModalShell title={actionTitle(log.action)} onClose={onClose} closeLabel="Tutup">
+    <ModalShell title={actionTitle(log.action, log.success)} onClose={onClose} closeLabel="Tutup">
       {/* dd dipaksa min-w-0 + break-words: di grid 2 kolom, nilai default
           grid (min-width auto) membuat serial/nama panjang meluber keluar
           dialog di 390px; serial pakai break-all karena tanpa spasi. */}
@@ -78,7 +78,7 @@ const LogCardView = memo(function LogCardView({ l, onOpen }: LogRowProps) {
   return (
     <MobileCard onClick={() => onOpen(l)}>
       <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 truncate font-semibold" title={l.action}>{actionTitle(l.action)}</span>
+        <span className="min-w-0 truncate font-semibold" title={l.action}>{actionTitle(l.action, l.success)}</span>
         <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${l.success ? "border-up/20 bg-up/10 text-up" : "border-down/20 bg-down/10 text-down"}`}>
           <span className={`size-1.5 shrink-0 rounded-full ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
           {l.success ? "Sukses" : "Gagal"}
@@ -128,7 +128,7 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
       <td>
         {/* Keterangan bahasa operator di atas, kode aksi mentah kecil di
             bawahnya untuk penelusuran, bukan kode mentah sebagai judul. */}
-        <span className="block max-w-64 truncate font-semibold" title={l.action}>{actionTitle(l.action)}</span>
+        <span className="block max-w-64 truncate font-semibold" title={l.action}>{actionTitle(l.action, l.success)}</span>
         <span className="block max-w-64 truncate font-mono-num text-xs text-muted">{l.action}</span>
       </td>
       <td className="text-center">
@@ -296,7 +296,7 @@ export function Logs() {
 
       <TableCard
         query={{ ...logs, data: logs.data?.items }}
-        loadingText="Memuat log ..."
+        loadingText="Memuat log…"
         empty={dateReversed ? "Rentang tanggal terbalik. Tukar tanggalnya untuk melihat log." : "Belum ada log yang cocok dengan filter ini."}
         emptyAction={hasFilter ? (
           <Button variant="quiet" onClick={clearFilters}>Hapus filter</Button>

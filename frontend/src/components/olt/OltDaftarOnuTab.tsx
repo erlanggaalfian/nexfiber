@@ -116,7 +116,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
             Buka di Configured
           </Link>
         )}
-        loadingText="Memuat ONU ..."
+        loadingText="Memuat ONU…"
         row={(o) => (
           <tr key={o.id}>
             {/* Identitas berpasangan (dokumen §5.3, Tahap 3): nama pelanggan

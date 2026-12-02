@@ -170,7 +170,7 @@ export function SpeedProfile() {
     onSuccess: () => { invalidate(); setDel(null); },
   });
   // Baris yang diklik disimpan supaya label tombolnya saja yang berubah
-  // menjadi "Mengirim …" — tombol baris lain tetap mati selama mutasi bersama
+  // menjadi "Mengirim…" — tombol baris lain tetap mati selama mutasi bersama
   // berjalan (mencegah dua push bersamaan), tapi tidak lagi mati tanpa penjelasan.
   // JobTrace di atas halaman tetap ada sebagai pelengkap, bukan satu-satunya umpan balik.
   const [pushTarget, setPushTarget] = useState<number | null>(null);
@@ -181,7 +181,7 @@ export function SpeedProfile() {
     onError: (e: Error) => { setPushTarget(null); setNote(e.message); setNoteError(true); },
   });
   const pushLabel = (p: SpeedProfileRow) =>
-    pushTarget === p.id && push.isPending ? "Mengirim …" : "Simpan ke OLT";
+    pushTarget === p.id && push.isPending ? "Mengirim…" : "Simpan ke OLT";
   const sync = useMutation({
     mutationFn: () => api<{ job_id: number }>(`/api/speed-profiles/sync${qs({ olt_id: oltId })}`, { method: "POST" }),
     onSuccess: (r) => { invalidate(); setNote(`Job baca dari OLT #${r.job_id} dibuat.`); setNoteError(false); },
@@ -242,7 +242,7 @@ export function SpeedProfile() {
         </span>
         {canWrite && (
           <Button onClick={() => sync.mutate()} disabled={!oltId || sync.isPending}>
-            {sync.isPending ? "Membaca ..." : "Baca dari OLT"}
+            {sync.isPending ? "Membaca…" : "Baca dari OLT"}
           </Button>
         )}
         {note && <span className={noteError ? "text-down" : "text-muted"} role={noteError ? "alert" : "status"}>{note}</span>}
@@ -251,7 +251,7 @@ export function SpeedProfile() {
 
       <TableCard
         query={{ ...profiles, data: pageRows }}
-        loadingText="Memuat profil kecepatan ..."
+        loadingText="Memuat profil kecepatan…"
         empty={searching ? "Tidak ada profil yang cocok dengan pencarian." : `Belum ada profil kecepatan ${direction === "download" ? "download" : "upload"}.`}
         emptyAction={searching ? undefined : addButton ?? undefined}
         columns={[

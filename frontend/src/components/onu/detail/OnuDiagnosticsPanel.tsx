@@ -20,7 +20,7 @@ import type { OnuModalState } from "../modals/OnuActionModals";
 import type { OnuLog } from "../../../lib/api";
 import type { TrafficPoint } from "../../../lib/traffic";
 import {
-  axisTick, CardHead, LastLogPopover, mbps, niceTop, oltUnreachable, onuOnline, Section, TRAFFIC_MS,
+  axisTickLabels, CardHead, LastLogPopover, mbps, niceTop, oltUnreachable, onuOnline, Section, TRAFFIC_MS,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
 
@@ -77,7 +77,7 @@ function LiveChart({ points }: { points: TrafficPoint[] }) {
     <div className="flex gap-2">
       {/* Label sumbu Y di luar SVG: SVG-nya non-uniform scale, teks di dalamnya ikut melar. */}
       <div className="flex h-40 w-12 shrink-0 flex-col justify-between py-0.5 text-right font-mono-num text-[11px] text-faint">
-        {[...ticks].reverse().map((t, i) => <span key={i}>{axisTick(t)}</span>)}
+        {axisTickLabels([...ticks].reverse()).map((label, i) => <span key={i}>{label}</span>)}
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-40 w-full" role="img"
@@ -225,7 +225,7 @@ function CliModal(
       <div className="overflow-hidden rounded-lg bg-[#101010]">
         <div className="flex items-center gap-2 border-b border-[#2a2a2a] px-3 py-2">
           <span className="min-w-0 grow truncate font-mono-num text-xs text-[#a3a3a3]" title={command || undefined}>
-            {command || (running ? "Menunggu perintah dari job ..." : DIAG_LABEL[view])}
+            {command || (running ? "Menunggu perintah dari job…" : DIAG_LABEL[view])}
           </span>
           <button type="button" onClick={copy} disabled={!output}
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#404040] px-2.5 py-1 text-xs font-medium text-[#e5e5e5] transition-colors hover:bg-[#262626] disabled:opacity-40">
@@ -359,19 +359,19 @@ export function OnuDiagnosticsPanel(
             <Button className="min-h-11 lg:min-h-0" size="sm" variant="fiber"
                     onClick={() => run("status")} disabled={diagRunning || oltDown}
                     title={oltDown ? "OLT tidak terjangkau, job baca tidak dapat dijalankan" : undefined}>
-              {DIAG_LABEL.status}{diagRunning && diagRunView === "status" ? " ..." : ""}
+              {DIAG_LABEL.status}{diagRunning && diagRunView === "status" ? "…" : ""}
             </Button>
             {/* Running-config utuh memuat nilai konfigurasi sensitif: tombolnya hanya dirender
                 untuk admin/superadmin, dan backend tetap menolak role lain (403). */}
             {isManager && (
               <Button className="min-h-11 lg:min-h-0" size="sm" variant="secondary"
                       onClick={() => run("running")} disabled={diagRunning || oltDown}>
-                {DIAG_LABEL.running}{diagRunning && diagRunView === "running" ? " ..." : ""}
+                {DIAG_LABEL.running}{diagRunning && diagRunView === "running" ? "…" : ""}
               </Button>
             )}
             <Button className="min-h-11 lg:min-h-0" size="sm" variant="secondary"
                     onClick={() => run("software")} disabled={diagRunning || oltDown}>
-              {DIAG_LABEL.software}{diagRunning && diagRunView === "software" ? " ..." : ""}
+              {DIAG_LABEL.software}{diagRunning && diagRunView === "software" ? "…" : ""}
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 sm:border-l sm:border-line sm:pl-2.5">

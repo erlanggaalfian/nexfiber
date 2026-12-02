@@ -492,9 +492,24 @@ const ACTIVITY_TILES: Record<string, { icon: Icon; tint: KpiTint }> = {
  *  tetap per kategori, dot tetap status sukses/gagal. */
 function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
   if (items.length === 0) return <p className="mt-4 text-muted">Belum ada aktivitas.</p>;
+  // Aktivitas identik berurutan (mis. login berulang dari sesi yang sama)
+  // digabung jadi satu baris berpenanda jumlah, supaya daftar tidak
+  // dipenuhi baris yang sama persis dan aktivitas lain tetap terlihat.
+  // Waktu yang tampil adalah yang terbaru dari kelompoknya.
+  const grouped: { item: Dash["recent_activity"][number]; count: number }[] = [];
+  for (const l of items) {
+    const prev = grouped[grouped.length - 1];
+    if (prev && prev.item.action === l.action && prev.item.username === l.username
+        && prev.item.success === l.success && prev.item.onu_serial === l.onu_serial
+        && prev.item.olt_name === l.olt_name) {
+      prev.count += 1;
+    } else {
+      grouped.push({ item: l, count: 1 });
+    }
+  }
   return (
     <ul className="mt-4 grid gap-3 sm:grid-cols-2">
-      {items.map((l) => {
+      {grouped.map(({ item: l, count }) => {
         const tile = ACTIVITY_TILES[l.category] ?? { icon: Info, tint: "idle" as KpiTint };
         const TileIcon = tile.icon;
         return (
@@ -508,7 +523,11 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className={`size-1.5 shrink-0 rounded-full ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
                   <span className="shrink-0 text-muted">{l.username ?? "sistem"}</span>
-                  <span className="truncate" title={l.action}>{actionTitle(l.action)}</span>
+                  <span className="truncate" title={l.action}>{actionTitle(l.action, l.success)}</span>
+                  {count > 1 && (
+                    <span className="shrink-0 rounded-full border border-line-strong px-1.5 font-mono-num text-[11px] text-muted"
+                          aria-label={`${count} kali`}>×{count}</span>
+                  )}
                 </span>
                 {(l.onu_serial || l.olt_name) && (
                   <span className="truncate font-mono-num text-xs text-muted">
@@ -532,7 +551,7 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
 function DashboardSkeleton() {
   return (
     <div className="flex flex-col gap-5" aria-busy>
-      <p className="text-muted">Menarik data dari OLT …</p>
+      <p className="text-muted">Menarik data dari OLT…</p>
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {Array.from({ length: 4 }, (_, i) => (
           <div key={i} className="rounded-xl border border-line/60 bg-surface p-5">

@@ -259,7 +259,7 @@ export function AuthorizeOnu() {
   const isFromPreset = (field: keyof PresetValues) =>
     presetValues != null && presetValues[field] !== "" && values[field] === presetValues[field];
 
-  if (pending.isPending) return <Skeleton text="Memuat ONU ..." rows={4} />;
+  if (pending.isPending) return <Skeleton text="Memuat ONU…" rows={4} />;
   if (pending.isError) {
     return <ErrorState message={pending.error.message} onRetry={() => pending.refetch()} />;
   }
@@ -555,11 +555,11 @@ export function AuthorizeOnu() {
             {jobFailed ? (
               <Button type="button" variant="fiber" className="mt-4 w-full max-md:hidden" disabled={resync.isPending || jobBusy}
                       onClick={() => resync.mutate()}>
-                {resync.isPending ? "Mengirim sinkron ulang ..." : "Sinkron ulang (perbaiki baris gagal)"}
+                {resync.isPending ? "Mengirim sinkron ulang…" : "Sinkron ulang (perbaiki baris gagal)"}
               </Button>
             ) : (
               <Button type="submit" variant="fiber" className="mt-4 w-full max-md:hidden" disabled={jobBusy}>
-                {jobBusy ? "Mengirim ke OLT ..." : "Simpan dan otorisasi"}
+                {jobBusy ? "Mengirim ke OLT…" : "Simpan dan otorisasi"}
               </Button>
             )}
             <Button className="mt-2 w-full max-md:hidden" onClick={() => navigate("/unconfigured")}>Batal</Button>
@@ -588,11 +588,11 @@ export function AuthorizeOnu() {
           {jobFailed ? (
             <Button type="button" variant="fiber" className="max-md:flex-1" disabled={resync.isPending || jobBusy}
                     onClick={() => resync.mutate()}>
-              {resync.isPending ? "Mengirim sinkron ulang ..." : "Sinkron ulang (perbaiki baris gagal)"}
+              {resync.isPending ? "Mengirim sinkron ulang…" : "Sinkron ulang (perbaiki baris gagal)"}
             </Button>
           ) : (
             <Button type="submit" variant="fiber" className="max-md:flex-1" disabled={jobBusy}>
-              {jobBusy ? "Mengirim ke OLT ..." : "Simpan dan otorisasi"}
+              {jobBusy ? "Mengirim ke OLT…" : "Simpan dan otorisasi"}
             </Button>
           )}
         </div>

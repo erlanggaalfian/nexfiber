@@ -109,7 +109,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
             </MobileCard>
           )}
           empty="Belum ada port PON tersinkron. Jalankan Sinkronkan untuk memindai OLT."
-          loadingText="Memuat port PON ..."
+          loadingText="Memuat port PON…"
           row={(p) => (
             <tr key={p.id}>
               <td className="font-mono-num font-semibold">{ponLabel(p.slot, p.port)}</td>

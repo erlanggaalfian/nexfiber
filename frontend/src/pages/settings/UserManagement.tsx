@@ -20,7 +20,7 @@ export type UserRow = {
 };
 
 const baseSchema = z.object({
-  username: z.string().min(3, "Minimal 3 karakter").max(64, "Maksimal 64 karakter").regex(/^[a-zA-Z0-9_.-]+$/, "Hanya huruf, angka, . _ -"),
+  username: z.string().min(1, "Wajib diisi").min(3, "Minimal 3 karakter").max(64, "Maksimal 64 karakter").regex(/^[a-zA-Z0-9_.-]+$/, "Hanya huruf, angka, . _ -"),
   full_name: z.string().min(1, "Wajib diisi").max(255, "Maksimal 255 karakter"),
   password: z.string().max(128, "Maksimal 128 karakter").refine((v) => v === "" || v.length >= 12, "Minimal 12 karakter"),
   role: z.enum(["superadmin", "admin", "user"]),
@@ -169,7 +169,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
               {isSuper && role !== "user" && (
                 <Field label="OLT yang dikelola">
                   {olts.isPending || access.isPending ? (
-                    <p className="text-muted">Memuat OLT ...</p>
+                    <p className="text-muted">Memuat OLT…</p>
                   ) : (olts.data ?? []).length === 0 ? (
                     <p className="text-muted">Belum ada OLT.</p>
                   ) : (
@@ -290,7 +290,7 @@ export function UserManagement() {
 
       <TableCard
         query={{ ...users, data: rows }}
-        loadingText="Memuat pengguna ..."
+        loadingText="Memuat pengguna…"
         empty={filtering ? "Tidak ada pengguna yang cocok dengan pencarian." : "Belum ada pengguna."}
         emptyAction={filtering ? undefined : addButton}
         columns={[

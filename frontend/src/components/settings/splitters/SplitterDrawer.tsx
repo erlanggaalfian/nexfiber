@@ -95,7 +95,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
       disabled={edit ? !formState.isDirty : false}
       onSubmit={handleSubmit((f) => save.mutate(f))}
       busy={save.isPending}
-      busyLabel="Menyimpan ..."
+      busyLabel="Menyimpan…"
       error={save.error?.message}
       wide
     >
@@ -143,7 +143,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
         <div className="mt-2">
           <p className="mb-1 text-xs uppercase tracking-[0.02em] text-muted">ONU terpasang</p>
           {detail.isPending ? (
-            <p className="text-muted">Memuat ONU ...</p>
+            <p className="text-muted">Memuat ONU…</p>
           ) : detail.data?.onus.length ? (
             <div className="overflow-x-auto">
               <table className="tbl">

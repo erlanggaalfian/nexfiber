@@ -105,7 +105,11 @@ export const ACTION_TITLES: Record<string, string> = {
 
 /** Petakan `action` backend atau `kind` pendek ke label Indonesia.
  *  `kind` pendek ("reboot") dicoba sebagai "onu.action.reboot".
- *  Kind tak dikenal dikembalikan mentah (fallback), bukan dikarang. */
-export function actionTitle(action: string): string {
+ *  Kind tak dikenal dikembalikan mentah (fallback), bukan dikarang.
+ *  Login yang gagal berjudul "Login gagal": judul yang sama persis
+ *  dengan login sukses membuat baris gagal hanya terbaca dari titik
+ *  atau pill kecil di sampingnya. */
+export function actionTitle(action: string, success?: boolean): string {
+  if (action === "user.login" && success === false) return "Login gagal";
   return ACTION_TITLES[action] ?? ACTION_TITLES[`onu.action.${action}`] ?? action;
 }

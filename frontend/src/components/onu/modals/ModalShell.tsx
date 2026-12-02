@@ -53,10 +53,13 @@ export function HelpPanel({ children }: { children: ReactNode }) {
 export function Row({ label, children, hint, error }: { label: string; children: ReactNode; hint?: ReactNode; error?: string }) {
   const id = useId();
   const control = isValidElement(children)
-    ? cloneElement(children as ReactElement<{ id?: string }>, { id })
+    ? cloneElement(children as ReactElement<{ id?: string; "aria-invalid"?: boolean }>, {
+        id,
+        ...(error && typeof children.type === "string" ? { "aria-invalid": true } : {}),
+      })
     : children;
   return (
-    <div className="mb-3.5">
+    <div className="mb-3.5" data-field-invalid={error ? "true" : undefined}>
       <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-primary">{label}</label>
       <div className="min-w-0">
         {control}
@@ -90,7 +93,7 @@ export function Radios<T extends string>(
                } ${o.disabled ? "cursor-not-allowed opacity-50" : ""}`}>
           <input type="radio" name={name} value={o.value} checked={value === o.value}
                  className="size-4 shrink-0 accent-brand"
-                 disabled={o.disabled} autoFocus={autoFocus && i === 0 && shouldAutoFocus()}
+                 disabled={o.disabled} autoFocus={autoFocus && value === o.value && shouldAutoFocus()}
                  id={id && i === 0 ? id : undefined}
                  onChange={() => onChange(o.value)} />
           <span>{o.label}</span>
@@ -151,7 +154,7 @@ export function VlanMulti(
        dalam (kepala cari, ringkasan) dipertahankan sebagai satu-satunya garis. */
     <div className="rounded-md bg-sunken/20">
       <div className="flex items-center gap-2 border-b p-2">
-        <input className={field} placeholder="Cari VLAN ..." value={q} aria-label={`Cari ${label}`} id={id}
+        <input className={field} placeholder="Cari VLAN…" value={q} aria-label={`Cari ${label}`} id={id}
                autoFocus={autoFocus && shouldAutoFocus()} onChange={(e) => setQ(e.target.value)} />
         <Button size="sm" variant="quiet" className="shrink-0"
                 onClick={() => onChange(allShown
@@ -363,7 +366,7 @@ export type ShellProps = {
   /** Teks tombol tutup; default `Batal` untuk form, `Tutup` untuk dialog
    *  tanpa aksi simpan (diatur pemanggil lewat prop ini bila perlu). */
   closeLabel?: string;
-  /** Teks tombol aksi saat `busy`; default `Mengirim ...`. */
+  /** Teks tombol aksi saat `busy`; default `Mengirim…`. */
   busyLabel?: string;
   /** True = form sudah diubah dari nilai awal: penutupan kena guard konfirmasi. */
   dirty?: boolean;
@@ -373,7 +376,7 @@ export type ShellProps = {
 
 export function ModalShell({
   title, icon, subtitle, onClose, onSubmit, action = "Simpan", busy, error, supported = true, note,
-  danger, warn, wide, disabled, closeLabel = "Batal", busyLabel = "Mengirim ...", dirty, extra, children,
+  danger, warn, wide, disabled, closeLabel = "Batal", busyLabel = "Mengirim…", dirty, extra, children,
 }: ShellProps) {
   const unsupported = supported === false;
   const { requestClose, discardDialog } = useDiscardGuard(dirty, onClose);
@@ -434,7 +437,7 @@ export function ModalShell({
  *  pemakai tidak perlu diubah; yang berubah hanya posisinya. */
 export function DrawerShell({
   title, icon, subtitle, onClose, onSubmit, busy, error, disabled, dirty,
-  action = "Simpan", busyLabel = "Menyimpan ...", closeLabel = "Batal", children,
+  action = "Simpan", busyLabel = "Menyimpan…", closeLabel = "Batal", children,
 }: {
   title: ReactNode; icon?: ReactNode; subtitle?: ReactNode; onClose: () => void; onSubmit: () => void;
   busy?: boolean; error?: string | null; disabled?: boolean; dirty?: boolean;
