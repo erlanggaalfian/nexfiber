@@ -189,6 +189,7 @@ export type OnuRow = {
   onu_index: number | null; onu_type: string | null; status: string; config_state: string;
   admin_state: string; rx_power_dbm: number | null; olt_rx_power_dbm: number | null;
   download_profile_name: string | null; upload_profile_name: string | null;
+  download_profile_kbps: number | null; upload_profile_kbps: number | null;
   vlan_number: number | null; zone_name: string | null;
   splitter_name: string | null; last_seen_at: string | null; last_down_at: string | null;
   last_down_reason: string | null;

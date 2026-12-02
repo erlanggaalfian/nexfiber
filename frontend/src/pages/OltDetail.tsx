@@ -16,7 +16,7 @@ import { ArrowClockwise, ArrowLeft, Broadcast, Globe, LinkBreak, Thermometer } f
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router";
 import {
-  ErrorState, PageTitle, Skeleton, StatusBadge, fmtDateTime, nf, vendorLabel,
+  ErrorState, PageTitle, Skeleton, StatusBadge, fmt1, fmtDateTime, nf, vendorLabel,
 } from "../components/data";
 import { OltSyncProgress } from "../components/OltSyncProgress";
 import { Button } from "../components/ui/button";
@@ -154,7 +154,7 @@ export function OltDetail() {
         <KpiCard
           label="Online"
           value={unreachable ? "—" : nf.format(online)}
-          context={unreachable ? `${nf.format(unknown)} belum diketahui` : `${onlinePct.toFixed(1).replace(".", ",")}% dari total`}
+          context={unreachable ? `${nf.format(unknown)} belum diketahui` : `${fmt1(onlinePct)}% dari total`}
           icon={<Globe size={16} aria-hidden />}
           tint="up"
         />

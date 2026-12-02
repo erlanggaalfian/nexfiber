@@ -36,7 +36,8 @@ def _onu_rows() -> Select:
     UpProfile = aliased(SpeedProfile)
     return (
         select(Onu, Olt.name, PonPort.slot, PonPort.port, DownProfile.name, UpProfile.name,
-               Vlan.vlan_id, Zone.name, Splitter.name, OnuPreset.name, User.username)
+               Vlan.vlan_id, Zone.name, Splitter.name, OnuPreset.name, User.username,
+               DownProfile.speed_kbps, UpProfile.speed_kbps)
         .join(Olt, Olt.id == Onu.olt_id)
         .join(PonPort, PonPort.id == Onu.pon_port_id)
         .outerjoin(DownProfile, DownProfile.id == Onu.download_speed_profile_id)

@@ -6,7 +6,7 @@
  *  grafik hanya menggambar sampel yang benar-benar tersimpan di DB.
  */
 import type { UseQueryResult } from "@tanstack/react-query";
-import { ChartSkeleton, ErrorState, RX_BUCKETS, dropLabel, dropWhen, fmtDateTime } from "../../data";
+import { ChartSkeleton, ErrorState, RX_BUCKETS, dropLabel, dropWhen, fmt1, fmtDateTime } from "../../data";
 import type { SignalPoint, TrafficHistoryPoint } from "../../../lib/api";
 import { SectionHeader } from "../../ui/SectionHeader";
 import { SegmentedControl } from "../../ui/SegmentedControl";
@@ -208,7 +208,7 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
   }
   const dur = (ms: number) => {
     const h = ms / 3600_000;
-    return h >= 1 ? `${h.toFixed(1).replace(".", ",")} jam` : `${Math.round(ms / 60_000)} menit`;
+    return h >= 1 ? `${fmt1(h)} jam` : `${Math.round(ms / 60_000)} menit`;
   };
   return (
     <div className="mt-2">

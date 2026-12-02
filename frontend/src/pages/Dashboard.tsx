@@ -512,7 +512,9 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
                 </span>
                 {(l.onu_serial || l.olt_name) && (
                   <span className="truncate font-mono-num text-xs text-muted">
-                    {l.onu_serial}{l.onu_serial && l.olt_name ? " " : ""}{l.olt_name ? `@ ${l.olt_name}` : ""}
+                    {l.onu_serial
+                      ? `${l.onu_serial}${l.olt_name ? ` @ ${l.olt_name}` : ""}`
+                      : `OLT ${l.olt_name}`}
                   </span>
                 )}
               </span>

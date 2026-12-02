@@ -293,8 +293,11 @@ export const vendorLabel = (v: string) =>
  *  utuh bila bulat (307,2 Mbps, 100 Mbps). Satu sumber untuk halaman
  *  Speed Profile, dropdown Authorize, dan drawer Preset supaya angka
  *  yang sama tidak tampil 307 di satu tempat dan 307,2 di tempat lain. */
-export const profileMbps = (kbps: number) =>
-  `${(kbps / 1000).toFixed(kbps % 1000 ? 1 : 0).replace(".", ",")} Mbps`;
+export const profileMbps = (kbps: number) => {
+  const [int, frac] = (kbps / 1000).toFixed(kbps % 1000 ? 1 : 0).split(".");
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `${frac ? `${grouped},${frac}` : grouped} Mbps`;
+};
 
 /** Label putus per status ONU untuk penanda grafik (Detail ONU dan
  *  Graph Data memakai peta yang sama, bukan dua salinan): dying_gasp

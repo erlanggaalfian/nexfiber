@@ -88,7 +88,9 @@ async def rx_thresholds(db: AsyncSession) -> dict[str, float]:
 def _row(onu: Onu, olt_name: str, slot: int, port: int, download_profile_name: str | None,
          upload_profile_name: str | None = None, vlan_number: int | None = None,
          zone_name: str | None = None, splitter_name: str | None = None,
-         preset_name: str | None = None, registered_by_name: str | None = None) -> dict:
+         preset_name: str | None = None, registered_by_name: str | None = None,
+         download_profile_kbps: int | None = None,
+         upload_profile_kbps: int | None = None) -> dict:
     # Nama zona/splitter: master dulu; master kosong -> token hasil parse
     # description perangkat (kontrak SmartOLT zone_/odb_), supaya daftar dan
     # detail menampilkan nilai yang sama (keputusan pemilik 2026-12-01:
@@ -105,6 +107,8 @@ def _row(onu: Onu, olt_name: str, slot: int, port: int, download_profile_name: s
     return {**data, "olt_name": olt_name, "slot": slot, "port": port,
             "download_profile_name": clean_profile_name(download_profile_name),
             "upload_profile_name": clean_profile_name(upload_profile_name),
+            "download_profile_kbps": download_profile_kbps,
+            "upload_profile_kbps": upload_profile_kbps,
             "vlan_number": vlan_number,
             "zone_name": zone_name, "splitter_name": splitter_name,
             "preset_name": preset_name, "registered_by_name": registered_by_name}

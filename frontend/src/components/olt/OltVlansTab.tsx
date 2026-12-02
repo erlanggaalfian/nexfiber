@@ -338,7 +338,9 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
           <MobileCard key={v.id}>
             <div className="flex items-center justify-between gap-2">
               <span className="min-w-0 truncate font-medium">{v.name}</span>
-              <span className="shrink-0 font-mono-num text-xs text-muted">VLAN {v.vlan_id}</span>
+              {v.name.replace(/\s+/g, "").toUpperCase() !== `VLAN${v.vlan_id}` && (
+                <span className="shrink-0 font-mono-num text-xs text-muted">VLAN {v.vlan_id}</span>
+              )}
             </div>
             <p className="mt-1 truncate text-xs text-muted">
               {[typeLabel(v.type), tagLabel(v.tag_action), v.olt_id === null ? "Global" : "OLT",
@@ -359,7 +361,9 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
                 semibold di atas, nomor VLAN mono-num muted di bawah. */}
             <td>
               <span className="block max-w-56 truncate text-sm font-semibold" title={v.name}>{v.name}</span>
-              <span className="block font-mono-num text-xs text-muted">VLAN {v.vlan_id}</span>
+              {v.name.replace(/\s+/g, "").toUpperCase() !== `VLAN${v.vlan_id}` && (
+                <span className="block font-mono-num text-xs text-muted">VLAN {v.vlan_id}</span>
+              )}
             </td>
             <td>{typeLabel(v.type)}</td>
             <td>{tagLabel(v.tag_action)}</td>

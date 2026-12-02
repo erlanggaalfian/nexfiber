@@ -36,6 +36,10 @@ class OnuRow(BaseModel):
     olt_rx_power_dbm: float | None
     download_profile_name: str | None
     upload_profile_name: str | None
+    # Laju profil terpasang supaya kartu Profil Kecepatan menampilkan Mbps
+    # di samping nama, sama seperti pilihan di modal dan tab Preset.
+    download_profile_kbps: int | None = None
+    upload_profile_kbps: int | None = None
     vlan_number: int | None
     zone_name: str | None
     splitter_name: str | None

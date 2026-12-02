@@ -59,13 +59,13 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
         empty={filtering ? "Tidak ada splitter yang cocok dengan pencarian." : "Belum ada splitter."}
         emptyAction={filtering ? undefined : emptyAction}
         columns={[
-          { label: "Nama", className: "w-[22%]" },
-          { label: "ID eksternal", className: "hidden w-[13%] xl:table-cell" },
+          { label: "Nama", className: "w-[26%]" },
+          { label: "ID eksternal", className: "hidden w-[11%] xl:table-cell" },
           { label: "Tipe", className: "w-[8%]" },
-          { label: "Induk", className: "hidden w-[11%] xl:table-cell" },
-          { label: "Koordinat", className: "hidden w-[11%] text-right lg:table-cell" },
-          { label: "Penggunaan", className: "w-[15%]" }, { label: "Zona", className: "w-[10%]" },
-          { label: "Aksi", className: "w-[10%] text-right" },
+          { label: "Induk", className: "hidden w-[9%] xl:table-cell" },
+          { label: "Koordinat", className: "hidden w-[9%] text-right lg:table-cell" },
+          { label: "Penggunaan", className: "w-[15%]" }, { label: "Zona", className: "w-[11%]" },
+          { label: "Aksi", className: "w-[11%] text-right" },
         ]}
         card={(s: Splitter) => (
           <MobileCard key={s.id}>

@@ -495,7 +495,9 @@ export function OnuDiagnosticsPanel(
                 <LiveRow dir="up" label="Kecepatan unggah" color="text-ink"
                          speed={latest?.outMbps ?? null} max={liveMax?.out ?? null} />
               </div>
-              {trafficError && <p className="mt-2 text-xs text-down">{trafficError}</p>}
+              {trafficError && (
+                <p className={`mt-2 text-xs ${trafficError.startsWith("Terlalu cepat") ? "text-warn" : "text-down"}`}>{trafficError}</p>
+              )}
               <p className="mt-2 text-xs text-faint">
                 Pps dan ukuran rata-rata belum tersedia dari counter OLT.
               </p>

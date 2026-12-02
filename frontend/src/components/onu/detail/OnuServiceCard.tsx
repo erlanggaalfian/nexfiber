@@ -13,6 +13,7 @@ import {
   PppoePassword, Section, serviceVlans, wanLabel,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
+import { profileMbps } from "../../data";
 import { RxBox } from "./OnuHeaderCard";
 
 
@@ -178,11 +179,13 @@ export function OnuSpeedProfileCard(
                 <td className="truncate text-left align-middle font-mono-num"
                     title={dnDev !== dnName ? `${dnName} (${dnDev})` : dnName}>
                   <span className="font-semibold text-fiber">{dnName}</span>
+                  {d.download_profile_kbps ? <span className="ml-2 text-xs text-muted">· {profileMbps(d.download_profile_kbps)}</span> : null}
                   {dnDev !== dnName && <span className="ml-2 text-xs text-faint">({dnDev})</span>}
                 </td>
                 <td className="truncate text-left align-middle font-mono-num"
                     title={upDev !== upName ? `${upName} (${upDev})` : upName}>
                   <span className="font-semibold text-fiber">{upName}</span>
+                  {d.upload_profile_kbps ? <span className="ml-2 text-xs text-muted">· {profileMbps(d.upload_profile_kbps)}</span> : null}
                   {upDev !== upName && <span className="ml-2 text-xs text-faint">({upDev})</span>}
                 </td>
                 <td className="text-center align-middle">
@@ -197,11 +200,13 @@ export function OnuSpeedProfileCard(
           <div className="min-w-0">
             <p className="text-xs text-muted">Download</p>
             <p className="truncate font-mono-num text-fiber">{dnName}</p>
+            {d.download_profile_kbps ? <p className="truncate font-mono-num text-xs text-muted">{profileMbps(d.download_profile_kbps)}</p> : null}
             {dnDev !== dnName && <p className="truncate font-mono-num text-xs text-faint">({dnDev})</p>}
           </div>
           <div className="min-w-0 border-l pl-3">
             <p className="text-xs text-muted">Upload</p>
             <p className="truncate font-mono-num text-fiber">{upName}</p>
+            {d.upload_profile_kbps ? <p className="truncate font-mono-num text-xs text-muted">{profileMbps(d.upload_profile_kbps)}</p> : null}
             {upDev !== upName && <p className="truncate font-mono-num text-xs text-faint">({upDev})</p>}
           </div>
           <div className="col-span-2 mt-1 flex items-center justify-between">
