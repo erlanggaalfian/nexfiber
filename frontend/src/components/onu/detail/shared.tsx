@@ -401,6 +401,18 @@ export function axisTickLabels(ticks: number[]): string[] {
   return ticks.map((t) => t.toFixed(decimals).replace(".", ","));
 }
 
+/** Domain sumbu sinyal dalam dBm bulat: batas dijepit floor/ceil lalu
+ *  rentangnya digenapkan ke kelipatan 4, supaya lima tick sumbu jatuh di
+ *  bilangan bulat (-20, -23, -26, ...) dan bukan pecahan seperti -20,1.
+ *  Dipakai grafik Rx histori dan grafik sinyal LIVE Detail ONU. */
+export function signalDomain(rawMin: number, rawMax: number): [number, number] {
+  const lo = Math.floor(rawMin);
+  let hi = Math.ceil(rawMax);
+  const span = hi - lo;
+  if (span % 4 !== 0) hi += 4 - (span % 4);
+  return [lo, hi];
+}
+
 /** Label sumbu waktu grafik histori: lima titik merata dari awal sampai akhir
  *  rentang. Rentang pendek memakai jam, rentang panjang memakai tanggal.
  *  Satu sumber untuk Detail ONU dan Graph Data (sebelumnya dua salinan). */

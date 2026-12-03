@@ -5,6 +5,7 @@ entities share validation vocabulary (ratio, koordinat) and are edited from the 
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.serial import CLI_TOKEN_PATTERN
+from app.schemas.base import PatchModel, RequestModel
 
 PON_TYPES = "^(gpon|epon|xgpon|xgspon)$"
 CAPABILITIES = "^(bridging|bridging_routing)$"
@@ -45,7 +46,7 @@ def clean_optional_text(value):
     return value.strip() or None
 
 
-class ZoneCreate(BaseModel):
+class ZoneCreate(RequestModel):
     name: str = Field(min_length=1, max_length=100)
     external_id: str | None = Field(None, max_length=50)
     latitude: float | None = LAT
@@ -55,7 +56,10 @@ class ZoneCreate(BaseModel):
     _v_external = field_validator("external_id")(clean_optional_text)
 
 
-class ZoneUpdate(BaseModel):
+class ZoneUpdate(PatchModel):
+    # name wajib ada isinya; sisanya kolom nullable yang boleh dikosongkan.
+    CLEARABLE = frozenset({"external_id", "latitude", "longitude"})
+
     name: str | None = Field(None, min_length=1, max_length=100)
     external_id: str | None = Field(None, max_length=50)
     latitude: float | None = LAT
@@ -76,7 +80,7 @@ class ZoneOut(BaseModel):
     onu_count: int
 
 
-class OnuTypeCreate(BaseModel):
+class OnuTypeCreate(RequestModel):
     pon_type: str = Field("gpon", pattern=PON_TYPES)
     # Nama tipe masuk perintah `onu N type <nama>` sebagai token.
     name: str = Field(min_length=1, max_length=50, pattern=CLI_TOKEN_PATTERN)
@@ -91,7 +95,10 @@ class OnuTypeCreate(BaseModel):
     _v_name = field_validator("name")(clean_name)
 
 
-class OnuTypeUpdate(BaseModel):
+class OnuTypeUpdate(PatchModel):
+    # Tidak ada field yang boleh dikosongkan: semua kolom katalog NOT NULL.
+    CLEARABLE = frozenset()
+
     pon_type: str | None = Field(None, pattern=PON_TYPES)
     name: str | None = Field(None, min_length=1, max_length=50, pattern=CLI_TOKEN_PATTERN)
     eth_ports: int | None = Field(None, ge=0, le=32)
@@ -119,7 +126,7 @@ class OnuTypeOut(BaseModel):
     onu_count: int
 
 
-class SplitterCreate(BaseModel):
+class SplitterCreate(RequestModel):
     name: str = Field(min_length=1, max_length=100)
     type: str = Field("odp", pattern=SPLITTER_TYPES)
     ratio: str = Field("1:8", pattern=RATIO_PATTERN)
@@ -138,7 +145,15 @@ class SplitterCreate(BaseModel):
     _v_code = field_validator("code")(clean_optional_text)
 
 
-class SplitterUpdate(BaseModel):
+class SplitterUpdate(PatchModel):
+    # ratio dan zone_id tidak boleh null: ratio kosong meninggalkan
+    # capacity lama yang tak konsisten, zone menentukan pemilik splitter
+    # (service juga menolak zone_id null). Sisanya kolom nullable.
+    CLEARABLE = frozenset({
+        "parent_id", "olt_id", "pon_port_id", "code", "location",
+        "latitude", "longitude", "insertion_loss_db", "notes",
+    })
+
     name: str | None = Field(None, min_length=1, max_length=100)
     type: str | None = Field(None, pattern=SPLITTER_TYPES)
     ratio: str | None = Field(None, pattern=RATIO_PATTERN)
@@ -192,7 +207,7 @@ class SplitterDetail(SplitterOut):
 
 # --- onu presets (PRD 3.4.4 "Gunakan preset" / 4.6 onu_presets) ---------------
 
-class OnuPresetCreate(BaseModel):
+class OnuPresetCreate(RequestModel):
     """Isi form Otorisasi yang disimpan ulang. `vlan` + nama profile disimpan sebagai
     nilai, bukan FK ke baris OLT tertentu — dicocokkan per OLT saat preset dipakai (PRD 4.6)."""
 

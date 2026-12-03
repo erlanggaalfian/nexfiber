@@ -8,6 +8,7 @@
  *  (`backend/tests/test_profile_name.py`).
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { cleanProfileName } from "../src/lib/profileName.ts";
 
 let passed = 0;
@@ -37,6 +38,18 @@ check("hasil kosong jatuh kembali ke nama asli, bukan string kosong", () => {
   assert.equal(cleanProfileName("-smartolt_"), "-smartolt_");
   assert.equal(cleanProfileName(null), null);
   assert.equal(cleanProfileName(undefined), null);
+});
+
+// profileMbps tinggal di data.tsx (berisi JSX, tidak bisa diimpor Node
+// polos), jadi ambang Gbps-nya diperiksa sebagai teks seperti pola
+// olt-sync.check.mjs untuk komponen.
+check("laju profil 1000 Mbps ke atas tampil Gbps di teks berjalan dan tabel", () => {
+  const data = readFileSync(new URL("../src/components/data.tsx", import.meta.url), "utf8");
+  const fn = data.slice(data.indexOf("export const profileMbps"), data.indexOf("const normSpeedText"));
+  assert.equal((fn.match(/kbps >= 1_000_000/g) ?? []).length, 2,
+               "kedua varian (teks dan tabel) harus memakai ambang Gbps yang sama");
+  assert.match(fn, /fmt1\(gbps\)\} Gbps/);
+  assert.match(fn, /fmt1\(kbps \/ 1_000_000\)\} Gbps/);
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

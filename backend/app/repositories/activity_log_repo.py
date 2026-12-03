@@ -173,9 +173,16 @@ async def search(db: AsyncSession, scope: Scope, *, q: str | None, olt_id: int |
     # yang menampilkan total wajib membiarkan count_total=True.
     total = 0
     if count_total:
+        # Join User+Onu hanya dibutuhkan filter q (ilike username/serial);
+        # tanpa q join itu kerja sia-sia yang rencana querynya tidak
+        # dijamin dibuang Postgres.
+        count_stmt = select(func.count(ActivityLog.id))
+        if q:
+            count_stmt = (count_stmt
+                          .outerjoin(User, User.id == ActivityLog.user_id)
+                          .outerjoin(Onu, Onu.id == ActivityLog.onu_id))
         total = await db.scalar(_scoped_logs(_apply_filters(
-            select(func.count(ActivityLog.id)).outerjoin(User, User.id == ActivityLog.user_id)
-            .outerjoin(Onu, Onu.id == ActivityLog.onu_id), **filters,
+            count_stmt, **filters,
         ), scope, viewer_id))
     stmt = (_scoped_logs(_apply_filters(_base(), **filters), scope, viewer_id)
             .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())

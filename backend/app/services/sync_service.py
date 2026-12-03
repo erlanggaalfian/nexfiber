@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import decrypt_secret, encrypt_secret
+from app.core.serial import normalize_serial
 from app.drivers.base import OltDriver
 from app.drivers.errors import result_error
 from app.drivers.onu_report import wan_vlan_not_management
@@ -226,6 +227,20 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
             serial_mismatch += 1
             continue
         matched += 1
+        if sample.serial_number:
+            canonical = normalize_serial(sample.serial_number)
+            if onu.serial_number != canonical:
+                # Sembuhkan baris lama berhuruf campuran ke bentuk
+                # kanonis (serial SNMP sudah cocok tanpa peduli huruf
+                # di atas), kecuali baris aktif lain di OLT ini sudah
+                # memegang bentuk kanonis itu: duplikat nyata tidak
+                # ditabrak diam-diam.
+                clash = await db.scalar(select(Onu.id).where(
+                    Onu.olt_id == olt.id,
+                    func.upper(Onu.serial_number) == canonical,
+                    Onu.deleted_at.is_(None), Onu.id != onu.id))
+                if clash is None:
+                    onu.serial_number = canonical
         # Potong ke lebar kolom seperti jalur inventaris CLI: satu nama
         # atau tipe perangkat yang kepanjangan tidak boleh menggagalkan
         # job metadata seluruh OLT tiap siklus (StringDataRightTruncation
@@ -379,9 +394,24 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
     inv = await driver.fetch_inventory()
     await _upsert_pon_ports(db, olt.id, {(s.slot, s.port): None for s in inv.onus}, now)
     pon_ports = await _pon_ports_by_position(db, olt.id)
-    existing = {onu.serial_number: onu for onu in (await db.execute(
-        select(Onu).where(Onu.olt_id == olt.id, Onu.deleted_at.is_(None))
-    )).scalars()}
+    # Kunci dict bentuk kanonis: baris lama berhuruf campuran harus tetap
+    # cocok dengan snapshot kanonis, bukan dianggap hilang lalu
+    # ter-auto-hapus. Dua baris aktif yang kanonisnya sama adalah
+    # duplikat nyata: baris yang tersimpan kanonis menjadi wakil, dan
+    # kunci itu tidak disembuhkan diam-diam (operator/migrasi yang
+    # menyelesaikan duplikatnya).
+    existing: dict[str, Onu] = {}
+    serial_collisions: set[str] = set()
+    for onu in (await db.execute(
+            select(Onu).where(Onu.olt_id == olt.id,
+                              Onu.deleted_at.is_(None)))).scalars():
+        key = normalize_serial(onu.serial_number)
+        if key in existing:
+            serial_collisions.add(key)
+            if existing[key].serial_number != key and onu.serial_number == key:
+                existing[key] = onu
+        else:
+            existing[key] = onu
     management_vlans = {}
     if any(s.management_ips is not None for s in inv.onus):
         for vlan in (await db.execute(select(Vlan).where(
@@ -407,6 +437,10 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
     type_cache: dict[str, int | None] = {}
     types_linked = 0
     for snap in sorted(inv.onus, key=lambda s: s.serial_number):
+        # Bentuk kanonis sejak titik simpan: snapshot dari driver lain
+        # (atau fixture) yang berhuruf campuran tidak boleh menjadi
+        # baris yang tidak ditemukan lookup berkunci serial.
+        serial = normalize_serial(snap.serial_number)
         if snap.name:
             with_name += 1
         if snap.description:
@@ -436,7 +470,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 type_row = await master_data_service.get_or_create_onu_type(db, snap.onu_type)
                 type_cache[key] = type_row.id if type_row else None
             type_id = type_cache[key]
-        onu = existing.get(snap.serial_number)
+        onu = existing.get(serial)
         if onu is None:
             # Bentrok posisi PON yang dipakai ulang: serial baru menempati posisi
             # yang masih diklaim baris DB lain (serial lama) — DO NOTHING diam-diam
@@ -449,7 +483,9 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 (o for o in existing.values()
                  if o.pon_port_id == pon_port_id and o.onu_index == snap.onu_id), None)
             if position_owner is not None:
-                if any(s.serial_number == position_owner.serial_number for s in inv.onus):
+                if any(normalize_serial(s.serial_number)
+                       == normalize_serial(position_owner.serial_number)
+                       for s in inv.onus):
                     skipped += 1
                     continue
                 position_owner.status = "offline"
@@ -459,7 +495,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 _clear_optical(position_owner)
             stmt = insert(Onu).values(
                 olt_id=olt.id, pon_port_id=pon_port_id, onu_index=snap.onu_id,
-                serial_number=snap.serial_number, auth_type="sn", onu_type=_clip(snap.onu_type, 50),
+                serial_number=serial, auth_type="sn", onu_type=_clip(snap.onu_type, 50),
                 onu_type_id=type_id,
                 name=_clip(snap.name, 100), description=_clip(snap.description, 128),
                 device_name=_clip(snap.name, 100),
@@ -478,6 +514,11 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             res = await db.execute(stmt.on_conflict_do_nothing())
             added += res.rowcount or 0
             continue
+        if onu.serial_number != serial and serial not in serial_collisions:
+            # Sembuhkan baris lama berhuruf campuran ke bentuk kanonis
+            # supaya lookup berkunci serial (yang menormalisasi masukan
+            # ke huruf besar) menemukannya lagi, bukan 404.
+            onu.serial_number = serial
         onu.pon_port_id, onu.onu_index = pon_port_id, snap.onu_id
         onu.status, onu.last_sync_at = snap.status, now
         if getattr(onu, "config_state", None) in ("failed", "initial") \
@@ -576,7 +617,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
     # 2026-12-01): pelanggan dicabut dari perangkat -> barisnya ikut hilang
     # dari aplikasi pada sinkron inventaris berikutnya. Semua penjaga di
     # docstring fungsi ini; kegagalan penjaga = lewati, bukan hapus sebagian.
-    seen_serials = {s.serial_number for s in inv.onus}
+    seen_serials = {normalize_serial(s.serial_number) for s in inv.onus}
     missing = [onu for serial, onu in existing.items() if serial not in seen_serials]
     auto_deleted = 0
     auto_delete_skipped: dict[str, int] = {}
@@ -739,15 +780,19 @@ async def sync_unconfigured(db: AsyncSession, olt: Olt, driver: OltDriver) -> di
         if pon_port_id is None:
             skipped += 1  # PON port not registered in DB yet
             continue
+        # Kanonikkan sejak titik simpan: get_pending menormalisasi
+        # masukan ke huruf besar, jadi pending berhuruf campuran tidak
+        # akan pernah ditemukan authorize.
+        serial = normalize_serial(item.serial_number)
         stmt = insert(UnconfiguredOnu).values(
-            olt_id=olt.id, pon_port_id=pon_port_id, serial_number=item.serial_number,
+            olt_id=olt.id, pon_port_id=pon_port_id, serial_number=serial,
             onu_type=item.onu_type, first_seen_at=now, last_seen_at=now,
         )
         await db.execute(stmt.on_conflict_do_update(
             constraint="uq_unconfigured_olt_serial",
             set_={"pon_port_id": pon_port_id, "onu_type": item.onu_type, "last_seen_at": now},
         ))
-        seen.append(item.serial_number)
+        seen.append(serial)
     await db.execute(
         delete(UnconfiguredOnu).where(UnconfiguredOnu.olt_id == olt.id,
                                       UnconfiguredOnu.serial_number.not_in(seen))
@@ -758,8 +803,10 @@ async def sync_unconfigured(db: AsyncSession, olt: Olt, driver: OltDriver) -> di
     await db.execute(
         delete(UnconfiguredOnu).where(
             UnconfiguredOnu.olt_id == olt.id,
-            UnconfiguredOnu.serial_number.in_(
-                select(Onu.serial_number).where(
+            # Tahan huruf: baris lama berhuruf campuran di kedua tabel
+            # tidak boleh lolos anti-join hanya karena ejaannya beda.
+            func.upper(UnconfiguredOnu.serial_number).in_(
+                select(func.upper(Onu.serial_number)).where(
                     Onu.olt_id == olt.id, Onu.deleted_at.is_(None))),
         )
     )

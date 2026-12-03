@@ -106,7 +106,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
                   <span className="whitespace-nowrap">{p.temperature_c.toFixed(0)}°C</span>
                 </>)}
               </p>
-              <p className="mt-0.5 font-mono-num text-xs text-faint">sinkron terakhir {fmtDateTime(p.last_sync_at)}</p>
+              <p className="mt-0.5 font-mono-num text-xs text-faint">{p.last_sync_at ? `sinkron terakhir ${fmtDateTime(p.last_sync_at)}` : "belum pernah tersinkron"}</p>
               {actions(p) && <div className="mt-3">{actions(p)}</div>}
             </MobileCard>
           )}

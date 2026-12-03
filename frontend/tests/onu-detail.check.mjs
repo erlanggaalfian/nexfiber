@@ -581,4 +581,28 @@ check("kartu Signal & Status history tidak menyerah pada satu sampel", () => {
             "pita status tidak memakai kolom status dari onu_signal_history");
 });
 
+check("sumbu sinyal Detail ONU bertick dBm bulat, bukan pecahan", () => {
+  // Domain mentah data menghasilkan tick seperti -20,1 / -23,2. Kedua
+  // grafik sinyal (histori dan LIVE) wajib lewat signalDomain bersama:
+  // floor/ceil lalu rentang digenapkan ke kelipatan 4 supaya lima tick
+  // jatuh di bilangan bulat.
+  assert.ok(page.includes("export function signalDomain(rawMin: number, rawMax: number)"),
+            "helper signalDomain hilang dari shared.tsx");
+  assert.ok(page.includes("Math.floor(rawMin)") && page.includes("Math.ceil(rawMax)"),
+            "domain sinyal tidak dijepit ke dBm bulat");
+  assert.ok(page.includes("span % 4 !== 0"), "rentang domain tidak digenapkan ke kelipatan 4");
+  const chart = page.slice(page.indexOf("function RxChart"), page.indexOf("function StatusStrip"));
+  assert.ok(chart.includes("signalDomain(rawMin, rawMax)"), "RxChart tidak memakai signalDomain");
+  assert.ok(chart.includes("axisTickLabels(ticks)"), "label tick RxChart tidak dari axisTickLabels");
+  const live = page.slice(page.indexOf("function RxLiveChart"), page.indexOf("function RxLiveChart") + 3000);
+  assert.ok(live.includes("signalDomain(dataMin - 1, dataMax + 1)"), "RxLiveChart tidak memakai signalDomain");
+});
+
+check("histori dan log Detail ONU tidak mengulang 404/403", () => {
+  assert.ok(pageFile.includes("const noRetryMissing"),
+            "penjaga retry 404/403 hilang dari OnuDetail");
+  assert.equal((pageFile.match(/retry: noRetryMissing/g) ?? []).length, 3,
+               "signal, logs, dan traffic-history harus memakai penjaga yang sama");
+});
+
 console.log(`\n${passed} pemeriksaan lulus`);

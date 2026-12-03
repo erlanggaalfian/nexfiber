@@ -9,6 +9,7 @@ from ipaddress import ip_address
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.base import RequestModel
 from app.schemas.master_data import clean_name
 
 
@@ -68,7 +69,7 @@ def _host_ip(value):
         raise ValueError("Host harus alamat IP yang sah") from exc
 
 
-class OltSettingsUpdate(BaseModel):
+class OltSettingsUpdate(RequestModel):
     name: str | None = Field(None, min_length=1, max_length=100)
     host: str | None = Field(None, max_length=45)
     cli_protocol: str | None = Field(None, pattern="^(ssh|telnet)$")
@@ -109,7 +110,7 @@ class AdvancedSettingsOut(BaseModel):
     requires_worker_restart: bool = False
 
 
-class AdvancedSettingsUpdate(BaseModel):
+class AdvancedSettingsUpdate(RequestModel):
     polling_status_seconds: int | None = Field(None, ge=30, le=3600)
     polling_optical_seconds: int | None = Field(None, ge=60, le=86400)
     polling_unconfigured_seconds: int | None = Field(None, ge=30, le=3600)

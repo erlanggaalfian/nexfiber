@@ -37,10 +37,11 @@ async def summary(db: AsyncSession, user: User) -> dict:
         since=None, until=None, page=1, size=10, need_total=False,
     )
     attention, attention_total, attention_by_kind = await onu_repo.attention_onus(db, scope)
+    onu_by_status, onu_by_signal = await onu_repo.count_status_and_signal(db, scope)
     return {
         "olt_by_status": olts,
-        "onu_by_status": await onu_repo.count_by_status(db, scope),
-        "onu_by_signal": await onu_repo.count_by_signal(db, scope),
+        "onu_by_status": onu_by_status,
+        "onu_by_signal": onu_by_signal,
         "unconfigured": await onu_repo.count_pending(db, scope),
         "last_poll_at": await olt_repo.last_sync_at(db, scope),
         "olts": await olt_service.list_rows(db, user),

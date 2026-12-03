@@ -28,4 +28,26 @@ check("tanggal dibatasi hari WIB dan OLT opsional", () => {
   assert.match(page, /max={todayWib\(\)}/);
   assert.match(page, /Semua OLT dalam cakupan/);
 });
+check("bawaan OLT online pertama, bukan OLT pertama daftar", () => {
+  assert.match(page, /olts\.find\(\(o\) => o\.status === "online"\)\?\.id \?\? olts\[0\]\.id/);
+});
+check("galat histori per ONU jujur: retry 404/403 berhenti dan kartu punya cabang galat", () => {
+  assert.match(page, /e\.status === 404 \|\| e\.status === 403/);
+  assert.match(page, /traffic\[i\]\?\.isError/);
+  assert.match(page, /Riwayat trafik gagal dimuat\./);
+  assert.match(page, /traffic\[i\]\?\.refetch\(\)/);
+});
+check("judul kartu mini jatuh ke nomor seri bila nama kosong", () => {
+  assert.match(page, /o\.customer_name \|\| o\.name \|\| o\.serial_number/);
+});
+check("OLT belum pernah tersinkron disebut utuh, bukan strip di tengah kalimat", () => {
+  assert.match(page, /Belum pernah tersinkron\. Status ONU kini belum diketahui\./);
+  assert.ok(!page.includes("sinkron terakhir {fmtDateTime(d.last_sync_at)};"),
+            "banner masih menyisipkan strip fmtDateTime(null) ke kalimat");
+});
+check("cakupan rata-rata sinyal parsial disebut, field server lama tetap aman", () => {
+  assert.match(page, /onu_measured\?: number \| null/);
+  assert.match(page, /typeof lastSignalPoint\.onu_measured === "number"/);
+  assert.match(page, /Rata-rata dari \{nf\.format\(signalPartial\.measured\)\} dari \{nf\.format\(signalPartial\.total\)\} ONU/);
+});
 console.log(`\n${passed} pemeriksaan Graph Data lulus`);

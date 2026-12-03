@@ -36,6 +36,7 @@ from app.core.exceptions import ValidationAppError as ValidationError
 from app.core.exceptions import format_validation_errors
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, owner_of, scope_olt_ids
+from app.core.serial import normalize_serial
 from app.drivers import zte_onu_actions as za
 from app.drivers.errors import CommandValidationError
 from app.drivers.errors import redact_secrets as _redact_secrets
@@ -522,8 +523,8 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # Pre-check bentrok SEBELUM perintah dikirim ke perangkat: kalau dicek sesudah,
     # perangkat sudah berubah tapi commit DB gagal (unique index) dan keduanya menyimpang.
     if kind == "replace-sn":
-        new_sn = str(body.get("new_sn", "")).strip().upper()
-        if new_sn == onu.serial_number:
+        new_sn = normalize_serial(str(body.get("new_sn", "")))
+        if new_sn == normalize_serial(onu.serial_number):
             raise ValidationError("Serial number baru sama dengan yang sekarang")
         if new_sn and await onu_repo.exists_serial(db, onu.olt_id, new_sn):
             raise ValidationError(f"ONU {new_sn} sudah terdaftar di OLT ini")
@@ -630,7 +631,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         onu.onu_type_id = body.get("onu_type_id")
         onu.onu_type = body.get("onu_type_name")
     if result.success and kind == "replace-sn":
-        new_serial = str(body.get("new_sn", "")).strip().upper()
+        new_serial = normalize_serial(str(body.get("new_sn", "")))
         onu.serial_number = new_serial
         onu.mac_address = None
         onu.software_version = None
@@ -640,7 +641,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         # lagi di Unconfigured dan tidak bisa di-authorize kedua kali.
         await db.execute(delete(UnconfiguredOnu).where(
             UnconfiguredOnu.olt_id == onu.olt_id,
-            UnconfiguredOnu.serial_number == new_serial))
+            func.upper(UnconfiguredOnu.serial_number) == new_serial))
     if result.success and kind == "move" and target_pon_id is not None:
         onu.pon_port_id = target_pon_id
     # Port Eth/WiFi sukses wajib ditulis balik (pola sama dengan attached-vlans):

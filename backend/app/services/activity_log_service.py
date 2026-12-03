@@ -1,5 +1,6 @@
 """Logs — PRD 3.4.15. Read-only; tidak ada aksi hapus (retensi otomatis)."""
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -8,6 +9,22 @@ from app.core.rbac import scope_olt_ids
 from app.models.user import User
 from app.repositories import activity_log_repo
 from app.schemas.activity_log import LogCategory, LogPage, LogRow, category_of
+
+_WIB = ZoneInfo("Asia/Jakarta")
+
+
+def normalize_log_datetime(value: datetime | None) -> datetime | None:
+    """Tanggal polos dari klien berarti tanggal lokal WIB.
+
+    Frontend mengirim `${since}T00:00:00` tanpa offset; asyncpg
+    memperlakukan datetime naive sebagai UTC sehingga batas hari
+    bergeser 7 jam. Datetime naive diberi zona Asia/Jakarta,
+    datetime aware dibiarkan apa adanya. Campuran aware/naive
+    menjadi sama-sama aware sehingga perbandingan rentang tidak
+    melempar TypeError (500)."""
+    if value is None or value.tzinfo is not None:
+        return value
+    return value.replace(tzinfo=_WIB)
 
 
 def _row(log, username, olt_name, onu_serial) -> LogRow:
@@ -25,6 +42,8 @@ async def search_logs(db: AsyncSession, user: User, *, q: str | None, olt_id: in
                       since: datetime | None, until: datetime | None,
                       page: int, size: int, success: bool | None = None,
                       need_total: bool = True) -> LogPage:
+    since = normalize_log_datetime(since)
+    until = normalize_log_datetime(until)
     # Rentang terbalik sebelumnya menjawab daftar kosong diam-diam:
     # operator mengira tidak ada log, padahal filternya yang salah.
     if since is not None and until is not None and since > until:

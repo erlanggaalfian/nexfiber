@@ -25,13 +25,14 @@ from app.core.db import get_db
 from app.core.deps import get_current_user
 from app.core.exceptions import NotSupportedError
 from app.models.user import User
+from app.schemas.base import RequestModel
 from app.schemas.onu import OnuDetail
 from app.services import onu_action_service
 
 router = APIRouter(prefix="/api/onus", tags=["onu-actions"])
 
 
-class LocationBody(BaseModel):
+class LocationBody(RequestModel):
     """Update location details — tidak ada perintah ke OLT, jadi tanpa `confirm`.
 
     PUT penuh: semua field selalu dikirim frontend, termasuk null untuk mengosongkan.

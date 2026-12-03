@@ -86,11 +86,14 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
 
   const body = (f: Form) => {
     const out: Record<string, unknown> = {
-      name: f.name, host: f.host, model: f.model, cli_protocol: f.cli_protocol,
+      name: f.name, host: f.host, cli_protocol: f.cli_protocol,
       cli_port: Number(f.cli_port), cli_username: f.cli_username, snmp_port: Number(f.snmp_port),
       pon_port_count: Number(f.pon_port_count), max_onu_per_port: Number(f.max_onu_per_port),
       location: f.location || null,
     };
+    // Model hanya identitas saat buat: skema PATCH tidak menerimanya dan
+    // backend kini menolak field asing, jadi jangan kirim saat edit.
+    if (!edit) out.model = f.model;
     // Rahasia hanya dikirim bila diisi; kosong saat edit = kredensial lama dipertahankan.
     for (const k of ["cli_password", "snmp_community", "snmp_community_rw"] as const) {
       if (f[k]) out[k] = f[k];

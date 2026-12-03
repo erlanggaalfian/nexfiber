@@ -3,10 +3,11 @@ from ipaddress import IPv4Address
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.base import PatchModel, RequestModel
 from app.schemas.master_data import clean_name
 
 
-class OltCreate(BaseModel):
+class OltCreate(RequestModel):
     name: str = Field(min_length=1, max_length=100)
     host: IPv4Address
     # vendor adalah ENUM Postgres (zte|cdata): nilai di luar itu sebelumnya
@@ -31,9 +32,17 @@ class OltCreate(BaseModel):
 
     _v_name = field_validator("name", "model", "cli_username")(clean_name)
 
-class OltUpdate(BaseModel):
+class OltUpdate(PatchModel):
     """Omitted fields stay unchanged; secrets are only overwritten when sent non-empty
     (blank password field in the form = keep the stored credential, PRD 3.4.8)."""
+
+    # location dan snmp_community_rw kolom nullable; owner_id,
+    # access_user_ids, dan rahasia mempertahankan semantik "null =
+    # pertahankan nilai tersimpan" yang sudah diterapkan service.
+    CLEARABLE = frozenset({
+        "location", "snmp_community_rw", "owner_id", "access_user_ids",
+        "cli_password", "cli_enable_password", "snmp_community",
+    })
 
     name: str | None = Field(None, min_length=1, max_length=100)
     host: IPv4Address | None = None
@@ -54,7 +63,7 @@ class OltUpdate(BaseModel):
 
     _v_name = field_validator("name", "cli_username")(clean_name)
 
-class OltTestRequest(BaseModel):
+class OltTestRequest(RequestModel):
     """Cek koneksi sebelum simpan (PRD 3.4.8). Tanpa id: pakai nilai di form."""
 
     host: IPv4Address
@@ -121,7 +130,7 @@ class PonPortOut(BaseModel):
     max_onus: int | None = None
 
 
-class PonPortUpdate(BaseModel):
+class PonPortUpdate(RequestModel):
     """Configure port PON. `max_onus` adalah metadata aplikasi; field
     perangkat (admin_state, range_m, rogue_detect) dijawab 501 sampai
     perintah CLI-nya terverifikasi di perangkat nyata."""
@@ -132,7 +141,7 @@ class PonPortUpdate(BaseModel):
     rogue_detect: bool | None = None
 
 
-class PonZoneChange(BaseModel):
+class PonZoneChange(RequestModel):
     zone_id: int
 
 
@@ -174,7 +183,7 @@ class InterfaceOut(BaseModel):
     tagged_vlans: str | None = None
 
 
-class PortConfigRequest(BaseModel):
+class PortConfigRequest(RequestModel):
     """Form edit port tab Interfaces. speed/duplex diabaikan saat auto_nego=enable;
     nilai sah dicek lagi di driver (satu sumber aturan per vendor)."""
 

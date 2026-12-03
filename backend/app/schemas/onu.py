@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.core.serial import CLI_TOKEN_PATTERN, SERIAL_PATTERN
 from app.core.signal import BUCKETS, valid_rx_dbm
+from app.schemas.base import PatchModel, RequestModel
 from app.schemas.master_data import clean_name, clean_optional_text
 
 # Token CLI (tipe ONU): pola bersama dari core.serial.
@@ -180,7 +181,7 @@ ONU_MODES = "^(routing|bridging)$"
 WAN_MODES = "^(webpage|dhcp|static|pppoe)$"
 
 
-class AuthorizeBody(BaseModel):
+class AuthorizeBody(RequestModel):
     """Form Otorisasi (PRD 3.4.4). `vlan_id` = id baris tabel `vlans` (dropdown VLAN
     existing, DECISIONS "Scope authorize_onu"), bukan nomor VLAN."""
 
@@ -226,15 +227,26 @@ class AuthorizeBody(BaseModel):
     _v_optional_text = field_validator("name", "description")(clean_optional_text)
 
 
-class StateBody(BaseModel):
+class StateBody(RequestModel):
     enabled: bool
 
-class OnuInfoBody(BaseModel):
+class OnuInfoBody(PatchModel):
     """Edit data pelanggan/lokasi di Detail ONU (PRD 3.4.6 "bisa diedit lewat dialog kecil").
 
     Hanya kolom database — tidak ada perintah ke OLT, jadi bukan job. Field yang
     mengubah konfigurasi perangkat (speed, VLAN, SN) tetap lewat endpoint job masing-masing.
     """
+
+    # Semua field boleh dikosongkan kecuali customer_id: identitas
+    # pelanggan yang diwajibkan authorize tidak boleh terhapus lewat
+    # null eksplisit (dulu null lolos dan menghapusnya diam-diam).
+    # zone_id null saat splitter masih terpasang ditolak service:
+    # zona ONU harus mengikuti splitter-nya atau splitter dilepas dulu.
+    CLEARABLE = frozenset({
+        "customer_name", "name", "description", "address", "phone",
+        "contact", "external_id", "zone_id", "splitter_id",
+        "splitter_port", "latitude", "longitude",
+    })
 
     customer_name: str | None = Field(None, max_length=255)
     customer_id: str | None = Field(None, max_length=50)
@@ -254,19 +266,19 @@ class OnuInfoBody(BaseModel):
         "customer_name", "name", "description")(clean_optional_text)
 
 
-class SpeedProfileBody(BaseModel):
+class SpeedProfileBody(RequestModel):
     """Body endpoint "Ubah speed" (PATCH .../speed-profile) — boleh ganti satu arah saja,
     download/upload independen, bukan paket gabungan lagi (Opsi A)."""
 
     download_speed_profile_id: int | None = None
     upload_speed_profile_id: int | None = None
 
-class VlanBody(BaseModel):
+class VlanBody(RequestModel):
     """`vlan_id` = id baris tabel `vlans`, bukan nomor VLAN (konsisten dengan AuthorizeBody)."""
 
     vlan_id: int
 
-class ReplaceOnuBody(BaseModel):
+class ReplaceOnuBody(RequestModel):
     """Ganti ONU: SN baru menggantikan SN lama, data pelanggan di baris yang sama tetap.
 
     Serial dan tipe adalah token CLI: pola token menolak spasi/newline
@@ -282,7 +294,7 @@ class ReplaceOnuBody(BaseModel):
     def _cli_safe_text(cls, v):
         return _no_control_chars(v)
 
-class DiagnosticBody(BaseModel):
+class DiagnosticBody(RequestModel):
     """Tombol diagnostik Detail ONU. Satu endpoint, tiga view read-only.
 
     `running` memuat kredensial pelanggan → dibatasi role manager di service.
@@ -293,7 +305,7 @@ class DiagnosticBody(BaseModel):
 BULK_ACTIONS = ("reboot_onu", "resync_onu", "set_state", "apply_speed_profile",
                 "set_onu_vlan", "delete_onu")
 
-class BulkActionBody(BaseModel):
+class BulkActionBody(RequestModel):
     """Aksi massal tabel Configured (PRD 3.4.5): satu job per ONU, bukan satu job gabungan."""
 
     serials: list[str] = Field(min_length=1, max_length=200)
@@ -322,6 +334,9 @@ class SignalPoint(BaseModel):
     olt_rx_power_dbm: float | None
     status: str
     source: str | None = None
+    # Jumlah sampel mentah di titik ini: 1 untuk rentang 24h (mentah),
+    # lebih untuk titik hasil bucket 7d/30d.
+    sample_count: int = 1
 
     model_config = {"from_attributes": True}
 

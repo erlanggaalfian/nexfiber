@@ -359,7 +359,7 @@ async def test_data_layer_indexes_exist_and_type_name_unique_lower():
         names = {r[0] for r in await conn.execute(text(
             "SELECT indexname FROM pg_indexes WHERE schemaname = 'public'"))}
     for expected in (
-        "ix_onus_serial_olt_active", "ix_onus_customer_id_active",
+        "ix_onus_serial_olt_active", "uq_onus_customer_id_active",
         "ix_onus_olt_status_rx_active", "ix_onus_rx_active",
         "ix_onus_zone_active", "ix_onus_type_active", "ix_onus_vlan_active",
         "ix_onus_preset_active", "ix_onus_dl_profile_active",

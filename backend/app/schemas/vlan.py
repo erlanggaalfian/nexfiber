@@ -7,7 +7,11 @@ Otorisasi Fase C). Satu shape saja, jangan dua.
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
+
+from app.schemas.base import PatchModel, RequestModel
+
+from app.schemas.base import PatchModel, RequestModel
 
 def _no_control_chars(value):
     """Deskripsi VLAN masuk perintah config; newline di dalamnya adalah
@@ -33,7 +37,7 @@ VLAN_TYPES = "^(internet|management|voip|iptv|other)$"
 TAG_ACTIONS = "^(transparent|translate|tag)$"
 
 
-class VlanCreate(BaseModel):
+class VlanCreate(RequestModel):
     olt_id: int | None = None  # NULL = VLAN global (semua OLT), tanpa push ke device
     vlan_id: int = Field(ge=1, le=4094)
     name: str = Field(min_length=1, max_length=100)
@@ -54,10 +58,13 @@ class VlanCreate(BaseModel):
         return _no_control_chars(v)
 
 
-class VlanUpdate(BaseModel):
+class VlanUpdate(PatchModel):
     """Edit VLAN dari tab VLANs Detail OLT. vlan_id dan olt_id tidak bisa diubah: itu
     identitas objek di perangkat — ganti berarti hapus lalu buat lagi.
     """
+
+    # name/type/tag_action kolom NOT NULL; sisanya boleh dikosongkan.
+    CLEARABLE = frozenset({"description", "gemport", "user_vlan"})
 
     name: str | None = Field(None, min_length=1, max_length=100)
     type: str | None = Field(None, pattern=VLAN_TYPES)
@@ -77,7 +84,7 @@ class VlanUpdate(BaseModel):
         return _no_control_chars(v)
 
 
-class VlanPorts(BaseModel):
+class VlanPorts(RequestModel):
     """{nama_port_uplink: "tagged"|"untagged"}; port yang hilang dari map = tidak disentuh."""
 
     ports: dict[str, Literal["tagged", "untagged"]]

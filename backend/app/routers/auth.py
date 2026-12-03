@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, Request
 from fastapi.security import OAuth2PasswordBearer
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
@@ -9,12 +9,13 @@ from app.core.exceptions import NotFoundError
 from app.core.security import decode_access_token
 from app.models.user import User
 from app.schemas.auth import LoginRequest, MeResponse, SetupRequest, SetupStatus, TokenResponse
+from app.schemas.base import RequestModel
 from app.services import auth_service
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
 
-class ChangePasswordRequest(BaseModel):
+class ChangePasswordRequest(RequestModel):
     """Skema lokal di router (bukan schemas/auth.py) supaya endpoint ini tidak
     bergantung pada file di luar kepemilikan area ini. Aturan sama dengan
     UserCreate: password baru min 12, maks 128."""

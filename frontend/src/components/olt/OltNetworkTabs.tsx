@@ -497,7 +497,13 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
       </fieldset>
       <div className="mt-5 flex flex-wrap gap-2.5">
         <Button variant="fiber" busy={save.isPending} disabled={!dirty || !valid || !isSuperadmin}
-                onClick={() => form && save.mutate({ ...form, auto_save_config_minutes: autoSaveMins })}>Simpan</Button>
+                onClick={() => {
+                  if (!form) return;
+                  // requires_worker_restart hanya penanda respons GET;
+                  // skema PATCH menolak field asing.
+                  const { requires_worker_restart: _penanda, ...isi } = form;
+                  save.mutate({ ...isi, auto_save_config_minutes: autoSaveMins });
+                }}>Simpan</Button>
         {dirty && <Button variant="secondary" onClick={() => setForm(null)}>Urungkan perubahan</Button>}
         <Button busy={saveConfig.isPending} onClick={() => saveConfig.mutate()}>Simpan konfigurasi ke OLT</Button>
       </div>

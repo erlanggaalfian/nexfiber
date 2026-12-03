@@ -11,7 +11,7 @@ import type { SignalPoint, TrafficHistoryPoint } from "../../../lib/api";
 import { SectionHeader } from "../../ui/SectionHeader";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { TitleIcon } from "../icons";
-import { TimeAxis, axisTickLabels, comma, mbpsId, niceTop } from "./shared";
+import { TimeAxis, axisTickLabels, comma, mbpsId, niceTop, signalDomain } from "./shared";
 
 export type RangeKey = "24h" | "7d" | "30d";
 const RANGES = [["24h", "24 jam"], ["7d", "7 hari"], ["30d", "30 hari"]] as const;
@@ -77,8 +77,10 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
   const dataMax = Math.max(...all);
   // Padding sumbu dilonggarkan (Tahap 5) supaya nilai min/maks legenda tidak
   // terpotong di tepi saat dBm ekstrem; data, legenda, dan rentang dipertahankan.
-  const min = Math.min(dataMin - 2.5, -27.25);
-  const max = Math.max(dataMax + 2.5, -24.75);
+  // Domain lalu dijepit ke dBm bulat (signalDomain) supaya tick sumbu utuh.
+  const rawMin = Math.min(dataMin - 2.5, -27.25);
+  const rawMax = Math.max(dataMax + 2.5, -24.75);
+  const [min, max] = signalDomain(rawMin, rawMax);
   const span = max - min;
   // Sumbu waktu nyata dari sampled_at: histori mencampur baris perubahan status (Rx
   // lama) dan baris optik 15 menit (Rx segar), jadi indeks seragam menyesatkan.
@@ -98,9 +100,9 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
     <>
     <div className="my-2 flex gap-2.5">
       {/* Label sumbu Y di luar SVG: SVG non-uniform scale, teks di dalamnya ikut melar.
-          Gutter w-10 supaya label 11px ("-27.5") tidak terpotong di tepi. */}
+          Gutter w-10 supaya label 11px ("-32") tidak terpotong di tepi. */}
       <div className="flex h-36 w-10 shrink-0 flex-col justify-between py-1 text-right font-mono-num text-[11px] text-faint">
-        {ticks.map((t, i) => <span key={i}>{comma(t, 1)}</span>)}
+        {axisTickLabels(ticks).map((label, i) => <span key={i}>{label}</span>)}
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-36 w-full" role="img"

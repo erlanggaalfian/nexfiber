@@ -44,7 +44,9 @@ const toPayload = (f: Form, direction: "download" | "upload", edit: boolean) => 
   const v = schema.parse(f);
   return {
     name: v.name,
-    direction,
+    // Arah profil tetap sejak dibuat: skema PATCH tidak menerimanya dan
+    // backend kini menolak field asing, jadi hanya kirim saat buat.
+    ...(edit ? {} : { direction }),
     speed_kbps: Number(v.speed_kbps),
     olt_id: nullable(v.olt_id) && Number(v.olt_id),
     vlan_db_id: nullable(v.vlan_db_id) && Number(v.vlan_db_id),

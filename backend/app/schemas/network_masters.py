@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.base import RequestModel
 from app.schemas.master_data import clean_name
 
 
@@ -44,7 +45,7 @@ def _codecs(values: list) -> list:
     return list(dict.fromkeys(values))
 
 
-class IpPoolIn(BaseModel):
+class IpPoolIn(RequestModel):
     name: str = Field(min_length=1, max_length=100)
     cidr: str = Field(min_length=1, max_length=64)
     kind: Literal["wan", "management"] = "wan"
@@ -65,7 +66,7 @@ class IpPoolOut(IpPoolIn):
     next_free_ip: str | None
 
 
-class RemoteAclIn(BaseModel):
+class RemoteAclIn(RequestModel):
     name: str = Field(min_length=1, max_length=100)
     cidr: str = Field(min_length=1, max_length=64)
     purpose: Literal["wan", "management"] = "wan"
@@ -80,7 +81,7 @@ class RemoteAclOut(RemoteAclIn):
     id: int
 
 
-class VoipProfileIn(BaseModel):
+class VoipProfileIn(RequestModel):
     name: str = Field(min_length=1, max_length=100)
     sip_server: str = Field(min_length=1, max_length=255)
     sip_port: int = Field(5060, ge=1, le=65535)

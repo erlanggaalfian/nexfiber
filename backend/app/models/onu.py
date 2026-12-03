@@ -62,7 +62,11 @@ class Onu(TimestampMixin, Base):
         # deleted_at IS NULL mengikuti predikat query daftar.
         Index("ix_onus_serial_olt_active", "serial_number", "olt_id",
               postgresql_where=text("deleted_at IS NULL")),
-        Index("ix_onus_customer_id_active", "customer_id",
+        # Keunikan global customer_id adalah keputusan produk; cek aplikasi
+        # saja kalah balapan dua authorize/edit bersamaan, jadi constraint
+        # DB yang menegakkannya. Indeks unik ini juga melayani lookup
+        # exists_customer_id, menggantikan indeks baca lama.
+        Index("uq_onus_customer_id_active", "customer_id", unique=True,
               postgresql_where=text("deleted_at IS NULL AND customer_id IS NOT NULL")),
         Index("ix_onus_olt_status_rx_active", "olt_id", "status", "rx_power_dbm",
               postgresql_where=text("deleted_at IS NULL")),

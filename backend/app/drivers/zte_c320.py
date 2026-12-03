@@ -19,6 +19,7 @@ import math
 import re
 import time
 
+from app.core.serial import normalize_serial
 from app.drivers import onu_report
 from app.drivers import zte_onu_actions as za
 from app.drivers.base import OltDriver
@@ -1763,7 +1764,8 @@ def _parse_unconfigured(output: str) -> list[UnconfiguredOnu]:
             slot, port = _parse_slot_port(f"gpon-onu_{m.group(1)}")
             if not _valid_position(slot, port):
                 continue  # posisi karangan dari baris rusak: jangan buat pending palsu
-            onus.append(UnconfiguredOnu(slot=slot, port=port, serial_number=m.group(2),
+            onus.append(UnconfiguredOnu(slot=slot, port=port,
+                                         serial_number=normalize_serial(m.group(2)),
                                          onu_type=m.group(3)))
     return onus
 
@@ -1840,7 +1842,11 @@ def _parse_onu_baseinfo(output: str) -> dict[tuple[int, int, int], tuple[str, st
             if not cm:
                 break
             onu_type += cm.group(1)
-        rows[(int(slot), int(port), int(onu_id))] = (serial, onu_type)
+        # Serial perangkat bisa berhuruf campuran; bentuk kanonis
+        # (huruf besar) adalah satu-satunya bentuk yang disimpan dan
+        # dicari, jadi kanonikkan sejak parser.
+        rows[(int(slot), int(port), int(onu_id))] = (
+            normalize_serial(serial), onu_type)
     return rows
 
 def _parse_onu_metadata(output: str) -> dict[tuple[int, int, int], tuple[str | None, str | None]]:

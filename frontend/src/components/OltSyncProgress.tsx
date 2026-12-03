@@ -57,16 +57,23 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
   if (!q.data) return null;
 
   const s = q.data;
-  const { done, total, pct, running, failed, onu } = syncSummary(s);
+  const { done, total, pct, running, failed, onu, started } = syncSummary(s);
   const active = isSyncActive(s);
   if (!active && s.state === "success" && !showIdle) return null;
 
+  // Rantai aktif tanpa satu pun tahap yang mulai masih menunggu antrean:
+  // "Sinkron 0/6, 0%, 00:00" terbaca seperti sinkron berjalan yang macet
+  // di nol, jadi labelnya menunggu antrean dan angka persen serta waktu
+  // disembunyikan sampai tahap pertama benar-benar mulai.
+  const waiting = active && !started;
   const finishedAt = active ? null : syncFinishedAt(s);
-  const head = active
-    ? `Sinkron ${done}/${total}${running ? `: ${running.label}` : ""}`
-    : s.state === "failed"
-      ? `Sinkron gagal ${done}/${total}`
-      : `Sinkron penuh terakhir selesai ${total}/${total}`;
+  const head = waiting
+    ? "Sinkron menunggu antrean"
+    : active
+      ? `Sinkron ${done}/${total}${running ? `: ${running.label}` : ""}`
+      : s.state === "failed"
+        ? `Sinkron gagal ${done}/${total}`
+        : `Sinkron penuh terakhir selesai ${total}/${total}`;
   const tone = s.state === "failed" ? "bg-down" : "bg-brand";
   const elapsed = formatElapsed(elapsedMs);
   const elapsedTitle = active ? "Waktu berjalan sejak sinkron dimulai" : "Durasi sinkron terakhir";
@@ -91,16 +98,20 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
           </span>
         </span>
         <span className="block h-[2px] w-24 shrink-0 overflow-hidden rounded-full">
-          <Bar pct={pct} tone={tone} className="w-full" />
+          <Bar pct={waiting ? 0 : pct} tone={tone} className="w-full" />
         </span>
-        <span className="w-[4ch] shrink-0 text-right font-mono tabular-nums">{Math.round(pct)}%</span>
-        <span
-          className="min-w-[5ch] shrink-0 text-right font-mono tabular-nums text-muted"
-          title={elapsedTitle}
-          aria-label={`${elapsedTitle} ${elapsed}`}
-        >
-          {active ? elapsed : `durasi ${elapsed}`}
-        </span>
+        {!waiting && (
+          <>
+            <span className="w-[4ch] shrink-0 text-right font-mono tabular-nums">{Math.round(pct)}%</span>
+            <span
+              className="min-w-[5ch] shrink-0 text-right font-mono tabular-nums text-muted"
+              title={elapsedTitle}
+              aria-label={`${elapsedTitle} ${elapsed}`}
+            >
+              {active ? elapsed : `durasi ${elapsed}`}
+            </span>
+          </>
+        )}
       </div>
       {failed.length > 0 && (
         <span className="min-w-0 basis-full truncate text-down" role="alert"

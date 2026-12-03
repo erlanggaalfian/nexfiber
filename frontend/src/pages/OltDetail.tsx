@@ -47,14 +47,15 @@ const LEGACY: Record<string, Tab> = {
 
 /** Keadaan kosong tab live (Kartu, Port PON, Uplink) saat OLT tidak
  *  terjangkau: data basi tidak ditampilkan seolah data kini. */
-function UnreachableTab({ title, lastSync, onSync, syncing }: {
-  title: string; lastSync: string; onSync: () => void; syncing: boolean;
+function UnreachableTab({ title, lastSyncAt, onSync, syncing }: {
+  title: string; lastSyncAt: string | null; onSync: () => void; syncing: boolean;
 }) {
   return (
     <section className="entrance rounded-card border border-subtle bg-surface p-6 text-center shadow-card sm:p-8">
       <h3 className="text-base font-semibold text-ink">{title} belum tersedia</h3>
       <p className="mx-auto mt-2 max-w-md text-sm text-muted">
-        OLT tidak terjangkau, jadi {title.toLowerCase()} tidak dapat dibaca. Data terakhir sinkron {lastSync}.
+        OLT tidak terjangkau, jadi {title.toLowerCase()} tidak dapat dibaca.{" "}
+        {lastSyncAt ? `Data terakhir sinkron ${fmtDateTime(lastSyncAt)}.` : "Belum pernah tersinkron."}
       </p>
       <Button className="mt-4" size="sm" variant="fiber" onClick={onSync} disabled={syncing}>
         <ArrowClockwise size={14} aria-hidden /> {syncing ? "Mengantre…" : "Coba sinkronkan"}
@@ -143,7 +144,10 @@ export function OltDetail() {
 
       {unreachable && (
         <p className="mb-4 rounded-card border border-down/30 bg-down/10 px-4 py-3 text-sm text-down" role="alert">
-          OLT tidak terjangkau. Data di bawah adalah data terakhir sinkron {lastSync}; status ONU belum dapat dipastikan sampai OLT menjawab lagi.
+          OLT tidak terjangkau.{" "}
+          {d.last_sync_at
+            ? `Data di bawah adalah data terakhir sinkron ${lastSync}; status ONU belum dapat dipastikan sampai OLT menjawab lagi.`
+            : "Belum pernah tersinkron. Status ONU belum dapat dipastikan sampai OLT menjawab lagi."}
         </p>
       )}
 
@@ -171,7 +175,7 @@ export function OltDetail() {
         <KpiCard
           label="Suhu"
           value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`}
-          context={unreachable ? `terakhir ${lastSync}` : `sinkron ${lastSync}`}
+          context={d.last_sync_at ? (unreachable ? `terakhir ${lastSync}` : `sinkron ${lastSync}`) : "belum pernah tersinkron"}
           icon={<Thermometer size={16} aria-hidden />}
           tint="warn"
         />
@@ -199,19 +203,21 @@ export function OltDetail() {
         <OltDetailTab d={d} oltId={oltId} isManager={isManager} onOpenOnuTab={() => setTab("Daftar ONU")} />
       )}
       {tab === "Kartu OLT" && (unreachable
-        ? <UnreachableTab title="Kartu OLT" lastSync={lastSync} onSync={() => syncAll.mutate()} syncing={syncAll.isPending} />
+        ? <UnreachableTab title="Kartu OLT" lastSyncAt={d.last_sync_at} onSync={() => syncAll.mutate()} syncing={syncAll.isPending} />
         : <OltCardsTable cards={d.cards} />)}
       {tab === "Port PON" && (unreachable
-        ? <UnreachableTab title="Port PON" lastSync={lastSync} onSync={() => syncAll.mutate()} syncing={syncAll.isPending} />
+        ? <UnreachableTab title="Port PON" lastSyncAt={d.last_sync_at} onSync={() => syncAll.mutate()} syncing={syncAll.isPending} />
         : <OltPonTable ports={d.pon_ports} oltId={oltId} isManager={isManager} />)}
       {tab === "Uplink" && (unreachable
-        ? <UnreachableTab title="Uplink" lastSync={lastSync} onSync={() => syncAll.mutate()} syncing={syncAll.isPending} />
+        ? <UnreachableTab title="Uplink" lastSyncAt={d.last_sync_at} onSync={() => syncAll.mutate()} syncing={syncAll.isPending} />
         : <OltInterfacesTab oltId={oltId} />)}
       {tab === "VLAN" && <OltVlansTab oltId={oltId} uplinkPorts={d.uplink_ports} />}
       {tab === "Daftar ONU" && (
         <>
           {unreachable && (
-            <p className="mb-4 text-sm text-muted">Daftar ONU di bawah adalah data terakhir sinkron {lastSync}.</p>
+            <p className="mb-4 text-sm text-muted">
+              {d.last_sync_at ? `Daftar ONU di bawah adalah data terakhir sinkron ${lastSync}.` : "Belum pernah tersinkron."}
+            </p>
           )}
           <OltDaftarOnuTab oltId={oltId} />
         </>

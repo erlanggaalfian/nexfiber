@@ -9,7 +9,8 @@ import io
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -20,13 +21,15 @@ from app.core.exceptions import (
     ForbiddenError,
     NotFoundError,
     ValidationAppError,
+    integrity_constraint,
+    is_unique_violation,
 )
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, owner_of, scope_olt_ids
 from app.core.serial import is_valid_cli_token, is_valid_serial
 from app.core.serial import normalize_serial as _normalize_serial
 from app.core.security import decrypt_secret, encrypt_secret
-from app.core.signal import BUCKETS, rx_bucket
+from app.core.signal import BUCKETS, rx_bucket, valid_rx_dbm
 from app.drivers.base import OltDriver
 from app.drivers.errors import is_absence_output, result_error
 from app.drivers.onu_report import parse_management_ip, parse_pppoe, parse_wan_vlan, wan_vlan_not_management
@@ -56,12 +59,30 @@ from app.schemas.onu import (
     OnuRow,
     OnuServiceVlan,
     PendingOnu,
+    SignalPoint,
 )
 from app.services import job_service, master_data_service
 from app.services.onu_device_metadata import classify_service_vlans, parse_device_description
 
 RX_DEFAULTS = {"warn": -25.0, "crit": -27.0}  # PRD 3.4; overridable via settings.rx_threshold
 SIGNAL_RANGES = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
+# Lebar bucket histori sinyal per rentang, sama seperti histori trafik
+# (onu_traffic_history_service.HISTORY_BUCKETS): 24h mentah, 7d per 30
+# menit, 30d per 2 jam. Baris sinyal ditulis per transisi status,
+# sehingga ONU yang flap tiap menit menghasilkan puluhan ribu titik
+# mentah pada rentang 30d; bucket membatasinya ke <= ~360 titik.
+SIGNAL_BUCKETS: dict[str, timedelta | None] = {
+    "24h": None, "7d": timedelta(minutes=30), "30d": timedelta(hours=2),
+}
+_SIGNAL_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+# Peringkat keburukan status untuk agregasi bucket: status terburuk
+# bucket yang tampil, supaya StatusStrip frontend tetap menampilkan
+# LOS pada bucket yang memuat kejadian LOS. dying_gasp di atas
+# power_off sebagai penentu seri deterministik di kelompok yang sama.
+_SIGNAL_STATUS_RANK = {
+    "online": 1, "unknown": 2, "offline": 3,
+    "power_off": 4, "dying_gasp": 5, "los": 6,
+}
 BULK_MAX = 200  # batas aksi massal tabel Configured; cukup besar untuk satu halaman penuh
 CSV_MAX = 50_000  # batas baris export, menjaga memori API tetap terbatas
 
@@ -76,6 +97,19 @@ def normalize_customer_id(customer_id: str) -> str:
     """Hanya strip spasi tepi (bukan lower): ID pelanggan ditampilkan apa adanya,
     tapi varian ber-spasi tidak boleh jadi duplikat yang lolos cek eksak."""
     return (customer_id or "").strip()
+
+
+def _is_customer_id_conflict(exc: IntegrityError) -> bool:
+    """True hanya untuk pelanggaran uq_onus_customer_id_active: balapan
+    dua authorize/edit bersamaan yang sama-sama lolos cek aplikasi.
+    Pelanggaran constraint lain bukan duplikat customer_id dan tidak
+    boleh disamarkan jadi pesan itu."""
+    if not is_unique_violation(exc):
+        return False
+    constraint = integrity_constraint(exc) or ""
+    msg = str(getattr(exc, "orig", exc))
+    return "uq_onus_customer_id_active" in constraint \
+        or "uq_onus_customer_id_active" in msg
 
 
 async def _serial_taken(db: AsyncSession, olt_id: int, serial: str,
@@ -299,9 +333,64 @@ async def _detail_from_row(db: AsyncSession, row, user: User) -> OnuDetail:
         detail.pppoe_password = decrypt_secret(row[0].pppoe_password_enc)
     return detail
 
+def _signal_bucket_start(sampled_at: datetime, bucket: timedelta) -> datetime:
+    """Awal bucket selaras epoch (sama seperti date_bin(origin=epoch)
+    pada histori trafik): batas bucket stabil antar-refresh."""
+    ts = sampled_at if sampled_at.tzinfo is not None \
+        else sampled_at.replace(tzinfo=UTC)
+    return _SIGNAL_EPOCH + ((ts - _SIGNAL_EPOCH) // bucket) * bucket
+
+
+def _worst_signal_status(statuses) -> str:
+    return max(statuses, key=lambda s: _SIGNAL_STATUS_RANK.get(s, 2))
+
+
+def aggregate_signal_points(rows: list, bucket: timedelta) -> list[SignalPoint]:
+    """Gabung baris histori sinyal mentah menjadi satu titik per bucket.
+
+    Rata-rata rx/olt_rx hanya dari nilai sah (`valid_rx_dbm`): artefak
+    Rx >= 0 pada baris lama tidak menarik rata-rata ke atas. Tx
+    dirata-rata dari nilai tak-kosong apa adanya (Tx memang positif,
+    sama seperti perlakuan SignalPoint). Status titik adalah status
+    terburuk bucket; bucket yang semua sampelnya LOS menghasilkan
+    rx null + status los. Bucket tanpa sampel tidak dibuat.
+    """
+    groups: dict[datetime, list] = {}
+    for row in rows:
+        groups.setdefault(_signal_bucket_start(row.sampled_at, bucket),
+                          []).append(row)
+    points: list[SignalPoint] = []
+    for start in sorted(groups):
+        group = groups[start]
+        rx = [v for v in (valid_rx_dbm(float(r.rx_power_dbm))
+                          if r.rx_power_dbm is not None else None
+                          for r in group) if v is not None]
+        olt_rx = [v for v in (valid_rx_dbm(float(r.olt_rx_power_dbm))
+                              if r.olt_rx_power_dbm is not None else None
+                              for r in group) if v is not None]
+        tx = [float(r.tx_power_dbm) for r in group
+              if r.tx_power_dbm is not None]
+        points.append(SignalPoint(
+            sampled_at=start,
+            rx_power_dbm=round(sum(rx) / len(rx), 2) if rx else None,
+            tx_power_dbm=round(sum(tx) / len(tx), 2) if tx else None,
+            olt_rx_power_dbm=round(sum(olt_rx) / len(olt_rx), 2)
+            if olt_rx else None,
+            status=_worst_signal_status([r.status for r in group]),
+            source=None,
+            sample_count=len(group),
+        ))
+    return points
+
+
 async def signal_history(db: AsyncSession, serial: str, range_: str, user: User) -> list:
     onu = (await _get_row(db, serial, user))[0]
-    return await onu_repo.signal_history(db, onu.id, datetime.now(UTC) - SIGNAL_RANGES[range_])
+    rows = await onu_repo.signal_history(
+        db, onu.id, datetime.now(UTC) - SIGNAL_RANGES[range_])
+    bucket = SIGNAL_BUCKETS[range_]
+    if bucket is None:
+        return rows
+    return aggregate_signal_points(rows, bucket)
 
 async def update_info(db: AsyncSession, serial: str, body: OnuInfoBody, user: User) -> OnuDetail:
     """Simpan data pelanggan/lokasi ONU. Tidak menyentuh OLT (kolom DB saja), jadi tidak
@@ -345,6 +434,14 @@ async def _update_info_onu(db: AsyncSession, onu: Onu, body: OnuInfoBody,
     eff_splitter = values.get("splitter_id", onu.splitter_id)
     eff_port = values.get("splitter_port", onu.splitter_port)
     eff_zone = values.get("zone_id", onu.zone_id)
+    # zone_id null eksplisit saat splitter terpasang (atau ikut dipasang
+    # pada permintaan yang sama) membuat zona ONU kosong tak konsisten
+    # dengan zona splitter-nya. Dulu cek zona di bawah dilewati diam-diam
+    # karena eff_zone None; sekarang ditolak eksplisit.
+    if "zone_id" in values and values["zone_id"] is None and eff_splitter is not None:
+        raise ValidationAppError(
+            "Zona tidak bisa dikosongkan selama splitter terpasang; "
+            "lepas splitter dulu atau pilih zona splitter itu")
     if eff_port is not None and eff_splitter is None:
         raise ValidationAppError("Port splitter diisi tanpa splitter")
     if eff_splitter is not None:
@@ -375,10 +472,17 @@ async def _update_info_onu(db: AsyncSession, onu: Onu, body: OnuInfoBody,
             raise ConflictError(f"Port splitter {eff_port} sudah dipakai ONU lain")
     for field, value in values.items():
         setattr(onu, field, value)
-    await log_activity(db, action="onu.update_info", entity_type="onu", entity_id=str(onu.id),
-                       success=True, user_id=user.id, olt_id=onu.olt_id, onu_id=onu.id,
-                       after=body.model_dump(exclude_unset=True, mode="json"))
-    await db.commit()
+    try:
+        await log_activity(db, action="onu.update_info", entity_type="onu", entity_id=str(onu.id),
+                           success=True, user_id=user.id, olt_id=onu.olt_id, onu_id=onu.id,
+                           after=body.model_dump(exclude_unset=True, mode="json"))
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        if _is_customer_id_conflict(exc):
+            raise ConflictError(
+                f"Customer ID {values.get('customer_id')} sudah dipakai ONU lain") from exc
+        raise
     # Baca ulang berkunci id: baris yang baru diubah inilah yang harus
     # kembali, bukan hasil pencarian serial yang bisa ambigu antar-OLT.
     return await get_onu_by_id(db, onu.id, user)
@@ -543,10 +647,17 @@ async def create_and_enqueue_authorize(db: AsyncSession, body: AuthorizeBody, us
                             if body.pppoe_password else None),
     )
     db.add(onu)
-    await db.flush()
-    job = await job_service.enqueue(db, "authorize_onu", olt_id=onu.olt_id, onu_id=onu.id,
-                                    created_by=user.id)
-    await db.commit()
+    try:
+        await db.flush()
+        job = await job_service.enqueue(db, "authorize_onu", olt_id=onu.olt_id, onu_id=onu.id,
+                                        created_by=user.id)
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        if _is_customer_id_conflict(exc):
+            raise ConflictError(
+                f"Customer ID {body.customer_id} is already used") from exc
+        raise
     return job.id
 
 DELETE_REASONS = {"pelanggan_berhenti", "perangkat_rusak", "pindah_layanan", "duplikat", "other"}
@@ -607,7 +718,7 @@ async def _validate_job_payload(db: AsyncSession, onu: Onu, job_type: str,
         new_type = payload.get("onu_type")
         if new_type is not None and not is_valid_cli_token(str(new_type)):
             raise ValidationAppError("Tipe ONU tidak valid (token tanpa spasi)")
-        if serial == onu.serial_number:
+        if serial == normalize_serial(onu.serial_number):
             raise ConflictError("Serial number baru sama dengan yang sekarang")
         if await _serial_taken(db, onu.olt_id, serial, exclude_id=onu.id):
             raise ConflictError(f"ONU {serial} sudah terdaftar di OLT ini")
@@ -855,7 +966,9 @@ async def authorize_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     onu.registered_at = datetime.now(UTC)
     onu.registered_by = job.created_by
     await db.execute(delete(UnconfiguredOnu).where(
-        UnconfiguredOnu.olt_id == onu.olt_id, UnconfiguredOnu.serial_number == onu.serial_number
+        UnconfiguredOnu.olt_id == onu.olt_id,
+        func.upper(UnconfiguredOnu.serial_number)
+        == normalize_serial(onu.serial_number)
     ))
     return _result(result)
 
@@ -1121,7 +1234,8 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         await db.commit()
         raise
     await db.execute(delete(UnconfiguredOnu).where(
-        UnconfiguredOnu.olt_id == onu.olt_id, UnconfiguredOnu.serial_number == new_serial
+        UnconfiguredOnu.olt_id == onu.olt_id,
+        func.upper(UnconfiguredOnu.serial_number) == new_serial
     ))
     return {"raw_command": f"{delete_result.raw_command} ; {authorize_result['raw_command']}"}
 

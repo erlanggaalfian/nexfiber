@@ -1,13 +1,15 @@
 from pydantic import BaseModel, Field, model_validator
 
+from app.schemas.base import RequestModel
 
-class LoginRequest(BaseModel):
+
+class LoginRequest(RequestModel):
     # Batas panjang supaya string raksasa tidak sampai ke argon2/DB:
     # username di DB String(64), password login dibatasi 128 seperti skema lain.
     username: str = Field(max_length=64)
     password: str = Field(max_length=128)
 
-class SetupRequest(BaseModel):
+class SetupRequest(RequestModel):
     username: str = Field(min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_.-]+$")
     full_name: str = Field(min_length=1, max_length=255)
     password: str = Field(min_length=12, max_length=128)

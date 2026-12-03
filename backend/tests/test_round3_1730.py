@@ -132,15 +132,30 @@ async def _cleanup(tag: str):
     async with SessionLocal() as db:
         olt_ids = (await db.execute(
             select(Olt.id).where(Olt.name.like(f"%{tag}%")))).scalars().all()
+        # Matikan OLT uji lebih dulu: worker terjadwal mengantre job untuk
+        # OLT aktif, dan job yang masuk di tengah cleanup membuat hapus
+        # OLT gagal FK lalu menyisakan seluruh seed (polusi 2026-12-03).
+        from sqlalchemy import update as _update
+
+        await db.execute(_update(Olt).where(Olt.id.in_(olt_ids or [0]))
+                         .values(is_active=False))
+        await db.commit()
         onu_ids = (await db.execute(
             select(Onu.id).where(Onu.olt_id.in_(olt_ids or [0])))).scalars().all()
+        user_ids = (await db.execute(select(User.id).where(
+            User.username.like(f"%{tag}%")))).scalars().all()
         from app.models.activity_log import ActivityLog
 
         await db.execute(delete(ActivityLog).where(
-            ActivityLog.olt_id.in_(olt_ids or [0])))
+            ActivityLog.olt_id.in_(olt_ids or [0])
+            | ActivityLog.onu_id.in_(onu_ids or [0])
+            | ActivityLog.user_id.in_(user_ids or [0])))
         await db.execute(delete(OnuTrafficHistory).where(
             OnuTrafficHistory.onu_id.in_(onu_ids or [0])))
-        await db.execute(delete(Job).where(Job.olt_id.in_(olt_ids or [0])))
+        await db.execute(delete(Job).where(
+            Job.olt_id.in_(olt_ids or [0])
+            | Job.onu_id.in_(onu_ids or [0])
+            | Job.created_by.in_(user_ids or [0])))
         await db.execute(delete(Onu).where(Onu.olt_id.in_(olt_ids or [0])))
         await db.execute(delete(PonPort).where(PonPort.olt_id.in_(olt_ids or [0])))
         await db.execute(delete(Olt).where(Olt.id.in_(olt_ids or [0])))

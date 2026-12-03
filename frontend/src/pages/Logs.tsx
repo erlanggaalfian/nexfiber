@@ -196,8 +196,10 @@ export function Logs() {
       q: deferredQ, olt_id: oltId, category, page, size,
       success: result === "sukses" ? "true" : result === "gagal" ? "false" : "",
       user_id: userId,
-      since: since ? `${since}T00:00:00` : "",
-      until: until ? `${until}T23:59:59` : "",
+      // Tanggal filter adalah tanggal lokal operator: kirim ISO ber-offset
+      // dari Date lokal supaya batas harinya tidak digeser tafsir UTC server.
+      since: since ? new Date(since + "T00:00:00").toISOString() : "",
+      until: until ? new Date(until + "T23:59:59.999").toISOString() : "",
     })}`),
   });
 

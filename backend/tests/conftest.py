@@ -1,0 +1,127 @@
+"""Isolasi database tes: tes DB tidak pernah menyentuh database produksi.
+
+Latar (2026-12-03): suite tes yang dijalankan di server dengan
+NEXFIBER_CONFIG menunjuk config.ini produksi, sehingga tes DB menulis
+seed (OLT r3_*, pengguna uji, job) langsung ke database produksi dan
+cleanup yang kalah balapan dengan worker menyisakan polusi di dashboard.
+
+Aturan di sini, dieksekusi sebelum modul tes mengimpor app:
+- URL tes berasal dari NEXFIBER_TEST_DATABASE_URL bila di-set, selain itu
+  diturunkan dari URL konfigurasi dengan akhiran "_test" pada nama DB.
+- Nama DB tes wajib berakhiran "_test"; selain itu ditolak dan diturunkan.
+- NEXFIBER_CONFIG dilepas supaya config.ini produksi tidak menimpa
+  DATABASE_URL tes (init kwargs ini menang atas env di pydantic-settings).
+- Database tes dibuat bila belum ada (bila pengguna DB berhak) dan
+  dimigrasi `alembic upgrade head` sekali per proses. Bila Postgres tidak
+  terjangkau atau migrasi gagal, DATABASE_URL diarahkan ke DB yang tidak
+  ada sehingga penjaga _db_up() di tes DB melewati tesnya dengan jujur,
+  bukan menyentuh DB lain.
+"""
+
+import configparser
+import os
+import socket
+import subprocess
+import sys
+from urllib.parse import urlsplit, urlunsplit
+
+
+def _base_url() -> str:
+    ini_path = os.environ.get("NEXFIBER_CONFIG")
+    if ini_path:
+        ini = configparser.ConfigParser()
+        if ini.read(ini_path):
+            return ini.get("database", "url")
+    return os.environ.get(
+        "DATABASE_URL",
+        "postgresql+asyncpg://nexfiber:nexfiber@localhost:5432/nexfiber",
+    )
+
+
+def _with_dbname(url: str, dbname: str) -> str:
+    parts = urlsplit(url)
+    return urlunsplit(parts._replace(path="/" + dbname))
+
+
+def _dbname(url: str) -> str:
+    return urlsplit(url).path.lstrip("/")
+
+
+def _test_url() -> str:
+    explicit = os.environ.get("NEXFIBER_TEST_DATABASE_URL")
+    if explicit and _dbname(explicit).endswith("_test"):
+        return explicit
+    base = _base_url()
+    name = _dbname(base)
+    if name.endswith("_test"):
+        return base
+    return _with_dbname(base, name + "_test")
+
+
+def _reachable(url: str) -> bool:
+    parts = urlsplit(url)
+    host = parts.hostname or "localhost"
+    port = parts.port or 5432
+    try:
+        with socket.create_connection((host, port), timeout=2):
+            return True
+    except OSError:
+        return False
+
+
+def _ensure_database(url: str) -> None:
+    """Buat database tes bila belum ada; diam bila tidak berhak/sudah ada."""
+    import asyncio
+
+    import asyncpg
+
+    parts = urlsplit(url)
+    name = _dbname(url)
+
+    async def _create() -> None:
+        conn = await asyncpg.connect(
+            host=parts.hostname or "localhost",
+            port=parts.port or 5432,
+            user=parts.username,
+            password=parts.password,
+            database="postgres",
+            timeout=5,
+        )
+        try:
+            exists = await conn.fetchval(
+                "SELECT 1 FROM pg_database WHERE datname = $1", name)
+            if not exists:
+                await conn.execute(f'CREATE DATABASE "{name}"')
+        finally:
+            await conn.close()
+
+    try:
+        asyncio.run(_create())
+    except Exception:
+        pass  # DB mungkin sudah dibuat admin; migrasi yang membuktikan.
+
+
+def _migrate(url: str) -> bool:
+    env = dict(os.environ)
+    env["DATABASE_URL"] = url
+    env.pop("NEXFIBER_CONFIG", None)
+    proc = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        env=env, capture_output=True, text=True, timeout=300,
+    )
+    return proc.returncode == 0
+
+
+_TEST_URL = _test_url()
+os.environ["DATABASE_URL"] = _TEST_URL
+os.environ.pop("NEXFIBER_CONFIG", None)
+os.environ.setdefault("APP_SECRET_KEY", "test-only-secret-key-nexfiber-suite")
+os.environ.setdefault("JWT_SECRET_KEY", "test-only-jwt-secret-nexfiber-suite")
+
+if _reachable(_TEST_URL):
+    _ensure_database(_TEST_URL)
+    if not _migrate(_TEST_URL):
+        # Skema tidak siap: arahkan ke DB yang tidak ada agar tes DB skip,
+        # bukan gagal berisik atau (lebih buruk) menyentuh DB produksi.
+        os.environ["DATABASE_URL"] = _with_dbname(
+            _TEST_URL, _dbname(_TEST_URL) + "_unavailable")

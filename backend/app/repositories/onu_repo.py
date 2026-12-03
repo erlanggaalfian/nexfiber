@@ -171,9 +171,20 @@ async def get_row_by_serial(db: AsyncSession, serial: str, scope: Scope):
     # serial (reboot, hapus, ganti VLAN) bisa mengenai ONU pelanggan
     # lain. Tolak jujur seperti graph_data_service._onu_ids; pemanggil
     # berkunci id (by-id) tidak terpengaruh karena id-nya menentukan.
-    stmt = scoped(_onu_rows().where(Onu.serial_number == normalize_serial(serial)),
+    canonical = normalize_serial(serial)
+    stmt = scoped(_onu_rows().where(Onu.serial_number == canonical),
                   Onu.olt_id, scope).limit(2)
     rows = list(await db.execute(stmt))
+    if not rows:
+        # Baris lama berhuruf campuran (tersimpan sebelum kanonisasi
+        # titik simpan): cocokkan tanpa peduli huruf supaya detail
+        # tidak 404 hanya karena ejaan tersimpan. Jalur eksak di atas
+        # tetap utama (memakai indeks serial); fallback ini hanya
+        # jalan bila jalur eksak kosong.
+        stmt = scoped(_onu_rows().where(
+            func.upper(Onu.serial_number) == canonical),
+            Onu.olt_id, scope).limit(2)
+        rows = list(await db.execute(stmt))
     if len(rows) > 1:
         raise ValidationAppError(
             f"Serial {serial} terdaftar di lebih dari satu OLT; "
@@ -210,6 +221,16 @@ async def exists_serial(db: AsyncSession, olt_id: int, serial: str,
     stmt = select(Onu.id).where(Onu.olt_id == olt_id,
                                 Onu.serial_number == normalize_serial(serial),
                                 Onu.deleted_at.is_(None))
+    if exclude_id is not None:
+        stmt = stmt.where(Onu.id != exclude_id)
+    if await db.scalar(stmt) is not None:
+        return True
+    # Fallback tahan huruf untuk baris lama berhuruf campuran: tanpa
+    # ini authorize/replace bisa membuat duplikat yang hanya beda ejaan.
+    stmt = select(Onu.id).where(
+        Onu.olt_id == olt_id,
+        func.upper(Onu.serial_number) == normalize_serial(serial),
+        Onu.deleted_at.is_(None))
     if exclude_id is not None:
         stmt = stmt.where(Onu.id != exclude_id)
     return await db.scalar(stmt) is not None
@@ -254,7 +275,9 @@ def _pending_visible():
     """
     registered = select(Onu.id).where(
         Onu.olt_id == UnconfiguredOnu.olt_id,
-        Onu.serial_number == UnconfiguredOnu.serial_number,
+        # Tahan huruf: pending dan baris terdaftar yang hanya beda
+        # ejaan huruf adalah ONU yang sama.
+        func.upper(Onu.serial_number) == func.upper(UnconfiguredOnu.serial_number),
         Onu.deleted_at.is_(None),
         Onu.config_state.in_(("success", "configuring")),
     ).exists()
@@ -277,7 +300,15 @@ async def get_pending(db: AsyncSession, olt_id: int, serial: str) -> Unconfigure
     stmt = select(UnconfiguredOnu).where(
         UnconfiguredOnu.olt_id == olt_id,
         UnconfiguredOnu.serial_number == normalize_serial(serial))
-    return await db.scalar(stmt)
+    found = await db.scalar(stmt)
+    if found is not None:
+        return found
+    # Fallback tahan huruf untuk pending lama berhuruf campuran.
+    stmt = (select(UnconfiguredOnu).where(
+        UnconfiguredOnu.olt_id == olt_id,
+        func.upper(UnconfiguredOnu.serial_number) == normalize_serial(serial))
+        .order_by(UnconfiguredOnu.last_seen_at.desc()).limit(1))
+    return (await db.execute(stmt)).scalars().first()
 
 async def count_pending(db: AsyncSession, scope: Scope) -> int:
     # Predikat yang sama dengan list_pending: sebelumnya hitungan ini
@@ -309,34 +340,52 @@ async def logs(db: AsyncSession, onu_id: int, limit: int) -> list:
     )
     return list(await db.execute(stmt))
 
-async def count_by_status(db: AsyncSession, scope: Scope) -> dict[str, int]:
-    stmt = select(Onu.status, func.count()).where(Onu.deleted_at.is_(None)).group_by(Onu.status)
-    return {status: n for status, n in await db.execute(scoped(stmt, Onu.olt_id, scope))}
-
-async def count_by_signal(db: AsyncSession, scope: Scope) -> dict[str, int]:
-    """Baris bucket sinyal Dashboard (PRD 3.4.2) — pakai bucket_filter() dari core.signal,
-    jangan tulis ulang batas dBm di sini.
-
-    Agregasi di SQL (satu query GROUP BY), bukan menarik semua rx_power_dbm
-    ke Python: dashboard adalah jalur panas dan jumlah ONU hanya tumbuh.
-    Urutan CASE sama dengan rx_bucket(): los, critical, weak, fair, good.
-    """
-    counts = {b: 0 for b in BUCKETS}
-    bucket_case = case(
+def _signal_bucket_case():
+    """CASE bucket sinyal — pakai bucket_filter() dari core.signal, jangan
+    tulis ulang batas dBm di sini. Urutan sama dengan rx_bucket():
+    los, critical, weak, fair, good."""
+    return case(
         (bucket_filter(Onu.rx_power_dbm, "los"), "los"),
         (bucket_filter(Onu.rx_power_dbm, "critical"), "critical"),
         (bucket_filter(Onu.rx_power_dbm, "weak"), "weak"),
         (bucket_filter(Onu.rx_power_dbm, "fair"), "fair"),
         else_="good",
     )
+
+
+async def count_status_and_signal(
+        db: AsyncSession, scope: Scope) -> tuple[dict[str, int], dict[str, int]]:
+    """Hitungan status DAN bucket sinyal Dashboard dalam satu scan.
+
+    Satu GROUP BY (status, bucket_case) atas himpunan ter-scope yang
+    sama, lalu kedua dict diturunkan di Python — hasil identik dengan
+    dua GROUP BY terpisah sebelumnya, hemat satu scan jalur panas.
+    Agregasi tetap di SQL, bukan menarik semua rx_power_dbm ke Python:
+    dashboard adalah jalur panas dan jumlah ONU hanya tumbuh."""
+    bucket_case = _signal_bucket_case()
     stmt = scoped(
-        select(bucket_case, func.count())
+        select(Onu.status, bucket_case, func.count())
         .where(Onu.deleted_at.is_(None))
-        .group_by(bucket_case),
+        .group_by(Onu.status, bucket_case),
         Onu.olt_id, scope)
-    for bucket, n in await db.execute(stmt):
-        counts[bucket] = n
-    return counts
+    by_status: dict[str, int] = {}
+    by_signal = {b: 0 for b in BUCKETS}
+    for status, bucket, n in await db.execute(stmt):
+        by_status[status] = by_status.get(status, 0) + n
+        by_signal[bucket] += n
+    return by_status, by_signal
+
+
+async def count_by_status(db: AsyncSession, scope: Scope) -> dict[str, int]:
+    by_status, _ = await count_status_and_signal(db, scope)
+    return by_status
+
+
+async def count_by_signal(db: AsyncSession, scope: Scope) -> dict[str, int]:
+    """Baris bucket sinyal Dashboard (PRD 3.4.2). Delegasi ke hitungan
+    gabungan supaya definisi bucket hanya hidup di satu query."""
+    _, by_signal = await count_status_and_signal(db, scope)
+    return by_signal
 
 async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> tuple[list[dict], int, dict[str, int]]:
     """ONU paling perlu perhatian: LOS lebih dulu, lalu Down, PowerDown,

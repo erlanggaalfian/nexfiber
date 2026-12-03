@@ -63,6 +63,25 @@ check("ringkasan: nol tahap tidak membagi nol", () => {
   assert.equal(s.onu, null);
 });
 
+check("ringkasan: rantai pending tanpa tahap mulai terbaca belum started", () => {
+  const waiting = syncSummary(status("pending", [
+    stage("test_connection", "pending"),
+    stage("onu_status", "pending"),
+  ]));
+  assert.equal(waiting.started, false);
+  const begun = syncSummary(status("running", [
+    { ...stage("test_connection", "running"), started_at: "2026-12-03T10:00:00Z" },
+    stage("onu_status", "pending"),
+  ]));
+  assert.equal(begun.started, true);
+});
+
+check("pita menunggu antrean menyembunyikan persen dan waktu nol", () => {
+  assert.match(comp, /Sinkron menunggu antrean/);
+  assert.match(comp, /const waiting = active && !started;/);
+  assert.match(comp, /\{!waiting && \(/);
+});
+
 check("jumlah ONU hanya dari tahap onu_status, bukan tahap onu_* lain", () => {
   const s = syncSummary(status("running", [
     stage("onu_unconfigured", "success", 9),

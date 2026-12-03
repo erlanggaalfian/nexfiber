@@ -133,25 +133,36 @@ async def _onu_ids(db: AsyncSession, user: User, olt_id: int | None,
         # "terdaftar di lebih dari satu OLT". Jalur hapus histori boleh
         # menjangkau baris terhapus (include_deleted) supaya histori
         # ONU yang sudah dihapus tetap bisa dibersihkan manual.
-        stmt = select(Onu.id).where(
-            Onu.serial_number == normalize_serial(onu_serial),
-            Onu.deleted_at.is_(None))
-        if scope is not None:
-            stmt = stmt.where(Onu.olt_id.in_(scope))
-        if olt_id is not None:
-            # Serial hanya unik per OLT: filter OLT yang dikirim pemanggil
-            # harus ikut menentukan, bukan diabaikan jalur serial ini.
-            stmt = stmt.where(Onu.olt_id == olt_id)
-        found = list((await db.execute(stmt.limit(2))).scalars().all())
-        if not found and include_deleted:
+        canonical = normalize_serial(onu_serial)
+
+        def _serial_stmt(deleted: bool, tolerant: bool):
+            # Jalur eksak memakai indeks serial; fallback tahan huruf
+            # hanya untuk baris lama berhuruf campuran.
+            cond = (func.upper(Onu.serial_number) == canonical if tolerant
+                    else Onu.serial_number == canonical)
             stmt = select(Onu.id).where(
-                Onu.serial_number == normalize_serial(onu_serial),
-                Onu.deleted_at.is_not(None))
+                cond,
+                Onu.deleted_at.is_not(None) if deleted
+                else Onu.deleted_at.is_(None))
             if scope is not None:
                 stmt = stmt.where(Onu.olt_id.in_(scope))
             if olt_id is not None:
+                # Serial hanya unik per OLT: filter OLT yang dikirim pemanggil
+                # harus ikut menentukan, bukan diabaikan jalur serial ini.
                 stmt = stmt.where(Onu.olt_id == olt_id)
-            found = list((await db.execute(stmt.limit(2))).scalars().all())
+            return stmt
+
+        found = list((await db.execute(
+            _serial_stmt(False, False).limit(2))).scalars().all())
+        if not found:
+            found = list((await db.execute(
+                _serial_stmt(False, True).limit(2))).scalars().all())
+        if not found and include_deleted:
+            found = list((await db.execute(
+                _serial_stmt(True, False).limit(2))).scalars().all())
+            if not found:
+                found = list((await db.execute(
+                    _serial_stmt(True, True).limit(2))).scalars().all())
         if not found:
             raise NotFoundError(f"ONU {onu_serial} tidak ditemukan")
         if len(found) > 1:
@@ -463,19 +474,20 @@ def _covered_buckets(rows: list) -> list:
     lonjakan rata-rata OLT. Bucket dipertahankan hanya bila jumlah ONU
     yang menyumbang nilai terukur di dalamnya minimal separuh cakupan
     terbesar seri ini; seri satu ONU (cakupan maksimum 1) tidak pernah
-    dibuang. Baris berbentuk (bucket, ..., jumlah_onu_terukur)."""
+    dibuang. Baris berbentuk (bucket, rata_a, rata_b, jumlah_onu_terukur,
+    jumlah_onu_total); yang dibandingkan adalah terukur (indeks 3)."""
     if not rows:
         return rows
-    peak = max(r[-1] for r in rows)
+    peak = max(r[3] for r in rows)
     if peak <= 1:
         return rows
     floor = peak / 2
-    return [r for r in rows if r[-1] >= floor]
+    return [r for r in rows if r[3] >= floor]
 
 
 async def _series_rows_raw(db: AsyncSession, kind: str, start: datetime, end: datetime,
                            onu_ids, bucket_min: int) -> list:
-    """Baris (bucket, rata_a, rata_b, cakupan_onu) dari sampel mentah.
+    """Baris (bucket, rata_a, rata_b, cakupan_onu, total_onu) dari sampel mentah.
 
     Agregasi dua tingkat: tingkat dalam menjumlah per (bucket, ONU),
     tingkat luar menggabungkan jumlahnya. Hasilnya identik dengan
@@ -497,11 +509,14 @@ async def _series_rows_raw(db: AsyncSession, kind: str, start: datetime, end: da
     # bukan sekadar punya baris di bucket: baris baseline tanpa laju
     # (bps NULL) sebelumnya ikut dihitung sehingga bucket berisi satu
     # bacaan nyata lolos saringan cakupan dan tampil sebagai lonjakan.
+    # Total = semua ONU dengan baris apa pun di bucket (tingkat dalam
+    # mengelompokkan per (bucket, ONU) termasuk baris bernilai NULL),
+    # supaya UI bisa menyatakan "rata-rata dari X dari Y ONU".
     measured = func.count(case((or_(inner.c.n_a > 0, inner.c.n_b > 0), 1)))
     stmt = (select(inner.c.bucket,
                    func.sum(inner.c.sum_a) / func.nullif(func.sum(inner.c.n_a), 0),
                    func.sum(inner.c.sum_b) / func.nullif(func.sum(inner.c.n_b), 0),
-                   measured)
+                   measured, func.count())
             .group_by(inner.c.bucket).order_by(inner.c.bucket))
     return list(await db.execute(stmt))
 
@@ -527,11 +542,14 @@ async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end:
     if onu_ids is not None:
         inner = inner.where(OnuGraphRollup.onu_id.in_(onu_ids))
     inner = inner.subquery()
+    # Total dari baris rollup apa pun di bucket: rollup menyimpan baris
+    # n=0 per jam untuk jam yang semua nilainya NULL, jadi keberadaan
+    # baris tingkat dalam sama artinya dengan jalur mentah.
     measured = func.count(case((or_(inner.c.n_a > 0, inner.c.n_b > 0), 1)))
     stmt = (select(inner.c.bucket,
                    func.sum(inner.c.sum_a) / func.nullif(func.sum(inner.c.n_a), 0),
                    func.sum(inner.c.sum_b) / func.nullif(func.sum(inner.c.n_b), 0),
-                   measured)
+                   measured, func.count())
             .group_by(inner.c.bucket).order_by(inner.c.bucket))
     return list(await db.execute(stmt))
 
@@ -552,15 +570,24 @@ def _points(kind: str, rows: list):
     from app.schemas.graph_data import GraphSeriesPoint
 
     covered = _covered_buckets(rows)
-    if kind == "traffic":
-        return [GraphSeriesPoint(sampled_at=ts,
-                                 download_bps=int(a) if a is not None else None,
-                                 upload_bps=int(b) if b is not None else None)
-                for ts, a, b, _n in covered]
-    return [GraphSeriesPoint(sampled_at=ts,
-                             rx_dbm=round(float(a), 2) if a is not None else None,
-                             olt_rx_dbm=round(float(b), 2) if b is not None else None)
-            for ts, a, b, _n in covered]
+    points = []
+    for row in covered:
+        ts, a, b, measured = row[0], row[1], row[2], row[3]
+        # Baris lama berbentuk 4-tuple (tes): total = terukur.
+        total = row[4] if len(row) > 4 else measured
+        counts = {"onu_measured": int(measured), "onu_total": int(total)}
+        if kind == "traffic":
+            points.append(GraphSeriesPoint(
+                sampled_at=ts,
+                download_bps=int(a) if a is not None else None,
+                upload_bps=int(b) if b is not None else None, **counts))
+        else:
+            points.append(GraphSeriesPoint(
+                sampled_at=ts,
+                rx_dbm=round(float(a), 2) if a is not None else None,
+                olt_rx_dbm=round(float(b), 2) if b is not None else None,
+                **counts))
+    return points
 
 
 async def series(db: AsyncSession, user: User, kind: str, range_key: str,

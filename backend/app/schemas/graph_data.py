@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.base import RequestModel
+
 GraphKind = Literal["traffic", "signal"]
 
 
@@ -17,14 +19,14 @@ class GraphStat(BaseModel):
     size_bytes: int | None
 
 
-class GraphRetention(BaseModel):
+class GraphRetention(RequestModel):
     """Hari sampel disimpan; 0 = retensi otomatis nonaktif."""
 
     traffic: int
     signal: int
 
 
-class GraphDeleteRequest(BaseModel):
+class GraphDeleteRequest(RequestModel):
     kinds: list[GraphKind] = Field(min_length=1)
     # Tanggal dibaca zona WIB, inklusif seluruh hari (lihat graph_data_service).
     date_from: date
@@ -41,6 +43,12 @@ class GraphSeriesPoint(BaseModel):
     upload_bps: int | None = None
     rx_dbm: float | None = None
     olt_rx_dbm: float | None = None
+    # Cakupan bucket: ONU yang benar-benar terukur (menyumbang nilai sah)
+    # dari ONU yang punya baris apa pun di bucket itu. Tanpa ini rata-rata
+    # penyintas tampak normal walau sebagian ONU sedang LOS. None =
+    # titik lama/tanpa hitungan cakupan.
+    onu_measured: int | None = None
+    onu_total: int | None = None
 
 
 class GraphSeries(BaseModel):

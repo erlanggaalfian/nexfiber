@@ -339,15 +339,22 @@ export function OnuDetail() {
     if (onu.data?.id && (!onu.data?.ip_address || !onu.data?.wan_ip_address)) fetchIp();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onu.data?.id]);
+  // 404/403 pada histori/log tidak berubah dengan pengulangan (pola
+  // oltSync.ts): retry global hanya memperpanjang skeleton dan
+  // memperbanyak request gagal yang sama.
+  const noRetryMissing = (count: number, e: Error) =>
+    !(e instanceof ApiError && (e.status === 404 || e.status === 403)) && count < 2;
   const signal = useQuery({
     queryKey: ["onu", serial, "signal", srange],
     queryFn: () => api<SignalPoint[]>(`/api/onus/${serial}/signal?range=${srange}`),
     enabled: serial !== "",
+    retry: noRetryMissing,
   });
   const logs = useQuery({
     queryKey: ["onu", serial, "logs"],
     queryFn: () => api<OnuLog[]>(`/api/onus/${serial}/logs?limit=50`),
     enabled: serial !== "",
+    retry: noRetryMissing,
   });
   /** Histori trafik dari sampel tersimpan (tanpa menyentuh OLT) — rentang sama dengan
    *  kartu sinyal supaya satu pemilih rentang mengatur kedua grafik. */
@@ -356,6 +363,7 @@ export function OnuDetail() {
     queryFn: () =>
       api<TrafficHistoryPoint[]>(`/api/onus/${serial}/traffic/history?range=${range}`),
     enabled: serial !== "",
+    retry: noRetryMissing,
   });
   /** Jumlah port Ethernet/SSID/VoIP/CATV berasal dari katalog ONU Types (master data nyata),
    *  bukan angka hardcode per tipe. */

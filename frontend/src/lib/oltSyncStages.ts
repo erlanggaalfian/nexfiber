@@ -55,7 +55,9 @@ export function syncElapsedMs(s: OltSyncStatus, nowMs: number): number {
   return finished === null ? 0 : Math.max(0, new Date(finished).getTime() - start);
 }
 
-/** Ringkasan satu baris: "Sinkron 3/6: Status ONU — ONU 246". */
+/** Ringkasan satu baris: "Sinkron 3/6: Status ONU — ONU 246".
+ *  `started` false pada run aktif berarti rantai masih menunggu antrean
+ *  (belum ada tahap yang mulai): persen dan waktu berjalan belum bermakna. */
 export function syncSummary(s: OltSyncStatus) {
   const done = s.stages.filter((st) => SETTLED.has(st.status)).length;
   const running = s.stages.find((st) => st.status === "running");
@@ -68,5 +70,6 @@ export function syncSummary(s: OltSyncStatus) {
     running,
     failed,
     onu,
+    started: s.stages.some((st) => st.started_at !== null),
   };
 }

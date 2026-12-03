@@ -13,7 +13,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { Button } from "../../ui/button";
 import { ModalShell } from "../modals/ModalShell";
-import { fmt1, fmt2, fmtDateTime, nf } from "../../data";
+import { fmt2, fmtDateTime, nf } from "../../data";
 import { jobStatusLabel } from "../../../lib/jobs";
 import { TitleIcon } from "../icons";
 import type { OnuModalState } from "../modals/OnuActionModals";
@@ -21,6 +21,7 @@ import type { OnuLog } from "../../../lib/api";
 import type { TrafficPoint } from "../../../lib/traffic";
 import {
   axisTickLabels, CardHead, LastLogPopover, LIVE_POLL_MS, mbps, niceTop, oltUnreachable, onuOnline, Section,
+  signalDomain,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
 
@@ -147,8 +148,8 @@ function RxLiveChart({ points }: { points: RxLivePoint[] }) {
   }
   const dataMin = Math.min(...values);
   const dataMax = Math.max(...values);
-  const min = dataMin - 1;
-  const max = dataMax + 1;
+  // Domain dBm bulat seperti grafik Rx histori: tick utuh, bukan pecahan.
+  const [min, max] = signalDomain(dataMin - 1, dataMax + 1);
   const span = max - min;
   const tStart = points[0].t;
   const tEnd = points[points.length - 1].t;
@@ -169,7 +170,7 @@ function RxLiveChart({ points }: { points: RxLivePoint[] }) {
   return (
     <div className="flex gap-2">
       <div className="flex h-32 w-12 shrink-0 flex-col justify-between py-0.5 text-right font-mono-num text-[11px] text-faint">
-        {ticks.map((t, i) => <span key={i}>{fmt1(t)}</span>)}
+        {axisTickLabels(ticks).map((label, i) => <span key={i}>{label}</span>)}
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-32 w-full" role="img"

@@ -2,8 +2,10 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from app.schemas.base import PatchModel, RequestModel
 
-class UserCreate(BaseModel):
+
+class UserCreate(RequestModel):
     username: str = Field(min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_.-]+$")
     full_name: str = Field(min_length=1, max_length=255)
     password: str = Field(min_length=12, max_length=128)
@@ -13,8 +15,13 @@ class UserCreate(BaseModel):
     admin_id: int | None = None  # required for role=user; an Admin always gets itself
 
 
-class UserUpdate(BaseModel):
+class UserUpdate(PatchModel):
     """Omitted fields stay unchanged. role/admin_id are Superadmin-only (PRD 3.4.9)."""
+
+    # admin_id null tetap divalidasi service (peran user wajib punya
+    # induk Admin aktif); password null ditolak — ganti password harus
+    # membawa password baru, bukan null yang dulu lolos diam-diam.
+    CLEARABLE = frozenset({"admin_id"})
 
     full_name: str | None = Field(None, min_length=1, max_length=255)
     password: str | None = Field(None, min_length=12, max_length=128)
@@ -39,7 +46,7 @@ class UserOut(BaseModel):
     created_at: datetime
 
 
-class OltAccessIds(BaseModel):
+class OltAccessIds(RequestModel):
     """Checklist OLT per user di User Management (tabel olt_access, arah balik
     `OltUpdate.access_user_ids`): daftar dikirim utuh = ganti seluruh daftar."""
 

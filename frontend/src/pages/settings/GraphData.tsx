@@ -13,7 +13,7 @@ import { StatusBadge } from "../../components/ui/StatusBadge";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { buttonClass } from "../../components/ui/button";
 import {
-  api, qs, type Olt, type OltDetail, type OnuRow, type Page,
+  ApiError, api, qs, type Olt, type OltDetail, type OnuRow, type Page,
   type TrafficHistoryPoint,
 } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -50,7 +50,12 @@ const todayWib = () => new Intl.DateTimeFormat("en-CA", {
 type ChartRange = "24h" | "7d" | "30d";
 type GraphSeries = { kind: string; range: string;
                      points: { sampled_at: string; download_bps: number | null;
-                               upload_bps: number | null; rx_dbm: number | null }[] };
+                               upload_bps: number | null; rx_dbm: number | null;
+                               // Seri sinyal: berapa ONU yang menyumbang
+                               // rata-rata titik ini dari total ONU OLT.
+                               // Opsional: server lama belum mengirimnya.
+                               onu_measured?: number | null;
+                               onu_total?: number | null }[] };
 const RANGES: { value: ChartRange; label: string }[] = [
   { value: "24h", label: "24 jam" },
   { value: "7d", label: "7 hari" },
@@ -206,7 +211,12 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
   const [range, setRange] = useState<ChartRange>("24h");
   const [onuPage, setOnuPage] = useState(1);
   useEffect(() => {
-    if (oltId === null && olts.length > 0) setOltId(olts[0].id);
+    // Bawaan OLT online pertama: membuka OLT tak terjangkau (urutan nama
+    // menempatkannya pertama) menyambut operator dengan banner galat dan
+    // grafik kosong padahal OLT sehat ada di daftar yang sama.
+    if (oltId === null && olts.length > 0) {
+      setOltId(olts.find((o) => o.status === "online")?.id ?? olts[0].id);
+    }
   }, [olts, oltId]);
 
   const detail = useQuery({
@@ -224,6 +234,10 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
     queries: rows.map((o) => ({
       queryKey: ["onu-traffic-history", o.serial_number, range],
       queryFn: () => api<TrafficHistoryPoint[]>(`/api/onus/${o.serial_number}/traffic/history?range=${range}`),
+      // 404/403 tidak akan berubah dengan pengulangan (pola oltSync.ts):
+      // retry global hanya memperpanjang skeleton dan memperbanyak 404.
+      retry: (count: number, e: Error) =>
+        !(e instanceof ApiError && (e.status === 404 || e.status === 403)) && count < 2,
     })),
   });
   const seriesRange = range === "24h" ? "1d" : range === "7d" ? "1w" : "1m";
@@ -247,6 +261,18 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
     [oltSignal.data],
   );
   const trafficPeak = Math.max(0, ...aggTraffic.down.map((p) => p.v ?? 0), ...aggTraffic.up.map((p) => p.v ?? 0));
+  // Cakupan rata-rata sinyal pada titik sah terakhir: bila hanya sebagian
+  // ONU yang terbaca, rata-ratanya tidak mewakili seluruh OLT dan harus
+  // disebut apa adanya. Server lama tanpa field ini tidak menampilkan apa
+  // pun (undefined bukan angka, jadi cabang ini tidak pernah terpicu).
+  const lastSignalPoint = [...(oltSignal.data?.points ?? [])].reverse()
+    .find((p) => p.rx_dbm !== null && p.rx_dbm < 0);
+  const signalPartial = lastSignalPoint
+    && typeof lastSignalPoint.onu_measured === "number"
+    && typeof lastSignalPoint.onu_total === "number"
+    && lastSignalPoint.onu_measured < lastSignalPoint.onu_total
+    ? { measured: lastSignalPoint.onu_measured, total: lastSignalPoint.onu_total }
+    : null;
   const signalValues = aggSignal.map((p) => p.v).filter((v): v is number => v !== null);
   const signalLo = signalValues.length ? Math.min(Math.min(...signalValues) - 2.5, -27.25) : -30;
   const signalHi = signalValues.length ? Math.max(Math.max(...signalValues) + 2.5, -24.75) : -20;
@@ -290,7 +316,10 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
         <>
           {d.status !== "online" && (
             <p className="mb-4 rounded-card border border-down/30 bg-down/10 px-4 py-3 text-sm text-down" role="alert">
-              OLT {d.name} tidak terjangkau. Grafik di bawah adalah riwayat tersimpan sampai sinkron terakhir {fmtDateTime(d.last_sync_at)}; status ONU kini belum diketahui.
+              OLT {d.name} tidak terjangkau.{" "}
+              {d.last_sync_at
+                ? `Grafik di bawah adalah riwayat tersimpan sampai sinkron terakhir ${fmtDateTime(d.last_sync_at)}; status ONU kini belum diketahui.`
+                : "Belum pernah tersinkron. Status ONU kini belum diketahui."}
             </p>
           )}
           <section className="entrance rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
@@ -319,6 +348,11 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                     { label: "Rata-rata ONU Rx", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggSignal },
                   ]}
                 />
+                {signalPartial && (
+                  <p className="mt-2 text-xs text-muted">
+                    Rata-rata dari {nf.format(signalPartial.measured)} dari {nf.format(signalPartial.total)} ONU pada titik terakhir.
+                  </p>
+                )}
               </div>
             </div>
             <p className="mt-3 text-xs text-muted">
@@ -328,7 +362,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
               <KpiCard label="Total ONU" value={nf.format(d.onu_count)} context={`kapasitas ${nf.format(d.pon_port_count * d.max_onu_per_port)}`} icon={<Broadcast size={16} aria-hidden />} />
               <KpiCard label="Online" value={d.status !== "online" ? "—" : nf.format(online)} context={d.status !== "online" ? `${nf.format(d.onu_by_status.unknown ?? 0)} belum diketahui` : d.onu_count > 0 ? `${fmt1((online / d.onu_count) * 100)}% dari total` : "—"} icon={<Globe size={16} aria-hidden />} tint="up" />
               <KpiCard label="LOS" value={d.status !== "online" ? "—" : <span className={los > 0 ? "text-down" : undefined}>{nf.format(los)}</span>} context={d.status !== "online" ? "belum diketahui" : "kabel fiber putus"} icon={<LinkBreak size={16} aria-hidden />} tint={d.status === "online" && los > 0 ? "down" : "idle"} />
-              <KpiCard label="Suhu" value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`} context={`sinkron ${fmtDateTime(d.last_sync_at)}`} icon={<Thermometer size={16} aria-hidden />} tint="warn" />
+              <KpiCard label="Suhu" value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`} context={d.last_sync_at ? `sinkron ${fmtDateTime(d.last_sync_at)}` : "belum pernah tersinkron"} icon={<Thermometer size={16} aria-hidden />} tint="warn" />
             </div>
           </section>
 
@@ -351,13 +385,22 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                       <div className="mb-2 flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <Link to={`/onu/${o.id}`} className="block truncate text-sm font-semibold text-brand hover:underline">
-                            {o.customer_name ?? o.name ?? "—"}
+                            {o.customer_name || o.name || o.serial_number}
                           </Link>
                           <p className="truncate font-mono-num text-xs text-muted">{o.serial_number} · {ponLabel(o.slot, o.port, o.onu_index)}</p>
                         </div>
                         <StatusBadge status={o.status} reason={o.last_down_reason} withLabel={false} />
                       </div>
-                      {pts.length >= 2 && peak === 0 && !(traffic[i]?.isPending ?? false) ? (
+                      {traffic[i]?.isError ? (
+                        /* Galat histori bukan "belum ada sampel": keadaan
+                           jujurnya teks galat + coba lagi (pola kartu
+                           optik Detail ONU), setinggi area grafik supaya
+                           kartu tetap sejajar. */
+                        <div className="flex h-[9.75rem] flex-col items-center justify-center gap-2 px-2 text-center">
+                          <p className="text-sm text-down" role="alert">Riwayat trafik gagal dimuat.</p>
+                          <Button size="sm" onClick={() => traffic[i]?.refetch()}>Coba lagi</Button>
+                        </div>
+                      ) : pts.length >= 2 && peak === 0 && !(traffic[i]?.isPending ?? false) ? (
                         /* Semua sampel nol: garis rata di dasar sumbu terbaca
                            seperti sumbu itu sendiri. Keadaan jujurnya teks,
                            setinggi area grafik supaya kartu tetap sejajar. */

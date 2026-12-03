@@ -190,6 +190,14 @@ async def update_user(db: AsyncSession, user_id: int, body: UserUpdate, actor: U
         if user.role == ADMIN and role == USER and olt_count:
             raise ValidationAppError(
                 f"User ini masih memiliki {olt_count} OLT. Pindahkan atau hapus OLT-nya dulu")
+        # Demote Admin beranak: sejajar jalur nonaktif/hapus. Tanpa ini anak
+        # tetap admin_id menunjuk User berperan user, dan scope anak (owner_of
+        # = admin_id) tetap membuka OLT induk lama walau induknya kini
+        # berscope lewat Admin barunya.
+        if user.role == ADMIN and role == USER \
+                and await user_repo.count_children(db, user.id):
+            raise ValidationAppError(
+                "User ini masih punya User di bawahnya. Hapus atau pindahkan dulu")
         user.role = role
     if "role" in values or "admin_id" in values:
         user.admin_id = await _parent_id(db, role, values.get("admin_id", user.admin_id), actor)
