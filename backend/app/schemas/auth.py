@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.base import RequestModel
+from app.schemas.master_data import clean_name
 
 
 def _lower_username(value):
@@ -24,6 +25,7 @@ class SetupRequest(RequestModel):
     password_confirm: str
 
     _v_username = field_validator("username")(_lower_username)
+    _v_full_name = field_validator("full_name")(clean_name)
 
     @model_validator(mode="after")
     def _same_password(self) -> "SetupRequest":

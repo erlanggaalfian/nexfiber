@@ -192,8 +192,11 @@ async def search_onus(db: AsyncSession, user: User, *, q: str | None, olt_id: in
                           ("download_speed_profile_id", download_speed_profile_ids),
                           ("upload_speed_profile_id", upload_speed_profile_ids)):
         for value in values or []:
-            if str(value).lower() != "none" and not (
-                    str(value).isdigit() and int(value) <= 2**63 - 1):
+            # isdigit() menerima digit Unicode (mis. "²") yang ditolak
+            # int() dengan ValueError 500; batasi ke digit ASCII.
+            text = str(value)
+            if text.lower() != "none" and not (
+                    text.isascii() and text.isdigit() and int(text) <= 2**63 - 1):
                 raise ValidationAppError(f"Filter {label} tidak sah: '{value}'")
     if size is None:
         # Tidak ada hasil tak terbatas: pemanggil tanpa ukuran halaman
@@ -354,12 +357,17 @@ def _worst_signal_status(statuses) -> str:
 def aggregate_signal_points(rows: list, bucket: timedelta) -> list[SignalPoint]:
     """Gabung baris histori sinyal mentah menjadi satu titik per bucket.
 
-    Rata-rata rx/olt_rx hanya dari nilai sah (`valid_rx_dbm`): artefak
-    Rx >= 0 pada baris lama tidak menarik rata-rata ke atas. Tx
-    dirata-rata dari nilai tak-kosong apa adanya (Tx memang positif,
-    sama seperti perlakuan SignalPoint). Status titik adalah status
-    terburuk bucket; bucket yang semua sampelnya LOS menghasilkan
-    rx null + status los. Bucket tanpa sampel tidak dibuat.
+    Rata-rata rx/olt_rx hanya dari nilai sah (`valid_rx_dbm`) pada baris
+    pengukuran: artefak Rx >= 0 pada baris lama tidak menarik rata-rata
+    ke atas, dan baris source='status_change' tidak ikut dirata-rata
+    karena Rx-nya salinan bacaan terakhir sebelum status berubah,
+    bukan pengukuran baru. Tx dirata-rata dari nilai tak-kosong apa
+    adanya (Tx memang positif, sama seperti perlakuan SignalPoint).
+    Status titik adalah status terburuk bucket dari semua baris
+    (termasuk status_change, yang memang mencatat perubahan statusnya)
+    dan sample_count menghitung semua baris mentah bucket; bucket yang
+    semua sampelnya LOS menghasilkan rx null + status los. Bucket
+    tanpa sampel tidak dibuat.
     """
     groups: dict[datetime, list] = {}
     for row in rows:
@@ -368,12 +376,14 @@ def aggregate_signal_points(rows: list, bucket: timedelta) -> list[SignalPoint]:
     points: list[SignalPoint] = []
     for start in sorted(groups):
         group = groups[start]
+        measured = [r for r in group
+                    if getattr(r, "source", None) != "status_change"]
         rx = [v for v in (valid_rx_dbm(float(r.rx_power_dbm))
                           if r.rx_power_dbm is not None else None
-                          for r in group) if v is not None]
+                          for r in measured) if v is not None]
         olt_rx = [v for v in (valid_rx_dbm(float(r.olt_rx_power_dbm))
                               if r.olt_rx_power_dbm is not None else None
-                              for r in group) if v is not None]
+                              for r in measured) if v is not None]
         tx = [float(r.tx_power_dbm) for r in group
               if r.tx_power_dbm is not None]
         points.append(SignalPoint(

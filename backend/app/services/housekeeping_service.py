@@ -54,11 +54,20 @@ BACKUP_RETENTION_DAYS = 90  # PROVISIONAL — PRD diam, butuh konfirmasi pemilik
 BATCH = 20_000
 
 
-async def _delete_batched(db: AsyncSession, model, conds: list) -> int:
+async def _delete_batched(db: AsyncSession, model, conds: list,
+                          outer_conds: list | None = None) -> int:
+    """Hapus per BATCH baris. outer_conds (opsional) diulang pada DELETE
+    luar di samping id IN (...): secara logis redundan karena subquery
+    sudah menyaring conds yang sama, tetapi pada tabel terpartisi
+    predikat kolom partisi di DELETE luarlah yang memungkinkan
+    partition pruning — tanpa itu Postgres harus memeriksa setiap
+    partisi untuk tiap batch. Pemanggil tanpa outer_conds berperilaku
+    persis seperti sebelumnya."""
     total = 0
     while True:
         ids = select(model.id).where(*conds).limit(BATCH).scalar_subquery()
-        result = await db.execute(delete(model).where(model.id.in_(ids)))
+        stmt = delete(model).where(model.id.in_(ids), *(outer_conds or []))
+        result = await db.execute(stmt)
         removed = result.rowcount or 0
         total += removed
         await db.commit()
@@ -68,10 +77,14 @@ async def _delete_batched(db: AsyncSession, model, conds: list) -> int:
 
 async def purge_activity_logs(db: AsyncSession, now: datetime | None = None) -> int:
     """Hapus log aktivitas lebih tua dari 365 hari (PRD). Tabel terpartisi per
-    bulan: DELETE pada tabel induk berlaku ke semua partisi."""
+    bulan: DELETE pada tabel induk berlaku ke semua partisi, dan predikat
+    created_at < cutoff diulang di DELETE luar supaya pruning partisi
+    membatasi pemindaian ke partisi yang benar-benar melewati cutoff."""
     now = now or datetime.now(UTC)
     cutoff = now - timedelta(days=ACTIVITY_LOG_RETENTION_DAYS)
-    return await _delete_batched(db, ActivityLog, [ActivityLog.created_at < cutoff])
+    return await _delete_batched(
+        db, ActivityLog, [ActivityLog.created_at < cutoff],
+        outer_conds=[ActivityLog.created_at < cutoff])
 
 
 async def purge_jobs(db: AsyncSession, now: datetime | None = None) -> int:

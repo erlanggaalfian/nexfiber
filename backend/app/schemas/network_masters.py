@@ -15,11 +15,17 @@ def _cidr(value):
     try:
         # strict=True: CIDR ber-host-bits (192.168.1.5/24) ditolak 422,
         # bukan dinormalisasi diam-diam menjadi 192.168.1.0/24.
-        return str(ipaddress.ip_network(value, strict=True))
+        network = ipaddress.ip_network(value, strict=True)
     except ValueError as exc:
         raise ValueError(
             "CIDR tidak valid atau memuat host bits; tulis alamat jaringan, "
             "misalnya 192.168.1.0/24") from exc
+    # Pool dihitung sebagai IPv4 (_pool_out/_next_free_ip meng-cast ke
+    # IPv4Address): CIDR IPv6 yang tersimpan meracuni daftar pool menjadi
+    # 500 persisten sesudah commit. Tolak di skema, jangan simpan.
+    if not isinstance(network, ipaddress.IPv4Network):
+        raise ValueError("CIDR harus IPv4; pool IPv6 belum didukung")
+    return str(network)
 
 
 def check_gateway_in_cidr(cidr: str, gateway: str | None) -> None:
@@ -42,9 +48,12 @@ def _gateway(value: str | None) -> str | None:
     if not value:
         return None
     try:
-        return str(ipaddress.ip_address(value))
+        address = ipaddress.ip_address(value)
     except ValueError as exc:
         raise ValueError("Gateway harus alamat IP yang sah") from exc
+    if not isinstance(address, ipaddress.IPv4Address):
+        raise ValueError("Gateway harus alamat IPv4; pool IPv6 belum didukung")
+    return str(address)
 
 
 def _sip_server(value):

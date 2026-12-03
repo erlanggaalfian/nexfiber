@@ -678,11 +678,14 @@ async def update_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int,
                           body: PonPortUpdate, user: User) -> PonPortOut:
     """Configure port PON: max_onus disimpan sebagai metadata aplikasi;
     field perangkat dijawab 501 (perintah CLI belum terverifikasi)."""
+    # Cakupan dicek lebih dulu: OLT di luar scope / PON tidak ada harus
+    # menjawab 404, bukan 501 yang membocorkan keberadaan endpoint untuk
+    # sumber daya yang tidak boleh dilihat pemanggil.
+    pon = await _get_pon(db, olt_id, slot, port, user)
     if body.admin_state is not None or body.range_m is not None or body.rogue_detect is not None:
         raise NotSupportedError(
             "Konfigurasi perangkat port PON (admin state, range, rogue ONU detect) "
             "belum terverifikasi perintah CLI-nya di perangkat nyata")
-    pon = await _get_pon(db, olt_id, slot, port, user)
     if body.max_onus is not None:
         pon.max_onus = body.max_onus
         await log_activity(db, action="olt.pon_max_onus", entity_type="olt",
@@ -699,7 +702,7 @@ async def pon_change_zone(db: AsyncSession, olt_id: int, slot: int, port: int,
                           body: PonZoneChange, user: User) -> PonBulkResult:
     """Pindahkan semua ONU aktif di satu port PON ke zone lain (data aplikasi;
     zone adalah master Nexfiber, bukan konfigurasi perangkat)."""
-    from sqlalchemy import select, update
+    from sqlalchemy import func, select, update
 
     from app.models.onu import Onu
     from app.models.zone import Zone
@@ -714,6 +717,19 @@ async def pon_change_zone(db: AsyncSession, olt_id: int, slot: int, port: int,
     owner = owner_of(user)
     if zone is None or (owner is not None and zone.owner_id != owner):
         raise NotFoundError("Zone tidak ditemukan")
+    # ONU yang splitter-nya ber-zone lain tidak boleh ikut berpindah:
+    # sesudah pindah, zone ONU dan zone splitter-nya menyimpang
+    # (invariant yang sama dijaga update_splitter dari arah sebaliknya).
+    from app.models.splitter import Splitter
+
+    mismatched = await db.scalar(
+        select(func.count(Onu.id)).join(Splitter, Onu.splitter_id == Splitter.id)
+        .where(Onu.pon_port_id == pon.id, Onu.deleted_at.is_(None),
+               Splitter.zone_id.is_not(None), Splitter.zone_id != body.zone_id))
+    if mismatched:
+        raise ConflictError(
+            f"{mismatched} ONU di PON ini memakai splitter ber-zone lain; "
+            "pindahkan splitter atau ONU-nya dulu sebelum mengubah zone PON")
     result = await db.execute(
         update(Onu).where(Onu.pon_port_id == pon.id, Onu.deleted_at.is_(None))
         .values(zone_id=body.zone_id))

@@ -753,6 +753,13 @@ async def test_s10_signal_history_sql_matches_python_reference():
                 OnuSignalHistory(onu_id=ids.onu_id, rx_power_dbm=5.0,
                                  tx_power_dbm=3.0, status="online",
                                  sampled_at=base + timedelta(minutes=3)),
+                # Salinan Rx lama dari perubahan status (audit putaran
+                # 5): tidak boleh ikut rata-rata Rx, tetapi statusnya
+                # tetap menentukan status terburuk bucket.
+                OnuSignalHistory(onu_id=ids.onu_id, rx_power_dbm=-30.0,
+                                 olt_rx_power_dbm=-31.0, status="los",
+                                 source="status_change",
+                                 sampled_at=base + timedelta(minutes=4)),
                 OnuSignalHistory(onu_id=ids.onu_id, rx_power_dbm=-22.0,
                                  status="offline",
                                  sampled_at=base + timedelta(minutes=31)),
@@ -776,7 +783,12 @@ async def test_s10_signal_history_sql_matches_python_reference():
             assert a.tx_power_dbm == b.tx_power_dbm
             assert a.status == b.status
             assert a.sample_count == b.sample_count
-        assert sum(p.sample_count for p in points_48) == 4
+        assert sum(p.sample_count for p in points_48) == 5
+        # Salinan status_change (-30) tidak masuk rata-rata bucket
+        # mana pun; rata-rata sahnya hanya -20 dan -22.
+        assert all(p.rx_power_dbm in (None, -20.0, -21.0, -22.0)
+                   for p in sql_points)
+        assert any(p.status == "los" for p in sql_points)
     finally:
         await _cleanup(tag, ids)
 

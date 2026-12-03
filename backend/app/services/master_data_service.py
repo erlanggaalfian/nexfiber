@@ -394,6 +394,42 @@ async def update_splitter(db: AsyncSession, splitter_id: int, body: SplitterUpda
         await _check_splitter_name_unique(
             db, values.get("zone_id", splitter.zone_id),
             values.get("name", splitter.name), splitter_id)
+    # Invariant ONU terpasang: splitter harus milik OLT/PON/zone ONU-nya.
+    # Memindah zone/OLT/PON splitter yang sudah ditempeli ONU membuat
+    # pasangan splitter-ONU tidak konsisten (filter dan tampilan zone/PON
+    # menyimpang), jadi perubahan seperti itu ditolak seperti guard
+    # kapasitas di bawah: pindahkan ONU-nya dulu. Nilai efektif None
+    # (OLT/PON dilepas) berarti tidak terikat, bukan milik OLT lain.
+    moved = {f for f in ("zone_id", "olt_id", "pon_port_id")
+             if f in values and values[f] != getattr(splitter, f)}
+    if moved:
+        eff = {"zone_id": values.get("zone_id", splitter.zone_id),
+               "olt_id": values.get("olt_id", splitter.olt_id),
+               "pon_port_id": values.get("pon_port_id", splitter.pon_port_id)}
+        attached = (await db.execute(select(Onu).where(
+            Onu.splitter_id == splitter_id,
+            Onu.deleted_at.is_(None)))).scalars().all()
+        inconsistent = sum(
+            1 for onu in attached
+            if ("zone_id" in moved and onu.zone_id is not None
+                and eff["zone_id"] != onu.zone_id)
+            or ("olt_id" in moved and eff["olt_id"] is not None
+                and eff["olt_id"] != onu.olt_id)
+            or ("pon_port_id" in moved and eff["pon_port_id"] is not None
+                and eff["pon_port_id"] != onu.pon_port_id))
+        if inconsistent:
+            raise ConflictError(
+                f"Splitter masih ditempeli {inconsistent} ONU yang tidak "
+                "konsisten dengan zone/OLT/PON baru; pindahkan ONU-nya dulu")
+    # ODC yang masih punya turunan tidak boleh turun jadi ODP: turunannya
+    # mensyaratkan induk ODC (lihat _check_refs), jadi perubahan itu
+    # membuat seluruh rantai di bawahnya tidak sah.
+    if values.get("type") == "odp" and splitter.type == "odc":
+        children = await repo.count_children(db, splitter_id)
+        if children:
+            raise ConflictError(
+                f"Splitter masih punya {children} splitter turunan; "
+                "pindahkan turunannya dulu sebelum mengubah tipe menjadi ODP")
     if values.get("ratio"):
         values["capacity"] = RATIO_CAPACITY[values["ratio"]]
         # Kapasitas adalah batas keras di sini: menurunkan ratio di bawah jumlah

@@ -141,7 +141,10 @@ async def test_count_pending_matches_list_pending():
             # Serial sudah terdaftar sukses: pending-nya tidak ditawarkan.
             db.add(Onu(olt_id=olt.id, pon_port_id=pon.id, onu_index=1,
                        serial_number=f"DL{tag}REG", config_state="success"))
-            # Serial terdaftar gagal: pending tetap ditawarkan.
+            # Serial terdaftar gagal: pending TIDAK ditawarkan (audit
+            # putaran 5). Otorisasi dari Unconfigured untuk serial itu
+            # selalu 409 exists_serial dan sync_unconfigured menghapus
+            # pending-nya; baris failed ditangani dari Configured.
             db.add(Onu(olt_id=olt.id, pon_port_id=pon.id, onu_index=2,
                        serial_number=f"DL{tag}FAIL", config_state="failed"))
             for serial in (f"DL{tag}REG", f"DL{tag}FAIL", f"DL{tag}NEW"):
@@ -153,8 +156,8 @@ async def test_count_pending_matches_list_pending():
             rows = await onu_repo.list_pending(db, None, scope_olt_ids(admin))
             count = await onu_repo.count_pending(db, scope_olt_ids(admin))
         serials = {r[0].serial_number for r in rows}
-        assert serials == {f"DL{tag}FAIL", f"DL{tag}NEW"}
-        assert count == len(rows) == 2
+        assert serials == {f"DL{tag}NEW"}
+        assert count == len(rows) == 1
     finally:
         await _cleanup(tag, admin, other, [olt, olt2], [pon, pon2], [zone, zone_other])
 

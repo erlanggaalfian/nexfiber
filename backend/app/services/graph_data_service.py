@@ -13,7 +13,7 @@ puluhan juta baris menahan lock tabel dan membuat sampler ikut gagal.
 import time
 from datetime import UTC, date, datetime, timedelta, timezone
 
-from sqlalchemy import case, delete, func, literal, or_, select, text
+from sqlalchemy import Float, case, cast, delete, func, literal, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -383,12 +383,23 @@ def _value_exprs(kind: str, model):
     traffic: (in_bps, out_bps). signal: Rx sah saja (negatif, lihat
     core.signal.valid_rx_dbm) — artefak >= 0 pada baris lama tidak boleh
     menarik rata-rata ke atas, jadi diubah NULL sebelum diagregasi.
+    Baris source='status_change' juga diubah NULL: baris itu menyimpan
+    SALINAN Rx terakhir sebelum status berubah (sync_service menulis
+    rx_power_dbm=onu.rx_power_dbm), bukan pengukuran baru, jadi ikut
+    merata-ratakannya menggandakan satu bacaan lama. Baris lama tanpa
+    source (NULL, asal tidak diketahui) tetap dihitung. Baris
+    status_change tetap ada di tingkat dalam (n=0) dan tetap dipakai
+    histori per-ONU untuk status terburuk bucket.
     """
     if kind == "traffic":
         return model.in_bps, model.out_bps
-    return (case(((model.rx_power_dbm >= RX_MIN_DBM) & (model.rx_power_dbm < 0),
+    not_status_change = or_(model.source.is_(None),
+                            model.source != "status_change")
+    return (case(((model.rx_power_dbm >= RX_MIN_DBM) & (model.rx_power_dbm < 0)
+                  & not_status_change,
                   model.rx_power_dbm)),
-            case(((model.olt_rx_power_dbm >= RX_MIN_DBM) & (model.olt_rx_power_dbm < 0),
+            case(((model.olt_rx_power_dbm >= RX_MIN_DBM) & (model.olt_rx_power_dbm < 0)
+                  & not_status_change,
                   model.olt_rx_power_dbm)))
 
 
@@ -511,24 +522,59 @@ async def _rollup_ready(db: AsyncSession, kind: str, start: datetime, end: datet
     return lo <= needed_lo + timedelta(hours=1) and hi >= _floor_hour(end) - timedelta(hours=1)
 
 
-def _covered_buckets(rows: list) -> list:
-    """Buang bucket agregat yang cakupan ONU-nya jauh di bawah bucket lain.
+def _covered_buckets(rows: list, fleet_total: int | None = None) -> list:
+    """Buang bucket agregat yang cakupan ONU-nya jauh di bawah armada.
 
     Rata-rata OLT/PON dari segelintir ONU menyesatkan: bucket terakhir yang
     baru berisi bacaan sesaat satu ONU (mis. Get Status menulis sampel sinyal
     satu ONU sebelum sinkron massal berikutnya mendarat) tampil sebagai
-    lonjakan rata-rata OLT. Bucket dipertahankan hanya bila jumlah ONU
-    yang menyumbang nilai terukur di dalamnya minimal separuh cakupan
-    terbesar seri ini; seri satu ONU (cakupan maksimum 1) tidak pernah
-    dibuang. Baris berbentuk (bucket, rata_a, rata_b, jumlah_onu_terukur,
-    jumlah_onu_total); yang dibandingkan adalah terukur (indeks 3)."""
+    lonjakan rata-rata OLT. Lantai cakupannya separuh ARMADA aktif dalam
+    cakupan seri (fleet_total dari _fleet_total), bukan separuh cakupan
+    terbesar seri: lantai berbasis puncak menyembunyikan gangguan massal,
+    karena saat separuh armada down tanpa baris histori, puncak seri ikut
+    turun dan bucket sisa segelintir ONU lolos seolah cakupan penuh.
+    Dengan lantai armada, bucket di bawah separuh armada menjadi celah
+    jujur di garis. fleet_total None (pemanggil lama/tes): armada ditaksir
+    dari kolom total terbesar baris (atau terukur terbesar untuk baris
+    4-tuple lama). Seri satu ONU (armada 1, lantai 0,5) tidak pernah
+    membuang bucket berukuran 1; bucket tanpa nilai terukur sama sekali
+    (rata-rata NULL) selalu gugur. Baris berbentuk (bucket, rata_a,
+    rata_b, jumlah_onu_terukur, jumlah_onu_total); yang dibandingkan
+    adalah terukur (indeks 3)."""
     if not rows:
         return rows
-    peak = max(r[3] for r in rows)
-    if peak <= 1:
+    if fleet_total is None:
+        fleet_total = max(r[4] if len(r) > 4 else r[3] for r in rows)
+    floor = fleet_total / 2
+    return [r for r in rows if r[3] >= floor and r[3] > 0]
+
+
+async def _fleet_total(db: AsyncSession, onu_ids) -> int:
+    """Jumlah ONU aktif (belum soft-delete) dalam cakupan seri, dihitung
+    sekali per panggilan seri. Inilah penyebut onu_total semua titik:
+    ONU down yang tidak menulis baris histori pada bucket itu tetap
+    terhitung di penyebut, jadi "rata-rata dari X dari Y ONU" jujur
+    saat gangguan massal. onu_ids None = seluruh armada aktif."""
+    stmt = select(func.count()).select_from(Onu).where(Onu.deleted_at.is_(None))
+    if onu_ids is not None:
+        stmt = stmt.where(Onu.id.in_(onu_ids))
+    return int(await db.scalar(stmt) or 0)
+
+
+def _clamp_first_bucket(rows: list, start: datetime) -> list:
+    """Labeli titik pertama max(bucket, start).
+
+    Bucket date_bin selaras epoch bisa mulai sebelum awal rentang
+    (bucket pertama hanya berisi sampel sejak start, tetapi labelnya
+    mendahului start). Titik pertama dilabeli start supaya sumbu waktu
+    tidak mengklaim data sebelum rentang yang diminta. Diterapkan di
+    jalur mentah dan rollup supaya keduanya setara."""
+    if not rows:
         return rows
-    floor = peak / 2
-    return [r for r in rows if r[3] >= floor]
+    first = rows[0]
+    if first[0] is not None and first[0] < start:
+        return [(start, *tuple(first)[1:]), *rows[1:]]
+    return rows
 
 
 async def _series_rows_raw(db: AsyncSession, kind: str, start: datetime, end: datetime,
@@ -536,12 +582,13 @@ async def _series_rows_raw(db: AsyncSession, kind: str, start: datetime, end: da
     """Baris (bucket, rata_a, rata_b, cakupan_onu, total_onu) dari sampel mentah.
 
     Agregasi dua tingkat: tingkat dalam menjumlah per (bucket, ONU),
-    tingkat luar menggabungkan jumlahnya. Hasilnya identik dengan
-    avg() + count(distinct onu_id) satu tingkat (rata-rata tertimbang
-    sampel, cakupan = ONU berbeda), tetapi tanpa count(distinct) yang
-    memaksa Postgres mengurutkan jutaan baris mentah per bucket —
-    terukur produksi 2026-12-03: seri trafik 1m 1797 ms dan sinyal 1m
-    931 ms dengan bentuk satu tingkat.
+    tingkat luar merata-rata rata-rata PER ONU (avg(sum_a/n_a)), bukan
+    rata-rata tertimbang jumlah sampel: ONU yang kebetulan menulis lebih
+    banyak sampel dalam satu bucket tidak boleh mendominasi rata-rata
+    armada. Cakupan = ONU berbeda yang menyumbang nilai terukur, tanpa
+    count(distinct) yang memaksa Postgres mengurutkan jutaan baris
+    mentah per bucket — terukur produksi 2026-12-03: seri trafik 1m
+    1797 ms dan sinyal 1m 931 ms dengan bentuk satu tingkat.
     """
     model = MODELS[kind]
     expr_a, expr_b = _value_exprs(kind, model)
@@ -555,16 +602,21 @@ async def _series_rows_raw(db: AsyncSession, kind: str, start: datetime, end: da
     # bukan sekadar punya baris di bucket: baris baseline tanpa laju
     # (bps NULL) sebelumnya ikut dihitung sehingga bucket berisi satu
     # bacaan nyata lolos saringan cakupan dan tampil sebagai lonjakan.
-    # Total = semua ONU dengan baris apa pun di bucket (tingkat dalam
-    # mengelompokkan per (bucket, ONU) termasuk baris bernilai NULL),
-    # supaya UI bisa menyatakan "rata-rata dari X dari Y ONU".
+    # Total per bucket (kolom terakhir) dipertahankan untuk kesetaraan
+    # mentah/rollup; penyebut yang tampil ke UI adalah armada aktif
+    # (_fleet_total lewat _points), bukan hitungan per bucket ini.
+    # Rata-rata luar: avg(sum/n) per ONU; cast Float supaya pembagian
+    # trafik (bigint) tidak terpotong integer per ONU. Baris n=0
+    # menghasilkan NULL dan dilewati avg.
     measured = func.count(case((or_(inner.c.n_a > 0, inner.c.n_b > 0), 1)))
     stmt = (select(inner.c.bucket,
-                   func.sum(inner.c.sum_a) / func.nullif(func.sum(inner.c.n_a), 0),
-                   func.sum(inner.c.sum_b) / func.nullif(func.sum(inner.c.n_b), 0),
+                   func.avg(cast(inner.c.sum_a, Float)
+                            / func.nullif(inner.c.n_a, 0)),
+                   func.avg(cast(inner.c.sum_b, Float)
+                            / func.nullif(inner.c.n_b, 0)),
                    measured, func.count())
             .group_by(inner.c.bucket).order_by(inner.c.bucket))
-    return list(await db.execute(stmt))
+    return _clamp_first_bucket(list(await db.execute(stmt)), start)
 
 
 async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end: datetime,
@@ -574,6 +626,9 @@ async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end:
     Jam pertama yang terpotong awal rentang dilewati (bukan diisi sampel
     sebelum rentang): bucket pertama kehilangan < 1 jam sampel di tepi
     kiri, dan tidak ada sampel di luar rentang yang ikut terhitung.
+    Label bucket pertama dijepit ke start (_clamp_first_bucket) supaya
+    titik pertama tidak mendahului awal rentang. Rata-rata luar sama
+    seperti jalur mentah: rata-rata dari rata-rata per ONU.
     """
     bucket = func.date_bin(timedelta(minutes=bucket_min), OnuGraphRollup.hour_start, EPOCH)
     inner = (select(bucket.label("bucket"), OnuGraphRollup.onu_id,
@@ -590,14 +645,17 @@ async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end:
     inner = inner.subquery()
     # Total dari baris rollup apa pun di bucket: rollup menyimpan baris
     # n=0 per jam untuk jam yang semua nilainya NULL, jadi keberadaan
-    # baris tingkat dalam sama artinya dengan jalur mentah.
+    # baris tingkat dalam sama artinya dengan jalur mentah. Penyebut UI
+    # tetap armada aktif (_fleet_total lewat _points).
     measured = func.count(case((or_(inner.c.n_a > 0, inner.c.n_b > 0), 1)))
     stmt = (select(inner.c.bucket,
-                   func.sum(inner.c.sum_a) / func.nullif(func.sum(inner.c.n_a), 0),
-                   func.sum(inner.c.sum_b) / func.nullif(func.sum(inner.c.n_b), 0),
+                   func.avg(cast(inner.c.sum_a, Float)
+                            / func.nullif(inner.c.n_a, 0)),
+                   func.avg(cast(inner.c.sum_b, Float)
+                            / func.nullif(inner.c.n_b, 0)),
                    measured, func.count())
             .group_by(inner.c.bucket).order_by(inner.c.bucket))
-    return list(await db.execute(stmt))
+    return _clamp_first_bucket(list(await db.execute(stmt)), start)
 
 
 async def _series_rows(db: AsyncSession, kind: str, start: datetime, end: datetime,
@@ -612,15 +670,22 @@ async def _series_rows(db: AsyncSession, kind: str, start: datetime, end: dateti
     return await _series_rows_raw(db, kind, start, end, onu_ids, bucket_min)
 
 
-def _points(kind: str, rows: list):
+def _points(kind: str, rows: list, fleet_total: int | None = None):
     from app.schemas.graph_data import GraphSeriesPoint
 
-    covered = _covered_buckets(rows)
+    covered = _covered_buckets(rows, fleet_total)
     points = []
     for row in covered:
         ts, a, b, measured = row[0], row[1], row[2], row[3]
-        # Baris lama berbentuk 4-tuple (tes): total = terukur.
-        total = row[4] if len(row) > 4 else measured
+        if fleet_total is not None:
+            # Penyebut = armada aktif cakupan seri (sama untuk semua
+            # titik). max() menjaga total tidak pernah di bawah terukur
+            # bila histori ONU yang baru ter-soft-delete masih menyumbang
+            # nilai pada rentang ini.
+            total = max(fleet_total, int(measured))
+        else:
+            # Baris lama berbentuk 4-tuple (tes): total = terukur.
+            total = row[4] if len(row) > 4 else measured
         counts = {"onu_measured": int(measured), "onu_total": int(total)}
         if kind == "traffic":
             points.append(GraphSeriesPoint(
@@ -647,7 +712,9 @@ async def series(db: AsyncSession, user: User, kind: str, range_key: str,
     start = end - timedelta(hours=hours)
     onu_ids = await _onu_ids(db, user, olt_id, onu_serial)
     rows = await _series_rows(db, kind, start, end, onu_ids, bucket_min)
-    return GraphSeries(kind=kind, range=range_key, points=_points(kind, rows))
+    fleet = await _fleet_total(db, onu_ids)
+    return GraphSeries(kind=kind, range=range_key,
+                       points=_points(kind, rows, fleet))
 
 
 
@@ -671,4 +738,6 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
     # mentah dua tingkat), dibatasi ONU-ONU pada port PON ini.
     onu_ids = select(Onu.id).where(Onu.pon_port_id == pon.id)
     rows = await _series_rows(db, "traffic", start, end, onu_ids, bucket_min)
-    return GraphSeries(kind="traffic", range=range_key, points=_points("traffic", rows))
+    fleet = await _fleet_total(db, onu_ids)
+    return GraphSeries(kind="traffic", range=range_key,
+                       points=_points("traffic", rows, fleet))

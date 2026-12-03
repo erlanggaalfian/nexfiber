@@ -70,7 +70,9 @@ JOB_KINDS: dict[str, str] = {
     "resync-config": "resync_onu",
 }
 #: kind yang butuh role manager (sama dengan endpoint tulis yang sudah ada).
-MANAGER_KINDS = {"delete", "restore-factory", "replace-sn", "move"}
+#: replace-sn TIDAK di sini: PRD 3.7 memberi replace ke User (kerja
+#: operasional), sama seperti endpoint POST /{serial}/replace.
+MANAGER_KINDS = {"delete", "restore-factory", "move"}
 
 # Redaksi rahasia memakai definisi bersama driver (app.drivers.errors,
 # diimpor di atas) supaya regex-nya tidak menyimpang antarlapisan.
@@ -318,6 +320,18 @@ def _int_field(body: dict, key: str, *, lo: int, hi: int) -> int:
     return v
 
 
+def _id_field(body: dict, key: str) -> int | None:
+    """Field id opsional dari body bebas: None berarti tidak dikirim,
+    selain itu wajib int (bukan bool/str/list). Nilai salah tipe yang
+    diteruskan ke db.get meledak DataError/TypeError 500, bukan 422."""
+    v = body.get(key)
+    if v is None:
+        return None
+    if not isinstance(v, int) or isinstance(v, bool):
+        raise ValidationError(f"{key} harus angka id, dapat {v!r}")
+    return v
+
+
 def _bool_field(body: dict, key: str, default: bool) -> bool:
     v = body.get(key, default)
     if not isinstance(v, bool):
@@ -457,12 +471,20 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         if kind in ("disable", "enable"):
             payload = {"enabled": kind == "enable"}
         elif kind == "speed-profile":
-            payload = {"download_speed_profile_id": body.get("download_profile"),
-                       "upload_speed_profile_id": body.get("upload_profile")}
+            payload = {"download_speed_profile_id": _id_field(body, "download_profile"),
+                       "upload_speed_profile_id": _id_field(body, "upload_profile")}
         elif kind == "delete":
             # Alasan hapus dari popup (prototipe 2026-12-02); divalidasi di
-            # _validate_job_payload (other wajib rincian).
-            payload = {"reason": body.get("reason"), "details": body.get("details")}
+            # _validate_job_payload (other wajib rincian). Tipe dicek di
+            # sini: reason berbentuk list meledak TypeError (unhashable)
+            # pada cek `in DELETE_REASONS`, bukan 422.
+            reason = body.get("reason")
+            details = body.get("details")
+            if reason is not None and not isinstance(reason, str):
+                raise ValidationError("reason harus teks")
+            if details is not None and not isinstance(details, str):
+                raise ValidationError("details harus teks")
+            payload = {"reason": reason, "details": details}
         job_id = await onu_service.enqueue_onu_job(
             db, onu.serial_number, JOB_KINDS[kind], user, payload)
         return {"ok": True, "executed": False, "job_id": job_id,
@@ -483,8 +505,24 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     vlan_numbers = None
     previous_vlan_count = None
     if kind == "attached-vlans":
+        # Body bebas: vlans wajib daftar nomor. vlans=5 meledak TypeError
+        # saat diiterasi dan anggota [["x"]] meledak TypeError unhashable
+        # pada cek `in known` — keduanya 500, harus 422.
+        raw_vlans = body.get("vlans")
+        if raw_vlans is None:
+            wanted: list[int] = []
+        elif not isinstance(raw_vlans, list):
+            raise ValidationError("vlans harus daftar nomor VLAN")
+        else:
+            wanted = []
+            for n in raw_vlans:
+                if isinstance(n, int) and not isinstance(n, bool):
+                    wanted.append(n)
+                elif isinstance(n, str) and n.isascii() and n.isdigit():
+                    wanted.append(int(n))
+                else:
+                    raise ValidationError("vlans harus daftar nomor VLAN (angka)")
         vlans = await onu_repo.list_vlans(db, onu.olt_id, scope_olt_ids(user))
-        wanted = body.get("vlans") or []
         # VLAN yang sudah terpasang di perangkat boleh dipertahankan walau belum
         # terdaftar di master — kalau tidak, ONU dengan VLAN device-only tidak bisa
         # diubah sama sekali, padahal UI menjanjikan VLAN tersembunyi dipertahankan.
@@ -497,7 +535,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         # Simpan hasil validate (dedup + urut), bukan wanted mentah, supaya DB persis
         # sama dengan perintah yang dikirim.
         try:
-            vlan_numbers = za.validate_vlans([int(n) for n in wanted])
+            vlan_numbers = za.validate_vlans(wanted)
         except (ValueError, TypeError) as exc:
             raise ValidationError(str(exc)) from exc
         # VLAN management tidak boleh DITAMBAH lewat API ini, meski UI menyembunyikannya.
@@ -519,6 +557,8 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         by_number = {v.vlan_id: v for v in vlans}
         for label, value in (("vlan_id", body.get("vlan_id")),):
             if value is not None:
+                if not isinstance(value, int) or isinstance(value, bool):
+                    raise ValidationError(f"{label} harus nomor VLAN (angka)")
                 row = by_number.get(value)
                 if row is None:
                     raise ValidationError(f"VLAN {value} tidak terdaftar di OLT ini")
@@ -529,6 +569,8 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
             if not isinstance(allowed, list):
                 raise ValidationError("allowed_vlans harus daftar angka")
             for n in allowed:
+                if not isinstance(n, int) or isinstance(n, bool):
+                    raise ValidationError("allowed_vlans harus daftar angka")
                 row = by_number.get(n)
                 if row is None:
                     raise ValidationError(f"VLAN {n} tidak terdaftar di OLT ini")
@@ -541,7 +583,9 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                 raise ValidationError(
                     "Mode trunk/hybrid butuh minimal satu allowed VLAN")
     if kind == "onu-type":
-        type_id = body.get("onu_type_id")
+        # onu_type_id "abc"/true diteruskan ke db.get meledak DataError
+        # 22P02 / memilih tipe 1 diam-diam; wajib int di sini.
+        type_id = _id_field(body, "onu_type_id")
         onu_type = await db.get(OnuType, type_id) if type_id else None
         if onu_type is None:
             raise ValidationError("onu_type_id tidak dikenal")

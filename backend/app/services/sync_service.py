@@ -260,6 +260,11 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
     matched = names_adopted = descriptions_adopted = types_adopted = 0
     serial_mismatch = serial_unverified = unmatched = 0
     description_changed: set[int] = set()
+    # Cache katalog tipe per siklus (pola type_cache jalur inventaris):
+    # armada satu OLT hampir selalu berbagi segelintir tipe, jadi
+    # get_or_create_onu_type per ONU mengulang query yang sama ratusan
+    # kali tiap menit.
+    type_cache: dict[str, int | None] = {}
     for sample in sorted(samples, key=lambda s: (s.slot, s.port, s.onu_id)):
         onu = onus.get((sample.slot, sample.port, sample.onu_id))
         if onu is None:
@@ -315,9 +320,12 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
         dev_type = _clip(sample.onu_type, 50)
         if dev_type and dev_type != onu.onu_type:
             onu.onu_type = dev_type
-            type_row = await master_data_service.get_or_create_onu_type(
-                db, dev_type)
-            onu.onu_type_id = type_row.id if type_row else None
+            key = dev_type.lower()
+            if key not in type_cache:
+                type_row = await master_data_service.get_or_create_onu_type(
+                    db, dev_type)
+                type_cache[key] = type_row.id if type_row else None
+            onu.onu_type_id = type_cache[key]
             types_adopted += 1
     derived: dict = {}
     if description_changed:

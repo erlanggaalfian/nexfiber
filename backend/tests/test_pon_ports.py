@@ -35,7 +35,15 @@ def test_pon_ports_capacity_prefers_port_max_onus():
     assert out[0].avg_rx_dbm is None
 
 
-async def test_update_pon_port_device_fields_are_501():
+async def test_update_pon_port_device_fields_are_501(monkeypatch):
+    # Cek cakupan (_get_pon) berjalan sebelum 501 sejak putaran 5 paket
+    # API: PON di luar scope/tidak ada menjawab 404, jadi tes ini
+    # memalsukan PON yang ditemukan lalu menuntut 501 untuk field
+    # perangkatnya.
+    async def found_pon(db, olt_id, slot, port, user):
+        return _pon()
+
+    monkeypatch.setattr(svc, "_get_pon", found_pon)
     with pytest.raises(NotSupportedError):
         await svc.update_pon_port(None, 1, 2, 3, PonPortUpdate(admin_state="disable"), None)
     with pytest.raises(NotSupportedError):

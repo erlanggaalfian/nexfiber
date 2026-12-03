@@ -270,11 +270,13 @@ async def data_error_handler(request: Request, exc: DataError) -> JSONResponse:
     # 22003 numeric_value_out_of_range, mis. id di atas bigint yang lolos
     # batas skema) adalah kesalahan klien 422, bukan 500. Batas le pada
     # parameter id tetap jalur utama; handler ini menutup celah yang
-    # tersisa. DataError lain (mis. string terlalu panjang 22001) juga
-    # berasal dari nilai klien, jadi sama-sama 422; sisanya dicatat 500.
+    # tersisa. DataError lain (mis. string terlalu panjang 22001, atau
+    # teks tak terbaca sebagai angka 22P02 dari id salah tipe di body
+    # bebas) juga berasal dari nilai klien, jadi sama-sama 422; sisanya
+    # dicatat 500.
     orig = getattr(exc, "orig", None)
     code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
-    if code in ("22003", "22001"):
+    if code in ("22003", "22001", "22P02"):
         logger.warning("DataError nilai klien %s %s sqlstate=%s",
                        request.method, request.url.path, code)
         return JSONResponse(status_code=422,

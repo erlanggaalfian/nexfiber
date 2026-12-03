@@ -217,7 +217,10 @@ async def update_user(db: AsyncSession, user_id: int, body: UserUpdate, actor: U
         user.admin_id = new_admin_id
     if values.get("password"):
         user.password_hash = hash_password(values["password"])
-        user.must_change_password = False
+        # Password yang diset orang lain (manager) wajib diganti pemilik
+        # akun saat login berikutnya, sama seperti reset_password; hanya
+        # ganti password sendiri yang membersihkan penanda ini.
+        user.must_change_password = user.id != actor.id
     if "full_name" in values:
         user.full_name = values["full_name"]
     if "is_active" in values:

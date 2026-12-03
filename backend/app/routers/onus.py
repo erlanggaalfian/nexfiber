@@ -201,7 +201,11 @@ async def set_vlan(serial: str, body: VlanBody, db: AsyncSession = Depends(get_d
 
 @router.post("/{serial}/replace", **ACCEPTED)
 async def replace(serial: str, body: ReplaceOnuBody, db: AsyncSession = Depends(get_db),
-                  user: User = Depends(require_roles(MANAGERS))):
+                  user: User = Depends(get_current_user)):
+    # PRD 3.7: replace adalah kerja operasional User (baris "Reboot,
+    # resync, ubah speed/VLAN/mode, replace, nonaktifkan ONU"), bukan
+    # aksi manager seperti restore factory/hapus. Cakupan OLT tetap
+    # ditegakkan di enqueue_onu_job (luar scope = 404).
     job_id = await onu_service.enqueue_onu_job(db, serial, "replace_onu", user, body.model_dump())
     return JobAccepted(job_id=job_id)
 

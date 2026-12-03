@@ -5,7 +5,7 @@ keberadaan (has_*) dan nilai tersamar untuk nama pengguna CLI. Field
 rahasia pada permintaan bersifat tulis-saja dan disimpan terenkripsi.
 """
 
-from ipaddress import ip_address
+from ipaddress import IPv4Address
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -59,14 +59,15 @@ def _ntp_servers(values):
 
 
 def _host_ip(value):
-    """Host OLT harus alamat IP sah, sama seperti OltCreate: string bebas
-    tersimpan lalu menggagalkan setiap job koneksi dengan galat transport."""
+    """Host OLT harus alamat IPv4 sah, sama seperti OltCreate/OltOut
+    (IPv4Address): host IPv6 yang tersimpan membuat setiap respons OLT
+    gagal validasi 500, dan string bebas menggagalkan job koneksi."""
     if value is None:
         return value
     try:
-        return str(ip_address(value.strip()))
+        return str(IPv4Address(value.strip()))
     except ValueError as exc:
-        raise ValueError("Host harus alamat IP yang sah") from exc
+        raise ValueError("Host harus alamat IPv4 yang sah") from exc
 
 
 class OltSettingsUpdate(RequestModel):

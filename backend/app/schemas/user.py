@@ -1,8 +1,9 @@
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.base import IdInt, PatchModel, RequestModel
+from app.schemas.master_data import clean_name
 
 
 class UserCreate(RequestModel):
@@ -13,6 +14,10 @@ class UserCreate(RequestModel):
     # Superadmin may create peers; who may set which role is enforced in user_service.
     role: str = Field(pattern="^(superadmin|admin|user)$")
     admin_id: IdInt | None = None  # required for role=user; an Admin always gets itself
+
+    # min_length=1 meloloskan nama spasi-saja; clean_name men-strip dan
+    # menolak hasil kosong (pola sama dengan nama master).
+    _v_full_name = field_validator("full_name")(clean_name)
 
 
 class UserUpdate(PatchModel):
@@ -28,6 +33,8 @@ class UserUpdate(PatchModel):
     role: str | None = Field(None, pattern="^(superadmin|admin|user)$")
     admin_id: IdInt | None = None
     is_active: bool | None = None
+
+    _v_full_name = field_validator("full_name")(clean_name)
 
 
 class UserOut(BaseModel):

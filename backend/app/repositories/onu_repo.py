@@ -308,14 +308,23 @@ async def exists_customer_id_scoped(db: AsyncSession, customer_id: str,
 def _pending_visible():
     """Predikat "pending yang benar-benar ditawarkan untuk otorisasi".
 
-    Anti-join ke onus: serial yang sudah terdaftar dan SUKSES (atau sedang
-    configuring) tidak boleh ditawarkan — klik itu selalu ditolak
-    exists_serial tanpa jalan keluar. Baris config_state=failed
-    DIKECUALIKAN dari anti-join: pending-nya tetap terlihat, karena baris
-    gagal itu memang butuh tindakan operator (resync/hapus), bukan
-    disembunyikan seolah tidak ada. OLT yang sudah soft-delete juga tidak
-    ditampilkan. Satu predikat untuk daftar DAN hitungan dashboard, supaya
-    angka dashboard tidak pernah berbeda dari isi halaman Unconfigured.
+    Anti-join ke onus: serial yang sudah terdaftar aktif dalam keadaan
+    APA PUN (success, configuring, failed, initial) tidak ditawarkan.
+    Klik otorisasi untuk serial itu selalu ditolak exists_serial
+    (409) tanpa jalan keluar, dan sync_unconfigured menghapus pending
+    semacam itu pada scan berikutnya (anti-join-nya tidak membedakan
+    config_state) — menampilkannya hanya menawarkan aksi yang pasti
+    gagal. Baris failed ditangani dari Configured/Detail ONU
+    (resync/hapus), bukan dari Unconfigured.
+
+    Invariant angka: predikat ini dipakai daftar Unconfigured DAN
+    hitungan dashboard, dan kedua pemanggilnya (_pending_stmt,
+    count_pending) sama-sama menyaring OLT aktif yang belum
+    soft-delete. Dashboard menghitung dengan _active_scope (OLT
+    aktif saja); halaman memakai scope penuh pengguna — saringan
+    is_active di kedua pemanggil membuat angkanya tetap sama, karena
+    pending milik OLT nonaktif tidak bisa diauthorize (OLT nonaktif
+    ditolak jalur otorisasi) dan tidak dipoll lagi.
     """
     registered = select(Onu.id).where(
         Onu.olt_id == UnconfiguredOnu.olt_id,
@@ -323,7 +332,6 @@ def _pending_visible():
         # ejaan huruf adalah ONU yang sama.
         func.upper(Onu.serial_number) == func.upper(UnconfiguredOnu.serial_number),
         Onu.deleted_at.is_(None),
-        Onu.config_state.in_(("success", "configuring")),
     ).exists()
     return ~registered
 
@@ -335,7 +343,13 @@ def _pending_stmt(olt_id: int | None, scope: Scope, count: bool = False):
         select(*cols)
         .join(Olt, Olt.id == UnconfiguredOnu.olt_id)
         .join(PonPort, PonPort.id == UnconfiguredOnu.pon_port_id)
-        .where(_pending_visible(), Olt.deleted_at.is_(None))
+        # OLT nonaktif disembunyikan seperti di agregat dashboard
+        # (_active_scope): pending-nya tidak bisa diauthorize dan
+        # statusnya membeku karena tidak dipoll lagi. Tanpa saringan
+        # ini angka Unconfigured dashboard lebih kecil dari isi
+        # halaman Unconfigured.
+        .where(_pending_visible(), Olt.deleted_at.is_(None),
+               Olt.is_active.is_(True))
     )
     if not count:
         stmt = stmt.order_by(UnconfiguredOnu.first_seen_at)
@@ -375,10 +389,14 @@ async def count_pending(db: AsyncSession, scope: Scope) -> int:
     # menghitung semua baris unconfigured termasuk serial yang sudah
     # terdaftar sukses dan pending milik OLT ter-soft-delete, sehingga
     # angka dashboard lebih besar dari isi halaman Unconfigured.
+    # Saringan is_active yang sama dengan _pending_stmt: dashboard
+    # memanggil ini dengan _active_scope, halaman dengan scope penuh,
+    # dan keduanya harus menghasilkan angka yang sama.
     stmt = (
         select(func.count(UnconfiguredOnu.id))
         .join(Olt, Olt.id == UnconfiguredOnu.olt_id)
-        .where(_pending_visible(), Olt.deleted_at.is_(None))
+        .where(_pending_visible(), Olt.deleted_at.is_(None),
+               Olt.is_active.is_(True))
     )
     return await db.scalar(scoped(stmt, UnconfiguredOnu.olt_id, scope)) or 0
 
@@ -401,12 +419,18 @@ async def signal_history_bucketed(db: AsyncSession, onu_id: int, since: datetime
                                   bucket) -> list[tuple]:
     """Agregasi histori sinyal per bucket date_bin di SQL, semantik sama
     dengan aggregate_signal_points Python: rata-rata Rx/OLT-Rx hanya dari
-    nilai sah (-40 <= dBm < 0), Tx rata-rata nilai tak-kosong, status
-    terburuk bucket, sample_count jumlah sampel mentah. Baris yang
-    menyeberang dari DB sebanding jumlah bucket, bukan jumlah sampel.
-    Interval date_bin adalah timedelta (bukan string)."""
+    nilai sah (-40 <= dBm < 0) pada baris pengukuran (bukan salinan
+    source='status_change', yang menyimpan Rx terakhir sebelum status
+    berubah), Tx rata-rata nilai tak-kosong, status terburuk bucket dari
+    SEMUA baris termasuk status_change, sample_count jumlah sampel
+    mentah. Baris yang menyeberang dari DB sebanding jumlah bucket,
+    bukan jumlah sampel. Interval date_bin adalah timedelta (bukan
+    string)."""
+    not_status_change = or_(OnuSignalHistory.source.is_(None),
+                            OnuSignalHistory.source != "status_change")
+
     def _valid(col):
-        return case(((col >= RX_MIN_DBM) & (col < 0), col))
+        return case(((col >= RX_MIN_DBM) & (col < 0) & not_status_change, col))
 
     bucket_expr = func.date_bin(bucket, OnuSignalHistory.sampled_at, _SIGNAL_EPOCH)
     stmt = (
