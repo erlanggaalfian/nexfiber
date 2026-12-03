@@ -1,4 +1,4 @@
-import { nf, ponLabel } from "../data";
+import { fmtAgo, nf, ponLabel } from "../data";
 import type { OltDetail as Detail } from "../../lib/api";
 
 /** Health Strip Detail OLT (AUDIT §5 Tahap 3, UX-04): ringkasan anomali di atas
@@ -129,6 +129,17 @@ function collectItems(d: Detail): Item[] {
     });
   }
   if (d.last_sync_at === null) warn.push({ severity: "warn", title: "Belum pernah tersinkron" });
+  // Umur health per sumber: nilai CPU atau suhu lama tidak boleh tampil
+  // segar hanya karena sinkron bersama baru jalan. Ambang 45 menit sama
+  // dengan tiga siklus metrik 15 menit yang terlewat.
+  const stale = (iso: string | null | undefined) =>
+    iso != null && Date.now() - new Date(iso).getTime() > 45 * 60_000;
+  if (stale(d.health_cli_at)) {
+    warn.push({ severity: "warn", title: "Health CLI lama", detail: `terakhir terbaca ${fmtAgo(d.health_cli_at ?? null)}` });
+  }
+  if (stale(d.health_snmp_at)) {
+    warn.push({ severity: "warn", title: "Health SNMP lama", detail: `terakhir terbaca ${fmtAgo(d.health_snmp_at ?? null)}` });
+  }
   return [...down, ...warn];
 }
 
