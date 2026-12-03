@@ -69,9 +69,12 @@ SIGNAL_RANGES = {"24h": timedelta(hours=24), "48h": timedelta(hours=48), "7d": t
 # menit, 30d per 2 jam. Baris sinyal ditulis per transisi status,
 # sehingga ONU yang flap tiap menit menghasilkan puluhan ribu titik
 # mentah pada rentang 30d; bucket membatasinya ke <= ~360 titik.
+# Keranjang agregasi sinyal mengikuti kepadatan dummy (2026-12-03):
+# 2 hari 96 titik, 1 minggu 84 titik, 1 bulan 120 titik. Keranjang
+# terlalu rapat membuat garis rentang panjang terlihat bergerigi.
 SIGNAL_BUCKETS: dict[str, timedelta | None] = {
-    "24h": None, "48h": timedelta(minutes=15),
-    "7d": timedelta(minutes=30), "30d": timedelta(hours=2),
+    "24h": None, "48h": timedelta(minutes=30),
+    "7d": timedelta(hours=2), "30d": timedelta(hours=6),
 }
 _SIGNAL_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # Peringkat keburukan status untuk agregasi bucket: status terburuk

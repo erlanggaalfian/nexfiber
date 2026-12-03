@@ -293,14 +293,16 @@ def test_signal_bucket_all_los_and_artefact_excluded():
 
 def test_signal_bucket_30d_point_count_bounded_and_24h_raw():
     assert onu_service.SIGNAL_BUCKETS["24h"] is None
-    assert onu_service.SIGNAL_BUCKETS["7d"] == timedelta(minutes=30)
-    assert onu_service.SIGNAL_BUCKETS["30d"] == timedelta(hours=2)
+    # Keranjang mengikuti kepadatan dummy sejak 2026-12-03 (7 hari 84
+    # titik, 1 bulan 120 titik) supaya garis tidak terlihat bergerigi.
+    assert onu_service.SIGNAL_BUCKETS["7d"] == timedelta(hours=2)
+    assert onu_service.SIGNAL_BUCKETS["30d"] == timedelta(hours=6)
     start = datetime(2026, 11, 3, 0, 0, tzinfo=UTC)
     rows = [_sig(start + timedelta(minutes=i), rx=-20.0)
             for i in range(30 * 24 * 60)]
     points = onu_service.aggregate_signal_points(
         rows, onu_service.SIGNAL_BUCKETS["30d"])
-    assert len(points) == 360
+    assert len(points) == 120
     assert sum(p.sample_count for p in points) == len(rows)
     assert SignalPoint(sampled_at=start, rx_power_dbm=-20.0,
                        tx_power_dbm=None, olt_rx_power_dbm=None,

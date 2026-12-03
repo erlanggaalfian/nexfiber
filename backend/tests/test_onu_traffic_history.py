@@ -88,7 +88,7 @@ def test_rentang_48_jam_tersedia_di_trafik_dan_sinyal():
 
     assert RANGES["48h"] == timedelta(hours=48)
     assert SIGNAL_RANGES["48h"] == timedelta(hours=48)
-    assert SIGNAL_BUCKETS["48h"] == timedelta(minutes=15)
+    assert SIGNAL_BUCKETS["48h"] == timedelta(minutes=30)
     # Titik maksimum per rentang tetap ratusan, bukan ribuan.
     assert 7 * 24 * 60 / 30 <= 336
     assert 30 * 24 / 2 <= 360

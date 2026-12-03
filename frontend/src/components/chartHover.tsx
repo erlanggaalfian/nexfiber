@@ -203,7 +203,7 @@ export function ChartDot({ xPct, yPct, className, ring = false }: {
   return (
     <span
       aria-hidden
-      className={`pointer-events-none absolute z-[5] size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ${className} ${ring ? "ring-2 ring-surface" : ""}`}
+      className={`pointer-events-none absolute z-[5] ${ring ? "size-2.5" : "size-1.5"} -translate-x-1/2 -translate-y-1/2 rounded-full ${className} ${ring ? "ring-2 ring-surface" : ""}`}
       style={{ left: `${xPct}%`, top: `${yPct}%` }}
     />
   );

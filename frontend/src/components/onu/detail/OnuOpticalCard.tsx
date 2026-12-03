@@ -39,7 +39,23 @@ const validRx = validRxDbm;
  *  jadi jeda di atas tiga siklus berarti tidak ada yang mengukur (worker
  *  atau OLT mati). Garis diputus di sana, sama seperti grafik trafik:
  *  menyambungnya mengarang Rx stabil selama masa buta. */
-const SIGNAL_GAP_MS = 45 * 60 * 1000;
+/* Ambang celah garis sinyal dihitung dari irama sampel itu sendiri:
+ * sampler optik menulis baris tidak beraturan (sekitar 2 per jam,
+ * kadang jeda 1-2 jam saat worker sibuk), jadi ambang tetap 45 menit
+ * memutus garis di mana-mana dan grafik terlihat seperti balok.
+ * Garis putus hanya pada Rx kosong (offline/LOS) atau jeda di atas
+ * 4x interval median, dijepit 1-6 jam. */
+function signalGapMs(times: number[]): number {
+  const diffs: number[] = [];
+  for (let i = 1; i < times.length; i++) {
+    const d = times[i] - times[i - 1];
+    if (Number.isFinite(d) && d > 0) diffs.push(d);
+  }
+  if (!diffs.length) return 45 * 60 * 1000;
+  diffs.sort((a, b) => a - b);
+  const median = diffs[Math.floor(diffs.length / 2)];
+  return Math.min(6 * 3600 * 1000, Math.max(3600 * 1000, 4 * median));
+}
 
 /** Grafik Rx gaya dummy: area terisi 12%, garis 2px, legenda "saat ini/maks",
  *  penanda putus berlabel. Domain tetap dBm bulat (signalDomain) dan garis
@@ -58,8 +74,9 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
   const finiteTimes = times.filter(Number.isFinite);
   const tStart = finiteTimes.length ? Math.min(...finiteTimes) : 0;
   const tEnd = finiteTimes.length ? Math.max(...finiteTimes) : 0;
+  const gapMs = signalGapMs(times);
   const hover = useChartHover({
-    times, tStart, tEnd, gapMs: SIGNAL_GAP_MS,
+    times, tStart, tEnd, gapMs,
     resetKey: `rx:${range}:${points.length}:${points[0]?.sampled_at ?? ""}:${points[points.length - 1]?.sampled_at ?? ""}`,
     label: "Grafik riwayat sinyal",
   });
@@ -96,7 +113,7 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => max - f * span);
   const segmentsOf = (field: "rx_power_dbm" | "olt_rx_power_dbm"): ChartSeg[] => {
     // Garis diputus di null (LOS/offline) dan di celah waktu di atas
-    // SIGNAL_GAP_MS: menyambungnya mengarang Rx stabil selama masa buta.
+    // ambang adaptif: menyambung masa buta panjang mengarang Rx stabil.
     const segs: ChartSeg[] = [];
     let current: ChartSeg = [];
     let prevValidT: number | null = null;
@@ -107,7 +124,7 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
         prevValidT = null;
         return;
       }
-      if (prevValidT !== null && Number.isFinite(times[i]) && times[i] - prevValidT > SIGNAL_GAP_MS) {
+      if (prevValidT !== null && Number.isFinite(times[i]) && times[i] - prevValidT > gapMs) {
         if (current.length) segs.push(current);
         current = [];
       }
