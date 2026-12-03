@@ -483,7 +483,12 @@ def splitter_key(name: str, zone_id: int | None = None) -> tuple:
 
 
 def _same_odp_label(a: str, b: str) -> bool:
-    a, b = a.lower(), b.lower()
+    # Varian gaya penulisan (huruf besar/kecil, `-`/`_`/spasi sebagai
+    # pemisah kata) adalah label yang sama; normalisasi ini WAJIB sama
+    # dengan ekspresi indeks unik uq_splitter_olt_code_name supaya
+    # indeks tidak menolak master yang tidak ditemukan _find.
+    a = re.sub(r"[-_\s]+", " ", a.lower()).strip()
+    b = re.sub(r"[-_\s]+", " ", b.lower()).strip()
     return a == b or a.startswith(b) or b.startswith(a)  # terpotong = awalan dari yang utuh
 
 

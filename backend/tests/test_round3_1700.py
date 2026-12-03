@@ -342,6 +342,16 @@ async def test_system_status_reports_stalled_separately():
     assert out["worker_alive"] is True
 
 
+def test_odp_label_separator_variants_are_same_label():
+    from app.services.master_data_service import _same_odp_label, split_odp_name
+
+    assert split_odp_name("WNG-01B0102-Barat") == ("WNG-01B0102", "Barat")
+    assert split_odp_name("WNG-01B0102_barat") == ("WNG-01B0102", "barat")
+    assert _same_odp_label("Barat", "barat")
+    assert _same_odp_label("Suka-Maju", "Suka Maju")
+    assert not _same_odp_label("Barat", "Timur")
+
+
 # --- DB-gated: serial Graph Data + identitas splitter -----------------------------
 
 async def _db_up() -> bool:

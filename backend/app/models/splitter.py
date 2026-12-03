@@ -19,7 +19,7 @@ class Splitter(TimestampMixin, Base):
     # memblokir.
     __table_args__ = (
         Index("uq_splitter_olt_code_name", "olt_id", "code",
-              func.lower(func.regexp_replace(column("name"), "[_[:space:]]+", " ", "g")),
+              func.lower(func.regexp_replace(column("name"), "[-_[:space:]]+", " ", "g")),
               unique=True),
         # Daftar splitter difilter per zone dan hitungan turunan per
         # parent; dua kolom FK ini sebelumnya tanpa indeks.
