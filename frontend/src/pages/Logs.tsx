@@ -148,7 +148,7 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
         {/* Keterangan bahasa operator di atas, kode aksi mentah kecil di
             bawahnya untuk penelusuran, bukan kode mentah sebagai judul. */}
         <span className="block max-w-64 truncate font-semibold" title={l.action}>{actionTitle(l.action, l.success)}</span>
-        <span className="block max-w-64 truncate font-mono-num text-xs text-muted">{l.action}</span>
+        <span className="block max-w-64 truncate font-mono-num text-xs text-muted" title={l.action}>{l.action}</span>
       </td>
       <td className="text-center">
         <ResultPill success={l.success} />
@@ -320,7 +320,8 @@ export function Logs() {
       <TableCard
         query={{ ...logs, data: logs.data?.items }}
         loadingText="Memuat log…"
-        empty={dateReversed ? "Rentang tanggal terbalik. Tukar tanggalnya untuk melihat log." : "Belum ada log yang cocok dengan filter ini."}
+        empty={dateReversed ? "Rentang tanggal terbalik. Tukar tanggalnya untuk melihat log."
+          : hasFilter ? "Tidak ada log yang cocok dengan filter ini." : "Belum ada log."}
         emptyIcon={<ClockCounterClockwise size={22} aria-hidden />}
         emptyAction={hasFilter ? (
           <Button variant="quiet" onClick={clearFilters}>Hapus filter</Button>

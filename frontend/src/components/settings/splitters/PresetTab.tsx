@@ -87,7 +87,8 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
         card={(p) => (
           <MobileCard key={p.id}>
             <p className="font-medium leading-snug break-words">{p.name}</p>
-            <p className="mt-1 truncate text-xs text-muted">
+            <p className="mt-1 truncate text-xs text-muted"
+               title={`${typeName(p)}${p.vlan != null ? ` · VLAN ${p.vlan}` : ""}${p.onu_count > 0 ? ` · ONU ${p.onu_count}` : ""}`}>
               {typeName(p)}
               {p.vlan != null ? ` · VLAN ${p.vlan}` : ""}
               {p.onu_count > 0 ? ` · ONU ${p.onu_count}` : ""}

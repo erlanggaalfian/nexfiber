@@ -234,7 +234,7 @@ export function Unconfigured() {
         loadingText="Memuat ONU belum terdaftar…"
         /* Waktu pindai dan keadaan antrean sudah tampil di kepala halaman,
            jadi teks kosong tidak mengulanginya. */
-        empty={filteredEmpty ? "Tidak ada ONU cocok dengan filter ini."
+        empty={filteredEmpty ? "Tidak ada ONU yang cocok dengan filter ini."
           : "Tidak ada ONU baru terdeteksi."}
         emptyIcon={filteredEmpty ? <MagnifyingGlass size={22} aria-hidden /> : <PlusCircle size={22} aria-hidden />}
         emptyAction={filteredEmpty ? resetFilter : scanButton}

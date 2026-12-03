@@ -439,7 +439,9 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
                 <span className="shrink-0 font-mono-num text-xs text-muted">VLAN {v.vlan_id}</span>
               )}
             </div>
-            <p className="mt-1 truncate text-xs text-muted">
+            <p className="mt-1 truncate text-xs text-muted"
+               title={[typeLabel(v.type), tagLabel(v.tag_action), v.olt_id === null ? "Global" : "OLT",
+                 uplinkEntries(v).length > 0 ? portCountLabel(v) : null].filter(Boolean).join(" · ")}>
               {[typeLabel(v.type), tagLabel(v.tag_action), v.olt_id === null ? "Global" : "OLT",
                 uplinkEntries(v).length > 0 ? portCountLabel(v) : null].filter(Boolean).join(" · ")}
             </p>

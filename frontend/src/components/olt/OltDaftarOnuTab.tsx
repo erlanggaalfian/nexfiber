@@ -46,7 +46,7 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
             </div>
             <div>
               <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Tipe ONU</dt>
-              <dd className="mt-0.5 truncate text-[13px] font-medium text-ink">{o.onu_type ?? "—"}</dd>
+              <dd className="mt-0.5 text-[13px] font-medium break-words text-ink">{o.onu_type ?? "—"}</dd>
             </div>
             <div>
               <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">VLAN</dt>
@@ -55,7 +55,7 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
             {showReason && (
               <div className="col-span-2">
                 <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Sebab</dt>
-                <dd className="mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink">{reasonLabel(o.last_down_reason)}</dd>
+                <dd className="mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink" title={reasonLabel(o.last_down_reason) ?? undefined}>{reasonLabel(o.last_down_reason)}</dd>
               </div>
             )}
           </dl>

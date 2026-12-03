@@ -207,15 +207,15 @@ export function OnuSpeedProfileCard(
         <div className="grid min-w-0 grid-cols-2 gap-x-3 rounded-lg bg-sunken/20 px-3 py-2 md:hidden">
           <div className="min-w-0">
             <p className="text-xs text-muted">Unduh</p>
-            <p className="truncate font-mono-num font-medium text-ink">{dnName}</p>
+            <p className="truncate font-mono-num font-medium text-ink" title={dnName}>{dnName}</p>
             {d.download_profile_kbps && !profileSpeedRedundant(dnName, d.download_profile_kbps) ? <p className="truncate font-mono-num text-xs text-muted">{profileMbps(d.download_profile_kbps)}</p> : null}
-            {dnDev !== dnName && <p className="truncate font-mono-num text-xs text-faint">({dnDev})</p>}
+            {dnDev !== dnName && <p className="truncate font-mono-num text-xs text-faint" title={dnDev}>({dnDev})</p>}
           </div>
           <div className="min-w-0 border-l pl-3">
             <p className="text-xs text-muted">Unggah</p>
-            <p className="truncate font-mono-num font-medium text-ink">{upName}</p>
+            <p className="truncate font-mono-num font-medium text-ink" title={upName}>{upName}</p>
             {d.upload_profile_kbps && !profileSpeedRedundant(upName, d.upload_profile_kbps) ? <p className="truncate font-mono-num text-xs text-muted">{profileMbps(d.upload_profile_kbps)}</p> : null}
-            {upDev !== upName && <p className="truncate font-mono-num text-xs text-faint">({upDev})</p>}
+            {upDev !== upName && <p className="truncate font-mono-num text-xs text-faint" title={upDev}>({upDev})</p>}
           </div>
           <div className="col-span-2 mt-1 flex items-center justify-between">
             <span className="font-mono-num text-xs text-muted">VLAN {vlanText ?? "—"}</span>

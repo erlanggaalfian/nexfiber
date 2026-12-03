@@ -18,8 +18,8 @@ import type { OnuType } from "../../../lib/api";
 import type { OnuModalState } from "../modals/OnuActionModals";
 import { OnuHardwareRearPanel } from "./OnuHardwareCard";
 import {
-  Block, DASH, downCauseLabel, DRow, fmtDistance, fromMasterOrDescription, onuOnline, orDash, orNone,
-  stateTone, TRow,
+  Block, configStateLabel, DASH, downCauseLabel, DRow, fmtDistance, fromMasterOrDescription,
+  matchStateLabel, onuOnline, orDash, orNone, stateTone, TRow,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
 
@@ -165,8 +165,8 @@ export function OnuHeaderCard(
               <TRow label="Info SW">
                 {d.software_version ? <span className="font-mono-num">{d.software_version}</span> : DASH}
               </TRow>
-              <TRow label="Status match" dot={stateTone(d.match_state)}>{orDash(d.match_state)}</TRow>
-              <TRow label="Status konfigurasi" dot={stateTone(d.config_state)}>{orDash(d.config_state)}</TRow>
+              <TRow label="Status kesesuaian" dot={stateTone(d.match_state)}>{orDash(matchStateLabel(d.match_state))}</TRow>
+              <TRow label="Status konfigurasi" dot={stateTone(d.config_state)}>{orDash(configStateLabel(d.config_state))}</TRow>
               <TRow label="Bias laser">
                 {d.bias_current_ma === null ? DASH : (
                   <span className="font-mono-num">{`${fmt2(Number(d.bias_current_ma))} mA`}</span>

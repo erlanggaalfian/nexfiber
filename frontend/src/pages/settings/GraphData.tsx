@@ -31,13 +31,8 @@ const META = {
   traffic: { title: "Riwayat trafik" },
   signal: { title: "Riwayat sinyal" },
 } as const;
-const number = new Intl.NumberFormat("id-ID");
-const date = (value: string | null) => {
-  const t = value ? Date.parse(value) : NaN;
-  return Number.isFinite(t)
-    ? new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" }).format(t)
-    : "—";
-};
+/* Format angka dan tanggal memakai nf dan fmtDateTime bersama dari
+   components/data, sama seperti seluruh aplikasi. */
 const bytes = (value: number | null) => {
   if (value === null) return "—";
   if (value < 1024) return `${value} B`;
@@ -641,10 +636,10 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
       </div>
 
       <dl className="mb-5 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-        <div><dt className="text-xs text-muted">Baris</dt><dd className="font-mono-num">{number.format(stat?.rows ?? 0)}</dd></div>
+        <div><dt className="text-xs text-muted">Baris</dt><dd className="font-mono-num">{nf.format(stat?.rows ?? 0)}</dd></div>
         <div><dt className="text-xs text-muted">Ukuran tabel (semua OLT)</dt><dd className="font-mono-num">{bytes(stat?.size_bytes ?? null)}</dd></div>
-        <div><dt className="text-xs text-muted">Tertua</dt><dd className="font-mono-num">{date(stat?.oldest_at ?? null)}</dd></div>
-        <div><dt className="text-xs text-muted">Terbaru</dt><dd className="font-mono-num">{date(stat?.newest_at ?? null)}</dd></div>
+        <div><dt className="text-xs text-muted">Tertua</dt><dd className="font-mono-num">{fmtDateTime(stat?.oldest_at ?? null)}</dd></div>
+        <div><dt className="text-xs text-muted">Terbaru</dt><dd className="font-mono-num">{fmtDateTime(stat?.newest_at ?? null)}</dd></div>
       </dl>
       {(stat?.rows ?? 0) === 0 && <p className="mb-5 text-sm text-muted">Belum ada data riwayat.</p>}
 
@@ -709,8 +704,8 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
       {dateError && <p role="alert" className="mt-2 text-xs text-down">{dateError}</p>}
       <div className="mt-3 flex min-h-8 flex-wrap items-center justify-between gap-3">
         <p aria-live="polite" className="text-sm text-muted">
-          {preview && `${number.format(preview.total)} baris ditemukan.`}
-          {deleted && `${number.format(deleted.total)} baris dihapus.`}
+          {preview && `${nf.format(preview.total)} baris ditemukan.`}
+          {deleted && `${nf.format(deleted.total)} baris dihapus.`}
           {!preview && !deleted && (!form.date_from || !form.date_to) && "Isi kedua tanggal untuk pratinjau."}
         </p>
         <div className="flex gap-2">
@@ -730,13 +725,13 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
       {preview && Object.entries(preview.deleted).length > 0 && (
         <ul className="mt-2 space-y-1 text-xs text-muted">
           {Object.entries(preview.deleted).map(([k, v]) => (
-            <li key={k}>{k === "traffic" ? "Riwayat trafik" : k === "signal" ? "Riwayat sinyal" : k}: {number.format(v)} baris</li>
+            <li key={k}>{k === "traffic" ? "Riwayat trafik" : k === "signal" ? "Riwayat sinyal" : k}: {nf.format(v)} baris</li>
           ))}
           {(preview.by_olt ?? []).length > 0 && (
             <li className="pt-1 font-semibold text-ink">Per OLT:</li>
           )}
           {(preview.by_olt ?? []).map((o) => (
-            <li key={o.olt_id}>{o.olt_name ?? `OLT #${o.olt_id}`}: {number.format(o.total)} baris</li>
+            <li key={o.olt_id}>{o.olt_name ?? `OLT #${o.olt_id}`}: {nf.format(o.total)} baris</li>
           ))}
         </ul>
       )}
@@ -744,7 +739,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
         <ul className="mt-2 space-y-1 text-xs text-muted">
           <li className="font-semibold text-ink">Terhapus per OLT:</li>
           {deleted.by_olt!.map((o) => (
-            <li key={o.olt_id}>{o.olt_name ?? `OLT #${o.olt_id}`}: {number.format(o.total)} baris</li>
+            <li key={o.olt_id}>{o.olt_name ?? `OLT #${o.olt_id}`}: {nf.format(o.total)} baris</li>
           ))}
         </ul>
       )}
@@ -770,7 +765,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
       {confirm && preview && (
         <Confirm
           title={`Hapus ${meta.title}`}
-          body={`${number.format(preview.total)} baris akan dihapus permanen.`}
+          body={`${nf.format(preview.total)} baris akan dihapus permanen.`}
           action="Hapus data"
           busy={remove.isPending}
           error={remove.error?.message}

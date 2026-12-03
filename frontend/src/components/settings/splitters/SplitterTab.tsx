@@ -76,7 +76,10 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
         card={(s: Splitter) => (
           <MobileCard key={s.id}>
             <p className="font-medium leading-snug break-words">{s.name}</p>
-            <p className="mt-1 truncate font-mono-num text-xs text-muted">
+            <p className="mt-1 truncate font-mono-num text-xs text-muted"
+               title={[s.code, s.type.toUpperCase(), s.zone_name,
+                 s.insertion_loss_db != null ? `redaman ${fmt1(s.insertion_loss_db)} dB` : null,
+               ].filter(Boolean).join(" · ")}>
               {[s.code, s.type.toUpperCase(), s.zone_name,
                 s.insertion_loss_db != null ? `redaman ${fmt1(s.insertion_loss_db)} dB` : null,
               ].filter(Boolean).join(" · ")}
@@ -91,7 +94,10 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
               Baris hanya tampil bila salah satunya terisi: "Induk — · —"
               berulang di semua kartu hanya menambah keramaian. */}
             {(s.parent_name || (s.latitude != null && s.longitude != null)) && (
-              <p className="truncate font-mono-num text-xs text-muted">
+              <p className="truncate font-mono-num text-xs text-muted"
+                 title={[s.parent_name ? `Induk ${s.parent_name}` : null,
+                   s.latitude != null && s.longitude != null ? `${Number(s.latitude).toFixed(5)}, ${Number(s.longitude).toFixed(5)}` : null,
+                 ].filter(Boolean).join(" · ")}>
                 {[s.parent_name ? `Induk ${s.parent_name}` : null,
                   s.latitude != null && s.longitude != null ? `${Number(s.latitude).toFixed(5)}, ${Number(s.longitude).toFixed(5)}` : null,
                 ].filter(Boolean).join(" · ")}

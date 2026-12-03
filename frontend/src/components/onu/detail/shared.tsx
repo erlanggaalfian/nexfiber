@@ -194,6 +194,23 @@ export const stateTone = (v: unknown): "up" | "warn" | "down" | null => {
   if (["mismatch", "unconfigured", "failed", "error", "offline", "los", "down"].includes(s)) return "down";
   return "warn";
 };
+/** Label tampil nilai status mentah perangkat/backend: nilai dikenal
+ *  diterjemahkan, nilai asing tampil apa adanya (jujur, tidak ditebak). */
+const MATCH_STATE_LABEL: Record<string, string> = {
+  match: "Sesuai", matched: "Sesuai", mismatch: "Tidak sesuai",
+};
+const CONFIG_STATE_LABEL: Record<string, string> = {
+  success: "Berhasil", failed: "Gagal", configuring: "Sedang dikonfigurasi",
+  initial: "Belum dikonfigurasi",
+};
+export const matchStateLabel = (v: string | null | undefined): string | null => {
+  const s = (v ?? "").trim();
+  return s === "" ? null : MATCH_STATE_LABEL[s.toLowerCase()] ?? s;
+};
+export const configStateLabel = (v: string | null | undefined): string | null => {
+  const s = (v ?? "").trim();
+  return s === "" ? null : CONFIG_STATE_LABEL[s.toLowerCase()] ?? s;
+};
 /** Warna titik status statis (Tailwind perlu literal kelas, bukan string yang disusun saat
  *  jalan). `idle` = abu netral untuk status pasif (mis. TR069 Inactive). */
 export const TONE_DOT = { up: "bg-up", warn: "bg-warn", down: "bg-down", idle: "bg-idle" } as const;
