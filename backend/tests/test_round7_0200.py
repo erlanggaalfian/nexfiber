@@ -204,6 +204,6 @@ async def test_load_only_log_dan_olt_tidak_menarik_kolom_berat():
             assert "cli_password_enc" not in olt.__dict__
             assert "snmp_community_enc" not in olt.__dict__
             assert "cards" not in olt.__dict__
-            assert olt.name == f"r0200_{tag}" and olt.host == "192.0.2.62"
+            assert olt.name == f"r0200_{tag}" and str(olt.host) == "192.0.2.62"
     finally:
         await _cleanup(tag, ids)

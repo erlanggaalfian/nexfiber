@@ -5,7 +5,8 @@ Yang dibuktikan:
 1. OLT baru lewat POST /api/olts langsung punya rantai ter-antre, tahap pertama
    `test_connection`, urutan tahap sesuai STAGES;
 2. tahap berikutnya hanya diantre setelah tahap sebelumnya sukses (urutan benar);
-3. satu tahap gagal menghentikan rantai (tidak ada job tahap berikutnya);
+3. satu tahap gagal diantre ulang satu kali oleh rantai (job sinkron berkala tidak
+   retry di antrean); kegagalan kedua menghentikan rantai tanpa job tahap berikutnya;
 4. panggilan dobel (`POST /api/olts/{id}/sync-all` dua kali, atau create + sync-all)
    tidak membuat job ganda;
 5. GET /api/olts/{id}/sync-status memberi bentuk yang dipakai frontend.
@@ -171,17 +172,30 @@ async def test_olt_onboarding_chain() -> None:
         jobs = await _jobs(olt_id)
         await _finish(jobs[-1][0], "failed", "CLI: timeout | SNMP: timeout")
         record = await _advance(olt_id)
+        after_first_fail = await _jobs(olt_id)
+        print("test_connection gagal pertama -> state:", record["state"],
+              "| jobs:", len(after_first_fail))
+        # Kegagalan pertama diantre ulang satu kali oleh rantai (0030):
+        # job test_connection baru muncul, rantai tetap running.
+        assert record["state"] == "running"
+        assert len(after_first_fail) == len(jobs) + 1
+        assert after_first_fail[-1][1] == "test_connection"
+        assert record["stages"][0]["status"] == "running"
+        # Kegagalan kedua (job antre ulang) menghentikan rantai.
+        await _finish(after_first_fail[-1][0], "failed",
+                      "CLI: timeout | SNMP: timeout")
+        record = await _advance(olt_id)
         after_fail = await _jobs(olt_id)
-        print("test_connection gagal -> state:", record["state"],
+        print("test_connection gagal kedua -> state:", record["state"],
               "| error:", record["stages"][0]["error"], "| jobs:", len(after_fail))
         assert record["state"] == "failed"
         assert record["stages"][0]["status"] == "failed"
         assert "timeout" in record["stages"][0]["error"]
         assert [s["status"] for s in record["stages"][1:]] == ["pending"] * 5
-        assert len(after_fail) == len(jobs)  # tidak ada tahap lanjutan yang diantre
+        assert len(after_fail) == len(after_first_fail)  # tidak ada tahap lanjutan yang diantre
         # advance berulang tidak menghidupkan rantai yang sudah gagal.
         await _advance(olt_id)
-        assert len(await _jobs(olt_id)) == len(jobs)
+        assert len(await _jobs(olt_id)) == len(after_first_fail)
     finally:
         async with SessionLocal() as db:
             if olt_id:
