@@ -85,8 +85,8 @@ function NotFound() {
       <PageTitle title="Halaman tidak ditemukan" />
       <PageEmpty
         icon={<Compass size={24} />}
-        title="Halaman tidak ditemukan"
-        body="Alamat ini tidak ada di Nexfiber. Periksa kembali alamatnya, atau kembali ke Dashboard."
+        title="Alamat ini tidak ada di Nexfiber"
+        body="Periksa kembali alamatnya, atau kembali ke Dashboard."
       />
     </>
   );
@@ -117,7 +117,7 @@ function RequireSettingsRole({ roles, children }: { roles: Role[]; children: Rea
         <PageTitle title="Tidak ada akses" />
         <PageEmpty
           icon={<LockKey size={24} />}
-          title="Tidak ada akses"
+          title="Peran tidak mencukupi"
           body={`Halaman ini hanya untuk ${roles.map((r) => ROLE_LABEL[r] ?? r).join(", ")}. Peran kamu: ${ROLE_LABEL[me.role] ?? me.role}.`}
         />
       </>
