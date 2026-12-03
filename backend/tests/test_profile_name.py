@@ -41,3 +41,50 @@ def test_merge_profiles_cleans_name_and_matches_existing_clean_row():
     assert speed_profile_service.merge_profiles(existing, device) == [
         ("SMARTOLT-10M", "upload", 10000),
     ]
+
+
+async def test_config_options_cleans_speed_profile_names(monkeypatch):
+    """Dropdown modal Detail ONU tidak boleh menampilkan awalan SMARTOLT-.
+
+    config_options dulu mengembalikan nama mentah baris DB, sedangkan kartu
+    Profil Kecepatan dan halaman Speed Profile menampilkan nama bersih untuk
+    profil yang sama.
+    """
+    from types import SimpleNamespace
+
+    from app.services import onu_action_service
+
+    profile = SpeedProfile(id=7, name="SMARTOLT-HFA_Lite-DOWN", direction="download",
+                           speed_kbps=25600)
+    onu = SimpleNamespace(olt_id=158)
+
+    async def fake_onu_and_pon(db, onu_id, user):
+        return onu, None
+
+    async def fake_vlans(db, olt_id, scope):
+        return []
+
+    async def fake_profiles(db, olt_id, scope):
+        return [profile]
+
+    class FakeResult:
+        def scalars(self):
+            return self
+
+        def all(self):
+            return []
+
+    class FakeDb:
+        async def execute(self, stmt):
+            return FakeResult()
+
+    monkeypatch.setattr(onu_action_service, "_onu_and_pon", fake_onu_and_pon)
+    monkeypatch.setattr(onu_action_service.onu_repo, "list_vlans", fake_vlans)
+    monkeypatch.setattr(onu_action_service.onu_repo, "list_speed_profiles", fake_profiles)
+    monkeypatch.setattr(onu_action_service, "scope_olt_ids", lambda user: None)
+    monkeypatch.setattr(onu_action_service, "owner_of", lambda user: None)
+
+    out = await onu_action_service.config_options(FakeDb(), 702, SimpleNamespace())
+    assert out["speed_profiles"] == [
+        {"id": 7, "name": "HFA_Lite-DOWN", "direction": "download", "speed_kbps": 25600}
+    ]

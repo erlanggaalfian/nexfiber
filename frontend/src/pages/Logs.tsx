@@ -253,12 +253,12 @@ export function Logs() {
         <option value="">Semua pengguna</option>
         {(users.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}
       </select>
-      <label className="flex items-center gap-1 text-xs text-muted">
+      <label className="flex items-center gap-2 text-sm text-muted">
         Dari
         <input type="date" lang="id-ID" value={since} onChange={(e) => patch({ since: e.target.value })}
                aria-label="Dari tanggal" className={filterInput} />
       </label>
-      <label className="flex items-center gap-1 text-xs text-muted">
+      <label className="flex items-center gap-2 text-sm text-muted">
         Sampai
         <input type="date" lang="id-ID" value={until} onChange={(e) => patch({ until: e.target.value })}
                aria-label="Sampai tanggal" className={filterInput} />

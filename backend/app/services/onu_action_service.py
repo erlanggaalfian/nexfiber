@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ForbiddenError, NotFoundError
 from app.core.exceptions import ValidationAppError as ValidationError
+from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, owner_of, scope_olt_ids
 from app.drivers import zte_onu_actions as za
 from app.drivers.onu_report import parse_current_ip, parse_wan_ip
@@ -161,8 +162,11 @@ async def config_options(db: AsyncSession, onu_id: int, user: User) -> dict:
                        "ports": s.capacity} for s in splitters],
         # Sector belum jadi tabel sendiri di Nexfiber (dipakai zone sebagai sektor).
         "sectors": [{"id": z.id, "name": z.name} for z in zones],
-        "speed_profiles": [{"id": p.id, "name": p.name, "direction": p.direction,
-                             "speed_kbps": p.speed_kbps}
+        # Nama dibersihkan seperti keluaran speed_profile_service dan Detail
+        # ONU: tanpa ini dropdown modal menampilkan awalan SMARTOLT- yang
+        # tidak tampil di kartu Profil Kecepatan untuk profil yang sama.
+        "speed_profiles": [{"id": p.id, "name": clean_profile_name(p.name) or p.name,
+                             "direction": p.direction, "speed_kbps": p.speed_kbps}
                             for p in profiles],
         "onu_types": [{"id": t.id, "name": t.name} for t in onu_types],
         "wan_modes": ["webpage", "dhcp", "static", "pppoe"],
