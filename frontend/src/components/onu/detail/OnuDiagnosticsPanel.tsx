@@ -531,7 +531,10 @@ export function OnuActionsCard(
     : "Status ONU belum diketahui";
   return (
       <Section label="Aksi perangkat" card id="aksi-onu" action={<LastLogPopover query={logs} serial={d.serial_number} />}>
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Mobile: grid dua kolom rata supaya tombol sisa tidak meregang
+            selebar baris dan terbaca seolah aksi utama; desktop tetap
+            sebaris membungkus seperti semula. */}
+        <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
           <Button className="min-h-11 grow sm:grow-0" size="sm" variant="secondary"
                   disabled={deviceBlocked} title={deviceBlocked ? blockedTitle : undefined}
                   onClick={() => onAction({ kind: "reboot" })}>
@@ -554,7 +557,7 @@ export function OnuActionsCard(
               Ganti ONU
             </Button>
           )}
-          <span className="flex flex-wrap items-center gap-2 sm:border-l sm:border-down/40 sm:pl-3">
+          <span className="col-span-2 grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap sm:border-l sm:border-down/40 sm:pl-3">
             {isManager && (
               <Button className="min-h-11 grow sm:grow-0" size="sm" variant="danger"
                       disabled={deviceBlocked} title={deviceBlocked ? blockedTitle : undefined}
@@ -569,7 +572,7 @@ export function OnuActionsCard(
               {d.admin_state === "disabled" ? "Aktifkan ONU" : "Nonaktifkan ONU"}
             </Button>
             {isManager && (
-              <Button className="min-h-11 grow sm:grow-0" size="sm" variant="dangerSolid"
+              <Button className="col-span-2 min-h-11 grow sm:col-span-1 sm:grow-0" size="sm" variant="dangerSolid"
                       onClick={() => onAction({ kind: "delete" })}>
                 Hapus
               </Button>

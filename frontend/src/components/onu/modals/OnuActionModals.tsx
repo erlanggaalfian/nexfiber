@@ -44,7 +44,7 @@ export type OnuModalState =
   | { kind: "replace-sn" }
   | { kind: "mgmt-ip" }
   | { kind: "move" }
-  | { kind: "voip-enable"; port: number }
+  | { kind: "voip-enable"; port: number; ports?: number }
   | { kind: "voip-disable"; port: number }
   | { kind: "iptv" }
   | { kind: ConfirmKind };
@@ -278,7 +278,7 @@ export function OnuActionModals(
       );
     case "voip-enable":
       return (
-        <VoipEnableModal {...common("voip-enable")} port={state.port}
+        <VoipEnableModal {...common("voip-enable")} port={state.port} ports={state.ports}
           onSubmit={(body) => act("voip-enable", { ...body })} />
       );
     case "voip-disable":

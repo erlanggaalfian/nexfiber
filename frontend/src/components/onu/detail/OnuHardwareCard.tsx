@@ -249,7 +249,7 @@ export function OnuExtraServicesCard(
                   : <span className="text-faint italic">Tidak didukung tipe ONU</span>)
               : <span className="text-faint">Tipe ONU belum terdaftar</span>
           } onEdit={specs && specs.voip_ports > 0
-            ? () => onAction({ kind: "voip-enable", port: 1 })
+            ? () => onAction({ kind: "voip-enable", port: 1, ports: specs.voip_ports })
             : undefined} linkValue />
           <DRow label="IPTV" value={
             <span className="inline-flex items-center rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs font-medium text-muted">

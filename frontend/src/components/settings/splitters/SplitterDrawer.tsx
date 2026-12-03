@@ -135,8 +135,8 @@ export function SplitterDrawer({ edit, zones, onClose }: {
       </Field>
       <Field label="Lokasi" error={formState.errors.location?.message}><input className={input} autoComplete="off" {...register("location")} /></Field>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <Field label="Lintang" error={formState.errors.latitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("latitude")} /></Field>
-        <Field label="Bujur" error={formState.errors.longitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("longitude")} /></Field>
+        <Field label="Lintang" error={formState.errors.latitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" placeholder="-6.200000" {...register("latitude")} /></Field>
+        <Field label="Bujur" error={formState.errors.longitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" placeholder="106.816660" {...register("longitude")} /></Field>
       </div>
       <Field label="Catatan" error={formState.errors.notes?.message}><input className={input} {...register("notes")} /></Field>
 

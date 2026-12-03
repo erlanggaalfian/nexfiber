@@ -12,7 +12,7 @@ import * as z from "zod";
 import { Drawer, Field, input } from "../../crud";
 import { profileMbps } from "../../data";
 import {
-  api, type OnuPreset, type OnuType, type SpeedProfile, type Splitter, type Zone,
+  api, type OnuPreset, type OnuType, type SpeedProfile, type Splitter, type Vlan, type Zone,
 } from "../../../lib/api";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
 
@@ -58,6 +58,7 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
   const zoneId = useWatch({ control, name: "zone_id" });
   const splitterId = useWatch({ control, name: "splitter_id" });
   const onuMode = useWatch({ control, name: "onu_mode" });
+  const vlanValue = useWatch({ control, name: "vlan" });
   const downloadProfile = useWatch({ control, name: "download_profile" });
   const uploadProfile = useWatch({ control, name: "upload_profile" });
   // Profil kecepatan dipilih dari daftar nyata per arah, bukan teks bebas:
@@ -67,6 +68,23 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
     queryKey: ["speed-profiles", "all"],
     queryFn: () => api<SpeedProfile[]>("/api/speed-profiles"),
   });
+  // VLAN dipilih dari nomor yang benar-benar ada di master, bukan teks
+  // bebas: preset menyimpan nomornya dan Authorize mencocokkannya ke
+  // daftar VLAN OLT tujuan, jadi nomor karangan membuat preset diam-diam
+  // tidak mengisi VLAN. Nomor sama di beberapa OLT digabung satu pilihan.
+  const vlans = useQuery({
+    queryKey: ["vlans", "all"],
+    queryFn: () => api<Vlan[]>("/api/vlans"),
+  });
+  const vlanOptions = (() => {
+    const byNumber = new Map<number, string[]>();
+    for (const v of vlans.data ?? []) {
+      const names = byNumber.get(v.vlan_id) ?? [];
+      if (!names.includes(v.name)) names.push(v.name);
+      byNumber.set(v.vlan_id, names);
+    }
+    return [...byNumber.entries()].sort((a, b) => a[0] - b[0]);
+  })();
   const profileOptions = (direction: "download" | "upload", current: string) => {
     const rows = (profiles.data ?? []).filter((p) => p.direction === direction);
     const known = rows.some((p) => p.name === current);
@@ -132,7 +150,19 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
         </select>
       </Field>
       <Field label="VLAN (opsional)" error={formState.errors.vlan?.message}>
-        <input className={`${input} font-mono-num`} inputMode="numeric" {...register("vlan")} />
+        {/* Terkendali seperti pilihan profil: opsi tiba async, select tak
+            terkendali kehilangan nilai tersimpan saat opsi diganti. */}
+        <select className={`${input} font-mono-num`} {...register("vlan")} value={vlanValue ?? ""}>
+          <option value="">Tanpa VLAN</option>
+          {vlanOptions.map(([num, names]) => (
+            <option key={num} value={num}>{num} - {names.join(" / ")}</option>
+          ))}
+          {/* Nomor lama yang tidak ada lagi di master tetap tampil supaya
+              nilai tersimpan tidak hilang diam-diam saat drawer dibuka. */}
+          {vlanValue && !vlanOptions.some(([num]) => String(num) === vlanValue) && (
+            <option value={vlanValue}>{vlanValue}</option>
+          )}
+        </select>
       </Field>
       <Field label="Profil download (opsional)" error={formState.errors.download_profile?.message}>
         {/* Terkendali oleh nilai formulir: pilihan tiba async, select

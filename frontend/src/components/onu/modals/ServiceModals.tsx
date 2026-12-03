@@ -116,17 +116,29 @@ export function MgmtIpModal(
 }
 
 export function VoipEnableModal(
-  { port, onSubmit, ...c }:
+  { port, ports, onSubmit, ...c }:
   Common & {
     port: number;
+    /** Jumlah port telepon tipe ONU dari katalog; di atas 1 operator
+     *  memilih portnya, sebelumnya port 2 tidak pernah bisa diaktifkan. */
+    ports?: number;
     onSubmit: (body: { port: number }) => void;
   },
 ) {
+  const [picked, setPicked] = useState(String(port));
+  const total = ports && ports > 1 ? ports : 1;
   return (
     <ModalShell title="Aktifkan VoIP" action="Aktifkan" {...c}
-                onSubmit={() => onSubmit({ port })}>
+                onSubmit={() => onSubmit({ port: Number(picked) })}>
       <Row label="Port">
-        <span className="font-mono-num text-sm text-muted">pots_0/{port}</span>
+        {total > 1 ? (
+          <Radios name="voip-port" value={picked} onChange={setPicked} autoFocus
+                  options={Array.from({ length: total }, (_, i) => ({
+                    value: String(i + 1), label: `pots_0/${i + 1}`,
+                  }))} />
+        ) : (
+          <span className="font-mono-num text-sm text-muted">pots_0/{port}</span>
+        )}
       </Row>
       <Help>
         Hanya protokol VoIP yang diatur dari OLT (voip protocol sip). Akun SIP

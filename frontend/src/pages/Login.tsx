@@ -164,7 +164,7 @@ export function Login() {
       <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">Masuk</h1>
       <p className="mb-5 text-sm text-muted">Kelola OLT dan ONU dari satu tempat.</p>
       <Field label="Nama pengguna" name="username" autoFocus={shouldAutoFocus()} autoComplete="username"
-             placeholder="contoh: operator1" />
+             placeholder="Contoh: operator1" />
       <PasswordField label="Kata sandi" value={password} onChange={setPassword}
                      autoComplete="current-password" />
       {error && <p className="mb-3 text-sm text-down" role="alert">{error}</p>}
