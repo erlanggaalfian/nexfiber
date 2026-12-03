@@ -22,7 +22,7 @@ from typing import Literal
 
 logger = logging.getLogger(__name__)
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import scope_olt_ids
@@ -46,6 +46,16 @@ SAMPLE_INTERVAL_MINUTES = 5
 RANGES: dict[str, timedelta] = {
     "24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30),
 }
+# Lebar keranjang agregasi per rentang: sampel mentah 5 menit membuat
+# rentang 30 hari berisi 8.640 titik per ONU — 12 grafik kecil Graph Data
+# berarti 100 ribu titik JSON dan grafik agregat kalah antre di belakangnya
+# (terukur 2026-12-03: agregat baru tampil sesudah 6 detik). Rata-rata laju
+# per keranjang menjaga bentuk grafik tetap jujur pada resolusi yang
+# benar-benar bisa dibaca mata; 24 jam tetap mentah.
+HISTORY_BUCKETS: dict[str, timedelta | None] = {
+    "24h": None, "7d": timedelta(minutes=30), "30d": timedelta(hours=2),
+}
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # Delta waktu di atas ini (worker mati lama) tetap dihitung? Tidak: rata-rata lintas jam
 # menyamarkan puncak dan menipu operator. Lebih jujur mengosongkan laju.
 MAX_DELTA_S = SAMPLE_INTERVAL_MINUTES * 60 * 4
@@ -158,18 +168,44 @@ async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
 
 
 async def history(db: AsyncSession, serial: str, range_: Literal["24h", "7d", "30d"],
-                  user: User) -> list[OnuTrafficHistory]:
+                  user: User) -> list:
     """Titik grafik untuk satu ONU. Scope OLT ditegakkan lewat repo yang sama dengan
-    endpoint ONU lain: ONU milik Admin lain -> 404."""
+    endpoint ONU lain: ONU milik Admin lain -> 404.
+
+    Rentang panjang diagregasi per keranjang waktu (rata-rata laju sampel
+    yang lajunya diketahui; keranjang tanpa sampel tidak dibuat, keranjang
+    yang semua sampelnya tanpa laju tetap null) supaya jumlah titik
+    sebanding resolusi grafik, bukan jumlah sampel mentah."""
     from app.core.exceptions import NotFoundError
+    from app.schemas.onu_traffic import OnuTrafficPoint
 
     row = await onu_repo.get_row_by_serial(db, serial, scope_olt_ids(user))
     if row is None:
         raise NotFoundError(f"ONU {serial} not found")
     since = datetime.now(UTC) - RANGES[range_]
+    bucket = HISTORY_BUCKETS[range_]
+    if bucket is None:
+        stmt = (
+            select(OnuTrafficHistory)
+            .where(OnuTrafficHistory.onu_id == row[0].id,
+                   OnuTrafficHistory.sampled_at >= since)
+            .order_by(OnuTrafficHistory.sampled_at)
+        )
+        return [OnuTrafficPoint(sampled_at=r.sampled_at, in_bps=r.in_bps,
+                                out_bps=r.out_bps)
+                for r in (await db.execute(stmt)).scalars().all()]
+    bin_ = func.date_bin(bucket, OnuTrafficHistory.sampled_at, EPOCH)
     stmt = (
-        select(OnuTrafficHistory)
-        .where(OnuTrafficHistory.onu_id == row[0].id, OnuTrafficHistory.sampled_at >= since)
-        .order_by(OnuTrafficHistory.sampled_at)
+        select(bin_.label("bucket"),
+               func.avg(OnuTrafficHistory.in_bps),
+               func.avg(OnuTrafficHistory.out_bps))
+        .where(OnuTrafficHistory.onu_id == row[0].id,
+               OnuTrafficHistory.sampled_at >= since)
+        .group_by(bin_)
+        .order_by(bin_)
     )
-    return list((await db.execute(stmt)).scalars().all())
+    return [OnuTrafficPoint(
+                sampled_at=at,
+                in_bps=None if in_avg is None else int(round(float(in_avg))),
+                out_bps=None if out_avg is None else int(round(float(out_avg))))
+            for at, in_avg, out_avg in await db.execute(stmt)]

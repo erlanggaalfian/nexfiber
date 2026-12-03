@@ -247,7 +247,18 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
  *  ponytail: satu SVG polyline seperti RxChart/LiveChart, bukan library chart —
  *  pertanyaan operator ("kapan jenuh / kapan sepi") sudah terjawab garis.
  *  skipped: tooltip per titik, zoom; tambah kalau operator memintanya. */
-function TrafficHistoryChart({ points, drop }: { points: TrafficHistoryPoint[]; drop?: DropInfo | null }) {
+/* Ambang celah mengikuti keranjang agregasi server per rentang (24 jam
+ * mentah 5 menit, 7 hari 30 menit, 30 hari 2 jam): ambang tetap 15 menit
+ * memutus garis rentang panjang di setiap titik. */
+const HISTORY_GAP_MS: Record<RangeKey, number> = {
+  "24h": 15 * 60 * 1000,
+  "7d": 75 * 60 * 1000,
+  "30d": 5 * 3600 * 1000,
+};
+
+function TrafficHistoryChart({ points, drop, range }: {
+  points: TrafficHistoryPoint[]; drop?: DropInfo | null; range: RangeKey;
+}) {
   const rated = points.filter((p) => p.in_bps !== null || p.out_bps !== null);
   if (rated.length < 2) {
     return (
@@ -279,9 +290,10 @@ function TrafficHistoryChart({ points, drop }: { points: TrafficHistoryPoint[]; 
     !Number.isFinite(times[i]) || tEnd === tStart ? 50 : ((times[i] - tStart) / (tEnd - tStart)) * 100;
   const y = (mbpsValue: number) => 100 - (mbpsValue / top) * 100;
   /** Segmen terpisah per rentetan titik yang lajunya diketahui: jeda sampler = garis
-   *  putus. Segmen diputus juga bila selisih waktu antar titik > 15 menit (3x interval
-   *  sampler 5 menit) — menyambung melintasi celah itu akan mengarang trafik yang tidak
-   *  pernah diukur. Titik terisolasi digambar sebagai lingkaran, bukan dibuang. */
+   *  putus. Segmen diputus juga bila selisih waktu antar titik melewati ambang
+   *  rentangnya (HISTORY_GAP_MS, 2,5x lebar keranjang server) — menyambung
+   *  melintasi celah itu akan mengarang trafik yang tidak pernah diukur.
+   *  Titik terisolasi digambar sebagai lingkaran, bukan dibuang. */
   const segments = (pick: (p: TrafficHistoryPoint) => number | null) => {
     const lines: string[] = [];
     const dots: string[] = [];
@@ -294,7 +306,7 @@ function TrafficHistoryChart({ points, drop }: { points: TrafficHistoryPoint[]; 
     points.forEach((p, i) => {
       const v = pick(p);
       const gap = i > 0 && Number.isFinite(times[i]) && Number.isFinite(times[i - 1])
-        && times[i] - times[i - 1] > 15 * 60 * 1000;
+        && times[i] - times[i - 1] > HISTORY_GAP_MS[range];
       if (v === null) flush();
       else if (gap) flush();
       if (v !== null) current.push(`${x(i)},${y(v / 1e6)}`);
@@ -510,7 +522,7 @@ export function OnuOpticalCard(
             ) : trafficHistory.isError ? (
               <ErrorState message="Riwayat trafik gagal dimuat." onRetry={() => trafficHistory.refetch()} />
             ) : (
-              <TrafficHistoryChart points={trafficHistory.data ?? []} drop={drop} />
+              <TrafficHistoryChart points={trafficHistory.data ?? []} drop={drop} range={range} />
             )}
           </ChartCard>
           <ChartCard title={`Sinyal ${RANGE_TITLE[srange]}`} id="sinyal"

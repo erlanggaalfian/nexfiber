@@ -177,6 +177,16 @@ const AGG_BUCKET_MS: Record<ChartRange, number> = {
   "30d": 720 * 60 * 1000,
 };
 
+/* Ambang celah grafik kecil per ONU mengikuti keranjang agregasi server
+ * (histori 24 jam mentah 5 menit, 7 hari keranjang 30 menit, 30 hari
+ * keranjang 2 jam): ambang tetap 15 menit memutus garis 30 hari di setiap
+ * titik menjadi deretan titik terisolasi. */
+const HISTORY_GAP_MS: Record<ChartRange, number> = {
+  "24h": 15 * 60 * 1000,
+  "7d": 75 * 60 * 1000,
+  "30d": 5 * 3600 * 1000,
+};
+
 const trafficSeries = (points: TrafficHistoryPoint[]): Series[] => [
   {
     label: "Download", line: "text-brand", dot: "fill-brand", swatch: "bg-brand",
@@ -356,7 +366,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                         </div>
                       ) : (
                         <LineChart
-                          unit="Mbps" lo={0} hi={niceTop(peak)} gapMs={15 * 60 * 1000} height="h-28"
+                          unit="Mbps" lo={0} hi={niceTop(peak)} gapMs={HISTORY_GAP_MS[range]} height="h-28"
                           loading={traffic[i]?.isPending ?? false}
                           emptyText="Belum ada sampel trafik."
                           series={trafficSeries(pts)} dropT={dropT} domain={chartDomain}

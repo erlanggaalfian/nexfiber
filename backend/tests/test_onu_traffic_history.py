@@ -64,3 +64,88 @@ def test_counter_tidak_bergerak_adalah_nol_bukan_none():
 def test_konstanta_interval_sampler():
     assert SAMPLE_INTERVAL_MINUTES == 5
     # Retensi dipindah ke graph_data_service + tabel settings; sampler tidak purge lagi.
+
+
+def test_keranjang_histori_per_rentang():
+    """24 jam mentah; 7/30 hari diagregasi supaya titik sebanding resolusi
+    grafik (30 hari mentah = 8.640 titik per ONU)."""
+    from datetime import timedelta
+
+    from app.services.onu_traffic_history_service import HISTORY_BUCKETS
+
+    assert HISTORY_BUCKETS["24h"] is None
+    assert HISTORY_BUCKETS["7d"] == timedelta(minutes=30)
+    assert HISTORY_BUCKETS["30d"] == timedelta(hours=2)
+    # Titik maksimum per rentang tetap ratusan, bukan ribuan.
+    assert 7 * 24 * 60 / 30 <= 336
+    assert 30 * 24 / 2 <= 360
+
+
+async def test_histori_30_hari_teragregasi_per_keranjang():
+    """DB nyata (skip tanpa Postgres): 30 hari mengembalikan rata-rata per
+    keranjang 2 jam, bukan sampel mentah; 24 jam tetap mentah."""
+    import uuid
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import delete, select, text
+
+    from app.core.db import SessionLocal, engine
+    from app.models.olt import Olt, PonPort
+    from app.models.onu import Onu, OnuTrafficHistory
+    from app.models.user import User
+    from app.services import onu_traffic_history_service as hsvc
+
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+    except Exception:
+        pytest.skip("Postgres tidak terjangkau")
+    await engine.dispose()
+    tag = uuid.uuid4().hex[:8]
+    serial = f"BUCKET{tag.upper()}"
+    base = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(days=2)
+    try:
+        async with SessionLocal() as db:
+            admin = User(username=f"bk_{tag}", full_name=tag, password_hash="x", role="admin")
+            db.add(admin)
+            await db.flush()
+            olt = Olt(name=f"bk_{tag}", host="192.0.2.30", vendor="zte", model="C320",
+                      cli_username="x", cli_password_enc=b"x", snmp_community_enc=b"x",
+                      owner_id=admin.id, pon_port_count=16,
+                      cli_port=30000 + int(tag, 16) % 20000)
+            db.add(olt)
+            await db.flush()
+            pon = PonPort(olt_id=olt.id, slot=1, port=1)
+            db.add(pon)
+            await db.flush()
+            onu = Onu(olt_id=olt.id, pon_port_id=pon.id, onu_index=1,
+                      serial_number=serial, name="bucket")
+            db.add(onu)
+            await db.flush()
+            # 4 sampel dalam keranjang 2 jam yang sama: rata-rata in = 250.
+            for i, v in enumerate([100, 200, 300, 400]):
+                db.add(OnuTrafficHistory(onu_id=onu.id,
+                                         sampled_at=base + timedelta(minutes=5 * i),
+                                         in_bps=v, out_bps=v * 2))
+            # Keranjang berikutnya: semua tanpa laju -> tetap null.
+            db.add(OnuTrafficHistory(onu_id=onu.id, sampled_at=base + timedelta(hours=2),
+                                     in_bps=None, out_bps=None))
+            await db.commit()
+            pts30 = await hsvc.history(db, serial, "30d", admin)
+            assert len(pts30) == 2
+            assert pts30[0].in_bps == 250 and pts30[0].out_bps == 500
+            assert pts30[1].in_bps is None and pts30[1].out_bps is None
+            pts24 = await hsvc.history(db, serial, "24h", admin)
+            assert pts24 == []  # sampel berumur 2 hari di luar jendela 24 jam
+    finally:
+        async with SessionLocal() as db:
+            await db.execute(delete(OnuTrafficHistory).where(
+                OnuTrafficHistory.onu_id.in_(
+                    select(Onu.id).where(Onu.serial_number == serial))))
+            await db.execute(delete(Onu).where(Onu.serial_number == serial))
+            await db.execute(delete(PonPort).where(PonPort.olt_id.in_(
+                select(Olt.id).where(Olt.name == f"bk_{tag}"))))
+            await db.execute(delete(Olt).where(Olt.name == f"bk_{tag}"))
+            await db.execute(delete(User).where(User.username == f"bk_{tag}"))
+            await db.commit()
+        await engine.dispose()
