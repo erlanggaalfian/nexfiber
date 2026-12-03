@@ -314,7 +314,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
             <p className="mt-3 text-xs text-muted">
               Agregat dihitung server dari seluruh ONU OLT ini: trafik rata-rata laju per keranjang waktu, sinyal rata-rata Rx per keranjang waktu. Grafik kecil di bawah menampilkan seluruh ONU OLT ini per halaman.
             </p>
-            <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+            <div className="mt-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
               <KpiCard label="Total ONU" value={nf.format(d.onu_count)} context={`kapasitas ${nf.format(d.pon_port_count * d.max_onu_per_port)}`} icon={<Broadcast size={16} aria-hidden />} />
               <KpiCard label="Online" value={d.status !== "online" ? "—" : nf.format(online)} context={d.status !== "online" ? `${nf.format(d.onu_by_status.unknown ?? 0)} belum diketahui` : d.onu_count > 0 ? `${fmt1((online / d.onu_count) * 100)}% dari total` : "—"} icon={<Globe size={16} aria-hidden />} tint="up" />
               <KpiCard label="LOS" value={d.status !== "online" ? "—" : <span className={los > 0 ? "text-down" : undefined}>{nf.format(los)}</span>} context={d.status !== "online" ? "belum diketahui" : "kabel fiber putus"} icon={<LinkBreak size={16} aria-hidden />} tint={d.status === "online" && los > 0 ? "down" : "idle"} />
@@ -330,7 +330,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
             {rows.length === 0 ? (
               <p className="text-sm text-muted">Belum ada ONU terdaftar di OLT ini.</p>
             ) : (
-              <div className="grid gap-3 sm:grid-cols-2 lg:gap-4 xl:grid-cols-3">
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {rows.map((o, i) => {
                   const pts = traffic[i]?.data ?? [];
                   const peak = Math.max(0, ...pts.flatMap((p) => [(p.in_bps ?? 0) / 1e6, (p.out_bps ?? 0) / 1e6]));

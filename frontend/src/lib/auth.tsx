@@ -30,8 +30,8 @@ function PwField({ label, hint, value, onChange, autoComplete }: {
 }) {
   const id = useId();
   return (
-    <div className="mb-4">
-      <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-ink">{label}</label>
+    <div className="mb-3.5">
+      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">{label}</label>
       <PasswordInput id={id} label={label} value={value} onChange={onChange} autoComplete={autoComplete} />
       {hint && <span className="mt-1.5 block text-xs text-muted">{hint}</span>}
     </div>

@@ -36,8 +36,8 @@ export function AuthCard({ onSubmit, children }: { onSubmit: (e: FormEvent<HTMLF
 
 export function Field({ label, hint, ...rest }: { label: string; hint?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
   return (
-    <label className="mb-4 block">
-      <span className="mb-1.5 block text-sm font-medium text-ink">{label}</span>
+    <label className="mb-3.5 block">
+      <span className="mb-1.5 block text-sm font-semibold text-ink">{label}</span>
       <input required className={input} {...rest} />
       {hint && <span className="mt-1.5 block text-xs text-muted">{hint}</span>}
     </label>
@@ -52,8 +52,8 @@ export function PasswordField({ label, hint, error, value, onChange, autoComplet
 }) {
   const id = useId();
   return (
-    <div className="mb-4">
-      <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-ink">{label}</label>
+    <div className="mb-3.5">
+      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">{label}</label>
       <PasswordInput id={id} label={label} value={value} onChange={onChange}
                      autoComplete={autoComplete} placeholder={placeholder} />
       {hint && <span className="mt-1.5 block text-xs text-muted">{hint}</span>}

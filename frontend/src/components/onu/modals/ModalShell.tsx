@@ -8,7 +8,7 @@
  *  operator bisa melihat isinya, tombol simpannya mati dengan catatan "Belum didukung"
  *  (kontrak `GET /api/onus/{id}/actions`).
  */
-import { CaretDown, Eye, EyeSlash, Info, Warning, X } from "@phosphor-icons/react";
+import { Eye, EyeSlash, Info, Warning, X } from "@phosphor-icons/react";
 import { Dialog } from "radix-ui";
 import { cloneElement, isValidElement, useId, useState, type ReactElement, type ReactNode } from "react";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
@@ -60,7 +60,7 @@ export function Row({ label, children, hint, error }: { label: string; children:
     : children;
   return (
     <div className="mb-3.5" data-field-invalid={error ? "true" : undefined}>
-      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-primary">{label}</label>
+      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">{label}</label>
       <div className="min-w-0">
         {control}
         {/* Galat isian tampil di bawah kontrolnya, pola yang sama dengan
@@ -192,15 +192,15 @@ export function Select(
   { value, onChange, placeholder, children, label, autoFocus, id, mono }:
   { value: string; onChange: (v: string) => void; placeholder?: string; children: ReactNode; label?: string; autoFocus?: boolean; id?: string; mono?: boolean },
 ) {
+  /* Chevron digambar aturan select terpusat di index.css, sama dengan
+     select native di settings dan filter; tidak ada ikon sendiri di
+     sini supaya dua gaya chevron tidak hidup berdampingan lagi. */
   return (
-    <span className="relative flex items-center">
-      <select className={`${selectCls} appearance-none pr-6 ${mono ? "font-mono-num" : ""}`} value={value} aria-label={label} id={id}
-              autoFocus={autoFocus && shouldAutoFocus()} onChange={(e) => onChange(e.target.value)}>
-        {placeholder !== undefined && <option value="">{placeholder}</option>}
-        {children}
-      </select>
-      <CaretDown size={12} aria-hidden className="pointer-events-none absolute right-2 text-faint" />
-    </span>
+    <select className={`${selectCls} ${mono ? "font-mono-num" : ""}`} value={value} aria-label={label} id={id}
+            autoFocus={autoFocus && shouldAutoFocus()} onChange={(e) => onChange(e.target.value)}>
+      {placeholder !== undefined && <option value="">{placeholder}</option>}
+      {children}
+    </select>
   );
 }
 

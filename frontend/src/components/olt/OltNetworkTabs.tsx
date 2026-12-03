@@ -14,6 +14,7 @@ import { ErrorState, Skeleton, nf } from "../data";
 import { EmptyState } from "../ui/EmptyState";
 import { Button } from "../ui/button";
 import { Card } from "../ui/Card";
+import { TabHead } from "./TabHead";
 import { useToast } from "../ui/Toast";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : "Gagal menyimpan");
@@ -29,16 +30,28 @@ const cidrValid = (v: string) => {
   return ipv4Valid(ip ?? "") && /^\d+$/.test(prefix ?? "") && Number(prefix) <= 32;
 };
 
-function TabShell({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
+/** Kepala tab jaringan mengikuti pola tab Detail OLT lain: TabHead di
+ *  luar isi, bukan judul di dalam kartu. Tab tabel (Pool IP, ACL,
+ *  VoIP) membungkus tabelnya di NetTable seperti TableCard; tab form
+ *  (Lanjutan) membungkus formulirnya di Card seperti panel Informasi
+ *  OLT. Judul tidak lagi melompat posisi saat berpindah tab. */
+function TabShell({ title, action, form = false, children }: { title: string; action?: React.ReactNode; form?: boolean; children: React.ReactNode }) {
   return (
-    <Card>
-      {/* Judul sejajar TabHead tab lain (text-lg), bukan h3 lebih kecil. */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold text-ink">{title}</h2>
-        {action}
-      </div>
+    <>
+      <TabHead title={title} action={action} />
+      {form ? <Card>{children}</Card> : children}
+    </>
+  );
+}
+
+/** Cangkang tabel tab jaringan, kelas yang sama dengan section
+ *  TableCard: kartu berbingkai di desktop, tray transparan di mobile
+ *  supaya MobileCard tampil sebagai kartu mandiri. */
+function NetTable({ children }: { children: React.ReactNode }) {
+  return (
+    <section className="entrance w-full overflow-hidden rounded-xl border border-subtle bg-surface shadow-card max-md:border-0 max-md:bg-transparent max-md:shadow-none">
       {children}
-    </Card>
+    </section>
   );
 }
 
@@ -97,6 +110,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
   };
   return (
     <TabShell title="Pool IP ONU" action={<Button variant="fiber" onClick={() => open(null)}>Tambah pool</Button>}>
+      <NetTable>
       {q.isPending ? <Skeleton rows={3} text="Memuat pool IP…" />
         : q.isError ? <ErrorState message={`Gagal memuat pool: ${errText(q.error)}`} onRetry={() => q.refetch()} />
         : q.data.length === 0 ? (
@@ -131,7 +145,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
                 </tbody>
               </table>
             </div>
-            <div className="flex flex-col gap-4 md:hidden">
+            <div className="flex flex-col gap-2.5 p-2.5 md:hidden">
               {q.data.map((p) => (
                 <MobileCard key={p.id}>
                   <p className="font-semibold">{p.name}</p>
@@ -148,6 +162,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
             </div>
           </>
         )}
+      </NetTable>
       {(adding || edit) && (
         <Drawer title={edit ? "Ubah pool IP" : "Tambah pool IP"} onClose={() => { setEdit(null); setAdding(false); }}
                 onSubmit={submit} busy={save.isPending} dirty={dirty} disabled={edit ? !dirty : false}
@@ -205,6 +220,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
   return (
     <TabShell title="ACL Remote" action={<Button variant="fiber" onClick={() => open(null)}>Tambah ACL</Button>}>
       <p className="mb-4 text-sm text-muted">Daftar jaringan yang diizinkan akses remote. Penerapan ke perangkat menunggu verifikasi perintah CLI; daftar ini menjadi acuan pilihan pada popup WAN.</p>
+      <NetTable>
       {q.isPending ? <Skeleton rows={3} text="Memuat ACL…" />
         : q.isError ? <ErrorState message={`Gagal memuat ACL: ${errText(q.error)}`} onRetry={() => q.refetch()} />
         : q.data.length === 0 ? (
@@ -230,7 +246,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
                 </tbody>
               </table>
             </div>
-            <div className="flex flex-col gap-4 md:hidden">
+            <div className="flex flex-col gap-2.5 p-2.5 md:hidden">
               {q.data.map((a) => (
                 <MobileCard key={a.id}>
                   <p className="font-semibold">{a.name}</p>
@@ -246,6 +262,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
             </div>
           </>
         )}
+      </NetTable>
       {(adding || edit) && (
         <Drawer title={edit ? "Ubah ACL" : "Tambah ACL"} onClose={() => { setEdit(null); setAdding(false); }}
                 onSubmit={submit} busy={save.isPending} dirty={dirty} disabled={edit ? !dirty : false}
@@ -307,6 +324,7 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
   return (
     <TabShell title="Profil VoIP" action={<Button variant="fiber" onClick={() => open(null)}>Tambah profil VoIP</Button>}>
       <p className="mb-4 text-sm text-muted">Master server SIP untuk layanan suara. Pengaktifan VoIP per ONU tetap lewat aksi VoIP di Detail ONU.</p>
+      <NetTable>
       {q.isPending ? <Skeleton rows={3} text="Memuat profil VoIP…" />
         : q.isError ? <ErrorState message={`Gagal memuat profil: ${errText(q.error)}`} onRetry={() => q.refetch()} />
         : q.data.length === 0 ? (
@@ -333,7 +351,7 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
                 </tbody>
               </table>
             </div>
-            <div className="flex flex-col gap-4 md:hidden">
+            <div className="flex flex-col gap-2.5 p-2.5 md:hidden">
               {q.data.map((v) => (
                 <MobileCard key={v.id}>
                   <p className="font-semibold">{v.name}{v.is_default && (
@@ -350,6 +368,7 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
             </div>
           </>
         )}
+      </NetTable>
       {(adding || edit) && (
         <Drawer title={edit ? "Ubah profil VoIP" : "Tambah profil VoIP"} onClose={() => { setEdit(null); setAdding(false); }}
                 onSubmit={submit} busy={save.isPending} dirty={dirty} disabled={edit ? !dirty : false}
@@ -426,11 +445,11 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
   const dirty = form !== null && (Object.keys(q.data) as (keyof AdvancedSettings)[])
     .some((k) => k !== "requires_worker_restart" && form[k] !== q.data[k]);
   return (
-    <TabShell title="Lanjutan">
+    <TabShell title="Lanjutan" form>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Interval sinkron status ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={numVal(v.polling_status_seconds)} onChange={num("polling_status_seconds")} />{humanSecs(v.polling_status_seconds) && <span className="mt-1 block text-xs text-faint">{humanSecs(v.polling_status_seconds)}</span>}</Field>
-        <Field label="Interval sinkron optik dan metrik (detik)"><input className={`${input} font-mono-num`} type="number" min={60} value={numVal(v.polling_optical_seconds)} onChange={num("polling_optical_seconds")} />{humanSecs(v.polling_optical_seconds) && <span className="mt-1 block text-xs text-faint">{humanSecs(v.polling_optical_seconds)}</span>}</Field>
-        <Field label="Interval scan unconfigured (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={numVal(v.polling_unconfigured_seconds)} onChange={num("polling_unconfigured_seconds")} />{humanSecs(v.polling_unconfigured_seconds) && <span className="mt-1 block text-xs text-faint">{humanSecs(v.polling_unconfigured_seconds)}</span>}</Field>
+        <Field label="Interval sinkron status ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={numVal(v.polling_status_seconds)} onChange={num("polling_status_seconds")} />{humanSecs(v.polling_status_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_status_seconds)}</span>}</Field>
+        <Field label="Interval sinkron optik dan metrik (detik)"><input className={`${input} font-mono-num`} type="number" min={60} value={numVal(v.polling_optical_seconds)} onChange={num("polling_optical_seconds")} />{humanSecs(v.polling_optical_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_optical_seconds)}</span>}</Field>
+        <Field label="Interval scan unconfigured (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={numVal(v.polling_unconfigured_seconds)} onChange={num("polling_unconfigured_seconds")} />{humanSecs(v.polling_unconfigured_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_unconfigured_seconds)}</span>}</Field>
         <Field label="Interval sampel trafik (menit)"><input className={`${input} font-mono-num`} type="number" min={1} max={60} value={numVal(v.traffic_sample_minutes)} onChange={num("traffic_sample_minutes")} /></Field>
       </div>
       <div className="mt-4 grid items-start gap-4 sm:grid-cols-2">

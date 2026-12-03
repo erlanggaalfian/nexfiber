@@ -1,10 +1,9 @@
-import { Broadcast } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, type PonPort, type Zone } from "../../lib/api";
 import { Confirm, Drawer, Field, MobileCard, TableCard, UsageBar, input } from "../crud";
 import { StatusBadge, fmt1, fmtAgo, fmtDateTime, ponLabel } from "../data";
-import { SectionHead } from "../ui/KpiCard";
+import { TabHead } from "./TabHead";
 import { Button } from "../ui/button";
 import { useToast } from "../ui/Toast";
 
@@ -72,9 +71,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
   ) : null;
   return (
     <section className="entrance mb-4">
-      <div className="mb-3">
-        <SectionHead icon={<Broadcast size={16} />} title="Port PON" />
-      </div>
+      <TabHead title="Port PON" />
       <TableCard
           query={query}
           columns={[

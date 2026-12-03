@@ -341,7 +341,7 @@ export function AuthorizeOnu() {
             <Card>
               <SectionHeader title="Koneksi"
                              description="Preset dan jalur PON tempat ONU terhubung" />
-              <div className="mt-4 grid gap-x-4 sm:grid-cols-2 [&>label]:mb-3.5">
+              <div className="mt-4 grid gap-x-4 sm:grid-cols-2">
                 <Field label="Gunakan preset">
                   <select value={presetId} onChange={(e) => setPresetId(e.target.value)} className={input}>
                     <option value={ALL}>Tanpa preset</option>
@@ -360,7 +360,7 @@ export function AuthorizeOnu() {
                       className="max-md:w-full">
                 Simpan sebagai preset
               </Button>
-              <div className="mt-5 grid gap-x-4 sm:grid-cols-3 [&>label]:mb-3.5">
+              <div className="mt-5 grid gap-x-4 sm:grid-cols-3">
                 <Field label="OLT">
                   <input className={`${input} text-muted`} value={onu.olt_name} readOnly />
                 </Field>
@@ -375,7 +375,7 @@ export function AuthorizeOnu() {
 
             <Card>
               <SectionHeader title="Perangkat" description="Identitas dan profil ONU" />
-              <div className="mt-4 grid gap-x-4 sm:grid-cols-2 [&>label]:mb-3.5">
+              <div className="mt-4 grid gap-x-4 sm:grid-cols-2">
                 <Field label="SN">
                   <input className={`${input} font-mono-num font-semibold text-muted`} value={onu.serial_number} readOnly />
                 </Field>
@@ -396,7 +396,7 @@ export function AuthorizeOnu() {
 
             <Card>
               <SectionHeader title="Layanan" description="Mode, VLAN, zona, dan kecepatan" />
-              <div className="mt-4 grid gap-x-4 sm:grid-cols-2 [&>label]:mb-3.5">
+              <div className="mt-4 grid gap-x-4 sm:grid-cols-2">
                 <div className="mb-3.5">
                   <span className="mb-1 block text-xs font-medium text-muted">Mode ONU *</span>
                   <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Mode ONU">
@@ -515,7 +515,7 @@ export function AuthorizeOnu() {
 
             <Card>
               <SectionHeader title="Pelanggan" description="Nama dan kepemilikan ONU" />
-              <div className="mt-4 grid gap-x-4 sm:grid-cols-2 [&>label]:mb-3.5">
+              <div className="mt-4 grid gap-x-4 sm:grid-cols-2">
                 <Field label="Nama pelanggan *" error={formState.errors.customer_name?.message}>
                   <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("customer_name")} />
                 </Field>
@@ -527,7 +527,7 @@ export function AuthorizeOnu() {
                 <Field label="ID eksternal ONU"><input className={input} autoComplete="off" {...register("external_id")} /></Field>
               </div>
               <p className="mt-1 mb-1.5 text-xs font-semibold text-muted">Koordinat</p>
-              <div className="grid gap-x-4 sm:grid-cols-2 [&>label]:mb-3.5">
+              <div className="grid gap-x-4 sm:grid-cols-2">
                 <Field label="Lintang"><input className={`${input} font-mono-num`} inputMode="decimal" {...register("latitude")} /></Field>
                 <Field label="Bujur"><input className={`${input} font-mono-num`} inputMode="decimal" {...register("longitude")} /></Field>
               </div>

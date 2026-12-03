@@ -30,11 +30,15 @@ export function Field({ label, error, children }: { label: string; error?: strin
     ? cloneElement(children as ReactElement<{ "aria-invalid"?: boolean }>, { "aria-invalid": true })
     : children;
   return (
-    <label className="mb-3 block" data-field-invalid={error ? "true" : undefined}>
-      {/* Hierarki label-nilai dokumen §5: label 12px medium muted, nilai 13-14px. */}
-      <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
+    <label className="mb-3.5 block" data-field-invalid={error ? "true" : undefined}>
+      {/* Satu gaya label form di seluruh aplikasi, sama dengan Row modal
+          ONU (ModalShell) dan label auth: 13px semibold tinta, jarak ke
+          isian 6px, jarak antar isian 14px (DESIGN §16.4). Label kecil
+          muted lama membuat drawer settings terasa beda keluarga dari
+          popup ONU padahal kerangka dialognya sama. */}
+      <span className="mb-1.5 block text-sm font-semibold text-ink">{label}</span>
       {control}
-      {error && <span className="mt-1 block text-xs text-down">{error}</span>}
+      {error && <span className="mt-1.5 block text-xs text-down">{error}</span>}
     </label>
   );
 }

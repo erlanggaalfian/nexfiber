@@ -114,7 +114,7 @@ export function OltDetail() {
           <ArrowLeft size={16} aria-hidden /> OLT
         </Link>
       </PageTitle>
-      <div className="entrance mb-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-card border border-subtle bg-surface p-5 shadow-card">
+      <div className="entrance mb-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
         <StatusBadge status={d.status} withLabel />
         <span className="min-w-0 break-all font-mono-num text-sm">{d.host}</span>
         <span className="text-sm text-muted">{vendorLabel(d.vendor)} {d.model}</span>
@@ -144,7 +144,7 @@ export function OltDetail() {
         </p>
       )}
 
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+      <div className="mb-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <KpiCard
           label="Total ONU"
           value={nf.format(d.onu_count)}

@@ -1,7 +1,6 @@
-import { Cpu } from "@phosphor-icons/react";
 import { MobileCard, TableCard } from "../crud";
 import { Bar } from "../data";
-import { SectionHead } from "../ui/KpiCard";
+import { TabHead } from "./TabHead";
 import type { OltCard } from "../../lib/api";
 import { pct } from "./oltFormat";
 
@@ -89,9 +88,7 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
     /* Sama seperti Port PON: Panel hanya membungkus tabel, bingkainya dihapus
         supaya tidak ganda dengan kartu TableCard; judul dipertahankan polos. */
     <section className="entrance mb-4">
-      <div className="mb-3">
-        <SectionHead icon={<Cpu size={16} />} title="Kartu OLT" />
-      </div>
+      <TabHead title="Kartu OLT" />
       <TableCard
         query={query}
           /* "Tipe" dilebur ke kolom Slot (Tahap 3): slot di atas, tipe dan
