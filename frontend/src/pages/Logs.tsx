@@ -116,6 +116,7 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
        * Tahap 3); `auto` mengingat tinggi asli setelah pertama tampil. */
       style={{ contentVisibility: "auto", containIntrinsicSize: "auto 56px" }}
       className="cursor-pointer"
+      data-kb-row
       onClick={() => onOpen(l)}
     >
       {/* Waktu berpasangan (dokumen §5.3, Tahap 3): tanggal-jam absolut mono

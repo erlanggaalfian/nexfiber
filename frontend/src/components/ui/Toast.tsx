@@ -107,7 +107,18 @@ function ToastCard({ item, duration, onClose }: { item: ToastItem; duration: num
           status toast), di samping ikon status yang sudah ada. */}
       <span aria-hidden className={`absolute inset-y-0 left-0 w-1 ${meta.accentClass}`} />
       <Icon size={16} className={`shrink-0 ${meta.iconClass}`} aria-hidden />
-      <p className="min-w-0 flex-1 break-words" title={item.detail ?? undefined}>{item.message}</p>
+      <div className="min-w-0 flex-1">
+        <p className="break-words">{item.message}</p>
+        {/* Detail mentah tampil sebagai baris kedua, bukan hanya tooltip:
+            di layar sentuh tooltip tidak terjangkau, padahal toast error
+            menetap justru supaya operator bisa membaca sebabnya. Teks
+            penuh tetap di title untuk yang terpotong line-clamp. */}
+        {item.detail && (
+          <p className="mt-0.5 line-clamp-3 break-words text-xs text-secondary" title={item.detail}>
+            {item.detail}
+          </p>
+        )}
+      </div>
       <button
         type="button"
         onClick={finish}

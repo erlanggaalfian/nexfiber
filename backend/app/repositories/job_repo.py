@@ -122,17 +122,26 @@ async def cancel_pending_for_olt(db: AsyncSession, olt_id: int) -> int:
     )
     return result.rowcount or 0
 
+async def active_id_for_olt(db: AsyncSession, olt_id: int, job_type: str) -> int | None:
+    """Id job aktif (pending/running) tipe sama untuk OLT ini, atau None.
+
+    Dipakai pemicu manual job sinkron berkala (Scan ulang, Sync pelanggan,
+    Perbarui metrik): job terjadwal yang sedang antre sudah memenuhi maksud
+    klik operator, jadi id-nya dikembalikan untuk ditonton UI, bukan
+    ditolak sebagai konflik."""
+    stmt = select(Job.id).where(
+        Job.olt_id == olt_id,
+        Job.job_type == job_type,
+        Job.status.in_(("pending", "running")),
+    ).order_by(Job.id.desc()).limit(1)
+    return await db.scalar(stmt)
+
 async def exists_active_for_olt(db: AsyncSession, olt_id: int, job_type: str) -> bool:
     """Anti-pileup job level OLT: ada job tipe sama untuk OLT ini yang masih
     pending/running? Dipakai enqueue job level OLT (set_port_config, test,
     backup, push/set_vlan_ports, push/sync_speed_profiles) supaya klik berulang
     tidak menumpuk job dan payload basi tidak menang atas yang baru."""
-    stmt = select(Job.id).where(
-        Job.olt_id == olt_id,
-        Job.job_type == job_type,
-        Job.status.in_(("pending", "running")),
-    ).limit(1)
-    return await db.scalar(stmt) is not None
+    return await active_id_for_olt(db, olt_id, job_type) is not None
 
 async def refresh_lock(db: AsyncSession, job_id: int) -> None:
     """Heartbeat: perbarui locked_at job yang sedang berjalan, supaya stale-release

@@ -224,7 +224,7 @@ function AttentionCard({ d }: { d: Dash }) {
       <SectionHead icon={<Warning size={16} />} tint="down" title="Perlu perhatian"
         right={<>
           <span className="text-sm text-muted max-sm:hidden">dari semua OLT</span>
-          <Link to="/configured" className="text-sm font-medium text-fiber hover:underline">Lihat semua</Link>
+          <Link to="/configured" className="-mx-1 -my-3 inline-flex items-center px-1 py-3 text-sm font-medium text-fiber hover:underline">Lihat semua</Link>
         </>} />
       {items.length === 0 ? (
         <div className="py-6 text-center">
@@ -328,13 +328,17 @@ function SignalCard({ d, changed, hovered, onHover }: {
         </span>} />
       {/* Bar bertumpuk setinggi 26px seperti prototipe. Hanya bucket > 0
           yang dirender sebagai segmen, supaya tidak ada tautan selebar 0
-          yang bisa difokuskan keyboard. */}
+          yang bisa difokuskan keyboard. Segmen tidak masuk urutan Tab
+          (tabIndex -1): ubin bucket di bawahnya adalah target keyboard
+          yang sama dengan label yang sama, jadi Tab tidak berhenti dua
+          kali untuk tujuan yang sama; klik mouse pada segmen tetap jalan. */}
       <div className="mt-5 flex h-[26px] overflow-hidden rounded-md bg-sunken">
         {buckets.filter((b) => b.value > 0).map((b) => {
           const pct = measured > 0 ? Math.min(b.value / measured, 1) * 100 : 0;
           return (
             <Link key={b.key} to={b.to} aria-label={`Sinyal ${b.label}: ${nf.format(b.value)} ONU`}
               {...hoverProps(b.key)}
+              tabIndex={-1}
               className={`h-full transition-[width,opacity] duration-300 ease-out motion-reduce:transition-none ${b.color} ${dim(b.key, true)}`}
               style={{ width: `${pct}%` }} />
           );
@@ -382,7 +386,7 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
       <SectionHead icon={<Broadcast size={16} />} title="Daftar OLT"
         right={<>
           <span className="text-sm text-muted"><span className="font-mono-num">{nf.format(olts.length)}</span> OLT</span>
-          {isManager && <Link to="/settings/olts" className="text-sm font-medium text-fiber hover:underline">Kelola OLT</Link>}
+          {isManager && <Link to="/settings/olts" className="-mx-1 -my-3 inline-flex items-center px-1 py-3 text-sm font-medium text-fiber hover:underline">Kelola OLT</Link>}
         </>} />
       {sorted.length === 0 ? (
         <p className="mt-4 text-muted">Belum ada OLT terdaftar.</p>
@@ -679,7 +683,7 @@ export function Dashboard() {
           </div>
           <Card>
             <SectionHead icon={<Clock size={16} />} tint="warn" title="Aktivitas terbaru"
-              right={<Link to="/logs" className="text-sm font-medium text-fiber hover:underline">Lihat semua</Link>} />
+              right={<Link to="/logs" className="-mx-1 -my-3 inline-flex items-center px-1 py-3 text-sm font-medium text-fiber hover:underline">Lihat semua</Link>} />
             <ActivityFeed items={q.data.recent_activity} />
           </Card>
         </div>

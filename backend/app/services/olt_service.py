@@ -392,11 +392,30 @@ async def push_port_config(db: AsyncSession, job: Job, driver) -> dict:
     return {"debug_log": debug_log(result), "port": payload["port"]}
 
 
+# Job sinkron berkala yang pemicu manualnya idempoten: klik Scan ulang /
+# Sync pelanggan / Perbarui metrik saat job terjadwal sejenis sedang antre
+# atau berjalan sudah memenuhi maksud operator (data sedang disegarkan),
+# jadi job aktif itu dikembalikan untuk ditonton UI, bukan ditolak 409.
+# Tipe manual lain (backup, test, simpan konfigurasi) tetap konflik supaya
+# operator tahu aksinya belum dimulai.
+_REUSE_ACTIVE_SYNC = {
+    "sync_unconfigured", "sync_onu_status", "sync_onu_optical", "sync_olt_metrics",
+}
+
+
 async def enqueue_olt_job(db: AsyncSession, olt_id: int, job_type: str, user: User) -> int:
     # Aksi manual (test/refresh/backup) ditolak untuk OLT nonaktif; anti-pileup
     # untuk tipe yang sama ada di job_service.enqueue.
     await get_olt_for_action(db, olt_id, user)
-    job = await job_service.enqueue(db, job_type, olt_id=olt_id, created_by=user.id)
+    try:
+        job = await job_service.enqueue(db, job_type, olt_id=olt_id, created_by=user.id)
+    except ConflictError:
+        if job_type not in _REUSE_ACTIVE_SYNC:
+            raise
+        active_id = await job_repo.active_id_for_olt(db, olt_id, job_type)
+        if active_id is None:
+            raise
+        return active_id
     await db.commit()
     return job.id
 

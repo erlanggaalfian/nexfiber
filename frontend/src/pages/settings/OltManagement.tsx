@@ -378,7 +378,7 @@ export function OltManagement() {
         loadingText="Memuat OLT…"
         row={(o: OltRow) => (
           <Fragment key={o.id}>
-          <tr className="cursor-pointer" onClick={() => navigate(`/olt/${o.id}`)}>
+          <tr className="cursor-pointer" data-kb-row onClick={() => navigate(`/olt/${o.id}`)}>
             <td className="font-semibold">
               <Link to={`/olt/${o.id}`} className="text-brand hover:underline" onClick={(e) => e.stopPropagation()}>{o.name}</Link>
             </td>

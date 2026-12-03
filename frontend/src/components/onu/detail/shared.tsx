@@ -161,7 +161,7 @@ export function DRow(
             sendiri (chip IP, mata kata sandi) tidak dibungkus tombol lain. */}
         {linkValue && onEdit ? (
           <button type="button" onClick={onEdit} aria-label={label}
-                  className="min-w-0 text-left font-medium text-ink transition-colors duration-150 hover:text-fiber hover:underline focus-visible:text-fiber focus-visible:underline">
+                  className="-my-2 min-w-0 py-2 text-left font-medium text-ink transition-colors duration-150 hover:text-fiber hover:underline focus-visible:text-fiber focus-visible:underline">
             {value}
           </button>
         ) : value}

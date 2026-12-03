@@ -118,7 +118,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
         )}
         loadingText="Memuat ONU…"
         row={(o) => (
-          <tr key={o.id}>
+          <tr key={o.id} data-kb-row>
             {/* Identitas berpasangan (dokumen §5.3, Tahap 3): nama pelanggan
                 semibold (tautan ke detail, sama seperti kartu mobile) di
                 atas, SN mono-num muted di bawah. */}

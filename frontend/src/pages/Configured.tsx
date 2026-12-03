@@ -203,6 +203,7 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
        * melompat. */
       style={{ contentVisibility: "auto", containIntrinsicSize: "auto 56px" }}
       className="cursor-pointer"
+      data-kb-row
       onClick={() => onNavigate(o.id)}
     >
       <td className="text-center" onClick={(e) => e.stopPropagation()}>

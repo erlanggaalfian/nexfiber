@@ -1,0 +1,82 @@
+"""Regresi: konflik enqueue job sinkron tidak boleh menjadi 500.
+
+Bug live 2026-12-03 09:50 WIB: klik "Scan ulang" saat job
+sync_unconfigured terjadwal sedang antre menjawab 500. Akar: handler
+IntegrityError di job_service.enqueue memanggil db.expunge(job) sesudah
+db.rollback(), padahal rollback sudah membuang objek pending dari sesi,
+sehingga expunge melempar InvalidRequestError dan menelan ConflictError
+yang seharusnya 409. Tes pertama mengunci handler itu dengan sesi palsu
+yang meniru perilaku rollback SQLAlchemy (objek hilang dari sesi).
+
+Perbaikan kedua: pemicu manual job sinkron berkala (Scan ulang, Sync
+pelanggan, Perbarui metrik) idempoten. Job terjadwal yang sedang aktif
+dikembalikan id-nya untuk ditonton UI, bukan ditolak. Tipe manual lain
+tetap konflik.
+"""
+
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from sqlalchemy.exc import IntegrityError, InvalidRequestError
+
+from app.core.exceptions import ConflictError
+from app.models.user import User
+from app.services import job_service, olt_service
+
+
+class _RollbackExpungesSession:
+    """Sesi palsu: flush gagal unik, rollback membuang objek pending
+    (seperti SQLAlchemy), expunge objek yang sudah tidak di sesi melempar
+    InvalidRequestError."""
+
+    def __init__(self) -> None:
+        self._pending: list = []
+
+    def add(self, obj) -> None:
+        self._pending.append(obj)
+
+    async def flush(self) -> None:
+        raise IntegrityError("INSERT INTO jobs", {}, Exception("unique"))
+
+    async def rollback(self) -> None:
+        self._pending.clear()
+
+    def __contains__(self, obj) -> bool:
+        return obj in self._pending
+
+    def expunge(self, obj) -> None:
+        if obj not in self._pending:
+            raise InvalidRequestError("Instance is not present in this Session")
+        self._pending.remove(obj)
+
+
+async def test_enqueue_conflict_after_rollback_raises_conflict_not_500() -> None:
+    db = _RollbackExpungesSession()
+    with pytest.raises(ConflictError):
+        await job_service.enqueue(db, "sync_unconfigured", olt_id=158, created_by=1)
+
+
+def _user() -> User:
+    return User(id=1, username="uji", full_name="Uji", password_hash="x", role="superadmin")
+
+
+async def test_manual_sync_trigger_reuses_active_scheduled_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(olt_service, "get_olt_for_action", AsyncMock())
+    monkeypatch.setattr(
+        olt_service.job_service, "enqueue",
+        AsyncMock(side_effect=ConflictError("Job sync_unconfigured untuk target ini masih pending/running")),
+    )
+    monkeypatch.setattr(olt_service.job_repo, "active_id_for_olt", AsyncMock(return_value=4242))
+    job_id = await olt_service.enqueue_olt_job(MagicMock(), 158, "sync_unconfigured", _user())
+    assert job_id == 4242
+
+
+async def test_manual_backup_trigger_still_conflicts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(olt_service, "get_olt_for_action", AsyncMock())
+    monkeypatch.setattr(
+        olt_service.job_service, "enqueue",
+        AsyncMock(side_effect=ConflictError("Job backup_olt_config untuk target ini masih pending/running")),
+    )
+    monkeypatch.setattr(olt_service.job_repo, "active_id_for_olt", AsyncMock(return_value=4242))
+    with pytest.raises(ConflictError):
+        await olt_service.enqueue_olt_job(MagicMock(), 158, "backup_olt_config", _user())

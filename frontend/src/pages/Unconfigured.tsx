@@ -78,6 +78,7 @@ const UnconfiguredRow = memo(function UnconfiguredRow({ p, onAuthorize }: Unconf
        * Estimasi 56px = tinggi baris 2-baris identitas (SN + tipe, Tahap 3);
        * `auto` mengingat tinggi asli setelah pertama tampil. */
       style={{ contentVisibility: "auto", containIntrinsicSize: "auto 56px" }}
+      data-kb-row
     >
       <td className="text-left">
         <span className="inline-block max-w-44 truncate rounded-full border border-line bg-sunken px-2 py-0.5 text-xs font-medium text-muted" title={p.olt_name}>{p.olt_name}</span>
@@ -95,7 +96,7 @@ const UnconfiguredRow = memo(function UnconfiguredRow({ p, onAuthorize }: Unconf
       <td className="text-right font-mono-num whitespace-nowrap">{fmtDateTime(p.first_seen_at)}</td>
       <td className="text-right font-mono-num whitespace-nowrap" title={fmtDateTime(p.last_seen_at)}>{fmtAgo(p.last_seen_at)}</td>
       <td className="text-right">
-        <Button variant="fiber" size="sm"
+        <Button variant="fiber" size="sm" data-kb-open
                 onClick={() => onAuthorize(p.olt_id, p.serial_number)}>
           Otorisasi
         </Button>
@@ -142,8 +143,8 @@ export function Unconfigured() {
     onSuccess: (ids) => {
       setNote({
         text: ids.length === 1
-          ? `Job scan ulang #${ids[0]} dibuat.`
-          : `Job scan ulang #${ids.join(", #")} dibuat.`,
+          ? `Scan ulang berjalan sebagai job #${ids[0]}.`
+          : `Scan ulang berjalan sebagai job #${ids.join(", #")}.`,
         warn: false,
       });
       qc.invalidateQueries({ queryKey: ["pending"] });

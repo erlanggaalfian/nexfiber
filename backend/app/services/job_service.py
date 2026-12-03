@@ -99,10 +99,15 @@ async def enqueue(
         # Rollback SEBELUM raise: tanpa ini sesi pemanggil "teracuni"
         # (PendingRollbackError pada query berikutnya) dan pemanggil yang
         # menangkap ConflictError lalu melanjutkan transaksi akan meledak
-        # di tempat yang tidak berhubungan. Objek job yang gagal dibuang
-        # dari sesi supaya tidak ikut ter-flush lagi.
+        # di tempat yang tidak berhubungan. Rollback sendiri sudah
+        # membuang objek pending dari sesi, jadi expunge sesudahnya
+        # melempar InvalidRequestError ("not present in this Session")
+        # dan mengubah konflik yang sah menjadi 500 (terbukti live
+        # 2026-12-03 pada rescan saat job pindai terjadwal antre).
+        # Expunge hanya bila objeknya masih di sesi.
         await db.rollback()
-        db.expunge(job)
+        if job in db:
+            db.expunge(job)
         raise ConflictError(
             f"Job {job_type} untuk target ini masih pending/running"
         ) from exc

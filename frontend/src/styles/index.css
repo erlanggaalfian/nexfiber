@@ -390,6 +390,17 @@
   background: color-mix(in srgb, var(--brand-soft) 55%, var(--bg-surface));
 }
 
+/* Sorotan baris keyboard (DESIGN §13: j/k pindah baris, Enter membuka).
+   Kelas dipasang/dilepas penangan shortcut global di Layout pada baris
+   bertanda data-kb-row; latar mengikuti hover supaya bahasa visualnya
+   sama, ditambah aksen kiri cobalt sebagai penanda posisi keyboard. */
+:where(.tbl) > tbody > tr.kb-row-active {
+  background: color-mix(in srgb, var(--brand-soft) 55%, var(--bg-surface));
+}
+:where(.tbl) > tbody > tr.kb-row-active > td:first-child {
+  box-shadow: inset 3px 0 0 var(--brand-primary);
+}
+
 .tbl--fixed {
   table-layout: fixed;
 }

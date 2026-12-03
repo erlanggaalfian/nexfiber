@@ -5,10 +5,9 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboa
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { api, qs, type OltRow, type OnuRow, type Page, type PendingOnu, type SystemStatus } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { shouldAutoFocus } from "../lib/desktopFocus";
 import { useJobStream } from "../lib/jobs";
 import { jobToastTracker } from "../lib/jobToast";
-import { formatJobError } from "../lib/jobError";
+import { describeJobError, formatJobError } from "../lib/jobError";
 import { HEADER, TABS, pageTitle, settingsFor } from "../lib/nav";
 import { CaretRight, ClockCounterClockwise, Key } from "@phosphor-icons/react";
 import { THEMES, useTheme, type Theme } from "../lib/theme";
@@ -117,7 +116,7 @@ function StatusPill({ disconnected, compact = false }: { disconnected: boolean; 
   return (
     <Popover.Root>
       <Popover.Trigger
-        className="flex h-8 items-center gap-1.5 rounded-sm px-2 text-xs text-secondary transition-colors duration-[var(--motion-hover)] hover:bg-subtle hover:text-primary motion-reduce:transition-none"
+        className={`flex items-center gap-1.5 rounded-sm text-xs text-secondary transition-colors duration-[var(--motion-hover)] hover:bg-subtle hover:text-primary motion-reduce:transition-none ${compact ? "size-11 justify-center" : "h-10 px-2"}`}
         aria-label={`Status sistem: ${label}`}
       >
         <span className={`size-1.5 rounded-full ${color}`} aria-hidden />
@@ -150,7 +149,7 @@ function AvatarMenu() {
   return (
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger
-        className="flex size-12 items-center justify-center lg:size-7"
+        className="flex size-12 items-center justify-center lg:size-10"
         aria-label={`Akun ${me.full_name}`}
       >
         <span className="flex size-7 items-center justify-center rounded-full bg-subtle text-xs font-semibold text-primary">
@@ -233,7 +232,7 @@ function QuickSearchTrigger({ onOpen, compact = false }: { onOpen: () => void; c
     <button
       type="button"
       onClick={onOpen}
-      className="flex h-9 w-56 min-w-0 items-center gap-2 rounded-lg border border-subtle bg-subtle px-3 text-sm text-secondary transition-colors duration-[var(--motion-hover)] hover:border-strong hover:bg-surface hover:text-primary motion-reduce:transition-none xl:w-72"
+      className="flex h-10 w-56 min-w-0 items-center gap-2 rounded-lg border border-subtle bg-subtle px-3 text-sm text-secondary transition-colors duration-[var(--motion-hover)] hover:border-strong hover:bg-surface hover:text-primary motion-reduce:transition-none xl:w-72"
       aria-label="Cari ONU atau OLT (Ctrl+K)"
     >
       <MagnifyingGlass size={15} aria-hidden className="shrink-0" />
@@ -267,7 +266,11 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
     // ke sana saat palette ditutup tanpa navigasi.
     const prev = document.activeElement;
     restoreFocusRef.current = prev instanceof HTMLElement && prev !== inputRef.current ? prev : null;
-    if (shouldAutoFocus()) inputRef.current?.focus();
+    // Palette pencarian selalu memfokuskan isiannya, termasuk di mobile:
+    // membuka pencarian memang untuk mengetik, jadi keyboard harus
+    // langsung siap tanpa ketukan kedua (kebijakan shouldAutoFocus
+    // untuk modal form tidak berlaku di sini).
+    inputRef.current?.focus();
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = "";
@@ -350,7 +353,8 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
         type="button"
         onClick={() => go(hit)}
         onMouseEnter={() => setActive(index)}
-        className={`block w-full rounded-sm px-3 py-2 text-left transition-colors duration-[var(--motion-hover)] motion-reduce:transition-none ${index === active ? "bg-subtle" : ""}`}
+        title={`${hit.title} · ${hit.sub}`}
+        className={`block w-full rounded-sm px-3 py-2 text-left transition-colors duration-[var(--motion-hover)] motion-reduce:transition-none ${index === active ? "bg-subtle shadow-[inset_2px_0_0_var(--brand-primary)]" : ""}`}
       >
         <span className="flex items-center gap-2">
           <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(hit.status)}`} />
@@ -411,6 +415,11 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
                 <section aria-label="ONU">
                   <h2 className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-secondary">ONU</h2>
                   <ul>{onuHits.map((h) => row(h, hits.indexOf(h)))}</ul>
+                  {(onus.data?.total ?? 0) > onuHits.length && (
+                    <p className="px-3 py-1.5 text-xs text-secondary">
+                      Menampilkan {onuHits.length} dari {onus.data?.total} ONU. Persempit kata kunci untuk melihat lainnya.
+                    </p>
+                  )}
                 </section>
               )}
               {oltHits.length > 0 && (
@@ -422,7 +431,10 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
             </>
           )}
         </div>
-        <p className="border-t border-subtle px-4 py-2 text-xs text-secondary">Panah atas/bawah untuk memilih, Enter untuk membuka, Esc untuk menutup.</p>
+        <p className="border-t border-subtle px-4 py-2 text-xs text-secondary">
+          <span className="hidden sm:inline">Panah atas/bawah untuk memilih, Enter untuk membuka, Esc untuk menutup. Tekan / untuk mencari di halaman.</span>
+          <span className="sm:hidden">Ketuk hasil untuk membuka.</span>
+        </p>
       </div>
     </div>
   );
@@ -657,9 +669,19 @@ function JobStreamBridge({ onDisconnected }: { onDisconnected: (v: boolean) => v
   const { disconnected } = useJobStream((job) => {
     const decision = jobToastTracker.onJob(job);
     if (!decision) return;
-    if (decision.kind === "error") toast.error(`${decision.message}. ${formatJobError(decision.detail)}`, decision.detail);
-    else if (decision.kind === "success") toast.success(decision.message);
-    else toast.info(decision.message);
+    if (decision.kind === "error") {
+      // Detail mentah hanya diteruskan bila pesan tampilnya ringkasan
+      // terpetakan; bila tidak terpetakan, pesan tampil sudah memuat
+      // teks mentahnya dan baris detail hanya akan mengulang.
+      const mapped = describeJobError(decision.detail).action !== "";
+      toast.error(`${decision.message}. ${formatJobError(decision.detail)}`, mapped ? decision.detail : null);
+    } else if (decision.kind === "success") toast.success(decision.message);
+    else {
+      // Dibatalkan: sebut alasannya bila backend memberikannya, supaya
+      // toast tidak berhenti di "dibatalkan" tanpa sebab.
+      const reason = decision.detail?.replace(/\s+/g, " ").trim();
+      toast.info(reason ? `${decision.message}. Alasan: ${reason}` : decision.message);
+    }
   });
   useEffect(() => {
     onDisconnected(disconnected);
@@ -673,9 +695,12 @@ export function Layout() {
   const { pathname } = useLocation();
   const isTab = TABS.some((t) => t.to === pathname);
   const [searchOpen, setSearchOpen] = useState(false);
-  // Shortcut global Quick Search (DESIGN §13): Cmd/Ctrl+K membuka/menutup,
-  // "/" membuka bila tidak sedang mengetik di field. Palette sendiri
-  // menangani Esc dan panah/Enter di inputnya.
+  // Shortcut global (DESIGN §13): Cmd/Ctrl+K cari global (palette),
+  // "/" cari halaman (fokus isian pencarian halaman ini; palette bila
+  // halaman tidak punya pencarian), j/k pindah baris pada tabel berbaris
+  // bisa dibuka (data-kb-row), Enter membuka baris tersorot, Esc ditutup
+  // palette/dialog masing-masing. Semua shortcut huruf mati selagi
+  // mengetik di field, dengan modifier, atau selagi dialog terbuka.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
@@ -685,14 +710,53 @@ export function Layout() {
         setSearchOpen((v) => !v);
         return;
       }
-      if (e.key === "/" && !typing && !searchOpen) {
+      if (typing || e.metaKey || e.ctrlKey || e.altKey || searchOpen) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (e.key === "/") {
+        const input = [...document.querySelectorAll<HTMLInputElement>('input[placeholder^="Cari"]')]
+          .find((el) => !el.disabled && el.offsetParent !== null);
         e.preventDefault();
-        setSearchOpen(true);
+        if (input) {
+          input.focus();
+          input.select();
+        } else {
+          setSearchOpen(true);
+        }
+        return;
+      }
+      if (e.key === "j" || e.key === "k") {
+        const rows = [...document.querySelectorAll<HTMLElement>("tr[data-kb-row]")]
+          .filter((el) => el.offsetParent !== null);
+        if (!rows.length) return;
+        e.preventDefault();
+        const cur = rows.findIndex((el) => el.classList.contains("kb-row-active"));
+        const next = cur === -1
+          ? (e.key === "j" ? 0 : rows.length - 1)
+          : (cur + (e.key === "j" ? 1 : -1) + rows.length) % rows.length;
+        rows.forEach((el) => el.classList.remove("kb-row-active"));
+        rows[next].classList.add("kb-row-active");
+        rows[next].scrollIntoView({ block: "nearest" });
+        return;
+      }
+      if (e.key === "Enter") {
+        const active = document.querySelector<HTMLElement>("tr.kb-row-active");
+        if (!active) return;
+        // Enter pada tombol/tautan yang sedang fokus tetap milik elemen itu.
+        if (t && (t.tagName === "BUTTON" || t.tagName === "A" || t.getAttribute("role") === "button")) return;
+        e.preventDefault();
+        const opener = active.querySelector<HTMLElement>("[data-kb-open]")
+          ?? active.querySelector<HTMLElement>("a[href]");
+        if (opener) opener.click();
+        else active.click();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [searchOpen]);
+  // Sorotan baris keyboard tidak menyeberang halaman.
+  useEffect(() => {
+    document.querySelectorAll("tr.kb-row-active").forEach((el) => el.classList.remove("kb-row-active"));
+  }, [pathname]);
   return (
     <ToastProvider>
     <JobStreamBridge onDisconnected={setDisconnected} />
