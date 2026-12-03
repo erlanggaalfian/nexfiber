@@ -248,12 +248,15 @@ async def test_graph_serial_resolution_ambiguous_and_scoped():
         async with SessionLocal() as db:
             with pytest.raises(ValidationAppError):
                 await graph_data_service._onu_ids(db, admin, None, serial.lower())
-            resolved = await graph_data_service._onu_ids(db, admin, olt2.id, serial)
+            resolved = await graph_data_service._onu_ids(db, admin, olt2.id, serial.lower())
             ids = list((await db.execute(resolved)).scalars().all())
-            assert len(ids) == 1
-            row = await onu_repo.get_row_by_serial(
-                db, serial.lower(), scope_olt_ids(admin))
-            assert row is not None  # normalisasi serial di repository
+            assert len(ids) == 1  # normalisasi serial + scope per OLT
+            # get_row_by_serial tanpa penentu OLT menolak serial kembar
+            # dalam scope (perilaku serial kembar 422), bukan memilih
+            # baris sembarang.
+            with pytest.raises(ValidationAppError):
+                await onu_repo.get_row_by_serial(
+                    db, serial.lower(), scope_olt_ids(admin))
     finally:
         await _cleanup(tag, admin, other, [olt, olt2], [pon, pon2], [zone, zone_other])
 

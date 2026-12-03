@@ -198,9 +198,16 @@ async def update_user(db: AsyncSession, user_id: int, body: UserUpdate, actor: U
                 and await user_repo.count_children(db, user.id):
             raise ValidationAppError(
                 "User ini masih punya User di bawahnya. Hapus atau pindahkan dulu")
-        user.role = role
     if "role" in values or "admin_id" in values:
-        user.admin_id = await _parent_id(db, role, values.get("admin_id", user.admin_id), actor)
+        # Hitung induk baru SEBELUM mengubah role: _parent_id membaca DB
+        # dan autoflush perubahan role yang pending akan menabrak check
+        # constraint ck_users_admin_id (role user wajib admin_id terisi)
+        # selagi admin_id lama masih kosong.
+        new_admin_id = await _parent_id(
+            db, role, values.get("admin_id", user.admin_id), actor)
+        if "role" in values:
+            user.role = role
+        user.admin_id = new_admin_id
     if values.get("password"):
         user.password_hash = hash_password(values["password"])
         user.must_change_password = False
