@@ -158,7 +158,7 @@ async def test_delete_olt_ditolak_selagi_job_running():
         owner, olt, _pon = await _seed_olt(tag)
         async with SessionLocal() as db:
             db.add(Job(job_type="sync_olt_metrics", status="running",
-                       olt_id=olt.id, payload={}))
+                       olt_id=olt.id, payload={}, run_after=datetime.now(UTC)))
             await db.commit()
         async with SessionLocal() as db:
             user = await db.get(User, owner.id)
@@ -184,7 +184,8 @@ async def test_worker_membatalkan_job_pembuat_nonaktif():
             db.add(creator)
             await db.flush()
             job = Job(job_type="sync_olt_metrics", status="running",
-                      olt_id=olt.id, payload={}, created_by=creator.id)
+                      olt_id=olt.id, payload={}, created_by=creator.id,
+                      run_after=datetime.now(UTC))
             db.add(job)
             await db.commit()
             job_id = job.id
@@ -228,9 +229,13 @@ async def test_transfer_pemilik_memindahkan_zona_dan_preset():
         async with SessionLocal() as db:
             from app.schemas.olt import OltUpdate
 
-            user = await db.get(User, owner.id)
+            # Menentukan owner_id hanya boleh Superadmin (_owner_id).
+            root = User(username=f"r3s_{tag}", full_name=tag,
+                        password_hash="x", role="superadmin")
+            db.add(root)
+            await db.commit()
             await olt_service.update_olt(
-                db, olt.id, OltUpdate(owner_id=new_owner_id), user)
+                db, olt.id, OltUpdate(owner_id=new_owner_id), root)
         async with SessionLocal() as db:
             assert (await db.get(Zone, zone_id)).owner_id == new_owner_id
             assert (await db.get(OnuPreset, preset_id)).owner_id == new_owner_id
@@ -280,14 +285,17 @@ async def test_cakupan_bucket_menghitung_yang_terukur():
             # Bucket A: 4 ONU terukur.
             for oid in onu_ids:
                 db.add(OnuTrafficHistory(onu_id=oid, sampled_at=bucket_a,
+                                         in_octets=0, out_octets=0,
                                          in_bps=1000, out_bps=1000))
             # Bucket B: 3 baris tanpa laju + 1 lonjakan terukur. Cakupan
             # terukur = 1 (< separuh 4) sehingga bucket harus dibuang;
             # hitungan baris lama memberi cakupan 4 dan lonjakan lolos.
             for oid in onu_ids[:3]:
                 db.add(OnuTrafficHistory(onu_id=oid, sampled_at=bucket_b,
+                                         in_octets=0, out_octets=0,
                                          in_bps=None, out_bps=None))
             db.add(OnuTrafficHistory(onu_id=onu_ids[3], sampled_at=bucket_b,
+                                     in_octets=0, out_octets=0,
                                      in_bps=9_000_000, out_bps=9_000_000))
             await db.commit()
         async with SessionLocal() as db:
