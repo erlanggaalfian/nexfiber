@@ -234,6 +234,12 @@ class MetricsDb:
     def add(self, _obj):
         pass
 
+    async def commit(self):
+        pass
+
+    async def rollback(self):
+        pass
+
 
 class _EmptyResult:
     rowcount = 0

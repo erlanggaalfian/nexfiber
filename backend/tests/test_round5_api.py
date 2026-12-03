@@ -21,7 +21,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.exc import DataError
 
 from app.core.db import SessionLocal, engine
-from app.core.exceptions import NotFoundError, NotSupportedError, ValidationAppError
+from app.core.exceptions import ConflictError, NotFoundError, NotSupportedError, ValidationAppError
 from app.core.security import create_access_token, hash_password
 from app.main import app, data_error_handler
 from app.models.activity_log import ActivityLog
@@ -230,8 +230,21 @@ async def test_replace_sn_not_manager_gated_for_user(monkeypatch):
     # validasi bisnis (serial sama ditolak), bukan ForbiddenError.
     assert "replace-sn" not in act_svc.MANAGER_KINDS
     assert {"delete", "restore-factory", "move"} <= act_svc.MANAGER_KINDS
-    _fake_onu_pon(monkeypatch)
-    with pytest.raises(ValidationAppError, match="sama dengan yang sekarang"):
+    onu = _fake_onu_pon(monkeypatch)
+    # replace-sn kini job replace_onu: validasi serial sama terjadi
+    # di _validate_job_payload jalur enqueue.
+    from app.services import onu_service
+
+    async def fake_get_row(db, serial, user):
+        return onu, SimpleNamespace(slot=1, port=1)
+
+    async def noop(*_a, **_kw):
+        return None
+
+    monkeypatch.setattr(onu_service, "_get_row", fake_get_row)
+    monkeypatch.setattr(onu_service, "_require_olt_active", noop)
+    monkeypatch.setattr(onu_service, "_check_onu_job_gate", noop)
+    with pytest.raises(ConflictError, match="sama dengan yang sekarang"):
         await act_svc.run_action(
             _FakeDb(), 11, "replace-sn",
             {"confirm": True, "new_sn": "ZTEG00000001"}, _USER)

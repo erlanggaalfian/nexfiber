@@ -37,6 +37,7 @@ def test_build_authorize_commands_follows_cli_reference_order():
         "tcont 1 profile PAKET20_UP",
         "gemport 1 tcont 1",
         "gemport 1 traffic-limit downstream PAKET20_DN",
+        "no service-port 1",
         "service-port 1 vport 1 user-vlan 100 vlan 100",
         "exit",
     ]

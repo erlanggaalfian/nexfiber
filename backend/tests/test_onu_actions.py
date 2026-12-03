@@ -74,10 +74,19 @@ def test_eth_port_mode_tag_tanpa_vlan_ditolak():
 def test_wifi_port_lengkap():
     cmds = za.build_wifi_port(SLOT, PORT, IDX, wifi_port=1, enabled=True, mode="lan",
                               vlan_id=15, allowed_vlans=None, ssid="Nexfiber Test",
-                              auth_mode="wpa2", password="rahasia123", dhcp="onu")
+                              auth_mode="wpa2", password="rahasia123", dhcp="none")
     assert "ssid ctrl wifi_0/1 name Nexfiber Test" in cmds
     assert "ssid auth wpa wifi_0/1 wpa2-psk encrypt aes key rahasia123" in cmds
     assert "vlan port wifi_0/1 mode tag vlan 15" in cmds
+
+
+def test_wifi_dhcp_belum_terbukti_ditolak():
+    # DHCP WiFi non-none belum terbukti sintaksnya: ditolak jujur,
+    # bukan diterima lalu dibuang diam-diam (D23).
+    with pytest.raises(ValueError):
+        za.build_wifi_port(SLOT, PORT, IDX, wifi_port=1, enabled=True, mode="lan",
+                           vlan_id=15, allowed_vlans=None, ssid="X",
+                           auth_mode="open", password=None, dhcp="onu")
 
 
 def test_wifi_open_tanpa_password():
@@ -187,7 +196,7 @@ def test_confirm_tidak_wajib_untuk_aksi_db():
 
 
 def test_kind_belum_terbukti_tidak_punya_pembangun():
-    assert set(za.UNSUPPORTED_KINDS) == {"onu-mode", "iptv"}
+    assert set(za.UNSUPPORTED_KINDS) == {"onu-mode", "iptv", "restore-factory"}
     assert not set(za.UNSUPPORTED_KINDS) & set(za.SUPPORTED_KINDS)
 
 

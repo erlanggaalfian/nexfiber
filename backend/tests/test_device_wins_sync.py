@@ -35,9 +35,10 @@ class _Result:
 class _Db:
     """Session minimal: PON 6/1 ada, master VLAN management [231], satu ONU existing."""
 
-    def __init__(self, existing=None, mgmt_vlan_ids=(231,)):
+    def __init__(self, existing=None, mgmt_vlan_ids=(231,), active_job_ids=()):
         self.existing = existing
         self.mgmt_vlan_ids = mgmt_vlan_ids
+        self.active_job_ids = active_job_ids
         self.added: list = []
 
     async def execute(self, stmt):
@@ -58,6 +59,13 @@ class _Db:
                 def scalars(self_inner):
                     return iter([existing])
             return _Ro()
+        if "FROM jobs" in text:
+            ids = self.active_job_ids
+
+            class _Rj(_Result):
+                def scalars(self_inner):
+                    return iter(ids)
+            return _Rj()
         if "INSERT INTO onus" in text:
             self.added.append(SimpleNamespace(**stmt.compile().params))
         return _Result()
@@ -107,10 +115,11 @@ def _onu(**kw):
     return SimpleNamespace(**base)
 
 
-async def _adopt(existing, snap):
+async def _adopt(existing, snap, active_job_ids=()):
     inv = OltInventory(onus=[snap], vlan_ids=[])
     return await sync_service._adopt_inventory(
-        _Db(existing), _Olt(), _Driver(inv), datetime.now(UTC))
+        _Db(existing, active_job_ids=active_job_ids), _Olt(), _Driver(inv),
+        datetime.now(UTC))
 
 
 # --- nama & deskripsi -------------------------------------------------------
@@ -357,7 +366,7 @@ async def test_adoption_does_not_heal_while_write_job_active():
     existing = _onu(config_state="configuring", onu_index=40)
     await _adopt(existing, OnuSnapshot(
         slot=6, port=1, onu_id=40, serial_number="TESTSN00000001",
-        status="online"))
+        status="online"), active_job_ids=(7,))
     assert existing.config_state == "configuring"
 
 

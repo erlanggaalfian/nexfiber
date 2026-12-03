@@ -99,6 +99,8 @@ class _PgSession:
         return MagicMock()
 
     async def scalar(self, stmt, *args, **kwargs):
+        if "olts" in str(stmt):
+            return 31
         return self.active_job_id
 
     def add(self, obj):

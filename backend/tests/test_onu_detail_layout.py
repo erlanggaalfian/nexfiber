@@ -164,9 +164,13 @@ def test_destructive_actions_keep_confirmation_and_rbac(src: str):
     """Hapus & restore factory tetap minta ketik serial (di modal) dan tetap manager-only."""
     modal = (FRONTEND / "components/onu/modals/ConfirmActionModal.tsx").read_text()
     assert "typed === serial" in modal
-    for action in ('onAction({ kind: "restore-factory" })', 'onAction({ kind: "delete" })'):
-        idx = src.index(action)
-        assert "isManager" in src[idx - 400 : idx], action
+    idx = src.index('onAction({ kind: "delete" })')
+    assert "isManager" in src[idx - 400 : idx]
+    # Restore factory belum terbukti di perangkat uji: tombolnya
+    # dinonaktifkan dengan alasan jujur, tetap manager-only (D10).
+    assert "Sintaks restore factory belum terbukti" in src
+    ridx = src.index("Setelan pabrik")
+    assert "isManager" in src[ridx - 600 : ridx]
 
 
 def test_last_action_log_popup_reuses_existing_endpoints(src: str):

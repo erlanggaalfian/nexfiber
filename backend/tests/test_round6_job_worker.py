@@ -227,6 +227,15 @@ async def test_test_connection_kedua_protokol_gagal_menandai_unreachable():
                        TOKEN)
     assert olt.status == "unreachable"
     assert olt.last_error == "CLI: timeout | SNMP: timeout"
+    # Kegagalan kedua protokol bisa sesaat (R5): percobaan pertama
+    # retry, bukan permanen.
+    assert job.status == "pending"
+    job.status = "running"
+    job.started_at = TOKEN
+    job.attempts = job.max_attempts
+    await worker._fail(_FailDb(job, olt), 5,
+                       CommandRejectedError("CLI: timeout | SNMP: timeout"),
+                       TOKEN)
     assert job.status == "failed"
 
 
@@ -328,6 +337,8 @@ class _PgSession:
         return SimpleNamespace(rowcount=1)
 
     async def scalar(self, _stmt, *_a, **_kw):
+        if "olts" in str(_stmt):
+            return 31
         return self.active_job_id
 
     def add(self, obj):
