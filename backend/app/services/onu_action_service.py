@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ForbiddenError, NotFoundError
@@ -456,6 +456,19 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         ))).scalars().first()
         if target is None:
             raise ValidationError("PON tujuan belum tersinkron di database OLT ini")
+        # PON tujuan yang tidak aktif atau penuh tidak bisa menerima ONU
+        # pindahan: tolak sebelum perintah dikirim, bukan gagal di
+        # perangkat sesudah ONU terlanjur dilepas dari PON asalnya.
+        if (target.oper_state or "").lower() == "down":
+            raise ValidationError(
+                f"PON tujuan {board}/{port} tidak aktif di perangkat")
+        capacity = target.max_onus or olt.max_onu_per_port
+        used = (await db.execute(select(func.count(Onu.id)).where(
+            Onu.pon_port_id == target.id, Onu.deleted_at.is_(None)
+        ))).scalar_one()
+        if capacity and used >= capacity:
+            raise ValidationError(
+                f"PON tujuan {board}/{port} penuh ({used}/{capacity} ONU)")
         target_pon_id = target.id
         if onu.onu_index is not None:
             clash = (await db.execute(select(Onu).where(

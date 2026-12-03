@@ -1,5 +1,6 @@
 import { Cpu } from "@phosphor-icons/react";
 import { MobileCard, TableCard } from "../crud";
+import { Bar } from "../data";
 import { SectionHead } from "../ui/KpiCard";
 import type { OltCard } from "../../lib/api";
 import { pct } from "./oltFormat";
@@ -63,6 +64,21 @@ function StatusCell({ c }: { c: OltCard }) {
   );
 }
 
+/** Sel persen kartu dengan bar mini sewarna kartu metrik Monitoring
+ *  (>=90 merah, >=75 kuning, selebihnya cobalt): beban kartu terbaca
+ *  sekilas tanpa membuka tab Monitoring. Tanpa bacaan tampil strip,
+ *  bukan bar kosong yang terbaca 0 persen. */
+function PctCell({ value }: { value: number | null }) {
+  if (value === null) return <span className="font-mono-num">—</span>;
+  const tone = value >= 90 ? "bg-down" : value >= 75 ? "bg-warn" : "bg-brand";
+  return (
+    <span className="flex flex-col items-end gap-1.5">
+      <span className="font-mono-num">{pct(value)}</span>
+      <Bar pct={value} tone={tone} className="w-16" />
+    </span>
+  );
+}
+
 /** Tabel kartu/board OLT (tab Konfigurasi Detail OLT). Data sudah ada di
  *  detail OLT, jadi query-nya objek statis — bukan panggilan API sendiri. */
 export function OltCardsTable({ cards }: { cards: OltCard[] }) {
@@ -82,9 +98,9 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
              label fungsinya di bawah dalam sel yang sama. Lebar kolom tetap
              supaya tabel tidak renggang (prototipe putaran 12). */
           columns={[
-            { label: "Slot", className: "w-[22%]" },
-            { label: "Port", className: "w-[10%] text-right" },
-            { label: "Versi HW", className: "hidden w-[16%] lg:table-cell" },
+            { label: "Slot", className: "w-[26%]" },
+            { label: "Port", className: "w-[8%] text-right" },
+            { label: "Versi HW", className: "hidden w-[14%] lg:table-cell" },
             { label: "Versi SW", className: "hidden w-[14%] lg:table-cell" },
             { label: "CPU", className: "w-[12%] text-right" },
             { label: "RAM", className: "w-[12%] text-right" },
@@ -126,8 +142,8 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
               <td className="font-mono-num text-right">{c.port_count ?? "—"}</td>
               <td className="hidden font-mono-num lg:table-cell">{c.hardware_version ?? "—"}</td>
               <td className="hidden font-mono-num lg:table-cell">{c.software_version ?? "—"}</td>
-              <td className="font-mono-num text-right">{pct(c.cpu_pct)}</td>
-              <td className="font-mono-num text-right">{pct(c.ram_pct)}</td>
+              <td className="text-right"><PctCell value={c.cpu_pct} /></td>
+              <td className="text-right"><PctCell value={c.ram_pct} /></td>
               <td><StatusCell c={c} /></td>
             </tr>
           )}

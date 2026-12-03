@@ -11,7 +11,7 @@ import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
 import { Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, filterInput, input } from "../../components/crud";
-import { PageTitle, profileMbps } from "../../components/data";
+import { PageTitle, profileMbps, profileMbpsTable } from "../../components/data";
 import { Button } from "../../components/ui/button";
 import { Pagination } from "../../components/ui/Pagination";
 import { PillTabs } from "../../components/ui/PillTabs";
@@ -291,7 +291,7 @@ export function SpeedProfile() {
         row={(p: SpeedProfileRow) => (
           <tr key={p.id}>
             <td className="font-semibold">{p.name}</td>
-            <td className="font-mono-num text-right"><span title={`${p.speed_kbps} kbps`}>{profileMbps(p.speed_kbps)}</span></td>
+            <td className="font-mono-num text-right"><span title={`${p.speed_kbps} kbps`}>{profileMbpsTable(p.speed_kbps)}</span></td>
             <td>{p.olt_name ?? "Semua OLT"}</td>
             <td className="font-mono-num text-right">{p.vlan_id ?? "—"}</td>
             <td className="font-mono-num text-right">{p.onu_count}</td>

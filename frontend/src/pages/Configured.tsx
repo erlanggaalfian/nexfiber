@@ -124,7 +124,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
         <div className="flex shrink-0 items-center">
           <label className="flex size-11 cursor-pointer items-center justify-center" onClick={(e) => e.stopPropagation()}>
             <input
-              className="size-5 shrink-0"
+              className="size-5 shrink-0 accent-brand"
               type="checkbox"
               aria-label={`Pilih ${o.serial_number}`}
               checked={checked}
@@ -207,7 +207,7 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
     >
       <td className="text-center" onClick={(e) => e.stopPropagation()}>
         <input
-          className="size-5"
+          className="size-5 accent-brand"
           type="checkbox"
           aria-label={`Pilih ${o.serial_number}`}
           checked={checked}
@@ -572,7 +572,7 @@ export function Configured() {
         empty="Tidak ada ONU yang cocok dengan filter ini."
         columns={[
           { label: "", header: (
-            <input type="checkbox" className="size-5" aria-label="Pilih semua di halaman ini" checked={allPicked}
+            <input type="checkbox" className="size-5 accent-brand" aria-label="Pilih semua di halaman ini" checked={allPicked}
                    ref={(el) => { if (el) el.indeterminate = picked.length > 0 && !allPicked; }}
                    onChange={(e) => setPicked(e.target.checked ? rows.map((r) => r.serial_number) : [])} />
           ), className: "w-[4%] text-center" },
@@ -640,6 +640,9 @@ export function Configured() {
                 : "Perubahan baru terlihat setelah job selesai."
           }`}
           action={bulkLabel(bulk)}
+          // Aktifkan bukan aksi destruktif: tombolnya cobalt seperti
+          // modal Aktifkan ONU tunggal, bukan merah bawaan Confirm.
+          danger={!(bulk === "set_state" && bulkEnable)}
           busy={runBulk.isPending}
           error={runBulk.error?.message}
           onConfirm={() => runBulk.mutate(bulk)}

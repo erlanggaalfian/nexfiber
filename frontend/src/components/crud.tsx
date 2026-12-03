@@ -348,7 +348,7 @@ export function MultiFilter({ label, options, value, onChange }: {
             )}
             {shown.map((o) => (
               <label key={o.value} className="flex cursor-pointer items-start gap-2 rounded-sm px-1 py-1 hover:bg-sunken max-md:py-3">
-                <input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} className="mt-0.5 shrink-0" />
+                <input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} className="mt-0.5 size-4 shrink-0 accent-brand" />
                 {/* Label panjang (nama profil + kecepatan) membungkus utuh,
                     bukan terpotong titik-titik di tengah kecepatan. */}
                 <span className="min-w-0 leading-snug break-words">{o.label}</span>

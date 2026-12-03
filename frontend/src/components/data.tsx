@@ -138,7 +138,10 @@ export const RX_BUCKETS: Record<RxBucket, { label: string; color: string }> = {
 export function Bar({ pct, tone = "bg-fiber", className = "w-12" }: { pct: number; tone?: string; className?: string }) {
   const clamped = Math.max(0, Math.min(100, pct));
   return (
-    <span className={`flex h-[7px] overflow-hidden rounded-full ${className} bg-sunken`} aria-hidden>
+    // Track color-mix muted, bukan bg-sunken: di tema gelap sunken
+    // (#1e1e1e) nyaris sama dengan permukaan kartu (#141414) sehingga
+    // jalur bar hilang dan isian kecil terbaca melayang.
+    <span className={`flex h-[7px] overflow-hidden rounded-full ${className} bg-[color-mix(in_srgb,var(--text-muted)_24%,transparent)]`} aria-hidden>
       <span className={`h-full transition-[width] duration-300 ease-out motion-reduce:transition-none ${tone}`} style={{ width: `${clamped}%` }} />
     </span>
   );
@@ -319,6 +322,15 @@ export const profileMbps = (kbps: number) => {
   const [int, frac] = (kbps / 1000).toFixed(kbps % 1000 ? 1 : 0).split(".");
   const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   return `${frac ? `${grouped},${frac}` : grouped} Mbps`;
+};
+
+/** Varian kolom tabel profileMbps: selalu satu desimal supaya koma
+ *  desimal sejajar antar baris (20,0 di atas 307,2), seperti kolom Rx
+ *  yang selalu fmt1. Dropdown dan teks berjalan tetap profileMbps. */
+export const profileMbpsTable = (kbps: number) => {
+  const [int, frac] = (kbps / 1000).toFixed(1).split(".");
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `${grouped},${frac} Mbps`;
 };
 
 /** Label putus per status ONU untuk penanda grafik (Detail ONU dan

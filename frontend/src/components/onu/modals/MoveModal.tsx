@@ -43,19 +43,22 @@ export function MoveModal(
       <Row label="PON tujuan">
         <Select value={target} onChange={setTarget} placeholder="Pilih PON…" label="PON tujuan" autoFocus mono>
           {ports.map((p) => {
-            // PON penuh tidak bisa menerima ONU pindahan: matikan pilihannya
-            // di sini, bukan gagal di perangkat sesudah job berjalan.
+            // PON penuh atau tidak aktif tidak bisa menerima ONU
+            // pindahan: matikan pilihannya di sini, bukan gagal di
+            // perangkat sesudah job berjalan. Backend menolak keduanya
+            // juga sebelum perintah dikirim.
             const full = p.onu_count >= p.capacity;
+            const down = p.oper_state === "down";
             return (
-              <option key={p.id} value={`${p.slot}/${p.port}`} disabled={full}>
-                {ponLabel(p.slot, p.port)} ({p.onu_count}/{p.capacity} ONU){full ? " · penuh" : ""}
+              <option key={p.id} value={`${p.slot}/${p.port}`} disabled={full || down}>
+                {ponLabel(p.slot, p.port)} ({p.onu_count}/{p.capacity} ONU){full ? " · penuh" : down ? " · tidak aktif" : ""}
               </option>
             );
           })}
         </Select>
       </Row>
-      {ports.length > 0 && ports.every((p) => p.onu_count >= p.capacity) && (
-        <p className="text-sm text-muted">Semua PON lain penuh, ONU ini belum bisa dipindah.</p>
+      {ports.length > 0 && ports.every((p) => p.onu_count >= p.capacity || p.oper_state === "down") && (
+        <p className="text-sm text-muted">Semua PON lain penuh atau tidak aktif, ONU ini belum bisa dipindah.</p>
       )}
       {ponPorts.isError && (
         <div className="flex flex-wrap items-center gap-2">

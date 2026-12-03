@@ -86,7 +86,10 @@ export function KpiCard({
         <p className="min-h-[2.75em] pt-1 text-xxs leading-snug font-semibold uppercase tracking-wider text-muted lg:min-h-0">{label}</p>
         <IconTile icon={icon} tint={tint} size="md" />
       </div>
-      <p className="mt-3 text-2xl leading-none font-bold font-mono-num tracking-[-0.015em] text-ink sm:text-kpi">{value}</p>
+      {/* text-xl, bukan text-2xl: tema mereset skala teks dan hanya
+          mendefinisikan xl/metric/kpi, jadi text-2xl tidak menghasilkan
+          ukuran apa pun dan angka KPI mobile jatuh ke ukuran warisan. */}
+      <p className="mt-3 text-xl leading-none font-bold font-mono-num tracking-[-0.015em] text-ink sm:text-kpi">{value}</p>
       {/* mt-auto: konteks menempel di dasar kartu supaya baris konteks
           sejajar antar kartu dalam satu baris grid (tile 2 kolom mobile
           dan 4 kolom desktop sama-sama rata, tidak ada ruang kosong

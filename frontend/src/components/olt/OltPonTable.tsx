@@ -63,7 +63,11 @@ export function OltPonTable({ ports, oltId, isManager }: {
     <div className="flex flex-wrap gap-2 lg:justify-end">
       <Button size="sm" onClick={() => { setConfigure(p); setMaxOnus(p.max_onus ? String(p.max_onus) : ""); }}>Atur</Button>
       <Button size="sm" onClick={() => { setZoneFor(p); setZoneId(""); }}>Ubah zona</Button>
-      <Button size="sm" onClick={() => setRebootFor(p)}>Reboot ONU</Button>
+      {/* Port tanpa ONU online tidak punya yang di-reboot: tombol mati
+          dengan alasan, bukan job kosong yang hasilnya 0 diantrekan. */}
+      <Button size="sm" disabled={p.online_count === 0}
+              title={p.online_count === 0 ? "Tidak ada ONU online di port ini" : undefined}
+              onClick={() => setRebootFor(p)}>Reboot ONU</Button>
     </div>
   ) : null;
   return (

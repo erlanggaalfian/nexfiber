@@ -22,7 +22,7 @@ function Metric({ label, value, fill, note, mono = true }: { label: string; valu
       <p className="text-xxs font-semibold uppercase tracking-wider text-muted">{label}</p>
       {/* Nilai panjang (uptime "211 hari 20 jam") memakai ukuran lebih
           kecil supaya tidak membungkus kata per kata di kartu mobile. */}
-      <p className={`mt-2 font-semibold text-ink ${mono ? "font-mono-num" : ""} ${value.length > 10 ? "text-2xl leading-snug" : "text-metric"}`}>{value}</p>
+      <p className={`mt-2 font-semibold text-ink ${mono ? "font-mono-num" : ""} ${value.length > 10 ? "text-xl leading-snug" : "text-metric"}`}>{value}</p>
       {fill !== undefined && fill !== null ? (
         <Bar pct={width} tone={tone} className="mt-3 w-full" />
       ) : fill === null ? (
