@@ -10,6 +10,7 @@ import { FilterStateNote, MobileCard, TableCard, filterInput } from "../componen
 import { ModalShell } from "../components/onu/modals/ModalShell";
 import { PageTitle, fmtAgo, fmtDateTime, fmtDateTimeSec, nf } from "../components/data";
 import { Button } from "../components/ui/button";
+import { TonePill } from "../components/ui/StatusBadge";
 import { PageFooter, Pagination } from "../components/ui/Pagination";
 import { MobileFilterHead } from "../components/ui/MobileFilterHead";
 import { actionTitle } from "../lib/actionTitles";
@@ -84,15 +85,9 @@ type LogRowProps = {
 };
 
 /** Pill hasil satu sumber untuk kartu mobile, baris tabel, dan dialog
- *  detail: dialog sebelumnya teks polos sementara dua permukaan lain
- *  memakai pill yang sama persis dari dua salinan markup. */
+ *  detail: TonePill bersama, bukan salinan markup. */
 function ResultPill({ success }: { success: boolean }) {
-  return (
-    <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${success ? "border-up/20 bg-up/10 text-up" : "border-down/20 bg-down/10 text-down"}`}>
-      <span className={`size-1.5 shrink-0 rounded-full ${success ? "bg-up" : "bg-down"}`} aria-hidden />
-      {success ? "Sukses" : "Gagal"}
-    </span>
-  );
+  return <TonePill tone={success ? "up" : "down"}>{success ? "Sukses" : "Gagal"}</TonePill>;
 }
 
 /** Baris tabel + kartu mobile Logs, di-memo: tiap ketikan di kotak cari
@@ -330,7 +325,10 @@ export function Logs() {
         emptyAction={hasFilter ? (
           <Button variant="quiet" onClick={clearFilters}>Hapus filter</Button>
         ) : undefined}
-        columns={[{ label: "Waktu", className: "text-right" }, "Pengguna", "Target OLT", "Target ONU", "Kategori", "Keterangan", { label: "Hasil", className: "text-center" }]}
+        columns={[{ label: "Waktu", className: "w-[13%] text-right" }, { label: "Pengguna", className: "w-[11%]" },
+          { label: "Target OLT", className: "w-[11%]" }, { label: "Target ONU", className: "w-[15%]" },
+          { label: "Kategori", className: "w-[10%]" }, { label: "Keterangan", className: "w-[29%]" },
+          { label: "Hasil", className: "w-[11%] text-center" }]}
         card={(l: LogRow) => (
           <LogCardView key={l.id} l={l} onOpen={openDetail} />
         )}

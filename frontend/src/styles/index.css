@@ -121,7 +121,7 @@
   --shadow-overlay: 0 4px 12px rgba(15, 29, 51, 0.10);
   --shadow-modal: 0 16px 40px rgba(15, 29, 51, 0.18);
   --shadow-hover-lift: 0 8px 20px rgba(15, 29, 51, 0.12);
-  --shadow-card: 0 1px 2px rgba(15, 29, 51, 0.05), 0 4px 16px -6px rgba(15, 29, 51, 0.10);
+  --shadow-card: 0 1px 2px rgba(15, 29, 51, 0.07), 0 10px 28px -10px rgba(15, 29, 51, 0.16);
 
   --motion-micro: 100ms;
   --motion-hover: 150ms;
@@ -147,16 +147,19 @@
      bawah TIDAK menulis ulang ketiganya (menulis var(--surface) /
      var(--line-strong) / var(--muted) ke nama yang sama akan jadi
      rujukan melingkar dan membuat nilainya invalid). */
-  --bg-canvas: #f5f8fc;
+  /* Kedalaman permukaan terang (keluhan pemilik 2026-12-03: putih semua,
+     batas latar dan kartu tidak terlihat): canvas diturunkan satu langkah
+     biru-abu, subtle dan garis diperkuat supaya kartu putih terangkat
+     jelas dari latar tanpa gradien atau glass. */
+  --bg-canvas: #e8eef6;
   --bg-surface: #ffffff;
-  --bg-subtle: #edf2f9;
-  --border-subtle: #dfe8f3;
-  --border-strong: #c9d7ea; /* Belum dipetakan ke Slate (bukan di spec §3):
-     dipertahankan dari Tahap 3F (3.85:1 di putih, lolos 3:1 WCAG 1.4.11). */
+  --bg-subtle: #dde7f4;
+  --border-subtle: #c7d6ea;
+  --border-strong: #a9c0de; /* Lolos 3:1 WCAG 1.4.11 di putih dan canvas. */
   --text-primary: #0f1d33;
   --text-secondary: #33475f;
-  --text-muted: #5b6b80; /* Slate 500: 4.76:1 di surface, 4.55:1 di canvas —
-     lolos AA 4.5:1, turun tipis dari 5.19:1 token lama #5f7168 (lihat §15.8). */
+  --text-muted: #52637a; /* Digelapkan mengikuti canvas baru: tetap AA
+     4.5:1 di surface, canvas, dan subtle. */
   --brand-primary: #1d4ed8;
   --brand-hover: #1e40af;
   --brand-soft: #e3edfd;
@@ -192,9 +195,8 @@
   --rule-line: var(--border-subtle);
   --ink: var(--text-primary);
   --muted: var(--text-muted);
-  --faint: #5c6f88; /* Teks kecil: 5,14:1 di surface #ffffff, 4,83:1 di
-     canvas #f5f8fc, 4,57:1 di subtle #edf2f9. Nilai lama #8496b0 hanya
-     3,91:1 di surface dan gagal AA untuk teks kecil. */
+  --faint: #4e6076; /* Teks kecil: digelapkan mengikuti canvas baru supaya
+     tetap AA 4.5:1 di surface, canvas, dan subtle. */
   --line-strong: var(--border-strong);
   --fiber: var(--brand-primary);
   --amber: #f59e0b;
@@ -313,17 +315,15 @@
    ADA di @theme, jadi TableCard boleh memakai rounded-xl (tugas agen §3).
    Satu-satunya tempat aturan tabel ditulis. Halaman/TableCard hanya memakai
    class .tbl + modifier di bawah, tanpa mengulang border/padding per halaman.
-   - Header: fill color-mix --bg-subtle 50% + --bg-surface (terjemahan
-     "bg-muted/50" dokumen §5.3 / §3, MEMBALIKKAN fill penuh --bg-subtle
-     revisi §1 2026-11-30), label UPPERCASE 11px muted semibold,
+   - Header: fill penuh --bg-subtle, label UPPERCASE 11px muted semibold,
      tracking-wider (0.05em), satu garis bawah tegas --border-strong.
      Keputusan D2 §15.3 (2026-11-30) membalikkan sentence-case 12px yang
      dikunci 29 Nov (§15.2 #4).
    - Baris: hanya hairline antar-baris lewat sel, baris terakhir tanpa
      garis, hover tint 40% --brand-soft (spec §3.3 audit 2026-11-30,
      menggantikan 55% --bg-sunken).
-   - Sel: padding 0.625rem vertikal dan 0.875rem horizontal (py-2.5
-     px-3.5, dokumen §5.3); baris ~40px (padding 20px + teks 20px).
+   - Sel: padding 0.8125rem vertikal dan 0.875rem horizontal; baris
+     ~46px (padding 26px + teks 20px).
      MEMBALIKKAN baris 48px / padding 0.875rem 1.5rem (§15.2 #5,
      Tahap 1). Semua tabel memakai ritme yang sama; varian roomy lama
      dihapus karena tabel port Detail ONU adalah satu-satunya pemakai
@@ -356,7 +356,7 @@
   width: 100%;
   /* Token Tailwind kustom aplikasi: text-base 14px/20px (body default sejak
      Tahap 1); text-xs 12px/16px untuk header. Baris ~40px: padding vertikal
-     0.625rem + teks 20px (§15.8, membalik 48px Tahap 1). */
+     0.8125rem + teks 20px (§15.8, membalik 48px Tahap 1). */
   font-size: var(--text-base);
   line-height: var(--text-base--line-height);
 }
@@ -371,9 +371,7 @@
   text-align: left;
   vertical-align: middle;
   /* Satu-satunya garis struktural tabel: pemisah header yang jelas,
-     lebih kuat dari hairline antar-baris. Fill 50% --bg-subtle sejak
-     §15.8 (terjemahan "bg-muted/50" dokumen §5.3; MENGGANTIKAN fill
-     penuh --bg-subtle revisi §1 2026-11-30). */
+     lebih kuat dari hairline antar-baris. Fill penuh --bg-subtle. */
   background: var(--bg-subtle);
   border-bottom: 1px solid var(--border-strong);
 }
@@ -386,6 +384,11 @@
 }
 :where(.tbl) > tbody > tr:last-child > td {
   border-bottom: 0;
+}
+/* Zebra sangat tipis supaya baris panjang mudah diikuti mata di tema
+   terang; hover di bawah menimpanya. */
+:where(.tbl) > tbody > tr:nth-child(even) {
+  background: color-mix(in srgb, var(--bg-subtle) 38%, var(--bg-surface));
 }
 /* Hover baris adalah BAGIAN dari .tbl itu sendiri: semua tabel yang memakai
    .tbl otomatis mendapat hover tanpa class per halaman/per baris.

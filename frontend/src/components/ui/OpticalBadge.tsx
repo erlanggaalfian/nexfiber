@@ -43,10 +43,16 @@ export function OpticalBadge({
   status,
   withLabel = false,
   className = "",
+  title: titleProp,
 }: {
-  /** Nilai dBm; null = LOS (rx) atau tanpa bacaan (tx). */
+  /** Nilai dBm; null = LOS (rx) atau tanpa bacaan (tx/netral). */
   dbm: number | null;
-  kind?: "rx" | "tx";
+  /** "neutral" untuk nilai dBm tanpa bucket Rx ONU (Rx OLT 1310nm,
+   *  rata-rata PON): kapsul netral sama bentuknya dengan Rx ONU supaya
+   *  kolom dBm satu bahasa, tanpa mengarang ambang baru. */
+  kind?: "rx" | "tx" | "neutral";
+  /** Tooltip varian netral/tx; bawaan menyebut nilai dBm-nya. */
+  title?: string;
   /** Status ONU (statusKey). Tanpa bacaan Rx pada ONU yang mati (status
    *  selain `los`) tampil "-" polos, bukan kapsul LOS: LOS hanya untuk
    *  serat putus (keputusan pemilik 2026-12-02). */
@@ -55,13 +61,20 @@ export function OpticalBadge({
   withLabel?: boolean;
   className?: string;
 }) {
-  if (kind === "tx") {
+  if (kind === "tx" || kind === "neutral") {
+    if (dbm === null) {
+      return (
+        <span className={`font-mono-num ${className}`} title={titleProp ?? "Tanpa bacaan"}>
+          —
+        </span>
+      );
+    }
     return (
       <span
         className={`inline-flex items-center gap-1.5 rounded-full border border-line bg-subtle px-2 py-0.5 font-mono-num text-xs font-medium text-ink ${className}`}
-        title={dbm === null ? "Tx: tanpa bacaan" : `Tx ${fmt1(dbm)} dBm`}
+        title={titleProp ?? `${fmt1(dbm)} dBm`}
       >
-        {dbm === null ? "—" : fmt1(dbm)}
+        {fmt1(dbm)}
       </span>
     );
   }

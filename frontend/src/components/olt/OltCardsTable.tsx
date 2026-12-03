@@ -4,6 +4,7 @@ import { Bar } from "../data";
 import { TabHead } from "./TabHead";
 import type { OltCard } from "../../lib/api";
 import { pct } from "./oltFormat";
+import { TonePill } from "../ui/StatusBadge";
 
 /** Label fungsi kartu dari tipe perangkat (prototipe putaran 12): tipe
  *  ZTE yang dikenal dipetakan, sisanya ditebak dari kata kunci nama tipe
@@ -25,43 +26,15 @@ const isInservice = (c: OltCard) => {
   return s.includes("inservice") || s.includes("in service") || s === "online" || s === "normal";
 };
 
-/** Status kartu sebagai pill Indonesia seragam (pola chip tautan uplink):
- *  nilai mentah perangkat seperti "inservice" tidak tampil apa adanya. */
+/** Status kartu sebagai TonePill bersama: nilai mentah perangkat
+ *  seperti "inservice" tidak tampil apa adanya. */
 function StatusCell({ c }: { c: OltCard }) {
-  const pill = "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium";
-  if (isInservice(c)) {
-    return (
-      <span className={`${pill} border-up/20 bg-up/10 text-up`}>
-        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-up" />
-        Aktif
-      </span>
-    );
-  }
-  if (isStandby(c)) {
-    return (
-      <span className={`${pill} border-subtle bg-subtle text-muted`}>
-        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-idle" />
-        Cadangan
-      </span>
-    );
-  }
-  if (isOffline(c)) {
-    return (
-      <span className={`${pill} border-down/20 bg-down/10 text-down`}>
-        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-down" />
-        Offline
-      </span>
-    );
-  }
+  if (isInservice(c)) return <TonePill tone="up">Aktif</TonePill>;
+  if (isStandby(c)) return <TonePill tone="idle">Cadangan</TonePill>;
+  if (isOffline(c)) return <TonePill tone="down">Offline</TonePill>;
   // Status kosong atau kosakata perangkat yang belum dikenal: jujur
-  // "Belum diketahui" seperti status port PON, nilai mentahnya tetap
-  // bisa dilihat lewat tooltip untuk penelusuran.
-  return (
-    <span className={`${pill} border-subtle bg-subtle text-muted`} title={c.status ?? undefined}>
-      <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-idle" />
-      Belum diketahui
-    </span>
-  );
+  // "Belum diketahui", nilai mentahnya tetap di tooltip.
+  return <TonePill tone="idle" title={c.status ?? undefined}>Belum diketahui</TonePill>;
 }
 
 /** Sel persen kartu dengan bar mini sewarna kartu metrik Monitoring

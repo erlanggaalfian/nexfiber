@@ -108,7 +108,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
            tabel tidak renggang di tengah. */
         columns={[
           { label: "Pelanggan", className: "w-[44%]" }, { label: "PON", className: "w-[14%]" },
-          { label: "Status", className: "w-[24%]" }, { label: "Rx", className: "w-[18%] text-right" },
+          { label: "Status", className: "w-[24%] text-center" }, { label: "Rx", className: "w-[18%] text-right" },
         ]}
         card={(o) => <DaftarOnuCard key={o.id} o={o} />}
         empty={term.trim() !== "" ? "Tidak ada ONU yang cocok dengan pencarian." : "Belum ada ONU terdaftar di OLT ini."}
@@ -134,7 +134,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
               <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>
             </td>
             <td className="font-mono-num">{ponLabel(o.slot, o.port, o.onu_index)}</td>
-            <td><StatusBadge status={o.status} reason={o.last_down_reason} withLabel /></td>
+            <td className="text-center"><StatusBadge status={o.status} reason={o.last_down_reason} withLabel /></td>
             <td className="text-right"><OpticalBadge dbm={o.rx_power_dbm} status={o.status} /></td>
           </tr>
         )}

@@ -473,7 +473,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
             </td>
             <td>{typeLabel(v.type)}</td>
             <td>{tagLabel(v.tag_action)}</td>
-            <td className="font-mono-num text-xs">
+            <td className="font-mono-num">
               {uplinkEntries(v).length === 0 ? "—" : (
                 <span className="flex flex-wrap gap-x-2.5 gap-y-1">
                   {uplinkEntries(v).map(([p, m]) => (

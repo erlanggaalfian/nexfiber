@@ -1,8 +1,9 @@
 /** Dashboard: ringkasan agregat semua OLT (tanpa pemilih OLT, detail per
  *  OLT ada di halaman Detail OLT). Tata letak mengikuti prototipe:
- *  banner LOS ramping, 4 kartu KPI (Total ONU, Online, LOS, Tidak online),
- *  grid dua kolom berisi Perlu perhatian + Distribusi sinyal Rx di kiri
- *  dan Daftar OLT + Ringkasan jaringan di kanan, lalu Aktivitas terbaru.
+ *  banner LOS ramping, Distribusi sinyal Rx selebar penuh, 4 kartu KPI
+ *  (Total ONU, Online, LOS, Tidak online), grid dua kolom berisi Perlu
+ *  perhatian di kiri dan Daftar OLT + Ringkasan jaringan di kanan,
+ *  lalu Aktivitas terbaru.
  *  Semua angka berasal dari satu query /api/dashboard yang sama seperti
  *  sebelumnya; tidak ada data atau perilaku yang berubah, hanya
  *  presentasinya disusun ulang. Jarak antar kartu KPI 16px (gap-4),
@@ -582,12 +583,21 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
   );
 }
 
-/** Skeleton berbentuk Dashboard baru (KPI, grid dua kolom, aktivitas),
+/** Skeleton berbentuk Dashboard (distribusi sinyal, KPI, grid dua kolom, aktivitas),
  *  bg-sunken, tanpa shimmer/animasi looping. */
 function DashboardSkeleton() {
   return (
     <div className="flex flex-col gap-5" aria-busy>
       <p className="text-muted">Menarik data dari OLT…</p>
+      <div className="rounded-xl border border-line/60 bg-surface p-5 sm:p-6" aria-hidden>
+        <div className="h-5 w-44 bg-sunken" />
+        <div className="mt-4 h-[26px] rounded-md bg-sunken" />
+        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+          {Array.from({ length: 5 }, (_, i) => (
+            <div key={i} className={`h-14 rounded-xl bg-sunken ${i === 4 ? "max-sm:col-span-2" : ""}`} />
+          ))}
+        </div>
+      </div>
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {Array.from({ length: 4 }, (_, i) => (
           <div key={i} className="rounded-xl border border-line/60 bg-surface p-5">
@@ -604,15 +614,6 @@ function DashboardSkeleton() {
             {Array.from({ length: 3 }, (_, i) => (
               <div key={i} className="mt-3 h-10 bg-sunken" />
             ))}
-          </div>
-          <div className="rounded-xl border border-line/60 bg-surface p-5 sm:p-6" aria-hidden>
-            <div className="h-5 w-44 bg-sunken" />
-            <div className="mt-4 h-[26px] rounded-md bg-sunken" />
-            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-              {Array.from({ length: 5 }, (_, i) => (
-                <div key={i} className={`h-14 rounded-xl bg-sunken ${i === 4 ? "max-sm:col-span-2" : ""}`} />
-              ))}
-            </div>
           </div>
         </div>
         <div className="flex flex-col gap-5">
@@ -702,11 +703,11 @@ export function Dashboard() {
               <p className="text-xs text-muted">{oltsGagal.map((o) => o.name).join(" · ")}</p>
             </div>
           )}
+          <SignalCard d={q.data} changed={changed} hovered={signalHover} onHover={setSignalHover} />
           <KpiGrid d={q.data} changed={changed} />
           <div className="grid items-start gap-5 lg:grid-cols-3">
             <div className="flex flex-col gap-5 lg:col-span-2">
               <AttentionCard d={q.data} />
-              <SignalCard d={q.data} changed={changed} hovered={signalHover} onHover={setSignalHover} />
             </div>
             <div className="flex flex-col gap-5">
               <OltList olts={q.data.olts} isManager={isManager} />

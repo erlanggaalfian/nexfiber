@@ -10,6 +10,7 @@ import { PageTitle, ROLE_LABEL, fmtDateTime } from "../../components/data";
 import { Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { ConfirmShell, DrawerShell, ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
+import { TonePill } from "../../components/ui/StatusBadge";
 import { api, qs, type Olt, type Role } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { shouldAutoFocus } from "../../lib/desktopFocus";
@@ -310,13 +311,13 @@ export function UserManagement() {
           ? <Button size="sm" onClick={() => { setQ(""); setRole(""); }}>Hapus filter</Button>
           : addButton}
         columns={[
-          { label: "Nama pengguna", className: "w-[10%]" }, { label: "Nama", className: "w-[8%]" },
-          { label: "Peran", className: "w-[9%]" }, { label: "Admin induk", className: "w-[8%]" },
-          { label: "OLT", className: "w-[5%] text-right" }, { label: "Aktif", className: "w-[7%] text-center" },
+          { label: "Nama pengguna", className: "w-[13%]" }, { label: "Nama", className: "w-[14%]" },
+          { label: "Peran", className: "w-[9%]" }, { label: "Admin induk", className: "w-[10%]" },
+          { label: "OLT", className: "w-[5%] text-right" }, { label: "Aktif", className: "w-[8%] text-center" },
           // Dua kolom tanggal dilebarkan dari kolom nama: pada lebar lama
           // "08.35" dan "24/10/26" nyaris menyatu dan terbaca satu rentang.
-          { label: "Login terakhir", className: "w-[11%] text-right" }, { label: "Dibuat", className: "w-[12%] text-right" },
-          { label: "Aksi", className: "w-[30%] text-right" },
+          { label: "Login terakhir", className: "w-[11%] text-right" }, { label: "Dibuat", className: "w-[11%] text-right" },
+          { label: "Aksi", className: "w-[19%] text-right" },
         ]}
         card={(u) => (
           <MobileCard key={u.id}>
@@ -357,10 +358,7 @@ export function UserManagement() {
             <td className="font-mono-num break-all">{u.admin_username ?? "—"}</td>
             <td className="font-mono-num text-right">{u.role === "user" ? "—" : u.olt_count}</td>
             <td className="text-center">
-              <span className="inline-flex items-center gap-1.5">
-                <span className={`size-1.5 shrink-0 rounded-full ${u.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
-                {u.is_active ? "Aktif" : "Nonaktif"}
-              </span>
+              <TonePill tone={u.is_active ? "up" : "idle"}>{u.is_active ? "Aktif" : "Nonaktif"}</TonePill>
             </td>
             <td className="font-mono-num whitespace-nowrap text-right">{fmtDateTime(u.last_login_at)}</td>
             <td className="font-mono-num whitespace-nowrap text-right">{fmtDateTime(u.created_at)}</td>

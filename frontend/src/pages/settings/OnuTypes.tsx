@@ -10,6 +10,7 @@ import { cliTokenName } from "../../lib/formSchemas";
 import { CheckField, Confirm, Drawer, Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { PageTitle } from "../../components/data";
 import { Button } from "../../components/ui/button";
+import { TonePill } from "../../components/ui/StatusBadge";
 import { api, qs, type OnuType } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { shouldAutoFocus } from "../../lib/desktopFocus";
@@ -215,7 +216,7 @@ export function OnuTypes() {
         row={(t: OnuType) => (
           <tr key={t.id}>
             <td>{label(PON_TYPES, t.pon_type)}</td>
-            <td className="font-semibold break-all">{t.name}</td>
+            <td className="font-mono-num font-medium break-all">{t.name}</td>
             <td className="font-mono-num text-right">{t.onu_count}</td>
             <td className="font-mono-num text-right">{t.eth_ports}</td>
             <td className="font-mono-num text-right">{t.wifi_ssids}</td>
@@ -227,10 +228,7 @@ export function OnuTypes() {
             </td>
             <td>{label(CAPABILITIES, t.capability)}</td>
             <td className="text-center">
-              <span className="inline-flex items-center gap-1.5">
-                <span className={`size-1.5 shrink-0 rounded-full ${t.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
-                {t.is_active ? "Aktif" : "Nonaktif"}
-              </span>
+              <TonePill tone={t.is_active ? "up" : "idle"}>{t.is_active ? "Aktif" : "Nonaktif"}</TonePill>
             </td>
             <td className="text-right">
               {canWrite ? (

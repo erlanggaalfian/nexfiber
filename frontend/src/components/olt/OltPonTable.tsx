@@ -4,6 +4,7 @@ import { useState } from "react";
 import { api, type PonPort, type Zone } from "../../lib/api";
 import { Confirm, Drawer, Field, MobileCard, TableCard, UsageBar, input } from "../crud";
 import { StatusBadge, fmt1, fmtAgo, fmtDateTime, ponLabel } from "../data";
+import { OpticalBadge } from "../ui/OpticalBadge";
 import { TabHead } from "./TabHead";
 import { Button } from "../ui/button";
 import { useToast } from "../ui/Toast";
@@ -125,8 +126,8 @@ export function OltPonTable({ ports, oltId, isManager }: {
                 <span className="block font-mono-num">{p.online_count} online</span>
                 <UsageBar used={p.onu_count} capacity={p.capacity} active={p.online_count} />
               </td>
-              <td className="text-right font-mono-num">{p.avg_rx_dbm === null ? "—" : `${fmt1(p.avg_rx_dbm)} dBm`}</td>
-              {hasTx && <td className="text-right font-mono-num">{p.tx_power_dbm === null ? "—" : `${fmt1(p.tx_power_dbm)} dBm`}</td>}
+              <td className="text-right"><OpticalBadge kind="neutral" title={p.avg_rx_dbm === null ? "Rata-rata sinyal: tanpa bacaan" : `Rata-rata sinyal ${fmt1(p.avg_rx_dbm)} dBm`} dbm={p.avg_rx_dbm} /></td>
+              {hasTx && <td className="text-right"><OpticalBadge kind="tx" dbm={p.tx_power_dbm} /></td>}
               {hasTemp && <td className="text-right font-mono-num">{p.temperature_c === null ? "—" : `${p.temperature_c.toFixed(0)}°C`}</td>}
               <td className="text-right">
                 <span className="block font-mono-num whitespace-nowrap">{fmtDateTime(p.last_sync_at)}</span>

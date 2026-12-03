@@ -14,6 +14,7 @@ import { cliTokenName } from "../../lib/formSchemas";
 import { Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { PageTitle, profileMbps, profileMbpsTable } from "../../components/data";
 import { Button } from "../../components/ui/button";
+import { TonePill } from "../../components/ui/StatusBadge";
 import { PageFooter, Pagination } from "../../components/ui/Pagination";
 import { PillTabs } from "../../components/ui/PillTabs";
 import { api, qs, type Olt, type SpeedProfileRow, type Vlan } from "../../lib/api";
@@ -314,10 +315,7 @@ export function SpeedProfile() {
             <td className="font-mono-num text-right">{p.vlan_id ?? "—"}</td>
             <td className="font-mono-num text-right">{p.onu_count}</td>
             <td className="text-center">
-              <span className="inline-flex items-center gap-1.5">
-                <span className={`size-1.5 shrink-0 rounded-full ${p.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
-                {p.is_active ? "Aktif" : "Nonaktif"}
-              </span>
+              <TonePill tone={p.is_active ? "up" : "idle"}>{p.is_active ? "Aktif" : "Nonaktif"}</TonePill>
             </td>
             <td className="text-right">
               {canWrite ? (

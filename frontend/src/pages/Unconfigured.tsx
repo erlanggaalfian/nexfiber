@@ -240,10 +240,11 @@ export function Unconfigured() {
         emptyAction={filteredEmpty ? resetFilter : scanButton}
         /* "Tipe deteksi" dilebur ke kolom Nomor seri (Tahap 3): SN di atas,
            tipe di bawah dalam sel yang sama. */
-        columns={["OLT", "PON", "Nomor seri",
-          { label: "Pertama terlihat", className: "text-right" },
-          { label: "Terakhir terlihat", className: "text-right" },
-          { label: "Aksi", className: "text-right" }]}
+        columns={[{ label: "OLT", className: "w-[14%]" }, { label: "PON", className: "w-[12%]" },
+          { label: "Nomor seri", className: "w-[30%]" },
+          { label: "Pertama terlihat", className: "w-[15%] text-right" },
+          { label: "Terakhir terlihat", className: "w-[15%] text-right" },
+          { label: "Aksi", className: "w-[14%] text-right" }]}
         card={(p: PendingOnu) => (
           <UnconfiguredCard key={p.id} p={p} onAuthorize={goAuthorize} />
         )}

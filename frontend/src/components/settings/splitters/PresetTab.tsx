@@ -76,8 +76,8 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
           : emptyAction}
         columns={[
           { label: "Nama", className: "w-[18%]" }, { label: "Tipe ONU", className: "w-[16%]" },
-          { label: "VLAN", className: "w-[8%] text-right" }, { label: "Download", className: "w-[17%]" },
-          { label: "Upload", className: "w-[17%]" }, { label: "Mode", className: "hidden w-[12%] lg:table-cell" },
+          { label: "VLAN", className: "w-[8%] text-right" }, { label: "Unduh", className: "w-[17%]" },
+          { label: "Unggah", className: "w-[17%]" }, { label: "Mode", className: "hidden w-[12%] lg:table-cell" },
           { label: "Aksi", className: "w-[12%] text-right" },
         ]}
         card={(p) => (
@@ -110,7 +110,7 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
                 <span className="block font-mono-num text-xs text-muted">dipakai {p.onu_count} ONU</span>
               )}
             </td>
-            <td className="break-all">{typeName(p)}</td>
+            <td className="font-mono-num break-all">{typeName(p)}</td>
             <td className="font-mono-num text-right">{p.vlan ?? "—"}</td>
             <td className="break-words">{profileText(p.download_profile, "download")}</td>
             <td className="break-words">{profileText(p.upload_profile, "upload")}</td>

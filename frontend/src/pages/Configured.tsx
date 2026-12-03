@@ -169,11 +169,11 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
             </div>
             <div>
               <dt className={metaLabel}>Rx OLT</dt>
-              <dd className={metaMono}>{o.olt_rx_power_dbm === null ? "—" : fmt1(Number(o.olt_rx_power_dbm))}</dd>
+              <dd><OpticalBadge kind="neutral" title={o.olt_rx_power_dbm === null ? "Rx OLT: tanpa bacaan" : `Rx OLT ${fmt1(Number(o.olt_rx_power_dbm))} dBm`} dbm={o.olt_rx_power_dbm === null ? null : Number(o.olt_rx_power_dbm)} /></dd>
             </div>
             <div>
               <dt className={metaLabel}>Splitter</dt>
-              <dd className={metaMono}>{o.splitter_name ?? <span className="italic text-faint">None</span>}</dd>
+              <dd className={metaMono}>{o.splitter_name ?? <span>None</span>}</dd>
             </div>
             <div>
               <dt className={metaLabel}>Zona</dt>
@@ -257,7 +257,7 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
       <td className="text-right font-mono-num">{o.vlan_number ?? "—"}</td>
       <td className="hidden text-left lg:table-cell">
         <span className="block break-words" title={o.splitter_name ?? undefined}>
-          {o.splitter_name ?? <span className="italic text-faint">None</span>}
+          {o.splitter_name ?? <span>None</span>}
         </span>
       </td>
       <td className="hidden text-left lg:table-cell">
@@ -265,14 +265,15 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
           {o.zone_name ?? "—"}
         </span>
       </td>
-      {/* Rx ONU: nilai terukur lewat OpticalBadge (satu definisi bucket
-          RX_BUCKETS); nilai null tampil strip seperti prototipe, status
-          LOS terbaca dari kolom Status. Rx OLT angka polos, null strip. */}
+      {/* Rx ONU lewat OpticalBadge bucket (satu definisi RX_BUCKETS);
+          Rx OLT kapsul netral bentuk sama tanpa bucket (ambang bucket
+          adalah ambang 1490nm, bukan 1310nm). Null tampil strip. */}
       <td className="text-right font-mono-num">
         <RxValue o={o} />
       </td>
-      <td className="font-mono-num hidden text-right lg:table-cell">
-        {o.olt_rx_power_dbm === null ? "—" : fmt1(Number(o.olt_rx_power_dbm))}
+      <td className="hidden text-right lg:table-cell">
+        <OpticalBadge kind="neutral" title={o.olt_rx_power_dbm === null ? "Rx OLT: tanpa bacaan" : `Rx OLT ${fmt1(Number(o.olt_rx_power_dbm))} dBm`}
+          dbm={o.olt_rx_power_dbm === null ? null : Number(o.olt_rx_power_dbm)} />
       </td>
     </tr>
   );

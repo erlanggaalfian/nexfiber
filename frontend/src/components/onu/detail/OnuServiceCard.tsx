@@ -173,11 +173,11 @@ export function OnuSpeedProfileCard(
           <table className="tbl tbl--fixed">
             <thead>
               <tr>
-                <th className="w-[18%] text-left align-middle">Layanan</th>
-                <th className="w-[14%] text-left align-middle">VLAN</th>
-                <th className="w-[27%] text-left align-middle">Download</th>
-                <th className="w-[27%] text-left align-middle">Upload</th>
-                <th className="w-[14%] text-center align-middle">Aksi</th>
+                <th scope="col" className="w-[18%]">Layanan</th>
+                <th scope="col" className="w-[14%]">VLAN</th>
+                <th scope="col" className="w-[27%]">Unduh</th>
+                <th scope="col" className="w-[27%]">Unggah</th>
+                <th scope="col" className="w-[14%] text-right">Aksi</th>
               </tr>
             </thead>
             <tbody>
@@ -196,7 +196,7 @@ export function OnuSpeedProfileCard(
                   {d.upload_profile_kbps && !profileSpeedRedundant(upName, d.upload_profile_kbps) ? <span className="ml-2 text-xs text-muted">· {profileMbps(d.upload_profile_kbps)}</span> : null}
                   {upDev !== upName && <span className="ml-2 text-xs text-faint">({upDev})</span>}
                 </td>
-                <td className="text-center align-middle">
+                <td className="text-right">
                   <ConfigureLink label="Konfigurasi profil kecepatan"
                                  onClick={() => onAction({ kind: "speed-profile" })} />
                 </td>
@@ -206,13 +206,13 @@ export function OnuSpeedProfileCard(
         </div>
         <div className="grid min-w-0 grid-cols-2 gap-x-3 rounded-lg bg-sunken/20 px-3 py-2 md:hidden">
           <div className="min-w-0">
-            <p className="text-xs text-muted">Download</p>
+            <p className="text-xs text-muted">Unduh</p>
             <p className="truncate font-mono-num font-medium text-ink">{dnName}</p>
             {d.download_profile_kbps && !profileSpeedRedundant(dnName, d.download_profile_kbps) ? <p className="truncate font-mono-num text-xs text-muted">{profileMbps(d.download_profile_kbps)}</p> : null}
             {dnDev !== dnName && <p className="truncate font-mono-num text-xs text-faint">({dnDev})</p>}
           </div>
           <div className="min-w-0 border-l pl-3">
-            <p className="text-xs text-muted">Upload</p>
+            <p className="text-xs text-muted">Unggah</p>
             <p className="truncate font-mono-num font-medium text-ink">{upName}</p>
             {d.upload_profile_kbps && !profileSpeedRedundant(upName, d.upload_profile_kbps) ? <p className="truncate font-mono-num text-xs text-muted">{profileMbps(d.upload_profile_kbps)}</p> : null}
             {upDev !== upName && <p className="truncate font-mono-num text-xs text-faint">({upDev})</p>}

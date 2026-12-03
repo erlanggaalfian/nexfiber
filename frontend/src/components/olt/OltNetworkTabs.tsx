@@ -126,7 +126,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
           <>
             <div className="hidden overflow-x-auto md:block">
               <table className="tbl tbl--fixed">
-                <thead><tr><th className="w-[16%]">Nama</th><th className="w-[17%]">Rentang</th><th className="w-[8%]">Jenis</th><th className="w-[10%] text-right">Terpakai</th><th className="w-[6%] text-right">Bebas</th><th className="w-[15%]">IP bebas berikutnya</th><th className="w-[16%]">Catatan</th><th className="w-[12%] text-right">Aksi</th></tr></thead>
+                <thead><tr><th scope="col" className="w-[16%]">Nama</th><th scope="col" className="w-[17%]">Rentang</th><th scope="col" className="w-[8%]">Jenis</th><th scope="col" className="w-[10%] text-right">Terpakai</th><th scope="col" className="w-[6%] text-right">Bebas</th><th scope="col" className="w-[15%]">IP bebas berikutnya</th><th scope="col" className="w-[16%]">Catatan</th><th scope="col" className="w-[12%] text-right">Aksi</th></tr></thead>
                 <tbody>
                   {q.data.map((p) => (
                     <tr key={p.id}>
@@ -137,10 +137,10 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
                       <td className="text-right font-mono-num">{nf.format(p.free_addresses)}</td>
                       <td className="font-mono-num">{p.next_free_ip ?? "—"}</td>
                       <td className="max-w-40 truncate" title={p.note ?? undefined}>{p.note ?? "—"}</td>
-                      <td><div className="flex justify-end gap-2">
+                      <td className="text-right"><span className="inline-flex gap-2">
                         <Button size="sm" variant="quiet" onClick={() => open(p)}>Ubah</Button>
                         <Button size="sm" variant="dangerQuiet" onClick={() => setDel(p)}>Hapus</Button>
-                      </div></td>
+                      </span></td>
                     </tr>
                   ))}
                 </tbody>
@@ -230,7 +230,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
           <>
             <div className="hidden overflow-x-auto md:block">
               <table className="tbl tbl--fixed">
-                <thead><tr><th className="w-[24%]">Nama</th><th className="w-[20%]">Jaringan</th><th className="w-[20%]">Untuk</th><th className="w-[20%]">Catatan</th><th className="w-[16%] text-right">Aksi</th></tr></thead>
+                <thead><tr><th scope="col" className="w-[24%]">Nama</th><th scope="col" className="w-[20%]">Jaringan</th><th scope="col" className="w-[20%]">Untuk</th><th scope="col" className="w-[20%]">Catatan</th><th scope="col" className="w-[16%] text-right">Aksi</th></tr></thead>
                 <tbody>
                   {q.data.map((a) => (
                     <tr key={a.id}>
@@ -238,10 +238,10 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
                       <td className="font-mono-num">{a.cidr}</td>
                       <td>{a.purpose === "wan" ? "Akses remote WAN" : "Manajemen"}</td>
                       <td className="max-w-40 truncate" title={a.note ?? undefined}>{a.note ?? "—"}</td>
-                      <td><div className="flex justify-end gap-2">
+                      <td className="text-right"><span className="inline-flex gap-2">
                         <Button size="sm" variant="quiet" onClick={() => open(a)}>Ubah</Button>
                         <Button size="sm" variant="dangerQuiet" onClick={() => setDel(a)}>Hapus</Button>
-                      </div></td>
+                      </span></td>
                     </tr>
                   ))}
                 </tbody>
@@ -337,7 +337,7 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
           <>
             <div className="hidden overflow-x-auto md:block">
               <table className="tbl tbl--fixed">
-                <thead><tr><th className="w-[28%]">Nama</th><th className="w-[34%]">Server SIP</th><th className="w-[20%]">Codec</th><th className="w-[18%] text-right">Aksi</th></tr></thead>
+                <thead><tr><th scope="col" className="w-[28%]">Nama</th><th scope="col" className="w-[34%]">Server SIP</th><th scope="col" className="w-[20%]">Codec</th><th scope="col" className="w-[18%] text-right">Aksi</th></tr></thead>
                 <tbody>
                   {q.data.map((v) => (
                     <tr key={v.id}>
@@ -346,10 +346,10 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
                       )}</td>
                       <td className="font-mono-num">{v.sip_server}:{v.sip_port}</td>
                       <td>{v.codecs.join(", ")}</td>
-                      <td><div className="flex justify-end gap-2">
+                      <td className="text-right"><span className="inline-flex gap-2">
                         <Button size="sm" variant="quiet" onClick={() => open(v)}>Ubah</Button>
                         <Button size="sm" variant="dangerQuiet" onClick={() => setDel(v)}>Hapus</Button>
-                      </div></td>
+                      </span></td>
                     </tr>
                   ))}
                 </tbody>

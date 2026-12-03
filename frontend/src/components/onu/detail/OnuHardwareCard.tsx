@@ -26,17 +26,13 @@ import { OnuRearPanel } from "../OnuRearPanel";
 import type { OnuModalState } from "../modals/OnuActionModals";
 import type { OnuType } from "../../../lib/api";
 import { ConfigureLink, DRow, oltUnreachable, Section } from "./shared";
+import { TonePill } from "../../ui/StatusBadge";
 import type { DetailWithVlans } from "./shared";
 
-/** Pill status port: Aktif hijau, Nonaktif netral, belum dibaca "—". */
+/** Pill status port: TonePill bersama; belum dibaca tampil strip polos. */
 function PortStatus({ enabled }: { enabled: boolean | null }) {
-  if (enabled === null) return <span className="text-faint">—</span>;
-  return (
-    <span className={`inline-flex items-center rounded-sm border px-2 py-0.5 text-xs font-medium ${
-      enabled ? "border-up/40 text-up" : "border-line text-muted"}`}>
-      {enabled ? "Aktif" : "Nonaktif"}
-    </span>
-  );
+  if (enabled === null) return <>—</>;
+  return <TonePill tone={enabled ? "up" : "idle"}>{enabled ? "Aktif" : "Nonaktif"}</TonePill>;
 }
 
 /** Label mode port Ethernet dari peta bersama data.tsx (tabel desktop
@@ -85,11 +81,11 @@ export function OnuHardwareCard(
               <table className="tbl tbl--fixed">
                 <thead>
                   <tr>
-                    <th className="w-[24%]">Port</th>
-                    <th className="w-[22%]">Status admin</th>
-                    <th className="w-[20%]">Mode</th>
-                    <th className="w-[20%]">DHCP</th>
-                    <th className="w-[14%] text-right">Aksi</th>
+                    <th scope="col" className="w-[24%]">Port</th>
+                    <th scope="col" className="w-[22%]">Status admin</th>
+                    <th scope="col" className="w-[20%]">Mode</th>
+                    <th scope="col" className="w-[20%]">DHCP</th>
+                    <th scope="col" className="w-[14%] text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -159,11 +155,11 @@ export function OnuHardwareCard(
               <table className="tbl tbl--fixed">
                 <thead>
                   <tr>
-                    <th className="w-[24%]">Port</th>
-                    <th className="w-[22%]">Status admin</th>
-                    <th className="w-[20%]">Mode</th>
-                    <th className="w-[20%]">SSID</th>
-                    <th className="w-[14%] text-right">Aksi</th>
+                    <th scope="col" className="w-[24%]">Port</th>
+                    <th scope="col" className="w-[22%]">Status admin</th>
+                    <th scope="col" className="w-[20%]">Mode</th>
+                    <th scope="col" className="w-[20%]">SSID</th>
+                    <th scope="col" className="w-[14%] text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody>

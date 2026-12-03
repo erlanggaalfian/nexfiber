@@ -31,6 +31,24 @@ const PILL: Record<string, string> = {
   "text-offline": "border-line bg-subtle text-offline",
 };
 
+/** Kapsul nada bersama untuk status non-enum (kartu OLT, tautan uplink,
+ *  hasil log, port ONU, aktif/nonaktif settings): satu bentuk kapsul
+ *  StatusBadge, nada dari peta PILL yang sama. */
+export function TonePill({ tone, title, className = "", children }: {
+  tone: "up" | "down" | "warn" | "idle";
+  title?: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const pill = PILL[`text-${tone}`] ?? PILL["text-idle"];
+  return (
+    <span title={title} className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${pill} ${className}`}>
+      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
+      {children}
+    </span>
+  );
+}
+
 export function StatusBadge({
   status,
   reason,

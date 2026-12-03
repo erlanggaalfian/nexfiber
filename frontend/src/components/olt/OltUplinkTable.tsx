@@ -1,6 +1,7 @@
 import { PlugsConnected } from "@phosphor-icons/react";
 import { MobileCard, TableCard } from "../crud";
 import { Button } from "../ui/button";
+import { TonePill } from "../ui/StatusBadge";
 import type { OltInterface } from "../../lib/api";
 
 /** Bentuk query yang dipakai TableCard (dipakai ulang dari hasil useQuery). */
@@ -13,19 +14,9 @@ export type UplinkQuery = {
  *  Aktif, "down" Tidak aktif, nilai lain/kosong Belum diketahui. Token
  *  perangkat di luar up/down tidak boleh tampil sebagai port mati. */
 function LinkChip({ link }: { link: string | null }) {
-  const state = link === "up" ? "up" : link === "down" ? "down" : "unknown";
-  const cls = state === "up"
-    ? "border-up/20 bg-up/10 text-up"
-    : state === "down"
-      ? "border-down/20 bg-down/10 text-down"
-      : "border-subtle bg-sunken text-muted";
-  const dot = state === "up" ? "bg-up" : state === "down" ? "bg-down" : "bg-faint";
-  return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${cls}`}>
-      <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${dot}`} />
-      {state === "up" ? "Aktif" : state === "down" ? "Tidak aktif" : "Belum diketahui"}
-    </span>
-  );
+  if (link === "up") return <TonePill tone="up">Aktif</TonePill>;
+  if (link === "down") return <TonePill tone="down">Tidak aktif</TonePill>;
+  return <TonePill tone="idle">Belum diketahui</TonePill>;
 }
 
 /** Label Indonesia nilai mentah perangkat (media/admin/duplex/nego):
@@ -43,6 +34,13 @@ const duplexLabel = (v: string | null) =>
   v === null ? "—" : v.toLowerCase().includes("full") ? "dupleks penuh" : v.toLowerCase().includes("half") ? "dupleks setengah" : v.toLowerCase().includes("auto") ? "dupleks otomatis" : v;
 const negoLabel = (v: string | null) =>
   v === null ? "—" : v.toLowerCase().includes("enable") ? "Aktif" : v.toLowerCase().includes("disable") ? "Nonaktif" : v;
+/** Negosiasi otomatis sebagai kapsul yang sama bahasanya dengan Link. */
+function NegoCell({ v }: { v: string | null }) {
+  const label = negoLabel(v);
+  if (label === "Aktif") return <TonePill tone="up">Aktif</TonePill>;
+  if (label === "Nonaktif") return <TonePill tone="idle">Nonaktif</TonePill>;
+  return <>{label}</>;
+}
 const modeLabel = (v: string | null) => {
   if (v === null) return "—";
   const s = v.toLowerCase();
@@ -124,7 +122,7 @@ export function OltUplinkTable({ query, onEdit }: {
             )}
           </td>
           <td className="font-mono-num text-right">{p.mtu ?? "—"}</td>
-          <td>{negoLabel(p.auto_nego)}</td>
+          <td><NegoCell v={p.auto_nego} /></td>
           {/* Kecepatan + duplex berpasangan: kecepatan mono di atas,
               duplex muted di bawah. */}
           <td className="text-right">

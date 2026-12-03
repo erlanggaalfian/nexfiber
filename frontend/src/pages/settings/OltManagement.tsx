@@ -317,9 +317,20 @@ export function OltManagement() {
   });
   const recheckLabel = (o: OltRow) =>
     recheckTarget === o.id && recheck.isPending ? "Mengecek…" : "Cek koneksi";
-  const columns = ["Nama OLT", { label: "Alamat IP", className: "text-right" }, "Tipe",
-    ...(isSuper ? ["Pemilik"] : []),
-    { label: "Status koneksi", className: "text-center" }, { label: "ONU online", className: "text-right" }, { label: "Suhu", className: "text-right" }, { label: "Sinkron terakhir", className: "text-right" }, { label: "Aksi", className: "text-right" }];
+  // Lebar persen total 100 seperti tabel lain (audit 2026-12-03): layout
+  // auto membuat kolom renggang mengikuti isi terpanjang. Pemilik hanya
+  // untuk superadmin, jadi lebar Nama OLT menyesuaikan.
+  const columns = [
+    { label: "Nama OLT", className: isSuper ? "w-[13%]" : "w-[16%]" },
+    { label: "Alamat IP", className: "w-[13%] text-right" },
+    { label: "Tipe", className: "w-[10%]" },
+    ...(isSuper ? [{ label: "Pemilik", className: "w-[11%]" }] : []),
+    { label: "Status koneksi", className: "w-[13%] text-center" },
+    { label: "ONU online", className: "w-[14%] text-right" },
+    { label: "Suhu", className: "w-[7%] text-right" },
+    { label: "Sinkron terakhir", className: "w-[12%] text-right" },
+    { label: "Aksi", className: isSuper ? "w-[7%] text-right" : "w-[15%] text-right" },
+  ];
   const connected = (olts.data ?? []).filter((o) => o.status === "online").length;
 
   // Peran User tidak punya halaman ini (PRD 3.7); backend juga menolak 403.

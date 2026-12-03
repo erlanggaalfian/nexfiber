@@ -147,8 +147,8 @@ export function OltSyncProgressRow({ oltId, colSpan }: { oltId: number; colSpan:
   if (q.unavailable || !q.data) return null;
   if (q.data.state === "success") return null;
   return (
-    <tr className="border-b last:border-0">
-      <td className="px-6 pb-2 align-top" colSpan={colSpan}>
+    <tr>
+      <td className="px-3.5 pb-2 align-top" colSpan={colSpan}>
         <OltSyncProgress oltId={oltId} />
       </td>
     </tr>
