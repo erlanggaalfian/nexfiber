@@ -105,10 +105,14 @@ def _migrate(url: str) -> bool:
     env = dict(os.environ)
     env["DATABASE_URL"] = url
     env.pop("NEXFIBER_CONFIG", None)
-    proc = subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"],
-        env=env, capture_output=True, text=True, timeout=300,
-    )
+    # alembic tidak punya __main__; pakai skrip konsol di samping interpreter.
+    alembic_bin = os.path.join(os.path.dirname(sys.executable), "alembic")
+    cmd = [alembic_bin, "upgrade", "head"] if os.path.exists(alembic_bin) else [
+        sys.executable, "-c",
+        "from alembic.config import main; main()", "upgrade", "head",
+    ]
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True,
+                          timeout=300)
     return proc.returncode == 0
 
 
