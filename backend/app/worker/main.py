@@ -447,6 +447,20 @@ async def heartbeat() -> None:
         await db.execute(stmt)
         await db.commit()
 
+def _job_done_callback(tasks: set, wake: asyncio.Event):
+    """Callback selesai job: lepaskan slot DAN bangunkan loop klaim.
+
+    pg_notify hanya membangunkan loop saat job baru masuk; job yang
+    selesai membebaskan slot tetapi tidak mengirim notify, sehingga
+    job pending berikutnya menunggu sisa jeda polling (sampai 1 detik)
+    padahal slotnya sudah bebas. Callback ini menutup celah latensi
+    itu: loop langsung mengklaim lagi begitu satu job selesai."""
+    def _done(task: asyncio.Task) -> None:
+        tasks.discard(task)
+        wake.set()
+    return _done
+
+
 async def run(stop: asyncio.Event) -> None:
     tasks: set[asyncio.Task] = set()
     loop = asyncio.get_running_loop()
@@ -468,7 +482,7 @@ async def run(stop: asyncio.Event) -> None:
             while len(tasks) < MAX_PARALLEL_JOBS and (claimed := await claim_one()) is not None:
                 task = asyncio.create_task(run_job(*claimed))
                 tasks.add(task)
-                task.add_done_callback(tasks.discard)
+                task.add_done_callback(_job_done_callback(tasks, wake))
         except Exception:
             log.exception("worker loop error (DB down?); retrying")
         # Bangun seketika oleh pg_notify job baru; POLL_INTERVAL_S

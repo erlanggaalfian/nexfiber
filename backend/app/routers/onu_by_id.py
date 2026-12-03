@@ -20,10 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
 from app.core.deps import get_current_user
-from app.core.exceptions import NotFoundError
-from app.core.rbac import scope_olt_ids
 from app.models.user import User
-from app.repositories import onu_repo
 from app.schemas.onu import OnuDetail
 from app.services import onu_service
 
@@ -33,10 +30,9 @@ router = APIRouter(prefix="/api/onus", tags=["onus"])
 @router.get("/by-id/{onu_id}", response_model=OnuDetail)
 async def get_onu_by_id(onu_id: int, db: AsyncSession = Depends(get_db),
                         user: User = Depends(get_current_user)) -> OnuDetail:
-    """id -> serial (dalam scope OLT), lalu detail dibaca lewat jalur yang sama dengan
-    `GET /api/onus/{serial}`. Penerjemahan id sengaja eksplisit: ONU dengan serial
-    berupa angka tidak boleh pernah tertukar dengan id ONU lain."""
-    serial = await onu_repo.get_serial_by_id(db, onu_id, scope_olt_ids(user))
-    if serial is None:
-        raise NotFoundError(f"ONU {onu_id} not found")
-    return await onu_service.get_onu(db, serial, user)
+    """Detail dibaca berkunci id (dalam scope OLT), bukan diterjemahkan ke
+    serial dulu: serial hanya unik per OLT, dan menerjemahkan id ke serial
+    lalu membaca per serial bisa membuka ONU lain yang serialnya sama di
+    OLT berbeda. Bentuk respons sama persis dengan `GET /api/onus/{serial}`
+    (satu pembangun detail di onu_service)."""
+    return await onu_service.get_onu_by_id(db, onu_id, user)

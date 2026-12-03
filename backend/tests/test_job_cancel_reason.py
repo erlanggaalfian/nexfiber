@@ -26,6 +26,8 @@ async def test_manual_cancel_records_reason(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(job_service, "get_job", AsyncMock(return_value=job))
     db = MagicMock()
     db.commit = AsyncMock()
+    # UPDATE bersyarat status='pending' berhasil (rowcount 1).
+    db.execute = AsyncMock(return_value=MagicMock(rowcount=1))
     out = await job_service.cancel_job(db, 9, MagicMock(), viewer=_manager())
     assert out.status == "cancelled"
     assert out.error_message == "Dibatalkan operator"

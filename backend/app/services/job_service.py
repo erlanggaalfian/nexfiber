@@ -8,7 +8,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -181,11 +181,28 @@ async def cancel_job(db: AsyncSession, job_id: int, scope: Scope,
         raise ForbiddenError("Hanya pembuat job atau manager yang bisa membatalkannya")
     if job.status not in ("pending",):
         raise ConflictError(f"Cannot cancel a job in status '{job.status}'")
+    # UPDATE bersyarat status='pending', bukan tulis ORM biasa: worker
+    # bisa mengklaim job ini (pending -> running) di antara pembacaan
+    # get_job di atas dan commit di sini. Tulis tanpa syarat akan
+    # menimpa running menjadi cancelled, lalu worker tetap mengeksekusi
+    # perintah perangkatnya dan penyelesaian job menimpa cancelled itu
+    # lagi — operator mengira job batal padahal perintah terkirim.
+    # Pola yang sama dengan cancel_pending_for_olt di job_repo.
+    now = datetime.now(UTC)
+    result = await db.execute(
+        update(Job)
+        .where(Job.id == job.id, Job.status == "pending")
+        # Alasan tercatat supaya toast hasil job dan jejak job menyebut
+        # sebabnya, sama seperti pembatalan sistem (cancel_pending_for_olt).
+        .values(status="cancelled", error_message="Dibatalkan operator",
+                finished_at=now)
+    )
+    if not result.rowcount:
+        await db.rollback()
+        raise ConflictError("Job baru saja berubah status; pembatalan ditolak")
     job.status = "cancelled"
-    # Alasan tercatat supaya toast hasil job dan jejak job menyebut
-    # sebabnya, sama seperti pembatalan sistem (cancel_pending_for_olt).
     job.error_message = "Dibatalkan operator"
-    job.finished_at = datetime.now(UTC)
+    job.finished_at = now
     await db.commit()
     return job
 
@@ -196,12 +213,33 @@ STREAM_INTERVAL_S = 1.0
 # a job running longer than that is requeued anyway.
 STREAM_OVERLAP = timedelta(minutes=15)
 
+_STREAM_BATCH = 500
+
+
 async def _changed_since(since: datetime, scope: Scope) -> list[Job]:
     # Fresh short session per tick: a stream must not hold one transaction open for hours.
+    # Paginasi keyset (updated_at, id): satu LIMIT 500 urut naik mengembalikan
+    # 500 baris tertua yang sama tiap tick, sehingga perubahan ke-501 dst
+    # dalam jendela overlap tidak pernah ter-stream dan hilang diam-diam
+    # begitu menua keluar jendela. Loop batch sampai batch terakhir tidak
+    # penuh; kursor tuple membuat baris ber-updated_at sama tidak terlewat
+    # maupun terduplikat di batas batch.
+    out: list[Job] = []
+    cursor: tuple[datetime, int] | None = None
     async with SessionLocal() as db:
-        stmt = select(Job).where(Job.updated_at > since).order_by(Job.updated_at).limit(500)
-        stmt = scoped(stmt, Job.olt_id, scope)
-        return list((await db.execute(stmt)).scalars().all())
+        while True:
+            stmt = select(Job).where(Job.updated_at > since)
+            if cursor is not None:
+                stmt = stmt.where(
+                    (Job.updated_at > cursor[0])
+                    | ((Job.updated_at == cursor[0]) & (Job.id > cursor[1])))
+            stmt = scoped(stmt.order_by(Job.updated_at, Job.id).limit(_STREAM_BATCH),
+                          Job.olt_id, scope)
+            batch = list((await db.execute(stmt)).scalars().all())
+            out.extend(batch)
+            if len(batch) < _STREAM_BATCH:
+                return out
+            cursor = (batch[-1].updated_at, batch[-1].id)
 
 
 async def _stream_viewer(user_id: int) -> User | None:

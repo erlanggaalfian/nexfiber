@@ -541,13 +541,15 @@ async def test_update_info_writes_columns_without_touching_olt(monkeypatch):
     async def no_dupe(*_a, **_kw):
         return False
 
-    async def fake_get_onu(_db, serial, _user):
-        return serial
+    async def fake_get_onu_by_id(_db, _onu_id, _user):
+        # Baca ulang sesudah edit kini berkunci id (serial bisa ambigu
+        # antar-OLT); kembalikan serial barisnya untuk asersi lama.
+        return onu.serial_number
 
     monkeypatch.setattr(onu_service, "_get_row", fake_get_row)
     monkeypatch.setattr(onu_service, "log_activity", fake_log)
     monkeypatch.setattr(onu_service.onu_repo, "exists_customer_id", no_dupe)
-    monkeypatch.setattr(onu_service, "get_onu", fake_get_onu)
+    monkeypatch.setattr(onu_service, "get_onu_by_id", fake_get_onu_by_id)
 
     # splitter_port TANPA splitter_id kini ditolak (aturan baru update_info),
     # jadi tes kolom ini tidak lagi memakai splitter_port di sini; penolakan

@@ -7,15 +7,18 @@ from pydantic import BaseModel, Field
 class OltCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     host: IPv4Address
-    vendor: str = "zte"
-    model: str = "C320"
+    # vendor adalah ENUM Postgres (zte|cdata): nilai di luar itu sebelumnya
+    # lolos skema lalu meledak DataError 500 di flush. model String(50) di
+    # DB. Kombinasi vendor/model tanpa driver ditolak 501 di service.
+    vendor: str = Field("zte", pattern="^(zte|cdata)$")
+    model: str = Field("C320", min_length=1, max_length=50)
     cli_protocol: str = Field("ssh", pattern="^(ssh|telnet)$")
     cli_port: int = Field(22, ge=1, le=65535)
     cli_username: str = Field(min_length=1, max_length=100)
-    cli_password: str = Field(min_length=1)
-    cli_enable_password: str | None = None
-    snmp_community: str = Field(min_length=1)
-    snmp_community_rw: str | None = None
+    cli_password: str = Field(min_length=1, max_length=1024)
+    cli_enable_password: str | None = Field(None, max_length=1024)
+    snmp_community: str = Field(min_length=1, max_length=255)
+    snmp_community_rw: str | None = Field(None, max_length=255)
     snmp_port: int = Field(161, ge=1, le=65535)
     pon_port_count: int = Field(16, ge=1, le=128)
     max_onu_per_port: int = Field(128, ge=1, le=256)
@@ -33,10 +36,10 @@ class OltUpdate(BaseModel):
     cli_protocol: str | None = Field(None, pattern="^(ssh|telnet)$")
     cli_port: int | None = Field(None, ge=1, le=65535)
     cli_username: str | None = Field(None, min_length=1, max_length=100)
-    cli_password: str | None = None
-    cli_enable_password: str | None = None
-    snmp_community: str | None = None
-    snmp_community_rw: str | None = None
+    cli_password: str | None = Field(None, max_length=1024)
+    cli_enable_password: str | None = Field(None, max_length=1024)
+    snmp_community: str | None = Field(None, max_length=255)
+    snmp_community_rw: str | None = Field(None, max_length=255)
     snmp_port: int | None = Field(None, ge=1, le=65535)
     pon_port_count: int | None = Field(None, ge=1, le=128)
     max_onu_per_port: int | None = Field(None, ge=1, le=256)
@@ -49,7 +52,7 @@ class OltTestRequest(BaseModel):
     """Cek koneksi sebelum simpan (PRD 3.4.8). Tanpa id: pakai nilai di form."""
 
     host: IPv4Address
-    snmp_community: str = Field(min_length=1)
+    snmp_community: str = Field(min_length=1, max_length=255)
     snmp_port: int = Field(161, ge=1, le=65535)
 
 class OltTestResult(BaseModel):

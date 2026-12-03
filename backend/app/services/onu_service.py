@@ -135,16 +135,23 @@ async def search_onus(db: AsyncSession, user: User, *, q: str | None, olt_id: in
                       upload_speed_profile_ids: list[str] | None = None,
                       onu_types: list[str] | None = None) -> tuple[list[OnuRow], int]:
     if sort.lstrip("-") not in onu_repo.SORT_COLUMNS:
-        raise ValidationAppError(f"Unknown sort '{sort}'")
+        raise ValidationAppError(f"Urutan sortir tidak dikenal: '{sort}'")
     for bucket in signal or []:
         if bucket not in BUCKETS:
-            raise ValidationAppError(f"Unknown rx bucket '{bucket}'")
+            raise ValidationAppError(f"Bucket sinyal tidak dikenal: '{bucket}'")
+    # Id filter harus muat di BIGINT Postgres: isdigit saja menerima
+    # string 30 digit, dan int()-nya meledak DataError 500 saat query
+    # IN membandingkannya dengan kolom bigint. Tolak sebagai 422.
+    for value in olt_ids or []:
+        if not 1 <= int(value) <= 2**63 - 1:
+            raise ValidationAppError(f"Filter olt_id tidak sah: '{value}'")
     for label, values in (("vlan_id", vlan_ids), ("zone_id", zone_ids),
                           ("splitter_id", splitter_ids),
                           ("download_speed_profile_id", download_speed_profile_ids),
                           ("upload_speed_profile_id", upload_speed_profile_ids)):
         for value in values or []:
-            if str(value).lower() != "none" and not str(value).isdigit():
+            if str(value).lower() != "none" and not (
+                    str(value).isdigit() and int(value) <= 2**63 - 1):
                 raise ValidationAppError(f"Filter {label} tidak sah: '{value}'")
     if size is None:
         # Tidak ada hasil tak terbatas: pemanggil tanpa ukuran halaman
@@ -255,8 +262,23 @@ def _apply_mode_defaults(detail: OnuDetail) -> None:
         detail.wan_mode, detail.wan_mode_source = DEFAULT_WAN_MODE, "default"
 
 
+async def get_onu_by_id(db: AsyncSession, onu_id: int, user: User) -> OnuDetail:
+    """Detail berkunci id DB (pintu masuk halaman Detail ONU).
+
+    Id menentukan baris secara pasti, jadi jalur ini tidak ikut ditolak
+    ambiguitas serial kembar antar-OLT seperti jalur berkunci serial."""
+    row = await onu_repo.get_row_by_id(db, onu_id, scope_olt_ids(user))
+    if row is None:
+        raise NotFoundError(f"ONU {onu_id} not found")
+    return await _detail_from_row(db, row, user)
+
+
 async def get_onu(db: AsyncSession, serial: str, user: User) -> OnuDetail:
     row = await _get_row(db, serial, user)
+    return await _detail_from_row(db, row, user)
+
+
+async def _detail_from_row(db: AsyncSession, row, user: User) -> OnuDetail:
     detail = OnuDetail(**_row(*row))
     meta = parse_device_description(row[0].description)
     detail.device_metadata = DeviceMetadataOut(
@@ -285,6 +307,23 @@ async def update_info(db: AsyncSession, serial: str, body: OnuInfoBody, user: Us
     lewat job dan tidak terpengaruh ALLOW_WRITE_COMMANDS. Tetap dicatat ke activity_logs.
     """
     onu = (await _get_row(db, serial, user))[0]
+    return await _update_info_onu(db, onu, body, user)
+
+
+async def update_info_by_id(db: AsyncSession, onu_id: int, body: OnuInfoBody,
+                            user: User) -> OnuDetail:
+    """Varian berkunci id DB untuk endpoint /{onu_id}/location dan aksi
+    external-id: id menentukan baris secara pasti, jadi edit tidak ikut
+    ditolak (atau salah sasaran) saat serial yang sama terdaftar di OLT
+    lain dalam scope."""
+    row = await onu_repo.get_row_by_id(db, onu_id, scope_olt_ids(user))
+    if row is None:
+        raise NotFoundError(f"ONU {onu_id} not found")
+    return await _update_info_onu(db, row[0], body, user)
+
+
+async def _update_info_onu(db: AsyncSession, onu: Onu, body: OnuInfoBody,
+                           user: User) -> OnuDetail:
     values = body.model_dump(exclude_unset=True)
     if "customer_id" in values and values["customer_id"] is not None:
         values["customer_id"] = normalize_customer_id(values["customer_id"])
@@ -339,7 +378,9 @@ async def update_info(db: AsyncSession, serial: str, body: OnuInfoBody, user: Us
                        success=True, user_id=user.id, olt_id=onu.olt_id, onu_id=onu.id,
                        after=body.model_dump(exclude_unset=True, mode="json"))
     await db.commit()
-    return await get_onu(db, onu.serial_number, user)
+    # Baca ulang berkunci id: baris yang baru diubah inilah yang harus
+    # kembali, bukan hasil pencarian serial yang bisa ambigu antar-OLT.
+    return await get_onu_by_id(db, onu.id, user)
 
 async def onu_logs(db: AsyncSession, serial: str, limit: int, user: User) -> list[OnuLog]:
     onu = (await _get_row(db, serial, user))[0]

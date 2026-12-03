@@ -190,6 +190,14 @@ async def _commit(db: AsyncSession, olt: Olt) -> Olt:
     return olt
 
 async def create_olt(db: AsyncSession, body: OltCreate, user: User) -> Olt:
+    # Vendor/model tanpa driver (mis. cdata, Phase 2) ditolak 501 di sini,
+    # bukan diterima lalu rantai onboarding dan job berkala-nya gagal 501
+    # selamanya: OLT seperti itu tidak bisa dipakai sama sekali, dan
+    # kegagalan berulangnya hanya mengotori antrean + log. Registry adalah
+    # satu sumber kebenaran kombinasi yang didukung (DRY).
+    from app.drivers.registry import get_driver_class
+
+    get_driver_class(body.vendor, body.model)
     olt = Olt(owner_id=await _owner_id(db, body.owner_id, user))
     _apply(olt, body.model_dump(exclude={"owner_id", "access_user_ids"}))
     db.add(olt)

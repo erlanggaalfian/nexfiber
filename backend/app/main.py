@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.db import get_db
 from app.core.deps import get_current_user
-from app.core.exceptions import AppError
+from app.core.exceptions import AppError, format_validation_errors
 from app.drivers.errors import CommandValidationError
 from app.core.rbac import scope_olt_ids, scoped
 from app.models.job import Job
@@ -64,14 +64,10 @@ async def request_validation_handler(request: Request,
     # login/setup/ganti-password dan kredensial OLT pada create-OLT — ke
     # badan respons 422. Bentuk di sini sama dengan galat lain
     # ({"detail": <string>}) dan hanya memuat lokasi field + pesan,
-    # tidak pernah nilai inputnya.
-    parts = []
-    for err in exc.errors():
-        loc = ".".join(str(x) for x in err.get("loc", ()) if x != "body")
-        parts.append(f"{loc}: {err.get('msg', 'tidak valid')}" if loc
-                     else str(err.get("msg", "tidak valid")))
+    # tidak pernah nilai inputnya (format_validation_errors, satu
+    # definisi bersama handler ValidationError di bawah).
     return JSONResponse(status_code=422,
-                        content={"detail": "; ".join(parts) or "Input tidak valid"})
+                        content={"detail": format_validation_errors(exc.errors())})
 
 
 @app.exception_handler(AppError)
@@ -81,15 +77,26 @@ async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
 
 
 @app.exception_handler(PydanticValidationError)
+async def pydantic_validation_handler(request: Request,
+                                      exc: PydanticValidationError) -> JSONResponse:
+    # ValidationError Pydantic dari validasi di service (mis. body aksi
+    # ONU berupa dict bebas): 422 dengan ringkasan lokasi + pesan saja.
+    # str(exc) TIDAK dipakai di sini karena memuat input_value tiap
+    # galat — jalur yang sama yang sudah ditutup handler
+    # RequestValidationError di atas untuk password/kredensial.
+    return JSONResponse(status_code=422,
+                        content={"detail": format_validation_errors(exc.errors())})
+
+
 @app.exception_handler(CommandValidationError)
 async def input_error_handler(request: Request, exc: Exception) -> JSONResponse:
     # Hanya galat validasi yang memang disengaja yang menjadi 422:
-    # ValidationError Pydantic dari validasi di service (mis. body aksi ONU
-    # berupa dict bebas) dan CommandValidationError dari pembangun perintah
-    # perangkat. ValueError/KeyError/TypeError polos TIDAK lagi dipetakan ke
-    # sini: ketiganya adalah bentuk umum bug pemrograman (subscript None,
-    # argumen salah tipe, kunci hilang di kode internal), dan memetakannya
-    # ke 422 menyamarkan bug sebagai kesalahan klien tanpa jejak di log.
+    # CommandValidationError dari pembangun perintah perangkat (pesannya
+    # ditulis pembangun sendiri, tanpa nilai rahasia). ValueError/
+    # KeyError/TypeError polos TIDAK lagi dipetakan ke sini: ketiganya
+    # adalah bentuk umum bug pemrograman (subscript None, argumen salah
+    # tipe, kunci hilang di kode internal), dan memetakannya ke 422
+    # menyamarkan bug sebagai kesalahan klien tanpa jejak di log.
     # Bug semacam itu kini jatuh ke handler 500 di bawah dan tercatat.
     # Service yang menerima input bebas wajib mengonversi galat inputnya
     # sendiri menjadi ValidationAppError di titik panggil (pola yang sudah

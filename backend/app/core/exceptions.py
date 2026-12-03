@@ -1,3 +1,20 @@
+def format_validation_errors(errors) -> str:
+    """Ringkasan galat validasi Pydantic tanpa menggemakan nilai input.
+
+    str(ValidationError) memuat input_value tiap galat — untuk field
+    rahasia (password PPPoE/WiFi, kredensial OLT) itu membocorkan nilai
+    terkirim ke badan respons 422. Satu definisi untuk handler
+    RequestValidationError, handler ValidationError Pydantic, dan
+    pembungkus validasi di service: hanya lokasi field + pesan.
+    """
+    parts = []
+    for err in errors:
+        loc = ".".join(str(x) for x in err.get("loc", ()) if x != "body")
+        parts.append(f"{loc}: {err.get('msg', 'tidak valid')}" if loc
+                     else str(err.get("msg", "tidak valid")))
+    return "; ".join(parts) or "Input tidak valid"
+
+
 class AppError(Exception):
     """Base for all domain errors; mapped to HTTP status in main.py exception handler."""
 

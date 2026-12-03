@@ -29,17 +29,62 @@ def _prune_token_state(value: dict, now_epoch: float) -> dict:
             if isinstance(exp, (int, float)) and exp > now_epoch}
 
 
+async def _lock_token_row(db: AsyncSession, key: str) -> Setting | None:
+    """Kunci baris token-state untuk baca-ubah-tulis yang atomik.
+
+    Tanpa kunci, dua request bersamaan membaca dict yang sama lalu
+    menulis bergantian: tulisan kedua menimpa yang pertama (revoke
+    logout hilang, atau token SSE yang sama lolos dua koneksi karena
+    cek "sudah terpakai" dan pencatatannya terpisah). Kunci advisory
+    level transaksi per key menyerialkan penulisnya (pola yang sama
+    dengan _single_active_xact_lock di job_service); baris yang sudah
+    ada dikunci FOR UPDATE juga. Sesi non-Postgres (fake tes) melewati
+    kunci advisory karena tidak ada transaksi bersamaan di sana.
+    """
+    bind = getattr(db, "bind", None)
+    dialect = getattr(bind, "dialect", None)
+    if getattr(dialect, "name", None) == "postgresql":
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            {"key": f"nexfiber:token-state:{key}"},
+        )
+    stmt = select(Setting).where(Setting.key == key)
+    if getattr(dialect, "name", None) == "postgresql":
+        stmt = stmt.with_for_update()
+    return await db.scalar(stmt)
+
+
 async def record_token_jti(db: AsyncSession, key: str, jti: str, exp_epoch: float) -> None:
     """Catat satu jti (revoked / consumed) + buang entri kedaluwarsa. Pemanggil
     yang melakukan commit (endpoint logout / pembuka stream)."""
     now = datetime.now(UTC).timestamp()
-    row = await db.get(Setting, key)
+    row = await _lock_token_row(db, key)
     value = _prune_token_state(dict(row.value) if row is not None else {}, now)
     value[jti] = exp_epoch
     if row is None:
         db.add(Setting(key=key, value=value))
     else:
         row.value = value
+
+
+async def consume_sse_token(db: AsyncSession, jti: str, exp_epoch: float) -> bool:
+    """Tandai jti token SSE terpakai; False bila sudah terpakai sebelumnya.
+
+    Cek dan pencatatan dalam satu kunci yang sama: dua koneksi
+    bersamaan dengan token yang sama tidak bisa sama-sama lolos, yang
+    kalah menerima False dan ditolak 401 di gerbang stream. Pemanggil
+    yang melakukan commit."""
+    now = datetime.now(UTC).timestamp()
+    row = await _lock_token_row(db, CONSUMED_SSE_TOKENS_KEY)
+    value = _prune_token_state(dict(row.value) if row is not None else {}, now)
+    if jti in value:
+        return False
+    value[jti] = exp_epoch
+    if row is None:
+        db.add(Setting(key=CONSUMED_SSE_TOKENS_KEY, value=value))
+    else:
+        row.value = value
+    return True
 
 
 async def is_token_jti_recorded(db: AsyncSession, key: str, jti: str) -> bool:

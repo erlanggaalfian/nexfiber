@@ -6,6 +6,7 @@ from sqlalchemy import Select, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.core.exceptions import ValidationAppError
 from app.core.like import like_contains
 from app.core.rbac import Scope, scoped
 from app.core.serial import normalize_serial
@@ -164,8 +165,31 @@ async def get_row_by_serial(db: AsyncSession, serial: str, scope: Scope):
     # Normalisasi di repository (satu tempat): pemanggil yang lupa
     # menormalisasi (jalur trafik/live) tidak lagi 404 untuk serial huruf
     # kecil yang endpoint ONU lain terima.
+    # Serial hanya unik per OLT: serial yang sama bisa terdaftar di dua
+    # OLT dalam scope (mis. ONU pindah OLT, baris lama belum terhapus).
+    # first() tanpa urutan memilih baris sembarang, dan aksi berkunci
+    # serial (reboot, hapus, ganti VLAN) bisa mengenai ONU pelanggan
+    # lain. Tolak jujur seperti graph_data_service._onu_ids; pemanggil
+    # berkunci id (by-id) tidak terpengaruh karena id-nya menentukan.
     stmt = scoped(_onu_rows().where(Onu.serial_number == normalize_serial(serial)),
-                  Onu.olt_id, scope)
+                  Onu.olt_id, scope).limit(2)
+    rows = list(await db.execute(stmt))
+    if len(rows) > 1:
+        raise ValidationAppError(
+            f"Serial {serial} terdaftar di lebih dari satu OLT; "
+            "buka ONU-nya dari daftar Configured (tautan per id)")
+    return rows[0] if rows else None
+
+
+async def get_row_by_id(db: AsyncSession, onu_id: int, scope: Scope):
+    """Baris detail yang sama dengan get_row_by_serial, berkunci id DB.
+
+    Jalur by-id tidak boleh ikut ditolak ambiguitas serial: id menentukan
+    barisnya secara pasti, jadi detail ONU yang serialnya kembar di OLT
+    lain tetap bisa dibuka (dan dari sanalah operator membersihkan
+    duplikatnya). Aksi berkunci serial tetap menolak lewat
+    get_row_by_serial."""
+    stmt = scoped(_onu_rows().where(Onu.id == onu_id), Onu.olt_id, scope)
     return (await db.execute(stmt)).first()
 
 async def get_serial_by_id(db: AsyncSession, onu_id: int, scope: Scope) -> str | None:

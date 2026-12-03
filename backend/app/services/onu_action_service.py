@@ -33,6 +33,7 @@ from app.core.exceptions import (
     is_session_refusal,
 )
 from app.core.exceptions import ValidationAppError as ValidationError
+from app.core.exceptions import format_validation_errors
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, owner_of, scope_olt_ids
 from app.drivers import zte_onu_actions as za
@@ -199,7 +200,10 @@ async def update_location(db: AsyncSession, onu_id: int, body: dict, user: User)
     onu, _ = await _onu_and_pon(db, onu_id, user)
     fields = {k: v for k, v in body.items() if k in OnuInfoBody.model_fields}
     info = OnuInfoBody.model_validate(fields)
-    return await onu_service.update_info(db, onu.serial_number, info, user)
+    # Berkunci id sampai ke penulisan: menerjemahkan id ke serial lalu
+    # menulis per serial bisa mengenai ONU lain ber-serial sama di OLT
+    # berbeda (serial hanya unik per OLT).
+    return await onu_service.update_info_by_id(db, onu.id, info, user)
 
 
 # Cooldown refresh-ip per ONU: tiap panggilan membuka sesi CLI dan
@@ -406,8 +410,9 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
             info = OnuInfoBody.model_validate({"external_id": body.get("external_id")})
         except PydanticValidationError as exc:
             # Tanpa ini, external_id >50 karakter jadi 500 (bukan AppError).
-            raise ValidationError(str(exc)) from exc
-        await onu_service.update_info(db, onu.serial_number, info, user)
+            # Ringkasan tanpa gema input, sama seperti handler 422 global.
+            raise ValidationError(format_validation_errors(exc.errors())) from exc
+        await onu_service.update_info_by_id(db, onu.id, info, user)
         return {"ok": True, "executed": False, "detail": "external_id disimpan di DB",
                 "commands": []}
 

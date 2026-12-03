@@ -87,9 +87,10 @@ async def stream_jobs(token: str = Query(""),
     jti, exp = payload.get("jti"), payload.get("exp")
     if not isinstance(jti, str) or not isinstance(exp, (int, float)):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token SSE tidak valid")
-    if await auth_service.is_token_jti_recorded(db, auth_service.CONSUMED_SSE_TOKENS_KEY, jti):
+    # Cek + catat atomik dalam satu kunci: dua koneksi bersamaan dengan
+    # token yang sama tidak bisa sama-sama lolos gerbang sekali-pakai.
+    if not await auth_service.consume_sse_token(db, jti, exp):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token SSE sudah terpakai")
-    await auth_service.record_token_jti(db, auth_service.CONSUMED_SSE_TOKENS_KEY, jti, exp)
     await db.commit()
     # Token mentah diteruskan supaya stream_job_events bisa memvalidasi penuh
     # (decode + exp + klaim ph) dan menghitung ulang scope tiap 60 detik.
