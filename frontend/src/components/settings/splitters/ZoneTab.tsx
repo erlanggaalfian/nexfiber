@@ -42,7 +42,9 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
         query={{ ...query, data: pageRows }}
         loadingText="Memuat zona…"
         empty={q.trim() !== "" ? "Tidak ada zona yang cocok dengan pencarian." : "Belum ada zona."}
-        emptyAction={q.trim() !== "" ? undefined : emptyAction}
+        emptyAction={q.trim() !== ""
+          ? <Button size="sm" onClick={() => onQChange("")}>Hapus pencarian</Button>
+          : emptyAction}
         columns={[
           { label: "Nama", className: "w-[32%]" }, { label: "ID eksternal", className: "w-[16%]" },
           { label: "Splitter", className: "w-[12%] text-right" }, { label: "ONU", className: "w-[12%] text-right" },
@@ -72,8 +74,8 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
         )}
         row={(zn: Zone) => (
           <tr key={zn.id}>
-            <td className="font-semibold">{zn.name}</td>
-            <td className="font-mono-num">{zn.external_id ?? "—"}</td>
+            <td className="font-semibold break-words">{zn.name}</td>
+            <td className="font-mono-num break-all">{zn.external_id ?? "—"}</td>
             <td className="font-mono-num text-right">{zn.splitter_count}</td>
             <td className="font-mono-num text-right">{zn.onu_count}</td>
             <td className="hidden font-mono-num text-right lg:table-cell">

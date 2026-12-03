@@ -340,6 +340,28 @@ export function AuthorizeOnu() {
           {note.text}
         </p>
       )}
+      {/* Pilihan formulir (tipe, profil, VLAN, zona, splitter, preset)
+          dimuat terpisah dari data ONU: kegagalannya tidak boleh terbaca
+          sebagai daftar kosong yang membuat validasi menyalahkan isian. */}
+      {(() => {
+        const refs = [
+          ["tipe ONU", onuTypes], ["profil kecepatan", profiles], ["VLAN", vlans],
+          ["zona", zones], ["splitter", splitters], ["preset", presets],
+        ] as const;
+        const failed = refs.filter(([, q]) => q.isError);
+        if (failed.length > 0) {
+          return (
+            <p className="mb-3 flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
+              Pilihan {failed.map(([n]) => n).join(", ")} gagal dimuat, daftarnya belum lengkap.
+              <Button size="sm" variant="quiet" onClick={() => failed.forEach(([, q]) => q.refetch())}>Coba lagi</Button>
+            </p>
+          );
+        }
+        if (refs.some(([, q]) => q.isPending)) {
+          return <p className="mb-3 text-sm text-muted" role="status">Memuat pilihan formulir…</p>;
+        }
+        return null;
+      })()}
 
       {/* noValidate: galat zod berbahasa Indonesia di bawah isian yang
           tampil, bukan tooltip validasi bawaan browser. */}
@@ -609,7 +631,7 @@ export function AuthorizeOnu() {
         )}
         {/* Mobile: bar aksi lengket di atas bottom bar (tombol Ringkasan tetap
             ada di akhir form). Desktop memakai tombol di kartu Ringkasan. */}
-        <div className="mt-3 hidden gap-2 max-md:sticky max-md:bottom-[calc(4rem+env(safe-area-inset-bottom))] max-md:z-30 max-md:-mx-4 max-md:flex max-md:border-t max-md:bg-app max-md:px-4 max-md:py-3">
+        <div className="mt-3 hidden gap-2 max-md:sticky max-md:bottom-[calc(4rem+env(safe-area-inset-bottom))] max-md:z-30 max-md:-mx-5 max-md:flex max-md:border-t max-md:bg-app max-md:px-5 max-md:py-3 sm:max-md:-mx-8 sm:max-md:px-8">
           <Button className="max-md:flex-1" onClick={() => navigate("/unconfigured")}>Batal</Button>
           {jobFailed ? (
             <Button type="button" variant="fiber" className="max-md:flex-1" disabled={resync.isPending || jobBusy}

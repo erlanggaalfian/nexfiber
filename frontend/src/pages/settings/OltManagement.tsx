@@ -374,12 +374,14 @@ export function OltManagement() {
         query={olts}
         columns={columns}
         empty={searching ? "Tidak ada OLT yang cocok dengan pencarian." : "Belum ada OLT."}
-        emptyAction={searching ? undefined : addButton}
+        emptyAction={searching
+          ? <Button size="sm" onClick={() => setQ("")}>Hapus pencarian</Button>
+          : addButton}
         loadingText="Memuat OLT…"
         row={(o: OltRow) => (
           <Fragment key={o.id}>
           <tr className="cursor-pointer" data-kb-row onClick={() => navigate(`/olt/${o.id}`)}>
-            <td className="font-semibold">
+            <td className="font-semibold break-words">
               <Link to={`/olt/${o.id}`} className="text-brand hover:underline" onClick={(e) => e.stopPropagation()}>{o.name}</Link>
             </td>
             <td className="font-mono-num text-right">{o.host}</td>
@@ -387,7 +389,7 @@ export function OltManagement() {
             {isSuper && <td>{o.owner_name}</td>}
             <td className="text-center">
               <StatusBadge status={o.status} withLabel />
-              {o.last_error && <span className="ml-2 text-xs text-muted">{o.last_error}</span>}
+              {o.last_error && <span className="mx-auto mt-1 block max-w-56 truncate text-xs text-muted" title={o.last_error}>{o.last_error}</span>}
             </td>
             <td className="text-right">
               {o.status !== "online" ? (

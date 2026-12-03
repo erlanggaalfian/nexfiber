@@ -151,6 +151,11 @@ export function SplitterDrawer({ edit, zones, onClose }: {
           <p className="mb-1 text-xs uppercase tracking-[0.02em] text-muted">ONU terpasang</p>
           {detail.isPending ? (
             <p className="text-muted">Memuat ONU…</p>
+          ) : detail.isError ? (
+            <p className="flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
+              Daftar ONU terpasang gagal dimuat.
+              <button type="button" onClick={() => detail.refetch()} className="inline-flex min-h-11 items-center font-medium text-fiber hover:underline">Coba lagi</button>
+            </p>
           ) : detail.data?.onus.length ? (
             <div className="overflow-x-auto">
               <table className="tbl">

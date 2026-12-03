@@ -178,7 +178,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
                       {(olts.data ?? []).map((o) => (
                         <label
                           key={o.id}
-                          className="flex cursor-pointer items-center gap-2 rounded-sm px-1 py-1 hover:bg-sunken max-md:py-3"
+                          className="flex min-h-11 cursor-pointer items-center gap-2 rounded-sm px-1 py-1.5 hover:bg-sunken"
                         >
                           <input
                             type="checkbox"
@@ -186,8 +186,8 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
                             checked={oltIds.includes(o.id)}
                             onChange={() => toggleOlt(o.id)}
                           />
-                          <span className="truncate">{o.name}</span>
-                          <span className="ml-auto font-mono-num text-xs text-muted">{o.host}</span>
+                          <span className="min-w-0 truncate">{o.name}</span>
+                          <span className="ml-auto shrink-0 font-mono-num text-xs text-muted">{o.host}</span>
                         </label>
                       ))}
                     </div>
@@ -302,7 +302,9 @@ export function UserManagement() {
         query={{ ...users, data: rows }}
         loadingText="Memuat pengguna…"
         empty={filtering ? "Tidak ada pengguna yang cocok dengan pencarian." : "Belum ada pengguna."}
-        emptyAction={filtering ? undefined : addButton}
+        emptyAction={filtering
+          ? <Button size="sm" onClick={() => { setQ(""); setRole(""); }}>Hapus filter</Button>
+          : addButton}
         columns={[
           { label: "Nama pengguna", className: "w-[10%]" }, { label: "Nama", className: "w-[8%]" },
           { label: "Peran", className: "w-[9%]" }, { label: "Admin induk", className: "w-[8%]" },
@@ -341,14 +343,14 @@ export function UserManagement() {
         )}
         row={(u) => (
           <tr key={u.id}>
-            <td className="font-mono-num">{u.username}</td>
-            <td className="font-semibold">{u.full_name}</td>
+            <td className="font-mono-num break-all">{u.username}</td>
+            <td className="font-semibold break-words">{u.full_name}</td>
             <td>
               <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${u.role === "superadmin" ? "border-warn/20 bg-warn/10 text-warn" : "border-subtle bg-subtle text-secondary"}`}>
                 {ROLE_LABEL[u.role]}
               </span>
             </td>
-            <td>{u.admin_username ?? "—"}</td>
+            <td className="font-mono-num break-all">{u.admin_username ?? "—"}</td>
             <td className="font-mono-num text-right">{u.role === "user" ? "—" : u.olt_count}</td>
             <td className="text-center">
               <span className="inline-flex items-center gap-1.5">

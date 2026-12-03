@@ -70,7 +70,9 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
         query={{ ...query, data: pageRows }}
         loadingText="Memuat preset…"
         empty={q.trim() !== "" ? "Tidak ada preset yang cocok dengan pencarian." : "Belum ada preset."}
-        emptyAction={q.trim() !== "" ? undefined : emptyAction}
+        emptyAction={q.trim() !== ""
+          ? <Button size="sm" onClick={() => onQChange("")}>Hapus pencarian</Button>
+          : emptyAction}
         columns={[
           { label: "Nama", className: "w-[18%]" }, { label: "Tipe ONU", className: "w-[16%]" },
           { label: "VLAN", className: "w-[8%] text-right" }, { label: "Download", className: "w-[17%]" },
@@ -101,16 +103,16 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
         row={(p) => (
           <tr key={p.id}>
             <td>
-              <span className="block font-semibold">{p.name}</span>
+              <span className="block font-semibold break-words">{p.name}</span>
               {p.onu_count > 0 && (
                 <span className="block font-mono-num text-xs text-muted">dipakai {p.onu_count} ONU</span>
               )}
             </td>
-            <td>{typeName(p)}</td>
+            <td className="break-all">{typeName(p)}</td>
             <td className="font-mono-num text-right">{p.vlan ?? "—"}</td>
-            <td>{profileText(p.download_profile, "download")}</td>
-            <td>{profileText(p.upload_profile, "upload")}</td>
-            <td className="hidden lg:table-cell">{modeText(p)}</td>
+            <td className="break-words">{profileText(p.download_profile, "download")}</td>
+            <td className="break-words">{profileText(p.upload_profile, "upload")}</td>
+            <td className="hidden break-words lg:table-cell">{modeText(p)}</td>
             <td className="text-right">
               {isManager ? (
                 <div className="flex justify-end gap-2">

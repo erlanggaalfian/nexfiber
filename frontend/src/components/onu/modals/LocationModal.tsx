@@ -167,7 +167,7 @@ export function LocationModal(
       <div className="flex flex-wrap items-center gap-3">
         <Button size="md" onClick={locate}>Ambil lokasi saat ini</Button>
         {hasCoords && coordsValid && (
-          <a className="text-sm text-fiber hover:underline" target="_blank" rel="noreferrer"
+          <a className="inline-flex min-h-11 items-center px-1 text-sm text-fiber hover:underline" target="_blank" rel="noreferrer"
              href={`https://www.openstreetmap.org/?mlat=${f.latitude}&mlon=${f.longitude}#map=17/${f.latitude}/${f.longitude}`}>
             Buka di Peta
           </a>

@@ -172,7 +172,9 @@ export function OnuTypes() {
         query={{ ...types, data: rows }}
         loadingText="Memuat tipe ONU…"
         empty={filtering ? "Tidak ada tipe ONU yang cocok dengan pencarian." : "Belum ada tipe ONU."}
-        emptyAction={filtering ? undefined : addButton ?? undefined}
+        emptyAction={filtering
+          ? <Button size="sm" onClick={() => { setQ(""); setPon(""); }}>Hapus filter</Button>
+          : addButton ?? undefined}
         columns={[
           { label: "Tipe PON", className: "w-[10%]" }, { label: "Tipe ONU", className: "w-[17%]" },
           { label: "ONU", className: "w-[7%] text-right" }, { label: "Ethernet", className: "w-[9%] text-right" },
@@ -207,7 +209,7 @@ export function OnuTypes() {
         row={(t: OnuType) => (
           <tr key={t.id}>
             <td>{label(PON_TYPES, t.pon_type)}</td>
-            <td className="font-semibold">{t.name}</td>
+            <td className="font-semibold break-all">{t.name}</td>
             <td className="font-mono-num text-right">{t.onu_count}</td>
             <td className="font-mono-num text-right">{t.eth_ports}</td>
             <td className="font-mono-num text-right">{t.wifi_ssids}</td>

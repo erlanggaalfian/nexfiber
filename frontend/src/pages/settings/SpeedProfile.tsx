@@ -262,7 +262,9 @@ export function SpeedProfile() {
         query={{ ...profiles, data: pageRows }}
         loadingText="Memuat profil kecepatan…"
         empty={searching ? "Tidak ada profil yang cocok dengan pencarian." : `Belum ada profil kecepatan ${direction === "download" ? "Download" : "Upload"}.`}
-        emptyAction={searching ? undefined : addButton ?? undefined}
+        emptyAction={searching
+          ? <Button size="sm" onClick={() => setQ("")}>Hapus pencarian</Button>
+          : addButton ?? undefined}
         columns={[
           /* Aksi 26%: tiga aksi (Ubah, Simpan ke OLT, Hapus) butuh
              ~250px; 14% lama membuat Ubah menempel ke kolom Status. */
@@ -296,9 +298,9 @@ export function SpeedProfile() {
         )}
         row={(p: SpeedProfileRow) => (
           <tr key={p.id}>
-            <td className="font-semibold">{p.name}</td>
+            <td className="font-semibold break-words">{p.name}</td>
             <td className="font-mono-num text-right"><span title={`${p.speed_kbps} kbps`}>{profileMbpsTable(p.speed_kbps)}</span></td>
-            <td>{p.olt_name ?? "Semua OLT"}</td>
+            <td className="break-words">{p.olt_name ?? "Semua OLT"}</td>
             <td className="font-mono-num text-right">{p.vlan_id ?? "—"}</td>
             <td className="font-mono-num text-right">{p.onu_count}</td>
             <td className="text-center">

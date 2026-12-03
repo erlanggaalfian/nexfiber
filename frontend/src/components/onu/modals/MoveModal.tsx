@@ -57,6 +57,12 @@ export function MoveModal(
           })}
         </Select>
       </Row>
+      {ponPorts.isPending && (
+        <p className="text-sm text-muted">Memuat daftar PON…</p>
+      )}
+      {ponPorts.isSuccess && ports.length === 0 && (
+        <p className="text-sm text-muted">Tidak ada PON lain di OLT ini, ONU ini belum bisa dipindah.</p>
+      )}
       {ports.length > 0 && ports.every((p) => p.onu_count >= p.capacity || p.oper_state === "down") && (
         <p className="text-sm text-muted">Semua PON lain penuh atau tidak aktif, ONU ini belum bisa dipindah.</p>
       )}

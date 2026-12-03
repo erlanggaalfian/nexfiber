@@ -1,10 +1,11 @@
+import { MagnifyingGlass } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
 import {
-  Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, input,
+  Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, filterInput, input,
 } from "../crud";
 import { Button } from "../ui/button";
 import { PageFooter, Pagination } from "../ui/Pagination";
@@ -330,14 +331,19 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
         <Button variant="fiber" onClick={() => setAdding(true)}>Tambah VLAN</Button>
       } />
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-          placeholder="Cari nama, nomor, atau tipe VLAN…"
-          aria-label="Cari VLAN"
-          className={`${input} max-w-sm`}
-        />
+        {/* Pola cari yang sama dengan halaman lain: ikon kaca pembesar
+            di dalam isian filter 42px, bukan isian form polos. */}
+        <span className="relative w-full sm:w-72">
+          <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+            placeholder="Cari nama, nomor, atau tipe VLAN…"
+            aria-label="Cari VLAN"
+            className={`${filterInput} w-full pl-9`}
+          />
+        </span>
         {q.data && (
           <p className="text-sm text-muted">
             {needle === "" ? `${nf.format(q.data.length)} VLAN` : `${nf.format(filtered?.length ?? 0)} dari ${nf.format(q.data.length)} VLAN`}
@@ -373,6 +379,9 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
           </MobileCard>
         )}
         empty={needle === "" ? "Belum ada VLAN untuk OLT ini." : "Tidak ada VLAN yang cocok dengan pencarian."}
+        emptyAction={needle === "" ? undefined : (
+          <Button size="sm" onClick={() => { setSearch(""); setPage(1); }}>Hapus pencarian</Button>
+        )}
         loadingText="Memuat VLAN…"
         row={(v) => (
           <tr key={v.id}>

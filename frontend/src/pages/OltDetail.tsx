@@ -136,6 +136,9 @@ export function OltDetail() {
         {syncAll.isError && (
           <p className="w-full text-sm text-down" role="alert">Sinkronkan gagal: {syncAll.error.message}</p>
         )}
+        {saveConfig.isError && (
+          <p className="w-full text-sm text-down" role="alert">Simpan konfigurasi gagal: {saveConfig.error.message}</p>
+        )}
       </div>
 
       {unreachable && (
@@ -178,7 +181,7 @@ export function OltDetail() {
 
       {/* Tab pill menempel di bawah header aplikasi (bukan header tabel;
           thead tabel tidak pernah sticky, putusan terkunci 2026-10-29). */}
-      <div className="sticky top-14 z-20 mb-4 rounded-xl bg-app p-2">
+      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-20 mb-4 rounded-xl bg-app p-2 lg:top-14">
         <PillTabs
           label="Tab Detail OLT"
           tabs={tabs.map((t) => ({ value: t, label: t === "Daftar ONU" ? `Daftar ONU · ${nf.format(d.onu_count)}` : t }))}

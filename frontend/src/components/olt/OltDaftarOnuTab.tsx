@@ -7,6 +7,7 @@ import { reasonLabel, statusAccent, ponLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { StatusBadge } from "../ui/StatusBadge";
 import { PageFooter, Pagination } from "../ui/Pagination";
+import { Button } from "../ui/button";
 import { api, qs, type OnuRow, type Page } from "../../lib/api";
 import { TabHead } from "./TabHead";
 
@@ -31,7 +32,7 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
           aria-expanded={open}
           aria-label={`Detail ${o.customer_name ?? o.name ?? o.serial_number}`}
           onClick={() => setOpen((v) => !v)}
-          className="ml-auto flex size-10 shrink-0 items-center justify-center rounded-full text-muted transition duration-150 ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle"
+          className="ml-auto flex size-11 shrink-0 items-center justify-center rounded-full text-muted transition duration-150 ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle"
         >
           <CaretDown size={16} aria-hidden className={`transition-transform duration-150 ease-out motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
         </button>
@@ -87,7 +88,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
   return (
     <>
       <TabHead title="Daftar ONU" action={
-        <Link to={`/configured?olt_id=${oltId}`} className="text-sm text-fiber hover:underline">
+        <Link to={`/configured?olt_id=${oltId}`} className="inline-flex items-center text-sm text-fiber hover:underline max-lg:min-h-11">
           Buka di Configured
         </Link>
       } />
@@ -111,8 +112,10 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
         ]}
         card={(o) => <DaftarOnuCard key={o.id} o={o} />}
         empty={term.trim() !== "" ? "Tidak ada ONU yang cocok dengan pencarian." : "Belum ada ONU terdaftar di OLT ini."}
-        emptyAction={term.trim() !== "" ? undefined : (
-          <Link to={`/configured?olt_id=${oltId}`} className="text-fiber hover:underline">
+        emptyAction={term.trim() !== "" ? (
+          <Button size="sm" onClick={() => setTerm("")}>Hapus pencarian</Button>
+        ) : (
+          <Link to={`/configured?olt_id=${oltId}`} className="inline-flex min-h-11 items-center text-fiber hover:underline">
             Buka di Configured
           </Link>
         )}

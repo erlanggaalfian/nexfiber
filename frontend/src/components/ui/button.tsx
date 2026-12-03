@@ -32,9 +32,11 @@ const VARIANTS = {
   dangerSolid: "border border-destructive bg-destructive font-semibold text-on-destructive hover:opacity-90",
   destructive: "border border-destructive bg-destructive font-semibold text-on-destructive hover:opacity-90",
 };
-/* DESIGN §8: tinggi kontrol desktop 28/32/40px; di bawah 768px semua tombol
-   naik ke target sentuh 48px (DESIGN §9) lewat min-height, bukan tinggi baru. */
-const SIZES = { sm: "h-9 px-3 max-md:min-h-11", md: "h-10 px-4 max-md:min-h-11", lg: "h-11 px-5 max-md:min-h-11" };
+/* Tinggi md disamakan dengan isian form 42px (crud.input, filterInput,
+   ModalShell.field): tombol dan isian yang sebaris di baris filter dan
+   footer modal harus sejajar tepinya, bukan beda 2px. Di bawah 768px
+   semua tombol naik ke target sentuh 44px lewat min-height. */
+const SIZES = { sm: "h-9 px-3 max-md:min-h-11", md: "h-[42px] px-4 max-md:min-h-11", lg: "h-11 px-5 max-md:min-h-11" };
 
 type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: keyof typeof VARIANTS;

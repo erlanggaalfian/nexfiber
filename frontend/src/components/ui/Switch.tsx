@@ -26,7 +26,10 @@ export function Switch({ checked, onCheckedChange, label, disabled = false, clas
       aria-label={ariaLabel ?? label}
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
-      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors duration-100 ease-out motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50 ${
+      /* Track visual tetap 28px, area sentuh diperluas pseudo-element
+         8px atas-bawah menjadi 44px supaya switch tidak jadi target
+         kecil di mobile tanpa mengubah bentuknya. */
+      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors duration-100 ease-out after:absolute after:inset-x-0 after:-inset-y-2 after:content-[''] motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50 ${
         checked ? "border-brand bg-brand" : "border-line bg-subtle"
       } ${className}`}
       {...restProps}

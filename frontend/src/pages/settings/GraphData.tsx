@@ -294,7 +294,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
             </p>
           )}
           <section className="entrance rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
-            <h2 className="mb-4 text-base font-semibold text-ink">OLT {d.name} · {vendorLabel(d.vendor)} {d.model}</h2>
+            <h2 className="mb-4 text-lg font-semibold text-ink">OLT {d.name} · {vendorLabel(d.vendor)} {d.model}</h2>
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="rounded-xl border border-subtle bg-subtle p-4">
                 <h3 className="mb-2 text-sm font-semibold text-ink">Trafik OLT {d.name}</h3>
@@ -333,7 +333,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
           </section>
 
           <section className="entrance mt-5">
-            <h2 className="mb-1 text-base font-semibold text-ink">Grafik per ONU pada OLT {d.name}</h2>
+            <h2 className="mb-1 text-lg font-semibold text-ink">Grafik per ONU pada OLT {d.name}</h2>
             <p className="mb-4 text-sm text-muted">
               Menampilkan {rows.length ? (onuPage - 1) * 12 + 1 : 0} sampai {(onuPage - 1) * 12 + rows.length} dari {nf.format(onus.data?.total ?? 0)} ONU. Buka Detail ONU untuk riwayat lengkapnya.
             </p>
@@ -383,7 +383,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                       </p>
                       <p className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted">
                         <span className="font-mono-num">Rx {o.rx_power_dbm === null ? "—" : `${fmt1(o.rx_power_dbm)} dBm`}</span>
-                        <Link to={`/onu/${o.id}`} className={`${buttonClass("quiet", "sm")} min-h-10`}>Buka Detail ONU</Link>
+                        <Link to={`/onu/${o.id}`} className={`${buttonClass("quiet", "sm")} min-h-11`}>Buka Detail ONU</Link>
                       </p>
                     </article>
                   );
@@ -477,7 +477,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
   return (
     <section data-graph-kind={kind} className="entrance w-full overflow-hidden rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
       <div className="mb-4 flex items-center gap-2">
-        <h2 className="text-base font-semibold">{meta.title}</h2>
+        <h2 className="text-lg font-semibold text-ink">{meta.title}</h2>
       </div>
 
       <dl className="mb-5 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">

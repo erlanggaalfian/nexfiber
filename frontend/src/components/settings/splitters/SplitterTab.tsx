@@ -58,7 +58,9 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
         query={{ ...query, data: pageRows }}
         loadingText="Memuat splitter…"
         empty={filtering ? "Tidak ada splitter yang cocok dengan pencarian." : "Belum ada splitter."}
-        emptyAction={filtering ? undefined : emptyAction}
+        emptyAction={filtering
+          ? <Button size="sm" onClick={() => { onQChange(""); onZoneIdChange(""); }}>Hapus filter</Button>
+          : emptyAction}
         columns={[
           { label: "Nama", className: "w-[30%]" },
           { label: "ID eksternal", className: "hidden w-[11%] xl:table-cell" },
@@ -105,21 +107,21 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
         row={(s: Splitter) => (
           <tr key={s.id}>
             <td>
-              <span className="block font-semibold">{s.name}</span>
+              <span className="block font-semibold break-words">{s.name}</span>
               {s.insertion_loss_db != null && (
                 <span className="block font-mono-num text-xs text-muted">redaman {fmt1(s.insertion_loss_db)} dB</span>
               )}
             </td>
-            <td className="hidden font-mono-num xl:table-cell">{s.code ?? "—"}</td>
+            <td className="hidden font-mono-num break-all xl:table-cell">{s.code ?? "—"}</td>
             <td>{s.type.toUpperCase()}</td>
-            <td className="hidden xl:table-cell">{s.parent_name ?? "—"}</td>
+            <td className="hidden break-words xl:table-cell">{s.parent_name ?? "—"}</td>
             <td className="hidden font-mono-num text-right lg:table-cell">
               {s.latitude != null && s.longitude != null ? `${s.latitude}, ${s.longitude}` : "—"}
             </td>
             <td>
               <UsageBar used={s.onu_count} capacity={s.capacity} />
             </td>
-            <td>{s.zone_name ?? "—"}</td>
+            <td className="break-words">{s.zone_name ?? "—"}</td>
             <td className="text-right">
               {isManager ? (
                 <div className="flex justify-end gap-2">

@@ -75,7 +75,7 @@ export function Row({ label, children, hint, error }: { label: string; children:
 
 /** Pilihan radio berbentuk pill, pola yang sama dengan radio Mode ONU di
  *  Authorize: pill terpilih berbingkai cobalt dengan latar brand-soft,
- *  target sentuh 44px di mobile dan 38px di desktop, membungkus rapi untuk
+ *  target sentuh 44px di mobile dan 42px di desktop (setinggi isian), membungkus rapi untuk
  *  label panjang ("Melalui halaman web ONU"). Input radio tetap terlihat
  *  dan bisa difokus keyboard (ring pada pill lewat has-[:focus-visible]). */
 export function Radios<T extends string>(
@@ -86,7 +86,7 @@ export function Radios<T extends string>(
     <div className="flex flex-wrap gap-2 py-0.5">
       {options.map((o, i) => (
         <label key={o.value}
-               className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-md border px-3.5 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none lg:min-h-[38px] has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-fiber ${
+               className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-md border px-3.5 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none lg:min-h-[42px] has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-fiber ${
                  value === o.value
                    ? "border-brand bg-brand-soft font-semibold text-brand"
                    : "border-strong bg-surface text-ink hover:bg-sunken"
@@ -172,7 +172,7 @@ export function VlanMulti(
           </p>
         )}
         {shown.map((o) => (
-          <label key={o.number} className="flex cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm hover:bg-sunken max-md:min-h-11">
+          <label key={o.number} className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm hover:bg-sunken">
             <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={value.includes(o.number)} onChange={() => toggle(o.number)} />
             <span className="truncate font-mono-num text-xs">{o.name === `VLAN${o.number}` ? o.name : `${o.number} - ${o.name}`}</span>
           </label>
@@ -278,7 +278,7 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
               <Dialog.Title className="text-lg font-semibold text-primary">{title}</Dialog.Title>
             )}
             <Dialog.Close
-              className="-mr-1 flex size-10 shrink-0 items-center justify-center rounded-sm text-muted hover:bg-subtle hover:text-primary"
+              className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-sm text-muted hover:bg-subtle hover:text-primary"
               aria-label="Tutup"
             >
               <X size={16} aria-hidden />

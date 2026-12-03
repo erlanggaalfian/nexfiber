@@ -8,7 +8,8 @@ import type { ReactElement, ReactNode } from "react";
 import { cloneElement, isValidElement, useEffect, useRef, useState } from "react";
 import { DONE, jobStatusLabel, useJob } from "../lib/jobs";
 import { ConfirmShell, DrawerShell } from "./onu/modals/ModalShell";
-import { Bar, Empty, ErrorState, Skeleton } from "./data";
+import { Bar, ErrorState, Skeleton } from "./data";
+import { EmptyState } from "./ui/EmptyState";
 import { Button } from "./ui/button";
 
 /* SATU tinggi form di seluruh aplikasi (DESIGN §8: kontrol default 32px):
@@ -218,7 +219,10 @@ export function TableCard<T>({ query, columns, empty, emptyAction, row, card, lo
       ) : query.isError ? (
         <ErrorState message={query.error?.message ?? "Gagal memuat"} onRetry={() => query.refetch()} />
       ) : rows.length === 0 ? (
-        <Empty>{empty}{emptyAction}</Empty>
+        /* Keadaan kosong satu bentuk dengan tab OLT: pesan di atas, satu
+           aksi di bawahnya, rata tengah. Bentuk lama menaruh tombol
+           sebaris teks sehingga tombol tambah terbaca menempel kalimat. */
+        <EmptyState message={empty} action={emptyAction} />
       ) : (
         <>
           {card && (
@@ -368,8 +372,8 @@ export function MultiFilter({ label, options, value, onChange }: {
               <p className="p-1 text-muted">{options.length === 0 ? "Belum ada pilihan" : "Tidak cocok"}</p>
             )}
             {shown.map((o) => (
-              <label key={o.value} className="flex cursor-pointer items-start gap-2 rounded-sm px-1 py-1 hover:bg-sunken max-md:py-3">
-                <input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} className="mt-0.5 size-4 shrink-0 accent-brand" />
+              <label key={o.value} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-sm px-1 py-1.5 hover:bg-sunken">
+                <input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} className="size-4 shrink-0 accent-brand" />
                 {/* Label panjang (nama profil + kecepatan) membungkus utuh,
                     bukan terpotong titik-titik di tengah kecepatan. */}
                 <span className="min-w-0 leading-snug break-words">{o.label}</span>

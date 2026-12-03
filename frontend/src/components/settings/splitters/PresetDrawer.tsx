@@ -11,6 +11,7 @@ import { useForm, useWatch } from "react-hook-form";
 import * as z from "zod";
 import { Drawer, Field, input } from "../../crud";
 import { profileLabel } from "../../data";
+import { Radios } from "../../onu/modals/ModalShell";
 import {
   api, type OnuPreset, type OnuType, type SpeedProfile, type Splitter, type Vlan, type Zone,
 } from "../../../lib/api";
@@ -163,6 +164,8 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
             <option value={vlanValue}>{vlanValue}</option>
           )}
         </select>
+        {vlans.isPending && <span className="mt-1 block text-xs text-muted">Memuat daftar VLAN…</span>}
+        {vlans.isError && <span className="mt-1 block text-xs text-down" role="alert">Daftar VLAN gagal dimuat, pilihan di atas belum lengkap.</span>}
       </Field>
       <Field label="Profil download (opsional)" error={formState.errors.download_profile?.message}>
         {/* Terkendali oleh nilai formulir: pilihan tiba async, select
@@ -170,6 +173,8 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
         <select className={input} {...register("download_profile")} value={downloadProfile ?? ""}>
           {profileOptions("download", downloadProfile)}
         </select>
+        {profiles.isPending && <span className="mt-1 block text-xs text-muted">Memuat profil kecepatan…</span>}
+        {profiles.isError && <span className="mt-1 block text-xs text-down" role="alert">Daftar profil gagal dimuat, pilihan di atas belum lengkap.</span>}
       </Field>
       <Field label="Profil upload (opsional)" error={formState.errors.upload_profile?.message}>
         <select className={input} {...register("upload_profile")} value={uploadProfile ?? ""}>
@@ -179,11 +184,12 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
       {/* Tahap 3D: satu kolom di bawah sm supaya field tidak sempit di bottom
         sheet mobile; desktop (viewport >= 640px) tetap 2 kolom. */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {/* Mode ONU radio seperti Authorize dan modal Mode ONU, bukan
+            select: dua pilihan yang sama di semua permukaan. */}
         <Field label="Mode ONU">
-          <select className={input} {...register("onu_mode")}>
-            <option value="routing">Routing</option>
-            <option value="bridging">Bridging</option>
-          </select>
+          <Radios name="preset-onu-mode" value={onuMode}
+                  options={[{ value: "routing", label: "Routing" }, { value: "bridging", label: "Bridging" }]}
+                  onChange={(v) => setValue("onu_mode", v, { shouldDirty: true, shouldValidate: true })} />
         </Field>
         {/* Mode WAN hanya berlaku saat Routing, sama seperti formulir
             Authorize: saat Bridging isian ini disembunyikan supaya tidak

@@ -25,15 +25,19 @@ export async function login(username: string, password: string) {
     password_hash berubah, jadi token sesi ini ikut diganti lewat login ulang
     sederhana: form ini memanggil change-password lalu memaksa login ulang
     dengan password baru supaya sesi berjalan dengan token yang baru. */
-function PwField({ label, hint, value, onChange, autoComplete }: {
-  label: string; hint?: string; value: string; onChange: (v: string) => void; autoComplete: string;
+function PwField({ label, hint, error, value, onChange, autoComplete }: {
+  label: string; hint?: string; error?: string; value: string; onChange: (v: string) => void; autoComplete: string;
 }) {
   const id = useId();
   return (
-    <div className="mb-3.5">
+    <div className="mb-3.5" data-field-invalid={error ? "true" : undefined}>
       <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">{label}</label>
       <PasswordInput id={id} label={label} value={value} onChange={onChange} autoComplete={autoComplete} />
-      {hint && <span className="mt-1.5 block text-xs text-muted">{hint}</span>}
+      {/* Galat (kata sandi belum sama) tampil merah seperti PasswordField
+          Setup, bukan petunjuk abu-abu yang terbaca sebagai keterangan. */}
+      {error
+        ? <span className="mt-1.5 block text-xs text-down" role="alert">{error}</span>
+        : hint && <span className="mt-1.5 block text-xs text-muted">{hint}</span>}
     </div>
   );
 }
@@ -94,7 +98,8 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
         </div>
       )}
       <PwField label="Ulangi kata sandi baru" value={confirm} onChange={setConfirm} autoComplete="new-password"
-               hint={mismatch ? "Kata sandi baru belum sama." : "Ketik ulang kata sandi baru yang sama."} />
+               hint="Ketik ulang kata sandi baru yang sama."
+               error={mismatch ? "Kata sandi baru belum sama." : undefined} />
       {error && <p className="mb-3 text-down" role="alert">{error}</p>}
     </>
   );
@@ -104,7 +109,7 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
       // ruang kosong di kanan terbaca sebagai ruang napas, bukan sisa.
       <div className="w-full max-w-[560px]">
         <PageTitle title="Ubah kata sandi" meta="Kata sandi akun masuk Nexfiber" />
-        <form onSubmit={submit} className="entrance w-full rounded-card border border-subtle bg-surface p-6 shadow-card sm:p-7">
+        <form noValidate onSubmit={submit} className="entrance w-full rounded-card border border-subtle bg-surface p-6 shadow-card sm:p-7">
           {fields}
           <div className="mt-2 flex justify-end">
             <Button type="submit" variant="fiber" className="max-md:w-full" disabled={busy || !canSave} busy={busy}>
@@ -117,7 +122,7 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
   }
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center bg-canvas p-4">
-      <form onSubmit={submit} className="entrance w-full max-w-[420px] rounded-card border border-subtle bg-surface p-7 shadow-modal sm:p-8">
+      <form noValidate onSubmit={submit} className="entrance w-full max-w-[420px] rounded-card border border-subtle bg-surface p-7 shadow-modal sm:p-8">
         <p className="flex items-center gap-2.5 text-lg font-semibold text-ink">
           <span className="flex size-10 items-center justify-center rounded-md border border-brand-soft bg-brand-soft text-brand" aria-hidden>
             <WaveSine size={22} />
@@ -163,7 +168,11 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   // di SSE, supaya tidak ada refetch tiap job selesai.
   const q = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/api/auth/me"), enabled: !!token, staleTime: 60_000 });
   if (!token) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
-  if (q.isPending) return <p className="p-4 text-muted">Memuat sesi…</p>;
+  if (q.isPending) return (
+    <main className="flex min-h-dvh items-center justify-center p-4" aria-busy>
+      <p className="text-muted">Memuat sesi…</p>
+    </main>
+  );
   if (q.isError) {
     // Jalan buntu sebelumnya: hanya teks error tanpa aksi apa pun.
     // 401 berarti token mati — arahkan ke login. Error lain (jaringan/server)
@@ -179,14 +188,10 @@ export function RequireAuth({ children }: { children: ReactNode }) {
       <main className="flex min-h-dvh flex-col items-center justify-center gap-4 p-4">
         <p className="text-down" role="alert">Gagal memuat sesi: {q.error.message}</p>
         <div className="flex gap-2">
-          <button type="button" onClick={() => void qc.invalidateQueries({ queryKey: ["me"] })}
-                  className="h-8 max-md:h-12 rounded-sm border border-line-strong px-4 text-sm font-medium">
+          <Button variant="fiber" onClick={() => void qc.invalidateQueries({ queryKey: ["me"] })}>
             Coba lagi
-          </button>
-          <button type="button" onClick={logout}
-                  className="h-8 max-md:h-12 rounded-sm border border-line-strong px-4 text-sm font-medium">
-            Keluar
-          </button>
+          </Button>
+          <Button onClick={logout}>Keluar</Button>
         </div>
       </main>
     );

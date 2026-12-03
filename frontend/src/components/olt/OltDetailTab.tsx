@@ -33,7 +33,7 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
     <section className="entrance mt-5">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-base font-semibold text-ink">ONU pada OLT ini</h3>
-        <button type="button" onClick={onOpenAll} className="text-sm font-medium text-brand hover:underline">
+        <button type="button" onClick={onOpenAll} className="inline-flex items-center text-sm font-medium text-brand hover:underline max-lg:min-h-11">
           Lihat semua {nf.format(total)} ONU
         </button>
       </div>
@@ -166,6 +166,12 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
               </tbody>
             </table>
           </div>
+          {settingsQ.isError && (
+            <p className="mt-3 flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
+              Pengaturan tambahan gagal dimuat, barisnya belum tampil di tabel ini.
+              <Button size="sm" variant="quiet" onClick={() => settingsQ.refetch()}>Coba lagi</Button>
+            </p>
+          )}
           <p className="mt-3 text-xs text-muted">
             Kata sandi dan community SNMP tidak pernah ditampilkan, hanya tersimpan terenkripsi; isian baru menggantikan yang lama.
           </p>

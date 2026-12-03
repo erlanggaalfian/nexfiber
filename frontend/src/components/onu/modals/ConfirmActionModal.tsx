@@ -8,7 +8,7 @@ import { Warning } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 import type { ActionKind } from "../../../lib/onuActions";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
-import { ModalShell, field } from "./ModalShell";
+import { ModalShell, Row, field } from "./ModalShell";
 
 export type ConfirmKind = "reboot" | "disable" | "enable" | "resync-config" | "restore-factory" | "delete";
 
@@ -70,7 +70,10 @@ export function ConfirmActionModal(
    *  dibawa tombol aksi (warn/danger) seperti sebelumnya. */
   const alertTone = t.danger ? "down" : kind === "reboot" ? "warn" : null;
   return (
-    <ModalShell title={t.title} icon={icon} action={t.action} danger={t.danger} warn={t.warn} dirty={typed !== "" || details !== ""}
+    /* Tanpa guard buang-perubahan: dialog konfirmasi tidak menyimpan
+       apa pun sebelum tombol aksi ditekan, jadi Batal harus langsung
+       menutup, bukan menanyakan buang perubahan. */
+    <ModalShell title={t.title} icon={icon} action={t.action} danger={t.danger} warn={t.warn}
                 supported={supported} note={note}
                 busy={busy} error={error} disabled={!ok} onClose={onClose}
                 onSubmit={() => ok && onConfirm(kind,
@@ -91,9 +94,8 @@ export function ConfirmActionModal(
         <p className="min-w-0 flex-1 text-sm text-ink">{t.body}</p>
       </div>
       {kind === "delete" && (
-        <>
-          <label className="mt-4 block">
-            <span className="mb-1.5 block text-sm font-semibold text-ink">Alasan hapus</span>
+        <div className="mt-4">
+          <Row label="Alasan hapus">
             <select className={field} value={reason} aria-label="Alasan hapus"
                     onChange={(e) => setReason(e.target.value)}>
               <option value="pelanggan_berhenti">Pelanggan berhenti</option>
@@ -102,32 +104,26 @@ export function ConfirmActionModal(
               <option value="duplikat">Duplikat</option>
               <option value="other">Lainnya</option>
             </select>
-          </label>
+          </Row>
           {reason === "other" && (
-            <label className="mt-3 block">
-              <span className="mb-1.5 block text-sm font-semibold text-ink">Rincian alasan (wajib)</span>
+            <Row label="Rincian alasan (wajib)"
+                 error={details.trim() === "" ? "Alasan Lainnya wajib diisi rinciannya." : undefined}>
               <input className={field} value={details} autoComplete="off"
                      aria-label="Rincian alasan hapus"
                      onChange={(e) => setDetails(e.target.value)} />
-              {details.trim() === "" && (
-                <span className="mt-1.5 block text-xs text-down">Alasan Lainnya wajib diisi rinciannya.</span>
-              )}
-            </label>
+            </Row>
           )}
-        </>
+        </div>
       )}
       {needsTyped && (
-        <label className="mt-4 block">
-          <span className="mb-1.5 block text-sm font-semibold text-ink">
-            Ketik nomor seri untuk konfirmasi
-          </span>
-          <input className={`${field} font-mono-num`} value={typed} autoComplete="off" placeholder={serial} autoFocus={shouldAutoFocus()}
-                 aria-label="Konfirmasi nomor seri"
-                 onChange={(e) => setTyped(e.target.value.trim())} />
-          {typed !== "" && typed !== serial && (
-            <span className="mt-1.5 block text-xs text-down">Nomor seri belum cocok.</span>
-          )}
-        </label>
+        <div className="mt-4">
+          <Row label="Ketik nomor seri untuk konfirmasi"
+               error={typed !== "" && typed !== serial ? "Nomor seri belum cocok." : undefined}>
+            <input className={`${field} font-mono-num`} value={typed} autoComplete="off" placeholder={serial} autoFocus={shouldAutoFocus()}
+                   aria-label="Konfirmasi nomor seri"
+                   onChange={(e) => setTyped(e.target.value.trim())} />
+          </Row>
+        </div>
       )}
     </ModalShell>
   );
