@@ -4,6 +4,7 @@ from sqlalchemy import String, cast, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.core.like import like_contains
 from app.core.rbac import Scope, scoped
 from app.models.olt import Olt, OltAccess, PonPort
 from app.models.onu import Onu
@@ -19,18 +20,19 @@ async def list_active(db: AsyncSession, scope: Scope) -> list[Olt]:
     return list((await db.execute(stmt)).scalars().all())
 
 def _olt_onu_count():
+    # Hitungan lewat Onu.olt_id (kolom scope yang sama dengan seluruh
+    # query ONU lain), bukan join PonPort: satu definisi kepemilikan OLT
+    # di semua hitungan, dan indeks (olt_id, status, ...) bisa dipakai.
     return (
         select(func.count(Onu.id))
-        .join(PonPort, Onu.pon_port_id == PonPort.id)
-        .where(PonPort.olt_id == Olt.id, Onu.deleted_at.is_(None))
+        .where(Onu.olt_id == Olt.id, Onu.deleted_at.is_(None))
         .scalar_subquery()
     )
 
 def _olt_onu_los_count():
     return (
         select(func.count(Onu.id))
-        .join(PonPort, Onu.pon_port_id == PonPort.id)
-        .where(PonPort.olt_id == Olt.id, Onu.deleted_at.is_(None), Onu.status == "los")
+        .where(Onu.olt_id == Olt.id, Onu.deleted_at.is_(None), Onu.status == "los")
         .scalar_subquery()
     )
 
@@ -38,8 +40,7 @@ def _olt_onu_los_count():
 def _olt_onu_online_count():
     return (
         select(func.count(Onu.id))
-        .join(PonPort, Onu.pon_port_id == PonPort.id)
-        .where(PonPort.olt_id == Olt.id, Onu.deleted_at.is_(None), Onu.status == "online")
+        .where(Onu.olt_id == Olt.id, Onu.deleted_at.is_(None), Onu.status == "online")
         .scalar_subquery()
     )
 
@@ -54,26 +55,31 @@ async def list_rows(db: AsyncSession, scope: Scope, search: str | None = None):
         .order_by(Olt.name)
     )
     if search:
-        like = f"%{search.strip()}%"
+        like = like_contains(search.strip())
         stmt = stmt.where(
-            or_(Olt.name.ilike(like), cast(Olt.host, String).ilike(like), Olt.model.ilike(like))
+            or_(Olt.name.ilike(like, escape="\\"),
+                cast(Olt.host, String).ilike(like, escape="\\"),
+                Olt.model.ilike(like, escape="\\"))
         )
     return [tuple(row) for row in await db.execute(scoped(stmt, Olt.id, scope))]
 
 async def count_onus(db: AsyncSession, olt_id: int) -> int:
-    stmt = (
-        select(func.count(Onu.id))
-        .join(PonPort, Onu.pon_port_id == PonPort.id)
-        .where(PonPort.olt_id == olt_id, Onu.deleted_at.is_(None))
-    )
+    stmt = select(func.count(Onu.id)).where(
+        Onu.olt_id == olt_id, Onu.deleted_at.is_(None))
     return await db.scalar(stmt) or 0
 
 async def soft_delete_onus(db: AsyncSession, olt_id: int, when) -> int:
-    """ONU ikut soft-delete bersama OLT-nya; perangkat tidak disentuh (PRD 3.4.8)."""
+    """ONU ikut soft-delete bersama OLT-nya; perangkat tidak disentuh (PRD 3.4.8).
+
+    Predikatnya olt_id ATAU pon_port milik OLT ini: hitungan memakai
+    olt_id, tetapi baris yang pon_port-nya menunjuk OLT ini tidak boleh
+    selamat dari penghapusan OLT-nya hanya karena olt_id-nya menyimpang.
+    """
     pon_ids = select(PonPort.id).where(PonPort.olt_id == olt_id)
     result = await db.execute(
         update(Onu)
-        .where(Onu.pon_port_id.in_(pon_ids), Onu.deleted_at.is_(None))
+        .where(or_(Onu.olt_id == olt_id, Onu.pon_port_id.in_(pon_ids)),
+               Onu.deleted_at.is_(None))
         .values(deleted_at=when)
     )
     return result.rowcount or 0
@@ -159,8 +165,7 @@ async def onu_count_by_status(db: AsyncSession, olt_id: int) -> dict[str, int]:
     """Ringkasan status ONU satu OLT untuk header Detail OLT (PRD 3.4.7)."""
     stmt = (
         select(Onu.status, func.count())
-        .join(PonPort, Onu.pon_port_id == PonPort.id)
-        .where(PonPort.olt_id == olt_id, Onu.deleted_at.is_(None))
+        .where(Onu.olt_id == olt_id, Onu.deleted_at.is_(None))
         .group_by(Onu.status)
     )
     return {status: n for status, n in await db.execute(stmt)}

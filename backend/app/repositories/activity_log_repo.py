@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from sqlalchemy import and_, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.like import like_contains
 from app.core.rbac import Scope, scoped
 from app.models.activity_log import ActivityLog
 from app.models.olt import Olt
@@ -98,9 +99,11 @@ def _category_condition(category: str):
 
 def _apply_filters(stmt, *, q, olt_id, user_id, actions, category, since, until, success=None):
     if q:
-        like = f"%{q}%"
-        stmt = stmt.where(or_(ActivityLog.action.ilike(like), ActivityLog.entity_id.ilike(like),
-                               User.username.ilike(like), Onu.serial_number.ilike(like)))
+        like = like_contains(q)
+        stmt = stmt.where(or_(ActivityLog.action.ilike(like, escape="\\"),
+                               ActivityLog.entity_id.ilike(like, escape="\\"),
+                               User.username.ilike(like, escape="\\"),
+                               Onu.serial_number.ilike(like, escape="\\")))
     if olt_id:
         stmt = stmt.where(ActivityLog.olt_id == olt_id)
     if user_id:

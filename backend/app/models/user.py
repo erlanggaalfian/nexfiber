@@ -28,6 +28,12 @@ class User(TimestampMixin, Base):
             "uq_users_email_active", "email", unique=True,
             postgresql_where=text("deleted_at IS NULL"),
         ),
+        # Daftar user Admin difilter admin_id = viewer dan hitungan anak
+        # per Admin memakai kolom ini.
+        Index(
+            "ix_users_admin_active", "admin_id",
+            postgresql_where=text("deleted_at IS NULL AND admin_id IS NOT NULL"),
+        ),
     )
 
     username: Mapped[str] = mapped_column(String(64), nullable=False)

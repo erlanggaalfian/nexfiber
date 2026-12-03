@@ -7,6 +7,7 @@ zone. `rbac.owner_of` is the single source of truth for which owner a user may s
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.like import like_contains
 from app.models.onu import Onu
 from app.models.onu_preset import OnuPreset
 from app.models.onu_type import OnuType
@@ -39,7 +40,7 @@ def _zone_rows() -> Select:
 async def list_zones(db: AsyncSession, owner_id: int | None, q: str | None) -> list[tuple]:
     stmt = owned(_zone_rows(), owner_id).order_by(Zone.name)
     if q:
-        stmt = stmt.where(Zone.name.ilike(f"%{q}%"))
+        stmt = stmt.where(Zone.name.ilike(like_contains(q), escape="\\"))
     return list(await db.execute(stmt))
 
 
@@ -70,7 +71,7 @@ def _onu_type_rows() -> Select:
 async def list_onu_types(db: AsyncSession, q: str | None, active_only: bool) -> list[tuple]:
     stmt = _onu_type_rows().order_by(OnuType.pon_type, OnuType.name)
     if q:
-        stmt = stmt.where(OnuType.name.ilike(f"%{q}%"))
+        stmt = stmt.where(OnuType.name.ilike(like_contains(q), escape="\\"))
     if active_only:
         stmt = stmt.where(OnuType.is_active.is_(True))
     return list(await db.execute(stmt))
@@ -109,7 +110,7 @@ async def list_splitters(db: AsyncSession, owner_id: int | None, q: str | None,
                          zone_id: int | None) -> list[tuple]:
     stmt = owned(_splitter_rows(), owner_id).order_by(Splitter.name)
     if q:
-        stmt = stmt.where(Splitter.name.ilike(f"%{q}%"))
+        stmt = stmt.where(Splitter.name.ilike(like_contains(q), escape="\\"))
     if zone_id:
         stmt = stmt.where(Splitter.zone_id == zone_id)
     return list(await db.execute(stmt))
@@ -144,11 +145,15 @@ async def count_onus(db: AsyncSession, col) -> int:
 
 # --- onu presets -------------------------------------------------------------
 
-async def list_presets(db: AsyncSession, owner_id: int | None) -> list[OnuPreset]:
-    stmt = select(OnuPreset).order_by(OnuPreset.name)
+async def list_presets(db: AsyncSession, owner_id: int | None) -> list[tuple]:
+    # Hitungan ONU per preset dalam query yang sama (scalar subquery,
+    # pola yang sama dengan daftar zone/tipe/splitter): sebelumnya service
+    # menembak satu count per preset.
+    stmt = select(OnuPreset, _onu_count(Onu.preset_id == OnuPreset.id)) \
+        .order_by(OnuPreset.name)
     if owner_id is not None:
         stmt = stmt.where(OnuPreset.owner_id == owner_id)
-    return list((await db.execute(stmt)).scalars().all())
+    return list(await db.execute(stmt))
 
 
 async def preset_name_taken(db: AsyncSession, owner_id: int, name: str) -> bool:

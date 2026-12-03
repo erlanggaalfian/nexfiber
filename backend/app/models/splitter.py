@@ -13,6 +13,10 @@ class Splitter(TimestampMixin, Base):
     # Postgres, jadi splitter tanpa code tidak saling memblokir.
     __table_args__ = (
         Index("uq_splitter_olt_code", "olt_id", "code", unique=True),
+        # Daftar splitter difilter per zone dan hitungan turunan per
+        # parent; dua kolom FK ini sebelumnya tanpa indeks.
+        Index("ix_splitters_zone", "zone_id"),
+        Index("ix_splitters_parent", "parent_id"),
     )
 
     parent_id: Mapped[int | None] = mapped_column(

@@ -36,7 +36,7 @@ ACCEPTED = {"response_model": JobAccepted, "status_code": status.HTTP_202_ACCEPT
 
 @router.get("", response_model=OnuPage)
 async def list_onus(
-    q: str | None = None,
+    q: str | None = Query(None, max_length=200),
     # Filter ini memang multi-nilai di UI Configured (dikirim berulang):
     # FastAPI list menerima satu nilai maupun berulang, jadi kontrak lama
     # (satu nilai) tetap jalan.
@@ -52,7 +52,7 @@ async def list_onus(
     splitter_id: list[str] | None = Query(None),
     onu_type: list[str] | None = Query(None),
     sort: str = "serial",
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     size: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -70,7 +70,7 @@ async def list_onus(
 
 @router.get("/export.csv", response_class=Response)
 async def export_csv(
-    q: str | None = None,
+    q: str | None = Query(None, max_length=200),
     olt_id: list[int] | None = Query(None),
     pon_port_id: int | None = None,
     state: Literal["online", "down", "rx_warn", "not_configured"] | None = None,

@@ -122,6 +122,11 @@ class PonPort(TimestampMixin, Base):
 
 class OltConfigBackup(Base):
     __tablename__ = "olt_config_backups"
+    # Backup terbaru per OLT dibaca urut taken_at desc; tanpa indeks ini
+    # query memindai seluruh tabel backup (config_text besar) per OLT.
+    __table_args__ = (
+        Index("ix_olt_config_backups_olt_taken", "olt_id", "taken_at"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     olt_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("olts.id"), nullable=False)

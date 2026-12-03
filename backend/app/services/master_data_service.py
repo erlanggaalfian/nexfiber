@@ -409,18 +409,32 @@ async def get_or_create_zone(db: AsyncSession, owner_id: int, name: str,
     if not name:
         return None
     key = normalize_master_name(name)
-    existing = await db.scalar(
-        select(Zone).where(
-            Zone.owner_id == owner_id,
-            func.lower(func.regexp_replace(Zone.name, r"[_\s]+", " ", "g")) == key,
+
+    async def _find() -> Zone | None:
+        return await db.scalar(
+            select(Zone).where(
+                Zone.owner_id == owner_id,
+                func.lower(func.regexp_replace(Zone.name, r"[_\s]+", " ", "g")) == key,
+            )
         )
-    )
+
+    existing = await _find()
     if existing is not None or not create:
         return existing
     # Simpan gaya yang bisa dibaca manusia (spasi), bukan `Kecamatan_Selogiri`.
     zone = Zone(owner_id=owner_id, name=" ".join(name.replace("_", " ").split())[:100])
-    db.add(zone)
-    await db.flush()
+    try:
+        # Savepoint: dua job sinkron bersamaan bisa sama-sama lolos cek di
+        # atas; yang kalah balapan unique harus memakai baris pemenang,
+        # bukan menggagalkan seluruh job sinkron.
+        async with db.begin_nested():
+            db.add(zone)
+            await db.flush()
+    except IntegrityError:
+        existing = await _find()
+        if existing is None:
+            raise
+        return existing
     return zone
 
 
@@ -480,41 +494,53 @@ async def get_or_create_splitter(db: AsyncSession, name: str, *, zone_id: int | 
         return None
     code, label = split_odp_name(name)
     clean = " ".join(name.replace("_", " ").split())
-    if code:
-        full = f"{code}-{label}" if label else code
-        # Filter akhir di Python (kode bisa ada di `code` ATAU awalan nama); SQL hanya menyempit.
-        # Nama tersimpan bisa tanpa dash (`WNG01B0301`), jadi saring dua bentuk awalan.
-        rows = (await db.execute(
-            select(Splitter).where(or_(
-                Splitter.name.ilike(f"{code}%"),
-                Splitter.name.ilike(f"{code.replace('-', '')}%"),
-            )))).scalars()
-        cands = [c for c in rows
-                 if split_odp_name(c.name)[0] == code
-                 and (olt_id is None or c.olt_id in (olt_id, None))
-                 and _same_odp_label(split_odp_name(c.name)[1], label)]
-        if cands:
-            ex = cands[0]
-            if len(full) > len(ex.name):
-                ex.name = full[:100]
-            if ex.code is None:
-                ex.code = code
-            return ex
-        clean = full
-    else:
+    full = f"{code}-{label}" if label else code
+
+    async def _find() -> Splitter | None:
+        if code:
+            # Filter akhir di Python (kode bisa ada di `code` ATAU awalan nama); SQL hanya menyempit.
+            # Nama tersimpan bisa tanpa dash (`WNG01B0301`), jadi saring dua bentuk awalan.
+            rows = (await db.execute(
+                select(Splitter).where(or_(
+                    Splitter.name.ilike(f"{code}%"),
+                    Splitter.name.ilike(f"{code.replace('-', '')}%"),
+                )))).scalars()
+            cands = [c for c in rows
+                     if split_odp_name(c.name)[0] == code
+                     and (olt_id is None or c.olt_id in (olt_id, None))
+                     and _same_odp_label(split_odp_name(c.name)[1], label)]
+            return cands[0] if cands else None
         key = normalize_master_name(name)
         stmt = select(Splitter).where(
             func.lower(func.regexp_replace(Splitter.name, r"[_\s]+", " ", "g")) == key)
         stmt = stmt.where(Splitter.zone_id == zone_id) if zone_id is not None \
             else stmt.where(Splitter.zone_id.is_(None))
-        existing = await db.scalar(stmt)
-        if existing is not None:
-            return existing
+        return await db.scalar(stmt)
+
+    existing = await _find()
+    if existing is not None:
+        if code:
+            if len(full) > len(existing.name):
+                existing.name = full[:100]
+            if existing.code is None:
+                existing.code = code
+        return existing
     if not create:
         return None
+    if code:
+        clean = full
     splitter = Splitter(name=clean[:100], code=code, type="odp", zone_id=zone_id, olt_id=olt_id)
-    db.add(splitter)
-    await db.flush()
+    try:
+        # Savepoint seperti get_or_create_zone: balapan unique
+        # (olt_id, code) memakai baris pemenang, bukan menggagalkan job.
+        async with db.begin_nested():
+            db.add(splitter)
+            await db.flush()
+    except IntegrityError:
+        existing = await _find()
+        if existing is None:
+            raise
+        return existing
     return splitter
 
 
@@ -536,8 +562,12 @@ async def get_or_create_onu_type(db: AsyncSession, name: str) -> OnuType | None:
     name = (name or "").strip()
     if not name:
         return None
-    existing = await db.scalar(
-        select(OnuType).where(func.lower(OnuType.name) == name.lower()))
+
+    async def _find() -> OnuType | None:
+        return await db.scalar(
+            select(OnuType).where(func.lower(OnuType.name) == name.lower()))
+
+    existing = await _find()
     if existing is not None:
         return existing
     layout = _ONU_TYPE_LAYOUT_RE.search(name)
@@ -549,8 +579,15 @@ async def get_or_create_onu_type(db: AsyncSession, name: str) -> OnuType | None:
         catv=bool(int(layout.group(3))) if layout else False,
         capability="bridging_routing",
     )
-    db.add(onu_type)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(onu_type)
+            await db.flush()
+    except IntegrityError:
+        existing = await _find()
+        if existing is None:
+            raise
+        return existing
     return onu_type
 
 
@@ -574,11 +611,7 @@ def _preset_out(preset: OnuPreset, onu_count: int = 0) -> OnuPresetOut:
 
 
 async def list_presets(db: AsyncSession, user: User) -> list[OnuPresetOut]:
-    presets = await repo.list_presets(db, owner_of(user))
-    return [
-        _preset_out(p, await repo.count_onus(db, Onu.preset_id == p.id))
-        for p in presets
-    ]
+    return [_preset_out(p, n) for p, n in await repo.list_presets(db, owner_of(user))]
 
 
 async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
@@ -617,12 +650,14 @@ async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
         if not value:
             continue
         cleaned = (clean_profile_name(value) or value).lower()
-        stmt = select(SpeedProfile).where(SpeedProfile.direction == direction)
+        # Hanya kolom nama yang dibutuhkan pencocokan; jangan muat baris
+        # profile utuh untuk validasi preset.
+        stmt = select(SpeedProfile.name).where(SpeedProfile.direction == direction)
         if scope is not None:
             stmt = stmt.where(or_(SpeedProfile.olt_id.is_(None),
                                   SpeedProfile.olt_id.in_(scope)))
-        found = any((clean_profile_name(p.name) or p.name).lower() == cleaned
-                    for p in (await db.execute(stmt)).scalars().all())
+        found = any((clean_profile_name(name) or name).lower() == cleaned
+                    for (name,) in await db.execute(stmt))
         if not found:
             raise ValidationAppError(
                 f"Profile {direction} '{value}' tidak ditemukan di speed profiles")

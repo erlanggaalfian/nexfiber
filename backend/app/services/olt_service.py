@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
     AppError,
-    CommandRejectedError,
     ConflictError,
     ForbiddenError,
     NotFoundError,
@@ -18,8 +17,9 @@ from app.core.exceptions import (
     ValidationAppError,
     is_session_refusal,
 )
-from app.core.rbac import MANAGERS, SUPERADMIN, scope_olt_ids
+from app.core.rbac import MANAGERS, SUPERADMIN, owner_of, scope_olt_ids
 from app.core.security import encrypt_secret
+from app.drivers.errors import result_error
 from app.drivers.factory import build_driver
 from app.drivers.transport.snmp import SnmpTransport
 from app.drivers.zte_c320 import build_port_config_commands, normalize_uplink_name, parse_uplink_config
@@ -178,7 +178,14 @@ async def _flush(db: AsyncSession) -> None:
         raise ConflictError("An OLT with this host and CLI port already exists") from exc
 
 async def _commit(db: AsyncSession, olt: Olt) -> Olt:
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        # Balapan duplikat host/port yang lolos _flush (dua request
+        # bersamaan) baru meledak di commit; tanpa ini hasilnya 500,
+        # bukan 409 seperti jalur flush.
+        await db.rollback()
+        raise ConflictError("An OLT with this host and CLI port already exists") from exc
     await db.refresh(olt)
     return olt
 
@@ -400,7 +407,7 @@ async def push_port_config(db: AsyncSession, job: Job, driver) -> dict:
     if not result.success:
         job.result = {"debug_log": debug_log(result)}
         await db.commit()
-        raise CommandRejectedError(result.message or "OLT menolak perintah")
+        raise result_error(result, "OLT menolak perintah")
     return {"debug_log": debug_log(result), "port": payload["port"]}
 
 
@@ -510,8 +517,14 @@ async def pon_change_zone(db: AsyncSession, olt_id: int, slot: int, port: int,
     from app.models.zone import Zone
 
     pon = await _get_pon(db, olt_id, slot, port, user)
+    # Zone tidak punya kolom deleted_at (hapus zone = hard-delete setelah
+    # cek pemakaian di master_data_service); cek lama `zone.deleted_at`
+    # meledak AttributeError sehingga endpoint ini selalu 500. Scope
+    # pemilik sama dengan master_data_service._zone_for_write: Admin hanya
+    # boleh memindahkan ONU ke zone miliknya, di luar scope = 404.
     zone = await db.get(Zone, body.zone_id)
-    if zone is None or zone.deleted_at is not None:
+    owner = owner_of(user)
+    if zone is None or (owner is not None and zone.owner_id != owner):
         raise NotFoundError("Zone tidak ditemukan")
     result = await db.execute(
         update(Onu).where(Onu.pon_port_id == pon.id, Onu.deleted_at.is_(None))

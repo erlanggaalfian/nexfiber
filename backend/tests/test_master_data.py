@@ -162,6 +162,17 @@ async def test_get_or_create_onu_type_parses_capability_layout():
         async def flush(self):
             self.added[-1].id = 9
 
+        def begin_nested(self):
+            # get_or_create kini insert di dalam savepoint (ketahanan
+            # balapan unique); fake cukup menyediakan konteksnya.
+            from contextlib import asynccontextmanager
+
+            @asynccontextmanager
+            async def _savepoint():
+                yield
+
+            return _savepoint()
+
     db = _Db()
     row = await get_or_create_onu_type(db, "ONU-type-eth-4-pots-2-catv-0")
     assert (row.eth_ports, row.voip_ports, row.catv) == (4, 2, False)

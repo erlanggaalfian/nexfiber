@@ -165,6 +165,17 @@ class _Db:
             if getattr(obj, "id", None) is None:
                 obj.id = 500 + len([o for o in self.added if getattr(o, "id", None) is not None])
 
+    def begin_nested(self):
+        # get_or_create master kini insert di dalam savepoint (ketahanan
+        # balapan unique); fake cukup menyediakan konteksnya.
+        from contextlib import asynccontextmanager
+
+        @asynccontextmanager
+        async def _savepoint():
+            yield
+
+        return _savepoint()
+
 
 class _InventoryDriver:
     def __init__(self, inv: OltInventory):

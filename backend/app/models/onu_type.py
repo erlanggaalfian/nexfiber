@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Enum, Index, Integer, String
+from sqlalchemy import Boolean, Enum, Index, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -12,8 +12,11 @@ class OnuType(TimestampMixin, Base):
     """Global catalog (managed by Superadmin), not owner-scoped — PRD 4.6."""
 
     __tablename__ = "onu_types"
+    # Case-insensitive seperti cek aplikasi (lower(name)): unique polos
+    # pada name mengizinkan "ALL-ONT" dan "all-ont" jadi dua baris
+    # katalog lewat balapan get_or_create.
     __table_args__ = (
-        Index("uq_onu_type_name", "name", unique=True),
+        Index("uq_onu_type_name_lower", text("lower(name)"), unique=True),
     )
 
     pon_type: Mapped[str] = mapped_column(OnuPonType, nullable=False, default="gpon")

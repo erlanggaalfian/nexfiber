@@ -53,6 +53,33 @@ class Onu(TimestampMixin, Base):
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
         ),
+        # Indeks baca jalur panas (audit lapisan data 2026-12-03): detail
+        # ONU dicari per serial saja (unique per-OLT tidak bisa seek dari
+        # serial), cek customer_id per authorize/edit, hitungan dashboard
+        # per (olt, status, rx), filter rx_warn/perhatian per rx, dan
+        # hitungan master per FK (zone/tipe/vlan/preset/profile) yang
+        # sebelumnya memindai tabel per baris master. Semua parsial
+        # deleted_at IS NULL mengikuti predikat query daftar.
+        Index("ix_onus_serial_olt_active", "serial_number", "olt_id",
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_customer_id_active", "customer_id",
+              postgresql_where=text("deleted_at IS NULL AND customer_id IS NOT NULL")),
+        Index("ix_onus_olt_status_rx_active", "olt_id", "status", "rx_power_dbm",
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_rx_active", "rx_power_dbm",
+              postgresql_where=text("deleted_at IS NULL AND rx_power_dbm IS NOT NULL")),
+        Index("ix_onus_zone_active", "zone_id",
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_type_active", "onu_type_id",
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_vlan_active", "vlan_id",
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_preset_active", "preset_id",
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_dl_profile_active", "download_speed_profile_id",
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_ul_profile_active", "upload_speed_profile_id",
+              postgresql_where=text("deleted_at IS NULL")),
     )
 
     olt_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("olts.id"), nullable=False)

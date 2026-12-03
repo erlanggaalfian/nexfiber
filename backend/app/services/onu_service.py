@@ -23,9 +23,11 @@ from app.core.exceptions import (
 )
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, owner_of, scope_olt_ids
+from app.core.serial import normalize_serial as _normalize_serial
 from app.core.security import decrypt_secret, encrypt_secret
 from app.core.signal import BUCKETS, rx_bucket
 from app.drivers.base import OltDriver
+from app.drivers.errors import result_error
 from app.drivers.onu_report import parse_management_ip, parse_pppoe, parse_wan_vlan, wan_vlan_not_management
 from app.drivers.types import AuthorizeRequest, DriverResult, ModifyRequest
 from app.models.job import Job
@@ -64,10 +66,9 @@ CSV_MAX = 50_000  # batas baris export, menjaga memori API tetap terbatas
 
 
 def normalize_serial(serial: str) -> str:
-    """Serial perangkat selalu huruf besar tanpa spasi tepi — satu bentuk kanonis
-    untuk authorize, replace, sync, dan pencarian, supaya 'zteg...' tidak jadi
-    baris berbeda dari 'ZTEG...'."""
-    return (serial or "").strip().upper()
+    """Alias kompatibilitas: definisi kanonisnya di app.core.serial, dipakai
+    bersama repository supaya jalur trafik tidak melewatkan normalisasi."""
+    return _normalize_serial(serial)
 
 
 def normalize_customer_id(customer_id: str) -> str:
@@ -145,6 +146,10 @@ async def search_onus(db: AsyncSession, user: User, *, q: str | None, olt_id: in
         for value in values or []:
             if str(value).lower() != "none" and not str(value).isdigit():
                 raise ValidationAppError(f"Filter {label} tidak sah: '{value}'")
+    if size is None:
+        # Tidak ada hasil tak terbatas: pemanggil tanpa ukuran halaman
+        # dibatasi plafon ekspor yang sama.
+        size = CSV_MAX
     rows, total = await onu_repo.search(
         db, scope_olt_ids(user), q=q, olt_id=olt_id, pon_port_id=pon_port_id, state=state,
         download_speed_profile_id=download_speed_profile_id,
@@ -223,9 +228,15 @@ async def _service_vlans(db: AsyncSession, onu: Onu) -> list[OnuServiceVlan] | N
     numbers = onu.service_vlan_ids
     if numbers is None:
         return None
+    # Hanya nomor yang benar-benar terpasang di ONU ini, dan baris master
+    # milik OLT ini menang atas baris global bernomor sama: urutan
+    # nulls_first membuat dict di bawah ditimpa baris OLT (pola yang sama
+    # dengan management_vlans di sync_service). Tanpa urutan ini pemenang
+    # dict bergantung urutan DB dan label management bisa salah.
     rows = (await db.execute(select(Vlan).where(
-        or_(Vlan.olt_id == onu.olt_id, Vlan.olt_id.is_(None))
-    ))).scalars()
+        or_(Vlan.olt_id == onu.olt_id, Vlan.olt_id.is_(None)),
+        Vlan.vlan_id.in_([int(n) for n in numbers]),
+    ).order_by(Vlan.olt_id.nulls_first()))).scalars()
     master = {v.vlan_id: (v.name, v.type) for v in rows}
     return [
         OnuServiceVlan(vlan_id=v.vlan_id, name=v.name, is_management=v.is_management,
@@ -697,7 +708,7 @@ async def _record(db: AsyncSession, job: Job, onu: Onu, action: str, result: Dri
         if action == "onu.authorize" and job.job_type == "authorize_onu":
             onu.config_state = "failed"
         await db.commit()
-        raise CommandRejectedError(result.message or "OLT rejected command")
+        raise result_error(result, "OLT rejected command")
 
 def _result(result: DriverResult) -> dict:
     return {"raw_command": result.raw_command}

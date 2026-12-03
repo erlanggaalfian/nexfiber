@@ -10,6 +10,7 @@ Penghapusan selalu BERBATCH (`DELETE ... WHERE id IN (SELECT ... LIMIT n)`): sat
 puluhan juta baris menahan lock tabel dan membuat sampler ikut gagal.
 """
 
+import time
 from datetime import UTC, date, datetime, timedelta, timezone
 
 from sqlalchemy import case, delete, func, literal, select, text
@@ -18,7 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError, ValidationAppError
 from app.core.rbac import scope_olt_ids
-from app.models.olt import Olt
+from app.core.serial import normalize_serial
+from app.models.olt import Olt, PonPort
 from app.models.onu import Onu, OnuGraphRollup, OnuSignalHistory, OnuTrafficHistory
 from app.models.setting import Setting
 from app.models.user import User
@@ -124,13 +126,25 @@ async def _onu_ids(db: AsyncSession, user: User, olt_id: int | None,
                    onu_serial: str | None = None):
     if onu_serial:
         scope = scope_olt_ids(user)
-        stmt = select(Onu.id).where(Onu.serial_number == onu_serial.upper())
+        stmt = select(Onu.id).where(
+            Onu.serial_number == normalize_serial(onu_serial))
         if scope is not None:
             stmt = stmt.where(Onu.olt_id.in_(scope))
-        found = (await db.execute(stmt)).scalar_one_or_none()
-        if found is None:
+        if olt_id is not None:
+            # Serial hanya unik per OLT: filter OLT yang dikirim pemanggil
+            # harus ikut menentukan, bukan diabaikan jalur serial ini.
+            stmt = stmt.where(Onu.olt_id == olt_id)
+        found = list((await db.execute(stmt.limit(2))).scalars().all())
+        if not found:
             raise NotFoundError(f"ONU {onu_serial} tidak ditemukan")
-        return select(Onu.id).where(Onu.id == found)
+        if len(found) > 1:
+            # Serial yang sama terdaftar di dua OLT dalam scope: memilih
+            # salah satu diam-diam menampilkan grafik ONU yang salah, dan
+            # scalar_one_or_none lama meledak 500. Tolak jujur.
+            raise ValidationAppError(
+                f"Serial {onu_serial} terdaftar di lebih dari satu OLT; "
+                "tentukan olt_id")
+        return select(Onu.id).where(Onu.id == found[0])
     """Subquery ONU yang boleh disentuh. `None` = semua ONU (Superadmin tanpa filter OLT).
 
     OLT di luar cakupan dijawab 404, pola sama dengan endpoint ONU/OLT lain (PRD 3.7).
@@ -331,6 +345,9 @@ async def recompute_rollup(db: AsyncSession, start: datetime, end: datetime,
         result = await db.execute(insert(OnuGraphRollup).from_select(
             ["onu_id", "kind", "hour_start", "sum_a", "n_a", "sum_b", "n_b"], source))
         written += result.rowcount or 0
+    # Rollup berubah: probe kesiapan yang ter-cache (mis. lo=None sebelum
+    # backfill pertama) tidak boleh menahan gate sampai TTL habis.
+    _rollup_probe_cache.clear()
     return written
 
 
@@ -378,17 +395,40 @@ async def refresh_rollup(db: AsyncSession, now: datetime | None = None) -> dict[
     return out
 
 
+# Probe kesiapan rollup (min/max jam rollup + sampel mentah tertua)
+# di-cache per jenis selama 30 detik: halaman Graph Data menembak banyak
+# panggilan seri sekaligus (agregat + grafik per ONU terpaginasi), dan
+# tanpa cache tiap panggilan mengulang tiga query yang sama. Cache basi
+# tidak bisa menampilkan data salah: kesiapan yang basi-positif tetap
+# dijaga jalur cadangan _series_rows (rollup kosong -> agregasi mentah),
+# dan kesiapan basi-negatif hanya berarti agregasi mentah yang benar
+# selama sisa jendela cache.
+_ROLLUP_PROBE_TTL_S = 30.0
+_rollup_probe_cache: dict[str, tuple[float, tuple]] = {}
+
+
+async def _rollup_probe(db: AsyncSession, kind: str) -> tuple:
+    now = time.monotonic()
+    cached = _rollup_probe_cache.get(kind)
+    if cached is not None and now - cached[0] < _ROLLUP_PROBE_TTL_S:
+        return cached[1]
+    lo, hi = (await db.execute(
+        select(func.min(OnuGraphRollup.hour_start), func.max(OnuGraphRollup.hour_start))
+        .where(OnuGraphRollup.kind == kind))).one()
+    raw_min = await db.scalar(select(func.min(MODELS[kind].sampled_at)))
+    probe = (lo, hi, raw_min)
+    _rollup_probe_cache[kind] = (now, probe)
+    return probe
+
+
 async def _rollup_ready(db: AsyncSession, kind: str, start: datetime, end: datetime) -> bool:
     """Rollup boleh melayani rentang ini hanya bila backfill-nya menjangkau
     awal rentang (atau awal data mentah bila lebih muda) dan segar sampai
     dekat akhir rentang. Di luar itu seri jatuh kembali ke agregasi
     mentah: lebih lambat, tetapi tidak pernah menampilkan celah palsu."""
-    lo, hi = (await db.execute(
-        select(func.min(OnuGraphRollup.hour_start), func.max(OnuGraphRollup.hour_start))
-        .where(OnuGraphRollup.kind == kind))).one()
+    lo, hi, raw_min = await _rollup_probe(db, kind)
     if lo is None or hi is None:
         return False
-    raw_min = await db.scalar(select(func.min(MODELS[kind].sampled_at)))
     needed_lo = _floor_hour(max(start, raw_min)) if raw_min is not None else _floor_hour(start)
     return lo <= needed_lo + timedelta(hours=1) and hi >= _floor_hour(end) - timedelta(hours=1)
 
@@ -516,10 +556,6 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
     """Trafik satu port PON: rata-rata laju ONU-ONU di port itu per bucket
     waktu, dari histori yang sama dengan Graph Data. Cakupan OLT diperiksa
     lewat _onu_ids (di luar cakupan = 404)."""
-    from datetime import UTC, datetime, timedelta
-
-
-    from app.models.pon_port import PonPort
     from app.schemas.graph_data import GraphSeries
 
     hours, bucket_min = RANGES.get(range_key, RANGES["1d"])

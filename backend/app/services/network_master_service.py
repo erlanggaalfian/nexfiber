@@ -67,24 +67,37 @@ async def _check_olt_scope(db: AsyncSession, olt_id: int | None, user: User) -> 
         raise NotFoundError("OLT tidak ditemukan")
 
 
-async def _used_ips(db: AsyncSession, pool: IpPool, user: User) -> set[ipaddress.IPv4Address]:
-    network = ipaddress.ip_network(str(pool.cidr), strict=False)
-    column = Onu.wan_ip_address if pool.kind == "wan" else Onu.ip_address
-    stmt = select(column).where(Onu.deleted_at.is_(None), column.is_not(None))
+async def _onu_ip_rows(db: AsyncSession, kind: str, user: User) -> list[tuple[int, str]]:
+    """(olt_id, ip) semua ONU aktif dalam scope untuk satu jenis pool.
+
+    Daftar pool memakai baris ini sekali per jenis, bukan satu pemindaian
+    tabel onus per pool seperti sebelumnya."""
+    column = Onu.wan_ip_address if kind == "wan" else Onu.ip_address
+    stmt = select(Onu.olt_id, column).where(
+        Onu.deleted_at.is_(None), column.is_not(None))
     scope = scope_olt_ids(user)
     if scope is not None:
         stmt = stmt.where(Onu.olt_id.in_(scope))
-    if pool.olt_id is not None:
-        stmt = stmt.where(Onu.olt_id == pool.olt_id)
+    return [(olt_id, str(value)) for olt_id, value in await db.execute(stmt)]
+
+
+def _used_from_rows(pool: IpPool, rows: list[tuple[int, str]]) -> set[ipaddress.IPv4Address]:
+    network = ipaddress.ip_network(str(pool.cidr), strict=False)
     used: set[ipaddress.IPv4Address] = set()
-    for (value,) in await db.execute(stmt):
+    for olt_id, value in rows:
+        if pool.olt_id is not None and olt_id != pool.olt_id:
+            continue
         try:
-            ip = ipaddress.ip_address(str(value))
+            ip = ipaddress.ip_address(value)
         except ValueError:
             continue
         if isinstance(ip, ipaddress.IPv4Address) and ip in network:
             used.add(ip)
     return used
+
+
+async def _used_ips(db: AsyncSession, pool: IpPool, user: User) -> set[ipaddress.IPv4Address]:
+    return _used_from_rows(pool, await _onu_ip_rows(db, pool.kind, user))
 
 
 def _pool_out(pool: IpPool, used: set[ipaddress.IPv4Address]) -> IpPoolOut:
@@ -114,7 +127,10 @@ async def list_ip_pools(db: AsyncSession, user: User, olt_id: int | None = None)
     if olt_id is not None:
         stmt = stmt.where((IpPool.olt_id.is_(None)) | (IpPool.olt_id == olt_id))
     pools = list((await db.execute(stmt)).scalars().all())
-    return [_pool_out(pool, await _used_ips(db, pool, user)) for pool in pools]
+    rows_by_kind = {kind: await _onu_ip_rows(db, kind, user)
+                    for kind in {p.kind for p in pools}}
+    return [_pool_out(pool, _used_from_rows(pool, rows_by_kind[pool.kind]))
+            for pool in pools]
 
 
 async def create_ip_pool(db: AsyncSession, body: IpPoolIn, user: User) -> IpPoolOut:

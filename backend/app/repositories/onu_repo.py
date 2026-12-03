@@ -6,7 +6,9 @@ from sqlalchemy import Select, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.core.like import like_contains
 from app.core.rbac import Scope, scoped
+from app.core.serial import normalize_serial
 from app.core.signal import BUCKETS, bucket_filter
 from app.models.activity_log import ActivityLog
 from app.models.olt import Olt, PonPort
@@ -78,11 +80,12 @@ def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
                    zone_ids=None, splitter_ids=None, download_speed_profile_ids=None,
                    upload_speed_profile_ids=None, onu_types=None) -> Select:
     if q:
-        like = f"%{q}%"
+        like = like_contains(q)
         stmt = stmt.where(or_(
-            Onu.serial_number.ilike(like), Onu.customer_name.ilike(like),
-            Onu.customer_id.ilike(like), Onu.mac_address.ilike(like), Onu.name.ilike(like),
-            Onu.address.ilike(like), Onu.pppoe_username.ilike(like), Onu.external_id.ilike(like),
+            Onu.serial_number.ilike(like, escape="\\"), Onu.customer_name.ilike(like, escape="\\"),
+            Onu.customer_id.ilike(like, escape="\\"), Onu.mac_address.ilike(like, escape="\\"),
+            Onu.name.ilike(like, escape="\\"), Onu.address.ilike(like, escape="\\"),
+            Onu.pppoe_username.ilike(like, escape="\\"), Onu.external_id.ilike(like, escape="\\"),
         ))
     # Daftar multi-nilai menggantikan nilai tunggal bila diisi (UI Configured
     # mengirim filter berulang); daftar kosong = tidak difilter, bukan "tidak ada".
@@ -158,7 +161,11 @@ async def search(db: AsyncSession, scope: Scope, *, q, olt_id, pon_port_id, stat
     return list(await db.execute(stmt)), total or 0
 
 async def get_row_by_serial(db: AsyncSession, serial: str, scope: Scope):
-    stmt = scoped(_onu_rows().where(Onu.serial_number == serial), Onu.olt_id, scope)
+    # Normalisasi di repository (satu tempat): pemanggil yang lupa
+    # menormalisasi (jalur trafik/live) tidak lagi 404 untuk serial huruf
+    # kecil yang endpoint ONU lain terima.
+    stmt = scoped(_onu_rows().where(Onu.serial_number == normalize_serial(serial)),
+                  Onu.olt_id, scope)
     return (await db.execute(stmt)).first()
 
 async def get_serial_by_id(db: AsyncSession, onu_id: int, scope: Scope) -> str | None:
@@ -176,7 +183,8 @@ async def exists_serial(db: AsyncSession, olt_id: int, serial: str,
                         exclude_id: int | None = None) -> bool:
     """Serial sudah dipakai OLT ini? exclude_id = baris yang sedang diproses sendiri
     (authorize ulang / replace): tanpa ini, baris itu memblokir dirinya sendiri."""
-    stmt = select(Onu.id).where(Onu.olt_id == olt_id, Onu.serial_number == serial,
+    stmt = select(Onu.id).where(Onu.olt_id == olt_id,
+                                Onu.serial_number == normalize_serial(serial),
                                 Onu.deleted_at.is_(None))
     if exclude_id is not None:
         stmt = stmt.where(Onu.id != exclude_id)
@@ -208,24 +216,33 @@ async def exists_customer_id_scoped(db: AsyncSession, customer_id: str,
         Onu.olt_id, scope)
     return await db.scalar(stmt) is not None
 
-async def list_pending(db: AsyncSession, olt_id: int | None, scope: Scope) -> list:
-    # Anti-join ke onus: serial yang sudah terdaftar dan SUKSES (atau sedang
-    # configuring) tidak boleh ditawarkan untuk diotorisasi — klik itu selalu
-    # ditolak exists_serial tanpa jalan keluar. Baris config_state=failed
-    # DIKECUALIKAN dari anti-join: pending-nya tetap terlihat, karena baris
-    # gagal itu memang butuh tindakan operator (resync/hapus), bukan disembunyikan
-    # seolah tidak ada. OLT yang sudah soft-delete juga tidak ditampilkan.
+def _pending_visible():
+    """Predikat "pending yang benar-benar ditawarkan untuk otorisasi".
+
+    Anti-join ke onus: serial yang sudah terdaftar dan SUKSES (atau sedang
+    configuring) tidak boleh ditawarkan — klik itu selalu ditolak
+    exists_serial tanpa jalan keluar. Baris config_state=failed
+    DIKECUALIKAN dari anti-join: pending-nya tetap terlihat, karena baris
+    gagal itu memang butuh tindakan operator (resync/hapus), bukan
+    disembunyikan seolah tidak ada. OLT yang sudah soft-delete juga tidak
+    ditampilkan. Satu predikat untuk daftar DAN hitungan dashboard, supaya
+    angka dashboard tidak pernah berbeda dari isi halaman Unconfigured.
+    """
     registered = select(Onu.id).where(
         Onu.olt_id == UnconfiguredOnu.olt_id,
         Onu.serial_number == UnconfiguredOnu.serial_number,
         Onu.deleted_at.is_(None),
         Onu.config_state.in_(("success", "configuring")),
     ).exists()
+    return ~registered
+
+
+async def list_pending(db: AsyncSession, olt_id: int | None, scope: Scope) -> list:
     stmt = (
         select(UnconfiguredOnu, Olt.name, PonPort.slot, PonPort.port)
         .join(Olt, Olt.id == UnconfiguredOnu.olt_id)
         .join(PonPort, PonPort.id == UnconfiguredOnu.pon_port_id)
-        .where(~registered, Olt.deleted_at.is_(None))
+        .where(_pending_visible(), Olt.deleted_at.is_(None))
         .order_by(UnconfiguredOnu.first_seen_at)
     )
     if olt_id:
@@ -233,13 +250,22 @@ async def list_pending(db: AsyncSession, olt_id: int | None, scope: Scope) -> li
     return list(await db.execute(scoped(stmt, UnconfiguredOnu.olt_id, scope)))
 
 async def get_pending(db: AsyncSession, olt_id: int, serial: str) -> UnconfiguredOnu | None:
-    stmt = select(UnconfiguredOnu).where(UnconfiguredOnu.olt_id == olt_id,
-                                         UnconfiguredOnu.serial_number == serial)
+    stmt = select(UnconfiguredOnu).where(
+        UnconfiguredOnu.olt_id == olt_id,
+        UnconfiguredOnu.serial_number == normalize_serial(serial))
     return await db.scalar(stmt)
 
 async def count_pending(db: AsyncSession, scope: Scope) -> int:
-    stmt = scoped(select(func.count(UnconfiguredOnu.id)), UnconfiguredOnu.olt_id, scope)
-    return await db.scalar(stmt) or 0
+    # Predikat yang sama dengan list_pending: sebelumnya hitungan ini
+    # menghitung semua baris unconfigured termasuk serial yang sudah
+    # terdaftar sukses dan pending milik OLT ter-soft-delete, sehingga
+    # angka dashboard lebih besar dari isi halaman Unconfigured.
+    stmt = (
+        select(func.count(UnconfiguredOnu.id))
+        .join(Olt, Olt.id == UnconfiguredOnu.olt_id)
+        .where(_pending_visible(), Olt.deleted_at.is_(None))
+    )
+    return await db.scalar(scoped(stmt, UnconfiguredOnu.olt_id, scope)) or 0
 
 async def signal_history(db: AsyncSession, onu_id: int, since: datetime) -> list:
     stmt = (

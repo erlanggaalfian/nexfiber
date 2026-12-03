@@ -28,6 +28,10 @@ class ActivityLog(Base):
         # memindai seluruh partisi seiring tabel tumbuh.
         Index("ix_activity_logs_onu_created", "onu_id", "created_at"),
         Index("ix_activity_logs_job_id", "job_id"),
+        # Log terbaru tanpa filter (dashboard + halaman Logs bawaan)
+        # mengurutkan created_at saja; indeks komposit di atas tidak bisa
+        # seek untuk urutan global itu.
+        Index("ix_activity_logs_created", "created_at"),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
 

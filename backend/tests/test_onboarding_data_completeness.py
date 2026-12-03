@@ -184,6 +184,17 @@ class FakeDb:
                 obj.id = self._next_id
                 self._next_id += 1
 
+    def begin_nested(self):
+        # get_or_create master kini insert di dalam savepoint (ketahanan
+        # balapan unique); fake cukup menyediakan konteksnya.
+        from contextlib import asynccontextmanager
+
+        @asynccontextmanager
+        async def _savepoint():
+            yield
+
+        return _savepoint()
+
 
 def _matches(stmt, obj) -> bool:
     """Evaluasi WHERE sederhana (kolom == nilai / lower(kolom) == nilai) di Python."""
