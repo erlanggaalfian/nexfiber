@@ -13,10 +13,11 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import CommandRejectedError, ConflictError, ForbiddenError, NotFoundError
+from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import SUPERADMIN, scope_olt_ids
 from app.drivers.base import OltDriver
+from app.drivers.errors import result_error
 from app.models.job import Job
 from app.models.olt import Olt
 from app.models.onu import Onu
@@ -365,7 +366,7 @@ async def push_to_olt(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
                        raw_command=result.raw_command, raw_output=result.raw_output)
     if not result.success:
         await db.commit()
-        raise CommandRejectedError(result.message or "OLT rejected command")
+        raise result_error(result, "OLT rejected command")
     # Nama profile di device = yang dipakai saat authorize/modify ONU.
     profile.device_profile_id = f"{profile.name}{DEVICE_SUFFIX[profile.direction]}"
     return {"raw_command": result.raw_command}

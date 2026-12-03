@@ -1,0 +1,88 @@
+"""Probe kesiapan rollup Graph Data + jalur seri PON (audit 2026-12-03).
+
+Seri trafik 1m terukur sekitar 0,94 detik: jalur rollup-nya sendiri
+ringan (indeks kind+jam), tetapi tiap panggilan seri mengulang tiga
+query probe kesiapan, dan halaman Graph Data menembak banyak panggilan
+seri sekaligus. Probe kini di-cache 30 detik per jenis. Selain itu
+pon_traffic_series mengimpor app.models.pon_port yang tidak ada
+(PonPort tinggal di app.models.olt), sehingga pemanggil pertamanya
+akan meledak 500; tes di bawah mengunci jalur impornya.
+"""
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from app.core.exceptions import NotFoundError
+from app.services import graph_data_service as svc
+
+
+class _ProbeDb:
+    """DB palsu probe: execute -> (lo, hi) rollup, scalar -> raw_min."""
+
+    def __init__(self, lo, hi, raw_min):
+        self.lo, self.hi, self.raw_min = lo, hi, raw_min
+        self.execute_calls = 0
+        self.scalar_calls = 0
+
+    async def execute(self, stmt):
+        self.execute_calls += 1
+        lo, hi = self.lo, self.hi
+
+        class _R:
+            def one(self_inner):
+                return (lo, hi)
+        return _R()
+
+    async def scalar(self, stmt, *args, **kwargs):
+        self.scalar_calls += 1
+        return self.raw_min
+
+
+@pytest.fixture(autouse=True)
+def _clear_probe_cache():
+    svc._rollup_probe_cache.clear()
+    yield
+    svc._rollup_probe_cache.clear()
+
+
+async def test_rollup_probe_cached_across_series_calls():
+    now = datetime.now(UTC)
+    floor = now.replace(minute=0, second=0, microsecond=0)
+    db = _ProbeDb(lo=floor - timedelta(days=40), hi=floor,
+                  raw_min=floor - timedelta(days=40))
+    start, end = now - timedelta(hours=720), now
+    assert await svc._rollup_ready(db, "traffic", start, end) is True
+    assert await svc._rollup_ready(db, "traffic", start, end) is True
+    # Tiga query probe hanya jalan sekali untuk dua panggilan seri.
+    assert db.execute_calls == 1
+    assert db.scalar_calls == 1
+
+
+async def test_rollup_not_ready_when_backfill_short():
+    now = datetime.now(UTC)
+    floor = now.replace(minute=0, second=0, microsecond=0)
+    db = _ProbeDb(lo=floor - timedelta(days=2), hi=floor,
+                  raw_min=floor - timedelta(days=40))
+    assert await svc._rollup_ready(
+        db, "traffic", now - timedelta(hours=720), now) is False
+
+
+async def test_pon_traffic_series_reaches_pon_lookup_not_import_error():
+    """PON tidak ditemukan harus 404 jujur, bukan ModuleNotFoundError
+    dari impor model yang salah."""
+
+    class _Db:
+        async def scalar(self, stmt, *args, **kwargs):
+            return 31  # OLT ada dalam cakupan
+
+        async def execute(self, stmt):
+            class _R:
+                def scalar_one_or_none(self_inner):
+                    return None  # PON tidak ada
+            return _R()
+
+    user = SimpleNamespace(id=1, role="superadmin", admin_id=None)
+    with pytest.raises(NotFoundError):
+        await svc.pon_traffic_series(_Db(), user, 31, 1, 1, "1m")

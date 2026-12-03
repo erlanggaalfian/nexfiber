@@ -56,6 +56,43 @@ async def test_enqueue_conflict_after_rollback_raises_conflict_not_500() -> None
         await job_service.enqueue(db, "sync_unconfigured", olt_id=158, created_by=1)
 
 
+class _PgSession:
+    """Sesi Postgres palsu: mencatat SQL kunci advisory dan menjawab
+    cek anti-tumpuk dengan job aktif yang sudah ada."""
+
+    def __init__(self, active_job_id):
+        self.bind = MagicMock()
+        self.bind.dialect.name = "postgresql"
+        self.active_job_id = active_job_id
+        self.executed = []
+
+    async def execute(self, stmt, params=None):
+        self.executed.append((str(stmt), params))
+        return MagicMock()
+
+    async def scalar(self, stmt, *args, **kwargs):
+        return self.active_job_id
+
+    def add(self, obj):
+        pass
+
+    async def flush(self):
+        pass
+
+
+async def test_single_active_enqueue_serializes_check_with_xact_lock() -> None:
+    """Cek anti-tumpuk OLT_LEVEL_SINGLE_ACTIVE diserialkan kunci
+    advisory level transaksi: dua transaksi bersamaan tidak bisa
+    sama-sama melihat kosong lalu sama-sama INSERT."""
+    db = _PgSession(active_job_id=777)
+    with pytest.raises(ConflictError):
+        await job_service.enqueue(db, "set_port_config", olt_id=31, created_by=1)
+    assert len(db.executed) == 1
+    sql, params = db.executed[0]
+    assert "pg_advisory_xact_lock" in sql
+    assert params["key"] == "nexfiber:job-single-active:31:set_port_config"
+
+
 def _user() -> User:
     return User(id=1, username="uji", full_name="Uji", password_hash="x", role="superadmin")
 

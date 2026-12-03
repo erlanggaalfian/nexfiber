@@ -42,6 +42,25 @@ async def olt_cli_lock(olt_id: int) -> AsyncIterator[bool]:
                 )
 
 
+async def olt_write_lock_held(session: AsyncSession, olt_id: int) -> bool:
+    """True bila kunci sesi tulis per OLT sedang dipegang proses mana pun.
+
+    Dipakai worker menilai penolakan sesi: sesi tulis dari proses API
+    (aksi langsung modal ONU) atau worker lain tidak terlihat hitungan
+    sesi di memori proses ini, tetapi kunci advisory-nya terlihat di
+    pg_locks. Kunci dua-int pg_try_advisory_lock(ns, key) tercatat
+    sebagai locktype advisory, classid=ns, objid=key, objsubid=2."""
+    key = olt_id % 2**31
+    found = await session.scalar(
+        text(
+            "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted "
+            "AND classid = :ns AND objid = :key AND objsubid = 2 LIMIT 1"
+        ),
+        {"ns": CLI_LOCK_NAMESPACE, "key": key},
+    )
+    return found is not None
+
+
 class Base(DeclarativeBase):
     pass
 

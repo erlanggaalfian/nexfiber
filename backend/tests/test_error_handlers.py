@@ -15,6 +15,7 @@ from fastapi import APIRouter
 from httpx import ASGITransport, AsyncClient
 from pydantic import BaseModel
 
+from app.core.exceptions import NotSupportedError, TooManyRequestsError
 from app.drivers.errors import CommandValidationError
 from app.main import app
 
@@ -52,6 +53,17 @@ async def _command_validation():
 @_probe.get("/__test__/pydantic-validation")
 async def _pydantic_validation():
     _Probe(vlan="bukan-angka")  # ValidationError Pydantic
+
+
+@_probe.get("/__test__/not-supported")
+async def _not_supported():
+    raise NotSupportedError("sintaks belum terbukti di perangkat")
+
+
+@_probe.get("/__test__/cooldown")
+async def _cooldown():
+    raise TooManyRequestsError("baru saja gagal; coba lagi dalam 12 detik",
+                               headers={"Retry-After": "12"})
 
 
 app.router.routes[0:0] = _probe.routes
@@ -92,3 +104,79 @@ async def test_healthz_still_ok(client):
     response = await client.get("/healthz")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+async def test_not_supported_is_501_with_global_error_shape(client):
+    """Kemampuan tanpa sintaks terbukti: 501 bentuk galat global
+    {"detail": ...}, sama seperti galat domain lain."""
+    response = await client.get("/__test__/not-supported")
+    assert response.status_code == 501
+    assert response.json() == {"detail": "sintaks belum terbukti di perangkat"}
+
+
+async def test_cooldown_is_429_with_retry_after_header(client):
+    response = await client.get("/__test__/cooldown")
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "12"
+    assert "12 detik" in response.json()["detail"]
+
+
+async def test_action_501_keeps_action_result_shape(client, monkeypatch):
+    """POST actions/{kind} mempertahankan kontrak ActionResult pada
+    501: frontend membaca field yang sama pada jalur sukses dan gagal,
+    jadi penyeragaman ke bentuk global saja akan memutus kontrak."""
+    from types import SimpleNamespace
+
+    from app.core.db import get_db
+    from app.core.deps import get_current_user
+
+    async def _fake_db():
+        yield SimpleNamespace()
+
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        id=1, role="admin")
+    app.dependency_overrides[get_db] = _fake_db
+    try:
+        response = await client.post("/api/onus/5/actions/iptv", json={})
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)
+    assert response.status_code == 501
+    body = response.json()
+    assert body["ok"] is False
+    assert body["executed"] is False
+    assert body["commands"] == []
+    assert "IPTV" in body["detail"]
+
+
+async def test_refresh_ip_501_uses_global_error_shape(client, monkeypatch):
+    """refresh-ip bukan endpoint ActionResult: 501-nya bentuk galat
+    global {"detail": ...} seperti galat domain lain."""
+    from types import SimpleNamespace
+
+    from app.core.db import get_db
+    from app.core.deps import get_current_user
+    from app.services import onu_action_service
+
+    async def _fake_onu_and_pon(db, onu_id, user):
+        return (SimpleNamespace(id=5, olt_id=31, onu_index=7),
+                SimpleNamespace(slot=6, port=1))
+
+    class _Db:
+        async def get(self, model, key):
+            return SimpleNamespace(vendor="cdata")
+
+    async def _fake_db():
+        yield _Db()
+
+    monkeypatch.setattr(onu_action_service, "_onu_and_pon", _fake_onu_and_pon)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        id=1, role="admin")
+    app.dependency_overrides[get_db] = _fake_db
+    try:
+        response = await client.post("/api/onus/5/refresh-ip")
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)
+    assert response.status_code == 501
+    assert "cdata" in response.json()["detail"]

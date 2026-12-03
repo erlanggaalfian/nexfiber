@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.dialects.postgresql import insert
 
-from app.core.db import SessionLocal, olt_cli_lock
+from app.core.db import SessionLocal, olt_cli_lock, olt_write_lock_held
 from app.core.exceptions import (
     AppError,
     CommandRejectedError,
@@ -67,6 +67,17 @@ CONNECTION_ERRORS = (TimeoutError, ConnectionError, OSError, DriverError)
 # 15 menit, supaya stale-release tidak me-requeue job yang masih hidup. STALE_AFTER
 # sengaja TIDAK diperpanjang: worker yang benar-benar mati tetap pulih dalam 15 menit.
 JOB_HEARTBEAT_INTERVAL_S = 300
+
+# Batas keras satu eksekusi job. Heartbeat membuat job yang menggantung
+# (handler macet di luar transport, mis. loop parser atau query DB yang
+# tidak pernah kembali) tidak pernah dianggap stale: locked_at-nya segar
+# selamanya dan slot worker hilang permanen. Job sah terpanjang adalah
+# sync_olt_metrics (terukur sekitar 150 detik di OLT produksi, tiap
+# perintah CLI sendiri berbatas 120 detik), jadi 30 menit adalah margin
+# besar di atasnya. Timeout dihitung kegagalan sungguhan dengan
+# retry/backoff biasa; thread transport yang masih berjalan berhenti
+# pada batas perintahnya sendiri dan sesi ditutup saat disconnect.
+JOB_TIMEOUT_S = 1800.0
 
 # Job yang HANYA pakai SNMP (lihat driver: fetch_onu_status/fetch_optical tidak membuka
 # CLI). Job ini tidak perlu kunci CLI, jadi status/optical satu OLT boleh jalan bersamaan
@@ -129,6 +140,31 @@ def _active_cli_sessions(olt_id: int | None) -> int:
         return 0
     return _cli_sessions.get(olt_id, 0)
 
+
+async def _other_cli_activity(db, olt_id: int | None, job_id: int) -> bool:
+    """Ada aktivitas CLI lain untuk OLT ini selain job penilai?
+
+    Tiga sumber, dari yang termurah: hitungan sesi proses ini, job CLI
+    lain yang running di DB (worker lain), dan kunci sesi tulis advisory
+    (aksi langsung proses API atau worker lain). Hitungan memori saja
+    buta terhadap dua sumber terakhir, sehingga penolakan sesi karena
+    sesi tulis API/worker lain sebelumnya dihitung kegagalan sungguhan.
+    Probe DB yang gagal menjawab False: kegagalan probe tidak boleh
+    mengubah kegagalan sungguhan menjadi penundaan tanpa akhir."""
+    if olt_id is None:
+        return False
+    if _active_cli_sessions(olt_id) > 0:
+        return True
+    try:
+        if await job_repo.exists_other_running_job(
+                db, olt_id, job_id, tuple(SNMP_ONLY_JOBS)):
+            return True
+        return await olt_write_lock_held(db, olt_id)
+    except Exception:
+        log.warning("probe aktivitas CLI OLT %s gagal; dianggap tidak ada sesi lain",
+                    olt_id)
+        return False
+
 def _concurrency() -> int:
     """Berapa job paralel per proses worker. Dibatasi di bawah pool koneksi DB (10+5)
     supaya API/scheduler selalu kebagian koneksi."""
@@ -152,8 +188,9 @@ async def claim_one() -> tuple[int, int | None] | None:
 async def run_job(job_id: int, olt_id: int | None) -> None:
     """Whole body guarded: one bad job/OLT marks that job failed, never kills the worker."""
     async with _slots, SessionLocal() as db:
-        job = await db.get(Job, job_id)
+        job = None
         try:
+            job = await db.get(Job, job_id)
             if job is None:
                 return
             # Recheck status saat eksekusi dimulai: job yang sudah dibatalkan
@@ -213,7 +250,8 @@ async def run_job(job_id: int, olt_id: int | None) -> None:
             # oleh requeue; tanpa sesi lain aktif, kegagalan yang sama adalah
             # kegagalan sungguhan dan jatuh ke _fail seperti biasa.
             if (job is not None and job.job_type not in SNMP_ONLY_JOBS
-                    and _is_session_refusal(exc) and _active_cli_sessions(olt_id) > 0):
+                    and _is_session_refusal(exc)
+                    and await _other_cli_activity(db, olt_id, job_id)):
                 await db.rollback()
                 job = await db.get(Job, job_id, populate_existing=True)
                 if job is not None and job.status == "running":
@@ -223,7 +261,8 @@ async def run_job(job_id: int, olt_id: int | None) -> None:
                         db, job, CLI_BUSY_RETRY,
                         "OLT menolak sesi CLI baru; ditunda sampai sesi lain selesai")
                     return
-            log.warning("job %s (%s) failed: %s", job_id, job.job_type, exc)
+            log.warning("job %s (%s) failed: %s", job_id,
+                        job.job_type if job is not None else "?", exc)
             await _fail(db, job_id, exc)
 
 async def _heartbeat_loop(job_id: int, stop: asyncio.Event) -> None:
@@ -249,7 +288,7 @@ async def _execute_with_heartbeat(db, job: Job, olt: Olt) -> None:
     stop = asyncio.Event()
     hb = asyncio.create_task(_heartbeat_loop(job.id, stop))
     try:
-        await _execute(db, job, olt)
+        await asyncio.wait_for(_execute(db, job, olt), timeout=JOB_TIMEOUT_S)
     finally:
         stop.set()
         await hb
@@ -261,6 +300,12 @@ async def _execute(db, job: Job, olt: Olt) -> None:
 async def _fail(db, job_id: int, exc: Exception) -> None:
     await db.rollback()
     job = await db.get(Job, job_id, populate_existing=True)
+    if job is None:
+        # Baris job hilang (mis. dibersihkan housekeeping di tengah
+        # jalan): tidak ada yang bisa ditandai, dan meledak di sini
+        # hanya menyembunyikan galat aslinya.
+        log.warning("job %s tidak ditemukan saat mencatat kegagalan: %s", job_id, exc)
+        return
     is_sync = job.job_type.startswith("sync_")
     # sync_* never retries: the next scheduled tick is the retry, and anti-pileup holds
     # new ticks back while a retry sits pending.

@@ -7,9 +7,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import CommandRejectedError, ConflictError, ForbiddenError, NotFoundError
+from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.core.rbac import SUPERADMIN, scope_olt_ids
 from app.drivers.base import OltDriver
+from app.drivers.errors import result_error
 from app.drivers.types import DriverResult, debug_log
 from app.models.job import Job
 from app.models.olt import Olt
@@ -277,7 +278,7 @@ async def _record(db: AsyncSession, job: Job, vlan: Vlan, action: str,
         # menampilkannya saat aksi gagal.
         job.result = {"debug_log": debug_log(result)}
         await db.commit()
-        raise CommandRejectedError(result.message or "OLT rejected command")
+        raise result_error(result, "OLT rejected command")
 
 
 async def push_create(db: AsyncSession, job: Job, driver: OltDriver) -> dict:

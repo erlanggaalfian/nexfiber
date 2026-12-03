@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
 from app.core.deps import get_current_user
+from app.core.exceptions import NotSupportedError
 from app.models.user import User
 from app.schemas.onu import OnuDetail
 from app.services import onu_action_service
@@ -69,19 +70,17 @@ async def config_options(onu_id: int, db: AsyncSession = Depends(get_db),
 
 
 @router.post("/{onu_id}/refresh-ip")
-async def refresh_ip(onu_id: int, response: Response, db: AsyncSession = Depends(get_db),
+async def refresh_ip(onu_id: int, db: AsyncSession = Depends(get_db),
                      user: User = Depends(get_current_user)) -> dict:
     """IP ONU terbaca perangkat untuk tautan Detail ONU; read-only, tanpa `confirm`.
 
-    Vendor non-ZTE dijawab 501 yang jelas (bukan 500): NotImplementedError bukan
-    AppError sehingga tanpa tangkapan ini FastAPI mengembalikannya sebagai 500.
-    Frontend sudah menampilkan kegagalan ini sebagai catatan, bukan diam-diam.
+    Vendor non-ZTE dijawab 501 bentuk galat global {"detail": ...} lewat
+    NotSupportedError (AppError): bentuk kawat sama seperti sebelumnya,
+    tetapi galatnya kini galat domain, bukan NotImplementedError bawaan
+    Python yang juga bisa berarti bug pemrograman. Frontend menampilkan
+    kegagalan ini sebagai catatan, bukan diam-diam.
     """
-    try:
-        return await onu_action_service.refresh_ip(db, onu_id, user)
-    except NotImplementedError as exc:
-        response.status_code = status.HTTP_501_NOT_IMPLEMENTED
-        return {"detail": str(exc)}
+    return await onu_action_service.refresh_ip(db, onu_id, user)
 
 
 @router.put("/{onu_id}/location", response_model=OnuDetail)
@@ -112,7 +111,12 @@ async def run_action(onu_id: int, kind: ActionKind, body: dict, response: Respon
     response.headers["Cache-Control"] = "no-store"
     try:
         result = await onu_action_service.run_action(db, onu_id, kind, body or {}, user)
-    except NotImplementedError as exc:
+    except NotSupportedError as exc:
+        # Kontrak endpoint ini ActionResult (frontend membaca field
+        # detail dari badan yang sama pada jalur sukses dan gagal),
+        # jadi 501 di sini sengaja TIDAK diseragamkan ke bentuk galat
+        # global {"detail": ...} saja: status dan pesan sama, bentuk
+        # badan tetap ActionResult supaya kontrak tidak putus diam-diam.
         response.status_code = status.HTTP_501_NOT_IMPLEMENTED
-        return ActionResult(ok=False, executed=False, detail=str(exc))
+        return ActionResult(ok=False, executed=False, detail=exc.message)
     return ActionResult(**result)

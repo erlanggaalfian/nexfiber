@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 
+from app.core.exceptions import NotSupportedError
 from app.drivers.types import (
     AuthorizeRequest,
     ConnectionCheck,
@@ -137,7 +138,8 @@ class OltDriver(ABC):
         memuat pemetaan `ip-host N` -> VLAN untuk verifikasi (lihat `parse_current_ip`).
         # ponytail: default non-abstrak supaya FakeDriver di tes tidak wajib mengisi;
         # naikkan jadi @abstractmethod saat vendor selain ZTE muncul."""
-        raise NotImplementedError
+        raise NotSupportedError(
+            f"{self.vendor} {self.model} belum mendukung baca IP ONU")
 
     @abstractmethod
     async def fetch_onu_running_config(self, slot: int, port: int, onu_id: int) -> OnuReport:
@@ -166,7 +168,7 @@ class OltDriver(ABC):
         method driver sendiri: pembangun perintahnya per-vendor, pengirimannya satu pintu.
         Driver yang belum mendukung menolaknya.
         """
-        raise NotImplementedError(f"{self.vendor} {self.model} belum mendukung aksi ONU ini")
+        raise NotSupportedError(f"{self.vendor} {self.model} belum mendukung aksi ONU ini")
 
 
     @abstractmethod

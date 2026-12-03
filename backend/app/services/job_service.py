@@ -8,7 +8,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -57,6 +57,22 @@ def redact_job(job: Job, viewer: User | None) -> JobOut:
     return out
 
 
+async def _single_active_xact_lock(db: AsyncSession, olt_id: int, job_type: str) -> None:
+    """Serialkan cek anti-tumpuk OLT_LEVEL_SINGLE_ACTIVE antartransaksi.
+
+    Hanya Postgres yang punya advisory lock; sesi tanpa dialect
+    postgresql (fake sesi di tes unit) melewatinya, karena di sana tidak
+    ada transaksi bersamaan yang perlu diserialkan."""
+    bind = getattr(db, "bind", None)
+    dialect = getattr(bind, "dialect", None)
+    if getattr(dialect, "name", None) != "postgresql":
+        return
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+        {"key": f"nexfiber:job-single-active:{olt_id}:{job_type}"},
+    )
+
+
 async def enqueue(
     db: AsyncSession,
     job_type: str,
@@ -80,6 +96,12 @@ async def enqueue(
     if job_type in OLT_LEVEL_SINGLE_ACTIVE and olt_id is not None:
         # Cek eksplisit sebelum INSERT: index partial hanya menutupi sync_* dan
         # job per ONU, sedangkan tipe-tipe ini sebelumnya bisa menumpuk tanpa batas.
+        # Cek-lalu-INSERT saja bisa dilewati dua transaksi bersamaan (keduanya
+        # melihat kosong, keduanya INSERT), jadi cek diserialkan kunci advisory
+        # level transaksi per (olt_id, job_type): transaksi kedua menunggu
+        # commit pertama, lalu ceknya melihat job yang baru masuk. Kunci
+        # dilepas otomatis saat transaksi pemanggil commit/rollback.
+        await _single_active_xact_lock(db, olt_id, job_type)
         if await job_repo.exists_active_for_olt(db, olt_id, job_type):
             raise ConflictError(f"Job {job_type} untuk OLT ini masih pending/running")
     job = Job(

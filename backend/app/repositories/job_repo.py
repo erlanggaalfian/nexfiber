@@ -39,6 +39,14 @@ async def mark_success(db: AsyncSession, job: Job, result: dict) -> None:
     job.result = result
     job.finished_at = now
     job.duration_ms = _duration_ms(job.started_at, now)
+    # Job yang berhasil sesudah percobaan gagal/penundaan tidak boleh
+    # tetap membawa pesan galat percobaan sebelumnya: JobOut dan halaman
+    # Logs akan menampilkan job sukses seolah gagal. Kunci klaim juga
+    # dilepas supaya baris terminal tidak tampak masih dipegang worker.
+    job.error_message = None
+    job.error_code = None
+    job.locked_at = None
+    job.locked_by = None
     await db.commit()
 
 async def mark_failed(db: AsyncSession, job: Job, error_message: str, error_code: str | None = None) -> None:
@@ -121,6 +129,23 @@ async def cancel_pending_for_olt(db: AsyncSession, olt_id: int) -> int:
                 error_message="Dibatalkan: OLT dihapus/dinonaktifkan")
     )
     return result.rowcount or 0
+
+async def exists_other_running_job(db: AsyncSession, olt_id: int, exclude_job_id: int,
+                                   exclude_types: tuple[str, ...] = ()) -> bool:
+    """Ada job LAIN yang sedang running untuk OLT ini (di proses mana pun)?
+
+    Dipakai worker menilai penolakan sesi: hitungan sesi CLI di memori
+    satu proses tidak melihat worker lain. Tipe yang dikecualikan
+    (job SNMP saja) tidak memegang sesi CLI, jadi tidak dihitung."""
+    stmt = select(Job.id).where(
+        Job.olt_id == olt_id,
+        Job.status == "running",
+        Job.id != exclude_job_id,
+    ).limit(1)
+    if exclude_types:
+        stmt = stmt.where(Job.job_type.notin_(exclude_types))
+    return await db.scalar(stmt) is not None
+
 
 async def active_id_for_olt(db: AsyncSession, olt_id: int, job_type: str) -> int | None:
     """Id job aktif (pending/running) tipe sama untuk OLT ini, atau None.

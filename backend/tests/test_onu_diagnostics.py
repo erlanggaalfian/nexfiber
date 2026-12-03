@@ -958,6 +958,10 @@ def _stub_refresh(monkeypatch, onu, report, running=""):
 
     monkeypatch.setattr(onu_action_service, "_onu_and_pon", _fake_onu_and_pon)
     monkeypatch.setattr("app.drivers.factory.build_driver", lambda olt: _Driver())
+    # Cooldown refresh-ip per ONU (keadaan modul) tidak boleh bocor
+    # antar-tes yang memakai onu_id yang sama.
+    onu_action_service._refresh_ip_state.clear()
+    onu_action_service._refresh_ip_locks.clear()
 
 
 async def test_refresh_ip_never_saves_unverifiable_ip(monkeypatch):

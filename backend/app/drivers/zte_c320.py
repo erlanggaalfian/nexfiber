@@ -467,7 +467,11 @@ class ZteC320Driver(OltDriver):
         }
         return DriverResult(success=fail is None, raw_command="write",
                             raw_output=redact_secrets(out),
-                            message=messages.get(fail, ""))
+                            message=messages.get(fail, ""),
+                            # tidak_selesai = timeout/sesi putus: sesaat,
+                            # layak dicoba lagi. konfirmasi/ditolak akan
+                            # berulang persis sama pada percobaan berikutnya.
+                            transient=fail == "tidak_selesai")
 
     async def _send_config(self, cli, commands: list[str], *, persist: bool = False,
                            ) -> DriverResult:
@@ -522,7 +526,7 @@ class ZteC320Driver(OltDriver):
         outputs: list[str] = []
         sent: list[str] = []
 
-        def _done(success: bool, message: str = "") -> DriverResult:
+        def _done(success: bool, message: str = "", transient: bool = False) -> DriverResult:
             # Satu pintu hasil _send_config: perintah dan keluaran yang
             # disimpan/dikembalikan selalu teredaksi (perintah WiFi/PPPoE
             # memuat rahasia, dan keluaran perangkat menggemakan perintah
@@ -532,7 +536,7 @@ class ZteC320Driver(OltDriver):
                 success=success,
                 raw_command=redact_secrets(" ; ".join(sent)),
                 raw_output=redact_secrets("\n".join(outputs)),
-                message=message)
+                message=message, transient=transient)
 
         async def _leave_config() -> None:
             try:
@@ -587,7 +591,11 @@ class ZteC320Driver(OltDriver):
                 False,
                 f"Perintah teraplikasi, tapi {detail} — "
                 "konfigurasi BELUM tersimpan ke startup "
-                "(hilang bila OLT reboot)")
+                "(hilang bila OLT reboot)",
+                # write tidak selesai (timeout/sesi putus) bersifat
+                # sesaat: job idempoten layak diulang supaya write
+                # dicoba lagi, bukan ditutup permanen.
+                transient=write_fail == "tidak_selesai")
         return _done(True)
 
     async def test_connection(self) -> ConnectionCheck:
@@ -811,7 +819,11 @@ class ZteC320Driver(OltDriver):
             return []
         if is_error_output(output, ZTE_ERROR_PATTERNS):
             from app.core.exceptions import DriverError
-            raise DriverError(f"show gpon onu uncfg ditolak perangkat: {output.strip()[:200]}")
+            # Pesan ini masuk job.error_message: keluaran perangkat
+            # diredaksi dulu seperti semua pintu keluar driver lain.
+            raise DriverError(
+                f"show gpon onu uncfg ditolak perangkat: "
+                f"{redact_secrets(output.strip()[:200])}")
         return _parse_unconfigured(output)
 
     async def authorize(self, req: AuthorizeRequest) -> DriverResult:
@@ -844,7 +856,7 @@ class ZteC320Driver(OltDriver):
                 if not serial or serial.upper() != req.serial_number.upper():
                     return DriverResult(
                         success=False, raw_command=created.raw_command,
-                        raw_output="\n".join(outputs),
+                        raw_output=redact_secrets("\n".join(outputs)),
                         message=f"ONU ID {req.onu_id} sudah dipakai serial lain "
                                 "di perangkat")
             applied = await self._send_config(
@@ -854,10 +866,11 @@ class ZteC320Driver(OltDriver):
             raw_command = " ; ".join(part for part in sent if part)
             if not applied.success:
                 return DriverResult(success=False, raw_command=raw_command,
-                                    raw_output="\n".join(outputs),
-                                    message=applied.message)
+                                    raw_output=redact_secrets("\n".join(outputs)),
+                                    message=applied.message,
+                                    transient=applied.transient)
             return DriverResult(success=True, raw_command=raw_command,
-                                raw_output="\n".join(outputs))
+                                raw_output=redact_secrets("\n".join(outputs)))
 
     async def modify(self, req: ModifyRequest) -> DriverResult:
         # PRD 4.2: ZTE needs delete-then-recreate for active VLAN changes; plain attribute

@@ -9,6 +9,8 @@ import asyncio
 
 from netmiko import ConnectHandler
 
+from app.core.exceptions import wrap_connect_error
+
 # Batas keras satu operasi CLI, sama seperti transport SSH (lihat ssh.py):
 # pembacaan timing netmiko tanpa batas total bisa menggantung job selamanya.
 CONNECT_TIMEOUT_S = 45.0
@@ -39,10 +41,15 @@ class TelnetTransport:
         self._conn = None
 
     async def connect(self) -> None:
-        self._conn = await asyncio.wait_for(
-            asyncio.to_thread(ConnectHandler, **self._params),
-            timeout=CONNECT_TIMEOUT_S,
-        )
+        try:
+            self._conn = await asyncio.wait_for(
+                asyncio.to_thread(ConnectHandler, **self._params),
+                timeout=CONNECT_TIMEOUT_S,
+            )
+        except Exception as exc:
+            # Hanya kegagalan membuka sesi yang menjadi penolakan sesi;
+            # kegagalan di tengah perintah tidak melewati titik ini.
+            raise wrap_connect_error(exc) from exc
 
     async def disconnect(self) -> None:
         if self._conn is not None:

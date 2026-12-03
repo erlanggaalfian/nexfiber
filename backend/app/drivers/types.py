@@ -11,6 +11,11 @@ class DriverResult:
     raw_command: str
     raw_output: str
     message: str = ""
+    # Kegagalan sesaat yang layak dicoba lagi (mis. `write` tidak selesai
+    # karena timeout/sesi putus): pemanggil mengangkatnya sebagai
+    # DriverError (retry/backoff worker), bukan CommandRejectedError
+    # permanen. Penolakan perintah oleh perangkat tetap transient=False.
+    transient: bool = False
 
 
 # Potongan command+output yang dibawa ke result job supaya UI bisa menampilkan jejak CLI

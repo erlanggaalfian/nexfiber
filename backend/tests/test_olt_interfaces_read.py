@@ -12,7 +12,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core.exceptions import ConflictError, DriverError, is_session_refusal
+from app.core.exceptions import (
+    ConflictError,
+    DriverError,
+    SessionRefusedError,
+    is_session_refusal,
+    wrap_connect_error,
+)
 from app.drivers.types import InterfaceStatus
 from app.models.user import User
 from app.services import olt_service
@@ -38,7 +44,9 @@ def _patch(monkeypatch, driver):
 async def test_list_interfaces_session_refusal_is_409(monkeypatch):
     class RefusingDriver:
         async def fetch_interfaces(self):
-            raise ConnectionRefusedError("sesi ditolak perangkat")
+            # Driver nyata membungkus kegagalan connect menjadi
+            # SessionRefusedError di transport; fake meniru itu.
+            raise SessionRefusedError("sesi ditolak perangkat")
 
     _patch(monkeypatch, RefusingDriver())
     with pytest.raises(ConflictError):
@@ -66,12 +74,17 @@ async def test_list_interfaces_returns_rows(monkeypatch):
 
 
 def test_is_session_refusal_matches_worker_semantics():
-    assert is_session_refusal(ConnectionRefusedError("x"))
-    assert is_session_refusal(EOFError("x"))
+    assert is_session_refusal(SessionRefusedError("x"))
 
     class NetmikoTimeoutException(Exception):
         pass
 
     assert is_session_refusal(NetmikoTimeoutException("x"))
+    # OSError/EOF polos juga muncul di tengah perintah (reset saat
+    # send_command): bukan penolakan sesi baru. Fase connect
+    # membungkusnya menjadi SessionRefusedError lebih dulu.
+    assert not is_session_refusal(ConnectionRefusedError("x"))
+    assert not is_session_refusal(EOFError("x"))
+    assert is_session_refusal(wrap_connect_error(ConnectionRefusedError("x")))
     assert not is_session_refusal(DriverError("x"))
     assert not is_session_refusal(ValueError("x"))

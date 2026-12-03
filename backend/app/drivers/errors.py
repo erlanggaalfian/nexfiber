@@ -4,6 +4,21 @@ from output content, never assumed from "no exception".
 
 import re
 
+from app.core.exceptions import CommandRejectedError, DriverError
+
+
+def result_error(result, fallback: str = "OLT menolak perintah") -> DriverError:
+    """Galat untuk DriverResult gagal: penolakan perangkat bersifat
+    deterministik (CommandRejectedError, worker tidak retry), sedangkan
+    kegagalan sesaat (result.transient, mis. `write` timeout sesudah
+    perintah teraplikasi) adalah DriverError biasa supaya worker
+    mengulang job yang idempoten dengan backoff, bukan menutupnya
+    permanen padahal percobaan berikutnya bisa berhasil."""
+    message = result.message or fallback
+    if getattr(result, "transient", False):
+        return DriverError(message)
+    return CommandRejectedError(message)
+
 
 class CommandValidationError(ValueError):
     """Input pemanggil tidak sah untuk dijadikan perintah perangkat.

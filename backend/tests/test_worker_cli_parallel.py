@@ -19,14 +19,21 @@ from app.worker import main as worker
 
 
 class _FakeDb:
-    def __init__(self, job, olt):
+    def __init__(self, job, olt, other_running_job_id=None):
         self._job = job
         self._olt = olt
+        self.other_running_job_id = other_running_job_id
         self.commits = 0
         self.rollbacks = 0
 
     async def get(self, model, ident, **_kw):
         return self._job if model.__name__ == "Job" else self._olt
+
+    async def scalar(self, _stmt, *_a, **_kw):
+        # Probe aktivitas CLI lain di DB: job running milik worker lain
+        # (atau None). Kunci advisory memakai scalar yang sama; nilai
+        # ini cukup untuk membuktikan jalur DB-nya.
+        return self.other_running_job_id
 
     async def commit(self):
         self.commits += 1
@@ -60,8 +67,8 @@ def _clean_sessions():
     worker._cli_sessions.clear()
 
 
-def _wire(monkeypatch, job, handler, lock_acquired=True):
-    db = _FakeDb(job, _olt())
+def _wire(monkeypatch, job, handler, lock_acquired=True, other_running_job_id=None):
+    db = _FakeDb(job, _olt(), other_running_job_id=other_running_job_id)
 
     @asynccontextmanager
     async def fake_session():
@@ -128,10 +135,12 @@ async def test_no_session_cap_per_olt(monkeypatch):
 
 async def test_refusal_with_active_session_postpones(monkeypatch):
     """OLT menolak sesi baru selagi sesi lain aktif: tunda, bukan gagal."""
+    from app.core.exceptions import SessionRefusedError
+
     job = _job("read_onu_running_config")
 
     async def handler(db, job_, olt, driver):
-        raise ConnectionResetError("telnet connection closed")
+        raise SessionRefusedError("telnet connection closed")
 
     worker._cli_sessions[31] = 1  # sesi lain sedang aktif
     db = _wire(monkeypatch, job, handler)
@@ -142,27 +151,150 @@ async def test_refusal_with_active_session_postpones(monkeypatch):
     assert db.rollbacks >= 1  # tulisan parsial handler tidak ikut commit
 
 
-async def test_refusal_alone_is_real_failure(monkeypatch):
-    """Kegagalan koneksi tanpa sesi lain aktif = kegagalan sungguhan
-    (mis. kredensial salah / OLT mati), masuk jalur retry/backoff biasa."""
+async def test_refusal_deferred_by_other_worker_job_in_db(monkeypatch):
+    """Sesi lain milik worker/proses lain tidak terlihat hitungan memori
+    proses ini, tetapi terlihat sebagai job running di DB: penolakan
+    tetap ditunda, bukan dihitung gagal."""
+    from app.core.exceptions import SessionRefusedError
+
     job = _job("read_onu_running_config")
 
     async def handler(db, job_, olt, driver):
-        raise ConnectionResetError("telnet connection closed")
+        raise SessionRefusedError("connection refused")
+
+    _wire(monkeypatch, job, handler, other_running_job_id=999)
+    await worker.run_job(job.id, job.olt_id)
+    assert job.status == "pending"
+    assert job.attempts == 0
+    assert "menolak sesi CLI" in job.error_message
+
+
+async def test_refusal_alone_is_real_failure(monkeypatch):
+    """Kegagalan koneksi tanpa sesi lain aktif = kegagalan sungguhan
+    (mis. kredensial salah / OLT mati), masuk jalur retry/backoff biasa."""
+    from app.core.exceptions import SessionRefusedError
+
+    job = _job("read_onu_running_config")
+
+    async def handler(db, job_, olt, driver):
+        raise SessionRefusedError("telnet connection closed")
 
     _wire(monkeypatch, job, handler)
     await worker.run_job(job.id, job.olt_id)
-    assert job.error_code == "ConnectionResetError"
+    assert job.error_code == "SessionRefusedError"
     assert job.attempts == 1  # percobaan terbakar: bukan penundaan antre
 
 
+async def test_midcommand_reset_with_active_session_is_real_failure(monkeypatch):
+    """Koneksi reset di TENGAH perintah bukan penolakan sesi baru:
+    perintah bisa sudah teraplikasi sebagian, jadi kegagalannya harus
+    menghitung percobaan (retry terbatas), bukan ditunda tanpa akhir
+    selama ada sesi lain aktif."""
+    job = _job("authorize_onu")
+
+    async def handler(db, job_, olt, driver):
+        raise ConnectionResetError("connection reset mid-command")
+
+    worker._cli_sessions[31] = 1  # sesi lain sedang aktif
+    _wire(monkeypatch, job, handler)
+    await worker.run_job(job.id, job.olt_id)
+    assert job.error_code == "ConnectionResetError"
+    assert job.attempts == 1  # terbakar: bukan penundaan antre
+
+
+async def test_job_timeout_fails_instead_of_hanging(monkeypatch):
+    """Job yang menggantung di luar batas transport diputus batas keras
+    eksekusi dan masuk jalur gagal/retry, bukan memegang slot selamanya
+    sambil heartbeat memperbarui kuncinya."""
+    import asyncio
+
+    job = _job("read_onu_status")
+
+    async def handler(db, job_, olt, driver):
+        await asyncio.sleep(30)
+        return {"ok": True}
+
+    monkeypatch.setattr(worker, "JOB_TIMEOUT_S", 0.05)
+    _wire(monkeypatch, job, handler)
+    await worker.run_job(job.id, job.olt_id)
+    assert job.error_code == "TimeoutError"
+    assert job.attempts == 1
+
+
+async def test_fail_with_missing_job_row_does_not_crash():
+    """Baris job yang hilang saat mencatat kegagalan tidak boleh
+    meledakkan _fail dan menyembunyikan galat aslinya."""
+
+    class _GoneDb:
+        async def rollback(self):
+            pass
+
+        async def get(self, *_a, **_kw):
+            return None
+
+    await worker._fail(_GoneDb(), 4242, RuntimeError("asli"))
+
+
 def test_refusal_classification():
-    assert worker._is_session_refusal(ConnectionResetError("x"))
-    assert worker._is_session_refusal(EOFError("telnet connection closed"))
-    assert worker._is_session_refusal(TimeoutError("x"))
+    from app.core.exceptions import SessionRefusedError, wrap_connect_error
+
+    assert worker._is_session_refusal(SessionRefusedError("x"))
 
     class NetmikoAuthenticationException(Exception):
         pass
 
     assert worker._is_session_refusal(NetmikoAuthenticationException("Login failed"))
+    # Kegagalan di tengah perintah bukan penolakan sesi baru.
+    assert not worker._is_session_refusal(ConnectionResetError("x"))
+    assert not worker._is_session_refusal(EOFError("telnet connection closed"))
+    assert not worker._is_session_refusal(TimeoutError("x"))
     assert not worker._is_session_refusal(ValueError("validasi"))
+    # Fase connect membungkus kegagalan koneksi menjadi penolakan sesi;
+    # galat bentuk lain diteruskan apa adanya.
+    assert isinstance(wrap_connect_error(ConnectionResetError("x")), SessionRefusedError)
+    assert isinstance(wrap_connect_error(TimeoutError("x")), SessionRefusedError)
+    bug = ValueError("bug")
+    assert wrap_connect_error(bug) is bug
+
+
+def test_transient_driver_result_is_retryable_not_permanent():
+    """`write` tidak selesai (timeout) sesudah perintah teraplikasi
+    harus diulang worker, bukan ditutup permanen seperti penolakan
+    perintah oleh perangkat."""
+    from app.core.exceptions import CommandRejectedError, DriverError
+    from app.drivers.errors import result_error
+    from app.drivers.types import DriverResult
+
+    transient = DriverResult(success=False, raw_command="write", raw_output="",
+                             message="write tidak selesai", transient=True)
+    err = result_error(transient)
+    assert isinstance(err, DriverError)
+    assert not isinstance(err, CommandRejectedError)
+    assert not isinstance(err, worker.PERMANENT_ERRORS)
+
+    rejected = DriverResult(success=False, raw_command="x", raw_output="",
+                            message="ditolak")
+    assert isinstance(result_error(rejected), CommandRejectedError)
+
+
+async def test_mark_success_clears_previous_error():
+    """Job yang berhasil sesudah percobaan gagal tidak boleh tetap
+    membawa pesan galat percobaan sebelumnya di JobOut/Logs."""
+    from app.repositories import job_repo
+
+    job = _job("read_onu_status")
+    job.error_message = "percobaan pertama gagal"
+    job.error_code = "DriverError"
+    job.locked_at = datetime.now(UTC)
+    job.locked_by = "worker"
+
+    class _Db:
+        async def commit(self):
+            pass
+
+    await job_repo.mark_success(_Db(), job, {"ok": True})
+    assert job.status == "success"
+    assert job.error_message is None
+    assert job.error_code is None
+    assert job.locked_at is None
+    assert job.locked_by is None

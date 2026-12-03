@@ -10,9 +10,9 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import CommandRejectedError
 from app.core.security import decrypt_secret, encrypt_secret
 from app.drivers.base import OltDriver
+from app.drivers.errors import result_error
 from app.drivers.onu_report import wan_vlan_not_management
 from app.models.job import Job
 from app.models.olt import Olt, OltConfigBackup, PonPort
@@ -794,6 +794,6 @@ async def save_olt_config(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
     )
     if not result.success:
         await db.commit()
-        raise CommandRejectedError(result.message or "'write' gagal")
+        raise result_error(result, "'write' gagal")
     _mark_olt_ok(olt, datetime.now(UTC))
     return {"saved": True}

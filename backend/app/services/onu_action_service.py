@@ -14,11 +14,24 @@ Kontrak API ada di `routers/onu_actions.py`. Aturan tetap di sini:
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import math
+import time
+
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import olt_cli_lock
-from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
+from app.core.exceptions import (
+    ConflictError,
+    DriverError,
+    ForbiddenError,
+    NotFoundError,
+    NotSupportedError,
+    TooManyRequestsError,
+    is_session_refusal,
+)
 from app.core.exceptions import ValidationAppError as ValidationError
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, owner_of, scope_olt_ids
@@ -37,6 +50,8 @@ from app.models.zone import Zone
 from app.repositories import onu_repo
 from app.repositories.activity_log_repo import log_activity
 from app.services import onu_service
+
+log = logging.getLogger("nexfiber.onu_action")
 
 #: kind -> job_type yang SUDAH ADA. Jangan tulis alur baru untuk ini.
 JOB_KINDS: dict[str, str] = {
@@ -187,6 +202,19 @@ async def update_location(db: AsyncSession, onu_id: int, body: dict, user: User)
     return await onu_service.update_info(db, onu.serial_number, info, user)
 
 
+# Cooldown refresh-ip per ONU: tiap panggilan membuka sesi CLI dan
+# menjalankan dua perintah baca. Tanpa jeda, klik berulang (atau banyak
+# tab Detail ONU yang sama) membebani CLI OLT dan berebut batas sesi
+# perangkat dengan job worker. Di dalam jendela cooldown: bacaan sukses
+# terakhir dikembalikan dari DB (IP tidak berubah dalam hitungan detik),
+# sedangkan kegagalan terakhir dijawab 429 + Retry-After supaya OLT yang
+# sedang tidak menjawab tidak dihantam ulang. Keadaan disimpan di memori
+# proses API; restart proses mengosongkannya (jendela hanya 30 detik).
+REFRESH_IP_COOLDOWN_S = 30.0
+_refresh_ip_state: dict[int, dict[str, float]] = {}
+_refresh_ip_locks: dict[int, asyncio.Lock] = {}
+
+
 async def refresh_ip(db: AsyncSession, onu_id: int, user: User) -> dict:
     """Ambil IP ONU terbaca dari perangkat (laporan ip-host + pasangan running-config),
     simpan ke DB.
@@ -196,17 +224,63 @@ async def refresh_ip(db: AsyncSession, onu_id: int, user: User) -> dict:
     non-management — keduanya tidak pernah saling mewakili. Yang tidak bisa dipasangkan
     tidak pernah disimpan (nilai lama dibiarkan apa adanya, tidak pernah
     dikosongkan/ditebak).
-    """
-    from app.drivers.factory import build_driver
 
+    Panggilan bersamaan untuk ONU yang sama disatukan kunci per ONU:
+    pemanggil kedua menunggu yang pertama selesai, lalu menerima hasil
+    segarnya dari DB tanpa sesi CLI kedua.
+    """
     onu, pon = await _onu_and_pon(db, onu_id, user)
     olt = await db.get(Olt, onu.olt_id)
     if olt.vendor != "zte":
-        raise NotImplementedError(f"Vendor {olt.vendor} belum didukung untuk refresh-ip")
+        raise NotSupportedError(f"Vendor {olt.vendor} belum didukung untuk refresh-ip")
     if onu.onu_index is None:
         raise ValidationError("ONU belum punya onu_index di OLT")
+    lock = _refresh_ip_locks.setdefault(onu_id, asyncio.Lock())
+    async with lock:
+        now = time.monotonic()
+        state = _refresh_ip_state.get(onu_id, {})
+        last_success = state.get("success_at")
+        last_failure = state.get("failure_at")
+        if last_success is not None and now - last_success < REFRESH_IP_COOLDOWN_S:
+            refresh = getattr(db, "refresh", None)
+            if refresh is not None:
+                await refresh(onu)
+            return {"ip_address": onu.ip_address,
+                    "wan_ip_address": onu.wan_ip_address}
+        if last_failure is not None and now - last_failure < REFRESH_IP_COOLDOWN_S:
+            retry_after = max(1, math.ceil(
+                REFRESH_IP_COOLDOWN_S - (now - last_failure)))
+            raise TooManyRequestsError(
+                f"Pembacaan IP ONU ini baru saja gagal; coba lagi dalam "
+                f"{retry_after} detik",
+                headers={"Retry-After": str(retry_after)})
+        return await _refresh_ip_from_device(db, onu, pon, olt, user)
+
+
+async def _refresh_ip_from_device(db: AsyncSession, onu: Onu, pon: PonPort,
+                                  olt: Olt, user: User) -> dict:
+    """Satu bacaan CLI refresh-ip (di dalam kunci + cooldown pemanggil)."""
+    from app.drivers.factory import build_driver
+
     iface = f"gpon-onu_1/{pon.slot}/{pon.port}:{onu.onu_index}"
-    raw = await build_driver(olt).fetch_onu_ip_host(pon.slot, pon.port, onu.onu_index)
+    try:
+        raw = await build_driver(olt).fetch_onu_ip_host(
+            pon.slot, pon.port, onu.onu_index)
+    except Exception as exc:
+        _refresh_ip_state[onu.id] = {
+            **_refresh_ip_state.get(onu.id, {}),
+            "failure_at": time.monotonic(),
+        }
+        log.warning("refresh-ip ONU %s gagal: %s", onu.id, type(exc).__name__)
+        if is_session_refusal(exc):
+            raise ConflictError(
+                "OLT menolak sesi baca baru; coba lagi sesaat lagi") from exc
+        if isinstance(exc, DriverError):
+            raise
+        if isinstance(exc, (TimeoutError, OSError, EOFError)):
+            raise DriverError(
+                "Gagal membaca IP dari OLT: perangkat tidak menjawab") from exc
+        raise
     report, mng_cfg = raw
     management_vlans = {v.vlan_id for v in (await db.execute(select(Vlan).where(
         Vlan.type == "management", or_(Vlan.olt_id == onu.olt_id, Vlan.olt_id.is_(None))
@@ -225,6 +299,7 @@ async def refresh_ip(db: AsyncSession, onu_id: int, user: User) -> dict:
         raw_command=f"show gpon remote-onu ip-host {iface} ; show onu running config {iface}",
     )
     await db.commit()
+    _refresh_ip_state[onu.id] = {"success_at": time.monotonic()}
     return {"ip_address": saved, "wan_ip_address": saved_wan}
 
 
@@ -315,7 +390,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                      user: User) -> dict:
     """Satu pintu POST /api/onus/{id}/actions/{kind}."""
     if kind in za.UNSUPPORTED_KINDS:
-        raise NotImplementedError(za.UNSUPPORTED_KINDS[kind])
+        raise NotSupportedError(za.UNSUPPORTED_KINDS[kind])
     if kind not in za.SUPPORTED_KINDS:
         raise NotFoundError(f"kind {kind} tidak dikenal")
     if kind in MANAGER_KINDS and user.role not in MANAGERS:
@@ -355,7 +430,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
 
     olt = await db.get(Olt, onu.olt_id)
     if olt.vendor != "zte":
-        raise NotImplementedError(f"Vendor {olt.vendor} belum didukung untuk aksi {kind}")
+        raise NotSupportedError(f"Vendor {olt.vendor} belum didukung untuk aksi {kind}")
 
     # Gate config_state, konsisten dengan jalur job: ONU yang sedang "configuring"
     # (authorize berjalan) tidak boleh ditimpa aksi langsung — perintahnya bisa hilang
@@ -498,7 +573,17 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         if not acquired:
             raise ConflictError(
                 "OLT sedang dipakai sesi tulis lain; coba lagi sesaat lagi")
-        result = await driver.run_onu_commands(commands)
+        try:
+            result = await driver.run_onu_commands(commands)
+        except Exception as exc:
+            if is_session_refusal(exc):
+                raise ConflictError(
+                    "OLT menolak sesi tulis baru; coba lagi sesaat lagi") from exc
+            if isinstance(exc, (TimeoutError, OSError, EOFError)) \
+                    and not isinstance(exc, DriverError):
+                raise DriverError(
+                    "Gagal mengirim perintah ke OLT: perangkat tidak menjawab") from exc
+            raise
     # Perintah "Update attached VLANs" SUKSES = daftar service-port ONU sekarang persis
     # `vlan_numbers` (build_attached_vlans menulis satu service-port per VLAN). Simpan
     # langsung supaya modal dibuka ulang sudah tercentang benar tanpa menunggu siklus

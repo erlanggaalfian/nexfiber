@@ -3,8 +3,11 @@ class AppError(Exception):
 
     status_code = 400
 
-    def __init__(self, message: str):
+    def __init__(self, message: str, headers: dict[str, str] | None = None):
         self.message = message
+        # Header HTTP tambahan (mis. Retry-After pada 429); handler global
+        # meneruskannya apa adanya ke respons.
+        self.headers = headers or {}
         super().__init__(message)
 
 
@@ -31,6 +34,13 @@ class ValidationAppError(AppError):
     status_code = 422
 
 
+class TooManyRequestsError(AppError):
+    """Permintaan yang sama baru saja dijalankan (cooldown): 429, bukan
+    kegagalan perangkat. Selalu disertai header Retry-After."""
+
+    status_code = 429
+
+
 class NotSupportedError(AppError):
     """Kemampuan yang perintah perangkatnya belum terverifikasi (PRD 4.3):
     dijawab 501, bukan perintah karangan ke OLT."""
@@ -47,16 +57,52 @@ class CommandRejectedError(DriverError):
     """OLT answered with an error pattern — deterministic, so the worker does not retry it."""
 
 
-# Nama exception netmiko untuk sesi yang ditolak/ditutup perangkat saat login.
-# Dicek lewat nama supaya pemanggil tidak terikat tipe transport tertentu.
+class SessionRefusedError(DriverError):
+    """Sesi CLI BARU gagal dibuka (koneksi ditolak/reset, login gagal,
+    timeout koneksi). Hanya dibangkitkan transport pada fase connect,
+    tidak pernah di tengah perintah: kegagalan di tengah perintah bisa
+    berarti perintah sebagian sudah teraplikasi, dan menundanya tanpa
+    menghitung gagal (perlakuan penolakan sesi) akan mengulang penerapan
+    sebagian itu tanpa batas. Subclass DriverError supaya kegagalan
+    sungguhan (tanpa sesi lain aktif) tetap menandai OLT unreachable."""
+
+
+# Nama exception netmiko/paramiko untuk sesi yang ditolak/ditutup perangkat
+# saat login. Dicek lewat nama supaya pemanggil tidak terikat tipe
+# transport tertentu.
 SESSION_REFUSAL_EXCEPTION_NAMES = frozenset({
     "NetmikoAuthenticationException", "NetmikoTimeoutException",
+    "AuthenticationException", "NoValidConnectionsError", "SSHException",
 })
 
 
 def is_session_refusal(exc: Exception) -> bool:
-    """True bila kegagalan berbentuk penolakan sesi oleh perangkat (koneksi
-    ditolak/reset/ditutup, timeout koneksi, login gagal), bukan penolakan
-    perintah atau validasi. Satu definisi untuk worker (tunda job baca
-    paralel) dan endpoint baca live (jawab 409 yang jelas)."""
-    return isinstance(exc, (OSError, EOFError)) or type(exc).__name__ in SESSION_REFUSAL_EXCEPTION_NAMES
+    """True bila kegagalan adalah penolakan sesi BARU oleh perangkat,
+    bukan kegagalan di tengah perintah dan bukan penolakan perintah.
+
+    OSError/EOFError/TimeoutError polos SENGAJA tidak lagi termasuk:
+    ketiganya juga muncul di tengah perintah (koneksi reset saat
+    send_command, timeout pembacaan), dan memperlakukannya sebagai
+    penolakan sesi membuat job tulis yang gagal sebagian ditunda tanpa
+    menghitung gagal selamanya selama ada sesi lain aktif. Fase connect
+    membungkus kegagalannya menjadi SessionRefusedError (lihat
+    wrap_connect_error), jadi penolakan sesi sungguhan tetap terdeteksi.
+    Satu definisi untuk worker (tunda job paralel) dan endpoint baca
+    live (jawab 409 yang jelas)."""
+    return isinstance(exc, SessionRefusedError) \
+        or type(exc).__name__ in SESSION_REFUSAL_EXCEPTION_NAMES
+
+
+def wrap_connect_error(exc: Exception) -> Exception:
+    """Bungkus kegagalan fase connect menjadi SessionRefusedError.
+
+    Dipakai transport CLI (SSH/Telnet) tepat di titik ConnectHandler:
+    hanya kegagalan membuka sesi yang boleh menjadi penolakan sesi.
+    Kegagalan bentuk lain (mis. bug pemrograman) diteruskan apa adanya
+    supaya tidak tersamar sebagai masalah perangkat."""
+    if isinstance(exc, SessionRefusedError):
+        return exc
+    if isinstance(exc, (OSError, EOFError)) \
+            or type(exc).__name__ in SESSION_REFUSAL_EXCEPTION_NAMES:
+        return SessionRefusedError(str(exc) or type(exc).__name__)
+    return exc

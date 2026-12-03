@@ -76,7 +76,8 @@ async def request_validation_handler(request: Request,
 
 @app.exception_handler(AppError)
 async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
-    return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.message},
+                        headers=exc.headers or None)
 
 
 @app.exception_handler(PydanticValidationError)
