@@ -102,6 +102,8 @@ async def _cleanup(olt_id: int, user_id: int) -> None:
         onu_ids = (await db.execute(select(Onu.id).where(Onu.olt_id == olt_id))).scalars().all()
         if onu_ids:
             await db.execute(delete(OnuSignalHistory).where(OnuSignalHistory.onu_id.in_(onu_ids)))
+        from app.models.activity_log import ActivityLog
+        await db.execute(delete(ActivityLog).where(ActivityLog.olt_id == olt_id))
         await db.execute(delete(Job).where(Job.olt_id == olt_id))
         await db.execute(delete(Onu).where(Onu.olt_id == olt_id))
         from app.models.speed_profile import SpeedProfile
