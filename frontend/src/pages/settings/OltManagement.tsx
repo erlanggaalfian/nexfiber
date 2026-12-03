@@ -423,8 +423,8 @@ export function OltManagement() {
                 <span className="font-mono-num text-muted">—/{o.onu_count}</span>
               ) : (
                 <span className="inline-flex items-center gap-2 font-mono-num whitespace-nowrap">
-                  <Bar pct={o.onu_count > 0 ? (o.onu_online / o.onu_count) * 100 : 0} tone="bg-signal-good" className="w-12" />
-                  {o.onu_online}/{o.onu_count}{o.onu_los > 0 ? <span className="ml-1 font-semibold text-down">{o.onu_los} LOS</span> : null}
+                  <Bar pct={o.onu_count > 0 ? (o.onu_online / o.onu_count) * 100 : 0} tone="bg-signal-good" className="w-12 shrink-0" />
+                  {o.onu_online}/{o.onu_count}{o.onu_los > 0 ? <span className="ml-1 shrink-0 font-semibold whitespace-nowrap text-down">{o.onu_los} LOS</span> : null}
                 </span>
               )}
             </td>
