@@ -382,17 +382,20 @@ export function OltManagement() {
       <TableCard
         card={(o: OltRow) => (
           <MobileCard key={o.id} onClick={() => navigate(`/olt/${o.id}`)}>
-            <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate font-semibold text-ink">{o.name}</span>
+            {/* Kartu sentuhan tidak punya hover: teks terpotong titik-titik
+                tidak bisa dipulihkan, jadi nama dan galat membungkus
+                dua baris alih-alih truncate satu baris. */}
+            <div className="flex items-start justify-between gap-2">
+              <span className="min-w-0 font-semibold break-words text-ink">{o.name}</span>
               <StatusBadge status={o.status} withLabel />
             </div>
-            <p className="mt-1.5 truncate font-mono-num text-xs text-muted">{o.host} · {vendorLabel(o.vendor)} {o.model}</p>
+            <p className="mt-1.5 font-mono-num text-xs break-all text-muted">{o.host} · {vendorLabel(o.vendor)} {o.model}</p>
             <p className="mt-1 font-mono-num text-xs text-muted">
               {o.status !== "online"
                 ? <><span className="whitespace-nowrap">—/{o.onu_count}</span> · <span className="whitespace-nowrap">status belum diketahui</span> · <span className="whitespace-nowrap">{fmtDateTime(o.last_sync_at)}</span></>
                 : <><span className="whitespace-nowrap">{o.onu_online}/{o.onu_count} online</span>{o.onu_los > 0 ? <> · <span className="whitespace-nowrap">{o.onu_los} LOS</span></> : null}{o.temperature_c !== null ? <> · <span className="whitespace-nowrap">{Number(o.temperature_c).toFixed(0)}°C</span></> : null} · <span className="whitespace-nowrap">{fmtDateTime(o.last_sync_at)}</span></>}
             </p>
-            {o.last_error && <p className="mt-1 truncate text-xs text-muted">{o.last_error}</p>}
+            {o.last_error && <p className="mt-1 text-xs break-words text-muted">{o.last_error}</p>}
             <div className="mt-3 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
               <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Ubah</Button>
               <Button size="sm" variant="quiet" onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>{recheckLabel(o)}</Button>

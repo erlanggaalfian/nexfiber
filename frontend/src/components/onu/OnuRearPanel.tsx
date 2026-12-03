@@ -18,7 +18,7 @@ function Port({ label, children, bold }: { label: string; children: React.ReactN
   return (
     <div className="flex shrink-0 flex-col items-center gap-1">
       {children}
-      <span className={`font-mono-num text-[9px] leading-none ${bold ? "font-bold text-fiber" : "font-medium text-muted"}`}>
+      <span className={`font-mono-num text-[11px] leading-none ${bold ? "font-bold text-fiber" : "font-medium text-muted"}`}>
         {label}
       </span>
     </div>
@@ -57,12 +57,12 @@ export function OnuRearPanel(
     ? `${ethPorts} port LAN`
     : `${activeCount} dari ${known.length} port LAN aktif`;
   return (
-    <div className="rounded-xl border border-subtle bg-subtle px-3 py-2"
+    <div className="rounded-xl border border-subtle bg-subtle p-4"
          role="img"
          aria-label={`Panel port fisik ONU: 1 port PON (${online ? "menyala" : "mati"}), ${voipPorts} port telepon, ${lanSummary}`}>
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <span className="text-[11px] font-semibold text-muted">Panel Port Fisik</span>
-        <span className="rounded-sm border border-subtle bg-surface px-1.5 py-0.5 font-mono-num text-[10px] text-faint">
+        <span className="rounded-sm border border-subtle bg-surface px-1.5 py-0.5 font-mono-num text-[11px] text-faint">
           1 PON · {ethPorts} LAN
         </span>
       </div>
@@ -81,13 +81,13 @@ export function OnuRearPanel(
           <span className="flex h-7 w-3 items-center justify-center">
             <span aria-hidden className="block h-5 w-2 rounded-full border border-subtle bg-surface" />
           </span>
-          <span className="font-mono-num text-[9px] font-medium leading-none text-faint">Reset</span>
+          <span className="font-mono-num text-[11px] font-medium leading-none text-faint">Reset</span>
         </div>
         <div className="flex shrink-0 flex-col items-center gap-1">
           <span className="flex h-7 w-4 items-center justify-center">
             <span aria-hidden className="block h-5 w-3 rounded-sm border border-subtle bg-surface" />
           </span>
-          <span className="font-mono-num text-[9px] font-medium leading-none text-faint">Power</span>
+          <span className="font-mono-num text-[11px] font-medium leading-none text-faint">Power</span>
         </div>
       </div>
     </div>

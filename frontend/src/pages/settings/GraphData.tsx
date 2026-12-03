@@ -7,6 +7,7 @@ import { Confirm, Field, filterInput, input } from "../../components/crud";
 import { ChartSkeleton, ErrorState, PageTitle, Skeleton, StaleBanner, dropLabel, dropWhen, fmt1, fmt2, fmtDateTime, nf, ponLabel, validRxDbm, vendorLabel } from "../../components/data";
 import { TimeAxis, axisTick, axisTickLabels, niceTop, signalDomain } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
+import { EmptyState } from "../../components/ui/EmptyState";
 import { KpiCard } from "../../components/ui/KpiCard";
 import { Pagination } from "../../components/ui/Pagination";
 import { PillTabs } from "../../components/ui/PillTabs";
@@ -361,7 +362,15 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
   const chartDomain = windowEnd > 0 ? { start: windowEnd - RANGE_MS[range], end: windowEnd } : undefined;
 
   if (olts.length === 0) {
-    return <p className="text-sm text-muted">Belum ada OLT. Tambahkan OLT di OLT Management untuk melihat grafiknya.</p>;
+    /* Keadaan kosong setingkat halaman: sebab plus satu aksi menuju
+       OLT Management, bentuk EmptyState yang sama dengan tabel lain. */
+    return (
+      <EmptyState
+        icon={<ChartLine size={22} aria-hidden />}
+        message="Belum ada OLT, jadi belum ada grafik yang bisa ditampilkan."
+        action={<Link to="/settings/olts" className={buttonClass("primary", "md")}>Tambah OLT</Link>}
+      />
+    );
   }
   return (
     <>

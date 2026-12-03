@@ -37,6 +37,7 @@ export function LocationModal(
     latitude: str(current.latitude), longitude: str(current.longitude),
   });
   const [geoMsg, setGeoMsg] = useState("");
+  const [geoBusy, setGeoBusy] = useState(false);
   const set = (k: keyof Form, v: string) => setF((p) => ({ ...p, [k]: v }));
 
   // Splitter terpasang tetap ditawarkan walau zonanya berbeda dari zona
@@ -81,10 +82,12 @@ export function LocationModal(
     : undefined;
 
   const locate = () => {
+    if (geoBusy) return;
     if (!navigator.geolocation) {
       setGeoMsg("Peramban tidak mendukung lokasi.");
       return;
     }
+    setGeoBusy(true);
     setGeoMsg("Mengambil lokasi…");
     navigator.geolocation.getCurrentPosition(
       (p) => {
@@ -94,10 +97,11 @@ export function LocationModal(
           longitude: p.coords.longitude.toFixed(6),
         }));
         setGeoMsg("");
+        setGeoBusy(false);
       },
       // Pesan mentah peramban (e.message) tidak ditampilkan: selalu kalimat
       // Indonesia yang sama, supaya operator tahu yang harus diperiksa (izin lokasi).
-      () => setGeoMsg("Lokasi tidak bisa diambil. Periksa izin lokasi peramban."),
+      () => { setGeoMsg("Lokasi tidak bisa diambil. Periksa izin lokasi peramban."); setGeoBusy(false); },
       { enableHighAccuracy: true, timeout: 10_000 },
     );
   };
@@ -174,14 +178,14 @@ export function LocationModal(
       {/* Tombol lokasi + tautan peta sebaris di bawah Bujur, sejajar tepi
           kiri isian (label Row kini di atas isian, bukan kolom samping). */}
       <div className="flex flex-wrap items-center gap-3">
-        <Button size="md" onClick={locate}>Ambil lokasi saat ini</Button>
+        <Button size="md" busy={geoBusy} onClick={locate}>Ambil lokasi saat ini</Button>
         {hasCoords && coordsValid && (
           <a className="inline-flex min-h-11 items-center px-1 text-sm text-fiber hover:underline" target="_blank" rel="noreferrer"
              href={`https://www.openstreetmap.org/?mlat=${f.latitude}&mlon=${f.longitude}#map=17/${f.latitude}/${f.longitude}`}>
             Buka di Peta
           </a>
         )}
-        {geoMsg && <span className="text-xs text-muted">{geoMsg}</span>}
+        {geoMsg && <span className="text-xs text-muted" role={geoBusy ? "status" : "alert"}>{geoMsg}</span>}
       </div>
     </ModalShell>
   );

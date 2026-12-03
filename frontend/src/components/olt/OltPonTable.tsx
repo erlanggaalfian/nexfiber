@@ -2,7 +2,7 @@ import { Broadcast } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, type PonPort, type Zone } from "../../lib/api";
-import { Confirm, Drawer, Field, MobileCard, TableCard, UsageBar, input } from "../crud";
+import { Confirm, Drawer, Field, FilterStateNote, MobileCard, TableCard, UsageBar, input } from "../crud";
 import { StatusBadge, fmt1, fmtAgo, fmtDateTime, ponLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { TabHead } from "./TabHead";
@@ -64,9 +64,11 @@ export function OltPonTable({ ports, oltId, isManager }: {
     <div className="flex flex-wrap gap-2 lg:justify-end">
       <Button size="sm" onClick={() => { setConfigure(p); setMaxOnus(p.max_onus ? String(p.max_onus) : ""); }}>Atur</Button>
       <Button size="sm" onClick={() => { setZoneFor(p); setZoneId(""); }}>Ubah zona</Button>
-      {/* Port tanpa ONU online tidak punya yang di-reboot: tombol mati
+      {/* Reboot satu port memutus semua pelanggan di port itu: garis
+          rose, terbedakan dari Atur dan Ubah zona yang rutin. Port
+          tanpa ONU online tidak punya yang di-reboot: tombol mati
           dengan alasan, bukan job kosong yang hasilnya 0 diantrekan. */}
-      <Button size="sm" disabled={p.online_count === 0}
+      <Button size="sm" variant="danger" disabled={p.online_count === 0}
               title={p.online_count === 0 ? "Tidak ada ONU online di port ini" : undefined}
               onClick={() => setRebootFor(p)}>Reboot ONU</Button>
     </div>
@@ -155,15 +157,24 @@ export function OltPonTable({ ports, oltId, isManager }: {
       {zoneFor && (
         <Drawer title={`Ubah zona PON ${ponLabel(zoneFor.slot, zoneFor.port)}`} onClose={() => setZoneFor(null)}
                 onSubmit={() => changeZone.mutate({ p: zoneFor, zone_id: zoneId === "none" ? null : Number(zoneId) })}
-                busy={changeZone.isPending} dirty={zoneId !== ""} disabled={zoneId === ""}
+                busy={changeZone.isPending} dirty={zoneId !== ""}
+                /* Daftar zona yang belum termuat atau gagal tidak boleh
+                   terbaca sebagai tidak ada zona: Simpan mati selama
+                   query berjalan atau gagal, sama seperti penjaga
+                   port splitter di Authorize. */
+                disabled={zoneId === "" || zones.isPending || zones.isError}
                 error={changeZone.isError ? errText(changeZone.error) : undefined}>
           <Field label="Zona untuk semua ONU di port ini">
-            <select className={input} value={zoneId} onChange={(e) => setZoneId(e.target.value)}>
+            <select className={input} value={zoneId} onChange={(e) => setZoneId(e.target.value)}
+                    disabled={zones.isPending || zones.isError}>
               <option value="" disabled>Pilih zona…</option>
               <option value="none">Tanpa zona (lepas dari semua ONU di port ini)</option>
               {(zones.data ?? []).map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
             </select>
           </Field>
+          <FilterStateNote loading={zones.isPending}
+                           error={zones.isError ? errText(zones.error) : null}
+                           onRetry={() => zones.refetch()} />
           <p className="text-sm text-muted">Zona tersimpan per ONU dan bisa berbeda antar ONU di port yang sama. Pilihan di sini menimpa zona semua ONU aktif di port ini, jadi zona tujuan wajib dipilih secara eksplisit.</p>
         </Drawer>
       )}

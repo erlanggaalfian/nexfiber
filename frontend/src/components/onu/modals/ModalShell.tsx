@@ -52,10 +52,13 @@ export function HelpPanel({ children }: { children: ReactNode }) {
  *  apa adanya. htmlFor yang menggantung tidak berefek, label tetap terbaca. */
 export function Row({ label, children, hint, error }: { label: string; children: ReactNode; hint?: ReactNode; error?: string }) {
   const id = useId();
+  const errorId = useId();
   const control = isValidElement(children)
-    ? cloneElement(children as ReactElement<{ id?: string; "aria-invalid"?: boolean }>, {
+    ? cloneElement(children as ReactElement<{ id?: string; "aria-invalid"?: boolean; "aria-describedby"?: string }>, {
         id,
-        ...(error && typeof children.type === "string" ? { "aria-invalid": true } : {}),
+        ...(error && typeof children.type === "string"
+          ? { "aria-invalid": true, "aria-describedby": errorId }
+          : {}),
       })
     : children;
   return (
@@ -64,9 +67,11 @@ export function Row({ label, children, hint, error }: { label: string; children:
       <div className="min-w-0">
         {control}
         {/* Galat isian tampil di bawah kontrolnya, pola yang sama dengan
-            Field settings: Simpan tidak lagi mati tanpa penjelasan. */}
+            Field settings: Simpan tidak lagi mati tanpa penjelasan.
+            Galat terhubung ke kontrol lewat aria-describedby supaya
+            pembaca layar menyebut alasan isian tidak sah. */}
         {error
-          ? <span className="mt-1.5 block text-xs text-down">{error}</span>
+          ? <span id={errorId} className="mt-1.5 block text-xs text-down">{error}</span>
           : hint && <div className="mt-1.5">{typeof hint === "string" ? <Help>{hint}</Help> : hint}</div>}
       </div>
     </div>

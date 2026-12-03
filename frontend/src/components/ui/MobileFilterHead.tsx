@@ -35,7 +35,7 @@ export function MobileFilterHead({ activeCount, children, className = "" }: {
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className={`flex min-h-12 w-full items-center justify-between gap-2 rounded-md border px-3 text-lg font-semibold ${
+        className={`flex min-h-12 w-full items-center justify-between gap-2 rounded-md border px-3 text-sm font-semibold ${
           active
             ? "border-brand bg-brand text-on-fiber hover:opacity-90"
             : "border-line bg-surface text-ink hover:bg-sunken"

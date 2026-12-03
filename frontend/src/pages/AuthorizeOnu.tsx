@@ -125,6 +125,18 @@ function matchPreset(p: OnuPreset, profiles: SpeedProfile[] | undefined, vlans: 
   };
 }
 
+/** Nilai perangkat yang tidak bisa diubah (OLT, slot, port, nomor
+ *  seri): label sama dengan Field, nilai teks statis di latar sunken
+ *  setinggi isian supaya baris grid tetap sejajar, tanpa tab stop. */
+function StaticValue({ label, value, mono, strong }: { label: string; value: string; mono?: boolean; strong?: boolean }) {
+  return (
+    <div className="mb-3.5">
+      <span className="mb-1.5 block text-sm font-semibold text-ink">{label}</span>
+      <p className={`flex h-[42px] items-center rounded-md bg-sunken px-3.5 text-sm text-muted max-lg:h-11 ${mono ? "font-mono-num" : ""} ${strong ? "font-semibold text-ink" : ""}`}>{value}</p>
+    </div>
+  );
+}
+
 /** Penanda visual field yang nilainya masih berasal dari preset (bukan
  *  isian manual). Teks pendek warna fiber di bawah kontrol, tanpa ikon. */
 function PresetTag({ show }: { show: boolean }) {
@@ -415,27 +427,23 @@ export function AuthorizeOnu() {
               </Button>
               {/* Slot dan Port dua angka pendek: sebaris dua kolom di
                   mobile, OLT penuh di atasnya; mulai sm tiga kolom. */}
+              {/* Nilai dari perangkat yang tidak bisa diubah tampil
+                  sebagai teks statis, bukan input readOnly: input
+                  tampak bisa diedit dan memakan tab stop percuma
+                  sebelum isian sungguhan. */}
               <div className="mt-5 grid grid-cols-2 gap-x-4 sm:grid-cols-3">
                 <div className="col-span-2 sm:col-span-1">
-                  <Field label="OLT">
-                    <input className={`${input} text-muted`} value={onu.olt_name} readOnly />
-                  </Field>
+                  <StaticValue label="OLT" value={onu.olt_name} />
                 </div>
-                <Field label="Slot">
-                  <input className={`${input} font-mono-num text-muted`} value={onu.slot} readOnly />
-                </Field>
-                <Field label="Port">
-                  <input className={`${input} font-mono-num text-muted`} value={onu.port} readOnly />
-                </Field>
+                <StaticValue label="Slot" value={String(onu.slot)} mono />
+                <StaticValue label="Port" value={String(onu.port)} mono />
               </div>
             </Card>
 
             <Card>
               <SectionHeader title="Perangkat" description="Identitas dan profil ONU" />
               <div className="mt-4 grid gap-x-4 sm:grid-cols-2">
-                <Field label="Nomor seri">
-                  <input className={`${input} font-mono-num font-semibold text-muted`} value={onu.serial_number} readOnly />
-                </Field>
+                <StaticValue label="Nomor seri" value={onu.serial_number} mono strong />
                 <Field label="Tipe ONU *" error={formState.errors.onu_type_id?.message}>
                   <select className={input} {...register("onu_type_id")}>
                     <option value="">Pilih tipe ONU…</option>

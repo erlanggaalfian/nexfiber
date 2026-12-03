@@ -123,9 +123,10 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
           </>
         )}
       </div>
+      {/* Sebab gagal membungkus utuh: truncate satu baris menyembunyikan
+          pesan perangkat di mobile yang tidak punya hover. */}
       {failed.length > 0 && (
-        <span className="min-w-0 basis-full truncate text-down" role="alert"
-              title={`${failed[0].label}: ${failed[0].error ?? "gagal tanpa pesan"}`}>
+        <span className="min-w-0 basis-full break-words text-down" role="alert">
           {failed[0].label}: {formatJobError(failed[0].error)}
         </span>
       )}

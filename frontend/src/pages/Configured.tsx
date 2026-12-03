@@ -637,14 +637,19 @@ export function Configured() {
       {picked.length > 0 && (
         <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 mt-4 flex flex-wrap items-center gap-2.5 rounded-xl border border-subtle bg-surface p-3 shadow-overlay lg:bottom-0">
           <span className="font-mono-num font-semibold">{picked.length} dipilih</span>
-          <Button size="sm" onClick={() => setBulk("reboot_onu")}>Reboot</Button>
-          <Button size="sm" onClick={() => setBulk("resync_onu")}>Sinkron ulang</Button>
-          <Button size="sm" onClick={() => setBulk("set_state")}>{bulkEnable ? "Aktifkan" : "Nonaktifkan"}</Button>
+          {/* Reboot, Sinkron ulang, dan Nonaktifkan memutus atau mengubah
+              layanan pelanggan: garis rose (danger) seperti kelompok
+              destruktif Detail ONU, bukan secondary yang sama dengan
+              Batal pilih. Aktifkan bukan destruktif, tetap secondary. */}
+          <Button size="sm" variant="danger" onClick={() => setBulk("reboot_onu")}>Reboot</Button>
+          <Button size="sm" variant="danger" onClick={() => setBulk("resync_onu")}>Sinkron ulang</Button>
+          <Button size="sm" variant={bulkEnable ? "secondary" : "danger"} onClick={() => setBulk("set_state")}>{bulkEnable ? "Aktifkan" : "Nonaktifkan"}</Button>
           <Button size="sm" onClick={() => setPicked([])}>Batal pilih</Button>
-          {/* Hapus dipisah visual ke ujung kanan bar (ml-auto): satu-satunya
-              aksi destruktif di bar ini, jangan berderet dengan aksi rutin. */}
+          {/* Hapus dipisah visual ke ujung kanan bar (ml-auto) dan terisi
+              penuh: aksi paling merusak di bar ini, jangan berderet
+              setara dengan aksi destruktif lain. */}
           {isManager && (
-            <Button size="sm" variant="danger" className="ml-auto" onClick={() => setBulk("delete_onu")}>Hapus</Button>
+            <Button size="sm" variant="dangerSolid" className="ml-auto" onClick={() => setBulk("delete_onu")}>Hapus</Button>
           )}
         </div>
       )}

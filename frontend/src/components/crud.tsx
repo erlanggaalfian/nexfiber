@@ -5,7 +5,7 @@
 import { CaretDown, X } from "@phosphor-icons/react";
 import { Popover } from "radix-ui";
 import type { ReactElement, ReactNode } from "react";
-import { cloneElement, isValidElement, useEffect, useRef, useState } from "react";
+import { Children, Fragment, cloneElement, isValidElement, useEffect, useId, useRef, useState } from "react";
 import { DONE, jobStatusLabel, useJob } from "../lib/jobs";
 import { ConfirmShell, DrawerShell } from "./onu/modals/ModalShell";
 import { Bar, ErrorState, Skeleton, StaleBanner } from "./data";
@@ -24,22 +24,48 @@ export const filterInput =
   "h-[42px] min-w-0 rounded-md border border-strong bg-surface px-3.5 text-sm text-primary placeholder:text-faint max-lg:h-11";
 
 export function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
-  // Galat menandai pembungkus (bingkai merah dari index.css) dan kontrol
-  // DOM langsung dengan aria-invalid, pola yang sama dengan Row modal.
-  const control = error && isValidElement(children) && typeof children.type === "string"
-    ? cloneElement(children as ReactElement<{ "aria-invalid"?: boolean }>, { "aria-invalid": true })
-    : children;
+  /* Label terikat lewat htmlFor + id suntikan ke kontrol DOM pertama,
+     pola yang sama dengan Row modal. Anak Field sering ganda (select
+     plus PresetTag, atau fragmen cabang Port splitter di Authorize):
+     suntikan lama yang hanya bekerja pada anak tunggal membuat
+     aria-invalid hilang dan seluruh anak (termasuk teks galat dan
+     tombol Coba lagi) ikut masuk nama aksesibel label. Kini label
+     hanya membungkus teksnya, galat terhubung lewat aria-describedby,
+     dan kontrol pertama tetap menerima id + aria-invalid walau
+     anaknya larik atau fragmen. */
+  const id = useId();
+  const errorId = useId();
+  let injected = false;
+  const inject = (node: ReactNode): ReactNode => {
+    if (injected || !isValidElement(node)) return node;
+    if (node.type === Fragment) {
+      const frag = node as ReactElement<{ children?: ReactNode }>;
+      return cloneElement(frag, {}, Children.map(frag.props.children, inject));
+    }
+    if (typeof node.type === "string" && ["input", "select", "textarea"].includes(node.type)) {
+      injected = true;
+      const el = node as ReactElement<{ id?: string; "aria-invalid"?: boolean; "aria-describedby"?: string }>;
+      const describedBy = [el.props["aria-describedby"], error ? errorId : undefined].filter(Boolean).join(" ") || undefined;
+      return cloneElement(el, {
+        id: el.props.id ?? id,
+        ...(error ? { "aria-invalid": true } : {}),
+        ...(describedBy ? { "aria-describedby": describedBy } : {}),
+      });
+    }
+    return node;
+  };
+  const control = Children.map(children, inject);
   return (
-    <label className="mb-3.5 block" data-field-invalid={error ? "true" : undefined}>
+    <div className="mb-3.5" data-field-invalid={error ? "true" : undefined}>
       {/* Satu gaya label form di seluruh aplikasi, sama dengan Row modal
           ONU (ModalShell) dan label auth: 13px semibold tinta, jarak ke
           isian 6px, jarak antar isian 14px (DESIGN §16.4). Label kecil
           muted lama membuat drawer settings terasa beda keluarga dari
           popup ONU padahal kerangka dialognya sama. */}
-      <span className="mb-1.5 block text-sm font-semibold text-ink">{label}</span>
+      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">{label}</label>
       {control}
-      {error && <span className="mt-1.5 block text-xs text-down">{error}</span>}
-    </label>
+      {error && <span id={errorId} className="mt-1.5 block text-xs text-down">{error}</span>}
+    </div>
   );
 }
 

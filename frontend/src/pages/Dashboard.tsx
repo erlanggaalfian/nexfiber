@@ -23,6 +23,7 @@ import { Card } from "../components/ui/Card";
 import { IconTile, KpiCard, SectionHead } from "../components/ui/KpiCard";
 import type { KpiTint } from "../components/ui/KpiCard";
 import { StatusBadge } from "../components/ui/StatusBadge";
+import { EmptyState } from "../components/ui/EmptyState";
 import { api, type Dashboard as Dash, type OltRow } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { actionTitle } from "../lib/actionTitles";
@@ -421,7 +422,8 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
           {isManager && <Link to="/settings/olts" className="-mx-1 -my-3 inline-flex items-center px-1 py-3 text-sm font-medium text-fiber hover:underline">Kelola OLT</Link>}
         </>} />
       {sorted.length === 0 ? (
-        <p className="mt-4 text-muted">Belum ada OLT terdaftar.</p>
+        <EmptyState icon={<Broadcast size={22} aria-hidden />} message="Belum ada OLT terdaftar."
+                    action={isManager ? <Link to="/settings/olts" className={buttonClass("primary", "md")}>Tambah OLT</Link> : undefined} />
       ) : (
         <div className="mt-2 divide-y divide-line/60">
           {sorted.map((o) => {
@@ -528,7 +530,7 @@ const ACTIVITY_TILES: Record<string, { icon: Icon; tint: KpiTint }> = {
  *  "Layanan dan data" tidak memberi tahu aksi apa yang terjadi. Tile ikon
  *  tetap per kategori, dot tetap status sukses/gagal. */
 function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
-  if (items.length === 0) return <p className="mt-4 text-muted">Belum ada aktivitas.</p>;
+  if (items.length === 0) return <EmptyState message="Belum ada aktivitas tercatat." />;
   // Aktivitas identik berurutan (mis. login berulang dari sesi yang sama)
   // digabung jadi satu baris berpenanda jumlah, supaya daftar tidak
   // dipenuhi baris yang sama persis dan aktivitas lain tetap terlihat.

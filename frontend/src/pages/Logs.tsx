@@ -98,11 +98,13 @@ function ResultPill({ success }: { success: boolean }) {
 const LogCardView = memo(function LogCardView({ l, onOpen }: LogRowProps) {
   return (
     <MobileCard onClick={() => onOpen(l)}>
-      <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 truncate font-semibold" title={l.action}>{actionTitle(l.action, l.success)}</span>
+      <div className="flex items-start justify-between gap-2">
+        {/* Judul membungkus, bukan terpotong: title tidak terjangkau
+            sentuhan, dan kode mentah sudah tampil di baris bawah. */}
+        <span className="min-w-0 font-semibold break-words">{actionTitle(l.action, l.success)}</span>
         <ResultPill success={l.success} />
       </div>
-      <p className="mt-1.5 truncate text-xs text-muted">
+      <p className="mt-1.5 text-xs break-words text-muted">
         {l.username ?? "sistem"}{l.olt_name ? ` · ${l.olt_name}` : ""}
         {l.onu_serial ? <> · <span className="font-mono-num">{l.onu_serial}</span></> : ""}
         {" · "}<span className="font-mono-num">{l.action}</span>
@@ -147,7 +149,7 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
       <td>
         {/* Keterangan bahasa operator di atas, kode aksi mentah kecil di
             bawahnya untuk penelusuran, bukan kode mentah sebagai judul. */}
-        <span className="block max-w-64 truncate font-semibold" title={l.action}>{actionTitle(l.action, l.success)}</span>
+        <span className="block max-w-64 truncate font-semibold" title={actionTitle(l.action, l.success)}>{actionTitle(l.action, l.success)}</span>
         <span className="block max-w-64 truncate font-mono-num text-xs text-muted" title={l.action}>{l.action}</span>
       </td>
       <td className="text-center">

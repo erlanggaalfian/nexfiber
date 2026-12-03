@@ -211,7 +211,10 @@ export function OltDetail() {
 
       {/* Tab pill menempel di bawah header aplikasi (bukan header tabel;
           thead tabel tidak pernah sticky, putusan terkunci 2026-10-29). */}
-      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-20 mb-4 rounded-xl bg-app p-2 lg:top-14">
+      {/* Bantalan vertikal saja: bantalan horizontal pembungkus ditambah
+          px-1 PillTabs membuat pill menjorok dari tepi kolom konten,
+          sementara kartu KPI dan tabel rata tepi. */}
+      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-20 mb-4 rounded-xl bg-app py-2 lg:top-14">
         <PillTabs
           label="Tab Detail OLT"
           tabs={tabs.map((t) => ({ value: t, label: t === "Daftar ONU" ? `Daftar ONU · ${nf.format(d.onu_count)}` : t }))}
