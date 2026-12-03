@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
-import { masterName } from "../../lib/formSchemas";
+import { cliTokenName } from "../../lib/formSchemas";
 import { Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { PageTitle, profileMbps, profileMbpsTable } from "../../components/data";
 import { Button } from "../../components/ui/button";
@@ -25,7 +25,7 @@ const PAGE_SIZE = 20;
 const nullable = (v: string) => (v === "" ? null : v);
 
 const schema = z.object({
-  name: masterName(),
+  name: cliTokenName(61),
   // Kosong harus "Wajib diisi", bukan "Minimal 64 kbps" dari coerce "" -> 0.
   speed_kbps: z.string().min(1, "Wajib diisi")
     .refine((v) => /^\d+$/.test(v.trim()), "Harus bilangan bulat")
@@ -263,6 +263,7 @@ export function SpeedProfile() {
         query={{ ...profiles, data: pageRows }}
         loadingText="Memuat profil kecepatan…"
         empty={searching ? "Tidak ada profil yang cocok dengan pencarian." : `Belum ada profil kecepatan ${direction === "download" ? "Download" : "Upload"}.`}
+        emptyIcon={searching ? <MagnifyingGlass size={22} aria-hidden /> : <Gauge size={22} aria-hidden />}
         emptyAction={searching
           ? <Button size="sm" onClick={() => setQ("")}>Hapus pencarian</Button>
           : addButton ?? undefined}

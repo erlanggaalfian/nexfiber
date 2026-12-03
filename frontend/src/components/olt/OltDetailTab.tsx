@@ -1,3 +1,4 @@
+import { ListBullets } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
@@ -56,6 +57,7 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
           </MobileCard>
         )}
         empty="Belum ada ONU terdaftar di OLT ini."
+        emptyIcon={<ListBullets size={22} aria-hidden />}
         loadingText="Memuat ONU…"
         row={(o) => (
           <tr key={o.id}>

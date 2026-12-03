@@ -14,7 +14,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import SessionLocal
-from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationAppError
+from app.core.exceptions import (
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    ValidationAppError,
+    is_unique_violation,
+)
 from app.core.rbac import MANAGERS, Scope, scope_olt_ids, scoped
 from app.core.security import decode_sse_token, password_token_claim
 from app.models.job import Job, JobType
@@ -128,25 +134,28 @@ async def enqueue(
         max_attempts=max_attempts,
         run_after=datetime.now(UTC),
     )
-    db.add(job)
     try:
-        await db.flush()
+        # Savepoint, BUKAN rollback penuh: konflik anti-numpuk satu job
+        # tidak boleh menghapus pekerjaan pemanggil yang sudah ter-flush
+        # dalam transaksi yang sama. Rollback penuh di sini membuat
+        # reboot massal kehilangan job-job sebelum titik konflik tanpa
+        # tanda gagal (job_ids pemanggil tetap memuat id yang sudah
+        # tidak ada). Rollback ke savepoint membuang hanya INSERT job
+        # ini dan sesi pemanggil tetap bisa dipakai.
+        async with db.begin_nested():
+            db.add(job)
+            await db.flush()
     except IntegrityError as exc:
-        # Rollback SEBELUM raise: tanpa ini sesi pemanggil "teracuni"
-        # (PendingRollbackError pada query berikutnya) dan pemanggil yang
-        # menangkap ConflictError lalu melanjutkan transaksi akan meledak
-        # di tempat yang tidak berhubungan. Rollback sendiri sudah
-        # membuang objek pending dari sesi, jadi expunge sesudahnya
-        # melempar InvalidRequestError ("not present in this Session")
-        # dan mengubah konflik yang sah menjadi 500 (terbukti live
-        # 2026-12-03 pada rescan saat job pindai terjadwal antre).
-        # Expunge hanya bila objeknya masih di sesi.
-        await db.rollback()
         if job in db:
             db.expunge(job)
-        raise ConflictError(
-            f"Job {job_type} untuk target ini masih pending/running"
-        ) from exc
+        if is_unique_violation(exc):
+            raise ConflictError(
+                f"Job {job_type} untuk target ini masih pending/running"
+            ) from exc
+        # FK rusak (OLT/ONU terhapus dalam balapan) dan IntegrityError
+        # lain bukan konflik anti-numpuk: naik apa adanya supaya handler
+        # global memetakannya jujur, bukan pesan "masih pending" palsu.
+        raise
     return job
 
 async def get_job(db: AsyncSession, job_id: int, scope: Scope,

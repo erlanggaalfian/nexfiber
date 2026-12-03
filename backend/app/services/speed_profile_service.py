@@ -13,7 +13,13 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
+from app.core.exceptions import (
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    is_fk_violation,
+    is_unique_violation,
+)
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import SUPERADMIN, scope_olt_ids
 from app.drivers.base import OltDriver
@@ -187,7 +193,9 @@ async def create_profile(db: AsyncSession, body: SpeedProfileCreate,
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError(f"Speed profile '{name}' sudah ada") from exc
+        if is_unique_violation(exc):
+            raise ConflictError(f"Speed profile '{name}' sudah ada") from exc
+        raise
     await log_activity(db, action="speed_profile.create", entity_type="speed_profile",
                        entity_id=str(profile.id), success=True, user_id=user.id,
                        olt_id=profile.olt_id)
@@ -317,7 +325,9 @@ async def delete_profile(db: AsyncSession, profile_id: int, user: User) -> None:
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError("Speed profile masih dipakai, tidak bisa dihapus") from exc
+        if is_fk_violation(exc) or is_unique_violation(exc):
+            raise ConflictError("Speed profile masih dipakai, tidak bisa dihapus") from exc
+        raise
 
 
 async def enqueue_push(db: AsyncSession, profile_id: int, user: User) -> int:

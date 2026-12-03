@@ -2,7 +2,7 @@
  *  pages/settings/Splitters.tsx, Tahap 2C). Tahap 3D: baris filter sticky di
  *  mobile (FilterBar), Koordinat disembunyikan di bawah lg (pola DESIGN §9),
  *  dan kartu mobile memuat koordinat sebagai baris ke-3. */
-import { MagnifyingGlass } from "@phosphor-icons/react";
+import { MagnifyingGlass, MapPin } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { MobileCard, TableCard, filterInput } from "../../crud";
 import { PageFooter, Pagination } from "../../ui/Pagination";
@@ -42,6 +42,7 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
         query={{ ...query, data: pageRows }}
         loadingText="Memuat zona…"
         empty={q.trim() !== "" ? "Tidak ada zona yang cocok dengan pencarian." : "Belum ada zona."}
+        emptyIcon={q.trim() !== "" ? <MagnifyingGlass size={22} aria-hidden /> : <MapPin size={22} aria-hidden />}
         emptyAction={q.trim() !== ""
           ? <Button size="sm" onClick={() => onQChange("")}>Hapus pencarian</Button>
           : emptyAction}

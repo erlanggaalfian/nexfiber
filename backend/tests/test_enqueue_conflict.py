@@ -24,6 +24,30 @@ from app.models.user import User
 from app.services import job_service, olt_service
 
 
+class _PgError(Exception):
+    def __init__(self, sqlstate):
+        super().__init__(sqlstate)
+        self.sqlstate = sqlstate
+
+
+class _Savepoint:
+    """Konteks savepoint palsu: keluar dengan galat membuang objek yang
+    ditambah di dalamnya (rollback ke savepoint), galat tetap naik."""
+
+    def __init__(self, session) -> None:
+        self._session = session
+        self._mark = 0
+
+    async def __aenter__(self):
+        self._mark = len(self._session._pending)
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        if exc_type is not None:
+            del self._session._pending[self._mark:]
+        return False
+
+
 class _RollbackExpungesSession:
     """Sesi palsu: flush gagal unik, rollback membuang objek pending
     (seperti SQLAlchemy), expunge objek yang sudah tidak di sesi melempar
@@ -35,8 +59,11 @@ class _RollbackExpungesSession:
     def add(self, obj) -> None:
         self._pending.append(obj)
 
+    def begin_nested(self):
+        return _Savepoint(self)
+
     async def flush(self) -> None:
-        raise IntegrityError("INSERT INTO jobs", {}, Exception("unique"))
+        raise IntegrityError("INSERT INTO jobs", {}, _PgError("23505"))
 
     async def rollback(self) -> None:
         self._pending.clear()
@@ -65,6 +92,7 @@ class _PgSession:
         self.bind.dialect.name = "postgresql"
         self.active_job_id = active_job_id
         self.executed = []
+        self._pending = []
 
     async def execute(self, stmt, params=None):
         self.executed.append((str(stmt), params))
@@ -75,6 +103,9 @@ class _PgSession:
 
     def add(self, obj):
         pass
+
+    def begin_nested(self):
+        return _Savepoint(self)
 
     async def flush(self):
         pass

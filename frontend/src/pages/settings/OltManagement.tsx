@@ -375,6 +375,7 @@ export function OltManagement() {
         query={olts}
         columns={columns}
         empty={searching ? "Tidak ada OLT yang cocok dengan pencarian." : "Belum ada OLT."}
+        emptyIcon={searching ? <MagnifyingGlass size={22} aria-hidden /> : <HardDrives size={22} aria-hidden />}
         emptyAction={searching
           ? <Button size="sm" onClick={() => setQ("")}>Hapus pencarian</Button>
           : addButton}

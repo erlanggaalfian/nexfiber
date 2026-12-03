@@ -1,11 +1,12 @@
 """Pure queries for olts / pon_ports (PRD repository convention: no business rules)."""
 
-from sqlalchemy import String, cast, delete, func, or_, select, update
+from sqlalchemy import String, case, cast, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.core.like import like_contains
 from app.core.rbac import Scope, scoped
+from app.core.signal import RX_MIN_DBM
 from app.models.olt import Olt, OltAccess, PonPort
 from app.models.onu import Onu
 from app.models.user import User
@@ -87,7 +88,11 @@ async def list_pon_ports(db: AsyncSession, olt_id: int) -> list[tuple[PonPort, i
         select(PonPort,
                func.count(Onu.id),
                func.count(Onu.id).filter(Onu.status == "online"),
-               func.avg(Onu.rx_power_dbm))
+               # Rata-rata hanya dari bacaan sah (-40..0): artefak lama
+               # >= 0 atau di bawah lantai sentinel tidak boleh menarik
+               # rata-rata PON (satu definisi core.signal.valid_rx_dbm).
+               func.avg(case(((Onu.rx_power_dbm >= RX_MIN_DBM)
+                              & (Onu.rx_power_dbm < 0), Onu.rx_power_dbm))))
         .outerjoin(Onu, (Onu.pon_port_id == PonPort.id) & Onu.deleted_at.is_(None))
         .where(PonPort.olt_id == olt_id)
         .group_by(PonPort.id)

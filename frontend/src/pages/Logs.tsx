@@ -308,6 +308,7 @@ export function Logs() {
         query={{ ...logs, data: logs.data?.items }}
         loadingText="Memuat log…"
         empty={dateReversed ? "Rentang tanggal terbalik. Tukar tanggalnya untuk melihat log." : "Belum ada log yang cocok dengan filter ini."}
+        emptyIcon={<ClockCounterClockwise size={22} aria-hidden />}
         emptyAction={hasFilter ? (
           <Button variant="quiet" onClick={clearFilters}>Hapus filter</Button>
         ) : undefined}

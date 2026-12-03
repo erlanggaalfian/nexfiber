@@ -221,6 +221,7 @@ export function Unconfigured() {
            jadi teks kosong tidak mengulanginya. */
         empty={needle !== "" ? `Tidak ada ONU cocok dengan “${q.trim()}”.`
           : "Tidak ada ONU baru terdeteksi."}
+        emptyIcon={needle !== "" ? <MagnifyingGlass size={22} aria-hidden /> : <PlusCircle size={22} aria-hidden />}
         emptyAction={scanButton}
         /* "Tipe deteksi" dilebur ke kolom Nomor seri (Tahap 3): SN di atas,
            tipe di bawah dalam sel yang sama. */

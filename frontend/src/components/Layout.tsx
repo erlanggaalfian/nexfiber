@@ -100,9 +100,11 @@ function StatusPill({ disconnected, compact = false }: { disconnected: boolean; 
     refetchInterval: 30_000,
   });
   const alive = q.data?.worker_alive;
-  // Tertunda = worker hidup tapi masih ada job yang mengantre (data yang sudah
-  // diambil query ini, tanpa endpoint/polling baru, tanpa animasi pada titik).
-  const stalled = alive && (q.data?.jobs_pending ?? 0) > 0;
+  // Tertunda = worker hidup tapi ada job yang macet mengantre lebih
+  // dari 2 menit. Job berkala tiap menit memang selalu sempat pending
+  // sesaat sebelum diklaim, jadi "ada pending" saja adalah alarm
+  // palsu yang menyala hampir tiap polling.
+  const stalled = alive && (q.data?.jobs_stalled ?? 0) > 0;
   const label = q.isPending
     ? "Memeriksa"
     : !alive
@@ -129,6 +131,10 @@ function StatusPill({ disconnected, compact = false }: { disconnected: boolean; 
             <dd>{alive ? "Aktif" : "Mati"} · <span className="font-mono">{fmtTime(q.data?.worker_heartbeat_at ?? null)}</span></dd>
             <dt className="text-secondary">Job antre</dt>
             <dd className="font-mono">{q.data?.jobs_pending ?? "—"}</dd>
+            {(q.data?.jobs_stalled ?? 0) > 0 && (<>
+              <dt className="text-secondary">Job macet</dt>
+              <dd className="font-mono text-warn">{q.data?.jobs_stalled} menunggu &gt; 2 menit</dd>
+            </>)}
             <dt className="text-secondary">Sinkron terakhir</dt>
             <dd className="font-mono">{fmtTime(q.data?.last_poll_at ?? null)}</dd>
             <dt className="text-secondary">Pembaruan job</dt>

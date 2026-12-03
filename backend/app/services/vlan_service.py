@@ -7,7 +7,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
+from app.core.exceptions import (
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    is_unique_violation,
+)
 from app.core.rbac import SUPERADMIN, scope_olt_ids
 from app.drivers.base import OltDriver
 from app.drivers.errors import result_error
@@ -75,7 +80,9 @@ async def create_vlan(db: AsyncSession, body: VlanCreate, user: User) -> tuple[V
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError(f"VLAN {body.vlan_id} already exists on this OLT") from exc
+        if is_unique_violation(exc):
+            raise ConflictError(f"VLAN {body.vlan_id} already exists on this OLT") from exc
+        raise
     job_id = None
     if vlan.olt_id is not None:
         job = await job_service.enqueue(db, "create_vlan", olt_id=vlan.olt_id,

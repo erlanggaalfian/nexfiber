@@ -988,12 +988,13 @@ class ZteC320Driver(OltDriver):
         onu_iface = f"gpon-onu_1/{req.slot}/{req.port}:{req.onu_id}"
         commands = [f"interface {onu_iface}"]
         if req.name:
-            commands.append(f"name {req.name}")
+            commands.append(f"name {za.validate_cli_text(req.name, 'Nama ONU')}")
         if req.upload_profile:
-            commands.append(f"tcont 1 profile {req.upload_profile}")
+            commands.append(f"tcont 1 profile {za.validate_profile_name(req.upload_profile)}")
             commands.append("gemport 1 tcont 1")
         if req.download_profile:
-            commands.append(f"gemport 1 traffic-limit downstream {req.download_profile}")
+            commands.append(
+                f"gemport 1 traffic-limit downstream {za.validate_profile_name(req.download_profile)}")
         commands.append("exit")
         async with self._open_cli() as cli:
             return await self._send_config(cli, commands, persist=True)
@@ -1279,10 +1280,14 @@ class ZteC320Driver(OltDriver):
         self, name: str, direction: str, kbps: int
     ) -> DriverResult:
         # NEXFIBER-CLI-REFERENCE "Ubah — Profile kecepatan / Buat profile baru".
+        # Nama+suffix divalidasi sebagai token sebelum perintah dibangun:
+        # nama ber-spasi menggeser argumen perintah profile di perangkat.
         if direction == "upload":
-            commands = ["gpon", f"profile tcont {name}_UP type 5 fixed 64 assured 64 maximum {kbps}", "exit"]
+            profile = za.validate_profile_name(f"{name}_UP")
+            commands = ["gpon", f"profile tcont {profile} type 5 fixed 64 assured 64 maximum {kbps}", "exit"]
         else:
-            commands = ["gpon", f"profile traffic {name}_DN sir {kbps} pir {kbps}", "exit"]
+            profile = za.validate_profile_name(f"{name}_DN")
+            commands = ["gpon", f"profile traffic {profile} sir {kbps} pir {kbps}", "exit"]
         async with self._open_cli() as cli:
             return await self._send_config(cli, commands, persist=True)
 

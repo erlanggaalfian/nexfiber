@@ -31,7 +31,9 @@ from app.services import onu_service
 # test ini benar-benar mendeteksi kalau salah satu sisi berubah sendiri.
 
 def _rx_bucket_like_frontend(dbm: float | None) -> str:
-    if dbm is None:
+    # rxBucket() frontend mengembalikan null (tanpa bacaan) untuk nilai
+    # di luar rentang sah -40..0; di backend itu bucket "los".
+    if dbm is None or dbm >= 0 or dbm < -40:
         return "los"
     if dbm > -8 or dbm <= -28:
         return "critical"
@@ -42,7 +44,7 @@ def _rx_bucket_like_frontend(dbm: float | None) -> str:
     return "good"
 
 
-BOUNDARY_DBM = [None, -40.0, -28.1, -28.0, -27.9, -27.1, -27.0, -26.0, -25.1, -25.0,
+BOUNDARY_DBM = [None, -45.0, -40.0, -28.1, -28.0, -27.9, -27.1, -27.0, -26.0, -25.1, -25.0,
                 -24.0, -15.0, -8.1, -8.0, -7.9, 0.0, 3.0]
 
 
@@ -61,6 +63,8 @@ def test_rx_bucket_boundaries_explicit():
     assert rx_bucket(-25.0) == "good"       # -25 sudah good
     assert rx_bucket(-8.0) == "good"
     assert rx_bucket(-7.9) == "critical"    # kelewat kuat
+    assert rx_bucket(0.0) == "los"           # artefak tanpa bacaan, bukan critical
+    assert rx_bucket(-45.0) == "los"         # di bawah lantai sentinel -40
     assert set(BUCKETS) == {"good", "fair", "weak", "critical", "los"}
 
 

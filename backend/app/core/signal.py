@@ -14,6 +14,10 @@ keduanya. Jangan tulis ulang perbandingan dBm di repository/service/router manap
 
 from sqlalchemy import ColumnElement
 
+# Lantai fisik bacaan Rx GPON: decoder SNMP dan parser CLI sama-sama
+# menolak di bawah -40 sebagai sentinel "belum terukur" (ada ONU
+# working nyata di -30,46 dBm, jadi lantai -30 terlalu tinggi).
+RX_MIN_DBM = -40.0
 STRONG_DBM = -8.0
 FAIR_DBM = -25.0
 WEAK_DBM = -27.0
@@ -23,14 +27,17 @@ BUCKETS = ("good", "fair", "weak", "critical", "los")
 
 
 def valid_rx_dbm(dbm: float | None) -> float | None:
-    """Rx sah hanya nilai negatif: daya terima GPON sesudah rugi splitter
-    selalu di bawah 0 dBm. Nilai >= 0 adalah artefak "belum terukur"
-    (SNMP raw glitch / CLI mencetak 0.00), bukan pengukuran, jadi
-    diperlakukan sebagai tanpa bacaan di histori dan agregat."""
-    return dbm if dbm is not None and dbm < 0 else None
+    """Rx sah hanya -40 <= dBm < 0: daya terima GPON sesudah rugi
+    splitter selalu di bawah 0 dBm, dan di bawah -40 adalah sentinel
+    perangkat (batas yang sama dipakai decoder SNMP dan parser CLI).
+    Nilai di luar rentang adalah artefak "belum terukur", bukan
+    pengukuran, jadi diperlakukan sebagai tanpa bacaan di histori,
+    agregat, dan bucket — satu definisi untuk semua lapisan."""
+    return dbm if dbm is not None and RX_MIN_DBM <= dbm < 0 else None
 
 
 def rx_bucket(dbm: float | None) -> str:
+    dbm = valid_rx_dbm(dbm)
     if dbm is None:
         return "los"
     if dbm > STRONG_DBM or dbm <= CRITICAL_DBM:
@@ -45,9 +52,9 @@ def rx_bucket(dbm: float | None) -> str:
 def bucket_filter(col: ColumnElement, bucket: str) -> ColumnElement:
     """Predikat SQL untuk satu bucket — bayangan `rx_bucket()` di atas."""
     if bucket == "los":
-        return col.is_(None)
+        return col.is_(None) | (col >= 0) | (col < RX_MIN_DBM)
     if bucket == "critical":
-        return col.isnot(None) & ((col > STRONG_DBM) | (col <= CRITICAL_DBM))
+        return ((col > STRONG_DBM) & (col < 0)) | ((col <= CRITICAL_DBM) & (col >= RX_MIN_DBM))
     if bucket == "weak":
         return (col > CRITICAL_DBM) & (col < WEAK_DBM)
     if bucket == "fair":

@@ -1,3 +1,4 @@
+import { Broadcast } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, type PonPort, type Zone } from "../../lib/api";
@@ -110,6 +111,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
             </MobileCard>
           )}
           empty="Belum ada port PON tersinkron. Jalankan Sinkronkan untuk memindai OLT."
+          emptyIcon={<Broadcast size={22} aria-hidden />}
           loadingText="Memuat port PON…"
           row={(p) => (
             <tr key={p.id}>

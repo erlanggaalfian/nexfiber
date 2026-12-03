@@ -9,14 +9,22 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.serial import CLI_TOKEN_PATTERN
 from app.schemas.master_data import clean_name
+
+# Nama profil masuk perintah perangkat sebagai token (`profile tcont
+# <nama>_UP`): tanpa spasi/titik-koma, dan maks 61 supaya nama+suffix
+# _UP/_DN tetap di bawah batas builder 64. Nama ber-spasi menggeser
+# argumen perintah; nama 65+ gagal di builder authorize sesudah entry
+# ONU terbuat.
+PROFILE_NAME = Field(min_length=1, max_length=61, pattern=CLI_TOKEN_PATTERN)
 
 KBPS = Field(ge=64, le=10_000_000)
 Direction = Literal["download", "upload"]
 
 
 class SpeedProfileCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
+    name: str = PROFILE_NAME
     direction: Direction
     speed_kbps: int = KBPS
     olt_id: int | None = None  # NULL = berlaku semua OLT
@@ -27,7 +35,7 @@ class SpeedProfileCreate(BaseModel):
 
 
 class SpeedProfileUpdate(BaseModel):
-    name: str | None = Field(None, min_length=1, max_length=100)
+    name: str | None = Field(None, min_length=1, max_length=61, pattern=CLI_TOKEN_PATTERN)
     speed_kbps: int | None = Field(None, ge=64, le=10_000_000)
     olt_id: int | None = None
     vlan_db_id: int | None = None

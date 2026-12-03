@@ -23,6 +23,7 @@ from app.core.exceptions import (
 )
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, owner_of, scope_olt_ids
+from app.core.serial import is_valid_cli_token, is_valid_serial
 from app.core.serial import normalize_serial as _normalize_serial
 from app.core.security import decrypt_secret, encrypt_secret
 from app.core.signal import BUCKETS, rx_bucket
@@ -601,6 +602,11 @@ async def _validate_job_payload(db: AsyncSession, onu: Onu, job_type: str,
         serial = normalize_serial(str(payload.get("serial_number") or ""))
         if not serial:
             raise ValidationAppError("replace_onu butuh serial_number")
+        if not is_valid_serial(serial):
+            raise ValidationAppError("Serial number baru tidak valid (token tanpa spasi)")
+        new_type = payload.get("onu_type")
+        if new_type is not None and not is_valid_cli_token(str(new_type)):
+            raise ValidationAppError("Tipe ONU tidak valid (token tanpa spasi)")
         if serial == onu.serial_number:
             raise ConflictError("Serial number baru sama dengan yang sekarang")
         if await _serial_taken(db, onu.olt_id, serial, exclude_id=onu.id):
@@ -1057,6 +1063,14 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     new_serial = normalize_serial(str(job.payload.get("serial_number") or ""))
     if not new_serial:
         raise ValidationAppError("replace_onu butuh serial_number")
+    # Validasi token SEBELUM delete: serial tidak sah yang baru gagal di
+    # builder authorize sesudah entry lama terhapus memutus layanan
+    # pelanggan tanpa jalan pulih otomatis.
+    if not is_valid_serial(new_serial):
+        raise ValidationAppError("Serial number baru tidak valid (token tanpa spasi)")
+    new_type = job.payload.get("onu_type")
+    if new_type is not None and not is_valid_cli_token(str(new_type)):
+        raise ValidationAppError("Tipe ONU tidak valid (token tanpa spasi)")
     if await _serial_taken(db, onu.olt_id, new_serial, exclude_id=onu.id):
         raise ConflictError(f"ONU {new_serial} sudah terdaftar di OLT ini")
     old_serial = onu.serial_number
@@ -1076,6 +1090,8 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # serial lama tetap utuh, lihat di bawah). Serial baru hanya ditulis ke baris
     # setelah authorize terbukti, supaya kegagalan tidak mengunci baris dengan
     # serial yang tidak ada di perangkat.
+    old_type = onu.onu_type
+    old_mac, old_sw, old_hw = onu.mac_address, onu.software_version, onu.hardware_version
     onu.onu_type = job.payload.get("onu_type") or onu.onu_type
     try:
         # authorize_onu memakai onu.serial_number untuk perintah perangkat, jadi
@@ -1096,6 +1112,11 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         # barisnya). Tanpa commit ini, rollback worker di _fail akan membatalkan
         # pemulihan dan baris tetap terkunci serial baru.
         onu.serial_number = old_serial
+        # MAC/versi/tipe lama dipulihkan juga: perangkat lama masih
+        # terpasang (authorize gagal), jadi datanya tetap berlaku dan
+        # tidak boleh hilang permanen hanya karena replace gagal.
+        onu.mac_address, onu.software_version, onu.hardware_version = old_mac, old_sw, old_hw
+        onu.onu_type = old_type
         onu.config_state = "failed"
         await db.commit()
         raise

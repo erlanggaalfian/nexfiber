@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { CaretDown, MagnifyingGlass } from "@phosphor-icons/react";
+import { CaretDown, ListBullets, MagnifyingGlass } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { MobileCard, TableCard, filterInput } from "../crud";
@@ -112,6 +112,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
         ]}
         card={(o) => <DaftarOnuCard key={o.id} o={o} />}
         empty={term.trim() !== "" ? "Tidak ada ONU yang cocok dengan pencarian." : "Belum ada ONU terdaftar di OLT ini."}
+        emptyIcon={term.trim() !== "" ? <MagnifyingGlass size={22} aria-hidden /> : <ListBullets size={22} aria-hidden />}
         emptyAction={term.trim() !== "" ? (
           <Button size="sm" onClick={() => setTerm("")}>Hapus pencarian</Button>
         ) : (

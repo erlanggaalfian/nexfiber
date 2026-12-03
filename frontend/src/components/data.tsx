@@ -115,7 +115,9 @@ export type RxBucket = "good" | "fair" | "weak" | "critical";
  *  Batasnya WAJIB sama dengan rx_bucket() di backend/app/core/signal.py (filter tabel
  *  Configured + export CSV dihitung di server) — kalau salah satu diubah, ubah keduanya. */
 export function rxBucket(dbm: number | null): RxBucket | null {
-  if (dbm === null) return null;
+  // Bacaan sah hanya -40 s/d <0 dBm (core.signal.valid_rx_dbm): nilai
+  // >= 0 atau di bawah lantai sentinel adalah artefak tanpa bacaan.
+  if (dbm === null || dbm >= 0 || dbm < -40) return null;
   if (dbm > -8 || dbm <= -28) return "critical";
   if (dbm < -27) return "weak";
   if (dbm < -25) return "fair";

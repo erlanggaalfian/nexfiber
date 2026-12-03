@@ -4,6 +4,8 @@ entities share validation vocabulary (ratio, koordinat) and are edited from the 
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.serial import CLI_TOKEN_PATTERN
+
 PON_TYPES = "^(gpon|epon|xgpon|xgspon)$"
 CAPABILITIES = "^(bridging|bridging_routing)$"
 SPLITTER_TYPES = "^(odc|odp)$"
@@ -76,7 +78,8 @@ class ZoneOut(BaseModel):
 
 class OnuTypeCreate(BaseModel):
     pon_type: str = Field("gpon", pattern=PON_TYPES)
-    name: str = Field(min_length=1, max_length=100)
+    # Nama tipe masuk perintah `onu N type <nama>` sebagai token.
+    name: str = Field(min_length=1, max_length=50, pattern=CLI_TOKEN_PATTERN)
     eth_ports: int = Field(1, ge=0, le=32)
     wifi_ssids: int = Field(0, ge=0, le=32)
     voip_ports: int = Field(0, ge=0, le=32)
@@ -90,7 +93,7 @@ class OnuTypeCreate(BaseModel):
 
 class OnuTypeUpdate(BaseModel):
     pon_type: str | None = Field(None, pattern=PON_TYPES)
-    name: str | None = Field(None, min_length=1, max_length=100)
+    name: str | None = Field(None, min_length=1, max_length=50, pattern=CLI_TOKEN_PATTERN)
     eth_ports: int | None = Field(None, ge=0, le=32)
     wifi_ssids: int | None = Field(None, ge=0, le=32)
     voip_ports: int | None = Field(None, ge=0, le=32)

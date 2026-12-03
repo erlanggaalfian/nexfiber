@@ -6,7 +6,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
-import { masterName } from "../../lib/formSchemas";
+import { cliTokenName } from "../../lib/formSchemas";
 import { CheckField, Confirm, Drawer, Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { PageTitle } from "../../components/data";
 import { Button } from "../../components/ui/button";
@@ -32,7 +32,7 @@ const intIn = (min: number, max: number) =>
     .refine((v) => Number(v) <= max, `Maksimal ${max}`);
 const schema = z.object({
   pon_type: z.enum(["gpon", "epon", "xgpon", "xgspon"]),
-  name: masterName(),
+  name: cliTokenName(50),
   eth_ports: intIn(0, 32),
   wifi_ssids: intIn(0, 32),
   voip_ports: intIn(0, 32),
@@ -173,6 +173,7 @@ export function OnuTypes() {
         query={{ ...types, data: rows }}
         loadingText="Memuat tipe ONU…"
         empty={filtering ? "Tidak ada tipe ONU yang cocok dengan pencarian." : "Belum ada tipe ONU."}
+        emptyIcon={filtering ? <MagnifyingGlass size={22} aria-hidden /> : <Cpu size={22} aria-hidden />}
         emptyAction={filtering
           ? <Button size="sm" onClick={() => { setQ(""); setPon(""); }}>Hapus filter</Button>
           : addButton ?? undefined}

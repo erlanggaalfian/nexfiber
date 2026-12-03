@@ -226,26 +226,32 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
             serial_mismatch += 1
             continue
         matched += 1
-        dev_name = sample.name or ""
+        # Potong ke lebar kolom seperti jalur inventaris CLI: satu nama
+        # atau tipe perangkat yang kepanjangan tidak boleh menggagalkan
+        # job metadata seluruh OLT tiap siklus (StringDataRightTruncation
+        # saat flush). Baseline device_* menyimpan bentuk terpotong yang
+        # sama supaya perbandingan siklus berikutnya stabil.
+        dev_name = _clip(sample.name, 100) or ""
         if dev_name != (onu.device_name if onu.device_name is not None
                         else (onu.name or "")):
-            onu.name = sample.name or None
+            onu.name = dev_name or None
             if onu.name:
                 onu.customer_name = onu.name
             names_adopted += 1
         onu.device_name = dev_name
-        dev_desc = sample.description or ""
+        dev_desc = _clip(sample.description, 128) or ""
         if dev_desc != (onu.device_description
                         if onu.device_description is not None
                         else (onu.description or "")):
-            onu.description = sample.description or None
+            onu.description = dev_desc or None
             description_changed.add(onu.id)
             descriptions_adopted += 1
         onu.device_description = dev_desc
-        if sample.onu_type and sample.onu_type != onu.onu_type:
-            onu.onu_type = sample.onu_type
+        dev_type = _clip(sample.onu_type, 50)
+        if dev_type and dev_type != onu.onu_type:
+            onu.onu_type = dev_type
             type_row = await master_data_service.get_or_create_onu_type(
-                db, sample.onu_type)
+                db, dev_type)
             onu.onu_type_id = type_row.id if type_row else None
             types_adopted += 1
     derived: dict = {}
@@ -453,7 +459,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 _clear_optical(position_owner)
             stmt = insert(Onu).values(
                 olt_id=olt.id, pon_port_id=pon_port_id, onu_index=snap.onu_id,
-                serial_number=snap.serial_number, auth_type="sn", onu_type=snap.onu_type,
+                serial_number=snap.serial_number, auth_type="sn", onu_type=_clip(snap.onu_type, 50),
                 onu_type_id=type_id,
                 name=_clip(snap.name, 100), description=_clip(snap.description, 128),
                 device_name=_clip(snap.name, 100),
@@ -488,7 +494,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             # tipe yang dilaporkan, termasuk re-type lewat CLI.
             if type_id is not None and onu.onu_type_id != type_id:
                 types_linked += 1
-            onu.onu_type = snap.onu_type
+            onu.onu_type = _clip(snap.onu_type, 50)
             onu.onu_type_id = type_id
         # Auto-sinkron perubahan luar (keputusan pemilik 2026-12-03): nilai
         # perangkat diadopsi bila berbeda dari potret terakhir terlihat.

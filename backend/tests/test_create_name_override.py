@@ -50,7 +50,7 @@ async def test_create_onu_type_uses_cleaned_name(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(md, "_save", _fake_save)
     sentinel = object()
     monkeypatch.setattr(md, "get_onu_type", AsyncMock(return_value=sentinel))
-    out = await md.create_onu_type(MagicMock(), OnuTypeCreate(name="Tipe Uji"), _user())
+    out = await md.create_onu_type(MagicMock(), OnuTypeCreate(name="Tipe-Uji"), _user())
     assert out is sentinel
 
 

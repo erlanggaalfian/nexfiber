@@ -1,3 +1,4 @@
+import { PlugsConnected } from "@phosphor-icons/react";
 import { MobileCard, TableCard } from "../crud";
 import { Button } from "../ui/button";
 import type { OltInterface } from "../../lib/api";
@@ -102,6 +103,7 @@ export function OltUplinkTable({ query, onEdit }: {
         </MobileCard>
       )}
       empty="Tidak ada port uplink terbaca di OLT ini."
+      emptyIcon={<PlugsConnected size={22} aria-hidden />}
       loadingText="Membaca port uplink dari OLT…"
       row={(p) => (
         <tr key={p.name}>

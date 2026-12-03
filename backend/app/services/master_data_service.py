@@ -11,7 +11,13 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ConflictError, NotFoundError, ValidationAppError
+from app.core.exceptions import (
+    ConflictError,
+    NotFoundError,
+    ValidationAppError,
+    is_fk_violation,
+    is_unique_violation,
+)
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import SUPERADMIN, owner_of, scope_olt_ids
 from app.models.olt import Olt, PonPort
@@ -56,16 +62,22 @@ async def _save(db: AsyncSession, obj, *, action: str, entity: str, user: User,
         await db.flush()
     except IntegrityError as exc:
         # Race duplikat / FK yang lolos cek aplikasi harus jadi 409, bukan 500,
-        # dan sesi harus di-rollback sebelum dipakai lagi.
+        # dan sesi harus di-rollback sebelum dipakai lagi. SQLSTATE lain
+        # (NOT NULL/CHECK) adalah bug skema: naik apa adanya, bukan
+        # disamarkan jadi "duplikat".
         await db.rollback()
-        raise ConflictError("Data bertentangan dengan data yang sudah ada (duplikat)") from exc
+        if is_unique_violation(exc) or is_fk_violation(exc):
+            raise ConflictError("Data bertentangan dengan data yang sudah ada (duplikat)") from exc
+        raise
     await log_activity(db, action=action, entity_type=entity, entity_id=str(obj.id),
                        success=True, user_id=user.id, after=after)
     try:
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError("Data bertentangan dengan data yang sudah ada (duplikat)") from exc
+        if is_unique_violation(exc) or is_fk_violation(exc):
+            raise ConflictError("Data bertentangan dengan data yang sudah ada (duplikat)") from exc
+        raise
     await db.refresh(obj)
     return obj
 
@@ -158,7 +170,9 @@ async def delete_zone(db: AsyncSession, zone_id: int, user: User) -> None:
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError("Zone masih dipakai, tidak bisa dihapus") from exc
+        if is_fk_violation(exc) or is_unique_violation(exc):
+            raise ConflictError("Zone masih dipakai, tidak bisa dihapus") from exc
+        raise
 
 
 # --- onu types ---------------------------------------------------------------
@@ -224,7 +238,9 @@ async def delete_onu_type(db: AsyncSession, type_id: int, user: User) -> None:
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError("Tipe ONU masih dipakai, tidak bisa dihapus") from exc
+        if is_fk_violation(exc) or is_unique_violation(exc):
+            raise ConflictError("Tipe ONU masih dipakai, tidak bisa dihapus") from exc
+        raise
 
 
 # --- splitters ---------------------------------------------------------------
@@ -377,7 +393,9 @@ async def delete_splitter(db: AsyncSession, splitter_id: int, user: User) -> Non
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError("Splitter masih dipakai, tidak bisa dihapus") from exc
+        if is_fk_violation(exc) or is_unique_violation(exc):
+            raise ConflictError("Splitter masih dipakai, tidak bisa dihapus") from exc
+        raise
 
 
 # --- auto-provisioning master data dari isi perangkat ------------------------
@@ -723,4 +741,6 @@ async def delete_preset(db: AsyncSession, preset_id: int, user: User) -> None:
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError("Preset masih dipakai, tidak bisa dihapus") from exc
+        if is_fk_violation(exc) or is_unique_violation(exc):
+            raise ConflictError("Preset masih dipakai, tidak bisa dihapus") from exc
+        raise

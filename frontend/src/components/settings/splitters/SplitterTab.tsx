@@ -2,7 +2,7 @@
  *  pages/settings/Splitters.tsx, Tahap 2C). Tahap 3D: baris filter sticky di
  *  mobile (FilterBar), kolom sekunder disembunyikan di bawah breakpoint
  *  (pola DESIGN §9 / Configured), dan kartu mobile memuat semua data. */
-import { MagnifyingGlass } from "@phosphor-icons/react";
+import { MagnifyingGlass, ShareNetwork } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { MobileCard, TableCard, UsageBar, filterInput } from "../../crud";
 import { fmt1 } from "../../data";
@@ -58,6 +58,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
         query={{ ...query, data: pageRows }}
         loadingText="Memuat splitter…"
         empty={filtering ? "Tidak ada splitter yang cocok dengan pencarian." : "Belum ada splitter."}
+        emptyIcon={filtering ? <MagnifyingGlass size={22} aria-hidden /> : <ShareNetwork size={22} aria-hidden />}
         emptyAction={filtering
           ? <Button size="sm" onClick={() => { onQChange(""); onZoneIdChange(""); }}>Hapus filter</Button>
           : emptyAction}

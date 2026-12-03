@@ -1,4 +1,4 @@
-from sqlalchemy import BigInteger, Enum, ForeignKey, Index, Integer, Numeric, String
+from sqlalchemy import BigInteger, Enum, ForeignKey, Index, Integer, Numeric, String, column, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -9,10 +9,18 @@ SplitterType = Enum("odc", "odp", name="splitter_type")
 
 class Splitter(TimestampMixin, Base):
     __tablename__ = "splitters"
-    # Identitas get_or_create: code unik per OLT. NULL dianggap berbeda oleh
-    # Postgres, jadi splitter tanpa code tidak saling memblokir.
+    # Identitas get_or_create: (code, nama ternormalisasi) unik per OLT.
+    # Kode sama dengan label berbeda penuh adalah master terpisah
+    # (keputusan pemilik 2026-12-02), jadi unik (olt_id, code) saja
+    # menolak master kedua dan menggagalkan sinkron OLT itu tiap
+    # siklus. Nama ternormalisasi (huruf kecil, `_` menjadi spasi)
+    # menyamakan varian gaya penulisan label yang sama. NULL dianggap
+    # berbeda oleh Postgres, jadi splitter tanpa code tidak saling
+    # memblokir.
     __table_args__ = (
-        Index("uq_splitter_olt_code", "olt_id", "code", unique=True),
+        Index("uq_splitter_olt_code_name", "olt_id", "code",
+              func.lower(func.regexp_replace(column("name"), "[_[:space:]]+", " ", "g")),
+              unique=True),
         # Daftar splitter difilter per zone dan hitungan turunan per
         # parent; dua kolom FK ini sebelumnya tanpa indeks.
         Index("ix_splitters_zone", "zone_id"),

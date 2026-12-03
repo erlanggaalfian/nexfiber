@@ -1,4 +1,4 @@
-import { MagnifyingGlass } from "@phosphor-icons/react";
+import { MagnifyingGlass, Tag } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -380,6 +380,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
           </MobileCard>
         )}
         empty={needle === "" ? "Belum ada VLAN untuk OLT ini." : "Tidak ada VLAN yang cocok dengan pencarian."}
+        emptyIcon={needle === "" ? <Tag size={22} aria-hidden /> : <MagnifyingGlass size={22} aria-hidden />}
         emptyAction={needle === "" ? undefined : (
           <Button size="sm" onClick={() => { setSearch(""); setPage(1); }}>Hapus pencarian</Button>
         )}

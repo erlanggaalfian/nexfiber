@@ -7,3 +7,11 @@ import * as z from "zod";
  *  ditampilkan formulir apa adanya lewat `lib/api.ts`). */
 export const masterName = (max = 100) =>
   z.string().trim().min(1, "Wajib diisi").max(max, `Maksimal ${max} karakter`);
+
+/** Nama yang masuk perintah perangkat sebagai satu token (profil
+ *  kecepatan, tipe ONU): cerminan `CLI_TOKEN_PATTERN` backend — huruf,
+ *  angka, titik, garis bawah, garis miring, titik dua, dan tanda hubung
+ *  saja, tanpa spasi, karena spasi menggeser argumen perintah CLI. */
+export const cliTokenName = (max = 50) =>
+  masterName(max).regex(/^[\w.:/-]+$/,
+    "Hanya huruf, angka, titik, garis bawah, garis miring, titik dua, dan tanda hubung (tanpa spasi)");

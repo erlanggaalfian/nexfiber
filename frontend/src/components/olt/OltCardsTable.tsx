@@ -1,3 +1,4 @@
+import { Cpu } from "@phosphor-icons/react";
 import { MobileCard, TableCard } from "../crud";
 import { Bar } from "../data";
 import { TabHead } from "./TabHead";
@@ -125,6 +126,7 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
             </MobileCard>
           )}
           empty="Data kartu belum tersinkron."
+          emptyIcon={<Cpu size={22} aria-hidden />}
           loadingText="Memuat kartu…"
           row={(c) => (
             <tr key={c.slot} className={isOffline(c) ? "opacity-60" : undefined}>

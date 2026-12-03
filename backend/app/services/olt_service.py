@@ -16,6 +16,7 @@ from app.core.exceptions import (
     NotSupportedError,
     ValidationAppError,
     is_session_refusal,
+    is_unique_violation,
 )
 from app.core.rbac import MANAGERS, SUPERADMIN, owner_of, scope_olt_ids
 from app.core.security import encrypt_secret
@@ -175,7 +176,9 @@ async def _flush(db: AsyncSession) -> None:
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError("An OLT with this host and CLI port already exists") from exc
+        if is_unique_violation(exc):
+            raise ConflictError("An OLT with this host and CLI port already exists") from exc
+        raise
 
 async def _commit(db: AsyncSession, olt: Olt) -> Olt:
     try:
@@ -183,9 +186,11 @@ async def _commit(db: AsyncSession, olt: Olt) -> Olt:
     except IntegrityError as exc:
         # Balapan duplikat host/port yang lolos _flush (dua request
         # bersamaan) baru meledak di commit; tanpa ini hasilnya 500,
-        # bukan 409 seperti jalur flush.
+        # bukan 409 seperti jalur flush. SQLSTATE lain tetap galat server.
         await db.rollback()
-        raise ConflictError("An OLT with this host and CLI port already exists") from exc
+        if is_unique_violation(exc):
+            raise ConflictError("An OLT with this host and CLI port already exists") from exc
+        raise
     await db.refresh(olt)
     return olt
 
@@ -709,7 +714,9 @@ async def update_olt_settings(db: AsyncSession, olt_id: int, body: OltSettingsUp
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError("Host dan port CLI sudah dipakai OLT aktif lain") from exc
+        if is_unique_violation(exc):
+            raise ConflictError("Host dan port CLI sudah dipakai OLT aktif lain") from exc
+        raise
     await log_activity(db, action="olt.settings_update", entity_type="olt",
                        entity_id=str(olt_id), success=True, user_id=user.id,
                        olt_id=olt_id, after={"changed": sorted(set(changed))})

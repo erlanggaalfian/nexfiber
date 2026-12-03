@@ -17,7 +17,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.db import get_db
 from app.core.deps import get_current_user
-from app.core.exceptions import AppError, format_validation_errors
+from app.core.exceptions import (
+    AppError,
+    format_validation_errors,
+    integrity_constraint,
+    integrity_sqlstate,
+    is_fk_violation,
+    is_unique_violation,
+)
 from app.drivers.errors import CommandValidationError
 from app.core.rbac import scope_olt_ids, scoped
 from app.models.job import Job
@@ -46,6 +53,10 @@ from app.routers import (
 )
 
 WORKER_ALIVE = timedelta(minutes=2)
+# Job pending yang menunggu lebih lama dari ini dianggap macet: job
+# berkala tiap menit memang selalu sempat pending sesaat sebelum
+# diklaim worker, jadi "ada pending" saja bukan tanda sistem tertunda.
+JOB_STALLED_AFTER = timedelta(minutes=2)
 
 
 def _install_shutdown_signal_handlers() -> None:
@@ -161,9 +172,25 @@ async def unhandled_error_handler(request: Request, exc: Exception) -> JSONRespo
 
 @app.exception_handler(IntegrityError)
 async def integrity_error_handler(request: Request, exc: IntegrityError) -> JSONResponse:
-    # Race/duplikat/FK yang tidak tertangkap guard aplikasi: 409, bukan 500.
-    # Pesan sengaja generik supaya detail constraint DB tidak bocor ke klien.
-    return JSONResponse(status_code=409, content={"detail": "Data bertentangan dengan data yang sudah ada"})
+    # Hanya pelanggaran unik (23505) dan FK (23503) yang merupakan konflik
+    # klien 409. SQLSTATE lain (NOT NULL 23502, CHECK 23514) berarti skema
+    # atau bug server: menjawabnya 409 "duplikat" menyamarkan bug sebagai
+    # kesalahan klien tanpa jejak. Pesan ke klien tetap generik supaya
+    # detail constraint DB tidak bocor; sqlstate dan nama constraint
+    # dicatat di log server untuk penelusuran.
+    code = integrity_sqlstate(exc)
+    constraint = integrity_constraint(exc)
+    if is_unique_violation(exc):
+        logger.warning("Konflik unik %s %s constraint=%s sqlstate=%s",
+                       request.method, request.url.path, constraint, code)
+        return JSONResponse(status_code=409, content={"detail": "Data bertentangan dengan data yang sudah ada"})
+    if is_fk_violation(exc):
+        logger.warning("Konflik FK %s %s constraint=%s sqlstate=%s",
+                       request.method, request.url.path, constraint, code)
+        return JSONResponse(status_code=409, content={"detail": "Data masih dirujuk data lain"})
+    logger.exception("IntegrityError bukan konflik klien pada %s %s constraint=%s sqlstate=%s",
+                     request.method, request.url.path, constraint, code)
+    return JSONResponse(status_code=500, content={"detail": "Kesalahan internal server"})
 
 
 @app.get("/healthz")
@@ -179,10 +206,16 @@ async def system_status(
     last = hb.updated_at if hb else None
     scope = scope_olt_ids(user)
     queued = scoped(select(func.count(Job.id)).where(Job.status == "pending"), Job.olt_id, scope)
+    stalled = scoped(
+        select(func.count(Job.id)).where(
+            Job.status == "pending",
+            Job.created_at < datetime.now(UTC) - JOB_STALLED_AFTER,
+        ), Job.olt_id, scope)
     return {
         "worker_alive": last is not None and datetime.now(UTC) - last < WORKER_ALIVE,
         "worker_heartbeat_at": last,
         "jobs_pending": await db.scalar(queued),
+        "jobs_stalled": await db.scalar(stalled),
         "last_poll_at": await olt_repo.last_sync_at(db, scope),
     }
 

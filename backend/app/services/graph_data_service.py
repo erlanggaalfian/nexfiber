@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import NotFoundError, ValidationAppError
 from app.core.rbac import scope_olt_ids
 from app.core.serial import normalize_serial
+from app.core.signal import RX_MIN_DBM
 from app.models.olt import Olt, PonPort
 from app.models.onu import Onu, OnuGraphRollup, OnuSignalHistory, OnuTrafficHistory
 from app.models.setting import Setting
@@ -123,11 +124,18 @@ def _window(date_from: date, date_to: date) -> tuple[datetime, datetime]:
 
 
 async def _onu_ids(db: AsyncSession, user: User, olt_id: int | None,
-                   onu_serial: str | None = None):
+                   onu_serial: str | None = None, *, include_deleted: bool = False):
     if onu_serial:
         scope = scope_olt_ids(user)
+        # Serial bisa dipakai ulang sesudah soft-delete: baris aktif
+        # adalah pemilik serial sekarang. Tanpa filter deleted_at,
+        # serial terpakai ulang menghasilkan dua baris dan galat palsu
+        # "terdaftar di lebih dari satu OLT". Jalur hapus histori boleh
+        # menjangkau baris terhapus (include_deleted) supaya histori
+        # ONU yang sudah dihapus tetap bisa dibersihkan manual.
         stmt = select(Onu.id).where(
-            Onu.serial_number == normalize_serial(onu_serial))
+            Onu.serial_number == normalize_serial(onu_serial),
+            Onu.deleted_at.is_(None))
         if scope is not None:
             stmt = stmt.where(Onu.olt_id.in_(scope))
         if olt_id is not None:
@@ -135,6 +143,15 @@ async def _onu_ids(db: AsyncSession, user: User, olt_id: int | None,
             # harus ikut menentukan, bukan diabaikan jalur serial ini.
             stmt = stmt.where(Onu.olt_id == olt_id)
         found = list((await db.execute(stmt.limit(2))).scalars().all())
+        if not found and include_deleted:
+            stmt = select(Onu.id).where(
+                Onu.serial_number == normalize_serial(onu_serial),
+                Onu.deleted_at.is_not(None))
+            if scope is not None:
+                stmt = stmt.where(Onu.olt_id.in_(scope))
+            if olt_id is not None:
+                stmt = stmt.where(Onu.olt_id == olt_id)
+            found = list((await db.execute(stmt.limit(2))).scalars().all())
         if not found:
             raise NotFoundError(f"ONU {onu_serial} tidak ditemukan")
         if len(found) > 1:
@@ -206,7 +223,8 @@ async def _by_olt(db: AsyncSession, kinds: list[str], start: datetime, end: date
 
 async def preview_delete(db: AsyncSession, body, user: User) -> GraphDeleteResult:
     start, end = _window(body.date_from, body.date_to)
-    onu_ids = await _onu_ids(db, user, body.olt_id, getattr(body, "onu_serial", None))
+    onu_ids = await _onu_ids(db, user, body.olt_id, getattr(body, "onu_serial", None),
+                             include_deleted=True)
     counts: dict[str, int] = {}
     for kind in dict.fromkeys(body.kinds):
         model = MODELS[kind]
@@ -220,7 +238,8 @@ async def preview_delete(db: AsyncSession, body, user: User) -> GraphDeleteResul
 async def delete_range(db: AsyncSession, body, user: User) -> GraphDeleteResult:
     """Hard-delete. Tidak ada undo, jadi UI wajib memakai pratinjau + konfirmasi."""
     start, end = _window(body.date_from, body.date_to)
-    onu_ids = await _onu_ids(db, user, body.olt_id, getattr(body, "onu_serial", None))
+    onu_ids = await _onu_ids(db, user, body.olt_id, getattr(body, "onu_serial", None),
+                             include_deleted=True)
     # Rincian per OLT diambil SEBELUM penghapusan (filter sama): setelah baris
     # dihapus tidak ada lagi yang bisa dihitung. Total per jenis di bawah tetap
     # dari hitungan batch yang benar-benar terhapus, bukan dari snapshot ini.
@@ -310,8 +329,10 @@ def _value_exprs(kind: str, model):
     """
     if kind == "traffic":
         return model.in_bps, model.out_bps
-    return (case((model.rx_power_dbm < 0, model.rx_power_dbm)),
-            case((model.olt_rx_power_dbm < 0, model.olt_rx_power_dbm)))
+    return (case(((model.rx_power_dbm >= RX_MIN_DBM) & (model.rx_power_dbm < 0),
+                  model.rx_power_dbm)),
+            case(((model.olt_rx_power_dbm >= RX_MIN_DBM) & (model.olt_rx_power_dbm < 0),
+                  model.olt_rx_power_dbm)))
 
 
 async def recompute_rollup(db: AsyncSession, start: datetime, end: datetime,

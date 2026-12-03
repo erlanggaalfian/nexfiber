@@ -3,7 +3,11 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.serial import CLI_TOKEN_PATTERN, SERIAL_PATTERN
 from app.core.signal import BUCKETS, valid_rx_dbm
+from app.schemas.master_data import clean_name, clean_optional_text
+
+# Token CLI (tipe ONU): pola bersama dari core.serial.
 
 # Bucket RX: nilainya dari app.core.signal (satu definisi untuk seluruh backend).
 SignalBucket = Literal[BUCKETS]  # type: ignore[valid-type]
@@ -181,7 +185,7 @@ class AuthorizeBody(BaseModel):
     existing, DECISIONS "Scope authorize_onu"), bukan nomor VLAN."""
 
     olt_id: int
-    serial_number: str = Field(min_length=4, max_length=32)
+    serial_number: str = Field(min_length=4, max_length=32, pattern=SERIAL_PATTERN)
     customer_id: str = Field(min_length=1, max_length=50)
     customer_name: str = Field(min_length=1, max_length=255)
     address: str | None = Field(None, max_length=500)
@@ -190,7 +194,7 @@ class AuthorizeBody(BaseModel):
     phone: str | None = Field(None, max_length=30)
     contact: str | None = Field(None, max_length=100)
     external_id: str | None = Field(None, max_length=50)
-    onu_type: str | None = Field(None, max_length=50)
+    onu_type: str | None = Field(None, max_length=50, pattern=CLI_TOKEN_PATTERN)
     onu_type_id: int | None = None
     vlan_id: int | None = None
     download_speed_profile_id: int | None = None
@@ -209,12 +213,17 @@ class AuthorizeBody(BaseModel):
     longitude: float | None = Field(None, ge=-180, le=180)
     onu_index: int | None = Field(None, ge=1, description="Empty = smallest free ID on the OLT")
 
-    @field_validator("serial_number", "customer_name", "name", "description",
-                     "onu_type", "line_profile_id", "srv_profile_id",
+    @field_validator("serial_number", "onu_type", "line_profile_id", "srv_profile_id",
                      "pppoe_username", mode="after")
     @classmethod
     def _cli_safe_text(cls, v):
         return _no_control_chars(v)
+
+    # Spasi-saja bukan nama: builder akan menghasilkan perintah
+    # `name    ` tanpa argumen yang ditolak perangkat dan menghentikan
+    # blok apply. Nama wajib ditolak, teks opsional menjadi kosong.
+    _v_customer_name = field_validator("customer_name")(clean_name)
+    _v_optional_text = field_validator("name", "description")(clean_optional_text)
 
 
 class StateBody(BaseModel):
@@ -241,10 +250,8 @@ class OnuInfoBody(BaseModel):
     latitude: float | None = Field(None, ge=-90, le=90)
     longitude: float | None = Field(None, ge=-180, le=180)
 
-    @field_validator("customer_name", "name", "description", mode="after")
-    @classmethod
-    def _cli_safe_text(cls, v):
-        return _no_control_chars(v)
+    _v_optional_text = field_validator(
+        "customer_name", "name", "description")(clean_optional_text)
 
 
 class SpeedProfileBody(BaseModel):
@@ -260,10 +267,20 @@ class VlanBody(BaseModel):
     vlan_id: int
 
 class ReplaceOnuBody(BaseModel):
-    """Ganti ONU: SN baru menggantikan SN lama, data pelanggan di baris yang sama tetap."""
+    """Ganti ONU: SN baru menggantikan SN lama, data pelanggan di baris yang sama tetap.
 
-    serial_number: str = Field(min_length=4, max_length=32)
-    onu_type: str | None = Field(None, max_length=50)
+    Serial dan tipe adalah token CLI: pola token menolak spasi/newline
+    di pintu masuk, sebelum worker menghapus entry ONU lama dari
+    perangkat lalu gagal di builder authorize.
+    """
+
+    serial_number: str = Field(min_length=4, max_length=32, pattern=SERIAL_PATTERN)
+    onu_type: str | None = Field(None, max_length=50, pattern=CLI_TOKEN_PATTERN)
+
+    @field_validator("serial_number", "onu_type", mode="after")
+    @classmethod
+    def _cli_safe_text(cls, v):
+        return _no_control_chars(v)
 
 class DiagnosticBody(BaseModel):
     """Tombol diagnostik Detail ONU. Satu endpoint, tiga view read-only.

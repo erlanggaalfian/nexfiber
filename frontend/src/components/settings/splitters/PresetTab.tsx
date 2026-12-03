@@ -4,7 +4,7 @@
  *  Download/Upload sengaja TIDAK disembunyikan: keduanya data penentu preset
  *  dan tabel sudah muat dari lg ke atas bila Mode disembunyikan; di bawah lg
  *  keduanya tetap ada di kartu mobile. */
-import { MagnifyingGlass } from "@phosphor-icons/react";
+import { MagnifyingGlass, SlidersHorizontal } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { MobileCard, TableCard, filterInput } from "../../crud";
@@ -70,6 +70,7 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
         query={{ ...query, data: pageRows }}
         loadingText="Memuat preset…"
         empty={q.trim() !== "" ? "Tidak ada preset yang cocok dengan pencarian." : "Belum ada preset."}
+        emptyIcon={q.trim() !== "" ? <MagnifyingGlass size={22} aria-hidden /> : <SlidersHorizontal size={22} aria-hidden />}
         emptyAction={q.trim() !== ""
           ? <Button size="sm" onClick={() => onQChange("")}>Hapus pencarian</Button>
           : emptyAction}

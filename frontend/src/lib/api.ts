@@ -380,6 +380,8 @@ export type SystemStatus = {
   worker_alive: boolean;
   worker_heartbeat_at: string | null;
   jobs_pending: number;
+  /** Job pending yang menunggu lebih dari 2 menit (macet sungguhan). */
+  jobs_stalled?: number;
   last_poll_at: string | null;
 };
 

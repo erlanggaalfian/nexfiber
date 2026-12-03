@@ -9,7 +9,14 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ConflictError, NotFoundError, ValidationAppError
+from app.core.exceptions import (
+    ConflictError,
+    NotFoundError,
+    ValidationAppError,
+    integrity_constraint,
+    is_fk_violation,
+    is_unique_violation,
+)
 from app.core.rbac import ADMIN, SUPERADMIN, USER
 from app.core.security import hash_password
 from app.models.user import User
@@ -96,15 +103,24 @@ async def _save(db: AsyncSession) -> None:
         # Sebelumnya SEMUA IntegrityError dipetakan ke "Username sudah dipakai",
         # termasuk pelanggaran kolom lain. Bedakan berdasarkan nama constraint
         # bila bisa dibaca dari pesan DB; sisanya tetap ConflictError generik.
+        # Pesan spesifik hanya untuk constraint unik yang dikenal;
+        # FK (induk terhapus dalam balapan) menjadi konflik generik dan
+        # SQLSTATE lain naik sebagai galat server, bukan "username
+        # sudah dipakai" palsu.
+        constraint = integrity_constraint(exc) or ""
         msg = str(getattr(exc, "orig", exc))
         # Nama constraint partial unique yang benar (model user.py):
         # uq_users_username_active, bukan users_username_key lama. Nama lama
         # tetap dicek sebagai fallback bila DB belum dimigrasi.
-        if "uq_users_username_active" in msg or "users_username_key" in msg:
+        if is_unique_violation(exc) and (
+                "uq_users_username_active" in constraint or "uq_users_username_active" in msg
+                or "users_username_key" in constraint or "users_username_key" in msg):
             raise ConflictError("Username sudah dipakai") from exc
-        if "users_email_key" in msg:
+        if is_unique_violation(exc) and ("users_email_key" in constraint or "users_email_key" in msg):
             raise ConflictError("Email sudah dipakai") from exc
-        raise ConflictError("Username sudah dipakai") from exc
+        if is_unique_violation(exc) or is_fk_violation(exc):
+            raise ConflictError("Data pengguna bertentangan dengan data yang sudah ada") from exc
+        raise
 
 
 async def create_user(db: AsyncSession, body: UserCreate, actor: User) -> UserOut:

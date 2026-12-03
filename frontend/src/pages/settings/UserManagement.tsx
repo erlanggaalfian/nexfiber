@@ -305,6 +305,7 @@ export function UserManagement() {
         query={{ ...users, data: rows }}
         loadingText="Memuat pengguna…"
         empty={filtering ? "Tidak ada pengguna yang cocok dengan pencarian." : "Belum ada pengguna."}
+        emptyIcon={filtering ? <MagnifyingGlass size={22} aria-hidden /> : <Users size={22} aria-hidden />}
         emptyAction={filtering
           ? <Button size="sm" onClick={() => { setQ(""); setRole(""); }}>Hapus filter</Button>
           : addButton}

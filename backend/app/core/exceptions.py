@@ -1,3 +1,38 @@
+def integrity_sqlstate(exc: Exception) -> str | None:
+    """SQLSTATE Postgres dari IntegrityError (23505 unik, 23503 FK,
+    23502 NOT NULL, 23514 CHECK), None bila driver tidak menyediakannya.
+
+    Satu definisi untuk handler global dan pemetaan konflik di service:
+    hanya pelanggaran unik yang boleh menjadi pesan "sudah dipakai",
+    sisanya adalah galat server atau konflik FK yang harus tercatat,
+    bukan disamarkan jadi duplikat."""
+    orig = getattr(exc, "orig", exc)
+    code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    return str(code) if code else None
+
+
+def integrity_constraint(exc: Exception) -> str | None:
+    """Nama constraint yang dilanggar, untuk log (tidak pernah ke klien)."""
+    orig = getattr(exc, "orig", exc)
+    diag = getattr(orig, "diag", None)
+    name = getattr(diag, "constraint_name", None)
+    return str(name) if name else None
+
+
+def is_unique_violation(exc: Exception) -> bool:
+    if integrity_sqlstate(exc) == "23505":
+        return True
+    # Fallback teks untuk driver/sesi tanpa sqlstate (mis. fake di tes):
+    # pesan unik Postgres/SQLite selalu memuat kata unique.
+    return "unique" in str(getattr(exc, "orig", exc)).lower()
+
+
+def is_fk_violation(exc: Exception) -> bool:
+    if integrity_sqlstate(exc) == "23503":
+        return True
+    return "foreign key" in str(getattr(exc, "orig", exc)).lower()
+
+
 def format_validation_errors(errors) -> str:
     """Ringkasan galat validasi Pydantic tanpa menggemakan nilai input.
 

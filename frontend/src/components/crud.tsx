@@ -186,11 +186,13 @@ export type TableColumn = string | { label: string; className?: string; header?:
 const TABLE_WINDOW_AT = 100;
 const TABLE_CHUNK = 50;
 
-export function TableCard<T>({ query, columns, empty, emptyAction, row, card, loadingText }: {
+export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, row, card, loadingText }: {
   query: { isPending: boolean; isError: boolean; error: Error | null; data?: T[]; refetch: () => void };
   columns: TableColumn[];
   empty: string;
   emptyAction?: ReactNode;
+  /** Ikon konteks keadaan kosong (satu bentuk dengan tab jaringan OLT). */
+  emptyIcon?: ReactNode;
   row: (item: T) => ReactNode;
   card?: (item: T) => ReactNode;
   loadingText: string;
@@ -222,7 +224,7 @@ export function TableCard<T>({ query, columns, empty, emptyAction, row, card, lo
         /* Keadaan kosong satu bentuk dengan tab OLT: pesan di atas, satu
            aksi di bawahnya, rata tengah. Bentuk lama menaruh tombol
            sebaris teks sehingga tombol tambah terbaca menempel kalimat. */
-        <EmptyState message={empty} action={emptyAction} />
+        <EmptyState message={empty} action={emptyAction} icon={emptyIcon} />
       ) : (
         <>
           {card && (

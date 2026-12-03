@@ -12,7 +12,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationAppError
+from app.core.exceptions import (
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    ValidationAppError,
+    is_unique_violation,
+)
 from app.core.rbac import SUPERADMIN, scope_olt_ids
 from app.models.network_masters import IpPool, RemoteAcl, VoipProfile
 from app.models.olt import Olt
@@ -30,13 +36,9 @@ from app.schemas.network_masters import (
 
 
 def _is_unique_violation(exc: IntegrityError) -> bool:
-    """Hanya pelanggaran unik (nama dobel) yang menjadi 409 "nama sudah
-    dipakai". IntegrityError lain (mis. NOT NULL karena skema migrasi
-    tertinggal dari model) harus tampil sebagai galat sungguhan, bukan
-    disamarkan jadi konflik nama."""
-    orig = exc.orig
-    code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
-    return code == "23505" or "unique" in str(orig).lower()
+    """Alias definisi bersama di core.exceptions (DRY): hanya pelanggaran
+    unik yang menjadi 409 "nama sudah dipakai"."""
+    return is_unique_violation(exc)
 
 
 def _scope_filter(stmt, model, user: User):

@@ -576,6 +576,10 @@ export function Configured() {
         query={{ ...onus, data: rows }}
         loadingText="Memuat ONU terkonfigurasi…"
         empty="Tidak ada ONU yang cocok dengan filter ini."
+        emptyIcon={<ListBullets size={22} aria-hidden />}
+        emptyAction={(searchText.trim() !== "" || activeChips.length > 0) ? (
+          <Button variant="quiet" onClick={resetFilters}>Reset filter</Button>
+        ) : undefined}
         columns={[
           { label: "", header: (
             <label className="flex min-h-11 cursor-pointer items-center justify-center">
