@@ -321,8 +321,8 @@ export function OltManagement() {
   // auto membuat kolom renggang mengikuti isi terpanjang. Pemilik hanya
   // untuk superadmin, jadi lebar Nama OLT menyesuaikan.
   const columns = [
-    { label: "Nama OLT", className: isSuper ? "w-[11%]" : "w-[14%]" },
-    { label: "Alamat IP", className: "w-[12%] text-right" },
+    { label: "Nama OLT", className: isSuper ? "w-[9%]" : "w-[12%]" },
+    { label: "Alamat IP", className: isSuper ? "w-[11%] text-right" : "w-[12%] text-right" },
     { label: "Tipe", className: isSuper ? "w-[9%]" : "w-[10%]" },
     ...(isSuper ? [{ label: "Pemilik", className: "w-[10%]" }] : []),
     { label: "Status koneksi", className: isSuper ? "w-[11%] text-center" : "w-[12%] text-center" },
@@ -330,8 +330,8 @@ export function OltManagement() {
     { label: "Suhu", className: isSuper ? "w-[6%] text-right" : "w-[7%] text-right" },
     { label: "Sinkron terakhir", className: isSuper ? "w-[11%] text-right" : "w-[12%] text-right" },
     // Aksi menampung tiga tombol teks (Ubah, Cek koneksi, Hapus):
-    // di bawah 19% tombolnya meluber menimpa kolom Sinkron terakhir.
-    { label: "Aksi", className: isSuper ? "w-[19%] text-right" : "w-[20%] text-right" },
+    // di bawah 22% tombolnya meluber menimpa kolom Sinkron terakhir.
+    { label: "Aksi", className: isSuper ? "w-[22%] text-right" : "w-[22%] text-right" },
   ];
   const connected = (olts.data ?? []).filter((o) => o.status === "online").length;
 
@@ -433,7 +433,7 @@ export function OltManagement() {
             <td className="text-right">
               {/* Tanpa tautan "Detail OLT" terpisah: nama OLT dan klik
                   baris sudah membuka detail yang sama. */}
-              <div className="flex flex-wrap justify-end gap-2" onClick={(e) => e.stopPropagation()}>
+              <div className="flex flex-wrap justify-end gap-1" onClick={(e) => e.stopPropagation()}>
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Ubah</Button>
                 <Button size="sm" variant="quiet" onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>
                   {recheckLabel(o)}
