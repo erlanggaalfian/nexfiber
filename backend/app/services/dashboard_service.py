@@ -15,7 +15,7 @@ async def summary(db: AsyncSession, user: User) -> dict:
         db, user, q=None, olt_id=None, user_id=None, category=None,
         since=None, until=None, page=1, size=10,
     )
-    attention, attention_total = await onu_repo.attention_onus(db, scope)
+    attention, attention_total, attention_by_kind = await onu_repo.attention_onus(db, scope)
     return {
         "olt_by_status": olts,
         "onu_by_status": await onu_repo.count_by_status(db, scope),
@@ -26,4 +26,5 @@ async def summary(db: AsyncSession, user: User) -> dict:
         "recent_activity": recent.items,
         "attention": attention,
         "attention_total": attention_total,
+        "attention_by_kind": attention_by_kind,
     }

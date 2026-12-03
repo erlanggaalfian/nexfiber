@@ -252,13 +252,14 @@ async def count_by_signal(db: AsyncSession, scope: Scope) -> dict[str, int]:
         counts[rx_bucket(rx)] += 1
     return counts
 
-async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> tuple[list[dict], int]:
+async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> tuple[list[dict], int, dict[str, int]]:
     """ONU paling perlu perhatian: LOS lebih dulu, lalu Down, PowerDown,
     Rx kritis, Rx lemah (urutan prototipe putaran 17 supaya Down dan
     PowerDown tidak tenggelam di bawah Rx lemah). Batas bucket dari
     core.signal (satu sumber). Mengembalikan (baris terbatas, total
-    semua ONU yang memenuhi syarat) supaya UI bisa menyatakan
-    "menampilkan X dari N" alih-alih memotong diam-diam."""
+    semua ONU yang memenuhi syarat, hitungan per jenis) supaya UI bisa
+    menyatakan "menampilkan X dari N" beserta rinciannya (tidak online
+    berbanding sinyal lemah/kritis) alih-alih memotong diam-diam."""
 
     stmt = (
         select(Onu.id, Onu.serial_number, Onu.customer_name, Onu.name, Onu.status,
@@ -292,21 +293,30 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> tupl
         return (5, 0.0)
 
     rows.sort(key=rank)
+
+    def kind_of(status, rx) -> str:
+        if status == "los":
+            return "los"
+        if status == "offline":
+            return "down"
+        if status in ("dying_gasp", "power_off"):
+            return "powerdown"
+        bucket = rx_bucket(rx)
+        if bucket == "critical":
+            return "critical"
+        if bucket == "weak":
+            return "weak"
+        return "down"
+
+    by_kind: dict[str, int] = {}
+    for r in rows:
+        k = kind_of(r[4], r[5])
+        by_kind[k] = by_kind.get(k, 0) + 1
+
     out = []
     for r in rows[:limit]:
         onu_id, sn, cust, name, status, rx, reason, down_at, olt_name, slot, port = r
-        if status == "los":
-            kind = "los"
-        elif status == "offline":
-            kind = "down"
-        elif status in ("dying_gasp", "power_off"):
-            kind = "powerdown"
-        elif rx_bucket(rx) == "critical":
-            kind = "critical"
-        elif rx_bucket(rx) == "weak":
-            kind = "weak"
-        else:
-            kind = "down"
+        kind = kind_of(status, rx)
         out.append({
             "onu_id": onu_id, "serial_number": sn,
             "customer_name": cust or name, "status": status, "kind": kind,
@@ -314,7 +324,7 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> tupl
             "last_down_at": down_at.isoformat() if down_at else None,
             "olt_name": olt_name, "slot": slot, "port": port,
         })
-    return out, len(rows)
+    return out, len(rows), by_kind
 
 
 def _global_or_scoped(stmt: Select, col, olt_id: int | None, scope: Scope) -> Select:

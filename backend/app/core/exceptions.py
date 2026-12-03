@@ -38,3 +38,18 @@ class DriverError(AppError):
 
 class CommandRejectedError(DriverError):
     """OLT answered with an error pattern — deterministic, so the worker does not retry it."""
+
+
+# Nama exception netmiko untuk sesi yang ditolak/ditutup perangkat saat login.
+# Dicek lewat nama supaya pemanggil tidak terikat tipe transport tertentu.
+SESSION_REFUSAL_EXCEPTION_NAMES = frozenset({
+    "NetmikoAuthenticationException", "NetmikoTimeoutException",
+})
+
+
+def is_session_refusal(exc: Exception) -> bool:
+    """True bila kegagalan berbentuk penolakan sesi oleh perangkat (koneksi
+    ditolak/reset/ditutup, timeout koneksi, login gagal), bukan penolakan
+    perintah atau validasi. Satu definisi untuk worker (tunda job baca
+    paralel) dan endpoint baca live (jawab 409 yang jelas)."""
+    return isinstance(exc, (OSError, EOFError)) or type(exc).__name__ in SESSION_REFUSAL_EXCEPTION_NAMES

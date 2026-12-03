@@ -331,6 +331,8 @@ export type Dashboard = {
   recent_activity: LogRow[];
   attention: AttentionOnu[];
   attention_total?: number;
+  /** Hitungan ONU perlu perhatian per jenis (los/down/powerdown/weak/critical). */
+  attention_by_kind?: Record<string, number>;
 };
 
 export type SystemStatus = {

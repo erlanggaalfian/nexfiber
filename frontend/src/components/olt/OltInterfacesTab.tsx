@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Drawer, Field, JobTrace, input } from "../crud";
 import { Button } from "../ui/button";
-import { api, type OltInterface } from "../../lib/api";
+import { api, ApiError, type OltInterface } from "../../lib/api";
 import { DONE, useJob } from "../../lib/jobs";
 import { TabHead } from "./TabHead";
 import { OltUplinkTable } from "./OltUplinkTable";
@@ -105,11 +105,17 @@ function PortConfigDrawer({ oltId, port, onClose }: {
 export function OltInterfacesTab({ oltId }: { oltId: number }) {
   const [edit, setEdit] = useState<OltInterface | null>(null);
   // Dibaca live tiap tab dibuka (bukan dari DB): butuh satu sesi CLI ke OLT, jadi
-  // sengaja tidak auto-refetch.
+  // sengaja tidak auto-refetch. 409 berarti perangkat menolak sesi baca baru
+  // karena sesi lain sedang aktif: coba lagi beberapa kali dengan jeda
+  // supaya tab tidak berhenti di keadaan galat untuk kesibukan sesaat.
   const q = useQuery({
     queryKey: ["olts", oltId, "interfaces"],
     queryFn: () => api<OltInterface[]>(`/api/olts/${oltId}/interfaces`),
     staleTime: 30_000,
+    retry: (count, err) =>
+      err instanceof ApiError && err.status === 409 ? count < 6 : count < 2,
+    retryDelay: (_count, err) =>
+      err instanceof ApiError && err.status === 409 ? 3_000 : 1_000,
   });
 
   return (

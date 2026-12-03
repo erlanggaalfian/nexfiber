@@ -20,6 +20,7 @@ from app.core.exceptions import (
     ForbiddenError,
     NotFoundError,
     ValidationAppError,
+    is_session_refusal,
 )
 from app.drivers.factory import build_driver
 from app.models.job import Job
@@ -96,18 +97,9 @@ WRITE_CLI_JOBS = frozenset({
 _cli_sessions: dict[int, int] = {}
 _cli_sessions_guard = asyncio.Lock()
 
-# Nama exception netmiko untuk sesi yang ditolak/ditutup perangkat saat login.
-# Dicek lewat nama supaya worker tidak terikat tipe transport tertentu.
-_REFUSAL_EXCEPTION_NAMES = frozenset({
-    "NetmikoAuthenticationException", "NetmikoTimeoutException",
-})
-
-
 def _is_session_refusal(exc: Exception) -> bool:
-    """True bila kegagalan berbentuk penolakan sesi oleh perangkat (koneksi
-    ditolak/reset/ditutup, timeout koneksi, login gagal), bukan penolakan
-    perintah atau validasi."""
-    return isinstance(exc, (OSError, EOFError)) or type(exc).__name__ in _REFUSAL_EXCEPTION_NAMES
+    """Alias definisi bersama di core.exceptions (dipakai juga endpoint baca live)."""
+    return is_session_refusal(exc)
 
 
 async def _acquire_cli_slot(olt_id: int) -> None:

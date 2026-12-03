@@ -166,6 +166,23 @@ async def exists_active_for_onu(db: AsyncSession, onu_id: int, job_type: str) ->
     ).limit(1)
     return await db.scalar(stmt) is not None
 
+
+async def active_for_onu(db: AsyncSession, onu_id: int,
+                         job_types: tuple[str, ...]) -> tuple[int, str] | None:
+    """(id, job_type) job aktif pertama dari tipe-tipe ini untuk ONU ini, atau None.
+
+    Dipakai diagnostik Detail ONU: klik ulang view yang sama saat job-nya
+    masih antre/berjalan (mis. sesudah halaman dimuat ulang, UI kehilangan
+    id job) mengembalikan job aktif itu untuk ditonton, bukan 409 berulang.
+    """
+    stmt = select(Job.id, Job.job_type).where(
+        Job.onu_id == onu_id,
+        Job.job_type.in_(job_types),
+        Job.status.in_(("pending", "running")),
+    ).order_by(Job.id.desc()).limit(1)
+    row = (await db.execute(stmt)).first()
+    return (row[0], row[1]) if row else None
+
 def _duration_ms(started_at: datetime | None, finished_at: datetime) -> int | None:
     if started_at is None:
         return None

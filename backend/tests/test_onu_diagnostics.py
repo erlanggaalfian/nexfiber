@@ -752,7 +752,7 @@ def enqueue_patched(monkeypatch):
     onu = Onu(id=1, olt_id=8, pon_port_id=3, serial_number="TESTSN000011", onu_index=11,
               status="online", config_state="success", admin_state="enabled")
     enqueued: list[dict] = []
-    state = {"active": False}
+    state = {"active_type": None, "active_id": 77}
 
     async def fake_get_row(_db, serial, _user):
         if serial != onu.serial_number:
@@ -760,15 +760,17 @@ def enqueue_patched(monkeypatch):
             raise NotFoundError(f"ONU {serial} not found")
         return (onu, "OLT-TEST", 4, 1, None, None, None, None, None, None, None)
 
-    async def fake_exists_active(_db, _onu_id, job_type):
-        return state["active"]
+    async def fake_active_for_onu(_db, _onu_id, _job_types):
+        if state["active_type"] is None:
+            return None
+        return (state["active_id"], state["active_type"])
 
     async def fake_enqueue(_db, job_type, **kw):
         enqueued.append({"job_type": job_type, **kw})
         return type("J", (), {"id": 42})()
 
     monkeypatch.setattr(onu_service, "_get_row", fake_get_row)
-    monkeypatch.setattr(onu_service.job_repo, "exists_active_for_onu", fake_exists_active)
+    monkeypatch.setattr(onu_service.job_repo, "active_for_onu", fake_active_for_onu)
     monkeypatch.setattr(onu_service.job_service, "enqueue", fake_enqueue)
     return onu, enqueued, state
 
@@ -813,9 +815,21 @@ async def test_enqueue_rejects_unknown_view(enqueue_patched):
             FakeDb(), "TESTSN000011", "wifi", User(id=1, role="admin"))
 
 
-async def test_enqueue_debounces_while_same_job_active(enqueue_patched):
+async def test_enqueue_same_view_active_returns_existing_job(enqueue_patched):
+    """Klik ulang view sama saat job-nya masih jalan (mis. halaman dimuat
+    ulang, UI kehilangan id job): job aktif dikembalikan untuk ditonton,
+    bukan 409 berulang (produksi 2026-12-03: 8 POST 409 dalam 2 menit)."""
     _onu, enqueued, state = enqueue_patched
-    state["active"] = True
+    state["active_type"] = "read_onu_status"
+    job_id = await onu_service.enqueue_diagnostic(
+        FakeDb(), "TESTSN000011", "status", User(id=1, role="admin"))
+    assert job_id == state["active_id"]
+    assert enqueued == []
+
+
+async def test_enqueue_debounces_while_other_view_active(enqueue_patched):
+    _onu, enqueued, state = enqueue_patched
+    state["active_type"] = "read_onu_software"
     with pytest.raises(ConflictError):
         await onu_service.enqueue_diagnostic(
             FakeDb(), "TESTSN000011", "status", User(id=1, role="admin"))

@@ -1,0 +1,77 @@
+"""Baca live port uplink (tab Uplink Detail OLT): paralel tanpa kunci tulis.
+
+Regresi 2026-12-03: `list_interfaces` mengambil kunci advisory tulis
+(`olt_cli_lock`) untuk bacaan, sehingga tab Uplink menjawab 409 setiap ada
+sesi tulis berjalan padahal keputusan pemilik 2026-12-02 menyatakan job CLI
+baca berjalan paralel dan perangkat yang menentukan batas sesinya. Sekarang:
+penolakan sesi oleh perangkat dijawab 409 yang jelas (UI mencoba lagi),
+galat driver lain tetap 502, dan bacaan tidak lagi menunggu kunci tulis.
+"""
+
+from types import SimpleNamespace
+
+import pytest
+
+from app.core.exceptions import ConflictError, DriverError, is_session_refusal
+from app.drivers.types import InterfaceStatus
+from app.models.user import User
+from app.services import olt_service
+
+
+class FakeDb:
+    async def execute(self, _stmt):
+        class _R:
+            def scalar_one_or_none(self):
+                return None
+
+        return _R()
+
+
+def _patch(monkeypatch, driver):
+    async def fake_get_olt(_db, olt_id, _user):
+        return SimpleNamespace(id=olt_id, name="OLT-TEST")
+
+    monkeypatch.setattr(olt_service, "get_olt", fake_get_olt)
+    monkeypatch.setattr(olt_service, "build_driver", lambda _olt: driver)
+
+
+async def test_list_interfaces_session_refusal_is_409(monkeypatch):
+    class RefusingDriver:
+        async def fetch_interfaces(self):
+            raise ConnectionRefusedError("sesi ditolak perangkat")
+
+    _patch(monkeypatch, RefusingDriver())
+    with pytest.raises(ConflictError):
+        await olt_service.list_interfaces(FakeDb(), 8, User(id=1, role="admin"))
+
+
+async def test_list_interfaces_driver_error_stays_502(monkeypatch):
+    class FailingDriver:
+        async def fetch_interfaces(self):
+            raise DriverError("perintah ditolak perangkat")
+
+    _patch(monkeypatch, FailingDriver())
+    with pytest.raises(DriverError):
+        await olt_service.list_interfaces(FakeDb(), 8, User(id=1, role="admin"))
+
+
+async def test_list_interfaces_returns_rows(monkeypatch):
+    class OkDriver:
+        async def fetch_interfaces(self):
+            return [InterfaceStatus(name="xgei_1/19/1", link="up")]
+
+    _patch(monkeypatch, OkDriver())
+    out = await olt_service.list_interfaces(FakeDb(), 8, User(id=1, role="admin"))
+    assert [o.name for o in out] == ["xgei_1/19/1"]
+
+
+def test_is_session_refusal_matches_worker_semantics():
+    assert is_session_refusal(ConnectionRefusedError("x"))
+    assert is_session_refusal(EOFError("x"))
+
+    class NetmikoTimeoutException(Exception):
+        pass
+
+    assert is_session_refusal(NetmikoTimeoutException("x"))
+    assert not is_session_refusal(DriverError("x"))
+    assert not is_session_refusal(ValueError("x"))

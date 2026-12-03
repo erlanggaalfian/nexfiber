@@ -45,6 +45,10 @@ async def test_dashboard_scoped_signal_and_olts() -> None:
         await db.flush()
         db.add(Onu(olt_id=olt_a.id, pon_port_id=port.id, serial_number=f"T{tag}", status="online",
                     rx_power_dbm=-20.0))
+        # Dua ONU perlu perhatian: satu LOS, satu online sinyal lemah.
+        db.add(Onu(olt_id=olt_a.id, pon_port_id=port.id, serial_number=f"L{tag}", status="los"))
+        db.add(Onu(olt_id=olt_a.id, pon_port_id=port.id, serial_number=f"W{tag}", status="online",
+                    rx_power_dbm=-27.5))
         db.add(ActivityLog(created_at=datetime.now(UTC), action="onu.authorize",
                             entity_type="onu", success=True, olt_id=olt_a.id, user_id=admin_a.id))
         await db.commit()
@@ -57,8 +61,14 @@ async def test_dashboard_scoped_signal_and_olts() -> None:
         assert r_a.status_code == 200
         body_a = r_a.json()
         assert body_a["onu_by_signal"]["good"] >= 1
-        assert any(o["id"] == olt_a.id and o["onu_count"] == 1 and o["onu_online"] == 1
+        assert any(o["id"] == olt_a.id and o["onu_count"] == 3 and o["onu_online"] == 2
                    for o in body_a["olts"])
+        # Rincian perhatian per jenis: total 39 di produksi terbaca tanpa
+        # rincian sehingga bertabrakan dengan KPI tidak online; breakdown
+        # harus menjumlah ke attention_total.
+        assert body_a["attention_by_kind"].get("los", 0) >= 1
+        assert body_a["attention_by_kind"].get("weak", 0) >= 1
+        assert sum(body_a["attention_by_kind"].values()) == body_a["attention_total"]
         assert any(row["action"] == "onu.authorize" for row in body_a["recent_activity"])
         body_b = r_b.json()
         assert all(o["id"] != olt_a.id for o in body_b["olts"])  # admin B tidak memiliki olt_a

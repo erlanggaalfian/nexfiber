@@ -1072,7 +1072,9 @@ async def enqueue_diagnostic(db: AsyncSession, serial: str, view: str, user: Use
     Sebelumnya hanya view yang sama yang di-debounce, sehingga view berbeda bisa
     berjalan bersamaan lewat tab kedua/API langsung dan menumpuk sesi CLI ke OLT
     yang sama. Sekarang: bila ada SATU PUN job diagnostik (status/running/software)
-    yang masih pending/running untuk ONU ini, permintaan baru dijawab 409.
+    yang masih pending/running untuk ONU ini, permintaan view yang SAMA
+    mengembalikan job aktif itu (UI menontonnya sampai selesai), sedangkan view
+    BERBEDA dijawab 409 sampai job pertama selesai.
     Risiko yang disadari: view berbeda yang sah ikut tertahan sampai job pertama
     selesai — itu diniatkan (frontend sudah memblokir semua tombol diagnostik
     selama satu diagnostik berjalan; backend kini selaras, bukan lebih ketat dari
@@ -1094,9 +1096,18 @@ async def enqueue_diagnostic(db: AsyncSession, serial: str, view: str, user: Use
     if onu.onu_index is None:
         raise ConflictError(f"ONU {serial} is not provisioned yet")
     job_type = DIAGNOSTIC_JOBS[view]
-    for diag_type in DIAGNOSTIC_JOBS.values():
-        if await job_repo.exists_active_for_onu(db, onu.id, diag_type):
-            raise ConflictError("Permintaan diagnostik untuk ONU ini masih diproses")
+    active = await job_repo.active_for_onu(db, onu.id, tuple(DIAGNOSTIC_JOBS.values()))
+    if active is not None:
+        active_id, active_type = active
+        if active_type == job_type:
+            # View sama masih antre/berjalan (klik ulang, tab kedua, atau
+            # halaman dimuat ulang sehingga UI kehilangan id job): kembalikan
+            # job aktif itu untuk ditonton UI, pola yang sama dengan pemicu
+            # manual job sinkron di olt_service. Tanpa ini operator menerima
+            # 409 berulang tanpa jalan melihat hasil bacaan yang sedang jalan
+            # (terukur produksi 2026-12-03: 8 kali POST 409 dalam 2 menit).
+            return active_id
+        raise ConflictError("Permintaan diagnostik untuk ONU ini masih diproses")
     # max_attempts=1: pembacaan ini dipicu manual dan read-only, jadi retry otomatis tidak
     # berguna — penggunanya ada di depan layar dan bisa klik lagi. Dengan 3 percobaan
     # (backoff 30s + 60s) satu klik yang gagal menahan tombol ~90 detik dan sepanjang itu

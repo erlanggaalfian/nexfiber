@@ -223,6 +223,16 @@ function AttentionCard({ d }: { d: Dash }) {
   // supaya potongan itu tidak terbaca sebagai seluruh masalah.
   const shownOnus = d.attention?.length ?? 0;
   const totalOnus = d.attention_total ?? shownOnus;
+  // Rincian total per jenis dari backend: tanpa rincian, angka total
+  // (tidak online + sinyal lemah/kritis) bertabrakan dengan KPI Tidak
+  // Online di halaman yang sama dan terbaca sebagai angka yang salah.
+  const byKind = d.attention_by_kind ?? {};
+  const downCount = (byKind.los ?? 0) + (byKind.down ?? 0) + (byKind.powerdown ?? 0);
+  const signalCount = (byKind.weak ?? 0) + (byKind.critical ?? 0);
+  const breakdown = [
+    downCount > 0 ? `${nf.format(downCount)} tidak online` : "",
+    signalCount > 0 ? `${nf.format(signalCount)} sinyal lemah atau kritis` : "",
+  ].filter(Boolean).join(", ");
   return (
     <Card>
       <SectionHead icon={<Warning size={16} />} tint="down" title="Perlu perhatian"
@@ -261,7 +271,8 @@ function AttentionCard({ d }: { d: Dash }) {
       )}
       {totalOnus > shownOnus && (
         <p className="mt-3 text-sm text-muted">
-          Menampilkan {nf.format(shownOnus)} dari {nf.format(totalOnus)} ONU yang perlu perhatian, urut dari yang paling mendesak.
+          Menampilkan {nf.format(shownOnus)} dari {nf.format(totalOnus)} ONU yang perlu perhatian
+          {breakdown ? ` (${breakdown})` : ""}, urut dari yang paling mendesak.
         </p>
       )}
     </Card>

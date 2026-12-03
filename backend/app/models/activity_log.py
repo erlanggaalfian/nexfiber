@@ -23,6 +23,11 @@ class ActivityLog(Base):
         Index("ix_activity_logs_olt_created", "olt_id", "created_at"),
         Index("ix_activity_logs_user_created", "user_id", "created_at"),
         Index("ix_activity_logs_action_created", "action", "created_at"),
+        # Riwayat per ONU di Detail ONU memfilter onu_id + urut created_at;
+        # housekeeping memeriksa rujukan job_id. Tanpa index ini keduanya
+        # memindai seluruh partisi seiring tabel tumbuh.
+        Index("ix_activity_logs_onu_created", "onu_id", "created_at"),
+        Index("ix_activity_logs_job_id", "job_id"),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
 

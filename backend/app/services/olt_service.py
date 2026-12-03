@@ -15,10 +15,10 @@ from app.core.exceptions import (
     NotFoundError,
     NotSupportedError,
     ValidationAppError,
+    is_session_refusal,
 )
 from app.core.rbac import MANAGERS, SUPERADMIN, scope_olt_ids
 from app.core.security import encrypt_secret
-from app.core.db import olt_cli_lock
 from app.drivers.factory import build_driver
 from app.drivers.transport.snmp import SnmpTransport
 from app.drivers.zte_c320 import build_port_config_commands, normalize_uplink_name, parse_uplink_config
@@ -286,15 +286,19 @@ async def list_interfaces(db: AsyncSession, olt_id: int, user: User) -> list[Int
     pra-simpan: tidak ada state yang diubah, dan nilainya tidak berguna kalau basi.
     """
     olt = await get_olt(db, olt_id, user)
-    # Baca live juga harus menghormati "satu OLT = satu sesi CLI": tanpa kunci
-    # ini, tab Interfaces bisa membuka sesi kedua bersamaan dengan job CLI yang
-    # sedang berjalan untuk OLT yang sama. Sibuk = 409 yang jelas, bukan antre
-    # diam-diam atau sesi ganda.
-    async with olt_cli_lock(olt.id) as acquired:
-        if not acquired:
-            raise ConflictError(
-                f"OLT {olt_id} sedang dipakai sesi CLI lain; coba lagi sesaat lagi")
+    # Baca live ini job baca: berjalan paralel tanpa kunci sesi tulis
+    # (keputusan pemilik 2026-12-02, sama seperti job CLI baca di worker).
+    # Sebelumnya endpoint ini mengambil kunci tulis advisory, sehingga tab
+    # Uplink menjawab 409 setiap ada sesi tulis berjalan padahal bacaan
+    # paralel aman. Perangkat yang menentukan batas sesinya: penolakan sesi
+    # dijawab 409 yang jelas supaya UI mencoba lagi, bukan 502 generik.
+    try:
         rows = await build_driver(olt).fetch_interfaces()
+    except Exception as exc:
+        if is_session_refusal(exc):
+            raise ConflictError(
+                "OLT menolak sesi baca baru; coba lagi sesaat lagi") from exc
+        raise
     from sqlalchemy import select
 
     from app.models.olt import OltConfigBackup
