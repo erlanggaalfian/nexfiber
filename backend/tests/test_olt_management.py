@@ -14,8 +14,11 @@ from app.core.db import SessionLocal, engine
 from app.core.security import create_access_token, decrypt_secret
 from app.main import app
 from app.models.activity_log import ActivityLog
-from app.models.olt import Olt
+from app.models.job import Job
+from app.models.olt import Olt, PonPort
+from app.models.setting import Setting
 from app.models.user import User
+from app.services.olt_onboarding import KEY_PREFIX as ONBOARDING_KEY_PREFIX
 
 SECRET_KEYS = ("cli_password", "snmp_community", "snmp_community_rw", "cli_password_enc",
                "snmp_community_enc", "snmp_community_rw_enc", "cli_enable_password")
@@ -69,9 +72,15 @@ async def test_olt_management() -> None:
             olt_id = r_create.json()["id"]
             created.append(olt_id)
 
-            # Admin creating an OLT always owns it, even when it asks for someone else.
-            r_admin_create = await c.post(
+            # Admin yang mengirim owner_id orang lain DITOLAK 403 (perubahan
+            # perilaku disengaja: penulisan ulang diam-diam menjadi pemilik
+            # sendiri menyembunyikan percobaan mengubah kepemilikan).
+            r_admin_foreign_owner = await c.post(
                 "/api/olts", json=_body(tag + "b", port + 1, name=f"t_{tag}b", owner_id=root.id),
+                headers=_auth(admin_a))
+            # Tanpa owner_id, Admin tetap pemilik OLT yang dibuatnya.
+            r_admin_create = await c.post(
+                "/api/olts", json=_body(tag + "b", port + 1, name=f"t_{tag}b"),
                 headers=_auth(admin_a))
             created.append(r_admin_create.json()["id"])
 
@@ -99,6 +108,9 @@ async def test_olt_management() -> None:
         assert r_403_post.status_code == 403
         assert r_create.status_code == 201
         assert r_create.json()["owner_id"] == admin_a.id
+        assert r_admin_foreign_owner.status_code == 403
+        assert "Superadmin" in r_admin_foreign_owner.json()["detail"]
+        assert r_admin_create.status_code == 201
         assert r_admin_create.json()["owner_id"] == admin_a.id
         assert not any(k in r_create.json() for k in SECRET_KEYS)
         assert [r["id"] for r in r_rows.json()] == created
@@ -122,6 +134,13 @@ async def test_olt_management() -> None:
             await db.execute(delete(ActivityLog).where(ActivityLog.olt_id.in_(created)))
             await db.execute(delete(ActivityLog).where(ActivityLog.user_id.in_(
                 [root.id, admin_a.id, operator.id])))
+            # Membuat OLT mengantre rantai onboarding: job + baris Setting
+            # rantai merujuk OLT ini dan harus ikut dibersihkan sebelum
+            # OLT-nya dihapus (FK jobs_olt_id_fkey).
+            await db.execute(delete(Job).where(Job.olt_id.in_(created)))
+            await db.execute(delete(Setting).where(Setting.key.in_(
+                [f"{ONBOARDING_KEY_PREFIX}{olt_id}" for olt_id in created])))
+            await db.execute(delete(PonPort).where(PonPort.olt_id.in_(created)))
             await db.execute(delete(Olt).where(Olt.id.in_(created)))
             await db.execute(delete(User).where(User.id == operator.id))
             await db.execute(delete(User).where(User.id.in_([root.id, admin_a.id])))

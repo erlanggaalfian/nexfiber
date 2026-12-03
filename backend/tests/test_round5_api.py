@@ -51,13 +51,6 @@ async def _db_up() -> bool:
         return False
 
 
-@pytest.fixture(autouse=True)
-async def _fresh_pool():
-    await engine.dispose()
-    yield
-    await engine.dispose()
-
-
 def _auth(u: User) -> dict:
     return {"Authorization": f"Bearer {create_access_token(u.id, u.role)}"}
 

@@ -43,13 +43,6 @@ async def _db_up() -> bool:
         return False
 
 
-@pytest.fixture(autouse=True)
-async def _fresh_pool():
-    await engine.dispose()
-    yield
-    await engine.dispose()
-
-
 def _sql(stmt) -> str:
     return str(stmt.compile(dialect=postgresql.dialect(),
                              compile_kwargs={"literal_binds": True}))

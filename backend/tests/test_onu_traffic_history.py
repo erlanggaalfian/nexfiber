@@ -136,12 +136,18 @@ async def test_histori_30_hari_teragregasi_per_keranjang():
             db.add(onu)
             await db.flush()
             # 4 sampel dalam keranjang 2 jam yang sama: rata-rata in = 250.
+            # Counter mentah wajib terisi (NOT NULL, sampler produksi selalu
+            # menulisnya); laju None berarti counter terbaca tetapi laju
+            # tidak dipercaya, bukan counter kosong.
             for i, v in enumerate([100, 200, 300, 400]):
                 db.add(OnuTrafficHistory(onu_id=onu.id,
                                          sampled_at=base + timedelta(minutes=5 * i),
+                                         in_octets=1000 * (i + 1),
+                                         out_octets=2000 * (i + 1),
                                          in_bps=v, out_bps=v * 2))
             # Keranjang berikutnya: semua tanpa laju -> tetap null.
             db.add(OnuTrafficHistory(onu_id=onu.id, sampled_at=base + timedelta(hours=2),
+                                     in_octets=9000, out_octets=18000,
                                      in_bps=None, out_bps=None))
             await db.commit()
             pts30 = await hsvc.history(db, serial, "30d", admin)

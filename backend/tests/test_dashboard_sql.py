@@ -32,14 +32,6 @@ async def _db_up() -> bool:
         return False
 
 
-@pytest.fixture(autouse=True)
-async def _fresh_pool():
-    # Lihat test_graph_rollup._fresh_pool: pool asyncpg terikat event loop.
-    await engine.dispose()
-    yield
-    await engine.dispose()
-
-
 async def _seed(tag: str, specs: list[tuple[str, float | None]]):
     async with SessionLocal() as db:
         admin = User(username=f"ds_{tag}", full_name=tag, password_hash="x", role="admin")

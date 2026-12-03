@@ -141,18 +141,42 @@ async def _walk_octets(snmp: SnmpTransport, base_oid: str, ifindex: int,
     )
 
 
+class _Target:
+    """Nilai resolusi trafik/LIVE: hanya yang benar-benar dipakai
+    pembacaan SNMP (id/serial/index ONU, posisi PON, host+community
+    OLT). Bentuknya meniru atribut onu/olt lama supaya pemanggil tidak
+    berubah, tetapi datanya datang dari satu query ramping repo
+    (get_traffic_target), bukan baris detail sembilan join + entitas
+    Olt penuh per polling."""
+
+    def __init__(self, row):
+        (self.id, self.serial_number, self.onu_index, self.olt_id,
+         self.slot, self.port, self.host, self.snmp_port,
+         self.snmp_community_enc, self.is_active,
+         self.olt_deleted_at) = row
+
+
 async def _resolve(db: AsyncSession, serial: str, user: User):
-    """(onu, slot, port, olt) dalam scope, atau 404. Resolusi mendahului
-    cache supaya ONU yang baru terhapus/keluar scope tidak dilayani dari
-    cache dan kegagalan resolusi tidak mengonsumsi jendela koalesensi."""
-    row = await onu_repo.get_row_by_serial(db, serial, scope_olt_ids(user))
+    """(target, slot, port, target) dalam scope, atau 404. Resolusi
+    mendahului cache supaya ONU yang baru terhapus/keluar scope tidak
+    dilayani dari cache dan kegagalan resolusi tidak mengonsumsi
+    jendela koalesensi. Gate OLT sama seperti _get_olt lama: OLT
+    ter-soft-delete = 404, OLT nonaktif = 409 (SNMP langsung ke
+    perangkat tidak menyentuh OLT nonaktif)."""
+    from app.core.exceptions import ConflictError
+
+    row = await onu_repo.get_traffic_target(db, serial, scope_olt_ids(user))
     if row is None:
         raise NotFoundError(f"ONU {serial} not found")
-    onu, _olt_name, slot, port = row[0], row[1], row[2], row[3]
-    if onu.onu_index is None:
+    target = _Target(row)
+    if target.onu_index is None:
         raise NotFoundError(f"ONU {serial} belum punya index di PON, tidak bisa dibaca")
-    olt = await _get_olt(db, onu.olt_id)
-    return onu, slot, port, olt
+    if target.olt_deleted_at is not None:
+        raise NotFoundError(f"OLT {target.olt_id} not found")
+    if target.is_active is False:
+        raise ConflictError(
+            f"OLT {target.olt_id} nonaktif; aktifkan dulu sebelum antre job")
+    return target, target.slot, target.port, target
 
 
 async def read_sample(db: AsyncSession, serial: str, user: User) -> OnuTrafficSample:
@@ -185,20 +209,6 @@ async def read_sample(db: AsyncSession, serial: str, user: User) -> OnuTrafficSa
         )
         _store(_sample_cache, onu.id, sample)
         return sample
-
-
-async def _get_olt(db: AsyncSession, olt_id: int):
-    from app.core.exceptions import ConflictError
-    from app.models.olt import Olt
-
-    olt = await db.get(Olt, olt_id)
-    if olt is None or olt.deleted_at is not None:
-        raise NotFoundError(f"OLT {olt_id} not found")
-    if getattr(olt, "is_active", True) is False:
-        # Sampel/LIVE membaca SNMP langsung ke perangkat: OLT nonaktif
-        # tidak disentuh, sama seperti job baca manual.
-        raise ConflictError(f"OLT {olt_id} nonaktif; aktifkan dulu sebelum antre job")
-    return olt
 
 
 # --- LIVE trafik (popup LIVE; hanya trafik sejak keputusan pemilik 2026-12-03) ---

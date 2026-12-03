@@ -29,17 +29,6 @@ async def _db_up() -> bool:
         return False
 
 
-@pytest.fixture(autouse=True)
-async def _fresh_pool():
-    # Koneksi pool asyncpg terikat event loop pembuatnya; pytest-asyncio
-    # membuat loop baru per tes, jadi pool dibuang di awal tiap tes supaya
-    # tes berikutnya tidak mewarisi koneksi loop yang sudah mati (yang
-    # membuat _db_up salah menjawab "Postgres unreachable").
-    await engine.dispose()
-    yield
-    await engine.dispose()
-
-
 def _floor_hour(dt: datetime) -> datetime:
     return dt.replace(minute=0, second=0, microsecond=0)
 

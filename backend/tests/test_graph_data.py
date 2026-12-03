@@ -71,6 +71,32 @@ async def _seed(tag: str):
     return admin, other, owned, foreign, onu_a, onu_b
 
 
+async def _cleanup(seeded, old_setting, extra_user_ids=()) -> None:
+    """Bersihkan seed _seed + pulihkan Setting retensi. Satu definisi untuk
+    kedua tes DB di berkas ini: salinan cleanup yang ditempel manual
+    pernah merujuk `superadmin` di tes yang tidak membuatnya (NameError
+    di finally, tes gagal dan seed bocor)."""
+    admin, other, owned, foreign, onu_a, onu_b = seeded
+    user_ids = [admin.id, other.id, *extra_user_ids]
+    async with SessionLocal() as db:
+        if old_setting:
+            value, updated_by, description = old_setting
+            row = await db.get(Setting, svc.SETTING_KEY)
+            row.value, row.updated_by, row.description = value, updated_by, description
+        else:
+            await db.execute(delete(Setting).where(Setting.key == svc.SETTING_KEY))
+        await db.execute(delete(ActivityLog).where(ActivityLog.user_id.in_(user_ids)))
+        await db.execute(delete(OnuTrafficHistory).where(
+            OnuTrafficHistory.onu_id.in_([onu_a.id, onu_b.id])))
+        await db.execute(delete(OnuSignalHistory).where(
+            OnuSignalHistory.onu_id.in_([onu_a.id, onu_b.id])))
+        await db.execute(delete(Onu).where(Onu.id.in_([onu_a.id, onu_b.id])))
+        await db.execute(delete(PonPort).where(PonPort.olt_id.in_([owned.id, foreign.id])))
+        await db.execute(delete(Olt).where(Olt.id.in_([owned.id, foreign.id])))
+        await db.execute(delete(User).where(User.id.in_(user_ids)))
+        await db.commit()
+
+
 @pytest.mark.asyncio
 async def test_graph_data_api_scope_range_validation_and_retention() -> None:
     if not await _db_up():
@@ -142,24 +168,8 @@ async def test_graph_data_api_scope_range_validation_and_retention() -> None:
                 ActivityLog.action == "graph_data.delete").order_by(ActivityLog.created_at.desc()))
             assert audit and audit.after["total"] == 2
     finally:
-        async with SessionLocal() as db:
-            if old_setting:
-                value, updated_by, description = old_setting
-                row = await db.get(Setting, svc.SETTING_KEY)
-                row.value, row.updated_by, row.description = value, updated_by, description
-            else:
-                await db.execute(delete(Setting).where(Setting.key == svc.SETTING_KEY))
-            await db.execute(delete(ActivityLog).where(ActivityLog.user_id.in_([admin.id, other.id, superadmin.id])))
-            await db.execute(delete(User).where(User.id == superadmin.id))
-            await db.execute(delete(OnuTrafficHistory).where(
-                OnuTrafficHistory.onu_id.in_([onu_a.id, onu_b.id])))
-            await db.execute(delete(OnuSignalHistory).where(
-                OnuSignalHistory.onu_id.in_([onu_a.id, onu_b.id])))
-            await db.execute(delete(Onu).where(Onu.id.in_([onu_a.id, onu_b.id])))
-            await db.execute(delete(PonPort).where(PonPort.olt_id.in_([owned.id, foreign.id])))
-            await db.execute(delete(Olt).where(Olt.id.in_([owned.id, foreign.id])))
-            await db.execute(delete(User).where(User.id.in_([admin.id, other.id])))
-            await db.commit()
+        await _cleanup((admin, other, owned, foreign, onu_a, onu_b),
+                       old_setting, extra_user_ids=[superadmin.id])
 
 
 @pytest.mark.asyncio
@@ -188,22 +198,7 @@ async def test_purge_per_kind_retention_and_zero_disabled() -> None:
             assert await db.scalar(select(OnuSignalHistory.id).where(
                 OnuSignalHistory.onu_id == onu_a.id)) is not None
     finally:
-        async with SessionLocal() as db:
-            if old_setting:
-                value, updated_by, description = old_setting
-                row = await db.get(Setting, svc.SETTING_KEY)
-                row.value, row.updated_by, row.description = value, updated_by, description
-            else:
-                await db.execute(delete(Setting).where(Setting.key == svc.SETTING_KEY))
-            await db.execute(delete(ActivityLog).where(ActivityLog.user_id.in_([admin.id, other.id, superadmin.id])))
-            await db.execute(delete(User).where(User.id == superadmin.id))
-            await db.execute(delete(OnuTrafficHistory).where(OnuTrafficHistory.onu_id.in_([onu_a.id, onu_b.id])))
-            await db.execute(delete(OnuSignalHistory).where(OnuSignalHistory.onu_id.in_([onu_a.id, onu_b.id])))
-            await db.execute(delete(Onu).where(Onu.id.in_([onu_a.id, onu_b.id])))
-            await db.execute(delete(PonPort).where(PonPort.olt_id.in_([owned.id, foreign.id])))
-            await db.execute(delete(Olt).where(Olt.id.in_([owned.id, foreign.id])))
-            await db.execute(delete(User).where(User.id.in_([admin.id, other.id])))
-            await db.commit()
+        await _cleanup((admin, other, owned, foreign, onu_a, onu_b), old_setting)
 
 
 def test_default_retention_and_wib_inclusive_window():

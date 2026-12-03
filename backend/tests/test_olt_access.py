@@ -85,7 +85,11 @@ async def test_shared_olt_access() -> None:
         print("B setelah dicabut:", revoked_b.status_code)
 
         assert before_b.status_code == 404
-        assert denied.status_code == 422
+        # Penolakan peran = 403 (ForbiddenError), bukan 422: isi permintaan
+        # sah, yang dilarang adalah aktornya. Asersi lama 422 berasal dari
+        # masa gate ini masih ValidationAppError.
+        assert denied.status_code == 403
+        assert "Superadmin" in denied.json()["detail"]
         assert shared.status_code == 200
         assert after_a.status_code == 200  # owner utama tetap bisa (backward compatible)
         assert after_b.status_code == 200

@@ -41,13 +41,6 @@ async def _db_up() -> bool:
         return False
 
 
-@pytest.fixture(autouse=True)
-async def _fresh_pool():
-    await engine.dispose()
-    yield
-    await engine.dispose()
-
-
 def _olt(tag: str, owner_id: int, port: int) -> Olt:
     return Olt(name=f"dl_{tag}_{port}", host="192.0.2.40", vendor="zte", model="C320",
                cli_username="x", cli_password_enc=b"x", snmp_community_enc=b"x",

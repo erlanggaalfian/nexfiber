@@ -37,13 +37,6 @@ from app.services.onu_traffic_history_service import (
 from app.services.onu_traffic_service import _bps
 
 
-@pytest.fixture(autouse=True)
-async def _fresh_pool():
-    await engine.dispose()
-    yield
-    await engine.dispose()
-
-
 async def _db_up() -> bool:
     try:
         async with engine.connect() as conn:

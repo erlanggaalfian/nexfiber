@@ -83,13 +83,6 @@ async def _db_up() -> bool:
         return False
 
 
-@pytest.fixture(autouse=True)
-async def _fresh_pool():
-    await engine.dispose()
-    yield
-    await engine.dispose()
-
-
 # ---------------------------------------------------------------- PatchModel
 
 PATCH_CASES = [
@@ -467,10 +460,18 @@ def test_alembic_single_head_is_serial_canonical():
             revisions[rev.group(1)] = down.group(1) if down else None
     referenced = {d for d in revisions.values() if d}
     heads = sorted(set(revisions) - referenced)
-    assert heads == ["d1820b000002"]
-    assert revisions["d1820b000002"] == "d1820b000001"
-    assert revisions["d1820b000001"] == "f0a1b2c3d4e5"
-    assert revisions["f0a1b2c3d4e5"] == "e0f1a2b3c4d5"
+    # Invarian yang dikunci: tepat SATU head (AGENTS: Alembic satu head)
+    # dan rantai serial-kanonis tetap leluhur head itu. Nama head persis
+    # berubah sah tiap migrasi baru, jadi tidak dikunci di sini.
+    assert len(heads) == 1
+    chain = []
+    current: str | None = heads[0]
+    while current is not None:
+        chain.append(current)
+        current = revisions[current]
+    canonical = ["d1820b000002", "d1820b000001", "f0a1b2c3d4e5", "e0f1a2b3c4d5"]
+    positions = [chain.index(rev) for rev in canonical]
+    assert positions == sorted(positions)
 
 
 # ---------------------------------------------------------------- PG seed

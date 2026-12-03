@@ -16,11 +16,25 @@ from app.models.zone import Zone
 
 
 def _onu_count(col) -> Select:
+    # count() bukan count(id): PK non-null, hasil sama, index-only
+    # lebih mudah. Dipakai daftar zone (dua hitungan sekaligus:
+    # splitter + ONU; menggabungkannya ke satu GROUP BY akan
+    # mengalikan kedua hitungan lewat cross product join).
     return (
-        select(func.count(Onu.id))
+        select(func.count())
         .where(col, Onu.deleted_at.is_(None))
         .scalar_subquery()
     )
+
+
+def _onu_count_join(col):
+    """Kondisi ON LEFT JOIN hitungan ONU per master: predikat
+    deleted_at di ON supaya master tanpa ONU aktif tetap muncul
+    dengan hitungan 0 (count(Onu.id) atas baris NULL outer join).
+    Daftar tipe/splitter/preset memakai satu LEFT JOIN + GROUP BY,
+    bukan subquery skalar berkorelasi per baris master (pola sama
+    dengan olt_repo.list_rows)."""
+    return col & Onu.deleted_at.is_(None)
 
 
 def owned(stmt: Select, owner_id: int | None) -> Select:
@@ -65,7 +79,11 @@ async def zone_name_taken(db: AsyncSession, owner_id: int, name: str, skip_id: i
 # --- onu types ---------------------------------------------------------------
 
 def _onu_type_rows() -> Select:
-    return select(OnuType, _onu_count(Onu.onu_type_id == OnuType.id))
+    return (
+        select(OnuType, func.count(Onu.id))
+        .outerjoin(Onu, _onu_count_join(Onu.onu_type_id == OnuType.id))
+        .group_by(OnuType.id)
+    )
 
 
 async def list_onu_types(db: AsyncSession, q: str | None, active_only: bool) -> list[tuple]:
@@ -100,9 +118,13 @@ def _splitter_rows() -> Select:
     # bisa diwariskan dari zone), tapi Superadmin sekarang bisa melihat dan
     # memperbaikinya.
     return (
-        select(Splitter, Zone.name, Parent.c.name, _onu_count(Onu.splitter_id == Splitter.id))
+        select(Splitter, Zone.name, Parent.c.name, func.count(Onu.id))
         .outerjoin(Zone, Zone.id == Splitter.zone_id)
         .outerjoin(Parent, Parent.c.id == Splitter.parent_id)
+        .outerjoin(Onu, _onu_count_join(Onu.splitter_id == Splitter.id))
+        # Zone.name/Parent.name sah dipilih karena grupnya memuat PK
+        # tabel masing-masing (ketergantungan fungsional PK).
+        .group_by(Splitter.id, Zone.id, Parent.c.id)
     )
 
 
@@ -140,17 +162,19 @@ async def count_rows(db: AsyncSession, model, where) -> int:
 
 
 async def count_onus(db: AsyncSession, col) -> int:
-    return await db.scalar(select(func.count(Onu.id)).where(col, Onu.deleted_at.is_(None)))
+    return await db.scalar(select(func.count()).where(col, Onu.deleted_at.is_(None)))
 
 
 # --- onu presets -------------------------------------------------------------
 
 async def list_presets(db: AsyncSession, owner_id: int | None) -> list[tuple]:
-    # Hitungan ONU per preset dalam query yang sama (scalar subquery,
-    # pola yang sama dengan daftar zone/tipe/splitter): sebelumnya service
+    # Hitungan ONU per preset dalam query yang sama (LEFT JOIN +
+    # GROUP BY, pola daftar tipe/splitter): sebelumnya service
     # menembak satu count per preset.
-    stmt = select(OnuPreset, _onu_count(Onu.preset_id == OnuPreset.id)) \
-        .order_by(OnuPreset.name)
+    stmt = (select(OnuPreset, func.count(Onu.id))
+            .outerjoin(Onu, _onu_count_join(Onu.preset_id == OnuPreset.id))
+            .group_by(OnuPreset.id)
+            .order_by(OnuPreset.name))
     if owner_id is not None:
         stmt = stmt.where(OnuPreset.owner_id == owner_id)
     return list(await db.execute(stmt))

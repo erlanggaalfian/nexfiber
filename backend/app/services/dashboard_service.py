@@ -40,7 +40,9 @@ async def summary(db: AsyncSession, user: User) -> dict:
     await db.execute(text(
         "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
     scope = _active_scope(viewer)
-    olts = await olt_repo.count_by_status(db, scope)
+    # Status OLT + sinkron terakhir: satu GROUP BY atas himpunan aktif
+    # ter-scope yang sama, bukan dua query.
+    olts, last_poll_at = await olt_repo.status_counts_and_last_sync(db, scope)
     # Dashboard hanya menampilkan 10 baris terbaru; total log tidak
     # ditampilkan di sini, jadi hitungan totalnya dilewati (memindai
     # seluruh activity_logs ter-scope pada tiap muat dashboard).
@@ -48,14 +50,19 @@ async def summary(db: AsyncSession, user: User) -> dict:
         db, viewer, q=None, olt_id=None, user_id=None, category=None,
         since=None, until=None, page=1, size=10, need_total=False,
     )
-    attention, attention_total, attention_by_kind = await onu_repo.attention_onus(db, scope)
-    onu_by_status, onu_by_signal = await onu_repo.count_status_and_signal(db, scope)
+    # Jenis perhatian diturunkan dari scan (status, bucket) yang sama
+    # dengan hitungan status/sinyal; attention_onus tinggal mengambil
+    # baris teratasnya tanpa scan GROUP BY kind kedua.
+    onu_by_status, onu_by_signal, attention_by_kind = \
+        await onu_repo.count_status_signal_attention(db, scope)
+    attention, attention_total, attention_by_kind = await onu_repo.attention_onus(
+        db, scope, by_kind=attention_by_kind)
     return {
         "olt_by_status": olts,
         "onu_by_status": onu_by_status,
         "onu_by_signal": onu_by_signal,
         "unconfigured": await onu_repo.count_pending(db, scope),
-        "last_poll_at": await olt_repo.last_sync_at(db, scope),
+        "last_poll_at": last_poll_at,
         "olts": await olt_service.list_rows(db, viewer),
         "recent_activity": recent.items,
         "attention": attention,

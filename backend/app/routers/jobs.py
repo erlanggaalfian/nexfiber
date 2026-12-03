@@ -32,10 +32,9 @@ async def list_jobs(response: Response,
     # dikirim lewat header X-Total-Count dan offset membuka halaman
     # berikutnya, supaya job lebih tua dari 200 terbaru tetap terjangkau.
     scope = scope_olt_ids(user)
-    jobs = await job_service.list_jobs(db, scope, status=status, olt_id=olt_id,
-                                       onu_id=onu_id, limit=limit, offset=offset)
-    total = await job_service.count_jobs(db, scope, status=status,
-                                         olt_id=olt_id, onu_id=onu_id)
+    jobs, total = await job_service.list_jobs_with_total(
+        db, scope, status=status, olt_id=olt_id, onu_id=onu_id,
+        limit=limit, offset=offset)
     response.headers["X-Total-Count"] = str(total)
     return [job_service.redact_job(job, user) for job in jobs]
 

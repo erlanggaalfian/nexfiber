@@ -121,9 +121,9 @@ async def list_pending(response: Response, olt_id: IdInt | None = None,
     # total dikirim lewat X-Total-Count, limit/offset membuka halaman
     # berikutnya. Batas bawaan 1000 jauh di atas kapasitas fisik pending
     # per OLT, jadi UI saat ini tidak terpotong diam-diam.
-    rows = await onu_service.list_pending(db, olt_id, user, limit=limit, offset=offset)
-    response.headers["X-Total-Count"] = str(
-        await onu_service.count_pending(db, olt_id, user))
+    rows, total = await onu_service.list_pending_with_total(
+        db, olt_id, user, limit=limit, offset=offset)
+    response.headers["X-Total-Count"] = str(total)
     return rows
 
 @router.post("/pending/rescan", **ACCEPTED)

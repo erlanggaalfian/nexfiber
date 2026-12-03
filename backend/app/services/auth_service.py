@@ -150,6 +150,32 @@ async def is_token_jti_recorded(db: AsyncSession, key: str, jti: str) -> bool:
     exp = (row.value or {}).get(jti)
     return isinstance(exp, (int, float)) and exp > datetime.now(UTC).timestamp()
 
+
+async def token_revocation_state(
+        db: AsyncSession, user_id: int, jti: str | None) -> tuple[bool, float | None]:
+    """(jti tercabut, epoch logout) dalam SATU query untuk jalur autentikasi.
+
+    deps sebelumnya menembak dua lookup PK terpisah per request
+    (is_token_jti_recorded + revocation_epoch): dua round-trip untuk dua
+    baris `settings` yang selalu dibaca bersamaan. Satu SELECT atas kedua
+    kunci memberi jawaban yang sama; semantik tiap bagian tidak berubah
+    (jti hanya tercabut bila exp-nya masih di masa depan, epoch hanya
+    angka). jti None berarti token tanpa klaim jti: bagian jti selalu
+    False, epoch tetap dibaca."""
+    rows = (await db.execute(
+        select(Setting.key, Setting.value).where(
+            Setting.key.in_([REVOKED_TOKENS_KEY, REVOKED_BEFORE_KEY]))
+    )).all()
+    values = {key: value for key, value in rows}
+    revoked = False
+    if jti is not None:
+        exp = (values.get(REVOKED_TOKENS_KEY) or {}).get(jti)
+        revoked = isinstance(exp, (int, float)) \
+            and exp > datetime.now(UTC).timestamp()
+    epoch_raw = (values.get(REVOKED_BEFORE_KEY) or {}).get(str(user_id))
+    epoch = float(epoch_raw) if isinstance(epoch_raw, (int, float)) else None
+    return revoked, epoch
+
 MAX_FAILS = 5
 WINDOW_S = 15 * 60
 # Batas darurat agar dict lockout tidak tumbuh tanpa batas bila ada yang mem-probe

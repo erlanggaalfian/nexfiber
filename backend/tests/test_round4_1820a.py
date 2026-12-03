@@ -63,6 +63,17 @@ class FakeDb:
     async def scalar(self, stmt):
         return self.settings.get(auth_service.REVOKED_BEFORE_KEY)
 
+    async def execute(self, stmt):
+        # token_revocation_state: satu SELECT (key, value) atas baris
+        # settings revokasi; kembalikan isi dict settings apa adanya.
+        rows = [(s.key, s.value) for s in self.settings.values()]
+
+        class _Result:
+            def all(self):
+                return rows
+
+        return _Result()
+
     def add(self, obj):
         self.added.append(obj)
         if isinstance(obj, Setting):
@@ -388,7 +399,8 @@ async def test_t9_setup_closed_when_only_soft_deleted_user(client):
         assert (await client.get("/api/auth/setup")).json() == {"needed": False}
         response = await client.post("/api/auth/setup", json={
             "username": f"baru{tag}", "full_name": "Baru",
-            "password": "password-baru-123"})
+            "password": "password-baru-123",
+            "password_confirm": "password-baru-123"})
         assert response.status_code == 404
     finally:
         async with SessionLocal() as db:
@@ -505,6 +517,22 @@ async def test_s6_masked_username_does_not_overwrite_stored():
             assert renamed.cli_username == "baru1820"
     finally:
         async with SessionLocal() as db:
+            # update_olt dengan perubahan kredensial mengantre ulang rantai
+            # onboarding (job + Setting + log merujuk OLT): bersihkan dulu
+            # sebelum OLT dihapus, atau FK jobs_olt_id_fkey menolak.
+            from sqlalchemy import delete as _delete
+
+            from app.models.activity_log import ActivityLog
+            from app.models.job import Job
+            from app.models.olt import PonPort
+            from app.services.olt_onboarding import KEY_PREFIX
+
+            await db.execute(_delete(ActivityLog).where(
+                ActivityLog.olt_id == olt_id))
+            await db.execute(_delete(Job).where(Job.olt_id == olt_id))
+            await db.execute(_delete(Setting).where(
+                Setting.key == f"{KEY_PREFIX}{olt_id}"))
+            await db.execute(_delete(PonPort).where(PonPort.olt_id == olt_id))
             olt = await db.get(Olt, olt_id)
             if olt is not None:
                 await db.delete(olt)

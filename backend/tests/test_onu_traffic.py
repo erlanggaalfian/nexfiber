@@ -105,10 +105,16 @@ class _FakeDb:
 
 
 def _patch(monkeypatch, *, row, rows=None, olt=_FakeOlt()):
-    async def get_row_by_serial(_db, _serial, _scope):
-        return row
+    async def get_traffic_target(_db, _serial, _scope):
+        if row is None:
+            return None
+        onu, _name, slot, port = row
+        return (onu.id, onu.serial_number, onu.onu_index, onu.olt_id,
+                slot, port, olt.host, olt.snmp_port, olt.snmp_community_enc,
+                getattr(olt, "is_active", True), olt.deleted_at)
 
-    monkeypatch.setattr("app.repositories.onu_repo.get_row_by_serial", get_row_by_serial)
+    monkeypatch.setattr("app.repositories.onu_repo.get_traffic_target",
+                        get_traffic_target)
     monkeypatch.setattr(svc, "decrypt_secret", lambda _b: "public")
     monkeypatch.setattr(
         "app.drivers.transport.snmp.SnmpTransport.bulkwalk", _fake_walk(rows or {})
@@ -207,11 +213,12 @@ async def test_service_uses_scope_olt_ids(monkeypatch):
     """Scope benar-benar diteruskan ke repo (bukan None diam-diam untuk role non-superadmin)."""
     seen = {}
 
-    async def get_row_by_serial(_db, serial, scope):
+    async def get_traffic_target(_db, serial, scope):
         seen["serial"], seen["scope"] = serial, scope
         return None
 
-    monkeypatch.setattr("app.repositories.onu_repo.get_row_by_serial", get_row_by_serial)
+    monkeypatch.setattr("app.repositories.onu_repo.get_traffic_target",
+                        get_traffic_target)
     monkeypatch.setattr(svc, "scope_olt_ids", lambda _u: "SCOPE-SENTINEL")
     with pytest.raises(NotFoundError):
         await svc.read_sample(_FakeDb(), "TEST0001", user=_test_user())

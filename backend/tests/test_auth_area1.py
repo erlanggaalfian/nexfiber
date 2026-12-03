@@ -16,12 +16,22 @@ from app.schemas.activity_log import category_of
 from app.services.job_service import redact_job
 
 
+class _EmptyResult:
+    def all(self):
+        return []
+
+
 class FakeDb:
     def __init__(self, user):
         self._user = user
 
     async def get(self, model, user_id):
         return self._user
+
+    async def execute(self, stmt):
+        # token_revocation_state membaca baris settings lewat satu
+        # SELECT: tidak ada baris = tidak ada revokasi/epoch.
+        return _EmptyResult()
 
 
 def _user(role="user", password_hash="hash-lama"):

@@ -55,7 +55,9 @@ async def list_rows(db: AsyncSession, scope: Scope, search: str | None = None):
     return [tuple(row) for row in await db.execute(scoped(stmt, Olt.id, scope))]
 
 async def count_onus(db: AsyncSession, olt_id: int) -> int:
-    stmt = select(func.count(Onu.id)).where(
+    # count() bukan count(id): PK non-null, hasil sama, index-only
+    # lebih mudah (indeks (olt_id, ...) parsial tidak memuat id).
+    stmt = select(func.count()).where(
         Onu.olt_id == olt_id, Onu.deleted_at.is_(None))
     return await db.scalar(stmt) or 0
 
@@ -165,6 +167,30 @@ async def count_by_status(db: AsyncSession, scope: Scope) -> dict[str, int]:
 async def last_sync_at(db: AsyncSession, scope: Scope):
     stmt = select(func.max(Olt.last_sync_at)).where(Olt.deleted_at.is_(None))
     return await db.scalar(scoped(stmt, Olt.id, scope))
+
+
+async def status_counts_and_last_sync(db: AsyncSession, scope: Scope):
+    """(hitungan per status, last_sync_at terbaru) dalam satu query.
+
+    Dashboard menembak count_by_status dan last_sync_at sebagai dua
+    query atas himpunan OLT aktif ter-scope yang sama persis. Satu
+    GROUP BY status membawa max(last_sync_at) per grup; maksimum
+    keseluruhan adalah maksimum dari maksimum grup itu. Himpunannya
+    sama dengan gabungan kedua query lama pada scope dashboard
+    (_active_scope sudah menyaring is_active; last_sync_at lama tidak
+    menambah saringan is_active sendiri)."""
+    stmt = (
+        select(Olt.status, func.count(), func.max(Olt.last_sync_at))
+        .where(Olt.deleted_at.is_(None), Olt.is_active.is_(True))
+        .group_by(Olt.status)
+    )
+    by_status: dict[str, int] = {}
+    last_sync = None
+    for status, n, group_max in await db.execute(scoped(stmt, Olt.id, scope)):
+        by_status[status] = n
+        if group_max is not None and (last_sync is None or group_max > last_sync):
+            last_sync = group_max
+    return by_status, last_sync
 
 
 async def get_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int) -> PonPort | None:

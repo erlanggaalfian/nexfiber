@@ -44,13 +44,6 @@ async def _db_up() -> bool:
         return False
 
 
-@pytest.fixture(autouse=True)
-async def _fresh_pool():
-    await engine.dispose()
-    yield
-    await engine.dispose()
-
-
 # ---------------------------------------------------------------- unit
 
 def test_normalize_log_datetime_naive_becomes_wib():

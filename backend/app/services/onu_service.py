@@ -451,15 +451,19 @@ def aggregate_signal_points(rows: list, bucket: timedelta) -> list[SignalPoint]:
 
 
 async def signal_history(db: AsyncSession, serial: str, range_: str, user: User) -> list:
-    onu = (await _get_row(db, serial, user))[0]
+    # Hanya id yang dibutuhkan: resolusi ramping satu kolom, bukan
+    # baris detail sembilan join (semantik serial sama).
+    onu_id = await onu_repo.get_onu_id_by_serial(db, serial, scope_olt_ids(user))
+    if onu_id is None:
+        raise NotFoundError(f"ONU {serial} not found")
     since = datetime.now(UTC) - SIGNAL_RANGES[range_]
     bucket = SIGNAL_BUCKETS[range_]
     if bucket is None:
-        return await onu_repo.signal_history(db, onu.id, since)
+        return await onu_repo.signal_history(db, onu_id, since)
     # Rentang berbucket (48h/7d/30d) diagregasi date_bin di SQL dengan
     # semantik yang sama seperti aggregate_signal_points; fungsi Python
     # itu tetap ada sebagai rujukan semantik dan dipakai tes kesetaraan.
-    rows = await onu_repo.signal_history_bucketed(db, onu.id, since, bucket)
+    rows = await onu_repo.signal_history_bucketed(db, onu_id, since, bucket)
     return [SignalPoint(sampled_at=start, rx_power_dbm=rx, tx_power_dbm=tx,
                         olt_rx_power_dbm=olt_rx, status=status, source=None,
                         sample_count=count)
@@ -573,23 +577,36 @@ async def _update_info_onu(db: AsyncSession, onu: Onu, body: OnuInfoBody,
     return await get_onu_by_id(db, onu.id, user)
 
 async def onu_logs(db: AsyncSession, serial: str, limit: int, user: User) -> list[OnuLog]:
-    onu = (await _get_row(db, serial, user))[0]
+    onu_id = await onu_repo.get_onu_id_by_serial(db, serial, scope_olt_ids(user))
+    if onu_id is None:
+        raise NotFoundError(f"ONU {serial} not found")
     return [
         OnuLog(id=log.id, created_at=log.created_at, username=username, action=log.action,
                success=log.success, job_id=log.job_id, raw_command=log.raw_command,
                raw_output=log.raw_output)
-        for log, username in await onu_repo.logs(db, onu.id, limit)
+        for log, username in await onu_repo.logs(db, onu_id, limit)
     ]
 
 async def list_pending(db: AsyncSession, olt_id: int | None, user: User,
                        limit: int = 1000, offset: int = 0) -> list[PendingOnu]:
+    rows, _ = await list_pending_with_total(db, olt_id, user,
+                                            limit=limit, offset=offset)
+    return rows
+
+
+async def list_pending_with_total(db: AsyncSession, olt_id: int | None,
+                                  user: User, limit: int = 1000,
+                                  offset: int = 0) -> tuple[list[PendingOnu], int]:
+    """Daftar pending + total dalam satu query repo (window count):
+    router tidak lagi menembak count_pending terpisah sesudahnya."""
+    rows, total = await onu_repo.list_pending_with_total(
+        db, olt_id, scope_olt_ids(user), limit=limit, offset=offset)
     return [
         PendingOnu(id=u.id, olt_id=u.olt_id, olt_name=name, pon_port_id=u.pon_port_id,
                    slot=slot, port=port, serial_number=u.serial_number, onu_type=u.onu_type,
                    first_seen_at=u.first_seen_at, last_seen_at=u.last_seen_at)
-        for u, name, slot, port in await onu_repo.list_pending(
-            db, olt_id, scope_olt_ids(user), limit=limit, offset=offset)
-    ]
+        for u, name, slot, port in rows
+    ], total
 
 
 async def count_pending(db: AsyncSession, olt_id: int | None, user: User) -> int:

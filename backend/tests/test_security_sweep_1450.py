@@ -53,13 +53,6 @@ async def _db_up() -> bool:
         return False
 
 
-@pytest.fixture(autouse=True)
-async def _fresh_pool():
-    await engine.dispose()
-    yield
-    await engine.dispose()
-
-
 # --- Injeksi CLI -----------------------------------------------------------
 
 @pytest.mark.parametrize("bad", ["a\nno onu 1", "a\rno onu 1", "a\x07b", "\x1b[31m"])

@@ -13,9 +13,17 @@ Aturan di sini, dieksekusi sebelum modul tes mengimpor app:
   DATABASE_URL tes (init kwargs ini menang atas env di pydantic-settings).
 - Database tes dibuat bila belum ada (bila pengguna DB berhak) dan
   dimigrasi `alembic upgrade head` sekali per proses. Bila Postgres tidak
-  terjangkau atau migrasi gagal, DATABASE_URL diarahkan ke DB yang tidak
-  ada sehingga penjaga _db_up() di tes DB melewati tesnya dengan jujur,
-  bukan menyentuh DB lain.
+  terjangkau, DATABASE_URL diarahkan ke DB yang tidak ada sehingga penjaga
+  _db_up() di tes DB melewati tesnya dengan jujur, bukan menyentuh DB
+  lain. Bila Postgres terjangkau tetapi migrasi gagal, itu cacat nyata
+  (migrasi rusak): koleksi dihentikan keras dengan ekor keluaran alembic,
+  bukan disamarkan jadi ratusan skip.
+- Pool engine dibuang sebelum dan sesudah tiap tes (fixture di bawah):
+  pytest-asyncio membuat event loop baru per tes, dan koneksi pool yang
+  terikat loop tes sebelumnya membuat _db_up() menjawab False palsu
+  (skip "Postgres unreachable" padahal Postgres hidup) bergantung urutan
+  tes. Satu fixture terpusat di sini menggantikan salinan _fresh_pool
+  per berkas.
 """
 
 import configparser
@@ -24,6 +32,8 @@ import socket
 import subprocess
 import sys
 from urllib.parse import urlsplit, urlunsplit
+
+import pytest
 
 
 def _base_url() -> str:
@@ -101,7 +111,7 @@ def _ensure_database(url: str) -> None:
         pass  # DB mungkin sudah dibuat admin; migrasi yang membuktikan.
 
 
-def _migrate(url: str) -> bool:
+def _migrate(url: str) -> tuple[bool, str]:
     env = dict(os.environ)
     env["DATABASE_URL"] = url
     env.pop("NEXFIBER_CONFIG", None)
@@ -113,7 +123,12 @@ def _migrate(url: str) -> bool:
     ]
     proc = subprocess.run(cmd, env=env, capture_output=True, text=True,
                           timeout=300)
-    return proc.returncode == 0
+    tail = (proc.stdout + proc.stderr)[-2000:]
+    # Keluaran alembic tidak boleh membawa kredensial URL ke log tes.
+    parts = urlsplit(url)
+    if parts.password:
+        tail = tail.replace(parts.password, "<REDACTED>")
+    return proc.returncode == 0, tail
 
 
 _TEST_URL = _test_url()
@@ -124,8 +139,32 @@ os.environ.setdefault("JWT_SECRET_KEY", "test-only-jwt-secret-nexfiber-suite")
 
 if _reachable(_TEST_URL):
     _ensure_database(_TEST_URL)
-    if not _migrate(_TEST_URL):
-        # Skema tidak siap: arahkan ke DB yang tidak ada agar tes DB skip,
-        # bukan gagal berisik atau (lebih buruk) menyentuh DB produksi.
-        os.environ["DATABASE_URL"] = _with_dbname(
-            _TEST_URL, _dbname(_TEST_URL) + "_unavailable")
+    _migrated, _migrate_tail = _migrate(_TEST_URL)
+    if not _migrated:
+        # Postgres hidup tetapi skema tidak bisa dibangun: migrasi rusak
+        # adalah cacat yang harus terlihat, bukan 100+ skip diam-diam.
+        raise RuntimeError(
+            "alembic upgrade head gagal untuk database tes "
+            f"{_dbname(_TEST_URL)!r}; ekor keluaran:\n{_migrate_tail}")
+else:
+    # Postgres tidak terjangkau: arahkan ke DB yang tidak ada agar tes DB
+    # skip dengan jujur, bukan menyentuh DB lain.
+    os.environ["DATABASE_URL"] = _with_dbname(
+        _TEST_URL, _dbname(_TEST_URL) + "_unavailable")
+
+
+@pytest.fixture(autouse=True)
+async def _fresh_engine_pool():
+    """Buang pool engine di sekitar tiap tes (lihat docstring modul).
+
+    Tanpa ini, koneksi asyncpg dari loop tes sebelumnya tertinggal di
+    pool: _db_up() tes berikutnya gagal dengan galat loop dan tes DB
+    ter-skip palsu bergantung urutan, plus peringatan
+    "coroutine Connection._cancel was never awaited". Engine dibuat
+    malas, jadi dispose pada tes non-DB tidak berbiaya berarti.
+    """
+    from app.core.db import engine
+
+    await engine.dispose()
+    yield
+    await engine.dispose()

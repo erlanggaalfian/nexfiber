@@ -177,7 +177,10 @@ def _jobs_stmt(scope: Scope, *, status: str | None, olt_id: int | None,
             f"Status job tidak dikenal: {status}. Pilihan: {', '.join(JOB_STATUSES)}")
     from sqlalchemy import func
 
-    base = select(func.count(Job.id)) if count else select(Job)
+    # count() bukan count(id): PK non-null, hasil sama, index-only
+    # lebih mudah (indeks status/olt tidak memuat id). select_from
+    # eksplisit: tanpa filter apa pun count() tidak menunjuk tabel.
+    base = select(func.count()).select_from(Job) if count else select(Job)
     stmt = scoped(base, Job.olt_id, scope)
     if status:
         stmt = stmt.where(Job.status == status)
@@ -211,6 +214,38 @@ async def count_jobs(db: AsyncSession, scope: Scope, *, status: str | None = Non
     stmt = _jobs_stmt(scope, status=status, olt_id=olt_id, onu_id=onu_id,
                       count=True)
     return int(await db.scalar(stmt) or 0)
+
+
+async def list_jobs_with_total(
+    db: AsyncSession,
+    scope: Scope,
+    *,
+    status: str | None = None,
+    olt_id: int | None = None,
+    onu_id: int | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[list[Job], int]:
+    """Halaman job + totalnya dalam satu query (window count).
+
+    Router sebelumnya menembak list_jobs lalu count_jobs: dua scan
+    atas tabel jobs (retensi 180 hari, ratusan ribu baris) per muat
+    daftar. count() OVER() menghitung total atas himpunan terfilter
+    yang sama di query daftar itu sendiri. Halaman kosong di
+    offset > 0 tidak membawa baris window, jadi totalnya jatuh
+    kembali ke count_jobs (kasus langka di ekor paginasi)."""
+    from sqlalchemy import func
+
+    stmt = (_jobs_stmt(scope, status=status, olt_id=olt_id, onu_id=onu_id)
+            .add_columns(func.count().over().label("total"))
+            .order_by(Job.id.desc()).limit(limit).offset(offset))
+    rows = list(await db.execute(stmt))
+    if rows:
+        return [row[0] for row in rows], int(rows[0][1])
+    if offset == 0:
+        return [], 0
+    return [], await count_jobs(db, scope, status=status, olt_id=olt_id,
+                                onu_id=onu_id)
 
 async def cancel_job(db: AsyncSession, job_id: int, scope: Scope,
                      viewer: User | None = None) -> Job:

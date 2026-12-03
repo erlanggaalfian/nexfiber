@@ -62,6 +62,13 @@ class Onu(TimestampMixin, Base):
         # deleted_at IS NULL mengikuti predikat query daftar.
         Index("ix_onus_serial_olt_active", "serial_number", "olt_id",
               postgresql_where=text("deleted_at IS NULL")),
+        # Anti-join pending (_pending_visible) dan fallback serial
+        # berhuruf campuran membandingkan upper(serial_number): indeks
+        # serial biasa tidak bisa seek untuk ekspresi itu, jadi tiap
+        # baris pending memindai onus. Indeks ekspresi ini membuat
+        # keduanya probe indeks (migrasi e2130a000001).
+        Index("ix_onus_upper_serial_olt_active", text("upper(serial_number)"),
+              "olt_id", postgresql_where=text("deleted_at IS NULL")),
         # Keunikan global customer_id adalah keputusan produk; cek aplikasi
         # saja kalah balapan dua authorize/edit bersamaan, jadi constraint
         # DB yang menegakkannya. Indeks unik ini juga melayani lookup

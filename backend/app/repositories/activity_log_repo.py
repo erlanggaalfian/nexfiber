@@ -176,7 +176,10 @@ async def search(db: AsyncSession, scope: Scope, *, q: str | None, olt_id: int |
         # Join User+Onu hanya dibutuhkan filter q (ilike username/serial);
         # tanpa q join itu kerja sia-sia yang rencana querynya tidak
         # dijamin dibuang Postgres.
-        count_stmt = select(func.count(ActivityLog.id))
+        # count() bukan count(id): PK non-null, hasil sama, index-only
+        # lebih mudah (indeks created/olt tidak memuat id). select_from
+        # eksplisit: tanpa filter count() tidak menunjuk tabel asal.
+        count_stmt = select(func.count()).select_from(ActivityLog)
         if q:
             count_stmt = (count_stmt
                           .outerjoin(User, User.id == ActivityLog.user_id)

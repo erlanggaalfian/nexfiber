@@ -194,8 +194,16 @@ async def search(db: AsyncSession, scope: Scope, *, q, olt_id, pon_port_id, stat
                    splitter_ids=splitter_ids,
                    download_speed_profile_ids=download_speed_profile_ids,
                    upload_speed_profile_ids=upload_speed_profile_ids, onu_types=onu_types)
+    # count() bukan count(id): id PK non-null, hasil sama, tetapi
+    # count(id) memaksa Postgres mengambil nilai id dari heap per baris
+    # (indeks filter parsial tidak memuat id), count() bisa dijawab
+    # index-only (pola sama dengan graph_data_service.stats).
+    # select_from eksplisit: count() tanpa kolom entitas membuat
+    # join rx_warn (alias Olt) di _apply_filters ambigu bagi
+    # SQLAlchemy ("don't know how to join").
     total = await db.scalar(scoped(_apply_filters(
-        select(func.count(Onu.id)).where(Onu.deleted_at.is_(None)), **filters
+        select(func.count()).select_from(Onu).where(Onu.deleted_at.is_(None)),
+        **filters
     ), Onu.olt_id, scope))
     column = SORT_COLUMNS[sort.lstrip("-")]
     order = column.desc().nulls_last() if sort.startswith("-") else column.asc().nulls_last()
@@ -246,6 +254,64 @@ async def get_row_by_id(db: AsyncSession, onu_id: int, scope: Scope):
     get_row_by_serial."""
     stmt = scoped(_onu_rows().where(Onu.id == onu_id), Onu.olt_id, scope)
     return (await db.execute(stmt)).first()
+
+async def _resolve_serial_rows(db: AsyncSession, stmt, serial: str) -> list:
+    """Jalankan query resolusi berkunci serial dengan semantik yang sama
+    seperti get_row_by_serial: jalur eksak dulu (indeks serial), fallback
+    upper() hanya bila eksak kosong, dan serial kembar antar-OLT dalam
+    scope ditolak jujur alih-alih memilih baris sembarang. stmt harus
+    sudah ter-scope dan menyaring deleted_at; di sini hanya predikat
+    serial + limit 2 yang ditambahkan."""
+    canonical = normalize_serial(serial)
+    rows = list(await db.execute(
+        stmt.where(Onu.serial_number == canonical).limit(2)))
+    if not rows:
+        rows = list(await db.execute(
+            stmt.where(func.upper(Onu.serial_number) == canonical).limit(2)))
+    if len(rows) > 1:
+        raise ValidationAppError(
+            f"Serial {serial} terdaftar di lebih dari satu OLT; "
+            "buka ONU-nya dari daftar Configured (tautan per id)")
+    return rows
+
+
+async def get_onu_id_by_serial(db: AsyncSession, serial: str,
+                               scope: Scope) -> int | None:
+    """Id ONU dari serial, tanpa menarik baris detail penuh.
+
+    Jalur histori sinyal/log/trafik hanya butuh id-nya, tetapi selama
+    ini memakai get_row_by_serial: sembilan join + seluruh entitas Onu
+    (termasuk bytes kredensial terenkripsi dan JSONB) per panggilan.
+    Resolusi ini satu query kolom tunggal dengan semantik ambiguitas
+    dan fallback huruf yang sama."""
+    stmt = scoped(select(Onu.id).where(Onu.deleted_at.is_(None)),
+                  Onu.olt_id, scope)
+    rows = await _resolve_serial_rows(db, stmt, serial)
+    return int(rows[0][0]) if rows else None
+
+
+async def get_traffic_target(db: AsyncSession, serial: str, scope: Scope):
+    """Target pembacaan trafik/LIVE satu ONU dalam satu query ramping.
+
+    Mengembalikan tuple (onu_id, serial_number, onu_index, olt_id, slot,
+    port, host, snmp_port, snmp_community_enc, olt_is_active,
+    olt_deleted_at) atau None. Jalur LIVE memolling tiap 1 detik per
+    popup terbuka; bentuk lama (get_row_by_serial sembilan join +
+    db.get(Olt) entitas penuh berisi JSONB cards/settings dan semua
+    kredensial terenkripsi) membayar dua query berat untuk tujuh nilai
+    yang benar-benar dipakai. Semantik serial (eksak, fallback upper,
+    tolak kembar) sama lewat _resolve_serial_rows."""
+    stmt = scoped(
+        select(Onu.id, Onu.serial_number, Onu.onu_index, Onu.olt_id,
+               PonPort.slot, PonPort.port, Olt.host, Olt.snmp_port,
+               Olt.snmp_community_enc, Olt.is_active, Olt.deleted_at)
+        .join(PonPort, PonPort.id == Onu.pon_port_id)
+        .join(Olt, Olt.id == Onu.olt_id)
+        .where(Onu.deleted_at.is_(None)),
+        Onu.olt_id, scope)
+    rows = await _resolve_serial_rows(db, stmt, serial)
+    return tuple(rows[0]) if rows else None
+
 
 async def get_serial_by_id(db: AsyncSession, onu_id: int, scope: Scope) -> str | None:
     """Serial dari id internal ONU (kunci URL UI). None kalau tidak ada / di luar scope /
@@ -337,10 +403,14 @@ def _pending_visible():
 
 
 def _pending_stmt(olt_id: int | None, scope: Scope, count: bool = False):
-    cols = (func.count(UnconfiguredOnu.id),) if count else (
+    # count() bukan count(id): id PK non-null, hasil sama, index-only
+    # lebih mudah (alasan sama dengan search di atas). select_from
+    # eksplisit: count() tanpa kolom tidak memberi tahu SQLAlchemy
+    # tabel asal untuk join di bawah.
+    cols = (func.count(),) if count else (
         UnconfiguredOnu, Olt.name, PonPort.slot, PonPort.port)
     stmt = (
-        select(*cols)
+        select(*cols).select_from(UnconfiguredOnu)
         .join(Olt, Olt.id == UnconfiguredOnu.olt_id)
         .join(PonPort, PonPort.id == UnconfiguredOnu.pon_port_id)
         # OLT nonaktif disembunyikan seperti di agregat dashboard
@@ -364,6 +434,29 @@ async def list_pending(db: AsyncSession, olt_id: int | None, scope: Scope,
     if limit is not None:
         stmt = stmt.limit(limit).offset(offset)
     return list(await db.execute(stmt))
+
+
+async def list_pending_with_total(db: AsyncSession, olt_id: int | None,
+                                  scope: Scope, limit: int,
+                                  offset: int = 0) -> tuple[list, int]:
+    """Halaman pending + totalnya dalam satu query (window count).
+
+    Bentuk lama menembak count_pending_filtered sesudah daftarnya:
+    anti-join _pending_visible (EXISTS berkorelasi per baris pending)
+    dieksekusi dua kali per muat halaman Unconfigured. count() OVER()
+    menghitung total atas himpunan terfilter yang sama dalam query
+    daftar itu sendiri. Halaman kosong di offset > 0 tidak membawa
+    baris window, jadi totalnya jatuh kembali ke query count (kasus
+    langka: operator membuka halaman sesudah pending terakhir hilang)."""
+    stmt = (_pending_stmt(olt_id, scope)
+            .add_columns(func.count().over().label("total"))
+            .limit(limit).offset(offset))
+    rows = list(await db.execute(stmt))
+    if rows:
+        return [row[:4] for row in rows], int(rows[0][4])
+    if offset == 0:
+        return [], 0
+    return [], await count_pending_filtered(db, olt_id, scope)
 
 
 async def count_pending_filtered(db: AsyncSession, olt_id: int | None,
@@ -393,7 +486,7 @@ async def count_pending(db: AsyncSession, scope: Scope) -> int:
     # memanggil ini dengan _active_scope, halaman dengan scope penuh,
     # dan keduanya harus menghasilkan angka yang sama.
     stmt = (
-        select(func.count(UnconfiguredOnu.id))
+        select(func.count()).select_from(UnconfiguredOnu)
         .join(Olt, Olt.id == UnconfiguredOnu.olt_id)
         .where(_pending_visible(), Olt.deleted_at.is_(None),
                Olt.is_active.is_(True))
@@ -487,13 +580,36 @@ def _signal_bucket_case():
     )
 
 
-async def count_status_and_signal(
-        db: AsyncSession, scope: Scope) -> tuple[dict[str, int], dict[str, int]]:
-    """Hitungan status DAN bucket sinyal Dashboard dalam satu scan.
+def _attention_kind(status: str, bucket: str) -> str | None:
+    """Jenis perhatian dari pasangan (status, bucket), None bila bukan
+    perhatian. Cermin persis kind_case + attention_where di
+    attention_onus: status los/offline/dying_gasp/power_off menang atas
+    bucket, lalu bucket critical, lalu weak. Pasangan lain (mis. online
+    berbucket los karena Rx kosong) bukan perhatian."""
+    if status == "los":
+        return "los"
+    if status == "offline":
+        return "down"
+    if status in ("dying_gasp", "power_off"):
+        return "powerdown"
+    if bucket == "critical":
+        return "critical"
+    if bucket == "weak":
+        return "weak"
+    return None
+
+
+async def count_status_signal_attention(
+        db: AsyncSession, scope: Scope
+) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
+    """Hitungan status, bucket sinyal, DAN jenis perhatian Dashboard
+    dalam satu scan.
 
     Satu GROUP BY (status, bucket_case) atas himpunan ter-scope yang
-    sama, lalu kedua dict diturunkan di Python — hasil identik dengan
-    dua GROUP BY terpisah sebelumnya, hemat satu scan jalur panas.
+    sama, lalu ketiga dict diturunkan di Python: jenis perhatian
+    deterministik dari pasangan (status, bucket) yang sama
+    (_attention_kind), jadi query GROUP BY kind terpisah di
+    attention_onus adalah scan kedua atas himpunan yang sama persis.
     Agregasi tetap di SQL, bukan menarik semua rx_power_dbm ke Python:
     dashboard adalah jalur panas dan jumlah ONU hanya tumbuh."""
     bucket_case = _signal_bucket_case()
@@ -504,9 +620,19 @@ async def count_status_and_signal(
         Onu.olt_id, scope)
     by_status: dict[str, int] = {}
     by_signal = {b: 0 for b in BUCKETS}
+    by_kind: dict[str, int] = {}
     for status, bucket, n in await db.execute(stmt):
         by_status[status] = by_status.get(status, 0) + n
         by_signal[bucket] += n
+        kind = _attention_kind(status, bucket)
+        if kind is not None:
+            by_kind[kind] = by_kind.get(kind, 0) + n
+    return by_status, by_signal, by_kind
+
+
+async def count_status_and_signal(
+        db: AsyncSession, scope: Scope) -> tuple[dict[str, int], dict[str, int]]:
+    by_status, by_signal, _ = await count_status_signal_attention(db, scope)
     return by_status, by_signal
 
 
@@ -521,7 +647,8 @@ async def count_by_signal(db: AsyncSession, scope: Scope) -> dict[str, int]:
     _, by_signal = await count_status_and_signal(db, scope)
     return by_signal
 
-async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> tuple[list[dict], int, dict[str, int]]:
+async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8,
+                         by_kind: dict[str, int] | None = None) -> tuple[list[dict], int, dict[str, int]]:
     """ONU paling perlu perhatian: LOS lebih dulu, lalu Down, PowerDown,
     Rx kritis, Rx lemah (urutan prototipe putaran 17 supaya Down dan
     PowerDown tidak tenggelam di bawah Rx lemah). Batas bucket dari
@@ -572,13 +699,19 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> tupl
     )
     rows = list(await db.execute(scoped(stmt, Onu.olt_id, scope)))
 
-    kind_stmt = scoped(
-        select(kind_case, func.count())
-        .where(Onu.deleted_at.is_(None))
-        .where(attention_where)
-        .group_by(kind_case),
-        Onu.olt_id, scope)
-    by_kind: dict[str, int] = {kind: n for kind, n in await db.execute(kind_stmt)}
+    # by_kind boleh dipasok pemanggil dari count_status_signal_attention
+    # (scan yang sama dengan hitungan status/sinyal dashboard): query
+    # GROUP BY kind di bawah adalah scan kedua atas himpunan perhatian
+    # yang sama, jadi dashboard melewatkannya. Tanpa pasokan, hitung
+    # sendiri seperti sebelumnya.
+    if by_kind is None:
+        kind_stmt = scoped(
+            select(kind_case, func.count())
+            .where(Onu.deleted_at.is_(None))
+            .where(attention_where)
+            .group_by(kind_case),
+            Onu.olt_id, scope)
+        by_kind = {kind: n for kind, n in await db.execute(kind_stmt)}
 
     out = []
     for r in rows:

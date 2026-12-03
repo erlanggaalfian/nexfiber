@@ -59,17 +59,19 @@ async def _user_from_token(db: AsyncSession, token: str,
     # (tabel settings, lihat auth_service) ditolak meski belum kedaluwarsa.
     # Token tanpa jti (diterbitkan sebelum perubahan ini) tidak bisa dicabut
     # satu-per-satu — batasan kompatibilitas, hanya ganti password yang
-    # mencabutnya. Satu lookup PK tambahan per request.
-    jti = payload.get("jti")
-    from app.services import auth_service
-    if jti is not None:
-        if await auth_service.is_token_jti_recorded(db, auth_service.REVOKED_TOKENS_KEY, jti):
-            raise HTTPException(
-                status.HTTP_401_UNAUTHORIZED, "Token sudah tidak berlaku (logout)")
+    # mencabutnya.
     # Epoch pencabutan logout (T5): token akses lain yang diterbitkan
     # sebelum logout (sesi lain, token tanpa jti yang cocok) ikut mati,
     # bukan hanya token yang persis di-logout.
-    epoch = await auth_service.revocation_epoch(db, user.id)
+    # Kedua baris settings itu dibaca dalam satu query per request
+    # (token_revocation_state), bukan dua lookup PK terpisah.
+    jti = payload.get("jti")
+    from app.services import auth_service
+    jti_revoked, epoch = await auth_service.token_revocation_state(
+        db, user.id, jti if isinstance(jti, str) else None)
+    if jti_revoked:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, "Token sudah tidak berlaku (logout)")
     if auth_service.token_revoked_by_epoch(payload, epoch):
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "Token sudah tidak berlaku (logout)")

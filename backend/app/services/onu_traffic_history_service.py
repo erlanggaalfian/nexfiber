@@ -213,27 +213,31 @@ async def history(db: AsyncSession, serial: str, range_: Literal["24h", "48h", "
     from app.core.exceptions import NotFoundError
     from app.schemas.onu_traffic import OnuTrafficPoint
 
-    row = await onu_repo.get_row_by_serial(db, serial, scope_olt_ids(user))
-    if row is None:
+    # Hanya id yang dibutuhkan: resolusi ramping satu kolom, bukan
+    # baris detail sembilan join (semantik serial sama).
+    onu_id = await onu_repo.get_onu_id_by_serial(db, serial, scope_olt_ids(user))
+    if onu_id is None:
         raise NotFoundError(f"ONU {serial} not found")
     since = datetime.now(UTC) - RANGES[range_]
     bucket = HISTORY_BUCKETS[range_]
     if bucket is None:
+        # Hanya tiga kolom yang ditampilkan titik grafik: entitas penuh
+        # ikut menarik counter octet mentah per sampel tanpa dibaca.
         stmt = (
-            select(OnuTrafficHistory)
-            .where(OnuTrafficHistory.onu_id == row[0].id,
+            select(OnuTrafficHistory.sampled_at, OnuTrafficHistory.in_bps,
+                   OnuTrafficHistory.out_bps)
+            .where(OnuTrafficHistory.onu_id == onu_id,
                    OnuTrafficHistory.sampled_at >= since)
             .order_by(OnuTrafficHistory.sampled_at)
         )
-        return [OnuTrafficPoint(sampled_at=r.sampled_at, in_bps=r.in_bps,
-                                out_bps=r.out_bps)
-                for r in (await db.execute(stmt)).scalars().all()]
+        return [OnuTrafficPoint(sampled_at=at, in_bps=in_bps, out_bps=out_bps)
+                for at, in_bps, out_bps in await db.execute(stmt)]
     bin_ = func.date_bin(bucket, OnuTrafficHistory.sampled_at, EPOCH)
     stmt = (
         select(bin_.label("bucket"),
                func.avg(OnuTrafficHistory.in_bps),
                func.avg(OnuTrafficHistory.out_bps))
-        .where(OnuTrafficHistory.onu_id == row[0].id,
+        .where(OnuTrafficHistory.onu_id == onu_id,
                OnuTrafficHistory.sampled_at >= since)
         .group_by(bin_)
         .order_by(bin_)

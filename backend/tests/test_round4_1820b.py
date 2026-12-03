@@ -67,13 +67,6 @@ async def _db_up() -> bool:
         return False
 
 
-@pytest.fixture(autouse=True)
-async def _fresh_pool():
-    await engine.dispose()
-    yield
-    await engine.dispose()
-
-
 # ---------------------------------------------------------------- unit
 
 def test_s1_vlan_ports_max_64_entries():
