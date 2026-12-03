@@ -263,8 +263,10 @@ function AttentionCard({ d }: { d: Dash }) {
               <li key={x.key} className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 py-3.5">
                 <IconTile icon={<ItemIcon size={16} />} tint={x.tint} size="md" />
                 <span className="min-w-0 flex-1 basis-44">
-                  <span className="block font-semibold text-ink">{x.title}</span>
-                  <span className="mt-0.5 block text-sm text-muted">{x.why}</span>
+                  {/* Nama pelanggan bisa bergaris bawah tanpa spasi:
+                      break-words supaya tidak meluber di mobile. */}
+                  <span className="block font-semibold break-words text-ink">{x.title}</span>
+                  <span className="mt-0.5 block text-sm break-words text-muted">{x.why}</span>
                 </span>
                 {/* Di mobile kapsul + tombol turun ke baris kedua sejajar
                     teks (prototipe .attn2), bukan menyempitkan teks. */}
