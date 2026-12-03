@@ -151,6 +151,9 @@ async def cancel_job(db: AsyncSession, job_id: int, scope: Scope,
     if job.status not in ("pending",):
         raise ConflictError(f"Cannot cancel a job in status '{job.status}'")
     job.status = "cancelled"
+    # Alasan tercatat supaya toast hasil job dan jejak job menyebut
+    # sebabnya, sama seperti pembatalan sistem (cancel_pending_for_olt).
+    job.error_message = "Dibatalkan operator"
     job.finished_at = datetime.now(UTC)
     await db.commit()
     return job
