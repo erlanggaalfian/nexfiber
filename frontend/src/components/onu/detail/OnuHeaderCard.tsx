@@ -103,12 +103,12 @@ export function OnuHeaderCard(
     { text: rxText, keep: true },
     ...(d.distance_m === null ? [] : [{ text: `jarak ${fmtDistance(d.distance_m)}`, keep: true }]),
   ];
-  // Sebab di pill terakhir-terlihat hanya tampil bila menambah info di
+  // Sebab di pill terakhir-online hanya tampil bila menambah info di
   // luar label status di sebelahnya (status Dying Gasp tidak diulang
   // sebagai sebab "Dying Gasp" pada pill yang sama barisnya). Sebab yang
   // sama dengan statusnya sendiri (reason "los" pada status LOS) juga
   // tidak menambah info: pill status sudah berbunyi "kabel/serat putus",
-  // jadi pill terakhir terlihat cukup memuat waktunya.
+  // jadi pill terakhir online cukup memuat waktunya.
   const cause = downCauseLabel(d);
   const statusText = statusLabel(statusKey);
   const showCause = d.last_down_reason !== d.status && d.status !== "los"
@@ -119,11 +119,16 @@ export function OnuHeaderCard(
               className="flex w-full flex-wrap items-center gap-x-2.5 gap-y-2 text-left">
         <span className="text-lg font-semibold text-ink">Perangkat</span>
         <StatusBadge status={statusKey} reason={d.last_down_reason} withLabel />
-        {/* ONU tidak online: terakhir terlihat dan sebabnya tampil di kepala
-            kartu, bukan hanya di telemetri (prototipe putaran 16-17). */}
+        {/* ONU tidak online: terakhir online dan sebabnya tampil di kepala
+            kartu, bukan hanya di telemetri (prototipe putaran 16-17).
+            last_seen_at adalah waktu terakhir ONU online (backend hanya
+            menyentuhnya untuk ONU online; ekspor CSV melabelinya
+            "Terakhir Online"), jadi istilahnya online, bukan terlihat:
+            ONU yang belum pernah online tetap bisa terbaca jarak dan
+            inventarisnya dari perangkat. */}
         {!onuOnline(d) && (
           <span className="rounded-full border border-subtle bg-sunken px-2 py-0.5 text-xs font-medium text-secondary">
-            {d.last_seen_at ? `Terakhir terlihat ${fmtDateTime(d.last_seen_at)}` : "Belum pernah terlihat"}{showCause ? ` · ${cause}` : ""}
+            {d.last_seen_at ? `Terakhir online ${fmtDateTime(d.last_seen_at)}` : "Belum pernah online"}{showCause ? ` · ${cause}` : ""}
           </span>
         )}
         <span className="min-w-0 text-xs text-muted">

@@ -87,11 +87,13 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
         ) : (
           <ul className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
             {statusRows.map(([status, count], i) => (
-              // Garis pemisah hanya bila ada item di bawahnya: satu kolom
+              // Garis pemisah mengikuti baris grid, bukan item: satu kolom
               // di mobile (semua kecuali terakhir), dua kolom mulai sm
-              // (item tanpa pasangan di bawah kolomnya tidak bergaris,
-              // supaya garis tidak melayang di atas sel kosong).
-              <li key={status} className={`flex items-center justify-between gap-3 border-subtle py-2 ${i === statusRows.length - 1 ? "" : "border-b"} ${i + 2 >= statusRows.length ? "sm:border-b-0" : ""}`}>
+              // (seluruh baris yang masih punya baris di bawahnya bergaris,
+              // baris terakhir tidak). Aturan per item lama membuat garis
+              // hanya separuh lebar saat jumlah status ganjil: sel kanan
+              // baris pertama kehilangan garisnya.
+              <li key={status} className={`flex items-center justify-between gap-3 border-subtle py-2 ${i === statusRows.length - 1 ? "" : "border-b"} ${i < (Math.ceil(statusRows.length / 2) - 1) * 2 ? "sm:border-b" : "sm:border-b-0"}`}>
                 <StatusBadge status={status} withLabel />
                 <span className="font-mono-num text-sm font-semibold whitespace-nowrap text-ink">
                   {nf.format(count)}

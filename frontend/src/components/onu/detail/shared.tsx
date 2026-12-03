@@ -284,7 +284,7 @@ export function ConfigureLink({ label, onClick, disabled = false }: { label: str
 
 /** ONU benar-benar online (status perangkat online dan tidak dinonaktifkan
  *  admin): satu penentu untuk kejujuran Detail ONU (LIVE, tautan IP,
- *  penanda terakhir terlihat). */
+ *  penanda terakhir online). */
 export const onuOnline = (d: { status: string; admin_state: string }) =>
   d.status === "online" && d.admin_state !== "disabled";
 

@@ -93,7 +93,8 @@ function KpiGrid({ d, changed }: { d: Dash; changed: ReadonlySet<string> }) {
   const notOnline = total - online;
   const notOnlineQuery = ["offline", "los", "dying_gasp", "power_off", "unknown"]
     .map((s) => `status=${s}`).join("&");
-  const powerDown = (onu.dying_gasp ?? 0) + (onu.power_off ?? 0);
+  const dyingGasp = onu.dying_gasp ?? 0;
+  const powerOff = onu.power_off ?? 0;
   const down = onu.offline ?? 0;
   const unknown = onu.unknown ?? 0;
   const onlinePct = total > 0 ? (online / total) * 100 : 0;
@@ -116,10 +117,14 @@ function KpiGrid({ d, changed }: { d: Dash; changed: ReadonlySet<string> }) {
           {/* Rincian hanya segmen yang tidak nol dan jumlahnya sama dengan
               angka kartu: LOS ikut dihitung di sini karena angka Tidak
               online mencakupnya (sebelumnya "24 PowerDown · 0 Down" di
-              bawah angka 25). Frasa dijaga utuh dengan span nowrap supaya
-              tidak terputus di tengah pada kartu sempit. */}
+              bawah angka 25). Dying Gasp dan PowerDown dirinci terpisah
+              mengikuti label status per ONU (pill, strip kesehatan), bukan
+              digabung satu nama: gabungan menyembunyikan komposisi saat
+              salah satunya nol. Frasa dijaga utuh dengan span nowrap
+              supaya tidak terputus di tengah pada kartu sempit. */}
           {[
-            ...(powerDown > 0 ? [{ n: powerDown, label: "PowerDown" }] : []),
+            ...(dyingGasp > 0 ? [{ n: dyingGasp, label: "Dying Gasp" }] : []),
+            ...(powerOff > 0 ? [{ n: powerOff, label: "PowerDown" }] : []),
             ...(down > 0 ? [{ n: down, label: "Down" }] : []),
             ...(los > 0 ? [{ n: los, label: "LOS" }] : []),
             ...(unknown > 0 ? [{ n: unknown, label: "belum diketahui" }] : []),

@@ -36,7 +36,10 @@ export function PillTabs<T extends string>({
       ref={listRef}
       role="tablist"
       aria-label={label}
-      className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      // Bantalan tepi dan scroll-padding: pill pertama/terakhir tidak
+      // menempel tepi wadah, dan pill aktif yang digulir ke tampilan
+      // berhenti dengan ruang napas, bukan terpotong di tepi.
+      className="flex gap-2 overflow-x-auto px-1 pb-1 scroll-px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       {tabs.map((t) => {
         const nav = itemProps(t.value);
