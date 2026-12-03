@@ -89,6 +89,9 @@ export type ModalOnu = {
   port: number;
   onu_mode: string | null;
   wan_mode: string | null;
+  /** Asal nilai mode: `default` = bawaan backend, belum terbaca CLI. */
+  onu_mode_source?: "cli" | "default";
+  wan_mode_source?: "cli" | "default";
   /** VLAN WAN nyata perangkat (kolom `wan_vlan`), bukan diambil dari daftar VLAN terpasang. */
   wan_vlan?: number | null;
   pppoe_username?: string | null;
@@ -238,6 +241,8 @@ export function OnuActionModals(
             attached_vlans: onu.attached_vlans,
             onu_mode: onu.onu_mode,
             wan_mode: onu.wan_mode,
+            onu_mode_source: onu.onu_mode_source,
+            wan_mode_source: onu.wan_mode_source,
             pppoe_username: onu.pppoe_username,
             pppoe_password: onu.pppoe_password,
           }}

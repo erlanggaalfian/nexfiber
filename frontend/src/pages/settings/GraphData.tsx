@@ -350,13 +350,13 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
   const d = detail.data;
   const online = d?.onu_by_status.online ?? 0;
   const los = d?.onu_by_status.los ?? 0;
-  // Jendela waktu bersama: ujungnya titik terakhir dari semua seri halaman
-  // ini (agregat + grafik kecil), awalnya ujung dikurangi rentang terpilih.
-  // Semua grafik memakai jendela yang sama supaya sumbu waktu bisa
-  // dibandingkan dan masa sebelum ONU terdata tampil sebagai ruang kosong.
+  // Jendela waktu bersama: ujungnya SEKARANG (atau titik terakhir bila jam
+  // klien tertinggal), awalnya ujung dikurangi rentang terpilih. Ujung di
+  // titik terakhir membuat data lama menempel di tepi kanan dan terbaca
+  // sebagai data kini saat sampler berhenti; celah ekor harus terlihat.
   const RANGE_MS: Record<ChartRange, number> = { "24h": 24 * 3600e3, "48h": 48 * 3600e3, "7d": 7 * 24 * 3600e3, "30d": 30 * 24 * 3600e3 };
   const windowEnd = Math.max(
-    0,
+    Date.now(),
     ...aggTraffic.down.map((p) => p.t), ...aggSignal.map((p) => p.t),
     ...traffic.flatMap((q) => (q.data ?? []).map((p) => Date.parse(p.sampled_at))),
   );

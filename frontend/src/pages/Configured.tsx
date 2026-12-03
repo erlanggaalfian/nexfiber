@@ -621,10 +621,13 @@ export function Configured() {
       <PageFooter from={(page - 1) * size + 1} to={Math.min(page * size, total)} total={total} unit="ONU">
         <div className="flex flex-col items-center gap-3 sm:flex-row">
           <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p }, false)} />
-          <select aria-label="Jumlah per halaman" className={filterInput} value={size}
-                  onChange={(e) => patch({ size: e.target.value })}>
-            {SIZES.map((s) => <option key={s} value={s}>{s}</option>)}
-          </select>
+          <label className="flex items-center gap-2 text-sm text-muted">
+            <select aria-label="Jumlah per halaman" className={filterInput} value={size}
+                    onChange={(e) => patch({ size: e.target.value })}>
+              {SIZES.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+            per halaman
+          </label>
         </div>
       </PageFooter>
 

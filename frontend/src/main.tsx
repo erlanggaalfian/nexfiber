@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { lazy, StrictMode, Suspense, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Link, Route, Routes, useLocation } from "react-router";
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router";
 import { Compass, LockKey } from "@phosphor-icons/react";
 import { NotFoundPage, PageTitle, ROLE_LABEL, Skeleton } from "./components/data";
 import { Card } from "./components/ui/Card";
@@ -140,6 +140,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/onu/:id" element={<Suspense fallback={<PageFallback />}><OnuDetail /></Suspense>} />
             <Route path="/lainnya" element={<Lainnya />} />
             <Route path="/akun/password" element={<ChangePasswordPage />} />
+            <Route path="/olt" element={<Navigate to="/settings/olts" replace />} />
             <Route path="/olt/:id" element={<Suspense fallback={<PageFallback />}><OltDetail /></Suspense>} />
             <Route path="/settings/olts" element={<Suspense fallback={<PageFallback />}><RequireSettingsRole roles={MANAGERS}><OltManagement /></RequireSettingsRole></Suspense>} />
             <Route path="/settings/users" element={<Suspense fallback={<PageFallback />}><RequireSettingsRole roles={MANAGERS}><UserManagement /></RequireSettingsRole></Suspense>} />

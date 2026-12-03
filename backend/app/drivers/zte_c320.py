@@ -605,11 +605,13 @@ class ZteC320Driver(OltDriver):
                 raw_output=redact_secrets("\n".join(outputs)),
                 message=message, transient=transient)
 
-        async def _leave_config() -> None:
+        async def _leave_config() -> str:
             try:
-                outputs.append(await cli.send_command("exit"))
+                out = await cli.send_command("exit")
             except Exception:
-                pass
+                return ""
+            outputs.append(out)
+            return out
 
         first = await cli.send_command("configure terminal")
         outputs.append(first)
@@ -644,7 +646,23 @@ class ZteC320Driver(OltDriver):
                     False,
                     f"OLT menolak perintah '{redact_secrets(cmd)}'; perintah "
                     "setelahnya tidak dikirim")
-        await _leave_config()
+        exit_out = await _leave_config()
+        # Keluaran `exit` wajib diperiksa seperti perintah lain: pembacaan
+        # timing bisa membuat %Error perintah terakhir mendarat terlambat
+        # di keluaran exit, dan tanpa cek ini write [OK] sesudahnya
+        # melaporkan sukses palsu untuk perintah yang ditolak perangkat.
+        if is_error_output(exit_out, ZTE_ERROR_PATTERNS):
+            last_cmd = commands[-1] if commands else "configure terminal"
+            if not (last_cmd in absent_ok and is_absence_output(exit_out)):
+                return _done(
+                    False,
+                    f"OLT menolak perintah '{redact_secrets(last_cmd)}' "
+                    "(error terbaca pada keluaran exit)")
+        if has_confirmation_prompt(exit_out):
+            return _done(
+                False,
+                "Keluaran exit menunggu konfirmasi; dibatalkan, "
+                "tidak dilaporkan sukses")
         if not persist:
             return _done(True)
         # Di luar mode config (privileged) — `write` di dalam mode config akan
@@ -1049,14 +1067,24 @@ class ZteC320Driver(OltDriver):
           keduanya). Dibaca massal supaya tidak ada 39 perintah per-ONU.
         """
         async with self._open_cli() as cli:
-            state_out = await cli.send_command("show gpon onu state")
-            vlan_out = await cli.send_command("show vlan summary")
-            config_out = await cli.send_command("show running-config")
+            # Pembacaan menunggu prompt (show), BUKAN jeda timing:
+            # send_command_timing berhenti sesudah jeda tanpa data,
+            # jadi keluaran panjang yang terpotong di tengah kembali
+            # sebagai daftar lebih pendek tanpa tanda apa pun — dan
+            # penjaga keutuhan snapshot bersifat self-referential
+            # (state_total dari parse yang sama), sehingga potongan
+            # lolos sebagai snapshot utuh dan auto-hapus bisa menghapus
+            # ONU nyata. Pembacaan prompt gagal (prompt penutup tidak
+            # ditemukan) = DriverError jujur, job gagal tanpa menghapus.
+            state_out = await cli.show("show gpon onu state", read_timeout=120)
+            vlan_out = await cli.show("show vlan summary", read_timeout=120)
+            config_out = await cli.show("show running-config", read_timeout=240)
             states = _parse_onu_state(state_out)
             baseinfo: dict[tuple[int, int, int], tuple[str | None, str | None]] = {}
             for slot, port in sorted({(s.slot, s.port) for s in states}):
-                out = await cli.send_command(
-                    f"show gpon onu baseinfo gpon-olt_1/{slot}/{port}"
+                out = await cli.show(
+                    f"show gpon onu baseinfo gpon-olt_1/{slot}/{port}",
+                    read_timeout=120,
                 )
                 baseinfo.update(_parse_onu_baseinfo(out))
         metadata = _parse_onu_metadata(config_out)
@@ -1193,15 +1221,18 @@ class ZteC320Driver(OltDriver):
                 (slot, port, onu_id), OnuProvisioning(slot=slot, port=port, onu_id=onu_id)
             )
 
+        profile_ref_rows = {"upload": 0, "download": 0}
         for oid_base, catalog, field_name in (
             (OID_ONU_TCONT_PROFILE_REF, up_names, "upload_profile"),
             (OID_ONU_GEMPORT_DOWN_PROFILE_REF, dn_names, "download_profile"),
         ):
+            direction = "upload" if field_name == "upload_profile" else "download"
             per_onu: dict[tuple[int, int], dict[str, str | None]] = {}
             for oid, value in await self._snmp.bulkwalk(oid_base):
                 suffix = _oid_suffix_ints(oid, oid_base, 3)
                 if suffix is None:
                     continue
+                profile_ref_rows[direction] += 1
                 per_onu.setdefault((suffix[0], suffix[1]), {})[str(suffix[2])] = (
                     catalog[0].get(str(value)))
             for (pon_ifindex, onu_id), by_index in per_onu.items():
@@ -1209,14 +1240,17 @@ class ZteC320Driver(OltDriver):
                 if entry is not None:
                     setattr(entry, field_name, pick_profile(by_index))
 
+        vlan_rows_decoded = 0
         for oid, value in await self._snmp.bulkwalk(OID_ONU_SERVICE_PORT_VLAN):
             suffix = _oid_suffix_ints(oid, OID_ONU_SERVICE_PORT_VLAN, 4)
             if suffix is None:
                 continue
             vlan_id = decode_service_port_vlan(value)
             entry = row(suffix[0], suffix[1])
-            if entry is not None and vlan_id is not None and vlan_id not in entry.vlan_ids:
-                entry.vlan_ids.append(vlan_id)
+            if entry is not None and vlan_id is not None:
+                vlan_rows_decoded += 1
+                if vlan_id not in entry.vlan_ids:
+                    entry.vlan_ids.append(vlan_id)
 
         for oid, value in await self._snmp.bulkwalk(OID_ONU_DISTANCE):
             suffix = _oid_suffix_ints(oid, OID_ONU_DISTANCE, 2)
@@ -1232,7 +1266,9 @@ class ZteC320Driver(OltDriver):
                 except (TypeError, ValueError):
                     entry.distance_m = None
 
-        return OltProvisioning(profiles=up_names[1] + dn_names[1], onus=list(onus.values()))
+        return OltProvisioning(profiles=up_names[1] + dn_names[1], onus=list(onus.values()),
+                               vlan_rows_decoded=vlan_rows_decoded,
+                               profile_ref_rows=profile_ref_rows)
 
     async def _snmp_profile_catalog(
         self, name_oid: str, kbps_oid: str, direction: str
@@ -1258,8 +1294,11 @@ class ZteC320Driver(OltDriver):
         ]
 
     async def backup_config(self) -> str:
+        # Prompt-based seperti inventaris: backup terpotong tidak boleh
+        # tersimpan sebagai backup sah (checksum-nya pun checksum teks
+        # terpotong). Prompt tidak ditemukan = gagal jujur.
         async with self._open_cli() as cli:
-            return await cli.send_command("show running-config")
+            return await cli.show("show running-config", read_timeout=240)
 
     async def create_vlan(self, vlan_id: int, description: str | None) -> DriverResult:
         # NEXFIBER-CLI-REFERENCE "Ubah — VLAN dan uplink" (status: produksi). Uplink

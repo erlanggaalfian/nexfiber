@@ -99,6 +99,33 @@ def _clear_optical(onu: Onu) -> None:
     for column in OPTICAL_COLUMNS:
         setattr(onu, column, None)
 
+# Status down PASTI: hanya status ini yang membuktikan ONU tidak lagi
+# terukur optiknya. `unknown` (phase transien syncMib/logging/authFailed
+# atau nilai phase tak dikenal) BUKAN bukti ONU mati: mengosongkan optik
+# karenanya menghapus Rx sah ONU online yang sekadar flap sesaat, dan
+# pengisian ulang baru datang pada siklus metrik 15 menit berikutnya
+# (gejala produksi ONU 702, 2026-12-03: online, riwayat -22,44 dBm,
+# Rx kini kosong).
+DEFINITE_DOWN_STATUSES = frozenset({"los", "dying_gasp", "offline", "power_off"})
+
+async def _enqueue_optical_refresh(db: AsyncSession, olt_id: int) -> bool:
+    """Antrekan pembacaan optik SNMP ringan sesudah ONU kembali online
+    dengan optik kosong, supaya Rx tidak menunggu siklus metrik 15 menit.
+    Dilewati bila job optik/metrik OLT ini sudah pending/running."""
+    active = await db.scalar(select(Job.id).where(
+        Job.olt_id == olt_id,
+        Job.job_type.in_(("sync_onu_optical", "sync_olt_metrics")),
+        Job.status.in_(("pending", "running"))).limit(1))
+    if active is not None:
+        return False
+    from app.core.exceptions import ConflictError
+    from app.services import job_service
+    try:
+        await job_service.enqueue(db, "sync_onu_optical", olt_id=olt_id, priority=150)
+    except ConflictError:
+        return False
+    return True
+
 async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict:
     """Write only on status change (PRD 4.4); unchanged online ONUs get one bulk
     last_seen_at touch instead of a per-row UPDATE every minute.
@@ -122,6 +149,7 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
     pon_oper_written = await _refresh_pon_oper_states(db, olt, driver)
     onus = await _onus_by_position(db, olt.id)
     changed, still_online = 0, []
+    returned_online_without_optical = False
     # Urut posisi: dua proses menulis baris dalam urutan sama -> tidak ada deadlock.
     for sample in sorted(samples, key=lambda s: (s.slot, s.port, s.onu_id)):
         onu = onus.get((sample.slot, sample.port, sample.onu_id))
@@ -131,11 +159,13 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
             if sample.status == "online":
                 still_online.append(onu.id)
             continue
-        if onu.status == "online":
+        if onu.status == "online" and sample.status in DEFINITE_DOWN_STATUSES:
             onu.last_down_at = now
             onu.last_down_reason = sample.status
         if sample.status == "online":
             onu.last_seen_at = now
+            if onu.rx_power_dbm is None:
+                returned_online_without_optical = True
         onu.status = sample.status
         db.add(OnuSignalHistory(
             onu_id=onu.id, status=sample.status, sampled_at=now,
@@ -143,8 +173,10 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
             source="status_change",
         ))
         # Riwayat sudah menyimpan angka terakhir di atas; baris ONU-nya dikosongkan
-        # supaya ONU yang tidak online tidak lagi menampilkan Rx/Tx lama.
-        if sample.status != "online":
+        # hanya pada down pasti supaya ONU mati tidak menampilkan Rx/Tx lama.
+        # Status unknown mempertahankan nilai terakhir: phase transien bukan
+        # bukti ONU mati (lihat DEFINITE_DOWN_STATUSES).
+        if sample.status in DEFINITE_DOWN_STATUSES:
             _clear_optical(onu)
         changed += 1
     if still_online:
@@ -167,8 +199,13 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
         # siklus ini — pola penjaga yang sama dengan auto-hapus inventaris.
         seen_keys = reported_keys
         online_total = sum(1 for o in onus.values() if o.status == "online")
+        # Hanya PON yang terwakili walk ini yang boleh menandai absent:
+        # walk parsial yang kehilangan satu PON kecil tidak boleh
+        # menghukum ONU PON itu (penjaga massal global saja tidak cukup).
+        represented_pons = {(slot, port) for (slot, port, _idx) in reported_keys}
         candidates = {key for key, o in onus.items()
-                      if key not in seen_keys and o.status == "online"}
+                      if key not in seen_keys and o.status == "online"
+                      and (key[0], key[1]) in represented_pons}
         if len(candidates) > max(10, online_total // 5):
             absent_skipped_mass = len(candidates)
             candidates = set()
@@ -187,7 +224,11 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
             _clear_optical(onu)
             absent_marked += 1
         _mark_olt_ok(olt, now)
+    optical_refresh_enqueued = False
+    if returned_online_without_optical:
+        optical_refresh_enqueued = await _enqueue_optical_refresh(db, olt.id)
     return {"changed": changed, "unchanged_online": len(still_online),
+            "optical_refresh_enqueued": optical_refresh_enqueued,
             "absent_marked_offline": absent_marked,
             "absent_skipped_empty_sample": not samples,
             "absent_skipped_mass": absent_skipped_mass,
@@ -213,18 +254,26 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
     if not samples:
         return {"samples": 0, "matched": 0, "names_adopted": 0,
                 "descriptions_adopted": 0, "types_adopted": 0,
-                "serial_mismatch_skipped": 0, "unmatched": 0}
+                "serial_mismatch_skipped": 0, "serial_unverified_skipped": 0,
+                "unmatched": 0}
     onus = await _onus_by_position(db, olt.id)
     matched = names_adopted = descriptions_adopted = types_adopted = 0
-    serial_mismatch = unmatched = 0
+    serial_mismatch = serial_unverified = unmatched = 0
     description_changed: set[int] = set()
     for sample in sorted(samples, key=lambda s: (s.slot, s.port, s.onu_id)):
         onu = onus.get((sample.slot, sample.port, sample.onu_id))
         if onu is None:
             unmatched += 1
             continue
-        if sample.serial_number and \
-                sample.serial_number.upper() != (onu.serial_number or "").upper():
+        if not sample.serial_number:
+            # Serial tidak terbaca (decode gagal / baris hilang dari walk
+            # parsial) = tidak terverifikasi: metadata tidak diterapkan
+            # murni dari posisi, sesuai keputusan "cocokkan serial sebelum
+            # menerapkan apa pun". Posisi yang dipakai ulang serial lain
+            # tidak boleh menerima nama/deskripsi ONU yang salah.
+            serial_unverified += 1
+            continue
+        if sample.serial_number.upper() != (onu.serial_number or "").upper():
             serial_mismatch += 1
             continue
         matched += 1
@@ -281,6 +330,7 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
             "descriptions_adopted": descriptions_adopted,
             "types_adopted": types_adopted,
             "serial_mismatch_skipped": serial_mismatch,
+            "serial_unverified_skipped": serial_unverified,
             "unmatched": unmatched,
             "relinked_zone": derived.get("relinked_zone", 0),
             "relinked_splitter": derived.get("relinked_splitter", 0)}
@@ -306,11 +356,14 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
         onu = onus.get((sample.slot, sample.port, sample.onu_id))
         if onu is None:
             continue
-        if onu.status != "online":
+        if onu.status in DEFINITE_DOWN_STATUSES:
             _clear_optical(onu)
             onu.last_sync_at = now
             skipped_offline += 1
             continue
+        # Status unknown dengan sampel optik sah: sampel itu sendiri bukti
+        # pengukuran, jadi nilainya ditulis (bukan dikosongkan). Status
+        # down pasti tetap dikosongkan di atas.
         # Guard None per kolom (sama seperti guard health): satu sampel dengan
         # field None tidak boleh menimpa nilai baik sebelumnya dengan kosong.
         # Sebelumnya semua kolom ditulis apa adanya, termasuk None.

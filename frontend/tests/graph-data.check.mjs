@@ -89,4 +89,7 @@ check("rentang baseline 1 hari, 2 hari, 1 minggu, 1 bulan dengan 48h ke 2d", () 
 check("G29 tint KPI Suhu netral, tanpa ambang karangan", () => {
   assert.match(page, /<KpiCard label="Suhu"[\s\S]{0,300}?tint="idle"/);
 });
+check("1910 jendela Graph Data berakhir di sekarang, celah ekor terlihat", () => {
+  assert.match(page, /const windowEnd = Math\.max\(\s*Date\.now\(\),/);
+});
 console.log(`\n${passed} pemeriksaan Graph Data lulus`);

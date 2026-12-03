@@ -164,6 +164,31 @@ async def requeue_unpenalized(db: AsyncSession, job: Job, delay: timedelta, reas
     await db.commit()
     return True
 
+async def cancel_claimed(db: AsyncSession, job: Job, reason: str,
+                         started_at=_TOKEN_UNSET) -> bool:
+    """Batalkan job yang masih running pada klaim ini (pra-eksekusi).
+
+    Bersyarat token klaim seperti mark_success/mark_failed: pembatalan
+    eksekusi zombie (klaimnya sudah di-stale-release dan diklaim ulang)
+    tidak boleh membatalkan klaim baru yang sedang berjalan. False =
+    klaim sudah berpindah; transaksi di-rollback.
+    """
+    token = job.started_at if started_at is _TOKEN_UNSET else started_at
+    now = datetime.now(UTC)
+    values = {"status": "cancelled", "finished_at": now,
+              "error_message": reason[:1000],
+              "locked_at": None, "locked_by": None}
+    outcome = await db.execute(
+        update(Job).where(*_claim_condition(job.id, token)).values(**values)
+    )
+    if not outcome.rowcount:
+        await db.rollback()
+        return False
+    for key, value in values.items():
+        setattr(job, key, value)
+    await db.commit()
+    return True
+
 async def release_stale_locks(db: AsyncSession, older_than: timedelta) -> int:
     """Safety net for jobs whose worker died mid-run (PRD 4.5.A "timeout job gantung"):
     requeue anything still 'running' with a locked_at older than the given threshold.

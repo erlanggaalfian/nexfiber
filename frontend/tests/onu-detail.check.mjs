@@ -385,8 +385,8 @@ check("baris spesifikasi koneksi memakai label hasil rename (tabel pemilik)", ()
   // Tanpa data: TR-069 `Inactive`, Mgmt IP mode kosong = "None" (keputusan user: bukan
   // "belum terbaca", bukan fakta karangan), dan mode "—" redup.
   assert.ok(page.includes('label="Profil TR-069" value={<>Tidak aktif'), "Profil TR-069 Tidak aktif");
-  assert.ok(page.includes('mgmtMode === null ? <span className="text-faint">None</span>'),
-            "Mgmt IP kosong = None");
+  assert.ok(page.includes("mgmtMode === null ? NONE"),
+            "Mgmt IP kosong = None (konstanta NONE bersama, miring sama seperti blok identitas)");
   assert.ok(page.includes("wanMode === null ? DASH"), "Setup WAN kosong = — redup");
 });
 
@@ -677,6 +677,25 @@ check("baseline dummy: rentang 1 hari, 2 hari, 1 minggu, 1 bulan dan legenda LIV
   assert.ok(diag.includes("top >= 1 ? 1 : 2"), "tick trafik LIVE tidak desimal saat puncak di bawah 1 Mbps");
   const shared = readFileSync(join(DETAIL_DIR, "shared.tsx"), "utf8");
   assert.ok(shared.includes("hi <= 1 ? 2 : 1"), "axisTickLabels tidak desimal untuk sumbu paling tinggi 1");
+});
+
+check("1910 nilai bawaan mode ditandai, bukan fakta perangkat", () => {
+  const svc = readFileSync(join(DETAIL_DIR, "OnuServiceCard.tsx"), "utf8");
+  assert.ok(svc.includes('d.onu_mode_source === "default"'), "penanda bawaan Mode ONU hilang");
+  assert.ok(svc.includes('d.wan_mode_source === "default"'), "penanda bawaan Setup WAN hilang");
+  assert.ok(svc.includes("Belum terbaca dari perangkat, nilai bawaan"), "keterangan bawaan hilang");
+  const modal = readFileSync(join(here, "..", "src", "components", "onu", "modals", "OnuModeModal.tsx"), "utf8");
+  assert.ok(modal.includes("(bawaan)"), "ringkasan modal tidak menandai nilai bawaan");
+});
+
+check("1910 sumbu grafik berakhir di sekarang dan legenda menyatakan umur sampel", () => {
+  const optical = readFileSync(join(DETAIL_DIR, "OnuOpticalCard.tsx"), "utf8");
+  assert.ok(optical.includes("function chartWindow"), "jendela sumbu ke sekarang hilang");
+  assert.ok(optical.includes("const tEnd = Date.now()"), "ujung sumbu bukan sekarang");
+  assert.ok(optical.includes("staleLabel(lastTimeOf(s.field), gapMs)"), "legenda sinyal tidak menyatakan umur");
+  assert.ok(optical.includes("staleLabel(lastRatedT, HISTORY_GAP_MS[range] * 2)"), "legenda trafik tidak menyatakan umur");
+  const header = readFileSync(join(DETAIL_DIR, "OnuHeaderCard.tsx"), "utf8");
+  assert.ok(header.includes("Sampel terakhir"), "subteks sampel terakhir kotak Rx hilang");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

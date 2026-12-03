@@ -12,7 +12,7 @@
 import { CaretDown } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link } from "react-router";
-import { fmt1, fmt2, fmtDateTime, rxBucket, RX_BUCKETS, statusLabel, validRxDbm } from "../../data";
+import { fmt1, fmt2, fmtDateTime, fmtTime, rxBucket, RX_BUCKETS, statusLabel, validRxDbm } from "../../data";
 import { StatusBadge } from "../../ui/StatusBadge";
 import type { OnuType } from "../../../lib/api";
 import type { OnuModalState } from "../modals/OnuActionModals";
@@ -26,7 +26,13 @@ import type { DetailWithVlans } from "./shared";
 /** Satu kartu sinyal Rx (mock `.so-meter` versi baru): nama arah + badge bucket di atas,
  *  nilai mono besar di bawah. Lebar mengikuti grid dua kolom induknya. Bucket & warna
  *  tetap dari RX_BUCKETS bersama (tidak pernah dihitung ulang di halaman ini). */
-export function RxBox({ title, value, status }: { title: string; value: number | null; status: string }) {
+export function RxBox({ title, value, status, lastSample }: {
+  title: string; value: number | null; status: string;
+  /** Sampel sah terakhir dari riwayat sinyal: ditampilkan sebagai subteks
+   *  saat nilai kini kosong, supaya strip tidak bertabrakan dengan grafik
+   *  di halaman yang sama. Nilai utama tetap strip (patokan pemilik). */
+  lastSample?: { value: number; at: string } | null;
+}) {
   const b = rxBucket(value);
   const meta = b ? RX_BUCKETS[b] : null;
   // Tanpa bacaan sah (validRxDbm bersama, termasuk artefak di luar
@@ -59,6 +65,11 @@ export function RxBox({ title, value, status }: { title: string; value: number |
         </span>
         {validRxDbm(value) && <span className="font-mono-num text-xs text-faint">dBm</span>}
       </div>
+      {!validRxDbm(value) && status !== "los" && lastSample && (
+        <p className="mt-1 font-mono-num text-[11px] text-faint">
+          Sampel terakhir {fmt1(lastSample.value)} dBm · {fmtTime(lastSample.at)}
+        </p>
+      )}
     </div>
   );
 }

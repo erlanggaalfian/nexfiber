@@ -67,13 +67,21 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
   // disembunyikan sampai tahap pertama benar-benar mulai.
   const waiting = active && !started;
   const finishedAt = active ? null : syncFinishedAt(s);
+  /* Run sukses yang selesai lebih dari 1 jam lalu adalah catatan sejarah,
+   * bukan progres: bar, persen, dan durasinya disembunyikan supaya kepala
+   * Detail OLT tidak menampilkan bar 100% onboarding berminggu-minggu,
+   * yang bertabrakan dengan "sinkron metrik" berkala di kartu lain. */
+  const staleSuccess = !active && s.state === "success" && finishedAt !== null
+    && now - Date.parse(finishedAt) > 3600_000;
   const head = waiting
     ? "Sinkron menunggu antrean"
     : active
       ? `Sinkron ${done}/${total}${running ? `: ${running.label}` : ""}`
       : s.state === "failed"
         ? `Sinkron gagal ${done}/${total}`
-        : `Sinkron penuh terakhir selesai ${total}/${total}`;
+        : staleSuccess
+          ? "Sinkron penuh (onboarding) terakhir"
+          : `Sinkron penuh terakhir selesai ${total}/${total}`;
   const tone = s.state === "failed" ? "bg-down" : "bg-brand";
   const elapsed = formatElapsed(elapsedMs);
   const elapsedTitle = active ? "Waktu berjalan sejak sinkron dimulai" : "Durasi sinkron terakhir";
@@ -97,10 +105,12 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
             )}
           </span>
         </span>
+        {!staleSuccess && (
         <span className="block h-[2px] w-24 shrink-0 overflow-hidden rounded-full">
           <Bar pct={waiting ? 0 : pct} tone={tone} className="w-full" />
         </span>
-        {!waiting && (
+        )}
+        {!waiting && !staleSuccess && (
           <>
             <span className="w-[4ch] shrink-0 text-right font-mono tabular-nums">{Math.round(pct)}%</span>
             <span

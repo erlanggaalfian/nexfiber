@@ -292,6 +292,7 @@ async def test_provisioning_mirrors_profile_and_primary_vlan(monkeypatch):
                                       download_profile="PAKET50_DN",
                                       upload_profile=None,
                                       vlan_ids=[100], distance_m=1200)],
+                vlan_rows_decoded=1,
             )
 
     stats = await onboarding_sync._provisioning_from_snmp(
@@ -323,18 +324,21 @@ async def test_provisioning_skips_profile_mirror_when_catalog_empty(monkeypatch)
     class _ProvDriver:
         async def fetch_provisioning(self):
             # Katalog profil kosong: nama profil tidak bisa diresolusi.
-            # Daftar VLAN kosong tetap sah (walk gagal melempar, bukan []).
+            # Tidak ada baris VLAN ter-decode juga berarti walk VLAN
+            # gagal (DECISIONS.md): cermin VLAN dilewati, bukan dicatat
+            # sebagai "memang tidak ada service-port".
             return OltProvisioning(
                 profiles=[],
                 onus=[OnuProvisioning(slot=6, port=1, onu_id=1, vlan_ids=[],
                                       distance_m=900)],
+                vlan_rows_decoded=0,
             )
 
     await onboarding_sync._provisioning_from_snmp(
         _ProvDb(), _Olt(), _ProvDriver(), [onu], datetime.now(UTC))
     assert onu.download_speed_profile_id == 1  # cermin profil dilewati
-    assert onu.service_vlan_ids == []  # VLAN kosong jujur tetap dicatat
-    assert onu.vlan_id is None
+    assert onu.service_vlan_ids == [15]  # cermin VLAN dilewati (walk gagal)
+    assert onu.vlan_id == 70
     assert onu.distance_m == 900
 
 

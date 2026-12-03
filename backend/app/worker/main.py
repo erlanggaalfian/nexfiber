@@ -268,32 +268,48 @@ _slots = asyncio.Semaphore(MAX_PARALLEL_JOBS)
 
 _snmp_locks: dict[int, asyncio.Lock] = {}
 
-async def claim_one() -> tuple[int, int | None] | None:
+async def claim_one() -> tuple[int, int | None, datetime | None] | None:
     async with SessionLocal() as db:
         job = await job_repo.claim_next(db, WORKER_NAME)
         await db.commit()
-        return (job.id, job.olt_id) if job else None
+        # started_at klaim INI diteruskan ke run_job sebagai token fencing:
+        # membaca ulang token dari baris saat eksekusi mulai membuat
+        # eksekusi zombie mengadopsi token klaim baru dan menjalankan
+        # handler bersamaan dengan klaim baru (perintah CLI tulis dobel).
+        return (job.id, job.olt_id, job.started_at) if job else None
 
-async def run_job(job_id: int, olt_id: int | None) -> None:
-    """Whole body guarded: one bad job/OLT marks that job failed, never kills the worker."""
+_TOKEN_UNSET = object()
+
+async def run_job(job_id: int, olt_id: int | None,
+                  claim_token=_TOKEN_UNSET) -> None:
+    """Whole body guarded: one bad job/OLT marks that job failed, never kills the worker.
+
+    `claim_token` wajib dari claim_one pada jalur produksi (loop worker
+    selalu meneruskannya). Nilai sentinel hanya untuk pemanggil langsung
+    lama (tes): token diambil dari baris saat itu, tanpa jaminan fencing
+    zombie — jalur produksi tidak pernah memakai sentinel.
+    """
     async with _slots, SessionLocal() as db:
         job = None
-        claim_token = None
         try:
             job = await db.get(Job, job_id)
             if job is None:
                 return
+            if claim_token is _TOKEN_UNSET:
+                claim_token = job.started_at
             # Recheck status saat eksekusi dimulai: job yang sudah dibatalkan
             # sebelum eksekusi (mis. OLT dihapus/dinonaktifkan setelah antre)
             # tidak boleh dieksekusi — batalkan diam-diam, bukan gagal.
             if job.status == "cancelled":
                 return
-            # Token klaim eksekusi ini: started_at yang ditulis claim_next.
-            # Semua penulisan penyelesaian (sukses/gagal/requeue/heartbeat)
-            # bersyarat token ini, supaya eksekusi yang sudah di-requeue
-            # stale-release dan diklaim ulang worker lain tidak menimpa
-            # klaim barunya saat ia akhirnya selesai (fencing zombie).
-            claim_token = job.started_at
+            # Fencing klaim: baris harus masih running pada klaim yang
+            # sama persis dengan yang diambil claim_one. Token berbeda
+            # berarti klaim ini sudah di-stale-release dan diklaim ulang:
+            # eksekusi ini zombie dan tidak boleh menyentuh handler
+            # maupun baris job sama sekali.
+            if job.status != "running" or job.started_at != claim_token:
+                log.info("job %s klaim sudah berpindah; eksekusi zombie dilewati", job_id)
+                return
             olt = await db.get(Olt, olt_id) if olt_id else None
             if olt is None:
                 raise NotFoundError(f"Job {job_id} has no valid olt_id")
@@ -302,10 +318,10 @@ async def run_job(job_id: int, olt_id: int | None) -> None:
             # tengah perintah CLI (tidak ada cancellation token); yang bisa
             # dihentikan hanyalah job yang belum mulai dieksekusi.
             if olt.deleted_at is not None or not olt.is_active:
-                job.status = "cancelled"
-                job.finished_at = datetime.now(UTC)
-                job.error_message = "Dibatalkan: OLT dihapus/dinonaktifkan sebelum eksekusi"
-                await db.commit()
+                await job_repo.cancel_claimed(
+                    db, job,
+                    "Dibatalkan: OLT dihapus/dinonaktifkan sebelum eksekusi",
+                    started_at=claim_token)
                 return
             # Validasi ulang cakupan pembuat job: antrean bisa menunggu
             # lama, dan dalam jeda itu pembuatnya bisa dinonaktifkan,
@@ -325,11 +341,10 @@ async def run_job(job_id: int, olt_id: int | None) -> None:
                              Olt.id == olt.id, Olt.id.in_(scope))) is not None)
                 )
                 if not in_scope:
-                    job.status = "cancelled"
-                    job.finished_at = datetime.now(UTC)
-                    job.error_message = (
-                        "Dibatalkan: pembuat job tidak lagi berwenang atas OLT ini")
-                    await db.commit()
+                    await job_repo.cancel_claimed(
+                        db, job,
+                        "Dibatalkan: pembuat job tidak lagi berwenang atas OLT ini",
+                        started_at=claim_token)
                     return
             if job.job_type in SNMP_ONLY_JOBS:
                 # SNMP-only tidak pakai kunci CLI, tapi tetap tidak boleh double-run

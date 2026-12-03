@@ -183,12 +183,29 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
     profile_cache: dict[tuple[str, str], int | None] = {}
     filled = {"download": 0, "upload": 0, "vlan": 0, "distance": 0, "service_vlans": 0}
     matched = 0
-    # Penjaga katalog profil: katalog kosong berarti nama profil perangkat
-    # tidak bisa diresolusi siklus ini — cermin profil (termasuk pengosongan)
-    # dilewati. Walk VLAN tidak butuh penjaga serupa: bulkwalk yang gagal
-    # melempar DriverError dan membatalkan seluruh fetch_provisioning, jadi
-    # daftar VLAN kosong yang kembali adalah "memang tidak ada service-port".
+    # Penjaga walk gagal (DECISIONS.md): katalog profil kosong berarti
+    # nama profil tidak bisa diresolusi — cermin profil dilewati. Per
+    # arah: katalog arah itu terisi tetapi tidak ada satu pun baris
+    # referensi arah itu ter-decode berarti walk referensi arah itu
+    # tidak terbaca — cermin arah itu dilewati supaya tautan semua ONU
+    # tidak terlepas massal, arah lain tetap jalan. Nama yang terbaca
+    # tetapi tidak teresolusi (kbps hilang) mempertahankan tautan lama.
+    # Penjaga VLAN: tidak ada satu pun baris VLAN ter-decode siklus ini
+    # berarti walk VLAN gagal/terpotong, bukan "tidak ada service-port"
+    # — cermin VLAN dilewati. Driver lama/test tanpa hitungan jatuh ke
+    # bukti daftar VLAN terisi.
     profiles_read = bool(provisioning.profiles)
+    ref_rows = getattr(provisioning, "profile_ref_rows", None)
+    direction_read = {}
+    for direction in ("download", "upload"):
+        catalog_has = any(p.direction == direction for p in provisioning.profiles)
+        refs_decoded = None if ref_rows is None else ref_rows.get(direction, 0)
+        direction_read[direction] = profiles_read and not (
+            catalog_has and refs_decoded == 0)
+    vlan_rows_decoded = getattr(provisioning, "vlan_rows_decoded", 0) or sum(
+        len(item.vlan_ids) for item in provisioning.onus)
+    vlans_read = vlan_rows_decoded > 0
+    profile_unresolved = 0
 
     for item in provisioning.onus:
         onu = by_position.get((item.slot, item.port, item.onu_id))
@@ -204,8 +221,8 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
             (item.download_profile, "download", "download_speed_profile_id"),
             (item.upload_profile, "upload", "upload_speed_profile_id"),
         ):
-            if not profiles_read:
-                break
+            if not direction_read[direction]:
+                continue
             profile_id: int | None = None
             if device_name:
                 key = (device_name, direction)
@@ -215,6 +232,12 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
                     )
                     profile_cache[key] = profile.id if profile else None
                 profile_id = profile_cache[key]
+                if profile_id is None:
+                    # Nama terbaca tetapi tidak teresolusi (kbps hilang dan
+                    # belum ada baris master): tautan lama dipertahankan,
+                    # bukan dihapus seolah profil dicabut perangkat.
+                    profile_unresolved += 1
+                    continue
             if getattr(onu, column) != profile_id:
                 setattr(onu, column, profile_id)
                 filled[direction] += 1
@@ -229,18 +252,20 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
         # jadi selalu ditimpa — kalau tidak, ONU yang VLAN-nya diubah di OLT akan terus
         # menampilkan daftar lama. Nomor disimpan mentah: VLAN yang belum ada di master
         # tetap data nyata. `None` -> `[]` juga dihitung (NULL = belum pernah disinkron).
-        if onu.service_vlan_ids != item.vlan_ids:
+        if vlans_read and onu.service_vlan_ids != item.vlan_ids:
             onu.service_vlan_ids = list(item.vlan_ids)
             filled["service_vlans"] += 1
         # VLAN utama mengikuti daftar layanan perangkat: dihitung ulang tiap
         # sinkron, bukan hanya diisi saat kosong — VLAN diganti/dicabut lewat
         # CLI langsung tercermin, termasuk kosong jujur bila tidak ada lagi
-        # VLAN non-management di master.
-        vlan = _primary_vlan(item.vlan_ids, vlan_rows)
-        vlan_id = vlan.id if vlan is not None else None
-        if onu.vlan_id != vlan_id:
-            onu.vlan_id = vlan_id
-            filled["vlan"] += 1
+        # VLAN non-management di master. Hanya bila walk VLAN terbaca
+        # (vlans_read): walk parsial tidak boleh mengosongkan VLAN primer.
+        if vlans_read:
+            vlan = _primary_vlan(item.vlan_ids, vlan_rows)
+            vlan_id = vlan.id if vlan is not None else None
+            if onu.vlan_id != vlan_id:
+                onu.vlan_id = vlan_id
+                filled["vlan"] += 1
         if item.distance_m is not None:
             onu.distance_m = item.distance_m
             filled["distance"] += 1
@@ -248,6 +273,9 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
 
     return {"provisioning_rows": len(provisioning.onus), "provisioning_matched": matched,
             "device_profiles": len(provisioning.profiles),
+            "vlan_rows_decoded": vlan_rows_decoded,
+            "vlan_mirror_skipped": not vlans_read,
+            "profile_unresolved_skipped": profile_unresolved,
             **{f"filled_{k}": v for k, v in filled.items()}}
 
 

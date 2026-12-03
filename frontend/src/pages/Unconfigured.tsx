@@ -171,11 +171,23 @@ export function Unconfigured() {
    * sama tidak muncul dua kali. Tombol selalu aktif, tidak lagi mati saat
    * filter "Semua OLT" (oltId awal ""). */
   const scanButton = (
-    <Button className="max-md:order-3 max-md:basis-full" onClick={() => rescan.mutate()} disabled={rescan.isPending}>
+    <Button variant="fiber" className="max-md:order-3 max-md:basis-full" onClick={() => rescan.mutate()} disabled={rescan.isPending}>
       {rescan.isPending ? "Meminta pindai…" : "Pindai ulang"}
     </Button>
   );
   const isEmpty = pending.isSuccess && (pending.data ?? []).length === 0;
+  /* Filter aktif (pencarian atau OLT tertentu) mengubah makna kosong:
+   * antrean OLT lain bisa saja terisi, dan Pindai ulang tidak menjawab
+   * pencarian yang tidak cocok. Aksi kosongnya Reset filter (pola
+   * Configured), bukan Pindai ulang. */
+  const filteredEmpty = needle !== "" || oltId !== "";
+  const selectedOltName = oltId === "" ? null
+    : (olts.data ?? []).find((o) => String(o.id) === oltId)?.name ?? null;
+  const resetFilter = (
+    <Button variant="fiber" onClick={() => { setQ(""); setOltId(""); setNote(null); }}>
+      Reset filter
+    </Button>
+  );
 
   return (
     <>
@@ -184,7 +196,7 @@ export function Unconfigured() {
           selebar baris di bawahnya. Desktop tetap sebaris. */}
       <PageTitle title="Unconfigured" icon={<PlusCircle size={16} />} actionsClassName="max-md:basis-full">
         <div className="flex w-full flex-wrap items-center gap-2">
-          <span className="shrink-0 text-muted">{nf.format((pending.data ?? []).length)} ONU</span>
+          <span className="shrink-0 text-muted">{nf.format((pending.data ?? []).length)} ONU{selectedOltName ? ` di ${selectedOltName}` : ""}</span>
           {/* Waktu pindai hanya diketahui dari baris antrean; antrean kosong
               tidak berarti belum pernah dipindai, jadi jangan tampilkan strip. */}
           <span className="ml-auto whitespace-nowrap text-muted">{lastSeen ? `Pindai terakhir ${fmtDateTime(lastSeen)}` : "Antrean kosong"}</span>
@@ -222,10 +234,10 @@ export function Unconfigured() {
         loadingText="Memuat ONU belum terdaftar…"
         /* Waktu pindai dan keadaan antrean sudah tampil di kepala halaman,
            jadi teks kosong tidak mengulanginya. */
-        empty={needle !== "" ? `Tidak ada ONU cocok dengan “${q.trim()}”.`
+        empty={filteredEmpty ? "Tidak ada ONU cocok dengan filter ini."
           : "Tidak ada ONU baru terdeteksi."}
-        emptyIcon={needle !== "" ? <MagnifyingGlass size={22} aria-hidden /> : <PlusCircle size={22} aria-hidden />}
-        emptyAction={scanButton}
+        emptyIcon={filteredEmpty ? <MagnifyingGlass size={22} aria-hidden /> : <PlusCircle size={22} aria-hidden />}
+        emptyAction={filteredEmpty ? resetFilter : scanButton}
         /* "Tipe deteksi" dilebur ke kolom Nomor seri (Tahap 3): SN di atas,
            tipe di bawah dalam sel yang sama. */
         columns={["OLT", "PON", "Nomor seri",

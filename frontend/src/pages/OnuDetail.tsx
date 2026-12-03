@@ -67,7 +67,17 @@ import type { ModalOnu, OnuModalState } from "../components/onu/modals/OnuAction
  *  mount, dan saat pengguna membuka modal pertama kodenya sudah ada. */
 const OnuActionModals = lazy(() =>
   import("../components/onu/modals/OnuActionModals").then((m) => ({ default: m.OnuActionModals })));
-import { ErrorState, NotFoundPage, Skeleton, StaleBanner, fmtDateTime } from "../components/data";
+import { ErrorState, NotFoundPage, Skeleton, StaleBanner, fmtDateTime, validRxDbm } from "../components/data";
+
+/** Sampel sah terakhir dari riwayat sinyal yang sudah dimuat halaman:
+ *  subteks kotak Rx saat nilai kini kosong (strip tetap nilai utama). */
+function lastSignalSample(
+  points: SignalPoint[] | undefined,
+  field: "rx_power_dbm" | "olt_rx_power_dbm",
+): { value: number; at: string } | null {
+  const p = [...(points ?? [])].reverse().find((pt) => validRxDbm(pt[field]));
+  return p ? { value: p[field] as number, at: p.sampled_at } : null;
+}
 import {
   api, ApiError, qs, type OnuLog, type OnuType, type SignalPoint,
   type TrafficHistoryPoint, type Vlan,
@@ -556,6 +566,8 @@ export function OnuDetail() {
         <OnuServiceCard
           d={d} ipLive={ipLive} wanIpLive={wanIpLive} isManager={isManager}
           onAction={setModal} onVlanPrimer={() => setVlanPrimerOpen(true)}
+          lastRxSample={lastSignalSample(signal.data, "rx_power_dbm")}
+          lastOltRxSample={lastSignalSample(signal.data, "olt_rx_power_dbm")}
         />
       </div>
 

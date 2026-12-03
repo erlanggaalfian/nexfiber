@@ -381,17 +381,28 @@ async def push_create(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
 
 async def push_delete(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     ensure_writes_allowed()
-    vlan = await _load(db, job)
+    # Kunci baris VLAN FOR UPDATE sebelum cek pemakaian dan tahan sampai
+    # CLI + delete + commit selesai (commit dilakukan worker sesudah
+    # handler kembali). Tanpa kunci, penugasan VLAN ke ONU yang bersamaan
+    # selama jendela CLI membuat commit hapus menabrak FK SESUDAH VLAN
+    # hilang di perangkat: job gagal generik dan DB menampilkan VLAN
+    # yang perangkatnya sudah tidak punya. Kunci FOR UPDATE menahan
+    # KEY SHARE penugasan FK baru sampai transaksi ini selesai.
+    vlan = await db.scalar(
+        select(Vlan).where(Vlan.id == job.payload["vlan_db_id"]).with_for_update())
+    if vlan is None:
+        raise NotFoundError(f"VLAN {job.payload['vlan_db_id']} not found")
     # Cek ulang pemakaian di worker: menutup race enqueue->eksekusi (VLAN yang
     # tadinya tidak terpakai bisa dipakai ONU/profile/preset baru selama job
     # mengantre). Bila guard ini menolak, perintah TIDAK dikirim dan job gagal
-    # dengan ConflictError — baris tetap ada, perangkat tidak disentuh. Satu
-    # race yang masih terbuka: rujukan yang dibuat persis bersamaan dengan
-    # eksekusi worker (tidak ada lock baris VLAN di sini); menutup itu butuh
-    # SELECT ... FOR UPDATE pada baris VLAN di worker, di luar cakupan ini.
+    # dengan ConflictError — baris tetap ada, perangkat tidak disentuh.
     await _ensure_unused(db, vlan)
     result = await driver.delete_vlan(vlan.vlan_id)
     await _record(db, job, vlan, "vlan.push_delete", result)
+    # Cek ulang sesudah CLI (pertahanan berlapis): rujukan yang terlanjur
+    # ada harus menggagalkan penghapusan DB secara jujur, bukan menabrak
+    # FK sebagai galat generik.
+    await _ensure_unused(db, vlan)
     await db.delete(vlan)
     return {"debug_log": debug_log(result)}
 

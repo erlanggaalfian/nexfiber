@@ -9,7 +9,7 @@
 import type { OnuModalState } from "../modals/OnuActionModals";
 import { cleanProfileName } from "../../../lib/profileName";
 import {
-  Block, ConfigureLink, DASH, dash, DRow, IpLink, IpStatic, MGMT_MODE_LABEL, onuLabel, onuOnline,
+  Block, ConfigureLink, DASH, dash, DRow, IpLink, IpStatic, MGMT_MODE_LABEL, NONE, onuLabel, onuOnline,
   PppoePassword, Section, serviceVlans, wanLabel,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
@@ -18,12 +18,14 @@ import { RxBox } from "./OnuHeaderCard";
 
 
 export function OnuServiceCard(
-  { d, ipLive, wanIpLive, isManager, onAction, onVlanPrimer }:
+  { d, ipLive, wanIpLive, isManager, onAction, onVlanPrimer, lastRxSample, lastOltRxSample }:
   {
     d: DetailWithVlans;
     ipLive: string | null | undefined; wanIpLive: string | null | undefined;
     isManager: boolean; onAction: (state: OnuModalState) => void;
     onVlanPrimer: () => void;
+    lastRxSample?: { value: number; at: string } | null;
+    lastOltRxSample?: { value: number; at: string } | null;
   },
 ) {
   /** `null` = backend belum mengirim daftar VLAN (field `vlans`), bukan "tidak ada VLAN". */
@@ -33,6 +35,9 @@ export function OnuServiceCard(
    *  `onu_mode_source`/`wan_mode_source` menyebut asalnya. Halaman tidak menambal sendiri. */
   const onuMode = onuLabel(d.onu_mode);
   const wanMode = wanLabel(d.wan_mode);
+  /** Nilai bawaan backend (belum terbaca CLI) tidak boleh tampil sebagai fakta
+   *  perangkat: ditandai "· bawaan" redup, nilainya tetap tampil (DECISIONS.md). */
+  const defaultMark = <span className="text-faint" title="Belum terbaca dari perangkat, nilai bawaan">· bawaan</span>;
   const isPppoe = (d.wan_mode ?? "").toLowerCase() === "pppoe";
   /** `webpage` = konfigurasi dilakukan di halaman web ONU, tidak ada IP WAN yang dibaca OLT. */
   const wanHasIp = wanMode !== null && (d.wan_mode ?? "").toLowerCase() !== "webpage";
@@ -55,8 +60,8 @@ export function OnuServiceCard(
                 <span className="font-mono-num text-[11px] text-faint">Baik −8 s/d −25 dBm</span>
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <RxBox title="ONU Rx 1490nm" value={d.rx_power_dbm} status={d.admin_state === "disabled" ? "disabled" : d.status} />
-                <RxBox title="OLT Rx 1310nm" value={d.olt_rx_power_dbm} status={d.admin_state === "disabled" ? "disabled" : d.status} />
+                <RxBox title="ONU Rx 1490nm" value={d.rx_power_dbm} status={d.admin_state === "disabled" ? "disabled" : d.status} lastSample={lastRxSample} />
+                <RxBox title="OLT Rx 1310nm" value={d.olt_rx_power_dbm} status={d.admin_state === "disabled" ? "disabled" : d.status} lastSample={lastOltRxSample} />
               </div>
             </div>
             {/* Mgmt IP: "<Static|DHCP> · VLAN N" + chip IP hijau menuju
@@ -64,7 +69,7 @@ export function OnuServiceCard(
                 (bukan fakta `Inactive`, bukan "belum terbaca"). */}
             <DRow label="Mgmt IP" value={
               <>
-                {mgmtMode === null ? <span className="text-faint">None</span> : (
+                {mgmtMode === null ? NONE : (
                   <span>
                     {mgmtMode}
                     {d.mgmt_vlan != null && ` · VLAN ${d.mgmt_vlan}`}
@@ -109,7 +114,9 @@ export function OnuServiceCard(
                   onEdit={isManager ? onVlanPrimer : undefined} linkValue />
             {/* Mode ONU: nilai efektif dari backend (CLI atau default `routing`), cukup
                 modenya saja — nomor VLAN sudah tampil di baris VLAN terpasang. */}
-            <DRow label="Mode ONU" value={onuMode === null ? DASH : onuMode}
+            <DRow label="Mode ONU" value={onuMode === null ? DASH : (
+                    <>{onuMode}{d.onu_mode_source === "default" && <> {defaultMark}</>}</>
+                  )}
                   onEdit={() => onAction({ kind: "onu-mode" })} linkValue />
             {/* Setup WAN: label mode dari WAN_MODE_LABEL (huruf kapital di teks, bukan
                 CSS uppercase) + chip IP tab baru — IP dari host di VLAN NON-management
@@ -119,6 +126,7 @@ export function OnuServiceCard(
               wanMode === null ? DASH : (
                 <>
                   <span>{wanMode}</span>
+                  {d.wan_mode_source === "default" && defaultMark}
                   {wanHasIp && wanIpLive && (online
                     ? <IpLink ip={wanIpLive} title="Buka IP WAN modem di tab baru" />
                     : <IpStatic ip={wanIpLive} />)}

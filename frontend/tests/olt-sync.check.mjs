@@ -79,7 +79,13 @@ check("ringkasan: rantai pending tanpa tahap mulai terbaca belum started", () =>
 check("pita menunggu antrean menyembunyikan persen dan waktu nol", () => {
   assert.match(comp, /Sinkron menunggu antrean/);
   assert.match(comp, /const waiting = active && !started;/);
-  assert.match(comp, /\{!waiting && \(/);
+  assert.match(comp, /\{!waiting && !staleSuccess && \(/);
+});
+
+check("run sukses lama tampil sebagai catatan, bukan bar 100% permanen", () => {
+  assert.match(comp, /const staleSuccess = !active && s\.state === "success"/);
+  assert.match(comp, /Sinkron penuh \(onboarding\) terakhir/);
+  assert.match(comp, /\{!staleSuccess && \(/);
 });
 
 check("jumlah ONU hanya dari tahap onu_status, bukan tahap onu_* lain", () => {

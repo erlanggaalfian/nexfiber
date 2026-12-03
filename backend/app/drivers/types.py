@@ -298,6 +298,17 @@ class OltProvisioning:
 
     profiles: list["TrafficProfile"]
     onus: list[OnuProvisioning]
+    # Bukti kelengkapan walk VLAN: jumlah baris service-port yang berhasil
+    # ter-decode menjadi nomor VLAN sah siklus ini. Nol berarti walk VLAN
+    # tidak terbaca (terpotong / semua nilai gagal decode), bukan "tidak
+    # ada service-port": cermin VLAN wajib dilewati pada nol (DECISIONS.md).
+    vlan_rows_decoded: int = 0
+    # Baris referensi profil per arah yang berhasil ter-decode siklus ini
+    # ({"download": n, "upload": n}). Nol pada arah berkatalog berarti
+    # walk referensi arah itu tidak terbaca: cermin arah itu dilewati
+    # supaya tautan semua ONU tidak terlepas massal. None = driver tidak
+    # melaporkan hitungan (dianggap terbaca, perilaku lama).
+    profile_ref_rows: dict[str, int] | None = None
 
 
 @dataclass

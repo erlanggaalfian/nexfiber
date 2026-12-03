@@ -466,7 +466,13 @@ async def test_service_vlan_ids_empty_list_is_recorded_not_left_null():
     "data belum tersedia" — kalau keduanya NULL, UI tidak bisa jujur.
     """
     rows = dict(SNMP_ROWS)
-    rows[OID_ONU_SERVICE_PORT_VLAN] = []
+    # Walk VLAN terbaca (ONU lain punya service-port), ONU target tidak:
+    # baris ter-decode > 0 membuktikan walk sah, jadi [] target dicatat.
+    # Walk yang seluruhnya kosong adalah walk gagal menurut DECISIONS.md
+    # dan cerminnya dilewati (dikunci test_round4_1910).
+    rows[OID_ONU_SERVICE_PORT_VLAN] = [
+        (f"{OID_ONU_SERVICE_PORT_VLAN}.{PON_IFINDEX}.4.1.15", 15),
+    ]
     provisioning = await _driver(FakeSnmp(rows)).fetch_provisioning()
     db, olt, onu = _scenario()
     await onboarding_sync.sync_onu_metadata(db, olt, StubDriver(provisioning))

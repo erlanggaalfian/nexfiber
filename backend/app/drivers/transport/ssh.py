@@ -58,12 +58,26 @@ class SshTransport:
         self._conn = None
 
     async def connect(self) -> None:
+        # shield: wait_for yang timeout tidak membatalkan thread connect.
+        # Tanpa callback penutup, thread yang belakangan berhasil membuat
+        # koneksi yatim yang tidak pernah di-disconnect (self._conn tidak
+        # pernah terisi): sesi bocor itu menempati slot sesi OLT sampai
+        # timeout idle perangkat dan memicu penolakan sesi job berikutnya.
+        task = asyncio.ensure_future(asyncio.to_thread(ConnectHandler, **self._params))
         try:
             self._conn = await asyncio.wait_for(
-                asyncio.to_thread(ConnectHandler, **self._params),
-                timeout=CONNECT_TIMEOUT_S,
-            )
+                asyncio.shield(task), timeout=CONNECT_TIMEOUT_S)
         except Exception as exc:
+            def _close_late(fut: asyncio.Future) -> None:
+                if fut.cancelled() or fut.exception() is not None:
+                    return
+                conn = fut.result()
+                try:
+                    asyncio.get_running_loop().create_task(
+                        asyncio.to_thread(conn.disconnect))
+                except Exception:
+                    pass
+            task.add_done_callback(_close_late)
             # Hanya kegagalan membuka sesi yang menjadi penolakan sesi;
             # kegagalan di tengah perintah tidak melewati titik ini.
             raise wrap_connect_error(exc) from exc

@@ -377,6 +377,9 @@ async def test_fetch_inventory_reports_snapshot_completeness(monkeypatch):
 
     def make_cli(baseinfo_62: str):
         class FakeCli:
+            async def show(self, command: str, read_timeout: float = 60) -> str:
+                return await self.send_command(command)
+
             async def send_command(self, command: str) -> str:
                 if command == "show gpon onu state":
                     return state_text

@@ -295,10 +295,6 @@ export function Logs() {
         <input type="date" lang="id-ID" value={until} onChange={(e) => patch({ until: e.target.value })}
                aria-label="Sampai tanggal" className={filterInput} />
       </label>
-      <select value={size} onChange={(e) => patch({ size: e.target.value })}
-              aria-label="Jumlah per halaman" className={filterInput}>
-        {SIZES.map((s) => <option key={s} value={s}>{s}</option>)}
-      </select>
     </>
   );
 
@@ -344,7 +340,16 @@ export function Logs() {
       />
 
       <PageFooter from={(page - 1) * size + 1} to={Math.min(page * size, total)} total={total} unit="log">
-        <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p })} />
+        <div className="flex flex-col items-center gap-3 sm:flex-row">
+          <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p })} />
+          <label className="flex items-center gap-2 text-sm text-muted">
+            <select value={size} onChange={(e) => patch({ size: e.target.value })}
+                    aria-label="Jumlah per halaman" className={filterInput}>
+              {SIZES.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+            per halaman
+          </label>
+        </div>
       </PageFooter>
 
       {detail && <Detail log={detail} onClose={() => setDetail(null)} />}

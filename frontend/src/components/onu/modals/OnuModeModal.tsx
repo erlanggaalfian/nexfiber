@@ -53,6 +53,9 @@ export function OnuModeModal(
       attached_vlans: number[];
       onu_mode: string | null;
       wan_mode: string | null;
+      /** `default` = nilai bawaan backend, belum terbaca CLI: ringkasan menandainya. */
+      onu_mode_source?: "cli" | "default";
+      wan_mode_source?: "cli" | "default";
       pppoe_username?: string | null;
       /** Plaintext dari backend (manager saja); diisi ke field supaya bisa dilihat/diubah. */
       pppoe_password?: string | null;
@@ -162,7 +165,7 @@ export function OnuModeModal(
                 })}>
       {/* Ringkasan nilai saat ini adalah data, bukan hint: 13px text-ink
           dengan nilai mono, seperti ringkasan Eth/WiFi. */}
-      <p className="mb-3.5 text-sm text-ink">Konfigurasi saat ini: <span className="font-mono-num">{init.mode === "bridging" ? "Bridging" : "Routing"} · {WAN_MODES.find((m) => m.value === init.wanMode)?.label ?? init.wanMode} · WAN VLAN {init.wanVlan === "" ? "—" : init.wanVlan}</span>{unread && ". Metode konfigurasi, sumber IP, dan akses jarak jauh belum dibaca dari perangkat, diisi nilai baru."}</p>
+      <p className="mb-3.5 text-sm text-ink">Konfigurasi saat ini: <span className="font-mono-num">{init.mode === "bridging" ? "Bridging" : "Routing"}{current.onu_mode_source === "default" && " (bawaan)"} · {WAN_MODES.find((m) => m.value === init.wanMode)?.label ?? init.wanMode}{current.wan_mode_source === "default" && " (bawaan)"} · WAN VLAN {init.wanVlan === "" ? "—" : init.wanVlan}</span>{(current.onu_mode_source === "default" || current.wan_mode_source === "default") && ". Nilai bertanda bawaan belum terbaca dari perangkat."}{unread && ". Metode konfigurasi, sumber IP, dan akses jarak jauh belum dibaca dari perangkat, diisi nilai baru."}</p>
       <Row label="WAN VLAN-ID"
            hint={<Help warn>
              Setelah WAN VLAN-ID diubah, periksa setelan port Ethernet dan perbarui VLAN sesuai kebutuhan.

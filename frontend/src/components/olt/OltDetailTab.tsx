@@ -137,7 +137,7 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
           <InfoItem label="Pemilik" value={d.owner_name} />
           <InfoItem label="Kredensial" value="Tersimpan terenkripsi" />
           <InfoItem label="Versi perangkat lunak" value={d.software_version ?? "—"} mono />
-          <InfoItem label="Sinkron terakhir" value={fmtDateTime(d.last_sync_at)} mono />
+          <InfoItem label="Sinkron metrik terakhir" value={fmtDateTime(d.last_sync_at)} mono />
         </dl>
         {d.last_error && (
           <p className="mt-4 rounded-md bg-subtle px-3 py-2 text-sm text-down" role="alert">

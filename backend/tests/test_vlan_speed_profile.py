@@ -89,9 +89,12 @@ class FakeDb:
     async def get(self, _model, _pk):
         return self.obj
 
-    async def scalar(self, _stmt):
-        # Guard worker push_delete memanggil _ensure_unused yang memakai
-        # db.scalar(); di test ini tidak ada rujukan apa pun, jadi None.
+    async def scalar(self, stmt):
+        # push_delete mengunci baris VLAN lewat scalar(select ... FOR
+        # UPDATE): kembalikan objeknya. Guard _ensure_unused memakai
+        # db.scalar() hitungan rujukan: tidak ada rujukan, jadi None.
+        if "FOR UPDATE" in str(stmt):
+            return self.obj
         return None
 
     def add(self, obj):

@@ -1089,7 +1089,11 @@ async def refresh_onu_detail(db: AsyncSession, job: Job, driver: OltDriver) -> d
     # onu_signal_history. phase_state kosong = parser gagal, bukan bukti ONU mati, jadi
     # nilai lama dipertahankan (sama seperti versi software/hardware).
     phase = (detail.phase_state or "").strip().lower()
-    offline = phase != "" and phase not in ("working", "online")
+    # Hanya phase down pasti yang mengosongkan optik: phase transien
+    # (logging/syncmib/authfailed) dan phase tak dikenal bukan bukti ONU
+    # mati, sama seperti DEFINITE_DOWN_STATUSES di sync_service.
+    offline = phase in ("los", "dyinggasp", "dying_gasp", "offline",
+                        "poweroff", "power_off")
     for field in ("rx_power_dbm", "tx_power_dbm", "olt_rx_power_dbm", "temperature_c",
                   "voltage_v", "bias_current_ma"):
         value = getattr(detail, field, None)

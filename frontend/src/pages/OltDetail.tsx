@@ -38,12 +38,29 @@ import { OltAclsTab, OltAdvancedTab, OltPoolsTab, OltVoipTab } from "../componen
 const TABS = ["Detail OLT", "Kartu OLT", "Port PON", "Uplink", "VLAN", "Daftar ONU", "Pool IP", "ACL Remote", "Profil VoIP", "Monitoring", "Lanjutan"] as const;
 type Tab = (typeof TABS)[number];
 const MANAGER_ONLY: Tab[] = ["Kartu OLT", "Uplink", "VLAN", "Pool IP", "ACL Remote", "Profil VoIP", "Lanjutan"];
-/** Nama tab sebelum penyelarasan prototipe, dipetakan ke tab barunya. */
+/** Nama tab sebelum penyelarasan prototipe, dipetakan ke tab barunya.
+ *  Kunci dicocokkan tanpa peduli huruf besar-kecil dan slug Inggris lama
+ *  (cards, pons, monitoring, ...) diterima: deep link tebakan tidak boleh
+ *  jatuh diam-diam ke tab Detail OLT. */
 const LEGACY: Record<string, Tab> = {
-  VLANs: "VLAN",
-  Interfaces: "Uplink",
-  Konfigurasi: "Detail OLT",
+  vlans: "VLAN",
+  interfaces: "Uplink",
+  konfigurasi: "Detail OLT",
+  cards: "Kartu OLT",
+  pons: "Port PON",
+  uplinks: "Uplink",
+  onus: "Daftar ONU",
+  "ip-pools": "Pool IP",
+  "remote-acls": "ACL Remote",
+  "voip-profiles": "Profil VoIP",
+  advanced: "Lanjutan",
 };
+
+function resolveTab(raw: string | null): Tab | null {
+  if (raw === null) return null;
+  const exact = TABS.find((t) => t.toLowerCase() === raw.toLowerCase());
+  return exact ?? LEGACY[raw.toLowerCase()] ?? null;
+}
 
 /** Keadaan kosong tab live (Kartu, Port PON, Uplink) saat OLT tidak
  *  terjangkau: data basi tidak ditampilkan seolah data kini. */
@@ -71,8 +88,7 @@ export function OltDetail() {
   const { isManager } = useAuth();
   const tabs = isManager ? TABS : TABS.filter((t) => !MANAGER_ONLY.includes(t));
   const [params, setParams] = useSearchParams();
-  const rawTab = params.get("tab");
-  const tabParam = (rawTab !== null && rawTab in LEGACY ? LEGACY[rawTab] : rawTab) as Tab | null;
+  const tabParam = resolveTab(params.get("tab"));
   const tab: Tab = tabParam !== null && tabs.includes(tabParam) ? tabParam : "Detail OLT";
   const setTab = (t: Tab) => {
     const p = new URLSearchParams(params);
@@ -185,7 +201,7 @@ export function OltDetail() {
         <KpiCard
           label="Suhu"
           value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`}
-          context={d.last_sync_at ? (unreachable ? `terakhir ${lastSync}` : `sinkron ${lastSync}`) : "belum pernah tersinkron"}
+          context={d.last_sync_at ? (unreachable ? `terakhir ${lastSync}` : `sinkron metrik ${lastSync}`) : "belum pernah tersinkron"}
           icon={<Thermometer size={16} aria-hidden />}
           tint="idle"
         />

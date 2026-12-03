@@ -8,7 +8,7 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { ChartDot, ChartLiveRegion, ChartPopup, useChartHover } from "../../chartHover";
-import { ChartSkeleton, ErrorState, RX_BUCKETS, StaleBanner, dropLabel, dropWhen, fmt1, fmtDateTime, nf, statusLabel, validRxDbm } from "../../data";
+import { ChartSkeleton, ErrorState, RX_BUCKETS, StaleBanner, dropLabel, dropWhen, fmt1, fmtDateTime, fmtTime, nf, statusLabel, validRxDbm } from "../../data";
 import type { SignalPoint, TrafficHistoryPoint } from "../../../lib/api";
 import { SectionHeader } from "../../ui/SectionHeader";
 import { SegmentedControl } from "../../ui/SegmentedControl";
@@ -23,6 +23,26 @@ import { ModalShell } from "../modals/ModalShell";
 
 export type RangeKey = "24h" | "48h" | "7d" | "30d";
 const RANGES = [["24h", "1 hari"], ["48h", "2 hari"], ["7d", "1 minggu"], ["30d", "1 bulan"]] as const;
+const RANGE_MS: Record<RangeKey, number> = {
+  "24h": 24 * 3600e3, "48h": 48 * 3600e3, "7d": 7 * 24 * 3600e3, "30d": 30 * 24 * 3600e3,
+};
+
+/** Jendela sumbu waktu berakhir di SEKARANG, bukan di sampel terakhir:
+ *  ujung di sampel terakhir membuat data lama menempel di tepi kanan dan
+ *  terbaca sebagai data kini saat sampler berhenti. Awal jendela mengikuti
+ *  rentang terpilih (sampel pertama yang lebih tua tetap masuk). */
+function chartWindow(finiteTimes: number[], range: RangeKey): { tStart: number; tEnd: number } {
+  const tEnd = Date.now();
+  const first = finiteTimes.length ? Math.min(...finiteTimes) : tEnd;
+  return { tStart: Math.min(first, tEnd - RANGE_MS[range]), tEnd };
+}
+
+/** Sampel terakhir lebih tua dari ambang kesegaran = legenda menulis
+ *  "terakhir HH:MM", bukan "sekarang": nilai lama tidak boleh mengaku kini. */
+function staleLabel(lastT: number | null, freshMs: number): string | null {
+  if (lastT === null || Date.now() - lastT <= freshMs) return null;
+  return `terakhir ${fmtTime(new Date(lastT).toISOString())}`;
+}
 
 
 /** Aksi ekspor satu grafik, diisi komponen grafik untuk tombol di kepala kartu. */
@@ -72,8 +92,7 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
   // supaya hook hover bersama selalu terpanggil dengan urutan sama.
   const times = points.map((p) => Date.parse(p.sampled_at));
   const finiteTimes = times.filter(Number.isFinite);
-  const tStart = finiteTimes.length ? Math.min(...finiteTimes) : 0;
-  const tEnd = finiteTimes.length ? Math.max(...finiteTimes) : 0;
+  const { tStart, tEnd } = chartWindow(finiteTimes, range);
   const gapMs = signalGapMs(times);
   const hover = useChartHover({
     times, tStart, tEnd, gapMs,
@@ -136,13 +155,21 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
   };
   const lastOf = (field: "rx_power_dbm" | "olt_rx_power_dbm") =>
     [...points].reverse().find((p) => validRx(p[field]))?.[field] ?? null;
+  const lastTimeOf = (field: "rx_power_dbm" | "olt_rx_power_dbm") => {
+    const p = [...points].reverse().find((pt) => validRx(pt[field]));
+    const t = p ? Date.parse(p.sampled_at) : NaN;
+    return Number.isFinite(t) ? t : null;
+  };
   const legendItems = SERIES.map((s) => {
     const vals = series.find((v) => v.field === s.field)?.values ?? [];
     const last = lastOf(s.field);
     const mx = vals.length ? Math.max(...vals) : null;
+    const stale = staleLabel(lastTimeOf(s.field), gapMs);
     const now = drop
       ? `terakhir ${last !== null ? comma(last, 2) : "—"} dBm`
-      : `sekarang ${last !== null ? comma(last, 2) : "—"} dBm`;
+      : stale
+        ? `${stale} ${last !== null ? comma(last, 2) : "—"} dBm`
+        : `sekarang ${last !== null ? comma(last, 2) : "—"} dBm`;
     const peak = drop ? undefined : `tertinggi ${mx !== null ? comma(mx, 2) : "—"} dBm`;
     const text = `${s.label} · ${now}${peak ? ` · ${peak}` : ""}`;
     return { swatch: s.swatch, colorVar: s.colorVar, name: s.label, now, peak, text };
@@ -465,8 +492,7 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
 }) {
   const times = points.map((p) => Date.parse(p.sampled_at));
   const finiteTimes = times.filter(Number.isFinite);
-  const tStart = finiteTimes.length ? Math.min(...finiteTimes) : 0;
-  const tEnd = finiteTimes.length ? Math.max(...finiteTimes) : 0;
+  const { tStart, tEnd } = chartWindow(finiteTimes, range);
   const hover = useChartHover({
     times, tStart, tEnd, gapMs: HISTORY_GAP_MS[range],
     resetKey: `traffic:${range}:${points.length}:${points[0]?.sampled_at ?? ""}:${points[points.length - 1]?.sampled_at ?? ""}`,
@@ -525,8 +551,18 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
     [...points].reverse().find((p) => pick(p) !== null)?.[pick === SERIES[0].pick ? "in_bps" : "out_bps"] ?? null;
   const maxOf = (pick: (p: TrafficHistoryPoint) => number | null) =>
     Math.max(0, ...points.map((p) => pick(p) ?? 0)) / 1e6;
+  const lastRatedT = (() => {
+    const p = [...points].reverse().find((pt) => pt.in_bps !== null || pt.out_bps !== null);
+    const t = p ? Date.parse(p.sampled_at) : NaN;
+    return Number.isFinite(t) ? t : null;
+  })();
+  const stale = staleLabel(lastRatedT, HISTORY_GAP_MS[range] * 2);
   const legendItems = SERIES.map((s, i) => {
-    const now = drop ? "sekarang 0 Mbps" : `sekarang ${comma((lastOf(s.pick) ?? 0) / 1e6, 2)} Mbps`;
+    const now = drop
+      ? "sekarang 0 Mbps"
+      : stale
+        ? `${stale} ${comma((lastOf(s.pick) ?? 0) / 1e6, 2)} Mbps`
+        : `sekarang ${comma((lastOf(s.pick) ?? 0) / 1e6, 2)} Mbps`;
     const peak = drop
       ? `tertinggi ${comma(maxOf(s.pick), 2)} Mbps sebelum putus`
       : `tertinggi ${comma(maxOf(s.pick), 2)} Mbps`;
