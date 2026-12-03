@@ -362,7 +362,7 @@ Tidak ada sidebar. Semua navigasi ada di **header atas**.
 
 | Elemen | Spesifikasi |
 |---|---|
-| Header | Tinggi 56px (`h-14`), sticky `top-0 z-30`, latar `bg-surface/80` + `backdrop-blur-md` (glass, §15.5), garis bawah 1px `border-border/60`, tanpa shadow (audit pembaruan desain 2026-11-30 §4.1, menggantikan 64px tanpa blur §15.3 D5) |
+| Header | Tinggi 56px (`h-14`), sticky `top-0 z-30`, latar solid `bg-surface` tanpa glass (prototipe §16.11 menggantikan glass audit 2026-11-30 §4.1; blur hanya di belakang popup dan drawer), garis bawah 1px `border-subtle`, tanpa shadow |
 | Lembar | Satu-satunya wadah tingkat halaman: putih (`--bg-surface`), inset 8px dari tepi, radius 16px (`radius-sheet`), tanpa shadow; padding dalam 24px; max-width 1440px. Mobile <1024px frame hilang, lembar jadi layar (tanpa inset/radius) |
 | Logo | Ikon 20px + "Nexfiber" 15px/600 `--ink`; klik = Dashboard |
 | Menu | 13px/500, padding horizontal 12px, jarak antar menu 4px. Normal `--text-muted`; hover `--text` + latar `--bg-sunken` radius-sm; **aktif** latar `--brand-soft` + teks `--brand-text` tebal + aksen kiri 3px `--brand-primary` (audit §2) |

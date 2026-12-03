@@ -440,14 +440,16 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
   );
 }
 
-/** AUDIT §4.1: top bar sticky 56px (h-14) dengan glass halus — bg-surface/80
- *  + backdrop-blur-md, border-b border-subtle, z-30 — di desktop dan mobile.
+/** Top bar sticky 56px (h-14) permukaan solid bg-surface, border-b
+ *  border-subtle, z-30, di desktop dan mobile. Tanpa glass: patokan
+ *  prototipe (DESIGN §16.11) hanya mengizinkan blur tipis di belakang
+ *  popup dan drawer, dan top bar prototipe memakai permukaan solid.
  *  Tiga zona: kiri logo + nav atas desktop (tetap, DESIGN §11), tengah
  *  pemicu Quick Search, kanan pill status + ThemeToggle + AvatarMenu.
  *  Tanpa CTA berat halaman (aksi halaman tetap di Page Header). */
 function DesktopHeader({ pending, disconnected, onSearchOpen }: { pending: number; disconnected: boolean; onSearchOpen: () => void }) {
   return (
-    <header className="sticky top-0 z-30 hidden h-14 border-b border-subtle bg-surface/80 backdrop-blur-md lg:block">
+    <header className="sticky top-0 z-30 hidden h-14 border-b border-subtle bg-surface lg:block">
       <div className="mx-auto flex h-full max-w-[1440px] items-center gap-4 px-8">
         <Link to="/" className="flex shrink-0 items-center gap-2 text-[15px] font-semibold text-primary">
           <WaveSine size={20} aria-hidden className="text-brand" /> Nexfiber
@@ -504,7 +506,7 @@ function MobileTopBar({ isTab, title, section, disconnected, onSearchOpen }: {
   // Dashboard, bukan navigate(-1) yang tidak ke mana-mana.
   const goBack = () => { window.history.length > 1 ? navigate(-1) : navigate("/"); };
   return (
-    <header className="sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-1 border-b border-subtle bg-surface/80 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-md lg:hidden">
+    <header className="sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-1 border-b border-subtle bg-surface px-3 pt-[env(safe-area-inset-top)] lg:hidden">
       {!isTab && (
         <button onClick={goBack} className="flex size-12 shrink-0 items-center justify-center rounded-sm transition-colors duration-[var(--motion-hover)] hover:bg-subtle motion-reduce:transition-none" aria-label="Kembali">
           <ArrowLeft size={20} />

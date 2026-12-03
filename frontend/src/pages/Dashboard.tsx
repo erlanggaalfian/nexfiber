@@ -260,7 +260,7 @@ function AttentionCard({ d }: { d: Dash }) {
 }
 
 /** Distribusi sinyal Rx (prototipe): bar bertumpuk dengan penanda ambang
- *  -25, -27, -28 dBm pada posisi kumulatif bucket, lalu statistik per
+ *  -25 dan -28 dBm (batas warna bar) pada posisi kumulatif bucket, lalu statistik per
  *  bucket (angka CountUp, label Indonesia, rentang dBm). Warna bar dari
  *  RX_BUCKETS bersama supaya label dan warna tidak pernah menyimpang.
  *  Sorot silang dipertahankan: hover atau fokus satu bucket me-ring
@@ -268,7 +268,10 @@ function AttentionCard({ d }: { d: Dash }) {
  *  dan statistik sama-sama tautan ke Configured terfilter. */
 const SIGNAL_ORDER = [
   { key: "good", label: RX_BUCKETS.good.label, range: "-8 s/d -25", color: RX_BUCKETS.good.color, text: "text-up", tick: "-25" },
-  { key: "fair", label: RX_BUCKETS.fair.label, range: "-25 s/d -27", color: RX_BUCKETS.fair.color, text: "text-warn", tick: "-27" },
+  // Cukup dan Lemah satu warna amber, jadi batas -27 tidak punya garis
+  // warna di bar; penandanya ditiadakan supaya penanda -28 (batas
+  // amber ke merah) tidak tertindih aturan jarak antar penanda.
+  { key: "fair", label: RX_BUCKETS.fair.label, range: "-25 s/d -27", color: RX_BUCKETS.fair.color, text: "text-warn", tick: null },
   { key: "weak", label: RX_BUCKETS.weak.label, range: "-27 s/d -28", color: RX_BUCKETS.weak.color, text: "text-warn", tick: "-28 dBm" },
   { key: "critical", label: RX_BUCKETS.critical.label, range: "≤ -28 atau > -8", color: RX_BUCKETS.critical.color, text: "text-down", tick: null },
   // Bucket kunci "los" dari backend menghitung ONU tanpa bacaan Rx
@@ -308,7 +311,7 @@ function SignalCard({ d, changed, hovered, onHover }: {
   // Posisi penanda ambang: kumulatif persen sampai bucket berpenanda.
   // Penanda hanya digambar bila bucketnya punya isi dan posisinya tidak
   // menempel penanda sebelumnya, supaya bucket kosong tidak menumpuk
-  // label -25, -27, -28 di titik yang sama.
+  // label -25 dan -28 di titik yang sama.
   let acc = 0;
   let lastTickPct = -100;
   const ticks = buckets.flatMap((b) => {

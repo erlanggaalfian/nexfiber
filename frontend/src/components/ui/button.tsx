@@ -23,6 +23,10 @@ const VARIANTS = {
   quiet: "text-brand hover:underline",
   ghost: "text-brand hover:bg-brand-soft",
   danger: "border border-destructive text-destructive hover:bg-sunken",
+  /** Hapus pada baris tabel dan kartu: teks merah tenang sejajar aksi
+   *  quiet di sebelahnya, tanpa bingkai yang berulang di setiap baris.
+   *  Isyarat bahaya tetap dari warna teks dan dialog konfirmasi. */
+  dangerQuiet: "text-destructive hover:underline",
   /** Aksi merusak sebagai tombol utama footer modal (acuan SmartOLT `btn-danger` terisi penuh).
    *  Rose (`--destructive`), pengganti amber untuk aksi berbahaya. */
   dangerSolid: "border border-destructive bg-destructive font-semibold text-on-destructive hover:opacity-90",

@@ -93,7 +93,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
             {isManager && (
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => onEdit(s)}>Ubah</Button>
-                <Button size="sm" variant="danger" onClick={() => onDelete(s)}>Hapus</Button>
+                <Button size="sm" variant="dangerQuiet" onClick={() => onDelete(s)}>Hapus</Button>
               </div>
             )}
           </MobileCard>
@@ -115,7 +115,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
               {isManager ? (
                 <div className="flex justify-end gap-2">
                   <Button size="sm" variant="quiet" onClick={() => onEdit(s)}>Ubah</Button>
-                  <Button size="sm" variant="danger" onClick={() => onDelete(s)}>Hapus</Button>
+                  <Button size="sm" variant="dangerQuiet" onClick={() => onDelete(s)}>Hapus</Button>
                 </div>
               ) : "—"}
             </td>

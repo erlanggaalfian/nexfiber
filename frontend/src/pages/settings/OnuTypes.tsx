@@ -197,7 +197,7 @@ export function OnuTypes() {
             {canWrite && (
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Ubah</Button>
-                <Button size="sm" variant="danger" onClick={() => setDel(t)}>Hapus</Button>
+                <Button size="sm" variant="dangerQuiet" onClick={() => setDel(t)}>Hapus</Button>
               </div>
             )}
           </MobileCard>
@@ -227,7 +227,7 @@ export function OnuTypes() {
               {canWrite ? (
                 <div className="flex justify-end gap-2">
                   <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Ubah</Button>
-                  <Button size="sm" variant="danger" onClick={() => setDel(t)}>Hapus</Button>
+                  <Button size="sm" variant="dangerQuiet" onClick={() => setDel(t)}>Hapus</Button>
                 </div>
               ) : "—"}
             </td>

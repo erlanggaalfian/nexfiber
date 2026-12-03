@@ -160,7 +160,7 @@ export function OltDetail() {
         />
         <KpiCard
           label="LOS"
-          value={unreachable ? "—" : nf.format(los)}
+          value={unreachable ? "—" : <span className={los > 0 ? "text-down" : undefined}>{nf.format(los)}</span>}
           context={unreachable ? "belum diketahui" : "kabel fiber putus"}
           icon={<LinkBreak size={16} aria-hidden />}
           tint={!unreachable && los > 0 ? "down" : "idle"}

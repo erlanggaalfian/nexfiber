@@ -351,7 +351,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
             <div className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" variant="quiet" disabled={v.olt_id === null} onClick={() => setPorts(v)}>Port</Button>
               <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Ubah</Button>
-              <Button size="sm" variant="danger" onClick={() => setRemove(v)}>Hapus</Button>
+              <Button size="sm" variant="dangerQuiet" onClick={() => setRemove(v)}>Hapus</Button>
             </div>
           </MobileCard>
         )}
@@ -383,7 +383,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
                         title={v.olt_id === null ? "VLAN global tidak punya port uplink" : undefined}
                         onClick={() => setPorts(v)}>Port</Button>
                 <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Ubah</Button>
-                <Button size="sm" variant="danger" onClick={() => setRemove(v)}>Hapus</Button>
+                <Button size="sm" variant="dangerQuiet" onClick={() => setRemove(v)}>Hapus</Button>
               </div>
             </td>
           </tr>

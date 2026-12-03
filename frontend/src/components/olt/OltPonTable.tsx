@@ -92,7 +92,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
                 <span className="font-mono-num font-medium">{ponLabel(p.slot, p.port)}</span>
                 <StatusBadge status={ponStatus(p)} withLabel />
               </div>
-              <p className="mt-1 text-xs text-muted"><UsageBar used={p.onu_count} capacity={p.capacity} /></p>
+              <p className="mt-1 text-xs text-muted"><UsageBar used={p.onu_count} capacity={p.capacity} active={p.online_count} /></p>
               <p className="mt-1.5 flex flex-wrap gap-x-1.5 font-mono-num text-xs text-muted">
                 <span>{p.online_count} online dari {p.onu_count} ONU</span>
                 <span aria-hidden>·</span>
@@ -119,11 +119,12 @@ export function OltPonTable({ ports, oltId, isManager }: {
               <td className="font-mono-num font-semibold">{ponLabel(p.slot, p.port)}</td>
               <td><StatusBadge status={ponStatus(p)} withLabel /></td>
               <td className="text-right">
-                {/* Baris pertama jumlah online, bar di bawahnya memuat
-                    total ONU terhadap kapasitas: angka total tidak
-                    diulang dua kali dalam satu sel. */}
+                {/* Baris pertama jumlah online, bar di bawahnya dua nada:
+                    cobalt untuk online, redup untuk sisa terpasang,
+                    terhadap kapasitas. Angka total tidak diulang dua
+                    kali dalam satu sel. */}
                 <span className="block font-mono-num">{p.online_count} online</span>
-                <UsageBar used={p.onu_count} capacity={p.capacity} />
+                <UsageBar used={p.onu_count} capacity={p.capacity} active={p.online_count} />
               </td>
               <td className="text-right font-mono-num">{p.avg_rx_dbm === null ? "—" : `${fmt1(p.avg_rx_dbm)} dBm`}</td>
               {hasTx && <td className="text-right font-mono-num">{p.tx_power_dbm === null ? "—" : `${fmt1(p.tx_power_dbm)} dBm`}</td>}

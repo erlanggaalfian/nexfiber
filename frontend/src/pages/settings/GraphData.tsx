@@ -317,7 +317,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
             <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
               <KpiCard label="Total ONU" value={nf.format(d.onu_count)} context={`kapasitas ${nf.format(d.pon_port_count * d.max_onu_per_port)}`} icon={<Broadcast size={16} aria-hidden />} />
               <KpiCard label="Online" value={d.status !== "online" ? "—" : nf.format(online)} context={d.status !== "online" ? `${nf.format(d.onu_by_status.unknown ?? 0)} belum diketahui` : d.onu_count > 0 ? `${fmt1((online / d.onu_count) * 100)}% dari total` : "—"} icon={<Globe size={16} aria-hidden />} tint="up" />
-              <KpiCard label="LOS" value={d.status !== "online" ? "—" : nf.format(los)} context={d.status !== "online" ? "belum diketahui" : "kabel fiber putus"} icon={<LinkBreak size={16} aria-hidden />} tint={d.status === "online" && los > 0 ? "down" : "idle"} />
+              <KpiCard label="LOS" value={d.status !== "online" ? "—" : <span className={los > 0 ? "text-down" : undefined}>{nf.format(los)}</span>} context={d.status !== "online" ? "belum diketahui" : "kabel fiber putus"} icon={<LinkBreak size={16} aria-hidden />} tint={d.status === "online" && los > 0 ? "down" : "idle"} />
               <KpiCard label="Suhu" value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`} context={`sinkron ${fmtDateTime(d.last_sync_at)}`} icon={<Thermometer size={16} aria-hidden />} tint="warn" />
             </div>
           </section>

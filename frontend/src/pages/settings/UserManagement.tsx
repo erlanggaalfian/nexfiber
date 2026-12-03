@@ -325,7 +325,7 @@ export function UserManagement() {
                 <Button size="sm" variant="quiet" disabled={setActive.isPending} onClick={() => setActive.mutate({ u, is_active: true })}>Aktifkan</Button>
               ))}
               {u.id !== me.id && (
-                <Button size="sm" variant="danger" onClick={() => setDel(u)}>Hapus</Button>
+                <Button size="sm" variant="dangerQuiet" onClick={() => setDel(u)}>Hapus</Button>
               )}
             </div>
           </MobileCard>
@@ -370,7 +370,7 @@ export function UserManagement() {
                   )
                 )}
                 {u.id !== me.id && (
-                  <Button size="sm" variant="danger" onClick={() => setDel(u)}>Hapus</Button>
+                  <Button size="sm" variant="dangerQuiet" onClick={() => setDel(u)}>Hapus</Button>
                 )}
               </div>
             </td>

@@ -98,7 +98,7 @@ export function KpiCard({
       {foot && <div className="mt-2 sm:mt-3">{foot}</div>}
     </>
   );
-  const cls = `flex flex-col rounded-xl border border-line p-5 shadow-card transition-colors duration-[var(--motion-hover)] ease-out motion-reduce:transition-none ${changed ? "bg-sunken" : "bg-surface"}`;
+  const cls = `flex flex-col rounded-xl border border-line p-5 shadow-card transition-colors duration-[var(--motion-hover)] ease-out motion-reduce:transition-none sm:p-6 ${changed ? "bg-sunken" : "bg-surface"}`;
   if (to) {
     return (
       <Link to={to} className={`${cls} hover-lift entrance`} aria-label={label}>

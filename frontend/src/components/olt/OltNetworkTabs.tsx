@@ -124,7 +124,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
                       <td className="max-w-40 truncate" title={p.note ?? undefined}>{p.note ?? "—"}</td>
                       <td><div className="flex justify-end gap-2">
                         <Button size="sm" variant="quiet" onClick={() => open(p)}>Ubah</Button>
-                        <Button size="sm" variant="danger" onClick={() => setDel(p)}>Hapus</Button>
+                        <Button size="sm" variant="dangerQuiet" onClick={() => setDel(p)}>Hapus</Button>
                       </div></td>
                     </tr>
                   ))}
@@ -141,7 +141,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
                   {p.note && <p className="mt-1 text-sm text-muted">{p.note}</p>}
                   <div className="mt-3 flex gap-2">
                     <Button size="sm" variant="quiet" onClick={() => open(p)}>Ubah</Button>
-                    <Button size="sm" variant="danger" onClick={() => setDel(p)}>Hapus</Button>
+                    <Button size="sm" variant="dangerQuiet" onClick={() => setDel(p)}>Hapus</Button>
                   </div>
                 </MobileCard>
               ))}
@@ -223,7 +223,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
                       <td className="max-w-40 truncate" title={a.note ?? undefined}>{a.note ?? "—"}</td>
                       <td><div className="flex justify-end gap-2">
                         <Button size="sm" variant="quiet" onClick={() => open(a)}>Ubah</Button>
-                        <Button size="sm" variant="danger" onClick={() => setDel(a)}>Hapus</Button>
+                        <Button size="sm" variant="dangerQuiet" onClick={() => setDel(a)}>Hapus</Button>
                       </div></td>
                     </tr>
                   ))}
@@ -239,7 +239,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
                   {a.note && <p className="mt-1 text-sm text-muted">{a.note}</p>}
                   <div className="mt-3 flex gap-2">
                     <Button size="sm" variant="quiet" onClick={() => open(a)}>Ubah</Button>
-                    <Button size="sm" variant="danger" onClick={() => setDel(a)}>Hapus</Button>
+                    <Button size="sm" variant="dangerQuiet" onClick={() => setDel(a)}>Hapus</Button>
                   </div>
                 </MobileCard>
               ))}
@@ -326,7 +326,7 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
                       <td>{v.codecs.join(", ")}</td>
                       <td><div className="flex justify-end gap-2">
                         <Button size="sm" variant="quiet" onClick={() => open(v)}>Ubah</Button>
-                        <Button size="sm" variant="danger" onClick={() => setDel(v)}>Hapus</Button>
+                        <Button size="sm" variant="dangerQuiet" onClick={() => setDel(v)}>Hapus</Button>
                       </div></td>
                     </tr>
                   ))}
@@ -343,7 +343,7 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
                   <p className="mt-2 text-sm">Codec {v.codecs.join(", ")}</p>
                   <div className="mt-3 flex gap-2">
                     <Button size="sm" variant="quiet" onClick={() => open(v)}>Ubah</Button>
-                    <Button size="sm" variant="danger" onClick={() => setDel(v)}>Hapus</Button>
+                    <Button size="sm" variant="dangerQuiet" onClick={() => setDel(v)}>Hapus</Button>
                   </div>
                 </MobileCard>
               ))}

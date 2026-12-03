@@ -367,7 +367,7 @@ export function OltManagement() {
             <div className="mt-3 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
               <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Ubah</Button>
               <Button size="sm" variant="quiet" onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>{recheckLabel(o)}</Button>
-              <Button size="sm" variant="danger" onClick={() => setRemove(o)}>Hapus</Button>
+              <Button size="sm" variant="dangerQuiet" onClick={() => setRemove(o)}>Hapus</Button>
             </div>
           </MobileCard>
         )}
@@ -408,7 +408,7 @@ export function OltManagement() {
                 <Button size="sm" variant="quiet" onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>
                   {recheckLabel(o)}
                 </Button>
-                <Button size="sm" variant="danger" onClick={() => setRemove(o)}>Hapus</Button>
+                <Button size="sm" variant="dangerQuiet" onClick={() => setRemove(o)}>Hapus</Button>
               </div>
             </td>
           </tr>

@@ -281,15 +281,32 @@ export function TableCard<T>({ query, columns, empty, emptyAction, row, card, lo
 
 /** Pola "5/8" + bar 48x4 (DESIGN 12.8), sama seperti signal bar.
  *  Bar-nya kini Bar bersama dari data.tsx (bukan salinan markup sendiri). */
-export function UsageBar({ used, capacity }: { used: number; capacity: number | null }) {
+export function UsageBar({ used, capacity, active }: { used: number; capacity: number | null; active?: number }) {
   // Kapasitas belum diisi: tampilkan hitungan ONU saja. Bar kosong dan
   // peringatan berulang di setiap baris membuat tabel ramai tanpa menambah
   // informasi; pengingat mengisi kapasitas cukup satu baris di halaman.
   if (!capacity) return <span className="font-mono-num">{used} ONU</span>;
   const pct = Math.min(used / capacity, 1) * 100;
+  const tone = pct >= 100 ? "bg-down" : pct >= 90 ? "bg-warn" : "bg-fiber";
+  // active (mis. ONU online pada port PON): segmen cobalt untuk yang
+  // aktif dan segmen redup untuk sisa terpasang, supaya bar tidak
+  // terbaca sebagai jumlah online padahal isinya total terpasang.
+  if (active !== undefined) {
+    const activePct = Math.min(Math.max(active, 0) / capacity, 1) * 100;
+    const restPct = Math.max(pct - activePct, 0);
+    return (
+      <span className="flex w-full min-w-28 items-center gap-2 font-mono-num">
+        <span className="flex h-[7px] min-w-12 flex-1 overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--text-muted)_24%,transparent)]" aria-hidden>
+          <span className={`h-full transition-[width] duration-300 ease-out motion-reduce:transition-none ${tone}`} style={{ width: `${activePct}%` }} />
+          <span className="h-full bg-[color-mix(in_srgb,var(--text-muted)_55%,transparent)] transition-[width] duration-300 ease-out motion-reduce:transition-none" style={{ width: `${restPct}%` }} />
+        </span>
+        <span className="shrink-0">{used}/{capacity}</span>
+      </span>
+    );
+  }
   return (
     <span className="flex w-full min-w-28 items-center gap-2 font-mono-num">
-      <Bar pct={pct} tone={pct >= 100 ? "bg-down" : pct >= 90 ? "bg-warn" : "bg-fiber"} className="min-w-12 flex-1" />
+      <Bar pct={pct} tone={tone} className="min-w-12 flex-1" />
       <span className="shrink-0">{used}/{capacity}</span>
     </span>
   );

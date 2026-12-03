@@ -90,7 +90,7 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
             {isManager && (
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Ubah</Button>
-                <Button size="sm" variant="danger" onClick={() => onDelete(p)}>Hapus</Button>
+                <Button size="sm" variant="dangerQuiet" onClick={() => onDelete(p)}>Hapus</Button>
               </div>
             )}
           </MobileCard>
@@ -107,7 +107,7 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
               {isManager ? (
                 <div className="flex justify-end gap-2">
                   <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Ubah</Button>
-                  <Button size="sm" variant="danger" onClick={() => onDelete(p)}>Hapus</Button>
+                  <Button size="sm" variant="dangerQuiet" onClick={() => onDelete(p)}>Hapus</Button>
                 </div>
               ) : "—"}
             </td>
