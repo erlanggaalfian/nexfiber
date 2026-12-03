@@ -104,6 +104,12 @@ async def test_onu_presets_and_authorize_guards() -> None:
             # semai profilnya sendiri (tes tidak boleh bergantung pada
             # data seed basis data dev yang mungkin tidak ada).
             async with SessionLocal() as db:
+                row = await db.execute(text(
+                    "INSERT INTO vlans (olt_id, vlan_id, name, type, tag_action, "
+                    "uplink_ports, is_active, created_at, updated_at) "
+                    "VALUES (NULL, 100, :n, 'internet', 'tag', '{}', true, now(), now()) "
+                    "RETURNING id"), {"n": f"V-{tag}"})
+                ids["vlan"] = row.scalar_one()
                 for direction in ("download", "upload"):
                     row = await db.execute(text(
                         "INSERT INTO speed_profiles (name, direction, speed_kbps, "
@@ -166,6 +172,8 @@ async def test_onu_presets_and_authorize_guards() -> None:
                                  {"i": ids["preset"]})
             if "type" in ids:
                 await db.execute(text("DELETE FROM onu_types WHERE id = :i"), {"i": ids["type"]})
+            if "vlan" in ids:
+                await db.execute(text("DELETE FROM vlans WHERE id = :i"), {"i": ids["vlan"]})
             for key in ("profile_download", "profile_upload"):
                 if key in ids:
                     await db.execute(text("DELETE FROM speed_profiles WHERE id = :i"),
