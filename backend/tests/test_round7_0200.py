@@ -181,7 +181,7 @@ async def test_load_only_log_dan_olt_tidak_menarik_kolom_berat():
             db.add(ActivityLog(
                 user_id=ids.admin_id, olt_id=ids.olt_id, onu_id=ids.onu_id,
                 action="onu.reboot", entity_type="onu",
-                entity_id=ids.onu_id, success=True,
+                entity_id=str(ids.onu_id), success=True,
                 before={"besar": "x" * 500}, after={"besar": "y" * 500},
                 raw_command="reboot", raw_output="ok"))
             await db.commit()
