@@ -15,7 +15,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import {
   Confirm, FilterChip, MobileCard, MultiFilter, TableCard, filterInput, input,
 } from "../components/crud";
-import { PageTitle, RX_BUCKETS, fmt1, nf, ponLabel, profileMbps, reasonLabel, statusAccent } from "../components/data";
+import { PageTitle, RX_BUCKETS, fmt1, nf, ponLabel, profileLabel, reasonLabel, statusAccent } from "../components/data";
 import { OpticalBadge } from "../components/ui/OpticalBadge";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { Button } from "../components/ui/button";
@@ -489,11 +489,11 @@ export function Configured() {
             <MultiFilter label="Profil download" value={multi.download_speed_profile_id}
               onChange={(v) => patch({ download_speed_profile_id: v })}
               options={(profiles.data ?? []).filter((p) => p.direction === "download")
-                .map((p) => ({ value: String(p.id), label: `${p.name} · ${profileMbps(p.speed_kbps)}` }))} />
+                .map((p) => ({ value: String(p.id), label: profileLabel(p.name, p.speed_kbps) }))} />
             <MultiFilter label="Profil upload" value={multi.upload_speed_profile_id}
               onChange={(v) => patch({ upload_speed_profile_id: v })}
               options={(profiles.data ?? []).filter((p) => p.direction === "upload")
-                .map((p) => ({ value: String(p.id), label: `${p.name} · ${profileMbps(p.speed_kbps)}` }))} />
+                .map((p) => ({ value: String(p.id), label: profileLabel(p.name, p.speed_kbps) }))} />
             <MultiFilter label="VLAN" value={multi.vlan_id} onChange={(v) => patch({ vlan_id: v })}
               options={(vlans.data ?? []).map((v) => ({ value: String(v.id), label: `VLAN ${v.vlan_id} · ${v.name}` }))} />
             <MultiFilter label="Zona" value={multi.zone_id} onChange={(v) => patch({ zone_id: v })}

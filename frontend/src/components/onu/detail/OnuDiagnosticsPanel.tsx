@@ -583,7 +583,7 @@ export function OnuActionsCard(
           </span>
         </div>
         <p className="mt-3 text-xs text-faint">
-          Semua aksi membuat job ke OLT dan menunggu hasilnya. Setelan pabrik dan Hapus meminta ketik serial sebagai konfirmasi.
+          Semua aksi membuat job ke OLT dan menunggu hasilnya. Setelan pabrik dan Hapus meminta ketik nomor seri sebagai konfirmasi.
         </p>
         {deviceBlocked && (
           <p className="mt-2 text-sm text-muted">

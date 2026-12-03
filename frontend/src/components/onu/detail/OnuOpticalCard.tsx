@@ -482,10 +482,17 @@ export function OnuOpticalCard(
             toggle={<RangeToggle value={range} onChange={onRange} aria="Rentang riwayat trafik" />}
             legend={
               <>
-                <LegendRow color="bg-fiber" label={`Download (${RANGE_TITLE[range].replace(" terakhir", "")})`}
-                  value={tStats ? `maks ${mbpsId(tStats.downMax)} · rata-rata ${mbpsId(tStats.downAvg)}` : "—"} />
-                <LegendRow color="bg-ink" label={`Upload (${RANGE_TITLE[range].replace(" terakhir", "")})`}
-                  value={tStats ? `maks ${mbpsId(tStats.upMax)} · rata-rata ${mbpsId(tStats.upAvg)}` : "—"} />
+                {/* Semua sampel 0: baris maks dan rata-rata 0,00 hanya
+                    mengulang teks jujur di badan grafik, jadi disembunyikan
+                    dan legenda cukup menyebut jumlah sampelnya. */}
+                {!(tStats && tStats.downMax === 0 && tStats.upMax === 0) && (
+                  <>
+                    <LegendRow color="bg-fiber" label={`Download (${RANGE_TITLE[range].replace(" terakhir", "")})`}
+                      value={tStats ? `maks ${mbpsId(tStats.downMax)} · rata-rata ${mbpsId(tStats.downAvg)}` : "—"} />
+                    <LegendRow color="bg-ink" label={`Upload (${RANGE_TITLE[range].replace(" terakhir", "")})`}
+                      value={tStats ? `maks ${mbpsId(tStats.upMax)} · rata-rata ${mbpsId(tStats.upAvg)}` : "—"} />
+                  </>
+                )}
                 <LegendRow color="bg-line-strong" label="Sampel dengan laju terbaca"
                   value={tStats ? nf.format(tStats.count) : "0"} />
                 {drop && (

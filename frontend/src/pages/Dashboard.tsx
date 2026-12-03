@@ -16,7 +16,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { ErrorState, PageTitle, RX_BUCKETS, fmt1, fmtAgo, fmtDateTime, fmtTime, nf, ponLabel } from "../components/data";
+import { ErrorState, PageTitle, RX_BUCKETS, fmt1, fmtAgo, fmtDateTime, fmtTime, nf, ponLabel, vendorLabel } from "../components/data";
 import { Button, buttonClass } from "../components/ui/button";
 import { Card } from "../components/ui/Card";
 import { IconTile, KpiCard, SectionHead } from "../components/ui/KpiCard";
@@ -403,7 +403,7 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
                 className="block rounded-lg px-2 py-3.5 transition-colors duration-[var(--motion-hover)] hover:bg-sunken focus-visible:bg-sunken active:bg-subtle motion-reduce:transition-none">
                 <span className="flex items-center gap-2.5">
                   <span className="min-w-0 truncate font-semibold text-ink">{o.name}</span>
-                  <span className="truncate text-sm text-muted">{o.model}</span>
+                  <span className="truncate text-sm text-muted">{vendorLabel(o.vendor)} {o.model}</span>
                   <span className="ml-auto shrink-0"><StatusBadge status={o.status} withLabel /></span>
                 </span>
                 <span className="mt-2.5 block h-1.5 overflow-hidden rounded-full bg-sunken" aria-hidden>

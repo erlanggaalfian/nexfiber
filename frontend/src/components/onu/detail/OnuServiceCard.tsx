@@ -13,7 +13,7 @@ import {
   PppoePassword, Section, serviceVlans, wanLabel,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
-import { profileMbps } from "../../data";
+import { profileMbps, profileSpeedRedundant } from "../../data";
 import { RxBox } from "./OnuHeaderCard";
 
 
@@ -80,7 +80,7 @@ export function OnuServiceCard(
             {/* Nexfiber belum punya profil ACS/TR-069 internal (DECISIONS.md), jadi nilainya
                 selalu `Inactive` apa adanya dengan titik netral — bukan badge "via Mgmt IP"
                 milik aplikasi lain. */}
-            <DRow label="Profil TR-069" value={<>Tidak aktif <span className="text-faint">· Segera rilis</span></>} dot="idle" />
+            <DRow label="Profil TR-069" value={<>Tidak aktif <span className="text-faint">· Segera</span></>} dot="idle" />
             <DRow label="Autentikasi" value={d.auth_type === "loid" ? `LOID · ${dash(d.loid)}` : d.auth_type.toUpperCase()} />
             <DRow label="VLAN terpasang" value={
               vlanList === null ? (
@@ -160,7 +160,7 @@ export function OnuSpeedProfileCard(
   const dnDev = dash(cleanProfileName(d.line_profile_id));
   const upDev = dash(cleanProfileName(d.srv_profile_id));
   return (
-      <Section label="Profil Kecepatan" note="Rate-limit QoS" card id="profil">
+      <Section label="Profil Kecepatan" note="Batas laju QoS" card id="profil">
         <div className="mb-2 hidden overflow-x-auto md:block">
           <table className="tbl tbl--fixed">
             <thead>
@@ -179,13 +179,13 @@ export function OnuSpeedProfileCard(
                 <td className="truncate text-left align-middle font-mono-num"
                     title={dnDev !== dnName ? `${dnName} (${dnDev})` : dnName}>
                   <span className="font-semibold text-ink">{dnName}</span>
-                  {d.download_profile_kbps ? <span className="ml-2 text-xs text-muted">· {profileMbps(d.download_profile_kbps)}</span> : null}
+                  {d.download_profile_kbps && !profileSpeedRedundant(dnName, d.download_profile_kbps) ? <span className="ml-2 text-xs text-muted">· {profileMbps(d.download_profile_kbps)}</span> : null}
                   {dnDev !== dnName && <span className="ml-2 text-xs text-faint">({dnDev})</span>}
                 </td>
                 <td className="truncate text-left align-middle font-mono-num"
                     title={upDev !== upName ? `${upName} (${upDev})` : upName}>
                   <span className="font-semibold text-ink">{upName}</span>
-                  {d.upload_profile_kbps ? <span className="ml-2 text-xs text-muted">· {profileMbps(d.upload_profile_kbps)}</span> : null}
+                  {d.upload_profile_kbps && !profileSpeedRedundant(upName, d.upload_profile_kbps) ? <span className="ml-2 text-xs text-muted">· {profileMbps(d.upload_profile_kbps)}</span> : null}
                   {upDev !== upName && <span className="ml-2 text-xs text-faint">({upDev})</span>}
                 </td>
                 <td className="text-center align-middle">
@@ -200,13 +200,13 @@ export function OnuSpeedProfileCard(
           <div className="min-w-0">
             <p className="text-xs text-muted">Download</p>
             <p className="truncate font-mono-num font-medium text-ink">{dnName}</p>
-            {d.download_profile_kbps ? <p className="truncate font-mono-num text-xs text-muted">{profileMbps(d.download_profile_kbps)}</p> : null}
+            {d.download_profile_kbps && !profileSpeedRedundant(dnName, d.download_profile_kbps) ? <p className="truncate font-mono-num text-xs text-muted">{profileMbps(d.download_profile_kbps)}</p> : null}
             {dnDev !== dnName && <p className="truncate font-mono-num text-xs text-faint">({dnDev})</p>}
           </div>
           <div className="min-w-0 border-l pl-3">
             <p className="text-xs text-muted">Upload</p>
             <p className="truncate font-mono-num font-medium text-ink">{upName}</p>
-            {d.upload_profile_kbps ? <p className="truncate font-mono-num text-xs text-muted">{profileMbps(d.upload_profile_kbps)}</p> : null}
+            {d.upload_profile_kbps && !profileSpeedRedundant(upName, d.upload_profile_kbps) ? <p className="truncate font-mono-num text-xs text-muted">{profileMbps(d.upload_profile_kbps)}</p> : null}
             {upDev !== upName && <p className="truncate font-mono-num text-xs text-faint">({upDev})</p>}
           </div>
           <div className="col-span-2 mt-1 flex items-center justify-between">

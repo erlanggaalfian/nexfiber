@@ -14,7 +14,7 @@ import { useForm } from "react-hook-form";
 import { Link, useNavigate, useParams } from "react-router";
 import * as z from "zod";
 import { Field, input } from "../components/crud";
-import { ErrorState, PageTitle, Skeleton, profileMbps } from "../components/data";
+import { ErrorState, PageTitle, Skeleton, profileLabel } from "../components/data";
 import { Card } from "../components/ui/Card";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { shouldAutoFocus } from "../lib/desktopFocus";
@@ -301,7 +301,7 @@ export function AuthorizeOnu() {
   const speedText = (direction: "download" | "upload") => {
     const s = (profiles.data ?? []).find((x) => x.direction === direction &&
       String(x.id) === values[direction === "download" ? "download_speed_profile_id" : "upload_speed_profile_id"]);
-    return s ? `${s.name} · ${profileMbps(s.speed_kbps)}` : EMPTY;
+    return s ? profileLabel(s.name, s.speed_kbps) : EMPTY;
   };
   const zoneName = (zones.data ?? []).find((zn) => String(zn.id) === values.zone_id)?.name;
   const splitterName = (splitters.data ?? []).find((s) => String(s.id) === values.splitter_id)?.name;
@@ -496,7 +496,7 @@ export function AuthorizeOnu() {
                   <select className={input} {...register("download_speed_profile_id")}>
                     <option value="">Pilih profil unduh…</option>
                     {(profiles.data ?? []).filter((sp) => sp.direction === "download").map((sp) => (
-                      <option key={sp.id} value={sp.id}>{sp.name} · {profileMbps(sp.speed_kbps)}</option>
+                      <option key={sp.id} value={sp.id}>{profileLabel(sp.name, sp.speed_kbps)}</option>
                     ))}
                   </select>
                   <PresetTag show={isFromPreset("download_speed_profile_id")} />
@@ -505,7 +505,7 @@ export function AuthorizeOnu() {
                   <select className={input} {...register("upload_speed_profile_id")}>
                     <option value="">Pilih profil unggah…</option>
                     {(profiles.data ?? []).filter((sp) => sp.direction === "upload").map((sp) => (
-                      <option key={sp.id} value={sp.id}>{sp.name} · {profileMbps(sp.speed_kbps)}</option>
+                      <option key={sp.id} value={sp.id}>{profileLabel(sp.name, sp.speed_kbps)}</option>
                     ))}
                   </select>
                   <PresetTag show={isFromPreset("upload_speed_profile_id")} />

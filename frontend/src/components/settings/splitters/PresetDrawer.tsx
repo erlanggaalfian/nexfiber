@@ -10,7 +10,7 @@ import { useEffect } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import * as z from "zod";
 import { Drawer, Field, input } from "../../crud";
-import { profileMbps } from "../../data";
+import { profileLabel } from "../../data";
 import {
   api, type OnuPreset, type OnuType, type SpeedProfile, type Splitter, type Vlan, type Zone,
 } from "../../../lib/api";
@@ -92,7 +92,7 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
       <>
         <option value="">Tanpa profil</option>
         {rows.map((p) => (
-          <option key={p.id} value={p.name}>{p.name} · {profileMbps(p.speed_kbps)}</option>
+          <option key={p.id} value={p.name}>{profileLabel(p.name, p.speed_kbps)}</option>
         ))}
         {/* Nama lama yang tidak ada lagi di daftar tetap tampil supaya
             nilai tersimpan tidak hilang diam-diam saat drawer dibuka. */}

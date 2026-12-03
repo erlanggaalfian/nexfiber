@@ -333,6 +333,19 @@ export const profileMbpsTable = (kbps: number) => {
   return `${grouped},${frac} Mbps`;
 };
 
+/** Nama profil yang sudah mengkodekan lajunya sendiri (mis. "20Mbps"
+ *  untuk 20000 kbps) tidak perlu diulang sebagai "20Mbps · 20 Mbps".
+ *  Perbandingan mengabaikan spasi, titik ribuan, dan koma desimal. */
+const normSpeedText = (s: string) =>
+  s.toLowerCase().replace(/[\s.]/g, "").replace(",", ".");
+export const profileSpeedRedundant = (name: string, kbps: number | null | undefined) =>
+  !!kbps && normSpeedText(name) === normSpeedText(profileMbps(kbps));
+
+/** Label profil "nama · laju" satu sumber untuk dropdown dan daftar;
+ *  laju disembunyikan bila nama profil sudah menyebut laju yang sama. */
+export const profileLabel = (name: string, kbps: number | null | undefined) =>
+  kbps && !profileSpeedRedundant(name, kbps) ? `${name} · ${profileMbps(kbps)}` : name;
+
 /** Label putus per status ONU untuk penanda grafik (Detail ONU dan
  *  Graph Data memakai peta yang sama, bukan dua salinan): dying_gasp
  *  dan power_off sama-sama listrik pelanggan mati, label gabungannya

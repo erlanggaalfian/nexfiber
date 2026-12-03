@@ -196,7 +196,7 @@ export function Select(
      select native di settings dan filter; tidak ada ikon sendiri di
      sini supaya dua gaya chevron tidak hidup berdampingan lagi. */
   return (
-    <select className={`${selectCls} ${mono ? "font-mono-num" : ""}`} value={value} aria-label={label} id={id}
+    <select className={`${selectCls} ${mono && value ? "font-mono-num" : ""}`} value={value} aria-label={label} id={id}
             autoFocus={autoFocus && shouldAutoFocus()} onChange={(e) => onChange(e.target.value)}>
       {placeholder !== undefined && <option value="">{placeholder}</option>}
       {children}
@@ -300,7 +300,7 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
                 Selektor keturunan (bukan anak langsung): tombol `extra`
                 ModalShell dibungkus <span>, jadi [&>button] dulu melewatkannya
                 dan tombol itu tidak penuh lebar di HP. */}
-            <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-subtle bg-surface px-6 py-4 max-md:flex-col max-md:items-stretch max-md:[&button]:w-full">
+            <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-subtle bg-surface px-6 py-4 max-md:flex-col max-md:items-stretch max-md:[&_button]:w-full">
               {footer}
             </div>
           </form>
@@ -399,7 +399,7 @@ export function ModalShell({
               maka tombol diberi order mobile (order-1 utama, order-2 batal,
               order-3 extra destruktif). Desktop tidak berubah: extra tetap
               di kiri lewat mr-auto. */}
-          {extra && <span className="mr-auto max-md:order-3">{extra}</span>}
+          {extra && <span className="mr-auto max-md:order-3 max-md:w-full max-md:[&_button]:w-full">{extra}</span>}
           {/* Tanpa tombol aksi, tombol tutup yang jadi aksi utama. */}
           {!onSubmit && <Button size="md" variant="fiber" onClick={requestClose} className="max-md:order-2">{closeLabel}</Button>}
           {onSubmit && (

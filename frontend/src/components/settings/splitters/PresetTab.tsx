@@ -8,7 +8,7 @@ import { MagnifyingGlass } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { MobileCard, TableCard, filterInput } from "../../crud";
-import { profileMbps } from "../../data";
+import { profileMbps, profileSpeedRedundant } from "../../data";
 import { onuLabel, wanLabel } from "../../onu/detail/shared";
 import { PageFooter, Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
@@ -55,7 +55,7 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
   const profileText = (name: string | null, direction: "download" | "upload") => {
     if (!name) return "—";
     const hit = (profiles.data ?? []).find((p) => p.direction === direction && p.name === name);
-    return hit ? <>{name} <span className="text-muted">· {profileMbps(hit.speed_kbps)}</span></> : name;
+    return hit && !profileSpeedRedundant(name, hit.speed_kbps) ? <>{name} <span className="text-muted">· {profileMbps(hit.speed_kbps)}</span></> : name;
   };
   return (
     <>

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
 import type { OnuConfigOptions } from "../../../lib/onuActions";
-import { profileMbps } from "../../data";
+import { profileLabel } from "../../data";
 import { ModalShell, Row, Select, field } from "./ModalShell";
 
 type Common = {
@@ -107,7 +107,7 @@ export function SpeedProfileModal(
                 placeholder={current.download === null ? "Pilih profil…" : "Jangan ubah"}
                 label="Profil download">
           {fallback(dn, currentName?.download)}
-          {byDir("download").map((p) => <option key={p.id} value={p.id}>{p.name}{p.speed_kbps ? ` · ${profileMbps(p.speed_kbps)}` : ""}</option>)}
+          {byDir("download").map((p) => <option key={p.id} value={p.id}>{profileLabel(p.name, p.speed_kbps)}</option>)}
         </Select>
       </Row>
       <Row label="Profil upload" error={
@@ -118,7 +118,7 @@ export function SpeedProfileModal(
                 placeholder={current.upload === null ? "Pilih profil…" : "Jangan ubah"}
                 label="Profil upload">
           {fallback(up, currentName?.upload)}
-          {byDir("upload").map((p) => <option key={p.id} value={p.id}>{p.name}{p.speed_kbps ? ` · ${profileMbps(p.speed_kbps)}` : ""}</option>)}
+          {byDir("upload").map((p) => <option key={p.id} value={p.id}>{profileLabel(p.name, p.speed_kbps)}</option>)}
         </Select>
       </Row>
     </ModalShell>

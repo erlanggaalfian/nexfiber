@@ -221,9 +221,9 @@ check("penanda TR-069 tidak jadi tombol aktif (prasyarat ACS internal belum ada)
   assert.ok(!page.includes("tr069_profile"));
 });
 
-check("password PPPoE tampil (dari backend, manager saja) dan TR-069 bertanda segera rilis", () => {
+check("password PPPoE tampil (dari backend, manager saja) dan TR-069 bertanda Segera", () => {
   assert.ok(page.includes("d.pppoe_password"));
-  assert.ok(page.includes("Segera rilis"));
+  assert.ok(page.includes("· Segera"));
 });
 
 check("aksi merusak tetap minta ketik serial + manager-only", () => {

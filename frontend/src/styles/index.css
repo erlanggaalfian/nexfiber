@@ -450,6 +450,42 @@
     color: var(--text-faint);
     opacity: 1; /* placeholder tema gelap terbaca penuh, bukan pudar bawaan browser */
   }
+  /* Kotak centang digambar sendiri dari token: kotak bawaan browser di
+     mode gelap tampil abu terisi sehingga keadaan belum tercentang
+     terbaca seperti terisi sebagian. Kini belum tercentang = kotak
+     kosong berbingkai, tercentang = cobalt bercentang putih, sebagian
+     (pilih semua) = cobalt bergaris putih, sama di terang dan gelap. */
+  input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 1rem;
+    height: 1rem;
+    border: 1.5px solid var(--border-strong);
+    border-radius: 4px;
+    background-color: var(--bg-surface);
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 78%;
+    cursor: pointer;
+  }
+  input[type="checkbox"]:checked {
+    background-color: var(--brand-primary);
+    border-color: var(--brand-primary);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+  input[type="checkbox"]:indeterminate {
+    background-color: var(--brand-primary);
+    border-color: var(--brand-primary);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8h9' stroke='white' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E");
+  }
+  input[type="checkbox"]:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 2px;
+  }
+  input[type="checkbox"]:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
   input:not([type="checkbox"]):not([type="radio"]):focus, select:focus, textarea:focus {
     border-color: var(--brand-primary);
     box-shadow: 0 0 0 3px var(--brand-soft);
