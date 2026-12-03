@@ -1,7 +1,7 @@
 import { WaveSine } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
-import { Navigate, useNavigate, useSearchParams } from "react-router";
+import { Navigate, useNavigate } from "react-router";
 import { Button } from "../components/ui/button";
 import { ThemeToggle } from "../components/Layout";
 import { input } from "../components/crud";
@@ -106,27 +106,7 @@ export function mapLoginError(message: string): string {
   return message;
 }
 
-/** Tujuan sesudah masuk: hanya path internal absolut yang aman, bukan
- *  //evil.com (redirect protokol-relatif), bukan /\\evil.com, dan bukan
- *  /login atau /setup (akan meloop kembali ke halaman auth). Dipakai
- *  submit dan pengalihan pengguna yang sesinya masih berlaku. */
-export function safeNextPath(next: string | null): string {
-  const safe =
-    next !== null &&
-    next.startsWith("/") &&
-    !next.startsWith("//") &&
-    !next.startsWith("/\\") &&
-    next !== "/login" &&
-    next !== "/setup" &&
-    !next.startsWith("/login?") &&
-    !next.startsWith("/login#") &&
-    !next.startsWith("/setup?") &&
-    !next.startsWith("/setup#");
-  return safe ? next : "/";
-}
-
 export function Login() {
-  const [params] = useSearchParams();
   const navigate = useNavigate();
   const setup = useSetupNeeded();
   const [error, setError] = useState("");
@@ -144,7 +124,9 @@ export function Login() {
     setError("");
     try {
       await login(String(f.get("username")), password);
-      navigate(safeNextPath(params.get("next")), { replace: true });
+      // Selalu mendarat di Dashboard sesudah masuk (keputusan pemilik
+      // 2026-12-03), bukan kembali ke halaman terakhir sebelum sesi habis.
+      navigate("/", { replace: true });
     } catch (err) {
       setToken(null);
       setError(err instanceof Error ? mapLoginError(err.message) : "Login gagal");
@@ -158,7 +140,7 @@ export function Login() {
   if (setup.data?.needed) return <Navigate to="/setup" replace />;
   // Sesi masih berlaku: jangan tampilkan formulir masuk lagi. Token mati
   // dibersihkan api() saat query me menjawab 401, jadi tidak meloop.
-  if (getToken()) return <Navigate to={safeNextPath(params.get("next"))} replace />;
+  if (getToken()) return <Navigate to="/" replace />;
   return (
     <AuthCard onSubmit={submit}>
       <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">Masuk</h1>

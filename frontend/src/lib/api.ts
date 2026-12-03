@@ -59,12 +59,11 @@ function detailText(detail: unknown): string {
   return "";
 }
 
-/** Arahkan ke login tanpa membuang halaman asal, kecuali bila sudah di /login
- *  (menghindari loop next=/login). */
+/** Arahkan ke login. Sesudah masuk pengguna selalu mendarat di Dashboard
+ *  (keputusan pemilik 2026-12-03), jadi halaman asal tidak dibawa. */
 function redirectToLogin() {
   setToken(null);
-  const here = location.pathname + location.search;
-  location.assign(here === "/login" ? "/login" : `/login?next=${encodeURIComponent(here)}`);
+  if (location.pathname !== "/login") location.assign("/login");
 }
 
 /** Baca body error sekali: JSON bila bisa diparse, sonst teks terpotong 200 karakter.

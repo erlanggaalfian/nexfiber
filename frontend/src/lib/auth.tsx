@@ -1,7 +1,7 @@
 import { WaveSine } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useId, useState, type FormEvent, type ReactNode } from "react";
-import { Navigate, useLocation } from "react-router";
+import { Navigate } from "react-router";
 import { PageTitle } from "../components/data";
 import { PasswordInput } from "../components/onu/modals/ModalShell";
 import { Button } from "../components/ui/button";
@@ -159,7 +159,6 @@ export function ChangePasswordPage() {
 }
 
 export function RequireAuth({ children }: { children: ReactNode }) {
-  const loc = useLocation();
   const qc = useQueryClient();
   const token = getToken();
   // staleTime terbatas 60 detik (bukan Infinity): perubahan role/status user
@@ -167,7 +166,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   // di cache sampai refresh penuh. Dipilih staleTime, bukan invalidate ["me"]
   // di SSE, supaya tidak ada refetch tiap job selesai.
   const q = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/api/auth/me"), enabled: !!token, staleTime: 60_000 });
-  if (!token) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
+  if (!token) return <Navigate to="/login" replace />;
   if (q.isPending) return (
     <main className="flex min-h-dvh items-center justify-center p-4" aria-busy>
       <p className="text-muted">Memuat sesi…</p>

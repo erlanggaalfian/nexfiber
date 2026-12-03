@@ -6,6 +6,13 @@ Kalau Copilot/sub-agent nemu konflik dengan `PRD-FINAL.md`/`DESIGN.md`,
 di-sync ulang ke semua poin ini). Jangan tanya ulang ke user untuk hal yang
 sudah tercatat di sini.
 
+## Login selalu ke Dashboard (keputusan pemilik 2026-12-03)
+- Sesudah login berhasil pengguna SELALU mendarat di Dashboard (`/`), tidak
+  kembali ke halaman terakhir sebelum sesi habis. Parameter `next` pada
+  `/login` tidak dipakai lagi: RequireAuth dan penanganan 401 mengarahkan ke
+  `/login` polos, dan Login menavigasi ke `/`. Jangan kembalikan perilaku
+  return-to-page tanpa perintah pemilik.
+
 ## Role & data model
 - Role ENUM Postgres 3 nilai di `users.role`: `superadmin`, `admin`, `user`.
   Bukan "role sebagai data"/tabel terpisah — nambah role baru = migrasi Alembic.
