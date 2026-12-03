@@ -2,7 +2,7 @@
 
 from sqlalchemy import String, case, cast, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, load_only
 
 from app.core.like import like_contains
 from app.core.rbac import Scope, scoped
@@ -39,6 +39,16 @@ async def list_rows(db: AsyncSession, scope: Scope, search: str | None = None):
                func.count(Onu.id),
                func.count(Onu.id).filter(Onu.status == "online"),
                func.count(Onu.id).filter(Onu.status == "los"))
+        # Hanya kolom yang dibaca OltRow (OltOut + cpu/ram/suhu):
+        # entitas penuh ikut menarik bytes kredensial terenkripsi dan
+        # JSONB cards/uplink/settings per OLT pada tiap muat Dashboard
+        # dan OLT Management, padahal tidak satu pun dibaca barisnya.
+        .options(load_only(
+            Olt.name, Olt.host, Olt.vendor, Olt.model, Olt.firmware_version,
+            Olt.cli_protocol, Olt.cli_port, Olt.cli_username, Olt.snmp_port,
+            Olt.pon_port_count, Olt.max_onu_per_port, Olt.location,
+            Olt.status, Olt.last_sync_at, Olt.last_error, Olt.is_active,
+            Olt.owner_id, Olt.cpu_pct, Olt.ram_pct, Olt.temperature_c))
         .join(owner, Olt.owner_id == owner.id)
         .outerjoin(Onu, (Onu.olt_id == Olt.id) & Onu.deleted_at.is_(None))
         .where(Olt.deleted_at.is_(None))

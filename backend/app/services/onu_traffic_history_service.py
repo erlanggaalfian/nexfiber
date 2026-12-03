@@ -18,6 +18,7 @@ Aturan:
 
 import logging
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Literal
 
 logger = logging.getLogger(__name__)
@@ -131,18 +132,23 @@ async def _walk_table(snmp: SnmpTransport, base_oid: str) -> dict[tuple[int, int
     return out
 
 
-async def _previous(db: AsyncSession, onu_ids: list[int]) -> dict[int, OnuTrafficHistory]:
+async def _previous(db: AsyncSession, onu_ids: list[int]) -> dict[int, object]:
     """Sampel terakhir per ONU. DISTINCT ON = satu baris terbaru per onu_id dalam satu
-    query (index (onu_id, sampled_at) dipakai), bukan N query."""
+    query (index (onu_id, sampled_at) dipakai), bukan N query.
+
+    Hanya kolom yang dibaca perhitungan delta: entitas penuh ikut
+    menarik id per ONU tanpa dibaca. Baris hasil mendukung akses
+    atribut per nama kolom seperti entitasnya."""
     if not onu_ids:
         return {}
     stmt = (
-        select(OnuTrafficHistory)
+        select(OnuTrafficHistory.onu_id, OnuTrafficHistory.sampled_at,
+               OnuTrafficHistory.in_octets, OnuTrafficHistory.out_octets)
         .where(OnuTrafficHistory.onu_id.in_(onu_ids))
         .order_by(OnuTrafficHistory.onu_id, OnuTrafficHistory.sampled_at.desc())
         .distinct(OnuTrafficHistory.onu_id)
     )
-    return {row.onu_id: row for row in (await db.execute(stmt)).scalars()}
+    return {row.onu_id: row for row in await db.execute(stmt)}
 
 
 async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
@@ -152,10 +158,15 @@ async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
     upload = await _walk_table(snmp, OID_OLT_RX_OCTETS)   # OLT terima <- ONU = upload
     download = await _walk_table(snmp, OID_OLT_TX_OCTETS)  # OLT kirim -> ONU = download
 
+    # Hanya id/onu_index/serial yang dibaca siklus ini: entitas Onu
+    # penuh ikut menarik bytes kredensial terenkripsi dan JSONB
+    # port_configs/service_vlans per ONU pada tiap siklus sampler.
     onus = {
-        (slot, port, onu.onu_index): onu
-        for slot, port, onu in await db.execute(
-            select(PonPort.slot, PonPort.port, Onu)
+        (slot, port, onu_index): SimpleNamespace(
+            id=onu_id, onu_index=onu_index, serial_number=serial)
+        for slot, port, onu_id, onu_index, serial in await db.execute(
+            select(PonPort.slot, PonPort.port, Onu.id, Onu.onu_index,
+                   Onu.serial_number)
             .join(Onu, Onu.pon_port_id == PonPort.id)
             .where(Onu.olt_id == olt.id, Onu.deleted_at.is_(None))
         )

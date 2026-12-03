@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import and_, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.core.like import like_contains
 from app.core.rbac import Scope, scoped
@@ -124,6 +125,15 @@ def _apply_filters(stmt, *, q, olt_id, user_id, actions, category, since, until,
 def _base():
     return (
         select(ActivityLog, User.username, Olt.name, Onu.serial_number)
+        # Hanya kolom yang dibaca _row (LogRow): entitas penuh ikut
+        # menarik JSONB before/after (potret perubahan, bisa besar)
+        # serta ip_address/user_agent per baris pada tiap halaman Logs
+        # dan aktivitas terbaru Dashboard, tanpa satu pun dibaca.
+        .options(load_only(
+            ActivityLog.created_at, ActivityLog.action, ActivityLog.olt_id,
+            ActivityLog.onu_id, ActivityLog.entity_type,
+            ActivityLog.entity_id, ActivityLog.success,
+            ActivityLog.raw_command, ActivityLog.raw_output))
         .outerjoin(User, User.id == ActivityLog.user_id)
         .outerjoin(Olt, Olt.id == ActivityLog.olt_id)
         .outerjoin(Onu, Onu.id == ActivityLog.onu_id)

@@ -463,7 +463,13 @@ async def signal_history(db: AsyncSession, serial: str, range_: str, user: User)
     since = datetime.now(UTC) - SIGNAL_RANGES[range_]
     bucket = SIGNAL_BUCKETS[range_]
     if bucket is None:
-        return await onu_repo.signal_history(db, onu_id, since)
+        rows = await onu_repo.signal_history(db, onu_id, since)
+        return [SignalPoint(sampled_at=r.sampled_at,
+                            rx_power_dbm=r.rx_power_dbm,
+                            tx_power_dbm=r.tx_power_dbm,
+                            olt_rx_power_dbm=r.olt_rx_power_dbm,
+                            status=r.status, source=r.source)
+                for r in rows]
     # Rentang berbucket (48h/7d/30d) diagregasi date_bin di SQL dengan
     # semantik yang sama seperti aggregate_signal_points; fungsi Python
     # itu tetap ada sebagai rujukan semantik dan dipakai tes kesetaraan.

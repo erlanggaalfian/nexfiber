@@ -272,7 +272,12 @@ class OnuTrafficHistory(Base):
 
     __tablename__ = "onu_traffic_history"
     __table_args__ = (
-        Index("ix_onu_traffic_onu_sampled", "onu_id", "sampled_at"),
+        # INCLUDE bps: histori per-ONU (mentah 24h dan bucket) hanya
+        # membaca sampled_at + bps; tanpa INCLUDE baris satu ONU yang
+        # tersebar satu per blok memaksa kunjungan heap acak per baris
+        # (terukur 509 ms untuk 30 hari, audit E putaran ketujuh).
+        Index("ix_onu_traffic_onu_sampled_v2", "onu_id", "sampled_at",
+              postgresql_include=["in_bps", "out_bps"]),
         # Agregat Graph Data tanpa filter ONU dan purge retensi memfilter
         # sampled_at saja; indeks (onu_id, sampled_at) tidak bisa seek
         # untuk itu. INCLUDE membuat agregat rata-rata bps index-only.
@@ -331,11 +336,19 @@ class OnuSignalHistory(Base):
 
     __tablename__ = "onu_signal_history"
     __table_args__ = (
-        Index("ix_onu_signal_onu_sampled", "onu_id", "sampled_at"),
+        # INCLUDE seluruh kolom yang dibaca agregasi per-ONU (bucket
+        # membaca rx/tx/olt_rx/status/source + count()): index-only,
+        # bukan kunjungan heap acak per baris (terukur 404 ms untuk
+        # 30 hari sebelum INCLUDE, audit E putaran ketujuh).
+        Index("ix_onu_signal_onu_sampled_v2", "onu_id", "sampled_at",
+              postgresql_include=["rx_power_dbm", "tx_power_dbm",
+                                  "olt_rx_power_dbm", "status", "source"]),
         # Sama seperti histori trafik: agregat sinyal per rentang waktu
-        # dan purge retensi memfilter sampled_at saja.
-        Index("ix_onu_signal_sampled_onu", "sampled_at", "onu_id",
-              postgresql_include=["rx_power_dbm", "olt_rx_power_dbm"]),
+        # dan purge retensi memfilter sampled_at saja. source ikut
+        # di-INCLUDE karena ekspresi nilai seri armada mengecualikan
+        # salinan status_change lewat kolom itu.
+        Index("ix_onu_signal_sampled_onu_v2", "sampled_at", "onu_id",
+              postgresql_include=["rx_power_dbm", "olt_rx_power_dbm", "source"]),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

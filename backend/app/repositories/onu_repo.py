@@ -541,7 +541,11 @@ async def signal_history_bucketed(db: AsyncSession, onu_id: int, since: datetime
                func.avg(OnuSignalHistory.tx_power_dbm),
                func.avg(_valid(OnuSignalHistory.olt_rx_power_dbm)),
                func.max(_SIGNAL_RANK_CASE),
-               func.count(OnuSignalHistory.id))
+               # count() bukan count(id): id PK non-null, hasil sama,
+               # tetapi count(id) memaksa kunjungan heap per baris
+               # (indeks INCLUDE tidak memuat id), count() dijawab
+               # index-only (pola sama dengan search di atas).
+               func.count())
         .where(OnuSignalHistory.onu_id == onu_id,
                OnuSignalHistory.sampled_at >= since)
         .group_by(bucket_expr)
@@ -559,16 +563,30 @@ async def signal_history_bucketed(db: AsyncSession, onu_id: int, since: datetime
 
 
 async def signal_history(db: AsyncSession, onu_id: int, since: datetime) -> list:
+    # Hanya kolom yang dibaca SignalPoint dan aggregate_signal_points:
+    # entitas penuh ikut menarik id/onu_id per sampel tanpa dibaca, dan
+    # kolom-kolom ini persis isi INCLUDE indeks per-ONU sehingga
+    # rentang mentah 24h dijawab index-only. Baris hasil mendukung
+    # akses atribut per nama kolom seperti entitasnya.
     stmt = (
-        select(OnuSignalHistory)
+        select(OnuSignalHistory.sampled_at, OnuSignalHistory.rx_power_dbm,
+               OnuSignalHistory.tx_power_dbm, OnuSignalHistory.olt_rx_power_dbm,
+               OnuSignalHistory.status, OnuSignalHistory.source)
         .where(OnuSignalHistory.onu_id == onu_id, OnuSignalHistory.sampled_at >= since)
         .order_by(OnuSignalHistory.sampled_at, OnuSignalHistory.id)
     )
-    return list((await db.execute(stmt)).scalars().all())
+    return list(await db.execute(stmt))
 
 async def logs(db: AsyncSession, onu_id: int, limit: int) -> list:
     stmt = (
         select(ActivityLog, User.username)
+        # Hanya kolom OnuLog: JSONB before/after dan ip/user_agent
+        # tidak dibaca baris log per-ONU (alasan sama dengan _base
+        # activity_log_repo).
+        .options(load_only(
+            ActivityLog.created_at, ActivityLog.action, ActivityLog.success,
+            ActivityLog.job_id, ActivityLog.raw_command,
+            ActivityLog.raw_output))
         .outerjoin(User, User.id == ActivityLog.user_id)
         .where(ActivityLog.onu_id == onu_id)
         .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())
