@@ -763,9 +763,11 @@ async def test_s10_signal_history_sql_matches_python_reference():
             sql_points = await onu_service.signal_history(db, ids.serial, "7d", admin)
             rows = await onu_repo.signal_history(
                 db, ids.onu_id, datetime.now(UTC) - timedelta(days=7))
+            # Lebar bucket mengikuti SIGNAL_BUCKETS produksi (7d kini
+            # 2 jam sejak 603759f), bukan angka tetap di tes.
             py_points = onu_service.aggregate_signal_points(
-                rows, timedelta(minutes=30))
-            # Rentang 48h (baseline 5713c48) tetap berbucket 15 menit.
+                rows, onu_service.SIGNAL_BUCKETS["7d"])
+            # Rentang 48h tetap berbucket (30 menit sejak 603759f).
             points_48 = await onu_service.signal_history(db, ids.serial, "48h", admin)
         assert len(sql_points) == len(py_points)
         for a, b in zip(sql_points, py_points):
