@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.core.db import SessionLocal, olt_cli_lock
 from app.core.exceptions import (
+    AppError,
     CommandRejectedError,
     DriverError,
     ForbiddenError,
@@ -287,7 +288,17 @@ async def _fail(db, job_id: int, exc: Exception) -> None:
         if olt is not None:
             olt.status = "unreachable"
             olt.last_error = str(exc)[:500]
-    await job_repo.mark_failed(db, job, str(exc) or type(exc).__name__, type(exc).__name__[:50])
+    # error_message tampil ke semua user dalam cakupan lewat JobOut: galat
+    # domain (AppError) pesannya memang untuk operator, tetapi bug
+    # pemrograman bisa memuat detail internal pada str(exc). Detail lengkap
+    # cukup di log server; yang disimpan pesan generik + nama tipe.
+    if isinstance(exc, AppError):
+        message = str(exc) or type(exc).__name__
+    else:
+        log.exception("job %s (%s) gagal karena galat tak terduga",
+                      job_id, job.job_type)
+        message = "Kesalahan internal saat menjalankan job"
+    await job_repo.mark_failed(db, job, message, type(exc).__name__[:50])
 
 async def release_stale() -> None:
     async with SessionLocal() as db:

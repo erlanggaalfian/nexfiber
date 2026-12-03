@@ -4,6 +4,7 @@ of them (PRD X.4).
 """
 
 import csv
+import re
 import io
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -627,6 +628,21 @@ CSV_COLUMNS = [
     ("last_down_reason", "Alasan Down"),
 ]
 
+_CSV_NUMBER = re.compile(r"^[+-]?\d+([.,]\d+)?$")
+
+
+def _csv_safe(cell: str) -> str:
+    """Netralkan injeksi formula spreadsheet: sel yang diawali =, +, -, @
+    (atau tab/CR sebelum karakter itu) dijalankan sebagai formula oleh
+    Excel/Sheets. Nama pelanggan dan alamat adalah teks bebas operator,
+    jadi sel semacam itu diberi awalan apostrof supaya tampil sebagai teks.
+    Angka polos (mis. Rx -22,8) bukan formula dan tidak diubah."""
+    stripped = cell.lstrip("\t\r")
+    if stripped[:1] in ("=", "+", "-", "@") and not _CSV_NUMBER.match(stripped):
+        return "'" + cell
+    return cell
+
+
 def csv_rows(rows: list[OnuRow]) -> Iterator[list[str]]:
     """Baris CSV export (header dulu). Kolom 'Sinyal' pakai rx_bucket() — satu definisi
     bucket untuk seluruh aplikasi (DECISIONS.md), jangan bandingkan dBm di sini.
@@ -638,7 +654,8 @@ def csv_rows(rows: list[OnuRow]) -> Iterator[list[str]]:
             "pon": f"{row.slot}/{row.port}",
             "signal": rx_bucket(row.rx_power_dbm),
         }
-        yield ["" if values[key] is None else str(values[key]) for key, _ in CSV_COLUMNS]
+        yield [_csv_safe("" if values[key] is None else str(values[key]))
+               for key, _ in CSV_COLUMNS]
 
 def csv_bytes(rows: list[OnuRow]) -> bytes:
     """UTF-8 BOM supaya Excel di Windows tidak merusak karakter non-ASCII."""

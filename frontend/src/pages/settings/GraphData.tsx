@@ -486,12 +486,13 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
             aria-label={`Retensi ${meta.title}`}
             className={input}
             value={retention[kind]}
-            disabled={saveRetention.isPending}
+            disabled={saveRetention.isPending || !isSuperadmin}
             onChange={(e) => changeRetention(Number(e.target.value))}
           >
             {DAYS.map((days) => <option key={days} value={days}>{days === 0 ? "Nonaktif" : `${days} hari`}</option>)}
           </select>
         </Field>
+        {!isSuperadmin && <p className="mt-2 text-xs text-muted">Retensi berlaku global untuk semua OLT; hanya Superadmin yang bisa mengubahnya.</p>}
         {saveRetention.isSuccess && <p aria-live="polite" className="mt-2 text-xs text-up">Tersimpan</p>}
         {saveRetention.error && <p role="alert" className="mt-2 text-xs text-down">{saveRetention.error.message}</p>}
       </div>

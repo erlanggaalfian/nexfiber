@@ -13,9 +13,9 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import CommandRejectedError, ConflictError, NotFoundError
+from app.core.exceptions import CommandRejectedError, ConflictError, ForbiddenError, NotFoundError
 from app.core.profile_name import clean_profile_name
-from app.core.rbac import scope_olt_ids
+from app.core.rbac import SUPERADMIN, scope_olt_ids
 from app.drivers.base import OltDriver
 from app.models.job import Job
 from app.models.olt import Olt
@@ -150,6 +150,15 @@ async def _duplicate_exists(db: AsyncSession, name: str, direction: str,
     return False
 
 
+def _require_global_write(olt_id: int | None, user: User) -> None:
+    """Profile global (olt_id NULL, berlaku semua OLT) hanya ditulis
+    Superadmin; Admin mengelola profile OLT miliknya (PRD 3.7). Tanpa ini
+    PATCH olt_id null mengubah profile OLT menjadi global dan Admin lain
+    bisa mengubah/menghapus profile global yang belum terpakai."""
+    if olt_id is None and user.role != SUPERADMIN:
+        raise ForbiddenError("Speed profile global hanya bisa diubah Superadmin")
+
+
 async def _get(db: AsyncSession, profile_id: int, user: User) -> SpeedProfile:
     profile = await db.get(SpeedProfile, profile_id)
     if profile is None:
@@ -161,6 +170,7 @@ async def _get(db: AsyncSession, profile_id: int, user: User) -> SpeedProfile:
 
 async def create_profile(db: AsyncSession, body: SpeedProfileCreate,
                          user: User) -> SpeedProfileRow:
+    _require_global_write(body.olt_id, user)
     await _check_refs(db, body.olt_id, body.vlan_db_id, user)
     # Nama dibersihkan SAAT SIMPAN (bukan hanya saat tampil), supaya cek duplikat
     # dan pencocokan preset/otorisasi memakai nilai yang sama dengan yang tampil.
@@ -195,6 +205,8 @@ async def update_profile(db: AsyncSession, profile_id: int, body: SpeedProfileUp
     # menunjuk VLAN OLT A harus tetap dicek terhadap OLT A, dan sebaliknya.
     merged_olt = values.get("olt_id", profile.olt_id)
     merged_vlan = values.get("vlan_db_id", profile.vlan_db_id)
+    _require_global_write(profile.olt_id, user)
+    _require_global_write(merged_olt, user)
     await _check_refs(db, merged_olt, merged_vlan, user)
     if "name" in values or "olt_id" in values:
         if await _duplicate_exists(db, values.get("name", profile.name),
@@ -288,6 +300,7 @@ async def list_one(db: AsyncSession, profile_id: int, user: User) -> SpeedProfil
 
 async def delete_profile(db: AsyncSession, profile_id: int, user: User) -> None:
     profile = await _get(db, profile_id, user)
+    _require_global_write(profile.olt_id, user)
     col = Onu.download_speed_profile_id if profile.direction == "download" \
         else Onu.upload_speed_profile_id
     in_use = await db.scalar(

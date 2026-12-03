@@ -17,7 +17,8 @@ from __future__ import annotations
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ForbiddenError, NotFoundError
+from app.core.db import olt_cli_lock
+from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.core.exceptions import ValidationAppError as ValidationError
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, owner_of, scope_olt_ids
@@ -489,7 +490,15 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     from app.drivers.factory import build_driver
 
     driver = build_driver(olt)
-    result = await driver.run_onu_commands(commands)
+    # Aksi langsung ini menulis konfigurasi perangkat, jadi wajib memegang
+    # kunci sesi tulis yang sama dengan job tulis worker (DECISIONS.md:
+    # tulis serial satu sesi config). Tanpa kunci, sesi config dari proses
+    # API bisa menyisip di tengah sesi config worker ke OLT yang sama.
+    async with olt_cli_lock(olt.id) as acquired:
+        if not acquired:
+            raise ConflictError(
+                "OLT sedang dipakai sesi tulis lain; coba lagi sesaat lagi")
+        result = await driver.run_onu_commands(commands)
     # Perintah "Update attached VLANs" SUKSES = daftar service-port ONU sekarang persis
     # `vlan_numbers` (build_attached_vlans menulis satu service-port per VLAN). Simpan
     # langsung supaya modal dibuka ulang sudah tercentang benar tanpa menunggu siklus

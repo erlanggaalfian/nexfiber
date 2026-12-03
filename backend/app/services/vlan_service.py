@@ -7,8 +7,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import CommandRejectedError, ConflictError, NotFoundError
-from app.core.rbac import scope_olt_ids
+from app.core.exceptions import CommandRejectedError, ConflictError, ForbiddenError, NotFoundError
+from app.core.rbac import SUPERADMIN, scope_olt_ids
 from app.drivers.base import OltDriver
 from app.drivers.types import DriverResult, debug_log
 from app.models.job import Job
@@ -40,6 +40,14 @@ async def _get_scoped(db: AsyncSession, vlan_db_id: int, user: User) -> Vlan:
     return vlan
 
 
+def _require_global_write(vlan: Vlan, user: User) -> None:
+    """VLAN global (olt_id NULL) berlaku untuk semua OLT: tulis hanya
+    Superadmin (PRD 3.7: Admin mengelola OLT miliknya). Baca tetap terbuka
+    untuk dropdown semua manager."""
+    if vlan.olt_id is None and user.role != SUPERADMIN:
+        raise ForbiddenError("VLAN global hanya bisa diubah Superadmin")
+
+
 async def _get_olt(db: AsyncSession, olt_id: int, user: User):
     olt = await olt_repo.get_active(db, olt_id, scope_olt_ids(user))
     if olt is None:
@@ -52,6 +60,8 @@ async def create_vlan(db: AsyncSession, body: VlanCreate, user: User) -> tuple[V
     if body.olt_id is not None:
         await _get_olt(db, body.olt_id, user)
         ensure_writes_allowed()
+    elif user.role != SUPERADMIN:
+        raise ForbiddenError("VLAN global hanya bisa dibuat Superadmin")
     vlan = Vlan(**body.model_dump())
     # VLAN OLT dibuat TIDAK AKTIF sampai push_create sukses di worker (yang
     # mengeset is_active=True). Sebelumnya default model True membuat baris
@@ -88,6 +98,7 @@ async def update_vlan(db: AsyncSession, vlan_db_id: int, body: VlanUpdate, user:
     ulang; UI wajib menyampaikan hal itu, bukan mengklaim perangkat ikut berubah.
     """
     vlan = await _get_scoped(db, vlan_db_id, user)
+    _require_global_write(vlan, user)
     values = body.model_dump(exclude_unset=True)
     # Keputusan (lihat laporan): perubahan `type` DITOLAK bila VLAN masih
     # dirujuk, bukan sekadar diperingatkan. Alasan: tipe menentukan perilaku
@@ -146,6 +157,7 @@ async def delete_vlan(db: AsyncSession, vlan_db_id: int, user: User) -> int | No
     """Global VLAN: hapus baris langsung. VLAN milik OLT: job hapus di device dulu,
     baris dihapus oleh worker setelah OLT menerima command."""
     vlan = await _get_scoped(db, vlan_db_id, user)
+    _require_global_write(vlan, user)
     await _ensure_unused(db, vlan)
     if vlan.olt_id is None:
         try:

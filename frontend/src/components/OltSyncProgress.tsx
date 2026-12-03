@@ -66,7 +66,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
     ? `Sinkron ${done}/${total}${running ? `: ${running.label}` : ""}`
     : s.state === "failed"
       ? `Sinkron gagal ${done}/${total}`
-      : `Sinkron penuh selesai ${total}/${total}`;
+      : `Sinkron penuh terakhir selesai ${total}/${total}`;
   const tone = s.state === "failed" ? "bg-down" : "bg-brand";
   const elapsed = formatElapsed(elapsedMs);
   const elapsedTitle = active ? "Waktu berjalan sejak sinkron dimulai" : "Durasi sinkron terakhir";

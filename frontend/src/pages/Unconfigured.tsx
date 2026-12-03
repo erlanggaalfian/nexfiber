@@ -1,6 +1,6 @@
 /** Unconfigured — PRD 3.4.3, wireframe DESIGN 12.3. Daftar ONU belum terdaftar hasil job
- *  `sync_unconfigured` (jalan tiap 1 menit di worker); tombol Scan ulang memaksa satu
- *  scan lebih awal: OLT terpilih, atau semua OLT bila filter "Semua OLT" (satu job
+ *  `sync_unconfigured` (jalan tiap 1 menit di worker); tombol Pindai ulang memaksa satu
+ *  pindai lebih awal: OLT terpilih, atau semua OLT bila filter "Semua OLT" (satu job
  *  per OLT, karena endpoint rescan menerima satu olt_id per panggilan).
  *
  *  ponytail: kolom "Rx saat terdeteksi" tidak ditampilkan — tabel unconfigured_onus memang
@@ -136,15 +136,15 @@ export function Unconfigured() {
       const ids = settled.flatMap((s) => (s.status === "fulfilled" ? [s.value.job_id] : []));
       if (ids.length === 0) {
         const first = settled.find((s) => s.status === "rejected") as PromiseRejectedResult | undefined;
-        throw first?.reason instanceof Error ? first.reason : new Error("Scan ulang gagal.");
+        throw first?.reason instanceof Error ? first.reason : new Error("Pindai ulang gagal.");
       }
       return ids;
     },
     onSuccess: (ids) => {
       setNote({
         text: ids.length === 1
-          ? `Scan ulang berjalan sebagai job #${ids[0]}.`
-          : `Scan ulang berjalan sebagai job #${ids.join(", #")}.`,
+          ? `Pindai ulang berjalan sebagai job #${ids[0]}.`
+          : `Pindai ulang berjalan sebagai job #${ids.join(", #")}.`,
         warn: false,
       });
       qc.invalidateQueries({ queryKey: ["pending"] });
@@ -166,13 +166,13 @@ export function Unconfigured() {
     navigate(`/unconfigured/authorize/${oltId}/${serial}`);
   }, [navigate]);
 
-  /* Satu tombol Scan ulang dipakai di dua tempat (judul + emptyAction):
+  /* Satu tombol Pindai ulang dipakai di dua tempat (judul + emptyAction):
    * tombol judul disembunyikan saat empty state tampil supaya tombol yang
    * sama tidak muncul dua kali. Tombol selalu aktif, tidak lagi mati saat
    * filter "Semua OLT" (oltId awal ""). */
   const scanButton = (
     <Button className="max-md:order-3 max-md:basis-full" onClick={() => rescan.mutate()} disabled={rescan.isPending}>
-      {rescan.isPending ? "Meminta scan…" : "Scan ulang"}
+      {rescan.isPending ? "Meminta pindai…" : "Pindai ulang"}
     </Button>
   );
   const isEmpty = pending.isSuccess && (pending.data ?? []).length === 0;
@@ -180,14 +180,14 @@ export function Unconfigured() {
   return (
     <>
       {/* Mobile: dua baris penuh lebar yang disengaja (pola Configured) —
-          jumlah ONU kiri + waktu scan terakhir kanan sebaris, tombol Scan
+          jumlah ONU kiri + waktu scan terakhir kanan sebaris, tombol Pindai
           selebar baris di bawahnya. Desktop tetap sebaris. */}
       <PageTitle title="Unconfigured" icon={<PlusCircle size={16} />} actionsClassName="max-md:basis-full">
         <div className="flex w-full flex-wrap items-center gap-2">
           <span className="shrink-0 text-muted">{nf.format((pending.data ?? []).length)} ONU</span>
-          {/* Waktu scan hanya diketahui dari baris antrean; antrean kosong
-              tidak berarti belum pernah scan, jadi jangan tampilkan strip. */}
-          <span className="ml-auto whitespace-nowrap text-muted">{lastSeen ? `Scan terakhir ${fmtDateTime(lastSeen)}` : "Antrean kosong"}</span>
+          {/* Waktu pindai hanya diketahui dari baris antrean; antrean kosong
+              tidak berarti belum pernah dipindai, jadi jangan tampilkan strip. */}
+          <span className="ml-auto whitespace-nowrap text-muted">{lastSeen ? `Pindai terakhir ${fmtDateTime(lastSeen)}` : "Antrean kosong"}</span>
           {!isEmpty && scanButton}
         </div>
       </PageTitle>
@@ -217,7 +217,7 @@ export function Unconfigured() {
       <TableCard
         query={listQuery}
         loadingText="Memuat ONU belum terdaftar…"
-        /* Waktu scan dan keadaan antrean sudah tampil di kepala halaman,
+        /* Waktu pindai dan keadaan antrean sudah tampil di kepala halaman,
            jadi teks kosong tidak mengulanginya. */
         empty={needle !== "" ? `Tidak ada ONU cocok dengan “${q.trim()}”.`
           : "Tidak ada ONU baru terdeteksi."}

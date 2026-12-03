@@ -12,6 +12,7 @@ from app.core.exceptions import (
     AppError,
     CommandRejectedError,
     ConflictError,
+    ForbiddenError,
     NotFoundError,
     NotSupportedError,
     ValidationAppError,
@@ -119,7 +120,7 @@ async def _owner_id(db: AsyncSession, owner_id: int | None, user: User) -> int:
     if owner_id is None:
         return user.id
     if user.role != SUPERADMIN:
-        raise ValidationAppError("Hanya Superadmin bisa menentukan owner_id OLT")
+        raise ForbiddenError("Hanya Superadmin bisa menentukan owner_id OLT")
     return (await _manager(db, owner_id)).id
 
 async def _set_access(db: AsyncSession, olt: Olt, user_ids: list[int], user: User) -> list[int]:
@@ -129,7 +130,7 @@ async def _set_access(db: AsyncSession, olt: Olt, user_ids: list[int], user: Use
     aturan “Pindah pemilik OLT: Superadmin”); Admin tidak bisa memperluas akses sendiri.
     """
     if user.role != SUPERADMIN:
-        raise ValidationAppError("Hanya Superadmin bisa mengatur akses bersama OLT")
+        raise ForbiddenError("Hanya Superadmin bisa mengatur akses bersama OLT")
     wanted = [uid for uid in dict.fromkeys(user_ids) if uid != olt.owner_id]
     for uid in wanted:
         await _manager(db, uid)
@@ -144,7 +145,7 @@ async def set_user_access(db: AsyncSession, user_id: int, olt_ids: list[int],
     Admin/Superadmin aktif, dan OLT yang sudah dimiliki sendiri tidak perlu baris akses.
     """
     if actor.role != SUPERADMIN:
-        raise ValidationAppError("Hanya Superadmin bisa mengatur akses bersama OLT")
+        raise ForbiddenError("Hanya Superadmin bisa mengatur akses bersama OLT")
     target = await _manager(db, user_id)
     wanted = []
     for olt_id in dict.fromkeys(olt_ids):
@@ -200,7 +201,14 @@ async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User)
     was_active = olt.is_active
     values = body.model_dump(exclude_unset=True)
     if "owner_id" in values:
-        values["owner_id"] = await _owner_id(db, values["owner_id"], user)
+        if values["owner_id"] is None:
+            # PATCH owner_id null = tidak mengubah pemilik. _owner_id
+            # memetakan None ke pemanggil (semantik create); memakai itu di
+            # sini membuat Admin berakses-bersama merebut kepemilikan OLT
+            # Admin lain hanya dengan mengirim {"owner_id": null}.
+            del values["owner_id"]
+        else:
+            values["owner_id"] = await _owner_id(db, values["owner_id"], user)
     access = values.pop("access_user_ids", None)
     # Empty secret = field left blank in the form = keep the stored credential (PRD 3.4.8).
     values = {k: v for k, v in values.items() if not (k in SECRET_FIELDS and not v)}

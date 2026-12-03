@@ -17,6 +17,16 @@ DEFAULT_ONU_MODE = "routing"
 DEFAULT_WAN_MODE = "webpage"
 
 
+def _no_control_chars(value):
+    """Tolak karakter kontrol/baris baru pada teks yang bisa masuk perintah
+    CLI OLT (nama, deskripsi, nomor seri, profil): string JSON dapat memuat
+    newline, dan satu nilai ber-newline adalah perintah config tambahan di
+    perangkat. Spasi biasa tetap boleh."""
+    if isinstance(value, str) and any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError("tidak boleh memuat karakter kontrol atau baris baru")
+    return value
+
+
 class OnuRow(BaseModel):
     id: int
     serial_number: str
@@ -199,6 +209,14 @@ class AuthorizeBody(BaseModel):
     longitude: float | None = Field(None, ge=-180, le=180)
     onu_index: int | None = Field(None, ge=1, description="Empty = smallest free ID on the OLT")
 
+    @field_validator("serial_number", "customer_name", "name", "description",
+                     "onu_type", "line_profile_id", "srv_profile_id",
+                     "pppoe_username", mode="after")
+    @classmethod
+    def _cli_safe_text(cls, v):
+        return _no_control_chars(v)
+
+
 class StateBody(BaseModel):
     enabled: bool
 
@@ -222,6 +240,12 @@ class OnuInfoBody(BaseModel):
     splitter_port: int | None = Field(None, ge=1)
     latitude: float | None = Field(None, ge=-90, le=90)
     longitude: float | None = Field(None, ge=-180, le=180)
+
+    @field_validator("customer_name", "name", "description", mode="after")
+    @classmethod
+    def _cli_safe_text(cls, v):
+        return _no_control_chars(v)
+
 
 class SpeedProfileBody(BaseModel):
     """Body endpoint "Ubah speed" (PATCH .../speed-profile) — boleh ganti satu arah saja,

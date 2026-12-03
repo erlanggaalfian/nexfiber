@@ -177,6 +177,18 @@ def validate_wpa_key(key: str) -> str:
     return key
 
 
+def validate_cli_text(value: str, label: str = "Teks") -> str:
+    """Teks bebas yang masuk perintah config (name/description ONU, deskripsi
+    VLAN): spasi boleh (nama pelanggan memang ber-spasi), tetapi karakter
+    kontrol dan baris baru ditolak — string JSON bisa memuat newline, dan
+    satu perintah yang mengandung newline adalah dua perintah di CLI
+    perangkat (injeksi perintah config)."""
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise CommandValidationError(
+            f"{label} memuat karakter kontrol atau baris baru")
+    return value
+
+
 def validate_profile_name(name: str) -> str:
     name = name.strip()
     if not name or len(name) > 64 or not re.match(r"^[\w.:/-]+$", name):

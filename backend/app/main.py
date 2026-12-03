@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -53,6 +54,24 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_handler(request: Request,
+                                     exc: RequestValidationError) -> JSONResponse:
+    # Handler bawaan FastAPI menjawab {"detail": [{... "input": ...}]},
+    # yang menggemakan nilai terkirim — termasuk password pada
+    # login/setup/ganti-password dan kredensial OLT pada create-OLT — ke
+    # badan respons 422. Bentuk di sini sama dengan galat lain
+    # ({"detail": <string>}) dan hanya memuat lokasi field + pesan,
+    # tidak pernah nilai inputnya.
+    parts = []
+    for err in exc.errors():
+        loc = ".".join(str(x) for x in err.get("loc", ()) if x != "body")
+        parts.append(f"{loc}: {err.get('msg', 'tidak valid')}" if loc
+                     else str(err.get("msg", "tidak valid")))
+    return JSONResponse(status_code=422,
+                        content={"detail": "; ".join(parts) or "Input tidak valid"})
 
 
 @app.exception_handler(AppError)

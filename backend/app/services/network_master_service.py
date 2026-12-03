@@ -12,9 +12,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ConflictError, NotFoundError, ValidationAppError
-from app.core.rbac import scope_olt_ids
+from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationAppError
+from app.core.rbac import SUPERADMIN, scope_olt_ids
 from app.models.network_masters import IpPool, RemoteAcl, VoipProfile
+from app.models.olt import Olt
 from app.models.onu import Onu
 from app.models.user import User
 from app.repositories.activity_log_repo import log_activity
@@ -46,10 +47,23 @@ def _scope_filter(stmt, model, user: User):
 
 
 async def _check_olt_scope(db: AsyncSession, olt_id: int | None, user: User) -> None:
+    """Cek tulis master jaringan terhadap cakupan OLT pemanggil.
+
+    `scope_olt_ids` mengembalikan subquery Select (bukan himpunan id), jadi
+    keanggotaan dicek lewat query keberadaan, bukan operator `in` Python
+    (yang melempar TypeError dan membuat semua tulis ber-olt_id Admin
+    berakhir 500). Baris global (olt_id NULL) berlaku untuk semua OLT:
+    hanya Superadmin yang boleh menulisnya, sejalan katalog global ONU
+    Types (PRD 3.7: Admin mengelola OLT miliknya)."""
     if olt_id is None:
+        if user.role != SUPERADMIN:
+            raise ForbiddenError("Baris global hanya bisa diubah Superadmin")
         return
     scope = scope_olt_ids(user)
-    if scope is not None and olt_id not in scope:
+    if scope is None:
+        return
+    found = await db.scalar(select(Olt.id).where(Olt.id == olt_id, Olt.id.in_(scope)))
+    if found is None:
         raise NotFoundError("OLT tidak ditemukan")
 
 

@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import AppError, NotFoundError, ValidationAppError
+from app.core.exceptions import AppError, NotFoundError, ValidationAppError, UnauthorizedError
 from app.core.rbac import SUPERADMIN
 from app.core.security import create_access_token, hash_password, verify_password
 from app.models.setting import Setting
@@ -132,7 +132,7 @@ async def login(db: AsyncSession, username: str, password: str, ip: str) -> str:
             _fails.setdefault(key, []).append(time.monotonic())
         await _log_login(db, username=username, user=user, success=False, ip=ip)
         await db.commit()
-        raise ValidationAppError("Username atau password salah")
+        raise UnauthorizedError("Username atau password salah")
     if not verify_password(password, user.password_hash):
         if key not in _fails and len(_fails) >= _MAX_FAIL_KEYS:
             pass  # Dict penuh: lupakan percobaan baru, jangan usir lockout aktif.
@@ -140,7 +140,7 @@ async def login(db: AsyncSession, username: str, password: str, ip: str) -> str:
             _fails.setdefault(key, []).append(time.monotonic())
         await _log_login(db, username=username, user=user, success=False, ip=ip)
         await db.commit()
-        raise ValidationAppError("Username atau password salah")
+        raise UnauthorizedError("Username atau password salah")
     _fails.pop(key, None)
     user.last_login_at = datetime.now(UTC)
     await _log_login(db, username=username, user=user, success=True, ip=ip)

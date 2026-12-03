@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { Card } from "../ui/Card";
 import { TabHead } from "./TabHead";
 import { useToast } from "../ui/Toast";
+import { useAuth } from "../../lib/auth";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : "Gagal menyimpan");
 
@@ -403,6 +404,7 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
 /* ---------------- Lanjutan ---------------- */
 
 export function OltAdvancedTab({ oltId }: { oltId: number }) {
+  const { isSuperadmin } = useAuth();
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({ queryKey: ["advanced-settings"], queryFn: () => api<AdvancedSettings>("/api/olts/settings/advanced") });
@@ -457,6 +459,10 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
     .some((k) => k !== "requires_worker_restart" && form[k] !== q.data[k]);
   return (
     <TabShell title="Lanjutan" form>
+      {/* Pengaturan lanjutan berlaku global untuk semua OLT: backend hanya
+          menerima perubahan dari Superadmin, jadi Admin melihatnya
+          baca-saja (bukan tombol Simpan yang pasti ditolak 403). */}
+      <fieldset disabled={!isSuperadmin} className="min-w-0">
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Interval sinkron status ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_status_seconds)} onChange={num("polling_status_seconds")} />{humanSecs(v.polling_status_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_status_seconds)}</span>}</Field>
         <Field label="Interval sinkron optik dan metrik (detik)"><input className={`${input} font-mono-num`} type="number" min={60} max={86400} value={numVal(v.polling_optical_seconds)} onChange={num("polling_optical_seconds")} />{humanSecs(v.polling_optical_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_optical_seconds)}</span>}</Field>
@@ -485,12 +491,14 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
       {save.isError && <p className="mt-2 text-sm text-down" role="alert">{errText(save.error)}</p>}
       {saveConfig.isError && <p className="mt-2 text-sm text-down" role="alert">Simpan konfigurasi ke OLT gagal: {errText(saveConfig.error)}</p>}
       {dirty && !valid && <p className="mt-2 text-sm text-down" role="alert">Interval belum valid: status 30 sampai 3.600 detik, optik 60 sampai 86.400 detik, pindai 30 sampai 3.600 detik, sampel trafik 1 sampai 60 menit, simpan otomatis 5 sampai 1.440 menit.</p>}
+      </fieldset>
       <div className="mt-5 flex flex-wrap gap-2.5">
-        <Button variant="fiber" busy={save.isPending} disabled={!dirty || !valid}
+        <Button variant="fiber" busy={save.isPending} disabled={!dirty || !valid || !isSuperadmin}
                 onClick={() => form && save.mutate({ ...form, auto_save_config_minutes: autoSaveMins })}>Simpan</Button>
         {dirty && <Button variant="secondary" onClick={() => setForm(null)}>Urungkan perubahan</Button>}
         <Button busy={saveConfig.isPending} onClick={() => saveConfig.mutate()}>Simpan konfigurasi ke OLT</Button>
       </div>
+      {!isSuperadmin && <p className="mt-3 text-sm text-muted">Pengaturan ini berlaku global untuk semua OLT; hanya Superadmin yang bisa mengubahnya.</p>}
       <p className="mt-3 text-sm text-muted">Perubahan interval berlaku setelah worker dimulai ulang. Sakelar simpan otomatis dan hapus otomatis berlaku langsung.</p>
     </TabShell>
   );

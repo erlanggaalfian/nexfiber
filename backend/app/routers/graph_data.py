@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
 from app.core.deps import require_roles
-from app.core.rbac import MANAGERS
+from app.core.rbac import MANAGERS, SUPERADMIN
 from app.models.user import User
 from typing import Literal
 
@@ -19,6 +19,9 @@ from app.services import graph_data_service as svc
 
 router = APIRouter(prefix="/api/settings/graph-data", tags=["graph-data"])
 manager = require_roles(MANAGERS)  # User tidak boleh menghapus histori (PRD 3.7)
+# Retensi adalah pengaturan global satu baris Setting: purge harian memakai
+# nilai ini untuk semua tenant, jadi mengubahnya hanya Superadmin.
+superadmin = require_roles({SUPERADMIN})
 
 
 @router.get("/stats", response_model=list[GraphStat])
@@ -33,7 +36,7 @@ async def get_retention(db: AsyncSession = Depends(get_db), user: User = Depends
 
 @router.put("/retention", response_model=GraphRetention)
 async def put_retention(body: GraphRetention, db: AsyncSession = Depends(get_db),
-                        user: User = Depends(manager)):
+                        user: User = Depends(superadmin)):
     result = await svc.set_retention(db, body, user)
     await db.commit()
     return result

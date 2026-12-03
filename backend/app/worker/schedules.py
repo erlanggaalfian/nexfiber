@@ -3,7 +3,7 @@ process. Pileup guard is the DB partial unique index; ConflictError = skip this 
 """
 
 import logging
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import select, text
@@ -140,9 +140,13 @@ def start_scheduler(advanced: dict | None = None) -> AsyncIOScheduler:
     # OLT_LEVEL_SINGLE_ACTIVE.
     add("save_olt_config", "interval", minutes=int(adv.get("auto_save_config_minutes", 60)))
     # Rollup graph per jam: tiap 15 menit, seirama siklus optical yang
-    # menulis sampel sinyal terbaru.
+    # menulis sampel sinyal terbaru. Jalan pertama segera sesudah worker
+    # mulai (bukan menunggu 15 menit): backfill sesudah deploy dan
+    # penyembuhan celah sesudah worker mati tidak tertunda satu interval,
+    # dan seri rentang panjang memakai rollup secepatnya.
     scheduler.add_job(refresh_graph_rollup, "interval", minutes=15,
-                      max_instances=1, coalesce=True)
+                      max_instances=1, coalesce=True,
+                      next_run_time=datetime.now(UTC) + timedelta(seconds=5))
     # Purge retensi data graph: 03:00, setelah backup, jauh dari jam sibuk.
     scheduler.add_job(purge_graph_data, "cron", hour=3, max_instances=1, coalesce=True)
     # Purge retensi log/jobs/backup: 03:30, setelah purge graph selesai.

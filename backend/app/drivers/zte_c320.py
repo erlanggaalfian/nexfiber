@@ -509,6 +509,16 @@ class ZteC320Driver(OltDriver):
         """
         if not commands:
             return DriverResult(success=True, raw_command="", raw_output="")
+        # Jaring pengaman terakhir terhadap injeksi perintah: satu perintah
+        # yang mengandung baris baru/karakter kontrol adalah beberapa
+        # perintah di CLI perangkat. Builder wajib memvalidasi teks bebas
+        # (validate_cli_text), tetapi transport tidak percaya builder:
+        # perintah semacam itu tidak dikirim sama sekali.
+        if any(any(ord(c) < 32 or ord(c) == 127 for c in cmd) for cmd in commands):
+            return DriverResult(
+                success=False, raw_command="", raw_output="",
+                message="Perintah mengandung baris baru atau karakter kontrol; "
+                        "tidak dikirim ke OLT")
         outputs: list[str] = []
         sent: list[str] = []
 
@@ -691,6 +701,8 @@ class ZteC320Driver(OltDriver):
         """
         commands: list[str] = []
         for port_name, mode in sorted(ports.items()):
+            if not re.fullmatch(r"[A-Za-z0-9_./-]+", port_name):
+                raise CommandValidationError(f"Nama port tidak valid: {port_name!r}")
             commands.append(f"interface {port_name}")
             if mode == "untagged":
                 # Kode 60584: `untag` ditolak selama port masih trunk — hybrid dulu.
@@ -1128,7 +1140,8 @@ class ZteC320Driver(OltDriver):
         # tagged/untagged belongs to Detail OLT tab VLANs, not to this create.
         commands = [f"vlan {vlan_id}"]
         if description:
-            commands.append(f"description {description}")
+            commands.append(
+                f"description {za.validate_cli_text(description, 'Deskripsi VLAN')}")
         commands.append("exit")
         async with self._open_cli() as cli:
             return await self._send_config(cli, commands, persist=True)
@@ -1464,9 +1477,13 @@ def build_authorize_create_commands(req: AuthorizeRequest) -> list[str]:
     """Blok pembuatan entry ONU. Perangkat menolak blok ini dengan
     `%Code 62391 ... The entry is existed` bila ONU sudah terdaftar —
     penolakan itu idempoten, bukan kegagalan (lihat `authorize`)."""
+    # Tipe dan nomor seri adalah token tunggal pada perintah ini: spasi di
+    # dalamnya menggeser argumen, newline menambah perintah. Validasi yang
+    # sama seperti nama profil (tanpa spasi/kontrol).
     return [
         f"interface gpon-olt_1/{req.slot}/{req.port}",
-        f"onu {req.onu_id} type {req.onu_type} sn {req.serial_number}",
+        f"onu {req.onu_id} type {za.validate_profile_name(req.onu_type)} "
+        f"sn {za.validate_profile_name(req.serial_number)}",
         "exit",
     ]
 
@@ -1481,14 +1498,18 @@ def build_authorize_apply_commands(req: AuthorizeRequest) -> list[str]:
     onu_iface = f"gpon-onu_1/{req.slot}/{req.port}:{req.onu_id}"
     commands = [f"interface {onu_iface}"]
     if req.name:
-        commands.append(f"name {req.name}")
+        commands.append(f"name {za.validate_cli_text(req.name, 'Nama ONU')}")
     if req.description:
-        commands.append(f"description {req.description}")
+        commands.append(
+            f"description {za.validate_cli_text(req.description, 'Deskripsi ONU')}")
     if req.upload_profile:
-        commands.append(f"tcont 1 profile {req.upload_profile}")
+        commands.append(
+            f"tcont 1 profile {za.validate_profile_name(req.upload_profile)}")
         commands.append("gemport 1 tcont 1")
     if req.download_profile:
-        commands.append(f"gemport 1 traffic-limit downstream {req.download_profile}")
+        commands.append(
+            f"gemport 1 traffic-limit downstream "
+            f"{za.validate_profile_name(req.download_profile)}")
     if req.vlan_id:
         commands.append(
             f"service-port 1 vport 1 user-vlan {req.vlan_id} vlan {req.vlan_id}"

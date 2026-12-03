@@ -16,6 +16,13 @@ class ConflictError(AppError):
     status_code = 409
 
 
+class UnauthorizedError(AppError):
+    """Kredensial salah/gagal login: 401, bukan 422 (422 berarti bentuk
+    permintaan tidak valid, bukan identitas ditolak)."""
+
+    status_code = 401
+
+
 class ForbiddenError(AppError):
     status_code = 403
 

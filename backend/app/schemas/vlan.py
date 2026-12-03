@@ -7,7 +7,15 @@ Otorisasi Fase C). Satu shape saja, jangan dua.
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+def _no_control_chars(value):
+    """Deskripsi VLAN masuk perintah config; newline di dalamnya adalah
+    perintah tambahan di perangkat (injeksi CLI)."""
+    if isinstance(value, str) and any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError("tidak boleh memuat karakter kontrol atau baris baru")
+    return value
+
 
 VLAN_TYPES = "^(internet|management|voip|iptv|other)$"
 TAG_ACTIONS = "^(transparent|translate|tag)$"
@@ -23,6 +31,11 @@ class VlanCreate(BaseModel):
     tag_action: str = Field("tag", pattern=TAG_ACTIONS)
     user_vlan: int | None = Field(None, ge=1, le=4094)
 
+    @field_validator("name", "description", mode="after")
+    @classmethod
+    def _cli_safe_text(cls, v):
+        return _no_control_chars(v)
+
 
 class VlanUpdate(BaseModel):
     """Edit VLAN dari tab VLANs Detail OLT. vlan_id dan olt_id tidak bisa diubah: itu
@@ -36,8 +49,24 @@ class VlanUpdate(BaseModel):
     tag_action: str | None = Field(None, pattern=TAG_ACTIONS)
     user_vlan: int | None = Field(None, ge=1, le=4094)
 
+    @field_validator("name", "description", mode="after")
+    @classmethod
+    def _cli_safe_text(cls, v):
+        return _no_control_chars(v)
+
 
 class VlanPorts(BaseModel):
     """{nama_port_uplink: "tagged"|"untagged"}; port yang hilang dari map = tidak disentuh."""
 
     ports: dict[str, Literal["tagged", "untagged"]]
+
+    @field_validator("ports", mode="after")
+    @classmethod
+    def _port_names(cls, v):
+        # Nama port masuk perintah `interface <port>` apa adanya.
+        import re
+
+        for name in v:
+            if not re.fullmatch(r"[A-Za-z0-9_./-]+", name):
+                raise ValueError(f"Nama port tidak valid: {name!r}")
+        return v

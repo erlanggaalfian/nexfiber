@@ -254,3 +254,25 @@ async def test_purge_expired_trims_rollup_and_recomputes_straddle_hour(monkeypat
                 assert float(sum_a) == 333
     finally:
         await _cleanup(admin, olt, onus)
+
+
+async def test_rollup_schedule_runs_immediately_at_worker_start():
+    """Jalan pertama rollup tidak menunggu satu interval 15 menit.
+
+    Tanpa ini, backfill sesudah deploy (tabel rollup kosong) dan
+    penyembuhan celah sesudah worker mati tertunda sampai 15 menit,
+    dan seri rentang panjang tetap memakai agregasi mentah selama itu.
+    """
+    from app.worker import schedules
+
+    before = datetime.now(UTC)
+    scheduler = schedules.start_scheduler()
+    try:
+        jobs = [j for j in scheduler.get_jobs()
+                if j.func is schedules.refresh_graph_rollup]
+        assert len(jobs) == 1
+        assert jobs[0].trigger.interval.total_seconds() == 900
+        assert jobs[0].next_run_time is not None
+        assert before <= jobs[0].next_run_time <= before + timedelta(seconds=60)
+    finally:
+        scheduler.shutdown(wait=False)

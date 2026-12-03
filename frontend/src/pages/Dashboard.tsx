@@ -452,7 +452,7 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
 
 /** Ringkasan jaringan (prototipe .fact): label kiri, nilai kanan.
  *  Memuat fakta OLT yang dulu ada di kartu KPI OLT Aktif dan kartu
- *  Unconfigured, termasuk tombol Scan baru ke halaman Unconfigured. */
+ *  Unconfigured, termasuk tombol Pindai baru ke halaman Unconfigured. */
 function NetworkSummary({ d }: { d: Dash }) {
   const olts = d.olts;
   const online = olts.filter((o) => o.status === "online").length;
@@ -495,7 +495,7 @@ function NetworkSummary({ d }: { d: Dash }) {
           {d.unconfigured > 0 ? " menunggu otorisasi" : ", tidak ada antrean"}
         </span>
         <Link to="/unconfigured" className={buttonClass("secondary", "sm")}>
-          <MagnifyingGlass size={14} aria-hidden /> Scan baru
+          <MagnifyingGlass size={14} aria-hidden /> Pindai baru
         </Link>
       </div>
       <p className="mt-3 text-sm text-muted">Detail per OLT, termasuk port PON, ada di halaman Detail OLT.</p>

@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
 from app.core.deps import get_current_user, require_roles
-from app.core.rbac import MANAGERS
+from app.core.rbac import MANAGERS, SUPERADMIN
 from app.models.user import User
 from app.schemas.olt_settings import (
     AdvancedSettingsOut,
@@ -33,6 +33,9 @@ from app.services import olt_service
 router = APIRouter(prefix="/api/olts", tags=["olts"])
 # Role "user" never reaches Settings > OLT Management (PRD 3.7): 403 on every endpoint here.
 admin = require_roles(MANAGERS)
+# Pengaturan lanjutan (interval polling, sakelar global) berlaku untuk
+# seluruh sistem, bukan per OLT: hanya Superadmin yang mengubahnya.
+superadmin = require_roles({SUPERADMIN})
 
 @router.get("", response_model=list[OltOut])
 async def list_olts(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
@@ -62,7 +65,7 @@ async def get_advanced(db: AsyncSession = Depends(get_db), user: User = Depends(
 
 @router.patch("/settings/advanced", response_model=AdvancedSettingsOut)
 async def update_advanced(body: AdvancedSettingsUpdate, db: AsyncSession = Depends(get_db),
-                          user: User = Depends(admin)):
+                          user: User = Depends(superadmin)):
     return await olt_service.update_advanced_settings(db, body, user)
 
 
