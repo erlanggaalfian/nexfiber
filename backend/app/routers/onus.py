@@ -264,9 +264,16 @@ async def speed_profile(serial: str, body: SpeedProfileBody, db: AsyncSession = 
     return JobAccepted(job_id=job_id)
 
 @router.delete("/{serial}", **ACCEPTED)
-async def delete(serial: str, reason: str | None = None, details: str | None = None,
+async def delete(serial: str,
+                 reason: str | None = Query(None, max_length=50),
+                 details: str | None = Query(None, max_length=500),
                  db: AsyncSession = Depends(get_db),
                  user: User = Depends(require_roles(MANAGERS))):
-    payload = {"reason": reason, "details": details} if reason else None
+    # Batas sama dengan BulkActionBody. details tanpa reason tetap
+    # diteruskan (dulu dibuang diam-diam karena payload hanya dibuat
+    # bila reason terisi): rincian operator tidak boleh hilang tanpa
+    # jejak hanya karena alasan tidak dipilih.
+    payload = {"reason": reason, "details": details} \
+        if (reason or details) else None
     return JobAccepted(job_id=await onu_service.enqueue_onu_job(
         db, serial, "delete_onu", user, payload))

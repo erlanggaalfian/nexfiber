@@ -39,6 +39,25 @@ PathId = Annotated[int, Field(ge=1, le=BIGINT_MAX)]
 # encoding parameter di driver database.
 SlotPort = Annotated[int, Field(ge=0, le=2147483647)]
 
+# Port splitter juga kolom Integer (onus.splitter_port): batas int4
+# yang sama, mulai dari 1. Batas BIGINT lama meloloskan nilai di atas
+# int4 sampai flush meledak DataError 500.
+SplitterPort = Annotated[int, Field(ge=1, le=2147483647)]
+
+
+def check_coordinate_pair(latitude, longitude) -> None:
+    """Pasangan koordinat wajib utuh: keduanya terisi atau keduanya kosong.
+
+    Lintang tanpa bujur (atau sebaliknya) bukan lokasi: tautan peta
+    tidak bisa dibentuk dan nilai separuhnya menyesatkan. Frontend
+    sudah menjaganya di modal lokasi; aturan yang sama wajib ada di
+    server (validasi lengkap di server, bukan hanya di frontend).
+    Satu definisi untuk validator skema badan penuh dan cek keadaan
+    akhir PATCH di service."""
+    if (latitude is None) != (longitude is None):
+        raise ValueError(
+            "Lintang dan bujur wajib diisi berpasangan atau dikosongkan keduanya")
+
 
 class RequestModel(BaseModel):
     model_config = ConfigDict(extra="forbid")

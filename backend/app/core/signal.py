@@ -35,12 +35,19 @@ SIGNAL_CRITICAL_DEFAULT_DBM = -32.0
 
 def _coerce_dbm(value, default: float) -> float:
     """Koersi defensif nilai dBm dari JSON settings: tipe rusak (edit DB
-    manual) jatuh ke default, bukan meledak 500."""
+    manual) jatuh ke default, bukan meledak 500. Nilai di luar domain Rx
+    sah (-40 <= dBm < 0) juga jatuh ke default: ambang >= 0 yang
+    tersimpan dari jalur lama membuat semua ONU masuk perhatian dan
+    reject_below >= 0 memperingatkan setiap authorize, padahal tidak
+    ada Rx sah yang mencapai ambang itu sebagai "di bawah ambang"
+    secara bermakna."""
     try:
         out = float(value)
     except (TypeError, ValueError):
         return default
-    return out if out == out and abs(out) != float("inf") else default
+    if out != out or abs(out) == float("inf"):
+        return default
+    return out if RX_MIN_DBM <= out < 0 else default
 
 
 def olt_signal_warn_dbm(settings) -> float:

@@ -126,16 +126,22 @@ async def set_access(db: AsyncSession, olt_id: int, user_ids: list[int]) -> None
     for user_id in dict.fromkeys(user_ids):
         db.add(OltAccess(olt_id=olt_id, user_id=user_id))
 
-async def access_olt_ids(db: AsyncSession, user_id: int) -> list[int]:
+async def access_olt_ids(db: AsyncSession, user_id: int,
+                         scope: Scope = None) -> list[int]:
     """Arah balik `access_user_ids`: OLT mana saja yang dibagikan ke satu user.
 
     Dipakai checklist OLT di User Management; tabel dan aturannya sama persis
-    (`olt_access`), cuma sisi query-nya dibalik.
+    (`olt_access`), cuma sisi query-nya dibalik. `scope` membatasi hasil
+    ke OLT yang boleh dilihat aktor: tanpa itu Admin menerima id OLT
+    tenant lain (yang di endpoint lain menjawab 404 untuknya) hanya
+    karena user-nya diberi akses ke sana oleh Superadmin.
     """
     stmt = (select(OltAccess.olt_id)
             .join(Olt, Olt.id == OltAccess.olt_id)
             .where(OltAccess.user_id == user_id, Olt.deleted_at.is_(None))
             .order_by(OltAccess.olt_id))
+    if scope is not None:
+        stmt = stmt.where(OltAccess.olt_id.in_(scope))
     return list((await db.execute(stmt)).scalars().all())
 
 async def set_user_access(db: AsyncSession, user_id: int, olt_ids: list[int]) -> None:

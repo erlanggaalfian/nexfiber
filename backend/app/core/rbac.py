@@ -22,6 +22,22 @@ def owner_of(user: User) -> int | None:
         return None
     return user.id if user.role == ADMIN else user.admin_id
 
+# Owner yang tidak pernah cocok baris mana pun (id selalu >= 1).
+NO_OWNER = -1
+
+def owner_scope_id(user: User) -> int | None:
+    """Owner untuk filter baca master owner-scoped: None HANYA berarti
+    Superadmin tanpa batasan. Non-Superadmin tanpa owner (user yatim
+    admin_id NULL dari data lama/suntingan manual) mendapat NO_OWNER
+    sehingga daftarnya kosong dan cek `!= owner` selalu menolak —
+    pola yang sama dengan scope kosong di scope_olt_ids. Memakai
+    owner_of langsung di jalur baca membuat None yatim terbaca sebagai
+    Superadmin dan membocorkan master semua tenant."""
+    if user.role == SUPERADMIN:
+        return None
+    owner = owner_of(user)
+    return owner if owner is not None else NO_OWNER
+
 def scope_olt_ids(user: User) -> Scope:
     """OLT yang boleh disentuh: pemilik utama ATAU punya baris akses tambahan.
 

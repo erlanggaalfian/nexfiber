@@ -4,8 +4,9 @@ of them (PRD X.4).
 """
 
 import csv
-import re
 import io
+import logging
+import re
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
@@ -26,7 +27,7 @@ from app.core.exceptions import (
     is_unique_violation,
 )
 from app.core.profile_name import clean_profile_name
-from app.core.rbac import MANAGERS, owner_of, scope_olt_ids
+from app.core.rbac import MANAGERS, owner_scope_id, scope_olt_ids
 from app.core.serial import is_valid_cli_token, is_valid_serial
 from app.core.serial import normalize_serial as _normalize_serial
 from app.core.security import decrypt_secret, encrypt_secret
@@ -48,6 +49,7 @@ from app.models.user import User
 from app.models.vlan import Vlan
 from app.repositories import job_repo, olt_repo, onu_repo
 from app.repositories.activity_log_repo import log_activity
+from app.schemas.base import check_coordinate_pair
 from app.schemas.onu import (
     DEFAULT_ONU_MODE,
     DEFAULT_WAN_MODE,
@@ -63,6 +65,8 @@ from app.schemas.onu import (
 )
 from app.services import job_service, master_data_service
 from app.services.onu_device_metadata import classify_service_vlans, parse_device_description
+
+logger = logging.getLogger(__name__)
 
 SIGNAL_RANGES = {"24h": timedelta(hours=24), "48h": timedelta(hours=48), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 # Lebar bucket histori sinyal per rentang, sama seperti histori trafik
@@ -522,7 +526,11 @@ async def _update_info_onu(db: AsyncSession, onu: Onu, body: OnuInfoBody,
     if eff_port is not None and eff_splitter is None:
         raise ValidationAppError("Port splitter diisi tanpa splitter")
     if eff_splitter is not None:
-        splitter_row = await db.get(Splitter, eff_splitter)
+        # Kunci baris splitter sebelum membaca kapasitas: penurunan
+        # ratio bersamaan mengambil kunci yang sama, jadi cek
+        # kapasitas di bawah tidak membaca nilai yang sedang diganti.
+        splitter_row = await db.scalar(select(Splitter).where(
+            Splitter.id == eff_splitter).with_for_update())
         if splitter_row is not None:
             if splitter_row.olt_id is not None and splitter_row.olt_id != onu.olt_id:
                 raise ValidationAppError("Splitter bukan milik OLT ONU ini")
@@ -539,6 +547,14 @@ async def _update_info_onu(db: AsyncSession, onu: Onu, body: OnuInfoBody,
                     and eff_port > splitter_row.capacity:
                 raise ValidationAppError(
                     f"Port splitter melebihi kapasitas {splitter_row.capacity}")
+    # Pasangan koordinat terhadap keadaan akhir: PATCH yang hanya
+    # mengosongkan satu sisi (atau hanya mengisi satu sisi) meninggalkan
+    # lokasi separuh yang tidak bisa dibentuk tautan petanya.
+    try:
+        check_coordinate_pair(values.get("latitude", onu.latitude),
+                              values.get("longitude", onu.longitude))
+    except ValueError as exc:
+        raise ValidationAppError(str(exc)) from exc
     # Port splitter yang sama tidak boleh dipakai dua ONU (cek aplikasi; unique DB
     # diserahkan ke agen model — lihat laporan).
     if eff_splitter is not None and eff_port is not None:
@@ -648,14 +664,23 @@ async def _check_authorize(db: AsyncSession, body: AuthorizeBody, user: User) ->
     # Zone/splitter/preset/tipe: dulu tidak divalidasi sama sekali, sehingga id
     # tak dikenal hanya meledak sebagai IntegrityError FK (500) saat flush.
     # Scope pemilik dipakai supaya tenant lain tidak bisa ditempel ke ONU sendiri.
-    owner = owner_of(user)
+    owner = owner_scope_id(user)
     if body.zone_id is not None:
         zone = await db.get(Zone, body.zone_id)
         if zone is None or (owner is not None and zone.owner_id != owner):
             raise NotFoundError(f"Zone {body.zone_id} not found")
+    # Port tanpa splitter adalah port yatim: jalur edit menolaknya
+    # eksplisit (_update_info_onu), authorize harus sama — nilai itu
+    # tersimpan apa adanya ke baris ONU di bawah.
+    if body.splitter_port is not None and body.splitter_id is None:
+        raise ValidationAppError("Port splitter diisi tanpa splitter")
     splitter = None
     if body.splitter_id is not None:
-        splitter = await db.get(Splitter, body.splitter_id)
+        # Kunci baris splitter: cek kapasitas/bentrok port di bawah
+        # harus serial terhadap penurunan ratio bersamaan (kunci yang
+        # sama di update_splitter).
+        splitter = await db.scalar(select(Splitter).where(
+            Splitter.id == body.splitter_id).with_for_update())
         # Splitter tidak punya owner_id sendiri: pemiliknya adalah pemilik zonenya.
         splitter_owner = None
         if splitter is not None and splitter.zone_id is not None:
@@ -806,7 +831,14 @@ async def _validate_job_payload(db: AsyncSession, onu: Onu, job_type: str,
         reason = payload.get("reason")
         if reason is not None and reason not in DELETE_REASONS:
             raise ValidationAppError("Alasan hapus tidak dikenal")
-        if reason == "other" and not str(payload.get("details") or "").strip():
+        # Batas panjang yang sama dengan skema bulk/satuan: payload dari
+        # jalur mana pun tidak boleh menyimpan rincian tak terbatas ke
+        # job dan log.
+        details = payload.get("details")
+        if details is not None and (not isinstance(details, str)
+                                    or len(details) > 500):
+            raise ValidationAppError("Rincian alasan hapus maks 500 karakter")
+        if reason == "other" and not str(details or "").strip():
             raise ValidationAppError("Alasan Other wajib diisi rinciannya")
     elif job_type == "set_onu_vlan":
         if payload.get("vlan_id") is None:
@@ -906,6 +938,20 @@ async def enqueue_bulk(db: AsyncSession, serials: list[str], job_type: str, user
             # iterasi berikutnya meledak (MissingGreenlet).
             results.append({"serial_number": serial, "job_id": None, "error": exc.message})
             continue
+        except Exception:
+            # Galat tak terduga pada satu serial (mis. IntegrityError FK
+            # karena ONU/OLT terhapus dalam balapan) tidak boleh
+            # membatalkan kontrak hasil-per-serial: serial sebelumnya
+            # sudah ter-commit, dan 500 tanpa daftar hasil membuat
+            # operator mengirim ulang seluruh bulk tanpa tahu mana yang
+            # sudah antre. Catat sebagai gagal per item dan lanjut.
+            logger.exception("bulk %s gagal tak terduga untuk serial %s",
+                             job_type, serial)
+            await db.rollback()
+            db.expunge_all()
+            results.append({"serial_number": serial, "job_id": None,
+                            "error": "Gagal tak terduga, coba lagi"})
+            continue
         try:
             job = await job_service.enqueue(db, job_type, olt_id=onu.olt_id, onu_id=onu.id,
                                             payload=payload, created_by=user.id)
@@ -915,6 +961,13 @@ async def enqueue_bulk(db: AsyncSession, serials: list[str], job_type: str, user
             await db.rollback()
             db.expunge_all()  # buang objek kedaluwarsa supaya serial berikutnya tetap bisa dibaca
             results.append({"serial_number": serial, "job_id": None, "error": exc.message})
+        except Exception:
+            logger.exception("bulk %s enqueue gagal tak terduga untuk serial %s",
+                             job_type, serial)
+            await db.rollback()
+            db.expunge_all()
+            results.append({"serial_number": serial, "job_id": None,
+                            "error": "Gagal tak terduga, coba lagi"})
     return results
 
 CSV_COLUMNS = [
@@ -1106,6 +1159,14 @@ async def authorize_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
 
 async def delete_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     ensure_writes_allowed()
+    # Idempotensi terhadap eksekusi ulang klaim kedua: bila percobaan
+    # sebelumnya sudah meng-soft-delete baris ini tetapi mark_success
+    # kalah klaim (worker membeku > STALE_AFTER), tujuan hapus sudah
+    # tercapai. _load akan menjawab NotFound dan job berakhir failed
+    # padahal penghapusan berhasil — akui sukses di sini.
+    existing = await db.get(Onu, job.onu_id) if job.onu_id else None
+    if existing is not None and existing.deleted_at is not None:
+        return {"raw_command": "", "idempotent": True}
     onu, pon = await _load(db, job)
     if onu.onu_index is None:
         # Baris buntu (mis. PON penuh saat authorize): tidak ada ONU di perangkat

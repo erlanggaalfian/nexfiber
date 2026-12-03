@@ -104,8 +104,14 @@ def _olt_warn_expr(olt_alias):
     NULL, kondisi regex-nya NULL sehingga CASE jatuh ke else default,
     sama seperti coalesce bentuk lama."""
     raw = olt_alias.settings["signal_warn_dbm"].astext
+    # Cermin domain _coerce_dbm (core.signal): angka di luar -40..0
+    # (tersimpan dari jalur lama/edit manual) jatuh ke default, bukan
+    # membuat semua ONU masuk perhatian (ambang >= 0) atau tidak ada
+    # sama sekali (ambang < -40).
     return case(
-        (raw.op("~")(r"^-?[0-9]+(\.[0-9]+)?$"), cast(raw, Float)),
+        (raw.op("~")(r"^-?[0-9]+(\.[0-9]+)?$")
+         & (cast(raw, Float) >= RX_MIN_DBM) & (cast(raw, Float) < 0),
+         cast(raw, Float)),
         else_=SIGNAL_WARN_DEFAULT_DBM)
 
 
@@ -422,7 +428,10 @@ def _pending_stmt(olt_id: int | None, scope: Scope, count: bool = False):
                Olt.is_active.is_(True))
     )
     if not count:
-        stmt = stmt.order_by(UnconfiguredOnu.first_seen_at)
+        # Tiebreaker id: baris hasil satu scan berbagi first_seen_at
+        # yang sama, dan tanpa penentu seri halaman limit/offset bisa
+        # menampilkan baris yang sama dua kali atau melewatkannya.
+        stmt = stmt.order_by(UnconfiguredOnu.first_seen_at, UnconfiguredOnu.id)
     if olt_id:
         stmt = stmt.where(UnconfiguredOnu.olt_id == olt_id)
     return scoped(stmt, UnconfiguredOnu.olt_id, scope)
@@ -553,7 +562,7 @@ async def signal_history(db: AsyncSession, onu_id: int, since: datetime) -> list
     stmt = (
         select(OnuSignalHistory)
         .where(OnuSignalHistory.onu_id == onu_id, OnuSignalHistory.sampled_at >= since)
-        .order_by(OnuSignalHistory.sampled_at)
+        .order_by(OnuSignalHistory.sampled_at, OnuSignalHistory.id)
     )
     return list((await db.execute(stmt)).scalars().all())
 
@@ -562,7 +571,7 @@ async def logs(db: AsyncSession, onu_id: int, limit: int) -> list:
         select(ActivityLog, User.username)
         .outerjoin(User, User.id == ActivityLog.user_id)
         .where(ActivityLog.onu_id == onu_id)
-        .order_by(ActivityLog.created_at.desc())
+        .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())
         .limit(limit)
     )
     return list(await db.execute(stmt))

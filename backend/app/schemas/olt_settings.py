@@ -86,9 +86,14 @@ class OltSettingsUpdate(RequestModel):
     snmp_community_rw: str | None = Field(None, max_length=255)
     max_onu_per_port: int | None = Field(None, ge=1, le=256)
     connection_note: str | None = Field(None, max_length=255)
-    signal_warn_dbm: float | None = Field(None, ge=-40, le=10)
-    signal_critical_dbm: float | None = Field(None, ge=-40, le=10)
-    reject_below_dbm: float | None = Field(None, ge=-40, le=10)
+    # Ambang dBm hidup di domain Rx sah (-40 <= dBm < 0, core.signal):
+    # ambang >= 0 membuat SEMUA ONU ber-Rx sah masuk perhatian rx_warn
+    # (rx < ambang selalu benar) dan reject_below >= 0 memperingatkan
+    # setiap authorize; ambang < -40 tidak pernah tercapai. Batas lama
+    # le=10 menerima keduanya diam-diam.
+    signal_warn_dbm: float | None = Field(None, ge=-40, lt=0)
+    signal_critical_dbm: float | None = Field(None, ge=-40, lt=0)
+    reject_below_dbm: float | None = Field(None, ge=-40, lt=0)
     clear_reject_below: bool = False
     ntp_servers: list[str] | None = Field(None, max_length=8)
     iptv_enabled: bool | None = None

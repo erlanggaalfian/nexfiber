@@ -71,6 +71,14 @@ class Job(TimestampMixin, Base):
         # tidak memberi urutan id sehingga himpunan terfilter diurutkan
         # ulang. Indeks ini melayani filter + urutan + limit sekaligus.
         Index("ix_jobs_status_id", "status", "id"),
+        # Purge malam (housekeeping_service.purge_jobs) menyaring job
+        # terminal dengan finished_at < cutoff: tanpa indeks ini tiap
+        # batch memindai seluruh himpunan terminal yang tumbuh terus.
+        Index(
+            "ix_jobs_terminal_finished",
+            "finished_at",
+            postgresql_where=text("status IN ('success','failed','cancelled')"),
+        ),
         # Anti-numpuk per ONU: satu job tipe sama per ONU yang masih pending/running.
         # Pengganti cek aplikasi (exists_active_for_onu) yang bisa dilewati balapan dua
         # proses: index inilah yang memutuskan siapa menang.

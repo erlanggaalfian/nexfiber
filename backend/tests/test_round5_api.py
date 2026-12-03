@@ -475,13 +475,17 @@ async def test_api_manager_set_password_forces_change():
                               json={"password": "password-baru-123"})
             assert r.status_code == 200, r.text
             assert r.json()["must_change_password"] is True
-            # Ganti password sendiri tidak memaksa ganti lagi. Jalur PATCH
-            # akun sendiri hanya terlihat Superadmin (visibilitas Admin
+            # Ganti password SENDIRI lewat PATCH ditolak (putaran keenam):
+            # PATCH tidak memverifikasi password lama, jadi sesi yang
+            # dicuri bisa mengganti password permanen tanpa tahu
+            # password saat ini. Jalur sahnya POST
+            # /api/auth/change-password (memverifikasi password lama dan
+            # membersihkan must_change_password). Jalur PATCH akun
+            # sendiri hanya terlihat Superadmin (visibilitas Admin
             # berbasis admin_id), jadi kasus sendiri memakai root.
             r = await c.patch(f"/api/users/{ids.root.id}", headers=_auth(ids.root),
                               json={"password": "password-sendiri-123"})
-            assert r.status_code == 200, r.text
-            assert r.json()["must_change_password"] is False
+            assert r.status_code == 422, r.text
             r = await c.patch(f"/api/users/{ids.user.id}", headers=_auth(ids.admin),
                               json={"full_name": "   "})
             assert r.status_code == 422, r.text

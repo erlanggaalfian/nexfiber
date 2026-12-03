@@ -7,7 +7,7 @@ Scope rules, enforced per endpoint via the service:
 
 import re
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,7 +19,7 @@ from app.core.exceptions import (
     is_unique_violation,
 )
 from app.core.profile_name import clean_profile_name
-from app.core.rbac import SUPERADMIN, owner_of, scope_olt_ids
+from app.core.rbac import SUPERADMIN, owner_of, owner_scope_id, scope_olt_ids
 from app.models.olt import Olt, PonPort
 from app.models.onu import Onu
 from app.models.onu_preset import OnuPreset
@@ -31,6 +31,7 @@ from app.models.vlan import Vlan
 from app.models.zone import Zone
 from app.repositories import master_data_repo as repo, olt_repo
 from app.repositories.activity_log_repo import log_activity
+from app.schemas.base import check_coordinate_pair
 from app.schemas.master_data import (
     OnuPresetCreate,
     OnuPresetOut,
@@ -110,12 +111,12 @@ def _zone_out(zone: Zone, splitters: int, onus: int) -> ZoneOut:
 
 
 async def list_zones(db: AsyncSession, user: User, q: str | None) -> list[ZoneOut]:
-    rows = await repo.list_zones(db, owner_of(user), q)
+    rows = await repo.list_zones(db, owner_scope_id(user), q)
     return [_zone_out(*r) for r in rows]
 
 
 async def get_zone(db: AsyncSession, zone_id: int, user: User) -> ZoneOut:
-    row = await repo.get_zone_row(db, zone_id, owner_of(user))
+    row = await repo.get_zone_row(db, zone_id, owner_scope_id(user))
     if row is None:
         raise NotFoundError(f"Zone {zone_id} tidak ditemukan")
     return _zone_out(*row)
@@ -123,7 +124,7 @@ async def get_zone(db: AsyncSession, zone_id: int, user: User) -> ZoneOut:
 
 async def _zone_for_write(db: AsyncSession, zone_id: int, user: User) -> Zone:
     zone = await db.get(Zone, zone_id)
-    owner = owner_of(user)
+    owner = owner_scope_id(user)
     if zone is None or (owner is not None and zone.owner_id != owner):
         raise NotFoundError(f"Zone {zone_id} tidak ditemukan")
     return zone
@@ -145,6 +146,13 @@ async def create_zone(db: AsyncSession, body: ZoneCreate, user: User) -> ZoneOut
 async def update_zone(db: AsyncSession, zone_id: int, body: ZoneUpdate, user: User) -> ZoneOut:
     zone = await _zone_for_write(db, zone_id, user)
     values = body.model_dump(exclude_unset=True)
+    # Pasangan koordinat terhadap keadaan akhir PATCH (pola sama
+    # dengan cek kapasitas splitter di bawah).
+    try:
+        check_coordinate_pair(values.get("latitude", zone.latitude),
+                              values.get("longitude", zone.longitude))
+    except ValueError as exc:
+        raise ValidationAppError(str(exc)) from exc
     name = values.get("name")
     if name:
         values["name"] = _clean_zone_name(name)
@@ -255,12 +263,12 @@ def _splitter_out(s: Splitter, zone_name: str | None, parent_name: str | None,
 
 async def list_splitters(db: AsyncSession, user: User, q: str | None,
                          zone_id: int | None) -> list[SplitterOut]:
-    rows = await repo.list_splitters(db, owner_of(user), q, zone_id)
+    rows = await repo.list_splitters(db, owner_scope_id(user), q, zone_id)
     return [_splitter_out(*r) for r in rows]
 
 
 async def get_splitter(db: AsyncSession, splitter_id: int, user: User) -> SplitterDetail:
-    row = await repo.get_splitter_row(db, splitter_id, owner_of(user))
+    row = await repo.get_splitter_row(db, splitter_id, owner_scope_id(user))
     if row is None:
         raise NotFoundError(f"Splitter {splitter_id} tidak ditemukan")
     onus = await repo.splitter_onus(db, splitter_id)
@@ -296,7 +304,7 @@ async def _check_refs(db: AsyncSession, values: dict, user: User, splitter_id: i
     if parent_id is not None and (touched is None or touched & {"parent_id", "zone_id"}):
         if parent_id == splitter_id:
             raise ValidationAppError("Splitter tidak bisa jadi induk dirinya sendiri")
-        parent = await repo.get_splitter_row(db, parent_id, owner_of(user))
+        parent = await repo.get_splitter_row(db, parent_id, owner_scope_id(user))
         if parent is None:
             raise NotFoundError(f"Splitter induk {parent_id} tidak ditemukan")
         parent_obj: Splitter = parent[0]
@@ -378,7 +386,7 @@ async def create_splitter(db: AsyncSession, body: SplitterCreate, user: User) ->
 
 async def update_splitter(db: AsyncSession, splitter_id: int, body: SplitterUpdate,
                           user: User) -> SplitterDetail:
-    row = await repo.get_splitter_row(db, splitter_id, owner_of(user))
+    row = await repo.get_splitter_row(db, splitter_id, owner_scope_id(user))
     if row is None:
         raise NotFoundError(f"Splitter {splitter_id} tidak ditemukan")
     splitter: Splitter = row[0]
@@ -389,6 +397,11 @@ async def update_splitter(db: AsyncSession, splitter_id: int, body: SplitterUpda
     # dan splitter tanpa zone menjadi tidak terlihat API (inner join ke Zone).
     if "zone_id" in values and values["zone_id"] is None:
         raise ValidationAppError("Zone splitter tidak boleh dikosongkan")
+    try:
+        check_coordinate_pair(values.get("latitude", splitter.latitude),
+                              values.get("longitude", splitter.longitude))
+    except ValueError as exc:
+        raise ValidationAppError(str(exc)) from exc
     await _check_refs(db, values, user, splitter_id, current=splitter)
     if "name" in values or "zone_id" in values:
         await _check_splitter_name_unique(
@@ -431,6 +444,13 @@ async def update_splitter(db: AsyncSession, splitter_id: int, body: SplitterUpda
                 f"Splitter masih punya {children} splitter turunan; "
                 "pindahkan turunannya dulu sebelum mengubah tipe menjadi ODP")
     if values.get("ratio"):
+        # Kunci baris splitter: tanpa itu penurunan ratio bisa kalah
+        # balapan dengan authorize/edit yang memasang port bersamaan
+        # (keduanya membaca keadaan lama, keduanya commit, ONU
+        # berakhir di port di atas kapasitas baru). Jalur assign
+        # mengambil kunci yang sama sebelum membaca kapasitas.
+        await db.execute(select(Splitter.id).where(
+            Splitter.id == splitter_id).with_for_update())
         values["capacity"] = RATIO_CAPACITY[values["ratio"]]
         # Kapasitas adalah batas keras di sini: menurunkan ratio di bawah jumlah
         # ONU yang menempel ditolak, bukan diam-diam membuat splitter over-capacity.
@@ -454,7 +474,7 @@ async def update_splitter(db: AsyncSession, splitter_id: int, body: SplitterUpda
 
 
 async def delete_splitter(db: AsyncSession, splitter_id: int, user: User) -> None:
-    row = await repo.get_splitter_row(db, splitter_id, owner_of(user))
+    row = await repo.get_splitter_row(db, splitter_id, owner_scope_id(user))
     if row is None:
         raise NotFoundError(f"Splitter {splitter_id} tidak ditemukan")
     if await repo.count_onus(db, Onu.splitter_id == splitter_id):
@@ -609,13 +629,31 @@ async def get_or_create_splitter(db: AsyncSession, name: str, *, zone_id: int | 
                      if split_odp_name(c.name)[0] == code
                      and (olt_id is None or c.olt_id in (olt_id, None))
                      and _same_odp_label(split_odp_name(c.name)[1], label)]
-            return cands[0] if cands else None
+            if not cands:
+                return None
+            # Preferensi deterministik: splitter khusus OLT ini
+            # mengalahkan splitter global (olt_id NULL) berkode+label
+            # sama — keduanya sah menurut uq_splitter_olt_code_name,
+            # dan tanpa urutan ini pilihan mengikuti urutan fisik
+            # baris DB yang bisa berubah sesudah vacuum. Zone yang
+            # diminta jadi penentu kedua, id terkecil penentu akhir.
+            cands.sort(key=lambda c: (
+                0 if olt_id is not None and c.olt_id == olt_id else 1,
+                0 if zone_id is not None and c.zone_id == zone_id else 1,
+                c.id))
+            return cands[0]
         key = normalize_master_name(name)
         stmt = select(Splitter).where(
             func.lower(func.regexp_replace(Splitter.name, r"[_\s]+", " ", "g")) == key)
         stmt = stmt.where(Splitter.zone_id == zone_id) if zone_id is not None \
             else stmt.where(Splitter.zone_id.is_(None))
-        return await db.scalar(stmt)
+        # Urutan stabil yang sama: baris milik OLT ini dulu, lalu id.
+        if olt_id is not None:
+            stmt = stmt.order_by(
+                case((Splitter.olt_id == olt_id, 0), else_=1), Splitter.id)
+        else:
+            stmt = stmt.order_by(Splitter.id)
+        return await db.scalar(stmt.limit(1))
 
     existing = await _find()
     if existing is not None:
@@ -711,7 +749,7 @@ def _preset_out(preset: OnuPreset, onu_count: int = 0) -> OnuPresetOut:
 
 
 async def list_presets(db: AsyncSession, user: User) -> list[OnuPresetOut]:
-    return [_preset_out(p, n) for p, n in await repo.list_presets(db, owner_of(user))]
+    return [_preset_out(p, n) for p, n in await repo.list_presets(db, owner_scope_id(user))]
 
 
 async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
@@ -732,7 +770,7 @@ async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
         await _zone_for_write(db, body.zone_id, user)
     splitter = None
     if body.splitter_id is not None:
-        row = await repo.get_splitter_row(db, body.splitter_id, owner_of(user))
+        row = await repo.get_splitter_row(db, body.splitter_id, owner_scope_id(user))
         if row is None:
             raise NotFoundError(f"Splitter {body.splitter_id} tidak ditemukan")
         splitter = row[0]
@@ -801,7 +839,7 @@ async def update_preset(db: AsyncSession, preset_id: int, body: OnuPresetPatch,
     Scope sama dengan delete: Superadmin bebas, Admin hanya preset miliknya.
     """
     preset = await db.get(OnuPreset, preset_id)
-    owner = owner_of(user)
+    owner = owner_scope_id(user)
     if preset is None or (owner is not None and preset.owner_id != owner):
         raise NotFoundError(f"Preset {preset_id} tidak ditemukan")
     values = body.model_dump(exclude_unset=True)
@@ -834,7 +872,7 @@ async def update_preset(db: AsyncSession, preset_id: int, body: OnuPresetPatch,
 
 async def delete_preset(db: AsyncSession, preset_id: int, user: User) -> None:
     preset = await db.get(OnuPreset, preset_id)
-    owner = owner_of(user)
+    owner = owner_scope_id(user)
     if preset is None or (owner is not None and preset.owner_id != owner):
         raise NotFoundError(f"Preset {preset_id} tidak ditemukan")
     if await repo.count_onus(db, Onu.preset_id == preset_id):

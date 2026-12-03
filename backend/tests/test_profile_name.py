@@ -82,7 +82,7 @@ async def test_config_options_cleans_speed_profile_names(monkeypatch):
     monkeypatch.setattr(onu_action_service.onu_repo, "list_vlans", fake_vlans)
     monkeypatch.setattr(onu_action_service.onu_repo, "list_speed_profiles", fake_profiles)
     monkeypatch.setattr(onu_action_service, "scope_olt_ids", lambda user: None)
-    monkeypatch.setattr(onu_action_service, "owner_of", lambda user: None)
+    monkeypatch.setattr(onu_action_service, "owner_scope_id", lambda user: None)
 
     out = await onu_action_service.config_options(FakeDb(), 702, SimpleNamespace())
     assert out["speed_profiles"] == [

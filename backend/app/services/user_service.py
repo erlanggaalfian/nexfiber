@@ -164,6 +164,18 @@ async def _lock_last_superadmin(db: AsyncSession) -> None:
 async def update_user(db: AsyncSession, user_id: int, body: UserUpdate, actor: User) -> UserOut:
     user, _, olt_count = await _get(db, user_id, actor)
     values = body.model_dump(exclude_unset=True)
+    # Ganti password SENDIRI hanya lewat POST /api/auth/change-password:
+    # jalur itu memverifikasi password lama dan menolak password baru
+    # yang sama dengan lama (temuan T6). PATCH ini tidak membawa
+    # password lama, jadi membiarkan password sendiri lewat sini
+    # memberi jalan kedua yang lebih lemah: sesi yang dicuri bisa
+    # mengganti password permanen tanpa tahu password saat ini.
+    # Manager menyetel password ORANG LAIN tetap sah di sini (flag
+    # must_change_password dipaksa menyala di bawah).
+    if user.id == actor.id and values.get("password"):
+        raise ValidationAppError(
+            "Ganti kata sandi sendiri lewat halaman Ubah kata sandi, "
+            "bukan lewat ubah pengguna")
     # Ambil kunci SEBELUM cek demote/nonaktif, supaya hitungan di bawah ini
     # dibaca setelah kunci dipegang (bukan sebelum). Hanya bila targetnya
     # Superadmin dan aksinya demote atau nonaktif — update biasa tidak perlu

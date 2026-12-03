@@ -21,12 +21,13 @@ from app.core.exceptions import (
     is_unique_violation,
 )
 from app.core.profile_name import clean_profile_name
-from app.core.rbac import SUPERADMIN, scope_olt_ids
+from app.core.rbac import MANAGERS, SUPERADMIN, scope_olt_ids
 from app.drivers.base import OltDriver
 from app.drivers.errors import result_error
 from app.models.job import Job
 from app.models.olt import Olt
 from app.models.onu import Onu
+from app.models.onu_preset import OnuPreset
 from app.models.speed_profile import SpeedProfile
 from app.models.user import User
 from app.models.vlan import Vlan
@@ -79,6 +80,11 @@ async def list_profiles(db: AsyncSession, olt_id: int | None, user: User,
     # is_active=True, jadi halaman Settings yang harus bisa MENGAKTIFKAN KEMBALI
     # profile nonaktif memakai jalur include_inactive (daftar tanpa filter aktif,
     # dengan badge di UI) — dropdown otorisasi tetap memanggil tanpa flag ini.
+    # Flag itu hanya untuk manager (halaman Settings), sama seperti
+    # vlan_service.list_vlans: role user tidak perlu melihat profile
+    # nonaktif/gagal push.
+    if include_inactive and user.role not in MANAGERS:
+        include_inactive = False
     if include_inactive:
         scope = scope_olt_ids(user)
         stmt_ids = select(SpeedProfile.id)
@@ -203,6 +209,33 @@ async def create_profile(db: AsyncSession, body: SpeedProfileCreate,
     return (await list_one(db, profile.id, user))
 
 
+async def _preset_refs(db: AsyncSession, profile: SpeedProfile,
+                       name: str) -> list[OnuPreset]:
+    """Preset yang merujuk nama profile ini (referensi nama, bukan FK).
+
+    Preset menyimpan `download_profile`/`upload_profile` sebagai nama
+    string yang dicocokkan ke `speed_profiles.name` sesudah dibersihkan
+    (master_data_service._validate_preset_refs). Tanpa penjaga di sini,
+    ganti nama/hapus/nonaktifkan profile meninggalkan preset menunjuk
+    nama yang tidak ada lagi dan kegagalannya baru terlihat saat preset
+    dipakai di Form Otorisasi. Cakupan owner mengikuti pola
+    vlan_service._preset_owner_id: profile per-OLT hanya diblokir
+    preset pemilik OLT itu, profile global diblokir preset mana pun.
+    """
+    field = "download_profile" if profile.direction == "download" \
+        else "upload_profile"
+    column = getattr(OnuPreset, field)
+    stmt = select(OnuPreset).where(column.is_not(None))
+    if profile.olt_id is not None:
+        olt = await db.get(Olt, profile.olt_id)
+        owner = getattr(olt, "owner_id", None)
+        if owner is not None:
+            stmt = stmt.where(OnuPreset.owner_id == owner)
+    wanted = (clean_profile_name(name) or name).lower()
+    return [p for p in (await db.execute(stmt)).scalars()
+            if (clean_profile_name(getattr(p, field)) or "").lower() == wanted]
+
+
 async def update_profile(db: AsyncSession, profile_id: int, body: SpeedProfileUpdate,
                          user: User) -> SpeedProfileRow:
     profile = await _get(db, profile_id, user)
@@ -240,8 +273,25 @@ async def update_profile(db: AsyncSession, profile_id: int, body: SpeedProfileUp
             f"Speed profile masih dipakai {in_use} ONU; ubah {', '.join(changed)} ditolak "
             "agar DB dan perangkat tidak menyimpang. Buat profile baru lalu terapkan "
             "ke ONU, atau lepaskan dulu profile ini dari ONU.")
+    # Preset merujuk profile lewat NAMA: menonaktifkan profile yang
+    # dirujuk preset membuat preset itu jalan buntu (validasi preset
+    # memperlakukan profile nonaktif sebagai tidak ada), jadi tolak
+    # seperti hapus. Ganti nama sebaliknya diteruskan ke preset di
+    # bawah supaya rujukannya mengikuti profile yang sama.
+    preset_refs: list[OnuPreset] = []
+    if "name" in changed or values.get("is_active") is False:
+        preset_refs = await _preset_refs(db, profile, profile.name)
+    if preset_refs and values.get("is_active") is False and profile.is_active:
+        raise ConflictError(
+            f"Speed profile masih dipakai {len(preset_refs)} preset ONU; "
+            "ubah presetnya dulu sebelum menonaktifkan profile ini")
     for field, value in values.items():
         setattr(profile, field, value)
+    if preset_refs and "name" in changed:
+        field = "download_profile" if profile.direction == "download" \
+            else "upload_profile"
+        for preset in preset_refs:
+            setattr(preset, field, profile.name)
     # Profile yang sudah ter-push: mengubah nama/kecepatan/OLT membuat
     # device_profile_id menunjuk profile perangkat lama (nama dan kbps
     # lama), sementara DB mengklaim nilai baru. Tandai kotor dengan
@@ -351,6 +401,12 @@ async def delete_profile(db: AsyncSession, profile_id: int, user: User) -> None:
     )
     if in_use is not None:
         raise ConflictError("Speed profile masih dipakai ONU")
+    # Preset merujuk lewat nama (bukan FK), jadi constraint DB tidak
+    # menahannya: tanpa cek ini hapus profile meninggalkan preset
+    # menunjuk nama yang hilang (pola sama dengan _ensure_unused VLAN
+    # untuk referensi nomor preset).
+    if await _preset_refs(db, profile, profile.name):
+        raise ConflictError("Speed profile masih dipakai preset ONU, tidak bisa dihapus")
     try:
         await db.delete(profile)
         await log_activity(db, action="speed_profile.delete", entity_type="speed_profile",

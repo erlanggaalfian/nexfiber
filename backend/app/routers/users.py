@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
 from app.core.deps import require_roles
-from app.core.rbac import MANAGERS
+from app.core.rbac import MANAGERS, scope_olt_ids
 from app.models.user import User
 from app.repositories import olt_repo
 from app.schemas.user import OltAccessIds, TempPassword, UserCreate, UserOut, UserUpdate
@@ -45,7 +45,8 @@ async def get_olt_access(user_id: PathId, db: AsyncSession = Depends(get_db),
                          actor: User = Depends(manager)):
     """OLT yang dibagikan ke user ini (olt_access), untuk checklist User Management."""
     await user_service.get_user(db, user_id, actor)
-    return OltAccessIds(olt_ids=await olt_repo.access_olt_ids(db, user_id))
+    return OltAccessIds(olt_ids=await olt_repo.access_olt_ids(
+        db, user_id, scope_olt_ids(actor)))
 
 @router.put("/{user_id}/olt-access", response_model=OltAccessIds)
 async def set_olt_access(user_id: PathId, body: OltAccessIds, db: AsyncSession = Depends(get_db),

@@ -2,10 +2,10 @@
 entities share validation vocabulary (ratio, koordinat) and are edited from the same pages.
 """
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.serial import CLI_TOKEN_PATTERN
-from app.schemas.base import IdInt, PatchModel, RequestModel
+from app.schemas.base import IdInt, PatchModel, RequestModel, check_coordinate_pair
 
 PON_TYPES = "^(gpon|epon|xgpon|xgspon)$"
 CAPABILITIES = "^(bridging|bridging_routing)$"
@@ -54,6 +54,11 @@ class ZoneCreate(RequestModel):
 
     _v_name = field_validator("name")(clean_name)
     _v_external = field_validator("external_id")(clean_optional_text)
+
+    @model_validator(mode="after")
+    def _coords_paired(self):
+        check_coordinate_pair(self.latitude, self.longitude)
+        return self
 
 
 class ZoneUpdate(PatchModel):
@@ -143,6 +148,11 @@ class SplitterCreate(RequestModel):
 
     _v_name = field_validator("name")(clean_name)
     _v_code = field_validator("code")(clean_optional_text)
+
+    @model_validator(mode="after")
+    def _coords_paired(self):
+        check_coordinate_pair(self.latitude, self.longitude)
+        return self
 
 
 class SplitterUpdate(PatchModel):

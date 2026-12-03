@@ -18,17 +18,17 @@ Kind yang sintaksnya belum terbukti di perangkat -> 501, tidak pernah dikarang.
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
 from app.core.deps import get_current_user
 from app.core.exceptions import NotSupportedError
 from app.models.user import User
-from app.schemas.base import BIGINT_MAX, RequestModel
+from app.schemas.base import BIGINT_MAX, RequestModel, check_coordinate_pair
 from app.schemas.onu import OnuDetail
 from app.services import onu_action_service
-from app.schemas.base import IdInt, PathId
+from app.schemas.base import IdInt, PathId, SplitterPort
 
 router = APIRouter(prefix="/api/onus", tags=["onu-actions"])
 
@@ -43,12 +43,17 @@ class LocationBody(RequestModel):
 
     zone_id: IdInt | None = None
     splitter_id: IdInt | None = None
-    splitter_port: int | None = Field(None, ge=1, le=BIGINT_MAX)
+    splitter_port: SplitterPort | None = None
     customer_name: str | None = Field(None, max_length=255)
     address: str | None = Field(None, max_length=500)
     contact: str | None = Field(None, max_length=100)
     latitude: float | None = Field(None, ge=-90, le=90)
     longitude: float | None = Field(None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def _coords_paired(self):
+        check_coordinate_pair(self.latitude, self.longitude)
+        return self
 
 
 class ActionResult(BaseModel):

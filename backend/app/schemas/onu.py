@@ -1,11 +1,11 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.serial import CLI_TOKEN_PATTERN, SERIAL_PATTERN
 from app.core.signal import BUCKETS, valid_rx_dbm
-from app.schemas.base import BIGINT_MAX, IdInt, PatchModel, RequestModel
+from app.schemas.base import BIGINT_MAX, IdInt, PatchModel, RequestModel, SplitterPort, check_coordinate_pair
 from app.schemas.master_data import clean_name, clean_optional_text
 
 # Token CLI (tipe ONU): pola bersama dari core.serial.
@@ -204,7 +204,7 @@ class AuthorizeBody(RequestModel):
     srv_profile_id: str | None = Field(None, max_length=50)
     zone_id: IdInt | None = None
     splitter_id: IdInt | None = None
-    splitter_port: int | None = Field(None, ge=1, le=BIGINT_MAX)
+    splitter_port: SplitterPort | None = None
     preset_id: IdInt | None = None
     onu_mode: str | None = Field(None, pattern=ONU_MODES)
     wan_mode: str | None = Field(None, pattern=WAN_MODES)
@@ -225,6 +225,11 @@ class AuthorizeBody(RequestModel):
     # blok apply. Nama wajib ditolak, teks opsional menjadi kosong.
     _v_customer_name = field_validator("customer_name")(clean_name)
     _v_optional_text = field_validator("name", "description")(clean_optional_text)
+
+    @model_validator(mode="after")
+    def _coords_paired(self):
+        check_coordinate_pair(self.latitude, self.longitude)
+        return self
 
 
 class StateBody(RequestModel):
@@ -258,7 +263,7 @@ class OnuInfoBody(PatchModel):
     external_id: str | None = Field(None, max_length=50)
     zone_id: IdInt | None = None
     splitter_id: IdInt | None = None
-    splitter_port: int | None = Field(None, ge=1, le=BIGINT_MAX)
+    splitter_port: SplitterPort | None = None
     latitude: float | None = Field(None, ge=-90, le=90)
     longitude: float | None = Field(None, ge=-180, le=180)
 

@@ -35,8 +35,9 @@ from app.core.exceptions import (
 from app.core.exceptions import ValidationAppError as ValidationError
 from app.core.exceptions import format_validation_errors
 from app.core.profile_name import clean_profile_name
-from app.core.rbac import MANAGERS, owner_of, scope_olt_ids
+from app.core.rbac import MANAGERS, owner_scope_id, scope_olt_ids
 from app.core.serial import normalize_serial
+from app.schemas.base import BIGINT_MAX
 from app.drivers import zte_onu_actions as za
 from app.drivers.errors import CommandValidationError
 from app.drivers.errors import redact_secrets as _redact_secrets
@@ -83,20 +84,28 @@ def port_config_entry(kind: str, body: dict) -> tuple[str, str, dict] | None:
     nilai yang boleh disimpan). Dipakai run_action DAN diuji langsung — sandi
     WiFi sengaja tidak pernah masuk nilai (modal selalu meminta sandi baru
     saat auth != open, jadi prefill tidak membutuhkannya). Kind lain -> None."""
+    # Simpan hanya nilai yang benar-benar diterapkan builder:
+    # allowed_vlans hanya dikirim untuk trunk/hybrid, vlan_id hanya
+    # untuk tag (lan/access) dan hybrid. Nilai mentah di luar mode
+    # itu tidak pernah sampai perangkat, dan menyimpannya membuat
+    # modal menampilkan konfigurasi yang tidak sama dengan perangkat.
+    mode = body.get("mode")
+    vlan_id = body.get("vlan_id") if mode in ("lan", "access", "hybrid") else None
+    allowed = (body.get("allowed_vlans") or []) if mode in ("trunk", "hybrid") else []
     if kind == "eth-port":
         return ("eth", str(body.get("port")), {
             "enabled": body.get("enabled", True),
-            "mode": body.get("mode"),
-            "vlan_id": body.get("vlan_id"),
-            "allowed_vlans": body.get("allowed_vlans") or [],
+            "mode": mode,
+            "vlan_id": vlan_id,
+            "allowed_vlans": allowed,
             "dhcp": body.get("dhcp", "none"),
         })
     if kind == "wifi-port":
         return ("wifi", str(body.get("port")), {
             "enabled": body.get("enabled", True),
-            "mode": body.get("mode"),
-            "vlan_id": body.get("vlan_id"),
-            "allowed_vlans": body.get("allowed_vlans") or [],
+            "mode": mode,
+            "vlan_id": vlan_id,
+            "allowed_vlans": allowed,
             "ssid": body.get("ssid"),
             "auth_mode": body.get("auth_mode", "wpa2"),
         })
@@ -158,7 +167,7 @@ async def config_options(db: AsyncSession, onu_id: int, user: User) -> dict:
     # splitter dibatasi lewat zone pemilik — konsisten dengan list_splitters yang
     # memakai owned() (splitter tanpa zone tetap tidak terlihat non-Superadmin,
     # karena kepemilikannya hanya bisa diwariskan lewat zone).
-    owner = owner_of(user)
+    owner = owner_scope_id(user)
     zone_stmt = select(Zone).order_by(Zone.name)
     if owner is not None:
         zone_stmt = zone_stmt.where(Zone.owner_id == owner)
@@ -328,12 +337,15 @@ def _int_field(body: dict, key: str, *, lo: int, hi: int) -> int:
 
 def _id_field(body: dict, key: str) -> int | None:
     """Field id opsional dari body bebas: None berarti tidak dikirim,
-    selain itu wajib int (bukan bool/str/list). Nilai salah tipe yang
-    diteruskan ke db.get meledak DataError/TypeError 500, bukan 422."""
+    selain itu wajib int (bukan bool/str/list) dalam rentang bigint
+    (IdInt yang sama dengan skema terstruktur). Nilai salah tipe atau
+    di atas bigint yang diteruskan ke db.get meledak DataError 500,
+    bukan 422."""
     v = body.get(key)
     if v is None:
         return None
-    if not isinstance(v, int) or isinstance(v, bool):
+    if not isinstance(v, int) or isinstance(v, bool) \
+            or not 1 <= v <= BIGINT_MAX:
         raise ValidationError(f"{key} harus angka id, dapat {v!r}")
     return v
 

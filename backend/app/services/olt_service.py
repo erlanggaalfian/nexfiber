@@ -18,7 +18,7 @@ from app.core.exceptions import (
     is_session_refusal,
     is_unique_violation,
 )
-from app.core.rbac import MANAGERS, SUPERADMIN, owner_of, scope_olt_ids
+from app.core.rbac import MANAGERS, SUPERADMIN, owner_scope_id, scope_olt_ids
 from app.core.security import encrypt_secret
 from app.core.signal import (
     SIGNAL_CRITICAL_DEFAULT_DBM,
@@ -766,7 +766,7 @@ async def pon_change_zone(db: AsyncSession, olt_id: int, slot: int, port: int,
     # pemilik sama dengan master_data_service._zone_for_write: Admin hanya
     # boleh memindahkan ONU ke zone miliknya, di luar scope = 404.
     zone = await db.get(Zone, body.zone_id)
-    owner = owner_of(user)
+    owner = owner_scope_id(user)
     if zone is None or (owner is not None and zone.owner_id != owner):
         raise NotFoundError("Zone tidak ditemukan")
     # ONU yang splitter-nya ber-zone lain tidak boleh ikut berpindah:
@@ -971,6 +971,14 @@ async def update_olt_settings(db: AsyncSession, olt_id: int, body: OltSettingsUp
     if data.get("clear_reject_below"):
         settings["reject_below_dbm"] = None
         changed.append("reject_below_dbm")
+    # Urutan ambang terhadap keadaan AKHIR (lama + patch): kritis harus
+    # lebih negatif dari peringatan. Pasangan terbalik (mis. warn -32,
+    # critical -30) membuat label kritis tidak pernah lebih parah dari
+    # peringatan dan menyesatkan operator; skema per-field tidak bisa
+    # melihat pasangan ini karena PATCH parsial.
+    if olt_signal_critical_dbm(settings) >= olt_signal_warn_dbm(settings):
+        raise ValidationAppError(
+            "Ambang kritis harus lebih rendah (lebih negatif) dari ambang peringatan")
     olt.settings = settings
     try:
         await db.flush()

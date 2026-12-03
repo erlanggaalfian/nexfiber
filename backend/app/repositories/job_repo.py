@@ -73,9 +73,15 @@ async def mark_success(db: AsyncSession, job: Job, result: dict,
                        started_at=_TOKEN_UNSET) -> bool:
     """Tandai sukses HANYA bila klaim pemanggil masih klaim yang aktif.
 
-    Mengembalikan False (dan rollback seluruh transaksi, termasuk tulisan
-    handler) bila job sudah di-requeue/diklaim ulang di tengah jalan:
-    tulisan zombie tidak boleh ikut commit di atas klaim baru.
+    Mengembalikan False (dan rollback transaksi yang BELUM commit) bila
+    job sudah di-requeue/diklaim ulang di tengah jalan: penanda sukses
+    zombie tidak boleh menimpa klaim baru. Catatan jujur: handler
+    commit di tengah jalan (_record menulis log dan config_state),
+    jadi tulisan handler yang sudah commit TIDAK bisa ditarik kembali
+    oleh rollback ini — klaim kedua menjalankan ulang handler, dan
+    handler wajib idempoten terhadap eksekusi ulang itu (delete
+    mengakui baris yang sudah ter-soft-delete, authorize disembuhkan
+    sinkron inventaris, reboot bisa terulang sekali).
     """
     token = job.started_at if started_at is _TOKEN_UNSET else started_at
     now = datetime.now(UTC)
