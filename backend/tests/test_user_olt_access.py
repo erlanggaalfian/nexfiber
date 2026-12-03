@@ -35,7 +35,7 @@ def _auth(u: User) -> dict:
 
 
 async def test_user_olt_access_checklist() -> None:
-    """Superadmin mencentang OLT untuk Admin B; B langsung melihat OLT itu, Admin lain 422."""
+    """Superadmin mencentang OLT untuk Admin B; B langsung melihat OLT itu, Admin lain 403."""
     if not await _db_up():
         pytest.skip("Postgres unreachable")
     tag = uuid.uuid4().hex[:8]
@@ -78,7 +78,7 @@ async def test_user_olt_access_checklist() -> None:
         print("B lihat OLT:", sees.status_code, "| setelah dicabut:", revoked.status_code)
 
         assert empty.json()["olt_ids"] == []
-        assert denied.status_code == 422
+        assert denied.status_code == 403  # bukan Superadmin: 403, bukan 422
         assert saved.json()["olt_ids"] == [olt.id]
         assert after.json()["olt_ids"] == [olt.id]
         assert sees.status_code == 200

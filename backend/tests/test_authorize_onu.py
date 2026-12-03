@@ -100,9 +100,22 @@ async def test_onu_presets_and_authorize_guards() -> None:
                 ids["type"] = row.scalar_one()
                 await db.commit()
 
+            # Preset memvalidasi nama profile terhadap speed profiles:
+            # semai profilnya sendiri (tes tidak boleh bergantung pada
+            # data seed basis data dev yang mungkin tidak ada).
+            async with SessionLocal() as db:
+                for direction in ("download", "upload"):
+                    row = await db.execute(text(
+                        "INSERT INTO speed_profiles (name, direction, speed_kbps, "
+                        "is_active, created_at, updated_at) "
+                        "VALUES (:n, :d, 20480, true, now(), now()) RETURNING id"),
+                        {"n": f"PAKET20-{tag}", "d": direction})
+                    ids[f"profile_{direction}"] = row.scalar_one()
+                await db.commit()
+
             rp = await c.post("/api/onu-presets", headers=_auth(admin), json={
                 "name": f"Preset-{tag}", "onu_type_id": ids["type"], "vlan": 100,
-                "download_profile": "PAKET20", "upload_profile": "PAKET20",
+                "download_profile": f"PAKET20-{tag}", "upload_profile": f"PAKET20-{tag}",
                 "onu_mode": "routing", "wan_mode": "pppoe"})
             assert rp.status_code == 201, rp.text
             ids["preset"] = rp.json()["id"]
@@ -153,6 +166,10 @@ async def test_onu_presets_and_authorize_guards() -> None:
                                  {"i": ids["preset"]})
             if "type" in ids:
                 await db.execute(text("DELETE FROM onu_types WHERE id = :i"), {"i": ids["type"]})
+            for key in ("profile_download", "profile_upload"):
+                if key in ids:
+                    await db.execute(text("DELETE FROM speed_profiles WHERE id = :i"),
+                                     {"i": ids[key]})
             await db.execute(text("DELETE FROM activity_logs WHERE user_id IN "
                                   "(SELECT id FROM users WHERE username LIKE :p)"),
                              {"p": f"c1_{tag}_%"})
