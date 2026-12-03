@@ -233,10 +233,15 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
     baris yang sudah ada, tidak pernah membuat.
 
     Metadata yang ADA di perangkat cuma dua baris teks bebas per interface ONU:
-    `name` dan `description` (39/39 ONU di OLT SBI punya keduanya). Keduanya diisi ke
-    kolom `onus.name` / `onus.description` HANYA kalau kolomnya masih kosong — isian
-    operator tidak pernah ditimpa. Nama pelanggan tetap dirender dari
-    `customer_name ?? name`, jadi label perangkat langsung terlihat tanpa mengarang.
+    `name` dan `description` (39/39 ONU di OLT SBI punya keduanya). Keduanya
+    auto-sinkron dari perangkat (keputusan pemilik 2026-12-03, membalikkan
+    aturan lama "isian operator tidak pernah ditimpa"): nilai perangkat
+    diadopsi ke `onus.name` / `onus.description` bila berbeda dari potret
+    terakhir terlihat (`device_name`/`device_description`), jadi perubahan
+    lewat CLI langsung masuk pada sinkron berikutnya, sedangkan edit kolom
+    DB lewat aplikasi bertahan selama perangkat tidak berubah. Nama
+    pelanggan mengikuti perubahan nama perangkat (display
+    `customer_name ?? name` tidak menahan nama lama).
 
     TIDAK ADA di perangkat: zone dan splitter/ODP. ZTE C300/C320 tidak punya field untuk
     itu; relasinya diturunkan dari token `zone_`/`odb_` di `description` oleh
@@ -280,6 +285,8 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             management_vlans[vlan.vlan_id] = vlan
     added = updated = skipped = 0
     with_name = with_descr = with_pppoe = with_wan_vlan = with_management = 0
+    names_adopted = descriptions_adopted = wan_cleared = 0
+    description_changed: set[int] = set()
     # Katalog Tipe ONU: tipe yang dilaporkan perangkat adalah master yang sah;
     # baris katalog dibuat otomatis saat ada ONU yang memakainya (keputusan
     # pemilik 2026-12-02). Cache per nama supaya satu siklus tidak query berulang.
@@ -341,6 +348,8 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 serial_number=snap.serial_number, auth_type="sn", onu_type=snap.onu_type,
                 onu_type_id=type_id,
                 name=_clip(snap.name, 100), description=_clip(snap.description, 128),
+                device_name=_clip(snap.name, 100),
+                device_description=_clip(snap.description, 128),
                 status=snap.status, config_state="success",
                 admin_state=snap.admin_state or "enabled",
                 mgmt_ip_mode=mgmt[1] if mgmt else None,
@@ -357,21 +366,46 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             continue
         onu.pon_port_id, onu.onu_index = pon_port_id, snap.onu_id
         onu.status, onu.last_sync_at = snap.status, now
-        if snap.onu_type and onu.onu_type_id is None:
-            # Belum terikat katalog operator: tipe perangkat adalah sumber
-            # kebenaran. Segarkan stringnya (memperbaiki nama terpotong dari
-            # parser lama) dan tautkan ke katalog.
+        if snap.onu_type:
+            # Tipe perangkat = sumber kebenaran: string disegarkan (memperbaiki
+            # nama terpotong dari parser lama) dan tautan katalog mengikuti
+            # tipe yang dilaporkan, termasuk re-type lewat CLI.
+            if type_id is not None and onu.onu_type_id != type_id:
+                types_linked += 1
             onu.onu_type = snap.onu_type
             onu.onu_type_id = type_id
-            if type_id is not None:
-                types_linked += 1
-        elif not onu.onu_type:
-            onu.onu_type = snap.onu_type
-        # Isian operator menang: hanya tulis kalau kolomnya masih kosong.
-        onu.name = onu.name or _clip(snap.name, 100)
-        onu.description = onu.description or _clip(snap.description, 128)
+        # Auto-sinkron perubahan luar (keputusan pemilik 2026-12-03): nilai
+        # perangkat diadopsi bila berbeda dari potret terakhir terlihat.
+        # Perangkat tidak berubah -> edit kolom DB lewat aplikasi bertahan.
+        # snap None = stanza tidak terbaca, kolom tidak disentuh.
+        if snap.name is not None:
+            device_name = _clip(snap.name, 100)
+            if device_name != getattr(onu, "device_name", None):
+                onu.name = device_name
+                # Nama pelanggan mengikuti perubahan nama perangkat supaya
+                # display `customer_name ?? name` tidak menahan nama lama.
+                onu.customer_name = device_name
+                names_adopted += 1
+            onu.device_name = device_name
+        if snap.description is not None:
+            device_description = _clip(snap.description, 128)
+            if device_description != getattr(onu, "device_description", None):
+                onu.description = device_description
+                if getattr(onu, "id", None) is not None:
+                    description_changed.add(onu.id)
+                descriptions_adopted += 1
+            onu.device_description = device_description
         if snap.admin_state:
             onu.admin_state = snap.admin_state
+        # WAN: perangkat sumber kebenaran penuh. Stanza `pon-onu-mng` terbaca
+        # (mng_read) membuat ketiadaan PPPoE/flow berarti konfigurasi memang
+        # dicabut di perangkat, jadi kolom ikut dikosongkan. Stanza tidak
+        # terbaca atau parse management ambigu (management_ips None) bukan
+        # bukti penghapusan — kolom lama dipertahankan.
+        wan_candidate = next(
+            (row for row in snap.management_ips or [] if row[0] not in management_vlans),
+            None,
+        ) if management_vlans else None
         if snap.pppoe_username:
             # Perangkat = sumber kebenaran WAN: PPPoE di running-config menimpa kolom DB.
             onu.wan_mode, onu.onu_mode = "pppoe", "routing"
@@ -379,32 +413,40 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             if snap.pppoe_password:
                 onu.pppoe_password_enc = encrypt_secret(snap.pppoe_password)
             with_pppoe += 1
+        elif snap.mng_read:
+            if onu.pppoe_username or onu.pppoe_password_enc:
+                wan_cleared += 1
+            onu.pppoe_username = None
+            onu.pppoe_password_enc = None
+            if wan_candidate is not None and wan_candidate[1] in ("dhcp", "static"):
+                onu.wan_mode, onu.onu_mode = wan_candidate[1], "routing"
+            else:
+                onu.wan_mode = None
         if snap.wan_vlan is not None:
             # Sama alasannya: VLAN WAN di `flow 1` perangkat menimpa kolom DB.
             # Aturan: WAN = VLAN yang BUKAN ditandai management.
             onu.wan_vlan = wan_vlan_not_management(
                 snap.wan_vlan, snap.management_ips, set(management_vlans))
             with_wan_vlan += 1
+        elif snap.mng_read:
+            onu.wan_vlan = None
         if mgmt:
             # Perangkat + master VLAN = sumber kebenaran management; timpa hasil aksi manual.
-            # `onus.vlan_id` TIDAK disentuh: itu VLAN utama (kolom "Update VLAN"), bukan
-            # milik management. Nomor VLAN management tampil dari `service_vlans`
-            # (is_management) di detail, lihat `OnuDetail.mgmt_vlan`.
+            # `onus.vlan_id` TIDAK disentuh di sini: itu VLAN utama dari provisioning
+            # SNMP (lihat onboarding_sync), bukan milik management. Nomor VLAN
+            # management tampil dari `service_vlans` (is_management) di detail,
+            # lihat `OnuDetail.mgmt_vlan`. Kandidat terbaca apa adanya: mode
+            # dhcp/inactive berarti tidak ada IP statis, kolom IP dikosongkan.
             onu.mgmt_ip_mode = mgmt[1]
-            if mgmt[2]:  # tanpa IP dilaporkan -> dibiarkan apa adanya, tidak dikosongkan
-                onu.ip_address = mgmt[2]
+            onu.ip_address = mgmt[2]
+        elif snap.mng_read and snap.management_ips is not None:
+            onu.mgmt_ip_mode = None
+            onu.ip_address = None
         if wan_ip:
-            # IP non-management hanya masuk kolom WAN; tanpa kandidat kolom tidak disentuh.
+            # IP non-management hanya masuk kolom WAN.
             onu.wan_ip_address = wan_ip
-        # TIDAK ADA pengosongan di sini (temuan 15, diputuskan setelah tes gagal):
-        # snapshot perangkat tidak cukup setia untuk membuktikan penghapusan —
-        # parse_management_ip mengembalikan None untuk seluruh stanza bila satu
-        # baris ambigu, dan kolom-kolom ini juga menampung isian operator. Tes
-        # yang ada ("tanpa kandidat: kolom tidak disentuh, tidak dikosongkan")
-        # mengunci keputusan itu. Pengosongan yang aman butuh penanda per-field
-        # (mis. "stanza perangkat terbaca penuh + field ini memang tidak ada") di
-        # level snapshot/driver, bukan di adopsi — itu pekerjaan lanjutan, bukan
-        # pengosongan diam-diam yang menghapus data operator.
+        elif snap.mng_read and snap.management_ips is not None:
+            onu.wan_ip_address = None
         if snap.status == "online":
             onu.last_seen_at = now
         updated += 1
@@ -483,7 +525,14 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             # Bukti seberapa banyak metadata yang MEMANG dibaca dari perangkat (bukan tebakan).
             "onus_with_device_name": with_name, "onus_with_device_description": with_descr,
             "onus_with_pppoe": with_pppoe, "onus_with_wan_vlan": with_wan_vlan,
-            "onus_with_management_ip": with_management}
+            "onus_with_management_ip": with_management,
+            # Auto-sinkron perubahan luar: berapa nilai perangkat yang diadopsi
+            # siklus ini, dan ONU mana yang description-nya berubah (turunan
+            # zone/splitter/alamatnya dihitung ulang onboarding_sync).
+            "names_adopted": names_adopted,
+            "descriptions_adopted": descriptions_adopted,
+            "description_changed_onu_ids": sorted(description_changed),
+            "wan_cleared": wan_cleared}
 
 async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict:
     """Optical ONU + kesehatan OLT + adopsi inventory dalam SATU job per OLT
@@ -501,7 +550,10 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
     # sah — baris Zone/Splitter dibuat otomatis saat ada pelanggan yang
     # memakainya, lalu ONU ditautkan. Speed profile dan VLAN sudah lebih dulu
     # berperilaku sama lewat provisioning/adopsi.
-    metadata = await onboarding_sync.sync_onu_metadata(db, olt, driver, create_master=True)
+    metadata = await onboarding_sync.sync_onu_metadata(
+        db, olt, driver, create_master=True,
+        description_changed_ids=set(inventory["description_changed_onu_ids"]),
+    )
     now = datetime.now(UTC)
     health = await driver.fetch_health()
     # Jangan timpa data baik dengan None/[] saat SNMP gagal sesaat: fetch_health

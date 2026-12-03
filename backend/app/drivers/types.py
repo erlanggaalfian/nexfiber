@@ -181,7 +181,9 @@ class OnuSnapshot:
     status: str
     # `name`/`description` = dua field metadata yang MEMANG ada di interface ONU perangkat
     # (ZTE: baris `name ...` dan `description ...` di running-config). Diteruskan apa adanya;
-    # pemetaan ke nama pelanggan/alamat/zone TIDAK ditebak di driver.
+    # pemetaan ke nama pelanggan/alamat/zone TIDAK ditebak di driver. None = stanza interface
+    # ONU tidak ditemukan di running-config (tidak terbaca, kolom DB tidak disentuh);
+    # "" = stanza terbaca tetapi barisnya tidak ada (perangkat memang tidak punya nilai).
     name: str | None = None
     description: str | None = None
     onu_type: str | None = None
@@ -192,7 +194,13 @@ class OnuSnapshot:
     # VLAN WAN nyata dari `flow 1 ... vlan N` di stanza `pon-onu-mng`; None = tidak dilaporkan.
     wan_vlan: int | None = None
     # Semua kandidat flow ber-ip-host; layer service memilih VLAN bertipe management.
+    # None = stanza tidak terbaca atau parse ambigu (kolom DB tidak disentuh);
+    # [] = stanza terbaca dan memang tidak ada kandidat (kolom DB boleh dikosongkan).
     management_ips: list[tuple[int, str, str | None]] | None = None
+    # Stanza `pon-onu-mng` ONU ini ditemukan di running-config. Hanya bila True
+    # ketiadaan PPPoE/flow WAN berarti "perangkat memang tidak punya", bukan
+    # "tidak terbaca" — syarat mengosongkan kolom WAN saat sinkron.
+    mng_read: bool = False
 
 
 @dataclass

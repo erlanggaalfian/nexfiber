@@ -67,6 +67,14 @@ class Onu(TimestampMixin, Base):
 
     name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     description: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Nilai `name`/`description` perangkat TERAKHIR TERLIHAT sinkron inventaris.
+    # Pembeda perubahan luar (CLI langsung) dari edit aplikasi: sinkron hanya
+    # mengadopsi nilai perangkat bila berbeda dari potret ini, jadi edit kolom
+    # DB lewat aplikasi tidak tertimpa selama perangkat tidak berubah, dan
+    # perubahan CLI selalu masuk pada sinkron berikutnya (keputusan pemilik
+    # 2026-12-03: auto-sinkron semuanya dari perangkat).
+    device_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    device_description: Mapped[str | None] = mapped_column(String(128), nullable=True)
     customer_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     customer_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
     address: Mapped[str | None] = mapped_column(String(500), nullable=True)

@@ -1,0 +1,327 @@
+"""Auto-sinkron perubahan luar (keputusan pemilik 2026-12-03): perubahan nama,
+deskripsi, ODP, WAN, profil, dan VLAN yang dilakukan di luar aplikasi (CLI
+langsung) masuk otomatis pada sinkron berikutnya; edit aplikasi bertahan
+selama perangkat tidak berubah; stanza tidak terbaca tidak mengosongkan apa pun.
+
+Semua fixture sintetis (serial TESTSN...), DB palsu, tidak menyentuh perangkat.
+"""
+
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+from app.drivers.types import OltInventory, OnuProvisioning, OnuSnapshot, OltProvisioning
+from app.models.onu import Onu
+from app.services import onboarding_sync, sync_service
+
+
+class _Olt:
+    id = 31
+    owner_id = 1
+    status = None
+    last_sync_at = None
+    last_error = None
+
+
+class _Result:
+    rowcount = 1
+
+    def scalars(self):
+        return iter(())
+
+    def __iter__(self):
+        return iter(())
+
+
+class _Db:
+    """Session minimal: PON 6/1 ada, master VLAN management [231], satu ONU existing."""
+
+    def __init__(self, existing=None, mgmt_vlan_ids=(231,)):
+        self.existing = existing
+        self.mgmt_vlan_ids = mgmt_vlan_ids
+        self.added: list = []
+
+    async def execute(self, stmt):
+        text = str(stmt)
+        if "pon_ports" in text and text.strip().lower().startswith("select"):
+            return iter([(6, 1, 9)])
+        if "FROM vlans" in text:
+            class _Rv(_Result):
+                def scalars(self_inner):
+                    return iter([SimpleNamespace(id=i, vlan_id=v, type="management",
+                                                olt_id=None)
+                                 for i, v in enumerate(self.mgmt_vlan_ids, 1)])
+            return _Rv()
+        if self.existing is not None and "FROM onus" in text:
+            existing = self.existing
+
+            class _Ro(_Result):
+                def scalars(self_inner):
+                    return iter([existing])
+            return _Ro()
+        if "INSERT INTO onus" in text:
+            self.added.append(SimpleNamespace(**stmt.compile().params))
+        return _Result()
+
+    def add(self, obj):
+        self.added.append(obj)
+
+    async def scalar(self, stmt):
+        return None
+
+    async def flush(self):
+        for obj in self.added:
+            if getattr(obj, "id", None) is None:
+                obj.id = 500 + len([o for o in self.added if getattr(o, "id", None) is not None])
+
+
+class _Driver:
+    def __init__(self, inv):
+        self.inv = inv
+
+    async def fetch_inventory(self):
+        return self.inv
+
+
+def _onu(**kw):
+    base = dict(
+        id=7, serial_number="TESTSN00000001", pon_port_id=None, onu_index=None,
+        status="unknown", last_sync_at=None, last_seen_at=None, onu_type=None,
+        onu_type_id=None, admin_state="enabled", name=None, description=None,
+        customer_name=None, device_name=None, device_description=None,
+        wan_vlan=None, pppoe_username=None, pppoe_password_enc=None,
+        wan_mode=None, onu_mode=None, mgmt_ip_mode=None, ip_address=None,
+        wan_ip_address=None, vlan_id=None,
+    )
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+async def _adopt(existing, snap):
+    inv = OltInventory(onus=[snap], vlan_ids=[])
+    return await sync_service._adopt_inventory(
+        _Db(existing), _Olt(), _Driver(inv), datetime.now(UTC))
+
+
+# --- nama & deskripsi -------------------------------------------------------
+
+async def test_device_name_cleared_via_cli_clears_db_and_customer():
+    existing = _onu(name="Nama Lama", customer_name="Nama Lama",
+                    device_name="Nama Lama")
+    out = await _adopt(existing, OnuSnapshot(
+        slot=6, port=1, onu_id=1, serial_number="TESTSN00000001",
+        status="online", name=""))
+    assert existing.name is None
+    assert existing.customer_name is None
+    assert existing.device_name is None
+    assert out["names_adopted"] == 1
+
+
+async def test_unread_stanza_never_touches_name_or_description():
+    existing = _onu(name="Tetap", description="Tetap juga",
+                    device_name="Tetap", device_description="Tetap juga")
+    out = await _adopt(existing, OnuSnapshot(
+        slot=6, port=1, onu_id=1, serial_number="TESTSN00000001",
+        status="online", name=None, description=None))
+    assert existing.name == "Tetap"
+    assert existing.description == "Tetap juga"
+    assert out["names_adopted"] == out["descriptions_adopted"] == 0
+
+
+async def test_onu_type_retype_via_cli_relinks_catalog():
+    existing = _onu(onu_type="ALL-ONT", onu_type_id=99)
+    await _adopt(existing, OnuSnapshot(
+        slot=6, port=1, onu_id=1, serial_number="TESTSN00000001",
+        status="online", onu_type="HG8145V5"))
+    assert existing.onu_type == "HG8145V5"
+    assert existing.onu_type_id != 99  # katalog baru dibuat fake DB (id hasil flush)
+
+
+# --- WAN --------------------------------------------------------------------
+
+async def test_pppoe_removed_via_cli_clears_credentials_and_follows_dhcp():
+    existing = _onu(pppoe_username="pelanggan@isp", pppoe_password_enc=b"x",
+                    wan_mode="pppoe", onu_mode="routing", wan_vlan=15)
+    out = await _adopt(existing, OnuSnapshot(
+        slot=6, port=1, onu_id=1, serial_number="TESTSN00000001",
+        status="online", mng_read=True,
+        management_ips=[(77, "dhcp", None), (231, "static", "10.31.0.9")]))
+    assert existing.pppoe_username is None
+    assert existing.pppoe_password_enc is None
+    assert existing.wan_mode == "dhcp"  # kandidat WAN non-management
+    assert existing.onu_mode == "routing"
+    assert existing.wan_vlan is None  # flow 1 tidak ada lagi di stanza terbaca
+    assert existing.ip_address == "10.31.0.9"
+    assert out["wan_cleared"] == 1
+
+
+async def test_unread_mng_stanza_keeps_wan_columns():
+    existing = _onu(pppoe_username="pelanggan@isp", wan_mode="pppoe", wan_vlan=15,
+                    mgmt_ip_mode="static", ip_address="10.31.0.9",
+                    wan_ip_address="192.0.2.7")
+    await _adopt(existing, OnuSnapshot(
+        slot=6, port=1, onu_id=1, serial_number="TESTSN00000001",
+        status="online", mng_read=False, management_ips=None))
+    assert existing.pppoe_username == "pelanggan@isp"
+    assert existing.wan_vlan == 15
+    assert existing.ip_address == "10.31.0.9"
+    assert existing.wan_ip_address == "192.0.2.7"
+
+
+async def test_mgmt_removed_via_cli_clears_mgmt_and_wan_ip():
+    existing = _onu(mgmt_ip_mode="static", ip_address="10.31.0.9",
+                    wan_ip_address="192.0.2.7")
+    await _adopt(existing, OnuSnapshot(
+        slot=6, port=1, onu_id=1, serial_number="TESTSN00000001",
+        status="online", mng_read=True, management_ips=[]))
+    assert existing.mgmt_ip_mode is None
+    assert existing.ip_address is None
+    assert existing.wan_ip_address is None
+
+
+async def test_ambiguous_mgmt_parse_keeps_ip_columns():
+    existing = _onu(mgmt_ip_mode="static", ip_address="10.31.0.9",
+                    wan_ip_address="192.0.2.7")
+    await _adopt(existing, OnuSnapshot(
+        slot=6, port=1, onu_id=1, serial_number="TESTSN00000001",
+        status="online", mng_read=True, management_ips=None))
+    assert existing.ip_address == "10.31.0.9"
+    assert existing.wan_ip_address == "192.0.2.7"
+
+
+# --- turunan deskripsi: ODP/zona berpindah & lepas ---------------------------
+
+def _meta_onu(**kw):
+    onu = Onu(olt_id=31, pon_port_id=9, onu_index=1, serial_number="TESTSN00000001")
+    onu.id = 7
+    for key, value in kw.items():
+        setattr(onu, key, value)
+    return onu
+
+
+async def test_description_change_relinks_splitter_and_zone(monkeypatch):
+    zones = {"WILAYAHA": SimpleNamespace(id=11), "WILAYAHB": SimpleNamespace(id=12)}
+    splitters = {"WNG-01B0101": SimpleNamespace(id=21), "WNG-01B0202": SimpleNamespace(id=22)}
+
+    async def fake_zone(db, owner_id, name, *, create=True):
+        return zones[name]
+
+    async def fake_splitter(db, name, *, zone_id, olt_id, create=True):
+        return splitters[name]
+
+    monkeypatch.setattr(onboarding_sync.master_data_service, "get_or_create_zone", fake_zone)
+    monkeypatch.setattr(onboarding_sync.master_data_service, "get_or_create_splitter",
+                        fake_splitter)
+
+    onu = _meta_onu(
+        description="zone_WILAYAHB_descr_Alamat Baru_odb_WNG-01B0202_contact_0812",
+        zone_id=11, splitter_id=21, splitter_port=5, address="Alamat Lama",
+        contact=None, external_id="EXT-LAMA",
+    )
+    stats = await onboarding_sync._metadata_from_description(
+        _Db(), _Olt(), [onu], create_master=True, description_changed_ids={7})
+    assert onu.zone_id == 12
+    assert onu.splitter_id == 22
+    assert onu.splitter_port is None  # port splitter lama tidak berlaku
+    assert onu.address == "Alamat Baru"
+    assert onu.contact == "0812"
+    assert onu.external_id is None  # token extid hilang -> kolom turunan kosong
+    assert stats["relinked_zone"] == stats["relinked_splitter"] == 1
+
+
+async def test_description_change_without_tokens_unlinks(monkeypatch):
+    onu = _meta_onu(description="Jl. Merdeka 10", zone_id=11, splitter_id=21,
+                    splitter_port=3, address="Alamat Lama")
+    stats = await onboarding_sync._metadata_from_description(
+        _Db(), _Olt(), [onu], create_master=True, description_changed_ids={7})
+    assert onu.zone_id is None
+    assert onu.splitter_id is None
+    assert onu.splitter_port is None
+    assert onu.address == "Jl. Merdeka 10"  # teks bebas = alamat
+    assert stats["relinked_zone"] == stats["relinked_splitter"] == 1
+
+
+async def test_unchanged_description_keeps_manual_links():
+    onu = _meta_onu(description="zone_WILAYAHB_odb_WNG-01B0202", zone_id=99,
+                    splitter_id=88, splitter_port=2, address="Alamat operator")
+    await onboarding_sync._metadata_from_description(
+        _Db(), _Olt(), [onu], create_master=True, description_changed_ids=set())
+    assert (onu.zone_id, onu.splitter_id, onu.splitter_port) == (99, 88, 2)
+    assert onu.address == "Alamat operator"
+
+
+# --- provisioning SNMP: profil & VLAN utama mengikuti perangkat -------------
+
+async def test_provisioning_mirrors_profile_and_primary_vlan(monkeypatch):
+    onu = _meta_onu(download_speed_profile_id=1, upload_speed_profile_id=2,
+                    line_profile_id="PAKET20_DN", srv_profile_id="PAKET20_UP",
+                    vlan_id=70, service_vlan_ids=[15])
+
+    async def fake_by_position(db, olt_id, onus):
+        return {(6, 1, 1): onu}
+
+    async def fake_profile(db, olt_id, device_name, direction, kbps):
+        return SimpleNamespace(id=42)
+
+    monkeypatch.setattr(onboarding_sync, "_onus_by_position", fake_by_position)
+    monkeypatch.setattr(onboarding_sync.speed_profile_service,
+                        "get_or_create_from_device", fake_profile)
+
+    class _ProvDb:
+        async def execute(self, stmt):
+            class _Rv:
+                def scalars(self_inner):
+                    return iter([SimpleNamespace(id=71, vlan_id=100, type="management")])
+            return _Rv()
+
+    class _ProvDriver:
+        async def fetch_provisioning(self):
+            return OltProvisioning(
+                profiles=[SimpleNamespace(name="PAKET50_DN", direction="download", kbps=51200)],
+                onus=[OnuProvisioning(slot=6, port=1, onu_id=1,
+                                      download_profile="PAKET50_DN",
+                                      upload_profile=None,
+                                      vlan_ids=[100], distance_m=1200)],
+            )
+
+    stats = await onboarding_sync._provisioning_from_snmp(
+        _ProvDb(), _Olt(), _ProvDriver(), [onu], datetime.now(UTC))
+    assert onu.download_speed_profile_id == 42  # profil diganti -> tautan berpindah
+    assert onu.upload_speed_profile_id is None  # profil dicabut -> tautan lepas
+    assert onu.line_profile_id == "PAKET50_DN"
+    assert onu.srv_profile_id is None
+    assert onu.service_vlan_ids == [100]
+    assert onu.vlan_id is None  # hanya VLAN management tersisa -> utama kosong jujur
+    assert stats["filled_download"] == stats["filled_upload"] == stats["filled_vlan"] == 1
+
+
+async def test_provisioning_skips_profile_mirror_when_catalog_empty(monkeypatch):
+    onu = _meta_onu(download_speed_profile_id=1, vlan_id=70, service_vlan_ids=[15])
+
+    async def fake_by_position(db, olt_id, onus):
+        return {(6, 1, 1): onu}
+
+    monkeypatch.setattr(onboarding_sync, "_onus_by_position", fake_by_position)
+
+    class _ProvDb:
+        async def execute(self, stmt):
+            class _Rv:
+                def scalars(self_inner):
+                    return iter(())
+            return _Rv()
+
+    class _ProvDriver:
+        async def fetch_provisioning(self):
+            # Katalog profil kosong: nama profil tidak bisa diresolusi.
+            # Daftar VLAN kosong tetap sah (walk gagal melempar, bukan []).
+            return OltProvisioning(
+                profiles=[],
+                onus=[OnuProvisioning(slot=6, port=1, onu_id=1, vlan_ids=[],
+                                      distance_m=900)],
+            )
+
+    await onboarding_sync._provisioning_from_snmp(
+        _ProvDb(), _Olt(), _ProvDriver(), [onu], datetime.now(UTC))
+    assert onu.download_speed_profile_id == 1  # cermin profil dilewati
+    assert onu.service_vlan_ids == []  # VLAN kosong jujur tetap dicatat
+    assert onu.vlan_id is None
+    assert onu.distance_m == 900

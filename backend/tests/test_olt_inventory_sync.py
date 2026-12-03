@@ -70,10 +70,11 @@ def test_parse_onu_metadata_reads_name_and_description():
     di stanza `interface gpon-onu_...` pada `show running-config`."""
     rows = _parse_onu_metadata(_fixture("zte_show_running_config_inventory.txt"))
     assert rows[(6, 1, 1)] == ("Pelanggan Satu", "Alamat bebas tanpa pemisah")
-    # ONU tanpa baris name -> None, bukan string kosong dan bukan tebakan dari description.
-    assert rows[(6, 1, 7)] == (None, "zone_WILAYAHB")
-    # ONU tanpa description -> None.
-    assert rows[(6, 2, 1)] == ("Pelanggan Empat", None)
+    # Stanza terbaca tetapi baris name tidak ada -> "" (perangkat memang tidak
+    # punya nama; sinkron boleh mengosongkan), bukan None dan bukan tebakan.
+    assert rows[(6, 1, 7)] == ("", "zone_WILAYAHB")
+    # Stanza terbaca tetapi baris description tidak ada -> "".
+    assert rows[(6, 2, 1)] == ("Pelanggan Empat", "")
     # stanza `interface gpon-olt_...` (bukan ONU) tidak boleh ikut terparsing
     assert len(rows) == 5
 
@@ -272,10 +273,14 @@ async def test_adopt_inventory_fills_device_metadata_without_guessing_zone():
     assert out["onus_with_device_description"] == 1
 
 
-async def test_adopt_inventory_never_overwrites_operator_metadata():
+async def test_adopt_inventory_adopts_device_change_but_keeps_operator_edit():
+    """Auto-sinkron 2026-12-03: nilai perangkat yang BERUBAH dari potret
+    terakhir terlihat diadopsi (perubahan CLI masuk, nama pelanggan ikut);
+    perangkat tidak berubah -> edit kolom DB operator bertahan."""
     from datetime import UTC, datetime
 
     class _ExistingOnu:
+        id = 7
         serial_number = "TESTSN00000001"
         pon_port_id = onu_index = None
         status = "unknown"
@@ -284,6 +289,10 @@ async def test_adopt_inventory_never_overwrites_operator_metadata():
         admin_state = "enabled"
         name = "Label diisi operator"
         description = "Alamat diisi operator"
+        customer_name = "Pelanggan Operator"
+        # Potret perangkat terakhir terlihat = nilai perangkat sebelum CLI diubah.
+        device_name = "Nama lama OLT"
+        device_description = "Deskripsi lama OLT"
 
     existing = _ExistingOnu()
 
@@ -299,18 +308,33 @@ async def test_adopt_inventory_never_overwrites_operator_metadata():
 
             return _R()
 
+    # Perangkat berubah lewat CLI: nama + deskripsi baru diadopsi.
     inv = OltInventory(
         onus=[OnuSnapshot(slot=6, port=1, onu_id=1, serial_number="TESTSN00000001",
-                          status="online", name="Nama dari OLT",
-                          description="Deskripsi dari OLT")],
+                          status="online", name="Nama baru CLI",
+                          description="Deskripsi baru CLI")],
         vlan_ids=[],
     )
     out = await sync_service._adopt_inventory(_DbWithRow(), _Olt(), _InventoryDriver(inv),
                                               datetime.now(UTC))
     assert out["onus_updated"] == 1
-    assert existing.name == "Label diisi operator"
-    assert existing.description == "Alamat diisi operator"
-    assert existing.status == "online"  # status tetap ikut perangkat
+    assert existing.name == "Nama baru CLI"
+    assert existing.customer_name == "Nama baru CLI"  # nama pelanggan mengikuti perangkat
+    assert existing.description == "Deskripsi baru CLI"
+    assert existing.status == "online"
+    assert out["names_adopted"] == out["descriptions_adopted"] == 1
+    assert out["description_changed_onu_ids"] == [7]
+
+    # Perangkat tidak berubah lagi: edit operator sesudahnya bertahan.
+    existing.name = "Edit operator sesudahnya"
+    existing.customer_name = "Pelanggan Edit"
+    existing.description = "Alamat edit operator"
+    out2 = await sync_service._adopt_inventory(_DbWithRow(), _Olt(), _InventoryDriver(inv),
+                                               datetime.now(UTC))
+    assert existing.name == "Edit operator sesudahnya"
+    assert existing.customer_name == "Pelanggan Edit"
+    assert existing.description == "Alamat edit operator"
+    assert out2["names_adopted"] == out2["descriptions_adopted"] == 0
 
 
 async def test_adopt_inventory_writes_wan_vlan_from_device_to_existing_onu():
@@ -418,6 +442,9 @@ class _ExistingOnu(SimpleNamespace):
                          status="unknown", last_sync_at=None, last_seen_at=None,
                          onu_type=None, admin_state="enabled", name=None,
                          description=None, wan_vlan=None, pppoe_username=None,
+                         pppoe_password_enc=None, wan_mode=None, onu_mode=None,
+                         customer_name=None, device_name=None, device_description=None,
+                         wan_ip_address=None,
                          vlan_id=42, mgmt_ip_mode=None, ip_address=ip)
 
 
@@ -487,7 +514,8 @@ async def test_adopt_inventory_update_takes_first_management_ip():
 
 
 async def test_adopt_inventory_no_management_ip_never_clears_ip():
-    """0 IP management -> ip_address tidak disentuh (tidak dikosongkan/ditebak)."""
+    """Stanza tidak terbaca -> ip_address tidak disentuh; kandidat management
+    terbaca mode dhcp -> IP statis lama dikosongkan (perangkat sumber kebenaran)."""
     existing = _ExistingOnu("TESTSN00000005", ip="10.50.0.7")
     inv = OltInventory(
         onus=[OnuSnapshot(slot=6, port=1, onu_id=1, serial_number="TESTSN00000005",
@@ -500,11 +528,15 @@ async def test_adopt_inventory_no_management_ip_never_clears_ip():
     existing2 = _ExistingOnu("TESTSN00000005", ip="10.50.0.7")
     inv2 = OltInventory(
         onus=[OnuSnapshot(slot=6, port=1, onu_id=1, serial_number="TESTSN00000005",
-                          status="online", management_ips=[(231, "dhcp", None)])],
+                          status="online", management_ips=[(231, "dhcp", None)],
+                          mng_read=True)],
         vlan_ids=[])
     await sync_service._adopt_inventory(_mgmt_db(existing2, [231]), _Olt(),
                                         _InventoryDriver(inv2), datetime.now(UTC))
-    assert existing2.ip_address == "10.50.0.7"  # tanpa IP dilaporkan -> dibiarkan apa adanya
+    # Kandidat management terbaca mode dhcp: tidak ada IP statis di perangkat,
+    # IP lama yang basi dikosongkan, mode-nya mengikuti perangkat.
+    assert existing2.ip_address is None
+    assert existing2.mgmt_ip_mode == "dhcp"
 
 
 async def test_adopt_inventory_only_management_vlan_ip_is_stored():

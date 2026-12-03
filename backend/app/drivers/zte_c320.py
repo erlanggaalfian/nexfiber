@@ -751,6 +751,8 @@ class ZteC320Driver(OltDriver):
         pppoe = _parse_onu_pppoe(config_out)
         wan_vlans = _parse_onu_wan_vlan(config_out)
         management_ips = _parse_onu_management_ips(config_out)
+        mng_positions = {(slot, port, onu_id)
+                         for slot, port, onu_id, _body in _mng_stanzas(config_out)}
         onus = []
         unresolved = 0
         for snap in states:
@@ -767,6 +769,7 @@ class ZteC320Driver(OltDriver):
             )
             snap.wan_vlan = wan_vlans.get((snap.slot, snap.port, snap.onu_id))
             snap.management_ips = management_ips.get((snap.slot, snap.port, snap.onu_id))
+            snap.mng_read = (snap.slot, snap.port, snap.onu_id) in mng_positions
             onus.append(snap)
         return OltInventory(onus=onus, vlan_ids=_parse_vlan_summary(vlan_out),
                             state_total=len(states), state_unresolved=unresolved)
@@ -1400,6 +1403,11 @@ def _parse_onu_metadata(output: str) -> dict[tuple[int, int, int], tuple[str | N
     Keduanya teks bebas yang diisi operator — TIDAK diparsing lebih jauh di sini.
     Pemetaan ke nama pelanggan/alamat ditentukan di layer sync, dan zone/splitter TIDAK
     diturunkan dari sini karena perangkat tidak punya field itu (lihat sync_service).
+
+    Stanza ditemukan tetapi barisnya tidak ada -> "" (perangkat memang tidak
+    punya nilai; sinkron boleh mengosongkan kolom DB). Stanza tidak ditemukan
+    sama sekali -> posisi tidak masuk hasil, pemanggil membaca None (tidak
+    terbaca; kolom DB tidak disentuh).
     """
     rows: dict[tuple[int, int, int], tuple[str | None, str | None]] = {}
     for m in _ONU_IFACE_STANZA_RE.finditer(output):
@@ -1407,8 +1415,8 @@ def _parse_onu_metadata(output: str) -> dict[tuple[int, int, int], tuple[str | N
         name = _ONU_CFG_NAME_RE.search(body)
         desc = _ONU_CFG_DESCR_RE.search(body)
         rows[(int(slot), int(port), int(onu_id))] = (
-            name.group(1).strip() if name else None,
-            desc.group(1).strip() if desc else None,
+            name.group(1).strip() if name else "",
+            desc.group(1).strip() if desc else "",
         )
     return rows
 
@@ -1446,14 +1454,22 @@ def _parse_onu_wan_vlan(output: str) -> dict[tuple[int, int, int], int]:
 def _parse_onu_management_ips(
     output: str,
 ) -> dict[tuple[int, int, int], list[tuple[int, str, str | None]]]:
-    """Semua kandidat flow ber-ip-host; pemilihan VLAN management dilakukan saat sync."""
-    from app.drivers.onu_report import parse_management_ip
+    """Semua kandidat flow ber-ip-host; pemilihan VLAN management dilakukan saat sync.
+
+    Stanza terbaca tetapi parse ambigu (bentuk ip-host tidak dikenal) -> posisi
+    tidak masuk hasil (sinkron membaca None = tidak disentuh). Stanza terbaca
+    dan memang tidak ada pasangan gemport/flow/ip-host -> [] (sinkron boleh
+    mengosongkan kolom IP).
+    """
+    from app.drivers.onu_report import _GEM_FLOW_RE, _IPHOST_RE, parse_management_ip
 
     rows = {}
     for slot, port, onu_id, body in _mng_stanzas(output):
         found = parse_management_ip(body)
         if found is not None:
             rows[(slot, port, onu_id)] = found
+        elif not _IPHOST_RE.search(body) and not _GEM_FLOW_RE.search(body):
+            rows[(slot, port, onu_id)] = []
     return rows
 
 
