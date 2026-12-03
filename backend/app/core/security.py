@@ -3,6 +3,7 @@ import hashlib
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 
 import jwt
 from argon2 import PasswordHasher
@@ -123,20 +124,38 @@ def decode_sse_token(token: str, *, verify_exp: bool = True) -> dict:
     return payload
 
 
+@lru_cache(maxsize=4)
+def _fernet_legacy_for(secret: str) -> Fernet:
+    digest = hashlib.sha256(secret.encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
 def _fernet_legacy() -> Fernet:
     # Derivasi LAMA (sebelum perbaikan ini): SHA-256 polos tanpa salt/KDF dari
     # app_secret_key. Dipertahankan HANYA untuk membaca kredensial yang sudah
     # tersimpan dengan skema itu — jangan dipakai untuk enkripsi baru.
-    digest = hashlib.sha256(settings.app_secret_key.encode()).digest()
-    return Fernet(base64.urlsafe_b64encode(digest))
+    return _fernet_legacy_for(settings.app_secret_key)
+
+
+# Cache kunci turunan per salt (kinerja, putaran 9): PBKDF2 600 ribu iterasi
+# memakan ratusan milidetik CPU, dan decrypt_secret dipanggil di jalur panas
+# (build_driver tiap job, LIVE tiap detik, Detail ONU tiap buka). Salt acak
+# per ciphertext membuat jumlah salt berbeda sama dengan jumlah kredensial
+# tersimpan (kecil), jadi cache terbatas ini meniadakan derivasi berulang
+# tanpa mengubah format atau kekuatan KDF untuk ciphertext baru. Kunci
+# turunan hanya hidup di memori proses yang memang mendekripsi; batas 256
+# entri menjaga memori tetap kecil bila kredensial berganti-ganti.
+@lru_cache(maxsize=256)
+def _fernet_v2_for(salt: bytes, secret: str) -> Fernet:
+    kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=600_000)
+    return Fernet(base64.urlsafe_b64encode(kdf.derive(secret.encode())))
 
 
 def _fernet_v2(salt: bytes) -> Fernet:
     # Derivasi BARU: PBKDF2-HMAC-SHA256, salt acak per nilai, 600.000 iterasi
     # (angka rekomendasi OWASP untuk PBKDF2-HMAC-SHA256). Salt disimpan bersama
     # ciphertext, jadi tidak ada secret tambahan yang harus dikelola.
-    kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=600_000)
-    return Fernet(base64.urlsafe_b64encode(kdf.derive(settings.app_secret_key.encode())))
+    return _fernet_v2_for(salt, settings.app_secret_key)
 
 
 def encrypt_secret(plain: str) -> bytes:

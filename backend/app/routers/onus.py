@@ -108,7 +108,10 @@ async def export_csv(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="onu-{stamp}.csv"',
                  "X-Total-Count": str(total),
-                 "X-Truncated": "true" if total > len(items) else "false"},
+                 "X-Truncated": "true" if total > len(items) else "false",
+                 # Berkas berisi data pelanggan: jangan tertinggal di
+                 # cache browser/proxy bersama (R9).
+                 "Cache-Control": "no-store"},
     )
 
 @router.get("/pending", response_model=list[PendingOnu])
@@ -171,8 +174,12 @@ async def bulk_action(body: BulkActionBody, db: AsyncSession = Depends(get_db),
     )
 
 @router.get("/{serial}", response_model=OnuDetail)
-async def get_onu(serial: str, db: AsyncSession = Depends(get_db),
+async def get_onu(serial: str, response: Response, db: AsyncSession = Depends(get_db),
                   user: User = Depends(get_current_user)):
+    # Detail memuat data pelanggan dan kredensial PPPoE terdekripsi
+    # untuk operator: no-store supaya tidak tertinggal di cache
+    # browser/proxy bersama (R9), sama seperti diagnostik dan trafik.
+    response.headers["Cache-Control"] = "no-store"
     return await onu_service.get_onu(db, serial, user)
 
 @router.patch("/{serial}/info", response_model=OnuDetail)

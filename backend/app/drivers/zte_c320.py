@@ -14,6 +14,7 @@ fetch_inventory + optical (Rx ONU/OLT) sekarang TERVERIFIKASI terhadap OLT SBI
 (read-only 2026-10-24) — lihat tests/test_olt_inventory_sync.py.
 """
 
+import asyncio
 import inspect
 import logging
 import math
@@ -1249,14 +1250,26 @@ class ZteC320Driver(OltDriver):
         metadata cepat tiap menit; inventaris CLI 15 menit tetap menjadi
         rekonsiliasi penuh dan cadangan bila pembacaan ini gagal.
         """
+        # Empat walk tabel berjalan sejajar (P1): tiap bulkwalk membuat
+        # SnmpEngine sendiri (transport per walk), jadi aman bersamaan
+        # dan latensi job semenit ini menjadi walk terlama, bukan jumlah
+        # keempatnya. Kegagalan walk mana pun tetap menggagalkan job
+        # secara jujur, sama seperti urutan berurutan sebelumnya.
+        walked = await asyncio.gather(
+            self._snmp.bulkwalk(OID_ONU_NAME),
+            self._snmp.bulkwalk(OID_ONU_DESCRIPTION),
+            self._snmp.bulkwalk(OID_ONU_TYPE),
+            self._snmp.bulkwalk(OID_ONU_SERIAL),
+        )
         tables: dict[str, dict[tuple[int, int], object]] = {}
-        for label, base_oid in (("name", OID_ONU_NAME),
-                                ("description", OID_ONU_DESCRIPTION),
-                                ("type", OID_ONU_TYPE),
-                                ("serial", OID_ONU_SERIAL)):
+        for (label, base_oid), walk_rows in zip(
+                (("name", OID_ONU_NAME),
+                 ("description", OID_ONU_DESCRIPTION),
+                 ("type", OID_ONU_TYPE),
+                 ("serial", OID_ONU_SERIAL)), walked, strict=True):
             rows: dict[tuple[int, int], object] = {}
             conflicted: set[tuple[int, int]] = set()
-            for oid, value in await self._snmp.bulkwalk(base_oid):
+            for oid, value in walk_rows:
                 suffix = _oid_suffix_ints(oid, base_oid, 2)
                 if suffix is None:
                     continue
@@ -1301,8 +1314,12 @@ class ZteC320Driver(OltDriver):
         # SNMP bulkwalk is the primary path per capabilities; CLI fallback not implemented
         # since "snmp_rx" is declared for this model (PRD 4.3: probe capability, don't guess).
         # slot/port None = all PONs; otherwise rows are filtered to that PON.
-        onu_rx_raw = await self._snmp.bulkwalk(OID_ONU_RX_POWER)
-        olt_rx_raw = await self._snmp.bulkwalk(OID_OLT_RX_POWER)
+        # Dua walk optik sejajar (P1): engine per walk, latensi menjadi
+        # walk terlama. Kegagalan salah satu tetap menggagalkan job.
+        onu_rx_raw, olt_rx_raw = await asyncio.gather(
+            self._snmp.bulkwalk(OID_ONU_RX_POWER),
+            self._snmp.bulkwalk(OID_OLT_RX_POWER),
+        )
 
         olt_rx_by_index: dict[tuple[int, int], float | None] = {}
         for oid, value in olt_rx_raw:
@@ -1353,11 +1370,12 @@ class ZteC320Driver(OltDriver):
         Terverifikasi di WNG: 246/246 ONU dapat profil UP+DN dan VLAN, sama persis
         dengan `show running-config interface gpon-onu_...`.
         """
-        up_names = await self._snmp_profile_catalog(
-            OID_TCONT_PROFILE_NAME, OID_TCONT_PROFILE_MAX_KBPS, "upload"
-        )
-        dn_names = await self._snmp_profile_catalog(
-            OID_TRAFFIC_PROFILE_NAME, OID_TRAFFIC_PROFILE_PIR_KBPS, "download"
+        # Katalog dua arah sejajar (P1): engine per walk di dalamnya.
+        up_names, dn_names = await asyncio.gather(
+            self._snmp_profile_catalog(
+                OID_TCONT_PROFILE_NAME, OID_TCONT_PROFILE_MAX_KBPS, "upload"),
+            self._snmp_profile_catalog(
+                OID_TRAFFIC_PROFILE_NAME, OID_TRAFFIC_PROFILE_PIR_KBPS, "download"),
         )
         onus: dict[tuple[int, int, int], OnuProvisioning] = {}
 
@@ -1369,14 +1387,24 @@ class ZteC320Driver(OltDriver):
                 (slot, port, onu_id), OnuProvisioning(slot=slot, port=port, onu_id=onu_id)
             )
 
+        # Empat walk tersisa (referensi profil dua arah, VLAN service-port,
+        # jarak) tidak saling bergantung sesudah katalog terbaca: ambil
+        # sejajar (P1), lalu terapkan dalam urutan yang sama seperti
+        # sebelumnya supaya hasilnya identik.
+        (up_ref_raw, dn_ref_raw, vlan_raw, distance_raw) = await asyncio.gather(
+            self._snmp.bulkwalk(OID_ONU_TCONT_PROFILE_REF),
+            self._snmp.bulkwalk(OID_ONU_GEMPORT_DOWN_PROFILE_REF),
+            self._snmp.bulkwalk(OID_ONU_SERVICE_PORT_VLAN),
+            self._snmp.bulkwalk(OID_ONU_DISTANCE),
+        )
         profile_ref_rows = {"upload": 0, "download": 0}
-        for oid_base, catalog, field_name in (
-            (OID_ONU_TCONT_PROFILE_REF, up_names, "upload_profile"),
-            (OID_ONU_GEMPORT_DOWN_PROFILE_REF, dn_names, "download_profile"),
+        for oid_base, catalog, field_name, ref_raw in (
+            (OID_ONU_TCONT_PROFILE_REF, up_names, "upload_profile", up_ref_raw),
+            (OID_ONU_GEMPORT_DOWN_PROFILE_REF, dn_names, "download_profile", dn_ref_raw),
         ):
             direction = "upload" if field_name == "upload_profile" else "download"
             per_onu: dict[tuple[int, int], dict[str, str | None]] = {}
-            for oid, value in await self._snmp.bulkwalk(oid_base):
+            for oid, value in ref_raw:
                 suffix = _oid_suffix_ints(oid, oid_base, 3)
                 if suffix is None:
                     continue
@@ -1395,7 +1423,7 @@ class ZteC320Driver(OltDriver):
                     setattr(entry, f"{direction}_unresolved", picked is None)
 
         vlan_rows_decoded = 0
-        for oid, value in await self._snmp.bulkwalk(OID_ONU_SERVICE_PORT_VLAN):
+        for oid, value in vlan_raw:
             suffix = _oid_suffix_ints(oid, OID_ONU_SERVICE_PORT_VLAN, 4)
             if suffix is None:
                 continue
@@ -1406,7 +1434,7 @@ class ZteC320Driver(OltDriver):
                 if vlan_id not in entry.vlan_ids:
                     entry.vlan_ids.append(vlan_id)
 
-        for oid, value in await self._snmp.bulkwalk(OID_ONU_DISTANCE):
+        for oid, value in distance_raw:
             suffix = _oid_suffix_ints(oid, OID_ONU_DISTANCE, 2)
             if suffix is None:
                 continue
@@ -1432,8 +1460,13 @@ class ZteC320Driver(OltDriver):
         self, name_oid: str, kbps_oid: str, direction: str
     ) -> tuple[dict[str, str], list[TrafficProfile]]:
         """Katalog profil perangkat satu arah: ({id_profil: nama}, daftar TrafficProfile)."""
+        # Nama dan kbps sejajar (P1): dua walk bebas, engine per walk.
+        name_raw, kbps_raw = await asyncio.gather(
+            self._snmp.bulkwalk(name_oid),
+            self._snmp.bulkwalk(kbps_oid),
+        )
         names: dict[str, str] = {}
-        for oid, value in await self._snmp.bulkwalk(name_oid):
+        for oid, value in name_raw:
             suffix = _oid_suffix_ints(oid, name_oid, 1)
             if suffix is None:
                 continue  # baris bukan entri katalog (suffix aneh/skalar)
@@ -1441,7 +1474,7 @@ class ZteC320Driver(OltDriver):
             if name:
                 names[str(suffix[0])] = name
         kbps: dict[str, int | None] = {}
-        for oid, value in await self._snmp.bulkwalk(kbps_oid):
+        for oid, value in kbps_raw:
             suffix = _oid_suffix_ints(oid, kbps_oid, 1)
             if suffix is None:
                 continue

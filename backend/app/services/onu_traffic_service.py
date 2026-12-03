@@ -285,6 +285,14 @@ async def read_live(db: AsyncSession, serial: str, user: User) -> OnuLiveSample:
             if up_bits2 == up_bits:
                 upload_bps = _bps(upload, upload2, up_bits, now2 - now)
             download, upload, down_bits, up_bits, now = download2, upload2, down_bits2, up_bits2, now2
+        # _live_prev dibatasi seperti cache lain (P2): penugasan langsung
+        # sebelumnya membiarkan dict tumbuh tanpa batas mengikuti ONU
+        # yang pernah membuka popup LIVE. Entri tertua dibuang; bentuk
+        # tuple datar (cap waktu, unduh, unggah, bit unduh, bit unggah)
+        # dipertahankan persis seperti pembacaan prev di atas.
+        if len(_live_prev) >= _MAX_TRACKED and onu.id not in _live_prev:
+            oldest = min(_live_prev.items(), key=lambda kv: kv[1][0])[0]
+            del _live_prev[oldest]
         _live_prev[onu.id] = (now, download, upload, down_bits, up_bits)
 
         sample = OnuLiveSample(
