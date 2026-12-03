@@ -39,6 +39,17 @@ from app.schemas.network_masters import (
 )
 
 
+def _master_conflict_message(exc: IntegrityError, name_message: str) -> str:
+    """Pesan 409 per constraint (A3): bentrok default VoIP bukan
+    bentrok nama."""
+    from app.core.exceptions import integrity_constraint
+
+    constraint = integrity_constraint(exc) or ""
+    if "voip_default" in constraint:
+        return "Profil VoIP default sudah ada untuk cakupan ini"
+    return name_message
+
+
 def _is_unique_violation(exc: IntegrityError) -> bool:
     """Alias definisi bersama di core.exceptions (DRY): hanya pelanggaran
     unik yang menjadi 409 "nama sudah dipakai"."""
@@ -46,10 +57,28 @@ def _is_unique_violation(exc: IntegrityError) -> bool:
 
 
 def _scope_filter(stmt, model, user: User):
+    # Master ber-OLT yang OLT-nya sudah terhapus adalah zombie (D6):
+    # tidak ditampilkan di daftar mana pun. Baris global tetap tampil.
+    stmt = stmt.outerjoin(Olt, model.olt_id == Olt.id).where(
+        (model.olt_id.is_(None)) | (Olt.deleted_at.is_(None)))
     scope = scope_olt_ids(user)
     if scope is None:
         return stmt
     return stmt.where((model.olt_id.is_(None)) | (model.olt_id.in_(scope)))
+
+
+async def _check_master_write(db: AsyncSession, olt_id: int | None, user: User,
+                              *, allow_deleted_cleanup: bool = False) -> None:
+    """_check_olt_scope + jalan bersih-bersih zombie: hapus master
+    milik OLT terhapus tetap boleh untuk manager, supaya baris zombie
+    tidak terkunci selamanya oleh 404 scope."""
+    if allow_deleted_cleanup and olt_id is not None:
+        olt = await db.get(Olt, olt_id)
+        if olt is not None and olt.deleted_at is not None:
+            if user.role == SUPERADMIN or user.role == "admin":
+                return
+            raise ForbiddenError("Hanya manager yang bisa menghapus master OLT terhapus")
+    await _check_olt_scope(db, olt_id, user)
 
 
 async def _check_olt_scope(db: AsyncSession, olt_id: int | None, user: User) -> None:
@@ -155,7 +184,22 @@ def _pool_out(pool: IpPool, used: set[ipaddress.IPv4Address]) -> IpPoolOut:
         free_addresses=max(total - len(used), 0), next_free_ip=next_free)
 
 
+async def _validate_list_olt(db: AsyncSession, olt_id: int | None, user: User) -> None:
+    """olt_id eksplisit pada daftar wajib OLT nyata, belum terhapus,
+    dalam scope: tanpa ini daftar menjawab kosong untuk OLT hantu
+    seolah tidak ada master (A1)."""
+    if olt_id is None:
+        return
+    stmt = select(Olt.id).where(Olt.id == olt_id, Olt.deleted_at.is_(None))
+    scope = scope_olt_ids(user)
+    if scope is not None:
+        stmt = stmt.where(Olt.id.in_(scope))
+    if await db.scalar(stmt) is None:
+        raise NotFoundError("OLT tidak ditemukan")
+
+
 async def list_ip_pools(db: AsyncSession, user: User, olt_id: int | None = None) -> list[IpPoolOut]:
+    await _validate_list_olt(db, olt_id, user)
     stmt = _scope_filter(select(IpPool).order_by(IpPool.name), IpPool, user)
     if olt_id is not None:
         stmt = stmt.where((IpPool.olt_id.is_(None)) | (IpPool.olt_id == olt_id))
@@ -218,7 +262,7 @@ async def delete_ip_pool(db: AsyncSession, pool_id: int, user: User) -> None:
     pool = await db.get(IpPool, pool_id)
     if pool is None:
         raise NotFoundError("Pool IP tidak ditemukan")
-    await _check_olt_scope(db, pool.olt_id, user)
+    await _check_master_write(db, pool.olt_id, user, allow_deleted_cleanup=True)
     await log_activity(db, action="ip_pool.delete", entity_type="ip_pool",
                        entity_id=str(pool.id), success=True, user_id=user.id,
                        olt_id=pool.olt_id, after={"name": pool.name})
@@ -227,6 +271,7 @@ async def delete_ip_pool(db: AsyncSession, pool_id: int, user: User) -> None:
 
 
 async def list_acls(db: AsyncSession, user: User, olt_id: int | None = None) -> list[RemoteAclOut]:
+    await _validate_list_olt(db, olt_id, user)
     stmt = _scope_filter(select(RemoteAcl).order_by(RemoteAcl.name), RemoteAcl, user)
     if olt_id is not None:
         stmt = stmt.where((RemoteAcl.olt_id.is_(None)) | (RemoteAcl.olt_id == olt_id))
@@ -283,7 +328,7 @@ async def delete_acl(db: AsyncSession, acl_id: int, user: User) -> None:
     row = await db.get(RemoteAcl, acl_id)
     if row is None:
         raise NotFoundError("ACL tidak ditemukan")
-    await _check_olt_scope(db, row.olt_id, user)
+    await _check_master_write(db, row.olt_id, user, allow_deleted_cleanup=True)
     await log_activity(db, action="remote_acl.delete", entity_type="remote_acl",
                        entity_id=str(row.id), success=True, user_id=user.id,
                        olt_id=row.olt_id, after={"name": row.name})
@@ -292,6 +337,7 @@ async def delete_acl(db: AsyncSession, acl_id: int, user: User) -> None:
 
 
 async def list_voip_profiles(db: AsyncSession, user: User, olt_id: int | None = None) -> list[VoipProfileOut]:
+    await _validate_list_olt(db, olt_id, user)
     stmt = _scope_filter(select(VoipProfile).order_by(VoipProfile.name), VoipProfile, user)
     if olt_id is not None:
         stmt = stmt.where((VoipProfile.olt_id.is_(None)) | (VoipProfile.olt_id == olt_id))
@@ -329,7 +375,7 @@ async def create_voip_profile(db: AsyncSession, body: VoipProfileIn, user: User)
     except IntegrityError as exc:
         await db.rollback()
         if _is_unique_violation(exc):
-            raise ConflictError("Nama profil VoIP sudah dipakai") from exc
+            raise ConflictError(_master_conflict_message(exc, "Nama profil VoIP sudah dipakai")) from exc
         raise
     await log_activity(db, action="voip_profile.create", entity_type="voip_profile",
                        entity_id=str(row.id), success=True, user_id=user.id,
@@ -362,7 +408,7 @@ async def update_voip_profile(db: AsyncSession, profile_id: int, body: VoipProfi
     except IntegrityError as exc:
         await db.rollback()
         if _is_unique_violation(exc):
-            raise ConflictError("Nama profil VoIP sudah dipakai") from exc
+            raise ConflictError(_master_conflict_message(exc, "Nama profil VoIP sudah dipakai")) from exc
         raise
     await log_activity(db, action="voip_profile.update", entity_type="voip_profile",
                        entity_id=str(row.id), success=True, user_id=user.id,
@@ -377,7 +423,7 @@ async def delete_voip_profile(db: AsyncSession, profile_id: int, user: User) -> 
     row = await db.get(VoipProfile, profile_id)
     if row is None:
         raise NotFoundError("Profil VoIP tidak ditemukan")
-    await _check_olt_scope(db, row.olt_id, user)
+    await _check_master_write(db, row.olt_id, user, allow_deleted_cleanup=True)
     await log_activity(db, action="voip_profile.delete", entity_type="voip_profile",
                        entity_id=str(row.id), success=True, user_id=user.id,
                        olt_id=row.olt_id, after={"name": row.name})

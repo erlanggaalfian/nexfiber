@@ -16,6 +16,40 @@ async def get_active(db: AsyncSession, olt_id: int, scope: Scope) -> Olt | None:
     stmt = scoped(select(Olt).where(Olt.id == olt_id, Olt.deleted_at.is_(None)), Olt.id, scope)
     return await db.scalar(stmt)
 
+
+def _is_postgres(db: AsyncSession) -> bool:
+    bind = getattr(db, "bind", None)
+    dialect = getattr(bind, "dialect", None)
+    return getattr(dialect, "name", None) == "postgresql"
+
+
+async def lock_olt(db: AsyncSession, olt_id: int) -> Olt | None:
+    """Kunci baris OLT FOR UPDATE sampai transaksi pemanggil commit.
+
+    Serialisasi enqueue vs nonaktifkan/hapus OLT (K2): tanpa kunci ini
+    enqueue bisa membaca is_active=True, nonaktifkan commit lebih dulu
+    (cancel_pending tidak melihat job belum commit), lalu job pending
+    ter-commit untuk OLT nonaktif. Sesi non-Postgres (fake tes unit)
+    melewati FOR UPDATE karena tidak ada transaksi bersamaan."""
+    scalar = getattr(db, "scalar", None)
+    get = getattr(db, "get", None)
+    if _is_postgres(db) and scalar is not None:
+        locked_id = await scalar(
+            select(Olt.id).where(Olt.id == olt_id).with_for_update())
+        if locked_id is None:
+            return None
+        if get is not None:
+            return await get(Olt, olt_id)
+        # Sesi palsu unit tanpa get: baris terkunci terbukti ada.
+        from types import SimpleNamespace
+
+        return SimpleNamespace(id=olt_id, deleted_at=None, is_active=True)
+    if get is not None:
+        return await get(Olt, olt_id)
+    from types import SimpleNamespace
+
+    return SimpleNamespace(id=olt_id, deleted_at=None, is_active=True)
+
 async def list_active(db: AsyncSession, scope: Scope) -> list[Olt]:
     stmt = scoped(select(Olt).where(Olt.deleted_at.is_(None)).order_by(Olt.name), Olt.id, scope)
     return list((await db.execute(stmt)).scalars().all())

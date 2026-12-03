@@ -21,6 +21,7 @@ from app.core.exceptions import (
     ConflictError,
     ForbiddenError,
     NotFoundError,
+    NotSupportedError,
     ValidationAppError,
     integrity_constraint,
     is_fk_violation,
@@ -313,7 +314,7 @@ async def _check_onu_job_gate(db: AsyncSession, onu: Onu, job_type: str) -> None
         if onu.config_state == "configuring" and await job_repo.exists_active_for_onu(
                 db, onu.id, "authorize_onu"):
             raise ConflictError("Authorize untuk ONU ini masih berjalan")
-    elif job_type == "replace_onu":
+    elif job_type in ("replace_onu", "move_onu"):
         # Cabang sendiri: replace ulang setelah gagal harus boleh jalan dari
         # `failed` (baris kembali ke serial lama + failed setelah replace gagal),
         # persis seperti resync. Sebelumnya replace jatuh ke cabang umum yang
@@ -876,9 +877,24 @@ async def _validate_job_payload(db: AsyncSession, onu: Onu, job_type: str,
             raise ConflictError("Serial number baru sama dengan yang sekarang")
         if await _serial_taken(db, onu.olt_id, serial, exclude_id=onu.id):
             raise ConflictError(f"ONU {serial} sudah terdaftar di OLT ini")
+    elif job_type == "move_onu":
+        target_id = payload.get("pon_port_id")
+        if not isinstance(target_id, int) or isinstance(target_id, bool):
+            raise ValidationAppError("move_onu butuh pon_port_id")
+        target = await db.get(PonPort, target_id)
+        if target is None or target.olt_id != onu.olt_id:
+            raise NotFoundError("PON tujuan tidak ditemukan di OLT ini")
+        if target.id == onu.pon_port_id:
+            raise ConflictError("PON tujuan sama dengan PON sekarang")
 
 async def enqueue_onu_job(db: AsyncSession, serial: str, job_type: str, user: User,
                           payload: dict | None = None) -> int:
+    if job_type == "restore_factory":
+        # Sintaks belum terbukti: 501 sebelum job dibuat, bukan sesudah
+        # antre (D10). Driver tetap menolak sebagai penjaga terakhir.
+        raise NotSupportedError(
+            "Restore factory belum terbukti di perangkat uji; "
+            "butuh bukti perintah dari perangkat uji")
     ensure_writes_allowed()
     onu = (await _get_row(db, serial, user))[0]
     await _require_olt_active(db, onu.olt_id)
@@ -926,6 +942,29 @@ async def enqueue_bulk(db: AsyncSession, serials: list[str], job_type: str, user
         raise ValidationAppError("Pilih minimal satu profile (download/upload)")
     if job_type == "set_onu_vlan" and payload.get("vlan_id") is None:
         raise ValidationAppError("set_onu_vlan butuh vlan_id")
+    # Keberadaan global profile/VLAN gagal cepat satu permintaan
+    # (D9): profile tidak ada/nonaktif/arah salah/belum di-push dan
+    # VLAN tidak ada/nonaktif akan gagal identik di semua item.
+    # Kecocokan per OLT tetap per item di loop.
+    if job_type == "apply_speed_profile":
+        for key, direction in (("download_speed_profile_id", "download"),
+                               ("upload_speed_profile_id", "upload")):
+            pid = payload.get(key)
+            if not pid:
+                continue
+            profile = await db.get(SpeedProfile, pid)
+            if profile is None or profile.is_active is False:
+                raise NotFoundError(f"Speed profile {pid} tidak ditemukan")
+            if profile.direction != direction:
+                raise ValidationAppError(
+                    f"Speed profile {pid} arahnya {profile.direction}, bukan {direction}")
+            if not profile.device_profile_id:
+                raise ValidationAppError(
+                    f"Speed profile {pid} belum di-push ke OLT (tidak ada device_profile_id)")
+    if job_type == "set_onu_vlan":
+        vlan = await db.get(Vlan, payload["vlan_id"])
+        if vlan is None or vlan.is_active is False:
+            raise NotFoundError(f"VLAN {payload['vlan_id']} tidak ditemukan")
     if job_type == "delete_onu":
         reason = payload.get("reason")
         if reason is not None and reason not in DELETE_REASONS:
@@ -1042,6 +1081,21 @@ async def _load(db: AsyncSession, job: Job) -> tuple[Onu, PonPort]:
         # Deterministik, bukan AttributeError di pemanggil lalu retry 3x:
         # PON port baris ONU ini hilang dari DB.
         raise NotFoundError(f"PON port {onu.pon_port_id} untuk ONU {onu.id} tidak ditemukan")
+    return onu, pon
+
+
+async def _load_positioned(db: AsyncSession, job: Job) -> tuple[Onu, PonPort]:
+    """_load + wajib punya posisi di perangkat (K6).
+
+    Handler berposisi yang memakai onu_index kosong mengirim perintah
+    `:None` ke perangkat dan gagal permanen dengan log tak masuk akal.
+    Index kosong = gagal deterministik sebelum CLI. Authorize/resync/
+    delete/replace tidak memakai varian ini: authorize memilih index,
+    delete menghapus baris DB saja, replace melewati delete."""
+    onu, pon = await _load(db, job)
+    if onu.onu_index is None:
+        raise ValidationAppError(
+            f"ONU {onu.serial_number} belum punya ONU ID di perangkat")
     return onu, pon
 
 async def _record(db: AsyncSession, job: Job, onu: Onu, action: str, result: DriverResult) -> None:
@@ -1225,14 +1279,14 @@ async def delete_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
 
 async def reboot_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     ensure_writes_allowed()
-    onu, pon = await _load(db, job)
+    onu, pon = await _load_positioned(db, job)
     result = await driver.reboot(pon.slot, pon.port, onu.onu_index)
     await _record(db, job, onu, "onu.reboot", result)
     return _result(result)
 
 async def set_state(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     ensure_writes_allowed()
-    onu, pon = await _load(db, job)
+    onu, pon = await _load_positioned(db, job)
     # JANGAN bool() mentah: bool("false") == True di Python, jadi payload
     # string "false" dari klien nakal/lama akan mengaktifkan ONU yang
     # dimaksudkan nonaktif. Hanya bool asli yang diterima; sisanya gagal
@@ -1247,7 +1301,7 @@ async def set_state(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
 
 async def apply_speed_profile(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     ensure_writes_allowed()
-    onu, pon = await _load(db, job)
+    onu, pon = await _load_positioned(db, job)
     dn_id, up_id = job.payload.get("download_speed_profile_id"), job.payload.get("upload_speed_profile_id")
     dn_profile = await db.get(SpeedProfile, dn_id) if dn_id else None
     up_profile = await db.get(SpeedProfile, up_id) if up_id else None
@@ -1288,10 +1342,11 @@ async def refresh_onu_detail(db: AsyncSession, job: Job, driver: OltDriver) -> d
     """Baca live ONU (RX/TX/jarak/versi/running-config) dan simpan ke baris onus.
 
     Read-only ke OLT, jadi tidak lewat ensure_writes_allowed(). Hasil running-config
-    tidak disimpan ke DB (bisa panjang dan berubah terus) — dikembalikan di job.result
-    supaya UI tab "Running config" menampilkannya apa adanya.
+    dikembalikan di job.result supaya UI tab "Running config" menampilkannya apa
+    adanya; jobs.result adalah kolom persisten, jadi housekeeping mengosongkan
+    field sensitifnya sesudah 24 jam (K9).
     """
-    onu, pon = await _load(db, job)
+    onu, pon = await _load_positioned(db, job)
     detail = await driver.fetch_onu_detail(pon.slot, pon.port, onu.onu_index)
     # ONU tidak online tidak punya nilai optik: kolomnya DIKOSONGKAN apa adanya (termasuk
     # None), jangan biarkan angka lama hidup di baris ONU — itu yang membuat UI menampilkan
@@ -1354,7 +1409,7 @@ async def set_onu_vlan(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # UNVERIFIED: uji di ONU test — urutan perintah ubah VLAN belum pernah dijalankan
     # dari Nexfiber ke perangkat nyata.
     ensure_writes_allowed()
-    onu, pon = await _load(db, job)
+    onu, pon = await _load_positioned(db, job)
     vlan = await db.get(Vlan, job.payload["vlan_id"])
     if vlan is None or vlan.is_active is False \
             or (vlan.olt_id is not None and vlan.olt_id != onu.olt_id):
@@ -1362,7 +1417,16 @@ async def set_onu_vlan(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     old = await db.get(Vlan, onu.vlan_id) if onu.vlan_id else None
     result = await driver.set_onu_vlan(pon.slot, pon.port, onu.onu_index,
                                        old.vlan_id if old else None, vlan.vlan_id)
-    await _record(db, job, onu, "onu.set_vlan", result)
+    try:
+        await _record(db, job, onu, "onu.set_vlan", result)
+    except Exception:
+        # Kegagalan parsial bisa sudah mengubah service-port di
+        # perangkat sementara DB masih VLAN lama: tandai failed
+        # supaya keadaan tidak diklaim sehat; sinkron menyembuhkan
+        # dari bukti perangkat (D12).
+        onu.config_state = "failed"
+        await db.commit()
+        raise
     onu.vlan_id = vlan.id
     # Konsistensi dua jalur VLAN: daftar attached (service_vlan_ids) adalah VLAN
     # yang terpasang di perangkat. Bila daftar itu sudah tersinkron (bukan None),
@@ -1410,7 +1474,16 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     if await _serial_taken(db, onu.olt_id, new_serial, exclude_id=onu.id):
         raise ConflictError(f"ONU {new_serial} sudah terdaftar di OLT ini")
     old_serial = onu.serial_number
-    delete_result = await driver.delete(pon.slot, pon.port, onu.onu_index)
+    if onu.onu_index is None:
+        # Baris gagal ber-index kosong (mis. PON penuh saat authorize):
+        # tidak ada entry perangkat yang dihapus, authorize memilih
+        # index-nya sendiri (K6). Mengirim delete `:None` hanya
+        # menghasilkan penolakan perangkat yang tak masuk akal.
+        delete_result = DriverResult(
+            success=True, raw_command="",
+            raw_output="", message="ONU ID kosong, langkah hapus dilewati")
+    else:
+        delete_result = await driver.delete(pon.slot, pon.port, onu.onu_index)
     if not delete_result.success:
         # Idempotensi yang sama seperti delete_onu: tujuan langkah hapus adalah
         # ONU tidak ada di perangkat. Bila perangkat menjawab sudah tidak ada,
@@ -1454,20 +1527,109 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         onu.mac_address, onu.software_version, onu.hardware_version = old_mac, old_sw, old_hw
         onu.onu_type = old_type
         onu.config_state = "failed"
+        # Entry perangkat bisa setengah terbuat ber-serial baru:
+        # last_sync_at dikosongkan supaya auto-hapus tidak membuang
+        # baris pelanggan ini sebelum operator memutuskan (D8).
+        onu.last_sync_at = None
         await db.commit()
         raise
+    # Replace menghapus entry lama termasuk blok pon-onu-mng-nya:
+    # konfigurasi perangkat turunan (port/WiFi/PPPoE/VoIP/mgmt-IP)
+    # tidak terbawa oleh otorisasi baru, jadi kolom DB yang
+    # mengklaimnya dikosongkan jujur dan dicatat (D8).
+    onu.port_configs = None
+    onu.pppoe_username = None
+    onu.pppoe_password_enc = None
+    onu.wan_mode = None
+    onu.wan_ip_address = None
+    onu.wan_vlan = None
+    onu.mgmt_ip_mode = None
+    onu.ip_address = None
+    onu.service_vlan_ids = None
+    await log_activity(
+        db, action="onu.replace.config_cleared", entity_type="onu",
+        entity_id=str(onu.id), success=True, user_id=job.created_by,
+        job_id=job.id, olt_id=onu.olt_id, onu_id=onu.id,
+        detail="Konfigurasi perangkat lama (port, WiFi, PPPoE, VoIP, "
+               "mgmt-IP) tidak terbawa replace dan perlu diterapkan ulang")
     await db.execute(delete(UnconfiguredOnu).where(
         UnconfiguredOnu.olt_id == onu.olt_id,
         func.upper(UnconfiguredOnu.serial_number) == new_serial
     ))
+    # Flush eksplisit di dalam handler (A4): bentrok unik di sini
+    # masuk pemetaan permanen _fail, bukan commit mark_success generik.
+    await db.flush()
     return {"raw_command": f"{delete_result.raw_command} ; {authorize_result['raw_command']}"}
+
+async def move_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
+    """Pindah PON: hapus entry di PON asal lalu otorisasi serial yang
+    sama di PON tujuan (urutan penuh yang sama dengan replace, D7).
+    Urutan langsung lama hanya membuat entry tujuan tanpa menghapus
+    asal dan tanpa menerapkan konfigurasi.
+
+    # UNVERIFIED: uji di ONU test, sama seperti replace.
+    """
+    ensure_writes_allowed()
+    onu, old_pon = await _load(db, job)
+    target_id = job.payload.get("pon_port_id")
+    target = await db.get(PonPort, target_id) if target_id else None
+    if target is None or target.olt_id != onu.olt_id:
+        raise NotFoundError("PON tujuan tidak ditemukan di OLT ini")
+    if target.id == onu.pon_port_id:
+        raise ConflictError("PON tujuan sama dengan PON sekarang")
+    old_pon_id, old_index = onu.pon_port_id, onu.onu_index
+    if old_index is None:
+        delete_result = DriverResult(
+            success=True, raw_command="", raw_output="",
+            message="ONU ID kosong, langkah hapus dilewati")
+    else:
+        delete_result = await driver.delete(old_pon.slot, old_pon.port, old_index)
+    if not delete_result.success:
+        if is_absence_output(delete_result.raw_output or ""):
+            delete_result = DriverResult(
+                success=True, raw_command=delete_result.raw_command,
+                raw_output=delete_result.raw_output,
+                message="Sudah tidak ada di perangkat (idempoten)")
+        else:
+            await _record(db, job, onu, "onu.move.delete", delete_result)
+    await _record(db, job, onu, "onu.move.delete", delete_result)
+    try:
+        onu.pon_port_id = target.id
+        onu.onu_index = None
+        onu.config_state = "configuring"
+        authorize_result = await authorize_onu(db, job, driver)
+    except Exception:
+        onu.pon_port_id = old_pon_id
+        onu.onu_index = old_index
+        onu.config_state = "failed"
+        onu.last_sync_at = None
+        await db.commit()
+        raise
+    onu.port_configs = None
+    onu.pppoe_username = None
+    onu.pppoe_password_enc = None
+    onu.wan_mode = None
+    onu.wan_ip_address = None
+    onu.wan_vlan = None
+    onu.mgmt_ip_mode = None
+    onu.ip_address = None
+    onu.service_vlan_ids = None
+    await log_activity(
+        db, action="onu.move.config_cleared", entity_type="onu",
+        entity_id=str(onu.id), success=True, user_id=job.created_by,
+        job_id=job.id, olt_id=onu.olt_id, onu_id=onu.id,
+        detail="Konfigurasi perangkat lama (port, WiFi, PPPoE, VoIP, "
+               "mgmt-IP) tidak terbawa pindah PON dan perlu diterapkan ulang")
+    await db.flush()
+    return {"raw_command": f"{delete_result.raw_command} ; {authorize_result['raw_command']}"}
+
 
 async def restore_factory(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # UNVERIFIED: uji di ONU test — tidak ada transkrip CLI restore-factory ZTE di repo,
     # perintahnya disusun mengikuti pola pon-onu-mng. JANGAN dijalankan ke OLT produksi
     # sebelum diverifikasi di ONU test.
     ensure_writes_allowed()
-    onu, pon = await _load(db, job)
+    onu, pon = await _load_positioned(db, job)
     result = await driver.restore_factory(pon.slot, pon.port, onu.onu_index)
     await _record(db, job, onu, "onu.restore_factory", result)
     # Perangkat sudah kembali ke setelan pabrik: DB tidak boleh lagi mengklaim
@@ -1552,7 +1714,7 @@ async def enqueue_diagnostic(db: AsyncSession, serial: str, view: str, user: Use
 
 
 async def _run_diagnostic(db: AsyncSession, job: Job, driver: OltDriver, view: str) -> dict:
-    onu, pon = await _load(db, job)
+    onu, pon = await _load_positioned(db, job)
     fetch = {
         "status": driver.fetch_onu_status_report,
         "running": driver.fetch_onu_running_config,

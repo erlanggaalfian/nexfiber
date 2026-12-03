@@ -46,7 +46,7 @@ class OnuRow(BaseModel):
     onu_type: str | None
     status: str
     config_state: str
-    admin_state: str
+    admin_state: str | None
     rx_power_dbm: float | None
     olt_rx_power_dbm: float | None
     download_profile_name: str | None

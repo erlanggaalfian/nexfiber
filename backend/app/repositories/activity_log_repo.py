@@ -34,6 +34,12 @@ async def log_activity(
     after: dict | None = None,
     ip_address: str | None = None,
 ) -> None:
+    # Pertahanan berlapis (D15): redaksi di titik simpan juga, bukan
+    # hanya di driver, supaya jalur mana pun yang meneruskan
+    # raw_command/raw_output mentah tidak menyimpan kredensial ke
+    # activity_logs (yang ikut backup 365 hari).
+    from app.drivers.errors import redact_secrets
+
     db.add(
         ActivityLog(
             created_at=datetime.now(UTC),
@@ -45,8 +51,8 @@ async def log_activity(
             job_id=job_id,
             olt_id=olt_id,
             onu_id=onu_id,
-            raw_command=raw_command,
-            raw_output=raw_output,
+            raw_command=redact_secrets(raw_command) if raw_command else raw_command,
+            raw_output=redact_secrets(raw_output) if raw_output else raw_output,
             before=before,
             after=after,
             ip_address=ip_address,

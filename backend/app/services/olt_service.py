@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.exceptions import (
     AppError,
     ConflictError,
@@ -368,6 +369,10 @@ async def _transfer_masters(db: AsyncSession, olt_id: int, old_owner: int,
 
 async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User) -> Olt:
     olt = await get_olt(db, olt_id, user)
+    # Kunci baris OLT sebelum hitung job running + cancel pending
+    # (K2): enqueue dan recheck worker memegang kunci yang sama,
+    # jadi tidak ada job yang lolos di antara hitung dan batal.
+    await olt_repo.lock_olt(db, olt_id)
     was_active = olt.is_active
     old_owner = olt.owner_id
     values = body.model_dump(exclude_unset=True)
@@ -391,6 +396,24 @@ async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User)
     if values.get("max_onu_per_port") is not None:
         await _check_pon_capacity_floor(
             db, olt, new_default=values["max_onu_per_port"])
+    if values.get("pon_port_count") is not None \
+            and values["pon_port_count"] < olt.pon_port_count:
+        # pon_port_count tidak boleh turun di bawah port PON yang
+        # sudah diketahui ber-ONU (D8): tampilannya akan berbohong
+        # tentang port yang nyata dipakai pelanggan.
+        from sqlalchemy import func as _func, select as _select
+
+        from app.models.olt import PonPort as _PonPort
+        from app.models.onu import Onu as _Onu
+
+        used_ports = int(await db.scalar(
+            _select(_func.count(_func.distinct(_PonPort.id)))
+            .join(_Onu, _Onu.pon_port_id == _PonPort.id)
+            .where(_PonPort.olt_id == olt_id, _Onu.deleted_at.is_(None))) or 0)
+        if values["pon_port_count"] < used_ports:
+            raise ConflictError(
+                f"pon_port_count ({values['pon_port_count']}) lebih kecil dari "
+                f"{used_ports} port PON yang sudah ber-ONU; pindahkan ONU-nya dulu")
     access = values.pop("access_user_ids", None)
     # OltOut kini memasker cli_username (S6): form edit lama yang mengisi
     # ulang nilai masker itu tidak boleh menimpanya menjadi username asli.
@@ -430,6 +453,7 @@ async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User)
 async def delete_olt(db: AsyncSession, olt_id: int, user: User, confirm_name: str | None) -> None:
     """Blocked while ONUs exist unless the OLT name is typed back (PRD 3.4.8)."""
     olt = await get_olt(db, olt_id, user)
+    await olt_repo.lock_olt(db, olt_id)
     # Job running tidak bisa dibatalkan di tengah perintah CLI. Menghapus
     # OLT selagi job berjalan membuat job itu selesai sesudah penghapusan
     # dan menulis hasilnya (mis. authorize menandai ONU sukses, sinkron
@@ -520,7 +544,16 @@ async def list_interfaces(db: AsyncSession, olt_id: int, user: User) -> list[Int
         select(OltConfigBackup.config_text)
         .where(OltConfigBackup.olt_id == olt.id)
         .order_by(OltConfigBackup.taken_at.desc()).limit(1))).scalar_one_or_none()
-    config = parse_uplink_config(latest or "")
+    # Backup baru tersimpan terenkripsi (awalan enc:): dekripsi dulu,
+    # kalau tidak tab Interfaces membaca ciphertext sebagai teks
+    # mentah dan semua field uplink tampak tidak dilaporkan (D21).
+    from app.services.sync_service import decrypt_backup_config
+
+    try:
+        config = parse_uplink_config(
+            decrypt_backup_config(latest) if latest else "")
+    except Exception:
+        config = {}
     out = []
     for row in rows:
         data = asdict(row)
@@ -623,6 +656,9 @@ _REUSE_ACTIVE_SYNC = {
 async def enqueue_olt_job(db: AsyncSession, olt_id: int, job_type: str, user: User) -> int:
     # Aksi manual (test/refresh/backup) ditolak untuk OLT nonaktif; anti-pileup
     # untuk tipe yang sama ada di job_service.enqueue.
+    if job_type == "save_olt_config" and not settings.allow_write_commands:
+        raise ForbiddenError(
+            "ALLOW_WRITE_COMMANDS=false: write commands to the OLT are disabled")
     await get_olt_for_action(db, olt_id, user)
     try:
         job = await job_service.enqueue(db, job_type, olt_id=olt_id, created_by=user.id)
@@ -800,6 +836,20 @@ async def pon_change_zone(db: AsyncSession, olt_id: int, slot: int, port: int,
     from app.models.zone import Zone
 
     pon = await _get_pon(db, olt_id, slot, port, user)
+    # Kunci baris PON + splitter terpasang selama cek invariant +
+    # update massal (D5): update_splitter mengunci baris splitter
+    # yang sama, jadi zone splitter tidak bisa berpindah di antara
+    # cek mismatched dan UPDATE ONU di bawah.
+    from app.models.olt import PonPort as _PonPort
+
+    await db.scalar(select(_PonPort.id).where(
+        _PonPort.id == pon.id).with_for_update())
+    from app.models.splitter import Splitter as _Splitter
+
+    await db.execute(
+        select(_Splitter.id).join(Onu, Onu.splitter_id == _Splitter.id)
+        .where(Onu.pon_port_id == pon.id, Onu.deleted_at.is_(None))
+        .with_for_update())
     # Zone tidak punya kolom deleted_at (hapus zone = hard-delete setelah
     # cek pemakaian di master_data_service); cek lama `zone.deleted_at`
     # meledak AttributeError sehingga endpoint ini selalu 500. Scope
@@ -1081,6 +1131,16 @@ async def update_advanced_settings(db: AsyncSession, body: AdvancedSettingsUpdat
                                    user: User) -> AdvancedSettingsOut:
     from app.models.setting import Setting
 
+    # Kunci advisory per kunci setting (D7): baca-ubah-tulis dua
+    # request bersamaan tidak saling menimpa kunci yang berbeda, dan
+    # balapan buat-baris-pertama tidak meledak unique 500.
+    bind = getattr(db, "bind", None)
+    if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
+        from sqlalchemy import text as _text
+
+        await db.execute(
+            _text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            {"key": f"nexfiber:setting:{ADVANCED_KEY}"})
     current = await get_advanced_settings(db)
     data = body.model_dump(exclude_unset=True)
     interval_keys = {"polling_status_seconds", "polling_metadata_seconds",
@@ -1091,16 +1151,15 @@ async def update_advanced_settings(db: AsyncSession, body: AdvancedSettingsUpdat
     current.update({k: v for k, v in data.items() if v is not None})
     from sqlalchemy import select
 
-    rows = (await db.execute(
-        select(Setting).where(Setting.key == ADVANCED_KEY))).scalars()
-    row = next(iter(rows), None)
-    if row is None:
-        row = Setting(key=ADVANCED_KEY, value=current,
-                      description="Pengaturan lanjutan: interval polling dan otomatisasi")
-        db.add(row)
-    else:
-        row.value = current
-    row.updated_by = user.id
+    from sqlalchemy.dialects.postgresql import insert as _pg_insert
+
+    stmt = _pg_insert(Setting).values(
+        key=ADVANCED_KEY, value=current, updated_by=user.id,
+        description="Pengaturan lanjutan: interval polling dan otomatisasi",
+    ).on_conflict_do_update(
+        index_elements=[Setting.key],
+        set_={"value": current, "updated_by": user.id})
+    await db.execute(stmt)
     await log_activity(db, action="settings.advanced_update", entity_type="setting",
                        entity_id=ADVANCED_KEY, success=True, user_id=user.id,
                        after={"changed": sorted(data.keys())})

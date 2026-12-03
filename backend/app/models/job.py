@@ -43,6 +43,7 @@ JobType = Enum(
     "resync_onu",
     "set_onu_vlan",
     "replace_onu",
+    "move_onu",
     "restore_factory",
     "read_onu_status",
     "read_onu_running_config",

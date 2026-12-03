@@ -292,7 +292,14 @@ async def advance_active_chains() -> None:
             select(Setting.key).where(Setting.key.like(f"{KEY_PREFIX}%"))
         )).scalars().all()
     for key in keys:
-        olt_id = int(key.removeprefix(KEY_PREFIX))
+        # Kunci berprefix sama dengan suffix bukan angka (baris rusak/
+        # asing) dilewati, bukan menghentikan pemajuan semua rantai
+        # tiap tick (K8).
+        try:
+            olt_id = int(key.removeprefix(KEY_PREFIX))
+        except ValueError:
+            log.warning("kunci rantai sinkron tidak sah dilewati: %s", key)
+            continue
         async with SessionLocal() as db:
             try:
                 await advance_chain(db, olt_id)

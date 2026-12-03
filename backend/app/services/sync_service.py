@@ -11,6 +11,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
+from app.core.config import settings
+from app.core.exceptions import DriverError, ForbiddenError
 from app.core.security import decrypt_secret, encrypt_secret
 from app.core.serial import normalize_serial
 from app.core.signal import olt_reject_below_dbm, valid_rx_dbm
@@ -240,12 +242,40 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
         # walk parsial yang kehilangan satu PON kecil tidak boleh
         # menghukum ONU PON itu (penjaga massal global saja tidak cukup).
         represented_pons = {(slot, port) for (slot, port, _idx) in reported_keys}
+        _active_result = await db.execute(
+            select(Job.onu_id).where(
+                Job.onu_id.is_not(None),
+                Job.status.in_(("pending", "running"))))
+        _scalars = getattr(_active_result, "scalars", None)
+        active_job_onu_ids = set(_scalars()) if _scalars is not None else set()
         candidates = {key for key, o in onus.items()
                       if key not in seen_keys and o.status == "online"
+                      and o.id not in active_job_onu_ids
                       and (key[0], key[1]) in represented_pons}
         if len(candidates) > max(10, online_total // 5):
             absent_skipped_mass = len(candidates)
             candidates = set()
+        # Kelengkapan per PON (D6): walk terpotong di tengah satu PON
+        # lolos penjaga global bila PON lain utuh. PON yang kandidat
+        # absent-nya melebihi sepertiga ONU dikenalnya (min 2) dilewati
+        # siklus ini: penghapusan sungguhan satu-dua ONU tetap jalan,
+        # potongan walk tidak menghukum sisanya.
+        if candidates:
+            known_per_pon: dict[tuple[int, int], int] = {}
+            for key in onus:
+                known_per_pon[(key[0], key[1])] = \
+                    known_per_pon.get((key[0], key[1]), 0) + 1
+            cand_per_pon: dict[tuple[int, int], int] = {}
+            for key in candidates:
+                cand_per_pon[(key[0], key[1])] = \
+                    cand_per_pon.get((key[0], key[1]), 0) + 1
+            skipped_pons = {pon for pon, n in cand_per_pon.items()
+                            if n > max(2, known_per_pon.get(pon, 0) // 3)}
+            if skipped_pons:
+                absent_skipped_mass += sum(
+                    cand_per_pon[pon] for pon in skipped_pons)
+                candidates = {k for k in candidates
+                              if (k[0], k[1]) not in skipped_pons}
         for (slot, port, onu_id), onu in sorted(onus.items()):
             if (slot, port, onu_id) not in candidates:
                 continue
@@ -346,9 +376,16 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
         # job metadata seluruh OLT tiap siklus (StringDataRightTruncation
         # saat flush). Baseline device_* menyimpan bentuk terpotong yang
         # sama supaya perbandingan siklus berikutnya stabil.
-        dev_name = _clip(sample.name, 100) or ""
-        if dev_name != (onu.device_name if onu.device_name is not None
-                        else (onu.name or "")):
+        if sample.name is None:
+            # Baris nama absen dari tabel = tidak terbaca: nama dan
+            # baseline tidak disentuh (semantik sama deskripsi).
+            dev_name = onu.device_name if onu.device_name is not None \
+                else (onu.name or "")
+        else:
+            dev_name = _clip(sample.name, 100) or ""
+        if sample.name is not None and dev_name != (
+                onu.device_name if onu.device_name is not None
+                else (onu.name or "")):
             onu.name = dev_name or None
             # Nama pelanggan mengikuti perubahan nama perangkat termasuk
             # pengosongannya (sama seperti jalur inventaris CLI): tanpa
@@ -431,20 +468,49 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
         # Status unknown dengan sampel optik sah: sampel itu sendiri bukti
         # pengukuran, jadi nilainya ditulis (bukan dikosongkan). Status
         # down pasti tetap dikosongkan di atas.
-        # Guard None per kolom (sama seperti guard health): satu sampel dengan
-        # field None tidak boleh menimpa nilai baik sebelumnya dengan kosong.
-        # Sebelumnya semua kolom ditulis apa adanya, termasuk None.
-        for column, value in (
-            ("rx_power_dbm", sample.rx_power_dbm),
-            ("tx_power_dbm", sample.tx_power_dbm),
-            ("olt_rx_power_dbm", sample.olt_rx_power_dbm),
-            ("temperature_c", sample.temperature_c),
-            ("voltage_v", sample.voltage_v),
-            ("bias_current_ma", sample.bias_current_ma),
-        ):
+        # Nilai ditulis hanya sesudah validasi rentang (D24): sampel
+        # rusak (mis. Rx 12345.67) tidak boleh meledakkan Numeric(6,2)
+        # dan menggagalkan job metrik seluruh OLT.
+        def _bounded(value, lo, hi):
+            if value is None:
+                return None
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                return None
+            return number if lo <= number <= hi else None
+
+        rx_write = valid_rx_dbm(
+            float(sample.rx_power_dbm) if sample.rx_power_dbm is not None else None)
+        olt_rx_write = valid_rx_dbm(
+            float(sample.olt_rx_power_dbm)
+            if sample.olt_rx_power_dbm is not None else None)
+        writes = {
+            "rx_power_dbm": rx_write,
+            "tx_power_dbm": _bounded(sample.tx_power_dbm, -10.0, 15.0),
+            "olt_rx_power_dbm": olt_rx_write,
+            "temperature_c": _bounded(sample.temperature_c, -40.0, 125.0),
+            "voltage_v": _bounded(sample.voltage_v, 0.0, 10.0),
+            "bias_current_ma": _bounded(sample.bias_current_ma, 0.0, 200.0),
+        }
+        for column, value in writes.items():
             if value is not None:
                 setattr(onu, column, value)
-        onu.last_sync_at = now
+        # Sentinel segar pada ONU online (D15): baris sampel ada
+        # tetapi Rx ter-decode None berarti perangkat melaporkan
+        # tidak terukur SEKARANG. Nilai lama tidak boleh bertahan
+        # dengan cap waktu segar seolah bacaan sehat.
+        sentinel_cleared = False
+        if sample.rx_power_dbm is None and onu.status == "online" \
+                and onu.rx_power_dbm is not None:
+            onu.rx_power_dbm = None
+            sentinel_cleared = True
+        if sample.olt_rx_power_dbm is None and onu.status == "online" \
+                and onu.olt_rx_power_dbm is not None:
+            onu.olt_rx_power_dbm = None
+            sentinel_cleared = True
+        if not sentinel_cleared:
+            onu.last_sync_at = now
         rx_valid = valid_rx_dbm(
             float(sample.rx_power_dbm) if sample.rx_power_dbm is not None else None)
         if reject_below is not None and rx_valid is not None \
@@ -658,6 +724,12 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 (o for o in existing.values()
                  if o.pon_port_id == pon_port_id and o.onu_index == snap.onu_id), None)
             if position_owner is not None:
+                if position_owner.id in active_onu_ids:
+                    # Job tulis pemilik posisi sedang berjalan (mis.
+                    # replace): snapshot bisa menangkap keadaan tengah
+                    # jalan. Eviksi ditunda siklus berikutnya (D19).
+                    skipped += 1
+                    continue
                 if any(normalize_serial(s.serial_number)
                        == normalize_serial(position_owner.serial_number)
                        for s in inv.onus):
@@ -692,7 +764,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 device_name=_clip(snap.name, 100),
                 device_description=_clip(snap.description, 128),
                 status=snap.status, config_state="success",
-                admin_state=snap.admin_state or "enabled",
+                admin_state=snap.admin_state,
                 mgmt_ip_mode=mgmt[1] if mgmt else None,
                 ip_address=mgmt[2] if mgmt else None,
                 wan_ip_address=wan_ip,
@@ -717,12 +789,15 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             onu.serial_number = serial
         onu.pon_port_id, onu.onu_index = pon_port_id, snap.onu_id
         onu.status, onu.last_sync_at = snap.status, now
-        if getattr(onu, "config_state", None) in ("failed", "initial") \
+        if getattr(onu, "config_state", None) in ("failed", "initial", "configuring") \
                 and getattr(onu, "id", None) not in active_onu_ids:
             # Snapshot membuktikan ONU ini terdaftar di perangkat pada
-            # posisinya: provisioning-nya nyata, config_state failed/initial
-            # adalah sisa kegagalan lama (mis. resync ditolak entry-exists)
-            # yang tidak boleh terus memblokir diagnostik dan job tulis.
+            # posisinya: provisioning-nya nyata, config_state
+            # failed/initial/configuring adalah sisa kegagalan lama
+            # (mis. resync ditolak entry-exists, authorize terminal di
+            # luar _record) yang tidak boleh terus memblokir
+            # diagnostik dan job tulis. Configuring hanya disembuhkan
+            # bila tidak ada job aktif pemiliknya (active_onu_ids).
             onu.config_state = "success"
             config_healed += 1
         if snap.onu_type:
@@ -756,6 +831,11 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             onu.device_description = device_description
         if snap.admin_state:
             onu.admin_state = snap.admin_state
+        # ONU berjob tulis aktif: snapshot bisa menangkap keadaan
+        # tengah jalan aksi (mis. PPPoE di tengah urutan hapus-tulis),
+        # jadi mutasi WAN/management siklus ini dilewati seluruhnya
+        # dan direkonsiliasi siklus berikutnya (D19).
+        wan_frozen = getattr(onu, "id", None) in active_onu_ids
         # WAN: perangkat sumber kebenaran penuh. Stanza `pon-onu-mng` terbaca
         # (mng_read) membuat ketiadaan PPPoE/flow berarti konfigurasi memang
         # dicabut di perangkat, jadi kolom ikut dikosongkan. Stanza tidak
@@ -765,7 +845,9 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             (row for row in snap.management_ips or [] if row[0] not in management_vlans),
             None,
         ) if management_vlans else None
-        if snap.pppoe_username:
+        if wan_frozen:
+            pass
+        elif snap.pppoe_username:
             # Perangkat = sumber kebenaran WAN: PPPoE di running-config menimpa kolom DB.
             onu.wan_mode, onu.onu_mode = "pppoe", "routing"
             onu.pppoe_username = snap.pppoe_username[:100]
@@ -779,9 +861,13 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             onu.pppoe_password_enc = None
             if wan_candidate is not None and wan_candidate[1] in ("dhcp", "static"):
                 onu.wan_mode, onu.onu_mode = wan_candidate[1], "routing"
-            else:
+            elif candidates_classifiable and snap.management_ips is not None:
+                # Parse ambigu atau master management kosong bukan
+                # bukti WAN dicabut (D5): wan_mode lama dipertahankan.
                 onu.wan_mode = None
-        if snap.wan_vlan is not None:
+        if wan_frozen:
+            pass
+        elif snap.wan_vlan is not None:
             # Sama alasannya: VLAN WAN di `flow 1` perangkat menimpa kolom DB.
             # Aturan: WAN = VLAN yang BUKAN ditandai management.
             onu.wan_vlan = wan_vlan_not_management(
@@ -789,7 +875,9 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             with_wan_vlan += 1
         elif snap.mng_read:
             onu.wan_vlan = None
-        if mgmt:
+        if wan_frozen:
+            pass
+        elif mgmt:
             # Perangkat + master VLAN = sumber kebenaran management; timpa hasil aksi manual.
             # `onus.vlan_id` TIDAK disentuh di sini: itu VLAN utama dari provisioning
             # SNMP (lihat onboarding_sync), bukan milik management. Nomor VLAN
@@ -798,13 +886,17 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             # dhcp/inactive berarti tidak ada IP statis, kolom IP dikosongkan.
             onu.mgmt_ip_mode = mgmt[1]
             onu.ip_address = mgmt[2]
-        elif snap.mng_read and snap.management_ips is not None:
+        elif snap.mng_read and candidates_classifiable \
+                and snap.management_ips is not None:
             onu.mgmt_ip_mode = None
             onu.ip_address = None
-        if wan_ip:
+        if wan_frozen:
+            pass
+        elif wan_ip:
             # IP non-management hanya masuk kolom WAN.
             onu.wan_ip_address = wan_ip
-        elif snap.mng_read and snap.management_ips is not None:
+        elif snap.mng_read and candidates_classifiable \
+                and snap.management_ips is not None:
             onu.wan_ip_address = None
         if snap.status == "online":
             onu.last_seen_at = now
@@ -836,13 +928,29 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
         if not snapshot_complete:
             _skip_auto_delete("snapshot_tidak_utuh", len(missing))
         else:
+            # Cek ulang job aktif tepat sebelum penghapusan (K7):
+            # potret active_onu_ids di awal adopsi bisa basi oleh
+            # resync yang diantre operator selama loop berjalan, dan
+            # resync adalah jalur pemulihan yang sah untuk baris ini.
+            fresh_active = set((await db.execute(
+                select(Job.onu_id).where(
+                    Job.olt_id == olt.id,
+                    Job.status.in_(("pending", "running")),
+                    Job.onu_id.is_not(None),
+                )
+            )).scalars())
             candidates = []
             for onu in missing:
-                if onu.id in active_onu_ids:
+                if onu.id in fresh_active:
                     _skip_auto_delete("job_berjalan")
                 elif onu.last_sync_at is None:
                     # Belum pernah terkonfirmasi di perangkat (mis. authorize
                     # gagal/belum selesai): bukan "sudah tidak ada di OLT".
+                    # Snapshot utuh membuktikan authorize-nya tidak
+                    # terdaftar: configuring yatim ditutup failed (K1).
+                    if getattr(onu, "config_state", None) == "configuring":
+                        onu.config_state = "failed"
+                        config_healed += 1
                     _skip_auto_delete("belum_pernah_terlihat")
                 else:
                     candidates.append(onu)
@@ -892,7 +1000,18 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
     satu siklus koneksi ke OLT tiap 15 menit.
     """
     inventory = await _adopt_inventory(db, olt, driver, datetime.now(UTC))
-    optical = await sync_onu_optical(db, olt, driver)
+    # Commit tahap inventaris CLI tersendiri (K5): adopsi yang sudah
+    # terbukti dari perangkat tidak boleh ikut rollback hanya karena
+    # bulkwalk optik SNMP sesudahnya gagal sesaat. Kegagalan optik
+    # menjadi hasil parsial jujur (optical_failed), bukan kegagalan
+    # seluruh siklus.
+    await db.commit()
+    try:
+        optical = await sync_onu_optical(db, olt, driver)
+    except DriverError as exc:
+        await db.rollback()
+        optical = {"optical_failed": True, "optical_error": str(exc)[:300],
+                   "olt_marked_ok": False}
     # Provisioning per-ONU (VLAN layanan, profil kecepatan, jarak) — SNMP, 7 bulkwalk untuk
     # seluruh OLT. Tanpa langkah ini `onus.service_vlan_ids` tidak pernah terisi dan modal
     # "Update attached VLANs" selalu terbuka tanpa centang: `sync_onu_metadata` sudah ada
@@ -1061,6 +1180,9 @@ async def save_olt_config(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
     belum commit akan hilang persis pada kegagalan yang paling perlu dicatat
     (jebakan yang sama dengan penanda test_connection).
     """
+    if not settings.allow_write_commands:
+        raise ForbiddenError(
+            "ALLOW_WRITE_COMMANDS=false: write commands to the OLT are disabled")
     result = await driver.save_config()
     await log_activity(
         db, action="olt.save_config", entity_type="olt", entity_id=str(olt.id),

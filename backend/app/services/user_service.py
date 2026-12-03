@@ -116,7 +116,9 @@ async def _save(db: AsyncSession) -> None:
                 "uq_users_username_active" in constraint or "uq_users_username_active" in msg
                 or "users_username_key" in constraint or "users_username_key" in msg):
             raise ConflictError("Username sudah dipakai") from exc
-        if is_unique_violation(exc) and ("users_email_key" in constraint or "users_email_key" in msg):
+        if is_unique_violation(exc) and (
+                "uq_users_email_active" in constraint or "uq_users_email_active" in msg
+                or "users_email_key" in constraint or "users_email_key" in msg):
             raise ConflictError("Email sudah dipakai") from exc
         if is_unique_violation(exc) or is_fk_violation(exc):
             raise ConflictError("Data pengguna bertentangan dengan data yang sudah ada") from exc

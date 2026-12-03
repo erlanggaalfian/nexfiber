@@ -52,6 +52,10 @@ async def set_onu_vlan(db, job, olt, driver):
 async def replace_onu(db, job, olt, driver):
     return await onu_service.replace_onu(db, job, driver)
 
+async def move_onu(db, job, olt, driver):
+    return await onu_service.move_onu(db, job, driver)
+
+
 async def restore_factory(db, job, olt, driver):
     return await onu_service.restore_factory(db, job, driver)
 
@@ -155,6 +159,7 @@ HANDLERS: dict[str, Handler] = {
     "resync_onu": resync_onu,
     "set_onu_vlan": set_onu_vlan,
     "replace_onu": replace_onu,
+    "move_onu": move_onu,
     "restore_factory": restore_factory,
     "read_onu_status": read_onu_status,
     "read_onu_running_config": read_onu_running_config,

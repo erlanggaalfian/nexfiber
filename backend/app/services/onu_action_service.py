@@ -20,6 +20,7 @@ import math
 import time
 
 from sqlalchemy import delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import olt_cli_lock
@@ -60,7 +61,6 @@ log = logging.getLogger("nexfiber.onu_action")
 #: kind -> job_type yang SUDAH ADA. Jangan tulis alur baru untuk ini.
 JOB_KINDS: dict[str, str] = {
     "reboot": "reboot_onu",
-    "restore-factory": "restore_factory",
     "delete": "delete_onu",
     "disable": "set_state",
     "enable": "set_state",
@@ -69,6 +69,11 @@ JOB_KINDS: dict[str, str] = {
     # `clear` langsung: clear menghapus tcont/gemport/service-port tanpa mengirim
     # ulang apa pun, jadi modal ini tidak boleh lagi memakai jalur perintah langsung.
     "resync-config": "resync_onu",
+    # Urutan langsung lama hanya membuat entry baru tanpa menghapus
+    # entry asal dan tanpa menerapkan konfigurasi (D7): kedua kind
+    # ini kini job urutan penuh hapus lalu otorisasi.
+    "replace-sn": "replace_onu",
+    "move": "move_onu",
 }
 #: kind yang butuh role manager (sama dengan endpoint tulis yang sudah ada).
 #: replace-sn TIDAK di sini: PRD 3.7 memberi replace ke User (kerja
@@ -494,6 +499,22 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         elif kind == "speed-profile":
             payload = {"download_speed_profile_id": _id_field(body, "download_profile"),
                        "upload_speed_profile_id": _id_field(body, "upload_profile")}
+        elif kind == "replace-sn":
+            new_sn = body.get("new_sn")
+            if not isinstance(new_sn, str) or not new_sn.strip():
+                raise ValidationError("new_sn wajib diisi")
+            payload = {"serial_number": new_sn,
+                       "onu_type": body.get("onu_type_name")}
+        elif kind == "move":
+            board = _int_field(body, "board", lo=1, hi=64)
+            port = _int_field(body, "port", lo=1, hi=64)
+            target = (await db.execute(select(PonPort).where(
+                PonPort.olt_id == onu.olt_id, PonPort.slot == board,
+                PonPort.port == port))).scalar_one_or_none()
+            if target is None:
+                raise NotFoundError(
+                    f"PON tujuan {board}/{port} tidak ditemukan di OLT ini")
+            payload = {"pon_port_id": target.id}
         elif kind == "delete":
             # Alasan hapus dari popup (prototipe 2026-12-02); divalidasi di
             # _validate_job_payload (other wajib rincian). Tipe dicek di
@@ -737,7 +758,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                 db, action=f"onu.action.{kind}", entity_type="onu",
                 entity_id=str(onu.id), success=False, user_id=user.id,
                 olt_id=onu.olt_id, onu_id=onu.id,
-                raw_command=" ; ".join(safe),
+                raw_command=result.raw_command,
                 raw_output=_redact_secrets(result.raw_output or ""),
                 after={"device_changed": True, "needs_sync": True,
                        "conflict": conflict})
@@ -778,20 +799,6 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     if result.success and kind == "onu-type":
         onu.onu_type_id = body.get("onu_type_id")
         onu.onu_type = body.get("onu_type_name")
-    if result.success and kind == "replace-sn":
-        new_serial = normalize_serial(str(body.get("new_sn", "")))
-        onu.serial_number = new_serial
-        onu.mac_address = None
-        onu.software_version = None
-        onu.hardware_version = None
-        # Seperti jalur job replace_onu: baris pending ber-serial baru sudah
-        # terpakai (itulah ONU ini sekarang), jadi hapus supaya tidak muncul
-        # lagi di Unconfigured dan tidak bisa di-authorize kedua kali.
-        await db.execute(delete(UnconfiguredOnu).where(
-            UnconfiguredOnu.olt_id == onu.olt_id,
-            func.upper(UnconfiguredOnu.serial_number) == new_serial))
-    if result.success and kind == "move" and target_pon_id is not None:
-        onu.pon_port_id = target_pon_id
     # Port Eth/WiFi sukses wajib ditulis balik (pola sama dengan attached-vlans):
     # tanpa ini modal dibuka ulang menampilkan default, bukan nilai yang baru
     # ditulis. Hanya field non-rahasia yang disimpan (lihat port_config_entry).
@@ -826,13 +833,37 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     await log_activity(
         db, action=f"onu.action.{kind}", entity_type="onu", entity_id=str(onu.id),
         success=result.success, user_id=user.id, olt_id=onu.olt_id, onu_id=onu.id,
-        raw_command=" ; ".join(safe),
+        raw_command=result.raw_command,
         raw_output=_redact_secrets(result.raw_output or ""),
     )
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        # Bentrok muncul di commit akhir sesudah perangkat berubah
+        # (A4): rollback DB, catat device_changed di transaksi segar,
+        # jawab 409 terpetakan, bukan 409 generik tanpa jejak.
+        await db.rollback()
+        if result.success:
+            await log_activity(
+                db, action=f"onu.action.{kind}", entity_type="onu",
+                entity_id=str(onu.id), success=False, user_id=user.id,
+                olt_id=onu.olt_id, onu_id=onu.id,
+                raw_command=result.raw_command,
+                raw_output=_redact_secrets(result.raw_output or ""),
+                after={"device_changed": True, "needs_sync": True,
+                       "conflict": "commit akhir bentrok"})
+            await db.commit()
+            raise ConflictError(
+                "Perangkat sudah berubah, tetapi data berubah bersamaan. "
+                "Sinkronkan OLT lalu periksa ONU ini") from exc
+        raise ConflictError(
+            "Data bertentangan dengan data yang sudah ada") from exc
+    # Hanya perintah yang benar-benar terkirim (D23): daftar builder
+    # memuat perintah sesudah titik gagal yang tidak pernah jalan.
+    sent = [c for c in result.raw_command.split(" ; ") if c]
     return {"ok": result.success, "executed": True,
             "detail": result.message or ("OK" if result.success else "OLT menolak perintah"),
-            "commands": safe}
+            "commands": sent}
 
 
 async def speed_profile_names(db: AsyncSession, ids: list[int]) -> list[str]:

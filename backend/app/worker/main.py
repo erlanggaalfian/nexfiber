@@ -22,18 +22,24 @@ from app.core.exceptions import (
     ForbiddenError,
     NotFoundError,
     NotSupportedError,
+    SessionRefusedError,
     ValidationAppError,
     is_session_refusal,
 )
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
+from app.core.exceptions import integrity_constraint, is_unique_violation
 from app.core.rbac import scope_olt_ids
+from app.drivers.errors import CommandValidationError
 from app.drivers.factory import build_driver
 from app.models.job import Job
 from app.models.olt import Olt
+from app.models.onu import Onu
 from app.models.setting import Setting
 from app.models.user import User
-from app.repositories import job_repo
+from app.repositories import job_repo, olt_repo
+from app.repositories.activity_log_repo import log_activity
 from app.worker.handlers import HANDLERS, NotImplementedPhase2
 from app.worker.schedules import start_scheduler
 
@@ -52,7 +58,7 @@ WORKER_NAME = f"{socket.gethostname()}:worker"
 # membuatnya lolos, hanya mengulang kegagalan yang sama.
 PERMANENT_ERRORS = (
     CommandRejectedError, ForbiddenError, NotFoundError, NotImplementedPhase2, KeyError,
-    NotSupportedError, ValidationAppError,
+    NotSupportedError, ValidationAppError, CommandValidationError,
 )
 
 # Job baca-saja diagnostik: kegagalannya bersifat lokal pada probe itu (satu ONU /
@@ -63,10 +69,16 @@ DIAGNOSTIC_JOBS = frozenset({
 })
 
 # Error yang memang menandakan perangkat tidak terjangkau (bukan perintah ditolak /
-# validasi gagal): timeout koneksi, socket, dan DriverError non-permanen (mis. SNMP
-# walk gagal). CommandRejectedError adalah subclass DriverError tapi sudah permanen,
-# jadi dikecualikan lewat PERMANENT_ERRORS di _fail.
-CONNECTION_ERRORS = (TimeoutError, ConnectionError, OSError, DriverError)
+# validasi gagal): timeout koneksi, socket, dan penolakan sesi CLI.
+# DriverError generik TIDAK cukup: driver juga melemparnya saat perangkat
+# MENJAWAB dengan penolakan perintah baca, yang membuktikan perangkat
+# terjangkau. DriverError generik hanya dihitung bukti konektivitas dari
+# job pemilik status (sinkron status/metrik/test_connection), bukan dari
+# sampler trafik atau sinkron optik yang memang tidak boleh menulis
+# status kesehatan (K3).
+CONNECTION_ERRORS = (TimeoutError, ConnectionError, OSError, SessionRefusedError)
+STATUS_OWNER_JOBS = frozenset({"sync_onu_status", "sync_olt_metrics", "test_connection"})
+NO_STATUS_MARK_JOBS = DIAGNOSTIC_JOBS | {"sample_onu_traffic", "sync_onu_optical"}
 
 # Heartbeat job berjalan: refresh locked_at tiap 5 menit, jauh di bawah STALE_AFTER
 # 15 menit, supaya stale-release tidak me-requeue job yang masih hidup. STALE_AFTER
@@ -193,7 +205,7 @@ async def _listen_job_notifications(wake: asyncio.Event, stop: asyncio.Event) ->
 # membedakan penolakan karena sesi lain dari kegagalan sungguhan.
 WRITE_CLI_JOBS = frozenset({
     "authorize_onu", "delete_onu", "reboot_onu", "set_state",
-    "apply_speed_profile", "resync_onu", "set_onu_vlan", "replace_onu",
+    "apply_speed_profile", "resync_onu", "set_onu_vlan", "replace_onu", "move_onu",
     "restore_factory", "create_vlan", "delete_vlan", "push_speed_profile",
     "set_vlan_ports", "set_port_config",
     "save_olt_config", "tr069_push",
@@ -271,13 +283,17 @@ async def _other_cli_activity(db, olt_id: int | None, job_id: int) -> bool:
         return False
 
 def _concurrency() -> int:
-    """Berapa job paralel per proses worker. Dibatasi di bawah pool koneksi DB (10+5)
-    supaya API/scheduler selalu kebagian koneksi."""
+    """Berapa job paralel per proses worker.
+
+    Pool nyata 20+10 (core/db.py). Tiap job memegang koneksi sesi +
+    sampai satu koneksi kunci CLI, ditambah heartbeat, listener, dan
+    scheduler: batas 8 menyisakan ruang untuk API/scheduler/heartbeat
+    (K10). Env di atas itu dijepit, bukan dihormati membabi buta."""
     try:
         value = int(os.environ.get("NEXFIBER_WORKER_CONCURRENCY", "8"))
     except ValueError:
         value = 8
-    return max(1, min(value, 12))
+    return max(1, min(value, 8))
 
 MAX_PARALLEL_JOBS = _concurrency()
 _slots = asyncio.Semaphore(MAX_PARALLEL_JOBS)
@@ -326,7 +342,12 @@ async def run_job(job_id: int, olt_id: int | None,
             if job.status != "running" or job.started_at != claim_token:
                 log.info("job %s klaim sudah berpindah; eksekusi zombie dilewati", job_id)
                 return
-            olt = await db.get(Olt, olt_id) if olt_id else None
+            # Kunci baris OLT saat recheck (K2): nonaktifkan/hapus
+            # memegang kunci yang sama sebelum menghitung job running,
+            # jadi handler tidak pernah mulai sesudah nonaktifkan
+            # commit. Kunci lepas pada commit pertama handler; sesudah
+            # itu job running menahan nonaktifkan lewat hitungan.
+            olt = await olt_repo.lock_olt(db, olt_id) if olt_id else None
             if olt is None:
                 raise NotFoundError(f"Job {job_id} has no valid olt_id")
             # OLT deleted/nonaktif: job pending yang terlanjur terklaim dibatalkan,
@@ -517,14 +538,58 @@ async def _fail(db, job_id: int, exc: Exception, claim_token=None) -> None:
     # retry-nya, dan anti-tumpuk menahan tick baru selagi retry pending.
     # Hanya PERIODIC_SYNC_JOBS yang begitu; sync_speed_profiles (manual +
     # rantai onboarding, tanpa tick) retry dengan backoff biasa.
-    if job.job_type in PERIODIC_SYNC_JOBS or isinstance(exc, PERMANENT_ERRORS):
+    # test_connection yang gagal kedua protokol bisa sesaat (R5):
+    # retry dengan backoff, bukan permanen pada percobaan pertama.
+    permanent = isinstance(exc, PERMANENT_ERRORS) and not (
+        job.job_type == "test_connection"
+        and isinstance(exc, CommandRejectedError))
+    if job.job_type in PERIODIC_SYNC_JOBS or permanent:
         job.attempts = job.max_attempts
+    # Pelanggaran unik identitas (K4/D10) deterministik: retry hanya
+    # mengulang operasi perangkat untuk konflik yang tidak berubah.
+    # Tutup permanen dengan pesan per constraint; khusus replace,
+    # perangkat mungkin sudah memegang serial baru sementara DB
+    # serial lama, jadi baris ditandai failed + needs_sync dan
+    # last_sync_at dikosongkan supaya auto-hapus sinkron tidak
+    # membuang baris pelanggan sebelum operator memutuskan.
+    unique_conflict_message = None
+    if isinstance(exc, IntegrityError) and is_unique_violation(exc):
+        job.attempts = job.max_attempts
+        constraint = integrity_constraint(exc) or ""
+        unique_conflict_message = {
+            "uq_onu_olt_serial": "Nomor seri sudah dipakai ONU lain di OLT ini",
+            "uq_onu_ponport_index": "ONU ID sudah dipakai di PON ini",
+            "uq_onus_customer_id_active": "ID pelanggan sudah dipakai ONU lain",
+            "uq_onu_splitter_port": "Port splitter sudah dipakai ONU lain",
+        }.get(constraint, "Data bentrok dengan baris yang sudah ada")
+        if job.job_type == "replace_onu" and job.onu_id:
+            onu = await db.get(Onu, job.onu_id, populate_existing=True)
+            if onu is not None and onu.deleted_at is None:
+                onu.config_state = "failed"
+                onu.last_sync_at = None
+                await log_activity(
+                    db, action="onu.replace.conflict", entity_type="onu",
+                    entity_id=str(onu.id), success=False,
+                    user_id=job.created_by, job_id=job.id,
+                    olt_id=job.olt_id, onu_id=onu.id,
+                    after={"reason": "konflik unik saat commit replace",
+                           "needs_sync": True, "constraint": constraint})
     # Status OLT hanya ditulis untuk kegagalan konektivitas yang sesungguhnya, dan
     # TIDAK PERNAH dari job diagnostik baca-saja: satu perintah ditolak / validasi
     # gagal / diagnostik timeout bukan bukti OLT tidak terjangkau, dan sebelumnya
     # justru itulah yang membuat OLT sehat mendadak "unreachable" di UI.
-    if (job.olt_id and job.job_type not in DIAGNOSTIC_JOBS
-            and isinstance(exc, CONNECTION_ERRORS)
+    _msg = str(exc).lower()
+    _timeout_markers = ("timeout", "timed out", "no snmp response",
+                        "tidak menjawab", "connection refused",
+                        "gagal terhubung")
+    connectivity_proof = (
+        isinstance(exc, CONNECTION_ERRORS)
+        or (isinstance(exc, DriverError) and job.job_type in STATUS_OWNER_JOBS)
+        or (isinstance(exc, DriverError)
+            and any(m in _msg for m in _timeout_markers))
+    )
+    if (job.olt_id and job.job_type not in NO_STATUS_MARK_JOBS
+            and connectivity_proof
             and not isinstance(exc, PERMANENT_ERRORS)):
         olt = await db.get(Olt, job.olt_id, populate_existing=True)
         if olt is not None:
@@ -552,7 +617,9 @@ async def _fail(db, job_id: int, exc: Exception, claim_token=None) -> None:
     # domain (AppError) pesannya memang untuk operator, tetapi bug
     # pemrograman bisa memuat detail internal pada str(exc). Detail lengkap
     # cukup di log server; yang disimpan pesan generik + nama tipe.
-    if isinstance(exc, AppError):
+    if unique_conflict_message is not None:
+        message = unique_conflict_message
+    elif isinstance(exc, (AppError, CommandValidationError)):
         message = str(exc) or type(exc).__name__
     else:
         log.exception("job %s (%s) gagal karena galat tak terduga",

@@ -81,15 +81,19 @@ SUPPORTED_KINDS: dict[str, tuple[bool, str | None]] = {
     "reboot": (True, None),
     "disable": (True, None),
     "enable": (True, None),
-    "restore-factory": (True, None),
     "resync-config": (True, None),
+    "replace-sn": (True, "Dijalankan sebagai job Replace ONU (hapus lalu otorisasi penuh)."),
+    "move": (True, "Dijalankan sebagai job pindah PON (hapus lalu otorisasi penuh di PON tujuan)."),
     "delete": (True, None),
-    "replace-sn": (True, None),
-    "move": (True, None),
 }
 
 #: kind -> alasan 501. Sintaks belum terbukti di perangkat; jangan dikarang.
 UNSUPPORTED_KINDS: dict[str, str] = {
+    "restore-factory": (
+        "Sintaks restore factory belum terbukti di perangkat uji: "
+        "perintahnya hanya disusun mengikuti pola pon-onu-mng tanpa "
+        "transkrip CLI. Butuh bukti perintah dari perangkat uji."
+    ),
     "onu-mode": (
         "Routing dan Bridging serta WAN (DHCP, IP statis, PPPoE) belum terbukti di perangkat: "
         "perintahnya hanya ada pada ONU mode TR-069 dan ditolak di ONU uji. "
@@ -186,6 +190,11 @@ def validate_cli_text(value: str, label: str = "Teks") -> str:
     if any(ord(c) < 32 or ord(c) == 127 for c in value):
         raise CommandValidationError(
             f"{label} memuat karakter kontrol atau baris baru")
+    # "?" di CLI ZTE memicu help seketika: perintah berhenti di sana
+    # dan keluaran help tanpa pola error terbaca sukses palsu (D18).
+    if "?" in value:
+        raise CommandValidationError(
+            f"{label} tidak boleh memuat tanda tanya (memicu help CLI perangkat)")
     return value
 
 
@@ -278,6 +287,12 @@ def build_wifi_port(slot: int, port: int, onu_id: int, *, wifi_port: int, enable
         raise CommandValidationError("auth_mode harus wpa2, auto, atau open")
     if dhcp not in DHCP_CLI:
         raise CommandValidationError(f"DHCP harus salah satu {sorted(DHCP_CLI)}")
+    if dhcp != "none":
+        # Sintaks DHCP WiFi belum terbukti: pilihan selain none
+        # ditolak jujur, bukan diterima lalu dibuang diam-diam (D23).
+        raise CommandValidationError(
+            "Pengaturan DHCP WiFi belum terbukti di perangkat; "
+            "hanya pilihan none yang bisa diterapkan")
     if auth_mode != "open":
         if not password:
             raise CommandValidationError("Password wajib untuk auth wpa2/auto")

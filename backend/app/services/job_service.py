@@ -25,7 +25,7 @@ from app.core.rbac import MANAGERS, Scope, scope_olt_ids, scoped
 from app.core.security import decode_sse_token, password_token_claim
 from app.models.job import Job, JobType
 from app.models.user import User
-from app.repositories import job_repo
+from app.repositories import job_repo, olt_repo
 from app.schemas.job import JobOut
 
 # Job level OLT yang rawan menumpuk dari klik berulang: satu job aktif per OLT
@@ -123,12 +123,33 @@ async def enqueue(
     # job-nya antre. Tolak sejak enqueue dengan 422 yang jelas. Batas
     # priority mengikuti SmallInteger kolomnya; max_attempts dibatasi
     # supaya retry tidak bisa disetel tak berujung oleh pemanggil.
+    if job_type == "reboot_onu":
+        # Retry reboot bisa me-reboot ONU dua kali (R5): satu
+        # percobaan, kegagalan dilaporkan apa adanya.
+        max_attempts = 1
     if job_type not in JobType.enums:
         raise ValidationAppError(f"Tipe job tidak dikenal: {job_type}")
+    # Enum sah tanpa handler worker baru gagal KeyError sesudah
+    # operator mengira job antre: tolak sejak enqueue. Impor malas
+    # menghindari siklus handlers -> services -> job_service.
+    from app.worker.handlers import HANDLERS
+
+    if job_type not in HANDLERS:
+        raise ValidationAppError(f"Tipe job {job_type} belum punya handler worker")
     if not 0 <= priority <= 32767:
         raise ValidationAppError(f"Prioritas job di luar rentang: {priority}")
     if not 1 <= max_attempts <= 10:
         raise ValidationAppError(f"max_attempts job di luar rentang: {max_attempts}")
+    if olt_id is not None:
+        # Kunci baris OLT + cek aktif di titik pusat (K2): semua jalur
+        # enqueue sudah menuntut OLT aktif di pemanggilnya, kunci ini
+        # menyerialkannya dengan nonaktifkan/hapus OLT yang memegang
+        # kunci yang sama, jadi tidak ada 202 palsu untuk job yang
+        # OLT-nya baru saja dimatikan.
+        olt = await olt_repo.lock_olt(db, olt_id)
+        if olt is None or getattr(olt, "deleted_at", None) is not None \
+                or not getattr(olt, "is_active", True):
+            raise ConflictError(f"OLT {olt_id} nonaktif; aktifkan dulu sebelum antre job")
     if job_type in OLT_LEVEL_SINGLE_ACTIVE and olt_id is not None:
         # Cek eksplisit sebelum INSERT: index partial hanya menutupi sync_* dan
         # job per ONU, sedangkan tipe-tipe ini sebelumnya bisa menumpuk tanpa batas.
@@ -309,6 +330,9 @@ async def cancel_job(db: AsyncSession, job_id: int, scope: Scope,
     job.status = "cancelled"
     job.error_message = "Dibatalkan operator"
     job.finished_at = now
+    # Authorize yang dibatalkan menutup baris configuring menjadi
+    # failed supaya resync/hapus tetap punya jalan (K1).
+    await job_repo.fail_configuring_onu(db, job)
     await db.commit()
     return job
 

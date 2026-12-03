@@ -311,6 +311,15 @@ async def _check_refs(db: AsyncSession, values: dict, user: User, splitter_id: i
     if parent_id is not None and (touched is None or touched & {"parent_id", "zone_id"}):
         if parent_id == splitter_id:
             raise ValidationAppError("Splitter tidak bisa jadi induk dirinya sendiri")
+        # Kunci kedua baris terurut id sebelum cek siklus (A5): dua
+        # update berlawanan (A induk B, B induk A) terserialisasi,
+        # yang kedua membaca keadaan sesudah commit pertama.
+        bind = getattr(db, "bind", None)
+        if splitter_id is not None and getattr(
+                getattr(bind, "dialect", None), "name", None) == "postgresql":
+            await db.execute(select(Splitter.id).where(
+                Splitter.id.in_((splitter_id, parent_id))
+            ).order_by(Splitter.id).with_for_update())
         parent = await repo.get_splitter_row(db, parent_id, owner_scope_id(user))
         if parent is None:
             raise NotFoundError(f"Splitter induk {parent_id} tidak ditemukan")
@@ -397,6 +406,13 @@ async def update_splitter(db: AsyncSession, splitter_id: int, body: SplitterUpda
     if row is None:
         raise NotFoundError(f"Splitter {splitter_id} tidak ditemukan")
     splitter: Splitter = row[0]
+    # Kunci baris splitter selama cek invariant + tulis (D5):
+    # pon_change_zone mengunci baris yang sama sebelum mengubah zone
+    # ONU massal, jadi pasangan zone splitter-ONU tidak balapan.
+    bind = getattr(db, "bind", None)
+    if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
+        await db.scalar(select(Splitter.id).where(
+            Splitter.id == splitter_id).with_for_update())
     values = body.model_dump(exclude_unset=True)
     if values.get("name"):
         values["name"] = _clean_name(values["name"]) or values["name"]

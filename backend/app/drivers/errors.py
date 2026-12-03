@@ -87,8 +87,19 @@ CONFIRMATION_PROMPTS = ["(y/n)", "[y/n]", "continue?"]
 
 
 def is_error_output(output: str, patterns: list[str]) -> bool:
-    lowered = output.lower()
-    return any(p in lowered for p in patterns)
+    """Pola berawalan % (%Error/%Code) hanya dihitung di awal baris:
+    echo perintah yang memuat teks "%error" di tengah baris (nama
+    pelanggan, deskripsi) bukan penolakan perangkat (D18). Pola frasa
+    lain tetap substring karena bentuk perangkatnya memang frasa."""
+    lowered = (output or "").lower()
+    lines = lowered.splitlines()
+    for pattern in patterns:
+        if pattern.startswith("%"):
+            if any(line.lstrip().startswith(pattern) for line in lines):
+                return True
+        elif pattern in lowered:
+            return True
+    return False
 
 
 # Penanda "target memang tidak ada di perangkat" pada keluaran error.
@@ -116,5 +127,10 @@ def is_absence_output(output: str) -> bool:
 
 
 def has_confirmation_prompt(output: str) -> bool:
-    lowered = output.lower()
-    return any(p in lowered for p in CONFIRMATION_PROMPTS)
+    """Prompt konfirmasi perangkat menutup barisnya ("... (y/n)"):
+    teks "(y/n)" di tengah echo perintah bukan prompt (D18)."""
+    for line in (output or "").lower().splitlines():
+        stripped = line.rstrip()
+        if any(stripped.endswith(p) for p in CONFIRMATION_PROMPTS):
+            return True
+    return False

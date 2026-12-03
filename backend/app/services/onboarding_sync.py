@@ -57,8 +57,20 @@ async def sync_onu_metadata(db: AsyncSession, olt: Olt, driver: OltDriver,
     aplikasi bertahan selama perangkat tidak berubah.
     """
     now = datetime.now(UTC)
+    # load_only kolom yang benar-benar dibaca/ditulis jalur ini (D12):
+    # baris penuh memuat kolom terenkripsi dan telemetri yang tidak
+    # dipakai metadata/provisioning.
+    from sqlalchemy.orm import load_only
+
     onus = list((await db.execute(
         select(Onu).where(Onu.olt_id == olt.id, Onu.deleted_at.is_(None))
+        .options(load_only(
+            Onu.id, Onu.olt_id, Onu.pon_port_id, Onu.onu_index,
+            Onu.description, Onu.zone_id, Onu.splitter_id, Onu.splitter_port,
+            Onu.address, Onu.contact, Onu.external_id, Onu.registered_at,
+            Onu.distance_m, Onu.last_sync_at, Onu.line_profile_id,
+            Onu.srv_profile_id, Onu.service_vlan_ids, Onu.vlan_id,
+            Onu.download_speed_profile_id, Onu.upload_speed_profile_id))
     )).scalars())
     stats = await _metadata_from_description(
         db, olt, onus, create_master=create_master,
@@ -221,6 +233,20 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
 
     excluded = exclude_positions or set()
     provisioning_excluded = 0
+    # Kelengkapan per PON (D6): walk provisioning terpotong membuat
+    # ONU PON itu tampak tanpa profil/VLAN. PON yang jumlah itemnya
+    # kurang dari ONU dikenalnya tidak boleh melepas tautan atau
+    # mengosongkan VLAN siklus ini; bukti positif (nama profil ada)
+    # tetap diterapkan.
+    known_per_pon: dict[tuple[int, int], int] = {}
+    for key in by_position:
+        known_per_pon[(key[0], key[1])] = known_per_pon.get((key[0], key[1]), 0) + 1
+    items_per_pon: dict[tuple[int, int], int] = {}
+    for item in provisioning.onus:
+        items_per_pon[(item.slot, item.port)] = \
+            items_per_pon.get((item.slot, item.port), 0) + 1
+    incomplete_pons = {pon for pon, n in known_per_pon.items()
+                       if items_per_pon.get(pon, 0) < n}
     for item in provisioning.onus:
         if (item.slot, item.port, item.onu_id) in excluded:
             provisioning_excluded += 1
@@ -246,6 +272,8 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
                 # dilepas seolah profil dicabut perangkat.
                 profile_unresolved += 1
                 continue
+            if device_name is None and (item.slot, item.port) in incomplete_pons:
+                continue  # PON tidak lengkap: jangan lepas tautan (D6)
             profile_id: int | None = None
             if device_name:
                 key = (device_name, direction)
@@ -275,7 +303,8 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
         # jadi selalu ditimpa — kalau tidak, ONU yang VLAN-nya diubah di OLT akan terus
         # menampilkan daftar lama. Nomor disimpan mentah: VLAN yang belum ada di master
         # tetap data nyata. `None` -> `[]` juga dihitung (NULL = belum pernah disinkron).
-        if vlans_read and onu.service_vlan_ids != item.vlan_ids:
+        if vlans_read and (item.slot, item.port) not in incomplete_pons \
+                and onu.service_vlan_ids != item.vlan_ids:
             onu.service_vlan_ids = list(item.vlan_ids)
             filled["service_vlans"] += 1
         # VLAN utama mengikuti daftar layanan perangkat: dihitung ulang tiap
@@ -283,7 +312,7 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
         # CLI langsung tercermin, termasuk kosong jujur bila tidak ada lagi
         # VLAN non-management di master. Hanya bila walk VLAN terbaca
         # (vlans_read): walk parsial tidak boleh mengosongkan VLAN primer.
-        if vlans_read:
+        if vlans_read and (item.slot, item.port) not in incomplete_pons:
             vlan = _primary_vlan(item.vlan_ids, vlan_rows)
             vlan_id = vlan.id if vlan is not None else None
             if onu.vlan_id != vlan_id:

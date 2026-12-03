@@ -96,8 +96,9 @@ def _kv_map(text: str) -> dict[str, str]:
     out: dict[str, str] = {}
     for line in clean_output(text).split("\n"):
         m = re.match(r"^\s*([A-Za-z][^:]{1,40}?)\s*:\s*(.*)$", line)
-        if m and m.group(1).strip() not in out:
-            out[m.group(1).strip()] = m.group(2).strip()
+        key = m.group(1).strip().lower() if m else ""
+        if m and key not in out:
+            out[key] = m.group(2).strip()
     return out
 
 
@@ -127,10 +128,23 @@ def optical_block(attenuation: str, olt_rx_dbm: float | None) -> str:
     up = _ATT_UP_RE.search(text) or _ATT_1310_RE.search(text)
     down = _ATT_DOWN_RE.search(text) or _ATT_1490_RE.search(text)
     if up and down:
+        def _cell(raw: str, kind: str) -> str:
+            try:
+                value = float(raw)
+            except ValueError:
+                return "N/A"
+            # 0.00 dari CLI = belum terukur, bukan bacaan (D17):
+            # Rx sah -40..0, Tx sah -10..+15 (sama decoder refresh).
+            if kind == "rx" and not -40.0 <= value < 0:
+                return "N/A"
+            if kind == "tx" and not -10.0 <= value <= 15.0:
+                return "N/A"
+            return f"{raw}(dbm)"
+
         rows = [
             f"{'Wavelength':<12}{'OLT':<22}{'ONU':<21}Attenuation",
-            f"{'1310nm':<12}{f'Rx :{up.group(1)}(dbm)':<22}{f'Tx:{up.group(2)}(dbm)':<21}{up.group(3)}(dB)",
-            f"{'1490nm':<12}{f'Tx :{down.group(1)}(dbm)':<22}{f'Rx:{down.group(2)}(dbm)':<21}{down.group(3)}(dB)",
+            f"{'1310nm':<12}{f'Rx :{_cell(up.group(1), "rx")}':<22}{f'Tx:{_cell(up.group(2), "tx")}':<21}{up.group(3)}(dB)",
+            f"{'1490nm':<12}{f'Tx :{_cell(down.group(1), "tx")}':<22}{f'Rx:{_cell(down.group(2), "rx")}':<21}{down.group(3)}(dB)",
         ]
         return "\n".join(rows)
     body = block_text(attenuation)
@@ -149,25 +163,25 @@ def details_block(detail_info: str, equip: str = "") -> str:
     ter-parse = jatuh ke teks perangkat apa adanya.
     """
     detail = _kv_map(detail_info)
-    serial = detail.get("Serial number", "")
+    serial = detail.get("serial number", "")
     if not serial:
         return block_text(detail_info)
     eq = _kv_map(equip)
     fields = [
-        ("Vendor ID", eq.get("Vendor ID") or serial[:4]),
-        ("HW Version", eq.get("Version", "")),
-        ("Detected ONU type", eq.get("Model", "")),
-        ("Name", detail.get("Name", "")),
-        ("Type", detail.get("Type", "")),
-        ("State", detail.get("State", "")),
-        ("Current channel", detail.get("Current channel", "")),
-        ("Admin state", detail.get("Admin state", "")),
-        ("Phase state", detail.get("Phase state", "")),
+        ("Vendor ID", eq.get("vendor id") or serial[:4]),
+        ("HW Version", eq.get("version", "")),
+        ("Detected ONU type", eq.get("model", "")),
+        ("Name", detail.get("name", "")),
+        ("Type", detail.get("type", "")),
+        ("State", detail.get("state", "")),
+        ("Current channel", detail.get("current channel", "")),
+        ("Admin state", detail.get("admin state", "")),
+        ("Phase state", detail.get("phase state", "")),
         ("Serial number", serial),
-        ("Description", detail.get("Description", "")),
-        ("ONU Status", detail.get("ONU Status", "")),
-        ("ONU Distance", detail.get("ONU Distance", "")),
-        ("Online Duration", detail.get("Online Duration", "")),
+        ("Description", detail.get("description", "")),
+        ("ONU Status", detail.get("onu status", "")),
+        ("ONU Distance", detail.get("onu distance", "")),
+        ("Online Duration", detail.get("online duration", "")),
     ]
     return "\n".join(f"{label + ':':<21}{value}" for label, value in fields if value)
 
@@ -268,10 +282,10 @@ def _eth_ports(eth: str) -> list[tuple[str, str, str, str, str]]:
         kv = _kv_map(body)
         ports.append((
             port,
-            kv.get("Speed config") or kv.get("Speed status", ""),
-            kv.get("Admin status", ""),
-            kv.get("Max frame", ""),
-            kv.get("Status changes", ""),
+            kv.get("speed config") or kv.get("speed status", ""),
+            kv.get("admin status", ""),
+            kv.get("max frame", ""),
+            kv.get("status changes", ""),
         ))
     if not ports:
         ports = [tuple(row) for row in _ETH_ROW_RE.findall(text)]
@@ -429,14 +443,16 @@ def _parse_host_ip(report: str, running: str, management_vlans: set[int],
     return None
 
 
-def _onu_online(detail_info: str) -> bool:
+def _onu_online(detail_info: str) -> bool | None:
     """ONU online menurut perangkat: `Phase state: working` di detail-info.
 
-    Tanpa baris Phase state, anggap online supaya perilaku lama tidak
-    berubah hanya karena format keluaran bergeser; N/A hanya untuk ONU
-    yang perangkat nyatakan tidak working."""
-    phase = _kv_map(detail_info).get("Phase state", "")
-    return phase == "" or phase.lower() == "working"
+    Tanpa baris Phase state keadaannya tidak terbaca (None), bukan
+    online: menganggapnya online menampilkan bacaan optik 0.00 dBm
+    sebagai pengukuran sah (D17)."""
+    phase = _kv_map(detail_info).get("phase state", "")
+    if phase == "":
+        return None
+    return phase.lower() == "working"
 
 
 def optical_block_offline() -> str:
@@ -478,10 +494,12 @@ def status_report(*, attenuation: str, detail_info: str, ip_host: str,
                   running: str = "", olt_rx_dbm: float | None = None) -> str:
     online = _onu_online(detail_info)
     bodies = (
-        optical_block(attenuation, olt_rx_dbm) if online else optical_block_offline(),
+        optical_block_offline() if online is False
+        else optical_block(attenuation, olt_rx_dbm),
         details_block(detail_info, equip),
         history_block(detail_info),
-        wan_block(ip_host, running) if online else wan_block_offline(ip_host, running),
+        wan_block_offline(ip_host, running) if online is False
+        else wan_block(ip_host, running),
         lan_block(eth),
         vlan_block(vlan, eth),
         mac_block(macs),
@@ -589,10 +607,10 @@ def parse_management_ip(running: str) -> list[tuple[int, str, str | None]] | Non
             if re.search(r"(?:^|\s)dhcp-enable\s+enable(?:\s|$)", value, re.I):
                 mode, ip = "dhcp", None
             elif static:
-                try:
-                    ip = str(ip_address(static.group(1)))
-                except ValueError:
-                    return None
+                # Sentinel 0.0.0.0/255.255.255.255 = belum terpasang
+                # (DECISIONS), bukan IP host (D13): mode static tetap
+                # terbaca, IP kosong jujur.
+                ip = _valid_host_ip(static.group(1))
                 mode = "static"
             else:
                 return None  # bentuk tidak dikenal

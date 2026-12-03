@@ -153,6 +153,11 @@ async def create_vlan(db: AsyncSession, body: VlanCreate, user: User) -> tuple[V
     except IntegrityError as exc:
         await db.rollback()
         if is_unique_violation(exc):
+            from app.core.exceptions import integrity_constraint
+
+            if "global" in (integrity_constraint(exc) or ""):
+                raise ConflictError(
+                    f"VLAN {body.vlan_id} sudah ada sebagai VLAN global") from exc
             raise ConflictError(f"VLAN {body.vlan_id} already exists on this OLT") from exc
         raise
     job_id = None

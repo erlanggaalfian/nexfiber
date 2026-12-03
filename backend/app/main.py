@@ -254,7 +254,16 @@ async def integrity_error_handler(request: Request, exc: IntegrityError) -> JSON
     if is_unique_violation(exc):
         logger.warning("Konflik unik %s %s constraint=%s sqlstate=%s",
                        request.method, request.url.path, constraint, code)
-        return JSONResponse(status_code=409, content={"detail": "Data bertentangan dengan data yang sudah ada"})
+        # Pesan per constraint yang dikenal (D10): operator tahu field
+        # mana yang bentrok tanpa nama constraint internal bocor.
+        detail = {
+            "uq_onu_olt_serial": "Nomor seri sudah dipakai ONU lain di OLT ini",
+            "uq_onu_ponport_index": "ONU ID sudah dipakai di PON ini",
+            "uq_onus_customer_id_active": "ID pelanggan sudah dipakai ONU lain",
+            "uq_onu_splitter_port": "Port splitter sudah dipakai ONU lain",
+            "uq_jobs_active_per_onu": "Job sejenis untuk ONU ini masih berjalan",
+        }.get(constraint or "", "Data bertentangan dengan data yang sudah ada")
+        return JSONResponse(status_code=409, content={"detail": detail})
     if is_fk_violation(exc):
         logger.warning("Konflik FK %s %s constraint=%s sqlstate=%s",
                        request.method, request.url.path, constraint, code)

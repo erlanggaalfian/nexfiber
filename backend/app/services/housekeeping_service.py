@@ -131,6 +131,46 @@ async def purge_backups(db: AsyncSession, now: datetime | None = None) -> int:
     )
 
 
+SENSITIVE_JOB_TYPES = ("refresh_onu_detail", "read_onu_running_config")
+SENSITIVE_RESULT_KEYS = ("running_config", "output")
+SENSITIVE_SCRUB_AFTER_HOURS = 24
+
+
+async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = None) -> int:
+    """Kosongkan isi sensitif jobs.result sesudah 24 jam (K9).
+
+    Running-config memuat kredensial PPPoE pelanggan; UI hanya
+    membutuhkannya hitungan menit sesudah job selesai, tetapi baris
+    job hidup 180 hari dan ikut backup. Status dan field hasil lain
+    dipertahankan; hanya kunci sensitif yang dibuang."""
+    now = now or datetime.now(UTC)
+    cutoff = now - timedelta(hours=SENSITIVE_SCRUB_AFTER_HOURS)
+    total = 0
+    while True:
+        rows = list((await db.execute(
+            select(Job).where(
+                Job.job_type.in_(SENSITIVE_JOB_TYPES),
+                Job.status.in_(("success", "failed", "cancelled")),
+                Job.finished_at.is_not(None), Job.finished_at < cutoff,
+                Job.result.is_not(None),
+            ).order_by(Job.id).limit(BATCH)
+        )).scalars())
+        changed = 0
+        for job in rows:
+            result = dict(job.result or {})
+            if any(k in result for k in SENSITIVE_RESULT_KEYS):
+                for k in SENSITIVE_RESULT_KEYS:
+                    result.pop(k, None)
+                result["sensitive_scrubbed"] = True
+                job.result = result
+                changed += 1
+        if changed:
+            await db.commit()
+            total += changed
+        if len(rows) < BATCH or changed == 0:
+            return total
+
+
 async def purge_all(db: AsyncSession, now: datetime | None = None) -> dict[str, int]:
     """Jalankan ketiga purge + catat satu baris ringkasan di activity log.
     Urutan penting: log dipurge dulu, ringkasan ditulis terakhir (created_at =
@@ -140,6 +180,7 @@ async def purge_all(db: AsyncSession, now: datetime | None = None) -> dict[str, 
         "activity_logs": await purge_activity_logs(db, now),
         "jobs": await purge_jobs(db, now),
         "backups": await purge_backups(db, now),
+        "sensitive_results_scrubbed": await scrub_sensitive_job_results(db, now),
     }
     await activity_log_repo.log_activity(
         db, action="housekeeping.purge", entity_type="housekeeping", success=True,

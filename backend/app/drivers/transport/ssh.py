@@ -29,6 +29,24 @@ CONNECT_TIMEOUT_S = 45.0
 COMMAND_TIMEOUT_S = 120.0
 DISCONNECT_TIMEOUT_S = 10.0
 
+# Batas ukuran keluaran satu perintah (D14): perangkat rusak yang
+# meneteskan keluaran tanpa henti tidak boleh menumpuk memori dan
+# baris log tak terbatas. Keluaran sah terbesar (running-config OLT
+# penuh) berorde beberapa MB; 8 juta karakter margin besar di atasnya.
+# Pemotongan ditandai eksplisit supaya parser dan operator tahu
+# keluarannya tidak utuh, bukan mengira perangkat menjawab segitu.
+MAX_OUTPUT_CHARS = 8_000_000
+
+
+def _cap_output(output: str) -> str:
+    # CRLF dinormalisasi ke LF: parser stanza berbasis \n gagal total
+    # pada keluaran CRLF (R6).
+    if output is not None:
+        output = output.replace("\r\n", "\n")
+    if output is None or len(output) <= MAX_OUTPUT_CHARS:
+        return output
+    return output[:MAX_OUTPUT_CHARS] + "\n[keluaran dipotong: melebihi batas ukuran]"
+
 
 class SshTransport:
     """One instance = one CLI session to one OLT. Caller (driver) owns connect lifetime;
@@ -67,7 +85,11 @@ class SshTransport:
         try:
             self._conn = await asyncio.wait_for(
                 asyncio.shield(task), timeout=CONNECT_TIMEOUT_S)
-        except Exception as exc:
+        except BaseException as exc:
+            # BaseException, bukan Exception: pembatalan (CancelledError
+            # dari batas keras job) juga harus mendaftarkan penutup
+            # sesi terlambat, kalau tidak sesi yang belakangan berhasil
+            # bocor sampai timeout idle perangkat.
             def _close_late(fut: asyncio.Future) -> None:
                 if fut.cancelled() or fut.exception() is not None:
                     return
@@ -78,6 +100,8 @@ class SshTransport:
                 except Exception:
                     pass
             task.add_done_callback(_close_late)
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             # Hanya kegagalan membuka sesi yang menjadi penolakan sesi;
             # kegagalan di tengah perintah tidak melewati titik ini.
             raise wrap_connect_error(exc) from exc
@@ -106,7 +130,7 @@ class SshTransport:
         """
         if self._conn is None:
             raise RuntimeError("SshTransport.connect() must be called first")
-        return await asyncio.wait_for(
+        return _cap_output(await asyncio.wait_for(
             asyncio.to_thread(
                 self._conn.send_command_timing,
                 command,
@@ -115,7 +139,7 @@ class SshTransport:
                 delay_factor=expect_prompt_delay,
             ),
             timeout=timeout_s,
-        )
+        ))
 
     async def show(self, command: str, read_timeout: float = 60) -> str:
         """Perintah baca-saja: menunggu prompt OLT (cepat), bukan jeda tetap.
@@ -124,21 +148,21 @@ class SshTransport:
         """
         if self._conn is None:
             raise RuntimeError("connect() must be called first")
-        return await asyncio.wait_for(
+        return _cap_output(await asyncio.wait_for(
             asyncio.to_thread(
                 self._conn.send_command, command,
                 strip_prompt=False, strip_command=False, read_timeout=read_timeout,
             ),
             timeout=read_timeout + 30,
-        )
+        ))
 
     async def send_config_set(self, commands: list[str]) -> str:
         if self._conn is None:
             raise RuntimeError("SshTransport.connect() must be called first")
-        return await asyncio.wait_for(
+        return _cap_output(await asyncio.wait_for(
             asyncio.to_thread(self._conn.send_config_set, commands),
             timeout=COMMAND_TIMEOUT_S,
-        )
+        ))
 
     async def __aenter__(self) -> "SshTransport":
         await self.connect()

@@ -200,6 +200,11 @@ async def create_profile(db: AsyncSession, body: SpeedProfileCreate,
     except IntegrityError as exc:
         await db.rollback()
         if is_unique_violation(exc):
+            from app.core.exceptions import integrity_constraint
+
+            if "device_profile" in (integrity_constraint(exc) or ""):
+                raise ConflictError(
+                    "ID profil perangkat sudah dipakai profil lain") from exc
             raise ConflictError(f"Speed profile '{name}' sudah ada") from exc
         raise
     await log_activity(db, action="speed_profile.create", entity_type="speed_profile",

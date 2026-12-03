@@ -255,7 +255,7 @@ class OnuMetadataSample:
     slot: int
     port: int
     onu_id: int
-    name: str
+    name: str | None
     description: str | None
     onu_type: str | None
     serial_number: str | None

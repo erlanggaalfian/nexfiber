@@ -10,6 +10,32 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.job import Job
+from app.models.olt import Olt
+from app.models.onu import Onu
+
+
+async def fail_configuring_onu(db: AsyncSession, job: Job) -> None:
+    """Job authorize terminal (gagal habis percobaan/batal) menutup baris
+    ONU `configuring` menjadi `failed` dalam transaksi yang sama.
+
+    Tanpa ini baris authorize yang jobnya mati di luar _record (gagal
+    koneksi sampai habis, dibatalkan operator, OLT dinonaktifkan)
+    terkunci `configuring` selamanya: resync ditolak gate, serial dan
+    customer_id terkunci unique. Hanya bila tidak ada job authorize
+    aktif lain untuk ONU itu (unique partial sebenarnya sudah menjamin
+    satu, cek ini menjaga jalur bulk yang membatalkan banyak job)."""
+    if job.job_type != "authorize_onu" or not job.onu_id:
+        return
+    other = await db.scalar(select(Job.id).where(
+        Job.onu_id == job.onu_id, Job.job_type == "authorize_onu",
+        Job.status.in_(("pending", "running")), Job.id != job.id).limit(1))
+    if other is not None:
+        return
+    await db.execute(
+        update(Onu).where(Onu.id == job.onu_id,
+                          Onu.config_state == "configuring",
+                          Onu.deleted_at.is_(None))
+        .values(config_state="failed"))
 
 
 def backoff_delay(attempts: int, jitter: float | None = None) -> timedelta:
@@ -31,9 +57,14 @@ async def claim_next(db: AsyncSession, worker_name: str) -> Job | None:
     """Lock and claim the single highest-priority runnable job, or None if none is ready.
     Caller owns the transaction: commit to keep the claim, rollback to release the lock.
     """
+    # Lapis tambahan K2: job milik OLT nonaktif/terhapus tidak pernah
+    # diklaim (recheck run_job tetap membatalkannya bila lolos).
     stmt = (
         select(Job)
-        .where(Job.status == "pending", Job.run_after <= datetime.now(UTC))
+        .outerjoin(Olt, Job.olt_id == Olt.id)
+        .where(Job.status == "pending", Job.run_after <= datetime.now(UTC),
+               or_(Job.olt_id.is_(None),
+                   (Olt.deleted_at.is_(None)) & (Olt.is_active.is_(True))))
         .order_by(Job.priority, Job.id)
         .limit(1)
         .with_for_update(skip_locked=True)
@@ -136,8 +167,10 @@ async def mark_failed(db: AsyncSession, job: Job, error_message: str, error_code
                       duration_ms=_duration_ms(token, now),
                       locked_at=None, locked_by=None)
     else:
+        # started_at dibersihkan: job pending tidak boleh menampilkan
+        # waktu mulai percobaan sebelumnya.
         values.update(status="pending", run_after=now + backoff_delay(job.attempts),
-                      locked_at=None, locked_by=None)
+                      locked_at=None, locked_by=None, started_at=None)
     outcome = await db.execute(
         update(Job).where(*_claim_condition(job.id, token)).values(**values)
     )
@@ -146,6 +179,8 @@ async def mark_failed(db: AsyncSession, job: Job, error_message: str, error_code
         return False
     for key, value in values.items():
         setattr(job, key, value)
+    if job.status == "failed":
+        await fail_configuring_onu(db, job)
     await db.commit()
     return True
 
@@ -165,7 +200,7 @@ async def requeue_unpenalized(db: AsyncSession, job: Job, delay: timedelta, reas
         "attempts": max(0, job.attempts - 1),
         "run_after": datetime.now(UTC) + delay,
         "locked_at": None, "locked_by": None, "started_at": None,
-        "error_message": reason[:1000],
+        "error_message": reason[:1000], "error_code": None,
     }
     outcome = await db.execute(
         update(Job).where(*_claim_condition(job.id, token)).values(**values)
@@ -190,7 +225,7 @@ async def cancel_claimed(db: AsyncSession, job: Job, reason: str,
     token = job.started_at if started_at is _TOKEN_UNSET else started_at
     now = datetime.now(UTC)
     values = {"status": "cancelled", "finished_at": now,
-              "error_message": reason[:1000],
+              "error_message": reason[:1000], "error_code": None,
               "locked_at": None, "locked_by": None}
     outcome = await db.execute(
         update(Job).where(*_claim_condition(job.id, token)).values(**values)
@@ -200,6 +235,7 @@ async def cancel_claimed(db: AsyncSession, job: Job, reason: str,
         return False
     for key, value in values.items():
         setattr(job, key, value)
+    await fail_configuring_onu(db, job)
     await db.commit()
     return True
 
@@ -237,8 +273,21 @@ async def release_stale_locks(db: AsyncSession, older_than: timedelta) -> int:
                 error_code="WorkerDied",
                 error_message="Worker mati saat job berjalan; dijadwalkan ulang")
     )
+    # Job authorize yang ditutup failed di sini juga menutup baris
+    # configuring-nya (K1): kumpulkan ONU-nya sebelum UPDATE massal.
+    _dead_result = await db.execute(select(Job.onu_id).where(
+        Job.status == "running", stale, Job.attempts >= Job.max_attempts,
+        Job.job_type == "authorize_onu", Job.onu_id.is_not(None)))
+    _dead_scalars = getattr(_dead_result, "scalars", None)
+    dead_onu_ids = list(_dead_scalars()) if _dead_scalars is not None else []
     dead = (await db.execute(exhausted)).rowcount or 0
     result = (await db.execute(requeued)).rowcount or 0
+    if dead_onu_ids:
+        await db.execute(
+            update(Onu).where(Onu.id.in_(dead_onu_ids),
+                              Onu.config_state == "configuring",
+                              Onu.deleted_at.is_(None))
+            .values(config_state="failed"))
     await db.commit()
     return result + dead
 
@@ -249,6 +298,14 @@ async def cancel_pending_for_olt(db: AsyncSession, olt_id: int) -> int:
     tidak mungkin tanpa cancellation token, dan worker menolak job running milik
     OLT deleted/nonaktif lewat recheck di run_job. Caller yang commit.
     """
+    # Job authorize pending yang ikut batal menutup baris
+    # configuring-nya menjadi failed (K1), bukan meninggalkannya
+    # terkunci sesudah OLT dinonaktifkan/dihapus.
+    _auth_result = await db.execute(select(Job.onu_id).where(
+        Job.olt_id == olt_id, Job.status == "pending",
+        Job.job_type == "authorize_onu", Job.onu_id.is_not(None)))
+    _auth_scalars = getattr(_auth_result, "scalars", None)
+    auth_onu_ids = list(_auth_scalars()) if _auth_scalars is not None else []
     result = await db.execute(
         update(Job)
         .where(Job.olt_id == olt_id, Job.status == "pending")
@@ -256,6 +313,12 @@ async def cancel_pending_for_olt(db: AsyncSession, olt_id: int) -> int:
                 locked_at=None, locked_by=None,
                 error_message="Dibatalkan: OLT dihapus/dinonaktifkan")
     )
+    if auth_onu_ids:
+        await db.execute(
+            update(Onu).where(Onu.id.in_(auth_onu_ids),
+                              Onu.config_state == "configuring",
+                              Onu.deleted_at.is_(None))
+            .values(config_state="failed"))
     return result.rowcount or 0
 
 async def count_running_for_olt(db: AsyncSession, olt_id: int) -> int:

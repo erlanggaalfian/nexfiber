@@ -179,7 +179,7 @@ class Onu(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(OnuStatus, nullable=False, default="unknown")
     config_state: Mapped[str] = mapped_column(OnuConfigState, nullable=False, default="initial")
     match_state: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    admin_state: Mapped[str] = mapped_column(OnuAdminState, nullable=False, default="enabled")
+    admin_state: Mapped[str | None] = mapped_column(OnuAdminState, nullable=True)
 
     rx_power_dbm: Mapped[float | None] = mapped_column(Numeric(6, 2), nullable=True)
     tx_power_dbm: Mapped[float | None] = mapped_column(Numeric(6, 2), nullable=True)

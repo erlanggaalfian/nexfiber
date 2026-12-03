@@ -60,6 +60,10 @@ def _wib_day_start_utc(now: datetime) -> datetime:
 
 async def enqueue_for_active_olts(job_type: str) -> None:
     if job_type == "save_olt_config":
+        from app.core.config import settings
+
+        if not settings.allow_write_commands:
+            return
         from app.services.olt_service import get_advanced_settings
 
         async with SessionLocal() as db:
