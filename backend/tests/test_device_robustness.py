@@ -24,13 +24,23 @@ from app.drivers.zte_c320 import (
     OID_ONU_RX_POWER,
     ZteC320Driver,
     _dbm,
+    _duration_seconds,
     _meters,
     _oid_suffix_ints,
+    _parse_cards,
+    _parse_onu_detail_info,
     _parse_onu_state,
+    _parse_port_status,
+    _parse_processor,
     _parse_slot_port,
+    _parse_unconfigured,
     _parse_vlan_summary,
+    _rx_dbm,
+    _snmp_text,
+    _tx_dbm,
     _valid_position,
     encode_pon_ifindex,
+    parse_uplink_config,
 )
 
 
@@ -300,3 +310,251 @@ def test_command_validation_error_is_value_error_subclass():
 def test_asyncio_import_used():
     # Penjaga sederhana: modul tes ini memang memakai asyncio di atas.
     assert asyncio.iscoroutinefunction(SshTransport.send_command)
+
+
+# --- batas nilai ukur perangkat (audit area d, 2026-12-03 15:50) --------------
+# Nilai sentinel/artefak di luar rentang fisik tidak boleh tersimpan:
+# kolom Numeric(5,2)/Numeric(6,2) meledak pada nilai raksasa dan
+# menggagalkan seluruh transaksi sinkron, dan nilai mustahil yang
+# lolos tampil sebagai pengukuran karangan.
+
+def test_dbm_rejects_non_finite_and_out_of_range():
+    assert _dbm("nan") is None
+    assert _dbm("inf") is None
+    assert _dbm("-inf") is None
+    assert _rx_dbm("-12345.6") is None      # meledakkan Numeric(6,2) bila lolos
+    assert _rx_dbm("-41.0") is None         # di bawah lantai decoder SNMP
+    assert _rx_dbm("-30.46") == -30.46      # ONU working nyata terlemah terukur
+    assert _rx_dbm("-0.5") == -0.5          # terlalu kuat tetap pengukuran sah
+    assert _tx_dbm("2.5") == 2.5
+    assert _tx_dbm("999") is None
+    assert _tx_dbm("-50") is None
+
+
+def test_meters_rejects_negative_huge_and_non_finite():
+    assert _meters("-5 m") is None
+    assert _meters("999999 m") is None
+    assert _meters("inf(km)") is None       # int(inf) meledak tanpa penjaga
+    assert _meters("1832 m") == 1832
+    assert _meters("0 m") == 0
+
+
+def test_detail_info_bounds_temperature_and_voltage():
+    out = (
+        "Phase state : working\n"
+        "Temperature : 2147483647\n"
+        "Supply voltage : 999.9\n"
+        "Rx optical power : -22.5\n"
+    )
+    detail = _parse_onu_detail_info(out)
+    assert detail.temperature_c is None     # sentinel, bukan suhu
+    assert detail.voltage_v is None
+    assert detail.rx_power_dbm == -22.5
+    ok = _parse_onu_detail_info("Temperature : 45.5\nSupply voltage : 3.3\n")
+    assert ok.temperature_c == 45.5 and ok.voltage_v == 3.3
+
+
+def test_processor_pct_and_slot_bounds():
+    out = (
+        "1 1 2 10% 9% 8% 1024 40%\n"
+        "1 1 3 999% 9% 8% 1024 9999%\n"     # persen mustahil -> None per nilai
+        "1 1 999 10% 9% 8% 1024 40%\n"      # slot karangan -> baris dilewati
+    )
+    load = _parse_processor(out)
+    assert load[2] == (10.0, 40.0)
+    assert load[3] == (None, None)
+    assert 999 not in load
+
+
+def test_cards_reject_impossible_slot_and_port_count():
+    out = (
+        "1 1 2 GTGH GTGH 16 V1.0 V2.0 INSERVICE\n"
+        "1 1 3 GTGH GTGH 99999 V1.0 V2.0 INSERVICE\n"  # probe uplink akan meledak
+        "1 1 999 GTGH GTGH 16 V1.0 V2.0 INSERVICE\n"
+    )
+    cards = _parse_cards(out)
+    assert [(c.slot, c.port_count) for c in cards] == [(2, 16)]
+
+
+def test_cli_parsers_skip_impossible_positions():
+    state = (
+        "1/6/1:7     enable       disable      Working      1(GPON)\n"
+        "1/999/1:8   enable       disable      Working      1(GPON)\n"
+        "1/6/1:9999  enable       disable      Working      1(GPON)\n"
+    )
+    assert [(s.slot, s.port, s.onu_id) for s in _parse_onu_state(state)] == [(6, 1, 7)]
+    uncfg = "gpon-onu_1/6/1:1  FHTTC1966825  ALL-ONT\ngpon-onu_1/999/1:1  FHTTC0000001  ALL-ONT\n"
+    assert [(u.slot, u.port) for u in _parse_unconfigured(uncfg)] == [(6, 1)]
+
+
+def test_port_status_skips_impossible_pvid():
+    out = (
+        "gei_1/3/1      optical  1       enable     auto    full  disable activate   down\n"
+        "gei_1/3/2      optical  99999   enable     auto    full  disable activate   down\n"
+    )
+    rows = _parse_port_status(out)
+    assert [(r.name, r.pvid) for r in rows] == [("gei_1/3/1", 1)]
+
+
+def test_uplink_config_bounds_mtu_and_pvid():
+    cfg = (
+        "interface gei_1/3/1\n"
+        " mtu 99999999\n"
+        " switchport vlan 99999 untag\n"
+        " exit\n"
+        "interface gei_1/3/2\n"
+        " mtu 9000\n"
+        " switchport vlan 100 untag\n"
+        " exit\n"
+    )
+    parsed = parse_uplink_config(cfg)
+    assert parsed["gei_1/3/1"]["mtu"] is None
+    assert parsed["gei_1/3/1"]["pvid"] is None
+    assert parsed["gei_1/3/2"]["mtu"] == 9000
+    assert parsed["gei_1/3/2"]["pvid"] == 100
+
+
+def test_duration_seconds_rejects_impossible_clock():
+    assert _duration_seconds("04:31:22") == 4 * 3600 + 31 * 60 + 22
+    assert _duration_seconds("04:99:22") is None
+    assert _duration_seconds("04:31:99") is None
+    assert _duration_seconds("12 day 04:31:22") == 12 * 86400 + 4 * 3600 + 31 * 60 + 22
+
+
+async def test_snmp_health_bounds_sentinel_temperature_and_uptime(monkeypatch):
+    from app.drivers.zte_c320 import OID_OLT_TEMPERATURE, OID_SYS_UPTIME
+
+    driver = _driver()
+    answers = {
+        OID_OLT_TEMPERATURE: [(f"{OID_OLT_TEMPERATURE}.0", 2147483647)],
+        OID_SYS_UPTIME: [(f"{OID_SYS_UPTIME}.0", "nan")],
+    }
+
+    async def fake_bulkwalk(base_oid):
+        return answers.get(base_oid, [])
+
+    monkeypatch.setattr(driver._snmp, "bulkwalk", fake_bulkwalk)
+    assert await driver._snmp_temperature_c() is None
+    assert await driver._snmp_uptime_seconds() is None
+    answers[OID_OLT_TEMPERATURE] = [(f"{OID_OLT_TEMPERATURE}.0", 45)]
+    answers[OID_SYS_UPTIME] = [(f"{OID_SYS_UPTIME}.0", 360000)]
+    assert await driver._snmp_temperature_c() == 45.0
+    assert await driver._snmp_uptime_seconds() == 3600
+
+
+async def test_provisioning_bounds_distance_and_kbps(monkeypatch):
+    from app.drivers.zte_c320 import (
+        OID_ONU_DISTANCE,
+        OID_ONU_GEMPORT_DOWN_PROFILE_REF,
+        OID_ONU_SERVICE_PORT_VLAN,
+        OID_ONU_TCONT_PROFILE_REF,
+        OID_TCONT_PROFILE_MAX_KBPS,
+        OID_TCONT_PROFILE_NAME,
+        OID_TRAFFIC_PROFILE_NAME,
+        OID_TRAFFIC_PROFILE_PIR_KBPS,
+    )
+
+    driver = _driver()
+    pon = encode_pon_ifindex(6, 1)
+
+    async def fake_bulkwalk(base_oid):
+        if base_oid == OID_TCONT_PROFILE_NAME:
+            return [(f"{base_oid}.11", "PAKET20_UP")]
+        if base_oid == OID_TCONT_PROFILE_MAX_KBPS:
+            return [(f"{base_oid}.11", 2147483647)]  # sentinel agen
+        if base_oid == OID_TRAFFIC_PROFILE_NAME:
+            return [(f"{base_oid}.12", "PAKET20_DN")]
+        if base_oid == OID_TRAFFIC_PROFILE_PIR_KBPS:
+            return [(f"{base_oid}.12", 20000)]
+        if base_oid == OID_ONU_TCONT_PROFILE_REF:
+            return [(f"{base_oid}.{pon}.40.1", 11)]
+        if base_oid == OID_ONU_GEMPORT_DOWN_PROFILE_REF:
+            return [(f"{base_oid}.{pon}.40.1", 12)]
+        if base_oid == OID_ONU_SERVICE_PORT_VLAN:
+            return [(f"{base_oid}.{pon}.40.1.100", 100)]
+        if base_oid == OID_ONU_DISTANCE:
+            # Index skema 2 untuk PON 6/1 = 285279745; jarak negatif rusak.
+            return [(f"{base_oid}.285279745.40", -50)]
+        return []
+
+    monkeypatch.setattr(driver._snmp, "bulkwalk", fake_bulkwalk)
+    prov = await driver.fetch_provisioning()
+    by_name = {p.name: p.kbps for p in prov.profiles}
+    assert by_name == {"PAKET20_UP": None, "PAKET20_DN": 20000}
+    assert [(o.slot, o.port, o.onu_id, o.distance_m) for o in prov.onus] == [(6, 1, 40, None)]
+
+
+def test_snmp_text_decodes_utf8_and_strips_controls():
+    from pysnmp.hlapi.asyncio import OctetString
+
+    assert _snmp_text(OctetString("Pelanggan Élan".encode("utf-8"))) == "Pelanggan Élan"
+    assert _snmp_text(OctetString(b"nama\ninjeksi")) == "nama injeksi"
+    assert _snmp_text(OctetString(b"\xff\xfeabc")) == "ÿþabc"  # fallback latin-1 lama
+    assert _snmp_text(None) == ""
+    assert _snmp_text("teks polos") == "teks polos"
+
+
+async def test_bulkwalk_total_deadline_fails_honestly(monkeypatch):
+    base = "1.3.6.1.2.1.31.1.1.1.1"
+    fake = _FakeBulkCmd([[(f"{base}.1", "a")]])
+    monkeypatch.setattr(snmp_transport, "bulkCmd", fake)
+    monkeypatch.setattr(snmp_transport, "MAX_WALK_SECONDS", -1.0)
+    with pytest.raises(DriverError, match="melebihi"):
+        await SnmpTransport("192.0.2.1", "c").bulkwalk(base)
+    assert fake.calls == 0
+
+
+class _HangingDisconnectConn:
+    def disconnect(self):
+        time.sleep(5)
+
+
+async def test_ssh_disconnect_does_not_hang(monkeypatch):
+    from app.drivers.transport import ssh as ssh_transport
+
+    monkeypatch.setattr(ssh_transport, "DISCONNECT_TIMEOUT_S", 0.2)
+    transport = SshTransport(host="192.0.2.1", username="u", password="x")
+    transport._conn = _HangingDisconnectConn()
+    start = time.monotonic()
+    await transport.disconnect()
+    assert time.monotonic() - start < 2
+    assert transport._conn is None
+
+
+def test_redact_secrets_covers_colon_and_community_forms():
+    assert redact_secrets("Password: Rahasia123") == "Password <REDACTED>"
+    assert redact_secrets("snmp community=KomunitasRahasia") == \
+        "snmp community <REDACTED>"
+    # "psk" bukan kata kunci: nilai rahasia WiFi mengikuti "key".
+    assert redact_secrets("ssid auth wpa wifi_0/1 wpa2-psk encrypt aes key KunciRahasia") == \
+        "ssid auth wpa wifi_0/1 wpa2-psk encrypt aes key <REDACTED>"
+    assert redact_secrets("show gpon onu state") == "show gpon onu state"
+
+
+# --- IP/VLAN dari laporan perangkat (onu_report) ------------------------------
+
+def test_host_ip_rejects_invalid_and_unassigned():
+    from app.drivers.onu_report import parse_current_ip, parse_wan_ip
+
+    report = (
+        "Host ID: 1\nCurrent IP address: 999.999.999.999\n"
+        "Host ID: 2\nCurrent IP address: 255.255.255.255\n"
+        "Host ID: 3\nCurrent IP address: 192.168.100.20\n"
+    )
+    running = (
+        "vlan-filter iphost 1 pri 0 vlan 100\n"
+        "vlan-filter iphost 2 pri 0 vlan 100\n"
+        "vlan-filter iphost 3 pri 0 vlan 100\n"
+    )
+    # Host 1 IP mustahil, host 2 penanda belum terpasang: hanya host 3 sah.
+    assert parse_current_ip(report, running, {100}) == "192.168.100.20"
+    assert parse_wan_ip(report, running, {100}) is None
+
+
+def test_wan_vlan_rejects_out_of_range():
+    from app.drivers.onu_report import parse_management_ip, parse_wan_vlan
+
+    assert parse_wan_vlan("flow 1 pri 0 vlan 99999\n") is None
+    assert parse_wan_vlan("flow 1 pri 0 vlan 100\n") == 100
+    assert parse_management_ip(
+        "gemport 1 flow 1\nflow 1 pri 0 vlan 99999\n") is None

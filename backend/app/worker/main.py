@@ -7,13 +7,14 @@ Postgres per olt_id (PRD 4.3), jadi aman walau worker/proses-nya lebih dari satu
 import asyncio
 import logging
 import os
+import random
 import signal
 import socket
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.dialects.postgresql import insert
 
-from app.core.db import SessionLocal, olt_cli_lock, olt_write_lock_held
+from app.core.db import SessionLocal, engine, olt_cli_lock, olt_write_lock_held
 from app.core.exceptions import (
     AppError,
     CommandRejectedError,
@@ -85,6 +86,90 @@ JOB_TIMEOUT_S = 1800.0
 SNMP_ONLY_JOBS = frozenset({"sync_onu_status", "sync_onu_metadata", "sync_onu_optical", "sample_onu_traffic"})
 # OLT sedang dipakai sesi CLI lain: bukan error, cuma antre. Coba lagi sebentar lagi.
 CLI_BUSY_RETRY = timedelta(seconds=5)
+
+
+def busy_retry_delay() -> timedelta:
+    """Jeda antre ulang sesi sibuk, di-jitter 3-8 detik.
+
+    Jeda tetap 5 detik membuat semua job yang tertunda karena sesi
+    sibuk bangun pada detik yang sama dan bertabrakan lagi di sesi
+    berikutnya; jitter menyebar percobaan ulangnya."""
+    base = CLI_BUSY_RETRY.total_seconds()
+    return timedelta(seconds=base - 2.0 + random.random() * 5.0)
+
+
+# Kanal pg_notify untuk job pending baru (trigger di migrasi
+# g4a5b6c7d8e9). Worker mendengarkannya supaya klaim job interaktif
+# (klik Get Status dsb.) mulai dalam milidetik, bukan menunggu sisa
+# jeda polling. Polling 1 detik tetap jalan sebagai cadangan penuh:
+# listener mati tidak mengubah perilaku apa pun selain latensi.
+JOB_NOTIFY_CHANNEL = "nexfiber_jobs"
+
+
+def _wake_callback(wake: asyncio.Event):
+    """Callback asyncpg add_listener: tandai ada job baru."""
+    def _on_notify(*_args: object) -> None:
+        wake.set()
+    return _on_notify
+
+
+async def _wait_wake(stop: asyncio.Event, wake: asyncio.Event, timeout: float) -> None:
+    """Tunggu sampai ada job baru, perintah berhenti, atau timeout polling."""
+    wake_task = asyncio.ensure_future(wake.wait())
+    stop_task = asyncio.ensure_future(stop.wait())
+    try:
+        await asyncio.wait({wake_task, stop_task}, timeout=timeout,
+                           return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        wake_task.cancel()
+        stop_task.cancel()
+    # Notifikasi yang tiba selama fase klaim sudah terlihat di sini
+    # (wait langsung kembali); membersihkannya sesudah wait aman karena
+    # putaran berikutnya langsung mengklaim lagi.
+    wake.clear()
+
+
+async def _listen_job_notifications(wake: asyncio.Event, stop: asyncio.Event) -> None:
+    """Dengarkan pg_notify job pending; sambung ulang bila putus.
+
+    Satu koneksi pool dipegang selama listener hidup. Kegagalan apa pun
+    hanya dicatat: polling cadangan tetap mengklaim job, jadi listener
+    tidak pernah menjadi titik gagal tunggal antrean.
+    """
+    while not stop.is_set():
+        try:
+            async with engine.connect() as conn:
+                raw = await conn.get_raw_connection()
+                driver_conn = raw.driver_connection
+                dead = asyncio.Event()
+                callback = _wake_callback(wake)
+                term_callback = lambda _c: dead.set()  # noqa: E731
+                await driver_conn.add_listener(JOB_NOTIFY_CHANNEL, callback)
+                driver_conn.add_termination_listener(term_callback)
+                try:
+                    stop_task = asyncio.ensure_future(stop.wait())
+                    dead_task = asyncio.ensure_future(dead.wait())
+                    try:
+                        await asyncio.wait({stop_task, dead_task},
+                                           return_when=asyncio.FIRST_COMPLETED)
+                    finally:
+                        stop_task.cancel()
+                        dead_task.cancel()
+                finally:
+                    try:
+                        await driver_conn.remove_listener(
+                            JOB_NOTIFY_CHANNEL, callback)
+                        driver_conn.remove_termination_listener(term_callback)
+                    except Exception:
+                        pass
+        except Exception:
+            log.warning("listener pg_notify job gagal; polling tetap jalan",
+                        exc_info=True)
+        if not stop.is_set():
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=5.0)
+            except TimeoutError:
+                pass
 
 # Job CLI yang MENGUBAH konfigurasi perangkat. Hanya job ini yang diserialkan
 # per OLT (kunci advisory lintas proses): dua sesi config bersamaan bisa
@@ -219,7 +304,7 @@ async def run_job(job_id: int, olt_id: int | None) -> None:
                 lock = _snmp_locks.setdefault(olt.id, asyncio.Lock())
                 if lock.locked():
                     await job_repo.requeue_unpenalized(
-                        db, job, CLI_BUSY_RETRY, "Sinkron SNMP OLT ini sedang berjalan")
+                        db, job, busy_retry_delay(), "Sinkron SNMP OLT ini sedang berjalan")
                     return
                 async with lock:
                     await _execute_with_heartbeat(db, job, olt)
@@ -235,7 +320,7 @@ async def run_job(job_id: int, olt_id: int | None) -> None:
                             log.info("OLT %s sedang dipakai sesi tulis CLI lain; job %s diantre ulang",
                                      olt.id, job_id)
                             await job_repo.requeue_unpenalized(
-                                db, job, CLI_BUSY_RETRY, "Menunggu sesi CLI OLT yang sedang dipakai"
+                                db, job, busy_retry_delay(), "Menunggu sesi CLI OLT yang sedang dipakai"
                             )
                             return
                         await _execute_with_heartbeat(db, job, olt)
@@ -258,7 +343,7 @@ async def run_job(job_id: int, olt_id: int | None) -> None:
                     log.info("OLT %s menolak sesi CLI job %s; ditunda sampai sesi lain selesai",
                              olt_id, job_id)
                     await job_repo.requeue_unpenalized(
-                        db, job, CLI_BUSY_RETRY,
+                        db, job, busy_retry_delay(),
                         "OLT menolak sesi CLI baru; ditunda sampai sesi lain selesai")
                     return
             log.warning("job %s (%s) failed: %s", job_id,
@@ -365,6 +450,8 @@ async def heartbeat() -> None:
 async def run(stop: asyncio.Event) -> None:
     tasks: set[asyncio.Task] = set()
     loop = asyncio.get_running_loop()
+    wake = asyncio.Event()
+    listener = asyncio.create_task(_listen_job_notifications(wake, stop))
     next_stale_check = 0.0
     next_heartbeat = 0.0
     while not stop.is_set():
@@ -384,10 +471,10 @@ async def run(stop: asyncio.Event) -> None:
                 task.add_done_callback(tasks.discard)
         except Exception:
             log.exception("worker loop error (DB down?); retrying")
-        try:
-            await asyncio.wait_for(stop.wait(), POLL_INTERVAL_S)
-        except TimeoutError:
-            pass
+        # Bangun seketika oleh pg_notify job baru; POLL_INTERVAL_S
+        # adalah cadangan bila listener mati (perilaku lama).
+        await _wait_wake(stop, wake, POLL_INTERVAL_S)
+    listener.cancel()
     if tasks:
         log.info("waiting for %s running job(s)", len(tasks))
         await asyncio.gather(*tasks, return_exceptions=True)

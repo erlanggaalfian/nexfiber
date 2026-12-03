@@ -3,12 +3,28 @@ SKIP LOCKED claim query is the core of decision 4.5.A: a single worker (today) u
 the same code keeps working unchanged if a second worker is ever added.
 """
 
+import random
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.job import Job
+
+
+def backoff_delay(attempts: int, jitter: float | None = None) -> timedelta:
+    """Jeda retry eksponensial dengan jitter separuh (equal jitter).
+
+    Tanpa jitter, semua job yang gagal bersamaan (mis. OLT mati sesaat)
+    retry pada detik yang sama dan menghantam perangkat serempak begitu
+    ia kembali: sesi CLI bertabrakan, penolakan sesi, lalu antre lagi.
+    Jitter menyebar retry dalam separuh atas jendela backoff, jadi jeda
+    minimum tetap separuh basis (15 detik pada percobaan pertama) dan
+    urutan backoff antar percobaan tidak terbalik.
+    """
+    base = 30.0 * (2 ** max(0, attempts - 1))
+    fraction = random.random() if jitter is None else min(max(jitter, 0.0), 1.0)
+    return timedelta(seconds=base / 2 + fraction * (base / 2))
 
 
 async def claim_next(db: AsyncSession, worker_name: str) -> Job | None:
@@ -62,7 +78,7 @@ async def mark_failed(db: AsyncSession, job: Job, error_message: str, error_code
         job.duration_ms = _duration_ms(job.started_at, now)
     else:
         job.status = "pending"
-        job.run_after = now + timedelta(seconds=30 * (2 ** (job.attempts - 1)))
+        job.run_after = now + backoff_delay(job.attempts)
         job.locked_at = None
         job.locked_by = None
     await db.commit()

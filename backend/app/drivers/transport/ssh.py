@@ -27,6 +27,7 @@ AUTO_ANSWER_PROMPTS = ["(y/n)", "[y/n]", "continue?"]
 # disconnect di __aexit__ menutup sesi supaya thread itu ikut berakhir.
 CONNECT_TIMEOUT_S = 45.0
 COMMAND_TIMEOUT_S = 120.0
+DISCONNECT_TIMEOUT_S = 10.0
 
 
 class SshTransport:
@@ -69,8 +70,17 @@ class SshTransport:
 
     async def disconnect(self) -> None:
         if self._conn is not None:
-            await asyncio.to_thread(self._conn.disconnect)
-            self._conn = None
+            conn, self._conn = self._conn, None
+            try:
+                # Disconnect tanpa batas bisa menggantung __aexit__ dan
+                # ikut menggantung job sampai batas keras 30 menit,
+                # padahal pekerjaannya sudah selesai. Sesi yang tidak
+                # mau tutup ditinggalkan: socket-nya mati bersama
+                # thread netmiko pada batas perintahnya sendiri.
+                await asyncio.wait_for(asyncio.to_thread(conn.disconnect),
+                                       timeout=DISCONNECT_TIMEOUT_S)
+            except Exception:
+                pass
 
     async def send_command(self, command: str, expect_prompt_delay: float = 1.0,
                            timeout_s: float = COMMAND_TIMEOUT_S) -> str:

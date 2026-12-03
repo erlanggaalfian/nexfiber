@@ -15,6 +15,7 @@ fetch_inventory + optical (Rx ONU/OLT) sekarang TERVERIFIKASI terhadap OLT SBI
 """
 
 import logging
+import math
 import re
 import time
 
@@ -308,6 +309,61 @@ def _valid_position(slot: int, port: int, onu_id: int | None = None) -> bool:
     if not (1 <= slot <= MAX_SLOT and 1 <= port <= MAX_PORT):
         return False
     return onu_id is None or 1 <= onu_id <= MAX_ONU_ID
+
+
+# Batas kewajaran nilai ukur perangkat. Nilai di luar batas adalah
+# sentinel/artefak agen rusak, bukan pengukuran: diteruskan sebagai None
+# (tidak diketahui jujur). Tanpa penjaga ini nilai sentinel SNMP seperti
+# 2147483647 lolos ke kolom Numeric(5,2)/Numeric(6,2) dan meledakkan
+# transaksi sinkron (numeric field overflow), sehingga satu bacaan rusak
+# menggagalkan seluruh job sinkron OLT itu.
+MAX_TEMPERATURE_C = 150.0
+MIN_TEMPERATURE_C = -40.0
+MAX_VOLTAGE_V = 30.0
+MAX_DISTANCE_M = 100_000  # jangkauan logis GPON 60 km; 100 km margin aman
+MAX_PROFILE_KBPS = 10_000_000  # jauh di atas kapasitas GPON 2,5 Gbps
+MAX_CARD_PORTS = 128  # kartu fisik terbesar berorde puluhan port
+
+
+def _bounded_float(value: float | None, lo: float, hi: float) -> float | None:
+    if value is None or not math.isfinite(value) or not lo <= value <= hi:
+        return None
+    return value
+
+
+def _bounded_int(value: int | None, lo: int, hi: int) -> int | None:
+    if value is None or not lo <= value <= hi:
+        return None
+    return value
+
+
+def _snmp_text(value: object) -> str:
+    """Teks SNMP -> str yang aman disimpan dan dikirim balik ke CLI.
+
+    str(OctetString) pysnmp mendekode byte sebagai latin-1, sehingga teks
+    UTF-8 multibyte dari perangkat menjadi mojibake ("Ã©") yang lalu
+    diadopsi sinkron sebagai nama pelanggan. Dekode UTF-8 dulu, jatuh ke
+    latin-1 (perilaku lama) bila byte-nya bukan UTF-8 sah. Karakter
+    kontrol (termasuk baris baru) diganti spasi: nama/deskripsi dari
+    perangkat yang memuatnya akan ditolak validator CLI saat resync dan
+    mengacaukan tampilan, padahal CLI perangkat sendiri tidak pernah
+    menerima nilai semacam itu.
+    """
+    raw: bytes | None = None
+    as_octets = getattr(value, "asOctets", None)
+    if callable(as_octets):
+        try:
+            raw = bytes(as_octets())
+        except Exception:
+            raw = None
+    if raw is None:
+        text = "" if value is None else str(value)
+    else:
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            text = raw.decode("latin-1")
+    return "".join(" " if ord(c) < 32 or ord(c) == 127 else c for c in text).strip()
 
 
 def _oid_suffix_ints(oid: str, base_oid: str, count: int) -> tuple[int, ...] | None:
@@ -654,7 +710,7 @@ class ZteC320Driver(OltDriver):
         return OltHealth(
             cpu_pct=main.cpu_pct if main else None,
             ram_pct=main.ram_pct if main else None,
-            temperature_c=await self._snmp_first_float(OID_OLT_TEMPERATURE),
+            temperature_c=await self._snmp_temperature_c(),
             uptime_seconds=await self._snmp_uptime_seconds(),
             software_version=_parse_software_version(version_out),
             cards=cards,
@@ -674,8 +730,8 @@ class ZteC320Driver(OltDriver):
         # Normalisasi "-" -> "_" supaya daftar uplink yang tersimpan selalu cocok
         # dengan bentuk yang dikirim UI / dipakai perintah (validasi set_port_config
         # membandingkan bentuk ternormalisasi).
-        return sorted({normalize_uplink_name(str(v)) for _oid, v in rows
-                       if str(v).startswith(UPLINK_PREFIXES)})
+        return sorted({normalize_uplink_name(_snmp_text(v)) for _oid, v in rows
+                       if _snmp_text(v).startswith(UPLINK_PREFIXES)})
 
     async def _snmp_first_str(self, oid: str) -> str | None:
         """Nilai pertama satu OID skalar sebagai teks (sysName/sysLocation).
@@ -686,7 +742,7 @@ class ZteC320Driver(OltDriver):
             rows = await self._snmp.bulkwalk(oid)
         except Exception:
             return None
-        value = str(rows[0][1]).strip() if rows else ""
+        value = _snmp_text(rows[0][1]) if rows else ""
         return value or None
 
     async def _snmp_first_float(self, oid: str) -> float | None:
@@ -695,13 +751,24 @@ class ZteC320Driver(OltDriver):
         except Exception:
             return None  # kesehatan bersifat best-effort: OID tak ada != job gagal
         try:
-            return float(str(rows[0][1])) if rows else None
+            value = float(str(rows[0][1])) if rows else None
         except ValueError:
             return None
+        # float("nan")/float("inf") lolos dari float(): NaN yang tersimpan
+        # ke kolom Numeric tampil sebagai angka rusak dan int(nan) pada
+        # uptime meledak. Non-finite = tidak terbaca.
+        return value if value is not None and math.isfinite(value) else None
+
+    async def _snmp_temperature_c(self) -> float | None:
+        return _bounded_float(
+            await self._snmp_first_float(OID_OLT_TEMPERATURE),
+            MIN_TEMPERATURE_C, MAX_TEMPERATURE_C)
 
     async def _snmp_uptime_seconds(self) -> int | None:
         ticks = await self._snmp_first_float(OID_SYS_UPTIME)
-        return int(ticks // 100) if ticks is not None else None  # TimeTicks = 1/100 detik
+        if ticks is None or ticks < 0:
+            return None
+        return int(ticks // 100)  # TimeTicks = 1/100 detik
 
     async def set_vlan_ports(self, vlan_id: int, ports: dict[str, str]) -> DriverResult:
         """Tagged/untagged VLAN di port uplink (NEXFIBER-CLI-REFERENCE "Ubah — VLAN dan
@@ -1017,9 +1084,9 @@ class ZteC320Driver(OltDriver):
                 continue
             samples.append(OnuMetadataSample(
                 slot=slot, port=port, onu_id=onu_id,
-                name=str(name),
-                description=str(tables["description"].get((pon_ifindex, onu_id), "")),
-                onu_type=(str(tables["type"][(pon_ifindex, onu_id)])
+                name=_snmp_text(name),
+                description=_snmp_text(tables["description"].get((pon_ifindex, onu_id), "")),
+                onu_type=(_snmp_text(tables["type"][(pon_ifindex, onu_id)])
                           if (pon_ifindex, onu_id) in tables["type"] else None),
                 serial_number=_decode_onu_serial(
                     tables["serial"].get((pon_ifindex, onu_id))),
@@ -1119,7 +1186,7 @@ class ZteC320Driver(OltDriver):
             entry = onus.get((slot, port, suffix[1]))
             if entry is not None:
                 try:
-                    entry.distance_m = int(value)
+                    entry.distance_m = _bounded_int(int(value), 0, MAX_DISTANCE_M)
                 except (TypeError, ValueError):
                     entry.distance_m = None
 
@@ -1130,13 +1197,17 @@ class ZteC320Driver(OltDriver):
     ) -> tuple[dict[str, str], list[TrafficProfile]]:
         """Katalog profil perangkat satu arah: ({id_profil: nama}, daftar TrafficProfile)."""
         names = {
-            oid[len(name_oid) + 1 :]: str(value)
+            oid[len(name_oid) + 1 :]: _snmp_text(value)
             for oid, value in await self._snmp.bulkwalk(name_oid)
         }
         kbps: dict[str, int | None] = {}
         for oid, value in await self._snmp.bulkwalk(kbps_oid):
             try:
-                kbps[oid[len(kbps_oid) + 1 :]] = int(value)
+                # Sentinel agen (mis. 2147483647) bukan kapasitas profil:
+                # tanpa batas ini master profil dibuat dengan kbps raksasa
+                # dan tampil sebagai kecepatan karangan.
+                kbps[oid[len(kbps_oid) + 1 :]] = _bounded_int(
+                    int(value), 0, MAX_PROFILE_KBPS)
             except (TypeError, ValueError):
                 kbps[oid[len(kbps_oid) + 1 :]] = None
         return names, [
@@ -1448,15 +1519,22 @@ PORT_STATUS_RE = re.compile(
 
 
 def _parse_port_status(output: str) -> list[InterfaceStatus]:
-    """Satu baris per port uplink; baris header dan error per-port diabaikan."""
-    return [
-        InterfaceStatus(
-            name=normalize_uplink_name(m.group(1)), media=m.group(2).lower(), pvid=int(m.group(3)),
+    """Satu baris per port uplink; baris header dan error per-port diabaikan.
+
+    PVID di luar 1..4094 berarti barisnya bukan baris status yang sah
+    (kolom bergeser/keluaran rusak): baris dilewati, bukan ditampilkan
+    sebagai VLAN karangan."""
+    rows: list[InterfaceStatus] = []
+    for m in PORT_STATUS_RE.finditer(output):
+        pvid = _bounded_int(int(m.group(3)), 1, 4094)
+        if pvid is None:
+            continue
+        rows.append(InterfaceStatus(
+            name=normalize_uplink_name(m.group(1)), media=m.group(2).lower(), pvid=pvid,
             auto_nego=m.group(4).lower(), speed=m.group(5).lower(), duplex=m.group(6).lower(),
             flow_ctrl=m.group(7).lower(), admin_status=m.group(8).lower(), link=m.group(9).lower(),
-        )
-        for m in PORT_STATUS_RE.finditer(output)
-    ]
+        ))
+    return rows
 
 
 def build_port_config_commands(port: str, auto_nego: str, speed: str | None,
@@ -1595,8 +1673,9 @@ def _parse_pon_oper_states(name_rows, oper_rows) -> dict[tuple[int, int], str]:
         if not m:
             continue
         idx = _ifindex_of(oid)
-        if idx is not None:
-            pon_by_ifindex[idx] = (int(m.group(1)), int(m.group(2)))
+        slot, port = int(m.group(1)), int(m.group(2))
+        if idx is not None and _valid_position(slot, port):
+            pon_by_ifindex[idx] = (slot, port)
     out: dict[tuple[int, int], str] = {}
     for oid, value in oper_rows:
         idx = _ifindex_of(oid)
@@ -1618,6 +1697,8 @@ def _parse_unconfigured(output: str) -> list[UnconfiguredOnu]:
         m = _UNCFG_ROW_RE.search(line)
         if m:
             slot, port = _parse_slot_port(f"gpon-onu_{m.group(1)}")
+            if not _valid_position(slot, port):
+                continue  # posisi karangan dari baris rusak: jangan buat pending palsu
             onus.append(UnconfiguredOnu(slot=slot, port=port, serial_number=m.group(2),
                                          onu_type=m.group(3)))
     return onus
@@ -1651,6 +1732,12 @@ def _parse_onu_state(output: str) -> list[OnuSnapshot]:
     snapshots: list[OnuSnapshot] = []
     for m in _ONU_STATE_ROW_RE.finditer(output):
         _rack, slot, port, onu_id, admin, phase = m.groups()
+        if not _valid_position(int(slot), int(port), int(onu_id)):
+            # Baris berbentuk state tetapi posisinya mustahil (slot/port/id
+            # di luar jangkauan perangkat): bukan baris ONU sungguhan.
+            # Tanpa saringan ini fallback list_pon_ports membuat baris
+            # PonPort karangan dan inventaris mengejar baseinfo PON palsu.
+            continue
         snapshots.append(OnuSnapshot(
             slot=int(slot), port=int(port), onu_id=int(onu_id), serial_number="",
             status=PHASE_TEXT_TO_STATUS.get(phase.lower(), "unknown"),
@@ -1682,6 +1769,8 @@ def _parse_onu_baseinfo(output: str) -> dict[tuple[int, int, int], tuple[str, st
         if not m:
             continue
         _rack, slot, port, onu_id, onu_type, serial = m.groups()
+        if not _valid_position(int(slot), int(port), int(onu_id)):
+            continue
         for cont in lines[i + 1:]:
             cm = _BASEINFO_CONT_RE.match(cont)
             if not cm:
@@ -1805,7 +1894,9 @@ def _parse_onu_ids(output: str) -> list[int]:
     for line in output.splitlines():
         parts = line.split()
         if len(parts) >= 3 and parts[0] == "onu" and parts[1].isdigit() and parts[2] == "type":
-            ids.append(int(parts[1]))
+            onu_id = _bounded_int(int(parts[1]), 1, MAX_ONU_ID)
+            if onu_id is not None:
+                ids.append(onu_id)
     return ids
 
 def _parse_onu_iface(iface: str) -> tuple[int, int, int]:
@@ -1820,7 +1911,9 @@ def _kbps_after(parts: list[str], keyword: str) -> int | None:
     if keyword not in parts:
         return None
     value = parts[parts.index(keyword) + 1 :]
-    return int(value[0]) if value and value[0].isdigit() else None
+    if not value or not value[0].isdigit():
+        return None
+    return _bounded_int(int(value[0]), 0, MAX_PROFILE_KBPS)
 
 def _parse_traffic_profiles(output: str) -> list[TrafficProfile]:
     """Lines of `show running-config | include profile tcont|traffic`:
@@ -1845,9 +1938,17 @@ def _parse_traffic_profiles(output: str) -> list[TrafficProfile]:
 
 def _as_float(token: str) -> float | None:
     try:
-        return float(token.rstrip("%"))
+        value = float(token.rstrip("%"))
     except ValueError:
         return None
+    return value if math.isfinite(value) else None
+
+
+def _pct(token: str) -> float | None:
+    """Persen beban 0..100. Di luar itu bukan pengukuran: kolom
+    Numeric(5,2) meledak pada >= 1000 dan 999% tampil sebagai beban
+    karangan, jadi nilai mustahil menjawab None (tidak terbaca)."""
+    return _bounded_float(_as_float(token), 0.0, 100.0)
 
 _CARD_ROW_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*\S)\s*$")
 # Transkrip nyata (OLT SBI, 2026-10-24, read-only, lihat NEXFIBER-CLI-REFERENCE.md):
@@ -1876,6 +1977,12 @@ def _parse_cards(output: str) -> list[OltCard]:
             continue
         real_type = mid[1] if port_idx == 2 else None
         port_count = int(mid[port_idx])
+        if not (0 <= int(slot) <= MAX_SLOT and port_count <= MAX_CARD_PORTS):
+            # Slot/jumlah port mustahil: baris rusak (slot 0 sah: kartu
+            # kontrol). Jumlah port tanpa
+            # batas membuat probe uplink mengirim satu perintah CLI per
+            # port karangan dan menggantung tab Uplink berjam-jam.
+            continue
         versions = mid[port_idx + 1:]
         hardware_version = versions[0] if versions else None
         software_version = versions[1] if len(versions) > 1 else None
@@ -1899,7 +2006,10 @@ def _parse_processor(output: str) -> dict[int, tuple[float | None, float | None]
         m = _PROCESSOR_ROW_RE.match(line)
         if not m:
             continue
-        load[int(m.group(3))] = (_as_float(m.group(4)), _as_float(m.group(8)))
+        slot = int(m.group(3))
+        if not 0 <= slot <= MAX_SLOT:
+            continue  # slot karangan akan menjadi kartu hantu di tab Kartu OLT
+        load[slot] = (_pct(m.group(4)), _pct(m.group(8)))
     return load
 
 def _merge_card_load(
@@ -1961,18 +2071,28 @@ def _first_token(value: str) -> str:
 def _dbm(value: str) -> float | None:
     # "-22.106(dbm)" / "-22.11 dBm" / "-22.11"
     try:
-        return round(float(_first_token(value)), 2)
+        number = float(_first_token(value))
     except ValueError:
         return None
+    # float("nan")/float("inf") lolos dari float(): NaN tersimpan ke
+    # Numeric tampil rusak, int(inf) di _meters meledak. Non-finite =
+    # tidak terbaca.
+    return round(number, 2) if math.isfinite(number) else None
 
 def _rx_dbm(value: str) -> float | None:
     """Rx dari teks CLI: daya terima GPON nyata selalu negatif.
 
     CLI mencetak 0.00 saat tidak ada bacaan; nilai >= 0 adalah artefak
-    "belum terukur" (sama seperti decoder SNMP), jadi None. Tx tidak
-    lewat sini karena daya kirim memang positif."""
-    v = _dbm(value)
-    return v if v is not None and v < 0 else None
+    "belum terukur" (sama seperti decoder SNMP), jadi None. Batas bawah
+    -40 sama dengan decoder SNMP: di bawah itu sentinel, dan nilai
+    seperti -12345 meledakkan kolom Numeric(6,2) saat disimpan. Tx
+    tidak lewat sini karena daya kirim memang positif."""
+    return _bounded_float(_dbm(value), -40.0, -0.01)
+
+def _tx_dbm(value: str) -> float | None:
+    """Tx dari teks CLI: daya kirim laser GPON berorde 0..+5 dBm.
+    Batas longgar -10..+15 menolak sentinel tanpa menolak laser sah."""
+    return _bounded_float(_dbm(value), -10.0, 15.0)
 
 def _meters(value: str) -> int | None:
     # "1832 m" / "1.83(km)"
@@ -1980,7 +2100,10 @@ def _meters(value: str) -> int | None:
         number = float(_first_token(value))
     except ValueError:
         return None
-    return int(number * 1000) if "km" in value.lower() else int(number)
+    if not math.isfinite(number):
+        return None
+    meters = int(number * 1000) if "km" in value.lower() else int(number)
+    return _bounded_int(meters, 0, MAX_DISTANCE_M)
 
 ONU_DETAIL_FIELDS = {
     "phase state": "phase_state",
@@ -2003,6 +2126,8 @@ def _duration_seconds(value: str) -> int | None:
     if len(parts) != 3 or not all(p.strip().isdigit() for p in parts):
         return None
     h, m, s = (int(p) for p in parts)
+    if m >= 60 or s >= 60 or days > 36_500:
+        return None  # bukan jam:menit:detik yang sah; jangan karang durasi
     return days * 86400 + h * 3600 + m * 60 + s
 
 def _parse_onu_detail_info(output: str) -> OnuLiveDetail:
@@ -2021,13 +2146,14 @@ def _parse_onu_detail_info(output: str) -> OnuLiveDetail:
         elif "rx optical power" in label or label == "onu rx power":
             detail.rx_power_dbm = _rx_dbm(value)
         elif "tx optical power" in label or label == "onu tx power":
-            detail.tx_power_dbm = _dbm(value)
+            detail.tx_power_dbm = _tx_dbm(value)
         elif "olt rx" in label:
             detail.olt_rx_power_dbm = _rx_dbm(value)
         elif "temperature" in label:
-            detail.temperature_c = _dbm(value)
+            detail.temperature_c = _bounded_float(
+                _dbm(value), MIN_TEMPERATURE_C, MAX_TEMPERATURE_C)
         elif "voltage" in label or "supply voltage" in label:
-            detail.voltage_v = _dbm(value)
+            detail.voltage_v = _bounded_float(_dbm(value), 0.0, MAX_VOLTAGE_V)
         elif label in ("onu distance", "distance", "fiber length"):
             detail.distance_m = _meters(value)
         elif "hardware version" in label:
@@ -2056,11 +2182,11 @@ def _parse_attenuation(output: str, rx: float | None, tx: float | None,
         elif "onurx" in label:
             rx = rx if rx is not None else _rx_dbm(value)
         elif "onutx" in label or label.endswith("tx"):
-            tx = tx if tx is not None else _dbm(value)
+            tx = tx if tx is not None else _tx_dbm(value)
     if rx is None or tx is None:
         m = re.search(r"1490nm\s+Tx\s*:\s*(\S+)\s+Rx\s*:\s*([-]?\d+\.?\d*)", output, re.I)
         if m:
-            tx = tx if tx is not None else _dbm(m.group(1))
+            tx = tx if tx is not None else _tx_dbm(m.group(1))
             rx = rx if rx is not None else _rx_dbm(m.group(2))
     if olt_rx is None:
         m = re.search(r"1310nm\s+Rx\s*:\s*([-]?\d+\.?\d*)", output, re.I)
@@ -2117,7 +2243,7 @@ def parse_uplink_config(config_text: str) -> dict[str, dict]:
                 entry["description"] = stripped[len("description "):].strip() or None
             elif stripped.startswith("mtu "):
                 try:
-                    entry["mtu"] = int(stripped.split()[1])
+                    entry["mtu"] = _bounded_int(int(stripped.split()[1]), 1, 16384)
                 except (IndexError, ValueError):
                     pass
             elif stripped.startswith("switchport mode "):
@@ -2129,7 +2255,8 @@ def parse_uplink_config(config_text: str) -> dict[str, dict]:
                     entry["tagged_vlans"] = " ".join(parts[:-1])
                 elif len(parts) >= 2 and parts[-1] == "untag":
                     try:
-                        entry["pvid"] = int(parts[0].split(",")[0])
+                        entry["pvid"] = _bounded_int(
+                            int(parts[0].split(",")[0]), 1, 4094)
                     except ValueError:
                         pass
             elif stripped == "exit" or stripped == "!":

@@ -91,9 +91,12 @@ async def _walk_table(snmp: SnmpTransport, base_oid: str) -> dict[tuple[int, int
             continue
         slot, port = decode_optical_ifindex(int(suffix[0]))
         try:
-            out[(slot, port, int(suffix[1]))] = (int(str(value)), counter_bits(value))
+            octets = int(str(value))
         except (TypeError, ValueError):
             continue
+        if octets < 0:
+            continue  # counter SNMP unsigned; negatif = nilai rusak, bukan sampel
+        out[(slot, port, int(suffix[1]))] = (octets, counter_bits(value))
     return out
 
 

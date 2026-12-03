@@ -2,6 +2,8 @@
 table regardless of ONU count, which is why sync_onu_status can run every 1 minute.
 """
 
+import time
+
 from pysnmp.hlapi.asyncio import (
     CommunityData,
     ContextData,
@@ -20,6 +22,13 @@ from app.core.exceptions import DriverError
 # selesai dan job menggantung sambil menumpuk baris duplikat di memori.
 MAX_WALK_ROWS = 200_000
 MAX_WALK_ROUNDS = 20_000
+# Batas waktu TOTAL satu walk. Batas baris/putaran saja tidak cukup:
+# agen yang meneteskan 25 baris tiap ~10 detik (timeout+retry per
+# putaran) tetap "maju" tetapi walk-nya berjalan berjam-jam sampai
+# batas keras job 30 menit membunuhnya, dan selama itu job sinkron
+# menit berikutnya tertahan anti-tumpuk. Walk sah terlama terukur
+# ~12 detik (tabel optical WNG); 180 detik margin besar di atasnya.
+MAX_WALK_SECONDS = 180.0
 
 
 def _in_subtree(oid: str, base_oid: str) -> bool:
@@ -66,7 +75,12 @@ class SnmpTransport:
             results: list[tuple[str, object]] = []
             obj = ObjectType(ObjectIdentity(base_oid))
             previous_last: str | None = None
+            deadline = time.monotonic() + MAX_WALK_SECONDS
             for _round in range(MAX_WALK_ROUNDS):
+                if time.monotonic() > deadline:
+                    raise DriverError(
+                        f"SNMP walk {base_oid} melebihi {MAX_WALK_SECONDS:.0f} detik; "
+                        "agen perangkat diduga rusak")
                 error_indication, error_status, _error_index, var_binds = await bulkCmd(
                     engine,
                     self._auth,

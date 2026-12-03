@@ -15,6 +15,7 @@ from app.core.exceptions import wrap_connect_error
 # pembacaan timing netmiko tanpa batas total bisa menggantung job selamanya.
 CONNECT_TIMEOUT_S = 45.0
 COMMAND_TIMEOUT_S = 120.0
+DISCONNECT_TIMEOUT_S = 10.0
 
 
 class TelnetTransport:
@@ -53,8 +54,14 @@ class TelnetTransport:
 
     async def disconnect(self) -> None:
         if self._conn is not None:
-            await asyncio.to_thread(self._conn.disconnect)
-            self._conn = None
+            conn, self._conn = self._conn, None
+            try:
+                # Sama seperti transport SSH: disconnect tanpa batas
+                # menggantung __aexit__ dan job yang sudah selesai.
+                await asyncio.wait_for(asyncio.to_thread(conn.disconnect),
+                                       timeout=DISCONNECT_TIMEOUT_S)
+            except Exception:
+                pass
 
     async def send_command(self, command: str, expect_prompt_delay: float = 1.0,
                            timeout_s: float = COMMAND_TIMEOUT_S) -> str:

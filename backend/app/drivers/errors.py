@@ -35,8 +35,16 @@ class CommandValidationError(ValueError):
 # password PPPoE, dsb.) tidak boleh masuk log, audit, respons, atau pesan
 # galat (AGENTS.md: kredensial tidak pernah masuk log). Satu definisi untuk
 # driver (redaksi di titik DriverResult dibuat) dan service (redaksi daftar
-# perintah sebelum keluar) — jangan buat regex kedua.
-_SECRET_RE = re.compile(r"\b(key|password|pass|secret)\s+(?!default\b)\S+", re.I)
+# perintah sebelum keluar) — jangan buat regex kedua. Pemisah boleh spasi,
+# titik dua, atau sama-dengan ("password: x", "community=x" pada keluaran
+# perangkat), kata kuncinya mencakup bentuk yang benar-benar muncul pada
+# perintah/keluaran ZTE (key, password, community). "psk" sengaja
+# TIDAK jadi kata kunci: pada "wpa2-psk encrypt aes key <nilai>" kata
+# sesudah psk adalah "encrypt", bukan rahasia; nilai rahasianya
+# mengikuti "key" dan sudah tertangkap di sana.
+_SECRET_RE = re.compile(
+    r"\b(key|password|passwd|pass|secret|community)(?:\s*[:=]\s*|\s+)(?!default\b)\S+",
+    re.I)
 
 
 def redact_secrets(text: str) -> str:

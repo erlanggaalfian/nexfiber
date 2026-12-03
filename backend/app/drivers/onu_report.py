@@ -228,7 +228,7 @@ def wan_block(ip_host: str, running: str = "") -> str:
         host_id = int(block.group(1))
         body = block.group(2)
         ip = _host_field(body, "Current IP address")
-        is_active = bool(ip) and ip != "0.0.0.0"
+        is_active = _valid_host_ip(ip) is not None
         active[host_id] = is_active
         lines.append(f"{'WAN ID:':<18}{host_id}")
         if not is_active:
@@ -343,14 +343,25 @@ _VLANFILTER_RE = re.compile(r"^\s*vlan-filter\s+iphost\s+(\d+)\s+.*?\s+vlan\s+(\
                             re.I | re.M)
 
 
+def _valid_vlan(text: str) -> int | None:
+    """Nomor VLAN 1..4094 dari teks perangkat; di luar itu bukan VLAN."""
+    try:
+        vlan = int(text)
+    except ValueError:
+        return None
+    return vlan if 1 <= vlan <= 4094 else None
+
+
 def _host_vlan_map(running: str) -> dict[int, int]:
     """VLAN tiap host `N` dari running-config: pasangan PERTAMA `vlan-filter iphost N
     ... vlan V` (jalur nyata — host bisa punya IP walau tanpa baris `ip-host N`, lihat
     laporan produksi), fallback pasangan lama `ip-host N` ↔ `gemport N flow F`
     ↔ `flow F ... vlan V` (aturan DECISIONS.md). Host tanpa pasangan dilewati."""
     text = running or ""
-    out = {int(n): int(v) for n, v in _VLANFILTER_RE.findall(text)}
-    flows = {int(f): int(v) for f, v in _FLOW_RE.findall(text)}
+    out = {int(n): v for n, raw in _VLANFILTER_RE.findall(text)
+           if (v := _valid_vlan(raw)) is not None}
+    flows = {int(f): v for f, raw in _FLOW_RE.findall(text)
+             if (v := _valid_vlan(raw)) is not None}
     gems = {int(g): int(f) for g, f in _GEM_FLOW_RE.findall(text)}
     for n, _ in _IPHOST_RE.findall(text):
         # BUG lama: `n` dari regex adalah str, sedangkan kunci `out` int — `n not in
@@ -386,16 +397,35 @@ def parse_wan_ip(report: str, running: str, management_vlans: set[int]) -> str |
     return _parse_host_ip(report, running, management_vlans, want_management=False)
 
 
+def _valid_host_ip(text: str) -> str | None:
+    """IP host yang sah untuk disimpan/ditampilkan sebagai tautan.
+
+    Regex empat kelompok angka saja menerima 999.999.999.999; nilai
+    semacam itu sebelumnya tersimpan ke onus.ip_address/wan_ip_address
+    dan tampil sebagai tautan http://999... yang mustahil. 0.0.0.0 dan
+    255.255.255.255 adalah penanda "belum terpasang" perangkat
+    (DECISIONS.md), bukan IP host.
+    """
+    try:
+        parsed = ip_address(text)
+    except ValueError:
+        return None
+    if str(parsed) in ("0.0.0.0", "255.255.255.255"):
+        return None
+    return str(parsed)
+
+
 def _parse_host_ip(report: str, running: str, management_vlans: set[int],
                    *, want_management: bool) -> str | None:
     vlans = _host_vlan_map(running)
     for block in _HOST_BLOCK_RE.finditer(report or ""):
         ip = re.search(r"Current IP address:\s*(\d+\.\d+\.\d+\.\d+)", block.group(2), re.I)
         vlan = vlans.get(int(block.group(1)))
-        if not (ip and ip.group(1) != "0.0.0.0" and vlan is not None
+        valid = _valid_host_ip(ip.group(1)) if ip else None
+        if not (valid and vlan is not None
                 and (vlan in management_vlans) == want_management):
             continue
-        return ip.group(1)
+        return valid
     return None
 
 
@@ -522,7 +552,7 @@ def parse_wan_vlan(running: str) -> int | None:
     None bila perangkat tidak melaporkan baris itu — tidak ada tebakan dari VLAN lain.
     """
     m = _WAN_FLOW_RE.search(running or "")
-    return int(m.group(1)) if m else None
+    return _valid_vlan(m.group(1)) if m else None
 
 
 _FLOW_RE = re.compile(r"^\s*flow\s+(\d+)\s+pri\s+\d+\s+vlan\s+(\d+)\s*$", re.I | re.M)
@@ -543,7 +573,8 @@ def parse_management_ip(running: str) -> list[tuple[int, str, str | None]] | Non
     hilang, kolom IP management kosong walau host lain valid).
     """
     text = running or ""
-    flows = {int(flow): int(vlan) for flow, vlan in _FLOW_RE.findall(text)}
+    flows = {int(flow): v for flow, raw in _FLOW_RE.findall(text)
+             if (v := _valid_vlan(raw)) is not None}
     gems = {int(gem): int(flow) for gem, flow in _GEM_FLOW_RE.findall(text)}
     hosts = {int(n): value.strip() for n, value in _IPHOST_RE.findall(text)}
     out: list[tuple[int, str, str | None]] = []
