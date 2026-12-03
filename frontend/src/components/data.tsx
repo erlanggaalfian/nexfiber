@@ -89,9 +89,13 @@ export function reasonLabel(reason: string | null | undefined): string | null {
 /** `reason` = sebab putus TERAKHIR dari perangkat (`last_down_reason`).
  *  Saat ONU online sebab itu riwayat, bukan keadaan kini: label tampil
  *  hanya "Online" dan sebabnya pindah ke tooltip ("putus terakhir:…"),
- *  supaya tidak terbaca "Online (dying_gasp)". Saat tidak online, sebab
- *  ikut label hanya bila menambah informasi di luar label statusnya
- *  (status dying_gasp + sebab dying_gasp tidak didobelkan). */
+ *  supaya tidak terbaca "Online (dying_gasp)". Status "unknown" sama:
+ *  keadaan kini belum terbaca, jadi sebab terakhir tidak boleh tampil
+ *  seolah keadaan kini ("Belum diketahui (Kabel fiber putus (LOS))"
+ *  terbaca serat sedang putus padahal statusnya belum terbaca); sebabnya
+ *  cukup di tooltip. Saat status putus pasti, sebab ikut label hanya
+ *  bila menambah informasi di luar label statusnya (status dying_gasp
+ *  + sebab dying_gasp tidak didobelkan). */
 export function StatusBadge(
   { status, reason, withLabel = true }:
   { status: string; reason?: string | null; withLabel?: boolean },
@@ -99,10 +103,13 @@ export function StatusBadge(
   const [label, Ikon] = ONU_STATUS[status] ?? ["Belum diketahui", Question, "text-idle"];
   const color = statusTone(status);
   const sebab = reasonLabel(reason);
-  const showSebab = sebab !== null && status !== "online"
+  const sebabRiwayat = status === "online" || status === "unknown" || !(status in ONU_STATUS);
+  const showSebab = sebab !== null && !sebabRiwayat
     && (reason ?? "").trim() !== status && !label.includes(sebab);
-  const visible = showSebab ? `${label} (${sebab})` : label;
-  const full = sebab && status === "online" ? `${label} · putus terakhir: ${sebab}` : visible;
+  // Sebab berkurung sendiri ("Kabel fiber putus (LOS)") tidak dibungkus
+  // kurung lagi supaya tidak terbaca kurung ganda.
+  const visible = showSebab ? (sebab.includes("(") ? `${label} · ${sebab}` : `${label} (${sebab})`) : label;
+  const full = sebab && sebabRiwayat ? `${label} · putus terakhir: ${sebab}` : visible;
   return (
     <span className={`inline-flex max-w-full min-w-0 items-center gap-1.5 ${color}`} title={full}>
       <Ikon size={18} aria-hidden className="shrink-0" />

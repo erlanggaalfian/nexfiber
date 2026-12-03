@@ -96,10 +96,15 @@ function LiveChart({ points, exportRef, serial }: {
     return { swatch: s.swatch, colorVar: s.colorVar, name: s.label, now, peak, text: `${s.label} · ${now} · ${peak}` };
   });
   const totalSec = Math.max(0, Math.round((tEnd - tStart) / 1000));
-  const xLabels = [0, 1, 2, 3].map((i) => ({
-    x: (i / 3) * 100,
-    label: i === 3 ? "sekarang" : `-${Math.round(totalSec * (1 - i / 3))} dtk`,
-  }));
+  // Rentang sangat pendek (baru 1-2 sampel) membuat label mentah berulang
+  // ("-0 dtk" tiga kali). Buang label yang sama dengan label sesudahnya dan
+  // jangan tampilkan "-0 dtk": sumbu cukup menunjukkan "sekarang".
+  const xLabels = [0, 1, 2, 3]
+    .map((i) => ({
+      x: (i / 3) * 100,
+      label: i === 3 ? "sekarang" : `-${Math.round(totalSec * (1 - i / 3))} dtk`,
+    }))
+    .filter((l, i, arr) => l.label !== "-0 dtk" && arr.findIndex((o) => o.label === l.label) === i);
   if (exportRef) {
     exportRef.current = {
       png: () => downloadChartPng(`trafik-live-${serial}.png`, {
