@@ -483,9 +483,11 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                     <article key={o.id} className="rounded-card border border-subtle bg-surface p-5 shadow-card">
                       <div className="mb-3 flex items-start justify-between gap-2">
                         <div className="min-w-0">
+                          {/* Nama adalah jalan utama ke Detail ONU: target sentuh
+                              44px, bukan baris teks 18px (probe tangkapan 0100). */}
                           <Link to={`/onu/${o.id}`} title={o.customer_name || o.name || o.serial_number}
-                                className="block truncate text-sm font-semibold text-brand hover:underline">
-                            {o.customer_name || o.name || o.serial_number}
+                                className="flex min-h-11 min-w-0 items-center text-sm font-semibold text-brand hover:underline">
+                            <span className="truncate">{o.customer_name || o.name || o.serial_number}</span>
                           </Link>
                           <p className="truncate font-mono-num text-xs text-muted" title={`${o.serial_number} · ${ponLabel(o.slot, o.port, o.onu_index)}`}>{o.serial_number} · {ponLabel(o.slot, o.port, o.onu_index)}</p>
                         </div>

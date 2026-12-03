@@ -326,12 +326,15 @@ export function OltManagement() {
     { label: "Tipe", className: isSuper ? "w-[9%]" : "w-[10%]" },
     ...(isSuper ? [{ label: "Pemilik", className: "w-[10%]" }] : []),
     { label: "Status koneksi", className: isSuper ? "w-[11%] text-center" : "w-[12%] text-center" },
-    { label: "ONU online", className: isSuper ? "w-[11%] text-right" : "w-[13%] text-right" },
+    /* ONU online 13/15%: bar + "226/248" + "1 LOS" nowrap butuh ±175px;
+       11% membuat isinya meluber menempel nilai Suhu (terbukti probe
+       tangkapan 0100). Ruang diambil dari Aksi 22% ke 20%. */
+    { label: "ONU online", className: isSuper ? "w-[13%] text-right" : "w-[15%] text-right" },
     { label: "Suhu", className: isSuper ? "w-[6%] text-right" : "w-[7%] text-right" },
     { label: "Sinkron terakhir", className: isSuper ? "w-[11%] text-right" : "w-[12%] text-right" },
     // Aksi menampung tiga tombol teks (Ubah, Cek koneksi, Hapus):
     // di bawah 22% tombolnya meluber menimpa kolom Sinkron terakhir.
-    { label: "Aksi", className: isSuper ? "w-[22%] text-right" : "w-[22%] text-right" },
+    { label: "Aksi", className: isSuper ? "w-[20%] text-right" : "w-[20%] text-right" },
   ];
   const connected = (olts.data ?? []).filter((o) => o.status === "online").length;
 
@@ -423,7 +426,7 @@ export function OltManagement() {
                 <span className="font-mono-num text-muted">—/{o.onu_count}</span>
               ) : (
                 <span className="inline-flex items-center gap-2 font-mono-num whitespace-nowrap">
-                  <Bar pct={o.onu_count > 0 ? (o.onu_online / o.onu_count) * 100 : 0} tone="bg-signal-good" className="w-12 shrink-0" />
+                  <Bar pct={o.onu_count > 0 ? (o.onu_online / o.onu_count) * 100 : 0} tone="bg-signal-good" className="w-10 shrink-0" />
                   {o.onu_online}/{o.onu_count}{o.onu_los > 0 ? <span className="ml-1 shrink-0 font-semibold whitespace-nowrap text-down">{o.onu_los} LOS</span> : null}
                 </span>
               )}

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useArrowNav } from "../../lib/arrowNav";
 
 /** Tab pill bersama (arah prototipe 2026-12-02): tab aktif terisi cobalt,
@@ -31,6 +31,24 @@ export function PillTabs<T extends string>({
       list.scrollTo({ left: left - (list.clientWidth - btn.offsetWidth) / 2, behavior: "smooth" });
     }
   }, [value]);
+  // Pudar tepi mengikuti posisi gulir: sisi yang masih bisa digeser
+  // memudar 24px supaya pill terpotong di tepi terbaca sebagai "geser
+  // untuk melihat lagi", bukan teks rusak. Tanpa luapan, tanpa pudar.
+  const [fade, setFade] = useState({ left: false, right: false });
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const update = () => {
+      const max = list.scrollWidth - list.clientWidth;
+      setFade({ left: list.scrollLeft > 4, right: list.scrollLeft < max - 4 });
+    };
+    update();
+    list.addEventListener("scroll", update, { passive: true });
+    const ro = new ResizeObserver(update);
+    ro.observe(list);
+    return () => { list.removeEventListener("scroll", update); ro.disconnect(); };
+  }, [tabs]);
+  const mask = `linear-gradient(to right, ${fade.left ? "transparent, black 24px" : "black"}, ${fade.right ? "black calc(100% - 24px), transparent" : "black"})`;
   return (
     <div
       ref={listRef}
@@ -40,6 +58,7 @@ export function PillTabs<T extends string>({
       // menempel tepi wadah, dan pill aktif yang digulir ke tampilan
       // berhenti dengan ruang napas, bukan terpotong di tepi.
       className="flex gap-2 overflow-x-auto px-1 pb-1 scroll-px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      style={{ maskImage: mask, WebkitMaskImage: mask }}
     >
       {tabs.map((t) => {
         const nav = itemProps(t.value);

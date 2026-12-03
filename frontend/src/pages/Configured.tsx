@@ -604,8 +604,11 @@ export function Configured() {
           { label: "Nama pelanggan", className: "w-[26%]" },
           { label: "OLT · PON", className: "w-[12%]" },
           { label: "VLAN", className: "w-[7%] text-right" },
-          { label: "Splitter", className: "hidden w-[22%] lg:table-cell" },
-          { label: "Zona", className: "hidden w-[8%] lg:table-cell" },
+          /* Splitter 23% dari Zona 7%: nama ODP berlabel lokasi panjang,
+             nama zona pendek. Teks tetap membungkus utuh (permintaan
+             user 2026-10-28), hanya lebih jarang membungkus. */
+          { label: "Splitter", className: "hidden w-[23%] lg:table-cell" },
+          { label: "Zona", className: "hidden w-[7%] lg:table-cell" },
           { label: "Rx ONU", className: "w-[8%] text-right" },
           { label: "Rx OLT", className: "hidden w-[6%] text-right lg:table-cell" }]}
         card={(o: OnuRow) => (

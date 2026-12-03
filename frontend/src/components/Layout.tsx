@@ -784,7 +784,7 @@ export function Layout() {
   return (
     <ToastProvider>
     <JobStreamBridge onDisconnected={setDisconnected} />
-    <div className="min-h-dvh overflow-x-clip">
+    <div className="flex min-h-dvh flex-col overflow-x-clip">
       <a href="#konten" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-surface focus:p-2">
         Langsung ke konten
       </a>
@@ -807,8 +807,11 @@ export function Layout() {
           Desktop: lembar putih inset 8px (p-2 pembungkus) radius 16px tanpa shadow
           di atas ground tinted; isi padding 24px. Mobile (<1024px): frame hilang,
           lembar jadi layar (tanpa inset/radius), top bar 56px di atas ground. */}
-      <div className="mx-auto max-w-[1440px] lg:p-2">
-        <main id="konten" className="bg-surface p-5 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:p-8 lg:rounded-sheet lg:px-8 lg:py-9 lg:pb-14">
+      {/* flex-1: lembar mengisi sisa tinggi viewport supaya halaman pendek
+          (antrean kosong, ubah kata sandi) tidak berhenti di tengah layar
+          dengan canvas mengintip di bawahnya. */}
+      <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col lg:p-2">
+        <main id="konten" className="flex-1 bg-surface p-5 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:p-8 lg:rounded-sheet lg:px-8 lg:py-9 lg:pb-14">
           <Outlet />
         </main>
       </div>

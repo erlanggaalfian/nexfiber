@@ -639,10 +639,14 @@ export function ChartLegend({ items }: {
     <div className="mt-2 flex flex-col gap-1 text-xs">
       {items.map((it) => (
         <span key={it.name} className="flex flex-wrap items-baseline gap-x-2">
-          <span aria-hidden className={`inline-block h-0.5 w-4 shrink-0 -translate-y-0.5 rounded ${it.swatch}`} />
-          <span className="font-semibold text-ink">{it.name}</span>
-          <span className="font-mono-num text-ink">{it.now}</span>
-          {it.peak && <span className="font-mono-num text-muted">{it.peak}</span>}
+          {/* Segmen tidak terpotong di tengah frasa ("sekarang 0,00" /
+              "Mbps"): bungkus hanya boleh jatuh di antara segmen. */}
+          <span className="inline-flex items-baseline gap-x-2 whitespace-nowrap">
+            <span aria-hidden className={`inline-block h-0.5 w-4 shrink-0 -translate-y-0.5 rounded ${it.swatch}`} />
+            <span className="font-semibold text-ink">{it.name}</span>
+          </span>
+          <span className="font-mono-num whitespace-nowrap text-ink">{it.now}</span>
+          {it.peak && <span className="font-mono-num whitespace-nowrap text-muted">{it.peak}</span>}
         </span>
       ))}
     </div>
