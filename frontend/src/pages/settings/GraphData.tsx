@@ -122,7 +122,7 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
         </div>
         <div className="min-w-0 grow">
           <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={`${height} w-full`} role="img"
-               aria-label={`Grafik ${unit}, ${all.length} titik`}>
+               aria-label={`Grafik ${unit}, ${nf.format(all.length)} titik`}>
             {ticks.map((t, i) => (
               <line key={i} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                     strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />

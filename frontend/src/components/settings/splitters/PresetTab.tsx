@@ -8,7 +8,7 @@ import { MagnifyingGlass } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { MobileCard, TableCard, filterInput } from "../../crud";
-import { profileMbps } from "../../data";
+import { nf, profileMbps } from "../../data";
 import { onuLabel, wanLabel } from "../../onu/detail/shared";
 import { Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
@@ -117,7 +117,7 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
       {pages > 1 && (
         <div className="mt-4 flex flex-col items-center gap-2">
           <p className="text-sm text-muted">
-            Menampilkan {(safePage - 1) * PAGE_SIZE + 1} sampai {(safePage - 1) * PAGE_SIZE + pageRows.length} dari {all.length} preset.
+            Menampilkan {(safePage - 1) * PAGE_SIZE + 1} sampai {(safePage - 1) * PAGE_SIZE + pageRows.length} dari {nf.format(all.length)} preset.
           </p>
           <Pagination page={safePage} pages={pages} onPage={setPage} />
         </div>

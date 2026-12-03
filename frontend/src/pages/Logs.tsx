@@ -43,14 +43,17 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
         <dt className="text-muted">Pengguna</dt><dd>{log.username ?? "sistem"}</dd>
         <dt className="text-muted">OLT</dt><dd>{log.olt_name ?? "—"}</dd>
         <dt className="text-muted">ONU</dt><dd className="break-all font-mono-num">{log.onu_serial ?? "—"}</dd>
-        <dt className="text-muted">Hasil</dt><dd>{log.success ? "Sukses" : "Gagal"}</dd>
+        <dt className="text-muted">Hasil</dt><dd><ResultPill success={log.success} /></dd>
       </dl>
       {log.raw_command && (
         <>
           <p className="mb-1 text-xs text-muted">Perintah dikirim</p>
-          {/* Perintah satu baris panjang dibungkus, bukan digeser menyamping
-              sampai terpotong di tepi dialog. */}
-          <pre className="mb-4 max-h-48 overflow-auto rounded-md bg-sunken p-3 font-mono text-xs whitespace-pre-wrap break-all">{log.raw_command}</pre>
+          {/* Perintah satu baris panjang dibungkus pada batas kata, bukan
+              digeser menyamping sampai terpotong di tepi dialog dan bukan
+              diputus di tengah token (break-all membuat "vlan" terbaca
+              "vl an"); token yang sendirian melebihi lebar tetap diputus
+              break-words. Sama seperti Respons perangkat di bawahnya. */}
+          <pre className="mb-4 max-h-48 overflow-auto rounded-md bg-sunken p-3 font-mono text-xs whitespace-pre-wrap break-words">{log.raw_command}</pre>
         </>
       )}
       {log.raw_output && (
@@ -69,6 +72,18 @@ type LogRowProps = {
   onOpen: (l: LogRow) => void;
 };
 
+/** Pill hasil satu sumber untuk kartu mobile, baris tabel, dan dialog
+ *  detail: dialog sebelumnya teks polos sementara dua permukaan lain
+ *  memakai pill yang sama persis dari dua salinan markup. */
+function ResultPill({ success }: { success: boolean }) {
+  return (
+    <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${success ? "border-up/20 bg-up/10 text-up" : "border-down/20 bg-down/10 text-down"}`}>
+      <span className={`size-1.5 shrink-0 rounded-full ${success ? "bg-up" : "bg-down"}`} aria-hidden />
+      {success ? "Sukses" : "Gagal"}
+    </span>
+  );
+}
+
 /** Baris tabel + kartu mobile Logs, di-memo: tiap ketikan di kotak cari
  *  me-render ulang halaman (input controlled terikat URL) — tanpa memo, 2×N
  *  elemen baris dihitung ulang tiap ketikan. Props stabil: `l` dari cache
@@ -79,10 +94,7 @@ const LogCardView = memo(function LogCardView({ l, onOpen }: LogRowProps) {
     <MobileCard onClick={() => onOpen(l)}>
       <div className="flex items-center justify-between gap-2">
         <span className="min-w-0 truncate font-semibold" title={l.action}>{actionTitle(l.action, l.success)}</span>
-        <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${l.success ? "border-up/20 bg-up/10 text-up" : "border-down/20 bg-down/10 text-down"}`}>
-          <span className={`size-1.5 shrink-0 rounded-full ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
-          {l.success ? "Sukses" : "Gagal"}
-        </span>
+        <ResultPill success={l.success} />
       </div>
       <p className="mt-1.5 truncate text-xs text-muted">
         {l.username ?? "sistem"}{l.olt_name ? ` · ${l.olt_name}` : ""}
@@ -132,10 +144,7 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
         <span className="block max-w-64 truncate font-mono-num text-xs text-muted">{l.action}</span>
       </td>
       <td className="text-center">
-        <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${l.success ? "border-up/20 bg-up/10 text-up" : "border-down/20 bg-down/10 text-down"}`}>
-          <span className={`size-1.5 shrink-0 rounded-full ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
-          {l.success ? "Sukses" : "Gagal"}
-        </span>
+        <ResultPill success={l.success} />
       </td>
     </tr>
   );

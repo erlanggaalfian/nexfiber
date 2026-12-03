@@ -104,7 +104,7 @@ export function JobTrace({ jobId }: { jobId: number | null }) {
       {trace ? (
         <details className="mt-1">
           <summary className="cursor-pointer text-muted hover:text-ink">Jejak CLI</summary>
-          <pre className="mt-1 max-h-48 overflow-auto bg-surface p-2 font-mono whitespace-pre-wrap">
+          <pre className="mt-1 max-h-48 overflow-auto bg-surface p-2 font-mono whitespace-pre-wrap break-words">
             {`$ ${trace.command ?? "—"}\n${trace.output ?? ""}`.trim()}
           </pre>
         </details>

@@ -3,7 +3,7 @@ import { lazy, StrictMode, Suspense, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation } from "react-router";
 import { Compass, LockKey } from "@phosphor-icons/react";
-import { PageTitle, Skeleton } from "./components/data";
+import { PageTitle, ROLE_LABEL, Skeleton } from "./components/data";
 import { Card } from "./components/ui/Card";
 import { Layout } from "./components/Layout";
 import { ChangePasswordPage, RequireAuth, useAuth } from "./lib/auth";
@@ -118,7 +118,7 @@ function RequireSettingsRole({ roles, children }: { roles: Role[]; children: Rea
         <PageEmpty
           icon={<LockKey size={24} />}
           title="Tidak ada akses"
-          body={`Halaman ini hanya untuk ${roles.join(", ")}. Peran kamu: ${me.role}.`}
+          body={`Halaman ini hanya untuk ${roles.map((r) => ROLE_LABEL[r] ?? r).join(", ")}. Peran kamu: ${ROLE_LABEL[me.role] ?? me.role}.`}
         />
       </>
     );

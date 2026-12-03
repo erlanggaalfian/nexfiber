@@ -13,7 +13,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { Button } from "../../ui/button";
 import { ModalShell } from "../modals/ModalShell";
-import { fmt1, fmt2, fmtDateTime } from "../../data";
+import { fmt1, fmt2, fmtDateTime, nf } from "../../data";
 import { jobStatusLabel } from "../../../lib/jobs";
 import { TitleIcon } from "../icons";
 import type { OnuModalState } from "../modals/OnuActionModals";
@@ -81,7 +81,7 @@ function LiveChart({ points }: { points: TrafficPoint[] }) {
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-40 w-full" role="img"
-             aria-label={`Grafik trafik LIVE, ${points.length} sampel, puncak ${fmt2(peak)} Mbps`}>
+             aria-label={`Grafik trafik LIVE, ${nf.format(points.length)} sampel, puncak ${fmt2(peak)} Mbps`}>
           {ticks.map((t) => (
             <line key={t} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                   strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
@@ -172,7 +172,7 @@ function RxLiveChart({ points }: { points: RxLivePoint[] }) {
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-32 w-full" role="img"
-             aria-label={`Grafik sinyal realtime, ${values.length} bacaan Rx`}>
+             aria-label={`Grafik sinyal realtime, ${nf.format(values.length)} bacaan Rx`}>
           {ticks.map((t, i) => (
             <line key={i} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                   strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
@@ -237,9 +237,10 @@ function CliModal(
             {copied ? "Tersalin" : "Salin"}
           </button>
         </div>
-        {/* Baris CLI panjang (Description) membungkus turun, bukan terpotong
-            di tepi kanan terminal; kolom sejajar yang muat tidak berubah. */}
-        <pre className="max-h-[50vh] overflow-auto p-4 font-mono-num text-xs leading-relaxed whitespace-pre-wrap break-all text-[#f5f5f5]">
+        {/* Baris CLI panjang (Description) membungkus turun pada batas kata,
+            bukan terpotong di tepi kanan terminal dan bukan diputus di
+            tengah token; kolom sejajar yang muat tidak berubah. */}
+        <pre className="max-h-[50vh] overflow-auto p-4 font-mono-num text-xs leading-relaxed whitespace-pre-wrap break-words text-[#f5f5f5]">
           {text}
         </pre>
       </div>

@@ -535,6 +535,23 @@
   .stagger > *:nth-child(3) { animation-delay: calc(var(--motion-stagger) * 2); }
   .stagger > *:nth-child(4) { animation-delay: calc(var(--motion-stagger) * 3); }
   .stagger > *:nth-child(n+5) { animation-delay: calc(var(--motion-stagger) * 4); }
+
+  /* Isian nonaktif dan baca-saja harus terbaca begitu sekilas: aturan
+     dasar form menimpa warna nonaktif bawaan browser, jadi tanpa aturan
+     ini isian disabled (port splitter, nomor VLAN saat ubah, kolom port
+     yang mati) tampil persis seperti isian aktif dan hanya ketahuan saat
+     diklik. Tinggal di layer utilities dengan spesifisitas elemen +
+     pseudo-class supaya menang atas bg-surface milik crud.input dan
+     ModalShell.field. Baca-saja tetap bisa difokuskan dan disalin
+     (nomor seri Authorize), jadi ring fokus cobalt tetap berlaku. */
+  input:not([type="checkbox"]):not([type="radio"]):disabled, select:disabled, textarea:disabled {
+    background-color: var(--bg-sunken);
+    color: var(--text-muted);
+    cursor: not-allowed;
+  }
+  input:not([type="checkbox"]):not([type="radio"]):read-only, textarea:read-only {
+    background-color: var(--bg-sunken);
+  }
 }
 
 @keyframes entrance-rise {

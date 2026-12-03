@@ -23,7 +23,11 @@ type ToastItem = { id: number; kind: ToastKind; message: string; detail?: string
 
 export type ToastApi = {
   success: (message: string) => number;
-  error: (message: string) => number;
+  /** Tanpa `detail`, pesan error mentah dipetakan lewat jobError seperti
+   *  semula. Dengan `detail` (termasuk null), `message` dianggap sudah
+   *  siap tampil (mis. label job + ringkasan) dan `detail` menjadi
+   *  tooltip pesan mentahnya. */
+  error: (message: string, detail?: string | null) => number;
   info: (message: string) => number;
   dismiss: (id: number) => void;
 };
@@ -95,14 +99,14 @@ function ToastCard({ item, duration, onClose }: { item: ToastItem; duration: num
       onPointerLeave={resume}
       onFocus={pause}
       onBlur={resume}
-      className={`pointer-events-auto relative flex items-start gap-2 overflow-hidden rounded-xl border border-strong bg-surface py-2.5 pr-3 pl-4 text-sm text-ink shadow-none motion-reduce:animate-none ${
+      className={`pointer-events-auto relative flex items-center gap-2 overflow-hidden rounded-xl border border-strong bg-surface py-2.5 pr-3 pl-4 text-sm text-ink shadow-none motion-reduce:animate-none ${
         leaving ? "animate-[dialog-fade-out_200ms_ease-in]" : "animate-[fade-in_200ms_ease-out]"
       }`}
     >
       {/* Audit §4.4: indikator aksen status di sisi kiri (strip warna sesuai
           status toast), di samping ikon status yang sudah ada. */}
       <span aria-hidden className={`absolute inset-y-0 left-0 w-1 ${meta.accentClass}`} />
-      <Icon size={16} className={`mt-0.5 shrink-0 ${meta.iconClass}`} aria-hidden />
+      <Icon size={16} className={`shrink-0 ${meta.iconClass}`} aria-hidden />
       <p className="min-w-0 flex-1 break-words" title={item.detail ?? undefined}>{item.message}</p>
       <button
         type="button"
@@ -127,14 +131,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const push = useCallback(
-    (kind: ToastKind, message: string) => {
+    (kind: ToastKind, message: string, rawDetail?: string | null) => {
       const id = nextId.current++;
       /* Error job dipetakan ke ringkasan actionable (validasi / timeout /
          sintaks perangkat); pesan yang tak terpetakan tampil apa adanya.
-         Pesan mentah disimpan di `detail` untuk tooltip. */
-      const summary = kind === "error" ? describeJobError(message) : null;
+         Pesan mentah disimpan di `detail` untuk tooltip. Pemanggil yang
+         sudah menyusun pesan tampilnya sendiri (toast hasil job:
+         label aksi + ringkasan) mengisi `rawDetail` supaya pemetaan
+         tidak menimpa labelnya. */
+      const summary = kind === "error" && rawDetail === undefined ? describeJobError(message) : null;
       const display = summary ? formatJobError(message) : message;
-      const detail = summary?.action ? summary.raw : null;
+      const detail = kind === "error"
+        ? (rawDetail === undefined ? (summary?.action ? summary.raw : null) : rawDetail)
+        : null;
       // FIFO: toast ke-4 menggeser yang paling lama, total tidak pernah > 3.
       // Yang tergeser hilang langsung tanpa animasi keluar (bukan penutupan).
       setItems((prev) => [...prev.slice(-(MAX_TOASTS - 1)), { id, kind, message: display, detail }]);
@@ -145,7 +154,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const api: ToastApi = {
     success: (message) => push("success", message),
-    error: (message) => push("error", message),
+    error: (message, detail) => push("error", message, detail),
     info: (message) => push("info", message),
     dismiss,
   };

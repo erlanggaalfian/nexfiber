@@ -110,9 +110,12 @@ function collectItems(d: Detail): Item[] {
       full: msg,
     });
   }
-  const onuDown = Object.entries(d.onu_by_status)
-    .filter(([k]) => k in ONU_DOWN_LABELS)
-    .map(([k, n]) => ({ label: ONU_DOWN_LABELS[k], n }));
+  // Urutan tetap menurut urgensi (LOS kabel putus paling dulu), bukan urutan
+  // kunci objek dari backend yang berubah antar muat: strip pernah terbaca
+  // "LOS 1 · Dying Gasp 22" lalu "Dying Gasp 22 · LOS 1" pada data sama.
+  const onuDown = ["los", "dying_gasp", "power_off", "offline", "unreachable"]
+    .filter((k) => (d.onu_by_status[k] ?? 0) > 0)
+    .map((k) => ({ label: ONU_DOWN_LABELS[k], n: d.onu_by_status[k] }));
   const onuDownTotal = onuDown.reduce((s, e) => s + e.n, 0);
   if (onuDownTotal > 0) {
     warn.push({

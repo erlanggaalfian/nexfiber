@@ -98,7 +98,7 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-36 w-full" role="img"
-             aria-label={`Grafik Rx ONU dan OLT, ${all.length} titik, terendah ${comma(dataMin, 1)} dBm`}>
+             aria-label={`Grafik Rx ONU dan OLT, ${nf.format(all.length)} titik, terendah ${comma(dataMin, 1)} dBm`}>
           {ticks.map((t, i) => (
             <line key={i} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                   strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
@@ -226,7 +226,7 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
         <span className="flex items-center gap-1"><span aria-hidden className="inline-block size-2 rounded-full bg-down" />Tidak online {dur(downMs)}</span>
       </p>
       <div className="flex h-2 w-full overflow-hidden rounded-sm bg-line-strong" role="img"
-           aria-label={`Riwayat status ONU: ${points.length} bacaan, ${downs} tidak online`}>
+           aria-label={`Riwayat status ONU: ${nf.format(points.length)} bacaan, ${nf.format(downs)} tidak online`}>
         {blocks.map((b, i) => (
           <span key={i} title={b.title} className={`flex-1 ${b.tone}`} />
         ))}
@@ -314,7 +314,7 @@ function TrafficHistoryChart({ points, drop }: { points: TrafficHistoryPoint[]; 
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-36 w-full" role="img"
-             aria-label={`Grafik histori trafik, ${rated.length} sampel, puncak ${comma(peak, 2)} Mbps`}>
+             aria-label={`Grafik histori trafik, ${nf.format(rated.length)} sampel, puncak ${comma(peak, 2)} Mbps`}>
           {ticks.map((t) => (
             <line key={t} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                   strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />

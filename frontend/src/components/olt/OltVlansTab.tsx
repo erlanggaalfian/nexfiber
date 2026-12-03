@@ -10,6 +10,7 @@ import { Button } from "../ui/button";
 import { Pagination } from "../ui/Pagination";
 import { api, qs, type Vlan } from "../../lib/api";
 import { DONE, useJob } from "../../lib/jobs";
+import { nf } from "../data";
 import { TabHead } from "./TabHead";
 
 const VLAN_TYPES = ["internet", "management", "voip", "iptv", "other"] as const;
@@ -322,7 +323,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
         />
         {q.data && (
           <p className="text-sm text-muted">
-            {needle === "" ? `${q.data.length} VLAN` : `${filtered?.length ?? 0} dari ${q.data.length} VLAN`}
+            {needle === "" ? `${nf.format(q.data.length)} VLAN` : `${nf.format(filtered?.length ?? 0)} dari ${nf.format(q.data.length)} VLAN`}
           </p>
         )}
       </div>
@@ -391,7 +392,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
       {pages > 1 && (
         <div className="mt-4 flex flex-col items-center gap-2">
           <p className="text-sm text-muted">
-            Menampilkan {(safePage - 1) * PAGE_SIZE + 1} sampai {(safePage - 1) * PAGE_SIZE + pageRows.length} dari {rows.length} VLAN.
+            Menampilkan {(safePage - 1) * PAGE_SIZE + 1} sampai {(safePage - 1) * PAGE_SIZE + pageRows.length} dari {nf.format(rows.length)} VLAN.
           </p>
           <Pagination page={safePage} pages={pages} onPage={setPage} />
         </div>

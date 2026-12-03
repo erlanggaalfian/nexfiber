@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, getToken, type Job } from "./api";
+import { jobToastTracker } from "./jobToast";
 
 export const DONE = new Set(["success", "failed", "cancelled"]);
 
@@ -54,9 +55,13 @@ function invalidateFor(qc: QueryClient, job: Job) {
  *  lama (EventSource bawaan akan gagal 401): koneksi dikelola manual — tiap
  *  (re)koneksi meminta token baru dulu, lalu membuka EventSource baru. Bila
  *  token akses hilang (logout/401), koneksi berhenti. */
-export function useJobStream() {
+export function useJobStream(onJobDone?: (job: Job) => void) {
   const qc = useQueryClient();
   const [disconnected, setDisconnected] = useState(false);
+  // Callback disimpan di ref supaya koneksi SSE tidak dibuat ulang tiap
+  // render pemanggil; yang dipakai selalu callback terbaru.
+  const onJobDoneRef = useRef(onJobDone);
+  onJobDoneRef.current = onJobDone;
   useEffect(() => {
     let stopped = false;
     let es: EventSource | null = null;
@@ -73,7 +78,14 @@ export function useJobStream() {
       }
       if (stopped || !getToken()) return;
       es = new EventSource(`/api/stream/jobs?token=${encodeURIComponent(sse)}`);
-      es.addEventListener("job", (e) => invalidateFor(qc, JSON.parse((e as MessageEvent).data)));
+      es.addEventListener("job", (e) => {
+        const job = JSON.parse((e as MessageEvent).data) as Job;
+        invalidateFor(qc, job);
+        // Toast hasil job diputuskan pemanggil (Layout, di dalam
+        // ToastProvider) lewat pelacak jobToast: hanya job yang pernah
+        // ditonton dan penontonnya sudah pergi yang jadi toast.
+        if (DONE.has(job.status)) onJobDoneRef.current?.(job);
+      });
       es.onopen = () => setDisconnected(false);
       es.onerror = () => {
         es?.close();
@@ -97,7 +109,15 @@ export function useJobStream() {
  *  Polling BERHENTI bila query error (mis. 404/403): sebelumnya polling jalan selamanya
  *  dan menampilkan "menunggu" padahal job tidak akan pernah selesai. */
 export function useJob(id: number | null) {
-  return useQuery({
+  // Penonton job untuk pelacak toast: selama komponen ini terpasang,
+  // hasil job tampil di tempatnya; sesudah dilepas, penyelesaian job
+  // yang sama dilaporkan lewat toast oleh jembatan stream Layout.
+  useEffect(() => {
+    if (id === null) return;
+    jobToastTracker.watch(id);
+    return () => jobToastTracker.unwatch(id);
+  }, [id]);
+  const q = useQuery({
     queryKey: ["jobs", id],
     queryFn: () => api<Job>(`/api/jobs/${id}`),
     enabled: id !== null,
@@ -105,4 +125,12 @@ export function useJob(id: number | null) {
     refetchInterval: (q) =>
       q.state.error || (q.state.data && DONE.has(q.state.data.status)) ? false : 3000,
   });
+  // Selesai yang diketahui lewat polling selagi penonton terpasang
+  // ditandai selesai di pelacak, supaya laporan stream yang tiba
+  // sesudah penonton pergi tidak mengulanginya sebagai toast.
+  const status = q.data?.status;
+  useEffect(() => {
+    if (q.data && status && DONE.has(status)) jobToastTracker.onJob(q.data);
+  }, [q.data, status]);
+  return q;
 }

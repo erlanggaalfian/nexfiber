@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "check": "node tests/onu-detail.check.mjs && node tests/olt-sync.check.mjs && node tests/profile-name.check.mjs && node tests/onu-mode.check.mjs && node tests/graph-data.check.mjs && node tests/pagination.check.mjs && node tests/theme-tokens.check.mjs",
+    "check": "node tests/onu-detail.check.mjs && node tests/olt-sync.check.mjs && node tests/profile-name.check.mjs && node tests/onu-mode.check.mjs && node tests/graph-data.check.mjs && node tests/pagination.check.mjs && node tests/theme-tokens.check.mjs && node tests/job-toast.check.mjs",
     "check:layout": "node tests/onu-detail.layout.mjs && node tests/onu-modals.layout.mjs && node tests/graph-data.layout.mjs && node tests/dashboard.layout.mjs && node tests/configured.layout.mjs && node tests/authorize-onu.layout.mjs && node tests/olt-detail.layout.mjs"
   },
   "dependencies": {

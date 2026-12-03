@@ -11,7 +11,7 @@ import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
 import { Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, filterInput, input } from "../../components/crud";
-import { PageTitle, profileMbps, profileMbpsTable } from "../../components/data";
+import { PageTitle, nf, profileMbps, profileMbpsTable } from "../../components/data";
 import { Button } from "../../components/ui/button";
 import { Pagination } from "../../components/ui/Pagination";
 import { PillTabs } from "../../components/ui/PillTabs";
@@ -317,7 +317,7 @@ export function SpeedProfile() {
       {pages > 1 && (
         <div className="mt-4 flex flex-col items-center gap-2">
           <p className="text-sm text-muted">
-            Menampilkan {(safePage - 1) * PAGE_SIZE + 1} sampai {(safePage - 1) * PAGE_SIZE + pageRows.length} dari {rows.length} profil.
+            Menampilkan {(safePage - 1) * PAGE_SIZE + 1} sampai {(safePage - 1) * PAGE_SIZE + pageRows.length} dari {nf.format(rows.length)} profil.
           </p>
           <Pagination page={safePage} pages={pages} onPage={setPage} />
         </div>

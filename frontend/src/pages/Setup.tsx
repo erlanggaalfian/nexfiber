@@ -49,18 +49,18 @@ export function Setup() {
   // Saat query pending tampilkan kerangka kartu auth bersama yang sama
   // bentuknya dengan form (4 field berpetunjuk + tombol).
   if (setup.isPending) return (
-    <AuthSkeleton title="Setup awal" subtitle="Buat akun superadmin pertama untuk memulai." fields={4} hints />
+    <AuthSkeleton title="Setup awal" subtitle="Buat akun Superadmin pertama untuk memulai." fields={4} hints />
   );
   if (!setup.data?.needed) return <Navigate to="/login" replace />;
   const mismatch = confirm.length > 0 && password !== confirm;
   return (
     <AuthCard onSubmit={submit}>
       <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">Setup awal</h1>
-      <p className="mb-5 text-sm text-muted">Buat akun superadmin pertama untuk memulai.</p>
+      <p className="mb-5 text-sm text-muted">Buat akun Superadmin pertama untuk memulai.</p>
       <Field label="Nama pengguna" name="username" autoFocus={shouldAutoFocus()} autoComplete="username"
              pattern="[A-Za-z0-9_.\-]{3,64}" placeholder="superadmin"
              hint="3 sampai 64 karakter: huruf, angka, titik, garis bawah, atau strip." />
-      <Field label="Nama" name="full_name" autoComplete="name" hint="Nama lengkap pemilik akun superadmin." />
+      <Field label="Nama" name="full_name" autoComplete="name" hint="Nama lengkap pemilik akun Superadmin." />
       <PasswordField label="Kata sandi" value={password} onChange={setPassword}
                      autoComplete="new-password" minLength={12}
                      hint="Minimal 12 karakter. Gunakan campuran huruf, angka, dan simbol." />

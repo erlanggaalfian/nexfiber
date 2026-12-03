@@ -42,7 +42,7 @@ function TabShell({ title, action, children }: { title: string; action?: React.R
   );
 }
 
-function useCrud<T extends { id: number }>(key: string, path: string, oltId: number) {
+function useCrud<T extends { id: number }>(key: string, path: string, oltId: number, label: string) {
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({
@@ -53,11 +53,14 @@ function useCrud<T extends { id: number }>(key: string, path: string, oltId: num
   const save = useMutation({
     mutationFn: (v: { id?: number; body: unknown }) =>
       api(`${path}${v.id ? `/${v.id}` : ""}`, { method: v.id ? "PATCH" : "POST", json: v.body }),
-    onSuccess: () => { invalidate(); toast.success("Tersimpan"); },
+    // Toast menyebut bendanya seperti toast lain di aplikasi
+    // ("Port PON tersimpan", "Pengaturan OLT tersimpan"), bukan
+    // "Tersimpan" generik yang tidak memberi tahu apa yang berubah.
+    onSuccess: () => { invalidate(); toast.success(`${label} tersimpan`); },
   });
   const remove = useMutation({
     mutationFn: (id: number) => api(`${path}/${id}`, { method: "DELETE" }),
-    onSuccess: () => { invalidate(); toast.success("Terhapus"); },
+    onSuccess: () => { invalidate(); toast.success(`${label} terhapus`); },
   });
   return { q, save, remove };
 }
@@ -67,7 +70,7 @@ function useCrud<T extends { id: number }>(key: string, path: string, oltId: num
 type PoolForm = { name: string; cidr: string; kind: "wan" | "management"; gateway: string; note: string };
 
 export function OltPoolsTab({ oltId }: { oltId: number }) {
-  const { q, save, remove } = useCrud<IpPool>("ip-pools", "/api/ip-pools", oltId);
+  const { q, save, remove } = useCrud<IpPool>("ip-pools", "/api/ip-pools", oltId, "Pool IP");
   const [edit, setEdit] = useState<IpPool | null>(null);
   const [adding, setAdding] = useState(false);
   const [del, setDel] = useState<IpPool | null>(null);
@@ -175,7 +178,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
 type AclForm = { name: string; cidr: string; purpose: "wan" | "management"; note: string };
 
 export function OltAclsTab({ oltId }: { oltId: number }) {
-  const { q, save, remove } = useCrud<RemoteAcl>("remote-acls", "/api/remote-acls", oltId);
+  const { q, save, remove } = useCrud<RemoteAcl>("remote-acls", "/api/remote-acls", oltId, "ACL remote");
   const [edit, setEdit] = useState<RemoteAcl | null>(null);
   const [adding, setAdding] = useState(false);
   const [del, setDel] = useState<RemoteAcl | null>(null);
@@ -273,7 +276,7 @@ const CODECS = ["G.711", "G.729", "G.722"] as const;
 type VoipForm = { name: string; sip_server: string; sip_port: number; codecs: string[]; is_default: boolean };
 
 export function OltVoipTab({ oltId }: { oltId: number }) {
-  const { q, save, remove } = useCrud<VoipProfile>("voip-profiles", "/api/voip-profiles", oltId);
+  const { q, save, remove } = useCrud<VoipProfile>("voip-profiles", "/api/voip-profiles", oltId, "Profil VoIP");
   const [edit, setEdit] = useState<VoipProfile | null>(null);
   const [adding, setAdding] = useState(false);
   const [del, setDel] = useState<VoipProfile | null>(null);
