@@ -6,7 +6,7 @@ the same code keeps working unchanged if a second worker is ever added.
 import random
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.job import Job
@@ -49,55 +49,120 @@ async def claim_next(db: AsyncSession, worker_name: str) -> Job | None:
     await db.flush()
     return job
 
-async def mark_success(db: AsyncSession, job: Job, result: dict) -> None:
+_TOKEN_UNSET = object()
+
+
+def _claim_condition(job_id: int, started_at: datetime | None):
+    """Syarat fencing penyelesaian job: baris harus masih `running` pada
+    klaim yang sama persis (started_at token klaim).
+
+    Tanpa syarat ini, worker yang dianggap mati (stale-release me-requeue
+    job-nya, worker lain mengklaim dan menjalankannya) lalu hidup lagi
+    akan menimpa hasil klaim baru dengan hasil basi-nya: sukses zombie
+    menghapus kegagalan klaim baru, gagal zombie mengantrekan ulang job
+    yang sedang berjalan. started_at adalah token yang tepat: ditulis
+    tiap klaim, tidak disentuh heartbeat, dan di-NULL-kan requeue.
+    """
+    cond = [Job.id == job_id, Job.status == "running"]
+    cond.append(Job.started_at.is_(None) if started_at is None
+                else Job.started_at == started_at)
+    return cond
+
+
+async def mark_success(db: AsyncSession, job: Job, result: dict,
+                       started_at=_TOKEN_UNSET) -> bool:
+    """Tandai sukses HANYA bila klaim pemanggil masih klaim yang aktif.
+
+    Mengembalikan False (dan rollback seluruh transaksi, termasuk tulisan
+    handler) bila job sudah di-requeue/diklaim ulang di tengah jalan:
+    tulisan zombie tidak boleh ikut commit di atas klaim baru.
+    """
+    token = job.started_at if started_at is _TOKEN_UNSET else started_at
     now = datetime.now(UTC)
+    outcome = await db.execute(
+        update(Job).where(*_claim_condition(job.id, token)).values(
+            status="success", result=result, finished_at=now,
+            duration_ms=_duration_ms(token, now),
+            # Job yang berhasil sesudah percobaan gagal/penundaan tidak boleh
+            # tetap membawa pesan galat percobaan sebelumnya: JobOut dan
+            # halaman Logs akan menampilkan job sukses seolah gagal. Kunci
+            # klaim juga dilepas supaya baris terminal tidak tampak masih
+            # dipegang worker.
+            error_message=None, error_code=None, locked_at=None, locked_by=None,
+        )
+    )
+    if not outcome.rowcount:
+        await db.rollback()
+        return False
     job.status = "success"
     job.result = result
     job.finished_at = now
-    job.duration_ms = _duration_ms(job.started_at, now)
-    # Job yang berhasil sesudah percobaan gagal/penundaan tidak boleh
-    # tetap membawa pesan galat percobaan sebelumnya: JobOut dan halaman
-    # Logs akan menampilkan job sukses seolah gagal. Kunci klaim juga
-    # dilepas supaya baris terminal tidak tampak masih dipegang worker.
+    job.duration_ms = _duration_ms(token, now)
     job.error_message = None
     job.error_code = None
     job.locked_at = None
     job.locked_by = None
     await db.commit()
+    return True
 
-async def mark_failed(db: AsyncSession, job: Job, error_message: str, error_code: str | None = None) -> None:
+async def mark_failed(db: AsyncSession, job: Job, error_message: str, error_code: str | None = None,
+                      started_at=_TOKEN_UNSET) -> bool:
     """Exponential backoff (PRD 4.5.A: retry/backoff written by hand). Gives up and marks
     the job permanently failed once max_attempts is reached.
-    """
-    now = datetime.now(UTC)
-    job.error_message = error_message[:1000]
-    job.error_code = error_code
-    if job.attempts >= job.max_attempts:
-        job.status = "failed"
-        job.finished_at = now
-        job.duration_ms = _duration_ms(job.started_at, now)
-    else:
-        job.status = "pending"
-        job.run_after = now + backoff_delay(job.attempts)
-        job.locked_at = None
-        job.locked_by = None
-    await db.commit()
 
-async def requeue_unpenalized(db: AsyncSession, job: Job, delay: timedelta, reason: str) -> None:
+    Bersyarat token klaim seperti mark_success: kegagalan zombie tidak
+    boleh menandai klaim baru gagal atau mengantrekannya ulang. False =
+    klaim sudah berpindah; transaksi di-rollback (termasuk penanda status
+    OLT yang ditulis pemanggil sebelum ini).
+    """
+    token = job.started_at if started_at is _TOKEN_UNSET else started_at
+    now = datetime.now(UTC)
+    values: dict = {"error_message": error_message[:1000], "error_code": error_code}
+    if job.attempts >= job.max_attempts:
+        values.update(status="failed", finished_at=now,
+                      duration_ms=_duration_ms(token, now))
+    else:
+        values.update(status="pending", run_after=now + backoff_delay(job.attempts),
+                      locked_at=None, locked_by=None)
+    outcome = await db.execute(
+        update(Job).where(*_claim_condition(job.id, token)).values(**values)
+    )
+    if not outcome.rowcount:
+        await db.rollback()
+        return False
+    for key, value in values.items():
+        setattr(job, key, value)
+    await db.commit()
+    return True
+
+async def requeue_unpenalized(db: AsyncSession, job: Job, delay: timedelta, reason: str,
+                              started_at=_TOKEN_UNSET) -> bool:
     """Kembalikan job ke pending TANPA menghitung percobaan gagal.
 
     Dipakai saat job sehat tapi belum boleh jalan (OLT-nya sedang dipakai sesi CLI lain).
     Bukan kegagalan, jadi `attempts` dikurangi lagi supaya retry/backoff tidak terpakai
     dan job tidak pernah habis percobaan hanya karena menunggu antrean OLT.
+    Bersyarat token klaim: requeue zombie tidak boleh menarik klaim baru
+    kembali ke pending. False = klaim sudah berpindah, transaksi rollback.
     """
-    job.status = "pending"
-    job.attempts = max(0, job.attempts - 1)
-    job.run_after = datetime.now(UTC) + delay
-    job.locked_at = None
-    job.locked_by = None
-    job.started_at = None
-    job.error_message = reason[:1000]
+    token = job.started_at if started_at is _TOKEN_UNSET else started_at
+    values = {
+        "status": "pending",
+        "attempts": max(0, job.attempts - 1),
+        "run_after": datetime.now(UTC) + delay,
+        "locked_at": None, "locked_by": None, "started_at": None,
+        "error_message": reason[:1000],
+    }
+    outcome = await db.execute(
+        update(Job).where(*_claim_condition(job.id, token)).values(**values)
+    )
+    if not outcome.rowcount:
+        await db.rollback()
+        return False
+    for key, value in values.items():
+        setattr(job, key, value)
     await db.commit()
+    return True
 
 async def release_stale_locks(db: AsyncSession, older_than: timedelta) -> int:
     """Safety net for jobs whose worker died mid-run (PRD 4.5.A "timeout job gantung"):
@@ -109,9 +174,16 @@ async def release_stale_locks(db: AsyncSession, older_than: timedelta) -> int:
     """
     cutoff = datetime.now(UTC) - older_than
     now = datetime.now(UTC)
+    # Job running dengan locked_at NULL (klaim lama sebelum kolom itu
+    # selalu diisi, atau baris rusak) tidak pernah memenuhi
+    # `locked_at < cutoff` dan akan running selamanya. Nilai efektif
+    # kunci adalah locked_at, jatuh ke started_at bila kosong; keduanya
+    # kosong berarti tidak ada bukti klaim hidup sama sekali.
+    stale = or_(func.coalesce(Job.locked_at, Job.started_at) < cutoff,
+                Job.locked_at.is_(None) & Job.started_at.is_(None))
     exhausted = (
         update(Job)
-        .where(Job.status == "running", Job.locked_at < cutoff,
+        .where(Job.status == "running", stale,
                Job.attempts >= Job.max_attempts)
         .values(status="failed", finished_at=now, locked_at=None, locked_by=None,
                 error_code="WorkerDied",
@@ -119,9 +191,10 @@ async def release_stale_locks(db: AsyncSession, older_than: timedelta) -> int:
     )
     requeued = (
         update(Job)
-        .where(Job.status == "running", Job.locked_at < cutoff,
+        .where(Job.status == "running", stale,
                Job.attempts < Job.max_attempts)
         .values(status="pending", locked_at=None, locked_by=None, started_at=None,
+                run_after=now,
                 error_code="WorkerDied",
                 error_message="Worker mati saat job berjalan; dijadwalkan ulang")
     )
@@ -184,14 +257,24 @@ async def exists_active_for_olt(db: AsyncSession, olt_id: int, job_type: str) ->
     tidak menumpuk job dan payload basi tidak menang atas yang baru."""
     return await active_id_for_olt(db, olt_id, job_type) is not None
 
-async def refresh_lock(db: AsyncSession, job_id: int) -> None:
+async def refresh_lock(db: AsyncSession, job_id: int,
+                       started_at=_TOKEN_UNSET) -> None:
     """Heartbeat: perbarui locked_at job yang sedang berjalan, supaya stale-release
     tidak me-requeue job yang masih hidup. Dipakai worker selama eksekusi panjang
     (CLI berdurasi menit). Tanpa commit perantara dari pemanggil, heartbeat ini
-    tidak terlihat proses lain — pemanggil harus commit setelah memanggilnya."""
+    tidak terlihat proses lain — pemanggil harus commit setelah memanggilnya.
+
+    Dengan token klaim (started_at), heartbeat zombie tidak memperpanjang
+    kunci klaim baru: tanpa syarat itu, worker lama yang hidup lagi sesudah
+    stale-release terus menyegarkan locked_at klaim penggantinya, sehingga
+    klaim pengganti yang worker-nya benar-benar mati tidak pernah stale
+    selama zombie masih berjalan."""
+    cond = [Job.id == job_id, Job.status == "running"]
+    if started_at is not _TOKEN_UNSET:
+        cond.append(Job.started_at.is_(None) if started_at is None
+                    else Job.started_at == started_at)
     await db.execute(
-        update(Job).where(Job.id == job_id, Job.status == "running")
-        .values(locked_at=datetime.now(UTC))
+        update(Job).where(*cond).values(locked_at=datetime.now(UTC))
     )
 
 async def exists_active_for_onu(db: AsyncSession, onu_id: int, job_type: str) -> bool:

@@ -264,7 +264,12 @@ User=${APP_SYSTEM_USER}
 Group=${APP_SYSTEM_USER}
 WorkingDirectory=${APP_DIR}/backend
 Environment=NEXFIBER_CONFIG=${CONFIG_DIR}/config.ini
-ExecStart=${APP_DIR}/venv/bin/uvicorn app.main:app --host ${APP_BIND} --port ${APP_PORT}
+# --timeout-graceful-shutdown: koneksi SSE /api/stream/jobs berumur panjang;
+# tanpa batas ini uvicorn menunggu koneksi itu selamanya saat systemctl stop
+# sampai systemd membunuh proses (insiden 2026-12-03). 10 detik cukup untuk
+# request biasa selesai; SSE ditutup aplikasi sendiri lewat penanda berhenti.
+ExecStart=${APP_DIR}/venv/bin/uvicorn app.main:app --host ${APP_BIND} --port ${APP_PORT} --timeout-graceful-shutdown 10
+TimeoutStopSec=30
 Restart=always
 RestartSec=3
 
@@ -283,6 +288,10 @@ Group=${APP_SYSTEM_USER}
 WorkingDirectory=${APP_DIR}/backend
 Environment=NEXFIBER_CONFIG=${CONFIG_DIR}/config.ini
 ExecStart=${APP_DIR}/venv/bin/python -m app.worker
+# Job CLI panjang yang sedang berjalan tidak boleh menahan systemctl stop
+# tanpa batas: sesudah 30 detik systemd mengakhiri proses, job-nya pulih
+# lewat stale-release worker berikutnya.
+TimeoutStopSec=30
 Restart=always
 RestartSec=3
 

@@ -1,4 +1,6 @@
 import logging
+import signal
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -45,7 +47,44 @@ from app.routers import (
 
 WORKER_ALIVE = timedelta(minutes=2)
 
-app = FastAPI(title="Nexfiber API")
+
+def _install_shutdown_signal_handlers() -> None:
+    """Rantai handler SIGTERM/SIGINT: tandai stream SSE berhenti, lalu
+    teruskan ke handler uvicorn yang sudah terpasang.
+
+    Lifespan shutdown tidak cukup: uvicorn menguras koneksi aktif SEBELUM
+    lifespan shutdown, dan koneksi SSE tidak pernah selesai sendiri,
+    sehingga `systemctl stop` menggantung sampai systemd membunuh proses
+    (insiden deploy 2026-12-03 16:35 WIB). Handler ini dipasang saat
+    lifespan startup, sesudah uvicorn memasang handler-nya sendiri, dan
+    meneruskan sinyal ke handler itu supaya urutan shutdown uvicorn
+    tidak berubah — hanya stream yang kini ikut menutup dalam ≤1 detik.
+    """
+    from app.services import job_service
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        previous = signal.getsignal(sig)
+
+        def _handler(signum, frame, _previous=previous):
+            job_service.request_shutdown()
+            if callable(_previous):
+                _previous(signum, frame)
+
+        try:
+            signal.signal(sig, _handler)
+        except (ValueError, OSError):
+            # Bukan thread utama (mis. TestClient di thread lain): sinyal
+            # proses tidak relevan, lewati tanpa menggagalkan startup.
+            pass
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    _install_shutdown_signal_handlers()
+    yield
+
+
+app = FastAPI(title="Nexfiber API", lifespan=_lifespan)
 
 app.add_middleware(
     CORSMiddleware,

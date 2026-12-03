@@ -17,6 +17,18 @@ def _no_control_chars(value):
     return value
 
 
+def _clean_vlan_name(value):
+    """Nama VLAN: tanpa karakter kontrol, spasi tepi dibuang, kosong
+    sesudah strip ditolak (min_length=1 meloloskan nama spasi saja)."""
+    value = _no_control_chars(value)
+    if value is None:
+        return value
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("tidak boleh kosong")
+    return cleaned
+
+
 VLAN_TYPES = "^(internet|management|voip|iptv|other)$"
 TAG_ACTIONS = "^(transparent|translate|tag)$"
 
@@ -31,7 +43,12 @@ class VlanCreate(BaseModel):
     tag_action: str = Field("tag", pattern=TAG_ACTIONS)
     user_vlan: int | None = Field(None, ge=1, le=4094)
 
-    @field_validator("name", "description", mode="after")
+    @field_validator("name", mode="after")
+    @classmethod
+    def _v_name(cls, v):
+        return _clean_vlan_name(v)
+
+    @field_validator("description", mode="after")
     @classmethod
     def _cli_safe_text(cls, v):
         return _no_control_chars(v)
@@ -49,7 +66,12 @@ class VlanUpdate(BaseModel):
     tag_action: str | None = Field(None, pattern=TAG_ACTIONS)
     user_vlan: int | None = Field(None, ge=1, le=4094)
 
-    @field_validator("name", "description", mode="after")
+    @field_validator("name", mode="after")
+    @classmethod
+    def _v_name(cls, v):
+        return _clean_vlan_name(v)
+
+    @field_validator("description", mode="after")
     @classmethod
     def _cli_safe_text(cls, v):
         return _no_control_chars(v)

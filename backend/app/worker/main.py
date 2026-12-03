@@ -274,6 +274,7 @@ async def run_job(job_id: int, olt_id: int | None) -> None:
     """Whole body guarded: one bad job/OLT marks that job failed, never kills the worker."""
     async with _slots, SessionLocal() as db:
         job = None
+        claim_token = None
         try:
             job = await db.get(Job, job_id)
             if job is None:
@@ -283,6 +284,12 @@ async def run_job(job_id: int, olt_id: int | None) -> None:
             # tidak boleh dieksekusi — batalkan diam-diam, bukan gagal.
             if job.status == "cancelled":
                 return
+            # Token klaim eksekusi ini: started_at yang ditulis claim_next.
+            # Semua penulisan penyelesaian (sukses/gagal/requeue/heartbeat)
+            # bersyarat token ini, supaya eksekusi yang sudah di-requeue
+            # stale-release dan diklaim ulang worker lain tidak menimpa
+            # klaim barunya saat ia akhirnya selesai (fencing zombie).
+            claim_token = job.started_at
             olt = await db.get(Olt, olt_id) if olt_id else None
             if olt is None:
                 raise NotFoundError(f"Job {job_id} has no valid olt_id")
@@ -304,10 +311,11 @@ async def run_job(job_id: int, olt_id: int | None) -> None:
                 lock = _snmp_locks.setdefault(olt.id, asyncio.Lock())
                 if lock.locked():
                     await job_repo.requeue_unpenalized(
-                        db, job, busy_retry_delay(), "Sinkron SNMP OLT ini sedang berjalan")
+                        db, job, busy_retry_delay(), "Sinkron SNMP OLT ini sedang berjalan",
+                        started_at=claim_token)
                     return
                 async with lock:
-                    await _execute_with_heartbeat(db, job, olt)
+                    await _execute_with_heartbeat(db, job, olt, claim_token)
                 return
             # Job CLI: baca berjalan paralel tanpa batas sesi per OLT (perangkat
             # yang menentukan batasnya lewat penolakan sesi); tulis diserialkan
@@ -320,12 +328,13 @@ async def run_job(job_id: int, olt_id: int | None) -> None:
                             log.info("OLT %s sedang dipakai sesi tulis CLI lain; job %s diantre ulang",
                                      olt.id, job_id)
                             await job_repo.requeue_unpenalized(
-                                db, job, busy_retry_delay(), "Menunggu sesi CLI OLT yang sedang dipakai"
+                                db, job, busy_retry_delay(), "Menunggu sesi CLI OLT yang sedang dipakai",
+                                started_at=claim_token
                             )
                             return
-                        await _execute_with_heartbeat(db, job, olt)
+                        await _execute_with_heartbeat(db, job, olt, claim_token)
                 else:
-                    await _execute_with_heartbeat(db, job, olt)
+                    await _execute_with_heartbeat(db, job, olt, claim_token)
             finally:
                 await _release_cli_slot(olt.id)
         except Exception as exc:
@@ -344,13 +353,15 @@ async def run_job(job_id: int, olt_id: int | None) -> None:
                              olt_id, job_id)
                     await job_repo.requeue_unpenalized(
                         db, job, busy_retry_delay(),
-                        "OLT menolak sesi CLI baru; ditunda sampai sesi lain selesai")
+                        "OLT menolak sesi CLI baru; ditunda sampai sesi lain selesai",
+                        started_at=claim_token)
                     return
             log.warning("job %s (%s) failed: %s", job_id,
                         job.job_type if job is not None else "?", exc)
-            await _fail(db, job_id, exc)
+            await _fail(db, job_id, exc, claim_token)
 
-async def _heartbeat_loop(job_id: int, stop: asyncio.Event) -> None:
+async def _heartbeat_loop(job_id: int, stop: asyncio.Event,
+                          claim_token=None) -> None:
     """Refresh locked_at job yang sedang berjalan dari sesi TERPISAH (commit sendiri):
     refresh di sesi eksekusi tidak terlihat proses lain karena transaksinya belum
     commit, jadi heartbeat harus lewat sesi baru — kalau tidak, stale-release tetap
@@ -364,27 +375,39 @@ async def _heartbeat_loop(job_id: int, stop: asyncio.Event) -> None:
             break
         try:
             async with SessionLocal() as sdb:
-                await job_repo.refresh_lock(sdb, job_id)
+                await job_repo.refresh_lock(sdb, job_id, started_at=claim_token)
                 await sdb.commit()
         except Exception:
             log.warning("heartbeat job %s gagal", job_id)
 
-async def _execute_with_heartbeat(db, job: Job, olt: Olt) -> None:
+async def _execute_with_heartbeat(db, job: Job, olt: Olt, claim_token=None) -> None:
     stop = asyncio.Event()
-    hb = asyncio.create_task(_heartbeat_loop(job.id, stop))
+    hb = asyncio.create_task(_heartbeat_loop(job.id, stop, claim_token))
     try:
-        await asyncio.wait_for(_execute(db, job, olt), timeout=JOB_TIMEOUT_S)
+        await asyncio.wait_for(_execute(db, job, olt, claim_token), timeout=JOB_TIMEOUT_S)
     finally:
         stop.set()
         await hb
 
-async def _execute(db, job: Job, olt: Olt) -> None:
+async def _execute(db, job: Job, olt: Olt, claim_token=None) -> None:
     result = await HANDLERS[job.job_type](db, job, olt, build_driver(olt))
-    await job_repo.mark_success(db, job, result)
+    if not await job_repo.mark_success(db, job, result, started_at=claim_token):
+        # Klaim sudah berpindah (stale-release + klaim ulang) selagi handler
+        # berjalan: hasil eksekusi ini dibuang, klaim baru yang menentukan
+        # hasil akhir job. Tulisan handler sudah di-rollback mark_success.
+        log.warning("job %s selesai sesudah klaim berpindah; hasil dibuang", job.id)
 
-async def _fail(db, job_id: int, exc: Exception) -> None:
+async def _fail(db, job_id: int, exc: Exception, claim_token=None) -> None:
     await db.rollback()
     job = await db.get(Job, job_id, populate_existing=True)
+    if job is not None and claim_token is not None and (
+            job.status != "running" or job.started_at != claim_token):
+        # Eksekusi zombie: job sudah di-requeue/diklaim ulang. Kegagalan
+        # eksekusi lama tidak boleh menandai klaim baru gagal, mengantrekan
+        # ulang, atau menulis status OLT unreachable atas namanya.
+        log.warning("job %s gagal sesudah klaim berpindah; kegagalan dibuang: %s",
+                    job_id, exc)
+        return
     if job is None:
         # Baris job hilang (mis. dibersihkan housekeeping di tengah
         # jalan): tidak ada yang bisa ditandai, dan meledak di sini
@@ -404,8 +427,9 @@ async def _fail(db, job_id: int, exc: Exception) -> None:
             and isinstance(exc, CONNECTION_ERRORS)
             and not isinstance(exc, PERMANENT_ERRORS)):
         olt = await db.get(Olt, job.olt_id, populate_existing=True)
-        olt.status = "unreachable"
-        olt.last_error = str(exc)[:500]
+        if olt is not None:
+            olt.status = "unreachable"
+            olt.last_error = str(exc)[:500]
     if job.olt_id and job.job_type == "test_connection":
         # Handler test_connection sudah menulis unreachable + last_error SEBELUM
         # raise, tetapi _fail melakukan rollback dulu — penanda itu hilang dan
@@ -428,7 +452,8 @@ async def _fail(db, job_id: int, exc: Exception) -> None:
         log.exception("job %s (%s) gagal karena galat tak terduga",
                       job_id, job.job_type)
         message = "Kesalahan internal saat menjalankan job"
-    await job_repo.mark_failed(db, job, message, type(exc).__name__[:50])
+    await job_repo.mark_failed(db, job, message, type(exc).__name__[:50],
+                               started_at=claim_token)
 
 async def release_stale() -> None:
     async with SessionLocal() as db:

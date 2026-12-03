@@ -16,7 +16,7 @@ from app.drivers.errors import result_error
 from app.drivers.onu_report import wan_vlan_not_management
 from app.models.job import Job
 from app.models.olt import Olt, OltConfigBackup, PonPort
-from app.models.onu import Onu, OnuSignalHistory
+from app.models.onu import Onu, OnuSignalHistory, OnuStatus
 from app.models.unconfigured_onu import UnconfiguredOnu
 from app.models.vlan import Vlan
 from app.repositories.activity_log_repo import log_activity
@@ -103,6 +103,17 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
     """
     now = datetime.now(UTC)
     samples = await driver.fetch_onu_status()
+    # Status di luar enum onu_status (decoder perangkat yang berubah /
+    # agen rusak) tidak boleh menggagalkan seluruh siklus menit ini di
+    # flush enum: sampelnya dilewati dan dihitung, ONU lain tetap
+    # tersinkron. Status tak dikenal bukan bukti ONU offline, jadi
+    # barisnya juga tidak ikut penandaan absent di bawah.
+    valid_samples = [s for s in samples if s.status in OnuStatus.enums]
+    invalid_status = len(samples) - len(valid_samples)
+    # Posisi sampel berstatus tak dikenal tetap "terlihat perangkat":
+    # perangkat melaporkan ONU-nya, hanya statusnya yang tidak terbaca.
+    reported_keys = {(s.slot, s.port, s.onu_id) for s in samples}
+    samples = valid_samples
     known = await _pon_ports_by_position(db, olt.id)
     missing = {(s.slot, s.port): None for s in samples if (s.slot, s.port) not in known}
     await _upsert_pon_ports(db, olt.id, missing, now)
@@ -137,6 +148,7 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
     if still_online:
         await db.execute(update(Onu).where(Onu.id.in_(still_online)).values(last_seen_at=now))
     absent_marked = 0
+    absent_skipped_mass = 0
     if samples:
         # ONU yang hilang dari sampel perangkat tidak boleh tetap "online" di DB:
         # barisnya TIDAK dihapus, statusnya jadi offline dengan alasan hilang dari
@@ -144,9 +156,22 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
         # ONU yang sudah offline/los mempertahankan status spesifiknya, dan walk
         # kosong (gagal baca sesaat) TIDAK menandai apa pun, supaya satu SNMP
         # gagal tidak mematikan seluruh OLT di UI.
-        seen_keys = {(s.slot, s.port, s.onu_id) for s in samples}
+        # Walk PARSIAL (agen menjawab sebagian PON saja) sama berbahayanya:
+        # semua ONU online di PON yang hilang akan ditandai offline lalu
+        # online lagi semenit kemudian, mengotori riwayat dan menghapus
+        # optiknya. Putus serat massal sungguhan tetap melaporkan baris
+        # status (los/dying_gasp), bukan menghilangkan barisnya, jadi
+        # kandidat absent massal (> max(10, 20% ONU online)) dilewati
+        # siklus ini — pola penjaga yang sama dengan auto-hapus inventaris.
+        seen_keys = reported_keys
+        online_total = sum(1 for o in onus.values() if o.status == "online")
+        candidates = {key for key, o in onus.items()
+                      if key not in seen_keys and o.status == "online"}
+        if len(candidates) > max(10, online_total // 5):
+            absent_skipped_mass = len(candidates)
+            candidates = set()
         for (slot, port, onu_id), onu in sorted(onus.items()):
-            if (slot, port, onu_id) in seen_keys or onu.status != "online":
+            if (slot, port, onu_id) not in candidates:
                 continue
             # Riwayat dulu (menyimpan angka terakhir), baru kosongkan kolom ONU.
             db.add(OnuSignalHistory(
@@ -163,6 +188,8 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
     return {"changed": changed, "unchanged_online": len(still_online),
             "absent_marked_offline": absent_marked,
             "absent_skipped_empty_sample": not samples,
+            "absent_skipped_mass": absent_skipped_mass,
+            "invalid_status_samples": invalid_status,
             "pon_oper_written": pon_oper_written}
 
 async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict:

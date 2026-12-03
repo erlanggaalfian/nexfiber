@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.master_data import clean_name
+
 
 def _cidr(value: str) -> str:
     try:
@@ -13,15 +15,46 @@ def _cidr(value: str) -> str:
         raise ValueError("CIDR tidak valid") from exc
 
 
+def _gateway(value: str | None) -> str | None:
+    """Gateway pool harus alamat IP sah: nilai bebas sebelumnya tersimpan
+    apa adanya lalu diam-diam diabaikan perhitungan next_free_ip, sehingga
+    pool bisa menawarkan alamat gateway-nya sendiri."""
+    if value is None:
+        return value
+    value = value.strip()
+    if not value:
+        return None
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError as exc:
+        raise ValueError("Gateway harus alamat IP yang sah") from exc
+
+
+def _sip_server(value: str) -> str:
+    """Server SIP satu token host/IP: spasi dan karakter kontrol ditolak
+    sejak skema, bukan menunggu pembangun perintah CLI."""
+    value = clean_name(value)
+    if any(c.isspace() for c in value):
+        raise ValueError("Server SIP tidak boleh memuat spasi")
+    return value
+
+
+def _codecs(values: list) -> list:
+    """Codec tanpa duplikat, urutan pilihan operator dipertahankan."""
+    return list(dict.fromkeys(values))
+
+
 class IpPoolIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    cidr: str
+    cidr: str = Field(min_length=1, max_length=64)
     kind: Literal["wan", "management"] = "wan"
     olt_id: int | None = None
     gateway: str | None = Field(None, max_length=45)
     note: str | None = Field(None, max_length=255)
 
+    _v_name = field_validator("name")(clean_name)
     _v_cidr = field_validator("cidr")(_cidr)
+    _v_gateway = field_validator("gateway")(_gateway)
 
 
 class IpPoolOut(IpPoolIn):
@@ -34,11 +67,12 @@ class IpPoolOut(IpPoolIn):
 
 class RemoteAclIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    cidr: str
+    cidr: str = Field(min_length=1, max_length=64)
     purpose: Literal["wan", "management"] = "wan"
     olt_id: int | None = None
     note: str | None = Field(None, max_length=255)
 
+    _v_name = field_validator("name")(clean_name)
     _v_cidr = field_validator("cidr")(_cidr)
 
 
@@ -50,10 +84,14 @@ class VoipProfileIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     sip_server: str = Field(min_length=1, max_length=255)
     sip_port: int = Field(5060, ge=1, le=65535)
-    codecs: list[Literal["G.711", "G.729", "G.722"]] = []
+    codecs: list[Literal["G.711", "G.729", "G.722"]] = Field([], max_length=3)
     olt_id: int | None = None
     is_default: bool = False
     note: str | None = Field(None, max_length=255)
+
+    _v_name = field_validator("name")(clean_name)
+    _v_sip = field_validator("sip_server")(_sip_server)
+    _v_codecs = field_validator("codecs")(_codecs)
 
 
 class VoipProfileOut(VoipProfileIn):

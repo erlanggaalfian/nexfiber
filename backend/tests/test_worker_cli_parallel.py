@@ -44,6 +44,19 @@ class _FakeDb:
     async def flush(self):
         return None
 
+    async def execute(self, stmt, *_a, **_kw):
+        """UPDATE bersyarat job_repo: terapkan nilai ke job palsu bila
+        klaimnya masih aktif (status running), rowcount 0 bila tidak —
+        meniru syarat fencing (id, status, started_at) di SQL nyata."""
+        if getattr(stmt, "is_update", False):
+            if self._job.status != "running":
+                return SimpleNamespace(rowcount=0)
+            for column, value in stmt._values.items():
+                setattr(self._job, column.key,
+                        getattr(value, "value", value))
+            return SimpleNamespace(rowcount=1)
+        return SimpleNamespace(rowcount=0)
+
 
 def _job(job_type="sync_unconfigured", attempts=1):
     return SimpleNamespace(
@@ -288,8 +301,17 @@ async def test_mark_success_clears_previous_error():
     job.locked_at = datetime.now(UTC)
     job.locked_by = "worker"
 
+    class _Result:
+        rowcount = 1
+
     class _Db:
+        async def execute(self, _stmt):
+            return _Result()
+
         async def commit(self):
+            pass
+
+        async def rollback(self):
             pass
 
     await job_repo.mark_success(_Db(), job, {"ok": True})

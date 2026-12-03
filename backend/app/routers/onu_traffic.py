@@ -55,8 +55,9 @@ async def onu_live(
 ) -> OnuLiveSample:
     """Sampel popup LIVE: Rx ONU, Rx OLT, dan laju trafik satu ONU dari SNMP.
 
-    Dipolling popup tiap 2 detik; backend menegakkan jeda minimal 2 detik
-    per ONU (429 bila lebih cepat). Laju null pada sampel pertama.
+    Dipolling popup tiap 2 detik; backend mengoalesensi bacaan per ONU
+    dalam jendela 2 detik (satu set walk SNMP melayani semua peminta,
+    `sampled_at` menunjukkan umur sampel). Laju null pada sampel pertama.
     """
     response.headers["Cache-Control"] = "no-store"
     return await onu_traffic_service.read_live(db, serial, user)

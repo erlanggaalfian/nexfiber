@@ -10,18 +10,23 @@ Aturan yang dipaku di sini:
 - **Tidak ada angka palsu.** Kalau OLT tidak membalas atau baris ONU tidak ada di tabel
   performance, endpoint gagal (502/404) — JANGAN pernah mengirim 0 yang akan digambar
   frontend sebagai trafik nol padahal faktanya tidak diketahui.
-- **Rate limit 1 pembacaan per ONU per 3 detik**, ditegakkan di backend (bukan hanya UI),
-  supaya tab LIVE yang ditinggal terbuka / banyak operator tidak membanjiri SNMP OLT.
+- **Beban SNMP per ONU dibatasi koalesensi, bukan 429.** Satu set walk per ONU per
+  jendela segar (3 detik trafik, 2 detik LIVE): permintaan bersamaan dan permintaan
+  di dalam jendela itu menerima sampel yang sama (`sampled_at`-nya jujur menunjukkan
+  umur sampel), jadi banyak operator/tab tidak menggandakan walk ke OLT dan polling
+  2 detik frontend tidak lagi berkedip 429 di batas jendela. Kegagalan walk tidak
+  mengisi cache: percobaan berikutnya langsung mencoba lagi.
 - **Scope OLT** (`rbac.scope_olt_ids`): ONU di luar scope = 404, sama seperti endpoint ONU lain.
 """
 
+import asyncio
 import time
 from datetime import UTC, datetime
 from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import AppError, DriverError, NotFoundError
+from app.core.exceptions import DriverError, NotFoundError
 from app.core.rbac import scope_olt_ids
 from app.core.security import decrypt_secret
 from app.drivers.transport.snmp import SnmpTransport
@@ -36,14 +41,9 @@ OID_OLT_RX_OCTETS = "1.3.6.1.4.1.3902.1082.500.4.2.2.2.1.1"   # OLT terima <- ON
 OID_OLT_TX_OCTETS = "1.3.6.1.4.1.3902.1082.500.4.2.2.2.1.44"  # OLT kirim -> ONU = DOWNLOAD
 
 MIN_INTERVAL_S = 3.0
-_MAX_TRACKED = 5000  # batas memori penegak rate limit (proses tunggal, PRD 1 worker/1 API)
-_last_read: dict[int, float] = {}
-
-
-class RateLimitedError(AppError):
-    """Satu ONU dibaca lebih cepat dari MIN_INTERVAL_S. 429, bukan data basi palsu."""
-
-    status_code = 429
+_MAX_TRACKED = 5000  # batas memori cache koalesensi (proses tunggal, PRD 1 worker/1 API)
+_sample_cache: dict[int, tuple[float, OnuTrafficSample]] = {}
+_sample_locks: dict[int, asyncio.Lock] = {}
 
 
 def encode_perf_ifindex(slot: int, port: int, rack: int = 1, shelf: int = 1) -> int:
@@ -58,23 +58,39 @@ def encode_perf_ifindex(slot: int, port: int, rack: int = 1, shelf: int = 1) -> 
     return (1 << 28) | (rack << 24) | (shelf << 16) | (slot << 8) | port
 
 
-def _wait_text(wait_s: float) -> str:
-    """Sisa tunggu batas laju untuk pesan operator: desimal koma Indonesia,
-    tidak pernah "0.0" (tunggu sekecil apa pun tetap di atas nol)."""
-    return f"{max(wait_s, 0.1):.1f}".replace(".", ",")
+def _onu_lock(locks: dict[int, asyncio.Lock], onu_id: int) -> asyncio.Lock:
+    """Kunci per ONU untuk koalesensi; dict dibatasi seperti cache-nya.
+
+    Kunci yang sedang dipegang tidak pernah dibuang: membuangnya selagi
+    permintaan lain menunggu di kunci yang sama akan membuat permintaan
+    ketiga membuat kunci baru dan berjalan bersamaan (koalesensi bocor)."""
+    lock = locks.get(onu_id)
+    if lock is None:
+        if len(locks) >= _MAX_TRACKED:
+            for stale_id in [k for k, v in locks.items() if not v.locked()][:64]:
+                del locks[stale_id]
+        lock = locks[onu_id] = asyncio.Lock()
+    return lock
 
 
-def _check_rate_limit(onu_id: int, now: float | None = None) -> None:
-    now = time.monotonic() if now is None else now
-    previous = _last_read.get(onu_id)
-    if previous is not None and now - previous < MIN_INTERVAL_S:
-        wait = round(MIN_INTERVAL_S - (now - previous), 1)
-        raise RateLimitedError(f"Terlalu cepat; coba lagi dalam {_wait_text(wait)} detik")
-    if len(_last_read) >= _MAX_TRACKED and onu_id not in _last_read:
+def _fresh(cache: dict, onu_id: int, interval: float,
+           now: float | None = None):
+    """Sampel cache yang masih di dalam jendela segar, atau None."""
+    entry = cache.get(onu_id)
+    if entry is None:
+        return None
+    ts, sample = entry
+    if (time.monotonic() if now is None else now) - ts < interval:
+        return sample
+    return None
+
+
+def _store(cache: dict, onu_id: int, sample, now: float | None = None) -> None:
+    if len(cache) >= _MAX_TRACKED and onu_id not in cache:
         # Buang entri tertua supaya dict tidak tumbuh tanpa batas.
-        oldest = min(_last_read.items(), key=lambda kv: kv[1])[0]
-        del _last_read[oldest]
-    _last_read[onu_id] = now
+        oldest = min(cache.items(), key=lambda kv: kv[1][0])[0]
+        del cache[oldest]
+    cache[onu_id] = (time.monotonic() if now is None else now, sample)
 
 
 def counter_bits(value: object) -> Literal[32, 64]:
@@ -84,6 +100,22 @@ def counter_bits(value: object) -> Literal[32, 64]:
     64-bit yang baru di-reset juga kecil.
     """
     return 64 if "64" in type(value).__name__ else 32
+
+
+def _counter_value(oid: str, value: object) -> tuple[int, Literal[32, 64]]:
+    """Counter octet yang sah: bilangan bulat 0..2^bits-1.
+
+    Agen rusak bisa membalas Integer negatif atau nilai melebihi lebar
+    counter-nya; mengirimnya apa adanya membuat frontend menghitung
+    laju karangan dari delta modulo. Nilai mustahil = galat jujur."""
+    try:
+        number = int(str(value))
+    except (TypeError, ValueError) as exc:
+        raise DriverError(f"Counter {oid} tidak berupa angka") from exc
+    bits = counter_bits(value)
+    if number < 0 or number >= (1 << bits):
+        raise DriverError(f"Counter {oid} di luar rentang Counter{bits}: {number}")
+    return number, bits
 
 
 async def _walk_octets(snmp: SnmpTransport, base_oid: str, ifindex: int,
@@ -96,53 +128,64 @@ async def _walk_octets(snmp: SnmpTransport, base_oid: str, ifindex: int,
     """
     prefix = f"{base_oid}.{ifindex}"
     for oid, value in await snmp.bulkwalk(prefix):
+        # Transport sudah menyaring subtree, tetapi suffix hanya boleh
+        # dipotong dari OID yang benar-benar di bawah prefix pada batas
+        # komponen: OID tabel sebelah yang lolos akan terbaca sebagai
+        # posisi karangan.
+        if not oid.startswith(prefix + "."):
+            continue
         suffix = oid[len(prefix) + 1:].split(".")
         if suffix and suffix[0].isdigit() and int(suffix[0]) == onu_index:
-            try:
-                return int(str(value)), counter_bits(value)
-            except (TypeError, ValueError) as exc:
-                raise DriverError(f"Counter {oid} tidak berupa angka") from exc
+            return _counter_value(oid, value)
     raise DriverError(
         f"OLT tidak melaporkan counter trafik untuk ONU index {onu_index} di {base_oid}"
     )
 
 
-async def read_sample(db: AsyncSession, serial: str, user: User) -> OnuTrafficSample:
+async def _resolve(db: AsyncSession, serial: str, user: User):
+    """(onu, slot, port, olt) dalam scope, atau 404. Resolusi mendahului
+    cache supaya ONU yang baru terhapus/keluar scope tidak dilayani dari
+    cache dan kegagalan resolusi tidak mengonsumsi jendela koalesensi."""
     row = await onu_repo.get_row_by_serial(db, serial, scope_olt_ids(user))
     if row is None:
         raise NotFoundError(f"ONU {serial} not found")
     onu, _olt_name, slot, port = row[0], row[1], row[2], row[3]
     if onu.onu_index is None:
         raise NotFoundError(f"ONU {serial} belum punya index di PON, tidak bisa dibaca")
-
-    _check_rate_limit(onu.id)
-
     olt = await _get_olt(db, onu.olt_id)
-    snmp = SnmpTransport(str(olt.host), decrypt_secret(olt.snmp_community_enc), olt.snmp_port)
-    ifindex = encode_perf_ifindex(slot, port)
+    return onu, slot, port, olt
 
-    try:
-        upload, up_bits = await _walk_octets(snmp, OID_OLT_RX_OCTETS, ifindex, onu.onu_index)
-        download, down_bits = await _walk_octets(snmp, OID_OLT_TX_OCTETS, ifindex, onu.onu_index)
-    except Exception:
-        # Kegagalan SNMP tidak boleh menghabiskan slot rate limit: kalau tidak,
-        # percobaan ulang dalam 3 detik dijawab 429 padahal penyebab aslinya bukan
-        # rate limit. Entri yang dihapus di sini pasti dari panggilan ini (cek di
-        # atas sudah memastikan entri lama, bila ada, sudah lebih tua dari interval).
-        _last_read.pop(onu.id, None)
-        raise
 
-    return OnuTrafficSample(
-        serial_number=onu.serial_number,
-        sampled_at=datetime.now(UTC),
-        in_octets=str(download),   # masuk ke ONU = download pelanggan
-        out_octets=str(upload),    # keluar dari ONU = upload pelanggan
-        # counter_bits dipertahankan untuk klien lama (wrap terjadi pada
-        # counter tersempit); per arah kini juga dikirim apa adanya.
-        counter_bits=min(up_bits, down_bits),
-        in_counter_bits=down_bits,  # masuk ke ONU = download
-        out_counter_bits=up_bits,  # keluar dari ONU = upload
-    )
+async def read_sample(db: AsyncSession, serial: str, user: User) -> OnuTrafficSample:
+    onu, slot, port, olt = await _resolve(db, serial, user)
+    cached = _fresh(_sample_cache, onu.id, MIN_INTERVAL_S)
+    if cached is not None:
+        return cached
+    async with _onu_lock(_sample_locks, onu.id):
+        cached = _fresh(_sample_cache, onu.id, MIN_INTERVAL_S)
+        if cached is not None:
+            return cached
+        snmp = SnmpTransport(str(olt.host), decrypt_secret(olt.snmp_community_enc), olt.snmp_port)
+        ifindex = encode_perf_ifindex(slot, port)
+        # Dua walk sejajar: engine SNMP dibuat per walk, jadi aman dan
+        # latensinya separuh; jumlah paket ke OLT sama.
+        (upload, up_bits), (download, down_bits) = await asyncio.gather(
+            _walk_octets(snmp, OID_OLT_RX_OCTETS, ifindex, onu.onu_index),
+            _walk_octets(snmp, OID_OLT_TX_OCTETS, ifindex, onu.onu_index),
+        )
+        sample = OnuTrafficSample(
+            serial_number=onu.serial_number,
+            sampled_at=datetime.now(UTC),
+            in_octets=str(download),   # masuk ke ONU = download pelanggan
+            out_octets=str(upload),    # keluar dari ONU = upload pelanggan
+            # counter_bits dipertahankan untuk klien lama (wrap terjadi pada
+            # counter tersempit); per arah kini juga dikirim apa adanya.
+            counter_bits=min(up_bits, down_bits),
+            in_counter_bits=down_bits,  # masuk ke ONU = download
+            out_counter_bits=up_bits,  # keluar dari ONU = upload
+        )
+        _store(_sample_cache, onu.id, sample)
+        return sample
 
 
 async def _get_olt(db: AsyncSession, olt_id: int):
@@ -156,24 +199,12 @@ async def _get_olt(db: AsyncSession, olt_id: int):
 
 # --- LIVE gabungan optik + trafik (popup LIVE prototipe 2026-12-02) ---
 # Satu sesi SNMP membaca empat nilai satu ONU: Rx ONU, Rx OLT, counter
-# download, counter upload. Rate limit 2 detik per ONU (popup memolling
-# tiap 2 detik); laju dihitung dari sampel LIVE sebelumnya di memori proses.
+# download, counter upload. Koalesensi 2 detik per ONU (popup memolling
+# tiap 2 detik); laju dihitung dari sampel LIVE segar sebelumnya di memori proses.
 LIVE_MIN_INTERVAL_S = 2.0
-_live_last_read: dict[int, float] = {}
+_live_cache: dict[int, tuple[float, OnuLiveSample]] = {}
+_live_locks: dict[int, asyncio.Lock] = {}
 _live_prev: dict[int, tuple[float, int, int, int, int]] = {}
-
-
-def _check_live_rate_limit(onu_id: int, now: float | None = None) -> None:
-    now = time.monotonic() if now is None else now
-    previous = _live_last_read.get(onu_id)
-    if previous is not None and now - previous < LIVE_MIN_INTERVAL_S:
-        wait = round(LIVE_MIN_INTERVAL_S - (now - previous), 1)
-        raise RateLimitedError(f"Terlalu cepat; coba lagi dalam {_wait_text(wait)} detik")
-    if len(_live_last_read) >= _MAX_TRACKED and onu_id not in _live_last_read:
-        oldest = min(_live_last_read.items(), key=lambda kv: kv[1])[0]
-        del _live_last_read[oldest]
-        _live_prev.pop(oldest, None)
-    _live_last_read[onu_id] = now
 
 
 def _bps(prev: int, cur: int, bits: int, dt: float) -> int | None:
@@ -191,6 +222,8 @@ async def _walk_optical(snmp: SnmpTransport, base_oid: str, ifindex: int,
     """Baca satu nilai optik per-PON; None bila baris ONU tidak dilaporkan."""
     prefix = f"{base_oid}.{ifindex}"
     for oid, value in await snmp.bulkwalk(prefix):
+        if not oid.startswith(prefix + "."):
+            continue
         suffix = oid[len(prefix) + 1:].split(".")
         if suffix and suffix[0].isdigit() and int(suffix[0]) == onu_index:
             return decode(value)
@@ -198,46 +231,45 @@ async def _walk_optical(snmp: SnmpTransport, base_oid: str, ifindex: int,
 
 
 async def read_live(db: AsyncSession, serial: str, user: User) -> OnuLiveSample:
-    row = await onu_repo.get_row_by_serial(db, serial, scope_olt_ids(user))
-    if row is None:
-        raise NotFoundError(f"ONU {serial} not found")
-    onu, _olt_name, slot, port = row[0], row[1], row[2], row[3]
-    if onu.onu_index is None:
-        raise NotFoundError(f"ONU {serial} belum punya index di PON, tidak bisa dibaca")
+    onu, slot, port, olt = await _resolve(db, serial, user)
+    cached = _fresh(_live_cache, onu.id, LIVE_MIN_INTERVAL_S)
+    if cached is not None:
+        return cached
+    async with _onu_lock(_live_locks, onu.id):
+        cached = _fresh(_live_cache, onu.id, LIVE_MIN_INTERVAL_S)
+        if cached is not None:
+            return cached
+        snmp = SnmpTransport(str(olt.host), decrypt_secret(olt.snmp_community_enc), olt.snmp_port)
+        ifindex = encode_perf_ifindex(slot, port)
+        now = time.monotonic()
+        rx, olt_rx, (upload, up_bits), (download, down_bits) = await asyncio.gather(
+            _walk_optical(snmp, OID_ONU_RX_POWER, ifindex, onu.onu_index, _decode_onu_rx_dbm),
+            _walk_optical(snmp, OID_OLT_RX_POWER, ifindex, onu.onu_index, _decode_olt_rx_dbm),
+            _walk_octets(snmp, OID_OLT_RX_OCTETS, ifindex, onu.onu_index),
+            _walk_octets(snmp, OID_OLT_TX_OCTETS, ifindex, onu.onu_index),
+        )
 
-    _check_live_rate_limit(onu.id)
-    olt = await _get_olt(db, onu.olt_id)
-    snmp = SnmpTransport(str(olt.host), decrypt_secret(olt.snmp_community_enc), olt.snmp_port)
-    ifindex = encode_perf_ifindex(slot, port)
-    now = time.monotonic()
-    try:
-        rx = await _walk_optical(snmp, OID_ONU_RX_POWER, ifindex, onu.onu_index, _decode_onu_rx_dbm)
-        olt_rx = await _walk_optical(snmp, OID_OLT_RX_POWER, ifindex, onu.onu_index, _decode_olt_rx_dbm)
-        upload, up_bits = await _walk_octets(snmp, OID_OLT_RX_OCTETS, ifindex, onu.onu_index)
-        download, down_bits = await _walk_octets(snmp, OID_OLT_TX_OCTETS, ifindex, onu.onu_index)
-    except Exception:
-        _live_last_read.pop(onu.id, None)
-        raise
+        download_bps = upload_bps = None
+        prev = _live_prev.get(onu.id)
+        if prev is not None:
+            p_now, p_down, p_up, p_down_bits, p_up_bits = prev
+            if p_down_bits == down_bits:
+                download_bps = _bps(p_down, download, down_bits, now - p_now)
+            if p_up_bits == up_bits:
+                upload_bps = _bps(p_up, upload, up_bits, now - p_now)
+        _live_prev[onu.id] = (now, download, upload, down_bits, up_bits)
 
-    download_bps = upload_bps = None
-    prev = _live_prev.get(onu.id)
-    if prev is not None:
-        p_now, p_down, p_up, p_down_bits, p_up_bits = prev
-        if p_down_bits == down_bits:
-            download_bps = _bps(p_down, download, down_bits, now - p_now)
-        if p_up_bits == up_bits:
-            upload_bps = _bps(p_up, upload, up_bits, now - p_now)
-    _live_prev[onu.id] = (now, download, upload, down_bits, up_bits)
-
-    return OnuLiveSample(
-        serial_number=onu.serial_number,
-        sampled_at=datetime.now(UTC),
-        rx_power_dbm=rx,
-        olt_rx_power_dbm=olt_rx,
-        in_octets=str(download),
-        out_octets=str(upload),
-        in_counter_bits=down_bits,
-        out_counter_bits=up_bits,
-        download_bps=download_bps,
-        upload_bps=upload_bps,
-    )
+        sample = OnuLiveSample(
+            serial_number=onu.serial_number,
+            sampled_at=datetime.now(UTC),
+            rx_power_dbm=rx,
+            olt_rx_power_dbm=olt_rx,
+            in_octets=str(download),
+            out_octets=str(upload),
+            in_counter_bits=down_bits,
+            out_counter_bits=up_bits,
+            download_bps=download_bps,
+            upload_bps=upload_bps,
+        )
+        _store(_live_cache, onu.id, sample, now=now)
+        return sample

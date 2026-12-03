@@ -5,6 +5,7 @@ a DB-table queue over Celery+Redis.
 """
 
 import asyncio
+import threading
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
@@ -16,7 +17,7 @@ from app.core.db import SessionLocal
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationAppError
 from app.core.rbac import MANAGERS, Scope, scope_olt_ids, scoped
 from app.core.security import decode_sse_token, password_token_claim
-from app.models.job import Job
+from app.models.job import Job, JobType
 from app.models.user import User
 from app.repositories import job_repo
 from app.schemas.job import JobOut
@@ -93,6 +94,19 @@ async def enqueue(
     (uq_jobs_active_per_onu) melakukan hal sama untuk job per ONU, jadi dua proses yang
     menekan tombol sama bersamaan tetap menghasilkan tepat satu job.
     """
+    # Validasi di pintu masuk: job_type di luar enum Postgres sebelumnya
+    # lolos sampai flush lalu meledak DataError 500 (bukan IntegrityError,
+    # jadi tidak tertangkap pembungkus konflik di bawah), dan tipe sah
+    # tanpa handler baru gagal KeyError di worker sesudah operator mengira
+    # job-nya antre. Tolak sejak enqueue dengan 422 yang jelas. Batas
+    # priority mengikuti SmallInteger kolomnya; max_attempts dibatasi
+    # supaya retry tidak bisa disetel tak berujung oleh pemanggil.
+    if job_type not in JobType.enums:
+        raise ValidationAppError(f"Tipe job tidak dikenal: {job_type}")
+    if not 0 <= priority <= 32767:
+        raise ValidationAppError(f"Prioritas job di luar rentang: {priority}")
+    if not 1 <= max_attempts <= 10:
+        raise ValidationAppError(f"max_attempts job di luar rentang: {max_attempts}")
     if job_type in OLT_LEVEL_SINGLE_ACTIVE and olt_id is not None:
         # Cek eksplisit sebelum INSERT: index partial hanya menutupi sync_* dan
         # job per ONU, sedangkan tipe-tipe ini sebelumnya bisa menumpuk tanpa batas.
@@ -208,6 +222,25 @@ async def cancel_job(db: AsyncSession, job_id: int, scope: Scope,
 
 
 STREAM_INTERVAL_S = 1.0
+
+# Penanda berhenti proses untuk stream SSE. Uvicorn menunggu koneksi aktif
+# selesai sebelum shutdown tuntas; stream SSE tidak pernah selesai sendiri,
+# jadi tanpa penanda ini `systemctl stop` menggantung di "Waiting for
+# connections to close" sampai systemd membunuh proses (insiden deploy
+# 2026-12-03 16:35 WIB, downtime ±2 menit 20 detik). Penanda disetel
+# handler sinyal berantai di main.py (lifespan startup) tepat saat SIGTERM/
+# SIGINT tiba — BUKAN di lifespan shutdown, yang baru jalan sesudah koneksi
+# terkuras. Stream memeriksa penanda tiap tick (≤1 detik) lalu menutup
+# dirinya; klien EventSource menyambung ulang dengan token baru seperti
+# dirancang. threading.Event: bebas ikatan event loop dan aman disetel
+# dari handler sinyal.
+
+_shutdown_requested = threading.Event()
+
+
+def request_shutdown() -> None:
+    """Tandai proses akan berhenti: stream SSE menutup pada tick berikut."""
+    _shutdown_requested.set()
 # updated_at = now() = transaction START, so a row can commit with a timestamp already behind
 # the cursor. Re-read this window each tick and dedupe. Matches the worker's STALE_AFTER:
 # a job running longer than that is requeued anyway.
@@ -295,6 +328,10 @@ async def stream_job_events(scope: Scope, viewer: User | None = None,
     sent: dict[tuple[int, datetime], datetime] = {}
     ticks = 0
     while True:
+        if _shutdown_requested.is_set():
+            # Proses berhenti: tutup stream supaya uvicorn bisa menguras
+            # koneksi dan shutdown selesai tanpa menunggu timeout systemd.
+            return
         ticks += 1
         if viewer is not None and ticks % 60 == 1 and ticks > 1:
             if token:

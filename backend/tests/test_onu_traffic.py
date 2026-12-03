@@ -6,7 +6,7 @@ Yang dipaku di sini:
 - octet dikirim sebagai string desimal, termasuk nilai > 2**53 (BigInt frontend);
 - counter_bits ikut tipe SNMP nyata (Counter32 vs Counter64);
 - error OLT TIDAK pernah jadi angka 0;
-- rate limit 1 per ONU per 3 detik ditegakkan di backend;
+- koalesensi 1 set walk per ONU per jendela segar ditegakkan di backend;
 - ONU di luar scope -> 404 (lewat scope_olt_ids), bukan kebocoran data Admin lain.
 """
 
@@ -19,7 +19,6 @@ from app.drivers.zte_c320 import decode_optical_ifindex
 from app.models.user import User
 from app.schemas.onu_traffic import OnuTrafficSample
 from app.services import onu_traffic_service as svc
-from app.services.onu_traffic_service import RateLimitedError
 
 RX = svc.OID_OLT_RX_OCTETS   # OLT terima dari ONU = upload pelanggan
 TX = svc.OID_OLT_TX_OCTETS   # OLT kirim ke ONU   = download pelanggan
@@ -114,7 +113,11 @@ def _patch(monkeypatch, *, row, rows=None, olt=_FakeOlt()):
     monkeypatch.setattr(
         "app.drivers.transport.snmp.SnmpTransport.bulkwalk", _fake_walk(rows or {})
     )
-    svc._last_read.clear()
+    svc._sample_cache.clear()
+    svc._sample_locks.clear()
+    svc._live_cache.clear()
+    svc._live_locks.clear()
+    svc._live_prev.clear()
     return _FakeDb(olt)
 
 
@@ -215,38 +218,55 @@ async def test_service_uses_scope_olt_ids(monkeypatch):
     assert seen == {"serial": "TEST0001", "scope": "SCOPE-SENTINEL"}
 
 
-# --- rate limit: 1 pembacaan per ONU per 3 detik, ditegakkan backend ---
+# --- koalesensi: 1 set walk per ONU per jendela segar, ditegakkan backend ---
 
-def test_rate_limit_rejects_second_read_within_window():
-    svc._last_read.clear()
-    svc._check_rate_limit(1, now=100.0)
-    with pytest.raises(RateLimitedError) as exc:
-        svc._check_rate_limit(1, now=100.0 + svc.MIN_INTERVAL_S - 0.1)
-    assert exc.value.status_code == 429
-    # Pesan operator memakai desimal koma dan tidak pernah "0.0 detik".
-    assert "0,1 detik" in exc.value.message
-
-
-def test_rate_limit_allows_after_window_and_is_per_onu():
-    svc._last_read.clear()
-    svc._check_rate_limit(1, now=100.0)
-    svc._check_rate_limit(2, now=100.0)  # ONU lain tidak terkena
-    svc._check_rate_limit(1, now=100.0 + svc.MIN_INTERVAL_S)  # tepat di batas: boleh
+def test_coalescing_window_and_per_onu():
+    svc._sample_cache.clear()
+    sample = OnuTrafficSample(serial_number="TEST0001", sampled_at="2026-12-03T00:00:00Z",
+                              in_octets="1", out_octets="2", counter_bits=64,
+                              in_counter_bits=64, out_counter_bits=64)
+    svc._store(svc._sample_cache, 1, sample, now=100.0)
+    assert svc._fresh(svc._sample_cache, 1, svc.MIN_INTERVAL_S, now=100.0 + svc.MIN_INTERVAL_S - 0.1) is sample
+    assert svc._fresh(svc._sample_cache, 2, svc.MIN_INTERVAL_S, now=100.0) is None  # ONU lain tidak terkena
+    assert svc._fresh(svc._sample_cache, 1, svc.MIN_INTERVAL_S, now=100.0 + svc.MIN_INTERVAL_S) is None  # tepat di batas: walk baru
     assert svc.MIN_INTERVAL_S == 3.0
 
 
-def test_rate_limit_table_is_bounded():
-    svc._last_read.clear()
+def test_coalescing_cache_is_bounded():
+    svc._sample_cache.clear()
+    sample = OnuTrafficSample(serial_number="TEST0001", sampled_at="2026-12-03T00:00:00Z",
+                              in_octets="1", out_octets="2", counter_bits=64,
+                              in_counter_bits=64, out_counter_bits=64)
     for i in range(svc._MAX_TRACKED + 50):
-        svc._check_rate_limit(i, now=float(i))
-    assert len(svc._last_read) <= svc._MAX_TRACKED
-    svc._last_read.clear()
+        svc._store(svc._sample_cache, i, sample, now=float(i))
+    assert len(svc._sample_cache) <= svc._MAX_TRACKED
+    svc._sample_cache.clear()
 
 
-async def test_second_read_within_window_rejected_end_to_end(monkeypatch):
-    db = _patch(monkeypatch, row=_row(), rows=_rows(up=Counter64(1), down=Counter64(2)))
-    await svc.read_sample(db, "TEST0001", user=_test_user())
-    with pytest.raises(RateLimitedError):
+async def test_second_read_within_window_reuses_sample_without_new_walk(monkeypatch):
+    walks = {"n": 0}
+    rows = _rows(up=Counter64(1), down=Counter64(2))
+
+    async def counting_walk(self, base_oid: str):
+        walks["n"] += 1
+        return rows.get(base_oid, [])
+
+    db = _patch(monkeypatch, row=_row(), rows=rows)
+    monkeypatch.setattr("app.drivers.transport.snmp.SnmpTransport.bulkwalk", counting_walk)
+    first = await svc.read_sample(db, "TEST0001", user=_test_user())
+    second = await svc.read_sample(db, "TEST0001", user=_test_user())
+    # Operator kedua di jendela yang sama menerima sampel yang sama
+    # (sampled_at jujur), bukan 429 dan bukan walk kedua ke OLT.
+    assert second is first
+    assert walks["n"] == 2  # satu set walk (rx+tx), bukan dua set
+
+
+async def test_negative_or_oversized_counter_is_honest_error(monkeypatch):
+    db = _patch(monkeypatch, row=_row(), rows=_rows(up=Counter64(-5), down=Counter64(2)))
+    with pytest.raises(DriverError):
+        await svc.read_sample(db, "TEST0001", user=_test_user())
+    db = _patch(monkeypatch, row=_row(), rows=_rows(up=Counter32(2 ** 32), down=Counter64(2)))
+    with pytest.raises(DriverError):
         await svc.read_sample(db, "TEST0001", user=_test_user())
 
 
@@ -282,7 +302,6 @@ def _live_rows(up, down, onu_rx_raw=5000, olt_rx_raw=-23768):
 
 async def test_read_live_returns_optical_and_counters(monkeypatch):
     db = _patch(monkeypatch, row=_row(), rows=_live_rows(Counter64(2_000), Counter64(8_000_000)))
-    svc._live_last_read.clear(); svc._live_prev.clear()
     sample = await svc.read_live(db, "TEST0001", user=_test_user())
     assert sample.rx_power_dbm == -20.0        # raw 5000 -> 5000*0.002-30
     assert sample.olt_rx_power_dbm == -23.77   # raw -23768 -> dBm*1000
@@ -294,29 +313,26 @@ async def test_read_live_returns_optical_and_counters(monkeypatch):
 
 async def test_read_live_computes_bps_from_previous(monkeypatch):
     db = _patch(monkeypatch, row=_row(), rows=_live_rows(Counter64(2_000), Counter64(8_000_000)))
-    svc._live_last_read.clear(); svc._live_prev.clear()
     await svc.read_live(db, "TEST0001", user=_test_user())
     # Sampel kedua 2 detik kemudian: download +250_000 octet, upload +125_000.
-    svc._live_prev[42] = (svc._live_prev[42][0] - 2.0, 8_000_000, 2_000, 64, 64)
-    svc._live_last_read[42] -= 2.0
+    prev_ts = svc._live_prev[42][0] - 2.0
     db2 = _patch(monkeypatch, row=_row(), rows=_live_rows(Counter64(127_000), Counter64(8_250_000)))
+    svc._live_prev[42] = (prev_ts, 8_000_000, 2_000, 64, 64)
     sample = await svc.read_live(db2, "TEST0001", user=_test_user())
     assert sample.download_bps is not None and 990_000 < sample.download_bps <= 1_000_000
     assert sample.upload_bps is not None and 495_000 < sample.upload_bps <= 500_000
 
 
-async def test_read_live_rate_limited(monkeypatch):
+async def test_read_live_second_poll_within_window_reuses_sample(monkeypatch):
     db = _patch(monkeypatch, row=_row(), rows=_live_rows(Counter64(1), Counter64(2)))
-    svc._live_last_read.clear(); svc._live_prev.clear()
-    await svc.read_live(db, "TEST0001", user=_test_user())
-    with pytest.raises(RateLimitedError):
-        await svc.read_live(db, "TEST0001", user=_test_user())
+    first = await svc.read_live(db, "TEST0001", user=_test_user())
+    second = await svc.read_live(db, "TEST0001", user=_test_user())
+    assert second is first  # koalesensi, bukan 429 di batas polling 2 detik
 
 
 async def test_read_live_dead_onu_rx_is_none_not_zero(monkeypatch):
     db = _patch(monkeypatch, row=_row(),
                 rows=_live_rows(Counter64(1), Counter64(2), onu_rx_raw=65535, olt_rx_raw=-80000))
-    svc._live_last_read.clear(); svc._live_prev.clear()
     sample = await svc.read_live(db, "TEST0001", user=_test_user())
     assert sample.rx_power_dbm is None
     assert sample.olt_rx_power_dbm is None

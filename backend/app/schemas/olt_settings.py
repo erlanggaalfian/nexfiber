@@ -5,7 +5,11 @@ keberadaan (has_*) dan nilai tersamar untuk nama pengguna CLI. Field
 rahasia pada permintaan bersifat tulis-saja dan disimpan terenkripsi.
 """
 
-from pydantic import BaseModel, Field
+from ipaddress import ip_address
+
+from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.master_data import clean_name
 
 
 class OltSettingsOut(BaseModel):
@@ -36,28 +40,62 @@ class OltSettingsOut(BaseModel):
     snmp_traps_enabled: bool
 
 
+def _ntp_servers(values):
+    """Daftar server NTP: maks 8 token host/IP tanpa spasi/kontrol.
+
+    Daftar tanpa batas sebelumnya bisa menyimpan ribuan string bebas
+    yang kelak masuk perintah perangkat apa adanya."""
+    if values is None:
+        return values
+    cleaned = []
+    for value in values:
+        token = clean_name(value)
+        if any(c.isspace() for c in token):
+            raise ValueError("Server NTP tidak boleh memuat spasi")
+        if token not in cleaned:
+            cleaned.append(token)
+    return cleaned
+
+
+def _host_ip(value):
+    """Host OLT harus alamat IP sah, sama seperti OltCreate: string bebas
+    tersimpan lalu menggagalkan setiap job koneksi dengan galat transport."""
+    if value is None:
+        return value
+    try:
+        return str(ip_address(value.strip()))
+    except ValueError as exc:
+        raise ValueError("Host harus alamat IP yang sah") from exc
+
+
 class OltSettingsUpdate(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=100)
     host: str | None = Field(None, max_length=45)
     cli_protocol: str | None = Field(None, pattern="^(ssh|telnet)$")
     cli_port: int | None = Field(None, ge=1, le=65535)
     cli_username: str | None = Field(None, min_length=1, max_length=100)
-    cli_password: str | None = Field(None, min_length=1)
-    cli_enable_password: str | None = None
-    snmp_version: str | None = Field(None, max_length=10)
+    cli_password: str | None = Field(None, min_length=1, max_length=1024)
+    cli_enable_password: str | None = Field(None, max_length=1024)
+    # Transport memperlakukan selain "2c" sebagai v1: versi bebas ("3",
+    # "2C") akan diam-diam menurunkan protokol, jadi hanya dua nilai sah.
+    snmp_version: str | None = Field(None, pattern="^(1|2c)$")
     snmp_port: int | None = Field(None, ge=1, le=65535)
-    snmp_community: str | None = Field(None, min_length=1)
-    snmp_community_rw: str | None = None
+    snmp_community: str | None = Field(None, min_length=1, max_length=255)
+    snmp_community_rw: str | None = Field(None, max_length=255)
     max_onu_per_port: int | None = Field(None, ge=1, le=256)
     connection_note: str | None = Field(None, max_length=255)
     signal_warn_dbm: float | None = Field(None, ge=-40, le=10)
     signal_critical_dbm: float | None = Field(None, ge=-40, le=10)
     reject_below_dbm: float | None = Field(None, ge=-40, le=10)
     clear_reject_below: bool = False
-    ntp_servers: list[str] | None = None
+    ntp_servers: list[str] | None = Field(None, max_length=8)
     iptv_enabled: bool | None = None
     max_igmp_channels: int | None = Field(None, ge=1, le=1024)
     snmp_traps_enabled: bool | None = None
+
+    _v_name = field_validator("name", "cli_username")(clean_name)
+    _v_host = field_validator("host")(_host_ip)
+    _v_ntp = field_validator("ntp_servers")(_ntp_servers)
 
 
 class AdvancedSettingsOut(BaseModel):

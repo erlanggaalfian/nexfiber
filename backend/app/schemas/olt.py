@@ -1,7 +1,9 @@
 from datetime import datetime
 from ipaddress import IPv4Address
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.master_data import clean_name
 
 
 class OltCreate(BaseModel):
@@ -27,6 +29,8 @@ class OltCreate(BaseModel):
     # Admin/Superadmin lain yang ikut diberi akses penuh ke OLT ini (tabel olt_access).
     access_user_ids: list[int] | None = None
 
+    _v_name = field_validator("name", "model", "cli_username")(clean_name)
+
 class OltUpdate(BaseModel):
     """Omitted fields stay unchanged; secrets are only overwritten when sent non-empty
     (blank password field in the form = keep the stored credential, PRD 3.4.8)."""
@@ -47,6 +51,8 @@ class OltUpdate(BaseModel):
     is_active: bool | None = None
     owner_id: int | None = None  # Superadmin only: pindah pemilik OLT (PRD 3.7 aturan 4)
     access_user_ids: list[int] | None = None  # kirim daftar utuh = ganti seluruh daftar akses
+
+    _v_name = field_validator("name", "cli_username")(clean_name)
 
 class OltTestRequest(BaseModel):
     """Cek koneksi sebelum simpan (PRD 3.4.8). Tanpa id: pakai nilai di form."""

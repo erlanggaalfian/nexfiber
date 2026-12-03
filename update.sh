@@ -58,6 +58,21 @@ DB_NAME="$(grep -E '^url[[:space:]]*=' "$CONFIG_DIR/config.ini" | sed 's/.*\///;
 DB_DUMP="$BACKUP_DIR/db-$DB_NAME-$STAMP.sql"
 
 echo -e "${CYAN}[0/5]${NC} Hentikan service + backup..."
+# Unit lama (sebelum 2026-12-03) tidak punya batas graceful shutdown:
+# uvicorn menggantung menunggu koneksi SSE /api/stream/jobs sampai systemd
+# membunuh proses. Tambahkan flag + TimeoutStopSec secara idempoten sebelum
+# stop, supaya stop jalan ini juga sudah berbatas.
+API_UNIT="/etc/systemd/system/nexfiber-api.service"
+WORKER_UNIT="/etc/systemd/system/nexfiber-worker.service"
+if [ -f "$API_UNIT" ] && ! grep -q "timeout-graceful-shutdown" "$API_UNIT"; then
+    sed -i 's|^ExecStart=.*uvicorn.*|& --timeout-graceful-shutdown 10|' "$API_UNIT"
+fi
+for unit in "$API_UNIT" "$WORKER_UNIT"; do
+    if [ -f "$unit" ] && ! grep -q "^TimeoutStopSec=" "$unit"; then
+        sed -i '/^ExecStart=/a TimeoutStopSec=30' "$unit"
+    fi
+done
+systemctl daemon-reload 2>/dev/null || true
 systemctl stop nexfiber-api nexfiber-worker 2>/dev/null || true
 mkdir -p "$BACKUP_DIR"
 rsync -a --exclude 'venv/' --exclude 'node_modules/' --exclude 'dist/' --exclude '__pycache__/' \

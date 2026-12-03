@@ -2,7 +2,7 @@
 entities share validation vocabulary (ratio, koordinat) and are edited from the same pages.
 """
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 PON_TYPES = "^(gpon|epon|xgpon|xgspon)$"
 CAPABILITIES = "^(bridging|bridging_routing)$"
@@ -14,11 +14,43 @@ LAT = Field(None, ge=-90, le=90)
 LON = Field(None, ge=-180, le=180)
 
 
+def clean_name(value):
+    """Nama master: spasi tepi dibuang, hasil kosong ditolak, karakter
+    kontrol ditolak.
+
+    min_length=1 saja meloloskan nama berisi spasi saja ("   "), yang
+    sesudah strip di service menjadi nama kosong tersimpan di DB (atau
+    nama spasi utuh pada tipe ONU). Nama master juga masuk token
+    description perangkat dan ekspor CSV, jadi karakter kontrol/baris
+    baru tidak sah di sini."""
+    if value is None:
+        return value
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError("tidak boleh memuat karakter kontrol atau baris baru")
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("tidak boleh kosong")
+    return cleaned
+
+
+def clean_optional_text(value):
+    """Teks opsional master (kode, ID eksternal): strip, kosong menjadi
+    None supaya "" dan tidak-ada tidak jadi dua nilai berbeda."""
+    if value is None:
+        return value
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError("tidak boleh memuat karakter kontrol atau baris baru")
+    return value.strip() or None
+
+
 class ZoneCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     external_id: str | None = Field(None, max_length=50)
     latitude: float | None = LAT
     longitude: float | None = LON
+
+    _v_name = field_validator("name")(clean_name)
+    _v_external = field_validator("external_id")(clean_optional_text)
 
 
 class ZoneUpdate(BaseModel):
@@ -26,6 +58,9 @@ class ZoneUpdate(BaseModel):
     external_id: str | None = Field(None, max_length=50)
     latitude: float | None = LAT
     longitude: float | None = LON
+
+    _v_name = field_validator("name")(clean_name)
+    _v_external = field_validator("external_id")(clean_optional_text)
 
 
 class ZoneOut(BaseModel):
@@ -50,6 +85,8 @@ class OnuTypeCreate(BaseModel):
     allow_custom_profiles: bool = False
     is_active: bool = True
 
+    _v_name = field_validator("name")(clean_name)
+
 
 class OnuTypeUpdate(BaseModel):
     pon_type: str | None = Field(None, pattern=PON_TYPES)
@@ -61,6 +98,8 @@ class OnuTypeUpdate(BaseModel):
     capability: str | None = Field(None, pattern=CAPABILITIES)
     allow_custom_profiles: bool | None = None
     is_active: bool | None = None
+
+    _v_name = field_validator("name")(clean_name)
 
 
 class OnuTypeOut(BaseModel):
@@ -92,6 +131,9 @@ class SplitterCreate(BaseModel):
     insertion_loss_db: float | None = Field(None, ge=0, le=99)
     notes: str | None = Field(None, max_length=500)
 
+    _v_name = field_validator("name")(clean_name)
+    _v_code = field_validator("code")(clean_optional_text)
+
 
 class SplitterUpdate(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=100)
@@ -107,6 +149,9 @@ class SplitterUpdate(BaseModel):
     longitude: float | None = LON
     insertion_loss_db: float | None = Field(None, ge=0, le=99)
     notes: str | None = Field(None, max_length=500)
+
+    _v_name = field_validator("name")(clean_name)
+    _v_code = field_validator("code")(clean_optional_text)
 
 
 class SplitterOut(BaseModel):
@@ -157,6 +202,10 @@ class OnuPresetCreate(BaseModel):
     wan_mode: str = Field("dhcp", pattern="^(webpage|dhcp|static|pppoe)$")
     zone_id: int | None = None
     splitter_id: int | None = None
+
+    _v_name = field_validator("name")(clean_name)
+    _v_profiles = field_validator("download_profile", "upload_profile")(
+        clean_optional_text)
 
 
 class OnuPresetOut(OnuPresetCreate):
