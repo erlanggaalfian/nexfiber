@@ -64,7 +64,7 @@ def _job(job_type="sync_unconfigured", attempts=1):
         max_attempts=3, olt_id=31, started_at=datetime.now(UTC),
         finished_at=None, duration_ms=None, error_message=None,
         error_code=None, locked_at=None, locked_by=None, run_after=None,
-        result=None,
+        result=None, created_by=None,
     )
 
 

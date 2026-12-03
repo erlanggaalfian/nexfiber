@@ -37,6 +37,7 @@ from app.core.exceptions import format_validation_errors
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, owner_of, scope_olt_ids
 from app.drivers import zte_onu_actions as za
+from app.drivers.errors import CommandValidationError
 from app.drivers.errors import redact_secrets as _redact_secrets
 from app.drivers.onu_report import parse_current_ip, parse_wan_ip
 from app.models.olt import Olt, PonPort
@@ -362,7 +363,8 @@ def _build_commands(kind: str, onu: Onu, pon: PonPort, body: dict,
         return za.build_wifi_clear(slot, port, idx,
                                    wifi_port=_int_field(body, "port", lo=1, hi=8))
     if kind == "onu-type":
-        return za.build_onu_type(slot, port, idx, onu_type=body["onu_type_name"])
+        return za.build_onu_type(slot, port, idx,
+                                 onu_type=_str_field(body, "onu_type_name"))
     if kind == "mgmt-ip":
         return za.build_mgmt_ip(slot, port, idx, mode=_str_field(body, "mode"),
                                 ip=body.get("ip"), netmask=body.get("netmask"))
@@ -384,7 +386,8 @@ def _build_commands(kind: str, onu: Onu, pon: PonPort, body: dict,
         return za.build_replace_sn(slot, port, idx, onu_type=onu.onu_type or "ALL-ONT",
                                    new_sn=_str_field(body, "new_sn"))
     if kind == "move":
-        return za.build_replace_sn(body["board"], body["port"], idx,
+        return za.build_replace_sn(_int_field(body, "board", lo=1, hi=64),
+                                   _int_field(body, "port", lo=1, hi=64), idx,
                                    onu_type=onu.onu_type or "ALL-ONT",
                                    new_sn=onu.serial_number)
     raise ValidationError(f"kind {kind} tidak punya pembangun perintah")
@@ -561,7 +564,11 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     try:
         commands = _build_commands(kind, onu, pon, body, vlan_numbers,
                                    previous_vlan_count=previous_vlan_count)
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+    except CommandValidationError as exc:
+        # Hanya penolakan validasi pembangun perintah yang menjadi 422.
+        # ValueError/TypeError/AttributeError lain adalah bug pemrograman:
+        # biarkan naik sebagai 500 tercatat, jangan samarkan jadi galat
+        # klien (sebelumnya semua disapu ke ValidationError tanpa log).
         raise ValidationError(str(exc)) from exc
 
     onu_service.ensure_writes_allowed()

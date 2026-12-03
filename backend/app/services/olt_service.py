@@ -216,9 +216,147 @@ async def create_olt(db: AsyncSession, body: OltCreate, user: User) -> Olt:
     await olt_onboarding.start_chain(db, olt.id, trigger="create", created_by=user.id)
     return await _commit(db, olt)
 
+async def _transfer_masters(db: AsyncSession, olt_id: int, old_owner: int,
+                            new_owner: int) -> dict:
+    """Pindahkan master per-pemilik (zona, preset) mengikuti transfer OLT.
+
+    Zona dan preset dimiliki Admin, sedangkan ONU menautkannya. Tanpa
+    pemindahan ini, pemilik baru tidak melihat zona/preset yang dipakai
+    ONU OLT-nya (dropdown kosong, sinkron membuat duplikat nama di bawah
+    pemilik baru sementara tautan lama tetap ke master pemilik lama).
+    Master yang hanya dipakai OLT ini berpindah pemilik; master yang
+    masih dipakai OLT lain digandakan di bawah pemilik baru dan hanya
+    tautan OLT ini yang dialihkan. Nama yang sudah ada di pemilik baru
+    dipakai ulang, tidak digandakan.
+    """
+    from sqlalchemy import func, or_, select, update
+
+    from app.models.onu import Onu
+    from app.models.onu_preset import OnuPreset
+    from app.models.splitter import Splitter
+    from app.models.zone import Zone
+
+    if old_owner == new_owner:
+        return {}
+    onu_zone_ids = set((await db.execute(select(Onu.zone_id).where(
+        Onu.olt_id == olt_id, Onu.deleted_at.is_(None),
+        Onu.zone_id.is_not(None)))).scalars())
+    preset_ids = set((await db.execute(select(Onu.preset_id).where(
+        Onu.olt_id == olt_id, Onu.deleted_at.is_(None),
+        Onu.preset_id.is_not(None)))).scalars())
+    presets = {p.id: p for p in (await db.execute(
+        select(OnuPreset).where(OnuPreset.id.in_(preset_ids)))).scalars()} \
+        if preset_ids else {}
+    splitter_ids = set((await db.execute(select(Onu.splitter_id).where(
+        Onu.olt_id == olt_id, Onu.deleted_at.is_(None),
+        Onu.splitter_id.is_not(None)))).scalars())
+    zone_ids = set(onu_zone_ids)
+    zone_ids |= {p.zone_id for p in presets.values() if p.zone_id}
+    zone_ids |= set((await db.execute(select(Splitter.zone_id).where(
+        or_(Splitter.olt_id == olt_id, Splitter.id.in_(splitter_ids or {0})),
+        Splitter.zone_id.is_not(None)))).scalars())
+
+    async def _preset_shared(pid: int) -> bool:
+        return await db.scalar(select(Onu.id).where(
+            Onu.preset_id == pid, Onu.olt_id != olt_id,
+            Onu.deleted_at.is_(None)).limit(1)) is not None
+
+    moving_presets = {pid for pid, p in presets.items()
+                      if p.owner_id == old_owner and not await _preset_shared(pid)}
+
+    zone_remap: dict[int, int] = {}
+    zones_moved = zones_cloned = 0
+    for zone in (await db.execute(
+            select(Zone).where(Zone.id.in_(zone_ids or {0})))).scalars():
+        if zone.owner_id == new_owner:
+            zone_remap[zone.id] = zone.id
+            continue
+        existing = (await db.execute(select(Zone).where(
+            Zone.owner_id == new_owner,
+            func.lower(Zone.name) == zone.name.lower()))).scalars().first()
+        if existing is not None:
+            zone_remap[zone.id] = existing.id
+            continue
+        shared = await db.scalar(select(Onu.id).where(
+            Onu.zone_id == zone.id, Onu.olt_id != olt_id,
+            Onu.deleted_at.is_(None)).limit(1)) is not None
+        if not shared:
+            shared = await db.scalar(select(Splitter.id).where(
+                Splitter.zone_id == zone.id,
+                or_(Splitter.olt_id.is_(None), Splitter.olt_id != olt_id),
+                Splitter.id.notin_(splitter_ids or {0})).limit(1)) is not None
+        if not shared:
+            shared = await db.scalar(select(OnuPreset.id).where(
+                OnuPreset.zone_id == zone.id,
+                OnuPreset.id.notin_(moving_presets or {0})).limit(1)) is not None
+        if not shared and zone.owner_id == old_owner:
+            zone.owner_id = new_owner
+            zone_remap[zone.id] = zone.id
+            zones_moved += 1
+        else:
+            clone = Zone(owner_id=new_owner, name=zone.name,
+                         external_id=zone.external_id,
+                         latitude=zone.latitude, longitude=zone.longitude)
+            db.add(clone)
+            await db.flush()
+            zone_remap[zone.id] = clone.id
+            zones_cloned += 1
+    for old_id, new_id in zone_remap.items():
+        if old_id == new_id:
+            continue
+        await db.execute(update(Onu).where(
+            Onu.olt_id == olt_id, Onu.zone_id == old_id).values(zone_id=new_id))
+        await db.execute(update(Splitter).where(
+            or_(Splitter.olt_id == olt_id, Splitter.id.in_(splitter_ids or {0})),
+            Splitter.zone_id == old_id).values(zone_id=new_id))
+
+    presets_moved = presets_cloned = 0
+    for preset in presets.values():
+        if preset.owner_id == new_owner:
+            continue
+        existing = (await db.execute(select(OnuPreset).where(
+            OnuPreset.owner_id == new_owner,
+            func.lower(OnuPreset.name) == preset.name.lower()))).scalars().first()
+        if existing is not None:
+            await db.execute(update(Onu).where(
+                Onu.olt_id == olt_id, Onu.preset_id == preset.id
+            ).values(preset_id=existing.id))
+            continue
+        splitter_id = preset.splitter_id
+        if splitter_id is not None:
+            sp = await db.get(Splitter, splitter_id)
+            if sp is None or (sp.olt_id is not None and sp.olt_id != olt_id):
+                splitter_id = None
+        new_zone = zone_remap.get(preset.zone_id, preset.zone_id) \
+            if preset.zone_id else None
+        if preset.id in moving_presets:
+            preset.owner_id = new_owner
+            preset.zone_id = new_zone
+            preset.splitter_id = splitter_id
+            presets_moved += 1
+        else:
+            clone = OnuPreset(
+                owner_id=new_owner, name=preset.name,
+                onu_type_id=preset.onu_type_id, vlan=preset.vlan,
+                download_profile=preset.download_profile,
+                upload_profile=preset.upload_profile,
+                onu_mode=preset.onu_mode, wan_mode=preset.wan_mode,
+                zone_id=new_zone, splitter_id=splitter_id)
+            db.add(clone)
+            await db.flush()
+            await db.execute(update(Onu).where(
+                Onu.olt_id == olt_id, Onu.preset_id == preset.id
+            ).values(preset_id=clone.id))
+            presets_cloned += 1
+    await db.flush()
+    return {"zones_moved": zones_moved, "zones_cloned": zones_cloned,
+            "presets_moved": presets_moved, "presets_cloned": presets_cloned}
+
+
 async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User) -> Olt:
     olt = await get_olt(db, olt_id, user)
     was_active = olt.is_active
+    old_owner = olt.owner_id
     values = body.model_dump(exclude_unset=True)
     if "owner_id" in values:
         if values["owner_id"] is None:
@@ -234,6 +372,10 @@ async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User)
     values = {k: v for k, v in values.items() if not (k in SECRET_FIELDS and not v)}
     _apply(olt, values)
     await _flush(db)
+    transferred: dict = {}
+    if olt.owner_id != old_owner:
+        transferred = await _transfer_masters(db, olt.id, old_owner, olt.owner_id)
+        await _flush(db)
     if access is not None:
         values["access_user_ids"] = await _set_access(db, olt, access, user)
         await _flush(db)
@@ -242,10 +384,12 @@ async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User)
     if was_active and not olt.is_active:
         await job_repo.cancel_pending_for_olt(db, olt.id)
         await olt_onboarding.cancel_chain(db, olt.id, reason="olt_deactivated")
+    after = OltUpdate(**values).model_dump(
+        exclude_unset=True, exclude=set(SECRET_FIELDS), mode="json")
+    if transferred:
+        after["masters_transferred"] = transferred
     await log_activity(db, action="olt.update", entity_type="olt", entity_id=str(olt.id),
-                       success=True, user_id=user.id, olt_id=olt.id,
-                       after=OltUpdate(**values).model_dump(
-                           exclude_unset=True, exclude=set(SECRET_FIELDS), mode="json"))
+                       success=True, user_id=user.id, olt_id=olt.id, after=after)
     # Alamat/port/kredensial berubah, atau OLT dinyalakan kembali = data lama tidak bisa
     # dipercaya; sinkron ulang sendiri dengan rantai yang sama.
     reconnected = bool(olt_onboarding.RECONNECT_FIELDS & values.keys())
@@ -258,6 +402,17 @@ async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User)
 async def delete_olt(db: AsyncSession, olt_id: int, user: User, confirm_name: str | None) -> None:
     """Blocked while ONUs exist unless the OLT name is typed back (PRD 3.4.8)."""
     olt = await get_olt(db, olt_id, user)
+    # Job running tidak bisa dibatalkan di tengah perintah CLI. Menghapus
+    # OLT selagi job berjalan membuat job itu selesai sesudah penghapusan
+    # dan menulis hasilnya (mis. authorize menandai ONU sukses, sinkron
+    # mengadopsi baris) ke OLT yang sudah terhapus, termasuk perintah
+    # tulis ke perangkat yang operator kira sudah berhenti disentuh.
+    # Tolak dulu; operator mengulang sesudah job selesai (job berbatas
+    # 30 menit, umumnya selesai dalam hitungan menit).
+    running = await job_repo.count_running_for_olt(db, olt_id)
+    if running:
+        raise ConflictError(
+            f"OLT sedang menjalankan {running} job; tunggu job selesai lalu hapus lagi")
     onu_count = await olt_repo.count_onus(db, olt_id)
     if onu_count and confirm_name != olt.name:
         raise ConflictError(f"OLT masih punya {onu_count} ONU; ketik nama OLT untuk konfirmasi")

@@ -25,10 +25,14 @@ from app.core.exceptions import (
     ValidationAppError,
     is_session_refusal,
 )
+from sqlalchemy import select
+
+from app.core.rbac import scope_olt_ids
 from app.drivers.factory import build_driver
 from app.models.job import Job
 from app.models.olt import Olt
 from app.models.setting import Setting
+from app.models.user import User
 from app.repositories import job_repo
 from app.worker.handlers import HANDLERS, NotImplementedPhase2
 from app.worker.schedules import start_scheduler
@@ -303,6 +307,30 @@ async def run_job(job_id: int, olt_id: int | None) -> None:
                 job.error_message = "Dibatalkan: OLT dihapus/dinonaktifkan sebelum eksekusi"
                 await db.commit()
                 return
+            # Validasi ulang cakupan pembuat job: antrean bisa menunggu
+            # lama, dan dalam jeda itu pembuatnya bisa dinonaktifkan,
+            # dihapus, atau kehilangan OLT ini (transfer pemilik, akses
+            # dicabut). Job pengguna yang cakupannya sudah tidak berlaku
+            # dibatalkan, bukan dieksekusi dengan wewenang sistem.
+            # Job sistem terjadwal (created_by kosong) tidak terpengaruh.
+            if job.created_by is not None:
+                creator = await db.get(User, job.created_by)
+                scope = scope_olt_ids(creator) if creator is not None else None
+                in_scope = (
+                    creator is not None
+                    and creator.deleted_at is None
+                    and creator.is_active is True
+                    and (scope is None
+                         or await db.scalar(select(Olt.id).where(
+                             Olt.id == olt.id, Olt.id.in_(scope))) is not None)
+                )
+                if not in_scope:
+                    job.status = "cancelled"
+                    job.finished_at = datetime.now(UTC)
+                    job.error_message = (
+                        "Dibatalkan: pembuat job tidak lagi berwenang atas OLT ini")
+                    await db.commit()
+                    return
             if job.job_type in SNMP_ONLY_JOBS:
                 # SNMP-only tidak pakai kunci CLI, tapi tetap tidak boleh double-run
                 # untuk OLT yang sama dalam satu proses worker: kunci per OLT di

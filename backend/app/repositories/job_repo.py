@@ -219,6 +219,19 @@ async def cancel_pending_for_olt(db: AsyncSession, olt_id: int) -> int:
     )
     return result.rowcount or 0
 
+async def count_running_for_olt(db: AsyncSession, olt_id: int) -> int:
+    """Jumlah job yang sedang running untuk satu OLT.
+
+    Dipakai delete_olt menolak penghapusan selagi job berjalan: job
+    running tidak bisa dibatalkan di tengah perintah CLI, dan membiarkan
+    hapus berjalan bersamaan membuat job yang selesai sesudahnya menulis
+    hasil (mis. authorize menandai ONU sukses) ke OLT yang sudah terhapus.
+    """
+    stmt = select(func.count()).select_from(Job).where(
+        Job.olt_id == olt_id, Job.status == "running")
+    return int(await db.scalar(stmt) or 0)
+
+
 async def exists_other_running_job(db: AsyncSession, olt_id: int, exclude_job_id: int,
                                    exclude_types: tuple[str, ...] = ()) -> bool:
     """Ada job LAIN yang sedang running untuk OLT ini (di proses mana pun)?

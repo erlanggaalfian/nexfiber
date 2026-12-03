@@ -207,6 +207,12 @@ _live_locks: dict[int, asyncio.Lock] = {}
 _live_prev: dict[int, tuple[float, int, int, int, int]] = {}
 
 
+# Batas laju fisik satu ONU (GPON 2,5 Gbps, XGS-PON 10 Gbps): delta di
+# atas ini adalah counter melompat, bukan trafik. Satu definisi dipakai
+# jalur LIVE di sini dan sampler histori (onu_traffic_history_service).
+MAX_PLAUSIBLE_BPS = 10_000_000_000
+
+
 def _bps(prev: int, cur: int, bits: int, dt: float) -> int | None:
     """Laju bps dari dua counter; None bila reset/wrap tidak masuk akal."""
     if dt <= 0 or dt > 120:
@@ -214,7 +220,10 @@ def _bps(prev: int, cur: int, bits: int, dt: float) -> int | None:
     delta = (cur - prev) % (1 << bits)
     if delta > (1 << 42):  # > 4,4 TB dalam satu jeda: counter reset, bukan trafik
         return None
-    return int(delta * 8 / dt)
+    bps = int(delta * 8 / dt)
+    if bps > MAX_PLAUSIBLE_BPS:
+        return None
+    return bps
 
 
 async def _walk_optical(snmp: SnmpTransport, base_oid: str, ifindex: int,

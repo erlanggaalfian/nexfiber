@@ -26,6 +26,12 @@ const RANGE_TITLE: Record<RangeKey, string> = {
  *  cache lama. Satu definisi untuk statistik dan grafik di berkas ini. */
 const validRx = (v: number | null): v is number => v !== null && v < 0;
 
+/** Ambang celah grafik Rx: sampel optik ditulis tiap siklus 15 menit,
+ *  jadi jeda di atas tiga siklus berarti tidak ada yang mengukur (worker
+ *  atau OLT mati). Garis diputus di sana, sama seperti grafik trafik:
+ *  menyambungnya mengarang Rx stabil selama masa buta. */
+const SIGNAL_GAP_MS = 45 * 60 * 1000;
+
 /** Ringkasan histori satu garis Rx (ONU atau OLT): terendah / rata-rata / tertinggi
  *  + jumlah bacaan tidak online. Dipanggil sekali per garis, field jadi parameter. */
 function rxStats(points: SignalPoint[], field: "rx_power_dbm" | "olt_rx_power_dbm") {
@@ -113,8 +119,10 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
                   className="text-down" vectorEffect="non-scaling-stroke" />
           )}
           {series.map((s) => {
-            // Garis diputus di null (LOS/offline), seperti grafik trafik — sebelumnya
-            // titik null dibuang lalu ujungnya disambung, sehingga LOS tidak terlihat.
+            // Garis diputus di null (LOS/offline) dan di celah waktu di atas
+            // SIGNAL_GAP_MS, seperti grafik trafik — sebelumnya titik null
+            // dibuang lalu ujungnya disambung, sehingga LOS tidak terlihat,
+            // dan jeda tanpa pengukuran tampil sebagai Rx stabil.
             // Segmen satu titik digambar sebagai lingkaran (polyline 1 titik tak terlihat).
             if (s.values.length === 1) {
               const i = points.findIndex((p) => validRx(p[s.field]));
@@ -122,9 +130,21 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
             }
             const segments: string[][] = [];
             let current: string[] = [];
+            let prevValidT: number | null = null;
             points.forEach((p, i) => {
-              if (!validRx(p[s.field])) { if (current.length) segments.push(current); current = []; }
-              else current.push(`${x(i)},${y(p[s.field] as number)}`);
+              if (!validRx(p[s.field])) {
+                if (current.length) segments.push(current);
+                current = [];
+                prevValidT = null;
+                return;
+              }
+              if (prevValidT !== null && Number.isFinite(times[i])
+                  && times[i] - prevValidT > SIGNAL_GAP_MS) {
+                if (current.length) segments.push(current);
+                current = [];
+              }
+              current.push(`${x(i)},${y(p[s.field] as number)}`);
+              if (Number.isFinite(times[i])) prevValidT = times[i];
             });
             if (current.length) segments.push(current);
             return (

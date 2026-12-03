@@ -13,7 +13,7 @@ puluhan juta baris menahan lock tabel dan membuat sampler ikut gagal.
 import time
 from datetime import UTC, date, datetime, timedelta, timezone
 
-from sqlalchemy import case, delete, func, literal, select, text
+from sqlalchemy import case, delete, func, literal, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -461,9 +461,9 @@ def _covered_buckets(rows: list) -> list:
     baru berisi bacaan sesaat satu ONU (mis. Get Status menulis sampel sinyal
     satu ONU sebelum sinkron massal berikutnya mendarat) tampil sebagai
     lonjakan rata-rata OLT. Bucket dipertahankan hanya bila jumlah ONU
-    berbeda di dalamnya minimal separuh cakupan terbesar seri ini; seri satu
-    ONU (cakupan maksimum 1) tidak pernah dibuang. Baris berbentuk
-    (bucket, ..., jumlah_onu_berbeda)."""
+    yang menyumbang nilai terukur di dalamnya minimal separuh cakupan
+    terbesar seri ini; seri satu ONU (cakupan maksimum 1) tidak pernah
+    dibuang. Baris berbentuk (bucket, ..., jumlah_onu_terukur)."""
     if not rows:
         return rows
     peak = max(r[-1] for r in rows)
@@ -493,10 +493,15 @@ async def _series_rows_raw(db: AsyncSession, kind: str, start: datetime, end: da
                     func.sum(expr_b).label("sum_b"), func.count(expr_b).label("n_b"))
              .where(*_range_filter(model, start, end, onu_ids))
              .group_by(bucket, model.onu_id).subquery())
+    # Cakupan = ONU yang benar-benar menyumbang nilai terukur (n_a/n_b > 0),
+    # bukan sekadar punya baris di bucket: baris baseline tanpa laju
+    # (bps NULL) sebelumnya ikut dihitung sehingga bucket berisi satu
+    # bacaan nyata lolos saringan cakupan dan tampil sebagai lonjakan.
+    measured = func.count(case((or_(inner.c.n_a > 0, inner.c.n_b > 0), 1)))
     stmt = (select(inner.c.bucket,
                    func.sum(inner.c.sum_a) / func.nullif(func.sum(inner.c.n_a), 0),
                    func.sum(inner.c.sum_b) / func.nullif(func.sum(inner.c.n_b), 0),
-                   func.count())
+                   measured)
             .group_by(inner.c.bucket).order_by(inner.c.bucket))
     return list(await db.execute(stmt))
 
@@ -522,10 +527,11 @@ async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end:
     if onu_ids is not None:
         inner = inner.where(OnuGraphRollup.onu_id.in_(onu_ids))
     inner = inner.subquery()
+    measured = func.count(case((or_(inner.c.n_a > 0, inner.c.n_b > 0), 1)))
     stmt = (select(inner.c.bucket,
                    func.sum(inner.c.sum_a) / func.nullif(func.sum(inner.c.n_a), 0),
                    func.sum(inner.c.sum_b) / func.nullif(func.sum(inner.c.n_b), 0),
-                   func.count())
+                   measured)
             .group_by(inner.c.bucket).order_by(inner.c.bucket))
     return list(await db.execute(stmt))
 

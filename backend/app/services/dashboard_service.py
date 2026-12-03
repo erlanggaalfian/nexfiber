@@ -1,15 +1,33 @@
 """Dashboard numbers (PRD 3.4.2), scoped to the caller's OLTs. Every number is a real query."""
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import scope_olt_ids
+from app.models.olt import Olt
 from app.models.user import User
 from app.repositories import olt_repo, onu_repo
 from app.services import activity_log_service, olt_service
 
 
-async def summary(db: AsyncSession, user: User) -> dict:
+def _active_scope(user: User):
+    """Cakupan agregat dashboard: hanya OLT aktif.
+
+    ONU milik OLT nonaktif tidak dipoll lagi, jadi status tersimpannya
+    membeku (mis. "online" dari berminggu-minggu lalu). Menghitungnya di
+    KPI membuat dashboard mengklaim pelanggan online padahal tidak ada
+    yang memeriksa. Tabel OLT per baris tetap menampilkan OLT nonaktif
+    dengan penanda Nonaktif; agregatnya hanya armada yang hidup.
+    """
     scope = scope_olt_ids(user)
+    stmt = select(Olt.id).where(Olt.deleted_at.is_(None), Olt.is_active.is_(True))
+    if scope is not None:
+        stmt = stmt.where(Olt.id.in_(scope))
+    return stmt
+
+
+async def summary(db: AsyncSession, user: User) -> dict:
+    scope = _active_scope(user)
     olts = await olt_repo.count_by_status(db, scope)
     # Dashboard hanya menampilkan 10 baris terbaru; total log tidak
     # ditampilkan di sini, jadi hitungan totalnya dilewati (memindai

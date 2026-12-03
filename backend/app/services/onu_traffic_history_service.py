@@ -34,6 +34,7 @@ from app.models.onu import Onu, OnuTrafficHistory
 from app.models.user import User
 from app.repositories import onu_repo
 from app.services.onu_traffic_service import (
+    MAX_PLAUSIBLE_BPS,
     OID_OLT_RX_OCTETS,
     OID_OLT_TX_OCTETS,
     counter_bits,
@@ -58,16 +59,32 @@ HISTORY_BUCKETS: dict[str, timedelta | None] = {
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # Delta waktu di atas ini (worker mati lama) tetap dihitung? Tidak: rata-rata lintas jam
 # menyamarkan puncak dan menipu operator. Lebih jujur mengosongkan laju.
+# Batas ini mengikuti interval sampler yang DIKONFIGURASI (traffic_sample_minutes
+# 1..60), bukan konstanta 5 menit: interval 21 menit ke atas sebelumnya membuat
+# setiap delta melewati batas terpaku 20 menit sehingga bps permanen None dan
+# grafik trafik kosong padahal sampler berjalan normal.
 MAX_DELTA_S = SAMPLE_INTERVAL_MINUTES * 60 * 4
+# Batas laju fisik satu ONU ada di onu_traffic_service (satu definisi untuk
+# LIVE dan histori): delta di atasnya adalah counter yang melompat (reset
+# agen mendarat di nilai lebih tinggi), bukan trafik. Tanpa batas itu
+# lompatan maju pada counter 64-bit lolos uji setengah-modulus dan
+# tergambar sebagai lonjakan raksasa.
 
 
-def delta_bps(prev_octets: int, octets: int, seconds: float, bits: int) -> int | None:
+def max_delta_s_for(interval_minutes: int) -> float:
+    """Jeda terbesar yang masih dirata-ratakan untuk interval sampler ini:
+    empat siklus, sama longgarnya untuk interval berapa pun."""
+    return max(1, int(interval_minutes)) * 60 * 4
+
+
+def delta_bps(prev_octets: int, octets: int, seconds: float, bits: int,
+              max_delta_s: float = MAX_DELTA_S) -> int | None:
     """Laju bit/detik dari dua bacaan counter. `None` = tidak bisa dipercaya.
 
     Menangani wrap counter unsigned (delta negatif + modulus) dan membedakannya dari
     reset agen SNMP (lompatan > setengah ruang counter -> tidak diketahui).
     """
-    if seconds <= 0 or seconds > MAX_DELTA_S:
+    if seconds <= 0 or seconds > max_delta_s:
         return None
     modulus = 1 << bits
     delta = octets - prev_octets
@@ -75,7 +92,10 @@ def delta_bps(prev_octets: int, octets: int, seconds: float, bits: int) -> int |
         delta += modulus
     if delta > modulus // 2:
         return None
-    return int(delta * 8 / seconds)
+    bps = int(delta * 8 / seconds)
+    if bps > MAX_PLAUSIBLE_BPS:
+        return None
+    return bps
 
 
 async def _walk_table(snmp: SnmpTransport, base_oid: str) -> dict[tuple[int, int, int], tuple[int, int]]:
@@ -130,6 +150,13 @@ async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
         )
     }
     previous = await _previous(db, [onu.id for onu in onus.values()])
+    # Batas jeda mengikuti interval yang dikonfigurasi operator, dibaca dari
+    # pengaturan yang sama dengan jadwal sampler (schedules.py).
+    from app.services.olt_service import get_advanced_settings
+
+    adv = await get_advanced_settings(db)
+    max_delta = max_delta_s_for(int(adv.get("traffic_sample_minutes",
+                                            SAMPLE_INTERVAL_MINUTES)))
 
     # ONU yang hanya muncul di satu tabel (RX saja atau TX saja) sebelumnya dibuang
     # diam-diam: tidak ada baris, tidak ada jejak. Baris null sengaja TIDAK ditulis
@@ -152,8 +179,10 @@ async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
         in_bps = out_bps = None
         if prev is not None:
             seconds = (now - prev.sampled_at).total_seconds()
-            in_bps = delta_bps(int(prev.in_octets), in_octets, seconds, in_bits)
-            out_bps = delta_bps(int(prev.out_octets), out_octets, seconds, out_bits)
+            in_bps = delta_bps(int(prev.in_octets), in_octets, seconds, in_bits,
+                               max_delta_s=max_delta)
+            out_bps = delta_bps(int(prev.out_octets), out_octets, seconds, out_bits,
+                                max_delta_s=max_delta)
         db.add(OnuTrafficHistory(
             onu_id=onu.id, in_octets=in_octets, out_octets=out_octets,
             in_bps=in_bps, out_bps=out_bps, sampled_at=now,

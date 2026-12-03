@@ -564,6 +564,8 @@ check("kartu Signal & Status history tidak menyerah pada satu sampel", () => {
             "pesan kosong harus hanya untuk 0 bacaan Rx (dihitung dari semua garis)");
   assert.ok(chart.includes("s.values.length === 1") && chart.includes("<circle"),
             "satu titik harus digambar sebagai lingkaran (polyline 1 titik tidak terlihat)");
+  assert.ok(chart.includes("SIGNAL_GAP_MS") && chart.includes("prevValidT"),
+            "garis Rx harus putus di celah waktu tanpa pengukuran, bukan menyambung melintasinya");
   assert.ok(chart.includes("dataMin - 2.5") && chart.includes("dataMax + 2.5"),
             "domain Rx harus rapat ke data (padding Tahap 5 supaya min/maks legenda tidak terpotong)");
   assert.ok(chart.includes("-27.25") && chart.includes("-24.75"),
