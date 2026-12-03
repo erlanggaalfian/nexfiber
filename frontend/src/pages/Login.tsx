@@ -6,7 +6,7 @@ import { Button } from "../components/ui/button";
 import { ThemeToggle } from "../components/Layout";
 import { input } from "../components/crud";
 import { PasswordInput } from "../components/onu/modals/ModalShell";
-import { api, setToken } from "../lib/api";
+import { api, getToken, setToken } from "../lib/api";
 import { login } from "../lib/auth";
 import { shouldAutoFocus } from "../lib/desktopFocus";
 
@@ -106,6 +106,25 @@ export function mapLoginError(message: string): string {
   return message;
 }
 
+/** Tujuan sesudah masuk: hanya path internal absolut yang aman, bukan
+ *  //evil.com (redirect protokol-relatif), bukan /\\evil.com, dan bukan
+ *  /login atau /setup (akan meloop kembali ke halaman auth). Dipakai
+ *  submit dan pengalihan pengguna yang sesinya masih berlaku. */
+export function safeNextPath(next: string | null): string {
+  const safe =
+    next !== null &&
+    next.startsWith("/") &&
+    !next.startsWith("//") &&
+    !next.startsWith("/\\") &&
+    next !== "/login" &&
+    next !== "/setup" &&
+    !next.startsWith("/login?") &&
+    !next.startsWith("/login#") &&
+    !next.startsWith("/setup?") &&
+    !next.startsWith("/setup#");
+  return safe ? next : "/";
+}
+
 export function Login() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -125,22 +144,7 @@ export function Login() {
     setError("");
     try {
       await login(String(f.get("username")), password);
-      const next = params.get("next");
-      // Validasi next yang ketat: hanya path internal absolut, bukan
-      // //evil.com (redirect protokol-relatif), bukan /\evil.com, dan bukan
-      // /login atau /setup (akan meloop kembali ke halaman auth).
-      const safeNext =
-        next !== null &&
-        next.startsWith("/") &&
-        !next.startsWith("//") &&
-        !next.startsWith("/\\") &&
-        next !== "/login" &&
-        next !== "/setup" &&
-        !next.startsWith("/login?") &&
-        !next.startsWith("/login#") &&
-        !next.startsWith("/setup?") &&
-        !next.startsWith("/setup#");
-      navigate(safeNext ? next! : "/", { replace: true });
+      navigate(safeNextPath(params.get("next")), { replace: true });
     } catch (err) {
       setToken(null);
       setError(err instanceof Error ? mapLoginError(err.message) : "Login gagal");
@@ -152,6 +156,9 @@ export function Login() {
     <AuthSkeleton title="Masuk" subtitle="Kelola OLT dan ONU dari satu tempat." fields={2} />
   );
   if (setup.data?.needed) return <Navigate to="/setup" replace />;
+  // Sesi masih berlaku: jangan tampilkan formulir masuk lagi. Token mati
+  // dibersihkan api() saat query me menjawab 401, jadi tidak meloop.
+  if (getToken()) return <Navigate to={safeNextPath(params.get("next"))} replace />;
   return (
     <AuthCard onSubmit={submit}>
       <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">Masuk</h1>

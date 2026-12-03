@@ -295,10 +295,10 @@ export function UserManagement() {
         empty={filtering ? "Tidak ada pengguna yang cocok dengan pencarian." : "Belum ada pengguna."}
         emptyAction={filtering ? undefined : addButton}
         columns={[
-          { label: "Nama pengguna", className: "w-[9%]" }, { label: "Nama", className: "w-[9%]" },
+          { label: "Nama pengguna", className: "w-[10%]" }, { label: "Nama", className: "w-[9%]" },
           { label: "Peran", className: "w-[9%]" }, { label: "Admin induk", className: "w-[8%]" },
           { label: "OLT", className: "w-[5%] text-right" }, { label: "Aktif", className: "w-[8%] text-center" },
-          { label: "Login terakhir", className: "w-[10%] text-right" }, { label: "Dibuat", className: "w-[12%] text-right" },
+          { label: "Login terakhir", className: "w-[10%] text-right" }, { label: "Dibuat", className: "w-[11%] text-right" },
           { label: "Aksi", className: "w-[30%] text-right" },
         ]}
         card={(u) => (
