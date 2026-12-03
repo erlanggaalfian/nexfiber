@@ -93,8 +93,9 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
             {isManager && (
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Ubah</Button>
-                <Button size="sm" variant="dangerQuiet" disabled={p.onu_count > 0}
+                <Button size="sm" variant="dangerQuiet" className={p.onu_count > 0 ? "opacity-50" : ""}
                         title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
+                        aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${p.onu_count} ONU, tidak bisa dihapus)` : undefined}
                         onClick={() => onDelete(p)}>Hapus</Button>
               </div>
             )}
@@ -117,8 +118,9 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
               {isManager ? (
                 <div className="flex justify-end gap-2">
                   <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Ubah</Button>
-                  <Button size="sm" variant="dangerQuiet" disabled={p.onu_count > 0}
+                  <Button size="sm" variant="dangerQuiet" className={p.onu_count > 0 ? "opacity-50" : ""}
                           title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
+                          aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${p.onu_count} ONU, tidak bisa dihapus)` : undefined}
                           onClick={() => onDelete(p)}>Hapus</Button>
                 </div>
               ) : "—"}

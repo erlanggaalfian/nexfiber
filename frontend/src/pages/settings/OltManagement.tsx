@@ -5,6 +5,7 @@ import { useState, Fragment, useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { Link, Navigate, useNavigate } from "react-router";
 import * as z from "zod";
+import { masterName } from "../../lib/formSchemas";
 import { Bar, PageTitle, StatusBadge, fmtDateTime, vendorLabel } from "../../components/data";
 import { CheckField, Drawer, Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { ConfirmShell, PasswordInput } from "../../components/onu/modals/ModalShell";
@@ -18,15 +19,15 @@ const inRange = (min: number, max: number) =>
   z.string().min(1, "Wajib diisi").refine(
     (v) => /^\d+$/.test(v) && Number(v) >= min && Number(v) <= max, `Angka ${min}-${max}`);
 const schema = z.object({
-  name: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
+  name: masterName(),
   // Regex saja tidak cukup: "999.1.1.1" lolos regex tapi ditolak backend (IPv4Address).
   host: z.string().min(1, "Wajib diisi").refine(
     (v) => /^(\d{1,3}\.){3}\d{1,3}$/.test(v) && v.split(".").every((o) => Number(o) <= 255),
     "Format IPv4 tidak valid"),
-  model: z.string().min(1, "Wajib diisi").max(50, "Maksimal 50 karakter"),
+  model: masterName(50),
   cli_protocol: z.enum(["ssh", "telnet"]),
   cli_port: inRange(1, 65535),
-  cli_username: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
+  cli_username: masterName(),
   cli_password: z.string().max(128, "Maksimal 128 karakter"),
   snmp_port: inRange(1, 65535),
   snmp_community: z.string().max(128, "Maksimal 128 karakter"),

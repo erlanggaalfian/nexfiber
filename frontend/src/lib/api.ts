@@ -12,9 +12,50 @@ export class ApiError extends Error {
   }
 }
 
+/** Label Indonesia untuk nama field yang muncul di galat validasi 422.
+ *  Field yang tidak dikenal ditampilkan apa adanya (lebih jujur daripada
+ *  ditebak), pesan backend sendiri sudah berbahasa Indonesia. */
+const FIELD_LABEL: Record<string, string> = {
+  name: "Nama", full_name: "Nama", customer_name: "Nama pelanggan",
+  username: "Nama pengguna", cli_username: "Nama pengguna CLI",
+  model: "Model", host: "Host", gateway: "Gateway", cidr: "CIDR",
+  code: "Kode", external_id: "ID eksternal", sip_server: "Server SIP",
+  sip_port: "Port SIP", codecs: "Codec", ntp_servers: "Server NTP",
+  vlan_id: "VLAN", speed_kbps: "Kecepatan", vendor: "Vendor",
+  latitude: "Lintang", longitude: "Bujur", zone_id: "Zona",
+  splitter_id: "Splitter", onu_type_id: "Tipe ONU", olt_id: "OLT",
+  download_profile: "Profil download", upload_profile: "Profil upload",
+  snmp_community: "Komunitas SNMP", snmp_version: "Versi SNMP",
+  cli_port: "Port CLI", snmp_port: "Port SNMP", password: "Kata sandi",
+  current_password: "Kata sandi saat ini", new_password: "Kata sandi baru",
+};
+
+/** Pesan bawaan Pydantic yang berbahasa Inggris diterjemahkan seperlunya;
+ *  pesan validator backend (sudah Indonesia) dibiarkan apa adanya. */
+function validationMsg(msg: string): string {
+  const clean = msg.replace(/^Value error,\s*/, "");
+  const atLeast = clean.match(/^String should have at least (\d+) characters?$/);
+  if (atLeast) return Number(atLeast[1]) <= 1 ? "Wajib diisi" : `Minimal ${atLeast[1]} karakter`;
+  const atMost = clean.match(/^String should have at most (\d+) characters?$/);
+  if (atMost) return `Maksimal ${atMost[1]} karakter`;
+  if (/^String should match pattern/.test(clean)) return "Format tidak valid";
+  if (/^Input should be a valid integer/.test(clean)) return "Harus berupa bilangan bulat";
+  if (/^Input should be a valid number/.test(clean)) return "Harus berupa angka";
+  if (/^Field required$/.test(clean)) return "Wajib diisi";
+  return clean;
+}
+
 function detailText(detail: unknown): string {
   if (typeof detail === "string") return detail;
-  if (Array.isArray(detail)) return detail.map((d) => `${d.loc?.at(-1)}: ${d.msg}`).join("; ");
+  if (Array.isArray(detail)) {
+    return detail.map((d) => {
+      // loc bisa berakhir dengan indeks angka (field daftar): ambil segmen
+      // string terakhir supaya labelnya tetap nama field, bukan "0".
+      const field = [...(d.loc ?? [])].reverse().find((x) => typeof x === "string" && x !== "body");
+      const msg = validationMsg(String(d.msg ?? ""));
+      return field ? `${FIELD_LABEL[field] ?? field}: ${msg}` : msg;
+    }).join("; ");
+  }
   return "";
 }
 

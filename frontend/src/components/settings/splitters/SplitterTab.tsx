@@ -97,8 +97,9 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
             {isManager && (
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => onEdit(s)}>Ubah</Button>
-                <Button size="sm" variant="dangerQuiet" disabled={s.onu_count > 0}
+                <Button size="sm" variant="dangerQuiet" className={s.onu_count > 0 ? "opacity-50" : ""}
                         title={s.onu_count > 0 ? `Dipakai ${s.onu_count} ONU, tidak bisa dihapus` : undefined}
+                        aria-label={s.onu_count > 0 ? `Hapus ${s.name} (dipakai ${s.onu_count} ONU, tidak bisa dihapus)` : undefined}
                         onClick={() => onDelete(s)}>Hapus</Button>
               </div>
             )}
@@ -126,8 +127,9 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
               {isManager ? (
                 <div className="flex justify-end gap-2">
                   <Button size="sm" variant="quiet" onClick={() => onEdit(s)}>Ubah</Button>
-                  <Button size="sm" variant="dangerQuiet" disabled={s.onu_count > 0}
+                  <Button size="sm" variant="dangerQuiet" className={s.onu_count > 0 ? "opacity-50" : ""}
                           title={s.onu_count > 0 ? `Dipakai ${s.onu_count} ONU, tidak bisa dihapus` : undefined}
+                          aria-label={s.onu_count > 0 ? `Hapus ${s.name} (dipakai ${s.onu_count} ONU, tidak bisa dihapus)` : undefined}
                           onClick={() => onDelete(s)}>Hapus</Button>
                 </div>
               ) : "—"}

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
+import { masterName } from "../../lib/formSchemas";
 import { CheckField, Confirm, Drawer, Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { PageTitle } from "../../components/data";
 import { Button } from "../../components/ui/button";
@@ -31,7 +32,7 @@ const intIn = (min: number, max: number) =>
     .refine((v) => Number(v) <= max, `Maksimal ${max}`);
 const schema = z.object({
   pon_type: z.enum(["gpon", "epon", "xgpon", "xgspon"]),
-  name: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
+  name: masterName(),
   eth_ports: intIn(0, 32),
   wifi_ssids: intIn(0, 32),
   voip_ports: intIn(0, 32),
@@ -199,8 +200,12 @@ export function OnuTypes() {
             {canWrite && (
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Ubah</Button>
-                <Button size="sm" variant="dangerQuiet" disabled={t.onu_count > 0}
+                {/* Hapus yang terhalang tetap bisa diklik: dialognya menjelaskan
+                    sebabnya (tooltip pada tombol disabled tidak pernah tampil,
+                    apalagi di sentuh). Redup = isyarat visual saja. */}
+                <Button size="sm" variant="dangerQuiet" className={t.onu_count > 0 ? "opacity-50" : ""}
                         title={t.onu_count > 0 ? `Dipakai ${t.onu_count} ONU, tidak bisa dihapus` : undefined}
+                        aria-label={t.onu_count > 0 ? `Hapus ${t.name} (dipakai ${t.onu_count} ONU, tidak bisa dihapus)` : undefined}
                         onClick={() => setDel(t)}>Hapus</Button>
               </div>
             )}
@@ -230,8 +235,9 @@ export function OnuTypes() {
               {canWrite ? (
                 <div className="flex justify-end gap-2">
                   <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Ubah</Button>
-                  <Button size="sm" variant="dangerQuiet" disabled={t.onu_count > 0}
+                  <Button size="sm" variant="dangerQuiet" className={t.onu_count > 0 ? "opacity-50" : ""}
                           title={t.onu_count > 0 ? `Dipakai ${t.onu_count} ONU, tidak bisa dihapus` : undefined}
+                          aria-label={t.onu_count > 0 ? `Hapus ${t.name} (dipakai ${t.onu_count} ONU, tidak bisa dihapus)` : undefined}
                           onClick={() => setDel(t)}>Hapus</Button>
                 </div>
               ) : "—"}

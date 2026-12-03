@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
+import { masterName } from "../../lib/formSchemas";
 import { Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { PageTitle, profileMbps, profileMbpsTable } from "../../components/data";
 import { Button } from "../../components/ui/button";
@@ -24,7 +25,7 @@ const PAGE_SIZE = 20;
 const nullable = (v: string) => (v === "" ? null : v);
 
 const schema = z.object({
-  name: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
+  name: masterName(),
   // Kosong harus "Wajib diisi", bukan "Minimal 64 kbps" dari coerce "" -> 0.
   speed_kbps: z.string().min(1, "Wajib diisi")
     .refine((v) => /^\d+$/.test(v.trim()), "Harus bilangan bulat")
@@ -288,9 +289,15 @@ export function SpeedProfile() {
             {canWrite && (
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: p })}>Ubah</Button>
-                <Button size="sm" variant="quiet" disabled={!p.olt_id || push.isPending} title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Ubah profil dan pilih OLT-nya untuk mendorong." : undefined} onClick={() => { setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
-                <Button size="sm" variant="dangerQuiet" disabled={p.onu_count > 0}
+                {/* Profil Semua OLT: klik membuka Ubah supaya OLT-nya bisa dipilih
+                    (tombol disabled + tooltip tidak menjelaskan apa pun di sentuh). */}
+                <Button size="sm" variant="quiet" disabled={push.isPending} className={!p.olt_id ? "opacity-50" : ""}
+                        title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Klik untuk mengubah profil dan memilih OLT-nya." : undefined}
+                        aria-label={!p.olt_id ? `Simpan ${p.name} ke OLT (profil Semua OLT, klik untuk memilih OLT)` : undefined}
+                        onClick={() => { if (!p.olt_id) { setDrawer({ edit: p }); return; } setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
+                <Button size="sm" variant="dangerQuiet" className={p.onu_count > 0 ? "opacity-50" : ""}
                         title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
+                        aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${p.onu_count} ONU, tidak bisa dihapus)` : undefined}
                         onClick={() => setDel(p)}>Hapus</Button>
               </div>
             )}
@@ -313,10 +320,13 @@ export function SpeedProfile() {
               {canWrite ? (
                 <div className="flex justify-end gap-2">
                   <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: p })}>Ubah</Button>
-                  <Button size="sm" variant="quiet" disabled={!p.olt_id || push.isPending} title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Ubah profil dan pilih OLT-nya untuk mendorong." : undefined}
-                          onClick={() => { setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
-                  <Button size="sm" variant="dangerQuiet" disabled={p.onu_count > 0}
+                  <Button size="sm" variant="quiet" disabled={push.isPending} className={!p.olt_id ? "opacity-50" : ""}
+                          title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Klik untuk mengubah profil dan memilih OLT-nya." : undefined}
+                          aria-label={!p.olt_id ? `Simpan ${p.name} ke OLT (profil Semua OLT, klik untuk memilih OLT)` : undefined}
+                          onClick={() => { if (!p.olt_id) { setDrawer({ edit: p }); return; } setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
+                  <Button size="sm" variant="dangerQuiet" className={p.onu_count > 0 ? "opacity-50" : ""}
                           title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
+                          aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${p.onu_count} ONU, tidak bisa dihapus)` : undefined}
                           onClick={() => setDel(p)}>Hapus</Button>
                 </div>
               ) : "—"}

@@ -148,8 +148,10 @@ check("running-config hanya dirender untuk manager (RBAC backend tetap penentu)"
   assert.ok(page.slice(i - 400, i).includes("isManager"), "tombol running-config tanpa isManager");
 });
 
-check("LIVE: interval 5 s, auto-off 10 menit, jeda saat tab tersembunyi, mati saat unmount", () => {
-  assert.ok(page.includes("const TRAFFIC_MS = 5_000"), "interval 5 s");
+check("LIVE: interval polling 2 s, auto-off 10 menit, jeda saat tab tersembunyi, mati saat unmount", () => {
+  assert.ok(page.includes("const LIVE_POLL_MS = 2_000"), "interval polling 2 s");
+  assert.ok(page.includes("setInterval(() => void tick(), LIVE_POLL_MS)"), "polling memakai LIVE_POLL_MS");
+  assert.ok(!page.includes('"429"'), "tidak ada lagi cabang khusus 429 (backend mengoalesensi)");
   assert.ok(page.includes("LIVE_MAX_MS = 10 * 60_000"), "auto-off 10 menit");
   assert.ok(page.includes("document.hidden"), "jeda saat tab tersembunyi");
   assert.ok(page.includes("clearInterval(id)"), "interval dibersihkan");

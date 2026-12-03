@@ -4,13 +4,14 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
+import { masterName } from "../../../lib/formSchemas";
 import { Drawer, Field, input } from "../../crud";
 import { api, type Zone } from "../../../lib/api";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
 import { coord, num, refineCoordPair } from "./forms";
 
 const zoneSchema = z.object({
-  name: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
+  name: masterName(),
   external_id: z.string().max(50, "Maksimal 50 karakter"),
   latitude: coord(-90, 90),
   longitude: coord(-180, 180),

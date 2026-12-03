@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Navigate } from "react-router";
 import * as z from "zod";
+import { masterName } from "../../lib/formSchemas";
 import { PageTitle, ROLE_LABEL, fmtDateTime } from "../../components/data";
 import { Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { ConfirmShell, DrawerShell, ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
@@ -21,7 +22,7 @@ export type UserRow = {
 
 const baseSchema = z.object({
   username: z.string().min(1, "Wajib diisi").min(3, "Minimal 3 karakter").max(64, "Maksimal 64 karakter").regex(/^[a-zA-Z0-9_.-]+$/, "Hanya huruf, angka, . _ -"),
-  full_name: z.string().min(1, "Wajib diisi").max(255, "Maksimal 255 karakter"),
+  full_name: masterName(255),
   password: z.string().max(128, "Maksimal 128 karakter").refine((v) => v === "" || v.length >= 12, "Minimal 12 karakter"),
   role: z.enum(["superadmin", "admin", "user"]),
   admin_id: z.string(),
@@ -201,13 +202,13 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
   );
 }
 
-function Confirm({ title, body, action, onConfirm, onClose, error, busy, danger }: {
+function Confirm({ title, body, action, onConfirm, onClose, error, busy, danger, disabled }: {
   title: string; body: string; action: string; onConfirm: () => void; onClose: () => void;
-  error?: string; busy?: boolean; danger?: boolean;
+  error?: string; busy?: boolean; danger?: boolean; disabled?: boolean;
 }) {
   return (
     <ConfirmShell title={title} body={body} action={action} danger={danger ?? false}
-                  onConfirm={onConfirm} onClose={onClose} error={error} busy={busy} />
+                  onConfirm={onConfirm} onClose={onClose} error={error} busy={busy} disabled={disabled} />
   );
 }
 
@@ -257,10 +258,12 @@ export function UserManagement() {
   const filtering = term !== "" || role !== "";
   const isEmpty = users.isSuccess && rows.length === 0 && !filtering;
   /* Backend menolak menonaktifkan/menghapus Admin yang masih punya OLT
-     (DECISIONS.md); tombolnya dimatikan di sini supaya tidak menawarkan
-     aksi yang pasti ditolak. Penjaga lain (induk yang masih punya
-     Pengguna, Superadmin aktif terakhir) tidak terhitung dari daftar
-     yang terlihat, jadi galatnya tetap tampil di dialog konfirmasi. */
+     (DECISIONS.md). Tombolnya tetap bisa diklik dan dialognya yang
+     menjelaskan halangannya (tooltip tombol disabled tidak pernah tampil,
+     apalagi di sentuh); tombol aksi di dialog dimatikan selama terhalang.
+     Penjaga lain (induk yang masih punya Pengguna, Superadmin aktif
+     terakhir) tidak terhitung dari daftar yang terlihat, jadi galatnya
+     tetap tampil di dialog konfirmasi. */
   const oltBlock = (u: { role: string; olt_count: number }) =>
     u.role === "admin" && u.olt_count > 0
       ? `Masih memiliki ${u.olt_count} OLT, tidak bisa dinonaktifkan atau dihapus`
@@ -331,12 +334,12 @@ export function UserManagement() {
               <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Ubah</Button>
               <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Atur ulang kata sandi</Button>
               {u.id !== me.id && (u.is_active ? (
-                <Button size="sm" variant="quiet" disabled={!!oltBlock(u)} title={oltBlock(u)} onClick={() => setOff(u)}>Nonaktifkan</Button>
+                <Button size="sm" variant="quiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Nonaktifkan ${u.username} (${oltBlock(u)})` : undefined} onClick={() => setOff(u)}>Nonaktifkan</Button>
               ) : (
                 <Button size="sm" variant="quiet" disabled={setActive.isPending} onClick={() => setActive.mutate({ u, is_active: true })}>Aktifkan</Button>
               ))}
               {u.id !== me.id && (
-                <Button size="sm" variant="dangerQuiet" disabled={!!oltBlock(u)} title={oltBlock(u)} onClick={() => setDel(u)}>Hapus</Button>
+                <Button size="sm" variant="dangerQuiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Hapus ${u.username} (${oltBlock(u)})` : undefined} onClick={() => setDel(u)}>Hapus</Button>
               )}
             </div>
           </MobileCard>
@@ -368,7 +371,7 @@ export function UserManagement() {
                 <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Atur ulang kata sandi</Button>
                 {u.id !== me.id && (
                   u.is_active ? (
-                    <Button size="sm" variant="quiet" disabled={!!oltBlock(u)} title={oltBlock(u)} onClick={() => setOff(u)}>Nonaktifkan</Button>
+                    <Button size="sm" variant="quiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Nonaktifkan ${u.username} (${oltBlock(u)})` : undefined} onClick={() => setOff(u)}>Nonaktifkan</Button>
                   ) : (
                     <Button
                       size="sm"
@@ -381,7 +384,7 @@ export function UserManagement() {
                   )
                 )}
                 {u.id !== me.id && (
-                  <Button size="sm" variant="dangerQuiet" disabled={!!oltBlock(u)} title={oltBlock(u)} onClick={() => setDel(u)}>Hapus</Button>
+                  <Button size="sm" variant="dangerQuiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Hapus ${u.username} (${oltBlock(u)})` : undefined} onClick={() => setDel(u)}>Hapus</Button>
                 )}
               </div>
             </td>
@@ -393,7 +396,10 @@ export function UserManagement() {
       {off && (
         <Confirm
           title={`Nonaktifkan ${off.username}?`}
-          body="Pengguna tidak dihapus, hanya tidak bisa login lagi."
+          body={oltBlock(off)
+            ? `${oltBlock(off)}. Pindahkan kepemilikan OLT itu dulu, baru pengguna ini bisa dinonaktifkan.`
+            : "Pengguna tidak dihapus, hanya tidak bisa login lagi."}
+          disabled={!!oltBlock(off)}
           action="Nonaktifkan"
           /* Disable = aksi berbahaya (DESIGN §15.8 butir 2): tombol aksi
              destructive rose, bukan primary cobalt. */
@@ -407,7 +413,10 @@ export function UserManagement() {
       {del && (
         <Confirm danger
           title={`Hapus ${del.username}?`}
-          body="Pengguna hilang dari daftar tapi tetap tersimpan (soft-delete) supaya Logs dan kepemilikan OLT lama tetap utuh. Tidak bisa login lagi."
+          body={oltBlock(del)
+            ? `${oltBlock(del)}. Pindahkan kepemilikan OLT itu dulu, baru pengguna ini bisa dihapus.`
+            : "Pengguna hilang dari daftar tapi tetap tersimpan (soft-delete) supaya Logs dan kepemilikan OLT lama tetap utuh. Tidak bisa login lagi."}
+          disabled={!!oltBlock(del)}
           action="Hapus"
           busy={remove.isPending}
           error={remove.error?.message}

@@ -13,6 +13,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useNavigate, useParams } from "react-router";
 import * as z from "zod";
+import { masterName } from "../lib/formSchemas";
 import { Field, input } from "../components/crud";
 import { ErrorState, PageTitle, Skeleton, profileLabel } from "../components/data";
 import { Card } from "../components/ui/Card";
@@ -52,7 +53,7 @@ const schema = z.object({
   wan_mode: z.enum(["webpage", "dhcp", "static", "pppoe"]),
   pppoe_username: z.string().max(100, "Maksimal 100 karakter"),
   pppoe_password: z.string().max(100, "Maksimal 100 karakter"),
-  customer_name: z.string().min(1, "Wajib diisi").max(255, "Maksimal 255 karakter"),
+  customer_name: masterName(255),
   customer_id: z.string().min(1, "Wajib diisi").max(50, "Maksimal 50 karakter"),
   contact: z.string().max(100, "Maksimal 100 karakter"),
   address: z.string().max(500, "Maksimal 500 karakter"),

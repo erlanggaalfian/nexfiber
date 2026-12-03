@@ -61,8 +61,12 @@ export const MGMT_MODE_LABEL: Record<string, string> = {
   static: "Statis", dhcp: "DHCP", inactive: "Tidak aktif",
 };
 
-/** Interval sampel counter trafik saat LIVE aktif (proposal §5: 5 detik, bukan 3). */
-export const TRAFFIC_MS = 5_000;
+/** Interval polling LIVE (`GET /api/onus/{serial}/live`): satu sampel gabungan
+ *  Rx + laju trafik tiap 2 detik. Backend mengoalesensi bacaan per ONU dalam
+ *  jendela 2 detik dan `sampled_at` menunjukkan umur sampel sebenarnya, jadi
+ *  polling lebih cepat tidak menambah beban SNMP — tetapi sampel yang sama
+ *  bisa kembali dua kali dan tidak boleh digambar dua kali. */
+export const LIVE_POLL_MS = 2_000;
 
 /** Entri log yang ditampilkan di pop up aksi (histori penuh tetap di halaman Logs). */
 export const LOG_POPUP_ROWS = 5;

@@ -4,6 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
+import { masterName } from "../../../lib/formSchemas";
 import { Field, input } from "../../crud";
 import { ModalShell } from "../../onu/modals/ModalShell";
 import {
@@ -16,7 +17,7 @@ const RATIOS = ["1:2", "1:4", "1:8", "1:16", "1:32", "1:64"] as const;
 const TYPES = [["odc", "ODC"], ["odp", "ODP"]] as const;
 
 const splitterSchema = z.object({
-  name: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
+  name: masterName(),
   type: z.enum(["odc", "odp"]),
   ratio: z.enum(RATIOS),
   zone_id: z.string().min(1, "Pilih zona"),

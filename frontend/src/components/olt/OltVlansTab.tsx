@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
+import { masterName } from "../../lib/formSchemas";
 import {
   Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, filterInput, input,
 } from "../crud";
@@ -37,7 +38,7 @@ const vlanNum = (min: number, max: number, label: string) =>
 const vlanSchema = z.object({
   vlan_id: z.string().min(1, "Wajib diisi").refine(
     (v) => /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 4094, "Angka 1 sampai 4094"),
-  name: z.string().min(1, "Nama wajib diisi").max(100, "Nama maksimal 100 karakter"),
+  name: masterName(),
   type: z.enum(VLAN_TYPES),
   description: z.string().max(255, "Deskripsi maksimal 255 karakter"),
   gemport: z.string().refine(

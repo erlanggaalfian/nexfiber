@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import * as z from "zod";
+import { masterName } from "../../../lib/formSchemas";
 import { Drawer, Field, input } from "../../crud";
 import { profileLabel } from "../../data";
 import { Radios } from "../../onu/modals/ModalShell";
@@ -18,7 +19,7 @@ import {
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
 
 const presetSchema = z.object({
-  name: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
+  name: masterName(),
   onu_type_id: z.string().min(1, "Pilih tipe ONU"),
   vlan: z.string().refine(
     (v) => v === "" || (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 4094),

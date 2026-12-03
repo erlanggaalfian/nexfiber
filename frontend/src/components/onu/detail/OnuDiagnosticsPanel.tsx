@@ -20,7 +20,7 @@ import type { OnuModalState } from "../modals/OnuActionModals";
 import type { OnuLog } from "../../../lib/api";
 import type { TrafficPoint } from "../../../lib/traffic";
 import {
-  axisTickLabels, CardHead, LastLogPopover, mbps, niceTop, oltUnreachable, onuOnline, Section, TRAFFIC_MS,
+  axisTickLabels, CardHead, LastLogPopover, LIVE_POLL_MS, mbps, niceTop, oltUnreachable, onuOnline, Section,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
 
@@ -40,7 +40,7 @@ function LiveChart({ points }: { points: TrafficPoint[] }) {
   if (points.length < 2) {
     return (
       <p className="py-10 text-center text-muted">
-        Mengambil sampel counter dari OLT setiap {TRAFFIC_MS / 1000} detik. Butuh dua sampel
+        Mengambil sampel LIVE dari OLT setiap {LIVE_POLL_MS / 1000} detik. Butuh dua sampel
         sebelum laju bisa dihitung.
       </p>
     );
@@ -60,7 +60,7 @@ function LiveChart({ points }: { points: TrafficPoint[] }) {
     const segs: string[][] = [];
     let current: string[] = [];
     points.forEach((p, i) => {
-      if (i > 0 && points[i].t - points[i - 1].t > 2 * TRAFFIC_MS) {
+      if (i > 0 && points[i].t - points[i - 1].t > 3 * LIVE_POLL_MS) {
         if (current.length) segs.push(current);
         current = [];
       }
@@ -129,8 +129,9 @@ const clockTicks = (tStart: number, tEnd: number): string[] =>
     : [fmtClock(tStart), fmtClock((tStart + tEnd) / 2), fmtClock(tEnd)]
         .filter((t, i, all) => i === 0 || t !== all[i - 1]);
 
-/** Satu sampel Rx realtime: nilai detail ONU yang dimuat ulang tiap 15 detik
- *  saat LIVE aktif (bukan bacaan 2 detik: bulkwalk OLT butuh 9-12 detik). */
+/** Satu sampel Rx realtime dari sampel LIVE gabungan (`/live`, kadens
+ *  LIVE_POLL_MS): Rx ONU dan Rx OLT terbaca dalam set walk SNMP yang sama
+ *  dengan counter trafik, bukan dari muat ulang detail ONU. */
 export type RxLivePoint = { t: number; rx: number | null; oltRx: number | null };
 
 /** Grafik sinyal realtime di popup LIVE: dua garis dBm dari sampel Rx nyata,
@@ -140,7 +141,7 @@ function RxLiveChart({ points }: { points: RxLivePoint[] }) {
   if (values.length < 2) {
     return (
       <p className="py-8 text-center text-muted">
-        Mengambil sampel Rx dari detail ONU setiap 15 detik. Butuh dua sampel sebelum garis bisa digambar.
+        Mengambil sampel Rx dari OLT setiap {LIVE_POLL_MS / 1000} detik. Butuh dua sampel sebelum garis bisa digambar.
       </p>
     );
   }
@@ -334,9 +335,9 @@ export function OnuDiagnosticsPanel(
     </div>
   );
   const exportCsv = () => {
-    // CSV dari titik nyata sesi LIVE: laju trafik per sampel counter, Rx dari
-    // sampel detail terakhir pada atau sebelum waktu titik itu (kadens
-    // berbeda, nilai tidak diinterpolasi).
+    // CSV dari titik nyata sesi LIVE: laju trafik per sampel, Rx dari sampel
+    // LIVE terakhir pada atau sebelum waktu titik itu (satu sampel gabungan,
+    // nilai tidak diinterpolasi).
     // Pemisah koma dan desimal titik, sama seperti ekspor CSV backend
     // (csv.writer): satu format mesin untuk semua berkas CSV aplikasi.
     const rows = trafficPoints.map((p) => {
@@ -420,7 +421,7 @@ export function OnuDiagnosticsPanel(
           </div>
         </div>
         <p className="mt-2.5 text-xs text-faint">
-          Job baca ke OLT · running-config khusus pengelola dan tercatat · LIVE memeriksa trafik tiap {TRAFFIC_MS / 1000} detik dan Rx tiap 15 detik
+          Job baca ke OLT · running-config khusus pengelola dan tercatat · LIVE memeriksa trafik dan Rx tiap {LIVE_POLL_MS / 1000} detik
         </p>
         {oltDown && (
           <p className="mt-2 text-sm text-muted">
@@ -448,7 +449,7 @@ export function OnuDiagnosticsPanel(
         {live && (
           <ModalShell title="LIVE · Pantau realtime" wide onClose={onToggleLive} closeLabel="Tutup">
             <CardHead title="Ringkasan realtime"
-                      note={`${trafficPoints.length} sampel trafik · tiap ${TRAFFIC_MS / 1000} detik`} />
+                      note={`${trafficPoints.length} sampel trafik · tiap ${LIVE_POLL_MS / 1000} detik`} />
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-sm border border-subtle bg-subtle px-2 py-1 text-xs font-semibold text-up">
                 <span aria-hidden className="h-2 w-2 rounded-full bg-up" />
@@ -472,7 +473,7 @@ export function OnuDiagnosticsPanel(
               {rxTile("Upload", latest ? mbps(latest.outMbps) : "—")}
             </div>
             <div className="mt-4 rounded-xl border border-subtle bg-subtle p-3">
-              <CardHead title="Sinyal realtime" note={`${rxPoints.length} sampel · tiap 15 detik`} />
+              <CardHead title="Sinyal realtime" note={`${rxPoints.length} sampel · tiap ${LIVE_POLL_MS / 1000} detik`} />
               <RxLiveChart points={rxPoints} />
               <div className="mt-2 flex flex-wrap items-center gap-3 border-t pt-2 font-mono-num text-xs">
                 <span className="flex items-center gap-1.5">
@@ -486,7 +487,7 @@ export function OnuDiagnosticsPanel(
               </div>
             </div>
             <div className="mt-3 rounded-xl border border-subtle bg-subtle p-3">
-              <CardHead title="Trafik realtime" note={`${trafficPoints.length} sampel · tiap ${TRAFFIC_MS / 1000} detik`} />
+              <CardHead title="Trafik realtime" note={`${trafficPoints.length} sampel · tiap ${LIVE_POLL_MS / 1000} detik`} />
               <LiveChart points={trafficPoints} />
               {/* Urutan legenda dan baris mengikuti tile ringkasan dan
                   legenda grafik histori: download (cobalt) dulu, lalu upload. */}
@@ -508,7 +509,7 @@ export function OnuDiagnosticsPanel(
                          speed={latest?.outMbps ?? null} max={liveMax?.out ?? null} />
               </div>
               {trafficError && (
-                <p className={`mt-2 text-xs ${trafficError.startsWith("Terlalu cepat") ? "text-warn" : "text-down"}`}>{trafficError}</p>
+                <p className="mt-2 text-xs text-down" role="alert">{trafficError}</p>
               )}
               <p className="mt-2 text-xs text-faint">
                 Pps dan ukuran rata-rata belum tersedia dari counter OLT.

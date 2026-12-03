@@ -106,7 +106,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
   const submit = () => {
     if (errors.name || errors.cidr || errors.gateway) { setTried(true); return; }
     save.mutate(
-      { id: edit?.id, body: { ...form, olt_id: oltId, gateway: form.gateway || null, note: form.note || null } },
+      { id: edit?.id, body: { ...form, name: form.name.trim(), cidr: form.cidr.trim(), olt_id: oltId, gateway: form.gateway.trim() || null, note: form.note.trim() || null } },
       { onSuccess: () => { setEdit(null); setAdding(false); } });
   };
   return (
@@ -215,7 +215,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
   const submit = () => {
     if (errors.name || errors.cidr) { setTried(true); return; }
     save.mutate(
-      { id: edit?.id, body: { ...form, olt_id: oltId, note: form.note || null } },
+      { id: edit?.id, body: { ...form, name: form.name.trim(), cidr: form.cidr.trim(), olt_id: oltId, note: form.note.trim() || null } },
       { onSuccess: () => { setEdit(null); setAdding(false); } });
   };
   return (
@@ -312,14 +312,17 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
     setForm({ ...form, codecs: form.codecs.includes(c) ? form.codecs.filter((x) => x !== c) : [...form.codecs, c] });
   const errors = {
     name: !form.name.trim() ? "Wajib diisi" : "",
-    sip_server: !form.sip_server.trim() ? "Wajib diisi" : "",
+    // Server SIP satu token host/IP (backend menolak spasi sejak skema):
+    // spasi di tengah ditolak di sini juga supaya galatnya di bawah isian.
+    sip_server: !form.sip_server.trim() ? "Wajib diisi"
+      : /\s/.test(form.sip_server.trim()) ? "Server SIP tidak boleh memuat spasi" : "",
     sip_port: !Number.isInteger(form.sip_port) || form.sip_port < 1 || form.sip_port > 65535 ? "Port harus 1 sampai 65535" : "",
     codecs: form.codecs.length === 0 ? "Pilih minimal satu codec" : "",
   };
   const submit = () => {
     if (errors.name || errors.sip_server || errors.sip_port || errors.codecs) { setTried(true); return; }
     save.mutate(
-      { id: edit?.id, body: { ...form, olt_id: oltId } },
+      { id: edit?.id, body: { ...form, name: form.name.trim(), sip_server: form.sip_server.trim(), olt_id: oltId } },
       { onSuccess: () => { setEdit(null); setAdding(false); } });
   };
   return (
@@ -588,6 +591,13 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
     max_onu_per_port: !/^\d+$/.test(val("max_onu_per_port", String(d.max_onu_per_port)))
       || Number(val("max_onu_per_port", String(d.max_onu_per_port))) < 1
       || Number(val("max_onu_per_port", String(d.max_onu_per_port))) > 256 ? "Harus 1 sampai 256" : "",
+    // Cerminan skema backend: maks 8 token host/IP, tanpa spasi di dalam token.
+    ntp_servers: (() => {
+      const tokens = val("ntp_servers", d.ntp_servers.join(", ")).split(",").map((x) => x.trim()).filter(Boolean);
+      if (tokens.length > 8) return "Maksimal 8 server NTP";
+      if (tokens.some((t) => /\s/.test(t))) return "Server NTP tidak boleh memuat spasi, pisahkan dengan koma";
+      return "";
+    })(),
   };
   const submit = () => {
     if (Object.values(errors).some(Boolean)) { setTried(true); return; }
@@ -630,7 +640,7 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
         <Field label="Tolak otorisasi di bawah (dBm)" error={tried ? errors.reject_below_dbm || undefined : undefined}><input className={`${input} font-mono-num`} type="number" step="0.1" placeholder="Kosong = tanpa batas" value={val("reject_below_dbm", d.reject_below_dbm === null ? "" : String(d.reject_below_dbm))} onChange={set("reject_below_dbm")} /></Field>
         <Field label="Maks ONU per port" error={tried ? errors.max_onu_per_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" min={1} max={256} value={val("max_onu_per_port", String(d.max_onu_per_port))} onChange={set("max_onu_per_port")} /></Field>
       </div>
-      <Field label="Server NTP (pisah koma)"><input className={`${input} font-mono-num`} placeholder="Contoh: 192.168.1.1, 192.168.1.2" value={val("ntp_servers", d.ntp_servers.join(", "))} onChange={set("ntp_servers")} /></Field>
+      <Field label="Server NTP (pisah koma)" error={tried ? errors.ntp_servers || undefined : undefined}><input className={`${input} font-mono-num`} placeholder="Contoh: 192.168.1.1, 192.168.1.2" value={val("ntp_servers", d.ntp_servers.join(", "))} onChange={set("ntp_servers")} /></Field>
       <CheckField label="Modul IPTV aktif">
         <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={val("iptv_enabled", d.iptv_enabled ? "1" : "0") === "1"}
                onChange={(e) => setForm({ ...form, iptv_enabled: e.target.checked ? "1" : "0" })} />

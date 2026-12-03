@@ -79,7 +79,7 @@ import { useAuth } from "../lib/auth";
 import { DONE, useJob } from "../lib/jobs";
 import type { TrafficPoint } from "../lib/traffic";
 import {
-  attachedVlanNumbers, type DetailWithVlans,
+  attachedVlanNumbers, LIVE_POLL_MS, type DetailWithVlans,
 } from "../components/onu/detail/shared";
 import { OnuHeaderCard, OnuIdentityCard } from "../components/onu/detail/OnuHeaderCard";
 import { OnuServiceCard, OnuSpeedProfileCard } from "../components/onu/detail/OnuServiceCard";
@@ -94,20 +94,24 @@ const LIVE_MS = 15_000;
 
 /** LIVE mati sendiri setelah ini supaya tab yang ditinggal terbuka tidak memolling OLT terus. */
 const LIVE_MAX_MS = 10 * 60_000;
-/** Titik grafik yang disimpan (10 menit @5s = 120). */
-const TRAFFIC_KEEP = 120;
+/** Titik grafik yang disimpan (10 menit @2s = 300, sejajar LIVE_MAX_MS). */
+const TRAFFIC_KEEP = 300;
 
 
 /** LIVE realtime (prototipe 2026-12-02): polling GET /api/onus/{serial}/live
- *  tiap 2 detik. Satu panggilan mengembalikan Rx ONU, Rx OLT, dan laju
+ *  tiap LIVE_POLL_MS. Satu panggilan mengembalikan Rx ONU, Rx OLT, dan laju
  *  download/upload yang dihitung backend dari sampel LIVE sebelumnya.
  *
  *  - berhenti total saat `enabled` false dan saat unmount; hasil fetch yang
  *    datang terlambat diabaikan lewat flag `alive`;
  *  - dijeda saat tab tidak terlihat dan saat `paused` (titik sesi dipertahankan);
  *  - laju null (sampel pertama atau counter reset) tidak digambar sebagai titik;
- *  - 429 dari batas laju backend ditangani sebagai jeda satu tick, bukan error
- *    yang mengosongkan sesi.
+ *  - backend mengoalesensi bacaan dalam jendela 2 detik (bukan 429 lagi):
+ *    sampel yang sama bisa kembali dengan `sampled_at` yang sama, jadi titik
+ *    hanya ditambah bila `sampled_at` maju — menggambar sampel yang sama dua
+ *    kali akan mengarang kadens yang tidak pernah diukur;
+ *  - galat polling tampil sebagai pesan, titik yang sudah terkumpul tetap
+ *    digambar (sesi tidak dikosongkan oleh satu kegagalan).
  */
 type LiveSample = {
   sampled_at: string; rx_power_dbm: number | null; olt_rx_power_dbm: number | null;
@@ -143,25 +147,27 @@ function useLiveSample(serial: string, enabled: boolean, paused: boolean) {
         // Rx sah hanya negatif; artefak >= 0 jadi celah (backend sudah
         // menjaganya, ini menutup sampel dari versi backend lama).
         const sah = (v: number | null) => (v !== null && v < 0 ? v : null);
-        setRxPoints((p) => [...p, { t, rx: sah(s.rx_power_dbm), oltRx: sah(s.olt_rx_power_dbm) }].slice(-TRAFFIC_KEEP));
+        // Koalesensi backend: sampled_at yang tidak maju = sampel yang sama
+        // dikirim ulang; lewati supaya grafik tidak menggambar titik dobel.
+        setRxPoints((p) => (p.length && t <= p[p.length - 1].t
+          ? p
+          : [...p, { t, rx: sah(s.rx_power_dbm), oltRx: sah(s.olt_rx_power_dbm) }].slice(-TRAFFIC_KEEP)));
         const down = s.download_bps;
         const up = s.upload_bps;
         if (down !== null && up !== null) {
-          setPoints((p) => [...p, {
-            t, inMbps: down / 1e6, outMbps: up / 1e6,
-          }].slice(-TRAFFIC_KEEP));
+          setPoints((p) => (p.length && t <= p[p.length - 1].t
+            ? p
+            : [...p, { t, inMbps: down / 1e6, outMbps: up / 1e6 }].slice(-TRAFFIC_KEEP)));
         }
       } catch (e) {
         if (!alive) return;
-        const msg = e instanceof Error ? e.message : "Gagal membaca sampel LIVE";
-        // Batas laju backend (429): tunggu tick berikutnya tanpa mengosongkan sesi.
-        if (!msg.includes("429")) setError(msg);
+        setError(e instanceof Error ? e.message : "Gagal membaca sampel LIVE");
       } finally {
         inFlight.current = false;
       }
     };
     void tick();
-    const id = setInterval(() => void tick(), 2000);
+    const id = setInterval(() => void tick(), LIVE_POLL_MS);
     return () => {
       alive = false;
       clearInterval(id);
