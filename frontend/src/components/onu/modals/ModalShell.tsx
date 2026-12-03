@@ -111,14 +111,15 @@ export function Radios<T extends string>(
 /** Kata sandi: hanya di state lokal pemanggil, tombol mata untuk melihat sementara.
  *  Tidak pernah ditulis ke URL/console — komponen ini tidak menyimpan apa pun sendiri. */
 export function PasswordInput(
-  { value, onChange, placeholder, label, id, autoComplete = "new-password", name }:
-  { value: string; onChange: (v: string) => void; placeholder?: string; label: string; id?: string; autoComplete?: string; name?: string },
+  { value, onChange, placeholder, label, id, autoComplete = "new-password", name, ariaInvalid, ariaDescribedBy }:
+  { value: string; onChange: (v: string) => void; placeholder?: string; label: string; id?: string; autoComplete?: string; name?: string; ariaInvalid?: boolean; ariaDescribedBy?: string },
 ) {
   const [shown, setShown] = useState(false);
   return (
     <span className="relative flex items-center">
       <input className={`${field} pr-11`} type={shown ? "text" : "password"} value={value}
              autoComplete={autoComplete} placeholder={placeholder} aria-label={label} id={id} name={name}
+             aria-invalid={ariaInvalid || undefined} aria-describedby={ariaDescribedBy}
              onChange={(e) => onChange(e.target.value)} />
       {/* Target sentuh 44px (DESIGN §9): tombol 44×44 terpusat di dalam input,
           jadi di desktop (input 32px) ia sedikit meluber vertikal, tapi tetap

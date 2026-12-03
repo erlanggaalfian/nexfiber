@@ -241,11 +241,15 @@ check("aksi merusak tetap minta ketik serial + manager-only", () => {
   }
   assert.ok(/NEEDS_TYPED[^=]*=\s*\[\s*"delete",\s*"restore-factory"\s*\]/.test(confirmModal),
             "daftar aksi wajib ketik serial berubah");
-  for (const action of ['onAction({ kind: "restore-factory" })', 'onAction({ kind: "delete" })']) {
-    const i = page.indexOf(action);
-    assert.notEqual(i, -1, action);
-    assert.ok(page.slice(i - 260, i).includes("isManager"), action);
-  }
+  const i = page.indexOf('onAction({ kind: "delete" })');
+  assert.notEqual(i, -1, "delete");
+  assert.ok(page.slice(i - 260, i).includes("isManager"), "delete");
+  // Restore factory belum terbukti di perangkat uji (D10): tombolnya
+  // mati dengan alasan jujur dan tetap manager-only.
+  assert.ok(page.includes("Sintaks restore factory belum terbukti"),
+            "alasan restore factory mati hilang");
+  const ri = page.indexOf("Setelan pabrik");
+  assert.ok(page.slice(ri - 600, ri).includes("isManager"), "restore-factory");
 });
 
 check("jumlah port/SSID/VoIP/CATV dari katalog ONU Types, bukan hardcode", () => {

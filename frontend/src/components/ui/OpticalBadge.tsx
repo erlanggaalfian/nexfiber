@@ -96,7 +96,6 @@ export function OpticalBadge({
       <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono-num text-xs font-medium ${pillFor("bg-signal-los")} text-down ${className}`} title="Rx: LOS">
         <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-signal-los" />
         <span>LOS</span>
-        {withLabel && <span>LOS</span>}
       </span>
     );
   }

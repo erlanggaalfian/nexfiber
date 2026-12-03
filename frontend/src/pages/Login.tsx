@@ -34,13 +34,16 @@ export function AuthCard({ onSubmit, children }: { onSubmit: (e: FormEvent<HTMLF
   );
 }
 
-export function Field({ label, hint, ...rest }: { label: string; hint?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
+export function Field({ label, hint, id, ...rest }: { label: string; hint?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
+  const autoId = useId();
+  const fieldId = id ?? autoId;
+  const hintId = hint ? `${fieldId}-hint` : undefined;
   return (
-    <label className="mb-3.5 block">
-      <span className="mb-1.5 block text-sm font-semibold text-ink">{label}</span>
-      <input required className={input} {...rest} />
-      {hint && <span className="mt-1.5 block text-xs text-muted">{hint}</span>}
-    </label>
+    <div className="mb-3.5">
+      <label htmlFor={fieldId} className="mb-1.5 block text-sm font-semibold text-ink">{label}</label>
+      <input required className={input} id={fieldId} aria-describedby={hintId} {...rest} />
+      {hint && <span id={hintId} className="mt-1.5 block text-xs text-muted">{hint}</span>}
+    </div>
   );
 }
 
@@ -51,13 +54,17 @@ export function PasswordField({ label, hint, error, value, onChange, autoComplet
   autoComplete: string; placeholder?: string; minLength?: number;
 }) {
   const id = useId();
+  const hintId = hint ? `${id}-hint` : undefined;
+  const errorId = error ? `${id}-error` : undefined;
+  const describedBy = [hintId, errorId].filter(Boolean).join(" ") || undefined;
   return (
     <div className="mb-3.5">
       <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">{label}</label>
       <PasswordInput id={id} label={label} value={value} onChange={onChange}
-                     autoComplete={autoComplete} placeholder={placeholder} />
-      {hint && <span className="mt-1.5 block text-xs text-muted">{hint}</span>}
-      {error && <span className="mt-1.5 block text-xs text-down" role="alert">{error}</span>}
+                     autoComplete={autoComplete} placeholder={placeholder}
+                     ariaInvalid={Boolean(error)} ariaDescribedBy={describedBy} />
+      {hint && <span id={hintId} className="mt-1.5 block text-xs text-muted">{hint}</span>}
+      {error && <span id={errorId} className="mt-1.5 block text-xs text-down" role="alert">{error}</span>}
       {minLength !== undefined && value.length > 0 && value.length < minLength && (
         <span className="mt-1.5 block text-xs text-down">Minimal {minLength} karakter.</span>
       )}
@@ -79,7 +86,7 @@ export function AuthSkeleton({ title, subtitle, fields, hints = false }: {
     <AuthCard onSubmit={(e) => e.preventDefault()}>
       <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">{title}</h1>
       <p className="mb-5 text-sm text-muted">{subtitle}</p>
-      <div aria-busy className="animate-pulse motion-reduce:animate-none">
+      <div aria-busy>
         {Array.from({ length: fields }, (_, i) => (
           <div key={i} className="mb-4">
             <div className="mb-1.5 h-4 w-28 rounded-sm bg-sunken" />

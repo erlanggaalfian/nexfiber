@@ -345,26 +345,26 @@ export function UserManagement() {
         card={(u) => (
           <MobileCard key={u.id}>
             <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate font-medium">{u.full_name}</span>
-              <span className="inline-flex shrink-0 items-center gap-1.5 text-xs">
-                <span className={`size-1.5 shrink-0 rounded-full ${u.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
-                {u.is_active ? "Aktif" : "Nonaktif"}
-              </span>
+              <span className="min-w-0 truncate font-medium" title={u.full_name}>{u.full_name}</span>
+              <span className="shrink-0"><TonePill tone={u.is_active ? "up" : "idle"}>{u.is_active ? "Aktif" : "Nonaktif"}</TonePill></span>
             </div>
-            <p className="mt-1.5 truncate font-mono-num text-xs text-muted">
+            <p className="mt-1.5 truncate font-mono-num text-xs text-muted" title={`${u.username} · ${ROLE_LABEL[u.role]}${u.admin_username ? ` · ${u.admin_username}` : ""}`}>
               {u.username} · {ROLE_LABEL[u.role]}
               {u.admin_username ? ` · ${u.admin_username}` : ""}
             </p>
+            <p className="mt-1 font-mono-num text-xs text-muted">
+              OLT {u.role === "user" ? "—" : u.olt_count} · Login terakhir {fmtDateTime(u.last_login_at)} · Dibuat {fmtDateTime(u.created_at)}
+            </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Ubah</Button>
-              <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Atur ulang kata sandi</Button>
+              <Button size="sm" variant="quiet" aria-label={`Ubah ${u.username}`} onClick={() => setDrawer({ edit: u })}>Ubah</Button>
+              <Button size="sm" variant="quiet" aria-label={`Atur ulang kata sandi ${u.username}`} onClick={() => setReset(u)}>Atur ulang kata sandi</Button>
               {u.id !== me.id && (u.is_active ? (
-                <Button size="sm" variant="quiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Nonaktifkan ${u.username} (${oltBlock(u)})` : undefined} onClick={() => setOff(u)}>Nonaktifkan</Button>
+                <Button size="sm" variant="quiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Nonaktifkan ${u.username} (${oltBlock(u)})` : `Nonaktifkan ${u.username}`} onClick={() => setOff(u)}>Nonaktifkan</Button>
               ) : (
-                <Button size="sm" variant="quiet" disabled={setActive.isPending} onClick={() => setActive.mutate({ u, is_active: true })}>Aktifkan</Button>
+                <Button size="sm" variant="quiet" aria-label={`Aktifkan ${u.username}`} disabled={setActive.isPending} onClick={() => setActive.mutate({ u, is_active: true })}>Aktifkan</Button>
               ))}
               {u.id !== me.id && (
-                <Button size="sm" variant="dangerQuiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Hapus ${u.username} (${oltBlock(u)})` : undefined} onClick={() => setDel(u)}>Hapus</Button>
+                <Button size="sm" variant="dangerQuiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Hapus ${u.username} (${oltBlock(u)})` : `Hapus ${u.username}`} onClick={() => setDel(u)}>Hapus</Button>
               )}
             </div>
           </MobileCard>
@@ -389,15 +389,16 @@ export function UserManagement() {
               {/* flex-wrap: empat aksi tidak boleh meluber menimpa kolom
                   tanggal di sebelahnya; di kolom sempit aksi turun baris. */}
               <div className="flex flex-wrap justify-end gap-x-1 gap-y-1">
-                <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Ubah</Button>
-                <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Atur ulang kata sandi</Button>
+                <Button size="sm" variant="quiet" aria-label={`Ubah ${u.username}`} onClick={() => setDrawer({ edit: u })}>Ubah</Button>
+                <Button size="sm" variant="quiet" aria-label={`Atur ulang kata sandi ${u.username}`} onClick={() => setReset(u)}>Atur ulang kata sandi</Button>
                 {u.id !== me.id && (
                   u.is_active ? (
-                    <Button size="sm" variant="quiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Nonaktifkan ${u.username} (${oltBlock(u)})` : undefined} onClick={() => setOff(u)}>Nonaktifkan</Button>
+                    <Button size="sm" variant="quiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Nonaktifkan ${u.username} (${oltBlock(u)})` : `Nonaktifkan ${u.username}`} onClick={() => setOff(u)}>Nonaktifkan</Button>
                   ) : (
                     <Button
                       size="sm"
                       variant="quiet"
+                      aria-label={`Aktifkan ${u.username}`}
                       disabled={setActive.isPending}
                       onClick={() => setActive.mutate({ u, is_active: true })}
                     >
@@ -406,7 +407,7 @@ export function UserManagement() {
                   )
                 )}
                 {u.id !== me.id && (
-                  <Button size="sm" variant="dangerQuiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Hapus ${u.username} (${oltBlock(u)})` : undefined} onClick={() => setDel(u)}>Hapus</Button>
+                  <Button size="sm" variant="dangerQuiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Hapus ${u.username} (${oltBlock(u)})` : `Hapus ${u.username}`} onClick={() => setDel(u)}>Hapus</Button>
                 )}
               </div>
             </td>

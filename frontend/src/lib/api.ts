@@ -232,7 +232,7 @@ export type OnuRow = {
   id: number; serial_number: string; name: string | null; customer_name: string | null;
   customer_id: string | null; olt_id: number; olt_name: string; slot: number; port: number;
   onu_index: number | null; onu_type: string | null; status: string; config_state: string;
-  admin_state: string; rx_power_dbm: number | null; olt_rx_power_dbm: number | null;
+  admin_state: string | null; rx_power_dbm: number | null; olt_rx_power_dbm: number | null;
   download_profile_name: string | null; upload_profile_name: string | null;
   download_profile_kbps: number | null; upload_profile_kbps: number | null;
   vlan_number: number | null; zone_name: string | null;

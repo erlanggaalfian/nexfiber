@@ -397,9 +397,9 @@ export function OltManagement() {
             </p>
             {o.last_error && <p className="mt-1 text-xs break-words text-muted">{o.last_error}</p>}
             <div className="mt-3 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
-              <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Ubah</Button>
-              <Button size="sm" variant="quiet" onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>{recheckLabel(o)}</Button>
-              <Button size="sm" variant="dangerQuiet" onClick={() => setRemove(o)}>Hapus</Button>
+              <Button size="sm" variant="quiet" aria-label={`Ubah ${o.name}`} onClick={() => setDrawer({ edit: o })}>Ubah</Button>
+              <Button size="sm" variant="quiet" aria-label={`Cek koneksi ${o.name}`} onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>{recheckLabel(o)}</Button>
+              <Button size="sm" variant="dangerQuiet" aria-label={`Hapus ${o.name}`} onClick={() => setRemove(o)}>Hapus</Button>
             </div>
           </MobileCard>
         )}
@@ -440,11 +440,11 @@ export function OltManagement() {
               {/* Tanpa tautan "Detail OLT" terpisah: nama OLT dan klik
                   baris sudah membuka detail yang sama. */}
               <div className="flex flex-wrap justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-                <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Ubah</Button>
-                <Button size="sm" variant="quiet" onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>
+                <Button size="sm" variant="quiet" aria-label={`Ubah ${o.name}`} onClick={() => setDrawer({ edit: o })}>Ubah</Button>
+                <Button size="sm" variant="quiet" aria-label={`Cek koneksi ${o.name}`} onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>
                   {recheckLabel(o)}
                 </Button>
-                <Button size="sm" variant="dangerQuiet" onClick={() => setRemove(o)}>Hapus</Button>
+                <Button size="sm" variant="dangerQuiet" aria-label={`Hapus ${o.name}`} onClick={() => setRemove(o)}>Hapus</Button>
               </div>
             </td>
           </tr>

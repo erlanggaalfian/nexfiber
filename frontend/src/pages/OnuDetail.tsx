@@ -537,7 +537,7 @@ export function OnuDetail() {
           tombol kembali di top bar) dan satu-satunya tombol Muat ulang dari
           OLT di kanan atas. */}
       <div className="flex flex-wrap items-center gap-2">
-        <Link to="/configured" className="hidden text-sm text-fiber hover:underline md:inline-block">← Configured</Link>
+        <Link to="/configured" className="hidden text-sm text-fiber hover:underline lg:inline-block">← Configured</Link>
         <div className="ml-auto flex items-center gap-2 max-md:w-full">
           {live && (
             <span className="font-mono-num text-xs text-fiber">muat ulang otomatis tiap {LIVE_MS / 1000} detik</span>

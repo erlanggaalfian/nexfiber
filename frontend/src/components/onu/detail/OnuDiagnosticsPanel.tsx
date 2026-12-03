@@ -441,7 +441,7 @@ export function OnuDiagnosticsPanel(
               </span>
               <span className="font-mono-num text-xs text-muted">berjalan {liveSecs} detik</span>
               <span className="ml-auto flex gap-1.5">
-                <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" onClick={onTogglePause}>
+                <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" aria-pressed={livePaused} onClick={onTogglePause}>
                   {livePaused ? <Play size={13} aria-hidden /> : <Pause size={13} aria-hidden />}
                   {livePaused ? "Lanjut" : "Jeda"}
                 </Button>
@@ -525,8 +525,8 @@ export function OnuActionsCard(
           <span className="col-span-2 grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap sm:border-l sm:border-down/40 sm:pl-3">
             {isManager && (
               <Button className="min-h-11 grow sm:grow-0" size="sm" variant="danger"
-                      disabled={deviceBlocked} title={deviceBlocked ? blockedTitle : undefined}
-                      onClick={() => onAction({ kind: "restore-factory" })}>
+                      disabled
+                      title="Sintaks restore factory belum terbukti di perangkat uji, jadi aksi ini belum dibuka">
                 Setelan pabrik
               </Button>
             )}
@@ -550,7 +550,7 @@ export function OnuActionsCard(
         {deviceBlocked && (
           <p className="mt-2 text-sm text-muted">
             {oltUnreachable(d)
-              ? `OLT ${d.olt_name} tidak terjangkau: Reboot, Sinkron ulang, Setelan pabrik, dan Nonaktifkan belum dapat dijalankan. Pindah PON, Ganti ONU, dan Hapus tetap tersedia.`
+              ? `OLT ${d.olt_name} tidak terjangkau: Reboot, Sinkron ulang, Setelan pabrik, dan ${d.admin_state === "disabled" ? "Aktifkan" : "Nonaktifkan"} belum dapat dijalankan. Pindah PON, Ganti ONU, dan Hapus tetap tersedia.`
               : "Status ONU belum diketahui: aksi perangkat belum dapat dijalankan sampai status terbaca. Pindah PON, Ganti ONU, dan Hapus tetap tersedia."}
           </p>
         )}

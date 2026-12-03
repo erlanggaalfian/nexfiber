@@ -189,10 +189,7 @@ export function OnuTypes() {
           <MobileCard key={t.id}>
             <div className="flex items-center justify-between gap-2">
               <span className="min-w-0 truncate font-medium" title={t.name}>{t.name}</span>
-              <span className="inline-flex shrink-0 items-center gap-1.5 text-xs">
-                <span className={`size-1.5 shrink-0 rounded-full ${t.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
-                {t.is_active ? "Aktif" : "Nonaktif"}
-              </span>
+              <span className="shrink-0"><TonePill tone={t.is_active ? "up" : "idle"}>{t.is_active ? "Aktif" : "Nonaktif"}</TonePill></span>
             </div>
             <p className="mt-1 font-mono-num text-xs text-muted">
               {label(PON_TYPES, t.pon_type)} · ONU {t.onu_count} · Eth {t.eth_ports} · WiFi {t.wifi_ssids}
@@ -201,13 +198,13 @@ export function OnuTypes() {
             <p className="mt-0.5 text-xs text-muted">{label(CAPABILITIES, t.capability)}</p>
             {canWrite && (
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Ubah</Button>
+                <Button size="sm" variant="quiet" aria-label={`Ubah ${t.name}`} onClick={() => setDrawer({ edit: t })}>Ubah</Button>
                 {/* Hapus yang terhalang tetap bisa diklik: dialognya menjelaskan
                     sebabnya (tooltip pada tombol disabled tidak pernah tampil,
                     apalagi di sentuh). Redup = isyarat visual saja. */}
                 <Button size="sm" variant="dangerQuiet" className={t.onu_count > 0 ? "opacity-50" : ""}
                         title={t.onu_count > 0 ? `Dipakai ${t.onu_count} ONU, tidak bisa dihapus` : undefined}
-                        aria-label={t.onu_count > 0 ? `Hapus ${t.name} (dipakai ${t.onu_count} ONU, tidak bisa dihapus)` : undefined}
+                        aria-label={t.onu_count > 0 ? `Hapus ${t.name} (dipakai ${t.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${t.name}`}
                         onClick={() => setDel(t)}>Hapus</Button>
               </div>
             )}
@@ -233,10 +230,10 @@ export function OnuTypes() {
             <td className="text-right">
               {canWrite ? (
                 <div className="flex justify-end gap-2">
-                  <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Ubah</Button>
+                  <Button size="sm" variant="quiet" aria-label={`Ubah ${t.name}`} onClick={() => setDrawer({ edit: t })}>Ubah</Button>
                   <Button size="sm" variant="dangerQuiet" className={t.onu_count > 0 ? "opacity-50" : ""}
                           title={t.onu_count > 0 ? `Dipakai ${t.onu_count} ONU, tidak bisa dihapus` : undefined}
-                          aria-label={t.onu_count > 0 ? `Hapus ${t.name} (dipakai ${t.onu_count} ONU, tidak bisa dihapus)` : undefined}
+                          aria-label={t.onu_count > 0 ? `Hapus ${t.name} (dipakai ${t.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${t.name}`}
                           onClick={() => setDel(t)}>Hapus</Button>
                 </div>
               ) : "—"}

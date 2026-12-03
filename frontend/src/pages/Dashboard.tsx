@@ -251,10 +251,7 @@ function AttentionCard({ d }: { d: Dash }) {
           <Link to="/configured" className="-mx-1 -my-3 inline-flex items-center px-1 py-3 text-sm font-medium text-fiber hover:underline">Lihat semua</Link>
         </>} />
       {items.length === 0 ? (
-        <div className="py-6 text-center">
-          <p className="font-semibold text-ink">Tidak ada yang perlu perhatian</p>
-          <p className="mt-1 text-sm text-muted">Semua ONU dalam keadaan baik.</p>
-        </div>
+        <EmptyState icon={<Warning size={22} aria-hidden />} message="Tidak ada yang perlu perhatian. Semua ONU dalam keadaan baik." />
       ) : (
         <ul className="mt-2 divide-y divide-line/60">
           {items.map((x) => {
@@ -296,8 +293,9 @@ function AttentionCard({ d }: { d: Dash }) {
  *  bucket (angka CountUp, label Indonesia, rentang dBm). Warna bar dari
  *  RX_BUCKETS bersama supaya label dan warna tidak pernah menyimpang.
  *  Sorot silang dipertahankan: hover atau fokus satu bucket me-ring
- *  bucket itu di bar DAN di statistik, bucket lain diredupkan. Segmen
- *  dan statistik sama-sama tautan ke Configured terfilter. */
+ *  bucket itu di bar DAN di statistik, bucket lain diredupkan. Bar
+ *  murni visual; statistik per bucket adalah tautan ke Configured
+ *  terfilter. */
 const SIGNAL_ORDER = [
   { key: "good", label: RX_BUCKETS.good.label, range: "-8 s/d -25", color: RX_BUCKETS.good.color, text: "text-up", tick: "-25" },
   // Cukup dan Lemah satu warna amber, jadi batas -27 tidak punya garis
@@ -361,19 +359,18 @@ function SignalCard({ d, changed, hovered, onHover }: {
           <span className="font-mono-num">{nf.format(measured)}</span> ONU
           {unknown > 0 && <> · <span className="font-mono-num">{nf.format(unknown)}</span> status belum diketahui</>}
         </span>} />
-      {/* Bar bertumpuk setinggi 26px seperti prototipe. Hanya bucket > 0
-          yang dirender sebagai segmen, supaya tidak ada tautan selebar 0
-          yang bisa difokuskan keyboard. Segmen tidak masuk urutan Tab
-          (tabIndex -1): ubin bucket di bawahnya adalah target keyboard
-          yang sama dengan label yang sama, jadi Tab tidak berhenti dua
-          kali untuk tujuan yang sama; klik mouse pada segmen tetap jalan. */}
-      <div className="mt-5 flex h-[26px] overflow-hidden rounded-md bg-sunken">
+      {/* Bar bertumpuk setinggi 26px seperti prototipe, murni visual:
+          segmen bucket kecil terlalu sempit untuk target sentuh dan
+          ubin bucket di bawahnya sudah menjadi tautan yang sama dengan
+          label yang sama, jadi segmen tidak interaktif (hover mouse
+          tetap menyorot silang lewat hoverProps). */}
+      <div className="mt-5 flex h-[26px] overflow-hidden rounded-md bg-sunken" aria-hidden>
         {buckets.filter((b) => b.value > 0).map((b) => {
           const pct = measured > 0 ? Math.min(b.value / measured, 1) * 100 : 0;
           return (
-            <Link key={b.key} to={b.to} aria-label={`Sinyal ${b.label}: ${nf.format(b.value)} ONU`}
-              {...hoverProps(b.key)}
-              tabIndex={-1}
+            <div key={b.key}
+              onMouseEnter={() => onHover(b.key)}
+              onMouseLeave={() => onHover(null)}
               className={`h-full transition-[width,opacity] duration-300 ease-out motion-reduce:transition-none ${b.color} ${dim(b.key, true)}`}
               style={{ width: `${pct}%` }} />
           );
@@ -431,12 +428,14 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
           {sorted.map((o) => {
             const pct = o.onu_count > 0 ? (o.onu_online / o.onu_count) * 100 : 0;
             const fill = o.status === "online" ? "bg-signal-good" : "bg-signal-los";
+            // Tanpa aria-label: nama tautan dari isi baris (nama,
+            // status, rasio online, CPU, RAM, suhu, sinkron).
             return (
-              <Link key={o.id} to={`/olt/${o.id}`} aria-label={`Buka detail OLT ${o.name}`}
+              <Link key={o.id} to={`/olt/${o.id}`}
                 className="block rounded-lg px-2 py-3.5 transition-colors duration-[var(--motion-hover)] hover:bg-sunken focus-visible:bg-sunken active:bg-subtle motion-reduce:transition-none">
                 <span className="flex items-center gap-2.5">
-                  <span className="min-w-0 truncate font-semibold text-ink">{o.name}</span>
-                  <span className="truncate text-sm text-muted">{vendorLabel(o.vendor)} {o.model}</span>
+                  <span className="min-w-0 truncate font-semibold text-ink" title={o.name}>{o.name}</span>
+                  <span className="truncate text-sm text-muted" title={`${vendorLabel(o.vendor)} ${o.model ?? ""}`.trim()}>{vendorLabel(o.vendor)} {o.model}</span>
                   <span className="ml-auto shrink-0"><StatusBadge status={o.status} withLabel /></span>
                 </span>
                 <span className="mt-2.5 block h-1.5 overflow-hidden rounded-full bg-sunken" aria-hidden>
@@ -564,14 +563,15 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className={`size-1.5 shrink-0 rounded-full ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
                   <span className="shrink-0 text-muted">{l.username ?? "sistem"}</span>
-                  <span className="line-clamp-2 min-w-0" title={l.action}>{actionTitle(l.action, l.success)}</span>
+                  <span className="line-clamp-2 min-w-0" title={actionTitle(l.action, l.success)}>{actionTitle(l.action, l.success)}</span>
                   {count > 1 && (
                     <span className="shrink-0 rounded-full border border-line-strong px-1.5 font-mono-num text-[11px] text-muted"
                           aria-label={`${count} kali`}>×{count}</span>
                   )}
                 </span>
                 {(l.onu_serial || l.olt_name) && (
-                  <span className="truncate font-mono-num text-xs text-muted">
+                  <span className="truncate font-mono-num text-xs text-muted"
+                        title={l.onu_serial ? `${l.onu_serial}${l.olt_name ? ` @ ${l.olt_name}` : ""}` : `OLT ${l.olt_name}`}>
                     {l.onu_serial
                       ? `${l.onu_serial}${l.olt_name ? ` @ ${l.olt_name}` : ""}`
                       : `OLT ${l.olt_name}`}

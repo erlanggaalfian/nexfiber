@@ -114,7 +114,7 @@ export function OnuHardwareCard(
               {Array.from({ length: specs.eth_ports }, (_, i) => {
                 const cfg = d.port_configs?.eth?.[String(i + 1)];
                 return (
-                <article key={i} className="min-w-0 rounded-lg bg-sunken/20 px-3 py-2">
+                <article key={i} className="min-w-0 rounded-lg bg-sunken/20 p-4">
                   <div className="flex min-w-0 items-center gap-2">
                     <div className="min-w-0 grow">
                       <p className="font-semibold text-ink">LAN {i + 1}</p>
@@ -188,7 +188,7 @@ export function OnuHardwareCard(
               {Array.from({ length: specs.wifi_ssids }, (_, i) => {
                 const cfg = d.port_configs?.wifi?.[String(i + 1)];
                 return (
-                <article key={i} className="min-w-0 rounded-lg bg-sunken/20 px-3 py-2">
+                <article key={i} className="min-w-0 rounded-lg bg-sunken/20 p-4">
                   <div className="flex min-w-0 items-center gap-2">
                     <div className="min-w-0 grow">
                       <p className="font-semibold text-ink">SSID {i + 1}</p>

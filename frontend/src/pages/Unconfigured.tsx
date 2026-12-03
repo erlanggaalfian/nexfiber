@@ -40,7 +40,7 @@ const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: Unco
     <MobileCard>
       <div className="flex items-center gap-2.5">
         <p className="min-w-0 flex-1 truncate font-mono-num text-[15px] font-semibold text-ink" title={p.serial_number}>{p.serial_number}</p>
-        <span className="shrink-0 rounded-full border border-line bg-sunken px-2 py-0.5 text-xs font-medium text-muted">{p.olt_name}</span>
+        <span className="max-w-32 shrink-0 truncate rounded-full border border-line bg-sunken px-2 py-0.5 text-xs font-medium text-muted" title={p.olt_name}>{p.olt_name}</span>
       </div>
       <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
         <div>
@@ -49,7 +49,7 @@ const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: Unco
         </div>
         <div>
           <dt className={metaLabel}>Tipe deteksi</dt>
-          <dd className={metaValue}>{p.onu_type ?? "—"}</dd>
+          <dd className={metaValue} title={p.onu_type ?? undefined}>{p.onu_type ?? "—"}</dd>
         </div>
         <div>
           <dt className={metaLabel}>Pertama terlihat</dt>

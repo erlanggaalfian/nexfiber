@@ -199,10 +199,10 @@ export function OnuIdentityCard(
                action={<span className="font-mono-num text-xs text-faint">ID: {d.id}</span>}>
           <div className="flex flex-col gap-1">
             <DRow label="OLT" value={
-              <Link className="text-fiber hover:underline" to={`/olt/${d.olt_id}`}>{d.olt_name}</Link>
+              <Link className="inline-flex min-h-11 items-center text-fiber hover:underline lg:min-h-0" to={`/olt/${d.olt_id}`}>{d.olt_name}</Link>
             } />
             <DRow label="ONU" value={
-              <Link className="text-fiber hover:underline" to={`/configured?olt_id=${d.olt_id}`}>
+              <Link className="inline-flex min-h-11 items-center text-fiber hover:underline lg:min-h-0" to={`/configured?olt_id=${d.olt_id}`}>
                 {onuIf}
               </Link>
             } />
@@ -244,13 +244,13 @@ export function OnuIdentityCard(
                 )}
                 {/* "History" pada acuan = tautan ke riwayat ONU; di Nexfiber riwayatnya ada
                     di halaman Logs, dicari lewat param `q` yang memang dipakai halaman itu. */}
-                <Link className="text-fiber hover:underline" to={`/logs?q=${encodeURIComponent(d.serial_number)}`}>
+                <Link className="inline-flex min-h-11 items-center text-fiber hover:underline lg:min-h-0" to={`/logs?q=${encodeURIComponent(d.serial_number)}`}>
                   Riwayat
                 </Link>
               </>
             } />
             <DRow label="Lokasi" value={d.latitude !== null && d.longitude !== null
-              ? <a className="text-fiber hover:underline" target="_blank" rel="noreferrer"
+              ? <a className="inline-flex min-h-11 items-center text-fiber hover:underline lg:min-h-0" target="_blank" rel="noreferrer"
                    href={`https://www.openstreetmap.org/?mlat=${d.latitude}&mlon=${d.longitude}#map=17/${d.latitude}/${d.longitude}`}>
                   {Number(d.latitude).toFixed(5)}, {Number(d.longitude).toFixed(5)}
                 </a>

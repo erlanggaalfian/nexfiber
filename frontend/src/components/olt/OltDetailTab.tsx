@@ -59,6 +59,12 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
               <OnuStatusBadge status={o.status} reason={o.last_down_reason} withLabel />
               <span className="ml-auto font-mono-num text-xs whitespace-nowrap text-muted">{ponLabel(o.slot, o.port, o.onu_index)}</span>
             </div>
+            {/* Rx sama seperti kolom tabel desktop dan kartu Daftar ONU:
+                pratinjau mobile tidak boleh menghilangkan sinyalnya. */}
+            <p className="mt-2 flex items-center gap-2 text-xs text-muted">
+              <span className="font-semibold tracking-wide">RX ONU</span>
+              <OpticalBadge dbm={o.rx_power_dbm} status={o.status} />
+            </p>
           </MobileCard>
         )}
         empty="Belum ada ONU terdaftar di OLT ini."

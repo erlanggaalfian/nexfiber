@@ -206,7 +206,7 @@ export function OnuSpeedProfileCard(
             </tbody>
           </table>
         </div>
-        <div className="grid min-w-0 grid-cols-2 gap-x-3 rounded-lg bg-sunken/20 px-3 py-2 md:hidden">
+        <div className="grid min-w-0 grid-cols-2 gap-x-3 rounded-lg bg-sunken/20 p-4 md:hidden">
           <div className="min-w-0">
             <p className="text-xs text-muted">Unduh</p>
             <p className="truncate font-mono-num font-medium text-ink" title={dnName}>{dnName}</p>

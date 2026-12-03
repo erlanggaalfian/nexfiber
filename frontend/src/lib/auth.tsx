@@ -88,13 +88,13 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
       <PwField label="Kata sandi baru" value={newPw} onChange={setNewPw} autoComplete="new-password"
                hint={strengthHint} />
       {newPw.length > 0 && (
-        <div className="-mt-1 mb-3" aria-hidden>
-          <div className="flex gap-1">
+        <div className="-mt-1 mb-3">
+          <div className="flex gap-1" aria-hidden>
             {[1, 2, 3].map((i) => (
               <span key={i} className={`h-1.5 flex-1 rounded-full ${i <= strength ? strengthTone : "bg-subtle"}`} />
             ))}
           </div>
-          <p className="mt-1 text-xs text-muted">Kekuatan: {strengthLabel || "Lemah"}</p>
+          <p className="mt-1 text-xs text-muted" aria-live="polite">Kekuatan: {strengthLabel || "Lemah"}</p>
         </div>
       )}
       <PwField label="Ulangi kata sandi baru" value={confirm} onChange={setConfirm} autoComplete="new-password"

@@ -480,7 +480,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
             ) : onus.isPending ? (
               <Skeleton text="Memuat daftar ONU…" rows={3} />
             ) : rows.length === 0 ? (
-              <p className="text-sm text-muted">Belum ada ONU terdaftar di OLT ini.</p>
+              <EmptyState icon={<ChartLine size={22} aria-hidden />} message="Belum ada ONU terdaftar di OLT ini." />
             ) : (
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {rows.map((o, i) => {

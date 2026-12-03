@@ -164,7 +164,10 @@ export function DRow(
             Hanya untuk nilai teks polos: nilai yang sudah memuat tautan/tombol
             sendiri (chip IP, mata kata sandi) tidak dibungkus tombol lain. */}
         {linkValue && onEdit ? (
-          <button type="button" onClick={onEdit} aria-label={label}
+          /* Tanpa aria-label: nama tombol dari nilai barisnya; pensil
+             di kanan bernama "Ubah <label>" supaya dua kontrol untuk
+             aksi yang sama tidak bernama identik. */
+          <button type="button" onClick={onEdit}
                   className="-my-2 inline-flex min-h-11 min-w-0 items-center py-2 text-left font-medium text-ink transition-colors duration-150 hover:text-fiber hover:underline focus-visible:text-fiber focus-visible:underline lg:min-h-0">
             {value}
           </button>
@@ -174,7 +177,7 @@ export function DRow(
         <button
           type="button"
           onClick={onEdit}
-          aria-label={label}
+          aria-label={`Ubah ${label}`}
           className="absolute right-0 top-0 bottom-0 flex w-11 items-center justify-center rounded-sm text-faint opacity-60 transition-opacity duration-150 ease-out hover:bg-sunken hover:text-fiber hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-fiber"
         >
           <Pencil size={12} aria-hidden />
@@ -306,7 +309,7 @@ export function ConfigureLink({ label, onClick, disabled = false }: { label: str
 /** ONU benar-benar online (status perangkat online dan tidak dinonaktifkan
  *  admin): satu penentu untuk kejujuran Detail ONU (LIVE, tautan IP,
  *  penanda terakhir online). */
-export const onuOnline = (d: { status: string; admin_state: string }) =>
+export const onuOnline = (d: { status: string; admin_state: string | null }) =>
   d.status === "online" && d.admin_state !== "disabled";
 
 /** OLT pemilik ONU tidak terjangkau: aksi perangkat tidak dapat dijalankan. */

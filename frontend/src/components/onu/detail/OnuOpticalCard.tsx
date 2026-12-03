@@ -694,10 +694,10 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
  *  Perbesar/PNG/CSV kanan. Klik grafik (mouse) membuka modal besar;
  *  sentuh tetap untuk menggeser popup hover. */
 function ChartCard(
-  { title, toggle, children, id, exportRef, onOpen }:
+  { title, toggle, children, id, exportRef, onOpen, canExport }:
   {
     title: string; toggle?: React.ReactNode; children: React.ReactNode; id?: string;
-    exportRef: ChartExportRef; onOpen: () => void;
+    exportRef: ChartExportRef; onOpen: () => void; canExport: boolean;
   },
 ) {
   const touchRef = useRef(false);
@@ -712,8 +712,12 @@ function ChartCard(
             <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" onClick={onOpen}>
               <ArrowsOut size={13} aria-hidden /> Perbesar
             </Button>
-            <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" onClick={() => exportRef.current?.png()}>PNG</Button>
-            <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" onClick={() => exportRef.current?.csv()}>CSV</Button>
+            {/* Ekspor mati dengan alasan terlihat saat belum ada data:
+                klik diam-diam tanpa hasil membingungkan. */}
+            <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" disabled={!canExport}
+                    title={canExport ? undefined : "Belum ada data grafik untuk diekspor"} onClick={() => exportRef.current?.png()}>PNG</Button>
+            <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" disabled={!canExport}
+                    title={canExport ? undefined : "Belum ada data grafik untuk diekspor"} onClick={() => exportRef.current?.csv()}>CSV</Button>
           </span>
         </div>
         {toggle}
@@ -828,8 +832,12 @@ export function OnuOpticalCard(
       </Button>
       <span className="ml-auto flex gap-1.5">
         <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10"
+          disabled={kind === "traffic" ? (trafficHistory.data ?? []).length === 0 : (signal.data ?? []).length === 0}
+          title={(kind === "traffic" ? (trafficHistory.data ?? []).length : (signal.data ?? []).length) === 0 ? "Belum ada data grafik untuk diekspor" : undefined}
           onClick={() => (kind === "traffic" ? trafficExport.current?.png() : signalExport.current?.png())}>PNG</Button>
         <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10"
+          disabled={kind === "traffic" ? (trafficHistory.data ?? []).length === 0 : (signal.data ?? []).length === 0}
+          title={(kind === "traffic" ? (trafficHistory.data ?? []).length : (signal.data ?? []).length) === 0 ? "Belum ada data grafik untuk diekspor" : undefined}
           onClick={() => (kind === "traffic" ? trafficExport.current?.csv() : signalExport.current?.csv())}>CSV</Button>
       </span>
     </div>
@@ -841,12 +849,12 @@ export function OnuOpticalCard(
         <div className="stagger grid gap-5 lg:grid-cols-2">
           <ChartCard title="Riwayat trafik"
             toggle={<RangeToggle value={range} onChange={onRange} aria="Rentang riwayat trafik" />}
-            exportRef={trafficExport} onOpen={() => setModal("traffic")}>
+            exportRef={trafficExport} canExport={(trafficHistory.data ?? []).length > 0} onOpen={() => setModal("traffic")}>
             {trafficChart(false)}
           </ChartCard>
           <ChartCard title="Riwayat sinyal dan status" id="sinyal"
             toggle={<RangeToggle value={srange} onChange={onSrange} aria="Rentang riwayat sinyal" />}
-            exportRef={signalExport} onOpen={() => setModal("signal")}>
+            exportRef={signalExport} canExport={(signal.data ?? []).length > 0} onOpen={() => setModal("signal")}>
             {signalChart(false)}
           </ChartCard>
         </div>
