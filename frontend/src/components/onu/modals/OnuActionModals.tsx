@@ -165,7 +165,7 @@ export function OnuActionModals(
   const note = (kind: ActionKind) => support(kind)?.note ?? null;
   /** Tanpa subtitle identitas: modal `replace-sn` dan `move` sudah
    *  menampilkan identitasnya sebagai baris berlabel di badan modal
-   *  ("SN saat ini", "PON saat ini"), jadi subtitle di kepala hanya
+   *  ("Nomor seri saat ini", "PON saat ini"), jadi subtitle di kepala hanya
    *  mengulang nilai yang sama. Ikon disalurkan ke semua modal lewat
    *  prop ini; semua komponen modal kini meneruskannya ke ModalShell. */
   const common = (kind: ActionKind) => ({

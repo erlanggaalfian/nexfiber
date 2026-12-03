@@ -463,7 +463,7 @@ export function Configured() {
     <>
       <input
         className={`${input} min-w-56 flex-1 sm:max-w-md`}
-        placeholder="Cari nama, SN, alamat, PPPoE, ID eksternal…"
+        placeholder="Cari nama, nomor seri, alamat, PPPoE, ID eksternal…"
         value={searchText}
         aria-label="Cari ONU"
         onChange={(e) => setSearchText(e.target.value)}

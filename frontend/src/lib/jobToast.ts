@@ -33,7 +33,7 @@ const JOB_TYPE_LABEL: Record<string, string> = {
   refresh_onu_detail: "Muat ulang detail ONU",
   resync_onu: "Sinkron ulang konfigurasi",
   set_onu_vlan: "Ubah VLAN ONU",
-  replace_onu: "Ganti ONU berdasarkan SN",
+  replace_onu: "Ganti ONU berdasarkan nomor seri",
   restore_factory: "Kembalikan ke setelan pabrik",
   read_onu_status: "Baca status ONU",
   read_onu_running_config: "Baca running-config ONU",

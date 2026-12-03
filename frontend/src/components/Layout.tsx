@@ -236,7 +236,7 @@ function QuickSearchTrigger({ onOpen, compact = false }: { onOpen: () => void; c
       aria-label="Cari ONU atau OLT (Ctrl+K)"
     >
       <MagnifyingGlass size={15} aria-hidden className="shrink-0" />
-      <span className="min-w-0 flex-1 truncate text-left">Cari SN, nama pelanggan, OLT…</span>
+      <span className="min-w-0 flex-1 truncate text-left">Cari nomor seri, nama pelanggan, OLT…</span>
       <kbd className="hidden shrink-0 rounded-sm border border-subtle bg-surface px-1.5 py-0.5 font-mono text-[11px] leading-none xl:block">⌘K</kbd>
     </button>
   );
@@ -384,8 +384,8 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
             aria-expanded={ready}
             aria-controls="quick-search-results"
             aria-activedescendant={hits[active]?.key}
-            placeholder="Cari SN, nama pelanggan, OLT…"
-            aria-label="Cari SN, nama pelanggan, OLT"
+            placeholder="Cari nomor seri, nama pelanggan, OLT…"
+            aria-label="Cari nomor seri, nama pelanggan, OLT"
             className="min-w-0 flex-1 bg-transparent text-base text-primary outline-none placeholder:text-faint focus:shadow-none"
           />
           {q && (
@@ -402,7 +402,7 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
         </div>
         <div id="quick-search-results" role="listbox" aria-label="Hasil pencarian" className="max-h-[50vh] overflow-y-auto p-1">
           {debounced.length < 2 ? (
-            <p className="px-3 py-4 text-sm text-secondary">Ketik minimal 2 karakter untuk mencari SN, nama pelanggan, atau OLT.</p>
+            <p className="px-3 py-4 text-sm text-secondary">Ketik minimal 2 karakter untuk mencari nomor seri, nama pelanggan, atau OLT.</p>
           ) : searching ? (
             <p className="px-3 py-4 text-sm text-secondary">Mencari…</p>
           ) : failed ? (

@@ -75,7 +75,7 @@ const REASON_LABEL: Record<string, string> = {
   power_off: "Mati listrik",
   offline: "Tidak merespons",
   unknown: "Belum diketahui",
-  position_reused_by_new_serial: "Posisi dipakai serial baru",
+  position_reused_by_new_serial: "Posisi dipakai nomor seri baru",
 };
 
 export function reasonLabel(reason: string | null | undefined): string | null {

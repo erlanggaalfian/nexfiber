@@ -81,7 +81,7 @@ export function OnuServiceCard(
                 selalu `Inactive` apa adanya dengan titik netral — bukan badge "via Mgmt IP"
                 milik aplikasi lain. */}
             <DRow label="Profil TR-069" value={<>Tidak aktif <span className="text-faint">· Segera</span></>} dot="idle" />
-            <DRow label="Autentikasi" value={d.auth_type === "loid" ? `LOID · ${dash(d.loid)}` : d.auth_type.toUpperCase()} />
+            <DRow label="Autentikasi" value={d.auth_type === "loid" ? `LOID · ${dash(d.loid)}` : d.auth_type === "sn" ? "Nomor seri" : d.auth_type === "password" ? "Kata sandi" : d.auth_type.toUpperCase()} />
             <DRow label="VLAN terpasang" value={
               vlanList === null ? (
                 <>

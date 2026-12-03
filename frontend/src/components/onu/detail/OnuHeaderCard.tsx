@@ -182,7 +182,7 @@ export function OnuIdentityCard(
                 {onuIf}
               </Link>
             } />
-            <DRow label="SN" value={<span className="rounded-sm border border-line bg-sunken px-1.5 py-0.5 font-mono-num font-semibold text-fiber">{d.serial_number}</span>}
+            <DRow label="Nomor seri" value={<span className="rounded-sm border border-line bg-sunken px-1.5 py-0.5 font-mono-num font-semibold text-fiber">{d.serial_number}</span>}
                   onEdit={isManager ? () => onAction({ kind: "replace-sn" }) : undefined} linkValue />
             <DRow label="Tipe ONU" value={orNone(d.onu_type)}
                   onEdit={isManager ? () => onAction({ kind: "onu-type" }) : undefined} linkValue />

@@ -403,7 +403,7 @@ check("blok Identitas memakai label hasil rename + `None` untuk nilai kosong", (
   const rows = [...page.matchAll(/<DRow label="([^"]+)"/g)].map((m) => m[1]);
   const left = rows.slice(0, rows.indexOf("Lokasi") + 1);
   assert.deepEqual(left, [
-    "OLT", "ONU", "SN", "Tipe ONU", "Preset konfigurasi", "Nama pelanggan", "Alamat",
+    "OLT", "ONU", "Nomor seri", "Tipe ONU", "Preset konfigurasi", "Nama pelanggan", "Alamat",
     "Kontak", "Zona", "Splitter", "ID eksternal", "Tanggal otorisasi", "Lokasi",
   ], left.join(","));
   // Board / Port / GPON channel sengaja dibuang pemilik: tidak boleh muncul lagi.

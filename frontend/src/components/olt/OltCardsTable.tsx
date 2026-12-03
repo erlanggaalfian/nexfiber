@@ -119,7 +119,7 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
                   kartu mobile satu-satunya permukaan kartu di layar kecil. */}
               {(c.hardware_version || c.software_version) && (
                 <p className="mt-1 font-mono-num text-xs text-muted">
-                  HW {c.hardware_version ?? "—"} · SW {c.software_version ?? "—"}
+                  Versi HW {c.hardware_version ?? "—"} · Versi SW {c.software_version ?? "—"}
                 </p>
               )}
             </MobileCard>

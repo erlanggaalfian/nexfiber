@@ -198,7 +198,7 @@ export function Unconfigured() {
         <span className="relative min-w-52 flex-1 sm:max-w-sm">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
-                 placeholder="Cari serial, tipe, atau OLT…" aria-label="Cari serial, tipe, atau OLT"
+                 placeholder="Cari nomor seri, tipe, atau OLT…" aria-label="Cari nomor seri, tipe, atau OLT"
                  className={`${filterInput} w-full pl-9`} />
         </span>
         <select value={oltId} onChange={(e) => { setOltId(e.target.value); setNote(null); }}

@@ -133,9 +133,9 @@ export function ReplaceSnModal(
   // Samakan dengan backend: ^[A-Z0-9]{8,20}$ setelah upper (bukan sekadar >= 4).
   const ok = /^[A-Z0-9]{8,20}$/.test(sn) && sn !== currentSn.toUpperCase();
   return (
-    <ModalShell title="Ganti ONU berdasarkan SN" action="Ganti" {...c} dirty={sn !== ""} disabled={!ok}
+    <ModalShell title="Ganti ONU berdasarkan nomor seri" action="Ganti" {...c} dirty={sn !== ""} disabled={!ok}
                 onSubmit={() => ok && onSubmit({ new_sn: sn })}>
-      <Row label="SN saat ini">
+      <Row label="Nomor seri saat ini">
         <span className="font-mono-num text-sm text-muted">{currentSn}</span>
       </Row>
       <Row label="Nomor seri baru">

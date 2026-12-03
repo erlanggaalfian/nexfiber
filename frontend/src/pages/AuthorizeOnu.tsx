@@ -376,7 +376,7 @@ export function AuthorizeOnu() {
             <Card>
               <SectionHeader title="Perangkat" description="Identitas dan profil ONU" />
               <div className="mt-4 grid gap-x-4 sm:grid-cols-2">
-                <Field label="SN">
+                <Field label="Nomor seri">
                   <input className={`${input} font-mono-num font-semibold text-muted`} value={onu.serial_number} readOnly />
                 </Field>
                 <Field label="Tipe ONU *" error={formState.errors.onu_type_id?.message}>
