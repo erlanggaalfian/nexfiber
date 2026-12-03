@@ -42,16 +42,25 @@ def test_route_is_single_detail_page_keyed_by_id():
     assert onu_routes == ["/onu/:id"], onu_routes
 
 
-@pytest.mark.parametrize("page", ["pages/Configured.tsx", "pages/OltDetail.tsx",
-                                  "pages/AuthorizeOnu.tsx"])
+@pytest.mark.parametrize("page", ["pages/Configured.tsx", "pages/AuthorizeOnu.tsx",
+                                  "components/olt"])
 def test_links_never_put_serial_in_url(page: str):
-    """Tiap `/onu/${...}` harus memakai id (`.id` / `onu_id` / `onuId`)."""
-    src = (FRONTEND / page).read_text(encoding="utf-8")
-    refs = re.findall(r"/onu/\$\{([^}]+)\}", src)
+    """Tiap `/onu/${...}` harus memakai id (`.id` / `onu_id` / `onuId`).
+
+    Tautan Detail ONU dari Detail OLT tinggal di komponen tab
+    (components/olt/OltDaftarOnuTab.tsx, OltDetailTab.tsx) sejak halaman
+    OltDetail menjadi komposisi tipis, jadi kelompok itu dipindai sebagai
+    direktori."""
+    target = FRONTEND / page
+    files = sorted(target.rglob("*.tsx")) if target.is_dir() else [target]
+    refs = []
+    for f in files:
+        refs += [(f.name, r) for r in re.findall(r"/onu/\$\{([^}]+)\}",
+                                                 f.read_text(encoding="utf-8"))]
     assert refs, f"{page} tidak lagi membuat tautan Detail ONU?"
-    for ref in refs:
-        assert "serial" not in ref.lower(), f"{page}: /onu/${{{ref}}} masih memakai serial"
-        assert re.search(r"\b(id|onu_id|onuId)\b", ref), f"{page}: /onu/${{{ref}}} bukan id"
+    for name, ref in refs:
+        assert "serial" not in ref.lower(), f"{name}: /onu/${{{ref}}} masih memakai serial"
+        assert re.search(r"\b(id|onu_id|onuId)\b", ref), f"{name}: /onu/${{{ref}}} bukan id"
 
 
 def test_no_serial_url_left_anywhere_in_src():

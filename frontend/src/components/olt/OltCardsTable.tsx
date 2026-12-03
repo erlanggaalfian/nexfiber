@@ -73,7 +73,7 @@ function PctCell({ value }: { value: number | null }) {
   return (
     <span className="flex flex-col items-end gap-1.5">
       <span className="font-mono-num">{pct(value)}</span>
-      <Bar pct={value} tone={tone} className="w-16" />
+      <Bar pct={value} tone={tone} className="w-24" />
     </span>
   );
 }
@@ -95,13 +95,13 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
              label fungsinya di bawah dalam sel yang sama. Lebar kolom tetap
              supaya tabel tidak renggang (prototipe putaran 12). */
           columns={[
-            { label: "Slot", className: "w-[22%]" },
-            { label: "Port", className: "w-[8%] text-right" },
-            { label: "Versi HW", className: "hidden w-[12%] lg:table-cell" },
-            { label: "Versi SW", className: "hidden w-[12%] lg:table-cell" },
-            { label: "CPU", className: "w-[16%] text-right" },
-            { label: "RAM", className: "w-[16%] text-right" },
-            { label: "Status", className: "w-[14%]" },
+            { label: "Slot", className: "w-[24%]" },
+            { label: "Port", className: "w-[7%] text-right" },
+            { label: "Versi HW", className: "hidden w-[10%] lg:table-cell" },
+            { label: "Versi SW", className: "hidden w-[10%] lg:table-cell" },
+            { label: "CPU", className: "w-[20%] text-right" },
+            { label: "RAM", className: "w-[20%] text-right" },
+            { label: "Status", className: "w-[9%]" },
           ]}
           card={(c) => (
             <MobileCard key={c.slot} className={isOffline(c) ? "opacity-60" : undefined}>

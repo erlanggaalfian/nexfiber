@@ -1,4 +1,6 @@
-﻿from fastapi import APIRouter, Depends, HTTPException, Query, status
+﻿from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,7 +21,8 @@ class SseTokenResponse(BaseModel):
     expires_in: int
 
 @router.get("/api/jobs", response_model=list[JobOut])
-async def list_jobs(status: str | None = None, olt_id: int | None = None,
+async def list_jobs(status: Literal["pending", "running", "success", "failed", "cancelled"] | None = None,
+                    olt_id: int | None = None,
                     onu_id: int | None = None, limit: int = Query(50, ge=1, le=200),
                     db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     jobs = await job_service.list_jobs(db, scope_olt_ids(user), status=status, olt_id=olt_id,

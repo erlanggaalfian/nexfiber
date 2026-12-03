@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import SessionLocal
-from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
+from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationAppError
 from app.core.rbac import MANAGERS, Scope, scope_olt_ids, scoped
 from app.core.security import decode_sse_token, password_token_claim
 from app.models.job import Job
@@ -120,6 +120,9 @@ async def get_job(db: AsyncSession, job_id: int, scope: Scope,
         raise NotFoundError("Job not found")
     return job
 
+JOB_STATUSES = ("pending", "running", "success", "failed", "cancelled")
+
+
 async def list_jobs(
     db: AsyncSession,
     scope: Scope,
@@ -129,6 +132,12 @@ async def list_jobs(
     onu_id: int | None = None,
     limit: int = 50,
 ) -> list[Job]:
+    # Status tak dikenal sebelumnya lolos sebagai filter kesetaraan dan
+    # menjawab daftar kosong: salah ketik terbaca "tidak ada job". Tolak
+    # dengan 422 seperti filter status ONU yang sudah Literal.
+    if status is not None and status not in JOB_STATUSES:
+        raise ValidationAppError(
+            f"Status job tidak dikenal: {status}. Pilihan: {', '.join(JOB_STATUSES)}")
     stmt = scoped(select(Job).order_by(Job.id.desc()).limit(limit), Job.olt_id, scope)
     if status:
         stmt = stmt.where(Job.status == status)

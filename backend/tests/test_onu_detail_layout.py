@@ -4,6 +4,11 @@ Test ini membaca file TSX sebagai teks — tidak ada runner JS di repo ini, dan 
 dipaku memang bentuk halamannya: urutan blok, tidak ada halaman detail kedua, tidak ada
 tombol yang menembak endpoint yang tidak ada, dan tidak ada nama aplikasi referensi yang
 ikut masuk kode. Kompilasi tipe tetap dijaga `tsc -b` di build frontend.
+
+Sejak Tahap 2A halaman OnuDetail.tsx hanya komposisi tipis; blok-bloknya tinggal di
+frontend/src/components/onu/detail/*. Fixture `src` menggabungkan halaman dan komponen
+detail dalam urutan render supaya invarian yang sama tetap terperiksa di tempat barunya,
+bukan dilonggarkan.
 """
 
 import re
@@ -11,39 +16,71 @@ from pathlib import Path
 
 import pytest
 
-PAGE = Path(__file__).resolve().parents[2] / "frontend" / "src" / "pages" / "OnuDetail.tsx"
+FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "src"
+PAGE = FRONTEND / "pages" / "OnuDetail.tsx"
 PAGES_DIR = PAGE.parent
+DETAIL_DIR = FRONTEND / "components" / "onu" / "detail"
+# Urutan render di OnuDetail.tsx: header, grid identitas+layanan, diagnostik,
+# optik, profil kecepatan (di OnuServiceCard), perangkat keras, layanan
+# tambahan (di OnuHardwareCard), aksi (di OnuDiagnosticsPanel).
+DETAIL_FILES = [
+    "OnuHeaderCard.tsx",
+    "OnuServiceCard.tsx",
+    "OnuDiagnosticsPanel.tsx",
+    "OnuOpticalCard.tsx",
+    "OnuHardwareCard.tsx",
+    "shared.tsx",
+]
 ROUTERS = Path(__file__).resolve().parents[1] / "app" / "routers" / "onus.py"
 # `/{serial}/traffic` hidup di router terpisah (app/routers/onu_traffic.py) supaya track
 # LIVE traffic tidak bentrok dengan onus.py; prefix-nya sama, jadi ikut dipindai di sini.
 TRAFFIC_ROUTER = ROUTERS.parent / "onu_traffic.py"
 
 
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
 @pytest.fixture(scope="module")
-def src() -> str:
-    return PAGE.read_text(encoding="utf-8")
+def page() -> str:
+    return _read(PAGE)
 
 
-def test_block_order_matches_reference_layout(src: str):
+@pytest.fixture(scope="module")
+def src(page: str) -> str:
+    parts = [page] + [_read(DETAIL_DIR / name) for name in DETAIL_FILES]
+    return "\n".join(parts)
+
+
+def test_block_order_matches_reference_layout(page: str, src: str):
     """Blok harus muncul dalam urutan referensi: grid identitas, Diagnostik,
-    Trafik & Histori Sinyal, Profil Kecepatan, Port Ethernet, WiFi, VoIP, CATV, baris aksi."""
+    Trafik & Riwayat Sinyal, Profil Kecepatan, Port Ethernet, WiFi, layanan
+    tambahan, baris aksi."""
     labels = re.findall(r'<Section label="([^"]+)"', src)
-    # Baris tombol "Status" kini memakai <Section> yang sama seperti blok lain: pada
-    # halaman referensi SELURUH halaman adalah satu `<dl>` panjang dengan label kolom
-    # kiri, jadi baris Status tidak lagi jadi kartu dengan markup sendiri.
-    # "Diagnostik" / "Trafik & Histori Sinyal" = section gaya mock pemilik (judul <h2>
-    # literal, judul + sub / kolom rentang), blok lain tetap <Section label>.
-    assert labels == [
-        "Profil Kecepatan", "Port Ethernet", "WiFi (WLAN)", "Layanan Tambahan", "Aksi ONU",
-    ], labels
-    marks = ["Diagnostik</h2>", "Trafik & Histori Sinyal</h2>"] + [
-        f'<Section label="{label}"' for label in labels
+    # Label mengikuti permukaan kini: "CATV, VoIP, dan IPTV" (dulu "Layanan
+    # Tambahan") dan "Aksi perangkat" (dulu "Aksi ONU"). Urutan berkas
+    # komponen bukan urutan render (Aksi perangkat tinggal di berkas panel
+    # diagnostik), jadi yang dipaku di sini himpunan labelnya; urutan
+    # render dipaku lewat komposisi halaman di bawah.
+    assert sorted(labels) == sorted([
+        "Profil Kecepatan", "Port Ethernet", "WiFi (WLAN)",
+        "CATV, VoIP, dan IPTV", "Aksi perangkat",
+    ]), labels
+    # Urutan render dipaku di komposisi halaman: grid identitas mendahului
+    # diagnostik, lalu optik, profil kecepatan, perangkat keras, layanan
+    # tambahan, dan aksi paling akhir.
+    order = [
+        "lg:grid-cols-12", "<OnuDiagnosticsPanel", "<OnuOpticalCard",
+        "<OnuSpeedProfileCard", "<OnuHardwareCard", "<OnuExtraServicesCard",
+        "<OnuActionsCard",
     ]
-    at = [src.index(m) for m in marks]
-    assert at == sorted(at), marks
-    # Grid identitas dua kolom mendahului seluruh section, baris aksi sesudahnya.
-    assert src.index("lg:grid-cols-12") < src.index("Diagnostik</h2>")
-    assert src.index('<Section label="WiFi (WLAN)"') < src.index("Restore default")
+    at = [page.index(m) for m in order]
+    assert at == sorted(at), order
+    # Judul section diagnostik dan optik tetap ada di komponennya.
+    assert "Diagnostik" in src
+    assert "Trafik & Riwayat Sinyal" in src
+    # Baris aksi (Setelan pabrik) sesudah blok WiFi dalam urutan render.
+    assert page.index("<OnuHardwareCard") < page.index("<OnuActionsCard")
 
 
 def test_identity_grid_keeps_reference_field_order(src: str):
@@ -53,14 +90,16 @@ def test_identity_grid_keeps_reference_field_order(src: str):
     # Shelf/Slot/Port/Kanal/Tx ONU + Board/GPON channel sengaja dibuang (permintaan user).
     assert left[:2] == ["OLT", "ONU"], left[:2]
     assert not {"Shelf", "Slot", "Port", "Kanal", "Tx ONU", "Board", "GPON channel"} & set(rows)
-    # Label kolom identitas memakai teks Indonesia (rename persetujuan pemilik 2026-10-27).
-    assert left[:13] == [
-        "OLT", "ONU", "SN", "Tipe ONU", "Preset konfigurasi", "Nama pelanggan", "Alamat",
-        "Kontak", "Zona", "Splitter", "Sektor", "ID eksternal", "Tanggal otorisasi",
-    ], left[:13]
+    # Label kolom identitas memakai teks Indonesia; "SN" menjadi "Nomor seri"
+    # (keputusan pemilik) dan baris Sektor disembunyikan (keputusan Tahap 5).
+    assert left == [
+        "OLT", "ONU", "Nomor seri", "Tipe ONU", "Preset konfigurasi", "Nama pelanggan",
+        "Alamat", "Kontak", "Zona", "Splitter", "ID eksternal", "Tanggal otorisasi",
+        "Lokasi",
+    ], left
     right = rows[rows.index("Lokasi") + 1 :]
     # Baris spesifikasi koneksi, juga label hasil rename.
-    for label in ("Profil TR069", "Mgmt IP", "VLAN terpasang", "Mode ONU", "Setup WAN"):
+    for label in ("Profil TR-069", "Mgmt IP", "VLAN terpasang", "Mode ONU", "Setup WAN"):
         assert label in right, label
 
 
@@ -88,9 +127,8 @@ def test_reference_app_branding_not_copied(src: str):
 
 def test_phase2_menus_are_labelled_not_fake_buttons(src: str):
     """Fitur yang backend-nya belum ada tidak boleh jadi tombol yang memanggil endpoint
-    karangan. Baris "Akses remote WAN: Segera" DIBUANG atas permintaan pemilik (layout harus
-    sama dengan referensi), dan TR-069 kini hadir sebagai tombol `disabled` — keduanya tetap
-    tidak menembak endpoint apa pun."""
+    karangan. TR-069 hadir sebagai tombol `disabled` di panel diagnostik dan baris
+    "Profil TR-069: Tidak aktif · Segera" — keduanya tidak menembak endpoint apa pun."""
     assert "Akses remote WAN" not in src
     tr = re.search(r"TR-069\s*</Button>", src)
     assert tr, "tombol TR-069 hilang"
@@ -100,7 +138,8 @@ def test_phase2_menus_are_labelled_not_fake_buttons(src: str):
     # Komentar bebas menyebut apa pun; yang dijaga isi JSX/identitasnya.
     nocomment = re.sub(r"/\*.*?\*/", "", src.lower(), flags=re.S)
     assert "tr069" not in nocomment.replace("tr-069", "").replace("profil tr069", "")
-    # Kolom aksi port Ethernet tidak boleh jadi <Button ... onClick=...>
+    # Kolom aksi port Ethernet memakai tautan konfigurasi ke modal yang ada,
+    # bukan tombol ke endpoint karangan: tidak ada <Button di blok port.
     port_block = src[src.index('<Section label="Port Ethernet"') : src.index('<Section label="WiFi (WLAN)"')]
     assert "<Button" not in port_block
 
@@ -123,9 +162,9 @@ def test_pppoe_password_never_rendered(src: str):
 
 def test_destructive_actions_keep_confirmation_and_rbac(src: str):
     """Hapus & restore factory tetap minta ketik serial (di modal) dan tetap manager-only."""
-    modal = (Path(__file__).resolve().parents[2] / "frontend/src/components/onu/modals/ConfirmActionModal.tsx").read_text()
+    modal = (FRONTEND / "components/onu/modals/ConfirmActionModal.tsx").read_text()
     assert "typed === serial" in modal
-    for action in ('setModal({ kind: "restore-factory" })', 'setModal({ kind: "delete" })'):
+    for action in ('onAction({ kind: "restore-factory" })', 'onAction({ kind: "delete" })'):
         idx = src.index(action)
         assert "isManager" in src[idx - 400 : idx], action
 
@@ -152,8 +191,7 @@ def test_removed_onu_actions_stay_removed(src: str):
     for label in ("Ubah data pelanggan", "Ubah lokasi", "Ubah speed", "Ubah VLAN",
                   "Replace ONU / ganti SN"):
         assert f">{label}<" not in src, label
-    modals = (Path(__file__).resolve().parents[2]
-              / "frontend/src/components/onu/modals/OnuActionModals.tsx").read_text()
+    modals = (FRONTEND / "components/onu/modals/OnuActionModals.tsx").read_text()
     assert 'kind: "move"' in modals
 
 
