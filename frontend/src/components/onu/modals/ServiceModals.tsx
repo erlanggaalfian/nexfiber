@@ -122,17 +122,31 @@ export function VoipEnableModal(
     /** Jumlah port telepon tipe ONU dari katalog; di atas 1 operator
      *  memilih portnya, sebelumnya port 2 tidak pernah bisa diaktifkan. */
     ports?: number;
-    onSubmit: (body: { port: number }) => void;
+    onSubmit: (body: { port: number; mode: "enable" | "disable" }) => void;
   },
 ) {
   const [picked, setPicked] = useState(String(port));
+  // Keadaan VoIP per port tidak terbaca dari OLT (tidak ada sumber bacanya),
+  // jadi modal ini menjalankan aksi yang dipilih operator, bukan menebak
+  // keadaan kini. Sebelumnya hanya Aktifkan yang terjangkau: sesudah VoIP
+  // aktif tidak ada jalan mematikannya dari UI padahal backend mendukung
+  // voip-disable.
+  const [mode, setMode] = useState<"enable" | "disable">("enable");
   const total = ports && ports > 1 ? ports : 1;
   return (
-    <ModalShell title="Aktifkan VoIP" action="Aktifkan" {...c}
-                onSubmit={() => onSubmit({ port: Number(picked) })}>
+    <ModalShell title="Layanan VoIP" action={mode === "enable" ? "Aktifkan" : "Ya, matikan"}
+                warn={mode === "disable"} {...c}
+                onSubmit={() => onSubmit({ port: Number(picked), mode })}>
+      <Row label="Aksi">
+        <Radios name="voip-mode" value={mode} onChange={setMode} autoFocus
+                options={[
+                  { value: "enable", label: "Aktifkan" },
+                  { value: "disable", label: "Nonaktifkan" },
+                ]} />
+      </Row>
       <Row label="Port">
         {total > 1 ? (
-          <Radios name="voip-port" value={picked} onChange={setPicked} autoFocus
+          <Radios name="voip-port" value={picked} onChange={setPicked}
                   options={Array.from({ length: total }, (_, i) => ({
                     value: String(i + 1), label: `pots_0/${i + 1}`,
                   }))} />
@@ -141,9 +155,11 @@ export function VoipEnableModal(
         )}
       </Row>
       <Help>
-        Hanya protokol VoIP yang diatur dari OLT (voip protocol sip). Akun SIP
-        (nomor dan sandi) tidak diprovisi lewat CLI OLT karena sintaksnya belum
-        terbukti, jadi isian itu sengaja tidak ditampilkan.
+        Keadaan VoIP per port tidak terbaca dari OLT, jadi pilihan di atas
+        menjalankan aksi yang dipilih. Hanya protokol VoIP yang diatur dari
+        OLT (voip protocol sip). Akun SIP (nomor dan sandi) tidak diprovisi
+        lewat CLI OLT karena sintaksnya belum terbukti, jadi isian itu sengaja
+        tidak ditampilkan.
       </Help>
     </ModalShell>
   );

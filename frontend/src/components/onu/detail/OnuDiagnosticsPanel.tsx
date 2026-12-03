@@ -362,8 +362,11 @@ export function OnuDiagnosticsPanel(
           <p className="text-xs text-faint">Operasi baca dan pantau realtime</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button className="min-h-11 lg:min-h-0" size="sm" variant="fiber"
+          {/* Mobile: grid dua kolom selebar kartu supaya tombol seragam dan
+              tidak ada tombol sendirian membungkus dengan ruang kosong di
+              sampingnya; desktop tetap sebaris membungkus. */}
+          <div className="flex flex-wrap items-center gap-1.5 max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:gap-2">
+            <Button className="min-h-11 max-sm:w-full lg:min-h-0" size="sm" variant="fiber"
                     onClick={() => run("status")} disabled={diagRunning || oltDown}
                     title={oltDown ? "OLT tidak terjangkau, job baca tidak dapat dijalankan" : undefined}>
               {DIAG_LABEL.status}{diagRunning && diagRunView === "status" ? "…" : ""}
@@ -371,25 +374,25 @@ export function OnuDiagnosticsPanel(
             {/* Running-config utuh memuat nilai konfigurasi sensitif: tombolnya hanya dirender
                 untuk admin/superadmin, dan backend tetap menolak role lain (403). */}
             {isManager && (
-              <Button className="min-h-11 lg:min-h-0" size="sm" variant="secondary"
+              <Button className="min-h-11 max-sm:w-full lg:min-h-0" size="sm" variant="secondary"
                       onClick={() => run("running")} disabled={diagRunning || oltDown}>
                 {DIAG_LABEL.running}{diagRunning && diagRunView === "running" ? "…" : ""}
               </Button>
             )}
-            <Button className="min-h-11 lg:min-h-0" size="sm" variant="secondary"
+            <Button className={`min-h-11 max-sm:w-full lg:min-h-0 ${isManager ? "max-sm:col-span-2" : ""}`} size="sm" variant="secondary"
                     onClick={() => run("software")} disabled={diagRunning || oltDown}>
               {DIAG_LABEL.software}{diagRunning && diagRunView === "software" ? "…" : ""}
             </Button>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 sm:border-l sm:border-line sm:pl-2.5">
+          <div className="flex flex-wrap items-center gap-1.5 max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:gap-2 sm:border-l sm:border-line sm:pl-2.5">
             {/* Firmware dan TR-069 ada di acuan, tapi backend Nexfiber belum
                 mendukung keduanya: dirender MATI dengan alasan yang jelas,
                 bukan tombol yang menembak endpoint karangan. */}
-            <Button className="min-h-11 lg:min-h-0" size="sm" variant="secondary" disabled
+            <Button className="min-h-11 max-sm:w-full lg:min-h-0" size="sm" variant="secondary" disabled
                     title="Belum didukung backend Nexfiber">
               Firmware
             </Button>
-            <Button className="min-h-11 lg:min-h-0" size="sm" variant="secondary" disabled
+            <Button className="min-h-11 max-sm:w-full lg:min-h-0" size="sm" variant="secondary" disabled
                     title="Butuh profil ACS/TR-069 internal yang belum ada di Nexfiber">
               TR-069
             </Button>

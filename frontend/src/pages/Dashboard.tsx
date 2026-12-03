@@ -411,11 +411,11 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
                     style={{ width: `${pct}%` }} />
                 </span>
                 <span className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-muted">
-                  <span><span className="font-mono-num font-semibold text-ink">{o.onu_online}/{o.onu_count}</span> online</span>
-                  <span>CPU <span className="font-mono-num font-semibold text-ink">{o.cpu_pct == null ? "—" : `${o.cpu_pct.toFixed(0)}%`}</span></span>
-                  <span>RAM <span className="font-mono-num font-semibold text-ink">{o.ram_pct == null ? "—" : `${o.ram_pct.toFixed(0)}%`}</span></span>
-                  <span>Suhu <span className="font-mono-num font-semibold text-ink">{o.temperature_c == null ? "—" : `${o.temperature_c.toFixed(0)}°C`}</span></span>
-                  <span>sinkron <span className="font-mono-num font-semibold text-ink">{fmtTime(o.last_sync_at)}</span></span>
+                  <span className="whitespace-nowrap"><span className="font-mono-num font-semibold text-ink">{o.onu_online}/{o.onu_count}</span> online</span>
+                  <span className="whitespace-nowrap">CPU <span className="font-mono-num font-semibold text-ink">{o.cpu_pct == null ? "—" : `${o.cpu_pct.toFixed(0)}%`}</span></span>
+                  <span className="whitespace-nowrap">RAM <span className="font-mono-num font-semibold text-ink">{o.ram_pct == null ? "—" : `${o.ram_pct.toFixed(0)}%`}</span></span>
+                  <span className="whitespace-nowrap">Suhu <span className="font-mono-num font-semibold text-ink">{o.temperature_c == null ? "—" : `${o.temperature_c.toFixed(0)}°C`}</span></span>
+                  <span className="whitespace-nowrap">Sinkron <span className="font-mono-num font-semibold text-ink">{fmtTime(o.last_sync_at)}</span></span>
                 </span>
               </Link>
             );

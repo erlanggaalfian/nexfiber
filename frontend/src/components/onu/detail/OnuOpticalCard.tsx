@@ -1,4 +1,4 @@
-/** Kartu optik Detail ONU (Tahap 2A): section `Trafik & Histori Sinyal`
+/** Kartu optik Detail ONU (Tahap 2A): section `Trafik & Riwayat Sinyal`
  *  (grafik histori trafik + grafik Rx + pita status history).
  *
  *  Dipindah verbatim dari `pages/OnuDetail.tsx`. Ambang sinyal tetap
@@ -314,7 +314,7 @@ function TrafficHistoryChart({ points, drop }: { points: TrafficHistoryPoint[]; 
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-36 w-full" role="img"
-             aria-label={`Grafik histori trafik, ${nf.format(rated.length)} sampel, puncak ${comma(peak, 2)} Mbps`}>
+             aria-label={`Grafik riwayat trafik, ${nf.format(rated.length)} sampel, puncak ${comma(peak, 2)} Mbps`}>
           {ticks.map((t) => (
             <line key={t} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                   strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
@@ -475,11 +475,11 @@ export function OnuOpticalCard(
   const tStats = trafficStats(trafficHistory.data ?? []);
   return (
       <section id="trafik" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 sm:p-6">
-        <SectionHeader icon={<TitleIcon title="Trafik & Histori Sinyal" />} title="Trafik & Histori Sinyal"
+        <SectionHeader icon={<TitleIcon title="Trafik & Riwayat Sinyal" />} title="Trafik & Riwayat Sinyal"
           className="mb-3 border-b border-line pb-2.5" />
         <div className="stagger grid gap-5 lg:grid-cols-2">
           <ChartCard title={`Trafik ${RANGE_TITLE[range]}`}
-            toggle={<RangeToggle value={range} onChange={onRange} aria="Rentang histori trafik" />}
+            toggle={<RangeToggle value={range} onChange={onRange} aria="Rentang riwayat trafik" />}
             legend={
               <>
                 <LegendRow color="bg-fiber" label={`Download (${RANGE_TITLE[range].replace(" terakhir", "")})`}
@@ -501,13 +501,13 @@ export function OnuOpticalCard(
             {trafficHistory.isPending ? (
               <ChartSkeleton />
             ) : trafficHistory.isError ? (
-              <ErrorState message="Histori trafik gagal dimuat." onRetry={() => trafficHistory.refetch()} />
+              <ErrorState message="Riwayat trafik gagal dimuat." onRetry={() => trafficHistory.refetch()} />
             ) : (
               <TrafficHistoryChart points={trafficHistory.data ?? []} drop={drop} />
             )}
           </ChartCard>
           <ChartCard title={`Sinyal ${RANGE_TITLE[srange]}`} id="sinyal"
-            toggle={<RangeToggle value={srange} onChange={onSrange} aria="Rentang histori sinyal" />}
+            toggle={<RangeToggle value={srange} onChange={onSrange} aria="Rentang riwayat sinyal" />}
             legend={
               <>
                 <LegendRow color="bg-fiber" label="ONU Rx 1490nm"
@@ -523,7 +523,7 @@ export function OnuOpticalCard(
             {signal.isPending ? (
               <ChartSkeleton />
             ) : signal.isError ? (
-              <ErrorState message="Histori sinyal gagal dimuat." onRetry={() => signal.refetch()} />
+              <ErrorState message="Riwayat sinyal gagal dimuat." onRetry={() => signal.refetch()} />
             ) : (
               <RxChart points={signal.data ?? []} drop={drop} />
             )}

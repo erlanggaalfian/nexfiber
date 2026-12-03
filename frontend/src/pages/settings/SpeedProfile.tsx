@@ -266,10 +266,10 @@ export function SpeedProfile() {
         columns={[
           /* Aksi 26%: tiga aksi (Ubah, Simpan ke OLT, Hapus) butuh
              ~250px; 14% lama membuat Ubah menempel ke kolom Status. */
-          { label: "Nama", className: "w-[22%]" }, { label: "Kecepatan", className: "w-[13%] text-right" },
-          { label: "OLT", className: "w-[13%]" }, { label: "VLAN", className: "w-[8%] text-right" },
-          { label: "ONU", className: "w-[7%] text-right" }, { label: "Status", className: "w-[11%] text-center" },
-          { label: "Aksi", className: "w-[26%] text-right" },
+          { label: "Nama", className: "w-[26%]" }, { label: "Kecepatan", className: "w-[14%] text-right" },
+          { label: "OLT", className: "w-[12%]" }, { label: "VLAN", className: "w-[7%] text-right" },
+          { label: "ONU", className: "w-[7%] text-right" }, { label: "Status", className: "w-[12%] text-center" },
+          { label: "Aksi", className: "w-[22%] text-right" },
         ]}
         card={(p: SpeedProfileRow) => (
           <MobileCard key={p.id}>

@@ -616,7 +616,7 @@ export function Configured() {
           <Button size="sm" onClick={() => setBulk("reboot_onu")}>Reboot</Button>
           <Button size="sm" onClick={() => setBulk("resync_onu")}>Sinkron ulang</Button>
           <Button size="sm" onClick={() => setBulk("set_state")}>{bulkEnable ? "Aktifkan" : "Nonaktifkan"}</Button>
-          <Button size="sm" variant="quiet" onClick={() => setPicked([])}>Batal pilih</Button>
+          <Button size="sm" onClick={() => setPicked([])}>Batal pilih</Button>
           {/* Hapus dipisah visual ke ujung kanan bar (ml-auto): satu-satunya
               aksi destruktif di bar ini, jangan berderet dengan aksi rutin. */}
           {isManager && (

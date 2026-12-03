@@ -509,6 +509,10 @@
   .font-mono-num {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
+    /* Koma desimal JetBrains Mono menempati sel penuh sehingga angka
+       desimal terbaca renggang ("-23 , 1"); rapatkan sedikit supaya
+       koma menempel ke angka tanpa mengubah kesan mono. */
+    letter-spacing: -0.03em;
   }
   .hover-lift,
   .motion-hover {

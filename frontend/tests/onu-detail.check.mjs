@@ -118,7 +118,7 @@ check("urutan blok mengikuti mock: Status Perangkat full-width dulu, Identitas |
   for (let i = 1; i < at.length; i += 1) assert.ok(at[i] > at[i - 1], order[i]);
   // Tiap komponen memuat judul sectionnya sendiri (bukan di halaman induk).
   // Diagnostik tetap <h2> literal gaya mock pemilik (judul + sub di kolom 140px kiri,
-  // bukan SectionHead yang tak punya subjudul); Trafik & Histori Sinyal memakai
+  // bukan SectionHead yang tak punya subjudul); Trafik & Riwayat Sinyal memakai
   // SectionHead (rentang di kanan lewat prop `right`).
   const inFile = (f, m) => {
     const src = readFileSync(join(DETAIL_DIR, f), "utf8");
@@ -129,7 +129,7 @@ check("urutan blok mengikuti mock: Status Perangkat full-width dulu, Identitas |
   inFile("OnuHeaderCard.tsx", 'label="OLT"');
   inFile("OnuServiceCard.tsx", 'title="Status dan Layanan"');
   inFile("OnuDiagnosticsPanel.tsx", ">Status</h2>");
-  inFile("OnuOpticalCard.tsx", 'title="Trafik & Histori Sinyal"');
+  inFile("OnuOpticalCard.tsx", 'title="Trafik & Riwayat Sinyal"');
   inFile("OnuServiceCard.tsx", 'label="Profil Kecepatan"');
   inFile("OnuHardwareCard.tsx", 'label="Port Ethernet"');
   inFile("OnuHardwareCard.tsx", 'label="WiFi (WLAN)"');
@@ -419,7 +419,7 @@ check("panel LIVE hanya dirender saat LIVE aktif, Pps/ukuran rata-rata '—' tan
   const i = page.indexOf('<CardHead title="Ringkasan realtime"');
   assert.notEqual(i, -1, "panel LIVE hilang");
   assert.ok(page.slice(i - 400, i).includes("{live && ("), "panel LIVE tanpa penjaga `live`");
-  assert.ok(i < page.indexOf('title="Trafik & Histori Sinyal"'), "panel harus sebelum kartu trafik");
+  assert.ok(i < page.indexOf('title="Trafik & Riwayat Sinyal"'), "panel harus sebelum kartu trafik");
   // Unggah = out_octets (keluar dari ONU), unduh = in_octets: kontrak backend.
   assert.ok(page.includes('label="Kecepatan unggah"') && page.includes("latest?.outMbps"), "Kecepatan unggah = out");
   assert.ok(page.includes('label="Kecepatan unduh"') && page.includes("latest?.inMbps"), "Kecepatan unduh = in");

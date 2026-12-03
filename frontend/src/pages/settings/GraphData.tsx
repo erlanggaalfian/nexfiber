@@ -27,8 +27,8 @@ type DeleteForm = { date_from: string; date_to: string; olt_id: string; deleted_
 
 const DAYS = [0, 7, 14, 30, 60, 90, 180];
 const META = {
-  traffic: { title: "Histori trafik" },
-  signal: { title: "Histori sinyal" },
+  traffic: { title: "Riwayat trafik" },
+  signal: { title: "Riwayat sinyal" },
 } as const;
 const number = new Intl.NumberFormat("id-ID");
 const date = (value: string | null) => value
@@ -280,7 +280,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
         <>
           {d.status !== "online" && (
             <p className="mb-4 rounded-card border border-down/30 bg-down/10 px-4 py-3 text-sm text-down" role="alert">
-              OLT {d.name} tidak terjangkau. Grafik di bawah adalah histori tersimpan sampai sinkron terakhir {fmtDateTime(d.last_sync_at)}; status ONU kini belum diketahui.
+              OLT {d.name} tidak terjangkau. Grafik di bawah adalah riwayat tersimpan sampai sinkron terakhir {fmtDateTime(d.last_sync_at)}; status ONU kini belum diketahui.
             </p>
           )}
           <section className="entrance rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
@@ -476,7 +476,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
         <div><dt className="text-xs text-muted">Tertua</dt><dd className="font-mono-num">{date(stat?.oldest_at ?? null)}</dd></div>
         <div><dt className="text-xs text-muted">Terbaru</dt><dd className="font-mono-num">{date(stat?.newest_at ?? null)}</dd></div>
       </dl>
-      {(stat?.rows ?? 0) === 0 && <p className="mb-5 text-sm text-muted">Belum ada data histori.</p>}
+      {(stat?.rows ?? 0) === 0 && <p className="mb-5 text-sm text-muted">Belum ada data riwayat.</p>}
 
       {/* Label Field membawa mb-3 sendiri; di dalam kotak ini margin itu
           membuat bantalan bawah lebih tebal dari atasnya. */}
@@ -559,7 +559,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
       {preview && Object.entries(preview.deleted).length > 0 && (
         <ul className="mt-2 space-y-1 text-xs text-muted">
           {Object.entries(preview.deleted).map(([k, v]) => (
-            <li key={k}>{k === "traffic" ? "Histori trafik" : k === "signal" ? "Histori sinyal" : k}: {number.format(v)} baris</li>
+            <li key={k}>{k === "traffic" ? "Riwayat trafik" : k === "signal" ? "Riwayat sinyal" : k}: {number.format(v)} baris</li>
           ))}
           {(preview.by_olt ?? []).length > 0 && (
             <li className="pt-1 font-semibold text-ink">Per OLT:</li>
@@ -636,11 +636,11 @@ export function GraphData() {
   return (
     <>
       <PageTitle title="Graph Data" icon={<ChartLine size={16} aria-hidden />} />
-      <p className="mb-4 text-sm text-secondary">Grafik trafik dan sinyal per OLT beserta ONU di dalamnya, dan hapus data histori.</p>
+      <p className="mb-4 text-sm text-secondary">Grafik trafik dan sinyal per OLT beserta ONU di dalamnya, dan hapus data riwayat.</p>
       <div className="mb-4">
         <PillTabs
           label="Tab Graph Data"
-          tabs={[{ value: "grafik", label: "Grafik" }, { value: "hapus", label: "Hapus data histori" }] as const}
+          tabs={[{ value: "grafik", label: "Grafik" }, { value: "hapus", label: "Hapus data riwayat" }] as const}
           value={tab}
           onChange={setTab}
         />

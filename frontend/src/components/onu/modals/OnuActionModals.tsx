@@ -279,7 +279,7 @@ export function OnuActionModals(
     case "voip-enable":
       return (
         <VoipEnableModal {...common("voip-enable")} port={state.port} ports={state.ports}
-          onSubmit={(body) => act("voip-enable", { ...body })} />
+          onSubmit={(body) => act(body.mode === "enable" ? "voip-enable" : "voip-disable", { port: body.port })} />
       );
     case "voip-disable":
       return (
