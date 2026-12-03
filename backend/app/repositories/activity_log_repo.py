@@ -161,13 +161,22 @@ async def search(db: AsyncSession, scope: Scope, *, q: str | None, olt_id: int |
                  user_id: int | None, actions: list[str] | None = None,
                  category: str | None = None, since: datetime | None = None,
                  until: datetime | None = None, page: int = 1, size: int = 50,
-                 viewer_id: int | None = None, success: bool | None = None) -> tuple[list, int]:
+                 viewer_id: int | None = None, success: bool | None = None,
+                 count_total: bool = True) -> tuple[list, int]:
     filters = dict(q=q, olt_id=olt_id, user_id=user_id, actions=actions, category=category,
                    since=since, until=until, success=success)
-    total = await db.scalar(_scoped_logs(_apply_filters(
-        select(func.count(ActivityLog.id)).outerjoin(User, User.id == ActivityLog.user_id)
-        .outerjoin(Onu, Onu.id == ActivityLog.onu_id), **filters,
-    ), scope, viewer_id))
+    # count_total=False: pemanggil hanya butuh baris halaman ini
+    # (dashboard: 10 aktivitas terbaru). Hitungan total memindai
+    # seluruh activity_logs ter-scope pada tiap muat dashboard padahal
+    # angkanya dibuang; tabelnya beretensi 365 hari dan hanya tumbuh.
+    # Total yang dikembalikan 0 berarti "tidak dihitung" — pemanggil
+    # yang menampilkan total wajib membiarkan count_total=True.
+    total = 0
+    if count_total:
+        total = await db.scalar(_scoped_logs(_apply_filters(
+            select(func.count(ActivityLog.id)).outerjoin(User, User.id == ActivityLog.user_id)
+            .outerjoin(Onu, Onu.id == ActivityLog.onu_id), **filters,
+        ), scope, viewer_id))
     stmt = (_scoped_logs(_apply_filters(_base(), **filters), scope, viewer_id)
             .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())
             .offset((page - 1) * size).limit(size))

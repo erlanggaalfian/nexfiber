@@ -91,6 +91,30 @@ def is_error_output(output: str, patterns: list[str]) -> bool:
     return any(p in lowered for p in patterns)
 
 
+# Penanda "target memang tidak ada di perangkat" pada keluaran error.
+# Satu definisi untuk semua jalur idempotensi (driver _send_config untuk
+# perintah `no ...`, service delete/replace): menghapus yang sudah tidak
+# ada adalah keadaan tujuan yang tercapai, bukan kegagalan — tanpa ini
+# retry sesudah kegagalan parsial berhenti selamanya pada perintah
+# penghapusan pertama. Penanda diambil dari teks yang benar-benar ada
+# di repo ("%Code 63953-GPONRM : Flow does not exist.",
+# "%Code 62310-GPONSRV : No related information to show", pola
+# "% there is no"), bukan karangan.
+ABSENCE_MARKERS = (
+    "there is no",
+    "no related information",
+    "does not exist",
+    "not exist",
+    "not found",
+)
+
+
+def is_absence_output(output: str) -> bool:
+    """Keluaran perangkat menyatakan target perintah tidak ada."""
+    lowered = (output or "").lower()
+    return any(p in lowered for p in ABSENCE_MARKERS)
+
+
 def has_confirmation_prompt(output: str) -> bool:
     lowered = output.lower()
     return any(p in lowered for p in CONFIRMATION_PROMPTS)

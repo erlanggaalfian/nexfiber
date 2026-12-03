@@ -60,6 +60,17 @@ class Job(TimestampMixin, Base):
         Index("ix_jobs_claim", "status", "run_after", "priority"),
         Index("ix_jobs_onu_created", "onu_id", "created_at"),
         Index("ix_jobs_olt_created", "olt_id", "created_at"),
+        # Stream SSE membaca perubahan per (updated_at, id) tiap detik
+        # per klien (job_service._changed_since, paginasi keyset).
+        # Tanpa indeks ini tiap tick memindai seluruh jobs (retensi
+        # 180 hari; terukur produksi 2026-12-03: Parallel Seq Scan +
+        # Sort atas 117 ribu baris).
+        Index("ix_jobs_updated_id", "updated_at", "id"),
+        # Daftar jobs memfilter status lalu mengurutkan id menurun
+        # dengan LIMIT; ix_jobs_claim (status, run_after, priority)
+        # tidak memberi urutan id sehingga himpunan terfilter diurutkan
+        # ulang. Indeks ini melayani filter + urutan + limit sekaligus.
+        Index("ix_jobs_status_id", "status", "id"),
         # Anti-numpuk per ONU: satu job tipe sama per ONU yang masih pending/running.
         # Pengganti cek aplikasi (exists_active_for_onu) yang bisa dilewati balapan dua
         # proses: index inilah yang memutuskan siapa menang.

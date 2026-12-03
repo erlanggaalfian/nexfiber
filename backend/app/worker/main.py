@@ -486,6 +486,40 @@ def _job_done_callback(tasks: set, wake: asyncio.Event):
     return _done
 
 
+# Masa tenggang shutdown: job berjalan diberi waktu menyelesaikan
+# langkahnya, sesudah itu dibatalkan. Tanpa batas ini, `gather` di
+# akhir run() menunggu job terpanjang (batas job 30 menit) dan
+# `systemctl stop` menggantung sampai systemd membunuh proses —
+# deploy ikut tertahan. 10 detik cukup untuk perintah CLI yang sedang
+# di tengah langkah pendek; job yang dibatalkan tetap berstatus
+# running dan di-requeue stale-release seperti worker mati mendadak,
+# jadi tidak ada job yang hilang diam-diam.
+SHUTDOWN_GRACE_S = 10.0
+# Batas menunggu task yang sudah dibatalkan benar-benar berhenti:
+# pembatalan asyncio tidak bisa memaksa thread transport berhenti,
+# jadi penantian sesudah cancel pun harus berbatas.
+SHUTDOWN_REAP_S = 2.0
+
+
+async def _drain_tasks(tasks: set[asyncio.Task],
+                       grace_s: float = SHUTDOWN_GRACE_S,
+                       reap_s: float = SHUTDOWN_REAP_S) -> None:
+    """Tunggu task selesai paling lama grace_s, batalkan sisanya.
+
+    Mengembalikan sesudah semua task berhenti atau reap_s sesudah
+    pembatalan — tidak pernah menggantung tanpa batas."""
+    if not tasks:
+        return
+    done, pending = await asyncio.wait(tasks, timeout=grace_s)
+    if not pending:
+        return
+    log.warning("shutdown: %s job belum selesai sesudah %.0f detik; dibatalkan",
+                len(pending), grace_s)
+    for task in pending:
+        task.cancel()
+    await asyncio.wait(pending, timeout=reap_s)
+
+
 async def run(stop: asyncio.Event) -> None:
     tasks: set[asyncio.Task] = set()
     loop = asyncio.get_running_loop()
@@ -514,9 +548,12 @@ async def run(stop: asyncio.Event) -> None:
         # adalah cadangan bila listener mati (perilaku lama).
         await _wait_wake(stop, wake, POLL_INTERVAL_S)
     listener.cancel()
+    # Listener ditunggu berhenti (berbatas): task yang dibatalkan tanpa
+    # ditunggu bisa masih memegang koneksi pool saat proses keluar.
+    await asyncio.wait({listener}, timeout=SHUTDOWN_REAP_S)
     if tasks:
         log.info("waiting for %s running job(s)", len(tasks))
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await _drain_tasks(tasks)
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")

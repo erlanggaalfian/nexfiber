@@ -23,7 +23,8 @@ def _row(log, username, olt_name, onu_serial) -> LogRow:
 async def search_logs(db: AsyncSession, user: User, *, q: str | None, olt_id: int | None,
                       user_id: int | None, category: LogCategory | None,
                       since: datetime | None, until: datetime | None,
-                      page: int, size: int, success: bool | None = None) -> LogPage:
+                      page: int, size: int, success: bool | None = None,
+                      need_total: bool = True) -> LogPage:
     # Rentang terbalik sebelumnya menjawab daftar kosong diam-diam:
     # operator mengira tidak ada log, padahal filternya yang salah.
     if since is not None and until is not None and since > until:
@@ -33,5 +34,6 @@ async def search_logs(db: AsyncSession, user: User, *, q: str | None, olt_id: in
         category=category, since=since, until=until, page=page, size=size,
         success=success,
         viewer_id=user.id,
+        count_total=need_total,
     )
     return LogPage(items=[_row(*r) for r in rows], total=total, page=page, size=size)

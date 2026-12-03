@@ -19,39 +19,29 @@ async def list_active(db: AsyncSession, scope: Scope) -> list[Olt]:
     stmt = scoped(select(Olt).where(Olt.deleted_at.is_(None)).order_by(Olt.name), Olt.id, scope)
     return list((await db.execute(stmt)).scalars().all())
 
-def _olt_onu_count():
-    # Hitungan lewat Onu.olt_id (kolom scope yang sama dengan seluruh
-    # query ONU lain), bukan join PonPort: satu definisi kepemilikan OLT
-    # di semua hitungan, dan indeks (olt_id, status, ...) bisa dipakai.
-    return (
-        select(func.count(Onu.id))
-        .where(Onu.olt_id == Olt.id, Onu.deleted_at.is_(None))
-        .scalar_subquery()
-    )
-
-def _olt_onu_los_count():
-    return (
-        select(func.count(Onu.id))
-        .where(Onu.olt_id == Olt.id, Onu.deleted_at.is_(None), Onu.status == "los")
-        .scalar_subquery()
-    )
-
-
-def _olt_onu_online_count():
-    return (
-        select(func.count(Onu.id))
-        .where(Onu.olt_id == Olt.id, Onu.deleted_at.is_(None), Onu.status == "online")
-        .scalar_subquery()
-    )
-
 async def list_rows(db: AsyncSession, scope: Scope, search: str | None = None):
     """Rows for OLT Management (PRD 3.4.8) + Dashboard baris 3 (PRD 3.4.2): OLT + owner
-    name + jumlah ONU total/online + kesehatan (cpu/ram/suhu), satu query dipakai dua halaman."""
+    name + jumlah ONU total/online + kesehatan (cpu/ram/suhu), satu query dipakai dua halaman.
+
+    Hitungan ONU lewat satu LEFT JOIN + GROUP BY (filter per status),
+    bukan tiga subquery skalar berkorelasi per baris OLT: subquery itu
+    dieksekusi ulang Postgres untuk tiap OLT pada tiap muat dashboard
+    dan halaman OLT. Hitungan tetap lewat Onu.olt_id (kolom scope yang
+    sama dengan seluruh query ONU lain), bukan join PonPort: satu
+    definisi kepemilikan OLT di semua hitungan. Predikat deleted_at di
+    klausa ON join supaya OLT tanpa ONU aktif tetap muncul dengan
+    hitungan 0 (count(Onu.id) atas baris NULL hasil outer join).
+    """
     owner = aliased(User)
     stmt = (
-        select(Olt, owner.full_name, _olt_onu_count(), _olt_onu_online_count(), _olt_onu_los_count())
+        select(Olt, owner.full_name,
+               func.count(Onu.id),
+               func.count(Onu.id).filter(Onu.status == "online"),
+               func.count(Onu.id).filter(Onu.status == "los"))
         .join(owner, Olt.owner_id == owner.id)
+        .outerjoin(Onu, (Onu.olt_id == Olt.id) & Onu.deleted_at.is_(None))
         .where(Olt.deleted_at.is_(None))
+        .group_by(Olt.id, owner.full_name)
         .order_by(Olt.name)
     )
     if search:
@@ -84,34 +74,23 @@ async def soft_delete_onus(db: AsyncSession, olt_id: int, when) -> int:
     )
     return result.rowcount or 0
 
-def _onu_count():
-    return (
-        select(func.count(Onu.id))
-        .where(Onu.pon_port_id == PonPort.id, Onu.deleted_at.is_(None))
-        .scalar_subquery()
-    )
-
-def _onu_online_count():
-    return (
-        select(func.count(Onu.id))
-        .where(Onu.pon_port_id == PonPort.id, Onu.deleted_at.is_(None), Onu.status == "online")
-        .scalar_subquery()
-    )
-
-
-def _onu_avg_rx():
-    return (
-        select(func.avg(Onu.rx_power_dbm))
-        .where(Onu.pon_port_id == PonPort.id, Onu.deleted_at.is_(None),
-               Onu.rx_power_dbm.is_not(None))
-        .scalar_subquery()
-    )
-
-
 async def list_pon_ports(db: AsyncSession, olt_id: int) -> list[tuple[PonPort, int, int, float | None]]:
+    """Baris PON satu OLT + hitungan ONU/online + rata-rata Rx.
+
+    Satu LEFT JOIN + GROUP BY menggantikan tiga subquery skalar
+    berkorelasi per baris PON (alasan sama dengan list_rows). avg()
+    mengabaikan NULL, jadi rata-rata Rx sama dengan bentuk lama yang
+    memfilter rx IS NOT NULL; PON tanpa ONU aktif tetap muncul dengan
+    hitungan 0 dan rata-rata None.
+    """
     stmt = (
-        select(PonPort, _onu_count(), _onu_online_count(), _onu_avg_rx())
+        select(PonPort,
+               func.count(Onu.id),
+               func.count(Onu.id).filter(Onu.status == "online"),
+               func.avg(Onu.rx_power_dbm))
+        .outerjoin(Onu, (Onu.pon_port_id == PonPort.id) & Onu.deleted_at.is_(None))
         .where(PonPort.olt_id == olt_id)
+        .group_by(PonPort.id)
         .order_by(PonPort.slot, PonPort.port)
     )
     return [

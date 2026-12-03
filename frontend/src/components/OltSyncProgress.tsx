@@ -99,7 +99,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
           title={elapsedTitle}
           aria-label={`${elapsedTitle} ${elapsed}`}
         >
-          {elapsed}
+          {active ? elapsed : `durasi ${elapsed}`}
         </span>
       </div>
       {failed.length > 0 && (

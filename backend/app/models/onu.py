@@ -80,6 +80,23 @@ class Onu(TimestampMixin, Base):
               postgresql_where=text("deleted_at IS NULL")),
         Index("ix_onus_ul_profile_active", "upload_speed_profile_id",
               postgresql_where=text("deleted_at IS NULL")),
+        # Putaran kinerja kedua (2026-12-03): kolom sortir/filter
+        # Configured yang belum terindeks (customer_name, olt_rx,
+        # last_seen, onu_type string — indeks tipe lama menutupi FK
+        # onu_type_id, sedangkan filter Configured memakai kolom
+        # string onu_type) dan indeks penutup untuk hitungan per PON
+        # (list_pon_ports: count + online + avg rx per pon_port_id).
+        Index("ix_onus_customer_name_active", "customer_name",
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_olt_rx_active", "olt_rx_power_dbm",
+              postgresql_where=text("deleted_at IS NULL AND olt_rx_power_dbm IS NOT NULL")),
+        Index("ix_onus_last_seen_active", "last_seen_at",
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_onu_type_str_active", "onu_type",
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_pon_status_rx_active", "pon_port_id", "status",
+              postgresql_where=text("deleted_at IS NULL"),
+              postgresql_include=["rx_power_dbm"]),
     )
 
     olt_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("olts.id"), nullable=False)

@@ -11,9 +11,12 @@ from app.services import activity_log_service, olt_service
 async def summary(db: AsyncSession, user: User) -> dict:
     scope = scope_olt_ids(user)
     olts = await olt_repo.count_by_status(db, scope)
+    # Dashboard hanya menampilkan 10 baris terbaru; total log tidak
+    # ditampilkan di sini, jadi hitungan totalnya dilewati (memindai
+    # seluruh activity_logs ter-scope pada tiap muat dashboard).
     recent = await activity_log_service.search_logs(
         db, user, q=None, olt_id=None, user_id=None, category=None,
-        since=None, until=None, page=1, size=10,
+        since=None, until=None, page=1, size=10, need_total=False,
     )
     attention, attention_total, attention_by_kind = await onu_repo.attention_onus(db, scope)
     return {

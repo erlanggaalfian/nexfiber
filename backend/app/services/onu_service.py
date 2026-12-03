@@ -27,7 +27,7 @@ from app.core.serial import normalize_serial as _normalize_serial
 from app.core.security import decrypt_secret, encrypt_secret
 from app.core.signal import BUCKETS, rx_bucket
 from app.drivers.base import OltDriver
-from app.drivers.errors import result_error
+from app.drivers.errors import is_absence_output, result_error
 from app.drivers.onu_report import parse_management_ip, parse_pppoe, parse_wan_vlan, wan_vlan_not_management
 from app.drivers.types import AuthorizeRequest, DriverResult, ModifyRequest
 from app.models.job import Job
@@ -870,9 +870,7 @@ async def delete_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         # Idempotensi delete: tujuan akhirnya ONU tidak ada di perangkat. Bila
         # perangkat menjawab ONU sudah tidak ada, itu sukses, bukan gagal permanen
         # yang memaksa retry menghadapi ONU yang sudah hilang.
-        lowered = (result.raw_output or "").lower()
-        if any(p in lowered for p in ("there is no", "no related information",
-                                      "does not exist", "not exist", "not found")):
+        if is_absence_output(result.raw_output or ""):
             result = DriverResult(success=True, raw_command=result.raw_command,
                                   raw_output=result.raw_output,
                                   message="Sudah tidak ada di perangkat (idempoten)")
@@ -1067,9 +1065,7 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         # Idempotensi yang sama seperti delete_onu: tujuan langkah hapus adalah
         # ONU tidak ada di perangkat. Bila perangkat menjawab sudah tidak ada,
         # itu sukses untuk langkah ini, bukan alasan menggagalkan replace.
-        lowered = (delete_result.raw_output or "").lower()
-        if any(p in lowered for p in ("there is no", "no related information",
-                                      "does not exist", "not exist", "not found")):
+        if is_absence_output(delete_result.raw_output or ""):
             delete_result = DriverResult(
                 success=True, raw_command=delete_result.raw_command,
                 raw_output=delete_result.raw_output,

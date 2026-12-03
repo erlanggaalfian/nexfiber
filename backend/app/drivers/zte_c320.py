@@ -26,6 +26,7 @@ from app.drivers.errors import (
     ZTE_ERROR_PATTERNS,
     CommandValidationError,
     has_confirmation_prompt,
+    is_absence_output,
     is_error_output,
     redact_secrets,
 )
@@ -530,6 +531,7 @@ class ZteC320Driver(OltDriver):
                             transient=fail == "tidak_selesai")
 
     async def _send_config(self, cli, commands: list[str], *, persist: bool = False,
+                           absent_ok: frozenset[str] = frozenset(),
                            ) -> DriverResult:
         """Kirim perintah config SATU PER SATU, berhenti pada error pertama.
 
@@ -566,6 +568,14 @@ class ZteC320Driver(OltDriver):
         Prompt konfirmasi (y/n): TIDAK dijawab "y" diam-diam — perintah dijawab "n"
         untuk membatalkan, lalu dilaporkan gagal, supaya perintah yang menunggu
         konfirmasi tidak pernah dilaporkan sukses palsu.
+
+        `absent_ok`: perintah penghapusan (`no ...`) yang kegagalan
+        "target tidak ada"-nya berarti keadaan tujuan sudah tercapai
+        (is_absence_output). Perintah itu dilewati dan urutan lanjut ke
+        perintah berikutnya, supaya retry sesudah kegagalan parsial tidak
+        berhenti selamanya pada penghapusan yang targetnya sudah terhapus
+        percobaan sebelumnya. Error lain pada perintah yang sama (sintaks
+        ditolak, konfirmasi) tetap menghentikan urutan seperti biasa.
         """
         if not commands:
             return DriverResult(success=True, raw_command="", raw_output="")
@@ -622,6 +632,12 @@ class ZteC320Driver(OltDriver):
                     f"Perintah '{redact_secrets(cmd)}' menunggu konfirmasi; "
                     "dibatalkan, tidak dilaporkan sukses")
             if is_error_output(out, ZTE_ERROR_PATTERNS):
+                if cmd in absent_ok and is_absence_output(out):
+                    # Target penghapusan sudah tidak ada (mis. percobaan
+                    # sebelumnya menghapusnya lalu gagal di langkah
+                    # berikutnya): keadaan tujuan tercapai, lanjutkan
+                    # urutan alih-alih menggagalkan retry selamanya.
+                    continue
                 await _leave_config()
                 return _done(
                     False,
@@ -1478,22 +1494,41 @@ class ZteC320Driver(OltDriver):
         """NEXFIBER-CLI-REFERENCE "Ubah — VLAN ONU" (status: 🔧 produksi).
         # UNVERIFIED: uji di ONU test — urutannya dari driver produksi lain, belum pernah
         # dijalankan dari Nexfiber. JANGAN dieksekusi ke OLT produksi oleh agent manapun.
+
+        Idempoten (jalan dua kali aman, audit kinerja putaran kedua):
+        - Semua perintah `no ...` bersifat absent-toleran (absent_ok):
+          kegagalan parsial percobaan pertama (service-port/flow lama
+          sudah terhapus, langkah sesudahnya gagal) tidak membuat retry
+          berhenti selamanya pada penghapusan yang targetnya sudah
+          tidak ada.
+        - old == new (jalan kedua sesudah sukses pertama, DB sudah
+          mencatat VLAN baru): blok pon-onu-mng dilewati utuh. Menghapus
+          lalu menulis ulang flow yang sama adalah churn berisiko —
+          `no flow` menghapus definisi flow dan penulisan ulangnya bisa
+          dijawab 63953 (zte_onu_actions.build_attached_vlans) —
+          padahal keadaan tujuan sudah tercapai. Blok service-port
+          tetap dikirim ulang: pola `no service-port` + tulis ulang
+          terbukti idempoten di ONU uji (build_attached_vlans).
         """
         onu_iface = f"gpon-onu_1/{slot}/{port}:{onu_id}"
+        removals = ["no service-port 1"]
         commands = [
             f"interface {onu_iface}",
             "no service-port 1",
             f"service-port 1 vport 1 user-vlan {new_vlan} vlan {new_vlan}",
             "exit",
-            f"pon-onu-mng {onu_iface}",
         ]
-        if old_vlan is not None:
-            commands += [f"no flow 1 pri 0 vlan {old_vlan}",
-                         f"no vlan-filter iphost 1 pri 0 vlan {old_vlan}"]
-        commands += [f"flow 1 pri 0 vlan {new_vlan}",
-                     f"vlan-filter iphost 1 pri 0 vlan {new_vlan}", "exit"]
+        if old_vlan != new_vlan:
+            commands.append(f"pon-onu-mng {onu_iface}")
+            if old_vlan is not None:
+                removals += [f"no flow 1 pri 0 vlan {old_vlan}",
+                             f"no vlan-filter iphost 1 pri 0 vlan {old_vlan}"]
+                commands += removals[1:]
+            commands += [f"flow 1 pri 0 vlan {new_vlan}",
+                         f"vlan-filter iphost 1 pri 0 vlan {new_vlan}", "exit"]
         async with self._open_cli() as cli:
-            return await self._send_config(cli, commands, persist=True)
+            return await self._send_config(cli, commands, persist=True,
+                                           absent_ok=frozenset(removals))
 
     async def run_onu_commands(self, commands: list[str]) -> DriverResult:
         """Blok perintah aksi ONU dari `zte_onu_actions` — satu sesi CLI, satu result.

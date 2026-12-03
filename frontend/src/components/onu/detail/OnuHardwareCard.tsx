@@ -89,7 +89,7 @@ export function OnuHardwareCard(
                     <th className="w-[22%]">Status admin</th>
                     <th className="w-[20%]">Mode</th>
                     <th className="w-[20%]">DHCP</th>
-                    <th className="w-[14%] text-center">Aksi</th>
+                    <th className="w-[14%] text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -104,7 +104,7 @@ export function OnuHardwareCard(
                       <td><PortStatus enabled={cfg ? cfg.enabled : null} /></td>
                       <td className="text-muted">{cfg?.mode ? ethModeLabel(cfg.mode) : "—"}</td>
                       <td className="text-muted">{cfg?.dhcp ? cfg.dhcp : "—"}</td>
-                      <td className="text-center">
+                      <td className="text-right">
                         <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi eth_0/${i + 1}`}
                                        onClick={() => onAction({ kind: "eth-port", port: i + 1 })} />
                       </td>
@@ -163,7 +163,7 @@ export function OnuHardwareCard(
                     <th className="w-[22%]">Status admin</th>
                     <th className="w-[20%]">Mode</th>
                     <th className="w-[20%]">SSID</th>
-                    <th className="w-[14%] text-center">Aksi</th>
+                    <th className="w-[14%] text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -178,7 +178,7 @@ export function OnuHardwareCard(
                       <td><PortStatus enabled={cfg ? cfg.enabled : null} /></td>
                       <td className="text-muted">{cfg?.mode ? ethModeLabel(cfg.mode) : "—"}</td>
                       <td className="font-mono-num text-muted">{cfg?.ssid ? cfg.ssid : "—"}</td>
-                      <td className="text-center">
+                      <td className="text-right">
                         <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi wifi_0/${i + 1}`}
                                        onClick={() => onAction({ kind: "wifi-port", port: i + 1 })} />
                       </td>
