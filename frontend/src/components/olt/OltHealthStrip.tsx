@@ -75,7 +75,11 @@ function collectItems(d: Detail): Item[] {
   const cpu = loadItem("CPU", d.cpu_pct);
   const ram = loadItem("RAM", d.ram_pct);
   for (const it of [cpu, ram]) if (it) (it.severity === "down" ? down : warn).push(it);
-  const ponDown = d.pon_ports.filter((p) => p.oper_state === "down");
+  // Port kosong (belum ada ONU terpasang) memang down secara fisik dan
+  // bukan gangguan: enumerasi port kini lengkap dari perangkat, jadi
+  // hanya port down yang punya ONU yang layak jadi peringatan. Port
+  // kosong tetap tampil apa adanya di tab Port PON.
+  const ponDown = d.pon_ports.filter((p) => p.oper_state === "down" && p.onu_count > 0);
   if (ponDown.length > 0) {
     const names = ponDown.slice(0, 3).map((p) => ponLabel(p.slot, p.port));
     down.push({
@@ -84,7 +88,7 @@ function collectItems(d: Detail): Item[] {
       detail: ponDown.length > 3 ? `${names.join(", ")} +${ponDown.length - 3} lagi` : names.join(", "),
     });
   }
-  const ponUnknown = d.pon_ports.filter((p) => p.oper_state !== "up" && p.oper_state !== "down");
+  const ponUnknown = d.pon_ports.filter((p) => p.oper_state !== "up" && p.oper_state !== "down" && p.onu_count > 0);
   if (ponUnknown.length > 0) {
     const names = ponUnknown.slice(0, 3).map((p) => ponLabel(p.slot, p.port));
     warn.push({
