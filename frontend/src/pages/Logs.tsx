@@ -8,7 +8,7 @@ import { memo, useCallback, useDeferredValue, useEffect, useState } from "react"
 import { useSearchParams } from "react-router";
 import { MobileCard, TableCard, filterInput } from "../components/crud";
 import { ModalShell } from "../components/onu/modals/ModalShell";
-import { PageTitle, fmtAgo, fmtDateTime, nf } from "../components/data";
+import { PageTitle, fmtAgo, fmtDateTime, fmtDateTimeSec, nf } from "../components/data";
 import { Button } from "../components/ui/button";
 import { Pagination } from "../components/ui/Pagination";
 import { MobileFilterHead } from "../components/ui/MobileFilterHead";
@@ -39,7 +39,7 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
           grid (min-width auto) membuat serial/nama panjang meluber keluar
           dialog di 390px; serial pakai break-all karena tanpa spasi. */}
       <dl className="mb-4 grid grid-cols-2 gap-x-4 gap-y-2 text-sm [&>dd]:min-w-0 [&>dd]:break-words">
-        <dt className="text-muted">Waktu</dt><dd className="font-mono-num">{new Date(log.created_at).toLocaleString("id-ID")}</dd>
+        <dt className="text-muted">Waktu</dt><dd className="font-mono-num">{fmtDateTimeSec(log.created_at)}</dd>
         <dt className="text-muted">Pengguna</dt><dd>{log.username ?? "sistem"}</dd>
         <dt className="text-muted">OLT</dt><dd>{log.olt_name ?? "—"}</dd>
         <dt className="text-muted">ONU</dt><dd className="break-all font-mono-num">{log.onu_serial ?? "—"}</dd>

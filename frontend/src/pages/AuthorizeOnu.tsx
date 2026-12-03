@@ -287,6 +287,11 @@ export function AuthorizeOnu() {
   const usedPorts = new Set(
     (splitterDetail.data?.onus ?? []).map((o) => o.splitter_port).filter((p): p is number => p != null),
   );
+  // Port bebas splitter berkapasitas: kosong berarti splitter penuh, keadaan
+  // yang harus dinyatakan, bukan dropdown kosong tanpa penjelasan.
+  const freePorts = splitter?.capacity
+    ? Array.from({ length: splitter.capacity }, (_, i) => i + 1).filter((pt) => !usedPorts.has(pt))
+    : [];
 
   // Ringkasan nilai yang akan dikirim (hanya baca-ulang data yang sudah ada).
   const EMPTY = "Belum diisi";
@@ -456,12 +461,21 @@ export function AuthorizeOnu() {
                          ?? (values.splitter_port && usedPorts.has(Number(values.splitter_port))
                            ? "Port ini sudah dipakai ONU lain" : undefined)}>
                   {splitter?.capacity ? (
-                    <select className={input} {...register("splitter_port")}>
-                      <option value="">Pilih port</option>
-                      {Array.from({ length: splitter.capacity }, (_, i) => i + 1)
-                        .filter((pt) => !usedPorts.has(pt))
-                        .map((pt) => <option key={pt} value={pt}>{pt}</option>)}
-                    </select>
+                    freePorts.length === 0 ? (
+                      <>
+                        <select className={input} disabled aria-label="Port splitter">
+                          <option>Semua port terpakai</option>
+                        </select>
+                        <span className="mt-1 block text-xs text-faint">
+                          Semua {splitter.capacity} port splitter ini sudah dipakai ONU lain. Pilih splitter lain, atau kosongkan port dari Detail ONU.
+                        </span>
+                      </>
+                    ) : (
+                      <select className={input} {...register("splitter_port")}>
+                        <option value="">Pilih port</option>
+                        {freePorts.map((pt) => <option key={pt} value={pt}>{pt}</option>)}
+                      </select>
+                    )
                   ) : (
                     <>
                       {/* Kapasitas splitter belum diisi (mayoritas splitter):

@@ -194,7 +194,7 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
     const worst = chunk.some((p) => p.status === "los" || p.status === "dying_gasp")
       ? "bg-down" : on < chunk.length ? "bg-warn" : "bg-fiber";
     const title = chunk.length === 1
-      ? `${new Date(chunk[0].sampled_at).toLocaleString("id-ID")} · ${chunk[0].status === "online" ? "Online" : (dropLabel(chunk[0].status))}`
+      ? `${fmtDateTime(chunk[0].sampled_at)} · ${chunk[0].status === "online" ? "Online" : (dropLabel(chunk[0].status))}`
       : `${fmtDateTime(chunk[0].sampled_at)} sampai ${fmtDateTime(chunk[chunk.length - 1].sampled_at)} · ${on} dari ${chunk.length} bacaan online`;
     blocks.push({ title, tone: worst });
   }

@@ -346,7 +346,7 @@ export function UserManagement() {
               </span>
             </td>
             <td className="font-mono-num whitespace-nowrap text-right">{fmtDateTime(u.last_login_at)}</td>
-            <td className="font-mono-num whitespace-nowrap pl-6 text-right text-muted">{fmtDateTime(u.created_at)}</td>
+            <td className="font-mono-num whitespace-nowrap text-right">{fmtDateTime(u.created_at)}</td>
             <td className="text-right">
               {/* flex-wrap: empat aksi tidak boleh meluber menimpa kolom
                   tanggal di sebelahnya; di kolom sempit aksi turun baris. */}

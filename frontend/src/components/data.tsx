@@ -245,6 +245,11 @@ const dateTimeFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "short", timeS
 
 export const fmtTime = (iso: string | null) => (iso ? timeFmt.format(new Date(iso)) : "—");
 export const fmtDateTime = (iso: string | null) => (iso ? dateTimeFmt.format(new Date(iso)) : "—");
+/** Sama seperti fmtDateTime plus detik, untuk detail yang butuh ketelitian
+ *  detik (detail Log): gaya tanggalnya tetap satu, bukan toLocaleString
+ *  bawaan yang menulis tahun empat digit tanpa nol di depan. */
+const dateTimeSecFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "short", timeStyle: "medium" });
+export const fmtDateTimeSec = (iso: string | null) => (iso ? dateTimeSecFmt.format(new Date(iso)) : "—");
 
 /** Label PON format penuh rak/slot/port[:indeks] (rak ZTE selalu 1),
  *  sama di semua permukaan (prototipe putaran 14: desktop tidak lagi

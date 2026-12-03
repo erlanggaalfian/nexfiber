@@ -124,10 +124,29 @@ export function OnuModeModal(
   const dirty = wanVlan !== init.wanVlan || mode !== init.mode || wanMode !== init.wanMode
     || cfg !== init.cfg || ipSource !== init.ipSource || ip !== init.ip || user !== init.user
     || pass !== init.pass || remote !== init.remote || poolId !== "";
+  // Isian wajib per mode divalidasi di klien: tanpa ini PPPoE kosong atau IP
+  // statis tanpa alamat tetap bisa disimpan dan terkirim sebagai null.
+  const ipv4Ok = (v: string) => {
+    const parts = v.trim().split(".");
+    return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
+  };
+  const poolError = !isStatic || ipSource !== "pool" ? undefined
+    : wanPools.length === 0
+      ? "Belum ada pool IP WAN untuk OLT ini. Buat pool di Detail OLT tab Pool IP, atau pilih IP manual."
+      : poolId === "" ? "Pilih pool IP WAN."
+        : pickedPool && !pickedPool.next_free_ip ? "Pool ini tidak punya IP bebas."
+          : undefined;
+  const ipError = !isStatic || ipSource !== "manual" ? undefined
+    : ip.trim() === "" ? "Alamat IP WAN wajib diisi."
+      : !ipv4Ok(ip) ? "Format alamat IP tidak sah, contoh 10.0.0.2."
+        : undefined;
+  const userError = isPppoe && user.trim() === "" ? "Nama pengguna PPPoE wajib diisi." : undefined;
+  const passError = isPppoe && pass === "" ? "Kata sandi PPPoE wajib diisi." : undefined;
+  const valid = !poolError && !ipError && !userError && !passError;
 
   return (
     <ModalShell title="Perbarui mode ONU" icon={icon} subtitle={subtitle} action="Simpan" supported={supported} note={note}
-                busy={busy} error={error} onClose={onClose} dirty={dirty} disabled={!dirty}
+                busy={busy} error={error} onClose={onClose} dirty={dirty} disabled={!dirty || !valid}
                 onSubmit={() => onSubmit({
                   wan_vlan: wanVlan === "" ? null : Number(wanVlan),
                   onu_mode: mode,
@@ -170,7 +189,7 @@ export function OnuModeModal(
                       disabled: allowed.length > 0 && !allowed.includes(m.value),
                     }))} />
           </Row>
-          <Row label="Metode konfigurasi">
+          <Row label="Metode konfigurasi" hint="TR-069 belum tersedia, konfigurasi memakai OMCI.">
             <Radios name="config-method" value={cfg} onChange={setCfg}
                     options={[
                       { value: "omci", label: "OMCI" },
@@ -184,7 +203,7 @@ export function OnuModeModal(
                         options={[{ value: "pool", label: "Dari pool IP" }, { value: "manual", label: "IP manual" }]} />
               </Row>
               {ipSource === "pool" && (
-                <Row label="Pool IP WAN"
+                <Row label="Pool IP WAN" error={poolError}
                      hint={pickedPool
                        ? `IP bebas berikutnya ${pickedPool.next_free_ip ?? "tidak ada"} dari ${pickedPool.cidr}.`
                        : "Pool dikelola di Detail OLT tab Pool IP."}>
@@ -198,7 +217,7 @@ export function OnuModeModal(
                 </Row>
               )}
               {ipSource === "manual" && (
-                <Row label="Alamat IP WAN">
+                <Row label="Alamat IP WAN" error={ipError}>
                   <input className={`${field} font-mono-num`} value={ip} inputMode="numeric" autoComplete="off"
                          aria-label="Alamat IP WAN" placeholder="10.0.0.2"
                          onChange={(e) => setIp(e.target.value.trim())} />
@@ -208,11 +227,11 @@ export function OnuModeModal(
           )}
           {isPppoe && (
             <>
-              <Row label="Nama pengguna PPPoE">
+              <Row label="Nama pengguna PPPoE" error={userError}>
                 <input className={field} value={user} autoComplete="off" aria-label="Nama pengguna PPPoE"
                        onChange={(e) => setUser(e.target.value.trim())} />
               </Row>
-              <Row label="Kata sandi PPPoE">
+              <Row label="Kata sandi PPPoE" error={passError}>
                 <PasswordInput label="Kata sandi PPPoE" value={pass} onChange={setPass} />
               </Row>
             </>

@@ -67,7 +67,7 @@ import type { ModalOnu, OnuModalState } from "../components/onu/modals/OnuAction
  *  mount, dan saat pengguna membuka modal pertama kodenya sudah ada. */
 const OnuActionModals = lazy(() =>
   import("../components/onu/modals/OnuActionModals").then((m) => ({ default: m.OnuActionModals })));
-import { ErrorState, Skeleton } from "../components/data";
+import { ErrorState, Skeleton, fmtDateTime } from "../components/data";
 import {
   api, ApiError, qs, type OnuLog, type OnuType, type SignalPoint,
   type TrafficHistoryPoint, type Vlan,
@@ -506,13 +506,13 @@ export function OnuDetail() {
         <Link to="/configured" className="hidden text-sm text-fiber hover:underline md:inline-block">← Configured</Link>
         <div className="ml-auto flex items-center gap-2 max-md:w-full">
           {live && (
-            <span className="font-mono-num text-xs text-fiber">auto-refresh {LIVE_MS / 1000}s</span>
+            <span className="font-mono-num text-xs text-fiber">muat ulang otomatis tiap {LIVE_MS / 1000} detik</span>
           )}
           <Button size="sm" variant="secondary" disabled={onu.isFetching} className="max-md:grow"
                   onClick={() => {
                     onu.refetch(); fetchIp();
                     if (d.status !== "online" || d.admin_state === "disabled") {
-                      setNote(`ONU belum online, data yang tampil adalah data terakhir ${d.last_seen_at ? new Date(d.last_seen_at).toLocaleString("id-ID") : ""}.`);
+                      setNote(`ONU belum online, data yang tampil adalah data terakhir ${d.last_seen_at ? fmtDateTime(d.last_seen_at) : ""}.`);
                     }
                   }}>
             {onu.isFetching ? "Memuat…" : "Muat ulang dari OLT"}
@@ -523,7 +523,7 @@ export function OnuDetail() {
       {(d.olt_status ?? "online") !== "online" && (
         <p className="rounded-xl border border-down/30 bg-down/10 px-4 py-3 text-sm text-down" role="alert">
           OLT {d.olt_name} tidak terjangkau. Data di bawah adalah data terakhir sinkron{" "}
-          {d.olt_last_sync_at ? new Date(d.olt_last_sync_at).toLocaleString("id-ID") : "belum pernah"};{" "}
+          {d.olt_last_sync_at ? fmtDateTime(d.olt_last_sync_at) : "belum pernah"};{" "}
           <Link className="font-medium underline" to={`/olt/${d.olt_id}`}>buka Detail OLT untuk sinkron</Link>.
         </p>
       )}
