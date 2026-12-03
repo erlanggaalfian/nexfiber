@@ -381,3 +381,87 @@ async def test_resync_failure_keeps_config_state_authorize_failure_sets_it():
         await onu_service._record(_DbRec(), Job(job_type="authorize_onu", created_by=1),
                                   onu, "onu.authorize", failed)
     assert onu.config_state == "failed"
+
+
+# --- sinkron metadata cepat via SNMP ------------------------------------------
+
+class _MetaDriver:
+    def __init__(self, samples):
+        self._samples = samples
+
+    async def fetch_onu_metadata(self):
+        return self._samples
+
+
+def _meta_sample(**kw):
+    from app.drivers.types import OnuMetadataSample
+
+    base = dict(slot=6, port=1, onu_id=40, name="Nama Perangkat",
+                description="zone_Wonogiri_odb_WNG-01B0907", onu_type="ALL-ONT",
+                serial_number="TESTSN00000001")
+    base.update(kw)
+    return OnuMetadataSample(**base)
+
+
+async def _run_metadata(existing, samples, monkeypatch):
+    from app.services import onboarding_sync
+
+    async def fake_by_position(_db, _olt_id):
+        return {(6, 1, 40): existing}
+
+    derived_calls = []
+
+    async def fake_derived(_db, _olt, _driver, *, create_master=True,
+                           description_changed_ids=None):
+        derived_calls.append(set(description_changed_ids or set()))
+        return {"relinked_zone": 1, "relinked_splitter": 1}
+
+    async def fake_type(_db, _name):
+        return SimpleNamespace(id=99)
+
+    monkeypatch.setattr(sync_service, "_onus_by_position", fake_by_position)
+    monkeypatch.setattr(onboarding_sync, "sync_onu_metadata", fake_derived)
+    monkeypatch.setattr(sync_service.master_data_service,
+                        "get_or_create_onu_type", fake_type)
+    out = await sync_service.sync_onu_metadata_snmp(
+        _Db(existing), SimpleNamespace(id=31), _MetaDriver(samples))
+    return out, derived_calls
+
+
+async def test_metadata_snmp_adopts_name_description_and_derived(monkeypatch):
+    existing = _onu(name="Nama Lama", customer_name="Nama Lama",
+                    device_name="Nama Lama", description="zone_Lama",
+                    device_description="zone_Lama", onu_type="ALL-ONT")
+    out, derived_calls = await _run_metadata(existing, [_meta_sample()], monkeypatch)
+    assert existing.name == "Nama Perangkat"
+    assert existing.customer_name == "Nama Perangkat"
+    assert existing.description == "zone_Wonogiri_odb_WNG-01B0907"
+    assert derived_calls == [{7}]
+    assert out["names_adopted"] == 1 and out["descriptions_adopted"] == 1
+    assert out["relinked_splitter"] == 1
+
+
+async def test_metadata_snmp_keeps_operator_edit_when_device_unchanged(monkeypatch):
+    existing = _onu(name="Suntingan Operator", customer_name="Suntingan Operator",
+                    device_name="Nama Perangkat",
+                    description="zone_Wonogiri_odb_WNG-01B0907",
+                    device_description="zone_Wonogiri_odb_WNG-01B0907",
+                    onu_type="ALL-ONT")
+    out, derived_calls = await _run_metadata(existing, [_meta_sample()], monkeypatch)
+    assert existing.name == "Suntingan Operator"
+    assert out["names_adopted"] == 0 and derived_calls == []
+
+
+async def test_metadata_snmp_skips_serial_mismatch(monkeypatch):
+    existing = _onu(name="Nama Lama", device_name="Nama Lama", onu_type="ALL-ONT")
+    out, _ = await _run_metadata(
+        existing, [_meta_sample(serial_number="TESTSN99999999")], monkeypatch)
+    assert existing.name == "Nama Lama"
+    assert out["serial_mismatch_skipped"] == 1 and out["matched"] == 0
+
+
+async def test_metadata_snmp_empty_walk_changes_nothing(monkeypatch):
+    existing = _onu(name="Nama Lama", device_name="Nama Lama")
+    out, derived_calls = await _run_metadata(existing, [], monkeypatch)
+    assert existing.name == "Nama Lama"
+    assert out["samples"] == 0 and derived_calls == []

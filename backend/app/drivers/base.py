@@ -10,6 +10,7 @@ from app.drivers.types import (
     OltInventory,
     OltProvisioning,
     OnuLiveDetail,
+    OnuMetadataSample,
     OnuReport,
     OnuStatusSample,
     OpticalSample,
@@ -75,6 +76,14 @@ class OltDriver(ABC):
 
     @abstractmethod
     async def fetch_onu_status(self) -> list[OnuStatusSample]: ...
+
+    @abstractmethod
+    async def fetch_onu_metadata(self) -> list[OnuMetadataSample]:
+        """Nama, deskripsi, tipe, dan serial SETIAP ONU, satu kali baca untuk
+        seluruh OLT (SNMP-first). Untuk sinkron metadata cepat berkala;
+        inventaris CLI tetap jalur rekonsiliasi penuh dan cadangan bila
+        pembacaan ini gagal.
+        """
 
     @abstractmethod
     async def fetch_optical(self, slot: int | None, port: int | None) -> list[OpticalSample]: ...

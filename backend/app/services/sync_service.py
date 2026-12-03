@@ -165,6 +165,78 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
             "absent_skipped_empty_sample": not samples,
             "pon_oper_written": pon_oper_written}
 
+async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict:
+    """Sinkron metadata cepat via SNMP (nama, deskripsi, tipe) tiap menit.
+
+    Keputusan pemilik 2026-12-03: nama/deskripsi/ODP dan turunan deskripsi
+    (zona, alamat, kontak, ID eksternal) tidak menunggu siklus CLI 15 menit.
+    OID 1012.3.28.1 terbukti identik dengan running-config, jadi jalur ini
+    membaca SNMP; inventaris CLI 15 menit tetap rekonsiliasi penuh dan
+    cadangan bila SNMP gagal (job ini gagal jujur tanpa mengubah apa pun,
+    siklus CLI berikutnya menyusul). Semantik adopsi sama persis dengan
+    inventaris: nilai perangkat diadopsi hanya bila berubah dari baseline
+    terakhir yang terlihat, suntingan aplikasi bertahan selama perangkat
+    tidak berubah. Serial dari SNMP dicocokkan dengan baris DB sebelum
+    menerapkan apa pun, supaya posisi yang dipakai ulang serial lain tidak
+    menerima metadata ONU yang salah.
+    """
+    samples = await driver.fetch_onu_metadata()
+    if not samples:
+        return {"samples": 0, "matched": 0, "names_adopted": 0,
+                "descriptions_adopted": 0, "types_adopted": 0,
+                "serial_mismatch_skipped": 0, "unmatched": 0}
+    onus = await _onus_by_position(db, olt.id)
+    matched = names_adopted = descriptions_adopted = types_adopted = 0
+    serial_mismatch = unmatched = 0
+    description_changed: set[int] = set()
+    for sample in sorted(samples, key=lambda s: (s.slot, s.port, s.onu_id)):
+        onu = onus.get((sample.slot, sample.port, sample.onu_id))
+        if onu is None:
+            unmatched += 1
+            continue
+        if sample.serial_number and \
+                sample.serial_number.upper() != (onu.serial_number or "").upper():
+            serial_mismatch += 1
+            continue
+        matched += 1
+        dev_name = sample.name or ""
+        if dev_name != (onu.device_name if onu.device_name is not None
+                        else (onu.name or "")):
+            onu.name = sample.name or None
+            if onu.name:
+                onu.customer_name = onu.name
+            names_adopted += 1
+        onu.device_name = dev_name
+        dev_desc = sample.description or ""
+        if dev_desc != (onu.device_description
+                        if onu.device_description is not None
+                        else (onu.description or "")):
+            onu.description = sample.description or None
+            description_changed.add(onu.id)
+            descriptions_adopted += 1
+        onu.device_description = dev_desc
+        if sample.onu_type and sample.onu_type != onu.onu_type:
+            onu.onu_type = sample.onu_type
+            type_row = await master_data_service.get_or_create_onu_type(
+                db, sample.onu_type)
+            onu.onu_type_id = type_row.id if type_row else None
+            types_adopted += 1
+    derived: dict = {}
+    if description_changed:
+        derived = await onboarding_sync.sync_onu_metadata(
+            db, olt, driver, create_master=True,
+            description_changed_ids=description_changed,
+        )
+    return {"samples": len(samples), "matched": matched,
+            "names_adopted": names_adopted,
+            "descriptions_adopted": descriptions_adopted,
+            "types_adopted": types_adopted,
+            "serial_mismatch_skipped": serial_mismatch,
+            "unmatched": unmatched,
+            "relinked_zone": derived.get("relinked_zone", 0),
+            "relinked_splitter": derived.get("relinked_splitter", 0)}
+
+
 async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict:
     """ONU yang tidak online dilewati (nilai optiknya dikosongkan): polling 15 menit
     tidak boleh menghidupkan lagi Rx/Tx lama untuk ONU yang sudah down."""

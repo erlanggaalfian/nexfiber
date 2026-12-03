@@ -43,6 +43,7 @@ const JOB_TYPE_LABEL: Record<string, string> = {
   push_speed_profile: "Dorong profil kecepatan ke OLT",
   sync_speed_profiles: "Sinkronkan profil kecepatan",
   sync_onu_status: "Sinkronkan status ONU",
+  sync_onu_metadata: "Sinkronkan metadata ONU",
   sync_onu_optical: "Sinkronkan sinyal optik ONU",
   sync_olt_metrics: "Perbarui metrik OLT",
   sync_unconfigured: "Pindai ONU belum terdaftar",

@@ -23,6 +23,7 @@ JobType = Enum(
     "reboot_onu",
     "set_state",
     "sync_onu_status",
+    "sync_onu_metadata",
     "sync_onu_optical",
     "sync_olt_metrics",
     "sync_unconfigured",
@@ -86,7 +87,7 @@ class Job(TimestampMixin, Base):
             # operasi berbeda yang sah. Jangan klaim indeks ini mencakup semua job.
             postgresql_where=text(
                 "status IN ('pending','running') "
-                "AND job_type IN ('sync_onu_status','sync_onu_optical','sync_unconfigured',"
+                "AND job_type IN ('sync_onu_status','sync_onu_metadata','sync_onu_optical','sync_unconfigured',"
                 "'sync_olt_metrics','sample_onu_traffic','backup_olt_config',"
                 "'sync_speed_profiles','test_connection','save_olt_config')"
             ),

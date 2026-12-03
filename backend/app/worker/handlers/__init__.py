@@ -79,6 +79,10 @@ async def sync_speed_profiles(db, job, olt, driver):
 async def sync_onu_status(db, job, olt, driver):
     return await sync_service.sync_onu_status(db, olt, driver)
 
+
+async def sync_onu_metadata(db, job, olt, driver):
+    return await sync_service.sync_onu_metadata_snmp(db, olt, driver)
+
 async def sync_onu_optical(db, job, olt, driver):
     return await sync_service.sync_onu_optical(db, olt, driver)
 
@@ -164,6 +168,7 @@ HANDLERS: dict[str, Handler] = {
     "push_speed_profile": push_speed_profile,
     "sync_speed_profiles": sync_speed_profiles,
     "sync_onu_status": sync_onu_status,
+    "sync_onu_metadata": sync_onu_metadata,
     "sync_onu_optical": sync_onu_optical,
     "sync_olt_metrics": sync_olt_metrics,
     "sync_unconfigured": sync_unconfigured,

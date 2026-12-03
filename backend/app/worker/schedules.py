@@ -56,6 +56,20 @@ async def purge_graph_data() -> None:
     log.info("purge graph data: %s", purged)
 
 
+async def refresh_graph_rollup() -> None:
+    """Rollup per jam untuk seri Graph Data rentang panjang.
+
+    Bukan job per OLT dan tidak menyentuh perangkat, jadi dijalankan
+    langsung seperti purge di bawah. Jalan pertama melakukan backfill
+    penuh; jalan berikutnya hanya jendela sejak jam terakhir (menyembuhkan
+    celah bila worker sempat mati). Selama rollup belum lengkap, seri
+    jatuh kembali ke agregasi mentah.
+    """
+    async with SessionLocal() as db:
+        result = await graph_data_service.refresh_rollup(db)
+    log.info("rollup graph data: %s", result)
+
+
 async def purge_housekeeping() -> None:
     """Retensi log/jobs/backup (housekeeping_service). Bukan job per OLT dan tidak
     menyentuh perangkat, jadi dijalankan langsung seperti purge graph — setelahnya
@@ -105,6 +119,11 @@ def start_scheduler(advanced: dict | None = None) -> AsyncIOScheduler:
                           max_instances=1, coalesce=True, **when)
 
     add("sync_onu_status", "interval", seconds=int(adv.get("polling_status_seconds", 60)))
+    # Metadata ONU (nama/deskripsi/tipe) via SNMP tiap menit, keputusan pemilik
+    # 2026-12-03: perubahan CLI masuk dalam hitungan menit. Inventaris CLI
+    # 15 menit (sync_olt_metrics) tetap rekonsiliasi penuh + cadangan SNMP gagal.
+    add("sync_onu_metadata", "interval",
+        seconds=int(adv.get("polling_metadata_seconds", 60)))
     # Histori trafik: sampel counter per ONU, 2 bulkwalk per OLT per siklus (bukan per
     # ONU). 5 menit = kompromi yang dipakai aplikasi referensi: cukup halus untuk grafik
     # 24 jam, cukup jarang supaya 30 hari × 1000 ONU tetap wajar di tabel biasa.
@@ -120,6 +139,10 @@ def start_scheduler(advanced: dict | None = None) -> AsyncIOScheduler:
     # Satu sesi CLI ~7 dtk per jam per OLT; anti-tumpuk lewat partial unique +
     # OLT_LEVEL_SINGLE_ACTIVE.
     add("save_olt_config", "interval", minutes=int(adv.get("auto_save_config_minutes", 60)))
+    # Rollup graph per jam: tiap 15 menit, seirama siklus optical yang
+    # menulis sampel sinyal terbaru.
+    scheduler.add_job(refresh_graph_rollup, "interval", minutes=15,
+                      max_instances=1, coalesce=True)
     # Purge retensi data graph: 03:00, setelah backup, jauh dari jam sibuk.
     scheduler.add_job(purge_graph_data, "cron", hour=3, max_instances=1, coalesce=True)
     # Purge retensi log/jobs/backup: 03:30, setelah purge graph selesai.

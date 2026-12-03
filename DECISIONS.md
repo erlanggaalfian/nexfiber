@@ -291,6 +291,23 @@ Aturan baru: job CLI baca-saja (sinkron inventaris/unconfigured, diagnostik, bac
 
 Pemilik memerintahkan "deploy nexfiber dengan ui itu" sesudah prototipe desain di port 8089 dinilai cukup bagus: tampilan aplikasi asli mengikuti prototipe (DESIGN.md §16). Pokoknya: palet terang cobalt #1D4ED8, mode gelap hitam dan abu tua netral tanpa ungu, font IBM Plex, negative space lega di semua menu, blur tipis di belakang semua popup dengan satu tombol utama, pagination mobile dua baris, navigasi bawah mobile 4 tab dengan Logs di dalam sheet Pengaturan, dashboard agregat tanpa pemilih OLT. Ini perubahan lapisan tampilan; fungsi, data, dan perilaku backend tidak berubah. Keputusan terkunci lama yang tidak bertentangan (header tabel tidak pernah sticky, LOS hanya untuk serat putus, job CLI paralel) tetap berlaku.
 
+## Metadata ONU via SNMP tiap menit, CLI 15 menit jadi cadangan (keputusan pemilik, 2026-12-03)
+
+Pemilik memerintahkan nama, deskripsi, ODP, dan turunan deskripsi lainnya
+disinkronkan via SNMP supaya lebih cepat dari siklus CLI 15 menit, dengan
+CLI tetap berjalan sebagai cadangan bila SNMP gagal. OID tabel
+1012.3.28.1 (tipe .1, nama .2, deskripsi .3, serial .5) terbukti identik
+dengan running-config (NEXFIBER-SNMP-OID.md; probe live WNG 2026-12-03:
+248/248 baris). Job baru `sync_onu_metadata` berjalan tiap 60 detik
+(pengaturan `polling_metadata_seconds`), membaca 4 bulkwalk tanpa sesi
+CLI, mencocokkan serial SNMP dengan baris DB sebelum menerapkan apa pun,
+lalu mengadopsi nama/deskripsi/tipe dengan semantik baseline yang sama
+seperti inventaris CLI; deskripsi yang berubah meneruskan turunan zona,
+splitter (ODP), alamat, kontak, dan ID eksternal lewat jalur yang sama.
+Bila SNMP gagal, job gagal jujur tanpa mengubah data dan siklus inventaris
+CLI 15 menit menyusul sebagai cadangan. WAN dan PPPoE tetap CLI karena
+stanza `pon-onu-mng` tidak tersedia di SNMP.
+
 ## Resync idempoten dan config_state sembuh dari perangkat (perbaikan 2026-12-03)
 
 Bukti produksi 2026-12-03 14:08 WIB: resync ONU yang sudah terdaftar
