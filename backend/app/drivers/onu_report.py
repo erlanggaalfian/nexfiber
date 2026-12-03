@@ -141,10 +141,14 @@ def optical_block(attenuation: str, olt_rx_dbm: float | None) -> str:
                 return "N/A"
             return f"{raw}(dbm)"
 
+        up_rx = "Rx :" + _cell(up.group(1), "rx")
+        up_tx = "Tx:" + _cell(up.group(2), "tx")
+        down_tx = "Tx :" + _cell(down.group(1), "tx")
+        down_rx = "Rx:" + _cell(down.group(2), "rx")
         rows = [
             f"{'Wavelength':<12}{'OLT':<22}{'ONU':<21}Attenuation",
-            f"{'1310nm':<12}{f'Rx :{_cell(up.group(1), "rx")}':<22}{f'Tx:{_cell(up.group(2), "tx")}':<21}{up.group(3)}(dB)",
-            f"{'1490nm':<12}{f'Tx :{_cell(down.group(1), "tx")}':<22}{f'Rx:{_cell(down.group(2), "rx")}':<21}{down.group(3)}(dB)",
+            f"{'1310nm':<12}{up_rx:<22}{up_tx:<21}{up.group(3)}(dB)",
+            f"{'1490nm':<12}{down_tx:<22}{down_rx:<21}{down.group(3)}(dB)",
         ]
         return "\n".join(rows)
     body = block_text(attenuation)
