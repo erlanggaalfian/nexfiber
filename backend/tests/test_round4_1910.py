@@ -361,7 +361,7 @@ async def test_cancel_claimed_does_not_cancel_new_claim():
         from app.repositories import job_repo
         token_new = datetime.now(UTC)
         async with SessionLocal() as db:
-            job = Job(job_type="sync_onu_status", olt_id=olt_id, status="running",
+            job = Job(job_type="sync_onu_status", olt_id=olt_id, status="running", run_after=token_new,
                       started_at=token_new, attempts=1, max_attempts=3)
             db.add(job)
             await db.commit()
@@ -395,7 +395,7 @@ async def test_run_job_zombie_token_skips_handler(monkeypatch):
         from app.worker import main as worker_main
         token_new = datetime.now(UTC)
         async with SessionLocal() as db:
-            job = Job(job_type="sync_onu_status", olt_id=olt_id, status="running",
+            job = Job(job_type="sync_onu_status", olt_id=olt_id, status="running", run_after=token_new,
                       started_at=token_new, attempts=1, max_attempts=3)
             db.add(job)
             await db.commit()
@@ -459,7 +459,7 @@ async def test_push_delete_locks_vlan_row(monkeypatch):
             vlan = Vlan(olt_id=olt_id, vlan_id=77, name="V77", type="internet")
             db.add(vlan)
             await db.flush()
-            job = Job(job_type="delete_vlan", olt_id=olt_id, status="running",
+            job = Job(job_type="delete_vlan", olt_id=olt_id, status="running", run_after=datetime.now(UTC),
                       payload={"vlan_db_id": vlan.id}, attempts=1, max_attempts=3,
                       created_by=user_id)
             db.add(job)
