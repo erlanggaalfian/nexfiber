@@ -2,12 +2,12 @@
 
 from datetime import datetime
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.core.rbac import Scope, scoped
-from app.core.signal import BUCKETS, bucket_filter, rx_bucket
+from app.core.signal import BUCKETS, bucket_filter
 from app.models.activity_log import ActivityLog
 from app.models.olt import Olt, PonPort
 from app.models.onu import Onu, OnuSignalHistory
@@ -245,11 +245,27 @@ async def count_by_status(db: AsyncSession, scope: Scope) -> dict[str, int]:
 
 async def count_by_signal(db: AsyncSession, scope: Scope) -> dict[str, int]:
     """Baris bucket sinyal Dashboard (PRD 3.4.2) — pakai bucket_filter() dari core.signal,
-    jangan tulis ulang batas dBm di sini."""
+    jangan tulis ulang batas dBm di sini.
+
+    Agregasi di SQL (satu query GROUP BY), bukan menarik semua rx_power_dbm
+    ke Python: dashboard adalah jalur panas dan jumlah ONU hanya tumbuh.
+    Urutan CASE sama dengan rx_bucket(): los, critical, weak, fair, good.
+    """
     counts = {b: 0 for b in BUCKETS}
-    stmt = scoped(select(Onu.rx_power_dbm).where(Onu.deleted_at.is_(None)), Onu.olt_id, scope)
-    for (rx,) in await db.execute(stmt):
-        counts[rx_bucket(rx)] += 1
+    bucket_case = case(
+        (bucket_filter(Onu.rx_power_dbm, "los"), "los"),
+        (bucket_filter(Onu.rx_power_dbm, "critical"), "critical"),
+        (bucket_filter(Onu.rx_power_dbm, "weak"), "weak"),
+        (bucket_filter(Onu.rx_power_dbm, "fair"), "fair"),
+        else_="good",
+    )
+    stmt = scoped(
+        select(bucket_case, func.count())
+        .where(Onu.deleted_at.is_(None))
+        .group_by(bucket_case),
+        Onu.olt_id, scope)
+    for bucket, n in await db.execute(stmt):
+        counts[bucket] = n
     return counts
 
 async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> tuple[list[dict], int, dict[str, int]]:
@@ -261,62 +277,60 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> tupl
     menyatakan "menampilkan X dari N" beserta rinciannya (tidak online
     berbanding sinyal lemah/kritis) alih-alih memotong diam-diam."""
 
+    # Peringkat dan hitungan per jenis dihitung di SQL, bukan dengan
+    # menarik semua baris perhatian ke Python lalu mengurutkan/memotong:
+    # saat satu OLT mati, himpunan perhatian bisa sebesar seluruh ONU,
+    # padahal UI hanya menampilkan `limit` baris teratas. Urutan peringkat
+    # sama seperti sebelumnya (los, offline, dying/power, critical, weak),
+    # dengan Onu.id sebagai penentu seri yang deterministik (sebelumnya
+    # seri mengikuti urutan DB yang tidak terdefinisi).
+    attention_where = or_(
+        Onu.status == "los",
+        bucket_filter(Onu.rx_power_dbm, "weak"),
+        bucket_filter(Onu.rx_power_dbm, "critical"),
+        Onu.status.in_(ATTENTION_DOWN_STATUSES),
+    )
+    rank_case = case(
+        (Onu.status == "los", 0),
+        (Onu.status == "offline", 1),
+        (Onu.status.in_(("dying_gasp", "power_off")), 2),
+        (bucket_filter(Onu.rx_power_dbm, "critical"), 3),
+        (bucket_filter(Onu.rx_power_dbm, "weak"), 4),
+        else_=5,
+    )
+    kind_case = case(
+        (Onu.status == "los", "los"),
+        (Onu.status == "offline", "down"),
+        (Onu.status.in_(("dying_gasp", "power_off")), "powerdown"),
+        (bucket_filter(Onu.rx_power_dbm, "critical"), "critical"),
+        (bucket_filter(Onu.rx_power_dbm, "weak"), "weak"),
+        else_="down",
+    )
     stmt = (
         select(Onu.id, Onu.serial_number, Onu.customer_name, Onu.name, Onu.status,
                Onu.rx_power_dbm, Onu.last_down_reason, Onu.last_down_at,
-               Olt.name, PonPort.slot, PonPort.port)
+               Olt.name, PonPort.slot, PonPort.port, kind_case)
         .join(Olt, Olt.id == Onu.olt_id)
         .join(PonPort, PonPort.id == Onu.pon_port_id)
         .where(Onu.deleted_at.is_(None))
-        .where(or_(
-            Onu.status == "los",
-            bucket_filter(Onu.rx_power_dbm, "weak"),
-            bucket_filter(Onu.rx_power_dbm, "critical"),
-            Onu.status.in_(ATTENTION_DOWN_STATUSES),
-        ))
+        .where(attention_where)
+        .order_by(rank_case, Onu.rx_power_dbm.asc().nulls_last(), Onu.id)
+        .limit(limit)
     )
     rows = list(await db.execute(scoped(stmt, Onu.olt_id, scope)))
 
-    def rank(r) -> tuple:
-        _id, _sn, _cust, _name, status, rx, _reason, _down_at, _olt, _slot, _port = r
-        if status == "los":
-            return (0, 0.0)
-        if status == "offline":
-            return (1, 0.0)
-        if status in ("dying_gasp", "power_off"):
-            return (2, 0.0)
-        bucket = rx_bucket(rx)
-        if bucket == "critical":
-            return (3, rx if rx is not None else 0.0)
-        if bucket == "weak":
-            return (4, rx if rx is not None else 0.0)
-        return (5, 0.0)
-
-    rows.sort(key=rank)
-
-    def kind_of(status, rx) -> str:
-        if status == "los":
-            return "los"
-        if status == "offline":
-            return "down"
-        if status in ("dying_gasp", "power_off"):
-            return "powerdown"
-        bucket = rx_bucket(rx)
-        if bucket == "critical":
-            return "critical"
-        if bucket == "weak":
-            return "weak"
-        return "down"
-
-    by_kind: dict[str, int] = {}
-    for r in rows:
-        k = kind_of(r[4], r[5])
-        by_kind[k] = by_kind.get(k, 0) + 1
+    kind_stmt = scoped(
+        select(kind_case, func.count())
+        .where(Onu.deleted_at.is_(None))
+        .where(attention_where)
+        .group_by(kind_case),
+        Onu.olt_id, scope)
+    by_kind: dict[str, int] = {kind: n for kind, n in await db.execute(kind_stmt)}
 
     out = []
-    for r in rows[:limit]:
-        onu_id, sn, cust, name, status, rx, reason, down_at, olt_name, slot, port = r
-        kind = kind_of(status, rx)
+    for r in rows:
+        (onu_id, sn, cust, name, status, rx, reason, down_at, olt_name, slot,
+         port, kind) = r
         out.append({
             "onu_id": onu_id, "serial_number": sn,
             "customer_name": cust or name, "status": status, "kind": kind,
@@ -324,7 +338,7 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> tupl
             "last_down_at": down_at.isoformat() if down_at else None,
             "olt_name": olt_name, "slot": slot, "port": port,
         })
-    return out, len(rows), by_kind
+    return out, sum(by_kind.values()), by_kind
 
 
 def _global_or_scoped(stmt: Select, col, olt_id: int | None, scope: Scope) -> Select:

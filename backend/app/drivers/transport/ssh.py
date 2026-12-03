@@ -15,6 +15,18 @@ from netmiko import ConnectHandler
 # Lihat app.drivers.errors.CONFIRMATION_PROMPTS — satu definisi yang dipakai driver.
 AUTO_ANSWER_PROMPTS = ["(y/n)", "[y/n]", "continue?"]
 
+# Batas keras satu operasi CLI. send_command_timing netmiko tidak punya
+# batas total: perangkat yang meneteskan keluaran tanpa henti (atau macet
+# di tengah keluaran) membuat pembacaan menggantung selamanya, dan job
+# worker ikut menggantung sambil heartbeat-nya terus memperbarui kunci
+# job — stale-release tidak pernah menyelamatkannya. Batas ini mengubah
+# gantung selamanya menjadi TimeoutError yang tercatat dan bisa di-retry.
+# Thread netmiko di belakang asyncio.to_thread tidak bisa dibunuh paksa;
+# disconnect di __aexit__ menutup sesi supaya thread itu ikut berakhir.
+CONNECT_TIMEOUT_S = 45.0
+COMMAND_TIMEOUT_S = 120.0
+
+
 class SshTransport:
     """One instance = one CLI session to one OLT. Caller (driver) owns connect lifetime;
     worker enforces one session per olt_id via asyncio.Lock (PRD 4.3).
@@ -43,23 +55,35 @@ class SshTransport:
         self._conn = None
 
     async def connect(self) -> None:
-        self._conn = await asyncio.to_thread(ConnectHandler, **self._params)
+        self._conn = await asyncio.wait_for(
+            asyncio.to_thread(ConnectHandler, **self._params),
+            timeout=CONNECT_TIMEOUT_S,
+        )
 
     async def disconnect(self) -> None:
         if self._conn is not None:
             await asyncio.to_thread(self._conn.disconnect)
             self._conn = None
 
-    async def send_command(self, command: str, expect_prompt_delay: float = 1.0) -> str:
-        """Send one command, auto-answering (y/n) prompts, and return raw output."""
+    async def send_command(self, command: str, expect_prompt_delay: float = 1.0,
+                           timeout_s: float = COMMAND_TIMEOUT_S) -> str:
+        """Send one command and return raw output.
+
+        Prompt (y/n) TIDAK dijawab otomatis di sini; driver yang
+        menanganinya (lihat docstring modul). Melebihi timeout_s ->
+        TimeoutError, bukan gantung selamanya.
+        """
         if self._conn is None:
             raise RuntimeError("SshTransport.connect() must be called first")
-        return await asyncio.to_thread(
-            self._conn.send_command_timing,
-            command,
-            strip_prompt=False,
-            strip_command=False,
-            delay_factor=expect_prompt_delay,
+        return await asyncio.wait_for(
+            asyncio.to_thread(
+                self._conn.send_command_timing,
+                command,
+                strip_prompt=False,
+                strip_command=False,
+                delay_factor=expect_prompt_delay,
+            ),
+            timeout=timeout_s,
         )
 
     async def show(self, command: str, read_timeout: float = 60) -> str:
@@ -69,15 +93,21 @@ class SshTransport:
         """
         if self._conn is None:
             raise RuntimeError("connect() must be called first")
-        return await asyncio.to_thread(
-            self._conn.send_command, command,
-            strip_prompt=False, strip_command=False, read_timeout=read_timeout,
+        return await asyncio.wait_for(
+            asyncio.to_thread(
+                self._conn.send_command, command,
+                strip_prompt=False, strip_command=False, read_timeout=read_timeout,
+            ),
+            timeout=read_timeout + 30,
         )
 
     async def send_config_set(self, commands: list[str]) -> str:
         if self._conn is None:
             raise RuntimeError("SshTransport.connect() must be called first")
-        return await asyncio.to_thread(self._conn.send_config_set, commands)
+        return await asyncio.wait_for(
+            asyncio.to_thread(self._conn.send_config_set, commands),
+            timeout=COMMAND_TIMEOUT_S,
+        )
 
     async def __aenter__(self) -> "SshTransport":
         await self.connect()

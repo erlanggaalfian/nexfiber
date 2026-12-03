@@ -31,6 +31,8 @@ from __future__ import annotations
 import ipaddress
 import re
 
+from app.drivers.errors import CommandValidationError
+
 VLAN_MIN, VLAN_MAX = 1, 4094
 
 #: Rack OLT di semua nama interface `gpon-onu_`/`gpon-olt_`. SATU-SATUNYA sumber
@@ -110,16 +112,16 @@ def olt_iface(slot: int, port: int) -> str:
 
 def validate_vlan(vlan: int | None) -> int:
     if not isinstance(vlan, int) or isinstance(vlan, bool) or not VLAN_MIN <= vlan <= VLAN_MAX:
-        raise ValueError(f"VLAN harus {VLAN_MIN}..{VLAN_MAX}, dapat {vlan!r}")
+        raise CommandValidationError(f"VLAN harus {VLAN_MIN}..{VLAN_MAX}, dapat {vlan!r}")
     return vlan
 
 
 def validate_vlans(vlans: list[int]) -> list[int]:
     if not vlans:
-        raise ValueError("Daftar VLAN tidak boleh kosong")
+        raise CommandValidationError("Daftar VLAN tidak boleh kosong")
     out = sorted({validate_vlan(v) for v in vlans})
     if len(out) > 32:
-        raise ValueError("Maksimal 32 VLAN per ONU")
+        raise CommandValidationError("Maksimal 32 VLAN per ONU")
     return out
 
 
@@ -127,13 +129,13 @@ def validate_ip(value: str) -> str:
     try:
         return str(ipaddress.IPv4Address(value.strip()))
     except Exception as exc:  # noqa: BLE001 - pesan pendek untuk API
-        raise ValueError(f"IP tidak valid: {value!r}") from exc
+        raise CommandValidationError(f"IP tidak valid: {value!r}") from exc
 
 
 def validate_netmask(value: str) -> str:
     ip = validate_ip(value)
     if ipaddress.IPv4Network(f"0.0.0.0/{ip}", strict=False).prefixlen is None:  # pragma: no cover
-        raise ValueError("Netmask tidak valid")
+        raise CommandValidationError("Netmask tidak valid")
     return ip
 
 
@@ -142,43 +144,43 @@ _UNI_RE = re.compile(r"^(eth|wifi|veip)_\d+/\d+$")
 
 def eth_uni(port: int) -> str:
     if not 1 <= port <= 24:
-        raise ValueError("Port eth 1..24")
+        raise CommandValidationError("Port eth 1..24")
     return f"eth_0/{port}"
 
 
 def wifi_uni(port: int) -> str:
     if not 1 <= port <= 8:
-        raise ValueError("Port WiFi 1..8")
+        raise CommandValidationError("Port WiFi 1..8")
     return f"wifi_0/{port}"
 
 
 def validate_uni(name: str) -> str:
     if not _UNI_RE.match(name):
-        raise ValueError(f"Nama UNI tidak valid: {name!r}")
+        raise CommandValidationError(f"Nama UNI tidak valid: {name!r}")
     return name
 
 
 def validate_ssid(ssid: str) -> str:
     ssid = ssid.strip()
     if not 1 <= len(ssid) <= SSID_MAX:
-        raise ValueError(f"SSID 1..{SSID_MAX} karakter")
+        raise CommandValidationError(f"SSID 1..{SSID_MAX} karakter")
     if any(c.isspace() and c != " " for c in ssid) or '"' in ssid or "?" in ssid:
-        raise ValueError("SSID memuat karakter yang tidak diterima CLI OLT")
+        raise CommandValidationError("SSID memuat karakter yang tidak diterima CLI OLT")
     return ssid
 
 
 def validate_wpa_key(key: str) -> str:
     if not WPA_KEY_MIN <= len(key) <= WPA_KEY_MAX:
-        raise ValueError(f"Password WiFi {WPA_KEY_MIN}..{WPA_KEY_MAX} karakter")
+        raise CommandValidationError(f"Password WiFi {WPA_KEY_MIN}..{WPA_KEY_MAX} karakter")
     if any(c.isspace() for c in key) or "?" in key:
-        raise ValueError("Password WiFi tidak boleh memuat spasi atau '?'")
+        raise CommandValidationError("Password WiFi tidak boleh memuat spasi atau '?'")
     return key
 
 
 def validate_profile_name(name: str) -> str:
     name = name.strip()
     if not name or len(name) > 64 or not re.match(r"^[\w.:/-]+$", name):
-        raise ValueError(f"Nama profil tidak valid: {name!r}")
+        raise CommandValidationError(f"Nama profil tidak valid: {name!r}")
     return name
 
 
@@ -223,9 +225,9 @@ def build_eth_port(slot: int, port: int, onu_id: int, *, eth_port: int, enabled:
                    dhcp: str) -> list[str]:
     """Configure ethernet port eth_0/N (modal SmartOLT "Configure ethernet port")."""
     if mode not in ETH_MODE_CLI:
-        raise ValueError(f"Mode eth harus salah satu {sorted(ETH_MODE_CLI)}")
+        raise CommandValidationError(f"Mode eth harus salah satu {sorted(ETH_MODE_CLI)}")
     if dhcp not in DHCP_CLI:
-        raise ValueError(f"DHCP harus salah satu {sorted(DHCP_CLI)}")
+        raise CommandValidationError(f"DHCP harus salah satu {sorted(DHCP_CLI)}")
     uni = eth_uni(eth_port)
     cli_mode = ETH_MODE_CLI[mode]
     iface = onu_iface(slot, port, onu_id)
@@ -259,14 +261,14 @@ def build_wifi_port(slot: int, port: int, onu_id: int, *, wifi_port: int, enable
     diam-diam. Jangan mengarang perintah `dhcp-ip wifiuni ...` tanpa transkrip.
     """
     if mode not in WIFI_MODES:
-        raise ValueError(f"Mode WiFi harus salah satu {sorted(WIFI_MODES)}")
+        raise CommandValidationError(f"Mode WiFi harus salah satu {sorted(WIFI_MODES)}")
     if auth_mode not in (*WIFI_AUTH_CLI, "open"):
-        raise ValueError("auth_mode harus wpa2, auto, atau open")
+        raise CommandValidationError("auth_mode harus wpa2, auto, atau open")
     if dhcp not in DHCP_CLI:
-        raise ValueError(f"DHCP harus salah satu {sorted(DHCP_CLI)}")
+        raise CommandValidationError(f"DHCP harus salah satu {sorted(DHCP_CLI)}")
     if auth_mode != "open":
         if not password:
-            raise ValueError("Password wajib untuk auth wpa2/auto")
+            raise CommandValidationError("Password wajib untuk auth wpa2/auto")
         validate_wpa_key(password)
     uni = wifi_uni(wifi_port)
     iface = onu_iface(slot, port, onu_id)
@@ -325,7 +327,7 @@ def build_speed_profile(slot: int, port: int, onu_id: int, *, upload_profile: st
     memperbarui tes tersebut hanya akan memecahkan tes, bukan membersihkan kode.
     """
     if not upload_profile and not download_profile:
-        raise ValueError("Minimal satu arah profil harus diisi")
+        raise CommandValidationError("Minimal satu arah profil harus diisi")
     cmds = [f"interface {onu_iface(slot, port, onu_id)}"]
     if upload_profile:
         cmds.append(f"tcont 1 profile {validate_profile_name(upload_profile)}")
@@ -348,10 +350,10 @@ def build_mgmt_ip(slot: int, port: int, onu_id: int, *, mode: str, ip: str | Non
         inner = "mgmt-ip release"
     elif mode == "manual":
         if not ip:
-            raise ValueError("mode manual butuh ip")
+            raise CommandValidationError("mode manual butuh ip")
         inner = f"mgmt-ip {validate_ip(ip)} {validate_netmask(netmask or '255.255.255.0')}"
     else:
-        raise ValueError("mode harus pool, manual, atau release")
+        raise CommandValidationError("mode harus pool, manual, atau release")
     return [f"pon-onu-mng {iface}", inner, "exit"]
 
 
@@ -381,6 +383,6 @@ def build_replace_sn(slot: int, port: int, onu_id: int, *, onu_type: str,
     """Replace ONU by SN: daftar ulang onu id yang sama dengan SN baru."""
     sn = new_sn.strip().upper()
     if not re.match(r"^[A-Z0-9]{8,20}$", sn):
-        raise ValueError(f"Serial number tidak valid: {new_sn!r}")
+        raise CommandValidationError(f"Serial number tidak valid: {new_sn!r}")
     return [f"interface {olt_iface(slot, port)}",
             f"onu {onu_id} type {validate_profile_name(onu_type)} sn {sn}", "exit"]

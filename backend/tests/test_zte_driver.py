@@ -100,7 +100,11 @@ def test_registry_resolves_zte_c320():
     assert get_driver_class("zte", "C320") is ZteC320Driver
 
 def test_registry_raises_for_unknown_vendor():
-    with pytest.raises(ValueError):
+    # Vendor tanpa driver = kemampuan belum terimplementasi (501), bukan
+    # ValueError yang dulu disamarkan handler global menjadi 422.
+    from app.core.exceptions import NotSupportedError
+
+    with pytest.raises(NotSupportedError):
         get_driver_class("cdata", "FD1602S-B1")
 
 def test_parse_slot_port_matches_real_transcript():
@@ -561,3 +565,43 @@ async def test_authorize_entry_exists_other_serial_fails_without_applying():
     assert "serial lain" in (result.message or "")
     assert not any(c.startswith("tcont") for c in cli.sent)
     assert "write" not in cli.sent
+
+
+# --- metadata ONU via SNMP (sinkron cepat 2026-12-03) -------------------------
+
+def test_decode_onu_serial_from_snmp_bytes():
+    from app.drivers.zte_c320 import _decode_onu_serial
+
+    assert _decode_onu_serial(bytes([0x46, 0x48, 0x54, 0x54, 0xC1, 0x9C, 0x44, 0x7C])) == "FHTTC19C447C"
+    assert _decode_onu_serial("0x46485454c19c447c") == "FHTTC19C447C"
+    assert _decode_onu_serial(None) is None
+    assert _decode_onu_serial(b"\x01\x02") is None
+
+
+async def test_fetch_onu_metadata_reads_four_tables():
+    from app.drivers.zte_c320 import (OID_ONU_DESCRIPTION, OID_ONU_NAME,
+                                      OID_ONU_SERIAL, OID_ONU_TYPE,
+                                      encode_pon_ifindex)
+
+    class FakeSnmpMeta:
+        async def bulkwalk(self, base_oid):
+            idx = f"{encode_pon_ifindex(2, 9)}.40"
+            return {
+                OID_ONU_NAME: [(f"{OID_ONU_NAME}.{idx}", "Ibu Wening indradi")],
+                OID_ONU_DESCRIPTION: [(f"{OID_ONU_DESCRIPTION}.{idx}",
+                                       "zone_Wonogiri_odb_WNG-01B0907")],
+                OID_ONU_TYPE: [(f"{OID_ONU_TYPE}.{idx}", "ALL-ONT")],
+                OID_ONU_SERIAL: [(f"{OID_ONU_SERIAL}.{idx}",
+                                  bytes([0x46, 0x48, 0x54, 0x54, 0xC1, 0x96, 0x68, 0x25]))],
+            }[base_oid]
+
+    driver = _authorize_driver(_FakeCli())
+    driver._snmp = FakeSnmpMeta()  # noqa: SLF001 - test seam
+    samples = await driver.fetch_onu_metadata()
+    assert len(samples) == 1
+    s = samples[0]
+    assert (s.slot, s.port, s.onu_id) == (2, 9, 40)
+    assert s.name == "Ibu Wening indradi"
+    assert s.description == "zone_Wonogiri_odb_WNG-01B0907"
+    assert s.onu_type == "ALL-ONT"
+    assert s.serial_number == "FHTTC1966825"

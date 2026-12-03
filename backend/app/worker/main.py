@@ -19,6 +19,7 @@ from app.core.exceptions import (
     DriverError,
     ForbiddenError,
     NotFoundError,
+    NotSupportedError,
     ValidationAppError,
     is_session_refusal,
 )
@@ -45,7 +46,7 @@ WORKER_NAME = f"{socket.gethostname()}:worker"
 # membuatnya lolos, hanya mengulang kegagalan yang sama.
 PERMANENT_ERRORS = (
     CommandRejectedError, ForbiddenError, NotFoundError, NotImplementedPhase2, KeyError,
-    ValidationAppError,
+    NotSupportedError, ValidationAppError,
 )
 
 # Job baca-saja diagnostik: kegagalannya bersifat lokal pada probe itu (satu ONU /
@@ -69,7 +70,7 @@ JOB_HEARTBEAT_INTERVAL_S = 300
 # Job yang HANYA pakai SNMP (lihat driver: fetch_onu_status/fetch_optical tidak membuka
 # CLI). Job ini tidak perlu kunci CLI, jadi status/optical satu OLT boleh jalan bersamaan
 # dengan job CLI OLT lain tanpa ikut mengantre.
-SNMP_ONLY_JOBS = frozenset({"sync_onu_status", "sync_onu_optical", "sample_onu_traffic"})
+SNMP_ONLY_JOBS = frozenset({"sync_onu_status", "sync_onu_metadata", "sync_onu_optical", "sample_onu_traffic"})
 # OLT sedang dipakai sesi CLI lain: bukan error, cuma antre. Coba lagi sebentar lagi.
 CLI_BUSY_RETRY = timedelta(seconds=5)
 

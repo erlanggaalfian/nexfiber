@@ -176,10 +176,14 @@ function buildAttention(d: Dash): AttnItem[] {
     const rxVal = a.rx_power_dbm === null ? null : Number(a.rx_power_dbm);
     const rx = rxVal === null || Number.isNaN(rxVal) ? "" : ` · Rx ${fmt1(rxVal)} dBm`;
     const down = a.kind === "los" || a.kind === "powerdown" || a.kind === "down";
+    // Jenis powerdown menggabungkan dying_gasp dan power_off di backend;
+    // label baris mengikuti status ONU-nya supaya sama dengan pill di
+    // Detail ONU (Dying Gasp untuk dying_gasp, PowerDown untuk power_off).
+    const label = a.kind === "powerdown" && a.status === "dying_gasp" ? "Dying Gasp" : meta.label;
     items.push({
       key: `onu-${a.onu_id}`, icon: meta.icon, tint: meta.tint,
       title: a.customer_name ?? a.serial_number,
-      why: `${meta.label} · ${a.olt_name} PON ${ponLabel(a.slot, a.port)}${rx}${down ? since(a.last_down_at) : ""}`,
+      why: `${label} · ${a.olt_name} PON ${ponLabel(a.slot, a.port)}${rx}${down ? since(a.last_down_at) : ""}`,
       chip: a.serial_number, to: `/onu/${a.onu_id}`, action: "Detail",
     });
   }

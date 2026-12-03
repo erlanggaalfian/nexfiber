@@ -107,9 +107,14 @@ async def purge_backups(db: AsyncSession, now: datetime | None = None) -> int:
             ),
         )
     )
+    # Yang dihapus adalah backup tua yang SUDAH tergantikan (ada backup
+    # lebih baru untuk OLT yang sama). Backup tanpa penerus adalah yang
+    # terbaru dan tidak pernah dihapus. (Kondisi ini pernah terbalik:
+    # ~newer_exists menghapus backup terbaru tiap OLT dan menyimpan yang
+    # lama selamanya; tertangkap tes DB 2026-12-03.)
     return await _delete_batched(
         db, OltConfigBackup,
-        [OltConfigBackup.taken_at < cutoff, ~newer_exists],
+        [OltConfigBackup.taken_at < cutoff, newer_exists],
     )
 
 

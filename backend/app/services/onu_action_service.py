@@ -14,8 +14,6 @@ Kontrak API ada di `routers/onu_actions.py`. Aturan tetap di sini:
 
 from __future__ import annotations
 
-import re
-
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +22,7 @@ from app.core.exceptions import ValidationAppError as ValidationError
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, owner_of, scope_olt_ids
 from app.drivers import zte_onu_actions as za
+from app.drivers.errors import redact_secrets as _redact_secrets
 from app.drivers.onu_report import parse_current_ip, parse_wan_ip
 from app.models.olt import Olt, PonPort
 from app.models.onu import Onu
@@ -54,9 +53,8 @@ JOB_KINDS: dict[str, str] = {
 #: kind yang butuh role manager (sama dengan endpoint tulis yang sudah ada).
 MANAGER_KINDS = {"delete", "restore-factory", "replace-sn", "move"}
 
-_SECRET_RE = re.compile(
-    r"\b(key|password|pass|secret)\s+(?!default\b)\S+", re.I
-)
+# Redaksi rahasia memakai definisi bersama driver (app.drivers.errors,
+# diimpor di atas) supaya regex-nya tidak menyimpang antarlapisan.
 
 
 def port_config_entry(kind: str, body: dict) -> tuple[str, str, dict] | None:
@@ -86,7 +84,7 @@ def port_config_entry(kind: str, body: dict) -> tuple[str, str, dict] | None:
 
 def redact_commands(commands: list[str]) -> list[str]:
     """Buang nilai setelah kata kunci rahasia. Satu-satunya pintu keluar perintah."""
-    return [_SECRET_RE.sub(r"\1 <REDACTED>", c) for c in commands]
+    return [_redact_secrets(c) for c in commands]
 
 
 def ensure_confirmed(kind: str, body: dict) -> None:
@@ -574,7 +572,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         db, action=f"onu.action.{kind}", entity_type="onu", entity_id=str(onu.id),
         success=result.success, user_id=user.id, olt_id=onu.olt_id, onu_id=onu.id,
         raw_command=" ; ".join(safe),
-        raw_output=_SECRET_RE.sub(r"\1 <REDACTED>", result.raw_output or ""),
+        raw_output=_redact_secrets(result.raw_output or ""),
     )
     await db.commit()
     return {"ok": result.success, "executed": True,

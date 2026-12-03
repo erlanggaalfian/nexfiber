@@ -19,10 +19,18 @@ DEBUG_LOG_LIMIT = 4000
 
 
 def debug_log(result: "DriverResult") -> dict:
-    """Jejak CLI satu aksi push: command yang dikirim + respons mentah OLT."""
+    """Jejak CLI satu aksi push: command yang dikirim + respons mentah OLT.
+
+    Diredaksi lagi di sini sebagai jaring pengaman terakhir sebelum masuk
+    job.result (JSONB yang tampil di UI): DriverResult dari driver ZTE
+    sudah teredaksi, tetapi driver lain/fake tidak boleh membocorkan
+    rahasia lewat jalur ini.
+    """
+    from app.drivers.errors import redact_secrets
+
     return {
-        "command": result.raw_command[:DEBUG_LOG_LIMIT],
-        "output": result.raw_output[:DEBUG_LOG_LIMIT],
+        "command": redact_secrets(result.raw_command)[:DEBUG_LOG_LIMIT],
+        "output": redact_secrets(result.raw_output)[:DEBUG_LOG_LIMIT],
         "success": result.success,
     }
 
@@ -226,6 +234,25 @@ class OnuStatusSample:
     port: int
     onu_id: int
     status: str  # one of onus.status enum values
+
+@dataclass
+class OnuMetadataSample:
+    """Metadata ONU dari SNMP (tabel 1012.3.28.1): nama, deskripsi, tipe, serial.
+
+    Nilai string kosong berarti barisnya terbaca dan perangkat memang tidak
+    punya nilai itu; ONU yang tidak muncul di tabel tidak menghasilkan sampel
+    sama sekali (tidak terbaca), supaya pemanggil tidak mengosongkan data
+    hanya karena barisnya absen.
+    """
+
+    slot: int
+    port: int
+    onu_id: int
+    name: str
+    description: str
+    onu_type: str | None
+    serial_number: str | None
+
 
 @dataclass
 class PonPortInfo:

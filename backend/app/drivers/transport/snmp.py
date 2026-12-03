@@ -14,6 +14,24 @@ from pysnmp.hlapi.asyncio import (
 
 from app.core.exceptions import DriverError
 
+# Batas kewajaran satu walk: tabel terbesar yang dikenal (optical/provisioning
+# OLT 32 PON) berorde ribuan baris. Agen perangkat yang rusak bisa mengulang
+# halaman yang sama selamanya; tanpa batas ini loop di bawah tidak pernah
+# selesai dan job menggantung sambil menumpuk baris duplikat di memori.
+MAX_WALK_ROWS = 200_000
+MAX_WALK_ROUNDS = 20_000
+
+
+def _in_subtree(oid: str, base_oid: str) -> bool:
+    """OID berada di bawah base_oid pada batas komponen.
+
+    Perbandingan awalan string polos salah: base "...1.1.4" adalah awalan
+    string dari "...1.1.40.1" padahal itu tabel lain. Baris dari tabel
+    sebelah yang lolos akan dipotong suffix-nya oleh pemanggil menjadi
+    posisi karangan.
+    """
+    return oid == base_oid or oid.startswith(base_oid + ".")
+
 
 class SnmpTransport:
     def __init__(self, host: str, community: str, port: int = 161, version: str = "2c") -> None:
@@ -47,7 +65,8 @@ class SnmpTransport:
             target = UdpTransportTarget((self._host, self._port), timeout=3, retries=3)
             results: list[tuple[str, object]] = []
             obj = ObjectType(ObjectIdentity(base_oid))
-            while True:
+            previous_last: str | None = None
+            for _round in range(MAX_WALK_ROUNDS):
                 error_indication, error_status, _error_index, var_binds = await bulkCmd(
                     engine,
                     self._auth,
@@ -74,14 +93,30 @@ class SnmpTransport:
                     if not row:
                         continue
                     oid, value = row[0]
-                    if not str(oid).startswith(base_oid):
+                    if not _in_subtree(str(oid), base_oid):
                         done = True
                         break
                     results.append((str(oid), value))
                     last = oid
                 if done or last is None:
                     break
+                if len(results) > MAX_WALK_ROWS:
+                    raise DriverError(
+                        f"SNMP walk {base_oid} melebihi {MAX_WALK_ROWS} baris; "
+                        "agen perangkat diduga rusak")
+                if str(last) == previous_last:
+                    # Agen mengembalikan halaman yang sama: walk tidak maju.
+                    # Gagal jujur (job retry) lebih baik daripada loop
+                    # selamanya menumpuk duplikat.
+                    raise DriverError(
+                        f"SNMP walk {base_oid} tidak maju dari {last}; "
+                        "agen perangkat diduga rusak")
+                previous_last = str(last)
                 obj = ObjectType(ObjectIdentity(last))
+            else:
+                raise DriverError(
+                    f"SNMP walk {base_oid} melebihi {MAX_WALK_ROUNDS} putaran; "
+                    "agen perangkat diduga rusak")
             return results
         finally:
             dispatcher = engine.transportDispatcher

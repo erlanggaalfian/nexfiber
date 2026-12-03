@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from app.core.config import settings
 from app.core.db import get_db
 from app.core.deps import get_current_user
 from app.core.exceptions import AppError
+from app.drivers.errors import CommandValidationError
 from app.core.rbac import scope_olt_ids, scoped
 from app.models.job import Job
 from app.models.setting import Setting
@@ -59,18 +61,36 @@ async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
 
 
 @app.exception_handler(PydanticValidationError)
-@app.exception_handler(ValueError)
-@app.exception_handler(KeyError)
-@app.exception_handler(TypeError)
+@app.exception_handler(CommandValidationError)
 async def input_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    # Sebelumnya satu-satunya handler adalah AppError, sehingga kesalahan input
-    # yang lolos validasi router (mis. body aksi ONU berupa dict bebas, field
-    # hilang, tipe salah, atau Pydantic ValidationError dari validasi di service)
-    # menjadi 500. Kesalahan-kesalahan ini adalah input/keadaan yang salah dari
-    # pemanggil, jadi dipetakan ke 422 dengan pesan yang bisa dibaca — tanpa
-    # membocorkan traceback. Ini sengaja TIDAK menangkap bug internal lain
-    # (AttributeError, dll.) yang tetap harus 500 dan terlihat di log server.
+    # Hanya galat validasi yang memang disengaja yang menjadi 422:
+    # ValidationError Pydantic dari validasi di service (mis. body aksi ONU
+    # berupa dict bebas) dan CommandValidationError dari pembangun perintah
+    # perangkat. ValueError/KeyError/TypeError polos TIDAK lagi dipetakan ke
+    # sini: ketiganya adalah bentuk umum bug pemrograman (subscript None,
+    # argumen salah tipe, kunci hilang di kode internal), dan memetakannya
+    # ke 422 menyamarkan bug sebagai kesalahan klien tanpa jejak di log.
+    # Bug semacam itu kini jatuh ke handler 500 di bawah dan tercatat.
+    # Service yang menerima input bebas wajib mengonversi galat inputnya
+    # sendiri menjadi ValidationAppError di titik panggil (pola yang sudah
+    # dipakai onu_action_service dan olt_service).
     return JSONResponse(status_code=422, content={"detail": str(exc) or "Input tidak valid"})
+
+
+logger = logging.getLogger("nexfiber.api")
+
+
+@app.exception_handler(Exception)
+async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    # Bug pemrograman dan kegagalan tak terduga lain: 500 dengan bentuk
+    # galat yang sama seperti handler lain ({"detail": ...}), tanpa
+    # membocorkan traceback/pesan internal ke klien. Traceback lengkap
+    # dicatat di log server supaya bugnya bisa ditemukan dan diperbaiki,
+    # bukan hilang sebagai 422 palsu. Starlette melempar ulang pengecualian
+    # sesudah respons terkirim, jadi uvicorn juga mencatatnya.
+    logger.exception("Galat tak tertangani pada %s %s", request.method, request.url.path)
+    return JSONResponse(status_code=500,
+                        content={"detail": "Kesalahan internal server"})
 
 
 @app.exception_handler(IntegrityError)

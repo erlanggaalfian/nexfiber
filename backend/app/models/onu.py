@@ -182,6 +182,11 @@ class OnuTrafficHistory(Base):
     __tablename__ = "onu_traffic_history"
     __table_args__ = (
         Index("ix_onu_traffic_onu_sampled", "onu_id", "sampled_at"),
+        # Agregat Graph Data tanpa filter ONU dan purge retensi memfilter
+        # sampled_at saja; indeks (onu_id, sampled_at) tidak bisa seek
+        # untuk itu. INCLUDE membuat agregat rata-rata bps index-only.
+        Index("ix_onu_traffic_sampled_onu", "sampled_at", "onu_id",
+              postgresql_include=["in_bps", "out_bps"]),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -194,12 +199,52 @@ class OnuTrafficHistory(Base):
     sampled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class OnuGraphRollup(Base):
+    """Agregat per jam dari dua tabel histori, untuk seri Graph Data rentang panjang.
+
+    Seri 1m mengagregasi 30 hari sampel mentah (2,1 jt baris trafik pada
+    248 ONU) setiap halaman dibuka — terukur 1797 ms di produksi
+    2026-12-03. Rollup ini menyimpan jumlah + hitungan per (ONU, jenis,
+    jam) sehingga seri bucket >= 1 jam membaca ribuan baris rollup, bukan
+    jutaan baris mentah. Isinya murni turunan: bisa dihitung ulang kapan
+    pun dari tabel histori (graph_data_service.recompute_rollup), dan
+    penghapusan histori mentah selalu diikuti hitung ulang jendela yang
+    sama supaya rollup tidak pernah menampilkan data yang sudah dihapus.
+
+    sum_a/n_a dan sum_b/n_b: traffic = (in_bps, out_bps), signal =
+    (rx sah, olt_rx sah). Baris ada untuk setiap jam yang punya sampel
+    mentah, termasuk jam yang semua nilainya NULL (n=0) — keberadaan
+    baris itulah penanda cakupan ONU pada bucket.
+    """
+
+    __tablename__ = "onu_graph_rollup"
+    __table_args__ = (
+        Index("uq_onu_graph_rollup_onu_kind_hour", "onu_id", "kind", "hour_start",
+              unique=True),
+        Index("ix_onu_graph_rollup_kind_hour_onu", "kind", "hour_start", "onu_id",
+              postgresql_include=["sum_a", "n_a", "sum_b", "n_b"]),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    onu_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("onus.id"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # "traffic" | "signal"
+    hour_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    sum_a: Mapped[float | None] = mapped_column(Numeric(20, 2), nullable=True)
+    n_a: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sum_b: Mapped[float | None] = mapped_column(Numeric(20, 2), nullable=True)
+    n_b: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
 class OnuSignalHistory(Base):
     """Separate from onus so the main row isn't UPDATEd thousands of times/day (PRD 4.6)."""
 
     __tablename__ = "onu_signal_history"
     __table_args__ = (
         Index("ix_onu_signal_onu_sampled", "onu_id", "sampled_at"),
+        # Sama seperti histori trafik: agregat sinyal per rentang waktu
+        # dan purge retensi memfilter sampled_at saja.
+        Index("ix_onu_signal_sampled_onu", "sampled_at", "onu_id",
+              postgresql_include=["rx_power_dbm", "olt_rx_power_dbm"]),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

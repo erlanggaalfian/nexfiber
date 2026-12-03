@@ -304,11 +304,13 @@ export function OnuDiagnosticsPanel(
   // singkatan (LOS, PowerDown) tidak rusak oleh toLowerCase menyeluruh.
   const liveCause = d.status === "los"
     ? "kabel fiber putus (LOS)"
-    : d.status === "dying_gasp" || d.status === "power_off"
-      ? "listrik pelanggan mati (PowerDown)"
-      : d.status === "unknown"
-        ? "statusnya belum diketahui"
-        : "tidak merespons";
+    : d.status === "dying_gasp"
+      ? "listrik pelanggan mati (Dying Gasp)"
+      : d.status === "power_off"
+        ? "listrik pelanggan mati (PowerDown)"
+        : d.status === "unknown"
+          ? "statusnya belum diketahui"
+          : "tidak merespons";
   const liveNote = oltDown
     ? "LIVE belum tersedia: OLT tidak terjangkau."
     : !online

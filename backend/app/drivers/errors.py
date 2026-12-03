@@ -2,6 +2,33 @@
 from output content, never assumed from "no exception".
 """
 
+import re
+
+
+class CommandValidationError(ValueError):
+    """Input pemanggil tidak sah untuk dijadikan perintah perangkat.
+
+    Subclass ValueError supaya pemanggil lama yang menangkap ValueError dari
+    pembangun perintah tetap bekerja, tetapi handler HTTP global hanya
+    memetakan subclass ini (dan ValidationError Pydantic) ke 422. ValueError
+    polos dari tempat lain adalah bug pemrograman: dijawab 500 dan tercatat,
+    bukan disamarkan sebagai galat validasi klien.
+    """
+
+
+# Nilai sesudah kata kunci rahasia pada perintah/keluaran CLI (kunci WiFi,
+# password PPPoE, dsb.) tidak boleh masuk log, audit, respons, atau pesan
+# galat (AGENTS.md: kredensial tidak pernah masuk log). Satu definisi untuk
+# driver (redaksi di titik DriverResult dibuat) dan service (redaksi daftar
+# perintah sebelum keluar) — jangan buat regex kedua.
+_SECRET_RE = re.compile(r"\b(key|password|pass|secret)\s+(?!default\b)\S+", re.I)
+
+
+def redact_secrets(text: str) -> str:
+    """Ganti nilai rahasia pada teks perintah/keluaran CLI dengan <REDACTED>."""
+    return _SECRET_RE.sub(r"\1 <REDACTED>", text or "")
+
+
 # ZTE ZXA10 CLI error fragments (case-insensitive substring match). Confirmed against
 # the running-config transcripts provided for this project; extended with the vendor's
 # publicly documented CLI error wording where no real transcript was available.

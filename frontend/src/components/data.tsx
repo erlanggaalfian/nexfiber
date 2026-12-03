@@ -348,10 +348,11 @@ export const profileLabel = (name: string, kbps: number | null | undefined) =>
 
 /** Label putus per status ONU untuk penanda grafik (Detail ONU dan
  *  Graph Data memakai peta yang sama, bukan dua salinan): dying_gasp
- *  dan power_off sama-sama listrik pelanggan mati, label gabungannya
- *  PowerDown mengikuti istilah Dashboard. */
+ *  dilabeli Dying Gasp mengikuti pill status di halaman yang sama,
+ *  power_off tetap PowerDown; gabungan keduanya di Dashboard tetap
+ *  bernama PowerDown karena menjumlahkan dua status. */
 const DROP_LABEL: Record<string, string> = {
-  los: "LOS, kabel fiber putus", dying_gasp: "PowerDown", power_off: "PowerDown",
+  los: "LOS, kabel fiber putus", dying_gasp: "Dying Gasp", power_off: "PowerDown",
   offline: "Tidak merespons", unknown: "Belum diketahui",
 };
 export const dropLabel = (status: string) => DROP_LABEL[status] ?? status;

@@ -74,8 +74,13 @@ async def test_user_management_scope() -> None:
             # Admin B still owns an OLT -> deactivation blocked.
             r_block = await c.patch(f"/api/users/{admin_b_id}", headers=root_h,
                                     json={"is_active": False})
-            r_ok_off = await c.patch(f"/api/users/{admin_a_id}", headers=root_h,
-                                     json={"is_active": False})
+            # Admin A owns no OLT but still has Users under it -> also blocked
+            # (deactivating an Admin must not leave its subtree able to log in).
+            r_block_children = await c.patch(f"/api/users/{admin_a_id}", headers=root_h,
+                                             json={"is_active": False})
+            # The freshly created Admin2 has neither OLT nor children -> OK.
+            r_ok_off = await c.patch(f"/api/users/{r_new_admin.json()['id']}",
+                                     headers=root_h, json={"is_active": False})
 
         root_ids = {u["id"] for u in r_root.json()}
         a_ids = {u["id"] for u in r_admin_a.json()}
@@ -93,6 +98,8 @@ async def test_user_management_scope() -> None:
               "chars (not echoed)")
         print("admin A changes role:", r_role.status_code, r_role.json())
         print("deactivate admin w/ OLT:", r_block.status_code, r_block.json())
+        print("deactivate admin w/ children:", r_block_children.status_code,
+              r_block_children.json())
         print("deactivate admin w/o OLT:", r_ok_off.status_code, r_ok_off.json()["is_active"])
 
         assert {root_id, admin_a_id, admin_b_id, user_a_id, user_b_id} <= root_ids
@@ -105,6 +112,7 @@ async def test_user_management_scope() -> None:
         assert r_new_super_by_admin.status_code == 422
         assert r_role.status_code == 422
         assert r_block.status_code == 422
+        assert r_block_children.status_code == 422
         assert r_ok_off.status_code == 200 and r_ok_off.json()["is_active"] is False
 
         async with SessionLocal() as db:

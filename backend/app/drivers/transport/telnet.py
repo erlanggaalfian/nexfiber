@@ -9,6 +9,11 @@ import asyncio
 
 from netmiko import ConnectHandler
 
+# Batas keras satu operasi CLI, sama seperti transport SSH (lihat ssh.py):
+# pembacaan timing netmiko tanpa batas total bisa menggantung job selamanya.
+CONNECT_TIMEOUT_S = 45.0
+COMMAND_TIMEOUT_S = 120.0
+
 
 class TelnetTransport:
     def __init__(
@@ -34,22 +39,29 @@ class TelnetTransport:
         self._conn = None
 
     async def connect(self) -> None:
-        self._conn = await asyncio.to_thread(ConnectHandler, **self._params)
+        self._conn = await asyncio.wait_for(
+            asyncio.to_thread(ConnectHandler, **self._params),
+            timeout=CONNECT_TIMEOUT_S,
+        )
 
     async def disconnect(self) -> None:
         if self._conn is not None:
             await asyncio.to_thread(self._conn.disconnect)
             self._conn = None
 
-    async def send_command(self, command: str, expect_prompt_delay: float = 1.0) -> str:
+    async def send_command(self, command: str, expect_prompt_delay: float = 1.0,
+                           timeout_s: float = COMMAND_TIMEOUT_S) -> str:
         if self._conn is None:
             raise RuntimeError("TelnetTransport.connect() must be called first")
-        return await asyncio.to_thread(
-            self._conn.send_command_timing,
-            command,
-            strip_prompt=False,
-            strip_command=False,
-            delay_factor=expect_prompt_delay,
+        return await asyncio.wait_for(
+            asyncio.to_thread(
+                self._conn.send_command_timing,
+                command,
+                strip_prompt=False,
+                strip_command=False,
+                delay_factor=expect_prompt_delay,
+            ),
+            timeout=timeout_s,
         )
 
     async def show(self, command: str, read_timeout: float = 60) -> str:
@@ -59,15 +71,21 @@ class TelnetTransport:
         """
         if self._conn is None:
             raise RuntimeError("connect() must be called first")
-        return await asyncio.to_thread(
-            self._conn.send_command, command,
-            strip_prompt=False, strip_command=False, read_timeout=read_timeout,
+        return await asyncio.wait_for(
+            asyncio.to_thread(
+                self._conn.send_command, command,
+                strip_prompt=False, strip_command=False, read_timeout=read_timeout,
+            ),
+            timeout=read_timeout + 30,
         )
 
     async def send_config_set(self, commands: list[str]) -> str:
         if self._conn is None:
             raise RuntimeError("TelnetTransport.connect() must be called first")
-        return await asyncio.to_thread(self._conn.send_config_set, commands)
+        return await asyncio.wait_for(
+            asyncio.to_thread(self._conn.send_config_set, commands),
+            timeout=COMMAND_TIMEOUT_S,
+        )
 
     async def __aenter__(self) -> "TelnetTransport":
         await self.connect()

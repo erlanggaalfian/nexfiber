@@ -12,14 +12,14 @@ puluhan juta baris menahan lock tabel dan membuat sampler ikut gagal.
 
 from datetime import UTC, date, datetime, timedelta, timezone
 
-from sqlalchemy import case, delete, func, select, text
+from sqlalchemy import case, delete, func, literal, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError, ValidationAppError
 from app.core.rbac import scope_olt_ids
 from app.models.olt import Olt
-from app.models.onu import Onu, OnuSignalHistory, OnuTrafficHistory
+from app.models.onu import Onu, OnuGraphRollup, OnuSignalHistory, OnuTrafficHistory
 from app.models.setting import Setting
 from app.models.user import User
 from app.repositories import activity_log_repo
@@ -129,8 +129,6 @@ async def _onu_ids(db: AsyncSession, user: User, olt_id: int | None,
             stmt = stmt.where(Onu.olt_id.in_(scope))
         found = (await db.execute(stmt)).scalar_one_or_none()
         if found is None:
-            from app.core.exceptions import NotFoundError
-
             raise NotFoundError(f"ONU {onu_serial} tidak ditemukan")
         return select(Onu.id).where(Onu.id == found)
     """Subquery ONU yang boleh disentuh. `None` = semua ONU (Superadmin tanpa filter OLT).
@@ -217,6 +215,11 @@ async def delete_range(db: AsyncSession, body, user: User) -> GraphDeleteResult:
     for kind in dict.fromkeys(body.kinds):
         model = MODELS[kind]
         counts[kind] = await _delete_batched(db, model, _range_filter(model, start, end, onu_ids))
+    # Rollup adalah turunan histori mentah: jendela yang baru dihapus
+    # dihitung ulang dari sisa mentah supaya grafik tidak menampilkan
+    # data yang sudah dihapus operator.
+    await recompute_rollup(db, start, end, onu_ids=onu_ids,
+                           kinds=tuple(dict.fromkeys(body.kinds)))
     await activity_log_repo.log_activity(
         db, action="graph_data.delete", entity_type="graph_data", success=True,
         user_id=user.id, olt_id=body.olt_id,
@@ -252,6 +255,15 @@ async def purge_expired(db: AsyncSession, now: datetime | None = None) -> dict[s
             continue
         cutoff = now - timedelta(days=days)
         purged[kind] = await _delete_batched(db, model, [model.sampled_at < cutoff])
+        # Rollup mengikuti retensi yang sama: jam yang sepenuhnya sebelum
+        # cutoff dibuang, jam yang terpotong cutoff dihitung ulang dari
+        # sisa mentah.
+        await db.execute(delete(OnuGraphRollup).where(
+            OnuGraphRollup.kind == kind,
+            OnuGraphRollup.hour_start < _floor_hour(cutoff)))
+        await recompute_rollup(db, _floor_hour(cutoff), cutoff + timedelta(hours=1),
+                               kinds=(kind,))
+        await db.commit()
     return purged
 
 
@@ -259,6 +271,126 @@ async def purge_expired(db: AsyncSession, now: datetime | None = None) -> dict[s
 
 RANGES = {"1d": (24, 30), "2d": (48, 60), "1w": (168, 240), "1m": (720, 720)}
 """Rentang -> (jam ke belakang, menit per bucket)."""
+
+# Origin bucket diselaraskan ke epoch (bukan start=now-rentang): batas
+# bucket stabil antar-refresh dan bucket rollup per jam bisa digabung ke
+# bucket yang lebih besar tanpa sisa pecahan jam.
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _floor_hour(dt: datetime) -> datetime:
+    return dt.replace(minute=0, second=0, microsecond=0)
+
+
+def _ceil_hour(dt: datetime) -> datetime:
+    floored = _floor_hour(dt)
+    return floored if floored == dt else floored + timedelta(hours=1)
+
+
+def _value_exprs(kind: str, model):
+    """Pasangan ekspresi nilai (a, b) satu jenis histori.
+
+    traffic: (in_bps, out_bps). signal: Rx sah saja (negatif, lihat
+    core.signal.valid_rx_dbm) — artefak >= 0 pada baris lama tidak boleh
+    menarik rata-rata ke atas, jadi diubah NULL sebelum diagregasi.
+    """
+    if kind == "traffic":
+        return model.in_bps, model.out_bps
+    return (case((model.rx_power_dbm < 0, model.rx_power_dbm)),
+            case((model.olt_rx_power_dbm < 0, model.olt_rx_power_dbm)))
+
+
+async def recompute_rollup(db: AsyncSession, start: datetime, end: datetime,
+                           onu_ids=None, kinds: tuple[str, ...] = ("traffic", "signal")) -> int:
+    """Hitung ulang rollup per jam untuk jendela [start, end) dari histori mentah.
+
+    Jendela dibulatkan keluar ke batas jam. Baris rollup lama pada jendela
+    (dan cakupan ONU yang sama) dihapus lalu diisi ulang dari mentah, jadi
+    fungsi ini idempoten dan aman dipanggil sesudah penghapusan mentah.
+    Mengembalikan jumlah baris rollup yang ditulis.
+    """
+    win_start, win_end = _floor_hour(start), _ceil_hour(end)
+    written = 0
+    for kind in kinds:
+        model = MODELS[kind]
+        expr_a, expr_b = _value_exprs(kind, model)
+        hour = func.date_bin(timedelta(hours=1), model.sampled_at, EPOCH)
+        delete_stmt = delete(OnuGraphRollup).where(
+            OnuGraphRollup.kind == kind,
+            OnuGraphRollup.hour_start >= win_start,
+            OnuGraphRollup.hour_start < win_end)
+        source = (select(model.onu_id, literal(kind), hour,
+                         func.sum(expr_a), func.count(expr_a),
+                         func.sum(expr_b), func.count(expr_b))
+                  .where(model.sampled_at >= win_start, model.sampled_at < win_end)
+                  .group_by(model.onu_id, hour))
+        if onu_ids is not None:
+            delete_stmt = delete_stmt.where(OnuGraphRollup.onu_id.in_(onu_ids))
+            source = source.where(model.onu_id.in_(onu_ids))
+        await db.execute(delete_stmt)
+        result = await db.execute(insert(OnuGraphRollup).from_select(
+            ["onu_id", "kind", "hour_start", "sum_a", "n_a", "sum_b", "n_b"], source))
+        written += result.rowcount or 0
+    return written
+
+
+async def refresh_rollup(db: AsyncSession, now: datetime | None = None) -> dict[str, int]:
+    """Perbarui rollup sampai jam berjalan; backfill penuh pada jalan pertama.
+
+    Jendela mulai dari jam rollup terakhir dikurangi satu jam tumpang
+    tindih, jadi worker yang mati berjam-jam menyembuhkan celahnya sendiri
+    pada jalan berikutnya (dihitung per potongan hari supaya transaksi
+    tidak membengkak). Sampel mentah selalu ditulis dengan sampled_at=now
+    oleh sampler/sinkron, jadi tidak ada sampel backdated yang luput dari
+    jendela ini.
+    """
+    now = now or datetime.now(UTC)
+    out: dict[str, int] = {}
+    for kind, model in MODELS.items():
+        last = await db.scalar(select(func.max(OnuGraphRollup.hour_start))
+                               .where(OnuGraphRollup.kind == kind))
+        raw_min = await db.scalar(select(func.min(model.sampled_at)))
+        if raw_min is None:
+            out[kind] = 0
+            continue
+        window_start = (last - timedelta(hours=1)) if last is not None else _floor_hour(raw_min)
+        # ONU yang belum punya baris rollup sama sekali (baru dibuat, atau
+        # rollup-nya terhapus) bisa punya sampel lebih tua dari jendela di
+        # atas; tanpa perbaikan ini jam-jam awalnya hilang selamanya dari
+        # grafik rentang panjang. Jendela ditarik mundur ke sampel tertua
+        # ONU-ONU itu.
+        gap_min = await db.scalar(
+            select(func.min(model.sampled_at)).where(model.onu_id.in_(
+                select(model.onu_id).distinct().except_(
+                    select(OnuGraphRollup.onu_id)
+                    .where(OnuGraphRollup.kind == kind).distinct()))))
+        if gap_min is not None:
+            window_start = min(window_start, _floor_hour(gap_min))
+        window_end = _ceil_hour(now)
+        total = 0
+        chunk = window_start
+        while chunk < window_end:
+            chunk_end = min(chunk + timedelta(days=1), window_end)
+            total += await recompute_rollup(db, chunk, chunk_end, kinds=(kind,))
+            await db.commit()
+            chunk = chunk_end
+        out[kind] = total
+    return out
+
+
+async def _rollup_ready(db: AsyncSession, kind: str, start: datetime, end: datetime) -> bool:
+    """Rollup boleh melayani rentang ini hanya bila backfill-nya menjangkau
+    awal rentang (atau awal data mentah bila lebih muda) dan segar sampai
+    dekat akhir rentang. Di luar itu seri jatuh kembali ke agregasi
+    mentah: lebih lambat, tetapi tidak pernah menampilkan celah palsu."""
+    lo, hi = (await db.execute(
+        select(func.min(OnuGraphRollup.hour_start), func.max(OnuGraphRollup.hour_start))
+        .where(OnuGraphRollup.kind == kind))).one()
+    if lo is None or hi is None:
+        return False
+    raw_min = await db.scalar(select(func.min(MODELS[kind].sampled_at)))
+    needed_lo = _floor_hour(max(start, raw_min)) if raw_min is not None else _floor_hour(start)
+    return lo <= needed_lo + timedelta(hours=1) and hi >= _floor_hour(end) - timedelta(hours=1)
 
 
 def _covered_buckets(rows: list) -> list:
@@ -280,44 +412,102 @@ def _covered_buckets(rows: list) -> list:
     return [r for r in rows if r[-1] >= floor]
 
 
+async def _series_rows_raw(db: AsyncSession, kind: str, start: datetime, end: datetime,
+                           onu_ids, bucket_min: int) -> list:
+    """Baris (bucket, rata_a, rata_b, cakupan_onu) dari sampel mentah.
+
+    Agregasi dua tingkat: tingkat dalam menjumlah per (bucket, ONU),
+    tingkat luar menggabungkan jumlahnya. Hasilnya identik dengan
+    avg() + count(distinct onu_id) satu tingkat (rata-rata tertimbang
+    sampel, cakupan = ONU berbeda), tetapi tanpa count(distinct) yang
+    memaksa Postgres mengurutkan jutaan baris mentah per bucket —
+    terukur produksi 2026-12-03: seri trafik 1m 1797 ms dan sinyal 1m
+    931 ms dengan bentuk satu tingkat.
+    """
+    model = MODELS[kind]
+    expr_a, expr_b = _value_exprs(kind, model)
+    bucket = func.date_bin(timedelta(minutes=bucket_min), model.sampled_at, EPOCH)
+    inner = (select(bucket.label("bucket"), model.onu_id,
+                    func.sum(expr_a).label("sum_a"), func.count(expr_a).label("n_a"),
+                    func.sum(expr_b).label("sum_b"), func.count(expr_b).label("n_b"))
+             .where(*_range_filter(model, start, end, onu_ids))
+             .group_by(bucket, model.onu_id).subquery())
+    stmt = (select(inner.c.bucket,
+                   func.sum(inner.c.sum_a) / func.nullif(func.sum(inner.c.n_a), 0),
+                   func.sum(inner.c.sum_b) / func.nullif(func.sum(inner.c.n_b), 0),
+                   func.count())
+            .group_by(inner.c.bucket).order_by(inner.c.bucket))
+    return list(await db.execute(stmt))
+
+
+async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end: datetime,
+                              onu_ids, bucket_min: int) -> list:
+    """Baris yang sama dari rollup per jam (bucket >= 60 menit saja).
+
+    Jam pertama yang terpotong awal rentang dilewati (bukan diisi sampel
+    sebelum rentang): bucket pertama kehilangan < 1 jam sampel di tepi
+    kiri, dan tidak ada sampel di luar rentang yang ikut terhitung.
+    """
+    bucket = func.date_bin(timedelta(minutes=bucket_min), OnuGraphRollup.hour_start, EPOCH)
+    inner = (select(bucket.label("bucket"), OnuGraphRollup.onu_id,
+                    func.sum(OnuGraphRollup.sum_a).label("sum_a"),
+                    func.sum(OnuGraphRollup.n_a).label("n_a"),
+                    func.sum(OnuGraphRollup.sum_b).label("sum_b"),
+                    func.sum(OnuGraphRollup.n_b).label("n_b"))
+             .where(OnuGraphRollup.kind == kind,
+                    OnuGraphRollup.hour_start >= _ceil_hour(start),
+                    OnuGraphRollup.hour_start < end)
+             .group_by(bucket, OnuGraphRollup.onu_id))
+    if onu_ids is not None:
+        inner = inner.where(OnuGraphRollup.onu_id.in_(onu_ids))
+    inner = inner.subquery()
+    stmt = (select(inner.c.bucket,
+                   func.sum(inner.c.sum_a) / func.nullif(func.sum(inner.c.n_a), 0),
+                   func.sum(inner.c.sum_b) / func.nullif(func.sum(inner.c.n_b), 0),
+                   func.count())
+            .group_by(inner.c.bucket).order_by(inner.c.bucket))
+    return list(await db.execute(stmt))
+
+
+async def _series_rows(db: AsyncSession, kind: str, start: datetime, end: datetime,
+                       onu_ids, bucket_min: int) -> list:
+    if bucket_min >= 60 and await _rollup_ready(db, kind, start, end):
+        rows = await _series_rows_rollup(db, kind, start, end, onu_ids, bucket_min)
+        if rows:
+            return rows
+        # Rollup global siap tetapi cakupan ini belum punya baris (ONU baru
+        # sebelum refresh berikutnya): jawab dari mentah daripada grafik
+        # kosong palsu. Biaya query kedua hanya pada kasus kosong ini.
+    return await _series_rows_raw(db, kind, start, end, onu_ids, bucket_min)
+
+
+def _points(kind: str, rows: list):
+    from app.schemas.graph_data import GraphSeriesPoint
+
+    covered = _covered_buckets(rows)
+    if kind == "traffic":
+        return [GraphSeriesPoint(sampled_at=ts,
+                                 download_bps=int(a) if a is not None else None,
+                                 upload_bps=int(b) if b is not None else None)
+                for ts, a, b, _n in covered]
+    return [GraphSeriesPoint(sampled_at=ts,
+                             rx_dbm=round(float(a), 2) if a is not None else None,
+                             olt_rx_dbm=round(float(b), 2) if b is not None else None)
+            for ts, a, b, _n in covered]
+
+
 async def series(db: AsyncSession, user: User, kind: str, range_key: str,
                  olt_id: int | None = None, onu_serial: str | None = None):
     """Rata-rata per bucket: trafik = rata-rata bps ONU dalam cakupan,
     sinyal = rata-rata Rx. Bucket tanpa data tidak dikirim (garis putus)."""
-    from datetime import UTC, datetime, timedelta
-
-    from app.schemas.graph_data import GraphSeries, GraphSeriesPoint
+    from app.schemas.graph_data import GraphSeries
 
     hours, bucket_min = RANGES.get(range_key, RANGES["1d"])
     end = datetime.now(UTC)
     start = end - timedelta(hours=hours)
     onu_ids = await _onu_ids(db, user, olt_id, onu_serial)
-    model = MODELS[kind]
-
-    bucket = func.date_bin(timedelta(minutes=bucket_min), model.sampled_at, start)
-    covered = func.count(func.distinct(model.onu_id))
-    if kind == "traffic":
-        stmt = (select(bucket, func.avg(model.in_bps), func.avg(model.out_bps), covered)
-                .where(*_range_filter(model, start, end, onu_ids))
-                .group_by(bucket).order_by(bucket))
-        points = [GraphSeriesPoint(sampled_at=ts,
-                                   download_bps=int(d) if d is not None else None,
-                                   upload_bps=int(u) if u is not None else None)
-                  for ts, d, u, _n in _covered_buckets(list(await db.execute(stmt)))]
-    else:
-        # Rata-rata hanya dari Rx sah (negatif, lihat core.signal.valid_rx_dbm):
-        # artefak >= 0 pada baris lama tidak boleh menarik rata-rata ke atas.
-        stmt = (select(bucket,
-                       func.avg(case((model.rx_power_dbm < 0, model.rx_power_dbm))),
-                       func.avg(case((model.olt_rx_power_dbm < 0, model.olt_rx_power_dbm))),
-                       covered)
-                .where(*_range_filter(model, start, end, onu_ids))
-                .group_by(bucket).order_by(bucket))
-        points = [GraphSeriesPoint(sampled_at=ts,
-                                   rx_dbm=round(float(r), 2) if r is not None else None,
-                                   olt_rx_dbm=round(float(o), 2) if o is not None else None)
-                  for ts, r, o, _n in _covered_buckets(list(await db.execute(stmt)))]
-    return GraphSeries(kind=kind, range=range_key, points=points)
+    rows = await _series_rows(db, kind, start, end, onu_ids, bucket_min)
+    return GraphSeries(kind=kind, range=range_key, points=_points(kind, rows))
 
 
 
@@ -329,9 +519,8 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
     from datetime import UTC, datetime, timedelta
 
 
-    from app.core.exceptions import NotFoundError
     from app.models.pon_port import PonPort
-    from app.schemas.graph_data import GraphSeries, GraphSeriesPoint
+    from app.schemas.graph_data import GraphSeries
 
     hours, bucket_min = RANGES.get(range_key, RANGES["1d"])
     end = datetime.now(UTC)
@@ -342,16 +531,8 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
                               PonPort.port == port))).scalar_one_or_none()
     if pon is None:
         raise NotFoundError(f"Port PON {slot}/{port} tidak ditemukan")
-    model = MODELS["traffic"]
-    bucket = func.date_bin(timedelta(minutes=bucket_min), model.sampled_at, start)
-    stmt = (select(bucket, func.avg(model.in_bps), func.avg(model.out_bps),
-                   func.count(func.distinct(model.onu_id)))
-            .join(Onu, Onu.id == model.onu_id)
-            .where(Onu.pon_port_id == pon.id, model.sampled_at >= start,
-                   model.sampled_at <= end)
-            .group_by(bucket).order_by(bucket))
-    points = [GraphSeriesPoint(sampled_at=ts,
-                               download_bps=int(d) if d is not None else None,
-                               upload_bps=int(u) if u is not None else None)
-              for ts, d, u, _n in _covered_buckets(list(await db.execute(stmt)))]
-    return GraphSeries(kind="traffic", range=range_key, points=points)
+    # Jalur yang sama dengan series() (rollup bila siap, selain itu
+    # mentah dua tingkat), dibatasi ONU-ONU pada port PON ini.
+    onu_ids = select(Onu.id).where(Onu.pon_port_id == pon.id)
+    rows = await _series_rows(db, "traffic", start, end, onu_ids, bucket_min)
+    return GraphSeries(kind="traffic", range=range_key, points=_points("traffic", rows))
