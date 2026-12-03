@@ -104,6 +104,8 @@ async def _cleanup(olt_id: int, user_id: int) -> None:
             await db.execute(delete(OnuSignalHistory).where(OnuSignalHistory.onu_id.in_(onu_ids)))
         await db.execute(delete(Job).where(Job.olt_id == olt_id))
         await db.execute(delete(Onu).where(Onu.olt_id == olt_id))
+        from app.models.speed_profile import SpeedProfile
+        await db.execute(delete(SpeedProfile).where(SpeedProfile.olt_id == olt_id))
         await db.execute(delete(Vlan).where(Vlan.olt_id == olt_id))
         await db.execute(delete(PonPort).where(PonPort.olt_id == olt_id))
         await db.execute(delete(Olt).where(Olt.id == olt_id))
