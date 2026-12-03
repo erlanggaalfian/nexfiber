@@ -84,7 +84,7 @@ import {
 import { OnuHeaderCard, OnuIdentityCard } from "../components/onu/detail/OnuHeaderCard";
 import { OnuServiceCard, OnuSpeedProfileCard } from "../components/onu/detail/OnuServiceCard";
 import {
-  DIAG_LABEL, OnuActionsCard, OnuDiagnosticsPanel, type DiagView, type RxLivePoint,
+  DIAG_LABEL, OnuActionsCard, OnuDiagnosticsPanel, type DiagView,
 } from "../components/onu/detail/OnuDiagnosticsPanel";
 import { OnuOpticalCard, type RangeKey } from "../components/onu/detail/OnuOpticalCard";
 import { OnuExtraServicesCard, OnuHardwareCard } from "../components/onu/detail/OnuHardwareCard";
@@ -94,33 +94,33 @@ const LIVE_MS = 15_000;
 
 /** LIVE mati sendiri setelah ini supaya tab yang ditinggal terbuka tidak memolling OLT terus. */
 const LIVE_MAX_MS = 10 * 60_000;
-/** Titik grafik yang disimpan (10 menit @2s = 300, sejajar LIVE_MAX_MS). */
-const TRAFFIC_KEEP = 300;
+/** Titik grafik yang disimpan (10 menit @1s = 600, sejajar LIVE_MAX_MS). */
+const TRAFFIC_KEEP = 600;
 
 
-/** LIVE realtime (prototipe 2026-12-02): polling GET /api/onus/{serial}/live
- *  tiap LIVE_POLL_MS. Satu panggilan mengembalikan Rx ONU, Rx OLT, dan laju
- *  download/upload yang dihitung backend dari sampel LIVE sebelumnya.
+/** LIVE realtime: polling GET /api/onus/{serial}/live tiap LIVE_POLL_MS.
+ *  Satu panggilan mengembalikan laju download/upload yang dihitung backend
+ *  dari sampel LIVE sebelumnya (hanya trafik sejak 2026-12-03; panggilan
+ *  pertama backend membaca counter dua kali supaya laju langsung ada).
  *
  *  - berhenti total saat `enabled` false dan saat unmount; hasil fetch yang
  *    datang terlambat diabaikan lewat flag `alive`;
  *  - dijeda saat tab tidak terlihat dan saat `paused` (titik sesi dipertahankan);
- *  - laju null (sampel pertama atau counter reset) tidak digambar sebagai titik;
- *  - backend mengoalesensi bacaan dalam jendela 2 detik (bukan 429 lagi):
- *    sampel yang sama bisa kembali dengan `sampled_at` yang sama, jadi titik
- *    hanya ditambah bila `sampled_at` maju — menggambar sampel yang sama dua
- *    kali akan mengarang kadens yang tidak pernah diukur;
+ *  - laju null (counter reset) tidak digambar sebagai titik;
+ *  - backend mengoalesensi bacaan dalam jendela 1 detik: sampel yang sama
+ *    bisa kembali dengan `sampled_at` yang sama, jadi titik hanya ditambah
+ *    bila `sampled_at` maju — menggambar sampel yang sama dua kali akan
+ *    mengarang kadens yang tidak pernah diukur;
  *  - galat polling tampil sebagai pesan, titik yang sudah terkumpul tetap
  *    digambar (sesi tidak dikosongkan oleh satu kegagalan).
  */
 type LiveSample = {
-  sampled_at: string; rx_power_dbm: number | null; olt_rx_power_dbm: number | null;
+  sampled_at: string;
   download_bps: number | null; upload_bps: number | null;
 };
 
 function useLiveSample(serial: string, enabled: boolean, paused: boolean) {
   const [points, setPoints] = useState<TrafficPoint[]>([]);
-  const [rxPoints, setRxPoints] = useState<RxLivePoint[]>([]);
     const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const lastSerial = useRef(serial);
@@ -128,10 +128,10 @@ function useLiveSample(serial: string, enabled: boolean, paused: boolean) {
   useEffect(() => {
     if (lastSerial.current !== serial) {
       lastSerial.current = serial;
-      setPoints([]); setRxPoints([]); setError(null);
+      setPoints([]); setError(null);
     }
     if (!enabled) {
-      setPoints([]); setRxPoints([]); setError(null);
+      setPoints([]); setError(null);
       return;
     }
     if (paused) return;
@@ -144,14 +144,6 @@ function useLiveSample(serial: string, enabled: boolean, paused: boolean) {
         if (!alive) return;
         setError(null);
         const t = Date.parse(s.sampled_at) || Date.now();
-        // Rx sah hanya negatif; artefak >= 0 jadi celah (backend sudah
-        // menjaganya, ini menutup sampel dari versi backend lama).
-        const sah = (v: number | null) => (v !== null && v < 0 ? v : null);
-        // Koalesensi backend: sampled_at yang tidak maju = sampel yang sama
-        // dikirim ulang; lewati supaya grafik tidak menggambar titik dobel.
-        setRxPoints((p) => (p.length && t <= p[p.length - 1].t
-          ? p
-          : [...p, { t, rx: sah(s.rx_power_dbm), oltRx: sah(s.olt_rx_power_dbm) }].slice(-TRAFFIC_KEEP)));
         const down = s.download_bps;
         const up = s.upload_bps;
         if (down !== null && up !== null) {
@@ -174,7 +166,7 @@ function useLiveSample(serial: string, enabled: boolean, paused: boolean) {
     };
   }, [serial, enabled, paused]);
 
-  return { points, rxPoints, error };
+  return { points, error };
 }
 
 /** Param URL `/onu/:id` boleh berupa **ID numerik** (tautan dari Detail OLT) atau serial
@@ -251,7 +243,7 @@ export function OnuDetail() {
   const [params, setParams] = useSearchParams();
   const rangeFromUrl = (key: string): RangeKey => {
     const v = params.get(key);
-    return v === "7d" || v === "30d" ? v : "24h";
+    return v === "48h" || v === "7d" || v === "30d" ? v : "24h";
   };
   const [range, setRange] = useState<RangeKey>(() => rangeFromUrl("range"));
   const [srange, setSrange] = useState<RangeKey>(() => rangeFromUrl("srange"));
@@ -372,10 +364,6 @@ export function OnuDetail() {
   });
   const diagJob = useJob(diagJobId);
   const traffic = useLiveSample(serial, live && serial !== "", livePaused);
-
-  // Titik Rx sesi LIVE berasal dari sampel /live yang sama dengan trafik
-  // (kadens 2 detik), bukan lagi dari reload detail 15 detik.
-  const rxPoints = traffic.rxPoints;
 
   /** LIVE mati sendiri setelah LIVE_MAX_MS; mati juga saat halaman ditinggalkan. */
   useEffect(() => {
@@ -561,13 +549,13 @@ export function OnuDetail() {
         diagRunning={diagRunning} diagText={diagText()} diagOutput={diagOutput} diagCommand={diagCommand}
         isManager={isManager} onRunDiag={runDiag}
         trafficPoints={traffic.points} trafficError={traffic.error}
-        latest={latest} liveMax={liveMax} rxPoints={rxPoints}
+        latest={latest} liveMax={liveMax}
       />
 
       <OnuOpticalCard
         range={range} srange={srange}
         onRange={pickRange("range", setRange)} onSrange={pickRange("srange", setSrange)}
-        signal={signal} trafficHistory={trafficHistory}
+        signal={signal} trafficHistory={trafficHistory} serial={serial}
       />
 
       <OnuSpeedProfileCard d={d} onAction={setModal} />

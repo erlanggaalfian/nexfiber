@@ -289,26 +289,38 @@ def test_endpoint_registered_with_no_store():
     assert "onu_traffic" in main_src
 
 
-# --- LIVE gabungan optik + trafik (popup LIVE prototipe 2026-12-02) ---
+# --- LIVE trafik saja (popup LIVE; hanya trafik sejak 2026-12-03) ---
 
-def _live_rows(up, down, onu_rx_raw=5000, olt_rx_raw=-23768):
-    rows = _rows(up=up, down=down)
-    rows[f"{svc.OID_ONU_RX_POWER}.{IFINDEX}"] = [
-        (f"{svc.OID_ONU_RX_POWER}.{IFINDEX}.{ONU_INDEX}.1", onu_rx_raw)]
-    rows[f"{svc.OID_OLT_RX_POWER}.{IFINDEX}"] = [
-        (f"{svc.OID_OLT_RX_POWER}.{IFINDEX}.{ONU_INDEX}", olt_rx_raw)]
-    return rows
+def _live_rows(up, down):
+    return _rows(up=up, down=down)
 
 
-async def test_read_live_returns_optical_and_counters(monkeypatch):
-    db = _patch(monkeypatch, row=_row(), rows=_live_rows(Counter64(2_000), Counter64(8_000_000)))
+async def test_read_live_cold_start_returns_rate_immediately(monkeypatch):
+    """Popup baru dibuka: counter dibaca dua kali berjarak pendek supaya
+    respons pertama sudah membawa laju, bukan null menunggu polling kedua.
+    Rx tidak lagi dibaca jalur LIVE (hanya trafik)."""
+    monkeypatch.setattr(svc, "LIVE_COLD_READ_GAP_S", 0.05)
+    reads = {"n": 0}
+
+    def rows_for(call: int):
+        # Bacaan 1: down 8_000_000 up 2_000; bacaan 2: down +125_000, up +62_500.
+        if call <= 2:
+            return _rows(up=Counter64(2_000), down=Counter64(8_000_000))
+        return _rows(up=Counter64(64_500), down=Counter64(8_125_000))
+
+    async def fake_walk(_self, base_oid):
+        reads["n"] += 1
+        return rows_for(reads["n"]).get(base_oid, [])
+
+    db = _patch(monkeypatch, row=_row(), rows={})
+    monkeypatch.setattr("app.drivers.transport.snmp.SnmpTransport.bulkwalk", fake_walk)
     sample = await svc.read_live(db, "TEST0001", user=_test_user())
-    assert sample.rx_power_dbm == -20.0        # raw 5000 -> 5000*0.002-30
-    assert sample.olt_rx_power_dbm == -23.77   # raw -23768 -> dBm*1000
-    assert sample.in_octets == "8000000"
-    assert sample.out_octets == "2000"
-    assert sample.download_bps is None         # sampel pertama: belum ada laju
-    assert sample.upload_bps is None
+    assert sample.rx_power_dbm is None
+    assert sample.olt_rx_power_dbm is None
+    assert sample.in_octets == "8125000"
+    assert sample.out_octets == "64500"
+    assert sample.download_bps is not None and sample.download_bps > 0
+    assert sample.upload_bps is not None and sample.upload_bps > 0
 
 
 async def test_read_live_computes_bps_from_previous(monkeypatch):
@@ -330,9 +342,8 @@ async def test_read_live_second_poll_within_window_reuses_sample(monkeypatch):
     assert second is first  # koalesensi, bukan 429 di batas polling 2 detik
 
 
-async def test_read_live_dead_onu_rx_is_none_not_zero(monkeypatch):
-    db = _patch(monkeypatch, row=_row(),
-                rows=_live_rows(Counter64(1), Counter64(2), onu_rx_raw=65535, olt_rx_raw=-80000))
-    sample = await svc.read_live(db, "TEST0001", user=_test_user())
-    assert sample.rx_power_dbm is None
-    assert sample.olt_rx_power_dbm is None
+async def test_read_live_missing_counter_raises(monkeypatch):
+    """Counter tidak dilaporkan OLT: error jujur, bukan laju nol karangan."""
+    db = _patch(monkeypatch, row=_row(), rows={})
+    with pytest.raises(DriverError):
+        await svc.read_live(db, "TEST0001", user=_test_user())

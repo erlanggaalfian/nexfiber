@@ -8,7 +8,7 @@
  *  tetap seperti semula: komponen ini hanya merender, state job tinggal di halaman.
  */
 import { ArrowDown, ArrowUp, Check, Copy, Pause, Play } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { Button } from "../../ui/button";
@@ -20,8 +20,8 @@ import type { OnuModalState } from "../modals/OnuActionModals";
 import type { OnuLog } from "../../../lib/api";
 import type { TrafficPoint } from "../../../lib/traffic";
 import {
-  axisTickLabels, CardHead, LastLogPopover, LIVE_POLL_MS, mbps, niceTop, oltUnreachable, onuOnline, Section,
-  signalDomain,
+  ChartLegend, areaPath, CardHead, downloadChartPng, LastLogPopover, LIVE_POLL_MS,
+  mbps, oltUnreachable, onuOnline, Section, segPoints, type ChartSeg,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
 
@@ -34,51 +34,83 @@ export const DIAG_LABEL: Record<DiagView, string> = {
   software: "Info perangkat lunak",
 };
 
-/** Grafik trafik LIVE: dua polyline dari delta counter nyata, sumbu Y Mbps berskala otomatis
- *  seperti acuan (puncak dibulatkan ke atas ke langkah yang rapi). Tidak pernah menggambar
- *  nilai karangan — selama sampel belum cukup yang tampil adalah keterangan, bukan garis nol. */
-function LiveChart({ points }: { points: TrafficPoint[] }) {
-  if (points.length < 2) {
+/** Grafik trafik LIVE gaya dummy: area terisi 12%, garis 2px, skala puncak
+ *  + bantalan 12%, legenda "saat ini/maks", sumbu X relatif detik.
+ *  Tidak pernah menggambar nilai karangan — sebelum titik pertama yang
+ *  tampil adalah keterangan, bukan garis nol. */
+function LiveChart({ points, exportRef, serial }: {
+  points: TrafficPoint[];
+  exportRef?: { current: { png: () => void } | null };
+  serial: string;
+}) {
+  if (points.length < 1) {
     return (
       <p className="py-10 text-center text-muted">
-        Mengambil sampel LIVE dari OLT setiap {LIVE_POLL_MS / 1000} detik. Butuh dua sampel
-        sebelum laju bisa dihitung.
+        Mengambil sampel trafik dari OLT setiap {LIVE_POLL_MS / 1000} detik.
       </p>
     );
   }
   const peak = Math.max(...points.flatMap((p) => [p.inMbps, p.outMbps]));
-  /** Skala sumbu: 5 garis (0 .. top) dengan `top` dibulatkan ke 1/2/5 × 10^n di atas puncak. */
-  const top = niceTop(peak);
+  const top = peak > 0 ? peak * 1.12 : 1;
+  const gbps = top >= 1000;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * top);
-  // Sumbu X waktu nyata (bukan indeks sampel): gap >2x interval poll memutus garis,
-  // supaya jeda sampling tidak digambar sebagai garis lurus yang menyesatkan.
+  const tickLabel = (v: number) => (gbps ? v / 1000 : v).toFixed(1).replace(".", ",");
+  // Sumbu X waktu nyata: gap >3x interval poll memutus garis.
   const tStart = points[0].t;
   const tEnd = points[points.length - 1].t;
   const x = (i: number) =>
     tEnd === tStart ? 50 : ((points[i].t - tStart) / (tEnd - tStart)) * 100;
   const y = (v: number) => 100 - (v / top) * 100;
-  const segments = (pick: (p: TrafficPoint) => number) => {
-    const segs: string[][] = [];
-    let current: string[] = [];
+  const segmentsOf = (pick: (p: TrafficPoint) => number): ChartSeg[] => {
+    const segs: ChartSeg[] = [];
+    let current: ChartSeg = [];
     points.forEach((p, i) => {
       if (i > 0 && points[i].t - points[i - 1].t > 3 * LIVE_POLL_MS) {
         if (current.length) segs.push(current);
         current = [];
       }
-      current.push(`${x(i)},${y(pick(p))}`);
+      current.push({ x: x(i), y: y(pick(p)) });
     });
     if (current.length) segs.push(current);
     return segs;
   };
-  const range = `${fmtDateTime(new Date(tStart).toISOString())} → ${fmtDateTime(new Date(tEnd).toISOString())}`;
-  // Titik terakhir sesi LIVE (t = epoch ms): out = upload, in = download.
-  const lastLive = points.at(-1) ?? null;
+  const SERIES = [
+    { key: "down", pick: (p: TrafficPoint) => p.inMbps, line: "text-fiber", dot: "fill-fiber", swatch: "bg-fiber", colorVar: "--fiber", label: "Unduh" },
+    { key: "up", pick: (p: TrafficPoint) => p.outMbps, line: "text-chart-up", dot: "fill-chart-up", swatch: "bg-chart-up", colorVar: "--chart-up", label: "Unggah" },
+  ] as const;
+  const f2 = (v: number) => v.toFixed(2).replace(".", ",");
+  const legendItems = SERIES.map((s) => {
+    const last = points[points.length - 1];
+    const mx = Math.max(...points.map(s.pick));
+    return { swatch: s.swatch, colorVar: s.colorVar, text: `${s.label} · saat ini ${f2(s.pick(last))} Mbps · maks ${f2(mx)}` };
+  });
+  const totalSec = Math.max(0, Math.round((tEnd - tStart) / 1000));
+  const xLabels = [0, 1, 2, 3].map((i) => ({
+    x: (i / 3) * 100,
+    label: i === 3 ? "sekarang" : `-${Math.round(totalSec * (1 - i / 3))} dtk`,
+  }));
+  if (exportRef) {
+    exportRef.current = {
+      png: () => downloadChartPng(`trafik-live-${serial}.png`, {
+        title: "Trafik realtime",
+        unit: gbps ? "Gbps" : "Mbps",
+        yTicks: ticks.map((t) => ({ y: y(t), label: tickLabel(t) })),
+        xLabels,
+        series: SERIES.map((s) => ({ colorVar: s.colorVar, segments: segmentsOf(s.pick) })),
+        legend: legendItems.map((l) => ({ colorVar: l.colorVar, text: l.text })),
+      }),
+    };
+  }
   return (
     <>
     <div className="flex gap-2">
-      {/* Label sumbu Y di luar SVG: SVG-nya non-uniform scale, teks di dalamnya ikut melar. */}
-      <div className="flex h-40 w-12 shrink-0 flex-col justify-between py-0.5 text-right font-mono-num text-[11px] text-faint">
-        {axisTickLabels([...ticks].reverse()).map((label, i) => <span key={i}>{label}</span>)}
+      {/* Label sumbu Y di luar SVG: SVG-nya non-uniform scale, teks di dalamnya ikut melar.
+          Satuan di atas tick seperti dummy. */}
+      <div className="flex h-40 w-12 shrink-0 flex-col py-0.5 text-right font-mono-num text-[11px] text-faint">
+        <span className="mb-1 font-sans font-bold text-muted">{gbps ? "Gbps" : "Mbps"}</span>
+        <span className="flex flex-1 flex-col justify-between">
+          {[...ticks].reverse().map((t, i) => <span key={i}>{tickLabel(t)}</span>)}
+        </span>
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-40 w-full" role="img"
@@ -87,114 +119,29 @@ function LiveChart({ points }: { points: TrafficPoint[] }) {
             <line key={t} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                   strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
           ))}
-          {([["text-ink", (p: TrafficPoint) => p.outMbps], ["text-fiber", (p: TrafficPoint) => p.inMbps]] as const).map(([cls, pick]) => (
-            <g key={cls}>
-              {segments(pick).map((seg, si) =>
+          {SERIES.map((s) => (
+            <g key={s.key}>
+              {segmentsOf(s.pick).map((seg, si) =>
                 seg.length === 1
-                  ? <circle key={si} cx={seg[0].split(",")[0]} cy={seg[0].split(",")[1]} r="1.2" className={cls.replace("text-", "fill-")} vectorEffect="non-scaling-stroke" />
-                  : <polyline key={si} points={seg.join(" ")} fill="none" stroke="currentColor" strokeWidth="1.5"
-                              className={cls} vectorEffect="non-scaling-stroke" />
+                  ? <circle key={si} cx={seg[0].x} cy={seg[0].y} r="1.2" className={s.dot} vectorEffect="non-scaling-stroke" />
+                  : (
+                    <g key={si}>
+                      <path d={areaPath(seg)} className={s.dot} opacity="0.12" />
+                      <polyline points={segPoints(seg)} fill="none" stroke="currentColor" strokeWidth="2"
+                                strokeLinejoin="round" className={s.line} vectorEffect="non-scaling-stroke" />
+                    </g>
+                  )
               )}
             </g>
           ))}
         </svg>
-        <p className="mt-1.5 flex flex-wrap justify-between gap-x-2 px-1 font-mono-num text-[11px] text-faint">
-          <span>Mbps</span><span>{range}</span>
-        </p>
-        <p className={`flex px-1 font-mono-num text-[10px] text-faint ${clockTicks(tStart, tEnd).length === 1 ? "justify-center" : "justify-between"}`} aria-hidden>
-          {clockTicks(tStart, tEnd).map((t, i) => <span key={i}>{t}</span>)}
+        <p className="mt-1 flex justify-between px-1 font-mono-num text-[11px] text-faint" aria-hidden>
+          {xLabels.map((l, i) => <span key={i}>{l.label}</span>)}
         </p>
       </div>
     </div>
-    {lastLive && (
-      <p className="mt-1 font-mono-num text-[10px] text-faint">
-        Terakhir: Download {mbps(lastLive.inMbps)} · Upload {mbps(lastLive.outMbps)} · {fmtDateTime(new Date(lastLive.t).toISOString())}
-      </p>
-    )}
+    <ChartLegend items={legendItems} />
     </>
-  );
-}
-
-/** Jam dinding HH:mm:ss untuk label sumbu waktu grafik realtime. */
-const fmtClock = (ms: number) =>
-  new Date(ms).toLocaleTimeString("id-ID", { hour12: false });
-
-/** Label waktu awal, tengah, akhir sumbu realtime. Sampel tunggal membuat
- *  ketiganya sama persis: label dobel dibuang supaya sumbu tidak menulis
- *  jam yang sama tiga kali. Rentang di bawah semenit (dua sampel pertama
- *  bisa berjarak sedetik) cukup satu label waktu sampel terakhir, bukan
- *  tiga label yang hanya beda sedetik. */
-const clockTicks = (tStart: number, tEnd: number): string[] =>
-  tEnd - tStart < 60_000
-    ? [fmtClock(tEnd)]
-    : [fmtClock(tStart), fmtClock((tStart + tEnd) / 2), fmtClock(tEnd)]
-        .filter((t, i, all) => i === 0 || t !== all[i - 1]);
-
-/** Satu sampel Rx realtime dari sampel LIVE gabungan (`/live`, kadens
- *  LIVE_POLL_MS): Rx ONU dan Rx OLT terbaca dalam set walk SNMP yang sama
- *  dengan counter trafik, bukan dari muat ulang detail ONU. */
-export type RxLivePoint = { t: number; rx: number | null; oltRx: number | null };
-
-/** Grafik sinyal realtime di popup LIVE: dua garis dBm dari sampel Rx nyata,
- *  sumbu satuan dBm di kiri dan label waktu di bawah. */
-function RxLiveChart({ points }: { points: RxLivePoint[] }) {
-  const values = points.flatMap((p) => [p.rx, p.oltRx]).filter((v): v is number => v !== null);
-  if (values.length < 2) {
-    return (
-      <p className="py-8 text-center text-muted">
-        Mengambil sampel Rx dari OLT setiap {LIVE_POLL_MS / 1000} detik. Butuh dua sampel sebelum garis bisa digambar.
-      </p>
-    );
-  }
-  const dataMin = Math.min(...values);
-  const dataMax = Math.max(...values);
-  // Domain dBm bulat seperti grafik Rx histori: tick utuh, bukan pecahan.
-  const [min, max] = signalDomain(dataMin - 1, dataMax + 1);
-  const span = max - min;
-  const tStart = points[0].t;
-  const tEnd = points[points.length - 1].t;
-  const x = (i: number) => (tEnd === tStart ? 50 : ((points[i].t - tStart) / (tEnd - tStart)) * 100);
-  const y = (v: number) => 100 - ((v - min) / span) * 100;
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => max - f * span);
-  const segments = (pick: (p: RxLivePoint) => number | null) => {
-    const segs: string[][] = [];
-    let current: string[] = [];
-    points.forEach((p, i) => {
-      const v = pick(p);
-      if (v === null) { if (current.length) segs.push(current); current = []; }
-      else current.push(`${x(i)},${y(v)}`);
-    });
-    if (current.length) segs.push(current);
-    return segs;
-  };
-  return (
-    <div className="flex gap-2">
-      <div className="flex h-32 w-12 shrink-0 flex-col justify-between py-0.5 text-right font-mono-num text-[11px] text-faint">
-        {axisTickLabels(ticks).map((label, i) => <span key={i}>{label}</span>)}
-      </div>
-      <div className="min-w-0 grow rounded-lg bg-surface p-1">
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-32 w-full" role="img"
-             aria-label={`Grafik sinyal realtime, ${nf.format(values.length)} bacaan Rx`}>
-          {ticks.map((t, i) => (
-            <line key={i} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
-                  strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
-          ))}
-          {([["text-fiber", (p: RxLivePoint) => p.rx], ["text-ink", (p: RxLivePoint) => p.oltRx]] as const).map(([cls, pick]) => (
-            <g key={cls}>
-              {segments(pick).map((seg, si) =>
-                seg.length === 1
-                  ? <circle key={si} cx={seg[0].split(",")[0]} cy={seg[0].split(",")[1]} r="1.2" className={cls.replace("text-", "fill-")} vectorEffect="non-scaling-stroke" />
-                  : <polyline key={si} points={seg.join(" ")} fill="none" stroke="currentColor" strokeWidth="1.5"
-                              className={cls} vectorEffect="non-scaling-stroke" />
-              )}
-            </g>
-          ))}
-        </svg>
-        <p className="mt-1.5 flex flex-wrap justify-between gap-x-2 px-1 font-mono-num text-[11px] text-faint">
-          <span>dBm</span>{clockTicks(tStart, tEnd).map((t, i) => <span key={i}>{t}</span>)}
-        </p>
-      </div>
-    </div>
   );
 }
 
@@ -282,7 +229,7 @@ function LiveRow(
 export function OnuDiagnosticsPanel(
   { d, live, onToggleLive, livePaused, onTogglePause, diagView, diagRunView, diagJobId, diagStatus, diagSecs,
     diagMsg, diagQueueMsg, diagRunning, diagText, diagOutput, diagCommand, isManager, onRunDiag,
-    trafficPoints, trafficError, latest, liveMax, rxPoints }:
+    trafficPoints, trafficError, latest, liveMax }:
   {
     d: DetailWithVlans;
     live: boolean; onToggleLive: () => void;
@@ -293,7 +240,6 @@ export function OnuDiagnosticsPanel(
     isManager: boolean; onRunDiag: (view: DiagView) => void;
     trafficPoints: TrafficPoint[]; trafficError: string | null;
     latest: TrafficPoint | null; liveMax: { out: number; in: number } | null;
-    rxPoints: RxLivePoint[];
   },
 ) {
   const [cliOpen, setCliOpen] = useState(false);
@@ -328,29 +274,22 @@ export function OnuDiagnosticsPanel(
     const id = setInterval(() => setLiveSecs((v) => v + 1), 1000);
     return () => clearInterval(id);
   }, [live, livePaused]);
-  const lastRx = rxPoints.at(-1) ?? null;
   const rxTile = (label: string, value: string) => (
     <div className="rounded-xl border border-subtle bg-subtle p-3">
       <p className="text-xs font-medium text-muted">{label}</p>
       <p className="mt-1 font-mono-num text-lg font-bold text-ink">{value}</p>
     </div>
   );
+  const liveExport = useRef<{ png: () => void } | null>(null);
   const exportCsv = () => {
-    // CSV dari titik nyata sesi LIVE: laju trafik per sampel, Rx dari sampel
-    // LIVE terakhir pada atau sebelum waktu titik itu (satu sampel gabungan,
-    // nilai tidak diinterpolasi).
+    // CSV dari titik nyata sesi LIVE: laju trafik per sampel.
     // Pemisah koma dan desimal titik, sama seperti ekspor CSV backend
     // (csv.writer): satu format mesin untuk semua berkas CSV aplikasi.
-    const rows = trafficPoints.map((p) => {
-      const rx = [...rxPoints].reverse().find((r) => r.t <= p.t) ?? null;
-      return [
-        new Date(p.t).toISOString(),
-        p.inMbps.toFixed(3), p.outMbps.toFixed(3),
-        rx?.rx === null || rx?.rx === undefined ? "" : rx.rx.toFixed(2),
-        rx?.oltRx === null || rx?.oltRx === undefined ? "" : rx.oltRx.toFixed(2),
-      ].join(",");
-    });
-    const blob = new Blob([["waktu,download_mbps,upload_mbps,onu_rx_dbm,olt_rx_dbm", ...rows].join("\n")],
+    const rows = trafficPoints.map((p) => [
+      new Date(p.t).toISOString(),
+      p.inMbps.toFixed(3), p.outMbps.toFixed(3),
+    ].join(","));
+    const blob = new Blob([["waktu,download_mbps,upload_mbps", ...rows].join("\n")],
       { type: "text/csv" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -422,7 +361,7 @@ export function OnuDiagnosticsPanel(
           </div>
         </div>
         <p className="mt-2.5 text-xs text-faint">
-          Job baca ke OLT · running-config khusus pengelola dan tercatat · LIVE memeriksa trafik dan Rx tiap {LIVE_POLL_MS / 1000} detik
+          Job baca ke OLT · running-config khusus pengelola dan tercatat · LIVE memeriksa trafik tiap {LIVE_POLL_MS / 1000} detik
         </p>
         {oltDown && (
           <p className="mt-2 text-sm text-muted">
@@ -444,9 +383,9 @@ export function OnuDiagnosticsPanel(
                     running={diagRunning} text={diagText} output={diagOutput} command={diagCommand}
                     queueMsg={diagQueueMsg} msg={diagMsg} onClose={() => setCliOpen(false)} />
         )}
-        {/* Popup pantau realtime HANYA saat LIVE aktif: nilai Rx + trafik nyata,
-            grafik Signal dan Traffic bergerak, jeda/lanjut, ekspor CSV.
-            Menutup popup menghentikan LIVE (polling berhenti). */}
+        {/* Popup pantau realtime HANYA saat LIVE aktif: trafik nyata saja
+            (keputusan pemilik 2026-12-03), grafik bergerak, jeda/lanjut,
+            ekspor CSV. Menutup popup menghentikan LIVE (polling berhenti). */}
         {live && (
           <ModalShell title="LIVE · Pantau realtime" wide onClose={onToggleLive} closeLabel="Tutup">
             <CardHead title="Ringkasan realtime"
@@ -462,34 +401,21 @@ export function OnuDiagnosticsPanel(
                   {livePaused ? <Play size={13} aria-hidden /> : <Pause size={13} aria-hidden />}
                   {livePaused ? "Lanjut" : "Jeda"}
                 </Button>
+                <Button size="sm" variant="secondary" className="min-h-10" onClick={() => liveExport.current?.png()} disabled={trafficPoints.length === 0}>
+                  PNG
+                </Button>
                 <Button size="sm" variant="secondary" className="min-h-10" onClick={exportCsv} disabled={trafficPoints.length === 0}>
                   CSV
                 </Button>
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {rxTile("ONU Rx 1490 nm", lastRx?.rx === null || lastRx?.rx === undefined ? "—" : `${fmt2(lastRx.rx)} dBm`)}
-              {rxTile("OLT Rx 1310 nm", lastRx?.oltRx === null || lastRx?.oltRx === undefined ? "—" : `${fmt2(lastRx.oltRx)} dBm`)}
+            <div className="grid grid-cols-2 gap-3">
               {rxTile("Download", latest ? mbps(latest.inMbps) : "—")}
               {rxTile("Upload", latest ? mbps(latest.outMbps) : "—")}
             </div>
             <div className="mt-4 rounded-xl border border-subtle bg-subtle p-3">
-              <CardHead title="Sinyal realtime" note={`${rxPoints.length} sampel · tiap ${LIVE_POLL_MS / 1000} detik`} />
-              <RxLiveChart points={rxPoints} />
-              <div className="mt-2 flex flex-wrap items-center gap-3 border-t pt-2 font-mono-num text-xs">
-                <span className="flex items-center gap-1.5">
-                  <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-sm bg-fiber" />
-                  ONU Rx
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-sm bg-ink" />
-                  OLT Rx
-                </span>
-              </div>
-            </div>
-            <div className="mt-3 rounded-xl border border-subtle bg-subtle p-3">
               <CardHead title="Trafik realtime" note={`${trafficPoints.length} sampel · tiap ${LIVE_POLL_MS / 1000} detik`} />
-              <LiveChart points={trafficPoints} />
+              <LiveChart points={trafficPoints} exportRef={liveExport} serial={d.serial_number} />
               {/* Urutan legenda dan baris mengikuti tile ringkasan dan
                   legenda grafik histori: download (cobalt) dulu, lalu upload. */}
               <div className="mt-2 flex flex-wrap items-center gap-3 border-t pt-2 font-mono-num text-xs">

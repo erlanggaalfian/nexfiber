@@ -54,11 +54,11 @@ class OnuTrafficPoint(BaseModel):
 
 
 class OnuLiveSample(BaseModel):
-    """Satu sampel popup LIVE (prototipe 2026-12-02): optik + trafik satu ONU
-    dibaca SNMP dalam satu sesi. Laju dihitung backend dari sampel LIVE
-    sebelumnya untuk ONU yang sama; `null` pada sampel pertama, counter
-    reset, atau jeda terlalu panjang. Rx `null` berarti OLT tidak melaporkan
-    bacaan (ONU mati), bukan nol."""
+    """Satu sampel popup LIVE: trafik satu ONU dibaca SNMP (hanya trafik
+    sejak keputusan pemilik 2026-12-03; field Rx dipertahankan untuk
+    kontrak lama dan selalu `null` dari jalur ini). Laju dihitung backend
+    dari sampel LIVE sebelumnya; panggilan pertama tanpa pembanding
+    membaca counter dua kali berjarak 1 detik supaya laju langsung ada."""
 
     serial_number: str
     sampled_at: datetime

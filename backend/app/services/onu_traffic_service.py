@@ -32,7 +32,6 @@ from app.core.security import decrypt_secret
 from app.drivers.transport.snmp import SnmpTransport
 from app.models.user import User
 from app.repositories import onu_repo
-from app.drivers.zte_c320 import OID_OLT_RX_POWER, OID_ONU_RX_POWER, _decode_olt_rx_dbm, _decode_onu_rx_dbm
 from app.schemas.onu_traffic import OnuLiveSample, OnuTrafficSample
 
 # zxAnPonOnuIfCurrPerfTable (NEXFIBER-SNMP-OID.md, ✅ terverifikasi). Nama kolom MIB
@@ -197,11 +196,14 @@ async def _get_olt(db: AsyncSession, olt_id: int):
     return olt
 
 
-# --- LIVE gabungan optik + trafik (popup LIVE prototipe 2026-12-02) ---
-# Satu sesi SNMP membaca empat nilai satu ONU: Rx ONU, Rx OLT, counter
-# download, counter upload. Koalesensi 2 detik per ONU (popup memolling
-# tiap 2 detik); laju dihitung dari sampel LIVE segar sebelumnya di memori proses.
-LIVE_MIN_INTERVAL_S = 2.0
+# --- LIVE trafik (popup LIVE; hanya trafik sejak keputusan pemilik 2026-12-03) ---
+# Satu sesi SNMP membaca dua counter satu ONU: download dan upload.
+# Koalesensi 1 detik per ONU (popup memolling tiap 1 detik); laju dihitung
+# dari sampel LIVE segar sebelumnya di memori proses. Panggilan pertama
+# tanpa sampel pembanding membaca counter dua kali berjarak 1 detik supaya
+# respons pertama sudah membawa laju, bukan menunggu polling berikutnya.
+LIVE_MIN_INTERVAL_S = 1.0
+LIVE_COLD_READ_GAP_S = 1.0
 _live_cache: dict[int, tuple[float, OnuLiveSample]] = {}
 _live_locks: dict[int, asyncio.Lock] = {}
 _live_prev: dict[int, tuple[float, int, int, int, int]] = {}
@@ -226,19 +228,6 @@ def _bps(prev: int, cur: int, bits: int, dt: float) -> int | None:
     return bps
 
 
-async def _walk_optical(snmp: SnmpTransport, base_oid: str, ifindex: int,
-                        onu_index: int, decode) -> float | None:
-    """Baca satu nilai optik per-PON; None bila baris ONU tidak dilaporkan."""
-    prefix = f"{base_oid}.{ifindex}"
-    for oid, value in await snmp.bulkwalk(prefix):
-        if not oid.startswith(prefix + "."):
-            continue
-        suffix = oid[len(prefix) + 1:].split(".")
-        if suffix and suffix[0].isdigit() and int(suffix[0]) == onu_index:
-            return decode(value)
-    return None
-
-
 async def read_live(db: AsyncSession, serial: str, user: User) -> OnuLiveSample:
     onu, slot, port, olt = await _resolve(db, serial, user)
     cached = _fresh(_live_cache, onu.id, LIVE_MIN_INTERVAL_S)
@@ -250,29 +239,43 @@ async def read_live(db: AsyncSession, serial: str, user: User) -> OnuLiveSample:
             return cached
         snmp = SnmpTransport(str(olt.host), decrypt_secret(olt.snmp_community_enc), olt.snmp_port)
         ifindex = encode_perf_ifindex(slot, port)
+
+        async def read_counters():
+            return await asyncio.gather(
+                _walk_octets(snmp, OID_OLT_RX_OCTETS, ifindex, onu.onu_index),
+                _walk_octets(snmp, OID_OLT_TX_OCTETS, ifindex, onu.onu_index),
+            )
+
         now = time.monotonic()
-        rx, olt_rx, (upload, up_bits), (download, down_bits) = await asyncio.gather(
-            _walk_optical(snmp, OID_ONU_RX_POWER, ifindex, onu.onu_index, _decode_onu_rx_dbm),
-            _walk_optical(snmp, OID_OLT_RX_POWER, ifindex, onu.onu_index, _decode_olt_rx_dbm),
-            _walk_octets(snmp, OID_OLT_RX_OCTETS, ifindex, onu.onu_index),
-            _walk_octets(snmp, OID_OLT_TX_OCTETS, ifindex, onu.onu_index),
-        )
+        (upload, up_bits), (download, down_bits) = await read_counters()
 
         download_bps = upload_bps = None
         prev = _live_prev.get(onu.id)
-        if prev is not None:
-            p_now, p_down, p_up, p_down_bits, p_up_bits = prev
-            if p_down_bits == down_bits:
-                download_bps = _bps(p_down, download, down_bits, now - p_now)
-            if p_up_bits == up_bits:
-                upload_bps = _bps(p_up, upload, up_bits, now - p_now)
+        usable = prev is not None and prev[3] == down_bits and prev[4] == up_bits \
+            and 0 < now - prev[0] <= 120
+        if usable:
+            p_now, p_down, p_up, _pdb, _pub = prev
+            download_bps = _bps(p_down, download, down_bits, now - p_now)
+            upload_bps = _bps(p_up, upload, up_bits, now - p_now)
+        else:
+            # Dingin (popup baru dibuka / jeda panjang / counter berganti
+            # lebar): baca ulang sesudah jeda pendek supaya respons pertama
+            # sudah membawa laju terukur, bukan null menunggu polling kedua.
+            await asyncio.sleep(LIVE_COLD_READ_GAP_S)
+            (upload2, up_bits2), (download2, down_bits2) = await read_counters()
+            now2 = time.monotonic()
+            if down_bits2 == down_bits:
+                download_bps = _bps(download, download2, down_bits, now2 - now)
+            if up_bits2 == up_bits:
+                upload_bps = _bps(upload, upload2, up_bits, now2 - now)
+            download, upload, down_bits, up_bits, now = download2, upload2, down_bits2, up_bits2, now2
         _live_prev[onu.id] = (now, download, upload, down_bits, up_bits)
 
         sample = OnuLiveSample(
             serial_number=onu.serial_number,
             sampled_at=datetime.now(UTC),
-            rx_power_dbm=rx,
-            olt_rx_power_dbm=olt_rx,
+            rx_power_dbm=None,
+            olt_rx_power_dbm=None,
             in_octets=str(download),
             out_octets=str(upload),
             in_counter_bits=down_bits,
