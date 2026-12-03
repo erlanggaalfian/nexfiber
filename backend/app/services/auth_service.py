@@ -22,6 +22,16 @@ from app.repositories.activity_log_repo import log_activity
 # memungkinkan pemalsuan token.
 REVOKED_TOKENS_KEY = "auth_revoked_tokens"
 CONSUMED_SSE_TOKENS_KEY = "sse_consumed_tokens"
+# Epoch pencabutan per pengguna (temuan T5): {user_id: epoch_logout}.
+# Logout mencatat epoch ini; token akses/SSE dengan iat sebelum epoch
+# ditolak di deps, gerbang SSE, dan validasi ulang stream. Daftar jti
+# revoked saja tidak cukup karena jti token SSE berbeda dari jti token
+# akses yang di-logout, sehingga stream selamat dari logout.
+REVOKED_BEFORE_KEY = "auth_revoked_before"
+# Entri epoch hanya perlu hidup selama token yang diterbitkan sebelum
+# epoch masih mungkin berlaku: umur token akses (8 jam) plus buffer.
+# 24 jam aman untuk keduanya (token SSE hanya 120 detik).
+_REVOKED_BEFORE_KEEP_S = 24 * 3600
 
 
 def _prune_token_state(value: dict, now_epoch: float) -> dict:
@@ -87,6 +97,47 @@ async def consume_sse_token(db: AsyncSession, jti: str, exp_epoch: float) -> boo
     return True
 
 
+async def record_revocation_epoch(db: AsyncSession, user_id: int,
+                                  epoch: float | None = None) -> None:
+    """Catat epoch logout pengguna: semua token ber-iat sebelum epoch ini
+    berhenti berlaku (akses maupun SSE). Pemanggil yang commit."""
+    now = epoch if epoch is not None else datetime.now(UTC).timestamp()
+    row = await _lock_token_row(db, REVOKED_BEFORE_KEY)
+    value = {uid: ep for uid, ep in dict(row.value if row is not None else {}).items()
+             if isinstance(ep, (int, float)) and ep + _REVOKED_BEFORE_KEEP_S > now}
+    key = str(user_id)
+    value[key] = max(now, value.get(key, 0))
+    if row is None:
+        db.add(Setting(key=REVOKED_BEFORE_KEY, value=value))
+    else:
+        row.value = value
+
+
+async def revocation_epoch(db: AsyncSession, user_id: int) -> float | None:
+    """Epoch logout terakhir pengguna, atau None bila belum pernah logout
+    sejak mekanisme ini ada. Baca-saja, aman di jalur autentikasi."""
+    row = await db.get(Setting, REVOKED_BEFORE_KEY)
+    if not isinstance(row, Setting):
+        return None
+    epoch = (row.value or {}).get(str(user_id))
+    return float(epoch) if isinstance(epoch, (int, float)) else None
+
+
+def token_revoked_by_epoch(payload: dict, epoch: float | None) -> bool:
+    """True bila token diterbitkan sebelum epoch logout pengguna.
+
+    Token tanpa iat (diterbitkan sebelum klaim iat ada) tidak bisa
+    membuktikan dirinya terbit sesudah logout, jadi bila epoch ada token
+    semacam itu ikut ditolak; tanpa epoch (belum pernah logout) token
+    lama tetap diterima sampai kedaluwarsa."""
+    if epoch is None:
+        return False
+    iat = payload.get("iat")
+    if not isinstance(iat, (int, float)):
+        return True
+    return float(iat) < epoch
+
+
 async def is_token_jti_recorded(db: AsyncSession, key: str, jti: str) -> bool:
     """Cek baca-saja (tanpa tulis/prune): dipakai di jalur autentikasi tiap
     request, jadi tidak boleh menambah write di sana."""
@@ -146,6 +197,14 @@ def _recent_fails(key: tuple[str, str]) -> list[float]:
     _prune_fails()
     return _fails.get(key, [])
 
+
+def _record_fail(key: tuple[str, str]) -> None:
+    """Catat satu percobaan gagal ke lockout (IP, username). Dipakai login
+    dan ganti password supaya kedua jalur berbagi penghitung yang sama."""
+    if key not in _fails and len(_fails) >= _MAX_FAIL_KEYS:
+        return  # Dict penuh: lupakan percobaan baru, jangan usir lockout aktif.
+    _fails.setdefault(key, []).append(time.monotonic())
+
 async def _log_login(db: AsyncSession, *, username: str, user: User | None,
                      success: bool, ip: str | None) -> None:
     """Login (berhasil/gagal) dicatat tanpa password. Commit dilakukan pemanggil
@@ -171,18 +230,12 @@ async def login(db: AsyncSession, username: str, password: str, ip: str) -> str:
         # terhadap hash dummy, supaya "user tidak ada / nonaktif" tidak lebih
         # cepat dari "password salah". Pesan gagalnya pun sama persis.
         verify_password(password, _DUMMY_HASH)
-        if key not in _fails and len(_fails) >= _MAX_FAIL_KEYS:
-            pass  # Dict penuh: lupakan percobaan baru, jangan usir lockout aktif.
-        else:
-            _fails.setdefault(key, []).append(time.monotonic())
+        _record_fail(key)
         await _log_login(db, username=username, user=user, success=False, ip=ip)
         await db.commit()
         raise UnauthorizedError("Username atau password salah")
     if not verify_password(password, user.password_hash):
-        if key not in _fails and len(_fails) >= _MAX_FAIL_KEYS:
-            pass  # Dict penuh: lupakan percobaan baru, jangan usir lockout aktif.
-        else:
-            _fails.setdefault(key, []).append(time.monotonic())
+        _record_fail(key)
         await _log_login(db, username=username, user=user, success=False, ip=ip)
         await db.commit()
         raise UnauthorizedError("Username atau password salah")
@@ -193,23 +246,39 @@ async def login(db: AsyncSession, username: str, password: str, ip: str) -> str:
     return create_access_token(user.id, user.role, user.password_hash)
 
 async def change_password(db: AsyncSession, user: User, old_password: str,
-                          new_password: str) -> None:
+                          new_password: str, ip: str = "-") -> None:
     """Ganti password mandiri: password lama wajib benar, lalu flag
     must_change_password dibersihkan. Mengubah password_hash otomatis mencabut
-    semua token lama lewat klaim "ph" di deps (lihat security.py)."""
+    semua token lama lewat klaim "ph" di deps (lihat security.py).
+
+    Password baru yang sama dengan password lama ditolak 422 dan flag
+    must_change_password tetap menyala (temuan T6): tanpa penolakan ini,
+    password sementara hasil reset admin bisa "diganti" dengan dirinya
+    sendiri dan berlaku selamanya. Password lama yang salah dicatat ke
+    lockout (IP, username) yang sama dengan login, dan lockout yang sudah
+    penuh menolak percobaan berikutnya dengan 429."""
+    key = (ip, user.username)
+    if len(_recent_fails(key)) >= MAX_FAILS:
+        raise TooManyAttempts("Terlalu banyak percobaan gagal. Coba lagi dalam 15 menit")
     if not verify_password(old_password, user.password_hash):
+        _record_fail(key)
         raise ValidationAppError("Password lama salah")
+    if verify_password(new_password, user.password_hash):
+        raise ValidationAppError("Password baru tidak boleh sama dengan password lama")
+    _fails.pop(key, None)
     user.password_hash = hash_password(new_password)
     user.must_change_password = False
     await log_activity(db, action="user.change_password", entity_type="user",
-                       entity_id=str(user.id), success=True, user_id=user.id)
+                       entity_id=str(user.id), success=True, user_id=user.id,
+                       ip_address=ip if ip != "-" else None)
     await db.commit()
 
 async def needs_setup(db: AsyncSession) -> bool:
-    # Hanya user yang masih aktif (belum soft-delete) yang dihitung: kalau semua
-    # user hanya tersisa sebagai baris soft-delete, /setup harus terbuka lagi.
-    return not await db.scalar(
-        select(func.count(User.id)).where(User.deleted_at.is_(None)))
+    # Semua baris pengguna dihitung, termasuk yang ter-soft-delete
+    # (temuan T9): /setup menjawab 404 sesudah pengguna pertama pernah
+    # ada, sesuai DECISIONS.md. Pemulihan akses bila semua pengguna
+    # terhapus dilakukan lewat prosedur DB, bukan endpoint publik ini.
+    return not await db.scalar(select(func.count(User.id)))
 
 async def setup(db: AsyncSession, username: str, full_name: str, password: str) -> str:
     """First Superadmin (PRD 3.4.1). Advisory lock so two racing requests can't both win."""

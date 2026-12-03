@@ -62,7 +62,12 @@ async def logout(db: AsyncSession = Depends(get_db),
     jti, exp = payload.get("jti"), payload.get("exp")
     if isinstance(jti, str) and isinstance(exp, (int, float)):
         await auth_service.record_token_jti(db, auth_service.REVOKED_TOKENS_KEY, jti, exp)
-        await db.commit()
+    # Epoch pencabutan (T5): logout mematikan SEMUA token yang diterbitkan
+    # sebelumnya untuk pengguna ini, termasuk token SSE yang jti-nya
+    # berbeda dan stream yang sedang berjalan (validasi ulang stream
+    # memeriksa epoch ini). Dicatat walau token ini tidak membawa jti.
+    await auth_service.record_revocation_epoch(db, user.id)
+    await db.commit()
 
 
 @router.get("/me", response_model=MeResponse)
@@ -70,7 +75,7 @@ async def me(user: User = Depends(get_current_user)) -> User:
     return user
 
 @router.post("/change-password", status_code=204)
-async def change_password(body: ChangePasswordRequest,
+async def change_password(body: ChangePasswordRequest, request: Request,
                           db: AsyncSession = Depends(get_db),
                           user: User = Depends(get_current_user)) -> None:
     """Ganti password mandiri untuk user yang sedang login (semua role).
@@ -81,4 +86,5 @@ async def change_password(body: ChangePasswordRequest,
     membutuhkan manager. Password lama wajib benar; token lama otomatis
     tercabut karena password_hash berubah (klaim "ph" di deps).
     """
-    await auth_service.change_password(db, user, body.old_password, body.new_password)
+    ip = request.client.host if request.client else "-"
+    await auth_service.change_password(db, user, body.old_password, body.new_password, ip=ip)

@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -105,6 +105,77 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Batas ukuran body request (temuan S7): tidak ada endpoint upload berkas,
+# body sah terbesar adalah bulk authorize 200 serial dan map ports VLAN,
+# keduanya jauh di bawah 2 MB. Tanpa batas ini, body JSON ratusan megabyte
+# ke endpoint publik seperti login dibaca utuh ke memori sebelum validasi
+# skema sempat menolaknya.
+MAX_BODY_BYTES = 2 * 1024 * 1024
+
+
+class BodySizeLimitMiddleware:
+    """ASGI murni: tolak body di atas MAX_BODY_BYTES dengan 413.
+
+    Content-Length di atas batas ditolak sebelum body dibaca. Body tanpa
+    Content-Length (chunked) dibuffer sampai batas; melewati batas berarti
+    413 tanpa meneruskan apa pun ke aplikasi. Buffering aman di sini
+    karena tidak ada endpoint yang menerima body streaming/upload.
+    Respons streaming (SSE) tidak terpengaruh: yang dibuffer hanya body
+    request, bukan respons."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = dict(scope.get("headers") or [])
+        raw_length = headers.get(b"content-length")
+        if raw_length is not None:
+            try:
+                if int(raw_length) > MAX_BODY_BYTES:
+                    await self._too_large(send)
+                    return
+            except ValueError:
+                pass  # Content-Length rusak: biar jalur buffering yang menjaga.
+        buffered: list[dict] = []
+        total = 0
+        while True:
+            message = await receive()
+            if message.get("type") == "http.request":
+                total += len(message.get("body", b""))
+                if total > MAX_BODY_BYTES:
+                    await self._too_large(send)
+                    return
+                buffered.append(message)
+                if not message.get("more_body", False):
+                    break
+            elif message.get("type") == "http.disconnect":
+                buffered.append(message)
+                break
+            else:
+                buffered.append(message)
+                break
+
+        async def replay():
+            if buffered:
+                return buffered.pop(0)
+            return await receive()
+
+        await self.app(scope, replay, send)
+
+    @staticmethod
+    async def _too_large(send) -> None:
+        body = b'{"detail":"Body permintaan terlalu besar"}'
+        await send({"type": "http.response.start", "status": 413,
+                    "headers": [(b"content-type", b"application/json"),
+                                (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
+
+
+app.add_middleware(BodySizeLimitMiddleware)
+
 
 @app.exception_handler(RequestValidationError)
 async def request_validation_handler(request: Request,
@@ -193,6 +264,26 @@ async def integrity_error_handler(request: Request, exc: IntegrityError) -> JSON
     return JSONResponse(status_code=500, content={"detail": "Kesalahan internal server"})
 
 
+@app.exception_handler(DataError)
+async def data_error_handler(request: Request, exc: DataError) -> JSONResponse:
+    # Jaring pengaman temuan T7: nilai di luar rentang kolom (SQLSTATE
+    # 22003 numeric_value_out_of_range, mis. id di atas bigint yang lolos
+    # batas skema) adalah kesalahan klien 422, bukan 500. Batas le pada
+    # parameter id tetap jalur utama; handler ini menutup celah yang
+    # tersisa. DataError lain (mis. string terlalu panjang 22001) juga
+    # berasal dari nilai klien, jadi sama-sama 422; sisanya dicatat 500.
+    orig = getattr(exc, "orig", None)
+    code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    if code in ("22003", "22001"):
+        logger.warning("DataError nilai klien %s %s sqlstate=%s",
+                       request.method, request.url.path, code)
+        return JSONResponse(status_code=422,
+                            content={"detail": "Nilai di luar rentang yang sah"})
+    logger.exception("DataError tak terduga pada %s %s sqlstate=%s",
+                     request.method, request.url.path, code)
+    return JSONResponse(status_code=500, content={"detail": "Kesalahan internal server"})
+
+
 @app.get("/healthz")
 async def healthz() -> dict:
     return {"status": "ok"}
@@ -246,8 +337,16 @@ if FRONTEND_DIST.is_dir():
 
     @app.get("/{full_path:path}")
     async def spa(full_path: str) -> FileResponse:
-        candidate = FRONTEND_DIST / full_path
-        if full_path and candidate.is_file():
+        # Path traversal (temuan kritis K1): full_path bisa memuat segmen
+        # ".." (termasuk varian ter-encode yang sudah didecode Starlette)
+        # dan symlink di dalam dist bisa menunjuk keluar. Kandidat wajib
+        # di-resolve dan hasil resolve-nya wajib berada di dalam dist;
+        # selain itu sajikan index.html seperti rute SPA biasa. Tanpa
+        # penjaga ini berkas arbitrer (config.ini, .env, kode sumber)
+        # terbaca tanpa autentikasi.
+        candidate = (FRONTEND_DIST / full_path).resolve()
+        if full_path and candidate.is_file() \
+                and candidate.is_relative_to(FRONTEND_DIST.resolve()):
             return FileResponse(candidate)
         # no-cache = browser WAJIB revalidasi tiap muat (ETag 304 kalau sama).
         # Tanpa ini browser menyimpan index.html secara heuristik dan tab SPA

@@ -1,6 +1,6 @@
 ﻿from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +12,7 @@ from app.core.security import SSE_TOKEN_SECONDS, create_sse_token, decode_sse_to
 from app.models.user import User
 from app.schemas.job import JobOut
 from app.services import auth_service, job_service
+from app.schemas.base import IdInt, PathId
 
 router = APIRouter(tags=["jobs"])
 
@@ -21,22 +22,31 @@ class SseTokenResponse(BaseModel):
     expires_in: int
 
 @router.get("/api/jobs", response_model=list[JobOut])
-async def list_jobs(status: Literal["pending", "running", "success", "failed", "cancelled"] | None = None,
-                    olt_id: int | None = None,
-                    onu_id: int | None = None, limit: int = Query(50, ge=1, le=200),
+async def list_jobs(response: Response,
+                    status: Literal["pending", "running", "success", "failed", "cancelled"] | None = None,
+                    olt_id: IdInt | None = None,
+                    onu_id: IdInt | None = None, limit: int = Query(50, ge=1, le=200),
+                    offset: int = Query(0, ge=0),
                     db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    jobs = await job_service.list_jobs(db, scope_olt_ids(user), status=status, olt_id=olt_id,
-                                       onu_id=onu_id, limit=limit)
+    # Bentuk respons tetap daftar polos (kontrak klien saat ini); total
+    # dikirim lewat header X-Total-Count dan offset membuka halaman
+    # berikutnya, supaya job lebih tua dari 200 terbaru tetap terjangkau.
+    scope = scope_olt_ids(user)
+    jobs = await job_service.list_jobs(db, scope, status=status, olt_id=olt_id,
+                                       onu_id=onu_id, limit=limit, offset=offset)
+    total = await job_service.count_jobs(db, scope, status=status,
+                                         olt_id=olt_id, onu_id=onu_id)
+    response.headers["X-Total-Count"] = str(total)
     return [job_service.redact_job(job, user) for job in jobs]
 
 @router.get("/api/jobs/{job_id}", response_model=JobOut)
-async def get_job(job_id: int, db: AsyncSession = Depends(get_db),
+async def get_job(job_id: PathId, db: AsyncSession = Depends(get_db),
                   user: User = Depends(get_current_user)):
     job = await job_service.get_job(db, job_id, scope_olt_ids(user), viewer=user)
     return job_service.redact_job(job, user)
 
 @router.post("/api/jobs/{job_id}/cancel", response_model=JobOut)
-async def cancel_job(job_id: int, db: AsyncSession = Depends(get_db),
+async def cancel_job(job_id: PathId, db: AsyncSession = Depends(get_db),
                      user: User = Depends(get_current_user)):
     job = await job_service.cancel_job(db, job_id, scope_olt_ids(user), viewer=user)
     return job_service.redact_job(job, user)
@@ -84,6 +94,14 @@ async def stream_jobs(token: str = Query(""),
     if ph is not None and ph != password_token_claim(user.password_hash):
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "Token sudah tidak berlaku (password diubah)")
+    # Epoch pencabutan logout (T5): token SSE yang diterbitkan sebelum
+    # logout tidak boleh membuka stream baru sesudahnya, walau umurnya
+    # 120 detik belum habis. Dicek sebelum consume supaya penolakan ini
+    # tidak ikut membakar jti-nya.
+    epoch = await auth_service.revocation_epoch(db, user.id)
+    if auth_service.token_revoked_by_epoch(payload, epoch):
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, "Token sudah tidak berlaku (logout)")
     jti, exp = payload.get("jti"), payload.get("exp")
     if not isinstance(jti, str) or not isinstance(exp, (int, float)):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token SSE tidak valid")

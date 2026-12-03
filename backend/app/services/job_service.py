@@ -168,6 +168,23 @@ async def get_job(db: AsyncSession, job_id: int, scope: Scope,
 JOB_STATUSES = ("pending", "running", "success", "failed", "cancelled")
 
 
+def _jobs_stmt(scope: Scope, *, status: str | None, olt_id: int | None,
+               onu_id: int | None):
+    """Filter daftar job, dipakai bersama baris dan hitungan total (DRY)
+    supaya total selalu memakai filter yang sama dengan barisnya."""
+    if status is not None and status not in JOB_STATUSES:
+        raise ValidationAppError(
+            f"Status job tidak dikenal: {status}. Pilihan: {', '.join(JOB_STATUSES)}")
+    stmt = scoped(select(Job), Job.olt_id, scope)
+    if status:
+        stmt = stmt.where(Job.status == status)
+    if olt_id:
+        stmt = stmt.where(Job.olt_id == olt_id)
+    if onu_id:
+        stmt = stmt.where(Job.onu_id == onu_id)
+    return stmt
+
+
 async def list_jobs(
     db: AsyncSession,
     scope: Scope,
@@ -176,21 +193,23 @@ async def list_jobs(
     olt_id: int | None = None,
     onu_id: int | None = None,
     limit: int = 50,
+    offset: int = 0,
 ) -> list[Job]:
     # Status tak dikenal sebelumnya lolos sebagai filter kesetaraan dan
     # menjawab daftar kosong: salah ketik terbaca "tidak ada job". Tolak
     # dengan 422 seperti filter status ONU yang sudah Literal.
-    if status is not None and status not in JOB_STATUSES:
-        raise ValidationAppError(
-            f"Status job tidak dikenal: {status}. Pilihan: {', '.join(JOB_STATUSES)}")
-    stmt = scoped(select(Job).order_by(Job.id.desc()).limit(limit), Job.olt_id, scope)
-    if status:
-        stmt = stmt.where(Job.status == status)
-    if olt_id:
-        stmt = stmt.where(Job.olt_id == olt_id)
-    if onu_id:
-        stmt = stmt.where(Job.onu_id == onu_id)
+    stmt = _jobs_stmt(scope, status=status, olt_id=olt_id, onu_id=onu_id) \
+        .order_by(Job.id.desc()).limit(limit).offset(offset)
     return list((await db.execute(stmt)).scalars().all())
+
+
+async def count_jobs(db: AsyncSession, scope: Scope, *, status: str | None = None,
+                     olt_id: int | None = None, onu_id: int | None = None) -> int:
+    from sqlalchemy import func
+
+    stmt = _jobs_stmt(scope, status=status, olt_id=olt_id, onu_id=onu_id) \
+        .with_only_columns(func.count(Job.id)).order_by(None)
+    return int(await db.scalar(stmt) or 0)
 
 async def cancel_job(db: AsyncSession, job_id: int, scope: Scope,
                      viewer: User | None = None) -> Job:
@@ -311,8 +330,9 @@ async def _revalidate_stream_token(token: str) -> tuple[User | None, Scope]:
     koneksi dibuka, dan exp hanya gerbang pembuka koneksi (jobs.py) — kalau
     keduanya diperiksa di sini, stream yang sedang berjalan akan berhenti
     sendiri (exp: tiap 120 detik; terpakai: seketika). Yang menghentikan
-    stream dari sini hanyalah user nonaktif/dihapus atau password diubah
-    (klaim ph tidak cocok). Token akses biasa ditolak di sini
+    stream dari sini adalah user nonaktif/dihapus, password diubah
+    (klaim ph tidak cocok), atau logout sesudah token diterbitkan (epoch
+    pencabutan T5). Token akses biasa ditolak di sini
     (decode_sse_token memeriksa typ).
     """
     try:
@@ -322,10 +342,17 @@ async def _revalidate_stream_token(token: str) -> tuple[User | None, Scope]:
         return None, None
     async with SessionLocal() as db:
         user = await db.get(User, user_id)
-    if user is None or not user.is_active or user.deleted_at is not None:
-        return None, None
+        if user is None or not user.is_active or user.deleted_at is not None:
+            return None, None
+        # Epoch pencabutan logout (T5): stream yang sedang berjalan
+        # berhenti pada validasi ulang berikutnya sesudah logout,
+        # bukan hidup tanpa batas waktu.
+        from app.services import auth_service
+        epoch = await auth_service.revocation_epoch(db, user.id)
     ph = payload.get("ph")
     if ph is not None and ph != password_token_claim(user.password_hash):
+        return None, None
+    if auth_service.token_revoked_by_epoch(payload, epoch):
         return None, None
     return user, scope_olt_ids(user)
 

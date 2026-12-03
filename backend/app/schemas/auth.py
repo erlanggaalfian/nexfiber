@@ -1,12 +1,20 @@
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.base import RequestModel
+
+
+def _lower_username(value):
+    """Username tidak peka huruf besar/kecil: dinormalisasi lowercase
+    saat login dan setup, sama seperti saat user dibuat."""
+    return value.strip().lower() if isinstance(value, str) else value
 
 
 class LoginRequest(RequestModel):
     # Batas panjang supaya string raksasa tidak sampai ke argon2/DB:
     # username di DB String(64), password login dibatasi 128 seperti skema lain.
     username: str = Field(max_length=64)
+
+    _v_username = field_validator("username")(_lower_username)
     password: str = Field(max_length=128)
 
 class SetupRequest(RequestModel):
@@ -14,6 +22,8 @@ class SetupRequest(RequestModel):
     full_name: str = Field(min_length=1, max_length=255)
     password: str = Field(min_length=12, max_length=128)
     password_confirm: str
+
+    _v_username = field_validator("username")(_lower_username)
 
     @model_validator(mode="after")
     def _same_password(self) -> "SetupRequest":

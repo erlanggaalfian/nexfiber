@@ -16,9 +16,28 @@ mentah, dan "" tetap menjadi None lewat `clean_optional_text` untuk
 field opsional seperti sebelumnya.
 """
 
-from typing import ClassVar
+from typing import Annotated, ClassVar
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+# Batas id bigint Postgres (temuan T7): id di atas nilai ini meledak
+# DataError 22003 saat dibandingkan ke kolom bigint dan dulu menjawab
+# 500. Semua parameter id (path, query, body) dibatasi ke rentang ini
+# supaya jawabannya 422/404 yang jujur.
+BIGINT_MAX = 9223372036854775807
+
+# Id positif dalam rentang bigint, untuk field body/query. Field opsional
+# ditulis `IdInt | None = None`; batasnya tetap berlaku untuk nilai yang
+# dikirim.
+IdInt = Annotated[int, Field(ge=1, le=BIGINT_MAX)]
+
+# Id pada path/query wajib router: batas yang sama, tanpa default.
+PathId = Annotated[int, Field(ge=1, le=BIGINT_MAX)]
+
+# Slot/port PON dibandingkan ke kolom Integer (int4), bukan bigint:
+# batasnya rentang int4 supaya nilai raksasa menjawab 422, bukan galat
+# encoding parameter di driver database.
+SlotPort = Annotated[int, Field(ge=0, le=2147483647)]
 
 
 class RequestModel(BaseModel):

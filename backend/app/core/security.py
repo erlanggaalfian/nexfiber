@@ -47,11 +47,18 @@ def password_token_claim(password_hash: str) -> str:
 
 
 def create_access_token(user_id: int, role: str, password_hash: str | None = None) -> str:
-    expires = datetime.now(UTC) + timedelta(minutes=settings.jwt_access_token_minutes)
+    now = datetime.now(UTC)
+    expires = now + timedelta(minutes=settings.jwt_access_token_minutes)
     # "jti" = id unik per token, dipakai logout (daftar revokasi) — token lama
     # tanpa jti tetap diterima sampai kedaluwarsa, tapi tidak bisa dicabut
     # satu-per-satu (hanya lewat ganti password, klaim "ph").
+    # "typ": "access" membedakan token ini dari token SSE ("sse"): jalur akses
+    # menolak typ lain supaya token SSE yang bocor ke access log tidak bisa
+    # dipakai sebagai token akses penuh (temuan T1 audit 2026-12-03 18:20).
+    # "iat" float (presisi sub-detik) dipakai epoch pencabutan logout (T5):
+    # token yang diterbitkan sebelum logout ditolak meski jti-nya berbeda.
     payload: dict[str, object] = {"sub": str(user_id), "role": role, "exp": expires,
+                                  "typ": "access", "iat": now.timestamp(),
                                   "jti": uuid.uuid4().hex}
     if password_hash is not None:
         payload["ph"] = password_token_claim(password_hash)
@@ -59,7 +66,15 @@ def create_access_token(user_id: int, role: str, password_hash: str | None = Non
 
 
 def decode_access_token(token: str) -> dict:
-    return jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
+    payload = jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
+    # Token lama (diterbitkan sebelum klaim typ ada) tidak membawa typ dan
+    # tetap diterima sampai kedaluwarsa, pola kompatibilitas yang sama dengan
+    # klaim ph/jti. Typ yang ADA wajib "access": token SSE (typ "sse") atau
+    # typ asing mana pun ditolak di jalur akses.
+    typ = payload.get("typ")
+    if typ is not None and typ != "access":
+        raise ValueError("Bukan token akses")
+    return payload
 
 
 def create_sse_token(user_id: int, role: str, password_hash: str | None = None) -> str:
@@ -73,9 +88,14 @@ def create_sse_token(user_id: int, role: str, password_hash: str | None = None) 
     dengan token yang sama ditolak. Bukan token akses: decode_access_token
     biasa tidak memeriksa "typ", jadi stream WAJIB memakai decode_sse_token.
     """
-    expires = datetime.now(UTC) + timedelta(seconds=SSE_TOKEN_SECONDS)
+    now = datetime.now(UTC)
+    expires = now + timedelta(seconds=SSE_TOKEN_SECONDS)
+    # "iat" float: epoch pencabutan logout (T5) menolak token SSE yang
+    # diterbitkan sebelum logout, di gerbang pembuka maupun validasi ulang
+    # stream yang sedang berjalan.
     payload: dict[str, object] = {"sub": str(user_id), "role": role, "exp": expires,
-                                  "typ": "sse", "jti": uuid.uuid4().hex}
+                                  "typ": "sse", "iat": now.timestamp(),
+                                  "jti": uuid.uuid4().hex}
     if password_hash is not None:
         payload["ph"] = password_token_claim(password_hash)
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
