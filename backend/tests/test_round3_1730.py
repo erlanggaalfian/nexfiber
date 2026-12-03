@@ -134,6 +134,10 @@ async def _cleanup(tag: str):
             select(Olt.id).where(Olt.name.like(f"%{tag}%")))).scalars().all()
         onu_ids = (await db.execute(
             select(Onu.id).where(Onu.olt_id.in_(olt_ids or [0])))).scalars().all()
+        from app.models.activity_log import ActivityLog
+
+        await db.execute(delete(ActivityLog).where(
+            ActivityLog.olt_id.in_(olt_ids or [0])))
         await db.execute(delete(OnuTrafficHistory).where(
             OnuTrafficHistory.onu_id.in_(onu_ids or [0])))
         await db.execute(delete(Job).where(Job.olt_id.in_(olt_ids or [0])))
@@ -179,7 +183,7 @@ async def test_worker_membatalkan_job_pembuat_nonaktif():
         owner, olt, _pon = await _seed_olt(tag)
         async with SessionLocal() as db:
             creator = User(username=f"r3c_{tag}", full_name=tag,
-                           password_hash="x", role="admin",
+                           password_hash="x", role="user",
                            admin_id=owner.id, is_active=False)
             db.add(creator)
             await db.flush()
