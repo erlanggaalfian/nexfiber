@@ -61,7 +61,7 @@ class Job(TimestampMixin, Base):
         Index("ix_jobs_onu_created", "onu_id", "created_at"),
         Index("ix_jobs_olt_created", "olt_id", "created_at"),
         # Stream SSE membaca perubahan per (updated_at, id) tiap detik
-        # per klien (job_service._changed_since, paginasi keyset).
+        # per klien (job_service._changed_keys, paginasi keyset).
         # Tanpa indeks ini tiap tick memindai seluruh jobs (retensi
         # 180 hari; terukur produksi 2026-12-03: Parallel Seq Scan +
         # Sort atas 117 ribu baris).

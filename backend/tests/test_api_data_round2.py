@@ -74,20 +74,11 @@ async def test_cancel_loses_race_to_worker_claim(monkeypatch) -> None:
 # --- 3. stream melewati satu batch ------------------------------------------
 
 async def test_changed_since_pages_past_one_batch(monkeypatch) -> None:
+    # Seam berubah 1940: fase 1 stream kini _changed_keys (id, updated_at
+    # saja, index-only); paginasi keyset melewati satu batch tetap wajib.
     base = datetime(2026, 12, 3, tzinfo=UTC)
     total = job_service._STREAM_BATCH + 7
-    jobs = [SimpleNamespace(id=i, updated_at=base + timedelta(seconds=i))
-            for i in range(total)]
-
-    class _Result:
-        def __init__(self, rows):
-            self._rows = rows
-
-        def scalars(self):
-            return self
-
-        def all(self):
-            return self._rows
+    keys = [(i, base + timedelta(seconds=i)) for i in range(total)]
 
     calls = {"n": 0}
 
@@ -95,8 +86,8 @@ async def test_changed_since_pages_past_one_batch(monkeypatch) -> None:
         async def execute(self, stmt):
             calls["n"] += 1
             if calls["n"] == 1:
-                return _Result(jobs[: job_service._STREAM_BATCH])
-            return _Result(jobs[job_service._STREAM_BATCH:])
+                return iter(keys[: job_service._STREAM_BATCH])
+            return iter(keys[job_service._STREAM_BATCH:])
 
     class _Session:
         async def __aenter__(self):
@@ -106,8 +97,8 @@ async def test_changed_since_pages_past_one_batch(monkeypatch) -> None:
             return False
 
     monkeypatch.setattr(job_service, "SessionLocal", lambda: _Session())
-    out = await job_service._changed_since(base, None)
-    assert [j.id for j in out] == list(range(total))
+    out = await job_service._changed_keys(base, None)
+    assert [job_id for job_id, _ in out] == list(range(total))
     assert calls["n"] == 2
 
 

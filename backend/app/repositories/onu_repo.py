@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import Float, Select, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, load_only
 
 from app.core.exceptions import ValidationAppError
 from app.core.like import like_contains
@@ -34,10 +34,26 @@ SORT_COLUMNS = {
     "last_seen": Onu.last_seen_at,
 }
 
-def _onu_rows() -> Select:
+# Kolom Onu yang benar-benar dibaca baris daftar (schemas OnuRow) plus
+# description untuk fallback nama zona/splitter di onu_service._row.
+# Jalur daftar memuat hanya kolom ini: bentuk lama menarik seluruh
+# entitas Onu per baris, termasuk bytes kredensial terenkripsi dan
+# JSONB port_configs/service_vlan_ids, pada tiap halaman Configured dan
+# pada ekspor CSV sampai 50.000 baris, padahal tidak satu pun dibaca
+# baris daftar. Filter/sortir tetap bekerja: load_only hanya membatasi
+# kolom yang dipilih entitas, klausa WHERE/ORDER BY memakai kolom tabel.
+_LIST_ONU_COLUMNS = (
+    Onu.id, Onu.serial_number, Onu.name, Onu.customer_name, Onu.customer_id,
+    Onu.olt_id, Onu.onu_index, Onu.onu_type, Onu.status, Onu.config_state,
+    Onu.admin_state, Onu.rx_power_dbm, Onu.olt_rx_power_dbm, Onu.last_seen_at,
+    Onu.last_down_at, Onu.last_down_reason, Onu.description,
+)
+
+
+def _onu_rows(list_only: bool = False) -> Select:
     DownProfile = aliased(SpeedProfile)
     UpProfile = aliased(SpeedProfile)
-    return (
+    stmt = (
         select(Onu, Olt.name, PonPort.slot, PonPort.port, DownProfile.name, UpProfile.name,
                Vlan.vlan_id, Zone.name, Splitter.name, OnuPreset.name, User.username,
                DownProfile.speed_kbps, UpProfile.speed_kbps)
@@ -52,6 +68,9 @@ def _onu_rows() -> Select:
         .outerjoin(User, User.id == Onu.registered_by)
         .where(Onu.deleted_at.is_(None))
     )
+    if list_only:
+        stmt = stmt.options(load_only(*_LIST_ONU_COLUMNS))
+    return stmt
 
 def _multi_id_condition(column, values, single):
     """Kondisi filter ID multi-nilai, termasuk pilihan "none" (belum terisi).
@@ -74,18 +93,20 @@ def _multi_id_condition(column, values, single):
     return None
 
 
-def _olt_warn_expr():
+def _olt_warn_expr(olt_alias):
     """Ambang peringatan Rx per OLT dari settings JSONB, defensif: nilai
     yang bukan angka sah (settings rusak/edit manual) jatuh ke default
-    global, bukan meledak cast di SQL."""
-    raw = Olt.settings["signal_warn_dbm"].astext
-    warn = case(
+    global, bukan meledak cast di SQL. Dibaca dari alias Olt hasil JOIN
+    PK, bukan subquery skalar berkorelasi: bentuk lama dieksekusi
+    Postgres sebagai SubPlan per baris ONU pada tiap filter rx_warn
+    (daftar dan hitungan totalnya), join PK memberi nilai yang sama
+    tanpa eksekusi berulang. Kunci settings yang hilang memberi raw
+    NULL, kondisi regex-nya NULL sehingga CASE jatuh ke else default,
+    sama seperti coalesce bentuk lama."""
+    raw = olt_alias.settings["signal_warn_dbm"].astext
+    return case(
         (raw.op("~")(r"^-?[0-9]+(\.[0-9]+)?$"), cast(raw, Float)),
         else_=SIGNAL_WARN_DEFAULT_DBM)
-    return func.coalesce(
-        select(warn).select_from(Olt).where(Olt.id == Onu.olt_id)
-        .correlate_except(Olt).scalar_subquery(),
-        SIGNAL_WARN_DEFAULT_DBM)
 
 
 def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
@@ -148,9 +169,11 @@ def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
         # (-40 <= dBm < 0) yang dihitung; bucket warna tetap konstanta
         # global core.signal. Parameter rx_warn_dbm lama diterima demi
         # kompatibilitas pemanggil lama dan tidak lagi dipakai.
-        stmt = stmt.where(Onu.rx_power_dbm >= RX_MIN_DBM,
-                          Onu.rx_power_dbm < 0,
-                          Onu.rx_power_dbm < _olt_warn_expr())
+        warn_olt = aliased(Olt)
+        stmt = (stmt.join(warn_olt, warn_olt.id == Onu.olt_id)
+                .where(Onu.rx_power_dbm >= RX_MIN_DBM,
+                       Onu.rx_power_dbm < 0,
+                       Onu.rx_power_dbm < _olt_warn_expr(warn_olt)))
     elif state == "not_configured":
         stmt = stmt.where(Onu.config_state != "success")
     return stmt
@@ -176,7 +199,7 @@ async def search(db: AsyncSession, scope: Scope, *, q, olt_id, pon_port_id, stat
     ), Onu.olt_id, scope))
     column = SORT_COLUMNS[sort.lstrip("-")]
     order = column.desc().nulls_last() if sort.startswith("-") else column.asc().nulls_last()
-    stmt = (scoped(_apply_filters(_onu_rows(), **filters), Onu.olt_id, scope)
+    stmt = (scoped(_apply_filters(_onu_rows(list_only=True), **filters), Onu.olt_id, scope)
             .order_by(order, Onu.id))
     if size is not None:
         stmt = stmt.offset((page - 1) * size).limit(size)

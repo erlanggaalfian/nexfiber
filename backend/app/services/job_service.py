@@ -278,30 +278,54 @@ STREAM_OVERLAP = timedelta(minutes=15)
 _STREAM_BATCH = 500
 
 
-async def _changed_since(since: datetime, scope: Scope) -> list[Job]:
+async def _changed_keys(since: datetime, scope: Scope) -> list[tuple[int, datetime]]:
     # Fresh short session per tick: a stream must not hold one transaction open for hours.
-    # Paginasi keyset (updated_at, id): satu LIMIT 500 urut naik mengembalikan
-    # 500 baris tertua yang sama tiap tick, sehingga perubahan ke-501 dst
-    # dalam jendela overlap tidak pernah ter-stream dan hilang diam-diam
-    # begitu menua keluar jendela. Loop batch sampai batch terakhir tidak
-    # penuh; kursor tuple membuat baris ber-updated_at sama tidak terlewat
-    # maupun terduplikat di batas batch.
-    out: list[Job] = []
+    # Fase 1 hanya membaca (id, updated_at): indeks ix_jobs_updated_id
+    # melayani pemindaian jendela overlap 15 menit ini secara index-only,
+    # tanpa menarik payload/result JSONB tiap job berubah pada tiap tick
+    # per klien. Baris penuh hanya diambil fase 2 untuk kunci yang belum
+    # pernah dikirim stream ini (kasus umum tick tanpa perubahan: nol
+    # baris penuh). Paginasi keyset (updated_at, id): satu LIMIT 500 urut
+    # naik mengembalikan 500 baris tertua yang sama tiap tick, sehingga
+    # perubahan ke-501 dst dalam jendela overlap tidak pernah ter-stream
+    # dan hilang diam-diam begitu menua keluar jendela. Loop batch sampai
+    # batch terakhir tidak penuh; kursor tuple membuat baris
+    # ber-updated_at sama tidak terlewat maupun terduplikat di batas batch.
+    out: list[tuple[int, datetime]] = []
     cursor: tuple[datetime, int] | None = None
     async with SessionLocal() as db:
         while True:
-            stmt = select(Job).where(Job.updated_at > since)
+            stmt = select(Job.id, Job.updated_at).where(Job.updated_at > since)
             if cursor is not None:
                 stmt = stmt.where(
                     (Job.updated_at > cursor[0])
                     | ((Job.updated_at == cursor[0]) & (Job.id > cursor[1])))
             stmt = scoped(stmt.order_by(Job.updated_at, Job.id).limit(_STREAM_BATCH),
                           Job.olt_id, scope)
-            batch = list((await db.execute(stmt)).scalars().all())
+            batch = [(int(job_id), updated_at)
+                     for job_id, updated_at in await db.execute(stmt)]
             out.extend(batch)
             if len(batch) < _STREAM_BATCH:
                 return out
-            cursor = (batch[-1].updated_at, batch[-1].id)
+            cursor = (batch[-1][1], batch[-1][0])
+
+
+async def _fetch_jobs(ids: list[int], scope: Scope) -> list[Job]:
+    """Fase 2 stream: baris Job penuh hanya untuk id yang belum terkirim.
+
+    Job bisa berubah lagi di antara fase 1 dan fase 2; baris yang
+    dikembalikan membawa updated_at terbarunya, dan stream menandai
+    kunci (id, updated_at) itu sebagai terkirim, jadi perubahan
+    berikutnya tetap tertangkap tick sesudahnya. Urutan (updated_at, id)
+    sama dengan urutan fase 1."""
+    out: list[Job] = []
+    async with SessionLocal() as db:
+        for start in range(0, len(ids), _STREAM_BATCH):
+            chunk = ids[start:start + _STREAM_BATCH]
+            stmt = scoped(select(Job).where(Job.id.in_(chunk)), Job.olt_id, scope)
+            out.extend((await db.execute(stmt)).scalars().all())
+    out.sort(key=lambda job: (job.updated_at, job.id))
+    return out
 
 
 async def _stream_viewer(user_id: int) -> User | None:
@@ -383,12 +407,16 @@ async def stream_job_events(scope: Scope, viewer: User | None = None,
                 viewer = fresh
         cutoff = datetime.now(UTC) - STREAM_OVERLAP
         new = False
-        for job in await _changed_since(max(started, cutoff), scope):
-            if (job.id, job.updated_at) in sent:
-                continue
-            sent[(job.id, job.updated_at)] = job.updated_at
-            new = True
-            yield f"event: job\ndata: {redact_job(job, viewer).model_dump_json()}\n\n"
+        keys = await _changed_keys(max(started, cutoff), scope)
+        unseen = [job_id for job_id, updated_at in keys
+                  if (job_id, updated_at) not in sent]
+        if unseen:
+            for job in await _fetch_jobs(unseen, scope):
+                if (job.id, job.updated_at) in sent:
+                    continue
+                sent[(job.id, job.updated_at)] = job.updated_at
+                new = True
+                yield f"event: job\ndata: {redact_job(job, viewer).model_dump_json()}\n\n"
         sent = {k: t for k, t in sent.items() if t > cutoff}
         if not new:
             yield ": ping\n\n"

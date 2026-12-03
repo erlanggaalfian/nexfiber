@@ -125,7 +125,13 @@ def _row(onu: Onu, olt_name: str, slot: int, port: int, download_profile_name: s
          zone_name: str | None = None, splitter_name: str | None = None,
          preset_name: str | None = None, registered_by_name: str | None = None,
          download_profile_kbps: int | None = None,
-         upload_profile_kbps: int | None = None) -> dict:
+         upload_profile_kbps: int | None = None,
+         fields: dict | None = None) -> dict:
+    # fields membatasi kolom Onu yang dibaca: jalur daftar memuat entitas
+    # terpangkas (onu_repo load_only), dan membaca atribut di luar
+    # himpunan itu pada sesi async memicu lazy-load sinkron yang gagal.
+    # Jalur detail membiarkan fields kosong = seluruh OnuDetail seperti
+    # sebelumnya.
     # Nama zona/splitter: master dulu; master kosong -> token hasil parse
     # description perangkat (kontrak SmartOLT zone_/odb_), supaya daftar dan
     # detail menampilkan nilai yang sama (keputusan pemilik 2026-12-01:
@@ -136,9 +142,12 @@ def _row(onu: Onu, olt_name: str, slot: int, port: int, download_profile_name: s
         meta = parse_device_description(onu.description)
         zone_name = zone_name or meta.zone
         splitter_name = splitter_name or meta.splitter
-    data = {c: getattr(onu, c) for c in OnuDetail.model_fields if hasattr(onu, c)}
-    data["ip_address"] = str(onu.ip_address) if onu.ip_address else None
-    data["wan_ip_address"] = str(onu.wan_ip_address) if onu.wan_ip_address else None
+    wanted = fields if fields is not None else OnuDetail.model_fields
+    data = {c: getattr(onu, c) for c in wanted if hasattr(onu, c)}
+    if "ip_address" in wanted:
+        data["ip_address"] = str(onu.ip_address) if onu.ip_address else None
+    if "wan_ip_address" in wanted:
+        data["wan_ip_address"] = str(onu.wan_ip_address) if onu.wan_ip_address else None
     return {**data, "olt_name": olt_name, "slot": slot, "port": port,
             "download_profile_name": clean_profile_name(download_profile_name),
             "upload_profile_name": clean_profile_name(upload_profile_name),
@@ -201,7 +210,7 @@ async def search_onus(db: AsyncSession, user: User, *, q: str | None, olt_id: in
         download_speed_profile_ids=download_speed_profile_ids,
         upload_speed_profile_ids=upload_speed_profile_ids, onu_types=onu_types,
     )
-    return [OnuRow(**_row(*r)) for r in rows], total
+    return [OnuRow(**_row(*r, fields=OnuRow.model_fields)) for r in rows], total
 
 async def _get_row(db: AsyncSession, serial: str, user: User):
     # Normalisasi di sini (satu tempat) supaya semua pemanggil — satuan, bulk,

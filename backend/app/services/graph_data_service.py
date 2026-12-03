@@ -98,7 +98,11 @@ async def stats(db: AsyncSession, user: User) -> list[GraphStat]:
     scope = scope_olt_ids(user)
     out: list[GraphStat] = []
     for kind, model in MODELS.items():
-        stmt = select(func.count(model.id), func.min(model.sampled_at), func.max(model.sampled_at))
+        # count() bukan count(id): id adalah PK non-null sehingga hasilnya
+        # sama, tetapi count(id) memaksa Postgres mengambil nilai id dari
+        # heap per baris (indeks (sampled_at, onu_id) tidak memuat id),
+        # sedangkan count() dijawab index-only dari indeks yang sama.
+        stmt = select(func.count(), func.min(model.sampled_at), func.max(model.sampled_at))
         if scope is not None:
             stmt = stmt.where(model.onu_id.in_(select(Onu.id).where(Onu.olt_id.in_(scope))))
         rows, oldest, newest = (await db.execute(stmt)).one()
@@ -217,7 +221,7 @@ async def _by_olt(db: AsyncSession, kinds: list[str], start: datetime, end: date
     for kind in dict.fromkeys(kinds):
         model = MODELS[kind]
         stmt = (
-            select(Onu.olt_id, Olt.name, func.count(model.id))
+            select(Onu.olt_id, Olt.name, func.count())
             .select_from(model)
             .join(Onu, Onu.id == model.onu_id)
             .outerjoin(Olt, Olt.id == Onu.olt_id)
@@ -245,7 +249,7 @@ async def preview_delete(db: AsyncSession, body, user: User) -> GraphDeleteResul
     for kind in dict.fromkeys(body.kinds):
         model = MODELS[kind]
         counts[kind] = await db.scalar(
-            select(func.count(model.id)).where(*_range_filter(model, start, end, onu_ids))
+            select(func.count()).where(*_range_filter(model, start, end, onu_ids))
         ) or 0
     return GraphDeleteResult(deleted=counts, total=sum(counts.values()),
                              by_olt=await _by_olt(db, body.kinds, start, end, onu_ids))

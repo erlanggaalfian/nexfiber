@@ -196,7 +196,8 @@ async def test_sse_stream_closes_on_shutdown_request(monkeypatch):
     async def no_changes(since, scope):
         return []
 
-    monkeypatch.setattr(job_service, "_changed_since", no_changes)
+    # Seam berubah 1940: stream membaca kunci lewat _changed_keys.
+    monkeypatch.setattr(job_service, "_changed_keys", no_changes)
     job_service._shutdown_requested.clear()
     try:
         stream = job_service.stream_job_events(scope=None)
