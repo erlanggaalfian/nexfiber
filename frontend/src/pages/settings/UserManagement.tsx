@@ -295,9 +295,9 @@ export function UserManagement() {
         empty={filtering ? "Tidak ada pengguna yang cocok dengan pencarian." : "Belum ada pengguna."}
         emptyAction={filtering ? undefined : addButton}
         columns={[
-          { label: "Nama pengguna", className: "w-[9%]" }, { label: "Nama", className: "w-[8%]" },
+          { label: "Nama pengguna", className: "w-[10%]" }, { label: "Nama", className: "w-[8%]" },
           { label: "Peran", className: "w-[9%]" }, { label: "Admin induk", className: "w-[8%]" },
-          { label: "OLT", className: "w-[5%] text-right" }, { label: "Aktif", className: "w-[8%] text-center" },
+          { label: "OLT", className: "w-[5%] text-right" }, { label: "Aktif", className: "w-[7%] text-center" },
           // Dua kolom tanggal dilebarkan dari kolom nama: pada lebar lama
           // "08.35" dan "24/10/26" nyaris menyatu dan terbaca satu rentang.
           { label: "Login terakhir", className: "w-[11%] text-right" }, { label: "Dibuat", className: "w-[12%] text-right" },
