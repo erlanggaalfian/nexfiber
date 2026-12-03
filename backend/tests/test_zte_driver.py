@@ -276,11 +276,27 @@ async def test_fetch_interfaces_probes_cards_when_ifdescr_empty(monkeypatch):
 
     monkeypatch.setattr(driver._snmp, "bulkwalk", fake_bulkwalk)
     monkeypatch.setattr(driver, "_open_cli", lambda: FakeCli())
+    from app.drivers import zte_c320
+
+    zte_c320._UPLINK_NAMES_CACHE.clear()
     rows = await driver.fetch_interfaces()
     assert sorted({r.name for r in rows}) == ["xgei_1/19/1", "xgei_1/19/2"]
     # Kartu PON slot 6 ditolak di port 1 untuk kedua awalan -> tidak diprobe 8x.
     assert seen.count("show interface port-status xgei_1/6/1") == 1
     assert "show interface port-status xgei_1/6/2" not in seen
+
+    # Panggilan kedua memakai cache nama hasil probe: tanpa `show card`
+    # dan tanpa probe kartu PON lagi, status tetap dibaca live per port
+    # (probe penuh terukur ~28 detik di WNG, 2026-12-03).
+    seen.clear()
+    rows2 = await driver.fetch_interfaces()
+    assert sorted({r.name for r in rows2}) == ["xgei_1/19/1", "xgei_1/19/2"]
+    assert "show card" not in seen
+    assert seen == [
+        "show interface port-status xgei_1/19/1",
+        "show interface port-status xgei_1/19/2",
+    ]
+    zte_c320._UPLINK_NAMES_CACHE.clear()
 
 
 async def test_parse_baseinfo_joins_wrapped_type_column():

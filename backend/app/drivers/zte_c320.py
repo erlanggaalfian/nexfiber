@@ -16,6 +16,7 @@ fetch_inventory + optical (Rx ONU/OLT) sekarang TERVERIFIKASI terhadap OLT SBI
 
 import logging
 import re
+import time
 
 from app.drivers import onu_report
 from app.drivers import zte_onu_actions as za
@@ -242,6 +243,27 @@ def decode_optical_ifindex(ifindex: int) -> tuple[int, int]:
     untuk semua 39 ONU. ifindex nyata 285279745 = PON 1/6/1.
     """
     return (ifindex >> 8) & 0xFF, ifindex & 0xFF
+
+# Cache nama port uplink hasil probe `show card` per OLT (kunci host:port
+# CLI). Isinya hanya NAMA port; status selalu dibaca live. TTL pendek
+# supaya penggantian kartu tetap terlihat tanpa restart proses.
+_UPLINK_NAMES_CACHE: dict[str, tuple[float, list[str]]] = {}
+_UPLINK_NAMES_TTL_S = 600.0
+
+
+def _uplink_cache_key(host: str, cli_port: int) -> str:
+    return f"{host}:{cli_port}"
+
+
+def _cached_uplink_names(host: str, cli_port: int) -> list[str]:
+    hit = _UPLINK_NAMES_CACHE.get(_uplink_cache_key(host, cli_port))
+    if hit is None:
+        return []
+    stored_at, names = hit
+    if time.monotonic() - stored_at > _UPLINK_NAMES_TTL_S:
+        return []
+    return list(names)
+
 
 class ZteC320Driver(OltDriver):
     vendor = "zte"
@@ -598,15 +620,34 @@ class ZteC320Driver(OltDriver):
         kosong nama port ditebak dari `show card` lalu divalidasi ke perangkat — port yang
         dijawab error (mis. xgei_1/19/3 walau kartu melaporkan 4 port) otomatis hilang
         karena baris statusnya tidak pernah ada di output.
+
+        Nama hasil probe di-cache per OLT (TTL 10 menit): nama port hanya
+        berubah bila kartu diganti, sedangkan statusnya tetap dibaca live
+        tiap panggilan. Tanpa cache, probe semua kartu memakan ~28 detik
+        di WNG (terukur 2026-12-03) sehingga tab Uplink lama di skeleton.
+        Cache yang menghasilkan nol baris status dibuang dan diprobe ulang
+        sekali, supaya kartu yang diganti tidak menyembunyikan port baru.
         """
         names = await self._list_uplink_ports()
+        from_cache = False
+        if not names:
+            names = _cached_uplink_names(self._host, self._cli_port)
+            from_cache = bool(names)
         async with self._open_cli() as cli:
             if names:
                 output = "\n".join([
                     await cli.send_command(f"show interface port-status {n}") for n in names
                 ])
-                return _parse_port_status(output)
-            return await self._probe_uplink_ports(cli)
+                rows = _parse_port_status(output)
+                if rows or not from_cache:
+                    return rows
+                _UPLINK_NAMES_CACHE.pop(_uplink_cache_key(self._host, self._cli_port), None)
+            rows = await self._probe_uplink_ports(cli)
+            if rows:
+                _UPLINK_NAMES_CACHE[_uplink_cache_key(self._host, self._cli_port)] = (
+                    time.monotonic(), sorted({r.name for r in rows}),
+                )
+            return rows
 
     async def _probe_uplink_ports(self, cli) -> list[InterfaceStatus]:
         """Cari port uplink dari `show card` saat ifDescr kosong.
