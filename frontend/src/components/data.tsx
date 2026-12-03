@@ -284,6 +284,16 @@ export const ROLE_LABEL: Record<string, string> = {
   superadmin: "Superadmin", admin: "Admin", user: "Pengguna",
 };
 
+/** Label mode port Ethernet/WiFi satu sumber (popup port dan tabel
+ *  port Detail ONU): nilai perangkat tetap Inggris, label tampil
+ *  Indonesia mengikuti tab Uplink dan VLAN (Akses, Transparan). */
+export const ETH_MODE_LABEL: Record<string, string> = {
+  lan: "LAN", access: "Akses", hybrid: "Hybrid", trunk: "Trunk", transparent: "Transparan",
+};
+export const ethModeLabel = (mode: string) => ETH_MODE_LABEL[mode] ?? mode;
+export const ETH_MODE_OPTIONS = Object.entries(ETH_MODE_LABEL)
+  .map(([value, label]) => ({ value, label }));
+
 export const nf = new Intl.NumberFormat("id-ID");
 
 /** Desimal koma Indonesia untuk nilai ukur tampil (dBm, Mbps, km): satu

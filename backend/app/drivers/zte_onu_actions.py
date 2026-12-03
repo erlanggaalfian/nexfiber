@@ -94,8 +94,8 @@ UNSUPPORTED_KINDS: dict[str, str] = {
         "Butuh transkrip asli."
     ),
     "iptv": (
-        "Perintah iptv di interface ONU butuh profil IPTV (channel/package/right-mode) "
-        "yang belum ada di Nexfiber; tanpa profil, perintah ditolak OLT."
+        "Perintah IPTV pada antarmuka ONU membutuhkan profil IPTV (kanal, paket, "
+        "dan hak akses) yang belum ada di Nexfiber; tanpa profil, perintah ditolak OLT."
     ),
 }
 

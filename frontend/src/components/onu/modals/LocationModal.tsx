@@ -37,10 +37,20 @@ export function LocationModal(
   const [geoMsg, setGeoMsg] = useState("");
   const set = (k: keyof Form, v: string) => setF((p) => ({ ...p, [k]: v }));
 
+  // Splitter terpasang tetap ditawarkan walau zonanya berbeda dari zona
+  // terpilih: menyaringnya keluar membuat select menampilkan "Tanpa
+  // splitter" padahal ONU terikat splitter itu (mis. splitter terdaftar
+  // di zona Wonogiri, ONU di zona Wuryantoro).
   const splitters = (options?.splitters ?? []).filter(
-    (s) => f.zone_id === "" || s.zone_id === null || String(s.zone_id) === f.zone_id,
+    (s) => f.zone_id === "" || s.zone_id === null || String(s.zone_id) === f.zone_id
+      || String(s.id) === f.splitter_id,
   );
   const picked = splitters.find((s) => String(s.id) === f.splitter_id);
+  const pickedZoneName = picked?.zone_id != null
+    ? (options?.zones ?? []).find((z) => z.id === picked.zone_id)?.name
+    : undefined;
+  const zoneMismatch = picked !== undefined && picked.zone_id !== null
+    && f.zone_id !== "" && String(picked.zone_id) !== f.zone_id;
   const portCount = picked?.ports ?? 0;
 
   const num = (v: string) => (v.trim() === "" ? null : Number(v));
@@ -54,7 +64,8 @@ export function LocationModal(
   // dan tautan peta tidak bisa dipakai — keduanya terisi atau keduanya kosong.
   const coordsValid = coordOk(f.latitude, -90, 90) && coordOk(f.longitude, -180, 180)
     && (f.latitude.trim() === "") === (f.longitude.trim() === "");
-  const portValid = f.splitter_port.trim() === "" || Number(f.splitter_port) >= 1;
+  const portValid = f.splitter_port.trim() === ""
+    || (f.splitter_id !== "" && Number(f.splitter_port) >= 1);
   // Alasan Simpan mati tampil di bawah isian penyebabnya, pola Field settings.
   const pairIncomplete = (f.latitude.trim() === "") !== (f.longitude.trim() === "");
   const latError = !coordOk(f.latitude, -90, 90)
@@ -63,7 +74,9 @@ export function LocationModal(
   const lonError = !coordOk(f.longitude, -180, 180)
     ? "Bujur harus angka -180 sampai 180."
     : pairIncomplete && f.longitude.trim() === "" ? "Isi Lintang dan Bujur sekaligus, atau kosongkan keduanya." : undefined;
-  const portError = !portValid ? "Port splitter harus 1 atau lebih." : undefined;
+  const portError = !portValid
+    ? (f.splitter_id === "" ? "Pilih splitter dulu untuk mengisi port." : "Port splitter harus 1 atau lebih.")
+    : undefined;
 
   const locate = () => {
     if (!navigator.geolocation) {
@@ -105,13 +118,16 @@ export function LocationModal(
           {(options?.zones ?? []).map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
         </Select>
       </Row>
-      <Row label="Splitter">
+      <Row label="Splitter"
+           hint={zoneMismatch ? `Splitter ini terdaftar di zona ${pickedZoneName ?? "lain"}, bukan zona terpilih.` : undefined}>
         <Select value={f.splitter_id} placeholder="Tanpa splitter" label="Splitter"
                 onChange={(v) => setF((p) => ({ ...p, splitter_id: v, splitter_port: "" }))}>
           {splitters.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </Select>
       </Row>
-      <Row label="Port splitter" error={portError}>
+      <Row label="Port splitter" error={portError}
+           hint={f.splitter_id === "" ? "Pilih splitter dulu untuk mengisi port."
+             : portCount === 0 ? "Kapasitas splitter ini belum diisi, isi nomor port manual." : undefined}>
         {portCount > 0 ? (
           <Select value={f.splitter_port} placeholder="Tanpa port" label="Port splitter" mono
                   onChange={(v) => set("splitter_port", v)}>
@@ -121,6 +137,8 @@ export function LocationModal(
           </Select>
         ) : (
           <input className={field} type="number" min={1} value={f.splitter_port}
+                 disabled={f.splitter_id === ""}
+                 placeholder={f.splitter_id === "" ? "Pilih splitter dulu…" : "Nomor port"}
                  aria-label="Port splitter" onChange={(e) => set("splitter_port", e.target.value)} />
         )}
       </Row>

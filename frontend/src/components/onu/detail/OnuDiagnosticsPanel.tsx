@@ -120,10 +120,14 @@ const fmtClock = (ms: number) =>
 
 /** Label waktu awal, tengah, akhir sumbu realtime. Sampel tunggal membuat
  *  ketiganya sama persis: label dobel dibuang supaya sumbu tidak menulis
- *  jam yang sama tiga kali. */
+ *  jam yang sama tiga kali. Rentang di bawah semenit (dua sampel pertama
+ *  bisa berjarak sedetik) cukup satu label waktu sampel terakhir, bukan
+ *  tiga label yang hanya beda sedetik. */
 const clockTicks = (tStart: number, tEnd: number): string[] =>
-  [fmtClock(tStart), fmtClock((tStart + tEnd) / 2), fmtClock(tEnd)]
-    .filter((t, i, all) => i === 0 || t !== all[i - 1]);
+  tEnd - tStart < 60_000
+    ? [fmtClock(tEnd)]
+    : [fmtClock(tStart), fmtClock((tStart + tEnd) / 2), fmtClock(tEnd)]
+        .filter((t, i, all) => i === 0 || t !== all[i - 1]);
 
 /** Satu sampel Rx realtime: nilai detail ONU yang dimuat ulang tiap 15 detik
  *  saat LIVE aktif (bukan bacaan 2 detik: bulkwalk OLT butuh 9-12 detik). */

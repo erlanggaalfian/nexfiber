@@ -14,7 +14,7 @@ import { fmtUptime, pct } from "./oltFormat";
 /** Satu kartu metrik: angka besar + bar, pola kartu KPI halaman ini.
  *  Kartu tanpa bar membawa catatan kecil supaya tinggi isi sejajar
  *  kartu berbar di baris yang sama. */
-function Metric({ label, value, fill, note }: { label: string; value: string; fill?: number | null; note?: string }) {
+function Metric({ label, value, fill, note, mono = true }: { label: string; value: string; fill?: number | null; note?: string; mono?: boolean }) {
   const width = fill === null || fill === undefined ? 0 : Math.min(Math.max(fill, 0), 100);
   const tone = width >= 90 ? "bg-down" : width >= 75 ? "bg-warn" : "bg-brand";
   return (
@@ -22,7 +22,7 @@ function Metric({ label, value, fill, note }: { label: string; value: string; fi
       <p className="text-xxs font-semibold uppercase tracking-wider text-muted">{label}</p>
       {/* Nilai panjang (uptime "211 hari 20 jam") memakai ukuran lebih
           kecil supaya tidak membungkus kata per kata di kartu mobile. */}
-      <p className={`mt-2 font-mono-num font-semibold text-ink ${value.length > 10 ? "text-2xl leading-snug" : "text-metric"}`}>{value}</p>
+      <p className={`mt-2 font-semibold text-ink ${mono ? "font-mono-num" : ""} ${value.length > 10 ? "text-2xl leading-snug" : "text-metric"}`}>{value}</p>
       {fill !== undefined && fill !== null ? (
         <Bar pct={width} tone={tone} className="mt-3 w-full" />
       ) : fill === null ? (
@@ -71,7 +71,7 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
           value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`}
           note="suhu perangkat saat sinkron terakhir"
         />
-        <Metric label="Uptime" value={fmtUptime(d.uptime_seconds)} note="tanpa restart perangkat" />
+        <Metric label="Uptime" value={fmtUptime(d.uptime_seconds)} note="tanpa restart perangkat" mono={false} />
       </div>
       <Panel title="Status ONU" className="mb-4">
         {statusRows.length === 0 ? (

@@ -2,6 +2,7 @@
  *  `Allowed VLANs` hanya untuk mode Trunk/Hybrid (persis acuan). */
 import { useState, type ReactNode } from "react";
 import { serviceVlanOptions, type OnuConfigOptions } from "../../../lib/onuActions";
+import { ETH_MODE_OPTIONS, ethModeLabel } from "../../data";
 import { Help, ModalShell, Radios, Row, Select, VlanMulti } from "./ModalShell";
 
 export type EthPortBody = {
@@ -9,11 +10,7 @@ export type EthPortBody = {
   allowed_vlans: number[]; dhcp: string;
 };
 
-const MODES = [
-  { value: "lan", label: "LAN" }, { value: "access", label: "Access" },
-  { value: "hybrid", label: "Hybrid" }, { value: "trunk", label: "Trunk" },
-  { value: "transparent", label: "Transparent" },
-];
+const MODES = ETH_MODE_OPTIONS;
 const DHCP = [
   { value: "none", label: "Tanpa kontrol" }, { value: "isp", label: "Dari ISP" },
   { value: "onu", label: "Dari ONU" }, { value: "forbidden", label: "Dilarang" },
@@ -60,7 +57,7 @@ export function EthPortModal(
   const [dhcp, setDhcp] = useState(init.dhcp);
   const vlanList = serviceVlanOptions(options);
   const showAllowed = mode === "trunk" || mode === "hybrid";
-  // Mode tag (LAN/Access) dan hybrid wajib VLAN di backend; matikan Save sampai
+  // Mode tag (LAN/Akses) dan hybrid wajib VLAN di backend; matikan Save sampai
   // dipilih, supaya submit tidak selalu ditolak backend. Modal ini menulis ulang
   // konfigurasi port dari nilai di bawah (konfigurasi saat ini tidak dibaca dari
   // perangkat), jadi Save mati sampai ada perubahan — klik tanpa sengaja tidak boleh
@@ -74,8 +71,8 @@ export function EthPortModal(
     || allowed.join(",") !== init.allowed.join(",") || dhcp !== init.dhcp;
   const disabled = !changed || (vlanRequired && vlan === "")
     || (showAllowed && allowed.length === 0);
-  const modeLabel = MODES.find((m) => m.value === init.mode)?.label ?? init.mode;
-  const curModeLabel = MODES.find((m) => m.value === mode)?.label ?? mode;
+  const modeLabel = ethModeLabel(init.mode);
+  const curModeLabel = ethModeLabel(mode);
   // Alasan Simpan mati tampil di bawah isian penyebabnya, pola yang sama
   // dengan popup WiFi dan Field settings.
   const vlanError = changed && vlanRequired && vlan === ""

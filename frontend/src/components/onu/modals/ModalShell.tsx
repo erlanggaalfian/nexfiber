@@ -128,7 +128,9 @@ export function PasswordInput(
 }
 
 /** Multiselect VLAN: kotak cari + "Pilih semua" + daftar checkbox (acuan: VLANs / Allowed VLANs).
- *  Opsi ditulis "ID - Nama"; VLAN management sudah disaring di `serviceVlanOptions`. */
+ *  Opsi ditulis "ID - Nama", kecuali nama bawaan "VLAN{id}" yang cukup
+ *  tampil sekali (bukan "15 - VLAN15"); VLAN management sudah disaring
+ *  di `serviceVlanOptions`. */
 export function VlanMulti(
   { options, value, onChange, label, autoFocus, id }:
   {
@@ -172,7 +174,7 @@ export function VlanMulti(
         {shown.map((o) => (
           <label key={o.number} className="flex cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm hover:bg-sunken max-md:min-h-11">
             <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={value.includes(o.number)} onChange={() => toggle(o.number)} />
-            <span className="truncate font-mono-num text-xs">{o.number} - {o.name}</span>
+            <span className="truncate font-mono-num text-xs">{o.name === `VLAN${o.number}` ? o.name : `${o.number} - ${o.name}`}</span>
           </label>
         ))}
       </div>
@@ -358,7 +360,7 @@ export type ShellProps = {
    *  OnuActionModals) tidak perlu diubah. */
   warn?: boolean;
   /** Acuan `configureNetworkPort` memakai dialog 760px, bukan 600px: di 600px
-   *  lima radio mode Eth (LAN/Access/Hybrid/Trunk/Transparent) pecah dua baris,
+   *  lima radio mode Eth (LAN/Akses/Hybrid/Trunk/Transparan) pecah dua baris,
    *  di 760px muat sebaris; VlanMulti sendiri tidak butuh 900px. */
   wide?: boolean;
   /** Mati karena validasi lokal (mis. konfirmasi belum diketik). */

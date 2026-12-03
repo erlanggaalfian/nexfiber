@@ -21,6 +21,7 @@
  *  field jumlah PON di katalog/API; (6) tidak ada data live (link speed,
  *  duplex) per port di API. Tidak ada data yang dikarang untuk menutup celah ini.
  */
+import { ethModeLabel } from "../../data";
 import { OnuRearPanel } from "../OnuRearPanel";
 import type { OnuModalState } from "../modals/OnuActionModals";
 import type { OnuType } from "../../../lib/api";
@@ -38,10 +39,8 @@ function PortStatus({ enabled }: { enabled: boolean | null }) {
   );
 }
 
-/** Label mode port Ethernet (dipakai tabel desktop + kartu mobile). */
-const ETH_MODE_LABEL: Record<string, string> = {
-  lan: "LAN", access: "Access", hybrid: "Hybrid", trunk: "Trunk", transparent: "Transparent",
-};
+/** Label mode port Ethernet dari peta bersama data.tsx (tabel desktop
+ *  dan kartu mobile memakai label yang sama dengan popup port). */
 
 /** Panel port fisik: satu-satunya tempat penurunan `specs` + `port_configs`
  *  menjadi props `OnuRearPanel` (jumlah LAN, status aktif tiap jack, lampu PON).
@@ -103,7 +102,7 @@ export function OnuHardwareCard(
                         <span className="block font-mono-num text-xs text-faint">eth_0/{i + 1}</span>
                       </td>
                       <td><PortStatus enabled={cfg ? cfg.enabled : null} /></td>
-                      <td className="text-muted">{cfg?.mode ? ETH_MODE_LABEL[cfg.mode] ?? cfg.mode : "—"}</td>
+                      <td className="text-muted">{cfg?.mode ? ethModeLabel(cfg.mode) : "—"}</td>
                       <td className="text-muted">{cfg?.dhcp ? cfg.dhcp : "—"}</td>
                       <td className="text-center">
                         <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi eth_0/${i + 1}`}
@@ -130,7 +129,7 @@ export function OnuHardwareCard(
                   </div>
                   <div className="mt-1 grid grid-cols-3 gap-2 text-xs">
                     <p><span className="text-muted">Status</span><br /><PortStatus enabled={cfg ? cfg.enabled : null} /></p>
-                    <p><span className="text-muted">Mode</span><br />{cfg?.mode ? ETH_MODE_LABEL[cfg.mode] ?? cfg.mode : "—"}</p>
+                    <p><span className="text-muted">Mode</span><br />{cfg?.mode ? ethModeLabel(cfg.mode) : "—"}</p>
                     <p><span className="text-muted">DHCP</span><br />{cfg?.dhcp ? cfg.dhcp : "—"}</p>
                   </div>
                 </article>
@@ -171,7 +170,7 @@ export function OnuHardwareCard(
                         <span className="block font-mono-num text-xs text-faint">wifi_0/{i + 1}</span>
                       </td>
                       <td><PortStatus enabled={cfg ? cfg.enabled : null} /></td>
-                      <td className="text-muted">{cfg?.mode ? ETH_MODE_LABEL[cfg.mode] ?? cfg.mode : "—"}</td>
+                      <td className="text-muted">{cfg?.mode ? ethModeLabel(cfg.mode) : "—"}</td>
                       <td className="font-mono-num text-muted">{cfg?.ssid ? cfg.ssid : "—"}</td>
                       <td className="text-center">
                         <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi wifi_0/${i + 1}`}
@@ -198,7 +197,7 @@ export function OnuHardwareCard(
                   </div>
                   <div className="mt-1 grid grid-cols-3 gap-2 text-xs">
                     <p><span className="text-muted">Status</span><br /><PortStatus enabled={cfg ? cfg.enabled : null} /></p>
-                    <p><span className="text-muted">Mode</span><br />{cfg?.mode ? ETH_MODE_LABEL[cfg.mode] ?? cfg.mode : "—"}</p>
+                    <p><span className="text-muted">Mode</span><br />{cfg?.mode ? ethModeLabel(cfg.mode) : "—"}</p>
                     <p><span className="text-muted">SSID</span><br /><span className="font-mono-num">{cfg?.ssid ? cfg.ssid : "—"}</span></p>
                   </div>
                 </article>

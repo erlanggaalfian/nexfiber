@@ -31,7 +31,6 @@ import { MoveModal } from "./MoveModal";
 import { OnuModeModal } from "./OnuModeModal";
 import { IptvModal, MgmtIpModal, VoipEnableModal } from "./ServiceModals";
 import { WifiPortModal } from "./WifiPortModal";
-import { ponLabel } from "../../data";
 
 export type OnuModalState =
   | { kind: "attached-vlans" }
@@ -164,20 +163,14 @@ export function OnuActionModals(
 
   const sup = (kind: ActionKind) => support(kind)?.supported ?? null;
   const note = (kind: ActionKind) => support(kind)?.note ?? null;
-  /** Subtitle = identitas ONU, HANYA bila modal itu memang sudah menampilkan
-   *  identitas tersebut: `replace-sn` menampilkan SN saat ini ("SN saat ini"),
-   *  `move` menampilkan PON saat ini ("PON saat ini", slot/port).
-   *  Modal lain tidak menampilkan SN/OLT/PON, jadi tanpa subtitle — jangan
-   *  mengarang identitas baru. Ikon disalurkan ke semua modal lewat prop ini;
-   *  semua komponen modal kini meneruskannya ke ModalShell. */
+  /** Tanpa subtitle identitas: modal `replace-sn` dan `move` sudah
+   *  menampilkan identitasnya sebagai baris berlabel di badan modal
+   *  ("SN saat ini", "PON saat ini"), jadi subtitle di kepala hanya
+   *  mengulang nilai yang sama. Ikon disalurkan ke semua modal lewat
+   *  prop ini; semua komponen modal kini meneruskannya ke ModalShell. */
   const common = (kind: ActionKind) => ({
     supported: sup(kind), note: note(kind), busy: run.isPending, error: err, onClose: close,
     icon: ACTION_ICON[kind],
-    subtitle: kind === "replace-sn"
-      ? <span className="font-mono-num">{onu.serial_number}</span>
-      : kind === "move"
-        ? <span className="font-mono-num">{ponLabel(onu.slot, onu.port)}</span>
-        : undefined,
   });
 
   if (job !== null) {

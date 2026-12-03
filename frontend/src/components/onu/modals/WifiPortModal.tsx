@@ -5,6 +5,7 @@
  *  itu hanya akan dibuang diam-diam oleh backend kalau tetap ditampilkan. */
 import { useState, type ReactNode } from "react";
 import { serviceVlanOptions, type OnuConfigOptions } from "../../../lib/onuActions";
+import { ETH_MODE_OPTIONS, ethModeLabel } from "../../data";
 import { Help, ModalShell, PasswordInput, Radios, Row, Select, VlanMulti, field } from "./ModalShell";
 import { Button } from "../../ui/button";
 
@@ -14,10 +15,7 @@ export type WifiPortBody = {
   password: string | null;
 };
 
-const MODES = [
-  { value: "lan", label: "LAN" }, { value: "access", label: "Access" },
-  { value: "hybrid", label: "Hybrid" }, { value: "trunk", label: "Trunk" },
-];
+const MODES = ETH_MODE_OPTIONS.filter((m) => m.value !== "transparent");
 const AUTH = [
   { value: "wpa2", label: "WPA2" }, { value: "auto", label: "Otomatis" }, { value: "open", label: "Terbuka" },
 ];
@@ -86,8 +84,8 @@ export function WifiPortModal(
   const disabled = !changed || ssidBad || passBad
     || (vlanRequired && vlan === "") || (showAllowed && allowed.length === 0)
     || (auth !== "open" && pass.trim() === "");
-  const modeLabel = MODES.find((m) => m.value === init.mode)?.label ?? init.mode;
-  const curModeLabel = MODES.find((m) => m.value === mode)?.label ?? mode;
+  const modeLabel = ethModeLabel(init.mode);
+  const curModeLabel = ethModeLabel(mode);
   // Alasan Simpan mati tampil di bawah isian penyebabnya (pola Field
   // settings), bukan mati diam-diam: operator tahu yang harus diperbaiki.
   const vlanError = changed && vlanRequired && vlan === ""
