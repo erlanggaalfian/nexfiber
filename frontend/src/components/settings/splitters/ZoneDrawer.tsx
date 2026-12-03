@@ -53,9 +53,9 @@ export function ZoneDrawer({ edit, onClose }: { edit: Zone | null; onClose: () =
       error={save.error?.message}
     >
       <Field label="Nama" error={formState.errors.name?.message}>
-        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
+        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" placeholder="Contoh: Wonogiri" {...register("name")} />
       </Field>
-      <Field label="ID eksternal" error={formState.errors.external_id?.message}><input className={input} autoComplete="off" {...register("external_id")} /></Field>
+      <Field label="ID eksternal" error={formState.errors.external_id?.message}><input className={input} autoComplete="off" placeholder="Contoh: WNG" {...register("external_id")} /></Field>
       {/* Tahap 3D: satu kolom di bawah sm supaya field lat/long tidak sempit
         di bottom sheet mobile; desktop (viewport >= 640px) tetap 2 kolom. */}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

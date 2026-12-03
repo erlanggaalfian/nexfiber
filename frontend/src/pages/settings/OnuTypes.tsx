@@ -86,7 +86,7 @@ function OnuTypeDrawer({ edit, onClose }: { edit: OnuType | null; onClose: () =>
         </select>
       </Field>
       <Field label="Nama tipe ONU (sama dengan nama di OLT)" error={formState.errors.name?.message}>
-        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
+        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" placeholder="Contoh: F609" {...register("name")} />
       </Field>
       <div className="grid grid-cols-3 gap-3 max-md:grid-cols-1">
         <Field label="Port Ethernet" error={formState.errors.eth_ports?.message}><input className={`${input} font-mono-num`} type="number" min={0} max={32} {...register("eth_ports")} /></Field>

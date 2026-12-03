@@ -40,7 +40,7 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
         <div className="mt-2.5 animate-[entrance-rise_150ms_ease-out] border-t border-subtle pt-2.5 motion-reduce:animate-none">
           <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
             <div>
-              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Serial</dt>
+              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Nomor seri</dt>
               <dd className="mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink">{o.serial_number}</dd>
             </div>
             <div>
@@ -95,7 +95,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
         <span className="relative block w-full sm:w-72">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input type="search" value={term} onChange={(e) => setTerm(e.target.value)}
-                 placeholder="Cari nama atau serial ONU…" aria-label="Cari nama atau serial ONU"
+                 placeholder="Cari nama atau nomor seri ONU…" aria-label="Cari nama atau nomor seri ONU"
                  className={`${filterInput} w-full pl-9`} />
         </span>
       </div>

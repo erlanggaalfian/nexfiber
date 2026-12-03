@@ -101,9 +101,9 @@ export function SplitterDrawer({ edit, zones, onClose }: {
       wide
     >
       <Field label="Nama" error={formState.errors.name?.message}>
-        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
+        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" placeholder="Contoh: WNG-01B0102-Depan SMP" {...register("name")} />
       </Field>
-      <Field label="ID eksternal" error={formState.errors.code?.message}><input className={input} autoComplete="off" {...register("code")} /></Field>
+      <Field label="ID eksternal" error={formState.errors.code?.message}><input className={input} autoComplete="off" placeholder="Contoh: WNG-01B0102" {...register("code")} /></Field>
       {/* Tahap 3D: satu kolom di bawah sm supaya field tidak sempit di bottom
         sheet mobile; desktop (viewport >= 640px) tetap 2 kolom. */}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -133,7 +133,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
           {parents.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
       </Field>
-      <Field label="Lokasi" error={formState.errors.location?.message}><input className={input} autoComplete="off" {...register("location")} /></Field>
+      <Field label="Lokasi" error={formState.errors.location?.message}><input className={input} autoComplete="off" placeholder="Contoh: Depan SMP N 2" {...register("location")} /></Field>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <Field label="Lintang" error={formState.errors.latitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" placeholder="-6.200000" {...register("latitude")} /></Field>
         <Field label="Bujur" error={formState.errors.longitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" placeholder="106.816660" {...register("longitude")} /></Field>
@@ -149,7 +149,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
             <div className="overflow-x-auto">
               <table className="tbl">
                 <thead>
-                  <tr><th scope="col" className="text-right">Port</th><th scope="col">Serial</th><th scope="col">Nama pelanggan</th></tr>
+                  <tr><th scope="col" className="text-right">Port</th><th scope="col">Nomor seri</th><th scope="col">Nama pelanggan</th></tr>
                 </thead>
                 <tbody>
                   {detail.data.onus.map((o) => (

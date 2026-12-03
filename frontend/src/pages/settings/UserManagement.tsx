@@ -135,11 +135,11 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
     >
               {!edit && (
                 <Field label="Nama pengguna" error={formState.errors.username?.message}>
-                  <input className={`${input} font-mono-num`} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("username")} />
+                  <input className={`${input} font-mono-num`} autoFocus={shouldAutoFocus()} autoComplete="off" placeholder="Contoh: operator1" {...register("username")} />
                 </Field>
               )}
               <Field label="Nama" error={formState.errors.full_name?.message}>
-                <input className={input} autoComplete="off" {...register("full_name")} />
+                <input className={input} autoComplete="off" placeholder="Contoh: Operator Satu" {...register("full_name")} />
               </Field>
               <Field
                 label={edit ? "Kata sandi baru (kosong = tidak diubah)" : "Kata sandi"}

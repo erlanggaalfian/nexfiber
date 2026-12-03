@@ -5,7 +5,7 @@ import { useState, Fragment, useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { Link, Navigate, useNavigate } from "react-router";
 import * as z from "zod";
-import { Bar, PageTitle, StatusBadge, fmtDateTime } from "../../components/data";
+import { Bar, PageTitle, StatusBadge, fmtDateTime, vendorLabel } from "../../components/data";
 import { CheckField, Drawer, Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { ConfirmShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { OltSyncProgressRow } from "../../components/OltSyncProgress";
@@ -142,10 +142,10 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       error={save.error?.message}
     >
       <Field label="Nama" error={formState.errors.name?.message}>
-        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
+        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" placeholder="Contoh: WNG" {...register("name")} />
       </Field>
       <Field label="Lokasi" error={formState.errors.location?.message}>
-        <input className={input} autoComplete="off" {...register("location")} />
+        <input className={input} autoComplete="off" placeholder="Contoh: Wonogiri" {...register("location")} />
       </Field>
       {edit && (
         <CheckField label="Aktif (sinkron berjalan)">
@@ -153,7 +153,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         </CheckField>
       )}
       <Field label="Alamat IP" error={formState.errors.host?.message}>
-        <input className={`${input} font-mono-num`} autoComplete="off" {...register("host")} />
+        <input className={`${input} font-mono-num`} autoComplete="off" placeholder="Contoh: 192.168.1.2" {...register("host")} />
       </Field>
       {/* Enam isian berpasangan dua kolom: Port CLI tidak lagi sendirian
           separuh lebar dengan sel kosong di sebelahnya. */}
@@ -188,7 +188,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         </p>
       )}
       <Field label="Nama pengguna CLI" error={formState.errors.cli_username?.message}>
-        <input className={input} autoComplete="off" {...register("cli_username")} />
+        <input className={input} autoComplete="off" placeholder="Contoh: admin" {...register("cli_username")} />
       </Field>
       {/* shouldDirty wajib pada setValue kata sandi: tanpa itu RHF tidak
           menandai form kotor, Simpan tetap mati dan guard buang perubahan
@@ -357,11 +357,11 @@ export function OltManagement() {
               <span className="min-w-0 truncate font-semibold text-ink">{o.name}</span>
               <StatusBadge status={o.status} withLabel />
             </div>
-            <p className="mt-1.5 truncate font-mono-num text-xs text-muted">{o.host} · {o.model}</p>
+            <p className="mt-1.5 truncate font-mono-num text-xs text-muted">{o.host} · {vendorLabel(o.vendor)} {o.model}</p>
             <p className="mt-1 font-mono-num text-xs text-muted">
               {o.status !== "online"
-                ? <>—/{o.onu_count} · status belum diketahui · {fmtDateTime(o.last_sync_at)}</>
-                : <>{o.onu_online}/{o.onu_count} online{o.onu_los > 0 ? ` · ${o.onu_los} LOS` : ""}{o.temperature_c !== null ? ` · ${Number(o.temperature_c).toFixed(0)}°C` : ""} · {fmtDateTime(o.last_sync_at)}</>}
+                ? <><span className="whitespace-nowrap">—/{o.onu_count}</span> · <span className="whitespace-nowrap">status belum diketahui</span> · <span className="whitespace-nowrap">{fmtDateTime(o.last_sync_at)}</span></>
+                : <><span className="whitespace-nowrap">{o.onu_online}/{o.onu_count} online</span>{o.onu_los > 0 ? <> · <span className="whitespace-nowrap">{o.onu_los} LOS</span></> : null}{o.temperature_c !== null ? <> · <span className="whitespace-nowrap">{Number(o.temperature_c).toFixed(0)}°C</span></> : null} · <span className="whitespace-nowrap">{fmtDateTime(o.last_sync_at)}</span></>}
             </p>
             {o.last_error && <p className="mt-1 truncate text-xs text-muted">{o.last_error}</p>}
             <div className="mt-3 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
@@ -383,7 +383,7 @@ export function OltManagement() {
               <Link to={`/olt/${o.id}`} className="text-brand hover:underline" onClick={(e) => e.stopPropagation()}>{o.name}</Link>
             </td>
             <td className="font-mono-num text-right">{o.host}</td>
-            <td>{o.model}</td>
+            <td>{vendorLabel(o.vendor)} {o.model}</td>
             {isSuper && <td>{o.owner_name}</td>}
             <td className="text-center">
               <StatusBadge status={o.status} withLabel />
@@ -394,7 +394,7 @@ export function OltManagement() {
                 <span className="font-mono-num text-muted">—/{o.onu_count}</span>
               ) : (
                 <span className="inline-flex items-center gap-2 font-mono-num">
-                  <Bar pct={o.onu_count > 0 ? (o.onu_online / o.onu_count) * 100 : 0} tone="bg-brand" className="w-16" />
+                  <Bar pct={o.onu_count > 0 ? (o.onu_online / o.onu_count) * 100 : 0} tone="bg-signal-good" className="w-16" />
                   {o.onu_online}/{o.onu_count}{o.onu_los > 0 ? <span className="ml-2 font-semibold text-down">{o.onu_los} LOS</span> : null}
                 </span>
               )}

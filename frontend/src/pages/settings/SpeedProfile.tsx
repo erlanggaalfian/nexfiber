@@ -100,7 +100,7 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
       error={save.error?.message}
     >
       <Field label="Nama profil" error={formState.errors.name?.message}>
-        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
+        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" placeholder={direction === "download" ? "Contoh: 50M-DOWN" : "Contoh: 50M-UP"} {...register("name")} />
       </Field>
       <Field label="Kecepatan (kbps)" error={formState.errors.speed_kbps?.message}>
         <input className={`${input} font-mono-num`} type="number" min={64} {...register("speed_kbps")} />
@@ -281,7 +281,7 @@ export function SpeedProfile() {
               </span>
             </div>
             <p className="mt-1 font-mono-num text-xs text-muted">
-              <span title={`${p.speed_kbps} kbps`}>{profileMbps(p.speed_kbps)}</span> · {p.olt_name ?? "Semua OLT"} · VLAN {p.vlan_id ?? "—"} · ONU {p.onu_count}
+              <span title={`${p.speed_kbps} kbps`}>{profileMbps(p.speed_kbps)}</span> · {p.olt_name ?? "Semua OLT"}{p.vlan_id !== null ? <> · VLAN {p.vlan_id}</> : null} · ONU {p.onu_count}
             </p>
             {canWrite && (
               <div className="mt-2 flex flex-wrap gap-2">

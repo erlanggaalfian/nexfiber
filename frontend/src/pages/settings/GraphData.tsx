@@ -518,9 +518,9 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
           </Field>
         </div>
         <div className="sm:col-span-2">
-          <Field label="Serial ONU (opsional, hanya ONU ini)">
-            <input aria-label={`Serial ONU ${meta.title}`} className={`${input} font-mono-num`}
-                   placeholder="mis. ZTEGCF02AD72" autoComplete="off"
+          <Field label="Nomor seri ONU (opsional, hanya ONU ini)">
+            <input aria-label={`Nomor seri ONU ${meta.title}`} className={`${input} font-mono-num`}
+                   placeholder="Contoh: ZTEGCF02AD72" autoComplete="off"
                    value={form.onu_serial} onChange={(e) => change("onu_serial", e.target.value)} />
           </Field>
         </div>
