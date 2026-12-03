@@ -40,8 +40,10 @@ class OltDriver(ABC):
         """CPU/RAM/suhu/uptime/versi/kartu untuk tab Monitoring (PRD 3.4.7)."""
 
     @abstractmethod
-    async def set_vlan_ports(self, vlan_id: int, ports: dict[str, str]) -> DriverResult:
-        """{nama_port: "tagged"|"untagged"} di port uplink."""
+    async def set_vlan_ports(self, vlan_id: int, ports: dict[str, str],
+                             removed_ports: tuple[str, ...] = ()) -> DriverResult:
+        """{nama_port: "tagged"|"untagged"} di port uplink; `removed_ports`
+        dicabut keanggotaan VLAN-nya dari port tersebut."""
 
     @abstractmethod
     async def fetch_interfaces(self) -> list[InterfaceStatus]:

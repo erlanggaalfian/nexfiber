@@ -120,6 +120,12 @@ def validate_vlan(vlan: int | None) -> int:
     return vlan
 
 
+#: Batas wajar service-port tercatat per ONU untuk pencabutan sisa:
+#: daftar baru maksimal 32 VLAN, dan perangkat nyata tidak memasang
+#: ratusan service-port pada satu ONU. Di atas ini data DB korup.
+MAX_PREVIOUS_SERVICE_PORTS = 128
+
+
 def validate_vlans(vlans: list[int]) -> list[int]:
     if not vlans:
         raise CommandValidationError("Daftar VLAN tidak boleh kosong")
@@ -230,6 +236,15 @@ def build_attached_vlans(slot: int, port: int, onu_id: int, vlans: list[int],
     dibaca dari `service-port`, jadi bagian itu cukup dan aman.
     """
     vlans = validate_vlans(vlans)
+    if previous_count is not None and (
+            isinstance(previous_count, bool) or not isinstance(previous_count, int)
+            or not 0 <= previous_count <= MAX_PREVIOUS_SERVICE_PORTS):
+        # previous_count datang dari DB (len service_vlan_ids): nilai
+        # mustahil berarti data korup, dan menerjemahkannya menjadi
+        # ribuan perintah `no service-port` ke perangkat adalah
+        # kegagalan yang harus jujur, bukan diam-diam dipotong.
+        raise CommandValidationError(
+            f"Jumlah service-port tercatat tidak wajar: {previous_count!r}")
     total = max(len(vlans), previous_count or 0)
     cmds = [f"interface {onu_iface(slot, port, onu_id)}"]
     for i in range(1, total + 1):

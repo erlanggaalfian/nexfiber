@@ -283,8 +283,8 @@ class PortsDriver:
     def __init__(self, success=True):
         self.success, self.calls = success, []
 
-    async def set_vlan_ports(self, vlan_id, ports):
-        self.calls.append((vlan_id, ports))
+    async def set_vlan_ports(self, vlan_id, ports, removed_ports=()):
+        self.calls.append((vlan_id, ports, removed_ports))
         return DriverResult(success=self.success, raw_command=f"switchport vlan {vlan_id}",
                             raw_output="" if self.success else "%Error: command rejected",
                             message="" if self.success else "OLT rejected command")
@@ -319,7 +319,7 @@ async def test_push_ports_sends_tagged_untagged(monkeypatch):
     ports = {"gei_1/5/1": "tagged", "gei_1/5/2": "untagged"}
     out = await vlan_service.push_ports(PortsDb(vlan), FakeJob({"vlan_db_id": 3, "ports": ports}),
                                         driver)
-    assert driver.calls == [(100, ports)]
+    assert driver.calls == [(100, ports, ())]
     assert out["ports"] == 2
 
 

@@ -851,11 +851,25 @@ class ZteC320Driver(OltDriver):
             return None
         return int(ticks // 100)  # TimeTicks = 1/100 detik
 
-    async def set_vlan_ports(self, vlan_id: int, ports: dict[str, str]) -> DriverResult:
+    async def set_vlan_ports(self, vlan_id: int, ports: dict[str, str],
+                             removed_ports: tuple[str, ...] = ()) -> DriverResult:
         """Tagged/untagged VLAN di port uplink (NEXFIBER-CLI-REFERENCE "Ubah — VLAN dan
         uplink", status produksi). `ports` = {nama_port: "tagged"|"untagged"}.
+
+        `removed_ports` = port yang VLAN ini dicabut darinya (`no switchport vlan
+        <vlan>`, referensi yang sama). Pencabutan per port: penolakan 60591 (VLAN
+        masih PVID port itu) diulangi untuk port itu saja sesudah `no switchport
+        default vlan` melepas PVID-nya; port lain tidak ikut kehilangan PVID
+        VLAN lain. Port yang ternyata sudah tidak memuat VLAN ini (absent_ok)
+        adalah keadaan tujuan yang tercapai, bukan kegagalan.
         """
         za.validate_vlan(vlan_id)
+        for port_name in removed_ports:
+            if not re.fullmatch(r"[A-Za-z0-9_./-]+", port_name):
+                raise CommandValidationError(f"Nama port tidak valid: {port_name!r}")
+            if port_name in ports:
+                raise CommandValidationError(
+                    f"Port {port_name} disebut dipasang dan dicabut sekaligus")
         commands: list[str] = []
         for port_name, mode in sorted(ports.items()):
             if not re.fullmatch(r"[A-Za-z0-9_./-]+", port_name):
@@ -872,11 +886,61 @@ class ZteC320Driver(OltDriver):
             else:
                 commands += ["switchport mode trunk", f"switchport vlan {vlan_id} tag"]
             commands.append("exit")
-        if not commands:
+        if not commands and not removed_ports:
             return DriverResult(success=True, raw_command="", raw_output="",
                                 message="Tidak ada port uplink yang dipilih")
+        removal = f"no switchport vlan {vlan_id}"
         async with self._open_cli() as cli:
-            return await self._send_config(cli, commands, persist=True)
+            results: list[DriverResult] = []
+
+            def combined(success: bool, message: str = "",
+                         transient: bool = False) -> DriverResult:
+                return DriverResult(
+                    success=success,
+                    raw_command=" ; ".join(r.raw_command for r in results if r.raw_command),
+                    raw_output=redact_secrets(
+                        "\n".join(r.raw_output for r in results if r.raw_output)),
+                    message=message, transient=transient)
+
+            if commands:
+                applied = await self._send_config(cli, commands, persist=False)
+                results.append(applied)
+                if not applied.success:
+                    return combined(False, applied.message, applied.transient)
+            for port_name in sorted(removed_ports):
+                removed = await self._send_config(
+                    cli, [f"interface {port_name}", removal, "exit"],
+                    persist=False, absent_ok=frozenset({removal}))
+                results.append(removed)
+                if not removed.success and "60591" in removed.raw_output:
+                    # VLAN ini masih PVID di port tersebut: lepas PVID dulu,
+                    # lalu cabut keanggotaannya. Hanya port ini yang disentuh.
+                    removed = await self._send_config(
+                        cli, [f"interface {port_name}", "no switchport default vlan",
+                              removal, "exit"],
+                        persist=False,
+                        absent_ok=frozenset({"no switchport default vlan", removal}))
+                    results.append(removed)
+                if not removed.success:
+                    return combined(False, removed.message, removed.transient)
+            # Satu `write` di akhir untuk seluruh perubahan (pola persist
+            # _send_config): sukses hanya bila perangkat menjawab [OK].
+            write_out, write_fail = await self._run_write(cli)
+            results.append(DriverResult(success=write_fail is None, raw_command="write",
+                                        raw_output=redact_secrets(write_out)))
+            if write_fail is not None:
+                detail = {
+                    "konfirmasi": "'write' menunggu konfirmasi; dibatalkan",
+                    "ditolak": "'write' ditolak OLT",
+                    "tidak_selesai": "'write' tidak selesai ([OK] tidak muncul)",
+                }[write_fail]
+                return combined(
+                    False,
+                    f"Perintah teraplikasi, tapi {detail} — "
+                    "konfigurasi BELUM tersimpan ke startup "
+                    "(hilang bila OLT reboot)",
+                    transient=write_fail == "tidak_selesai")
+            return combined(True)
 
     async def fetch_interfaces(self) -> list[InterfaceStatus]:
         """Status live port uplink lewat `show interface port-status <nama>`.
@@ -1448,7 +1512,10 @@ class ZteC320Driver(OltDriver):
                 (slot, port, suffix[1]),
                 OnuProvisioning(slot=slot, port=port, onu_id=suffix[1]))
             try:
-                entry.distance_m = _bounded_int(int(value), 0, MAX_DISTANCE_M)
+                # Jarak 0 = ONU belum ter-ranging (perangkat belum
+                # mengukur), bukan jarak fisik 0 meter: jujur None
+                # supaya jarak terukur terakhir tidak tertimpa 0.
+                entry.distance_m = _bounded_int(int(value), 1, MAX_DISTANCE_M)
             except (TypeError, ValueError):
                 entry.distance_m = None
 
@@ -2574,7 +2641,8 @@ def _meters(value: str) -> int | None:
     if not math.isfinite(number):
         return None
     meters = int(number * 1000) if "km" in value.lower() else int(number)
-    return _bounded_int(meters, 0, MAX_DISTANCE_M)
+    # 0 m = belum terukur, bukan jarak fisik (sama seperti jalur SNMP).
+    return _bounded_int(meters, 1, MAX_DISTANCE_M)
 
 ONU_DETAIL_FIELDS = {
     "phase state": "phase_state",

@@ -205,17 +205,19 @@ async def update_vlan(db: AsyncSession, vlan_db_id: int, body: VlanUpdate, user:
     return vlan
 
 
-def _normalize_ports(ports: object) -> dict[str, str]:
+def _normalize_ports(ports: object, *, allow_empty: bool = False) -> dict[str, str]:
     """Normalisasi map port uplink satu bentuk untuk enqueue + worker.
 
-    Map kosong/bukan dict/mode tidak sah ditolak: driver sukses untuk
-    perintah kosong, jadi menerima payload kosong berarti job sukses
-    palsu tanpa mengubah perangkat. Dua bentuk nama yang menormalisasi
-    ke port sama (gei-1/1/1 dan gei_1/1/1) dengan mode bertentangan
-    ditolak, bukan diam-diam salah satu menang."""
+    Map kosong/bukan dict/mode tidak sah ditolak: menerima payload
+    kosong tanpa pencabutan berarti job sukses palsu tanpa mengubah
+    perangkat. Map kosong SAH hanya bila ada port yang dicabut
+    (allow_empty: operator mengosongkan semua port VLAN ini). Dua
+    bentuk nama yang menormalisasi ke port sama (gei-1/1/1 dan
+    gei_1/1/1) dengan mode bertentangan ditolak, bukan diam-diam
+    salah satu menang."""
     from app.drivers.zte_c320 import normalize_uplink_name
 
-    if not isinstance(ports, dict) or not ports:
+    if not isinstance(ports, dict) or (not ports and not allow_empty):
         raise ValidationAppError("Daftar port uplink kosong")
     out: dict[str, str] = {}
     for name, mode in ports.items():
@@ -238,12 +240,11 @@ async def set_ports(db: AsyncSession, vlan_db_id: int, ports: dict[str, str],
     ditulis saat enqueue hanya niat di payload job; `push_ports` (worker) yang
     menulis `uplink_ports` setelah driver sukses.
 
-    Port yang DIHILANGKAN dari map tidak bisa dihapus dari perangkat oleh driver
-    saat ini (`zte_c320.set_vlan_ports` hanya mengiterasi port yang dikirim, tanpa
-    perintah cabut). Karena itu port yang dihilangkan TIDAK dihapus dari DB di
-    worker — ia dipertahankan sebagai "masih terpasang di perangkat" dan dilaporkan
-    di hasil job sebagai `removed_not_applied`, sampai driver mendukung perintah
-    hapus (lihat catatan di `push_ports`).
+    Port yang DIHILANGKAN dari map dicabut dari perangkat oleh driver
+    (`no switchport vlan <vlan>` di `zte_c320.set_vlan_ports`, termasuk lepas
+    PVID saat perangkat menjawab 60591). Worker menghitung ulang port yang
+    dicabut dari keadaan DB saat eksekusi, bukan hanya niat payload, lalu
+    menulis `uplink_ports` persis map baru sesudah driver sukses.
     """
     vlan = await _get_scoped(db, vlan_db_id, user)
     if vlan.olt_id is None:
@@ -263,7 +264,9 @@ async def set_ports(db: AsyncSession, vlan_db_id: int, ports: dict[str, str],
     # tersinkron) mempertahankan perilaku longgar yang ada.
     from app.drivers.zte_c320 import normalize_uplink_name
 
-    ports = _normalize_ports(ports)
+    old = vlan.uplink_ports or {}
+    # Map kosong sah hanya sebagai pencabutan semua port yang terpasang.
+    ports = _normalize_ports(ports, allow_empty=bool(old))
     olt = await db.get(Olt, vlan.olt_id)
     known = {normalize_uplink_name(str(p)) for p in (olt.uplink_ports or [])} if olt else set()
     if known:
@@ -271,7 +274,6 @@ async def set_ports(db: AsyncSession, vlan_db_id: int, ports: dict[str, str],
         if unknown:
             raise ValidationAppError(
                 f"Port tidak dikenal di OLT ini: {', '.join(unknown)}")
-    old = vlan.uplink_ports or {}
     removed = sorted(p for p in old if p not in ports)
     job = await job_service.enqueue(db, "set_vlan_ports", olt_id=vlan.olt_id,
                                     payload={"vlan_db_id": vlan.id, "ports": ports,
@@ -279,7 +281,7 @@ async def set_ports(db: AsyncSession, vlan_db_id: int, ports: dict[str, str],
                                     created_by=user.id)
     await log_activity(db, action="vlan.set_ports", entity_type="vlan", entity_id=str(vlan.id),
                        success=True, user_id=user.id, olt_id=vlan.olt_id, job_id=job.id,
-                       after={"ports": ports, "removed_not_applied": removed})
+                       after={"ports": ports, "removed_ports": removed})
     await db.commit()
     return job.id
 
@@ -460,19 +462,26 @@ async def push_ports(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # Payload job lama bisa kosong atau belum ternormalisasi (antre
     # sebelum validasi enqueue ada): validasi ulang di worker supaya
     # job kosong gagal permanen, bukan sukses palsu dari driver.
-    ports = _normalize_ports(job.payload.get("ports", {}))
-    result = await driver.set_vlan_ports(vlan.vlan_id, ports)
-    await _record(db, job, vlan, "vlan.push_ports", result)
-    # BARU ditulis di sini (setelah driver sukses), bukan saat enqueue. Port yang
-    # dihilangkan TIDAK dihapus dari DB: driver tidak punya perintah cabut, jadi
-    # menghapusnya dari DB saja akan berbohong soal keadaan perangkat. Port itu
-    # dipertahankan dan dilaporkan, sampai driver mendukung perintah hapus
-    # (perlu diubah agen pemilik driver — payload `removed_ports` sudah dikirim
-    # job ini sebagai kontrak untuk implementasi itu).
+    # Port yang dicabut dihitung dari DB saat eksekusi (keadaan perangkat
+    # terakhir yang tercatat), bukan hanya payload: job yang antre lama
+    # tidak boleh melewatkan port yang terpasang sesudah enqueue. Payload
+    # `removed_ports` tetap dihormati sebagai niat operator. Map port
+    # kosong sah hanya bila pencabutan itu ada (cabut semua port).
     old = vlan.uplink_ports or {}
-    removed = sorted(p for p in old if p not in ports)
-    vlan.uplink_ports = {**old, **ports}
+    payload_removed = job.payload.get("removed_ports") or []
+    ports = _normalize_ports(job.payload.get("ports", {}),
+                             allow_empty=bool(old or payload_removed))
+    removed = sorted({p for p in old if p not in ports}
+                     | {p for p in payload_removed if p not in ports})
+    result = await driver.set_vlan_ports(vlan.vlan_id, ports,
+                                         removed_ports=tuple(removed))
+    await _record(db, job, vlan, "vlan.push_ports", result)
+    # BARU ditulis di sini (setelah driver sukses), bukan saat enqueue.
+    # Driver sudah mencabut port yang dihilangkan dari perangkat, jadi DB
+    # kini persis map baru: tidak ada lagi port hantu yang diklaim masih
+    # terpasang padahal operator sudah menghilangkannya.
+    vlan.uplink_ports = dict(ports)
     out: dict = {"debug_log": debug_log(result), "ports": len(ports)}
     if removed:
-        out["removed_not_applied"] = removed
+        out["removed_ports"] = removed
     return out

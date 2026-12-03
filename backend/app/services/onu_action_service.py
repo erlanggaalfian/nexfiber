@@ -573,12 +573,19 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                 else:
                     raise ValidationError("vlans harus daftar nomor VLAN (angka)")
         vlans = await onu_repo.list_vlans(db, onu.olt_id, scope_olt_ids(user))
+        # service_vlan_ids adalah JSONB dari sinkron perangkat: anggota
+        # korup (string nonangka, null, bool) tidak boleh meledak jadi
+        # 500 lewat int(n). Hanya nomor VLAN sah yang dihitung sebagai
+        # terpasang; sisanya bukan VLAN yang bisa dipertahankan.
+        existing = {n for n in (onu.service_vlan_ids or [])
+                    if isinstance(n, int) and not isinstance(n, bool)
+                    and 1 <= n <= 4094}
         # VLAN yang sudah terpasang di perangkat boleh dipertahankan walau belum
         # terdaftar di master — kalau tidak, ONU dengan VLAN device-only tidak bisa
         # diubah sama sekali, padahal UI menjanjikan VLAN tersembunyi dipertahankan.
         # Ini TIDAK membuka penambahan VLAN baru sembarangan: yang diizinkan di luar
         # master hanyalah yang memang sudah ada di `service_vlan_ids` ONU ini.
-        known = {v.vlan_id for v in vlans} | {int(n) for n in (onu.service_vlan_ids or [])}
+        known = {v.vlan_id for v in vlans} | existing
         unknown = [n for n in wanted if n not in known]
         if unknown:
             raise ValidationError(f"VLAN belum terdaftar di OLT ini: {unknown}")
@@ -593,7 +600,6 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         # dipertahankan — menolaknya akan membuat modal attached-vlans tidak bisa
         # disimpan sama sekali untuk ONU yang punya VLAN management.
         management = {v.vlan_id for v in vlans if v.type == "management"}
-        existing = {int(n) for n in (onu.service_vlan_ids or [])}
         new_management = [n for n in vlan_numbers if n in management and n not in existing]
         if new_management:
             raise ValidationError(

@@ -121,5 +121,8 @@ async def test_attention_onus_order_total_and_kinds():
         for row in all_rows:
             assert row["status"] in VALID_STATUSES
             assert row["rx_power_dbm"] is None or isinstance(row["rx_power_dbm"], float)
+            # admin_state ikut terkirim supaya UI melabeli ONU nonaktif
+            # admin sebagai Nonaktif (putaran 10).
+            assert "admin_state" in row
     finally:
         await _cleanup(admin, olt, pon, onus)

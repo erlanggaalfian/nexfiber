@@ -159,6 +159,14 @@ class OnuDetail(OnuRow):
     # hasil baca perangkat.
     port_configs: dict | None = None
 
+    # Baris lama bisa menyimpan jarak 0 dari bacaan belum ter-ranging;
+    # API menyajikannya sebagai tanpa bacaan (parser kini menolak 0 di
+    # sumbernya, ini menjaga baris yang sudah terlanjur tersimpan).
+    @field_validator("distance_m", mode="before")
+    @classmethod
+    def _jarak_sah(cls, v: int | None) -> int | None:
+        return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
+
 class OnuPage(BaseModel):
     items: list[OnuRow]
     total: int

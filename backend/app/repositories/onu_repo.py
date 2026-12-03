@@ -715,7 +715,7 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8,
     )
     stmt = (
         select(Onu.id, Onu.serial_number, Onu.customer_name, Onu.name, Onu.status,
-               Onu.rx_power_dbm, Onu.last_down_reason, Onu.last_down_at,
+               Onu.admin_state, Onu.rx_power_dbm, Onu.last_down_reason, Onu.last_down_at,
                Olt.name, PonPort.slot, PonPort.port, kind_case)
         .join(Olt, Olt.id == Onu.olt_id)
         .join(PonPort, PonPort.id == Onu.pon_port_id)
@@ -742,11 +742,14 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8,
 
     out = []
     for r in rows:
-        (onu_id, sn, cust, name, status, rx, reason, down_at, olt_name, slot,
-         port, kind) = r
+        (onu_id, sn, cust, name, status, admin_state, rx, reason, down_at,
+         olt_name, slot, port, kind) = r
         out.append({
             "onu_id": onu_id, "serial_number": sn,
-            "customer_name": cust or name, "status": status, "kind": kind,
+            "customer_name": cust or name, "status": status,
+            # admin_state ikut supaya UI melabeli ONU nonaktif admin
+            # sebagai Nonaktif, sama seperti daftar ONU lain.
+            "admin_state": admin_state, "kind": kind,
             "rx_power_dbm": float(rx) if rx is not None else None, "last_down_reason": reason,
             "last_down_at": down_at.isoformat() if down_at else None,
             "olt_name": olt_name, "slot": slot, "port": port,

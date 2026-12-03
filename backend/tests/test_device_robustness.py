@@ -346,7 +346,8 @@ def test_meters_rejects_negative_huge_and_non_finite():
     assert _meters("999999 m") is None
     assert _meters("inf(km)") is None       # int(inf) meledak tanpa penjaga
     assert _meters("1832 m") == 1832
-    assert _meters("0 m") == 0
+    # 0 m = ONU belum ter-ranging, bukan jarak fisik (putaran 10).
+    assert _meters("0 m") is None
 
 
 def test_detail_info_bounds_temperature_and_voltage():
