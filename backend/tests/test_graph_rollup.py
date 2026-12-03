@@ -157,12 +157,17 @@ async def test_rollup_ready_gate_and_series_fallback():
             via_gate = await svc._series_rows(db, "traffic", start, future_end, onu_ids, 240)
             raw = await svc._series_rows_raw(db, "traffic", start, future_end, onu_ids, 240)
             _assert_rows_equal(raw, via_gate)
-            # Sesudah refresh, jendela berjalan dilayani rollup dan hasilnya
-            # sama dengan hitungan mentah pada bucket yang sama.
+            # Sesudah refresh, jendela yang berakhir di ujung data seed
+            # dilayani rollup dan hasilnya sama dengan hitungan mentah pada
+            # bucket yang sama. Ujung jendela memakai akhir sampel seed
+            # (base+50 jam), bukan "sekarang": rollup hanya punya baris pada
+            # jam yang berisi sampel, jadi gate kesegaran terhadap waktu
+            # sekarang bergantung pada data tes lain yang kebetulan segar.
             await svc.refresh_rollup(db)
-            assert await svc._rollup_ready(db, "traffic", start, end)
-            via_rollup = await svc._series_rows(db, "traffic", start, end, onu_ids, 240)
-            raw_now = await svc._series_rows_raw(db, "traffic", start, end, onu_ids, 240)
+            seed_end = base + timedelta(hours=50)
+            assert await svc._rollup_ready(db, "traffic", start, seed_end)
+            via_rollup = await svc._series_rows(db, "traffic", start, seed_end, onu_ids, 240)
+            raw_now = await svc._series_rows_raw(db, "traffic", start, seed_end, onu_ids, 240)
             assert len(via_rollup) == len(raw_now)
             mid = len(raw_now) // 2
             assert float(via_rollup[mid][1]) == pytest.approx(float(raw_now[mid][1]))

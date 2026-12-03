@@ -287,7 +287,7 @@ async def test_aksi_langsung_menolak_saat_kunci_tulis_terpakai(monkeypatch):
         async with SessionLocal() as db:
             with pytest.raises(ConflictError):
                 await onu_action_service.run_action(
-                    db, onu.id, "reboot", {"confirm": True}, admin)
+                    db, onu.id, "reboot", {"confirm": True}, superadmin)
         assert fake.called is False
 
         @asynccontextmanager
@@ -297,7 +297,7 @@ async def test_aksi_langsung_menolak_saat_kunci_tulis_terpakai(monkeypatch):
         monkeypatch.setattr(onu_action_service, "olt_cli_lock", free_lock)
         async with SessionLocal() as db:
             result = await onu_action_service.run_action(
-                db, onu.id, "reboot", {"confirm": True}, admin)
+                db, onu.id, "reboot", {"confirm": True}, superadmin)
         assert fake.called is True
         assert result["ok"] is True
     finally:
