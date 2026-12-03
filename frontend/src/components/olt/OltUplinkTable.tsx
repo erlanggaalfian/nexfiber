@@ -8,15 +8,21 @@ export type UplinkQuery = {
   data?: OltInterface[]; refetch: () => void;
 };
 
-/** Chip status tautan uplink: port hidup "Aktif", mati "Down" (prototipe
- *  putaran 12; label Online/Offline milik status ONU tidak dipakai di sini). */
-function LinkChip({ up }: { up: boolean }) {
+/** Chip status tautan uplink tiga keadaan jujur (pola port PON): "up"
+ *  Aktif, "down" Tidak aktif, nilai lain/kosong Belum diketahui. Token
+ *  perangkat di luar up/down tidak boleh tampil sebagai port mati. */
+function LinkChip({ link }: { link: string | null }) {
+  const state = link === "up" ? "up" : link === "down" ? "down" : "unknown";
+  const cls = state === "up"
+    ? "border-up/20 bg-up/10 text-up"
+    : state === "down"
+      ? "border-down/20 bg-down/10 text-down"
+      : "border-subtle bg-sunken text-muted";
+  const dot = state === "up" ? "bg-up" : state === "down" ? "bg-down" : "bg-faint";
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${
-      up ? "border-up/20 bg-up/10 text-up" : "border-down/20 bg-down/10 text-down"
-    }`}>
-      <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${up ? "bg-up" : "bg-down"}`} />
-      {up ? "Aktif" : "Tidak aktif"}
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${cls}`}>
+      <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${dot}`} />
+      {state === "up" ? "Aktif" : state === "down" ? "Tidak aktif" : "Belum diketahui"}
     </span>
   );
 }
@@ -72,7 +78,7 @@ export function OltUplinkTable({ query, onEdit }: {
         <MobileCard key={p.name}>
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono-num font-medium">{p.name}</span>
-            <LinkChip up={p.link === "up"} />
+            <LinkChip link={p.link} />
           </div>
           {/* Port tidak aktif tetap menampilkan data konfigurasinya
               (deskripsi, PVID, mode) seperti tabel desktop; hanya
@@ -89,7 +95,7 @@ export function OltUplinkTable({ query, onEdit }: {
             {p.description && <p><span className="text-muted">Deskripsi</span><br />{p.description}</p>}
             {p.mode && <p><span className="text-muted">Mode</span><br />{modeLabel(p.mode)}{p.tagged_vlans ? ` · tag ${p.tagged_vlans}` : ""}</p>}
           </div>
-          {p.link !== "up" && (
+          {p.link === "down" && (
             <p className="mt-2 text-xs text-muted">Belum ada tautan pada port ini.</p>
           )}
           <Button size="sm" variant="quiet" className="mt-2" onClick={() => onEdit(p)}>Ubah</Button>
@@ -111,7 +117,9 @@ export function OltUplinkTable({ query, onEdit }: {
           <td className="font-mono-num text-right">{p.pvid ?? "—"}</td>
           <td>
             <span className="block">{modeLabel(p.mode)}</span>
-            <span className="block font-mono-num text-xs text-muted">{p.tagged_vlans ? `tag ${p.tagged_vlans}` : ""}</span>
+            {p.tagged_vlans && (
+              <span className="block font-mono-num text-xs text-muted">{`tag ${p.tagged_vlans}`}</span>
+            )}
           </td>
           <td className="font-mono-num text-right">{p.mtu ?? "—"}</td>
           <td>{negoLabel(p.auto_nego)}</td>
@@ -121,7 +129,7 @@ export function OltUplinkTable({ query, onEdit }: {
             <span className="block font-mono-num">{speedLabel(p.speed)}</span>
             <span className="block text-xs text-muted">{duplexLabel(p.duplex)}</span>
           </td>
-          <td><LinkChip up={p.link === "up"} /></td>
+          <td><LinkChip link={p.link} /></td>
           <td className="text-right">
             <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Ubah</Button>
           </td>

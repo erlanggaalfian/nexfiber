@@ -51,5 +51,9 @@ export function pageTitle(path: string) {
   if (path.startsWith("/onu/")) return "Detail ONU";
   if (path.startsWith("/olt/")) return "Detail OLT";
   if (path === "/akun/password") return "Ubah kata sandi";
+  // Log dibuka dari sheet Pengaturan, bukan tab bawah, jadi tidak ada di
+  // TABS/SETTINGS: tanpa baris ini judul top bar mobile jatuh ke "Nexfiber"
+  // padahal judul halamannya "Log".
+  if (path === "/logs") return "Log";
   return "Nexfiber";
 }

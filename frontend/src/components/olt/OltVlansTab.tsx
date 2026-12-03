@@ -8,7 +8,7 @@ import {
 } from "../crud";
 import { Button } from "../ui/button";
 import { PageFooter, Pagination } from "../ui/Pagination";
-import { api, qs, type Vlan } from "../../lib/api";
+import { api, qs, type OltInterface, type Vlan } from "../../lib/api";
 import { DONE, useJob } from "../../lib/jobs";
 import { nf } from "../data";
 import { TabHead } from "./TabHead";
@@ -166,9 +166,22 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
   const [jobId, setJobId] = useState<number | null>(null);
   const dirty = JSON.stringify(Object.fromEntries(Object.entries(value).filter(([, v]) => v !== "")))
     !== JSON.stringify(Object.fromEntries(Object.entries(initial).filter(([, v]) => v !== "")));
-  // Port yang tersimpan di DB tapi tidak ada di daftar sinkron tetap dirender:
+  // Daftar sinkron (olt.uplink_ports) hanya terisi bila SNMP ifDescr
+  // memberi nama gei/xgei; di WNG daftar itu kosong padahal tab Uplink
+  // membaca 4 port live lewat probe CLI. Tanpa cadangan ini drawer
+  // permanen kosong dan penugasan port tidak pernah bisa dilakukan.
+  // Cadangan: baca live endpoint yang sama dengan tab Uplink (kunci
+  // query sama, jadi cache-nya berbagi).
+  const live = useQuery({
+    queryKey: ["olts", oltId, "interfaces"],
+    queryFn: () => api<OltInterface[]>(`/api/olts/${oltId}/interfaces`),
+    enabled: ports.length === 0,
+    staleTime: 30_000,
+  });
+  const knownPorts = ports.length > 0 ? ports : (live.data?.map((i) => i.name) ?? []);
+  // Port yang tersimpan di DB tapi tidak ada di daftar dikenal tetap dirender:
   // kalau tidak, penugasan lama tidak terlihat dan tidak bisa diubah.
-  const allPorts = [...new Set([...ports, ...Object.keys(vlan.uplink_ports ?? {})])];
+  const allPorts = [...new Set([...knownPorts, ...Object.keys(vlan.uplink_ports ?? {})])];
   const removed = Object.keys(vlan.uplink_ports ?? {})
     .filter((p) => (value[p] ?? "") === "");
   const save = useMutation({
@@ -205,11 +218,13 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
     >
       {allPorts.length === 0 ? (
         <p className="text-muted">
-          Daftar port uplink belum tersinkron. Jalankan Perbarui metrik di tab Monitoring dulu.
+          {live.isPending
+            ? "Membaca port uplink dari OLT…"
+            : "Port uplink tidak terbaca dari OLT. Periksa bacaan langsungnya di tab Uplink."}
         </p>
       ) : (
         allPorts.map((port) => (
-          <Field key={port} label={ports.includes(port) ? port : `${port} (tersimpan)`}>
+          <Field key={port} label={knownPorts.includes(port) ? port : `${port} (tersimpan)`}>
             <select
               className={input}
               value={value[port] ?? ""}
@@ -229,9 +244,11 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
           hapus); nilai tersimpannya dipertahankan.
         </p>
       )}
-      <p className="text-xs text-muted">
-        Menyimpan mengantre job push ke OLT. Untagged otomatis mengubah port ke mode hybrid.
-      </p>
+      {allPorts.length > 0 && (
+        <p className="text-xs text-muted">
+          Menyimpan mengantre job push ke OLT. Untagged otomatis mengubah port ke mode hybrid.
+        </p>
+      )}
       <JobTrace jobId={jobId} />
     </Drawer>
   );
@@ -370,11 +387,15 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
             <td>{typeLabel(v.type)}</td>
             <td>{tagLabel(v.tag_action)}</td>
             <td className="font-mono-num text-xs">
-              {uplinkEntries(v).length === 0 ? "—" : uplinkEntries(v).map(([p, m]) => (
-                <span key={p} className="mr-2 whitespace-nowrap">
-                  {p}: {m === "tagged" ? "Tagged" : "Untagged"}
+              {uplinkEntries(v).length === 0 ? "—" : (
+                <span className="flex flex-wrap gap-x-2.5 gap-y-1">
+                  {uplinkEntries(v).map(([p, m]) => (
+                    <span key={p} className="whitespace-nowrap">
+                      {p}: {m === "tagged" ? "Tagged" : "Untagged"}
+                    </span>
+                  ))}
                 </span>
-              ))}
+              )}
             </td>
             <td>{v.olt_id === null ? "Global" : "OLT"}</td>
             <td className="text-right whitespace-nowrap">
