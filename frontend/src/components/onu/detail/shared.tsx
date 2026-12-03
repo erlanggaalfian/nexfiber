@@ -613,13 +613,19 @@ export function DummyXAxis({ tStart, tEnd, range }: { tStart: number; tEnd: numb
 }
 
 /** Legenda dummy: garis warna + "Unduh · saat ini X · maks Y". */
-export function ChartLegend({ items }: { items: { swatch: string; text: string }[] }) {
+/** Legenda grafik: nama seri tebal, nilai sekarang jelas, nilai tertinggi
+ *  redup. Satu baris per seri supaya kanan dan kiri sejajar. */
+export function ChartLegend({ items }: {
+  items: { swatch: string; name: string; now: string; peak?: string }[];
+}) {
   return (
-    <div className="mt-2 flex flex-col gap-1 font-mono-num text-[11px] text-muted">
+    <div className="mt-2 flex flex-col gap-1 text-xs">
       {items.map((it) => (
-        <span key={it.text} className="flex items-center gap-1.5">
-          <span aria-hidden className={`inline-block h-0.5 w-4 shrink-0 rounded ${it.swatch}`} />
-          {it.text}
+        <span key={it.name} className="flex flex-wrap items-baseline gap-x-2">
+          <span aria-hidden className={`inline-block h-0.5 w-4 shrink-0 -translate-y-0.5 rounded ${it.swatch}`} />
+          <span className="font-semibold text-ink">{it.name}</span>
+          <span className="font-mono-num text-ink">{it.now}</span>
+          {it.peak && <span className="font-mono-num text-muted">{it.peak}</span>}
         </span>
       ))}
     </div>

@@ -91,7 +91,9 @@ function LiveChart({ points, exportRef, serial }: {
   const legendItems = SERIES.map((s) => {
     const last = points[points.length - 1];
     const mx = Math.max(...points.map(s.pick));
-    return { swatch: s.swatch, colorVar: s.colorVar, text: `${s.label} · saat ini ${f2(s.pick(last))} Mbps · maks ${f2(mx)}` };
+    const now = `sekarang ${f2(s.pick(last))} Mbps`;
+    const peak = `tertinggi ${f2(mx)} Mbps`;
+    return { swatch: s.swatch, colorVar: s.colorVar, name: s.label, now, peak, text: `${s.label} · ${now} · ${peak}` };
   });
   const totalSec = Math.max(0, Math.round((tEnd - tStart) / 1000));
   const xLabels = [0, 1, 2, 3].map((i) => ({

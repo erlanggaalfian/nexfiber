@@ -140,10 +140,12 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
     const vals = series.find((v) => v.field === s.field)?.values ?? [];
     const last = lastOf(s.field);
     const mx = vals.length ? Math.max(...vals) : null;
-    const text = drop
-      ? `${s.label} · terakhir ${last !== null ? comma(last, 2) : "—"} dBm`
-      : `${s.label} · saat ini ${last !== null ? comma(last, 2) : "—"} · maks ${mx !== null ? comma(mx, 2) : "—"}`;
-    return { swatch: s.swatch, colorVar: s.colorVar, text };
+    const now = drop
+      ? `terakhir ${last !== null ? comma(last, 2) : "—"} dBm`
+      : `sekarang ${last !== null ? comma(last, 2) : "—"} dBm`;
+    const peak = drop ? undefined : `tertinggi ${mx !== null ? comma(mx, 2) : "—"} dBm`;
+    const text = `${s.label} · ${now}${peak ? ` · ${peak}` : ""}`;
+    return { swatch: s.swatch, colorVar: s.colorVar, name: s.label, now, peak, text };
   });
   const dropX = drop && drop.t > tStart && drop.t < tEnd ? ((drop.t - tStart) / (tEnd - tStart)) * 100 : null;
   const chartH = big ? "h-64" : "h-36";
@@ -289,13 +291,13 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
       </div>
     </div>
     <ChartLegend items={legendItems} />
-    <p className="mt-1 px-1 font-mono-num text-[10px] text-faint">Garis putus: −25 {RX_BUCKETS.fair.label} · −27 {RX_BUCKETS.weak.label} · −28 {RX_BUCKETS.critical.label}</p>
+    <p className="mt-1 px-1 text-[11px] text-muted">Ambang sinyal: −25 {RX_BUCKETS.fair.label.toLowerCase()} · −27 {RX_BUCKETS.weak.label.toLowerCase()} · −28 {RX_BUCKETS.critical.label.toLowerCase()} dBm</p>
     {drop && (
       <p className="px-1 font-mono-num text-[10px] text-down">
         Tanpa bacaan sejak {dropWhen(drop.since)}
       </p>
     )}
-    <StatusStrip points={points} />
+    <div className="mt-auto"><StatusStrip points={points} /></div>
     </>
   );
 }
@@ -354,14 +356,16 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
     <div className="mt-2">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <span className="text-xs font-medium">Riwayat status</span>
-        <span className="font-mono-num text-[10px] text-faint">{nf.format(points.length)} bacaan · {downs} tidak online</span>
+        <span className="text-[11px] text-muted">{nf.format(points.length)} bacaan, {downs} tidak online</span>
       </div>
       {longest.count > 0 && (
-        <p className="mb-1 font-mono-num text-[10px] text-faint">
-          Putus terpanjang: {nf.format(longest.count)} bacaan · {fmtDateTime(longest.start)} → {fmtDateTime(longest.end)}
+        <p className="mb-1 text-[11px] text-muted">
+          {longest.count === 1
+            ? `Putus terpanjang 1 bacaan pada ${fmtDateTime(longest.start)}`
+            : `Putus terpanjang ${nf.format(longest.count)} bacaan, ${fmtDateTime(longest.start)} sampai ${fmtDateTime(longest.end)}`}
         </p>
       )}
-      <p className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-num text-[10px] text-faint">
+      <p className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
         <span className="flex items-center gap-1"><span aria-hidden className="inline-block size-2 rounded-full bg-fiber" />Online {dur(onlineMs)}</span>
         <span className="flex items-center gap-1"><span aria-hidden className="inline-block size-2 rounded-full bg-down" />Tidak online {dur(downMs)}</span>
       </p>
@@ -371,7 +375,69 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
           <span key={i} title={b.title} className={`flex-1 ${b.tone}`} />
         ))}
       </div>
-      <p className="mt-1 flex justify-between font-mono-num text-[10px] text-faint" aria-hidden>
+      <p className="mt-1 flex justify-between text-[11px] text-muted" aria-hidden>
+        <span>{fmtDateTime(points[0].sampled_at)}</span>
+        <span>{fmtDateTime(points[points.length - 1].sampled_at)}</span>
+      </p>
+    </div>
+  );
+}
+
+/** Blok bawah kartu trafik, cerminan Riwayat status di kartu sinyal supaya
+ *  kedua kartu sama tinggi dan ritmenya sejajar: cakupan sampel (ada data
+ *  atau celah) dan total volume perkiraan dari sampel yang terbaca. */
+function TrafficCoverage({ points, range }: { points: TrafficHistoryPoint[]; range: RangeKey }) {
+  if (points.length === 0) return null;
+  const times = points.map((p) => Date.parse(p.sampled_at));
+  const gapMs = HISTORY_GAP_MS[range];
+  const diffs: number[] = [];
+  for (let i = 1; i < times.length; i++) {
+    const d = times[i] - times[i - 1];
+    if (Number.isFinite(d) && d > 0) diffs.push(d);
+  }
+  diffs.sort((a, b) => a - b);
+  const median = diffs.length ? diffs[Math.floor(diffs.length / 2)] : gapMs;
+  const capMs = Math.min(gapMs, 2 * median);
+  let gaps = 0;
+  let downBytes = 0;
+  let upBytes = 0;
+  const blocks: { w: number; tone: string; title: string }[] = [];
+  const pushBlock = (w: number, tone: string, title: string) => {
+    const last = blocks[blocks.length - 1];
+    if (last && last.tone === tone) { last.w += w; return; }
+    blocks.push({ w, tone, title });
+  };
+  points.forEach((p, i) => {
+    const dt = i + 1 < times.length ? times[i + 1] - times[i] : median;
+    const has = p.in_bps !== null || p.out_bps !== null;
+    const isGap = !has || dt > gapMs;
+    if (isGap) gaps += 1;
+    if (has && Number.isFinite(dt) && dt > 0) {
+      const secs = Math.min(dt, capMs) / 1000;
+      downBytes += ((p.in_bps ?? 0) / 8) * secs;
+      upBytes += ((p.out_bps ?? 0) / 8) * secs;
+    }
+    pushBlock(Math.max(dt, 1), isGap ? "bg-line-strong" : "bg-fiber",
+      `${fmtDateTime(p.sampled_at)} · ${isGap ? "tidak ada sampel" : "ada sampel"}`);
+  });
+  const fmtBytes = (b: number) =>
+    b >= 1e9 ? `${comma(b / 1e9, 2)} GB` : b >= 1e6 ? `${comma(b / 1e6, 1)} MB` : `${comma(b / 1e3, 0)} KB`;
+  return (
+    <div className="mt-2">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <span className="text-xs font-medium">Cakupan sampel</span>
+        <span className="text-[11px] text-muted">{nf.format(points.length)} titik, {nf.format(gaps)} celah</span>
+      </div>
+      <p className="mb-1 text-[11px] text-muted">
+        Total unduh ±{fmtBytes(downBytes)}, unggah ±{fmtBytes(upBytes)} (perkiraan dari sampel)
+      </p>
+      <div className="flex h-2 w-full overflow-hidden rounded-sm bg-line-strong" role="img"
+           aria-label={`Cakupan sampel trafik: ${nf.format(points.length)} titik, ${nf.format(gaps)} celah`}>
+        {blocks.map((b, i) => (
+          <span key={i} title={b.title} className={b.tone} style={{ flexGrow: b.w, flexBasis: 0 }} />
+        ))}
+      </div>
+      <p className="mt-1 flex justify-between text-[11px] text-muted" aria-hidden>
         <span>{fmtDateTime(points[0].sampled_at)}</span>
         <span>{fmtDateTime(points[points.length - 1].sampled_at)}</span>
       </p>
@@ -459,14 +525,18 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
     [...points].reverse().find((p) => pick(p) !== null)?.[pick === SERIES[0].pick ? "in_bps" : "out_bps"] ?? null;
   const maxOf = (pick: (p: TrafficHistoryPoint) => number | null) =>
     Math.max(0, ...points.map((p) => pick(p) ?? 0)) / 1e6;
-  const legendItems = [
-    { swatch: "bg-fiber", colorVar: "--fiber", text: drop
-      ? `Unduh · saat ini 0 Mbps · maks ${comma(maxOf(SERIES[0].pick), 2)} sebelum putus`
-      : `Unduh · saat ini ${comma((lastOf(SERIES[0].pick) ?? 0) / 1e6, 2)} Mbps · maks ${comma(maxOf(SERIES[0].pick), 2)}` },
-    { swatch: "bg-chart-up", colorVar: "--chart-up", text: drop
-      ? `Unggah · saat ini 0 Mbps · maks ${comma(maxOf(SERIES[1].pick), 2)} sebelum putus`
-      : `Unggah · saat ini ${comma((lastOf(SERIES[1].pick) ?? 0) / 1e6, 2)} Mbps · maks ${comma(maxOf(SERIES[1].pick), 2)}` },
-  ];
+  const legendItems = SERIES.map((s, i) => {
+    const now = drop ? "sekarang 0 Mbps" : `sekarang ${comma((lastOf(s.pick) ?? 0) / 1e6, 2)} Mbps`;
+    const peak = drop
+      ? `tertinggi ${comma(maxOf(s.pick), 2)} Mbps sebelum putus`
+      : `tertinggi ${comma(maxOf(s.pick), 2)} Mbps`;
+    const name = i === 0 ? "Unduh" : "Unggah";
+    return {
+      swatch: i === 0 ? "bg-fiber" : "bg-chart-up",
+      colorVar: i === 0 ? "--fiber" : "--chart-up",
+      name, now, peak, text: `${name} · ${now} · ${peak}`,
+    };
+  });
   const dropX = drop && drop.t > tStart && drop.t < tEnd ? ((drop.t - tStart) / (tEnd - tStart)) * 100 : null;
   const chartH = big ? "h-64" : "h-36";
   const strokeW = points.length > 160 ? (big ? 1.5 : 1.25) : 2;
@@ -571,14 +641,15 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
       </div>
     </div>
     <ChartLegend items={legendItems} />
-    <p className="mt-1 px-1 font-mono-num text-[10px] text-faint">
-      {nf.format(rated.length)} sampel dengan laju terbaca
+    <p className="mt-1 px-1 text-[11px] text-muted">
+      {nf.format(rated.length)} titik data
     </p>
     {drop && (
-      <p className="px-1 font-mono-num text-[10px] text-down">
+      <p className="px-1 text-[11px] text-down">
         {dropLabel(drop.status)} {dropWhen(drop.since)} · trafik kini 0 Mbps, garis putus sejak itu
       </p>
     )}
+    <div className="mt-auto"><TrafficCoverage points={points} range={range} /></div>
     </>
   );
 }
@@ -595,7 +666,7 @@ function ChartCard(
 ) {
   const touchRef = useRef(false);
   return (
-    <div id={id} className="min-w-0 scroll-mt-14 rounded-xl border border-subtle bg-subtle p-4">
+    <div id={id} className="flex h-full min-w-0 scroll-mt-14 flex-col rounded-xl border border-subtle bg-subtle p-4">
       {/* Kepala kartu dua baris yang sama di kedua kartu supaya area grafik
           kanan dan kiri mulai di ketinggian yang sama: judul + aksi, lalu rentang. */}
       <div className="mb-2 flex flex-col gap-2">
@@ -611,7 +682,7 @@ function ChartCard(
         </div>
         {toggle}
       </div>
-      <div title="Klik untuk memperbesar"
+      <div title="Klik untuk memperbesar" className="flex flex-1 flex-col"
            onPointerDown={(e) => { touchRef.current = e.pointerType === "touch"; }}
            onClick={() => { if (!touchRef.current) onOpen(); }}>
         {children}
@@ -731,7 +802,7 @@ export function OnuOpticalCard(
       <section id="trafik" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 sm:p-6">
         <SectionHeader icon={<TitleIcon title="Trafik & Riwayat Sinyal" />} title="Trafik & Riwayat Sinyal"
           className="mb-3 border-b border-line pb-2.5" />
-        <div className="stagger grid items-start gap-5 lg:grid-cols-2">
+        <div className="stagger grid gap-5 lg:grid-cols-2">
           <ChartCard title="Riwayat trafik"
             toggle={<RangeToggle value={range} onChange={onRange} aria="Rentang riwayat trafik" />}
             exportRef={trafficExport} onOpen={() => setModal("traffic")}>
