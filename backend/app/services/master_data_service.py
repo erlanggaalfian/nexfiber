@@ -558,7 +558,7 @@ async def get_or_create_onu_type(db: AsyncSession, name: str) -> OnuType | None:
 # "Gunakan preset" + "Simpan sebagai preset" di Form Otorisasi (PRD 3.4.4). Scope ikut
 # pola zone/splitter: owner-scoped lewat rbac.owner_of, Superadmin lihat semua.
 
-def _preset_out(preset: OnuPreset) -> OnuPresetOut:
+def _preset_out(preset: OnuPreset, onu_count: int = 0) -> OnuPresetOut:
     """Nama profile di preset dibersihkan saat tampil, sama seperti baris speed_profiles.
 
     Form Otorisasi mencocokkan `download_profile`/`upload_profile` preset ke `name` speed
@@ -569,11 +569,16 @@ def _preset_out(preset: OnuPreset) -> OnuPresetOut:
     return out.model_copy(update={
         "download_profile": clean_profile_name(out.download_profile),
         "upload_profile": clean_profile_name(out.upload_profile),
+        "onu_count": onu_count,
     })
 
 
 async def list_presets(db: AsyncSession, user: User) -> list[OnuPresetOut]:
-    return [_preset_out(p) for p in await repo.list_presets(db, owner_of(user))]
+    presets = await repo.list_presets(db, owner_of(user))
+    return [
+        _preset_out(p, await repo.count_onus(db, Onu.preset_id == p.id))
+        for p in presets
+    ]
 
 
 async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
@@ -666,7 +671,7 @@ async def update_preset(db: AsyncSession, preset_id: int, body: OnuPresetCreate,
     preset.name = name
     await _save(db, preset, action="onu_preset.update", entity="onu_preset", user=user,
                 after=body.model_dump(mode="json"))
-    return _preset_out(preset)
+    return _preset_out(preset, await repo.count_onus(db, Onu.preset_id == preset.id))
 
 
 async def delete_preset(db: AsyncSession, preset_id: int, user: User) -> None:

@@ -83,6 +83,7 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
             <p className="mt-1 truncate text-xs text-muted">
               {typeName(p)}
               {p.vlan != null ? ` · VLAN ${p.vlan}` : ""}
+              {p.onu_count > 0 ? ` · ONU ${p.onu_count}` : ""}
             </p>
             <p className="mt-0.5 text-xs leading-relaxed text-muted">
               {profileText(p.download_profile, "download")} / {profileText(p.upload_profile, "upload")} · {modeText(p)}
@@ -90,14 +91,21 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
             {isManager && (
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Ubah</Button>
-                <Button size="sm" variant="dangerQuiet" onClick={() => onDelete(p)}>Hapus</Button>
+                <Button size="sm" variant="dangerQuiet" disabled={p.onu_count > 0}
+                        title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
+                        onClick={() => onDelete(p)}>Hapus</Button>
               </div>
             )}
           </MobileCard>
         )}
         row={(p) => (
           <tr key={p.id}>
-            <td className="font-semibold">{p.name}</td>
+            <td>
+              <span className="block font-semibold">{p.name}</span>
+              {p.onu_count > 0 && (
+                <span className="block font-mono-num text-xs text-muted">dipakai {p.onu_count} ONU</span>
+              )}
+            </td>
             <td>{typeName(p)}</td>
             <td className="font-mono-num text-right">{p.vlan ?? "—"}</td>
             <td>{profileText(p.download_profile, "download")}</td>
@@ -107,7 +115,9 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
               {isManager ? (
                 <div className="flex justify-end gap-2">
                   <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Ubah</Button>
-                  <Button size="sm" variant="dangerQuiet" onClick={() => onDelete(p)}>Hapus</Button>
+                  <Button size="sm" variant="dangerQuiet" disabled={p.onu_count > 0}
+                          title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
+                          onClick={() => onDelete(p)}>Hapus</Button>
                 </div>
               ) : "—"}
             </td>

@@ -162,5 +162,8 @@ class OnuPresetCreate(BaseModel):
 class OnuPresetOut(OnuPresetCreate):
     id: int
     owner_id: int
+    # Jumlah ONU yang memakai preset ini; UI menonaktifkan Hapus bila > 0
+    # (backend menolak hapus preset yang masih dipakai ONU).
+    onu_count: int = 0
 
     model_config = {"from_attributes": True}

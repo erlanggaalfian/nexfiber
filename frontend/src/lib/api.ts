@@ -366,6 +366,7 @@ export type SplitterDetail = Splitter & {
 /** Preset Form Otorisasi (PRD 3.4.4 "Gunakan preset"). */
 export type OnuPreset = {
   id: number; owner_id: number; name: string; onu_type_id: number; vlan: number | null;
+  onu_count: number;
   download_profile: string | null; upload_profile: string | null;
   onu_mode: "routing" | "bridging"; wan_mode: "webpage" | "dhcp" | "static" | "pppoe";
   zone_id: number | null; splitter_id: number | null;

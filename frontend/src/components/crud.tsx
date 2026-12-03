@@ -74,13 +74,13 @@ export function Drawer({ title, onClose, onSubmit, busy, error, dirty, disabled,
  *  `danger` default true (Hapus): pemanggil yang aksinya BUKAN destruktif
  *  (mis. Simpan retensi GraphData) wajib mengisi danger={false} supaya tombol
  *  aksinya primary cobalt, bukan rose. */
-export function Confirm({ title, body, action, onConfirm, onClose, error, busy, dirty, danger = true, children }: {
+export function Confirm({ title, body, action, onConfirm, onClose, error, busy, dirty, disabled, danger = true, children }: {
   title: string; body: string; action: string; onConfirm: () => void; onClose: () => void;
-  error?: string; busy?: boolean; dirty?: boolean; danger?: boolean; children?: ReactNode;
+  error?: string; busy?: boolean; dirty?: boolean; disabled?: boolean; danger?: boolean; children?: ReactNode;
 }) {
   return (
     <ConfirmShell title={title} body={body} action={action} danger={danger} onConfirm={onConfirm}
-                  onClose={onClose} error={error} busy={busy} dirty={dirty}>
+                  onClose={onClose} error={error} busy={busy} dirty={dirty} disabled={disabled}>
       {children}
     </ConfirmShell>
   );

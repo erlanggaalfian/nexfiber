@@ -256,6 +256,15 @@ export function UserManagement() {
    * kosong menyatakan tidak ada yang cocok, bukan "belum ada". */
   const filtering = term !== "" || role !== "";
   const isEmpty = users.isSuccess && rows.length === 0 && !filtering;
+  /* Backend menolak menonaktifkan/menghapus Admin yang masih punya OLT
+     (DECISIONS.md); tombolnya dimatikan di sini supaya tidak menawarkan
+     aksi yang pasti ditolak. Penjaga lain (induk yang masih punya
+     Pengguna, Superadmin aktif terakhir) tidak terhitung dari daftar
+     yang terlihat, jadi galatnya tetap tampil di dialog konfirmasi. */
+  const oltBlock = (u: { role: string; olt_count: number }) =>
+    u.role === "admin" && u.olt_count > 0
+      ? `Masih memiliki ${u.olt_count} OLT, tidak bisa dinonaktifkan atau dihapus`
+      : undefined;
 
   return (
     <>
@@ -320,12 +329,12 @@ export function UserManagement() {
               <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: u })}>Ubah</Button>
               <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Atur ulang kata sandi</Button>
               {u.id !== me.id && (u.is_active ? (
-                <Button size="sm" variant="quiet" onClick={() => setOff(u)}>Nonaktifkan</Button>
+                <Button size="sm" variant="quiet" disabled={!!oltBlock(u)} title={oltBlock(u)} onClick={() => setOff(u)}>Nonaktifkan</Button>
               ) : (
                 <Button size="sm" variant="quiet" disabled={setActive.isPending} onClick={() => setActive.mutate({ u, is_active: true })}>Aktifkan</Button>
               ))}
               {u.id !== me.id && (
-                <Button size="sm" variant="dangerQuiet" onClick={() => setDel(u)}>Hapus</Button>
+                <Button size="sm" variant="dangerQuiet" disabled={!!oltBlock(u)} title={oltBlock(u)} onClick={() => setDel(u)}>Hapus</Button>
               )}
             </div>
           </MobileCard>
@@ -357,7 +366,7 @@ export function UserManagement() {
                 <Button size="sm" variant="quiet" onClick={() => setReset(u)}>Atur ulang kata sandi</Button>
                 {u.id !== me.id && (
                   u.is_active ? (
-                    <Button size="sm" variant="quiet" onClick={() => setOff(u)}>Nonaktifkan</Button>
+                    <Button size="sm" variant="quiet" disabled={!!oltBlock(u)} title={oltBlock(u)} onClick={() => setOff(u)}>Nonaktifkan</Button>
                   ) : (
                     <Button
                       size="sm"
@@ -370,7 +379,7 @@ export function UserManagement() {
                   )
                 )}
                 {u.id !== me.id && (
-                  <Button size="sm" variant="dangerQuiet" onClick={() => setDel(u)}>Hapus</Button>
+                  <Button size="sm" variant="dangerQuiet" disabled={!!oltBlock(u)} title={oltBlock(u)} onClick={() => setDel(u)}>Hapus</Button>
                 )}
               </div>
             </td>

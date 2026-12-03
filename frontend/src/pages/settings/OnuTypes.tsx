@@ -197,7 +197,9 @@ export function OnuTypes() {
             {canWrite && (
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Ubah</Button>
-                <Button size="sm" variant="dangerQuiet" onClick={() => setDel(t)}>Hapus</Button>
+                <Button size="sm" variant="dangerQuiet" disabled={t.onu_count > 0}
+                        title={t.onu_count > 0 ? `Dipakai ${t.onu_count} ONU, tidak bisa dihapus` : undefined}
+                        onClick={() => setDel(t)}>Hapus</Button>
               </div>
             )}
           </MobileCard>
@@ -226,7 +228,9 @@ export function OnuTypes() {
               {canWrite ? (
                 <div className="flex justify-end gap-2">
                   <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: t })}>Ubah</Button>
-                  <Button size="sm" variant="dangerQuiet" onClick={() => setDel(t)}>Hapus</Button>
+                  <Button size="sm" variant="dangerQuiet" disabled={t.onu_count > 0}
+                          title={t.onu_count > 0 ? `Dipakai ${t.onu_count} ONU, tidak bisa dihapus` : undefined}
+                          onClick={() => setDel(t)}>Hapus</Button>
                 </div>
               ) : "—"}
             </td>
@@ -239,9 +243,10 @@ export function OnuTypes() {
         <Confirm
           title={`Hapus ${del.name}?`}
           body={del.onu_count > 0
-            ? `Tipe ini dipakai ${del.onu_count} ONU, penghapusan akan ditolak.`
+            ? `Tipe ini dipakai ${del.onu_count} ONU. Pindahkan atau hapus ONU itu dulu, baru tipe ini bisa dihapus.`
             : "Tipe ONU dihapus permanen. Penghapusan juga ditolak bila tipe masih dipakai preset."}
           action="Hapus"
+          disabled={del.onu_count > 0}
           busy={remove.isPending}
           error={remove.error?.message}
           onConfirm={() => remove.mutate(del)}
