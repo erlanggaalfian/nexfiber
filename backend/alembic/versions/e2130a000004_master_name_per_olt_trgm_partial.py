@@ -38,10 +38,12 @@ def upgrade() -> None:
     op.execute("ALTER TYPE job_type ADD VALUE IF NOT EXISTS 'move_onu'")
     for table, old_key, olt_idx, global_idx in _MASTERS:
         op.drop_constraint(old_key, table, type_="unique")
-        op.create_index(olt_idx, table, ["olt_id", "lower(name)"], unique=True,
-                        postgresql_where="olt_id IS NOT NULL")
-        op.create_index(global_idx, table, ["lower(name)"], unique=True,
-                        postgresql_where="olt_id IS NULL")
+        op.execute(
+            f"CREATE UNIQUE INDEX {olt_idx} ON {table} "
+            f"(olt_id, lower(name)) WHERE olt_id IS NOT NULL")
+        op.execute(
+            f"CREATE UNIQUE INDEX {global_idx} ON {table} "
+            f"(lower(name)) WHERE olt_id IS NULL")
     for name, table, column in _TRGM:
         op.drop_index(name, table_name=table)
         op.create_index(name, table, [column], postgresql_using="gin",
