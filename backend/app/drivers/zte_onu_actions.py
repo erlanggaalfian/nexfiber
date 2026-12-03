@@ -123,7 +123,8 @@ def validate_vlan(vlan: int | None) -> int:
 #: Batas wajar service-port tercatat per ONU untuk pencabutan sisa:
 #: daftar baru maksimal 32 VLAN, dan perangkat nyata tidak memasang
 #: ratusan service-port pada satu ONU. Di atas ini data DB korup.
-MAX_PREVIOUS_SERVICE_PORTS = 128
+MAX_PREVIOUS_SERVICE_PORTS = 64
+MAX_SERVICE_PORT_INDEX = 512
 
 
 def validate_vlans(vlans: list[int]) -> list[int]:
@@ -216,7 +217,8 @@ def _vlan_list(vlans: list[int]) -> str:
 
 
 def build_attached_vlans(slot: int, port: int, onu_id: int, vlans: list[int],
-                         previous_count: int | None = None) -> list[str]:
+                         previous_count: int | None = None,
+                         previous_indices: list[int] | None = None) -> list[str]:
     """Update attached VLANs lewat `service-port` di interface ONU.
 
     `no service-port N` dulu supaya idempotent (mengirim ulang nilai yang sama tidak
@@ -245,11 +247,29 @@ def build_attached_vlans(slot: int, port: int, onu_id: int, vlans: list[int],
         # kegagalan yang harus jujur, bukan diam-diam dipotong.
         raise CommandValidationError(
             f"Jumlah service-port tercatat tidak wajar: {previous_count!r}")
-    total = max(len(vlans), previous_count or 0)
+    known_indices: set[int] = set()
+    if previous_indices is not None:
+        if not isinstance(previous_indices, list) \
+                or len(previous_indices) > MAX_PREVIOUS_SERVICE_PORTS:
+            raise CommandValidationError(
+                f"Indeks service-port tercatat tidak wajar: {previous_indices!r}")
+        for idx in previous_indices:
+            if isinstance(idx, bool) or not isinstance(idx, int) \
+                    or not 1 <= idx <= MAX_SERVICE_PORT_INDEX:
+                raise CommandValidationError(
+                    f"Indeks service-port tercatat tidak wajar: {idx!r}")
+            known_indices.add(idx)
+    # Indeks tujuan selalu 1..len(vlans) (builder menulis ulang urut).
+    # Pencabutan memakai indeks nyata perangkat bila diketahui: indeks
+    # tidak kontigu seperti 3 ikut tercabut walau jumlah VLAN hanya 2.
+    # Tanpa indeks nyata, fallback kontigu 1..previous_count.
+    desired = set(range(1, len(vlans) + 1))
+    removals = (known_indices - desired) if previous_indices is not None \
+        else set(range(len(vlans) + 1, (previous_count or 0) + 1))
     cmds = [f"interface {onu_iface(slot, port, onu_id)}"]
-    for i in range(1, total + 1):
+    for i in sorted(desired | removals):
         cmds.append(f"no service-port {i}")
-        if i <= len(vlans):
+        if i in desired:
             vlan = vlans[i - 1]
             cmds.append(f"service-port {i} vport {i} user-vlan {vlan} vlan {vlan}")
     cmds.append("exit")

@@ -36,6 +36,7 @@ from app.core.signal import BUCKETS, rx_bucket, valid_rx_dbm
 from app.drivers.base import OltDriver
 from app.drivers.errors import is_absence_output, result_error
 from app.drivers.onu_report import parse_management_ip, parse_pppoe, parse_wan_vlan, wan_vlan_not_management
+from app.drivers.zte_onu_actions import validate_cli_text
 from app.drivers.types import AuthorizeRequest, DriverResult, ModifyRequest
 from app.models.job import Job
 from app.models.olt import Olt, PonPort, pon_capacity
@@ -503,6 +504,15 @@ async def update_info_by_id(db: AsyncSession, onu_id: int, body: OnuInfoBody,
 async def _update_info_onu(db: AsyncSession, onu: Onu, body: OnuInfoBody,
                            user: User) -> OnuDetail:
     values = body.model_dump(exclude_unset=True)
+    # Nama dan deskripsi hasil edit dikirim ke perangkat oleh resync:
+    # validator CLI yang sama menolak tanda tanya dan karakter kontrol di
+    # sini, bukan sesudah job resync dibuat.
+    for key, label in (("name", "Nama"), ("description", "Deskripsi")):
+        if values.get(key):
+            try:
+                validate_cli_text(values[key], label)
+            except ValueError as exc:
+                raise ValidationAppError(str(exc)) from exc
     if "customer_id" in values and values["customer_id"] is not None:
         values["customer_id"] = normalize_customer_id(values["customer_id"])
         if not values["customer_id"]:
@@ -760,6 +770,13 @@ async def _check_authorize(db: AsyncSession, body: AuthorizeBody, user: User) ->
             raise ValidationAppError(
                 f"Speed profile {pid} arahnya {profile.direction}, "
                 f"bukan {direction}")
+        if not profile.device_profile_id:
+            # Profil belum ter-push tidak punya nama perangkat: authorize
+            # akan mengomit blok traffic-limit diam-diam dan menandai
+            # sukses, sama seperti yang ditolak apply-speed-profile.
+            raise ValidationAppError(
+                f"Speed profile {pid} belum di-push ke OLT "
+                f"(tidak ada device_profile_id)")
     # Preset yang berdiri sendiri: DIPUTUSKAN TIDAK DITOLAK, dengan alasan yang
     # didokumentasikan di sini (bukan diabaikan diam-diam). Preset di Nexfiber
     # adalah template pengisi form (nama profile/VLAN per nama, dicocokkan ulang
@@ -770,6 +787,16 @@ async def _check_authorize(db: AsyncSession, body: AuthorizeBody, user: User) ->
     # lama yang field-nya sengaja tidak lagi cocok dengan katalog saat ini.
     if body.wan_mode == "pppoe" and not body.pppoe_username:
         raise ValidationAppError("Mode WAN PPPoE butuh username PPPoE")
+    # Nama dan deskripsi masuk perintah config perangkat: validator CLI yang
+    # sama dengan builder dipakai di enqueue supaya teks bertanda tanya atau
+    # berkarakter kontrol ditolak 422 sebelum baris ONU dibuat, bukan gagal
+    # permanen di worker.
+    for value, label in ((body.name, "Nama"), (body.description, "Deskripsi")):
+        if value:
+            try:
+                validate_cli_text(value, label)
+            except ValueError as exc:
+                raise ValidationAppError(str(exc)) from exc
     return pending
 
 async def create_and_enqueue_authorize(db: AsyncSession, body: AuthorizeBody, user: User) -> int:
@@ -784,7 +811,11 @@ async def create_and_enqueue_authorize(db: AsyncSession, body: AuthorizeBody, us
         if catalog is not None:
             resolved_type = catalog.name
     # PPPoE password tidak pernah disimpan polos (PRD 3.4.4): kolom *_enc saja.
-    values = body.model_dump(exclude={"onu_type", "pppoe_password"})
+    # String profil perangkat kiriman klien tidak disimpan: field itu hanya
+    # boleh terisi dari device_profile_id profil DB sesudah authorize
+    # sukses atau dari sinkron perangkat, bukan dari payload.
+    values = body.model_dump(exclude={"onu_type", "pppoe_password",
+                                      "line_profile_id", "srv_profile_id"})
     onu = Onu(
         **values,
         pon_port_id=pending.pon_port_id, onu_type=resolved_type,
@@ -1192,13 +1223,16 @@ async def authorize_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
             raise ValidationAppError(
                 f"Speed profile {profile.id} arahnya {profile.direction}, "
                 f"bukan {direction}")
+        if not profile.device_profile_id:
+            # Job lama yang profilnya belum ter-push saat eksekusi gagal
+            # jujur, bukan sukses tanpa blok traffic-limit.
+            raise ValidationAppError(
+                f"Speed profile {profile.id} belum di-push ke OLT "
+                f"(tidak ada device_profile_id)")
     # JANGAN pakai string line/srv_profile_id kiriman klien sebagai fallback device
     # profile: itu celah yang sudah ditutup di apply_speed_profile. Profile yang
-    # belum di-push (device_profile_id null) = tidak ada profile perangkat, dan
-    # authorize mengirim None (blok terkait di-omit driver) — bukan string karangan.
-    # Catatan: authorize lewat UI selalu memilih profile yang sudah di-push; jalur
-    # API yang mengirim profile belum di-push akan menghasilkan ONU tanpa blok
-    # profile itu, bukan ONU dengan nama profile yang salah.
+    # belum di-push (device_profile_id null) ditolak di atas, sama seperti
+    # apply-speed-profile, supaya authorize tidak sukses tanpa blok profile.
     req = AuthorizeRequest(
         slot=pon.slot, port=pon.port, onu_id=onu.onu_index, serial_number=onu.serial_number,
         auth_type=onu.auth_type, onu_type=onu.onu_type or "ALL-ONT", name=onu.name or "",
@@ -1227,6 +1261,8 @@ async def authorize_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # padahal konfigurasinya tidak pernah diterapkan atau index itu milik
     # serial lain — sukses palsu yang dilarang DECISIONS.md.
     await _record(db, job, onu, "onu.authorize", result)
+    onu.line_profile_id = dn_profile.device_profile_id if dn_profile else None
+    onu.srv_profile_id = up_profile.device_profile_id if up_profile else None
     onu.config_state = "success"
     onu.registered_at = datetime.now(UTC)
     onu.registered_by = job.created_by
@@ -1451,6 +1487,48 @@ async def set_onu_vlan(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         ]
     return _result(result)
 
+async def _validate_reauthorize_prereqs(db: AsyncSession, onu: Onu, pon: PonPort,
+                                        driver: OltDriver, *, need_free_index: bool) -> None:
+    """Prasyarat authorize ulang untuk move dan replace, dicek SEBELUM
+    perintah delete dikirim: kegagalan di sini menghentikan job dengan
+    entry perangkat lama utuh, bukan layanan putus lalu DB failed."""
+    olt = await db.get(Olt, onu.olt_id)
+    try:
+        capacity = pon_capacity(pon, olt) if olt is not None else getattr(pon, "max_onus", None) or 0
+    except AttributeError:
+        capacity = getattr(pon, "max_onus", None) or 0
+    if need_free_index:
+        used = set(await driver.list_onu_ids(pon.slot, pon.port))
+        db_used = (await db.execute(select(Onu.onu_index).where(
+            Onu.pon_port_id == pon.id, Onu.onu_index.is_not(None),
+            Onu.deleted_at.is_(None), Onu.id != onu.id))).scalars().all()
+        used.update(i for i in db_used if i is not None)
+        if pick_free_onu_index(sorted(used), capacity) is None:
+            raise CommandRejectedError(f"PON {pon.slot}/{pon.port} full")
+    elif onu.onu_index is not None and capacity and onu.onu_index > capacity:
+        raise CommandRejectedError(
+            f"ONU ID {onu.onu_index} melebihi kapasitas PON {pon.slot}/{pon.port} ({capacity})")
+    vlan = await db.get(Vlan, onu.vlan_id) if onu.vlan_id else None
+    if vlan is not None and (vlan.is_active is False
+                             or (vlan.olt_id is not None and vlan.olt_id != onu.olt_id)):
+        raise NotFoundError(f"VLAN {vlan.id} tidak valid untuk OLT ini")
+    for pid, direction in ((onu.download_speed_profile_id, "download"),
+                           (onu.upload_speed_profile_id, "upload")):
+        if not pid:
+            continue
+        profile = await db.get(SpeedProfile, pid)
+        if profile is None or profile.is_active is False \
+                or (profile.olt_id is not None and profile.olt_id != onu.olt_id):
+            raise NotFoundError(f"Speed profile {pid} tidak valid untuk OLT ini")
+        if profile.direction != direction:
+            raise ValidationAppError(
+                f"Speed profile {pid} arahnya {profile.direction}, bukan {direction}")
+        if not profile.device_profile_id:
+            raise ValidationAppError(
+                f"Speed profile {pid} belum di-push ke OLT "
+                f"(tidak ada device_profile_id)")
+
+
 async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     """Ganti SN: hapus ONU lama di OLT lalu authorize SN baru di ONU ID yang sama.
 
@@ -1473,6 +1551,7 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         raise ValidationAppError("Tipe ONU tidak valid (token tanpa spasi)")
     if await _serial_taken(db, onu.olt_id, new_serial, exclude_id=onu.id):
         raise ConflictError(f"ONU {new_serial} sudah terdaftar di OLT ini")
+    await _validate_reauthorize_prereqs(db, onu, pon, driver, need_free_index=False)
     old_serial = onu.serial_number
     if onu.onu_index is None:
         # Baris gagal ber-index kosong (mis. PON penuh saat authorize):
@@ -1546,6 +1625,7 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     onu.mgmt_ip_mode = None
     onu.ip_address = None
     onu.service_vlan_ids = None
+    onu.service_port_indices = None
     await log_activity(
         db, action="onu.replace.config_cleared", entity_type="onu",
         entity_id=str(onu.id), success=True, user_id=job.created_by,
@@ -1577,6 +1657,7 @@ async def move_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         raise NotFoundError("PON tujuan tidak ditemukan di OLT ini")
     if target.id == onu.pon_port_id:
         raise ConflictError("PON tujuan sama dengan PON sekarang")
+    await _validate_reauthorize_prereqs(db, onu, target, driver, need_free_index=True)
     old_pon_id, old_index = onu.pon_port_id, onu.onu_index
     if old_index is None:
         delete_result = DriverResult(
@@ -1614,6 +1695,7 @@ async def move_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     onu.mgmt_ip_mode = None
     onu.ip_address = None
     onu.service_vlan_ids = None
+    onu.service_port_indices = None
     await log_activity(
         db, action="onu.move.config_cleared", entity_type="onu",
         entity_id=str(onu.id), success=True, user_id=job.created_by,

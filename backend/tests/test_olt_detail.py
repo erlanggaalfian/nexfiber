@@ -63,7 +63,9 @@ def test_parse_cards_reads_slot_rows_only():
     assert cards[0].port_count == 0
     assert cards[2].status == "offline"
     # Slot tanpa RealType sama sekali tetap terbaca, Port-nya jangan jatuh ke RealType.
-    assert cards[2].real_type == "GTGO"
+    # RealType kosong tetap None, tidak dikarang dari CfgType.
+    assert cards[2].real_type is None
+    assert cards[2].cfg_type == "GTGO"
     assert cards[2].port_count == 8
 
 
@@ -102,6 +104,15 @@ class FakeCli:
         return False
 
     async def send_command(self, _command):
+        return self.output
+
+    async def show(self, command, read_timeout=None):
+        if command.startswith("show running-config interface"):
+            name = command.rsplit(" ", 1)[-1]
+            return (f"interface {name}\n switchport mode trunk\n"
+                    f" switchport default vlan 1\n exit\n")
+        if command == "write":
+            return "Writing configuration into flash....[OK]"
         return self.output
 
     async def send_config_set(self, _commands):
@@ -371,8 +382,10 @@ def test_driver_builds_hybrid_before_untag():
     cli.send_command = capture
     asyncio.run(driver.set_vlan_ports(100, {"gei_1/5/1": "untagged"}))
     # Tulis konfigurasi di-persist: `write` menutup urutan, setelah keluar mode config.
+    # write berjalan lewat show (menunggu prompt), bukan send_command.
     assert sent == ["configure terminal", "interface gei_1/5/1", "switchport mode hybrid",
-                    "switchport vlan 100 untag", "exit", "exit", "write"]
+                    "switchport vlan 100 untag", "switchport default vlan 100",
+                    "exit", "exit"]
 
 
 # --- Tab Interfaces: push konfigurasi port uplink ----------------------------

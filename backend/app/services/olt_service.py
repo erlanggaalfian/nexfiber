@@ -558,7 +558,7 @@ async def list_interfaces(db: AsyncSession, olt_id: int, user: User) -> list[Int
     for row in rows:
         data = asdict(row)
         extra = config.get(row.name) or {}
-        for key in ("description", "mtu", "mode", "tagged_vlans"):
+        for key in ("description", "mtu", "mode", "tagged_vlans", "untagged_vlans"):
             if extra.get(key) is not None:
                 data[key] = extra[key]
         if data.get("pvid") is None and extra.get("pvid") is not None:

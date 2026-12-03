@@ -38,6 +38,10 @@ class ScriptedCli:
 
     async def show(self, command, read_timeout=None):
         self.sent.append(command)
+        if command.startswith("show running-config interface"):
+            name = command.rsplit(" ", 1)[-1]
+            return (f"interface {name}\n switchport mode trunk\n"
+                    f" switchport default vlan 1\n exit\n")
         return "Writing configuration into flash....[OK]"
 
 
@@ -57,7 +61,8 @@ async def test_set_vlan_ports_cabut_port():
         100, {"gei_1/5/1": "tagged"}, removed_ports=("gei_1/5/2",))
     assert result.success
     assert cli.sent == [
-        "configure terminal", "interface gei_1/5/1", "switchport mode trunk",
+        "show running-config interface gei_1/5/1",
+        "configure terminal", "interface gei_1/5/1",
         "switchport vlan 100 tag", "exit", "exit",
         "configure terminal", "interface gei_1/5/2", "no switchport vlan 100",
         "exit", "exit",

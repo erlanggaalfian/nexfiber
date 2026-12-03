@@ -17,13 +17,13 @@ Kind yang sintaksnya belum terbukti di perangkat -> 501, tidak pernah dikarang.
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
 from app.core.deps import get_current_user
-from app.core.exceptions import NotSupportedError
+from app.core.exceptions import AppError
 from app.models.user import User
 from app.schemas.base import BIGINT_MAX, RequestModel, check_coordinate_pair
 from app.schemas.onu import OnuDetail
@@ -118,12 +118,11 @@ async def run_action(onu_id: PathId, kind: ActionKind, body: dict, response: Res
     response.headers["Cache-Control"] = "no-store"
     try:
         result = await onu_action_service.run_action(db, onu_id, kind, body or {}, user)
-    except NotSupportedError as exc:
-        # Kontrak endpoint ini ActionResult (frontend membaca field
-        # detail dari badan yang sama pada jalur sukses dan gagal),
-        # jadi 501 di sini sengaja TIDAK diseragamkan ke bentuk galat
-        # global {"detail": ...} saja: status dan pesan sama, bentuk
-        # badan tetap ActionResult supaya kontrak tidak putus diam-diam.
-        response.status_code = status.HTTP_501_NOT_IMPLEMENTED
+    except AppError as exc:
+        # Satu bentuk badan untuk endpoint ini: semua galat domain
+        # (403, 404, 409, 422, 501) menjawab ActionResult dengan status
+        # asli dipertahankan, bukan campuran ActionResult dan bentuk
+        # global {"detail": ...} untuk endpoint yang sama.
+        response.status_code = exc.status_code
         return ActionResult(ok=False, executed=False, detail=exc.message)
     return ActionResult(**result)

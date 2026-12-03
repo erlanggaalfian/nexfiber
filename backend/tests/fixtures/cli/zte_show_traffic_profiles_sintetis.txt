@@ -1,0 +1,6 @@
+show running-config | include profile
+profile tcont UP-5M type 3 assured 1000 maximum 5000
+profile tcont UP-0 type 3 assured 0 maximum 0
+profile traffic DN-20M pir 20000 cir 1000
+profile traffic DN-32 pir 32
+OLT#

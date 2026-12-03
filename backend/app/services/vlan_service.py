@@ -3,7 +3,7 @@ Detail OLT). API side: tulis baris + enqueue job dalam satu commit. Worker side:
 command ke OLT lewat driver, hasil mentah dicatat ke activity_logs.
 """
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -215,7 +215,7 @@ def _normalize_ports(ports: object, *, allow_empty: bool = False) -> dict[str, s
     bentuk nama yang menormalisasi ke port sama (gei-1/1/1 dan
     gei_1/1/1) dengan mode bertentangan ditolak, bukan diam-diam
     salah satu menang."""
-    from app.drivers.zte_c320 import normalize_uplink_name
+    from app.drivers.zte_c320 import validate_uplink_name
 
     if not isinstance(ports, dict) or (not ports and not allow_empty):
         raise ValidationAppError("Daftar port uplink kosong")
@@ -223,7 +223,10 @@ def _normalize_ports(ports: object, *, allow_empty: bool = False) -> dict[str, s
     for name, mode in ports.items():
         if mode not in ("tagged", "untagged"):
             raise ValidationAppError(f"Mode port tidak valid: {mode!r}")
-        key = normalize_uplink_name(str(name))
+        try:
+            key = validate_uplink_name(str(name))
+        except ValueError as exc:
+            raise ValidationAppError(str(exc)) from exc
         if key in out and out[key] != mode:
             raise ValidationAppError(
                 f"Port {key} disebut dua kali dengan mode bertentangan")
@@ -447,6 +450,13 @@ async def push_delete(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # ada harus menggagalkan penghapusan DB secara jujur, bukan menabrak
     # FK sebagai galat generik.
     await _ensure_unused(db, vlan)
+    # Rujukan FK dari baris ONU ter-soft-delete tidak menghalangi cek aktif
+    # di atas, tetapi menabrak FK saat delete keras. Kosongkan FK baris
+    # terhapus itu sesudah CLI sukses dan sebelum delete, dalam transaksi
+    # yang sama dengan delete-nya.
+    await db.execute(
+        update(Onu).where(Onu.vlan_id == vlan.id, Onu.deleted_at.is_not(None))
+        .values(vlan_id=None))
     await db.delete(vlan)
     return {"debug_log": debug_log(result)}
 

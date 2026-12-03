@@ -29,6 +29,7 @@ from sqlalchemy import text
 
 from app.core.db import SessionLocal, engine
 from app.core.exceptions import (
+    ForbiddenError,
     NotSupportedError,
     SessionRefusedError,
     ValidationAppError,
@@ -417,7 +418,7 @@ def test_may_set_role_matrix():
     user_service._may_set_role("superadmin", sup)
     user_service._may_set_role("admin", adm)
     user_service._may_set_role("user", adm)
-    with pytest.raises(ValidationAppError):
+    with pytest.raises(ForbiddenError):
         user_service._may_set_role("superadmin", adm)
 
 

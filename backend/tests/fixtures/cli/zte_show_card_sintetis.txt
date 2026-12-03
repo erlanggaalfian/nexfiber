@@ -1,0 +1,7 @@
+show card
+Rack Shelf Slot CfgType RealType Port HardVer SoftVer Status
+----------------------------------------------------------------
+1 1 0 SCXN SCXN 2 V1.0 V5.10.50 online
+1 1 1 GFBT 16 V2.1 online
+1 1 2 GFBT GFBT 16 online
+OLT#

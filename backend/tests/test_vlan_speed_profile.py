@@ -2,6 +2,8 @@
 plus push VLAN/speed profile lewat driver palsu (TIDAK pernah menyentuh device nyata).
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 from app.core.exceptions import CommandRejectedError
@@ -96,6 +98,10 @@ class FakeDb:
         if "FOR UPDATE" in str(stmt):
             return self.obj
         return None
+
+    async def execute(self, stmt):
+        # push_delete mengosongkan FK baris ONU terhapus lewat UPDATE.
+        return SimpleNamespace(rowcount=0)
 
     def add(self, obj):
         self.added.append(obj)

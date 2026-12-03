@@ -551,16 +551,36 @@ def running_config_report(*, detail_info: str, onu_iface_config: str,
 
 
 _PPPOE_RE = re.compile(r"^\s*pppoe\s+\d+\b.*?\buser\s+(\S+)(?:.*?\bpassword\s+(\S+))?", re.I | re.M)
+_PPPOE_LINE_RE = re.compile(r"^\s*pppoe\s+\d+\b.*$", re.I | re.M)
+
+# Pasangan PPPoE ada tetapi tidak terbaca utuh (baris terpotong sesudah
+# kata password, atau username melebihi kolom): pemanggil menahan
+# adopsi DAN pengosongan, bukan mencampur username baru dengan password
+# lama atau mengklaim PPPoE dicabut.
+PPPOE_UNREADABLE: tuple[str, None] = ("", None)
 
 
 def parse_pppoe(running: str) -> tuple[str, str | None] | None:
     """(username, password) dari baris `pppoe N ... user U password P` di pon-onu-mng.
 
-    None bila running-config tidak memuat PPPoE. Hanya fakta dari perangkat; mode lain
-    (DHCP/static/bridging) sengaja tidak ditebak dari teks ini.
+    None bila running-config tidak memuat PPPoE. PPPOE_UNREADABLE bila
+    baris PPPoE ada tetapi pasangan tidak terbaca utuh. Hanya fakta dari
+    perangkat; mode lain (DHCP/static/bridging) sengaja tidak ditebak
+    dari teks ini.
     """
     m = _PPPOE_RE.search(running or "")
-    return (m.group(1), m.group(2)) if m else None
+    if m:
+        if len(m.group(1)) > 100:
+            return PPPOE_UNREADABLE
+        if m.group(2) is None:
+            line = _PPPOE_LINE_RE.search(running or "")
+            if line and re.search(r"\bpassword\s*$", line.group(0), re.I):
+                return PPPOE_UNREADABLE
+        return (m.group(1), m.group(2))
+    line = _PPPOE_LINE_RE.search(running or "")
+    if line and re.search(r"\buser\b", line.group(0), re.I):
+        return PPPOE_UNREADABLE
+    return None
 
 
 _WAN_FLOW_RE = re.compile(r"^\s*flow\s+1\s+pri\s+\d+\s+vlan\s+(\d+)\s*$", re.I | re.M)

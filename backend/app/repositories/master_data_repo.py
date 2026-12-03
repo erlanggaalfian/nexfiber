@@ -4,7 +4,7 @@ Owner scope: zones belong to an Admin (`zones.owner_id`), splitters inherit it t
 zone. `rbac.owner_of` is the single source of truth for which owner a user may see.
 """
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.like import like_contains
@@ -163,6 +163,25 @@ async def count_rows(db: AsyncSession, model, where) -> int:
 
 async def count_onus(db: AsyncSession, col) -> int:
     return await db.scalar(select(func.count()).where(col, Onu.deleted_at.is_(None)))
+
+
+async def detach_deleted_onu_refs(db: AsyncSession, column, value: int,
+                                  also_null: tuple = ()) -> int:
+    """Kosongkan FK master pada baris ONU ter-soft-delete saja.
+
+    count_onus hanya menghitung ONU aktif, jadi master yang hanya
+    dirujuk baris terhapus lolos cek lalu menabrak FK saat delete keras.
+    Baris terhapus tidak lagi memakai master itu: FK-nya dikosongkan
+    dalam transaksi yang sama, jumlahnya dikembalikan untuk dicatat di
+    activity log. Baris aktif tidak disentuh (cek aktif tetap 409).
+    """
+    values = {column.key: None}
+    for extra in also_null:
+        values[extra.key] = None
+    res = await db.execute(
+        update(Onu).where(column == value, Onu.deleted_at.is_not(None))
+        .values(**values))
+    return res.rowcount or 0
 
 
 # --- onu presets -------------------------------------------------------------

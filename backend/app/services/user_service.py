@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
     ConflictError,
+    ForbiddenError,
     NotFoundError,
     ValidationAppError,
     integrity_constraint,
@@ -86,7 +87,7 @@ def _may_set_role(role: str, actor: User) -> None:
     `admin_id`-based per PRD 3.7); add a `created_by` column if that becomes a problem.
     """
     if role == SUPERADMIN and actor.role != SUPERADMIN:
-        raise ValidationAppError("Hanya Superadmin yang bisa membuat Superadmin")
+        raise ForbiddenError("Hanya Superadmin yang bisa membuat Superadmin")
 
 
 def _not_self(user: User, actor: User, what: str) -> None:
@@ -187,7 +188,7 @@ async def update_user(db: AsyncSession, user_id: int, body: UserUpdate, actor: U
         await _lock_last_superadmin(db)
 
     if {"role", "admin_id"} & values.keys() and actor.role != SUPERADMIN:
-        raise ValidationAppError("Hanya Superadmin yang bisa mengubah peran atau Admin induk")
+        raise ForbiddenError("Hanya Superadmin yang bisa mengubah peran atau Admin induk")
     if values.get("is_active") is False:
         _not_self(user, actor, "menonaktifkan")
         await _check_deactivable(db, user, olt_count)

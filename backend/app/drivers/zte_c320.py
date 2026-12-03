@@ -84,6 +84,20 @@ def normalize_uplink_name(port: str) -> str:
     if m is None:
         return (port or "").strip().lower()
     return f"{m.group(1).lower()}_{m.group(2)}/{m.group(3)}/{m.group(4)}"
+
+
+def validate_uplink_name(port: str) -> str:
+    """Satu definisi nama port uplink untuk baca dan tulis.
+
+    Bentuk sah hanya gei/xgei dengan pemisah _ atau - dan tiga angka,
+    peka huruf besar kecil; hasil ternormalisasi ke bentuk _. Nama lain
+    (deskripsi operator berawalan gei, gpon-olt_..., gei-foo) ditolak,
+    bukan disimpan atau dikirim ke perintah interface.
+    """
+    m = UPLINK_PORT_RE.match((port or "").strip())
+    if m is None:
+        raise CommandValidationError(f"Nama port uplink tidak valid: {port!r}")
+    return f"{m.group(1).lower()}_{m.group(2)}/{m.group(3)}/{m.group(4)}"
 PORT_SPEEDS = ("10", "100", "1000", "10000")
 DUPLEXES = ("full", "half")
 
@@ -788,16 +802,28 @@ class ZteC320Driver(OltDriver):
         # bisa menampilkan CPU kartu yang salah. "Kartu pertama ber-CPU" tetap dipakai
         # sampai ada transkrip yang membuktikan penandanya.
         main = next((c for c in cards if c.cpu_pct is not None), None)
+        temperature_c = await self._snmp_temperature_c()
+        uptime_seconds = await self._snmp_uptime_seconds()
+        uplink_ports = await self._list_uplink_ports()
+        sys_name = await self._snmp_first_str(OID_SYS_NAME)
+        sys_location = await self._snmp_first_str(OID_SYS_LOCATION)
         return OltHealth(
             cpu_pct=main.cpu_pct if main else None,
             ram_pct=main.ram_pct if main else None,
-            temperature_c=await self._snmp_temperature_c(),
-            uptime_seconds=await self._snmp_uptime_seconds(),
+            temperature_c=temperature_c,
+            uptime_seconds=uptime_seconds,
             software_version=_parse_software_version(version_out),
             cards=cards,
-            uplink_ports=await self._list_uplink_ports(),
-            sys_name=await self._snmp_first_str(OID_SYS_NAME),
-            sys_location=await self._snmp_first_str(OID_SYS_LOCATION),
+            uplink_ports=uplink_ports,
+            sys_name=sys_name,
+            sys_location=sys_location,
+            # Blok CLI di atas menaikkan galat bila gagal, jadi sampai di
+            # sini berarti CLI terbaca. SNMP terbaca bila minimal satu
+            # nilai SNMP benar-benar kembali.
+            cli_read=True,
+            snmp_read=any(v is not None for v in (
+                temperature_c, uptime_seconds, sys_name, sys_location))
+            or bool(uplink_ports),
         )
 
     async def _list_uplink_ports(self) -> list[str]:
@@ -811,8 +837,13 @@ class ZteC320Driver(OltDriver):
         # Normalisasi "-" -> "_" supaya daftar uplink yang tersimpan selalu cocok
         # dengan bentuk yang dikirim UI / dipakai perintah (validasi set_port_config
         # membandingkan bentuk ternormalisasi).
-        return sorted({normalize_uplink_name(_snmp_text(v)) for _oid, v in rows
-                       if _snmp_text(v).startswith(UPLINK_PREFIXES)})
+        names = set()
+        for _oid, v in rows:
+            try:
+                names.add(validate_uplink_name(_snmp_text(v)))
+            except CommandValidationError:
+                continue
+        return sorted(names)
 
     async def _snmp_first_str(self, oid: str) -> str | None:
         """Nilai pertama satu OID skalar sebagai teks (sysName/sysLocation).
@@ -864,33 +895,55 @@ class ZteC320Driver(OltDriver):
         adalah keadaan tujuan yang tercapai, bukan kegagalan.
         """
         za.validate_vlan(vlan_id)
+        ports = {validate_uplink_name(name): mode for name, mode in ports.items()}
+        removed_ports = tuple(validate_uplink_name(name) for name in removed_ports)
         for port_name in removed_ports:
-            if not re.fullmatch(r"[A-Za-z0-9_./-]+", port_name):
-                raise CommandValidationError(f"Nama port tidak valid: {port_name!r}")
             if port_name in ports:
                 raise CommandValidationError(
                     f"Port {port_name} disebut dipasang dan dicabut sekaligus")
-        commands: list[str] = []
-        for port_name, mode in sorted(ports.items()):
-            if not re.fullmatch(r"[A-Za-z0-9_./-]+", port_name):
-                raise CommandValidationError(f"Nama port tidak valid: {port_name!r}")
+        for mode in ports.values():
             if mode not in ("tagged", "untagged"):
                 # Mode tak dikenal tidak boleh diam-diam menjadi tagged:
                 # payload job lama/rusak harus gagal jujur sebelum perintah
                 # apa pun terkirim.
                 raise CommandValidationError(f"Mode port VLAN tidak valid: {mode!r}")
-            commands.append(f"interface {port_name}")
-            if mode == "untagged":
-                # Kode 60584: `untag` ditolak selama port masih trunk — hybrid dulu.
-                commands += ["switchport mode hybrid", f"switchport vlan {vlan_id} untag"]
-            else:
-                commands += ["switchport mode trunk", f"switchport vlan {vlan_id} tag"]
-            commands.append("exit")
-        if not commands and not removed_ports:
+        if not ports and not removed_ports:
             return DriverResult(success=True, raw_command="", raw_output="",
                                 message="Tidak ada port uplink yang dipilih")
         removal = f"no switchport vlan {vlan_id}"
         async with self._open_cli() as cli:
+            # Keadaan port saat ini menentukan perintah mode dan PVID:
+            # untagged harus menetapkan PVID (switchport default vlan)
+            # supaya frame tanpa tag terklasifikasi ke VLAN pilihan, dan
+            # mode trunk hanya dikirim bila port masih access (memaksa
+            # trunk pada port hybrid mengubah semantik VLAN untagged
+            # lain). Keadaan tidak terbaca untuk port tagged = gagal
+            # jujur sebelum perintah apa pun, bukan menebak mode.
+            commands: list[str] = []
+            for port_name, mode in sorted(ports.items()):
+                state_out = await cli.show(
+                    f"show running-config interface {port_name}", read_timeout=60)
+                _raise_on_cli_error(f"show running-config interface {port_name}", state_out)
+                state = parse_uplink_config(state_out).get(port_name, {})
+                current_mode = (state.get("mode") or "").lower() or None
+                commands.append(f"interface {port_name}")
+                if mode == "untagged":
+                    # Kode 60584: `untag` ditolak selama port masih trunk, hybrid dulu.
+                    commands += ["switchport mode hybrid",
+                                 f"switchport vlan {vlan_id} untag"]
+                    if state.get("pvid") != vlan_id:
+                        commands.append(f"switchport default vlan {vlan_id}")
+                else:
+                    if current_mode == "access":
+                        commands.append("switchport mode trunk")
+                    elif current_mode is None:
+                        return DriverResult(
+                            success=False, raw_command="",
+                            raw_output=redact_secrets(state_out),
+                            message=(f"Mode port {port_name} tidak terbaca dari "
+                                     f"perangkat; perintah tidak dikirim"))
+                    commands.append(f"switchport vlan {vlan_id} tag")
+                commands.append("exit")
             results: list[DriverResult] = []
 
             def combined(success: bool, message: str = "",
@@ -1237,11 +1290,23 @@ class ZteC320Driver(OltDriver):
             _raise_on_cli_error("show running-config", config_out)
             states = _parse_onu_state(state_out)
             baseinfo: dict[tuple[int, int, int], tuple[str | None, str | None]] = {}
+            # Anggaran bersama fase baseinfo: satu PON lambat tidak boleh
+            # menghabiskan tenggat job 30 menit. PON yang melewati
+            # anggaran atau timeout dicatat tidak ter-resolve (serial
+            # kosong menaikkan state_unresolved, penjaga auto-hapus
+            # menahan diri), bukan menggagalkan seluruh inventaris.
+            baseinfo_deadline = time.monotonic() + 600
             for slot, port in sorted({(s.slot, s.port) for s in states}):
-                out = await cli.show(
-                    f"show gpon onu baseinfo gpon-olt_1/{slot}/{port}",
-                    read_timeout=120,
-                )
+                remaining = baseinfo_deadline - time.monotonic()
+                if remaining < 10:
+                    break
+                try:
+                    out = await cli.show(
+                        f"show gpon onu baseinfo gpon-olt_1/{slot}/{port}",
+                        read_timeout=min(120, int(remaining)),
+                    )
+                except DriverError:
+                    continue
                 # Baseinfo %Error per PON bukan kegagalan total:
                 # serial PON itu tidak ter-resolve dan snapshot
                 # ditandai tidak utuh (state_unresolved), sehingga
@@ -1249,6 +1314,7 @@ class ZteC320Driver(OltDriver):
                 # running-config yang %Error barulah gagal total.
                 baseinfo.update(_parse_onu_baseinfo(out))
         metadata = _parse_onu_metadata(config_out)
+        sp_indices = _parse_onu_service_port_indices(config_out)
         pppoe = _parse_onu_pppoe(config_out)
         wan_vlans = _parse_onu_wan_vlan(config_out)
         management_ips = _parse_onu_management_ips(config_out)
@@ -1275,9 +1341,14 @@ class ZteC320Driver(OltDriver):
             snap.pppoe_username, snap.pppoe_password = pppoe.get(
                 (snap.slot, snap.port, snap.onu_id), (None, None)
             )
+            if snap.pppoe_username == "":
+                snap.pppoe_username = None
+                snap.pppoe_unreadable = True
             snap.wan_vlan = wan_vlans.get((snap.slot, snap.port, snap.onu_id))
             snap.management_ips = management_ips.get((snap.slot, snap.port, snap.onu_id))
             snap.mng_read = (snap.slot, snap.port, snap.onu_id) in mng_positions
+            snap.service_port_indices = sp_indices.get(
+                (snap.slot, snap.port, snap.onu_id))
             onus.append(snap)
         return OltInventory(onus=onus, vlan_ids=_parse_vlan_summary(vlan_out),
                             state_total=max(len(states), state_lines),
@@ -2339,6 +2410,32 @@ def _parse_onu_metadata(output: str) -> dict[tuple[int, int, int], tuple[str | N
         )
     return rows
 
+_SP_LINE_RE = re.compile(
+    r"^[ \t]*service-port\s+(\d+)\s+vport\s+\d+\s+user-vlan\s+\d+\s+vlan\s+\d+(?:[ \t]+\S.*)?$",
+    re.M | re.I,
+)
+
+
+def _parse_onu_service_port_indices(output: str) -> dict[tuple[int, int, int], list[int]]:
+    """`show running-config` -> {(slot, port, onu_id): [indeks service-port]}.
+
+    Indeks nyata diperlukan pengurangan attached-VLAN: service-port
+    perangkat bisa tidak kontigu (mis. 1 dan 3), dan mencabut berdasar
+    hitungan VLAN meninggalkan indeks 3 meneruskan VLAN lama. Stanza
+    terpotong tidak masuk hasil (tidak terbaca, kolom DB tidak disentuh);
+    stanza utuh tanpa service-port menghasilkan daftar kosong jujur.
+    """
+    rows: dict[tuple[int, int, int], list[int]] = {}
+    for m in _ONU_IFACE_STANZA_RE.finditer(output):
+        if not _stanza_complete(output, m.end()):
+            continue
+        _rack, slot, port, onu_id, body = m.groups()
+        rows[(int(slot), int(port), int(onu_id))] = [
+            int(sp) for sp in _SP_LINE_RE.findall(body)
+        ]
+    return rows
+
+
 def _mng_stanzas(output: str):
     """(slot, port, onu_id, isi) tiap stanza `pon-onu-mng` di `show running-config`."""
     for m in _ONU_MNG_STANZA_RE.finditer(output):
@@ -2446,7 +2543,9 @@ def _kbps_after(parts: list[str], keyword: str) -> int | None:
     value = parts[parts.index(keyword) + 1 :]
     if not value or not (value[0].isascii() and value[0].isdigit()):
         return None
-    return _bounded_int(int(value[0]), 0, MAX_PROFILE_KBPS)
+    # Di bawah 64 kbps bukan profil sah (skema API minimum 64): nilai 0
+    # dari baris perangkat berarti tidak terbaca, bukan kecepatan 0.
+    return _bounded_int(int(value[0]), 64, MAX_PROFILE_KBPS)
 
 def _parse_traffic_profiles(output: str) -> list[TrafficProfile]:
     """Lines of `show running-config | include profile tcont|traffic`:
@@ -2517,10 +2616,13 @@ def _parse_cards(output: str) -> list[OltCard]:
             # port karangan dan menggantung tab Uplink berjam-jam.
             continue
         versions = mid[port_idx + 1:]
-        hardware_version = versions[0] if versions else None
-        software_version = versions[1] if len(versions) > 1 else None
+        # Satu token versi tidak bisa dibedakan hardware atau software
+        # secara posisional (HardVer dan SoftVer bisa kosong sendiri):
+        # hanya tetapkan bila dua token hadir, selain itu kosong jujur.
+        hardware_version = versions[0] if len(versions) >= 2 else None
+        software_version = versions[1] if len(versions) >= 2 else None
         cards.append(OltCard(
-            slot=int(slot), cfg_type=cfg_type, real_type=real_type or cfg_type,
+            slot=int(slot), cfg_type=cfg_type, real_type=real_type,
             port_count=port_count, hardware_version=hardware_version,
             software_version=software_version, status=status.lower(),
         ))
@@ -2684,6 +2786,8 @@ def _parse_onu_detail_info(output: str) -> OnuLiveDetail:
         if pair is None:
             continue
         label, value = pair
+        if any(word in label for word in ("threshold", "alarm", "limit")):
+            continue  # baris ambang bukan nilai ukur
         if label in ("phase state", "onu state", "run state"):
             # phase_state = apa adanya dari OLT; status dipetakan terpisah oleh service.
             detail.phase_state = detail.phase_state or value
@@ -2692,19 +2796,26 @@ def _parse_onu_detail_info(output: str) -> OnuLiveDetail:
         elif "olt rx" in label:
             # Dicek sebelum pola Rx umum: label "OLT Rx optical power"
             # memuat "rx optical power" tetapi nilainya daya terima OLT,
-            # bukan Rx ONU.
-            detail.olt_rx_power_dbm = _rx_dbm(value)
+            # bukan Rx ONU. Nilai ukur pertama yang sah menang; baris
+            # berikutnya tidak menimpanya.
+            if detail.olt_rx_power_dbm is None:
+                detail.olt_rx_power_dbm = _rx_dbm(value)
         elif "rx optical power" in label or label == "onu rx power":
-            detail.rx_power_dbm = _rx_dbm(value)
+            if detail.rx_power_dbm is None:
+                detail.rx_power_dbm = _rx_dbm(value)
         elif "tx optical power" in label or label == "onu tx power":
-            detail.tx_power_dbm = _tx_dbm(value)
+            if detail.tx_power_dbm is None:
+                detail.tx_power_dbm = _tx_dbm(value)
         elif "temperature" in label:
-            detail.temperature_c = _bounded_float(
-                _dbm(value), MIN_TEMPERATURE_C, MAX_TEMPERATURE_C)
+            if detail.temperature_c is None:
+                detail.temperature_c = _bounded_float(
+                    _dbm(value), MIN_TEMPERATURE_C, MAX_TEMPERATURE_C)
         elif "voltage" in label or "supply voltage" in label:
-            detail.voltage_v = _bounded_float(_dbm(value), 0.0, MAX_VOLTAGE_V)
+            if detail.voltage_v is None:
+                detail.voltage_v = _bounded_float(_dbm(value), 0.0, MAX_VOLTAGE_V)
         elif label in ("onu distance", "distance", "fiber length"):
-            detail.distance_m = _meters(value)
+            if detail.distance_m is None:
+                detail.distance_m = _meters(value)
         elif "hardware version" in label:
             detail.hardware_version = value[:50]
         elif "software version" in label and detail.software_version is None:
@@ -2723,15 +2834,20 @@ def _parse_attenuation(output: str, rx: float | None, tx: float | None,
     # Bentuk up/down eksplisit lebih dulu (D14): up Rx = Rx OLT,
     # up Tx = Tx ONU, down Rx = Rx ONU; down Tx adalah Tx OLT dan
     # tidak pernah menjadi Tx ONU.
-    m_up = re.search(r"^\s*up\s+Rx\s*:\s*(\S+).*?Tx\s*:\s*(\S+)",
-                     output, re.I | re.M)
-    if m_up:
-        olt_rx = olt_rx if olt_rx is not None else _rx_dbm(m_up.group(1))
-        tx = tx if tx is not None else _tx_dbm(m_up.group(2))
-    m_down = re.search(r"^\s*down\s+Tx\s*:\s*\S+.*?Rx\s*:\s*(\S+)",
-                       output, re.I | re.M)
-    if m_down:
-        rx = rx if rx is not None else _rx_dbm(m_down.group(1))
+    # Pasangan label dan nilai diparse independen per baris arah, jadi
+    # urutan Tx/Rx terbalik tetap terbaca.
+    for line in output.splitlines():
+        stripped = line.strip().lower()
+        rx_m = re.search(r"rx\s*:\s*(\S+)", line, re.I)
+        tx_m = re.search(r"tx\s*:\s*(\S+)", line, re.I)
+        if stripped.startswith("up"):
+            if rx_m:
+                olt_rx = olt_rx if olt_rx is not None else _rx_dbm(rx_m.group(1))
+            if tx_m:
+                tx = tx if tx is not None else _tx_dbm(tx_m.group(1))
+        elif stripped.startswith("down"):
+            if rx_m:
+                rx = rx if rx is not None else _rx_dbm(rx_m.group(1))
     for line in output.splitlines():
         pair = _kv(line)
         if pair is None:
@@ -2797,7 +2913,9 @@ def parse_uplink_config(config_text: str) -> dict[str, dict]:
         end = matches[i + 1].start() if i + 1 < len(matches) else len(config_text)
         block = config_text[m.end():end]
         entry: dict = {"description": None, "mtu": None, "mode": None,
-                       "tagged_vlans": None, "pvid": None}
+                       "tagged_vlans": None, "untagged_vlans": None, "pvid": None}
+        tagged: list[int] = []
+        untagged: list[int] = []
         for line in block.splitlines():
             stripped = line.strip()
             if stripped.startswith("description "):
@@ -2809,18 +2927,38 @@ def parse_uplink_config(config_text: str) -> dict[str, dict]:
                     pass
             elif stripped.startswith("switchport mode "):
                 entry["mode"] = stripped[len("switchport mode "):].strip() or None
+            elif stripped.startswith("switchport default vlan "):
+                # PVID hanya dari baris default vlan; daftar untag bukan
+                # PVID (port hybrid bisa punya beberapa VLAN untagged).
+                try:
+                    entry["pvid"] = _bounded_int(
+                        int(stripped.split()[-1]), 1, 4094)
+                except ValueError:
+                    pass
             elif stripped.startswith("switchport vlan "):
                 rest = stripped[len("switchport vlan "):].strip()
                 parts = rest.split()
-                if len(parts) >= 2 and parts[-1] == "tag":
-                    entry["tagged_vlans"] = " ".join(parts[:-1])
-                elif len(parts) >= 2 and parts[-1] == "untag":
-                    try:
-                        entry["pvid"] = _bounded_int(
-                            int(parts[0].split(",")[0]), 1, 4094)
-                    except ValueError:
-                        pass
+                if len(parts) >= 2 and parts[-1] in ("tag", "untag"):
+                    target = tagged if parts[-1] == "tag" else untagged
+                    for token in " ".join(parts[:-1]).split(","):
+                        token = token.strip()
+                        if "-" in token:
+                            lo, _, hi = token.partition("-")
+                            try:
+                                lo_i, hi_i = int(lo), int(hi)
+                            except ValueError:
+                                continue
+                            if 1 <= lo_i <= hi_i <= 4094 and hi_i - lo_i <= 4094:
+                                target.extend(range(lo_i, hi_i + 1))
+                        elif token.isdigit():
+                            value = _bounded_int(int(token), 1, 4094)
+                            if value is not None:
+                                target.append(value)
             elif stripped == "exit" or stripped == "!":
                 break
+        if tagged:
+            entry["tagged_vlans"] = ",".join(str(v) for v in sorted(set(tagged)))
+        if untagged:
+            entry["untagged_vlans"] = ",".join(str(v) for v in sorted(set(untagged)))
         out[name] = entry
     return out

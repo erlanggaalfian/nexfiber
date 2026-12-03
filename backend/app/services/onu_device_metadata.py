@@ -132,7 +132,7 @@ def _parse_authd(desc: str) -> date | None:
 # tetap diambil supaya selisih inner/outer bisa dilaporkan, tidak disembunyikan.
 _SERVICE_PORT_RE = re.compile(
     r"^[ \t]*service-port\s+(?P<sp>\d+)\s+vport\s+(?P<vport>\d+)\s+"
-    r"user-vlan\s+(?P<user_vlan>\d+)\s+vlan\s+(?P<vlan>\d+)\s*$",
+    r"user-vlan\s+(?P<user_vlan>\d+)\s+vlan\s+(?P<vlan>\d+)(?:[ \t]+\S.*)?$",
     re.M | re.I,
 )
 

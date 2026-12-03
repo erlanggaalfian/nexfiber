@@ -583,8 +583,10 @@ async def sync_from_olt(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
                             device_profile_id=f"{name}{DEVICE_SUFFIX[direction]}"))
     # Sebelumnya sync tidak mencatat apa pun (padahal menambahkan baris baru):
     # jejak "siapa menarik profile dari OLT ini dan apa yang ditambahkan" hilang.
+    unmapped = sum(1 for item in device if item.kbps is None)
     await log_activity(db, action="speed_profile.sync", entity_type="speed_profile",
                        success=True, user_id=job.created_by, job_id=job.id,
                        olt_id=job.olt_id,
-                       after={"found": len(device), "added": len(added)})
-    return {"found": len(device), "added": len(added)}
+                       after={"found": len(device), "added": len(added),
+                              "unmapped": unmapped})
+    return {"found": len(device), "added": len(added), "unmapped": unmapped}

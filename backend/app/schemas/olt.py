@@ -98,6 +98,8 @@ class OltOut(BaseModel):
     location: str | None
     status: str
     last_sync_at: datetime | None
+    health_cli_at: datetime | None = None
+    health_snmp_at: datetime | None = None
     last_error: str | None
     is_active: bool
     owner_id: int
@@ -192,6 +194,7 @@ class InterfaceOut(BaseModel):
     mtu: int | None = None
     mode: str | None = None
     tagged_vlans: str | None = None
+    untagged_vlans: str | None = None
 
 
 class PortConfigRequest(RequestModel):

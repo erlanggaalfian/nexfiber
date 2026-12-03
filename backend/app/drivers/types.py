@@ -87,6 +87,11 @@ class OltHealth:
     # bukan endpoint/job sendiri.
     sys_name: str | None = None
     sys_location: str | None = None
+    # Sumber yang benar-benar terbaca siklus ini: cap waktu health per
+    # sumber hanya maju bila sumbernya terbaca, supaya nilai lama satu
+    # sumber tidak tampil segar karena sumber lain menjawab.
+    cli_read: bool = False
+    snmp_read: bool = False
 
 
 @dataclass
@@ -204,6 +209,9 @@ class OnuSnapshot:
     # Dari stanza `pon-onu-mng` running-config; None = ONU tanpa PPPoE di perangkat.
     pppoe_username: str | None = None
     pppoe_password: str | None = None
+    # Baris PPPoE ada tetapi pasangan tidak terbaca utuh: sinkron menahan
+    # adopsi dan pengosongan WAN PPPoE siklus ini.
+    pppoe_unreadable: bool = False
     # VLAN WAN nyata dari `flow 1 ... vlan N` di stanza `pon-onu-mng`; None = tidak dilaporkan.
     wan_vlan: int | None = None
     # Semua kandidat flow ber-ip-host; layer service memilih VLAN bertipe management.
@@ -214,6 +222,10 @@ class OnuSnapshot:
     # ketiadaan PPPoE/flow WAN berarti "perangkat memang tidak punya", bukan
     # "tidak terbaca" — syarat mengosongkan kolom WAN saat sinkron.
     mng_read: bool = False
+    # Indeks service-port nyata dari stanza interface running-config.
+    # None = stanza tidak terbaca (kolom DB tidak disentuh); [] = stanza
+    # terbaca dan memang tidak ada service-port.
+    service_port_indices: list[int] | None = None
 
 
 @dataclass

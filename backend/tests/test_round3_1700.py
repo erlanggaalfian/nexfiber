@@ -309,8 +309,8 @@ async def test_metadata_snmp_clips_long_device_strings(monkeypatch):
     assert derived_calls == [set()]  # serial cocok: tidak ada posisi dikecualikan
     assert existing.name == long_name[:100]
     assert existing.device_name == long_name[:100]
-    assert existing.description == long_desc[:128]
-    assert existing.device_description == long_desc[:128]
+    assert existing.description == long_desc[:512]
+    assert existing.device_description == long_desc[:512]
     assert existing.onu_type == long_type[:50]
 
 

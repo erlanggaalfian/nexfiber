@@ -19,8 +19,8 @@ import logging
 import math
 import time
 
-from sqlalchemy import delete, func, or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import olt_cli_lock
@@ -371,7 +371,8 @@ def _str_field(body: dict, key: str) -> str:
 
 def _build_commands(kind: str, onu: Onu, pon: PonPort, body: dict,
                     vlan_numbers: list[int] | None = None,
-                    previous_vlan_count: int | None = None) -> list[str]:
+                    previous_vlan_count: int | None = None,
+                    previous_indices: list[int] | None = None) -> list[str]:
     """kind -> perintah vendor. Hanya ZTE (MVP); vendor lain ditolak di caller.
 
     Semua field wajib divalidasi di sini (bukan di builder yang memakai perbandingan
@@ -382,7 +383,8 @@ def _build_commands(kind: str, onu: Onu, pon: PonPort, body: dict,
         raise ValidationError("ONU belum punya onu_index di OLT")
     if kind == "attached-vlans":
         return za.build_attached_vlans(slot, port, idx, vlan_numbers or [],
-                                       previous_count=previous_vlan_count)
+                                       previous_count=previous_vlan_count,
+                                       previous_indices=previous_indices)
     if kind == "eth-port":
         return za.build_eth_port(
             slot, port, idx, eth_port=_int_field(body, "port", lo=1, hi=24),
@@ -554,6 +556,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
 
     vlan_numbers = None
     previous_vlan_count = None
+    previous_indices = None
     if kind == "attached-vlans":
         # Body bebas: vlans wajib daftar nomor. vlans=5 meledak TypeError
         # saat diiterasi dan anggota [["x"]] meledak TypeError unhashable
@@ -605,6 +608,20 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
             raise ValidationError(
                 f"VLAN management tidak boleh ditambahkan ke ONU: {new_management}")
         previous_vlan_count = len(existing)
+        # Indeks service-port nyata dari sinkron inventaris. Pengurangan
+        # tanpa indeks nyata bisa meninggalkan service-port tidak
+        # kontigu meneruskan VLAN lama: tolak jujur sampai sinkron
+        # berikutnya mencatat indeksnya.
+        raw_indices = onu.service_port_indices
+        previous_indices = None
+        if isinstance(raw_indices, list):
+            previous_indices = [n for n in raw_indices
+                                if isinstance(n, int) and not isinstance(n, bool)
+                                and 1 <= n <= 512]
+        if len(vlan_numbers) < len(existing) and previous_indices is None:
+            raise ValidationError(
+                "Indeks service-port ONU ini belum tercatat dari perangkat; "
+                "sinkronkan OLT dulu sebelum mengurangi VLAN")
     if kind in ("eth-port", "wifi-port"):
         # VLAN port harus dikenal di master OLT ini dan bukan VLAN management.
         # Sebelumnya hanya rentang 1..4094 yang dicek, jadi VLAN management / VLAN
@@ -698,7 +715,8 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
 
     try:
         commands = _build_commands(kind, onu, pon, body, vlan_numbers,
-                                   previous_vlan_count=previous_vlan_count)
+                                   previous_vlan_count=previous_vlan_count,
+                                   previous_indices=previous_indices)
     except CommandValidationError as exc:
         # Hanya penolakan validasi pembangun perintah yang menjadi 422.
         # ValueError/TypeError/AttributeError lain adalah bug pemrograman:
@@ -716,8 +734,16 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # yang sama atau mengisi slot PON tujuan selama CLI berjalan, lalu
     # commit menabrak indeks unik sesudah perangkat terlanjur berubah.
     await db.commit()
-    locked = await db.scalar(select(Onu).where(
-        Onu.id == onu.id, Onu.deleted_at.is_(None)).with_for_update())
+    # lock_timeout pendek: aksi bersamaan kedua gagal 409 cepat, bukan
+    # menunggu tanpa batas di belakang CLI aksi pertama.
+    await db.execute(text("SET LOCAL lock_timeout = '5000'"))
+    try:
+        locked = await db.scalar(select(Onu).where(
+            Onu.id == onu.id, Onu.deleted_at.is_(None)).with_for_update())
+    except DBAPIError as exc:
+        await db.rollback()
+        raise ConflictError(
+            "ONU sedang diubah aksi lain; coba lagi sesaat lagi") from exc
     if locked is None:
         raise ConflictError("ONU sudah berubah atau terhapus; muat ulang lalu coba lagi")
     onu = locked
@@ -728,6 +754,17 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     if conflict:
         await db.rollback()
         raise ValidationError(conflict)
+    # Log niat sebelum CLI, lalu commit: proses API yang mati sesudah
+    # perangkat berubah tetap meninggalkan jejak audit perintah yang
+    # dikirim. Commit melepas kunci baris selama CLI; kunci diambil
+    # lagi untuk tulis balik dan cek bentrok sesudah CLI menutup
+    # jendela balapannya.
+    await log_activity(
+        db, action=f"onu.action.{kind}.intent", entity_type="onu",
+        entity_id=str(onu.id), success=True, user_id=user.id,
+        olt_id=onu.olt_id, onu_id=onu.id,
+        raw_command=" ; ".join(safe))
+    await db.commit()
 
     from app.drivers.factory import build_driver
 
@@ -751,6 +788,23 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                 raise DriverError(
                     "Gagal mengirim perintah ke OLT: perangkat tidak menjawab") from exc
             raise
+    # Ambil lagi kunci baris untuk tulis balik (kunci dilepas commit log
+    # niat sebelum CLI). Baris hilang sesudah perangkat berubah adalah
+    # bentrok jujur 409, bukan tulis balik ke baris yang sudah tidak ada.
+    await db.execute(text("SET LOCAL lock_timeout = '5000'"))
+    try:
+        relocked = await db.scalar(select(Onu).where(
+            Onu.id == onu.id, Onu.deleted_at.is_(None)).with_for_update())
+    except DBAPIError as exc:
+        await db.rollback()
+        raise ConflictError(
+            "Perangkat sudah berubah, tetapi ONU sedang diubah aksi lain; "
+            "sinkronkan OLT lalu periksa ONU ini") from exc
+    if relocked is None:
+        raise ConflictError(
+            "Perangkat sudah berubah, tetapi ONU sudah terhapus; "
+            "sinkronkan OLT lalu periksa ONU ini")
+    onu = relocked
     # Cek ulang bentrok sesudah CLI, sebelum tulis balik DB: kunci baris
     # menahan update baris ONU ini, tetapi baris BARU (authorize bersamaan
     # dengan serial yang sama) tidak terhalang kunci itu. Bila bentrok
@@ -778,6 +832,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # sync 15 menit. Hanya saat sukses — kalau OLT menolak, DB tidak boleh mengklaim.
     if kind == "attached-vlans" and result.success and vlan_numbers is not None:
         onu.service_vlan_ids = list(vlan_numbers)
+        onu.service_port_indices = list(range(1, len(vlan_numbers) + 1))
         # Konsistensi dua jalur, arah kebalikan dari set_onu_vlan: bila VLAN
         # primer dihapus dari daftar attached, primer tidak boleh lagi menunjuk
         # VLAN yang sudah tidak terpasang. Aturannya: pakai VLAN pertama yang

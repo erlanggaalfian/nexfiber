@@ -87,6 +87,12 @@ class Olt(TimestampMixin, Base):
     # Pengaturan per OLT (prototipe 2026-12-02): ambang sinyal, batas reject
     # authorize, NTP, IPTV, traps. Kredensial tetap kolom terenkripsi terpisah.
     settings: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    # Cap waktu per sumber health: CLI (CPU/RAM/kartu/versi) dan SNMP
+    # (suhu/uptime/sysName/sysLocation/uplink). NULL = sumber itu belum
+    # pernah terbaca; umur health tidak boleh dihitung dari last_sync_at
+    # bersama karena sumber lain bisa jauh lebih segar.
+    health_cli_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    health_snmp_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

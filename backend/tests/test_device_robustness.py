@@ -422,7 +422,9 @@ def test_uplink_config_bounds_mtu_and_pvid():
     assert parsed["gei_1/3/1"]["mtu"] is None
     assert parsed["gei_1/3/1"]["pvid"] is None
     assert parsed["gei_1/3/2"]["mtu"] == 9000
-    assert parsed["gei_1/3/2"]["pvid"] == 100
+    # Daftar untag bukan PVID: PVID hanya dari switchport default vlan.
+    assert parsed["gei_1/3/2"]["pvid"] is None
+    assert parsed["gei_1/3/2"]["untagged_vlans"] == "100"
 
 
 def test_duration_seconds_rejects_impossible_clock():

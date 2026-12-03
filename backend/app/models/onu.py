@@ -157,7 +157,7 @@ class Onu(TimestampMixin, Base):
     auth_password_enc: Mapped[bytes | None] = mapped_column(nullable=True)
 
     name: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    description: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    description: Mapped[str | None] = mapped_column(String(512), nullable=True)
     # Nilai `name`/`description` perangkat TERAKHIR TERLIHAT sinkron inventaris.
     # Pembeda perubahan luar (CLI langsung) dari edit aplikasi: sinkron hanya
     # mengadopsi nilai perangkat bila berbeda dari potret ini, jadi edit kolom
@@ -165,7 +165,7 @@ class Onu(TimestampMixin, Base):
     # perubahan CLI selalu masuk pada sinkron berikutnya (keputusan pemilik
     # 2026-12-03: auto-sinkron semuanya dari perangkat).
     device_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    device_description: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    device_description: Mapped[str | None] = mapped_column(String(512), nullable=True)
     customer_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     customer_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
     address: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -196,6 +196,13 @@ class Onu(TimestampMixin, Base):
     # (beda dari `[]` yang berarti ONU memang tidak punya service-port) — pembeda itu
     # dipakai UI untuk tidak menampilkan daftar karangan.
     service_vlan_ids: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    # Indeks service-port NYATA di perangkat (nomor sesudah `service-port`),
+    # urutan perangkat. service_vlan_ids membuang nomor ini, padahal
+    # pengurangan attached-VLAN harus mencabut indeks nyata: service-port
+    # perangkat bisa tidak kontigu (mis. 1 dan 3). NULL = belum pernah
+    # disinkron dengan pencatatan indeks; pengurangan menolak jujur sampai
+    # sinkron berikutnya mengisinya.
+    service_port_indices: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     # Konfigurasi port TERAKHIR DITULIS Nexfiber (bukan hasil baca perangkat):
     # {"eth": {"1": {enabled, mode, vlan_id, allowed_vlans, dhcp}},
     #  "wifi": {"1": {enabled, mode, vlan_id, allowed_vlans, ssid, auth_mode}}}.

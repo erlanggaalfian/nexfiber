@@ -1,0 +1,13 @@
+interface gei_1/5/1
+ description Uplink utama
+ switchport mode hybrid
+ switchport default vlan 100
+ switchport vlan 100,200 untag
+ switchport vlan 15 tag
+ switchport vlan 300-302,400 tag
+ exit
+interface xgei_1/19/1
+ switchport mode trunk
+ switchport vlan 15,39 tag
+ exit
+OLT#

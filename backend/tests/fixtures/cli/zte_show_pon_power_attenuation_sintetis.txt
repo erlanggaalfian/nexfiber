@@ -1,0 +1,4 @@
+show pon power attenuation gpon-onu_1/2/1:1
+up Tx: 2.10 dBm Rx: -25.30 dBm
+down Rx: -22.50 dBm Tx: 3.40 dBm
+OLT#

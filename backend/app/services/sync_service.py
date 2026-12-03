@@ -17,6 +17,7 @@ from app.core.security import decrypt_secret, encrypt_secret
 from app.core.serial import normalize_serial
 from app.core.signal import olt_reject_below_dbm, valid_rx_dbm
 from app.drivers.base import OltDriver
+from app.drivers.types import OltHealth
 from app.drivers.errors import result_error
 from app.drivers.onu_report import wan_vlan_not_management
 from app.models.job import Job
@@ -403,12 +404,14 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
             # tabel tidak kembali (semantik None jalur inventaris CLI).
             descriptions_unread += 1
         else:
-            dev_desc = _clip(sample.description, 128) or ""
+            clipped_desc, desc_truncated = _clip_marked(sample.description, 512)
+            dev_desc = clipped_desc or ""
             if dev_desc != (onu.device_description
                             if onu.device_description is not None
                             else (onu.description or "")):
                 onu.description = dev_desc or None
-                description_changed.add(onu.id)
+                if not desc_truncated:
+                    description_changed.add(onu.id)
                 descriptions_adopted += 1
             onu.device_description = dev_desc
         dev_type = _clip(sample.onu_type, 50)
@@ -557,6 +560,20 @@ def _clip(value: str | None, limit: int) -> str | None:
         return None
     value = value.strip()
     return value[:limit] or None
+
+
+def _clip_marked(value: str | None, limit: int) -> tuple[str | None, bool]:
+    """Seperti _clip, plus penanda terpotong.
+
+    Deskripsi yang terpotong di tengah token (mis. odb_WNG-01B0) tidak
+    boleh dipakai membuat master atau relink: token terakhirnya belum
+    tentu utuh. Pemanggil mengadopsi teksnya untuk tampilan, tetapi
+    menahan turunan token saat penanda ini menyala.
+    """
+    if value is None:
+        return None, False
+    stripped = value.strip()
+    return (stripped[:limit] or None), len(stripped) > limit
 
 async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: datetime) -> dict:
     """Adopsi isi NYATA OLT ke DB dari pembacaan read-only (PRD 3.1 poin 7: ONU existing
@@ -760,19 +777,22 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 serial_number=serial, auth_type="sn", onu_type=_clip(snap.onu_type, 50),
                 onu_type_id=type_id,
                 name=_clip(snap.name, 100), customer_name=_clip(snap.name, 100),
-                description=_clip(snap.description, 128),
+                description=_clip(snap.description, 512),
                 device_name=_clip(snap.name, 100),
-                device_description=_clip(snap.description, 128),
+                device_description=_clip(snap.description, 512),
                 status=snap.status, config_state="success",
                 admin_state=snap.admin_state,
                 mgmt_ip_mode=mgmt[1] if mgmt else None,
                 ip_address=mgmt[2] if mgmt else None,
                 wan_ip_address=wan_ip,
                 wan_mode=insert_wan_mode, onu_mode=insert_onu_mode,
-                pppoe_username=snap.pppoe_username[:100] if snap.pppoe_username else None,
+                pppoe_username=snap.pppoe_username
+                if snap.pppoe_username and len(snap.pppoe_username) <= 100 else None,
                 pppoe_password_enc=encrypt_secret(snap.pppoe_password)
                 if snap.pppoe_password else None,
                 wan_vlan=insert_wan_vlan,
+                service_port_indices=list(snap.service_port_indices)
+                if snap.service_port_indices is not None else None,
                 last_seen_at=now if snap.status == "online" else None,
                 last_sync_at=now, registered_at=now,
             )
@@ -822,10 +842,10 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 names_adopted += 1
             onu.device_name = device_name
         if snap.description is not None:
-            device_description = _clip(snap.description, 128)
+            device_description, desc_truncated = _clip_marked(snap.description, 512)
             if device_description != getattr(onu, "device_description", None):
                 onu.description = device_description
-                if getattr(onu, "id", None) is not None:
+                if getattr(onu, "id", None) is not None and not desc_truncated:
                     description_changed.add(onu.id)
                 descriptions_adopted += 1
             onu.device_description = device_description
@@ -845,12 +865,15 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             (row for row in snap.management_ips or [] if row[0] not in management_vlans),
             None,
         ) if management_vlans else None
-        if wan_frozen:
+        if wan_frozen or snap.pppoe_unreadable:
+            # Pasangan PPPoE tidak terbaca utuh: tahan adopsi dan
+            # pengosongan supaya username baru tidak berpasangan dengan
+            # password lama dan PPPoE tidak diklaim dicabut.
             pass
         elif snap.pppoe_username:
             # Perangkat = sumber kebenaran WAN: PPPoE di running-config menimpa kolom DB.
             onu.wan_mode, onu.onu_mode = "pppoe", "routing"
-            onu.pppoe_username = snap.pppoe_username[:100]
+            onu.pppoe_username = snap.pppoe_username
             if snap.pppoe_password:
                 onu.pppoe_password_enc = encrypt_secret(snap.pppoe_password)
             with_pppoe += 1
@@ -865,6 +888,11 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 # Parse ambigu atau master management kosong bukan
                 # bukti WAN dicabut (D5): wan_mode lama dipertahankan.
                 onu.wan_mode = None
+        if snap.service_port_indices is not None:
+            # Indeks service-port nyata dari stanza interface: sumber
+            # pencabutan attached-VLAN. None berarti stanza tidak
+            # terbaca, kolom lama dipertahankan.
+            onu.service_port_indices = list(snap.service_port_indices)
         if wan_frozen:
             pass
         elif snap.wan_vlan is not None:
@@ -1021,12 +1049,27 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
     # sah — baris Zone/Splitter dibuat otomatis saat ada pelanggan yang
     # memakainya, lalu ONU ditautkan. Speed profile dan VLAN sudah lebih dulu
     # berperilaku sama lewat provisioning/adopsi.
-    metadata = await onboarding_sync.sync_onu_metadata(
-        db, olt, driver, create_master=True,
-        description_changed_ids=set(inventory["description_changed_onu_ids"]),
-    )
+    # Isolasi fase: kegagalan metadata tidak membuang hasil inventaris
+    # dan optik yang sudah tercommit, dan kegagalan health tidak
+    # membuang metadata. Tiap fase yang berhasil di-commit sendiri;
+    # kegagalan menjadi hasil parsial jujur di hasil job.
+    try:
+        metadata = await onboarding_sync.sync_onu_metadata(
+            db, olt, driver, create_master=True,
+            description_changed_ids=set(inventory["description_changed_onu_ids"]),
+        )
+        await db.commit()
+    except DriverError as exc:
+        await db.rollback()
+        metadata = {"metadata_failed": True, "metadata_error": str(exc)[:300]}
     now = datetime.now(UTC)
-    health = await driver.fetch_health()
+    try:
+        health = await driver.fetch_health()
+    except DriverError as exc:
+        await db.rollback()
+        health = OltHealth()
+        metadata = {**metadata, "health_failed": True,
+                    "health_error": str(exc)[:300]}
     # Jangan timpa data baik dengan None/[] saat SNMP gagal sesaat: fetch_health
     # mengembalikan None/[] bila walk gagal, dan nilai lama lebih berguna daripada
     # kosong. Hanya nilai yang benar-benar ada yang ditulis.
@@ -1048,10 +1091,20 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
         olt.cards = [asdict(card) for card in health.cards]
     if health.uplink_ports:
         olt.uplink_ports = health.uplink_ports
-    await _upsert_pon_ports(
-        db, olt.id, {(p.slot, p.port): p.ifindex for p in await driver.list_pon_ports()}, now
-    )
-    pon_oper_written = await _refresh_pon_oper_states(db, olt, driver)
+    if health.cli_read:
+        olt.health_cli_at = now
+    if health.snmp_read:
+        olt.health_snmp_at = now
+    try:
+        await _upsert_pon_ports(
+            db, olt.id, {(p.slot, p.port): p.ifindex for p in await driver.list_pon_ports()}, now
+        )
+        pon_oper_written = await _refresh_pon_oper_states(db, olt, driver)
+    except DriverError as exc:
+        await db.rollback()
+        pon_oper_written = 0
+        metadata = {**metadata, "pon_refresh_failed": True,
+                    "pon_refresh_error": str(exc)[:300]}
     # _mark_olt_ok hanya bila minimal satu pembacaan mengembalikan data:
     # sebelumnya selalu ditandai online di akhir job ini, bahkan bila semua
     # pembacaan (optik, inventory, health) gagal/kosong — OLT yang tidak
@@ -1061,7 +1114,8 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
                                 health.uptime_seconds, health.software_version,
                                 health.sys_name, health.sys_location)
     ) or bool(health.cards) or bool(health.uplink_ports) \
-        or bool(inventory.get("onus_added")) or bool(inventory.get("onus_updated"))
+        or bool(inventory.get("onus_added")) or bool(inventory.get("onus_updated")) \
+        or not metadata.get("metadata_failed")
     if has_data:
         _mark_olt_ok(olt, now)
     return {**optical, **inventory, **metadata,

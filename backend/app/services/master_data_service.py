@@ -172,9 +172,10 @@ async def delete_zone(db: AsyncSession, zone_id: int, user: User) -> None:
             or await repo.count_onus(db, Onu.zone_id == zone_id))
     if used:
         raise ConflictError("Zone masih dipakai splitter/ONU/preset, pindahkan dulu")
+    detached = await repo.detach_deleted_onu_refs(db, Onu.zone_id, zone_id)
     try:
         await db.delete(zone)
-        await log_activity(db, action="zone.delete", entity_type="zone", entity_id=str(zone.id),
+        await log_activity(db, action="zone.delete", detail=(f"{detached} rujukan ONU terhapus dilepas" if detached else None), entity_type="zone", entity_id=str(zone.id),
                            success=True, user_id=user.id)
         await db.commit()
     except IntegrityError as exc:
@@ -247,9 +248,10 @@ async def delete_onu_type(db: AsyncSession, type_id: int, user: User) -> None:
         raise ConflictError("Tipe ONU masih dipakai ONU, tidak bisa dihapus")
     if await repo.count_rows(db, OnuPreset, OnuPreset.onu_type_id == type_id):
         raise ConflictError("Tipe ONU masih dipakai preset, tidak bisa dihapus")
+    detached = await repo.detach_deleted_onu_refs(db, Onu.onu_type_id, type_id)
     try:
         await db.delete(onu_type)
-        await log_activity(db, action="onu_type.delete", entity_type="onu_type",
+        await log_activity(db, action="onu_type.delete", detail=(f"{detached} rujukan ONU terhapus dilepas" if detached else None), entity_type="onu_type",
                            entity_id=str(type_id), success=True, user_id=user.id)
         await db.commit()
     except IntegrityError as exc:
@@ -506,9 +508,11 @@ async def delete_splitter(db: AsyncSession, splitter_id: int, user: User) -> Non
         raise ConflictError("Splitter masih punya splitter turunan, hapus turunannya dulu")
     if await repo.count_rows(db, OnuPreset, OnuPreset.splitter_id == splitter_id):
         raise ConflictError("Splitter masih dipakai preset, tidak bisa dihapus")
+    detached = await repo.detach_deleted_onu_refs(
+        db, Onu.splitter_id, splitter_id, also_null=(Onu.splitter_port,))
     try:
         await db.delete(row[0])
-        await log_activity(db, action="splitter.delete", entity_type="splitter",
+        await log_activity(db, action="splitter.delete", detail=(f"{detached} rujukan ONU terhapus dilepas" if detached else None), entity_type="splitter",
                            entity_id=str(splitter_id), success=True, user_id=user.id)
         await db.commit()
     except IntegrityError as exc:
@@ -907,9 +911,10 @@ async def delete_preset(db: AsyncSession, preset_id: int, user: User) -> None:
         raise NotFoundError(f"Preset {preset_id} tidak ditemukan")
     if await repo.count_onus(db, Onu.preset_id == preset_id):
         raise ConflictError("Preset masih dipakai ONU, tidak bisa dihapus")
+    detached = await repo.detach_deleted_onu_refs(db, Onu.preset_id, preset_id)
     try:
         await db.delete(preset)
-        await log_activity(db, action="onu_preset.delete", entity_type="onu_preset",
+        await log_activity(db, action="onu_preset.delete", detail=(f"{detached} rujukan ONU terhapus dilepas" if detached else None), entity_type="onu_preset",
                            entity_id=str(preset_id), success=True, user_id=user.id)
         await db.commit()
     except IntegrityError as exc:
