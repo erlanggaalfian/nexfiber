@@ -8,6 +8,7 @@ import { masterName } from "../../lib/formSchemas";
 import {
   Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, filterInput, input,
 } from "../crud";
+import { ModalShell } from "../onu/modals/ModalShell";
 import { Button } from "../ui/button";
 import { PageFooter, Pagination } from "../ui/Pagination";
 import { api, qs, type OltInterface, type Vlan } from "../../lib/api";
@@ -28,6 +29,31 @@ const TAG_LABEL: Record<string, string> = {
 };
 const typeLabel = (t: string) => TYPE_LABEL[t] ?? t;
 const tagLabel = (t: string) => TAG_LABEL[t] ?? t;
+
+/** Keadaan push VLAN OLT: backend mengirim push_state pada daftar
+ *  manager (include_inactive). Cadangan untuk server lama: VLAN OLT
+ *  nonaktif tanpa penanda pending berarti push gagal. */
+const pushFailed = (v: Vlan) =>
+  v.push_state === "failed" || (v.olt_id !== null && !v.is_active && v.push_state !== "pending");
+const pushPending = (v: Vlan) => v.push_state === "pending";
+
+function PushStatePill({ vlan }: { vlan: Vlan }) {
+  if (pushFailed(vlan)) {
+    return (
+      <span className="inline-flex shrink-0 items-center rounded-full border border-down/20 bg-down/10 px-2 py-0.5 text-xs font-medium text-down">
+        Push gagal
+      </span>
+    );
+  }
+  if (pushPending(vlan)) {
+    return (
+      <span className="inline-flex shrink-0 items-center rounded-full border border-warn/20 bg-warn/10 px-2 py-0.5 text-xs font-medium text-warn">
+        Push berjalan
+      </span>
+    );
+  }
+  return null;
+}
 
 type VlanForm = z.infer<typeof vlanSchema>;
 const vlanNum = (min: number, max: number, label: string) =>
@@ -271,7 +297,10 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
 
   const q = useQuery({
     queryKey: ["olts", oltId, "vlans"],
-    queryFn: () => api<Vlan[]>(`/api/vlans${qs({ olt_id: oltId })}`),
+    // Tab manager menampilkan baris nonaktif dengan push_state supaya
+    // VLAN gagal push terlihat dan bisa dipush ulang. Dropdown
+    // otorisasi memanggil daftar tanpa flag ini (aktif saja).
+    queryFn: () => api<Vlan[]>(`/api/vlans${qs({ olt_id: oltId, include_inactive: "true" })}`),
   });
 
   const del = useMutation({
@@ -297,6 +326,34 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
     }
   }, [delJobData.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const [pushTarget, setPushTarget] = useState<Vlan | null>(null);
+  const [pushJobId, setPushJobId] = useState<number | null>(null);
+  const [pushJobVlanId, setPushJobVlanId] = useState<number | null>(null);
+  const pushAgain = useMutation({
+    mutationFn: (v: Vlan) => api<{ job_id: number }>(`/api/vlans/${v.id}/push`, { method: "POST" }),
+    onMutate: (v) => setPushTarget(v),
+    onSuccess: (r, v) => {
+      setPushTarget(v);
+      setPushJobId(r.job_id);
+      setPushJobVlanId(v.id);
+    },
+  });
+  const pushJob = useJob(pushJobId);
+  const pushJobRunning = pushJobId !== null && !(pushJob.data && DONE.has(pushJob.data.status));
+  useEffect(() => {
+    if (pushJobId !== null && pushJob.data && DONE.has(pushJob.data.status)) {
+      qc.invalidateQueries({ queryKey: ["olts", oltId, "vlans"] });
+      if (pushJob.data.status === "success") {
+        setPushTarget(null);
+        setPushJobId(null);
+        setPushJobVlanId(null);
+      }
+    }
+  }, [pushJob.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pushBusyFor = (v: Vlan) =>
+    (pushAgain.isPending && pushAgain.variables?.id === v.id)
+    || (pushJobVlanId === v.id && pushJobRunning);
+
   const uplinkEntries = (v: Vlan) => Object.entries(v.uplink_ports ?? {});
   const portCountLabel = (v: Vlan) => {
     const n = uplinkEntries(v).length;
@@ -317,7 +374,9 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
   const filtered = needle === "" || !q.data ? q.data : q.data.filter((v) =>
     v.name.toLowerCase().includes(needle)
     || String(v.vlan_id).includes(needle)
-    || typeLabel(v.type).toLowerCase().includes(needle));
+    || typeLabel(v.type).toLowerCase().includes(needle)
+    || (pushFailed(v) && "push gagal".includes(needle))
+    || (pushPending(v) && "push berjalan".includes(needle)));
   // Terpaginasi 20 per halaman seperti daftar master lain (Splitter,
   // Profil kecepatan): daftar VLAN satu OLT bisa puluhan baris.
   const rows = filtered ?? [];
@@ -372,8 +431,19 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
               {[typeLabel(v.type), tagLabel(v.tag_action), v.olt_id === null ? "Global" : "OLT",
                 uplinkEntries(v).length > 0 ? portCountLabel(v) : null].filter(Boolean).join(" · ")}
             </p>
+            {(pushFailed(v) || pushPending(v)) && (
+              <p className="mt-2 flex flex-wrap items-center gap-2">
+                <PushStatePill vlan={v} />
+                {v.last_push_error && <span className="text-xs text-down">{v.last_push_error}</span>}
+              </p>
+            )}
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" variant="quiet" disabled={v.olt_id === null} onClick={() => setPorts(v)}>Port</Button>
+              {pushFailed(v) && (
+                <Button size="sm" variant="fiber" disabled={pushBusyFor(v)} onClick={() => pushAgain.mutate(v)}>
+                  {pushBusyFor(v) ? "Mengantre push…" : "Push ulang"}
+                </Button>
+              )}
+              <Button size="sm" variant="quiet" disabled={v.olt_id === null || pushFailed(v) || pushPending(v)} onClick={() => setPorts(v)}>Port</Button>
               <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Ubah</Button>
               <Button size="sm" variant="dangerQuiet" onClick={() => setRemove(v)}>Hapus</Button>
             </div>
@@ -394,6 +464,12 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
               {v.name.replace(/\s+/g, "").toUpperCase() !== `VLAN${v.vlan_id}` && (
                 <span className="block font-mono-num text-xs text-muted">VLAN {v.vlan_id}</span>
               )}
+              {(pushFailed(v) || pushPending(v)) && (
+                <span className="mt-1 flex flex-wrap items-center gap-2">
+                  <PushStatePill vlan={v} />
+                  {v.last_push_error && <span className="text-xs text-down">{v.last_push_error}</span>}
+                </span>
+              )}
             </td>
             <td>{typeLabel(v.type)}</td>
             <td>{tagLabel(v.tag_action)}</td>
@@ -411,8 +487,13 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
             <td>{v.olt_id === null ? "Global" : "OLT"}</td>
             <td className="text-right whitespace-nowrap">
               <div className="flex justify-end gap-2">
-                <Button size="sm" variant="quiet" disabled={v.olt_id === null}
-                        title={v.olt_id === null ? "VLAN global tidak punya port uplink" : undefined}
+                {pushFailed(v) && (
+                  <Button size="sm" variant="fiber" disabled={pushBusyFor(v)} onClick={() => pushAgain.mutate(v)}>
+                    {pushBusyFor(v) ? "Mengantre push…" : "Push ulang"}
+                  </Button>
+                )}
+                <Button size="sm" variant="quiet" disabled={v.olt_id === null || pushFailed(v) || pushPending(v)}
+                        title={v.olt_id === null ? "VLAN global tidak punya port uplink" : pushFailed(v) ? "Push VLAN ini gagal, push ulang dulu" : pushPending(v) ? "Push VLAN ini masih berjalan" : undefined}
                         onClick={() => setPorts(v)}>Port</Button>
                 <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Ubah</Button>
                 <Button size="sm" variant="dangerQuiet" onClick={() => setRemove(v)}>Hapus</Button>
@@ -431,6 +512,21 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
       )}
       {ports && (
         <PortsDrawer oltId={oltId} vlan={ports} ports={uplinkPorts} onClose={() => setPorts(null)} />
+      )}
+      {pushTarget && (
+        <ModalShell
+          title={`Job push ulang VLAN ${pushTarget.vlan_id}`}
+          onClose={() => setPushTarget(null)}
+          closeLabel="Tutup"
+          error={pushAgain.error?.message ?? null}
+        >
+          <p className="text-sm text-muted">
+            {pushAgain.isPending
+              ? "Mengantre job push ulang ke OLT…"
+              : "Push ulang berjalan sebagai job ke OLT. Baris VLAN tetap tampil gagal sampai job sukses di perangkat."}
+          </p>
+          <JobTrace jobId={pushJobId} />
+        </ModalShell>
       )}
       {remove && (
         <Confirm

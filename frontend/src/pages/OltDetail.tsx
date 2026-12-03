@@ -16,14 +16,14 @@ import { ArrowClockwise, ArrowLeft, Broadcast, Globe, LinkBreak, Thermometer } f
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router";
 import {
-  ErrorState, PageTitle, Skeleton, StatusBadge, fmt1, fmtDateTime, nf, vendorLabel,
+  ErrorState, NotFoundPage, PageTitle, Skeleton, StaleBanner, StatusBadge, fmt1, fmtDateTime, nf, vendorLabel,
 } from "../components/data";
 import { OltSyncProgress } from "../components/OltSyncProgress";
 import { Button } from "../components/ui/button";
 import { KpiCard } from "../components/ui/KpiCard";
 import { PillTabs } from "../components/ui/PillTabs";
 import { useAuth } from "../lib/auth";
-import { api, type OltDetail as Detail } from "../lib/api";
+import { api, ApiError, type OltDetail as Detail } from "../lib/api";
 import { useSyncAll } from "../lib/oltSync";
 import { OltHealthStrip } from "../components/olt/OltHealthStrip";
 import { OltDetailTab } from "../components/olt/OltDetailTab";
@@ -67,6 +67,7 @@ function UnreachableTab({ title, lastSyncAt, onSync, syncing }: {
 export function OltDetail() {
   const { id } = useParams();
   const oltId = Number(id);
+  const validId = Number.isInteger(oltId) && oltId > 0;
   const { isManager } = useAuth();
   const tabs = isManager ? TABS : TABS.filter((t) => !MANAGER_ONLY.includes(t));
   const [params, setParams] = useSearchParams();
@@ -86,12 +87,20 @@ export function OltDetail() {
   const q = useQuery({
     queryKey: ["olts", oltId, "detail"],
     queryFn: () => api<Detail>(`/api/olts/${oltId}/detail`),
-    enabled: Number.isFinite(oltId),
+    enabled: validId,
   });
 
+  // Id bukan bilangan bulat positif (mis. /olt/abc): halaman tidak
+  // ditemukan, bukan skeleton selamanya dari query nonaktif.
+  if (!validId) {
+    return <NotFoundPage title="OLT tidak ditemukan" detail="Nomor OLT pada alamat ini tidak sah." />;
+  }
   if (q.isPending) return <Skeleton rows={4} text="Memuat Detail OLT…" />;
-  if (q.isError) {
-    return <ErrorState message={`Gagal memuat Detail OLT: ${q.error.message}`} onRetry={() => q.refetch()} />;
+  if (!q.data) {
+    if (q.error instanceof ApiError && q.error.status === 404) {
+      return <NotFoundPage title="OLT tidak ditemukan" detail="OLT yang dicari tidak ada atau sudah dihapus." />;
+    }
+    return <ErrorState message={`Gagal memuat Detail OLT: ${q.error?.message ?? ""}`} onRetry={() => q.refetch()} />;
   }
   const d = q.data;
   const online = d.onu_by_status.online ?? 0;
@@ -108,6 +117,7 @@ export function OltDetail() {
 
   return (
     <>
+      {q.isError && <StaleBanner onRetry={() => q.refetch()} />}
       <PageTitle title={d.name}>
         {/* Mobile sudah punya panah kembali di header aplikasi; tautan ini
             hanya untuk desktop supaya tidak ada dua tombol kembali. */}
@@ -177,7 +187,7 @@ export function OltDetail() {
           value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`}
           context={d.last_sync_at ? (unreachable ? `terakhir ${lastSync}` : `sinkron ${lastSync}`) : "belum pernah tersinkron"}
           icon={<Thermometer size={16} aria-hidden />}
-          tint="warn"
+          tint="idle"
         />
       </div>
 

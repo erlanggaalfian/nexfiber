@@ -59,4 +59,27 @@ check("tidak ada token kelas menempel ke interpolasi template", () => {
   }
 });
 
+check("G23 kontras --faint teks kecil minimal 4,5:1 di semua permukaan tema", () => {
+  const faints = [...css.matchAll(/--faint: (#[0-9a-f]{6});/g)].map((m) => m[1]);
+  assert.equal(faints.length, 2, "token --faint terang dan gelap harus ada");
+  const lum = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a, b) => {
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const surfaces = [
+    ["#ffffff", "#f5f8fc", "#edf2f9"],
+    ["#141414", "#0a0a0a", "#1e1e1e"],
+  ];
+  faints.forEach((faint, i) => {
+    for (const bg of surfaces[i]) {
+      assert.ok(ratio(faint, bg) >= 4.5, `${faint} di ${bg} hanya ${ratio(faint, bg).toFixed(2)}:1`);
+    }
+  });
+});
+
 console.log(`\n${passed} pemeriksaan lulus`);

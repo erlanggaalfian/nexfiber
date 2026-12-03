@@ -643,7 +643,10 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Ambang sinyal peringatan (dBm)" error={tried ? errors.signal_warn_dbm || undefined : undefined}><input className={`${input} font-mono-num`} type="number" step="0.1" value={val("signal_warn_dbm", String(d.signal_warn_dbm))} onChange={set("signal_warn_dbm")} /></Field>
         <Field label="Ambang sinyal kritis (dBm)" error={tried ? errors.signal_critical_dbm || undefined : undefined}><input className={`${input} font-mono-num`} type="number" step="0.1" value={val("signal_critical_dbm", String(d.signal_critical_dbm))} onChange={set("signal_critical_dbm")} /></Field>
-        <Field label="Tolak otorisasi di bawah (dBm)" error={tried ? errors.reject_below_dbm || undefined : undefined}><input className={`${input} font-mono-num`} type="number" step="0.1" placeholder="Kosong = tanpa batas" value={val("reject_below_dbm", d.reject_below_dbm === null ? "" : String(d.reject_below_dbm))} onChange={set("reject_below_dbm")} /></Field>
+        <Field label="Peringatan bila Rx di bawah (dBm)" error={tried ? errors.reject_below_dbm || undefined : undefined}>
+          <input className={`${input} font-mono-num`} type="number" step="0.1" placeholder="Kosong = tanpa peringatan" value={val("reject_below_dbm", d.reject_below_dbm === null ? "" : String(d.reject_below_dbm))} onChange={set("reject_below_dbm")} />
+          <p className="mt-1 text-xs text-muted">Otorisasi tidak ditolak otomatis. Peringatan tercatat sesudah bacaan optik pertama.</p>
+        </Field>
         <Field label="Maks ONU per port" error={tried ? errors.max_onu_per_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" min={1} max={256} value={val("max_onu_per_port", String(d.max_onu_per_port))} onChange={set("max_onu_per_port")} /></Field>
       </div>
       <Field label="Server NTP (pisah koma)" error={tried ? errors.ntp_servers || undefined : undefined}><input className={`${input} font-mono-num`} placeholder="Contoh: 192.168.1.1, 192.168.1.2" value={val("ntp_servers", d.ntp_servers.join(", "))} onChange={set("ntp_servers")} /></Field>

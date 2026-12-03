@@ -67,7 +67,7 @@ import type { ModalOnu, OnuModalState } from "../components/onu/modals/OnuAction
  *  mount, dan saat pengguna membuka modal pertama kodenya sudah ada. */
 const OnuActionModals = lazy(() =>
   import("../components/onu/modals/OnuActionModals").then((m) => ({ default: m.OnuActionModals })));
-import { ErrorState, Skeleton, fmtDateTime } from "../components/data";
+import { ErrorState, NotFoundPage, Skeleton, StaleBanner, fmtDateTime } from "../components/data";
 import {
   api, ApiError, qs, type OnuLog, type OnuType, type SignalPoint,
   type TrafficHistoryPoint, type Vlan,
@@ -142,8 +142,14 @@ function useLiveSample(serial: string, enabled: boolean, paused: boolean) {
       try {
         const s = await api<LiveSample>(`/api/onus/${serial}/live`);
         if (!alive) return;
+        const t = Date.parse(s.sampled_at);
+        if (!Number.isFinite(t) || t <= 0) {
+          // Cap waktu tidak sah: sampel dilewati, bukan diganti jam
+          // browser. Mengarang waktu sampel memalsukan sumbu grafik.
+          setError("Cap waktu sampel LIVE tidak sah, sampel dilewati.");
+          return;
+        }
         setError(null);
-        const t = Date.parse(s.sampled_at) || Date.now();
         const down = s.download_bps;
         const up = s.upload_bps;
         if (down !== null && up !== null) {
@@ -201,7 +207,9 @@ function PrimaryVlanModal({ serial, oltId, currentVlanId, onClose, onDone }: {
     // status job dulu; catatan halaman baru diisi saat dialog status ditutup.
     onSuccess: (r) => { setJobId(r.job_id); },
   });
-  const rows = (vlans.data ?? []).filter((v) => v.olt_id === oltId || v.olt_id == null);
+  // Pemilih VLAN hanya menawarkan VLAN aktif: baris nonaktif adalah
+  // VLAN yang gagal ter-push ke OLT dan belum bisa dipakai ONU.
+  const rows = (vlans.data ?? []).filter((v) => v.is_active && (v.olt_id === oltId || v.olt_id == null));
   if (jobId !== null) {
     return (
       <ModalShell title={`Job ubah VLAN primer #${jobId}`} icon={<Tag size={16} aria-hidden />}
@@ -419,8 +427,17 @@ export function OnuDetail() {
     return () => clearInterval(id);
   }, [diagRunning, diagStart]);
 
+  // Param numerik 0 bukan ID sah: halaman tidak ditemukan, bukan
+  // permintaan yang pasti gagal. Param serial tetap lewat endpoint
+  // serial; galat 404 di bawah juga berakhir di halaman ini.
+  if (isNumericId(routeKey) && Number(routeKey) <= 0) {
+    return <NotFoundPage title="ONU tidak ditemukan" detail="Nomor ONU pada alamat ini tidak sah." />;
+  }
   if (onu.isPending) return <Skeleton text="Memuat detail ONU…" rows={6} />;
-  if (onu.isError || !onu.data) {
+  if ((onu.isError || !onu.data) && !onu.data) {
+    if (onu.error instanceof ApiError && onu.error.status === 404) {
+      return <NotFoundPage title="ONU tidak ditemukan" detail="ONU yang dicari tidak ada atau sudah dihapus." />;
+    }
     return <ErrorState message={onu.error?.message ?? "Gagal memuat ONU"} onRetry={() => onu.refetch()} />;
   }
   const d = onu.data;
@@ -496,6 +513,8 @@ export function OnuDetail() {
       {/* Judul halaman hanya untuk pembaca layar: teksnya diminta dihapus dari tampilan
           (desktop maupun mobile), heading dipertahankan demi hierarki aksesibilitas. */}
       <h1 className="sr-only">Detail ONU</h1>
+
+      {onu.isError && <StaleBanner onRetry={() => onu.refetch()} />}
 
       {note && (
         <p className="text-muted" role="status">{note}</p>

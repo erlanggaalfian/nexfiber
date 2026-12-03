@@ -192,9 +192,9 @@
   --rule-line: var(--border-subtle);
   --ink: var(--text-primary);
   --muted: var(--text-muted);
-  --faint: #8496b0; /* Diterangkan dari #6e7275 (4.85:1) supaya tetap lebih
-     terang dari muted baru #64748B (4.76:1): kini 3.91:1 di surface,
-     hierarki muted > faint benar lagi (lihat §15.8). */
+  --faint: #5c6f88; /* Teks kecil: 5,14:1 di surface #ffffff, 4,83:1 di
+     canvas #f5f8fc, 4,57:1 di subtle #edf2f9. Nilai lama #8496b0 hanya
+     3,91:1 di surface dan gagal AA untuk teks kecil. */
   --line-strong: var(--border-strong);
   --fiber: var(--brand-primary);
   --amber: #f59e0b;
@@ -267,8 +267,9 @@
   --rule-line: var(--border-subtle);
   --ink: var(--text-primary);
   --muted: var(--text-muted);
-  --faint: #7d7d7d; /* 5.53:1 di surface, tetap lebih gelap dari muted
-     gelap #a1a1aa (7.35:1) — hierarki benar, tidak diubah. */
+  --faint: #858585; /* Teks kecil: 4,99:1 di surface #141414, 5,37:1 di
+     canvas #0a0a0a, 4,52:1 di subtle #1e1e1e; tetap lebih redup dari
+     muted gelap #9a9a9a. */
   --line-strong: var(--border-strong);
   --fiber: var(--brand-primary);
   --amber: #fbbf24;

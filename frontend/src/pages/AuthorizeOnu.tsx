@@ -15,7 +15,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import * as z from "zod";
 import { masterName } from "../lib/formSchemas";
 import { Field, input } from "../components/crud";
-import { ErrorState, PageTitle, Skeleton, profileLabel } from "../components/data";
+import { ErrorState, NotFoundPage, PageTitle, Skeleton, profileLabel } from "../components/data";
 import { Card } from "../components/ui/Card";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { shouldAutoFocus } from "../lib/desktopFocus";
@@ -110,7 +110,9 @@ type PresetValues = {
 function matchPreset(p: OnuPreset, profiles: SpeedProfile[] | undefined, vlans: Vlan[] | undefined): PresetValues {
   const dn = (profiles ?? []).find((s) => s.direction === "download" && s.name === p.download_profile);
   const up = (profiles ?? []).find((s) => s.direction === "upload" && s.name === p.upload_profile);
-  const vlan = (vlans ?? []).find((v) => v.vlan_id === p.vlan);
+  // Preset hanya boleh menunjuk VLAN aktif: VLAN nonaktif adalah VLAN
+  // yang gagal ter-push ke OLT dan belum bisa dipakai ONU.
+  const vlan = (vlans ?? []).find((v) => v.is_active && v.vlan_id === p.vlan);
   return {
     onu_type_id: String(p.onu_type_id),
     download_speed_profile_id: dn ? String(dn.id) : "",
@@ -132,6 +134,8 @@ function PresetTag({ show }: { show: boolean }) {
 
 export function AuthorizeOnu() {
   const { oltId = "", serial = "" } = useParams();
+  const oltIdNum = Number(oltId);
+  const validOltId = Number.isInteger(oltIdNum) && oltIdNum > 0;
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [jobId, setJobId] = useState<number | null>(null);
@@ -145,6 +149,7 @@ export function AuthorizeOnu() {
   const pending = useQuery({
     queryKey: ["pending", oltId],
     queryFn: () => api<PendingOnu[]>(`/api/onus/pending${qs({ olt_id: oltId })}`),
+    enabled: validOltId,
   });
   const onu = (pending.data ?? []).find((p) => p.serial_number === serial);
 
@@ -152,11 +157,15 @@ export function AuthorizeOnu() {
   const profiles = useQuery({
     queryKey: ["speed-profiles", oltId],
     queryFn: () => api<SpeedProfile[]>(`/api/speed-profiles${qs({ olt_id: oltId })}`),
+    enabled: validOltId,
   });
   const vlans = useQuery({
     queryKey: ["vlans", oltId],
     queryFn: () => api<Vlan[]>(`/api/vlans${qs({ olt_id: oltId })}`),
+    enabled: validOltId,
   });
+  // Dropdown dan ringkasan VLAN hanya menawarkan VLAN aktif.
+  const activeVlans = (vlans.data ?? []).filter((v) => v.is_active);
   const zones = useQuery({ queryKey: ["zones"], queryFn: () => api<Zone[]>("/api/zones") });
   const splitters = useQuery({ queryKey: ["splitters", "all"], queryFn: () => api<Splitter[]>("/api/splitters") });
   const presets = useQuery({ queryKey: ["onu-presets"], queryFn: () => api<OnuPreset[]>("/api/onu-presets") });
@@ -226,7 +235,7 @@ export function AuthorizeOnu() {
       const f = getValues();
       const dn = (profiles.data ?? []).find((s) => String(s.id) === f.download_speed_profile_id);
       const up = (profiles.data ?? []).find((s) => String(s.id) === f.upload_speed_profile_id);
-      const vlan = (vlans.data ?? []).find((v) => String(v.id) === f.vlan_id);
+      const vlan = activeVlans.find((v) => String(v.id) === f.vlan_id);
       return api<OnuPreset>("/api/onu-presets", {
         method: "POST",
         json: {
@@ -272,6 +281,9 @@ export function AuthorizeOnu() {
   const isFromPreset = (field: keyof PresetValues) =>
     presetValues != null && presetValues[field] !== "" && values[field] === presetValues[field];
 
+  if (!validOltId) {
+    return <NotFoundPage title="OLT tidak ditemukan" detail="Nomor OLT pada alamat otorisasi ini tidak sah." />;
+  }
   if (pending.isPending) return <Skeleton text="Memuat ONU…" rows={4} />;
   if (pending.isError) {
     return <ErrorState message={pending.error.message} onRetry={() => pending.refetch()} />;
@@ -309,7 +321,7 @@ export function AuthorizeOnu() {
   // Ringkasan nilai yang akan dikirim (hanya baca-ulang data yang sudah ada).
   const EMPTY = "Belum diisi";
   const typeName = (onuTypes.data ?? []).find((t) => String(t.id) === values.onu_type_id)?.name ?? EMPTY;
-  const vlan = (vlans.data ?? []).find((v) => String(v.id) === values.vlan_id);
+  const vlan = activeVlans.find((v) => String(v.id) === values.vlan_id);
   const vlanText = vlan ? `${vlan.vlan_id} · ${vlan.name}` : EMPTY;
   const speedText = (direction: "download" | "upload") => {
     const s = (profiles.data ?? []).find((x) => x.direction === direction &&
@@ -473,7 +485,7 @@ export function AuthorizeOnu() {
                 <Field label="VLAN *" error={formState.errors.vlan_id?.message}>
                   <select className={input} {...register("vlan_id")}>
                     <option value="">Pilih VLAN…</option>
-                    {(vlans.data ?? []).map((v) => <option key={v.id} value={v.id}>{v.vlan_id} · {v.name}</option>)}
+                    {activeVlans.map((v) => <option key={v.id} value={v.id}>{v.vlan_id} · {v.name}</option>)}
                   </select>
                   <PresetTag show={isFromPreset("vlan_id")} />
                 </Field>
@@ -598,20 +610,20 @@ export function AuthorizeOnu() {
               {sumRow("Zona / Splitter", locationText)}
               {sumRow("Nama pelanggan", values.customer_name || EMPTY)}
             </dl>
-            {/* Mobile memakai bar aksi lengket di bawah, jadi tombol di
-                kartu Ringkasan hanya tampil di desktop supaya aksi utama
+            {/* Di bawah lg memakai bar aksi lengket di bawah, jadi tombol
+                di kartu Ringkasan hanya tampil mulai lg supaya aksi utama
                 tidak dobel saat guliran mencapai akhir formulir. */}
             {jobFailed ? (
-              <Button type="button" variant="fiber" className="mt-4 w-full max-md:hidden" disabled={resync.isPending || jobBusy}
+              <Button type="button" variant="fiber" className="mt-4 w-full max-lg:hidden" disabled={resync.isPending || jobBusy}
                       onClick={() => resync.mutate()}>
                 {resync.isPending ? "Mengirim sinkron ulang…" : "Sinkron ulang (perbaiki baris gagal)"}
               </Button>
             ) : (
-              <Button type="submit" variant="fiber" className="mt-4 w-full max-md:hidden" disabled={jobBusy}>
+              <Button type="submit" variant="fiber" className="mt-4 w-full max-lg:hidden" disabled={jobBusy}>
                 {jobBusy ? "Mengirim ke OLT…" : "Simpan dan otorisasi"}
               </Button>
             )}
-            <Button className="mt-2 w-full max-md:hidden" onClick={() => navigate("/unconfigured")}>Batal</Button>
+            <Button className="mt-2 w-full max-lg:hidden" onClick={() => navigate("/unconfigured")}>Batal</Button>
             <p className="mt-3 text-xs text-faint">
               Setelah disimpan, ONU berpindah ke daftar Configured dan konfigurasi dikirim ke OLT sebagai job.
             </p>
@@ -630,17 +642,18 @@ export function AuthorizeOnu() {
             baris gagal tersebut, atau hapus barisnya dulu bila ingin mulai dari awal.
           </p>
         )}
-        {/* Mobile: bar aksi lengket di atas bottom bar (tombol Ringkasan tetap
-            ada di akhir form). Desktop memakai tombol di kartu Ringkasan. */}
-        <div className="mt-3 hidden gap-2 max-md:sticky max-md:bottom-[calc(4rem+env(safe-area-inset-bottom))] max-md:z-30 max-md:-mx-5 max-md:flex max-md:border-t max-md:bg-app max-md:px-5 max-md:py-3 sm:max-md:-mx-8 sm:max-md:px-8">
-          <Button className="max-md:flex-1" onClick={() => navigate("/unconfigured")}>Batal</Button>
+        {/* Di bawah lg: bar aksi lengket di atas bottom bar (tombol
+            Ringkasan tetap ada di akhir form). Mulai lg memakai tombol
+            di kartu Ringkasan. */}
+        <div className="mt-3 hidden gap-2 max-lg:sticky max-lg:bottom-[calc(4rem+env(safe-area-inset-bottom))] max-lg:z-30 max-lg:-mx-5 max-lg:flex max-lg:border-t max-lg:bg-app max-lg:px-5 max-lg:py-3 sm:max-lg:-mx-8 sm:max-lg:px-8">
+          <Button className="max-lg:flex-1" onClick={() => navigate("/unconfigured")}>Batal</Button>
           {jobFailed ? (
-            <Button type="button" variant="fiber" className="max-md:flex-1" disabled={resync.isPending || jobBusy}
+            <Button type="button" variant="fiber" className="max-lg:flex-1" disabled={resync.isPending || jobBusy}
                     onClick={() => resync.mutate()}>
               {resync.isPending ? "Mengirim sinkron ulang…" : "Sinkron ulang (perbaiki baris gagal)"}
             </Button>
           ) : (
-            <Button type="submit" variant="fiber" className="max-md:flex-1" disabled={jobBusy}>
+            <Button type="submit" variant="fiber" className="max-lg:flex-1" disabled={jobBusy}>
               {jobBusy ? "Mengirim ke OLT…" : "Simpan dan otorisasi"}
             </Button>
           )}

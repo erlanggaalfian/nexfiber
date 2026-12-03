@@ -2,7 +2,7 @@ import { WaveSine } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useId, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate } from "react-router";
-import { PageTitle } from "../components/data";
+import { PageTitle, StaleBanner } from "../components/data";
 import { PasswordInput } from "../components/onu/modals/ModalShell";
 import { Button } from "../components/ui/button";
 import { api, getToken, setToken, type Me } from "./api";
@@ -172,12 +172,12 @@ export function RequireAuth({ children }: { children: ReactNode }) {
       <p className="text-muted">Memuat sesi…</p>
     </main>
   );
-  if (q.isError) {
+  const status = (q.error as (Error & { status?: number }) | null)?.status;
+  if (status === 401) return <Navigate to="/login" replace />;
+  if (q.isError && !q.data) {
     // Jalan buntu sebelumnya: hanya teks error tanpa aksi apa pun.
-    // 401 berarti token mati — arahkan ke login. Error lain (jaringan/server)
-    // diberi tombol Coba lagi (invalidate query me) dan Keluar.
-    const status = (q.error as Error & { status?: number }).status;
-    if (status === 401) return <Navigate to="/login" replace />;
+    // 401 sudah diarahkan ke login di atas. Error lain (jaringan/server)
+    // tanpa data sesi lama diberi tombol Coba lagi dan Keluar.
     const logout = () => {
       setToken(null);
       qc.clear();
@@ -195,6 +195,9 @@ export function RequireAuth({ children }: { children: ReactNode }) {
       </main>
     );
   }
+  // Galat penyegaran non-401 dengan data sesi lama: aplikasi tetap
+  // berjalan memakai sesi terakhir, banner di bawah menyatakan
+  // penyegaran gagal. Sesi lama tidak dibuang oleh galat latar.
   const me = q.data;
   if (me.must_change_password) {
     return (
@@ -219,7 +222,19 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     });
   };
   // Menu visibility only; the backend enforces scope and roles on every endpoint (PRD 3.7).
-  return <AuthContext value={{ me, isManager: me.role !== "user", isSuperadmin: me.role === "superadmin", logout }}>{children}</AuthContext>;
+  return (
+    <AuthContext value={{ me, isManager: me.role !== "user", isSuperadmin: me.role === "superadmin", logout }}>
+      {q.isError && (
+        <div className="p-4 pb-0">
+          <StaleBanner
+            message="Penyegaran sesi gagal. Data sesi terakhir tetap dipakai."
+            onRetry={() => void qc.invalidateQueries({ queryKey: ["me"] })}
+          />
+        </div>
+      )}
+      {children}
+    </AuthContext>
+  );
 }
 
 export function useAuth() {

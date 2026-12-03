@@ -51,9 +51,11 @@ type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
 export const buttonClass = (variant: keyof typeof VARIANTS = "secondary", size: keyof typeof SIZES = "md") =>
   `inline-flex items-center justify-center gap-1.5 rounded-md text-sm whitespace-nowrap transition duration-150 ease-out motion-reduce:transition-none active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 ${VARIANTS[variant]} ${SIZES[size]}`;
 
-export function Button({ variant = "secondary", size = "md", busy, className = "", type = "button", children, ...rest }: Props) {
+export function Button({ variant = "secondary", size = "md", busy, disabled, className = "", type = "button", children, ...rest }: Props) {
+  // busy menyiratkan disabled: tombol sibuk tidak boleh bisa diklik
+  // lagi hanya karena pemanggil lupa memasang disabled sendiri.
   return (
-    <button type={type} aria-busy={busy || undefined} className={`${buttonClass(variant, size)} ${className}`} {...rest}>
+    <button type={type} aria-busy={busy || undefined} disabled={disabled || busy} className={`${buttonClass(variant, size)} ${className}`} {...rest}>
       {busy && <CircleNotch size={14} aria-hidden className="animate-spin motion-reduce:animate-none" />}
       {children}
     </button>

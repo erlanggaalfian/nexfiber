@@ -27,7 +27,10 @@ const schema = z.object({
   model: masterName(50),
   cli_protocol: z.enum(["ssh", "telnet"]),
   cli_port: inRange(1, 65535),
-  cli_username: masterName(),
+  // Boleh kosong saat edit: nama pengguna tersimpan tidak ditampilkan
+  // (backend memaskernya), kosong berarti tidak diubah. Saat buat,
+  // kewajiban diisi diperiksa pada submit karena skema tidak tahu mode.
+  cli_username: z.string().trim().max(100, "Maksimal 100 karakter"),
   cli_password: z.string().max(128, "Maksimal 128 karakter"),
   snmp_port: inRange(1, 65535),
   snmp_community: z.string().max(128, "Maksimal 128 karakter"),
@@ -46,7 +49,7 @@ const defaults = (edit: OltRow | null): Form => ({
   model: edit?.model ?? "C320",
   cli_protocol: (edit?.cli_protocol === "telnet" ? "telnet" : "ssh") as "ssh" | "telnet",
   cli_port: String(edit?.cli_port ?? 22),
-  cli_username: edit?.cli_username ?? "",
+  cli_username: "",
   cli_password: "",
   snmp_port: String(edit?.snmp_port ?? 161),
   snmp_community: "",
@@ -87,10 +90,13 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
   const body = (f: Form) => {
     const out: Record<string, unknown> = {
       name: f.name, host: f.host, cli_protocol: f.cli_protocol,
-      cli_port: Number(f.cli_port), cli_username: f.cli_username, snmp_port: Number(f.snmp_port),
+      cli_port: Number(f.cli_port), snmp_port: Number(f.snmp_port),
       pon_port_count: Number(f.pon_port_count), max_onu_per_port: Number(f.max_onu_per_port),
       location: f.location || null,
     };
+    // Nama pengguna CLI hanya dikirim bila diisi: daftar OLT kini
+    // memaskernya, jadi nilai daftar tidak boleh menjadi isian awal.
+    if (f.cli_username.trim()) out.cli_username = f.cli_username.trim();
     // Model hanya identitas saat buat: skema PATCH tidak menerimanya dan
     // backend kini menolak field asing, jadi jangan kirim saat edit.
     if (!edit) out.model = f.model;
@@ -134,6 +140,9 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       onSubmit={handleSubmit((f) => {
         // Secret wajib saat create (backend min 1), opsional saat edit
         // (kosong = kredensial lama dipertahankan) — Zod tidak tahu mode edit.
+        if (!edit && !f.cli_username.trim()) {
+          setError("cli_username", { message: "Wajib diisi" }); return;
+        }
         if (!edit && !f.cli_password) {
           setError("cli_password", { message: "Wajib diisi" }); return;
         }
@@ -191,8 +200,8 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
           di jaringan lokal tepercaya; bila memungkinkan, pakai SSH.</span>
         </p>
       )}
-      <Field label="Nama pengguna CLI" error={formState.errors.cli_username?.message}>
-        <input className={input} autoComplete="off" placeholder="Contoh: admin" {...register("cli_username")} />
+      <Field label={edit ? "Nama pengguna CLI (kosong = tidak diubah)" : "Nama pengguna CLI"} error={formState.errors.cli_username?.message}>
+        <input className={input} autoComplete="off" placeholder={edit ? "Tersimpan, tidak ditampilkan" : "Contoh: admin"} {...register("cli_username")} />
       </Field>
       {/* shouldDirty wajib pada setValue kata sandi: tanpa itu RHF tidak
           menandai form kotor, Simpan tetap mati dan guard buang perubahan

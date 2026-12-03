@@ -125,7 +125,7 @@ export function OnuActionModals(
     onDone?: (kind: string, r: ActionResult | null) => void;
   },
 ) {
-  const { options, run, location, support } = useOnuAction(onu.id);
+  const { actions, options, run, location, support } = useOnuAction(onu.id);
   const [err, setErr] = useState<string | null>(null);
   /** Job yang baru dibuat dari kind job — modal tidak ditutup sampai pengguna
    *  menutup dialog status job ini, supaya sukses/gagal job benar-benar terlihat
@@ -172,6 +172,30 @@ export function OnuActionModals(
     supported: sup(kind), note: note(kind), busy: run.isPending, error: err, onClose: close,
     icon: ACTION_ICON[kind],
   });
+
+  // Galat query actions atau config-options dinyatakan di modal dengan
+  // Coba lagi, bukan form aktif dengan pilihan kosong tanpa sebab.
+  // Lokasi tidak memakai daftar actions (PUT location langsung), jadi
+  // hanya galat options yang menahannya; modal tanpa pilihan select
+  // (konfirmasi, ganti nomor seri, pindah PON) tidak ditahan galat
+  // options yang tidak mereka pakai.
+  const needsOptions = ["attached-vlans", "onu-mode", "location", "eth-port", "wifi-port", "onu-type", "speed-profile"]
+    .includes(state.kind);
+  const supportFailed = (state.kind !== "location" && actions.isError)
+    || (needsOptions && options.isError);
+  if (supportFailed) {
+    const failed = state.kind !== "location" && actions.isError ? actions : options;
+    return (
+      <ModalShell title={actionTitle(state.kind)} icon={ACTION_ICON[state.kind]}
+                  onClose={close} closeLabel="Tutup"
+                  supportError={`Data aksi gagal dimuat: ${failed.error?.message ?? "galat tidak diketahui"}`}
+                  onRetrySupport={() => { actions.refetch(); options.refetch(); }}>
+        <p className="text-sm text-muted">
+          Dukungan aksi dan pilihan formulir belum dapat dipastikan, jadi aksi ini belum dapat dijalankan.
+        </p>
+      </ModalShell>
+    );
+  }
 
   if (job !== null) {
     // Judul memakai label Indonesia yang sama dengan judul modal asalnya
@@ -222,6 +246,7 @@ export function OnuActionModals(
     case "location":
       return (
         <LocationModal options={options.data} busy={location.isPending} error={err} onClose={close}
+          supported={options.isPending ? null : true}
           icon={ACTION_ICON["location"]}
           current={{
             zone_id: onu.zone_id, splitter_id: onu.splitter_id, splitter_port: onu.splitter_port,

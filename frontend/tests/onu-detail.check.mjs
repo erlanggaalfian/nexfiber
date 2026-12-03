@@ -454,8 +454,13 @@ check("kartu Traffic history menggambar sampel tersimpan, bukan angka karangan",
 });
 
 check("Rx tanpa bacaan: LOS hanya serat putus, ONU mati lain tampil —, bukan angka karangan", () => {
-  const fn = page.slice(page.indexOf("function RxBox"), page.indexOf("function RxChart"));
+  // Irisan dibatasi ke fungsi RxBox saja: berkas gabungan kini memuat
+  // grafik LIVE di antara RxBox dan RxChart, dan fallback angka di sana
+  // bukan fallback Rx.
+  const start = page.indexOf("function RxBox");
+  const fn = page.slice(start, page.indexOf("\nfunction ", start));
   assert.ok(fn.includes('status === "los" ? "LOS" : "—"'), "null hanya LOS untuk status los");
+  assert.ok(fn.includes("validRxDbm"), "RxBox harus memakai validRxDbm bersama (G10)");
   // Tidak ada nilai cadangan yang mengganti bacaan kosong dengan angka.
   assert.ok(!/\?\?\s*-?\d/.test(fn), "nilai Rx punya fallback angka");
   assert.ok(!page.includes("rx_power_dbm ?? "), "rx_power_dbm punya fallback");
@@ -563,8 +568,8 @@ check("kartu Signal & Status history tidak menyerah pada satu sampel", () => {
             "ambang 2 titik kembali: satu bacaan Rx akan dianggap 'belum cukup data'");
   assert.ok(chart.includes("all.length === 0"),
             "pesan kosong harus hanya untuk 0 bacaan Rx (dihitung dari semua garis)");
-  assert.ok(chart.includes("seg.length === 1") && chart.includes("<circle"),
-            "satu titik harus digambar sebagai lingkaran (polyline 1 titik tidak terlihat)");
+  assert.ok(chart.includes("seg.length === 1") && chart.includes("<ChartDot"),
+            "satu titik harus digambar sebagai titik HTML bulat (G22: lingkaran SVG preserveAspectRatio none jadi elips)");
   assert.ok(chart.includes("SIGNAL_GAP_MS") && chart.includes("prevValidT"),
             "garis Rx harus putus di celah waktu tanpa pengukuran, bukan menyambung melintasinya");
   assert.ok(chart.includes("dataMin - 2.5") && chart.includes("dataMax + 2.5"),
@@ -602,6 +607,76 @@ check("histori dan log Detail ONU tidak mengulang 404/403", () => {
             "penjaga retry 404/403 hilang dari OnuDetail");
   assert.equal((pageFile.match(/retry: noRetryMissing/g) ?? []).length, 3,
                "signal, logs, dan traffic-history harus memakai penjaga yang sama");
+});
+
+check("G2 pola data lama: galat penyegaran tidak menghapus data Detail ONU", () => {
+  assert.ok(page.includes("StaleBanner"), "banner data lama bersama hilang");
+  assert.ok(pageFile.includes("onu.data") && pageFile.includes("<StaleBanner"),
+            "halaman Detail ONU tidak mempertahankan data lama saat galat latar");
+  const optical = readFileSync(join(DETAIL_DIR, "OnuOpticalCard.tsx"), "utf8");
+  assert.ok(optical.includes("trafficHistory.data") && optical.includes("signal.data"),
+            "kartu grafik harus mempertahankan data lama");
+});
+
+check("G3 id tak sah tampil halaman tidak ditemukan, bukan skeleton selamanya", () => {
+  assert.ok(pageFile.includes("NotFoundPage"), "NotFoundPage bersama tidak dipakai Detail ONU");
+  assert.ok(pageFile.includes("isNumericId(routeKey) && Number(routeKey) <= 0"), "validasi id rute hilang");
+  const oltDetail = readFileSync(join(here, "..", "src", "pages", "OltDetail.tsx"), "utf8");
+  assert.ok(oltDetail.includes("NotFoundPage") && oltDetail.includes("Number.isInteger"),
+            "Detail OLT tidak memvalidasi id bilangan bulat positif");
+  const authorize = readFileSync(join(here, "..", "src", "pages", "AuthorizeOnu.tsx"), "utf8");
+  assert.ok(authorize.includes("NotFoundPage") && authorize.includes("validOltId"),
+            "Authorize tidak memvalidasi oltId");
+});
+
+check("G10 validRxDbm satu sumber di data.tsx", () => {
+  const data = readFileSync(join(here, "..", "src", "components", "data.tsx"), "utf8");
+  assert.ok(data.includes("export function validRxDbm"), "validRxDbm hilang dari data.tsx");
+  assert.ok(data.includes("dbm >= -40 && dbm < 0"), "rentang sah Rx berubah dari -40 sampai di bawah 0");
+  const optical = readFileSync(join(DETAIL_DIR, "OnuOpticalCard.tsx"), "utf8");
+  assert.ok(!/const validRx = \(v: number \| null\): v is number =>/.test(optical),
+            "definisi Rx sah kedua kembali di OnuOpticalCard");
+  const badge = readFileSync(join(here, "..", "src", "components", "ui", "OpticalBadge.tsx"), "utf8");
+  assert.ok(badge.includes("validRxDbm"), "OpticalBadge tidak memakai validRxDbm bersama");
+});
+
+check("G5 baseline trafik saja: LIVE memutus segmen dan tidak menghidupkan sinyal", () => {
+  const diag = readFileSync(join(DETAIL_DIR, "OnuDiagnosticsPanel.tsx"), "utf8");
+  assert.ok(diag.includes("3 * LIVE_POLL_MS"), "pemutus segmen trafik LIVE hilang");
+  assert.ok(!diag.includes("LiveSignalChart"), "grafik sinyal LIVE hidup lagi");
+  assert.ok(!diag.includes("Sinyal Rx (LIVE)"), "judul sinyal LIVE hidup lagi");
+  assert.ok(diag.includes("useChartHover"), "popup LIVE tidak memakai hook bersama");
+});
+
+check("G21 popup bersama: satu hook hover untuk histori, LIVE, dan Graph Data", () => {
+  const hover = readFileSync(join(here, "..", "src", "components", "chartHover.tsx"), "utf8");
+  assert.ok(hover.includes("export function useChartHover"), "hook hover bersama hilang");
+  assert.ok(hover.includes("aria-live"), "pengumuman aria-live popup hilang (G26)");
+  const graph = readFileSync(join(here, "..", "src", "pages", "settings", "GraphData.tsx"), "utf8");
+  assert.ok(graph.includes("useChartHover"), "Graph Data tidak memakai hook bersama");
+  const optical = readFileSync(join(DETAIL_DIR, "OnuOpticalCard.tsx"), "utf8");
+  assert.ok((optical.match(/useChartHover\(/g) ?? []).length >= 2,
+            "dua grafik histori Detail ONU harus memakai hook bersama");
+});
+
+check("G30 Button busy menyiratkan disabled dan modal busy tidak bisa ditutup", () => {
+  const button = readFileSync(join(here, "..", "src", "components", "ui", "button.tsx"), "utf8");
+  assert.ok(button.includes("disabled={disabled || busy}"), "busy tidak menyiratkan disabled");
+  const shell = readFileSync(join(here, "..", "src", "components", "onu", "modals", "ModalShell.tsx"), "utf8");
+  assert.ok(shell.includes("supported === null"), "supported null tidak diperlakukan sebagai memuat (G7)");
+  assert.ok(shell.includes("!o && !busy && onClose()"), "modal masih bisa ditutup selagi busy (G8)");
+});
+
+check("baseline dummy: rentang 1 hari, 2 hari, 1 minggu, 1 bulan dan legenda LIVE tunggal", () => {
+  const optical = readFileSync(join(DETAIL_DIR, "OnuOpticalCard.tsx"), "utf8");
+  for (const label of ['"1 hari"', '"2 hari"', '"1 minggu"', '"1 bulan"']) {
+    assert.ok(optical.includes(label), `label rentang ${label} hilang`);
+  }
+  const diag = readFileSync(join(DETAIL_DIR, "OnuDiagnosticsPanel.tsx"), "utf8");
+  assert.equal((diag.match(/<ChartLegend/g) ?? []).length, 1, "legenda LIVE ganda kembali");
+  assert.ok(diag.includes("top >= 1 ? 1 : 2"), "tick trafik LIVE tidak desimal saat puncak di bawah 1 Mbps");
+  const shared = readFileSync(join(DETAIL_DIR, "shared.tsx"), "utf8");
+  assert.ok(shared.includes("hi <= 1 ? 2 : 1"), "axisTickLabels tidak desimal untuk sumbu paling tinggi 1");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

@@ -240,9 +240,13 @@ const CENTER =
  * dialog konfirmasi. Varian drawer kanan 480px dihapus supaya tidak ada
  * halaman yang bisa kembali ke posisi samping diam-diam. */
 
-export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onClose, onSubmit, footer, children }: {
+export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onClose, onSubmit, footer, busy, children }: {
   /** Kelas `max-w-*` dialog tengah. */
   width?: string;
+  /** Mutasi berjalan: silang, Esc, dan klik overlay tidak menutup
+   *  modal, supaya jejak job tidak hilang dari layar selagi permintaan
+   *  tetap berjalan di server. */
+  busy?: boolean;
   title: ReactNode;
   /** Ikon Phosphor 16px: bila diisi, header memakai pola SmartOLT (DESIGN §15.3):
    *  tile ikon 32px tint fiber + judul + subtitle di bawah judul. Tanpa ikon dan
@@ -259,7 +263,7 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
   const branded = icon !== undefined || subtitle !== undefined;
   return (
     <>
-    <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
+    <Dialog.Root open onOpenChange={(o) => !o && !busy && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className={OVERLAY} />
         <Dialog.Content
@@ -278,7 +282,8 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
               <Dialog.Title className="text-lg font-semibold text-primary">{title}</Dialog.Title>
             )}
             <Dialog.Close
-              className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-sm text-muted hover:bg-subtle hover:text-primary"
+              disabled={busy}
+              className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-sm text-muted hover:bg-subtle hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="Tutup"
             >
               <X size={16} aria-hidden />
@@ -347,9 +352,15 @@ export type ShellProps = {
   action?: string;
   busy?: boolean;
   error?: string | null;
-  /** Dari `GET .../actions`: false = tombol mati + catatan. `null` = belum dimuat. */
+  /** Dari `GET .../actions`: false = tombol mati + catatan. `null` =
+   *  dukungan belum diketahui (query actions atau options belum termuat):
+   *  tombol aksi mati dengan keadaan memuat, bukan aktif. */
   supported?: boolean | null;
   note?: string | null;
+  /** Galat query actions atau config-options: ditampilkan di modal
+   *  dengan Coba lagi, bukan pilihan kosong tanpa sebab. */
+  supportError?: string | null;
+  onRetrySupport?: () => void;
   /** Tombol aksi memakai gaya bahaya (hapus/factory). */
   danger?: boolean;
   /** Aksi berbahaya tingkat menengah (reboot, disable, resync, pindah PON,
@@ -378,10 +389,16 @@ export type ShellProps = {
 
 export function ModalShell({
   title, icon, subtitle, onClose, onSubmit, action = "Simpan", busy, error, supported = true, note,
+  supportError, onRetrySupport,
   danger, warn, wide, disabled, closeLabel = "Batal", busyLabel = "Mengirim…", dirty, extra, children,
 }: ShellProps) {
   const unsupported = supported === false;
-  const { requestClose, discardDialog } = useDiscardGuard(dirty, onClose);
+  const supportLoading = supported === null;
+  const supportBlocked = unsupported || supportLoading || !!supportError;
+  const { requestClose: guardClose, discardDialog } = useDiscardGuard(dirty, onClose);
+  // Selagi busy, Batal, silang, Esc, dan klik overlay tidak menutup
+  // modal (ModalFrame menahan jalur Radix lewat prop busy).
+  const requestClose = () => { if (!busy) guardClose(); };
   return (
     <>
     <ModalFrame
@@ -389,9 +406,10 @@ export function ModalShell({
       icon={icon}
       subtitle={subtitle}
       onClose={requestClose}
+      busy={busy}
       /* Lebar acuan `.modal-dialog` 600px (760px untuk port ethernet, lihat `wide`). */
       width={wide ? "max-w-[760px]" : "max-w-[600px]"}
-      onSubmit={unsupported ? undefined : onSubmit}
+      onSubmit={supportBlocked ? undefined : onSubmit}
       footer={
         <>
           {/* Mobile (<768px): footer jadi kolom, jadi urutan visual harus
@@ -401,18 +419,18 @@ export function ModalShell({
               di kiri lewat mr-auto. */}
           {extra && <span className="mr-auto max-md:order-3 max-md:w-full max-md:[&_button]:w-full">{extra}</span>}
           {/* Tanpa tombol aksi, tombol tutup yang jadi aksi utama. */}
-          {!onSubmit && <Button size="md" variant="fiber" onClick={requestClose} className="max-md:order-2">{closeLabel}</Button>}
+          {!onSubmit && <Button size="md" variant="fiber" onClick={requestClose} disabled={busy} className="max-md:order-2">{closeLabel}</Button>}
           {onSubmit && (
             <>
               {/* Batal selalu terlihat (bukan hanya silang/Esc): satu tombol
                   utama tetap aksi simpan, Batal sekunder di kirinya. */}
-              <Button size="md" variant="secondary" onClick={requestClose} className="max-md:order-2">
+              <Button size="md" variant="secondary" onClick={requestClose} disabled={busy} className="max-md:order-2">
                 {closeLabel}
               </Button>
               <Button size="md" type="submit" className="max-md:order-1"
                       variant={danger || warn ? "destructive" : "fiber"}
                       busy={busy}
-                      disabled={busy || unsupported || disabled}>
+                      disabled={busy || supportBlocked || disabled}>
                 {busy ? busyLabel : action}
               </Button>
             </>
@@ -421,6 +439,19 @@ export function ModalShell({
       }
     >
       {children}
+      {supportLoading && !supportError && (
+        <p className="mt-2 text-xs text-muted" role="status">
+          Memuat data aksi dari server…
+        </p>
+      )}
+      {supportError && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <ModalError>{supportError}</ModalError>
+          {onRetrySupport && (
+            <Button size="sm" variant="secondary" onClick={onRetrySupport}>Coba lagi</Button>
+          )}
+        </div>
+      )}
       {unsupported && (
         <p className="mt-2 text-xs text-warn" role="status">
           Belum didukung{note ? `: ${note}` : ""}
@@ -445,7 +476,8 @@ export function DrawerShell({
   busy?: boolean; error?: string | null; disabled?: boolean; dirty?: boolean;
   action?: string; busyLabel?: string; closeLabel?: string; children?: ReactNode;
 }) {
-  const { requestClose, discardDialog } = useDiscardGuard(dirty, onClose);
+  const { requestClose: guardClose, discardDialog } = useDiscardGuard(dirty, onClose);
+  const requestClose = () => { if (!busy) guardClose(); };
   return (
     <>
     <ModalFrame
@@ -453,10 +485,11 @@ export function DrawerShell({
       icon={icon}
       subtitle={subtitle}
       onClose={requestClose}
+      busy={busy}
       onSubmit={onSubmit}
       footer={
         <>
-          <Button size="md" variant="secondary" onClick={requestClose} className="max-md:order-2">
+          <Button size="md" variant="secondary" onClick={requestClose} disabled={busy} className="max-md:order-2">
             {closeLabel}
           </Button>
           <Button size="md" type="submit" variant="fiber" busy={busy} disabled={busy || disabled} className="max-md:order-1">
@@ -485,19 +518,21 @@ export function ConfirmShell({
   error?: string | null; busy?: boolean; disabled?: boolean; danger?: boolean;
   closeLabel?: string; dirty?: boolean; children?: ReactNode;
 }) {
-  const { requestClose, discardDialog } = useDiscardGuard(dirty, onClose);
+  const { requestClose: guardClose, discardDialog } = useDiscardGuard(dirty, onClose);
+  const requestClose = () => { if (!busy) guardClose(); };
   return (
     <>
     <ModalFrame
       title={title}
       onClose={requestClose}
+      busy={busy}
       width="max-w-[400px]"
       onSubmit={onConfirm}
       footer={
         <>
           {/* Batal terlihat jelas di samping aksi destruktif: jalan keluar
               tidak boleh hanya silang kecil di pojok. */}
-          <Button size="md" variant="secondary" onClick={requestClose} className="max-md:order-2">
+          <Button size="md" variant="secondary" onClick={requestClose} disabled={busy} className="max-md:order-2">
             {closeLabel}
           </Button>
           <Button size="md" type="submit" variant={danger ? "destructive" : "fiber"}

@@ -3,7 +3,7 @@ import { lazy, StrictMode, Suspense, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation } from "react-router";
 import { Compass, LockKey } from "@phosphor-icons/react";
-import { PageTitle, ROLE_LABEL, Skeleton } from "./components/data";
+import { NotFoundPage, PageTitle, ROLE_LABEL, Skeleton } from "./components/data";
 import { Card } from "./components/ui/Card";
 import { Layout } from "./components/Layout";
 import { ChangePasswordPage, RequireAuth, useAuth } from "./lib/auth";
@@ -80,16 +80,7 @@ function PageEmpty({ icon, title, body }: { icon: ReactNode; title: string; body
 }
 
 function NotFound() {
-  return (
-    <>
-      <PageTitle title="Halaman tidak ditemukan" />
-      <PageEmpty
-        icon={<Compass size={24} />}
-        title="Alamat ini tidak ada di Nexfiber"
-        body="Periksa kembali alamatnya, atau kembali ke Dashboard."
-      />
-    </>
-  );
+  return <NotFoundPage />;
 }
 
 // ponytail: routes for later stages render this until their page is built.

@@ -101,7 +101,7 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
   const settings: [string, string, boolean][] = [
     ["Protokol CLI", d.cli_protocol === "ssh" ? "SSH" : d.cli_protocol === "telnet" ? "Telnet" : d.cli_protocol.toUpperCase(), true],
     ["Port CLI", String(d.cli_port), true],
-    ["Nama pengguna CLI", d.cli_username, true],
+    ["Nama pengguna CLI", "Tersimpan, tidak ditampilkan", false],
     ["Kata sandi CLI", "Tersimpan terenkripsi", false],
     ["Port SNMP", String(d.snmp_port), true],
     ["Community SNMP", "Tersimpan terenkripsi", false],
@@ -113,7 +113,7 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
       ["Maks ONU per port", nf.format(extra.max_onu_per_port), true],
       ["Ambang sinyal peringatan", `${fmt1(extra.signal_warn_dbm)} dBm`, true],
       ["Ambang sinyal kritis", `${fmt1(extra.signal_critical_dbm)} dBm`, true],
-      ["Tolak otorisasi di bawah", extra.reject_below_dbm === null ? "Tanpa batas" : `${fmt1(extra.reject_below_dbm)} dBm`, extra.reject_below_dbm !== null],
+      ["Peringatan Rx di bawah", extra.reject_below_dbm === null ? "Tanpa peringatan" : `${fmt1(extra.reject_below_dbm)} dBm`, extra.reject_below_dbm !== null],
       ["Server NTP", extra.ntp_servers.join(", ") || "—", true],
       ["Modul IPTV", extra.iptv_enabled ? "Aktif" : "Nonaktif", false],
       ["Trap SNMP", extra.snmp_traps_enabled ? "Aktif" : "Nonaktif", false],

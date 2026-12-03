@@ -474,6 +474,7 @@ export function Configured() {
         onChange={(e) => setSearchText(e.target.value)}
       />
       <MultiFilter label="OLT" value={multi.olt_id} onChange={(v) => patch({ olt_id: v })}
+        loading={olts.isPending} error={olts.error?.message ?? null} onRetry={() => olts.refetch()}
         options={(olts.data ?? []).map((o) => ({ value: String(o.id), label: o.name }))} />
       <MultiFilter label="Status" value={multi.status} onChange={(v) => patch({ status: v })}
         options={STATUS_OPTIONS} />
@@ -490,21 +491,27 @@ export function Configured() {
             <MultiFilter label="Sinyal" value={multi.signal} onChange={(v) => patch({ signal: v })}
               options={SIGNAL_OPTIONS} />
             <MultiFilter label="Tipe" value={multi.onu_type} onChange={(v) => patch({ onu_type: v })}
+              loading={onuTypeCatalog.isPending} error={onuTypeCatalog.error?.message ?? null} onRetry={() => onuTypeCatalog.refetch()}
               options={[{ value: "none", label: "None" }, ...onuTypes]} />
             <MultiFilter label="Profil download" value={multi.download_speed_profile_id}
               onChange={(v) => patch({ download_speed_profile_id: v })}
+              loading={profiles.isPending} error={profiles.error?.message ?? null} onRetry={() => profiles.refetch()}
               options={[{ value: "none", label: "None" }, ...(profiles.data ?? []).filter((p) => p.direction === "download")
                 .map((p) => ({ value: String(p.id), label: profileLabel(p.name, p.speed_kbps) }))]} />
             <MultiFilter label="Profil upload" value={multi.upload_speed_profile_id}
               onChange={(v) => patch({ upload_speed_profile_id: v })}
+              loading={profiles.isPending} error={profiles.error?.message ?? null} onRetry={() => profiles.refetch()}
               options={[{ value: "none", label: "None" }, ...(profiles.data ?? []).filter((p) => p.direction === "upload")
                 .map((p) => ({ value: String(p.id), label: profileLabel(p.name, p.speed_kbps) }))]} />
             <MultiFilter label="VLAN" value={multi.vlan_id} onChange={(v) => patch({ vlan_id: v })}
+              loading={vlans.isPending} error={vlans.error?.message ?? null} onRetry={() => vlans.refetch()}
               options={[{ value: "none", label: "None" }, ...(vlans.data ?? []).map((v) => ({ value: String(v.id), label: `VLAN ${v.vlan_id} · ${v.name}` }))]} />
             <MultiFilter label="Zona" value={multi.zone_id} onChange={(v) => patch({ zone_id: v })}
+              loading={zones.isPending} error={zones.error?.message ?? null} onRetry={() => zones.refetch()}
               options={[{ value: "none", label: "None" }, ...(zones.data ?? []).map((z) => ({ value: String(z.id), label: z.name }))]} />
             <MultiFilter label="Splitter" value={multi.splitter_id}
               onChange={(v) => patch({ splitter_id: v })}
+              loading={splitters.isPending} error={splitters.error?.message ?? null} onRetry={() => splitters.refetch()}
               options={[{ value: "none", label: "None" }, ...(splitters.data ?? []).map((s) => ({ value: String(s.id), label: s.name }))]} />
           </div>
         </div>

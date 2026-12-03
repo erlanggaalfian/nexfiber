@@ -12,7 +12,7 @@
 import { CaretDown } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link } from "react-router";
-import { fmt1, fmt2, fmtDateTime, rxBucket, RX_BUCKETS, statusLabel } from "../../data";
+import { fmt1, fmt2, fmtDateTime, rxBucket, RX_BUCKETS, statusLabel, validRxDbm } from "../../data";
 import { StatusBadge } from "../../ui/StatusBadge";
 import type { OnuType } from "../../../lib/api";
 import type { OnuModalState } from "../modals/OnuActionModals";
@@ -29,9 +29,10 @@ import type { DetailWithVlans } from "./shared";
 export function RxBox({ title, value, status }: { title: string; value: number | null; status: string }) {
   const b = rxBucket(value);
   const meta = b ? RX_BUCKETS[b] : null;
-  // Tanpa bacaan: LOS hanya untuk serat putus (status los); ONU mati lain
+  // Tanpa bacaan sah (validRxDbm bersama, termasuk artefak di luar
+  // rentang): LOS hanya untuk serat putus (status los); ONU mati lain
   // tampil "—" (keputusan pemilik 2026-12-02), bukan angka karangan.
-  const noReading = value === null ? (status === "los" ? "LOS" : "—") : null;
+  const noReading = validRxDbm(value) ? null : (status === "los" ? "LOS" : "—");
   // Nilai kritis ditonjolkan merah kuat supaya terbaca sekilas.
   const strong = b === "critical";
   const tone = b === "good" ? "text-up" : b ? "text-warn" : "text-muted";
@@ -54,9 +55,9 @@ export function RxBox({ title, value, status }: { title: string; value: number |
             --text-*: initial dan hanya mendefinisikan xs/sm/base/lg/xl/metric), jadi
             nilai lama dirender 13px, bukan ~24px. dBm 1 desimal di semua permukaan. */}
         <span className={`font-mono-num text-metric font-bold tracking-display ${strong ? "text-down" : tone}`}>
-          {value === null ? noReading : fmt1(value)}
+          {validRxDbm(value) ? fmt1(value) : noReading}
         </span>
-        {value !== null && <span className="font-mono-num text-xs text-faint">dBm</span>}
+        {validRxDbm(value) && <span className="font-mono-num text-xs text-faint">dBm</span>}
       </div>
     </div>
   );
@@ -91,9 +92,9 @@ export function OnuHeaderCard(
   // di kepala: admin_state disabled menang atas status perangkat.
   const [open, setOpen] = useState(false);
   const statusKey = d.admin_state === "disabled" ? "disabled" : d.status;
-  const rxText = d.rx_power_dbm === null
-    ? (statusKey === "los" ? "Rx LOS" : "Rx tanpa bacaan")
-    : `Rx ${fmt1(d.rx_power_dbm)} dBm`;
+  const rxText = validRxDbm(d.rx_power_dbm)
+    ? `Rx ${fmt1(d.rx_power_dbm)} dBm`
+    : (statusKey === "los" ? "Rx LOS" : "Rx tanpa bacaan");
   // Segmen angka+satuan (Rx, jarak) tidak boleh patah di tengah saat
   // ringkasan membungkus di mobile: "603 m" pernah menyisakan "m"
   // sendirian di baris kedua.

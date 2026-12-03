@@ -150,7 +150,10 @@ export type Me = {
 
 export type Olt = {
   id: number; name: string; host: string; vendor: string; model: string;
-  firmware_version: string | null; cli_protocol: string; cli_port: number; cli_username: string;
+  firmware_version: string | null; cli_protocol: string; cli_port: number;
+  /** Nama pengguna CLI dari daftar dan detail kini termasker backend.
+   *  Jangan jadikan nilai ini isian awal form edit. */
+  cli_username: string;
   snmp_port: number; pon_port_count: number; max_onu_per_port: number; location: string | null;
   status: string; last_sync_at: string | null; last_error: string | null; is_active: boolean;
 };
@@ -181,7 +184,9 @@ export type VoipProfile = {
 
 export type OltSettings = {
   id: number; name: string; host: string; model: string; cli_port: number; snmp_port: number;
-  cli_username: string; has_cli_password: boolean; has_snmp_community: boolean;
+  /** Nama pengguna CLI termasker dari endpoint settings. Nilai mentah
+   *  tidak pernah dikirim ke frontend. */
+  cli_username_masked?: string; has_cli_password: boolean; has_snmp_community: boolean;
   has_snmp_community_rw: boolean; max_onu_per_port: number; signal_warn_dbm: number;
   signal_critical_dbm: number; reject_below_dbm: number | null; ntp_servers: string[];
   iptv_enabled: boolean; max_igmp_channels: number | null; snmp_traps_enabled: boolean;
@@ -308,6 +313,10 @@ export type Vlan = {
   description: string | null; gemport: number | null; tag_action: string;
   user_vlan: number | null; uplink_ports: Record<string, "tagged" | "untagged">;
   is_active: boolean;
+  /** Keadaan push VLAN OLT dari backend: active, pending, atau failed.
+   *  Opsional supaya respons server lama tetap terbaca. */
+  push_state?: "active" | "pending" | "failed" | string;
+  last_push_error?: string | null;
 };
 
 export type SpeedProfile = {

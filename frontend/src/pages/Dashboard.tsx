@@ -16,7 +16,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { ErrorState, PageTitle, RX_BUCKETS, fmt1, fmtAgo, fmtDateTime, fmtTime, nf, ponLabel, vendorLabel } from "../components/data";
+import { ErrorState, PageTitle, RX_BUCKETS, StaleBanner, dropWhen, fmt1, fmtAgo, fmtTimeDay, nf, ponLabel, validRxDbm, vendorLabel } from "../components/data";
 import { Button, buttonClass } from "../components/ui/button";
 import { Card } from "../components/ui/Card";
 import { IconTile, KpiCard, SectionHead } from "../components/ui/KpiCard";
@@ -165,29 +165,28 @@ function buildAttention(d: Dash): AttnItem[] {
   const onu = d.onu_by_status;
   const unknown = onu.unknown ?? 0;
   const items: AttnItem[] = [];
-  // "sejak HH.MM" untuk baris putus: bertanggal bila bukan hari ini
-  // (prototipe putaran 17), dari last_down_at endpoint dashboard.
+  // "sejak HH.MM" untuk baris putus: bertanggal bila bukan hari ini,
+  // memakai dropWhen bersama (Asia/Jakarta) dari last_down_at endpoint
+  // dashboard. Cap tidak sah tidak menghasilkan teks sejak.
   const since = (iso: string | null | undefined) => {
-    if (!iso) return "";
-    const dt = new Date(iso);
-    const now = new Date();
-    const sameDay = dt.getDate() === now.getDate() && dt.getMonth() === now.getMonth() && dt.getFullYear() === now.getFullYear();
-    const time = dt.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
-    // Bukan hari ini: gaya tanggal bersama (dd/mm/yy, HH.mm), bukan d/M lepas.
-    return ` sejak ${sameDay ? time : fmtDateTime(iso)}`;
+    if (!iso || !Number.isFinite(Date.parse(iso))) return "";
+    return ` sejak ${dropWhen(iso)}`;
   };
   for (const a of d.attention ?? []) {
-    const meta = ATTN_KIND[a.kind] ?? ATTN_KIND.down;
+    // Jenis tak dikenal tidak dikarang menjadi Down: label jujurnya
+    // Belum diketahui dengan ikon tanya dan tint netral.
+    const meta = ATTN_KIND[a.kind] ?? { icon: Question, tint: "idle" as KpiTint, label: "Belum diketahui" };
     const rxVal = a.rx_power_dbm === null ? null : Number(a.rx_power_dbm);
-    const rx = rxVal === null || Number.isNaN(rxVal) ? "" : ` · Rx ${fmt1(rxVal)} dBm`;
+    const rx = validRxDbm(rxVal) ? ` · Rx ${fmt1(rxVal)} dBm` : "";
     const down = a.kind === "los" || a.kind === "powerdown" || a.kind === "down";
     // Jenis powerdown menggabungkan dying_gasp dan power_off di backend;
     // label baris mengikuti status ONU-nya supaya sama dengan pill di
     // Detail ONU (Dying Gasp untuk dying_gasp, PowerDown untuk power_off).
     const label = a.kind === "powerdown" && a.status === "dying_gasp" ? "Dying Gasp" : meta.label;
+    const customer = a.customer_name?.trim();
     items.push({
       key: `onu-${a.onu_id}`, icon: meta.icon, tint: meta.tint,
-      title: a.customer_name ?? a.serial_number,
+      title: customer ? customer : a.serial_number,
       why: `${label} · ${a.olt_name} PON ${ponLabel(a.slot, a.port)}${rx}${down ? since(a.last_down_at) : ""}`,
       chip: a.serial_number, to: `/onu/${a.onu_id}`, action: "Detail",
     });
@@ -444,7 +443,7 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
                   <span className="whitespace-nowrap">CPU <span className="font-mono-num font-semibold text-ink">{o.cpu_pct == null ? "—" : `${o.cpu_pct.toFixed(0)}%`}</span></span>
                   <span className="whitespace-nowrap">RAM <span className="font-mono-num font-semibold text-ink">{o.ram_pct == null ? "—" : `${o.ram_pct.toFixed(0)}%`}</span></span>
                   <span className="whitespace-nowrap">Suhu <span className="font-mono-num font-semibold text-ink">{o.temperature_c == null ? "—" : `${o.temperature_c.toFixed(0)}°C`}</span></span>
-                  <span className="whitespace-nowrap">Sinkron <span className="font-mono-num font-semibold text-ink">{fmtTime(o.last_sync_at)}</span></span>
+                  <span className="whitespace-nowrap">Sinkron <span className="font-mono-num font-semibold text-ink">{fmtTimeDay(o.last_sync_at)}</span></span>
                 </span>
               </Link>
             );
@@ -661,8 +660,8 @@ export function Dashboard() {
   const [changed, setChanged] = useState<ReadonlySet<string>>(new Set());
   // Bucket sinyal yang sedang di-hover (interaksi silang SignalCard).
   const [signalHover, setSignalHover] = useState<string | null>(null);
-  const updatedLabel = q.dataUpdatedAt ? fmtTime(new Date(q.dataUpdatedAt).toISOString()) : "—";
-  const pollLabel = q.data?.last_poll_at ? fmtTime(q.data.last_poll_at) : "—";
+  const updatedLabel = q.dataUpdatedAt ? fmtTimeDay(new Date(q.dataUpdatedAt).toISOString()) : "—";
+  const pollLabel = q.data?.last_poll_at ? fmtTimeDay(q.data.last_poll_at) : "—";
   // OLT yang status poll terakhirnya bukan online, untuk banner "sebagian gagal".
   const oltsGagal = (q.data?.olts ?? []).filter((o) => o.status !== "online");
   const losCount = q.data?.onu_by_status.los ?? 0;
@@ -689,10 +688,11 @@ export function Dashboard() {
       </div>
       {q.isPending ? (
         <DashboardSkeleton />
-      ) : q.isError ? (
-        <ErrorState message={`Gagal memuat Dashboard: ${q.error.message}`} onRetry={() => q.refetch()} />
+      ) : !q.data ? (
+        <ErrorState message={`Gagal memuat Dashboard: ${q.error?.message ?? ""}`} onRetry={() => q.refetch()} />
       ) : (
         <div className="flex flex-col gap-5">
+          {q.isError && <StaleBanner onRetry={() => q.refetch()} />}
           {losCount > 0 && <LosBanner los={losCount} />}
           {oltsGagal.length > 0 && (
             <div role="alert" className="entrance flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 sm:px-5">

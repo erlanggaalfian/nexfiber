@@ -2,9 +2,10 @@ import { Broadcast, ChartLine, Globe, LinkBreak, Thermometer } from "@phosphor-i
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { ChartDot, ChartLiveRegion, ChartPopup, useChartHover } from "../../components/chartHover";
 import { Confirm, Field, filterInput, input } from "../../components/crud";
-import { ChartSkeleton, ErrorState, PageTitle, Skeleton, dropLabel, dropWhen, fmt1, fmtDateTime, nf, ponLabel, vendorLabel } from "../../components/data";
-import { TimeAxis, axisTick, axisTickLabels, niceTop } from "../../components/onu/detail/shared";
+import { ChartSkeleton, ErrorState, PageTitle, Skeleton, StaleBanner, dropLabel, dropWhen, fmt1, fmt2, fmtDateTime, nf, ponLabel, validRxDbm, vendorLabel } from "../../components/data";
+import { TimeAxis, axisTick, axisTickLabels, niceTop, signalDomain } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
 import { KpiCard } from "../../components/ui/KpiCard";
 import { Pagination } from "../../components/ui/Pagination";
@@ -31,9 +32,12 @@ const META = {
   signal: { title: "Riwayat sinyal" },
 } as const;
 const number = new Intl.NumberFormat("id-ID");
-const date = (value: string | null) => value
-  ? new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" }).format(new Date(value))
-  : "—";
+const date = (value: string | null) => {
+  const t = value ? Date.parse(value) : NaN;
+  return Number.isFinite(t)
+    ? new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" }).format(t)
+    : "—";
+};
 const bytes = (value: number | null) => {
   if (value === null) return "—";
   if (value < 1024) return `${value} B`;
@@ -47,7 +51,7 @@ const todayWib = () => new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit",
 }).format(new Date());
 
-type ChartRange = "24h" | "7d" | "30d";
+type ChartRange = "24h" | "48h" | "7d" | "30d";
 type GraphSeries = { kind: string; range: string;
                      points: { sampled_at: string; download_bps: number | null;
                                upload_bps: number | null; rx_dbm: number | null;
@@ -57,9 +61,10 @@ type GraphSeries = { kind: string; range: string;
                                onu_measured?: number | null;
                                onu_total?: number | null }[] };
 const RANGES: { value: ChartRange; label: string }[] = [
-  { value: "24h", label: "24 jam" },
-  { value: "7d", label: "7 hari" },
-  { value: "30d", label: "30 hari" },
+  { value: "24h", label: "1 hari" },
+  { value: "48h", label: "2 hari" },
+  { value: "7d", label: "1 minggu" },
+  { value: "30d", label: "1 bulan" },
 ];
 type Pt = { t: number; v: number | null };
 type Series = { label: string; line: string; dot: string; swatch: string; points: Pt[] };
@@ -67,8 +72,10 @@ type Series = { label: string; line: string; dot: string; swatch: string; points
 /** Grafik garis generik halaman ini: sumbu Y berlabel satuan, sumbu X
  *  waktu nyata (awal dan akhir rentang). Garis putus di nilai kosong dan
  *  di celah sampel yang panjang, tidak pernah digambar sebagai nol.
- *  Skala rapi memakai niceTop/axisTick bersama Detail ONU. */
-function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTick, emptyText, dropT, loading = false, domain }: {
+ *  Skala rapi memakai niceTop/axisTick bersama Detail ONU. Popup hover
+ *  memakai hook bersama chartHover: waktu dan nilai tiap seri pada
+ *  sampel terpilih, titik HTML bulat, dan pengumuman aria-live. */
+function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTick, emptyText, dropT, loading = false, domain, resetKey }: {
   series: Series[]; unit: string; lo: number; hi: number; gapMs: number;
   height?: string; fmtY?: (v: number) => string; emptyText: string;
   /** Cap waktu putus terakhir: garis penanda bertanggal (prototipe 16-17). */
@@ -80,9 +87,24 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
    *  yang baru terdata 3 hari tampil seolah 30 hari penuh dan tidak bisa
    *  dibandingkan antar kartu. */
   domain?: { start: number; end: number };
+  /** Identitas data atau rentang dari pemanggil: berubah berarti
+   *  pilihan hover lama dibuang. */
+  resetKey?: string;
 }) {
-  const all = series.flatMap((s) => s.points.filter((p) => p.v !== null));
-  if (all.length < 2) {
+  const unionTimesAll = [...new Set(series.flatMap((s) => s.points.map((p) => p.t)).filter(Number.isFinite))].sort((a, b) => a - b);
+  const tStart = domain?.start ?? unionTimesAll[0] ?? 0;
+  const tEnd = domain?.end ?? unionTimesAll[unionTimesAll.length - 1] ?? 0;
+  const unionTimes = unionTimesAll.filter((t) => t >= tStart && t <= tEnd);
+  const all = series.flatMap((s) => s.points.filter((p) => p.v !== null && Number.isFinite(p.t) && p.t >= tStart && p.t <= tEnd));
+  const hover = useChartHover({
+    times: unionTimes,
+    tStart,
+    tEnd,
+    gapMs,
+    resetKey: `${resetKey ?? unit}:${unionTimes.length}:${unionTimes[0] ?? ""}:${unionTimes[unionTimes.length - 1] ?? ""}:${lo}:${hi}`,
+    label: `Grafik ${unit}`,
+  });
+  if (all.length === 0) {
     if (loading) {
       return (
         <div>
@@ -93,32 +115,42 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
     }
     return <p className="py-8 text-center text-sm text-muted">{emptyText}</p>;
   }
-  const times = series.flatMap((s) => s.points.map((p) => p.t)).filter(Number.isFinite);
-  const tStart = domain?.start ?? Math.min(...times);
-  const tEnd = domain?.end ?? Math.max(...times);
   const span = hi - lo || 1;
   const x = (t: number) => (tEnd === tStart ? 50 : ((t - tStart) / (tEnd - tStart)) * 100);
   const y = (v: number) => 100 - ((v - lo) / span) * 100;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => hi - f * span);
   const segments = (s: Series) => {
-    const lines: string[] = [];
-    const dots: string[] = [];
-    let current: string[] = [];
+    const lines: { x: number; y: number }[][] = [];
+    const dots: { x: number; y: number }[] = [];
+    let current: { x: number; y: number }[] = [];
     let prevT: number | null = null;
     const flush = () => {
       if (current.length === 1) dots.push(current[0]);
-      else if (current.length > 1) lines.push(current.join(" "));
+      else if (current.length > 1) lines.push(current);
       current = [];
     };
     for (const p of s.points) {
-      if (p.t < tStart || p.t > tEnd) { flush(); prevT = p.t; continue; }
+      if (!Number.isFinite(p.t) || p.t < tStart || p.t > tEnd) { flush(); prevT = Number.isFinite(p.t) ? p.t : prevT; continue; }
       if (p.v === null || (prevT !== null && p.t - prevT > gapMs)) flush();
-      if (p.v !== null) current.push(`${x(p.t)},${y(p.v)}`);
+      if (p.v !== null) current.push({ x: x(p.t), y: y(p.v) });
       prevT = p.t;
     }
     flush();
     return { lines, dots };
   };
+  const selectedT = hover.idx !== null ? unionTimes[hover.idx] : null;
+  const fmtValue = (v: number) => unit === "dBm"
+    ? `${fmt1(v)} dBm`
+    : `${v < 1 ? fmt2(v) : fmt1(v)} ${unit}`;
+  const hoverRows = selectedT === null ? [] : series.map((s) => {
+    const point = s.points.find((p) => p.t === selectedT);
+    return {
+      dot: s.swatch,
+      label: s.label,
+      value: point && point.v !== null ? fmtValue(point.v) : "—",
+    };
+  });
+  const hoverTitle = selectedT === null ? "" : fmtDateTime(new Date(selectedT).toISOString());
   return (
     <div>
       <div className="flex gap-2.5">
@@ -126,33 +158,50 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
           {(fmtY === axisTick ? axisTickLabels(ticks) : ticks.map((t) => fmtY(t))).map((label, i) => <span key={i}>{label}</span>)}
         </div>
         <div className="min-w-0 grow">
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={`${height} w-full`} role="img"
-               aria-label={`Grafik ${unit}, ${nf.format(all.length)} titik`}>
-            {ticks.map((t, i) => (
-              <line key={i} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
-                    strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
-            ))}
-            {dropT !== null && dropT !== undefined && dropT > tStart && dropT < tEnd && (
-              <line x1={x(dropT)} x2={x(dropT)} y1="0" y2="100" stroke="currentColor"
-                    strokeWidth="0.5" strokeDasharray="3 2" className="text-down"
-                    vectorEffect="non-scaling-stroke" />
-            )}
-            {series.map((s) => {
-              const seg = segments(s);
-              return (
-                <g key={s.label}>
-                  {seg.lines.map((pts, i) => (
-                    <polyline key={i} points={pts} fill="none" stroke="currentColor" strokeWidth="1.4"
-                              className={s.line} vectorEffect="non-scaling-stroke" />
-                  ))}
-                  {seg.dots.map((pt, i) => (
-                    <circle key={i} cx={pt.split(",")[0]} cy={pt.split(",")[1]} r="1.3"
-                            className={s.dot} vectorEffect="non-scaling-stroke" />
-                  ))}
-                </g>
-              );
+          <div {...hover.containerProps} className="relative touch-pan-y rounded-md outline-none focus-visible:ring-2 focus-visible:ring-fiber/50">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={`${height} block w-full`} role="img"
+                 aria-label={`Grafik ${unit}, ${nf.format(all.length)} titik`}>
+              {ticks.map((t, i) => (
+                <line key={i} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
+                      strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
+              ))}
+              {dropT !== null && dropT !== undefined && dropT > tStart && dropT < tEnd && (
+                <line x1={x(dropT)} x2={x(dropT)} y1="0" y2="100" stroke="currentColor"
+                      strokeWidth="0.5" strokeDasharray="3 2" className="text-down"
+                      vectorEffect="non-scaling-stroke" />
+              )}
+              {series.map((s) => {
+                const seg = segments(s);
+                return (
+                  <g key={s.label}>
+                    {seg.lines.map((pts, i) => (
+                      <polyline key={i} points={pts.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke="currentColor" strokeWidth="1.4"
+                                className={s.line} vectorEffect="non-scaling-stroke" />
+                    ))}
+                  </g>
+                );
+              })}
+              {selectedT !== null && (
+                <line x1={x(selectedT)} x2={x(selectedT)} y1="0" y2="100" stroke="currentColor"
+                      strokeWidth="0.4" className="text-line-strong" vectorEffect="non-scaling-stroke" aria-hidden />
+              )}
+            </svg>
+            {series.flatMap((s) => segments(s).dots.map((pt, i) => (
+              <ChartDot key={`${s.label}-${i}`} xPct={pt.x} yPct={pt.y} className={s.swatch} />
+            )))}
+            {selectedT !== null && series.map((s) => {
+              const point = s.points.find((p) => p.t === selectedT);
+              return point && point.v !== null ? (
+                <ChartDot key={s.label} xPct={x(selectedT)} yPct={y(point.v)} className={s.swatch} ring />
+              ) : null;
             })}
-          </svg>
+            {selectedT !== null && (
+              <>
+                <ChartPopup xPct={x(selectedT)} title={hoverTitle} rows={hoverRows} />
+                <ChartLiveRegion text={`${hoverTitle}, ${hoverRows.map((r) => `${r.label} ${r.value}`).join(", ")}`} />
+              </>
+            )}
+          </div>
           {/* Satuan saja: rentang waktu sudah terbaca dari tick sumbu di
               bawahnya (tick pertama dan terakhir bertanggal), baris rentang
               terpisah membuat area sumbu padat dan bertumpuk. */}
@@ -173,21 +222,25 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
 }
 
 /* Lebar keranjang agregat server per rentang (RANGES backend
- * graph_data_service: 1d 30 menit, 1w 240 menit, 1m 720 menit). Ambang
- * celah garis harus mengikuti lebar itu; ambang tetap 5/15 menit membuat
- * garis 30 hari putus di setiap titik menjadi deretan titik. */
+ * graph_data_service: 1d 30 menit, 2d 60 menit, 1w 240 menit, 1m 720
+ * menit). Ambang celah garis harus mengikuti lebar itu; ambang tetap
+ * 5/15 menit membuat garis 1 bulan putus di setiap titik menjadi
+ * deretan titik. */
 const AGG_BUCKET_MS: Record<ChartRange, number> = {
   "24h": 30 * 60 * 1000,
+  "48h": 60 * 60 * 1000,
   "7d": 240 * 60 * 1000,
   "30d": 720 * 60 * 1000,
 };
 
 /* Ambang celah grafik kecil per ONU mengikuti keranjang agregasi server
- * (histori 24 jam mentah 5 menit, 7 hari keranjang 30 menit, 30 hari
- * keranjang 2 jam): ambang tetap 15 menit memutus garis 30 hari di setiap
- * titik menjadi deretan titik terisolasi. */
+ * (histori 1 hari mentah 5 menit, 2 hari keranjang 15 menit, 1 minggu
+ * keranjang 30 menit, 1 bulan keranjang 2 jam): ambang tetap 15 menit
+ * memutus garis 1 bulan di setiap titik menjadi deretan titik
+ * terisolasi. */
 const HISTORY_GAP_MS: Record<ChartRange, number> = {
   "24h": 15 * 60 * 1000,
+  "48h": 45 * 60 * 1000,
   "7d": 75 * 60 * 1000,
   "30d": 5 * 3600 * 1000,
 };
@@ -230,61 +283,78 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
     enabled: oltId !== null,
   });
   const rows = onus.data?.items ?? [];
+  // Total menyusut (ONU terhapus) tidak boleh meninggalkan halaman
+  // kosong di luar halaman terakhir: jepit ke halaman terakhir dan
+  // muat ulang halaman itu.
+  const totalPages = Math.max(1, Math.ceil((onus.data?.total ?? 0) / 12));
+  const page = Math.min(onuPage, totalPages);
+  useEffect(() => {
+    if (onus.data && onuPage > totalPages) setOnuPage(totalPages);
+  }, [onus.data, onuPage, totalPages]);
+  // 404/403 tidak akan berubah dengan pengulangan (pola oltSync.ts):
+  // retry global hanya memperpanjang skeleton dan memperbanyak 404.
+  // Satu penjaga untuk histori per ONU dan seri agregat.
+  const retryHistori = (count: number, e: Error) =>
+    !(e instanceof ApiError && (e.status === 404 || e.status === 403)) && count < 2;
   const traffic = useQueries({
     queries: rows.map((o) => ({
       queryKey: ["onu-traffic-history", o.serial_number, range],
       queryFn: () => api<TrafficHistoryPoint[]>(`/api/onus/${o.serial_number}/traffic/history?range=${range}`),
-      // 404/403 tidak akan berubah dengan pengulangan (pola oltSync.ts):
-      // retry global hanya memperpanjang skeleton dan memperbanyak 404.
-      retry: (count: number, e: Error) =>
-        !(e instanceof ApiError && (e.status === 404 || e.status === 403)) && count < 2,
+      retry: retryHistori,
     })),
   });
-  const seriesRange = range === "24h" ? "1d" : range === "7d" ? "1w" : "1m";
+  const seriesRange = range === "24h" ? "1d" : range === "48h" ? "2d" : range === "7d" ? "1w" : "1m";
   const oltTraffic = useQuery({
     queryKey: ["graph-series", "traffic", oltId, seriesRange],
     queryFn: () => api<GraphSeries>(`/api/settings/graph-data/series${qs({ kind: "traffic", range: seriesRange, olt_id: oltId ?? "" })}`),
     enabled: oltId !== null,
+    retry: retryHistori,
   });
   const oltSignal = useQuery({
     queryKey: ["graph-series", "signal", oltId, seriesRange],
     queryFn: () => api<GraphSeries>(`/api/settings/graph-data/series${qs({ kind: "signal", range: seriesRange, olt_id: oltId ?? "" })}`),
     enabled: oltId !== null,
+    retry: retryHistori,
   });
   const aggTraffic = useMemo(() => ({
     down: (oltTraffic.data?.points ?? []).map((p) => ({ t: Date.parse(p.sampled_at), v: p.download_bps === null ? null : p.download_bps / 1e6 })),
     up: (oltTraffic.data?.points ?? []).map((p) => ({ t: Date.parse(p.sampled_at), v: p.upload_bps === null ? null : p.upload_bps / 1e6 })),
   }), [oltTraffic.data]);
   const aggSignal = useMemo(
-    // Rx sah hanya negatif; rata-rata >= 0 dari backend lama jadi celah.
-    () => (oltSignal.data?.points ?? []).map((p) => ({ t: Date.parse(p.sampled_at), v: p.rx_dbm !== null && p.rx_dbm < 0 ? p.rx_dbm : null })),
+    // Bacaan Rx sah memakai validRxDbm bersama: rata-rata di luar
+    // rentang sah dari backend lama jadi celah, bukan garis.
+    () => (oltSignal.data?.points ?? []).map((p) => ({ t: Date.parse(p.sampled_at), v: validRxDbm(p.rx_dbm) ? p.rx_dbm : null })),
     [oltSignal.data],
   );
   const trafficPeak = Math.max(0, ...aggTraffic.down.map((p) => p.v ?? 0), ...aggTraffic.up.map((p) => p.v ?? 0));
-  // Cakupan rata-rata sinyal pada titik sah terakhir: bila hanya sebagian
-  // ONU yang terbaca, rata-ratanya tidak mewakili seluruh OLT dan harus
-  // disebut apa adanya. Server lama tanpa field ini tidak menampilkan apa
-  // pun (undefined bukan angka, jadi cabang ini tidak pernah terpicu).
-  const lastSignalPoint = [...(oltSignal.data?.points ?? [])].reverse()
-    .find((p) => p.rx_dbm !== null && p.rx_dbm < 0);
-  const signalPartial = lastSignalPoint
-    && typeof lastSignalPoint.onu_measured === "number"
-    && typeof lastSignalPoint.onu_total === "number"
-    && lastSignalPoint.onu_measured < lastSignalPoint.onu_total
-    ? { measured: lastSignalPoint.onu_measured, total: lastSignalPoint.onu_total }
+  // Cakupan rata-rata sinyal pada seluruh rentang terpilih: bila hanya
+  // sebagian ONU yang terbaca, rata-ratanya tidak mewakili seluruh OLT
+  // dan rentang cakupannya disebut apa adanya. Server lama tanpa field
+  // ini tidak menampilkan apa pun (undefined bukan angka).
+  const coveragePoints = (oltSignal.data?.points ?? []).filter((p) =>
+    validRxDbm(p.rx_dbm)
+    && typeof p.onu_measured === "number"
+    && typeof p.onu_total === "number"
+    && p.onu_total > 0);
+  const partialCoverage = coveragePoints.filter((p) => (p.onu_measured as number) < (p.onu_total as number));
+  const signalPartial = partialCoverage.length
+    ? {
+        low: partialCoverage.reduce((a, p) => ((p.onu_measured as number) < (a.onu_measured as number) ? p : a)),
+        high: partialCoverage.reduce((a, p) => ((p.onu_measured as number) > (a.onu_measured as number) ? p : a)),
+      }
     : null;
   const signalValues = aggSignal.map((p) => p.v).filter((v): v is number => v !== null);
-  const signalLo = signalValues.length ? Math.min(Math.min(...signalValues) - 2.5, -27.25) : -30;
-  const signalHi = signalValues.length ? Math.max(Math.max(...signalValues) + 2.5, -24.75) : -20;
+  const [signalLo, signalHi] = signalValues.length
+    ? signalDomain(Math.min(Math.min(...signalValues) - 2.5, -27.25), Math.max(Math.max(...signalValues) + 2.5, -24.75))
+    : [-30, -20];
   const d = detail.data;
   const online = d?.onu_by_status.online ?? 0;
   const los = d?.onu_by_status.los ?? 0;
-  const historiesPending = oltTraffic.isPending || oltSignal.isPending;
   // Jendela waktu bersama: ujungnya titik terakhir dari semua seri halaman
   // ini (agregat + grafik kecil), awalnya ujung dikurangi rentang terpilih.
   // Semua grafik memakai jendela yang sama supaya sumbu waktu bisa
   // dibandingkan dan masa sebelum ONU terdata tampil sebagai ruang kosong.
-  const RANGE_MS: Record<ChartRange, number> = { "24h": 24 * 3600e3, "7d": 7 * 24 * 3600e3, "30d": 30 * 24 * 3600e3 };
+  const RANGE_MS: Record<ChartRange, number> = { "24h": 24 * 3600e3, "48h": 48 * 3600e3, "7d": 7 * 24 * 3600e3, "30d": 30 * 24 * 3600e3 };
   const windowEnd = Math.max(
     0,
     ...aggTraffic.down.map((p) => p.t), ...aggSignal.map((p) => p.t),
@@ -307,13 +377,14 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
         </div>
       </div>
 
-      {detail.isPending || onus.isPending ? (
+      {detail.isPending || (onus.isPending && !d) ? (
         <Skeleton text="Memuat grafik…" rows={5} />
-      ) : detail.isError || onus.isError ? (
-        <ErrorState message={`Gagal memuat grafik: ${(detail.error ?? onus.error)?.message ?? ""}`}
-                    onRetry={() => { detail.refetch(); onus.refetch(); }} />
-      ) : d ? (
+      ) : !d ? (
+        <ErrorState message={`Gagal memuat grafik: ${detail.error?.message ?? ""}`}
+                    onRetry={() => detail.refetch()} />
+      ) : (
         <>
+          {detail.isError && <StaleBanner onRetry={() => detail.refetch()} />}
           {d.status !== "online" && (
             <p className="mb-4 rounded-card border border-down/30 bg-down/10 px-4 py-3 text-sm text-down" role="alert">
               OLT {d.name} tidak terjangkau.{" "}
@@ -327,31 +398,54 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="rounded-xl border border-subtle bg-subtle p-4">
                 <h3 className="mb-2 text-sm font-semibold text-ink">Trafik OLT {d.name}</h3>
-                <LineChart
-                  unit="Mbps" lo={0} hi={niceTop(trafficPeak)} gapMs={AGG_BUCKET_MS[range] * 2.5}
-                  loading={historiesPending} domain={chartDomain}
-                  emptyText="Belum ada sampel trafik. Tunggu sinkron berikutnya."
-                  series={[
-                    { label: "Download", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggTraffic.down },
-                    { label: "Upload", line: "text-ink", dot: "fill-ink", swatch: "bg-ink", points: aggTraffic.up },
-                  ]}
-                />
+                {oltTraffic.isError && !oltTraffic.data ? (
+                  <div className="flex min-h-44 flex-col items-center justify-center gap-2 px-2 text-center">
+                    <p className="text-sm text-down" role="alert">Riwayat trafik OLT gagal dimuat: {oltTraffic.error.message}</p>
+                    <Button size="sm" onClick={() => oltTraffic.refetch()}>Coba lagi</Button>
+                  </div>
+                ) : (
+                  <>
+                    {oltTraffic.isError && <StaleBanner onRetry={() => oltTraffic.refetch()} />}
+                    <LineChart
+                      unit="Mbps" lo={0} hi={niceTop(trafficPeak)} gapMs={AGG_BUCKET_MS[range] * 2.5}
+                      loading={oltTraffic.isPending} domain={chartDomain}
+                      resetKey={`olt-traffic:${oltId}:${range}`}
+                      emptyText="Belum ada sampel trafik. Tunggu sinkron berikutnya."
+                      series={[
+                        { label: "Download", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggTraffic.down },
+                        { label: "Upload", line: "text-ink", dot: "fill-ink", swatch: "bg-ink", points: aggTraffic.up },
+                      ]}
+                    />
+                  </>
+                )}
               </div>
               <div className="rounded-xl border border-subtle bg-subtle p-4">
                 <h3 className="mb-2 text-sm font-semibold text-ink">Sinyal OLT {d.name}</h3>
-                <LineChart
-                  unit="dBm" lo={signalLo} hi={signalHi} gapMs={AGG_BUCKET_MS[range] * 2.5}
-                  fmtY={fmt1}
-                  loading={historiesPending} domain={chartDomain}
-                  emptyText="Belum ada sampel Rx. Tunggu sinkron berikutnya."
-                  series={[
-                    { label: "Rata-rata ONU Rx", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggSignal },
-                  ]}
-                />
-                {signalPartial && (
-                  <p className="mt-2 text-xs text-muted">
-                    Rata-rata dari {nf.format(signalPartial.measured)} dari {nf.format(signalPartial.total)} ONU pada titik terakhir.
-                  </p>
+                {oltSignal.isError && !oltSignal.data ? (
+                  <div className="flex min-h-44 flex-col items-center justify-center gap-2 px-2 text-center">
+                    <p className="text-sm text-down" role="alert">Riwayat sinyal OLT gagal dimuat: {oltSignal.error.message}</p>
+                    <Button size="sm" onClick={() => oltSignal.refetch()}>Coba lagi</Button>
+                  </div>
+                ) : (
+                  <>
+                    {oltSignal.isError && <StaleBanner onRetry={() => oltSignal.refetch()} />}
+                    <LineChart
+                      unit="dBm" lo={signalLo} hi={signalHi} gapMs={AGG_BUCKET_MS[range] * 2.5}
+                      loading={oltSignal.isPending} domain={chartDomain}
+                      resetKey={`olt-signal:${oltId}:${range}`}
+                      emptyText="Belum ada sampel Rx. Tunggu sinkron berikutnya."
+                      series={[
+                        { label: "Rata-rata ONU Rx", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggSignal },
+                      ]}
+                    />
+                    {signalPartial && (
+                      <p className="mt-2 text-xs text-muted">
+                        {signalPartial.low.onu_measured === signalPartial.high.onu_measured && signalPartial.low.onu_total === signalPartial.high.onu_total
+                          ? `Rata-rata dari ${nf.format(signalPartial.low.onu_measured as number)} dari ${nf.format(signalPartial.low.onu_total as number)} ONU pada rentang ini.`
+                          : `Cakupan rata-rata pada rentang ini: terendah ${nf.format(signalPartial.low.onu_measured as number)} dari ${nf.format(signalPartial.low.onu_total as number)} ONU, tertinggi ${nf.format(signalPartial.high.onu_measured as number)} dari ${nf.format(signalPartial.high.onu_total as number)} ONU.`}
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -362,16 +456,19 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
               <KpiCard label="Total ONU" value={nf.format(d.onu_count)} context={`kapasitas ${nf.format(d.pon_port_count * d.max_onu_per_port)}`} icon={<Broadcast size={16} aria-hidden />} />
               <KpiCard label="Online" value={d.status !== "online" ? "—" : nf.format(online)} context={d.status !== "online" ? `${nf.format(d.onu_by_status.unknown ?? 0)} belum diketahui` : d.onu_count > 0 ? `${fmt1((online / d.onu_count) * 100)}% dari total` : "—"} icon={<Globe size={16} aria-hidden />} tint="up" />
               <KpiCard label="LOS" value={d.status !== "online" ? "—" : <span className={los > 0 ? "text-down" : undefined}>{nf.format(los)}</span>} context={d.status !== "online" ? "belum diketahui" : "kabel fiber putus"} icon={<LinkBreak size={16} aria-hidden />} tint={d.status === "online" && los > 0 ? "down" : "idle"} />
-              <KpiCard label="Suhu" value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`} context={d.last_sync_at ? `sinkron ${fmtDateTime(d.last_sync_at)}` : "belum pernah tersinkron"} icon={<Thermometer size={16} aria-hidden />} tint="warn" />
+              <KpiCard label="Suhu" value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`} context={d.last_sync_at ? `sinkron ${fmtDateTime(d.last_sync_at)}` : "belum pernah tersinkron"} icon={<Thermometer size={16} aria-hidden />} tint="idle" />
             </div>
           </section>
 
           <section className="entrance mt-5">
             <h2 className="mb-1 text-lg font-semibold text-ink">Grafik per ONU pada OLT {d.name}</h2>
             <p className="mb-4 text-sm text-muted">
-              Menampilkan {rows.length ? (onuPage - 1) * 12 + 1 : 0} sampai {(onuPage - 1) * 12 + rows.length} dari {nf.format(onus.data?.total ?? 0)} ONU. Buka Detail ONU untuk riwayat lengkapnya.
+              Menampilkan {rows.length ? (page - 1) * 12 + 1 : 0} sampai {(page - 1) * 12 + rows.length} dari {nf.format(onus.data?.total ?? 0)} ONU. Buka Detail ONU untuk riwayat lengkapnya.
             </p>
-            {rows.length === 0 ? (
+            {onus.isError && onus.data && <StaleBanner onRetry={() => onus.refetch()} />}
+            {onus.isError && !onus.data ? (
+              <ErrorState message={`Gagal memuat daftar ONU: ${onus.error.message}`} onRetry={() => onus.refetch()} />
+            ) : rows.length === 0 ? (
               <p className="text-sm text-muted">Belum ada ONU terdaftar di OLT ini.</p>
             ) : (
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -411,6 +508,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                         <LineChart
                           unit="Mbps" lo={0} hi={niceTop(peak)} gapMs={HISTORY_GAP_MS[range]} height="h-28"
                           loading={traffic[i]?.isPending ?? false}
+                          resetKey={`onu-traffic:${o.serial_number}:${range}`}
                           emptyText="Belum ada sampel trafik."
                           series={trafficSeries(pts)} dropT={dropT} domain={chartDomain}
                         />
@@ -425,7 +523,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                           : ""}
                       </p>
                       <p className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted">
-                        <span className="font-mono-num">Rx {o.rx_power_dbm === null ? "—" : `${fmt1(o.rx_power_dbm)} dBm`}</span>
+                        <span className="font-mono-num">Rx {validRxDbm(o.rx_power_dbm) ? `${fmt1(o.rx_power_dbm)} dBm` : "—"}</span>
                         <Link to={`/onu/${o.id}`} className={`${buttonClass("quiet", "sm")} min-h-11`}>Buka Detail ONU</Link>
                       </p>
                     </article>
@@ -433,14 +531,14 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 })}
               </div>
             )}
-            {Math.ceil((onus.data?.total ?? 0) / 12) > 1 && (
+            {totalPages > 1 && (
               <div className="mt-5 flex justify-center">
-                <Pagination page={onuPage} pages={Math.ceil((onus.data?.total ?? 0) / 12)} onPage={setOnuPage} />
+                <Pagination page={page} pages={totalPages} onPage={setOnuPage} />
               </div>
             )}
           </section>
         </>
-      ) : null}
+      )}
     </>
   );
 }
@@ -457,6 +555,12 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
   // wajib konfirmasi) sebelum disimpan; 0 = nonaktif, bukan pemersingkat.
   const [retentionConfirm, setRetentionConfirm] = useState<number | null>(null);
   const meta = META[kind];
+  // Nilai retensi berjalan dari server bisa di luar daftar DAYS (mis.
+  // diatur lewat API): opsi dinamis supaya select tidak tampil seolah
+  // Nonaktif padahal retensi sebenarnya berjalan.
+  const retentionDays = DAYS.includes(retention[kind])
+    ? DAYS
+    : [...DAYS, retention[kind]].sort((a, b) => a - b);
   // ID OLT terhapus (Superadmin) mengalahkan dropdown: dropdown tidak pernah
   // menampilkan OLT yang sudah dihapus, jadi tanpa ini historinya tidak bisa
   // dibersihkan manual.
@@ -542,7 +646,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
             disabled={saveRetention.isPending || !isSuperadmin}
             onChange={(e) => changeRetention(Number(e.target.value))}
           >
-            {DAYS.map((days) => <option key={days} value={days}>{days === 0 ? "Nonaktif" : `${days} hari`}</option>)}
+            {retentionDays.map((days) => <option key={days} value={days}>{days === 0 ? "Nonaktif" : `${days} hari`}</option>)}
           </select>
         </Field>
         {!isSuperadmin && <p className="mt-2 text-xs text-muted">Retensi berlaku global untuk semua OLT; hanya Superadmin yang bisa mengubahnya.</p>}
@@ -686,6 +790,11 @@ export function GraphData() {
   });
   const olts = useQuery({ queryKey: ["olts"], queryFn: () => api<Olt[]>("/api/olts") });
   const failed = stats.error ?? retention.error ?? olts.error;
+  // Galat penyegaran latar tidak menghapus data lama: ErrorState penuh
+  // hanya bila query yang gagal belum pernah memberi data.
+  const failedWithoutData =
+    (stats.isError && !stats.data) || (retention.isError && !retention.data) || (olts.isError && !olts.data);
+  const stale = (stats.isError && !!stats.data) || (retention.isError && !!retention.data) || (olts.isError && !!olts.data);
 
   return (
     <>
@@ -702,25 +811,31 @@ export function GraphData() {
       {tab === "grafik" ? (
         olts.isPending ? (
           <Skeleton text="Memuat data grafik…" rows={6} />
-        ) : olts.isError ? (
+        ) : olts.isError && !olts.data ? (
           <ErrorState message={olts.error.message} onRetry={() => olts.refetch()} />
         ) : (
-          <GraphCharts olts={olts.data ?? []} />
+          <>
+            {olts.isError && <StaleBanner onRetry={() => olts.refetch()} />}
+            <GraphCharts olts={olts.data ?? []} />
+          </>
         )
       ) : stats.isPending || retention.isPending || olts.isPending ? (
         <Skeleton text="Memuat data grafik…" rows={6} />
-      ) : failed || !retention.data ? (
+      ) : failedWithoutData || !retention.data || !stats.data ? (
         <ErrorState message={failed?.message ?? "Gagal memuat"} onRetry={() => {
           stats.refetch(); retention.refetch(); olts.refetch();
         }} />
       ) : (
-        <div data-graph-grid className="grid gap-4 lg:grid-cols-2">
-          {(["traffic", "signal"] as Kind[]).map((kind) => (
-            <GraphCard key={kind} kind={kind} retention={retention.data}
-                       stat={stats.data?.find((row) => row.kind === kind)} olts={olts.data ?? []}
-                       isSuperadmin={me.role === "superadmin"} />
-          ))}
-        </div>
+        <>
+          {stale && <StaleBanner onRetry={() => { stats.refetch(); retention.refetch(); olts.refetch(); }} />}
+          <div data-graph-grid className="grid gap-4 lg:grid-cols-2">
+            {(["traffic", "signal"] as Kind[]).map((kind) => (
+              <GraphCard key={kind} kind={kind} retention={retention.data}
+                         stat={stats.data.find((row) => row.kind === kind)} olts={olts.data ?? []}
+                         isSuperadmin={me.role === "superadmin"} />
+            ))}
+          </div>
+        </>
       )}
     </>
   );

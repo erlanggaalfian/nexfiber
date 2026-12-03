@@ -11,7 +11,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { Popover } from "radix-ui";
-import { fmtDateTime, nf, reasonLabel } from "../../data";
+import { APP_TIME_ZONE, fmtDateTime, jakartaDayKey, nf, reasonLabel } from "../../data";
 import { actionTitle } from "../../../lib/actionTitles";
 import { TitleIcon } from "../icons";
 import type { OnuDetail as Detail, OnuLog } from "../../../lib/api";
@@ -264,7 +264,7 @@ export function LastLogPopover(
             ))}
           </ul>
           {rows.length > 0 && (
-            <Link className="inline-block px-2 py-1 text-xs text-fiber hover:underline" to={href}>
+            <Link className="inline-flex min-h-11 items-center px-2 py-1 text-xs text-fiber hover:underline lg:min-h-0" to={href}>
               Buka di Log
             </Link>
           )}
@@ -364,7 +364,9 @@ export function PppoePassword({ password }: { password: string | null }) {
  *  text-fiber` untuk kedua baris (mock). */
 export function IpLink({ ip, title }: { ip: string; title?: string }) {
   return (
-    <a className="inline-flex items-center gap-1 rounded-sm border border-subtle bg-sunken px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-fiber hover:bg-surface"
+    // Area sentuh mobile diperluas lewat pseudo-element sampai 44px
+    // tanpa mengubah ukuran visual chip; desktop kembali ke chip saja.
+    <a className="relative inline-flex items-center gap-1 rounded-sm border border-subtle bg-sunken px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-fiber hover:bg-surface after:absolute after:left-1/2 after:top-1/2 after:h-11 after:min-w-11 after:w-full after:-translate-x-1/2 after:-translate-y-1/2 after:content-[''] lg:after:hidden"
        href={`http://${ip}`}
        target="_blank" rel="noopener noreferrer" title={title}>
       {ip}
@@ -393,11 +395,13 @@ export const axisTick = (v: number) =>
 
 /** Label satu sumbu utuh dengan jumlah desimal yang sama di semua tick:
  *  axisTick per nilai menghasilkan sumbu campuran ("5, 3,8, 2,5, 1,3, 0")
- *  yang terlihat tidak rapi. Sumbu bilangan bulat tetap tanpa desimal,
- *  sumbu di bawah 1 memakai 2 desimal, selebihnya 1 desimal. */
+ *  yang terlihat tidak rapi. Sumbu bilangan bulat tetap tanpa desimal;
+ *  sumbu trafik dengan puncak di bawah atau tepat 1 Mbps memakai 2
+ *  desimal supaya tick perempat (0,25 dan 0,75) tidak membulat jadi
+ *  label yang menyesatkan; selebihnya 1 desimal. */
 export function axisTickLabels(ticks: number[]): string[] {
   const hi = Math.max(...ticks.map((t) => Math.abs(t)));
-  const decimals = ticks.every((t) => Number.isInteger(t)) ? 0 : hi < 1 ? 2 : 1;
+  const decimals = ticks.every((t) => Number.isInteger(t)) ? 0 : hi <= 1 ? 2 : 1;
   return ticks.map((t) => t.toFixed(decimals).replace(".", ","));
 }
 
@@ -413,9 +417,24 @@ export function signalDomain(rawMin: number, rawMax: number): [number, number] {
   return [lo, hi];
 }
 
+/** Tengah malam Asia/Jakarta untuk satu cap waktu. Jakarta tetap
+ *  UTC+7 tanpa DST, jadi tengah malamnya adalah tanggal Jakarta pada
+ *  +07:00; label sumbu tidak mengikuti zona browser. */
+const jakartaMidnight = (ms: number): number => {
+  const key = jakartaDayKey(ms);
+  return key ? Date.parse(`${key}T00:00:00+07:00`) : ms;
+};
+const jakartaDayLabel = (ms: number): string => {
+  const key = jakartaDayKey(ms);
+  if (!key) return "";
+  const [, month, day] = key.split("-");
+  return `${Number(day)}/${Number(month)}`;
+};
+
 /** Label sumbu waktu grafik histori: lima titik merata dari awal sampai akhir
  *  rentang. Rentang pendek memakai jam, rentang panjang memakai tanggal.
- *  Satu sumber untuk Detail ONU dan Graph Data (sebelumnya dua salinan). */
+ *  Semua label Asia/Jakarta seperti tampilan waktu lain. Satu sumber
+ *  untuk Detail ONU dan Graph Data (sebelumnya dua salinan). */
 export function timeTicks(tStart: number, tEnd: number): string[] {
   if (!Number.isFinite(tStart) || !Number.isFinite(tEnd) || tEnd <= tStart) return [];
   const span = tEnd - tStart;
@@ -423,28 +442,21 @@ export function timeTicks(tStart: number, tEnd: number): string[] {
   // tidak melompat tak beraturan (prototipe putaran 17).
   if (span > 4 * 24 * 3600_000 && span <= 9 * 24 * 3600_000) {
     const labels: string[] = [];
-    const first = new Date(tStart);
-    first.setHours(0, 0, 0, 0);
-    for (let t = first.getTime(); t <= tEnd && labels.length < 9; t += 24 * 3600_000) {
-      if (t >= tStart - 12 * 3600_000) {
-        labels.push(new Date(t).toLocaleDateString("id-ID", { day: "numeric", month: "numeric" }));
-      }
+    for (let t = jakartaMidnight(tStart); t <= tEnd && labels.length < 9; t += 24 * 3600_000) {
+      if (t >= tStart - 12 * 3600_000) labels.push(jakartaDayLabel(t));
     }
     if (labels.length >= 3) return labels;
   }
   const fmt = (ms: number) => (span <= 48 * 3600_000
-    ? new Date(ms).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false })
-    : new Date(ms).toLocaleDateString("id-ID", { day: "2-digit", month: "short" }));
+    ? new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: APP_TIME_ZONE }).format(ms)
+    : new Intl.DateTimeFormat("id-ID", { day: "2-digit", month: "short", timeZone: APP_TIME_ZONE }).format(ms));
   const labels = [0, 0.25, 0.5, 0.75, 1].map((f) => fmt(tStart + f * span));
-  // Rentang 24 jam melintasi tengah malam: tick pertama dan terakhir
-  // membawa tanggal supaya jam yang sama di dua hari tidak tertukar.
+  // Rentang 1 atau 2 hari melintasi tengah malam: tick pertama dan
+  // terakhir membawa tanggal supaya jam yang sama di dua hari tidak
+  // tertukar.
   if (span <= 48 * 3600_000) {
-    const d = (ms: number) => {
-      const dt = new Date(ms);
-      return `${dt.getDate()}/${dt.getMonth() + 1}`;
-    };
-    labels[0] = `${d(tStart)} ${labels[0]}`;
-    labels[labels.length - 1] = `${d(tEnd)} ${labels[labels.length - 1]}`;
+    labels[0] = `${jakartaDayLabel(tStart)} ${labels[0]}`;
+    labels[labels.length - 1] = `${jakartaDayLabel(tEnd)} ${labels[labels.length - 1]}`;
   }
   return labels;
 }
@@ -571,14 +583,10 @@ export const areaPath = (seg: ChartSeg): string =>
 
 export const segPoints = (seg: ChartSeg): string => seg.map((p) => `${p.x},${p.y}`).join(" ");
 
-const fmtJam = (ms: number) => {
-  const d = new Date(ms);
-  return `${String(d.getHours()).padStart(2, "0")}.${String(d.getMinutes()).padStart(2, "0")}`;
-};
-const fmtTgl = (ms: number) => {
-  const d = new Date(ms);
-  return `${d.getDate()}/${d.getMonth() + 1}`;
-};
+const fmtJam = (ms: number) =>
+  new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: APP_TIME_ZONE })
+    .format(ms).replace(":", ".");
+const fmtTgl = (ms: number) => jakartaDayLabel(ms);
 
 /** Label sumbu X gaya dummy dari rentang waktu nyata data: 24/48 jam = 5
  *  label (pertama tanggal + jam), 7 hari = 8 label tanggal, 30 hari = 5. */
@@ -607,7 +615,7 @@ export function DummyXAxis({ tStart, tEnd, range }: { tStart: number; tEnd: numb
 /** Legenda dummy: garis warna + "Unduh · saat ini X · maks Y". */
 export function ChartLegend({ items }: { items: { swatch: string; text: string }[] }) {
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-num text-[11px] text-muted">
+    <div className="mt-2 flex flex-col gap-1 font-mono-num text-[11px] text-muted">
       {items.map((it) => (
         <span key={it.text} className="flex items-center gap-1.5">
           <span aria-hidden className={`inline-block h-0.5 w-4 shrink-0 rounded ${it.swatch}`} />
@@ -636,6 +644,8 @@ export type ChartExportSpec = {
   series: { colorVar: string; segments: ChartSeg[] }[];
   thresholds?: { y: number; label: string }[];
   marker?: { x: number; label: string } | null;
+  /** Penanda netral kedua (perubahan level sinyal), digambar abu di bawah penanda putus. */
+  shiftMarker?: { x: number; label: string } | null;
   legend: { colorVar: string; text: string }[];
 };
 
@@ -683,6 +693,12 @@ export function downloadChartPng(filename: string, spec: ChartExportSpec): void 
         parts.push(`<path d="${d}" fill="none" stroke="${col}" stroke-width="3" stroke-linejoin="round"/>`);
       }
     }
+  }
+  if (spec.shiftMarker) {
+    const mx = X(spec.shiftMarker.x);
+    const anchorEnd = spec.shiftMarker.x > 60;
+    parts.push(`<line x1="${mx}" y1="${T}" x2="${mx}" y2="${T + ph}" stroke="${muted}" stroke-width="2" stroke-dasharray="7 5"/>`);
+    parts.push(`<text x="${anchorEnd ? mx - 8 : mx + 8}" y="${T + 26}" font-size="19" font-weight="700" fill="${muted}" text-anchor="${anchorEnd ? "end" : "start"}" ${mono}>${esc(spec.shiftMarker.label)}</text>`);
   }
   if (spec.marker) {
     const mx = X(spec.marker.x);

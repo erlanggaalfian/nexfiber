@@ -6,7 +6,7 @@ import { ClockCounterClockwise, MagnifyingGlass } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { memo, useCallback, useDeferredValue, useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
-import { MobileCard, TableCard, filterInput } from "../components/crud";
+import { FilterStateNote, MobileCard, TableCard, filterInput } from "../components/crud";
 import { ModalShell } from "../components/onu/modals/ModalShell";
 import { PageTitle, fmtAgo, fmtDateTime, fmtDateTimeSec, nf } from "../components/data";
 import { Button } from "../components/ui/button";
@@ -28,6 +28,17 @@ export const LOG_CATEGORIES: { value: string; label: string }[] = [
 const CATEGORIES = LOG_CATEGORIES;
 const SIZES = [25, 50, 100, 200];
 const DEFAULT_SIZE = 50;
+
+/** Sanitasi parameter URL: nilai tak sah jatuh ke kosong, bukan dikirim
+ *  ke backend menjadi 422 atau filter kosong yang menyesatkan. Tanggal
+ *  harus format YYYY-MM-DD dan tanggal nyata (2026-02-31 ditolak). */
+const validDateParam = (v: string | null): string => {
+  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return "";
+  const [y, m, d] = v.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d ? v : "";
+};
+const digitsParam = (v: string | null): string => (v && /^\d+$/.test(v) ? v : "");
 
 /** Judul dialog detail: `action` mentah backend dipetakan ke label Indonesia
  *  yang sama dengan judul modal asalnya, lewat modul bersama
@@ -164,16 +175,18 @@ export function Logs() {
    * berubah. */
   const deferredQ = useDeferredValue(q);
   const openDetail = useCallback((l: LogRow) => setDetail(l), []);
-  const oltId = params.get("olt_id") ?? "";
-  const category = params.get("category") ?? "";
-  const result = params.get("result") ?? ""; // "", "sukses", "gagal" -> param success backend
+  const oltId = digitsParam(params.get("olt_id"));
+  const rawCategory = params.get("category") ?? "";
+  const category = CATEGORIES.some((c) => c.value === rawCategory) ? rawCategory : "";
+  const rawResult = params.get("result") ?? "";
+  const result = rawResult === "sukses" || rawResult === "gagal" ? rawResult : "";
   // Filter yang sudah didukung backend tapi belum diekspos UI: user_id, since,
   // until, size. Param URL lama (tanpa keempatnya) tetap jalan: nilainya kosong
-  // dan tidak dikirim. Tanggal di URL memakai format YYYY-MM-DD; ke backend
-  // dikirim sebagai rentang hari penuh WIB-agnostik (00:00:00 s.d. 23:59:59).
-  const userId = params.get("user_id") ?? "";
-  const since = params.get("since") ?? "";
-  const until = params.get("until") ?? "";
+  // dan tidak dikirim. Tanggal di URL memakai format YYYY-MM-DD dan batas
+  // harinya Asia/Jakarta seperti seluruh tampilan waktu.
+  const userId = digitsParam(params.get("user_id"));
+  const since = validDateParam(params.get("since"));
+  const until = validDateParam(params.get("until"));
   const rawSize = Number(params.get("size") ?? DEFAULT_SIZE);
   const size = SIZES.includes(rawSize) ? rawSize : DEFAULT_SIZE;
   // Validasi page di frontend: ?page=abc dulu jadi NaN dan dikirim ke backend
@@ -196,10 +209,11 @@ export function Logs() {
       q: deferredQ, olt_id: oltId, category, page, size,
       success: result === "sukses" ? "true" : result === "gagal" ? "false" : "",
       user_id: userId,
-      // Tanggal filter adalah tanggal lokal operator: kirim ISO ber-offset
-      // dari Date lokal supaya batas harinya tidak digeser tafsir UTC server.
-      since: since ? new Date(since + "T00:00:00").toISOString() : "",
-      until: until ? new Date(until + "T23:59:59.999").toISOString() : "",
+      // Batas hari Asia/Jakarta: Jakarta tetap UTC+7 tanpa DST, jadi
+      // offset +07:00 pada tanggal terpilih adalah tengah malam Jakarta
+      // di browser mana pun, bukan tengah malam zona browser.
+      since: since ? `${since}T00:00:00+07:00` : "",
+      until: until ? `${until}T23:59:59.999+07:00` : "",
     })}`),
   });
 
@@ -255,16 +269,22 @@ export function Logs() {
   );
   const secondaryControls = () => (
     <>
-      <select value={oltId} onChange={(e) => patch({ olt_id: e.target.value })}
-              aria-label="OLT" className={filterInput}>
-        <option value="">Semua OLT</option>
-        {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-      </select>
-      <select value={userId} onChange={(e) => patch({ user_id: e.target.value })}
-              aria-label="Pengguna" className={filterInput}>
-        <option value="">Semua pengguna</option>
-        {(users.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}
-      </select>
+      <span className="inline-flex flex-col gap-1">
+        <select value={oltId} onChange={(e) => patch({ olt_id: e.target.value })}
+                aria-label="OLT" className={filterInput}>
+          <option value="">Semua OLT</option>
+          {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+        </select>
+        <FilterStateNote loading={olts.isPending} error={olts.error?.message ?? null} onRetry={() => olts.refetch()} />
+      </span>
+      <span className="inline-flex flex-col gap-1">
+        <select value={userId} onChange={(e) => patch({ user_id: e.target.value })}
+                aria-label="Pengguna" className={filterInput}>
+          <option value="">Semua pengguna</option>
+          {(users.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}
+        </select>
+        <FilterStateNote loading={users.isPending} error={users.error?.message ?? null} onRetry={() => users.refetch()} />
+      </span>
       <label className="flex items-center gap-2 text-sm text-muted">
         Dari
         <input type="date" lang="id-ID" value={since} onChange={(e) => patch({ since: e.target.value })}

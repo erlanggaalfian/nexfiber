@@ -8,7 +8,7 @@ import type { ReactElement, ReactNode } from "react";
 import { cloneElement, isValidElement, useEffect, useRef, useState } from "react";
 import { DONE, jobStatusLabel, useJob } from "../lib/jobs";
 import { ConfirmShell, DrawerShell } from "./onu/modals/ModalShell";
-import { Bar, ErrorState, Skeleton } from "./data";
+import { Bar, ErrorState, Skeleton, StaleBanner } from "./data";
 import { EmptyState } from "./ui/EmptyState";
 import { Button } from "./ui/button";
 
@@ -187,7 +187,7 @@ const TABLE_WINDOW_AT = 100;
 const TABLE_CHUNK = 50;
 
 export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, row, card, loadingText }: {
-  query: { isPending: boolean; isError: boolean; error: Error | null; data?: T[]; refetch: () => void };
+  query: { isPending: boolean; isError: boolean; error: Error | null; data?: T[]; dataUpdatedAt?: number; refetch: () => void };
   columns: TableColumn[];
   empty: string;
   emptyAction?: ReactNode;
@@ -198,6 +198,14 @@ export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, ro
   loadingText: string;
 }) {
   const rows = query.data ?? [];
+  // Pernah ada data = query pernah sukses (dataUpdatedAt terisi) atau
+  // pemanggil menyerahkan array hasil muatan. Galat penyegaran latar
+  // dengan data lama tidak mengganti isi tabel dengan layar galat:
+  // data terakhir tetap tampil dengan banner penyegaran gagal.
+  const hasData = query.dataUpdatedAt !== undefined
+    ? query.dataUpdatedAt > 0
+    : query.data !== undefined;
+  const staleError = query.isError && hasData && !query.isPending;
   const windowing = rows.length > TABLE_WINDOW_AT;
   const [shown, setShown] = useState(TABLE_CHUNK);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -216,9 +224,14 @@ export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, ro
   }, [windowing, rows.length]);
   return (
     <section className="entrance w-full overflow-hidden rounded-xl border border-subtle bg-surface shadow-card max-md:border-0 max-md:bg-transparent max-md:shadow-none">
+      {staleError && (
+        <div className="p-4 pb-0 max-md:px-2.5">
+          <StaleBanner onRetry={() => query.refetch()} />
+        </div>
+      )}
       {query.isPending ? (
         <Skeleton text={loadingText} rows={4} />
-      ) : query.isError ? (
+      ) : query.isError && !hasData ? (
         <ErrorState message={query.error?.message ?? "Gagal memuat"} onRetry={() => query.refetch()} />
       ) : rows.length === 0 ? (
         /* Keadaan kosong satu bentuk dengan tab OLT: pesan di atas, satu
@@ -330,11 +343,39 @@ export function UsageBar({ used, capacity, active }: { used: number; capacity: n
  */
 const SEARCH_MIN = 8;
 
-export function MultiFilter({ label, options, value, onChange }: {
+/** Keadaan pilihan filter (memuat, gagal, kosong sungguhan dibedakan):
+ *  pilihan yang gagal dimuat tidak tampil sebagai belum ada pilihan.
+ *  Dipakai MultiFilter dan pemilih OLT atau pengguna berbentuk select
+ *  biasa supaya kalimat dan tombol Coba lagi-nya satu bentuk. */
+export function FilterStateNote({ loading, error, onRetry }: {
+  loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
+}) {
+  if (loading) return <p className="p-1 text-sm text-muted">Memuat pilihan…</p>;
+  if (error) {
+    return (
+      <p className="flex flex-wrap items-center gap-2 p-1 text-sm text-down" role="alert">
+        Pilihan gagal dimuat.
+        {onRetry && (
+          <Button size="sm" variant="quiet" onClick={onRetry}>Coba lagi</Button>
+        )}
+      </p>
+    );
+  }
+  return null;
+}
+
+export function MultiFilter({ label, options, value, onChange, loading, error, onRetry }: {
   label: string;
   options: { value: string; label: string }[];
   value: string[];
   onChange: (next: string[]) => void;
+  /** Query opsi masih berjalan: daftar kosong berarti memuat, bukan kosong. */
+  loading?: boolean;
+  /** Query opsi gagal: tampilkan galat kecil dengan Coba lagi. */
+  error?: string | null;
+  onRetry?: () => void;
 }) {
   const [q, setQ] = useState("");
   const toggle = (v: string) =>
@@ -366,11 +407,16 @@ export function MultiFilter({ label, options, value, onChange }: {
               onChange={(e) => setQ(e.target.value)}
             />
           )}
+          {(loading || error) && options.length > 0 && (
+            <FilterStateNote loading={loading} error={error} onRetry={onRetry} />
+          )}
           {/* Daftar opsi bisa discroll sendiri; overscroll-contain menahan rambatan
               scroll ke halaman di belakang popover (aturan sentral index.css
               hanya menutup badan modal + popover-nya, bukan daftar di dalam). */}
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-            {shown.length === 0 && (
+            {(loading || error) && options.length === 0 ? (
+              <FilterStateNote loading={loading} error={error} onRetry={onRetry} />
+            ) : shown.length === 0 && (
               <p className="p-1 text-muted">{options.length === 0 ? "Belum ada pilihan" : "Tidak cocok"}</p>
             )}
             {shown.map((o) => (

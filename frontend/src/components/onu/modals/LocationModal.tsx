@@ -16,13 +16,15 @@ type Form = {
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
 export function LocationModal(
-  { options, current, busy, error, onClose, onSubmit, icon }:
+  { options, current, busy, error, onClose, onSubmit, icon, supported }:
   {
     options: OnuConfigOptions | undefined;
     current: Partial<Record<keyof Form, unknown>>;
     busy?: boolean;
     error?: string | null;
     icon?: ReactNode;
+    /** null selagi pilihan zona dan splitter belum termuat: Simpan mati. */
+    supported?: boolean | null;
     onClose: () => void;
     onSubmit: (body: LocationBody) => void;
   },
@@ -103,7 +105,7 @@ export function LocationModal(
   const dirty = JSON.stringify(f) !== JSON.stringify({ zone_id: str(current.zone_id), splitter_id: str(current.splitter_id), splitter_port: str(current.splitter_port), customer_name: str(current.customer_name), address: str(current.address), contact: str(current.contact), latitude: str(current.latitude), longitude: str(current.longitude) });
 
   return (
-    <ModalShell title="Perbarui detail lokasi" icon={icon} action="Simpan" busy={busy} error={error} dirty={dirty}
+    <ModalShell title="Perbarui detail lokasi" icon={icon} action="Simpan" busy={busy} error={error} dirty={dirty} supported={supported}
                 onClose={onClose} disabled={!dirty || !coordsValid || !portValid}
                 onSubmit={() => onSubmit({
                   zone_id: num(f.zone_id), splitter_id: num(f.splitter_id),

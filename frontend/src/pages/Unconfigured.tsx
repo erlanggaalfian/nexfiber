@@ -11,7 +11,7 @@ import { PlusCircle, MagnifyingGlass } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useState } from "react";
 import { useNavigate } from "react-router";
-import { MobileCard, TableCard, filterInput } from "../components/crud";
+import { FilterStateNote, MobileCard, TableCard, filterInput } from "../components/crud";
 import { PageTitle, fmtAgo, fmtDateTime, nf, ponLabel } from "../components/data";
 import { Button } from "../components/ui/button";
 import { api, qs, type Olt, type PendingOnu } from "../lib/api";
@@ -201,11 +201,14 @@ export function Unconfigured() {
                  placeholder="Cari nomor seri, tipe, atau OLT…" aria-label="Cari nomor seri, tipe, atau OLT"
                  className={`${filterInput} w-full pl-9`} />
         </span>
-        <select value={oltId} onChange={(e) => { setOltId(e.target.value); setNote(null); }}
-                aria-label="Tampilkan per OLT" className={`${filterInput} w-full sm:w-64`}>
-          <option value={ALL}>Semua OLT</option>
-          {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-        </select>
+        <span className="inline-flex w-full flex-col gap-1 sm:w-64">
+          <select value={oltId} onChange={(e) => { setOltId(e.target.value); setNote(null); }}
+                  aria-label="Tampilkan per OLT" className={`${filterInput} w-full`}>
+            <option value={ALL}>Semua OLT</option>
+            {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select>
+          <FilterStateNote loading={olts.isPending} error={olts.error?.message ?? null} onRetry={() => olts.refetch()} />
+        </span>
       </div>
 
       {note && (

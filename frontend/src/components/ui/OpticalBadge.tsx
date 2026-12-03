@@ -1,4 +1,4 @@
-import { RX_BUCKETS, fmt1, rxBucket, type RxBucket } from "../data";
+import { RX_BUCKETS, fmt1, rxBucket, validRxDbm, type RxBucket } from "../data";
 
 /** Warna TEKS angka sinyal memakai token status (DESIGN.md §15.4):
  *  warna bucket sinyal (`--signal-*`) sebagai teks gagal AA di tema
@@ -66,12 +66,24 @@ export function OpticalBadge({
     );
   }
 
-  if (dbm === null && status !== undefined && status !== "los") {
-    // Sama persis dengan tampilan Rx OLT tanpa bacaan: "—" polos mewarisi
-    // ukuran dan warna teks selnya, bukan hyphen kecil abu-abu.
+  // Nilai di luar rentang sah (validRxDbm bersama: -40 s/d di bawah 0)
+  // adalah artefak tanpa bacaan, bukan angka yang boleh dicetak:
+  // pill LOS hanya untuk status los, keadaan lain tampil strip.
+  if (!validRxDbm(dbm)) {
+    if (status !== "los") {
+      // Sama persis dengan tampilan Rx OLT tanpa bacaan: "—" polos mewarisi
+      // ukuran dan warna teks selnya, bukan hyphen kecil abu-abu.
+      return (
+        <span className={`font-mono-num ${className}`} title="Rx: tanpa bacaan">
+          —
+        </span>
+      );
+    }
     return (
-      <span className={`font-mono-num ${className}`} title="Rx: tanpa bacaan">
-        —
+      <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono-num text-xs font-medium ${pillFor("bg-signal-los")} text-down ${className}`} title="Rx: LOS">
+        <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-signal-los" />
+        <span>LOS</span>
+        {withLabel && <span>LOS</span>}
       </span>
     );
   }
@@ -82,8 +94,8 @@ export function OpticalBadge({
   const textCls = bucket ? BUCKET_TEXT[bucket] : "text-down";
   const dotCls = meta ? meta.color : "bg-signal-los";
   const pill = pillFor(dotCls);
-  const value = dbm === null ? "LOS" : fmt1(dbm);
-  const title = dbm === null ? "Rx: LOS" : `Rx ${fmt1(dbm)} dBm (${label})`;
+  const value = fmt1(dbm);
+  const title = `Rx ${fmt1(dbm)} dBm (${label})`;
 
   return (
     <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono-num text-xs font-medium ${pill} ${textCls} ${className}`} title={title}>

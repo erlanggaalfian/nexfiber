@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { Button } from "../../ui/button";
+import { ChartDot, ChartLiveRegion, ChartPopup, useChartHover } from "../../chartHover";
 import { ModalShell } from "../modals/ModalShell";
 import { fmt2, fmtDateTime, nf } from "../../data";
 import { jobStatusLabel } from "../../../lib/jobs";
@@ -43,6 +44,14 @@ function LiveChart({ points, exportRef, serial }: {
   exportRef?: { current: { png: () => void } | null };
   serial: string;
 }) {
+  const hover = useChartHover({
+    times: points.map((p) => p.t),
+    tStart: points[0]?.t ?? 0,
+    tEnd: points[points.length - 1]?.t ?? 0,
+    gapMs: 3 * LIVE_POLL_MS,
+    resetKey: `live:${serial}`,
+    label: "Grafik trafik LIVE",
+  });
   if (points.length < 1) {
     return (
       <p className="py-10 text-center text-muted">
@@ -54,7 +63,7 @@ function LiveChart({ points, exportRef, serial }: {
   const top = peak > 0 ? peak * 1.12 : 1;
   const gbps = top >= 1000;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * top);
-  const tickLabel = (v: number) => (gbps ? v / 1000 : v).toFixed(1).replace(".", ",");
+  const tickLabel = (v: number) => (gbps ? v / 1000 : v).toFixed(top >= 1 ? 1 : 2).replace(".", ",");
   // Sumbu X waktu nyata: gap >3x interval poll memutus garis.
   const tStart = points[0].t;
   const tEnd = points[points.length - 1].t;
@@ -101,6 +110,11 @@ function LiveChart({ points, exportRef, serial }: {
       }),
     };
   }
+  const hoverPoint = hover.idx !== null ? points[hover.idx] : null;
+  const hoverRows = hoverPoint ? [
+    { dot: "bg-fiber", label: "Download", value: mbps(hoverPoint.inMbps) },
+    { dot: "bg-chart-up", label: "Upload", value: mbps(hoverPoint.outMbps) },
+  ] : [];
   return (
     <>
     <div className="flex gap-2">
@@ -113,6 +127,7 @@ function LiveChart({ points, exportRef, serial }: {
         </span>
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
+        <div {...hover.containerProps} className="relative touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-fiber/50 rounded-md">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-40 w-full" role="img"
              aria-label={`Grafik trafik LIVE, ${nf.format(points.length)} sampel, puncak ${fmt2(peak)} Mbps`}>
           {ticks.map((t) => (
@@ -121,20 +136,38 @@ function LiveChart({ points, exportRef, serial }: {
           ))}
           {SERIES.map((s) => (
             <g key={s.key}>
-              {segmentsOf(s.pick).map((seg, si) =>
-                seg.length === 1
-                  ? <circle key={si} cx={seg[0].x} cy={seg[0].y} r="1.2" className={s.dot} vectorEffect="non-scaling-stroke" />
-                  : (
-                    <g key={si}>
-                      <path d={areaPath(seg)} className={s.dot} opacity="0.12" />
-                      <polyline points={segPoints(seg)} fill="none" stroke="currentColor" strokeWidth="2"
-                                strokeLinejoin="round" className={s.line} vectorEffect="non-scaling-stroke" />
-                    </g>
-                  )
-              )}
+              {segmentsOf(s.pick).filter((seg) => seg.length > 1).map((seg, si) => (
+                <g key={si}>
+                  <path d={areaPath(seg)} className={s.dot} opacity="0.12" />
+                  <polyline points={segPoints(seg)} fill="none" stroke="currentColor" strokeWidth="2"
+                            strokeLinejoin="round" className={s.line} vectorEffect="non-scaling-stroke" />
+                </g>
+              ))}
             </g>
           ))}
+          {hover.idx !== null && hoverPoint && (
+            <line x1={x(hover.idx)} x2={x(hover.idx)} y1="0" y2="100" stroke="currentColor"
+                  strokeWidth="0.4" className="text-line-strong" vectorEffect="non-scaling-stroke" aria-hidden />
+          )}
         </svg>
+        {SERIES.flatMap((s) => segmentsOf(s.pick)
+          .filter((seg) => seg.length === 1)
+          .map((seg, si) => (
+            <ChartDot key={`${s.key}-${si}`} xPct={seg[0].x} yPct={seg[0].y} className={s.swatch} />
+          )))}
+        {hover.idx !== null && hoverPoint && (
+          <>
+            <ChartDot xPct={x(hover.idx)} yPct={y(hoverPoint.inMbps)} className="bg-fiber" ring />
+            <ChartDot xPct={x(hover.idx)} yPct={y(hoverPoint.outMbps)} className="bg-chart-up" ring />
+            <ChartPopup
+              xPct={x(hover.idx)}
+              title={fmtDateTime(new Date(hoverPoint.t).toISOString())}
+              rows={hoverRows}
+            />
+            <ChartLiveRegion text={`${fmtDateTime(new Date(hoverPoint.t).toISOString())}, ${hoverRows.map((r) => `${r.label} ${r.value}`).join(", ")}`} />
+          </>
+        )}
+        </div>
         <p className="mt-1 flex justify-between px-1 font-mono-num text-[11px] text-faint" aria-hidden>
           {xLabels.map((l, i) => <span key={i}>{l.label}</span>)}
         </p>
@@ -416,18 +449,6 @@ export function OnuDiagnosticsPanel(
             <div className="mt-4 rounded-xl border border-subtle bg-subtle p-3">
               <CardHead title="Trafik realtime" note={`${trafficPoints.length} sampel · tiap ${LIVE_POLL_MS / 1000} detik`} />
               <LiveChart points={trafficPoints} exportRef={liveExport} serial={d.serial_number} />
-              {/* Urutan legenda dan baris mengikuti tile ringkasan dan
-                  legenda grafik histori: download (cobalt) dulu, lalu upload. */}
-              <div className="mt-2 flex flex-wrap items-center gap-3 border-t pt-2 font-mono-num text-xs">
-                <span className="flex items-center gap-1.5">
-                  <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-sm bg-fiber" />
-                  Download
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-sm bg-ink" />
-                  Upload
-                </span>
-              </div>
               <div className="mt-1.5 flex flex-col">
                 <LiveRow dir="down" label="Kecepatan unduh" color="text-fiber"
                          speed={latest?.inMbps ?? null} max={liveMax?.in ?? null} />

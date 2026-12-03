@@ -1,6 +1,8 @@
-import { Globe, GlobeX, LinkBreak, Plug, Power, Prohibit, Question, Warning } from "@phosphor-icons/react";
+import { Compass, Globe, GlobeX, LinkBreak, Plug, Power, Prohibit, Question, Warning } from "@phosphor-icons/react";
 import type { Icon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
+import { Link } from "react-router";
+import { Card } from "./ui/Card";
 import { IconTile } from "./ui/KpiCard";
 import { Button } from "./ui/button";
 
@@ -111,13 +113,20 @@ export function StatusBadge(
 
 export type RxBucket = "good" | "fair" | "weak" | "critical";
 
+/** Satu-satunya definisi bacaan Rx sah di frontend: -40 s/d di bawah 0 dBm
+ *  (sama dengan core.signal.valid_rx_dbm di backend). Dipakai rxBucket,
+ *  grafik Rx histori, Graph Data, dan badge optik; jangan menulis ulang
+ *  syarat "negatif saja" di tempat lain, karena nilai artefak di bawah
+ *  -40 akan digambar grafik tetapi dianggap tanpa bacaan oleh bucket. */
+export function validRxDbm(dbm: number | null | undefined): dbm is number {
+  return dbm !== null && dbm !== undefined && Number.isFinite(dbm) && dbm >= -40 && dbm < 0;
+}
+
 /** PRD 3.4.2 / DESIGN 3 (c3): one bucket rule everywhere. null = LOS / no reading.
  *  Batasnya WAJIB sama dengan rx_bucket() di backend/app/core/signal.py (filter tabel
  *  Configured + export CSV dihitung di server) — kalau salah satu diubah, ubah keduanya. */
 export function rxBucket(dbm: number | null): RxBucket | null {
-  // Bacaan sah hanya -40 s/d <0 dBm (core.signal.valid_rx_dbm): nilai
-  // >= 0 atau di bawah lantai sentinel adalah artefak tanpa bacaan.
-  if (dbm === null || dbm >= 0 || dbm < -40) return null;
+  if (!validRxDbm(dbm)) return null;
   if (dbm > -8 || dbm <= -28) return "critical";
   if (dbm < -27) return "weak";
   if (dbm < -25) return "fair";
@@ -244,17 +253,103 @@ export function Empty({ children }: { children: ReactNode }) {
   return <div className="flex flex-wrap items-center justify-center gap-3 p-6 text-center text-muted">{children}</div>;
 }
 
-// en-GB gives HH:MM with a colon; id-ID would print 19.15.
-const timeFmt = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
-const dateTimeFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "short", timeStyle: "short" });
+/** Banner penyegaran gagal (pola bersama semua permukaan berdata lama):
+ *  penyegaran latar yang gagal tidak menghapus data terakhir yang sudah
+ *  tampil; banner kecil ini menyatakan data yang tampil adalah data
+ *  terakhir dan memberi jalan Coba lagi. ErrorState penuh hanya untuk
+ *  keadaan belum pernah ada data. */
+export function StaleBanner({ onRetry, message }: { onRetry?: () => void; message?: string }) {
+  return (
+    <div role="status" className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-warn/30 bg-warn/10 px-4 py-3">
+      <p className="text-sm font-medium text-warn">
+        {message ?? "Penyegaran gagal. Data yang tampil adalah data terakhir."}
+      </p>
+      {onRetry && (
+        <Button size="sm" variant="secondary" className="ml-auto" onClick={onRetry}>Coba lagi</Button>
+      )}
+    </div>
+  );
+}
 
-export const fmtTime = (iso: string | null) => (iso ? timeFmt.format(new Date(iso)) : "—");
-export const fmtDateTime = (iso: string | null) => (iso ? dateTimeFmt.format(new Date(iso)) : "—");
+/** Halaman tidak ditemukan satu bentuk untuk rute tak dikenal dan alamat
+ *  detail tak sah (mis. /olt/abc): judul, satu kalimat, satu aksi utama
+ *  kembali ke Dashboard. Dipakai main.tsx (rute *) dan halaman detail
+ *  yang id-nya tidak sah atau datanya 404. */
+export function NotFoundPage({ title = "Alamat ini tidak ada di Nexfiber", detail = "Periksa kembali alamatnya, atau kembali ke Dashboard." }:
+  { title?: string; detail?: string }) {
+  return (
+    <>
+      <PageTitle title="Halaman tidak ditemukan" />
+      <Card className="mx-auto mt-10 flex max-w-xl flex-col items-center px-6 py-14 text-center">
+        <span aria-hidden className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-subtle text-muted">
+          <Compass size={24} />
+        </span>
+        <h2 className="text-lg font-semibold text-ink">{title}</h2>
+        <p className="mt-1.5 max-w-sm text-sm text-muted">{detail}</p>
+        <Link to="/" className="mt-6 inline-flex min-h-11 items-center rounded-full bg-brand px-5 text-sm font-semibold text-on-fiber">
+          Kembali ke Dashboard
+        </Link>
+      </Card>
+    </>
+  );
+}
+
+/** Seluruh tampilan waktu aplikasi memakai Asia/Jakarta (keputusan
+ *  2026-12-03: aplikasi ISP Indonesia; Graph Data sudah memaksa Jakarta,
+ *  halaman lain disamakan supaya jam yang sama tidak tampil berbeda
+ *  antar halaman di browser luar WIB). Batas hari filter Log juga
+ *  memakai zona ini. */
+export const APP_TIME_ZONE = "Asia/Jakarta";
+
+// en-GB gives HH:MM with a colon; id-ID would print 19.15.
+const timeFmt = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: APP_TIME_ZONE });
+const dateTimeFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "short", timeStyle: "short", timeZone: APP_TIME_ZONE });
+const dayKeyFmt = new Intl.DateTimeFormat("en-CA", {
+  timeZone: APP_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit",
+});
+const dayPartsFmt = new Intl.DateTimeFormat("en-GB", {
+  timeZone: APP_TIME_ZONE, day: "numeric", month: "numeric",
+});
+
+/** Urai cap waktu dengan penjaga: string tidak sah tampil strip, tidak
+ *  melempar RangeError dari Intl saat render. */
+function parseIso(iso: string | null | undefined): Date | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  return Number.isFinite(d.getTime()) ? d : null;
+}
+
+/** Kunci hari Asia/Jakarta (YYYY-MM-DD) satu cap waktu; null bila tidak sah. */
+export function jakartaDayKey(ms: number): string | null {
+  return Number.isFinite(ms) ? dayKeyFmt.format(new Date(ms)) : null;
+}
+
+export const fmtTime = (iso: string | null) => {
+  const d = parseIso(iso);
+  return d ? timeFmt.format(d) : "—";
+};
+export const fmtDateTime = (iso: string | null) => {
+  const d = parseIso(iso);
+  return d ? dateTimeFmt.format(d) : "—";
+};
 /** Sama seperti fmtDateTime plus detik, untuk detail yang butuh ketelitian
  *  detik (detail Log): gaya tanggalnya tetap satu, bukan toLocaleString
  *  bawaan yang menulis tahun empat digit tanpa nol di depan. */
-const dateTimeSecFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "short", timeStyle: "medium" });
-export const fmtDateTimeSec = (iso: string | null) => (iso ? dateTimeSecFmt.format(new Date(iso)) : "—");
+const dateTimeSecFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "short", timeStyle: "medium", timeZone: APP_TIME_ZONE });
+export const fmtDateTimeSec = (iso: string | null) => {
+  const d = parseIso(iso);
+  return d ? dateTimeSecFmt.format(d) : "—";
+};
+
+/** Jam saja bila hari ini (Asia/Jakarta), bertanggal bila bukan: waktu
+ *  sinkron terakhir kemarin tidak terbaca sebagai hari ini. */
+export function fmtTimeDay(iso: string | null): string {
+  const d = parseIso(iso);
+  if (!d) return "—";
+  return jakartaDayKey(d.getTime()) === jakartaDayKey(Date.now())
+    ? timeFmt.format(d)
+    : dateTimeFmt.format(d);
+}
 
 /** Label PON format penuh rak/slot/port[:indeks] (rak ZTE selalu 1),
  *  sama di semua permukaan (prototipe putaran 14: desktop tidak lagi
@@ -267,8 +362,9 @@ export const ponLabel = (slot: number, port: number, onuIndex?: number | null) =
  *  satu menit tampil "baru saja", bukan "0 mnt". Dipakai Logs,
  *  Unconfigured, Configured, dan tab Port PON. */
 export function fmtAgo(iso: string | null) {
-  if (!iso) return "—";
-  const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+  const d = parseIso(iso);
+  if (!d) return "—";
+  const m = Math.floor((Date.now() - d.getTime()) / 60000);
   if (m < 1) return "baru saja";
   if (m < 60) return `${m} mnt`;
   // Di bawah 3 jam sisa menit ikut disebut: "1 jam" untuk 103 menit
@@ -369,11 +465,17 @@ const DROP_LABEL: Record<string, string> = {
 export const dropLabel = (status: string) => DROP_LABEL[status] ?? status;
 
 /** Label waktu penanda putus: jam saja bila hari yang sama, bertanggal
- *  bila beda hari (prototipe putaran 17). */
+ *  bila beda hari (prototipe putaran 17). Hari dan jam mengikuti
+ *  Asia/Jakarta seperti seluruh tampilan waktu; cap tidak sah tampil
+ *  strip, tidak melempar galat saat render. */
 export function dropWhen(iso: string): string {
-  const d = new Date(iso);
-  const now = new Date();
-  const sameDay = d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-  const time = d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
-  return sameDay ? time : `${d.getDate()}/${d.getMonth() + 1} ${time}`;
+  const d = parseIso(iso);
+  if (!d) return "—";
+  const sameDay = jakartaDayKey(d.getTime()) === jakartaDayKey(Date.now());
+  const time = timeFmt.format(d);
+  if (sameDay) return time;
+  const parts = dayPartsFmt.formatToParts(d);
+  const day = parts.find((p) => p.type === "day")?.value ?? "";
+  const month = parts.find((p) => p.type === "month")?.value ?? "";
+  return `${day}/${month} ${time}`;
 }

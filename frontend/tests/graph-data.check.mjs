@@ -45,9 +45,48 @@ check("OLT belum pernah tersinkron disebut utuh, bukan strip di tengah kalimat",
   assert.ok(!page.includes("sinkron terakhir {fmtDateTime(d.last_sync_at)};"),
             "banner masih menyisipkan strip fmtDateTime(null) ke kalimat");
 });
-check("cakupan rata-rata sinyal parsial disebut, field server lama tetap aman", () => {
+check("cakupan rata-rata sinyal parsial disebut sebagai rentang, field server lama tetap aman", () => {
   assert.match(page, /onu_measured\?: number \| null/);
-  assert.match(page, /typeof lastSignalPoint\.onu_measured === "number"/);
-  assert.match(page, /Rata-rata dari \{nf\.format\(signalPartial\.measured\)\} dari \{nf\.format\(signalPartial\.total\)\} ONU/);
+  assert.match(page, /validRxDbm\(p\.rx_dbm\)/);
+  // G13: cakupan disebut sebagai rentang terendah sampai tertinggi pada
+  // rentang terpilih, bukan hanya titik terakhir.
+  assert.match(page, /Cakupan rata-rata pada rentang ini: terendah/);
+  assert.match(page, /signalPartial\.low\.onu_measured/);
+  assert.match(page, /signalPartial\.high\.onu_measured/);
+});
+check("G1 kartu agregat punya cabang galat sendiri dan retry 404/403 berhenti", () => {
+  assert.equal((page.match(/retry: retryHistori/g) ?? []).length, 3,
+               "histori per ONU, trafik OLT, dan sinyal OLT harus memakai penjaga yang sama");
+  assert.match(page, /Riwayat trafik OLT gagal dimuat/);
+  assert.match(page, /Riwayat sinyal OLT gagal dimuat/);
+  assert.match(page, /oltTraffic\.isError && !oltTraffic\.data/);
+  assert.match(page, /oltSignal\.isError && !oltSignal\.data/);
+});
+check("G2 data lama dipertahankan dengan banner penyegaran gagal", () => {
+  assert.match(page, /<StaleBanner/);
+  assert.match(page, /oltTraffic\.isError && <StaleBanner/);
+});
+check("G11 dan G12 sumbu sinyal bersama dan satu sampel digambar titik", () => {
+  assert.match(page, /signalDomain\(Math\.min/);
+  assert.match(page, /axisTickLabels/);
+  assert.match(page, /<ChartDot/);
+  assert.match(page, /validRxDbm\(o\.rx_power_dbm\)/);
+});
+check("G19 opsi retensi dinamis untuk nilai di luar daftar standar", () => {
+  assert.match(page, /DAYS\.includes\(retention\[kind\]\)/);
+  assert.match(page, /retentionDays\.map/);
+});
+check("G20 halaman grafik per ONU dijepit ke halaman terakhir", () => {
+  assert.match(page, /const page = Math\.min\(onuPage, totalPages\)/);
+  assert.match(page, /onuPage > totalPages\) setOnuPage\(totalPages\)/);
+  assert.match(page, /<Pagination page=\{page\}/);
+});
+check("rentang baseline 1 hari, 2 hari, 1 minggu, 1 bulan dengan 48h ke 2d", () => {
+  for (const label of ['"1 hari"', '"2 hari"', '"1 minggu"', '"1 bulan"']) assert.ok(page.includes(label), label);
+  assert.match(page, /range === "48h" \? "2d"/);
+  assert.match(page, /"48h": 45 \* 60 \* 1000/);
+});
+check("G29 tint KPI Suhu netral, tanpa ambang karangan", () => {
+  assert.match(page, /<KpiCard label="Suhu"[\s\S]{0,300}?tint="idle"/);
 });
 console.log(`\n${passed} pemeriksaan Graph Data lulus`);
