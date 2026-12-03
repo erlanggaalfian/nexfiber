@@ -16,6 +16,7 @@ from app.schemas.graph_data import (
     GraphStat,
 )
 from app.services import graph_data_service as svc
+from app.schemas.base import IdInt
 
 router = APIRouter(prefix="/api/settings/graph-data", tags=["graph-data"])
 manager = require_roles(MANAGERS)  # User tidak boleh menghapus histori (PRD 3.7)
@@ -59,7 +60,7 @@ async def delete_range(body: GraphDeleteRequest, db: AsyncSession = Depends(get_
 @router.get("/series", response_model=GraphSeries)
 async def series(kind: GraphKind = "traffic",
                  range: Literal["1d", "2d", "1w", "1m"] = "1d",
-                 olt_id: int | None = None, onu_serial: str | None = None,
+                 olt_id: IdInt | None = None, onu_serial: str | None = None,
                  db: AsyncSession = Depends(get_db), user: User = Depends(manager)):
     """Seri grafik agregat per OLT atau per ONU untuk halaman Graph Data."""
     return await svc.series(db, user, kind, range, olt_id, onu_serial)

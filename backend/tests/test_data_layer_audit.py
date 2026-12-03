@@ -417,14 +417,10 @@ async def test_search_q_underscore_is_literal():
 async def test_search_onus_size_none_is_capped(monkeypatch):
     captured = {}
 
-    async def fake_thresholds(db):
-        return {"warn": -25.0}
-
     async def fake_search(db, scope, **kwargs):
         captured.update(kwargs)
         return [], 0
 
-    monkeypatch.setattr(onu_service, "rx_thresholds", fake_thresholds)
     monkeypatch.setattr(onu_repo, "search", fake_search)
     user = User(username="cap", full_name="cap", password_hash="x", role="superadmin")
     items, total = await onu_service.search_onus(

@@ -25,6 +25,46 @@ CRITICAL_DBM = -28.0
 
 BUCKETS = ("good", "fair", "weak", "critical", "los")
 
+# Ambang peringatan per OLT (settings OLT): bucket di atas tetap global
+# dan terkunci, tetapi filter perhatian rx_warn memakai ambang OLT
+# masing-masing. Nilai ini adalah fallback bila settings OLT kosong
+# atau rusak; sama dengan default yang ditampilkan halaman settings.
+SIGNAL_WARN_DEFAULT_DBM = -30.0
+SIGNAL_CRITICAL_DEFAULT_DBM = -32.0
+
+
+def _coerce_dbm(value, default: float) -> float:
+    """Koersi defensif nilai dBm dari JSON settings: tipe rusak (edit DB
+    manual) jatuh ke default, bukan meledak 500."""
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return default
+    return out if out == out and abs(out) != float("inf") else default
+
+
+def olt_signal_warn_dbm(settings) -> float:
+    if not isinstance(settings, dict):
+        return SIGNAL_WARN_DEFAULT_DBM
+    return _coerce_dbm(settings.get("signal_warn_dbm"), SIGNAL_WARN_DEFAULT_DBM)
+
+
+def olt_signal_critical_dbm(settings) -> float:
+    if not isinstance(settings, dict):
+        return SIGNAL_CRITICAL_DEFAULT_DBM
+    return _coerce_dbm(settings.get("signal_critical_dbm"),
+                       SIGNAL_CRITICAL_DEFAULT_DBM)
+
+
+def olt_reject_below_dbm(settings) -> float | None:
+    if not isinstance(settings, dict):
+        return None
+    value = settings.get("reject_below_dbm")
+    if value is None:
+        return None
+    out = _coerce_dbm(value, float("nan"))
+    return None if out != out else out
+
 
 def valid_rx_dbm(dbm: float | None) -> float | None:
     """Rx sah hanya -40 <= dBm < 0: daya terima GPON sesudah rugi

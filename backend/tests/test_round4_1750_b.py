@@ -465,7 +465,8 @@ def test_alembic_single_head_is_serial_canonical():
             revisions[rev.group(1)] = down.group(1) if down else None
     referenced = {d for d in revisions.values() if d}
     heads = sorted(set(revisions) - referenced)
-    assert heads == ["f0a1b2c3d4e5"]
+    assert heads == ["d1820b000001"]
+    assert revisions["d1820b000001"] == "f0a1b2c3d4e5"
     assert revisions["f0a1b2c3d4e5"] == "e0f1a2b3c4d5"
 
 

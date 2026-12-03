@@ -8,6 +8,7 @@ from app.core.deps import get_current_user
 from app.models.user import User
 from app.schemas.activity_log import LogCategory, LogPage
 from app.services import activity_log_service
+from app.schemas.base import IdInt
 
 router = APIRouter(prefix="/api/logs", tags=["logs"])
 
@@ -15,8 +16,8 @@ router = APIRouter(prefix="/api/logs", tags=["logs"])
 @router.get("", response_model=LogPage)
 async def list_logs(
     q: str | None = Query(None, max_length=200),
-    olt_id: int | None = None,
-    user_id: int | None = None,
+    olt_id: IdInt | None = None,
+    user_id: IdInt | None = None,
     category: LogCategory | None = None,
     success: bool | None = None,
     since: datetime | None = None,

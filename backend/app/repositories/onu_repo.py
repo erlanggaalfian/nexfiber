@@ -1,8 +1,8 @@
 ﻿"""Pure queries for onus / unconfigured_onus / onu logs (PRD repository convention)."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 
-from sqlalchemy import Select, case, func, or_, select
+from sqlalchemy import Float, Select, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -10,7 +10,7 @@ from app.core.exceptions import ValidationAppError
 from app.core.like import like_contains
 from app.core.rbac import Scope, scoped
 from app.core.serial import normalize_serial
-from app.core.signal import BUCKETS, bucket_filter
+from app.core.signal import RX_MIN_DBM, SIGNAL_WARN_DEFAULT_DBM, BUCKETS, bucket_filter
 from app.models.activity_log import ActivityLog
 from app.models.olt import Olt, PonPort
 from app.models.onu import Onu, OnuSignalHistory
@@ -74,9 +74,23 @@ def _multi_id_condition(column, values, single):
     return None
 
 
+def _olt_warn_expr():
+    """Ambang peringatan Rx per OLT dari settings JSONB, defensif: nilai
+    yang bukan angka sah (settings rusak/edit manual) jatuh ke default
+    global, bukan meledak cast di SQL."""
+    raw = Olt.settings["signal_warn_dbm"].astext
+    warn = case(
+        (raw.op("~")(r"^-?[0-9]+(\.[0-9]+)?$"), cast(raw, Float)),
+        else_=SIGNAL_WARN_DEFAULT_DBM)
+    return func.coalesce(
+        select(warn).select_from(Olt).where(Olt.id == Onu.olt_id)
+        .correlate_except(Olt).scalar_subquery(),
+        SIGNAL_WARN_DEFAULT_DBM)
+
+
 def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
                    download_speed_profile_id, upload_speed_profile_id,
-                   rx_warn_dbm: float, signal=None, status=None, vlan_id=None, zone_id=None,
+                   rx_warn_dbm: float | None = None, signal=None, status=None, vlan_id=None, zone_id=None,
                    splitter_id=None, onu_type=None, olt_ids=None, vlan_ids=None,
                    zone_ids=None, splitter_ids=None, download_speed_profile_ids=None,
                    upload_speed_profile_ids=None, onu_types=None) -> Select:
@@ -129,14 +143,21 @@ def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
     elif state == "down":
         stmt = stmt.where(Onu.status.in_(DOWN_STATUSES))
     elif state == "rx_warn":
-        stmt = stmt.where(Onu.rx_power_dbm < rx_warn_dbm)
+        # Perhatian Rx memakai ambang per OLT (signal_warn_dbm settings
+        # OLT masing-masing), bukan lagi satu ambang global. Hanya Rx sah
+        # (-40 <= dBm < 0) yang dihitung; bucket warna tetap konstanta
+        # global core.signal. Parameter rx_warn_dbm lama diterima demi
+        # kompatibilitas pemanggil lama dan tidak lagi dipakai.
+        stmt = stmt.where(Onu.rx_power_dbm >= RX_MIN_DBM,
+                          Onu.rx_power_dbm < 0,
+                          Onu.rx_power_dbm < _olt_warn_expr())
     elif state == "not_configured":
         stmt = stmt.where(Onu.config_state != "success")
     return stmt
 
 async def search(db: AsyncSession, scope: Scope, *, q, olt_id, pon_port_id, state,
                  download_speed_profile_id, upload_speed_profile_id,
-                 rx_warn_dbm: float, sort: str, page: int, size: int, signal=None, status=None,
+                 rx_warn_dbm: float | None = None, sort: str, page: int, size: int, signal=None, status=None,
                  vlan_id=None, zone_id=None, splitter_id=None, onu_type=None,
                  olt_ids=None, vlan_ids=None, zone_ids=None, splitter_ids=None,
                  download_speed_profile_ids=None, upload_speed_profile_ids=None,
@@ -284,17 +305,33 @@ def _pending_visible():
     return ~registered
 
 
-async def list_pending(db: AsyncSession, olt_id: int | None, scope: Scope) -> list:
+def _pending_stmt(olt_id: int | None, scope: Scope, count: bool = False):
+    cols = (func.count(UnconfiguredOnu.id),) if count else (
+        UnconfiguredOnu, Olt.name, PonPort.slot, PonPort.port)
     stmt = (
-        select(UnconfiguredOnu, Olt.name, PonPort.slot, PonPort.port)
+        select(*cols)
         .join(Olt, Olt.id == UnconfiguredOnu.olt_id)
         .join(PonPort, PonPort.id == UnconfiguredOnu.pon_port_id)
         .where(_pending_visible(), Olt.deleted_at.is_(None))
-        .order_by(UnconfiguredOnu.first_seen_at)
     )
+    if not count:
+        stmt = stmt.order_by(UnconfiguredOnu.first_seen_at)
     if olt_id:
         stmt = stmt.where(UnconfiguredOnu.olt_id == olt_id)
-    return list(await db.execute(scoped(stmt, UnconfiguredOnu.olt_id, scope)))
+    return scoped(stmt, UnconfiguredOnu.olt_id, scope)
+
+
+async def list_pending(db: AsyncSession, olt_id: int | None, scope: Scope,
+                       limit: int | None = None, offset: int = 0) -> list:
+    stmt = _pending_stmt(olt_id, scope)
+    if limit is not None:
+        stmt = stmt.limit(limit).offset(offset)
+    return list(await db.execute(stmt))
+
+
+async def count_pending_filtered(db: AsyncSession, olt_id: int | None,
+                                 scope: Scope) -> int:
+    return int(await db.scalar(_pending_stmt(olt_id, scope, count=True)) or 0)
 
 async def get_pending(db: AsyncSession, olt_id: int, serial: str) -> UnconfiguredOnu | None:
     stmt = select(UnconfiguredOnu).where(
@@ -321,6 +358,56 @@ async def count_pending(db: AsyncSession, scope: Scope) -> int:
         .where(_pending_visible(), Olt.deleted_at.is_(None))
     )
     return await db.scalar(scoped(stmt, UnconfiguredOnu.olt_id, scope)) or 0
+
+_SIGNAL_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+# Peringkat keburukan status bucket, sama seperti
+# onu_service._SIGNAL_STATUS_RANK (status terburuk bucket yang tampil).
+_SIGNAL_RANK_CASE = case(
+    (OnuSignalHistory.status == "los", 6),
+    (OnuSignalHistory.status == "dying_gasp", 5),
+    (OnuSignalHistory.status == "power_off", 4),
+    (OnuSignalHistory.status == "offline", 3),
+    (OnuSignalHistory.status == "online", 1),
+    else_=2,
+)
+_SIGNAL_RANK_STATUS = {1: "online", 2: "unknown", 3: "offline",
+                       4: "power_off", 5: "dying_gasp", 6: "los"}
+
+
+async def signal_history_bucketed(db: AsyncSession, onu_id: int, since: datetime,
+                                  bucket) -> list[tuple]:
+    """Agregasi histori sinyal per bucket date_bin di SQL, semantik sama
+    dengan aggregate_signal_points Python: rata-rata Rx/OLT-Rx hanya dari
+    nilai sah (-40 <= dBm < 0), Tx rata-rata nilai tak-kosong, status
+    terburuk bucket, sample_count jumlah sampel mentah. Baris yang
+    menyeberang dari DB sebanding jumlah bucket, bukan jumlah sampel.
+    Interval date_bin adalah timedelta (bukan string)."""
+    def _valid(col):
+        return case(((col >= RX_MIN_DBM) & (col < 0), col))
+
+    bucket_expr = func.date_bin(bucket, OnuSignalHistory.sampled_at, _SIGNAL_EPOCH)
+    stmt = (
+        select(bucket_expr.label("bucket"),
+               func.avg(_valid(OnuSignalHistory.rx_power_dbm)),
+               func.avg(OnuSignalHistory.tx_power_dbm),
+               func.avg(_valid(OnuSignalHistory.olt_rx_power_dbm)),
+               func.max(_SIGNAL_RANK_CASE),
+               func.count(OnuSignalHistory.id))
+        .where(OnuSignalHistory.onu_id == onu_id,
+               OnuSignalHistory.sampled_at >= since)
+        .group_by(bucket_expr)
+        .order_by(bucket_expr)
+    )
+    return [
+        (start,
+         round(float(rx), 2) if rx is not None else None,
+         round(float(tx), 2) if tx is not None else None,
+         round(float(olt_rx), 2) if olt_rx is not None else None,
+         _SIGNAL_RANK_STATUS.get(int(rank), "unknown"),
+         int(count))
+        for start, rx, tx, olt_rx, rank, count in await db.execute(stmt)
+    ]
+
 
 async def signal_history(db: AsyncSession, onu_id: int, since: datetime) -> list:
     stmt = (
@@ -468,8 +555,11 @@ def _global_or_scoped(stmt: Select, col, olt_id: int | None, scope: Scope) -> Se
         stmt = stmt.where(or_(col.is_(None), col.in_(scope)))
     return stmt
 
-async def list_vlans(db: AsyncSession, olt_id: int | None, scope: Scope) -> list[Vlan]:
-    stmt = select(Vlan).where(Vlan.is_active.is_(True)).order_by(Vlan.vlan_id)
+async def list_vlans(db: AsyncSession, olt_id: int | None, scope: Scope,
+                     include_inactive: bool = False) -> list[Vlan]:
+    stmt = select(Vlan).order_by(Vlan.vlan_id)
+    if not include_inactive:
+        stmt = stmt.where(Vlan.is_active.is_(True))
     stmt = _global_or_scoped(stmt, Vlan.olt_id, olt_id, scope)
     return list((await db.execute(stmt)).scalars().all())
 

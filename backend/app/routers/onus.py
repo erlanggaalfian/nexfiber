@@ -29,6 +29,7 @@ from app.schemas.onu import (
     VlanBody,
 )
 from app.services import olt_service, onu_service
+from app.schemas.base import IdInt, PathId
 
 router = APIRouter(prefix="/api/onus", tags=["onus"])
 ACCEPTED = {"response_model": JobAccepted, "status_code": status.HTTP_202_ACCEPTED}
@@ -40,8 +41,8 @@ async def list_onus(
     # Filter ini memang multi-nilai di UI Configured (dikirim berulang):
     # FastAPI list menerima satu nilai maupun berulang, jadi kontrak lama
     # (satu nilai) tetap jalan.
-    olt_id: list[int] | None = Query(None),
-    pon_port_id: int | None = None,
+    olt_id: list[IdInt] | None = Query(None, max_length=200),
+    pon_port_id: IdInt | None = None,
     state: Literal["online", "down", "rx_warn", "not_configured"] | None = None,
     download_speed_profile_id: list[str] | None = Query(None),
     upload_speed_profile_id: list[str] | None = Query(None),
@@ -71,8 +72,8 @@ async def list_onus(
 @router.get("/export.csv", response_class=Response)
 async def export_csv(
     q: str | None = Query(None, max_length=200),
-    olt_id: list[int] | None = Query(None),
-    pon_port_id: int | None = None,
+    olt_id: list[IdInt] | None = Query(None, max_length=200),
+    pon_port_id: IdInt | None = None,
     state: Literal["online", "down", "rx_warn", "not_configured"] | None = None,
     download_speed_profile_id: list[str] | None = Query(None),
     upload_speed_profile_id: list[str] | None = Query(None),
@@ -89,7 +90,7 @@ async def export_csv(
     """Export CSV mengikuti filter aktif (PRD 3.4.5). Parameternya sama persis dengan
     GET /api/onus kecuali paginasi — seluruh hasil filter diexport, dibatasi CSV_MAX.
     """
-    items, _ = await onu_service.search_onus(
+    items, total = await onu_service.search_onus(
         db, user, q=q, pon_port_id=pon_port_id, state=state,
         sort=sort, page=1, size=onu_service.CSV_MAX,
         signal=signal, status=onu_status,
@@ -99,26 +100,41 @@ async def export_csv(
         upload_speed_profile_ids=upload_speed_profile_id, onu_types=onu_type,
     )
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
+    # Pemotongan di CSV_MAX tidak boleh diam-diam: total hasil filter dan
+    # penanda terpotong dikirim sebagai header supaya operator tahu
+    # berkasnya belum lengkap dan perlu mempersempit filter.
     return Response(
         content=onu_service.csv_bytes(items),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="onu-{stamp}.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="onu-{stamp}.csv"',
+                 "X-Total-Count": str(total),
+                 "X-Truncated": "true" if total > len(items) else "false"},
     )
 
 @router.get("/pending", response_model=list[PendingOnu])
-async def list_pending(olt_id: int | None = None, db: AsyncSession = Depends(get_db),
+async def list_pending(response: Response, olt_id: IdInt | None = None,
+                       limit: int = Query(1000, ge=1, le=1000),
+                       offset: int = Query(0, ge=0),
+                       db: AsyncSession = Depends(get_db),
                        user: User = Depends(get_current_user)):
-    return await onu_service.list_pending(db, olt_id, user)
+    # Bentuk respons tetap daftar polos (frontend mengharapkan PendingOnu[]);
+    # total dikirim lewat X-Total-Count, limit/offset membuka halaman
+    # berikutnya. Batas bawaan 1000 jauh di atas kapasitas fisik pending
+    # per OLT, jadi UI saat ini tidak terpotong diam-diam.
+    rows = await onu_service.list_pending(db, olt_id, user, limit=limit, offset=offset)
+    response.headers["X-Total-Count"] = str(
+        await onu_service.count_pending(db, olt_id, user))
+    return rows
 
 @router.post("/pending/rescan", **ACCEPTED)
-async def rescan_pending(olt_id: int, db: AsyncSession = Depends(get_db),
+async def rescan_pending(olt_id: PathId, db: AsyncSession = Depends(get_db),
                          user: User = Depends(get_current_user)):
     """Tombol "Scan ulang" (PRD 3.4.3). Satu OLT per klik; scan otomatis 1 menit tetap jalan."""
     return JobAccepted(job_id=await olt_service.enqueue_olt_job(
         db, olt_id, "sync_unconfigured", user))
 
 @router.post("/sync", **ACCEPTED)
-async def sync_onus(olt_id: int, db: AsyncSession = Depends(get_db),
+async def sync_onus(olt_id: PathId, db: AsyncSession = Depends(get_db),
                     user: User = Depends(get_current_user)):
     """Tombol "Sync pelanggan" (PRD 3.4.5): baca ulang ONU terdaftar dari satu OLT.
 

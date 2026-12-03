@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-from app.schemas.base import PatchModel, RequestModel
+from app.schemas.base import IdInt, PatchModel, RequestModel
 
 
 class UserCreate(RequestModel):
@@ -12,7 +12,7 @@ class UserCreate(RequestModel):
     # PRD 3.7 rule 5 only fixes how the *first* Superadmin is made (/setup). Later on a
     # Superadmin may create peers; who may set which role is enforced in user_service.
     role: str = Field(pattern="^(superadmin|admin|user)$")
-    admin_id: int | None = None  # required for role=user; an Admin always gets itself
+    admin_id: IdInt | None = None  # required for role=user; an Admin always gets itself
 
 
 class UserUpdate(PatchModel):
@@ -26,7 +26,7 @@ class UserUpdate(PatchModel):
     full_name: str | None = Field(None, min_length=1, max_length=255)
     password: str | None = Field(None, min_length=12, max_length=128)
     role: str | None = Field(None, pattern="^(superadmin|admin|user)$")
-    admin_id: int | None = None
+    admin_id: IdInt | None = None
     is_active: bool | None = None
 
 
@@ -50,7 +50,9 @@ class OltAccessIds(RequestModel):
     """Checklist OLT per user di User Management (tabel olt_access, arah balik
     `OltUpdate.access_user_ids`): daftar dikirim utuh = ganti seluruh daftar."""
 
-    olt_ids: list[int] = []
+    # Batas jumlah (S20) dan rentang bigint per item (T7): daftar raksasa
+    # menghasilkan klausa IN sia-sia, id di atas bigint meledak DataError.
+    olt_ids: list[IdInt] = Field([], max_length=200)
 
 
 class TempPassword(BaseModel):

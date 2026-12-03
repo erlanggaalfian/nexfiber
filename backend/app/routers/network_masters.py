@@ -15,12 +15,16 @@ from app.models.user import User
 from app.schemas.network_masters import (
     IpPoolIn,
     IpPoolOut,
+    IpPoolPatch,
     RemoteAclIn,
     RemoteAclOut,
+    RemoteAclPatch,
     VoipProfileIn,
     VoipProfileOut,
+    VoipProfilePatch,
 )
 from app.services import network_master_service as svc
+from app.schemas.base import IdInt, PathId
 
 manager = require_roles(MANAGERS)
 
@@ -30,7 +34,7 @@ voip = APIRouter(prefix="/api/voip-profiles", tags=["voip-profiles"])
 
 
 @pools.get("", response_model=list[IpPoolOut])
-async def list_pools(olt_id: int | None = None, db: AsyncSession = Depends(get_db),
+async def list_pools(olt_id: IdInt | None = None, db: AsyncSession = Depends(get_db),
                      user: User = Depends(get_current_user)):
     return await svc.list_ip_pools(db, user, olt_id)
 
@@ -42,19 +46,19 @@ async def create_pool(body: IpPoolIn, db: AsyncSession = Depends(get_db),
 
 
 @pools.patch("/{pool_id}", response_model=IpPoolOut)
-async def update_pool(pool_id: int, body: IpPoolIn, db: AsyncSession = Depends(get_db),
+async def update_pool(pool_id: PathId, body: IpPoolPatch, db: AsyncSession = Depends(get_db),
                       user: User = Depends(manager)):
     return await svc.update_ip_pool(db, pool_id, body, user)
 
 
 @pools.delete("/{pool_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_pool(pool_id: int, db: AsyncSession = Depends(get_db),
+async def delete_pool(pool_id: PathId, db: AsyncSession = Depends(get_db),
                       user: User = Depends(manager)):
     await svc.delete_ip_pool(db, pool_id, user)
 
 
 @acls.get("", response_model=list[RemoteAclOut])
-async def list_acls(olt_id: int | None = None, db: AsyncSession = Depends(get_db),
+async def list_acls(olt_id: IdInt | None = None, db: AsyncSession = Depends(get_db),
                     user: User = Depends(get_current_user)):
     return await svc.list_acls(db, user, olt_id)
 
@@ -66,19 +70,19 @@ async def create_acl(body: RemoteAclIn, db: AsyncSession = Depends(get_db),
 
 
 @acls.patch("/{acl_id}", response_model=RemoteAclOut)
-async def update_acl(acl_id: int, body: RemoteAclIn, db: AsyncSession = Depends(get_db),
+async def update_acl(acl_id: PathId, body: RemoteAclPatch, db: AsyncSession = Depends(get_db),
                      user: User = Depends(manager)):
     return await svc.update_acl(db, acl_id, body, user)
 
 
 @acls.delete("/{acl_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_acl(acl_id: int, db: AsyncSession = Depends(get_db),
+async def delete_acl(acl_id: PathId, db: AsyncSession = Depends(get_db),
                      user: User = Depends(manager)):
     await svc.delete_acl(db, acl_id, user)
 
 
 @voip.get("", response_model=list[VoipProfileOut])
-async def list_voip(olt_id: int | None = None, db: AsyncSession = Depends(get_db),
+async def list_voip(olt_id: IdInt | None = None, db: AsyncSession = Depends(get_db),
                     user: User = Depends(get_current_user)):
     return await svc.list_voip_profiles(db, user, olt_id)
 
@@ -90,12 +94,12 @@ async def create_voip(body: VoipProfileIn, db: AsyncSession = Depends(get_db),
 
 
 @voip.patch("/{profile_id}", response_model=VoipProfileOut)
-async def update_voip(profile_id: int, body: VoipProfileIn, db: AsyncSession = Depends(get_db),
+async def update_voip(profile_id: PathId, body: VoipProfilePatch, db: AsyncSession = Depends(get_db),
                       user: User = Depends(manager)):
     return await svc.update_voip_profile(db, profile_id, body, user)
 
 
 @voip.delete("/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_voip(profile_id: int, db: AsyncSession = Depends(get_db),
+async def delete_voip(profile_id: PathId, db: AsyncSession = Depends(get_db),
                       user: User = Depends(manager)):
     await svc.delete_voip_profile(db, profile_id, user)

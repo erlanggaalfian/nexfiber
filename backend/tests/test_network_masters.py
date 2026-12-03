@@ -13,7 +13,10 @@ from app.services.network_master_service import _is_unique_violation, _pool_out
 
 
 def test_cidr_normalized_and_validated():
-    assert IpPoolIn(name="WAN", cidr="172.29.64.9/22").cidr == "172.29.64.0/22"
+    # S14: CIDR ber-host-bits ditolak 422, bukan dinormalisasi diam-diam.
+    assert IpPoolIn(name="WAN", cidr="172.29.64.0/22").cidr == "172.29.64.0/22"
+    with pytest.raises(ValidationError):
+        IpPoolIn(name="WAN", cidr="172.29.64.9/22")
     with pytest.raises(ValidationError):
         IpPoolIn(name="WAN", cidr="bukan-cidr")
 

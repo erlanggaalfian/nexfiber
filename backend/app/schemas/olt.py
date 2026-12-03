@@ -3,7 +3,7 @@ from ipaddress import IPv4Address
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.schemas.base import PatchModel, RequestModel
+from app.schemas.base import IdInt, PatchModel, RequestModel
 from app.schemas.master_data import clean_name
 
 
@@ -26,9 +26,9 @@ class OltCreate(RequestModel):
     pon_port_count: int = Field(16, ge=1, le=128)
     max_onu_per_port: int = Field(128, ge=1, le=256)
     location: str | None = Field(None, max_length=255)
-    owner_id: int | None = None  # Superadmin only; Admin always owns what it creates (PRD 3.7)
+    owner_id: IdInt | None = None  # Superadmin only; Admin always owns what it creates (PRD 3.7)
     # Admin/Superadmin lain yang ikut diberi akses penuh ke OLT ini (tabel olt_access).
-    access_user_ids: list[int] | None = None
+    access_user_ids: list[IdInt] | None = Field(None, max_length=200)
 
     _v_name = field_validator("name", "model", "cli_username")(clean_name)
 
@@ -58,8 +58,8 @@ class OltUpdate(PatchModel):
     max_onu_per_port: int | None = Field(None, ge=1, le=256)
     location: str | None = Field(None, max_length=255)
     is_active: bool | None = None
-    owner_id: int | None = None  # Superadmin only: pindah pemilik OLT (PRD 3.7 aturan 4)
-    access_user_ids: list[int] | None = None  # kirim daftar utuh = ganti seluruh daftar akses
+    owner_id: IdInt | None = None  # Superadmin only: pindah pemilik OLT (PRD 3.7 aturan 4)
+    access_user_ids: list[IdInt] | None = Field(None, max_length=200)  # kirim daftar utuh = ganti seluruh daftar akses
 
     _v_name = field_validator("name", "cli_username")(clean_name)
 
@@ -75,7 +75,13 @@ class OltTestResult(BaseModel):
     message: str
 
 class OltOut(BaseModel):
-    """Never exposes credentials, encrypted or not."""
+    """Never exposes credentials, encrypted or not.
+
+    cli_username adalah separuh kredensial CLI (pasangannya host dan port
+    ikut terkirim), jadi nilainya dimasker untuk semua peran selaras jalur
+    settings (cli_username_masked, temuan S6). Form edit yang menerima
+    nilai masker ini tidak boleh menimpanya ke DB: update_olt dan
+    update_olt_settings memperlakukan "********" sebagai tidak berubah."""
 
     id: int
     name: str
@@ -97,6 +103,11 @@ class OltOut(BaseModel):
     owner_id: int
 
     model_config = {"from_attributes": True}
+
+    @field_validator("cli_username", mode="before")
+    @classmethod
+    def _mask_cli_username(cls, v):
+        return "********" if v else ""
 
 class OltRow(OltOut):
     """List row for OLT Management (PRD 3.4.8) + Dashboard baris 3 (PRD 3.4.2) — satu
@@ -142,7 +153,7 @@ class PonPortUpdate(RequestModel):
 
 
 class PonZoneChange(RequestModel):
-    zone_id: int
+    zone_id: IdInt
 
 
 class PonBulkResult(BaseModel):

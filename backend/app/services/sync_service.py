@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import decrypt_secret, encrypt_secret
 from app.core.serial import normalize_serial
+from app.core.signal import olt_reject_below_dbm, valid_rx_dbm
 from app.drivers.base import OltDriver
 from app.drivers.errors import result_error
 from app.drivers.onu_report import wan_vlan_not_management
@@ -291,6 +292,14 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
     now = datetime.now(UTC)
     onus = await _onus_by_position(db, olt.id)
     updated = skipped_offline = 0
+    # reject_below_dbm per OLT diterapkan pada bacaan optik PERTAMA
+    # sesudah authorize: job authorize sendiri tidak membaca optik, jadi
+    # titik paling jujur adalah sampel optik pertama dengan
+    # sampled_at >= registered_at. Peringatan dicatat sekali per
+    # authorize (penandanya adalah belum adanya baris histori optik
+    # sejak registered_at); ONU tidak di-deauthorize otomatis.
+    reject_below = olt_reject_below_dbm(getattr(olt, "settings", None))
+    reject_warnings: list[str] = []
     optical_samples = await driver.fetch_optical(None, None)
     for sample in sorted(optical_samples,
                          key=lambda s: (s.slot, s.port, s.onu_id)):
@@ -316,6 +325,25 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
             if value is not None:
                 setattr(onu, column, value)
         onu.last_sync_at = now
+        rx_valid = valid_rx_dbm(
+            float(sample.rx_power_dbm) if sample.rx_power_dbm is not None else None)
+        if reject_below is not None and rx_valid is not None \
+                and rx_valid < reject_below and onu.registered_at is not None:
+            first_reading = await db.scalar(select(OnuSignalHistory.id).where(
+                OnuSignalHistory.onu_id == onu.id,
+                OnuSignalHistory.source == "optical",
+                OnuSignalHistory.sampled_at >= onu.registered_at).limit(1))
+            if first_reading is None:
+                await log_activity(
+                    db, action="onu.signal_below_reject_threshold",
+                    entity_type="onu", entity_id=str(onu.id), success=False,
+                    olt_id=olt.id, onu_id=onu.id,
+                    after={"rx_power_dbm": rx_valid,
+                           "reject_below_dbm": reject_below,
+                           "warning": "Rx bacaan pertama sesudah otorisasi di bawah "
+                                      "ambang tolak OLT; ONU tetap terotorisasi, "
+                                      "periksa redaman jalur"})
+                reject_warnings.append(onu.serial_number)
         if any(v is not None for v in (sample.rx_power_dbm, sample.tx_power_dbm,
                                        sample.olt_rx_power_dbm)):
             db.add(OnuSignalHistory(onu_id=onu.id, status=onu.status, sampled_at=now,
@@ -333,6 +361,7 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
     if optical_samples:
         _mark_olt_ok(olt, now)
     return {"updated": updated, "skipped_offline": skipped_offline,
+            "reject_below_warnings": reject_warnings,
             "olt_marked_ok": bool(optical_samples)}
 
 def _clip(value: str | None, limit: int) -> str | None:

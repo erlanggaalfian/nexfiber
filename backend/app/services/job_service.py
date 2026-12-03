@@ -169,13 +169,16 @@ JOB_STATUSES = ("pending", "running", "success", "failed", "cancelled")
 
 
 def _jobs_stmt(scope: Scope, *, status: str | None, olt_id: int | None,
-               onu_id: int | None):
+               onu_id: int | None, count: bool = False):
     """Filter daftar job, dipakai bersama baris dan hitungan total (DRY)
     supaya total selalu memakai filter yang sama dengan barisnya."""
     if status is not None and status not in JOB_STATUSES:
         raise ValidationAppError(
             f"Status job tidak dikenal: {status}. Pilihan: {', '.join(JOB_STATUSES)}")
-    stmt = scoped(select(Job), Job.olt_id, scope)
+    from sqlalchemy import func
+
+    base = select(func.count(Job.id)) if count else select(Job)
+    stmt = scoped(base, Job.olt_id, scope)
     if status:
         stmt = stmt.where(Job.status == status)
     if olt_id:
@@ -205,10 +208,8 @@ async def list_jobs(
 
 async def count_jobs(db: AsyncSession, scope: Scope, *, status: str | None = None,
                      olt_id: int | None = None, onu_id: int | None = None) -> int:
-    from sqlalchemy import func
-
-    stmt = _jobs_stmt(scope, status=status, olt_id=olt_id, onu_id=onu_id) \
-        .with_only_columns(func.count(Job.id)).order_by(None)
+    stmt = _jobs_stmt(scope, status=status, olt_id=olt_id, onu_id=onu_id,
+                      count=True)
     return int(await db.scalar(stmt) or 0)
 
 async def cancel_job(db: AsyncSession, job_id: int, scope: Scope,

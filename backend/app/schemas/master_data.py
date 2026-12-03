@@ -226,6 +226,28 @@ class OnuPresetCreate(RequestModel):
         clean_optional_text)
 
 
+class OnuPresetPatch(PatchModel):
+    """PATCH parsial preset: hanya field terkirim yang berubah; validasi
+    referensi berjalan terhadap keadaan akhir (lama + patch)."""
+
+    CLEARABLE = frozenset({"vlan", "download_profile", "upload_profile",
+                           "zone_id", "splitter_id"})
+
+    name: str | None = Field(None, min_length=1, max_length=100)
+    onu_type_id: int | None = None
+    vlan: int | None = Field(None, ge=1, le=4094)
+    download_profile: str | None = Field(None, max_length=50)
+    upload_profile: str | None = Field(None, max_length=50)
+    onu_mode: str | None = Field(None, pattern="^(routing|bridging)$")
+    wan_mode: str | None = Field(None, pattern="^(webpage|dhcp|static|pppoe)$")
+    zone_id: int | None = None
+    splitter_id: int | None = None
+
+    _v_name = field_validator("name")(clean_name)
+    _v_profiles = field_validator("download_profile", "upload_profile")(
+        clean_optional_text)
+
+
 class OnuPresetOut(OnuPresetCreate):
     id: int
     owner_id: int

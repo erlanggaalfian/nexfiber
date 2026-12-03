@@ -1,6 +1,6 @@
 """Dashboard numbers (PRD 3.4.2), scoped to the caller's OLTs. Every number is a real query."""
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import scope_olt_ids
@@ -27,13 +27,25 @@ def _active_scope(user: User):
 
 
 async def summary(db: AsyncSession, user: User) -> dict:
-    scope = _active_scope(user)
+    # Satu snapshot REPEATABLE READ untuk seluruh respons: tanpa ini,
+    # sinkron yang menulis di tengah pembacaan membuat hitungan status,
+    # perhatian, dan daftar OLT pada respons yang sama tidak menjumlah
+    # ke total yang sama. Transaksi sesi sudah dimulai jalur auth, jadi
+    # akhiri dulu (rollback), lalu tetapkan karakteristik transaksi
+    # sebelum query pertama summary. Viewer disalin sebagai objek lepas
+    # karena rollback meng-expire objek sesi.
+    viewer = User(id=user.id, username=user.username, full_name=user.full_name,
+                  role=user.role, admin_id=user.admin_id)
+    await db.rollback()
+    await db.execute(text(
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+    scope = _active_scope(viewer)
     olts = await olt_repo.count_by_status(db, scope)
     # Dashboard hanya menampilkan 10 baris terbaru; total log tidak
     # ditampilkan di sini, jadi hitungan totalnya dilewati (memindai
     # seluruh activity_logs ter-scope pada tiap muat dashboard).
     recent = await activity_log_service.search_logs(
-        db, user, q=None, olt_id=None, user_id=None, category=None,
+        db, viewer, q=None, olt_id=None, user_id=None, category=None,
         since=None, until=None, page=1, size=10, need_total=False,
     )
     attention, attention_total, attention_by_kind = await onu_repo.attention_onus(db, scope)
@@ -44,7 +56,7 @@ async def summary(db: AsyncSession, user: User) -> dict:
         "onu_by_signal": onu_by_signal,
         "unconfigured": await onu_repo.count_pending(db, scope),
         "last_poll_at": await olt_repo.last_sync_at(db, scope),
-        "olts": await olt_service.list_rows(db, user),
+        "olts": await olt_service.list_rows(db, viewer),
         "recent_activity": recent.items,
         "attention": attention,
         "attention_total": attention_total,

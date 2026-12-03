@@ -1,11 +1,11 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.serial import CLI_TOKEN_PATTERN, SERIAL_PATTERN
 from app.core.signal import BUCKETS, valid_rx_dbm
-from app.schemas.base import PatchModel, RequestModel
+from app.schemas.base import BIGINT_MAX, IdInt, PatchModel, RequestModel
 from app.schemas.master_data import clean_name, clean_optional_text
 
 # Token CLI (tipe ONU): pola bersama dari core.serial.
@@ -185,7 +185,7 @@ class AuthorizeBody(RequestModel):
     """Form Otorisasi (PRD 3.4.4). `vlan_id` = id baris tabel `vlans` (dropdown VLAN
     existing, DECISIONS "Scope authorize_onu"), bukan nomor VLAN."""
 
-    olt_id: int
+    olt_id: IdInt
     serial_number: str = Field(min_length=4, max_length=32, pattern=SERIAL_PATTERN)
     customer_id: str = Field(min_length=1, max_length=50)
     customer_name: str = Field(min_length=1, max_length=255)
@@ -196,23 +196,23 @@ class AuthorizeBody(RequestModel):
     contact: str | None = Field(None, max_length=100)
     external_id: str | None = Field(None, max_length=50)
     onu_type: str | None = Field(None, max_length=50, pattern=CLI_TOKEN_PATTERN)
-    onu_type_id: int | None = None
-    vlan_id: int | None = None
-    download_speed_profile_id: int | None = None
-    upload_speed_profile_id: int | None = None
+    onu_type_id: IdInt | None = None
+    vlan_id: IdInt | None = None
+    download_speed_profile_id: IdInt | None = None
+    upload_speed_profile_id: IdInt | None = None
     line_profile_id: str | None = Field(None, max_length=50)
     srv_profile_id: str | None = Field(None, max_length=50)
-    zone_id: int | None = None
-    splitter_id: int | None = None
-    splitter_port: int | None = Field(None, ge=1)
-    preset_id: int | None = None
+    zone_id: IdInt | None = None
+    splitter_id: IdInt | None = None
+    splitter_port: int | None = Field(None, ge=1, le=BIGINT_MAX)
+    preset_id: IdInt | None = None
     onu_mode: str | None = Field(None, pattern=ONU_MODES)
     wan_mode: str | None = Field(None, pattern=WAN_MODES)
     pppoe_username: str | None = Field(None, max_length=100)
     pppoe_password: str | None = Field(None, max_length=100)  # disimpan terenkripsi
     latitude: float | None = Field(None, ge=-90, le=90)
     longitude: float | None = Field(None, ge=-180, le=180)
-    onu_index: int | None = Field(None, ge=1, description="Empty = smallest free ID on the OLT")
+    onu_index: int | None = Field(None, ge=1, le=BIGINT_MAX, description="Empty = smallest free ID on the OLT")
 
     @field_validator("serial_number", "onu_type", "line_profile_id", "srv_profile_id",
                      "pppoe_username", mode="after")
@@ -256,9 +256,9 @@ class OnuInfoBody(PatchModel):
     phone: str | None = Field(None, max_length=30)
     contact: str | None = Field(None, max_length=100)
     external_id: str | None = Field(None, max_length=50)
-    zone_id: int | None = None
-    splitter_id: int | None = None
-    splitter_port: int | None = Field(None, ge=1)
+    zone_id: IdInt | None = None
+    splitter_id: IdInt | None = None
+    splitter_port: int | None = Field(None, ge=1, le=BIGINT_MAX)
     latitude: float | None = Field(None, ge=-90, le=90)
     longitude: float | None = Field(None, ge=-180, le=180)
 
@@ -270,13 +270,13 @@ class SpeedProfileBody(RequestModel):
     """Body endpoint "Ubah speed" (PATCH .../speed-profile) — boleh ganti satu arah saja,
     download/upload independen, bukan paket gabungan lagi (Opsi A)."""
 
-    download_speed_profile_id: int | None = None
-    upload_speed_profile_id: int | None = None
+    download_speed_profile_id: IdInt | None = None
+    upload_speed_profile_id: IdInt | None = None
 
 class VlanBody(RequestModel):
     """`vlan_id` = id baris tabel `vlans`, bukan nomor VLAN (konsisten dengan AuthorizeBody)."""
 
-    vlan_id: int
+    vlan_id: IdInt
 
 class ReplaceOnuBody(RequestModel):
     """Ganti ONU: SN baru menggantikan SN lama, data pelanggan di baris yang sama tetap.
@@ -308,12 +308,15 @@ BULK_ACTIONS = ("reboot_onu", "resync_onu", "set_state", "apply_speed_profile",
 class BulkActionBody(RequestModel):
     """Aksi massal tabel Configured (PRD 3.4.5): satu job per ONU, bukan satu job gabungan."""
 
-    serials: list[str] = Field(min_length=1, max_length=200)
+    # Panjang per item disamakan dengan validasi serial sah (maks 32,
+    # S20): serial raksasa tidak pernah cocok baris mana pun dan hanya
+    # membebani query per item.
+    serials: list[Annotated[str, Field(max_length=32)]] = Field(min_length=1, max_length=200)
     action: Literal[BULK_ACTIONS]  # type: ignore[valid-type]
     enabled: bool | None = None          # untuk set_state
-    download_speed_profile_id: int | None = None  # untuk apply_speed_profile
-    upload_speed_profile_id: int | None = None    # untuk apply_speed_profile
-    vlan_id: int | None = None           # untuk set_onu_vlan
+    download_speed_profile_id: IdInt | None = None  # untuk apply_speed_profile
+    upload_speed_profile_id: IdInt | None = None    # untuk apply_speed_profile
+    vlan_id: IdInt | None = None           # untuk set_onu_vlan
 
 class BulkActionItem(BaseModel):
     serial_number: str
@@ -371,6 +374,11 @@ class VlanOut(BaseModel):
     # {"<nama port uplink>": "tagged"|"untagged"} — tab VLANs Detail OLT (PRD 3.4.7).
     uplink_ports: dict[str, str] = {}
     is_active: bool = True
+    # Keadaan push ke perangkat untuk baris milik OLT: "active" sudah
+    # terpasang, "pending" job create_vlan masih berjalan, "failed" push
+    # gagal dan bisa dipush ulang lewat POST /api/vlans/{id}/push.
+    # VLAN global selalu "active" (tidak ada push).
+    push_state: str = "active"
 
     model_config = {"from_attributes": True}
 

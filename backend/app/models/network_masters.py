@@ -7,7 +7,7 @@ jadi baris ini tidak diklaim sudah diterapkan ke OLT; pengaktifan VoIP per
 ONU tetap lewat aksi voip-enable yang sudah ada.
 """
 
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, String
+from sqlalchemy import BigInteger, Boolean, ForeignKey, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import CIDR, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -38,6 +38,13 @@ class RemoteAcl(TimestampMixin, Base):
 
 class VoipProfile(TimestampMixin, Base):
     __tablename__ = "voip_profiles"
+    # Satu default per scope: per OLT, dan satu untuk scope global.
+    __table_args__ = (
+        Index("uq_voip_default_per_olt", "olt_id", unique=True,
+              postgresql_where=text("is_default AND olt_id IS NOT NULL")),
+        Index("uq_voip_default_global", text("(1)"), unique=True,
+              postgresql_where=text("is_default AND olt_id IS NULL")),
+    )
 
     name: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
     sip_server: Mapped[str] = mapped_column(String(255), nullable=False)

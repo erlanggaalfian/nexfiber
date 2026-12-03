@@ -7,6 +7,7 @@ from app.core.rbac import SUPERADMIN
 from app.models.user import User
 from app.schemas.master_data import OnuTypeCreate, OnuTypeOut, OnuTypeUpdate
 from app.services import master_data_service as svc
+from app.schemas.base import PathId
 
 router = APIRouter(prefix="/api/onu-types", tags=["onu-types"])
 superadmin = require_roles({SUPERADMIN})  # katalog global: tulis hanya Superadmin (PRD 3.7)
@@ -26,18 +27,18 @@ async def create_onu_type(body: OnuTypeCreate, db: AsyncSession = Depends(get_db
 
 
 @router.get("/{type_id}", response_model=OnuTypeOut)
-async def get_onu_type(type_id: int, db: AsyncSession = Depends(get_db),
+async def get_onu_type(type_id: PathId, db: AsyncSession = Depends(get_db),
                        user: User = Depends(get_current_user)):
     return await svc.get_onu_type(db, type_id)
 
 
 @router.patch("/{type_id}", response_model=OnuTypeOut)
-async def update_onu_type(type_id: int, body: OnuTypeUpdate, db: AsyncSession = Depends(get_db),
+async def update_onu_type(type_id: PathId, body: OnuTypeUpdate, db: AsyncSession = Depends(get_db),
                           user: User = Depends(superadmin)):
     return await svc.update_onu_type(db, type_id, body, user)
 
 
 @router.delete("/{type_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_onu_type(type_id: int, db: AsyncSession = Depends(get_db),
+async def delete_onu_type(type_id: PathId, db: AsyncSession = Depends(get_db),
                           user: User = Depends(superadmin)) -> None:
     await svc.delete_onu_type(db, type_id, user)

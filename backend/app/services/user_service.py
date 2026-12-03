@@ -131,7 +131,10 @@ async def create_user(db: AsyncSession, body: UserCreate, actor: User) -> UserOu
     # memblokirnya lagi di lapisan aplikasi. Duplikat aktif tetap ditolak
     # oleh constraint DB yang dipetakan di _save di atas.
     user = User(
-        username=body.username, full_name=body.full_name, role=body.role,
+        # Username disimpan lowercase: "Budi" dan "budi" adalah akun yang
+        # sama (indeks unik parsial lower(username) menjadi penjaganya).
+        username=body.username.strip().lower(),
+        full_name=body.full_name, role=body.role,
         password_hash=hash_password(body.password),
         admin_id=await _parent_id(db, body.role, body.admin_id, actor),
     )
@@ -187,14 +190,18 @@ async def update_user(db: AsyncSession, user_id: int, body: UserUpdate, actor: U
         if user.role == SUPERADMIN and role != SUPERADMIN \
                 and await user_repo.count_active_superadmins(db) <= 1:
             raise ValidationAppError("Superadmin terakhir tidak bisa didemote")
-        if user.role == ADMIN and role == USER and olt_count:
+        # Demote menuju USER dari peran mana pun (Admin maupun Superadmin)
+        # ditolak bila masih memiliki OLT: owner_of peran user adalah
+        # admin_id induknya, sehingga OLT milik Superadmin yang didemote
+        # langsung ke User menjadi yatim dari scope tenant mana pun.
+        if role == USER and user.role != USER and olt_count:
             raise ValidationAppError(
                 f"User ini masih memiliki {olt_count} OLT. Pindahkan atau hapus OLT-nya dulu")
         # Demote Admin beranak: sejajar jalur nonaktif/hapus. Tanpa ini anak
         # tetap admin_id menunjuk User berperan user, dan scope anak (owner_of
         # = admin_id) tetap membuka OLT induk lama walau induknya kini
         # berscope lewat Admin barunya.
-        if user.role == ADMIN and role == USER \
+        if role == USER and user.role != USER \
                 and await user_repo.count_children(db, user.id):
             raise ValidationAppError(
                 "User ini masih punya User di bawahnya. Hapus atau pindahkan dulu")

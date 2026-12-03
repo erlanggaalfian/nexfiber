@@ -41,7 +41,6 @@ from app.models.onu_preset import OnuPreset
 from app.models.onu_type import OnuType
 from app.models.splitter import Splitter
 from app.models.zone import Zone
-from app.models.setting import Setting
 from app.models.speed_profile import SpeedProfile
 from app.models.unconfigured_onu import UnconfiguredOnu
 from app.models.user import User
@@ -64,7 +63,6 @@ from app.schemas.onu import (
 from app.services import job_service, master_data_service
 from app.services.onu_device_metadata import classify_service_vlans, parse_device_description
 
-RX_DEFAULTS = {"warn": -25.0, "crit": -27.0}  # PRD 3.4; overridable via settings.rx_threshold
 SIGNAL_RANGES = {"24h": timedelta(hours=24), "48h": timedelta(hours=48), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 # Lebar bucket histori sinyal per rentang, sama seperti histori trafik
 # (onu_traffic_history_service.HISTORY_BUCKETS): 24h mentah, 7d per 30
@@ -118,10 +116,6 @@ async def _serial_taken(db: AsyncSession, olt_id: int, serial: str,
     # Delegasi ke repo (satu sumber query, dan seam yang dipakai tes: monkeypatch
     # onu_repo.exists_serial tetap berlaku untuk jalur replace/authorize).
     return await onu_repo.exists_serial(db, olt_id, serial, exclude_id=exclude_id)
-
-async def rx_thresholds(db: AsyncSession) -> dict[str, float]:
-    row = await db.get(Setting, "rx_threshold")
-    return {**RX_DEFAULTS, **(row.value if row else {})}
 
 def _row(onu: Onu, olt_name: str, slot: int, port: int, download_profile_name: str | None,
          upload_profile_name: str | None = None, vlan_number: int | None = None,
@@ -197,7 +191,6 @@ async def search_onus(db: AsyncSession, user: User, *, q: str | None, olt_id: in
         db, scope_olt_ids(user), q=q, olt_id=olt_id, pon_port_id=pon_port_id, state=state,
         download_speed_profile_id=download_speed_profile_id,
         upload_speed_profile_id=upload_speed_profile_id,
-        rx_warn_dbm=(await rx_thresholds(db))["warn"],
         sort=sort, page=page, size=size, signal=signal, status=status, vlan_id=vlan_id,
         zone_id=zone_id, splitter_id=splitter_id, onu_type=onu_type,
         olt_ids=olt_ids, vlan_ids=vlan_ids, zone_ids=zone_ids,
@@ -386,12 +379,18 @@ def aggregate_signal_points(rows: list, bucket: timedelta) -> list[SignalPoint]:
 
 async def signal_history(db: AsyncSession, serial: str, range_: str, user: User) -> list:
     onu = (await _get_row(db, serial, user))[0]
-    rows = await onu_repo.signal_history(
-        db, onu.id, datetime.now(UTC) - SIGNAL_RANGES[range_])
+    since = datetime.now(UTC) - SIGNAL_RANGES[range_]
     bucket = SIGNAL_BUCKETS[range_]
     if bucket is None:
-        return rows
-    return aggregate_signal_points(rows, bucket)
+        return await onu_repo.signal_history(db, onu.id, since)
+    # Rentang berbucket (48h/7d/30d) diagregasi date_bin di SQL dengan
+    # semantik yang sama seperti aggregate_signal_points; fungsi Python
+    # itu tetap ada sebagai rujukan semantik dan dipakai tes kesetaraan.
+    rows = await onu_repo.signal_history_bucketed(db, onu.id, since, bucket)
+    return [SignalPoint(sampled_at=start, rx_power_dbm=rx, tx_power_dbm=tx,
+                        olt_rx_power_dbm=olt_rx, status=status, source=None,
+                        sample_count=count)
+            for start, rx, tx, olt_rx, status, count in rows]
 
 async def update_info(db: AsyncSession, serial: str, body: OnuInfoBody, user: User) -> OnuDetail:
     """Simpan data pelanggan/lokasi ONU. Tidak menyentuh OLT (kolom DB saja), jadi tidak
@@ -497,13 +496,19 @@ async def onu_logs(db: AsyncSession, serial: str, limit: int, user: User) -> lis
         for log, username in await onu_repo.logs(db, onu.id, limit)
     ]
 
-async def list_pending(db: AsyncSession, olt_id: int | None, user: User) -> list[PendingOnu]:
+async def list_pending(db: AsyncSession, olt_id: int | None, user: User,
+                       limit: int = 1000, offset: int = 0) -> list[PendingOnu]:
     return [
         PendingOnu(id=u.id, olt_id=u.olt_id, olt_name=name, pon_port_id=u.pon_port_id,
                    slot=slot, port=port, serial_number=u.serial_number, onu_type=u.onu_type,
                    first_seen_at=u.first_seen_at, last_seen_at=u.last_seen_at)
-        for u, name, slot, port in await onu_repo.list_pending(db, olt_id, scope_olt_ids(user))
+        for u, name, slot, port in await onu_repo.list_pending(
+            db, olt_id, scope_olt_ids(user), limit=limit, offset=offset)
     ]
+
+
+async def count_pending(db: AsyncSession, olt_id: int | None, user: User) -> int:
+    return await onu_repo.count_pending_filtered(db, olt_id, scope_olt_ids(user))
 
 async def customer_id_taken(db: AsyncSession, customer_id: str,
                             user: User | None = None) -> bool:

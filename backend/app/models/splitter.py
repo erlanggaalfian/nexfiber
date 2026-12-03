@@ -1,4 +1,15 @@
-from sqlalchemy import BigInteger, Enum, ForeignKey, Index, Integer, Numeric, String, column, func
+from sqlalchemy import (
+    BigInteger,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    column,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -21,6 +32,14 @@ class Splitter(TimestampMixin, Base):
         Index("uq_splitter_olt_code_name", "olt_id", "code",
               func.lower(func.regexp_replace(column("name"), "[-_[:space:]]+", " ", "g")),
               unique=True),
+        # Splitter manual tanpa code: identitasnya (zone, nama
+        # ternormalisasi). Indeks di atas tidak menutup code NULL, jadi
+        # dua splitter manual bernama sama di zone yang sama bisa dibuat
+        # dan jalur sinkron bisa memilih baris yang salah.
+        Index("uq_splitter_zone_name_manual", "zone_id",
+              func.lower(func.regexp_replace(column("name"), "[-_[:space:]]+", " ", "g")),
+              unique=True,
+              postgresql_where=text("code IS NULL AND zone_id IS NOT NULL")),
         # Daftar splitter difilter per zone dan hitungan turunan per
         # parent; dua kolom FK ini sebelumnya tanpa indeks.
         Index("ix_splitters_zone", "zone_id"),

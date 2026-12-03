@@ -394,6 +394,37 @@ def _build_commands(kind: str, onu: Onu, pon: PonPort, body: dict,
     raise ValidationError(f"kind {kind} tidak punya pembangun perintah")
 
 
+async def _identity_conflict(db: AsyncSession, kind: str, onu: Onu, body: dict,
+                             target_pon_id: int | None, olt: Olt) -> str | None:
+    """Bentrok identitas untuk replace-sn/move, dicek sesudah kunci baris
+    diambil dan sekali lagi sesudah CLI sebelum commit (DRY: satu
+    definisi bentrok untuk kedua titik). Mengembalikan pesan bentrok
+    atau None."""
+    if kind == "replace-sn":
+        new_sn = normalize_serial(str(body.get("new_sn", "")))
+        if new_sn and await onu_repo.exists_serial(
+                db, onu.olt_id, new_sn, exclude_id=onu.id):
+            return f"ONU {new_sn} sudah terdaftar di OLT ini"
+    if kind == "move" and target_pon_id is not None:
+        target = await db.get(PonPort, target_pon_id)
+        if target is None:
+            return "PON tujuan sudah tidak ada"
+        capacity = target.max_onus or olt.max_onu_per_port
+        used = (await db.execute(select(func.count(Onu.id)).where(
+            Onu.pon_port_id == target.id, Onu.deleted_at.is_(None),
+            Onu.id != onu.id))).scalar_one()
+        if capacity and used >= capacity:
+            return f"PON tujuan {target.slot}/{target.port} penuh ({used}/{capacity} ONU)"
+        if onu.onu_index is not None:
+            clash = (await db.execute(select(Onu.id).where(
+                Onu.pon_port_id == target.id, Onu.onu_index == onu.onu_index,
+                Onu.deleted_at.is_(None), Onu.id != onu.id))).scalars().first()
+            if clash is not None:
+                return (f"ONU ID {onu.onu_index} sudah terpakai di PON tujuan "
+                        f"{target.slot}/{target.port}")
+    return None
+
+
 async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                      user: User) -> dict:
     """Satu pintu POST /api/onus/{id}/actions/{kind}."""
@@ -575,6 +606,26 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     onu_service.ensure_writes_allowed()
     safe = redact_commands(commands)
 
+    # Kunci baris sebelum CLI: akhiri transaksi baca pre-check, lalu ambil
+    # FOR UPDATE pada baris ONU (dan PON tujuan untuk move) di transaksi
+    # pendek yang hanya menahan kunci selama CLI + cek ulang + commit.
+    # Tanpa kunci, job authorize worker bisa mendaftarkan serial baru
+    # yang sama atau mengisi slot PON tujuan selama CLI berjalan, lalu
+    # commit menabrak indeks unik sesudah perangkat terlanjur berubah.
+    await db.commit()
+    locked = await db.scalar(select(Onu).where(
+        Onu.id == onu.id, Onu.deleted_at.is_(None)).with_for_update())
+    if locked is None:
+        raise ConflictError("ONU sudah berubah atau terhapus; muat ulang lalu coba lagi")
+    onu = locked
+    if target_pon_id is not None:
+        await db.scalar(select(PonPort.id).where(
+            PonPort.id == target_pon_id).with_for_update())
+    conflict = await _identity_conflict(db, kind, onu, body, target_pon_id, olt)
+    if conflict:
+        await db.rollback()
+        raise ValidationError(conflict)
+
     from app.drivers.factory import build_driver
 
     driver = build_driver(olt)
@@ -597,6 +648,27 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                 raise DriverError(
                     "Gagal mengirim perintah ke OLT: perangkat tidak menjawab") from exc
             raise
+    # Cek ulang bentrok sesudah CLI, sebelum tulis balik DB: kunci baris
+    # menahan update baris ONU ini, tetapi baris BARU (authorize bersamaan
+    # dengan serial yang sama) tidak terhalang kunci itu. Bila bentrok
+    # muncul sekarang, perangkat sudah berubah sedangkan DB tidak boleh
+    # mengklaim identitas yang bentrok: jawab 409 jujur bahwa perangkat
+    # sudah berubah dan perlu sinkron, bukan 409 indeks unik generik.
+    if result.success:
+        conflict = await _identity_conflict(db, kind, onu, body, target_pon_id, olt)
+        if conflict:
+            await log_activity(
+                db, action=f"onu.action.{kind}", entity_type="onu",
+                entity_id=str(onu.id), success=False, user_id=user.id,
+                olt_id=onu.olt_id, onu_id=onu.id,
+                raw_command=" ; ".join(safe),
+                raw_output=_redact_secrets(result.raw_output or ""),
+                after={"device_changed": True, "needs_sync": True,
+                       "conflict": conflict})
+            await db.commit()
+            raise ConflictError(
+                "Perangkat sudah berubah, tetapi data berubah bersamaan "
+                f"({conflict}). Sinkronkan OLT lalu periksa ONU ini")
     # Perintah "Update attached VLANs" SUKSES = daftar service-port ONU sekarang persis
     # `vlan_numbers` (build_attached_vlans menulis satu service-port per VLAN). Simpan
     # langsung supaya modal dibuka ulang sudah tercentang benar tanpa menunggu siklus

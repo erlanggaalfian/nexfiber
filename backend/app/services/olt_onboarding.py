@@ -143,6 +143,15 @@ async def _enqueue_stage(db: AsyncSession, olt_id: int, stage: dict,
     stage["started_at"] = datetime.now(UTC).isoformat()
 
 
+async def load_chain(db: AsyncSession, olt_id: int) -> dict | None:
+    """Baca record rantai tanpa memajukannya (jalur GET murni baca).
+
+    Pemajuan rantai hanya dari tick worker (advance_active_chains tiap
+    5 detik di worker/schedules.py), bukan dari permintaan HTTP.
+    """
+    return await _load(db, olt_id)
+
+
 async def start_chain(db: AsyncSession, olt_id: int, *, trigger: str,
                       created_by: int | None = None) -> dict:
     """Mulai (atau lanjutkan) rantai untuk satu OLT. Idempoten: panggilan kedua saat

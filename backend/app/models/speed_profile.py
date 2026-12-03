@@ -1,4 +1,13 @@
-from sqlalchemy import BigInteger, Boolean, Enum, ForeignKey, Index, Integer, String
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -22,6 +31,19 @@ class SpeedProfile(TimestampMixin, Base):
         Index(
             "uq_speed_profile_olt_direction_device", "olt_id", "direction",
             "device_profile_id", unique=True,
+        ),
+        # Nama tampilan unik per arah: cek aplikasi saja kalah balapan dua
+        # create bersamaan. Nama tersimpan sudah clean_profile_name, jadi
+        # lower(name) selaras dengan cek duplikat aplikasi.
+        Index(
+            "uq_speed_profile_olt_direction_name", "olt_id", "direction",
+            text("lower(name)"), unique=True,
+            postgresql_where=text("olt_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_speed_profile_global_direction_name", "direction",
+            text("lower(name)"), unique=True,
+            postgresql_where=text("olt_id IS NULL"),
         ),
     )
 

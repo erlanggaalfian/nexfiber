@@ -11,9 +11,10 @@ from app.core.exceptions import (
     ConflictError,
     ForbiddenError,
     NotFoundError,
+    ValidationAppError,
     is_unique_violation,
 )
-from app.core.rbac import SUPERADMIN, scope_olt_ids
+from app.core.rbac import MANAGERS, SUPERADMIN, scope_olt_ids
 from app.drivers.base import OltDriver
 from app.drivers.errors import result_error
 from app.drivers.types import DriverResult, debug_log
@@ -31,9 +32,76 @@ from app.services import job_service
 from app.services.onu_service import ensure_writes_allowed
 
 
-async def list_vlans(db: AsyncSession, olt_id: int | None, user: User) -> list[Vlan]:
+async def list_vlans(db: AsyncSession, olt_id: int | None, user: User,
+                     include_inactive: bool = False) -> list[dict]:
     # DRY: query + scope VLAN sudah ada di onu_repo.list_vlans (dipakai dropdown lama).
-    return await onu_repo.list_vlans(db, olt_id, scope_olt_ids(user))
+    # include_inactive hanya untuk manager (tab VLANs Detail OLT): baris yang
+    # push-nya gagal tetap terlihat dengan push_state "failed" dan bisa
+    # dipush ulang. Dropdown otorisasi memanggil tanpa flag ini (aktif saja),
+    # sama seperti pola speed profile.
+    if include_inactive and user.role not in MANAGERS:
+        include_inactive = False
+    rows = await onu_repo.list_vlans(db, olt_id, scope_olt_ids(user),
+                                     include_inactive=include_inactive)
+    pending_ids = await _pending_push_ids(db, [v.id for v in rows if not v.is_active])
+    return [_vlan_out(v, pending_ids) for v in rows]
+
+
+async def _pending_push_ids(db: AsyncSession, vlan_ids: list[int]) -> set[int]:
+    if not vlan_ids:
+        return set()
+    jobs = (await db.execute(select(Job).where(
+        Job.job_type == "create_vlan",
+        Job.status.in_(("pending", "running"))))).scalars().all()
+    return {j.payload.get("vlan_db_id") for j in jobs
+            if isinstance(j.payload, dict)} & set(vlan_ids)
+
+
+def _vlan_out(vlan: Vlan, pending_ids: set[int]) -> dict:
+    from app.schemas.onu import VlanOut
+
+    item = VlanOut.model_validate(vlan).model_dump()
+    if vlan.is_active or vlan.olt_id is None:
+        item["push_state"] = "active"
+    elif vlan.id in pending_ids:
+        item["push_state"] = "pending"
+    else:
+        item["push_state"] = "failed"
+    return item
+
+
+async def vlan_out(db: AsyncSession, vlan: Vlan) -> dict:
+    return _vlan_out(vlan, await _pending_push_ids(db, [vlan.id]))
+
+
+async def push_vlan(db: AsyncSession, vlan_db_id: int, user: User) -> int:
+    """Antre ulang create_vlan untuk baris nonaktif yang push-nya gagal.
+
+    Idempoten: baris yang sudah aktif dijawab 409 (tidak ada yang perlu
+    dipush), dan bila job create_vlan untuk baris ini masih pending/running
+    job yang sama dikembalikan tanpa membuat job baru.
+    """
+    vlan = await _get_scoped(db, vlan_db_id, user)
+    _require_global_write(vlan, user)
+    if vlan.olt_id is None:
+        raise ConflictError("VLAN global tidak dipush ke OLT")
+    if vlan.is_active:
+        raise ConflictError(f"VLAN {vlan.vlan_id} sudah aktif di OLT")
+    ensure_writes_allowed()
+    jobs = (await db.execute(select(Job).where(
+        Job.job_type == "create_vlan", Job.olt_id == vlan.olt_id,
+        Job.status.in_(("pending", "running"))))).scalars().all()
+    for job in jobs:
+        if isinstance(job.payload, dict) and job.payload.get("vlan_db_id") == vlan.id:
+            return job.id
+    job = await job_service.enqueue(db, "create_vlan", olt_id=vlan.olt_id,
+                                    payload={"vlan_db_id": vlan.id},
+                                    created_by=user.id)
+    await log_activity(db, action="vlan.push_requested", entity_type="vlan",
+                       entity_id=str(vlan.id), success=True, user_id=user.id,
+                       olt_id=vlan.olt_id, job_id=job.id)
+    await db.commit()
+    return job.id
 
 
 async def _get_scoped(db: AsyncSession, vlan_db_id: int, user: User) -> Vlan:
@@ -148,6 +216,20 @@ async def set_ports(db: AsyncSession, vlan_db_id: int, ports: dict[str, str],
     if vlan.olt_id is None:
         raise ConflictError("VLAN global tidak punya port uplink; pilih VLAN milik OLT")
     ensure_writes_allowed()
+    # Validasi port terhadap daftar uplink OLT, normalisasi sama seperti
+    # set_port_config: salah ketik ditolak 422 di muka, bukan job gagal di
+    # perangkat. Daftar uplink kosong (belum pernah tersinkron) mempertahankan
+    # perilaku longgar yang ada.
+    from app.drivers.zte_c320 import normalize_uplink_name
+
+    olt = await db.get(Olt, vlan.olt_id)
+    known = {normalize_uplink_name(str(p)) for p in (olt.uplink_ports or [])} if olt else set()
+    if known:
+        ports = {normalize_uplink_name(name): mode for name, mode in ports.items()}
+        unknown = sorted(p for p in ports if p not in known)
+        if unknown:
+            raise ValidationAppError(
+                f"Port tidak dikenal di OLT ini: {', '.join(unknown)}")
     old = vlan.uplink_ports or {}
     removed = sorted(p for p in old if p not in ports)
     job = await job_service.enqueue(db, "set_vlan_ports", olt_id=vlan.olt_id,

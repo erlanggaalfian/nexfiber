@@ -102,10 +102,15 @@ async def stats(db: AsyncSession, user: User) -> list[GraphStat]:
         if scope is not None:
             stmt = stmt.where(model.onu_id.in_(select(Onu.id).where(Onu.olt_id.in_(scope))))
         rows, oldest, newest = (await db.execute(stmt)).one()
-        size = await db.scalar(
-            text("SELECT pg_total_relation_size(CAST(:table_name AS regclass))")
-            .bindparams(table_name=model.__tablename__)
-        )
+        # Ukuran tabel global hanya untuk Superadmin: untuk scope terbatas
+        # angka itu membocorkan volume tenant lain dan berpasangan
+        # menyesatkan dengan hitungan baris ter-scope di sampingnya.
+        size = None
+        if scope is None:
+            size = await db.scalar(
+                text("SELECT pg_total_relation_size(CAST(:table_name AS regclass))")
+                .bindparams(table_name=model.__tablename__)
+            )
         out.append(GraphStat(kind=kind, rows=rows or 0, oldest_at=oldest, newest_at=newest,
                              size_bytes=int(size) if size is not None else None))
     return out
@@ -251,14 +256,26 @@ async def delete_range(db: AsyncSession, body, user: User) -> GraphDeleteResult:
     start, end = _window(body.date_from, body.date_to)
     onu_ids = await _onu_ids(db, user, body.olt_id, getattr(body, "onu_serial", None),
                              include_deleted=True)
-    # Rincian per OLT diambil SEBELUM penghapusan (filter sama): setelah baris
-    # dihapus tidak ada lagi yang bisa dihitung. Total per jenis di bawah tetap
-    # dari hitungan batch yang benar-benar terhapus, bukan dari snapshot ini.
-    by_olt = await _by_olt(db, body.kinds, start, end, onu_ids)
+    # Rincian per OLT dihitung dari baris yang BENAR-BENAR terhapus
+    # (DELETE ... RETURNING per batch), bukan potret sebelum hapus:
+    # baris yang disisipkan sampler bersamaan dengan penghapusan
+    # berbatch membuat potret lama tidak menjumlah ke total.
     counts: dict[str, int] = {}
+    merged: dict[int, dict[str, int]] = {}
     for kind in dict.fromkeys(body.kinds):
         model = MODELS[kind]
-        counts[kind] = await _delete_batched(db, model, _range_filter(model, start, end, onu_ids))
+        counts[kind], per_olt = await _delete_batched_by_olt(
+            db, model, _range_filter(model, start, end, onu_ids))
+        for olt_id, n in per_olt.items():
+            merged.setdefault(olt_id, {})[kind] = n
+    names = {}
+    if merged:
+        names = {oid: name for oid, name in await db.execute(
+            select(Olt.id, Olt.name).where(Olt.id.in_(sorted(merged))))}
+    by_olt = [GraphDeleteByOlt(olt_id=oid, olt_name=names.get(oid),
+                               deleted=merged[oid],
+                               total=sum(merged[oid].values()))
+              for oid in sorted(merged)]
     # Rollup adalah turunan histori mentah: jendela yang baru dihapus
     # dihitung ulang dari sisa mentah supaya grafik tidak menampilkan
     # data yang sudah dihapus operator.
@@ -285,6 +302,31 @@ async def _delete_batched(db: AsyncSession, model, conds: list) -> int:
         await db.commit()
         if removed < BATCH:
             return total
+
+
+async def _delete_batched_by_olt(db: AsyncSession, model, conds: list) -> tuple[int, dict[int, int]]:
+    """Sama seperti _delete_batched, tetapi mengembalikan hitungan per OLT
+    dari baris yang benar-benar terhapus (RETURNING onu_id per batch),
+    sehingga jumlah per-OLT selalu sama dengan total."""
+    total = 0
+    per_olt: dict[int, int] = {}
+    while True:
+        ids = select(model.id).where(*conds).limit(BATCH).scalar_subquery()
+        result = await db.execute(
+            delete(model).where(model.id.in_(ids)).returning(model.onu_id))
+        removed_onu_ids = list(result.scalars().all())
+        removed = len(removed_onu_ids)
+        total += removed
+        if removed_onu_ids:
+            olt_of = {oid: olt for oid, olt in await db.execute(
+                select(Onu.id, Onu.olt_id).where(Onu.id.in_(set(removed_onu_ids))))}
+            for onu_id in removed_onu_ids:
+                olt_id = olt_of.get(onu_id)
+                if olt_id is not None:
+                    per_olt[olt_id] = per_olt.get(olt_id, 0) + 1
+        await db.commit()
+        if removed < BATCH:
+            return total, per_olt
 
 
 async def purge_expired(db: AsyncSession, now: datetime | None = None) -> dict[str, int]:

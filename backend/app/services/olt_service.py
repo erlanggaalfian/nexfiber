@@ -20,6 +20,13 @@ from app.core.exceptions import (
 )
 from app.core.rbac import MANAGERS, SUPERADMIN, owner_of, scope_olt_ids
 from app.core.security import encrypt_secret
+from app.core.signal import (
+    SIGNAL_CRITICAL_DEFAULT_DBM,
+    SIGNAL_WARN_DEFAULT_DBM,
+    olt_reject_below_dbm,
+    olt_signal_critical_dbm,
+    olt_signal_warn_dbm,
+)
 from app.drivers.errors import result_error
 from app.drivers.factory import build_driver
 from app.drivers.transport.snmp import SnmpTransport
@@ -367,7 +374,19 @@ async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User)
             del values["owner_id"]
         else:
             values["owner_id"] = await _owner_id(db, values["owner_id"], user)
+    # Nonaktifkan ditolak selagi job running, sama seperti delete_olt: job
+    # yang berjalan tidak bisa dibatalkan di tengah CLI dan hasilnya akan
+    # ditulis balik ke OLT yang baru dinonaktifkan.
+    if was_active and values.get("is_active") is False:
+        running = await job_repo.count_running_for_olt(db, olt_id)
+        if running:
+            raise ConflictError(
+                f"OLT sedang menjalankan {running} job; tunggu job selesai lalu nonaktifkan lagi")
     access = values.pop("access_user_ids", None)
+    # OltOut kini memasker cli_username (S6): form edit lama yang mengisi
+    # ulang nilai masker itu tidak boleh menimpanya menjadi username asli.
+    if values.get("cli_username") == "********":
+        del values["cli_username"]
     # Empty secret = field left blank in the form = keep the stored credential (PRD 3.4.8).
     values = {k: v for k, v in values.items() if not (k in SECRET_FIELDS and not v)}
     _apply(olt, values)
@@ -607,12 +626,13 @@ async def enqueue_olt_job(db: AsyncSession, olt_id: int, job_type: str, user: Us
     return job.id
 
 async def sync_status(db: AsyncSession, olt_id: int, user: User) -> OltSyncStatus:
-    """Progres rantai sinkron otomatis (baca-saja). Sekalian majukan rantai di sini supaya
-    progres tetap bergerak meski worker belum tick — tidak menyentuh perangkat.
+    """Progres rantai sinkron otomatis, murni baca: GET tidak menulis dan
+    tidak mengantre job. Pemajuan rantai hanya dari tick worker
+    (advance_active_chains tiap 5 detik), jadi peran baca pun tidak bisa
+    mengubah keadaan lewat endpoint ini.
     """
     olt = await get_olt(db, olt_id, user)
-    record = await olt_onboarding.advance_chain(db, olt_id)
-    await db.commit()
+    record = await olt_onboarding.load_chain(db, olt_id)
     return OltSyncStatus(**olt_onboarding.status_payload(olt, record))
 
 async def sync_all(db: AsyncSession, olt_id: int, user: User) -> OltSyncStatus:
@@ -793,8 +813,8 @@ async def get_detail(db: AsyncSession, olt_id: int, user: User) -> OltDetail:
 
 OLT_SETTINGS_DEFAULTS = {
     "connection_note": None,
-    "signal_warn_dbm": -30.0,
-    "signal_critical_dbm": -32.0,
+    "signal_warn_dbm": SIGNAL_WARN_DEFAULT_DBM,
+    "signal_critical_dbm": SIGNAL_CRITICAL_DEFAULT_DBM,
     "reject_below_dbm": None,
     "ntp_servers": [],
     "iptv_enabled": True,
@@ -828,9 +848,9 @@ def _settings_out(olt: Olt) -> OltSettingsOut:
         max_onu_per_port=olt.max_onu_per_port,
         software_version=olt.software_version, hardware_version=olt.firmware_version,
         connection_note=merged["connection_note"],
-        signal_warn_dbm=float(merged["signal_warn_dbm"]),
-        signal_critical_dbm=float(merged["signal_critical_dbm"]),
-        reject_below_dbm=merged["reject_below_dbm"],
+        signal_warn_dbm=olt_signal_warn_dbm(olt.settings),
+        signal_critical_dbm=olt_signal_critical_dbm(olt.settings),
+        reject_below_dbm=olt_reject_below_dbm(olt.settings),
         ntp_servers=list(merged["ntp_servers"] or []),
         iptv_enabled=bool(merged["iptv_enabled"]),
         max_igmp_channels=merged["max_igmp_channels"],
@@ -846,7 +866,17 @@ async def update_olt_settings(db: AsyncSession, olt_id: int, body: OltSettingsUp
                               user: User) -> OltSettingsOut:
     olt = await get_olt(db, olt_id, user)
     data = body.model_dump(exclude_unset=True)
+    # Nilai masker username (S6) berarti tidak berubah, bukan username baru.
+    if data.get("cli_username") == "********":
+        del data["cli_username"]
     changed: list[str] = []
+    # Potret field koneksi sebelum diubah: perubahan host/port/kredensial
+    # lewat tab Settings harus berperilaku sama seperti update_olt
+    # (batalkan pending lama, mulai rantai sinkron), bukan diam-diam
+    # membiarkan job lama berjalan ke perangkat baru.
+    conn_fields = ("host", "cli_protocol", "cli_port", "cli_username",
+                   "snmp_version", "snmp_port")
+    before_conn = {f: str(getattr(olt, f)) for f in conn_fields}
     for field in ("name", "host", "cli_protocol", "cli_port", "cli_username",
                   "snmp_version", "snmp_port", "max_onu_per_port"):
         if field in data and data[field] is not None:
@@ -856,6 +886,8 @@ async def update_olt_settings(db: AsyncSession, olt_id: int, body: OltSettingsUp
         if data.get(field):
             setattr(olt, column, encrypt_secret(data[field]))
             changed.append(field)
+    reconnected = any(str(getattr(olt, f)) != before_conn[f] for f in conn_fields) \
+        or any(data.get(f) for f in SECRET_FIELDS)
     settings = dict(olt.settings or {})
     for key in OLT_SETTINGS_DEFAULTS:
         if key in data and data[key] is not None:
@@ -875,6 +907,14 @@ async def update_olt_settings(db: AsyncSession, olt_id: int, body: OltSettingsUp
     await log_activity(db, action="olt.settings_update", entity_type="olt",
                        entity_id=str(olt_id), success=True, user_id=user.id,
                        olt_id=olt_id, after={"changed": sorted(set(changed))})
+    if reconnected and olt.is_active:
+        # Job pending lama dibangun untuk perangkat lama; batalkan supaya
+        # tidak berjalan ke host baru, lalu mulai rantai sinkron yang sama
+        # seperti jalur update_olt.
+        await job_repo.cancel_pending_for_olt(db, olt.id)
+        await olt_onboarding.cancel_chain(db, olt.id, reason="reconnect")
+        await olt_onboarding.start_chain(db, olt.id, trigger="reconnect",
+                                         created_by=user.id)
     await db.commit()
     return _settings_out(olt)
 

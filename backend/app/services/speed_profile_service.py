@@ -245,7 +245,14 @@ async def update_profile(db: AsyncSession, profile_id: int, body: SpeedProfileUp
     await log_activity(db, action="speed_profile.update", entity_type="speed_profile",
                        entity_id=str(profile.id), success=True, user_id=user.id,
                        olt_id=profile.olt_id, after=values)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        if is_unique_violation(exc):
+            raise ConflictError(
+                "Speed profile dengan nama itu sudah ada untuk OLT ini") from exc
+        raise
     return await list_one(db, profile_id, user)
 
 
@@ -277,6 +284,20 @@ async def get_or_create_from_device(db: AsyncSession, olt_id: int, device_name: 
         return existing
     if kbps is None:
         return None
+    # Indeks unik (olt_id, direction, lower(name)): profil perangkat yang
+    # nama tampilannya sama dengan baris yang sudah ada adalah profil yang
+    # sama menurut aturan duplikat aplikasi; pakai baris itu, jangan
+    # tabrak indeks di tengah sinkron.
+    display_name = clean_profile_name(strip_device_suffix(device_name, direction))[:100]
+    by_name = await db.scalar(
+        select(SpeedProfile).where(
+            SpeedProfile.olt_id == olt_id,
+            SpeedProfile.direction == direction,
+            func.lower(SpeedProfile.name) == display_name.lower(),
+        )
+    )
+    if by_name is not None:
+        return by_name
     profile = SpeedProfile(
         name=clean_profile_name(strip_device_suffix(device_name, direction))[:100],
         direction=direction,

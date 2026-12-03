@@ -7,6 +7,7 @@ from app.core.rbac import MANAGERS
 from app.models.user import User
 from app.schemas.master_data import ZoneCreate, ZoneOut, ZoneUpdate
 from app.services import master_data_service as svc
+from app.schemas.base import PathId
 
 router = APIRouter(prefix="/api/zones", tags=["zones"])
 manager = require_roles(MANAGERS)  # User hanya baca (PRD 3.7)
@@ -25,18 +26,18 @@ async def create_zone(body: ZoneCreate, db: AsyncSession = Depends(get_db),
 
 
 @router.get("/{zone_id}", response_model=ZoneOut)
-async def get_zone(zone_id: int, db: AsyncSession = Depends(get_db),
+async def get_zone(zone_id: PathId, db: AsyncSession = Depends(get_db),
                    user: User = Depends(get_current_user)):
     return await svc.get_zone(db, zone_id, user)
 
 
 @router.patch("/{zone_id}", response_model=ZoneOut)
-async def update_zone(zone_id: int, body: ZoneUpdate, db: AsyncSession = Depends(get_db),
+async def update_zone(zone_id: PathId, body: ZoneUpdate, db: AsyncSession = Depends(get_db),
                       user: User = Depends(manager)):
     return await svc.update_zone(db, zone_id, body, user)
 
 
 @router.delete("/{zone_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_zone(zone_id: int, db: AsyncSession = Depends(get_db),
+async def delete_zone(zone_id: PathId, db: AsyncSession = Depends(get_db),
                       user: User = Depends(manager)) -> None:
     await svc.delete_zone(db, zone_id, user)

@@ -28,10 +28,14 @@ from app.repositories.activity_log_repo import log_activity
 from app.schemas.network_masters import (
     IpPoolIn,
     IpPoolOut,
+    IpPoolPatch,
     RemoteAclIn,
     RemoteAclOut,
+    RemoteAclPatch,
     VoipProfileIn,
     VoipProfileOut,
+    VoipProfilePatch,
+    check_gateway_in_cidr,
 )
 
 
@@ -102,21 +106,42 @@ async def _used_ips(db: AsyncSession, pool: IpPool, user: User) -> set[ipaddress
     return _used_from_rows(pool, await _onu_ip_rows(db, pool.kind, user))
 
 
+def _next_free_ip(network: ipaddress.IPv4Network,
+                  used: set[ipaddress.IPv4Address],
+                  gateway: ipaddress.IPv4Address | None) -> str | None:
+    """Alamat host bebas pertama tanpa memuat semua host: celah pertama
+    dari himpunan terpakai terurut. Pool besar (di atas /16) sebelumnya
+    selalu menjawab None karena daftar host dikosongkan."""
+    start = int(network.network_address)
+    end = int(network.broadcast_address)
+    if network.prefixlen < 31:
+        start += 1
+        end -= 1
+    blockers = sorted(int(ip) for ip in used)
+    if gateway is not None and start <= int(gateway) <= end:
+        blockers.append(int(gateway))
+        blockers.sort()
+    candidate = start
+    for blocker in blockers:
+        if blocker < candidate:
+            continue
+        if blocker > candidate:
+            break
+        candidate += 1
+    return str(ipaddress.IPv4Address(candidate)) if candidate <= end else None
+
+
 def _pool_out(pool: IpPool, used: set[ipaddress.IPv4Address]) -> IpPoolOut:
     network = ipaddress.ip_network(str(pool.cidr), strict=False)
-    hosts = list(network.hosts()) if network.num_addresses <= 65536 else []
     total = max(network.num_addresses - 2, 0) if network.prefixlen < 31 else network.num_addresses
-    next_free = None
     gateway = None
     if pool.gateway:
         try:
             gateway = ipaddress.ip_address(pool.gateway)
         except ValueError:
             gateway = None
-    for host in hosts:
-        if host not in used and host != gateway:
-            next_free = str(host)
-            break
+    next_free = _next_free_ip(network, used,
+                              gateway if isinstance(gateway, ipaddress.IPv4Address) else None)
     return IpPoolOut(
         id=pool.id, name=pool.name, cidr=str(pool.cidr), kind=pool.kind,
         olt_id=pool.olt_id, gateway=pool.gateway, note=pool.note,
@@ -153,13 +178,21 @@ async def create_ip_pool(db: AsyncSession, body: IpPoolIn, user: User) -> IpPool
     return _pool_out(pool, await _used_ips(db, pool, user))
 
 
-async def update_ip_pool(db: AsyncSession, pool_id: int, body: IpPoolIn, user: User) -> IpPoolOut:
+async def update_ip_pool(db: AsyncSession, pool_id: int, body: IpPoolPatch, user: User) -> IpPoolOut:
     pool = await db.get(IpPool, pool_id)
     if pool is None:
         raise NotFoundError("Pool IP tidak ditemukan")
     await _check_olt_scope(db, pool.olt_id, user)
-    await _check_olt_scope(db, body.olt_id, user)
-    for key, value in body.model_dump().items():
+    values = body.model_dump(exclude_unset=True)
+    if "olt_id" in values:
+        await _check_olt_scope(db, values["olt_id"], user)
+    # Keadaan akhir (lama + patch) harus tetap sah: gateway di dalam CIDR.
+    try:
+        check_gateway_in_cidr(values.get("cidr", str(pool.cidr)),
+                              values.get("gateway", pool.gateway))
+    except ValueError as exc:
+        raise ValidationAppError(str(exc)) from exc
+    for key, value in values.items():
         setattr(pool, key, value)
     try:
         await db.flush()
@@ -215,13 +248,15 @@ async def create_acl(db: AsyncSession, body: RemoteAclIn, user: User) -> RemoteA
                         olt_id=row.olt_id, note=row.note)
 
 
-async def update_acl(db: AsyncSession, acl_id: int, body: RemoteAclIn, user: User) -> RemoteAclOut:
+async def update_acl(db: AsyncSession, acl_id: int, body: RemoteAclPatch, user: User) -> RemoteAclOut:
     row = await db.get(RemoteAcl, acl_id)
     if row is None:
         raise NotFoundError("ACL tidak ditemukan")
     await _check_olt_scope(db, row.olt_id, user)
-    await _check_olt_scope(db, body.olt_id, user)
-    for key, value in body.model_dump().items():
+    values = body.model_dump(exclude_unset=True)
+    if "olt_id" in values:
+        await _check_olt_scope(db, values["olt_id"], user)
+    for key, value in values.items():
         setattr(row, key, value)
     try:
         await db.flush()
@@ -260,10 +295,27 @@ async def list_voip_profiles(db: AsyncSession, user: User, olt_id: int | None = 
                            is_default=r.is_default, note=r.note) for r in rows]
 
 
+async def _clear_other_voip_defaults(db: AsyncSession, olt_id: int | None,
+                                     keep_id: int | None) -> None:
+    """Satu is_default per scope (per OLT, atau global): matikan default
+    lain dalam transaksi yang sama. Indeks parsial unik di DB menjadi
+    penjaga balapan."""
+    from sqlalchemy import update
+
+    stmt = update(VoipProfile).where(VoipProfile.is_default.is_(True))
+    stmt = stmt.where(VoipProfile.olt_id.is_(None)) if olt_id is None \
+        else stmt.where(VoipProfile.olt_id == olt_id)
+    if keep_id is not None:
+        stmt = stmt.where(VoipProfile.id != keep_id)
+    await db.execute(stmt.values(is_default=False))
+
+
 async def create_voip_profile(db: AsyncSession, body: VoipProfileIn, user: User) -> VoipProfileOut:
     await _check_olt_scope(db, body.olt_id, user)
     if not body.codecs:
         raise ValidationAppError("Pilih minimal satu codec")
+    if body.is_default:
+        await _clear_other_voip_defaults(db, body.olt_id, None)
     row = VoipProfile(**body.model_dump())
     db.add(row)
     try:
@@ -282,16 +334,22 @@ async def create_voip_profile(db: AsyncSession, body: VoipProfileIn, user: User)
                           olt_id=row.olt_id, is_default=row.is_default, note=row.note)
 
 
-async def update_voip_profile(db: AsyncSession, profile_id: int, body: VoipProfileIn,
+async def update_voip_profile(db: AsyncSession, profile_id: int, body: VoipProfilePatch,
                               user: User) -> VoipProfileOut:
     row = await db.get(VoipProfile, profile_id)
     if row is None:
         raise NotFoundError("Profil VoIP tidak ditemukan")
     await _check_olt_scope(db, row.olt_id, user)
-    await _check_olt_scope(db, body.olt_id, user)
-    if not body.codecs:
+    values = body.model_dump(exclude_unset=True)
+    if "olt_id" in values:
+        await _check_olt_scope(db, values["olt_id"], user)
+    if "codecs" in values and not values["codecs"]:
         raise ValidationAppError("Pilih minimal satu codec")
-    for key, value in body.model_dump().items():
+    final_default = values.get("is_default", row.is_default)
+    final_olt = values.get("olt_id", row.olt_id)
+    if final_default:
+        await _clear_other_voip_defaults(db, final_olt, row.id)
+    for key, value in values.items():
         setattr(row, key, value)
     try:
         await db.flush()

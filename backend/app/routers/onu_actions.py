@@ -25,9 +25,10 @@ from app.core.db import get_db
 from app.core.deps import get_current_user
 from app.core.exceptions import NotSupportedError
 from app.models.user import User
-from app.schemas.base import RequestModel
+from app.schemas.base import BIGINT_MAX, RequestModel
 from app.schemas.onu import OnuDetail
 from app.services import onu_action_service
+from app.schemas.base import IdInt, PathId
 
 router = APIRouter(prefix="/api/onus", tags=["onu-actions"])
 
@@ -40,9 +41,9 @@ class LocationBody(RequestModel):
     dan field itu sebelumnya diterima lalu dibuang diam-diam oleh service.
     """
 
-    zone_id: int | None = None
-    splitter_id: int | None = None
-    splitter_port: int | None = Field(None, ge=1)
+    zone_id: IdInt | None = None
+    splitter_id: IdInt | None = None
+    splitter_port: int | None = Field(None, ge=1, le=BIGINT_MAX)
     customer_name: str | None = Field(None, max_length=255)
     address: str | None = Field(None, max_length=500)
     contact: str | None = Field(None, max_length=100)
@@ -55,23 +56,23 @@ class ActionResult(BaseModel):
     executed: bool
     detail: str
     commands: list[str] = []
-    job_id: int | None = None
+    job_id: IdInt | None = None
 
 
 @router.get("/{onu_id}/actions")
-async def list_actions(onu_id: int, db: AsyncSession = Depends(get_db),
+async def list_actions(onu_id: PathId, db: AsyncSession = Depends(get_db),
                        user: User = Depends(get_current_user)) -> dict:
     return await onu_action_service.list_actions(db, onu_id, user)
 
 
 @router.get("/{onu_id}/config-options")
-async def config_options(onu_id: int, db: AsyncSession = Depends(get_db),
+async def config_options(onu_id: PathId, db: AsyncSession = Depends(get_db),
                          user: User = Depends(get_current_user)) -> dict:
     return await onu_action_service.config_options(db, onu_id, user)
 
 
 @router.post("/{onu_id}/refresh-ip")
-async def refresh_ip(onu_id: int, db: AsyncSession = Depends(get_db),
+async def refresh_ip(onu_id: PathId, db: AsyncSession = Depends(get_db),
                      user: User = Depends(get_current_user)) -> dict:
     """IP ONU terbaca perangkat untuk tautan Detail ONU; read-only, tanpa `confirm`.
 
@@ -85,7 +86,7 @@ async def refresh_ip(onu_id: int, db: AsyncSession = Depends(get_db),
 
 
 @router.put("/{onu_id}/location", response_model=OnuDetail)
-async def update_location(onu_id: int, body: LocationBody,
+async def update_location(onu_id: PathId, body: LocationBody,
                           db: AsyncSession = Depends(get_db),
                           user: User = Depends(get_current_user)) -> OnuDetail:
     return await onu_action_service.update_location(
@@ -101,7 +102,7 @@ ActionKind = Literal[
 
 
 @router.post("/{onu_id}/actions/{kind}", response_model=ActionResult)
-async def run_action(onu_id: int, kind: ActionKind, body: dict, response: Response,
+async def run_action(onu_id: PathId, kind: ActionKind, body: dict, response: Response,
                      db: AsyncSession = Depends(get_db),
                      user: User = Depends(get_current_user)) -> ActionResult:
     """Body bebas per kind (divalidasi di service/pembangun perintah).

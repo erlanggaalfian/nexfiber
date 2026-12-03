@@ -23,12 +23,13 @@ from app.core.deps import get_current_user
 from app.models.user import User
 from app.schemas.onu import OnuDetail
 from app.services import onu_service
+from app.schemas.base import PathId
 
 router = APIRouter(prefix="/api/onus", tags=["onus"])
 
 
 @router.get("/by-id/{onu_id}", response_model=OnuDetail)
-async def get_onu_by_id(onu_id: int, db: AsyncSession = Depends(get_db),
+async def get_onu_by_id(onu_id: PathId, db: AsyncSession = Depends(get_db),
                         user: User = Depends(get_current_user)) -> OnuDetail:
     """Detail dibaca berkunci id (dalam scope OLT), bukan diterjemahkan ke
     serial dulu: serial hanya unik per OLT, dan menerjemahkan id ke serial

@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.base import RequestModel
+from app.schemas.base import IdInt, RequestModel
 
 GraphKind = Literal["traffic", "signal"]
 
@@ -31,7 +31,7 @@ class GraphDeleteRequest(RequestModel):
     # Tanggal dibaca zona WIB, inklusif seluruh hari (lihat graph_data_service).
     date_from: date
     date_to: date
-    olt_id: int | None = None
+    olt_id: IdInt | None = None
     # Cakupan per ONU (prototipe 2026-12-02): serial ONU; bila diisi, hapus
     # hanya histori ONU itu (tetap dibatasi scope OLT pengguna).
     onu_serial: str | None = None

@@ -34,6 +34,7 @@ from app.repositories.activity_log_repo import log_activity
 from app.schemas.master_data import (
     OnuPresetCreate,
     OnuPresetOut,
+    OnuPresetPatch,
     OnuTypeCreate,
     OnuTypeOut,
     OnuTypeUpdate,
@@ -336,11 +337,39 @@ async def _check_refs(db: AsyncSession, values: dict, user: User, splitter_id: i
             raise NotFoundError("OLT pemilik PON port tidak ditemukan atau di luar scope")
 
 
+def _normalized_splitter_name(name: str) -> str:
+    """Normalisasi sama seperti indeks uq_splitter_olt_code_name: huruf
+    kecil, rangkaian -/_/spasi menjadi satu spasi."""
+    return re.sub(r"[-_\s]+", " ", name.lower()).strip()
+
+
+async def _check_splitter_name_unique(db: AsyncSession, zone_id: int | None,
+                                      name: str, skip_id: int | None) -> None:
+    """Splitter manual: (zone, nama ternormalisasi) tidak boleh ganda.
+
+    Indeks unik lama hanya menutup baris ber-code; tanpa cek ini dua
+    splitter manual bernama sama di zone yang sama bisa dibuat dan
+    pencocokan sinkron dari nama bisa memilih baris yang salah.
+    """
+    if zone_id is None or not name:
+        return
+    stmt = select(Splitter).where(Splitter.zone_id == zone_id)
+    if skip_id is not None:
+        stmt = stmt.where(Splitter.id != skip_id)
+    target = _normalized_splitter_name(name)
+    for other in (await db.execute(stmt)).scalars().all():
+        if _normalized_splitter_name(other.name) == target:
+            raise ConflictError(
+                f"Splitter '{name}' sudah ada di zone ini")
+
+
 async def create_splitter(db: AsyncSession, body: SplitterCreate, user: User) -> SplitterDetail:
     values = body.model_dump()
     if values.get("name"):
         values["name"] = _clean_name(values["name"]) or values["name"]
     await _check_refs(db, values, user, None)
+    await _check_splitter_name_unique(db, values.get("zone_id"),
+                                      values.get("name") or "", None)
     splitter = Splitter(**values, capacity=RATIO_CAPACITY[body.ratio])
     await _save(db, splitter, action="splitter.create", entity="splitter", user=user,
                 after=body.model_dump(mode="json"))
@@ -361,6 +390,10 @@ async def update_splitter(db: AsyncSession, splitter_id: int, body: SplitterUpda
     if "zone_id" in values and values["zone_id"] is None:
         raise ValidationAppError("Zone splitter tidak boleh dikosongkan")
     await _check_refs(db, values, user, splitter_id, current=splitter)
+    if "name" in values or "zone_id" in values:
+        await _check_splitter_name_unique(
+            db, values.get("zone_id", splitter.zone_id),
+            values.get("name", splitter.name), splitter_id)
     if values.get("ratio"):
         values["capacity"] = RATIO_CAPACITY[values["ratio"]]
         # Kapasitas adalah batas keras di sini: menurunkan ratio di bawah jumlah
@@ -370,6 +403,14 @@ async def update_splitter(db: AsyncSession, splitter_id: int, body: SplitterUpda
             raise ConflictError(
                 f"Ratio {values['ratio']} (kapasitas {values['capacity']}) lebih kecil "
                 f"dari {onu_count} ONU yang menempel di splitter ini")
+        # Jumlah saja tidak cukup: satu ONU di port 16 pada splitter yang
+        # diturunkan ke kapasitas 8 menyisakan port di atas kapasitas.
+        max_port = await db.scalar(select(func.max(Onu.splitter_port)).where(
+            Onu.splitter_id == splitter_id, Onu.deleted_at.is_(None)))
+        if max_port is not None and max_port > values["capacity"]:
+            raise ConflictError(
+                f"Ratio {values['ratio']} (kapasitas {values['capacity']}) lebih kecil "
+                f"dari port splitter {max_port} yang sedang dipakai ONU")
     _apply(splitter, values)
     await _save(db, splitter, action="splitter.update", entity="splitter", user=user,
                 after=body.model_dump(exclude_unset=True, mode="json"))
@@ -706,29 +747,42 @@ async def create_preset(db: AsyncSession, body: OnuPresetCreate, user: User) -> 
     return _preset_out(preset)
 
 
-async def update_preset(db: AsyncSession, preset_id: int, body: OnuPresetCreate,
+async def update_preset(db: AsyncSession, preset_id: int, body: OnuPresetPatch,
                         user: User) -> OnuPresetOut:
-    """Edit preset penuh (tidak ada skema parsial di repo — router memakai
-    OnuPresetCreate yang sama dengan create, jadi UI edit mengirim semua field).
+    """PATCH parsial preset: hanya field terkirim yang berubah. Validasi
+    nama dan referensi berjalan terhadap keadaan akhir (lama + patch),
+    dibangun sebagai OnuPresetCreate supaya aturan create dipakai ulang.
     Scope sama dengan delete: Superadmin bebas, Admin hanya preset miliknya.
     """
     preset = await db.get(OnuPreset, preset_id)
     owner = owner_of(user)
     if preset is None or (owner is not None and preset.owner_id != owner):
         raise NotFoundError(f"Preset {preset_id} tidak ditemukan")
-    name = _clean_name(body.name) or body.name
+    values = body.model_dump(exclude_unset=True)
+    merged = OnuPresetCreate(
+        name=values.get("name", preset.name),
+        onu_type_id=values.get("onu_type_id", preset.onu_type_id),
+        vlan=values.get("vlan", preset.vlan),
+        download_profile=values.get("download_profile", preset.download_profile),
+        upload_profile=values.get("upload_profile", preset.upload_profile),
+        onu_mode=values.get("onu_mode", preset.onu_mode),
+        wan_mode=values.get("wan_mode", preset.wan_mode),
+        zone_id=values.get("zone_id", preset.zone_id),
+        splitter_id=values.get("splitter_id", preset.splitter_id),
+    )
+    name = _clean_name(merged.name) or merged.name
     taken = await db.scalar(
         select(OnuPreset.id).where(OnuPreset.owner_id == preset.owner_id,
                                    func.lower(OnuPreset.name) == name.lower(),
                                    OnuPreset.id != preset_id))
     if taken is not None:
         raise ConflictError(f"Preset '{name}' sudah ada")
-    await _validate_preset_refs(db, body, user)
-    for field, value in body.model_dump().items():
+    await _validate_preset_refs(db, merged, user)
+    for field, value in values.items():
         setattr(preset, field, value)
     preset.name = name
     await _save(db, preset, action="onu_preset.update", entity="onu_preset", user=user,
-                after=body.model_dump(mode="json"))
+                after=body.model_dump(exclude_unset=True, mode="json"))
     return _preset_out(preset, await repo.count_onus(db, Onu.preset_id == preset.id))
 
 

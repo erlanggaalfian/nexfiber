@@ -87,7 +87,7 @@ class VlanUpdate(PatchModel):
 class VlanPorts(RequestModel):
     """{nama_port_uplink: "tagged"|"untagged"}; port yang hilang dari map = tidak disentuh."""
 
-    ports: dict[str, Literal["tagged", "untagged"]]
+    ports: dict[str, Literal["tagged", "untagged"]] = Field(max_length=64)
 
     @field_validator("ports", mode="after")
     @classmethod

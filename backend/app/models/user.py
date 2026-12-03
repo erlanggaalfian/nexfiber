@@ -13,9 +13,11 @@ class User(TimestampMixin, Base):
     __tablename__ = "users"
     __table_args__ = (
         CheckConstraint("(role = 'user') = (admin_id IS NOT NULL)", name="ck_users_admin_id"),
-        # Partial unique: username user ter-soft-delete bisa dipakai lagi.
+        # Partial unique case-insensitive: username user ter-soft-delete
+        # bisa dipakai lagi, dan "Budi" tidak bisa hidup berdampingan
+        # dengan "budi".
         Index(
-            "uq_users_username_active", "username", unique=True,
+            "uq_users_username_active", text("lower(username)"), unique=True,
             postgresql_where=text("deleted_at IS NULL"),
         ),
         # Email dipertahankan (bukan dihapus): kolom ini memang tidak ditulis
