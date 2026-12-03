@@ -20,8 +20,10 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
   const showReason = o.status !== "online" && o.last_down_reason && o.last_down_reason !== o.status;
   return (
     <MobileCard className={statusAccent(o.status)}>
-      <Link to={`/onu/${o.id}`} className="line-clamp-2 block text-[15px] font-semibold leading-snug text-fiber hover:underline">
-        {o.customer_name ?? o.name ?? "—"}
+      {/* Nama adalah jalan utama ke Detail ONU: target sentuh 44px,
+          bukan baris teks 21px (probe tangkapan 0200). */}
+      <Link to={`/onu/${o.id}`} className="flex min-h-11 items-center text-[15px] font-semibold leading-snug text-fiber hover:underline">
+        <span className="line-clamp-2">{o.customer_name ?? o.name ?? "—"}</span>
       </Link>
       <div className="mt-2 flex items-center gap-2">
         <StatusBadge status={o.status} reason={o.last_down_reason} withLabel={false} />

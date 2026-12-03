@@ -46,9 +46,11 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
           { label: "Status", className: "w-[24%] text-center" }, { label: "Rx", className: "w-[18%] text-right" }]}
         card={(o) => (
           <MobileCard key={o.id}>
+            {/* Nama adalah jalan utama ke Detail ONU: target sentuh
+                44px, bukan baris teks 20px (probe tangkapan 0200). */}
             <Link to={`/onu/${o.id}`} title={o.customer_name ?? o.name ?? undefined}
-                  className="line-clamp-2 block font-medium text-brand hover:underline">
-              {o.customer_name ?? o.name ?? "—"}
+                  className="flex min-h-11 items-center font-medium text-brand hover:underline">
+              <span className="line-clamp-2">{o.customer_name ?? o.name ?? "—"}</span>
             </Link>
             <p className="mt-1 truncate font-mono-num text-xs text-muted" title={o.serial_number}>{o.serial_number}</p>
             {/* flex-wrap: pill status panjang (Dying Gasp) dan PON
