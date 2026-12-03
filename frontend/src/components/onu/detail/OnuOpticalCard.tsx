@@ -6,7 +6,8 @@
  *  grafik hanya menggambar sampel yang benar-benar tersimpan di DB.
  */
 import type { UseQueryResult } from "@tanstack/react-query";
-import { ChartSkeleton, ErrorState, RX_BUCKETS, dropLabel, dropWhen, fmt1, fmtDateTime, nf } from "../../data";
+import { useRef, useState } from "react";
+import { ChartSkeleton, ErrorState, RX_BUCKETS, dropLabel, dropWhen, fmt1, fmtDateTime, nf, statusLabel } from "../../data";
 import type { SignalPoint, TrafficHistoryPoint } from "../../../lib/api";
 import { SectionHeader } from "../../ui/SectionHeader";
 import { SegmentedControl } from "../../ui/SegmentedControl";
@@ -32,6 +33,62 @@ const validRx = (v: number | null): v is number => v !== null && v < 0;
  *  menyambungnya mengarang Rx stabil selama masa buta. */
 const SIGNAL_GAP_MS = 45 * 60 * 1000;
 
+/** Popup hover grafik (permintaan pemilik 2026-12-03, seperti dummy):
+ *  pointer di atas area grafik memilih sampel terdekat pada sumbu waktu
+ *  nyata, garis penuntun + titik seri digambar di SVG, dan popup HTML
+ *  menampilkan waktu serta nilai tiap seri pada sampel itu. Nilai yang
+ *  tidak terbaca pada sampel terpilih tampil "—", tidak diinterpolasi. */
+function useHoverIdx() {
+  const [idx, setIdx] = useState<number | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  return { idx, setIdx, ref };
+}
+
+function nearestIdx(times: number[], tStart: number, tEnd: number, frac: number): number | null {
+  if (tEnd === tStart) return null;
+  const target = tStart + Math.min(1, Math.max(0, frac)) * (tEnd - tStart);
+  let best: number | null = null;
+  let bestD = Infinity;
+  times.forEach((t, i) => {
+    if (!Number.isFinite(t)) return;
+    const d = Math.abs(t - target);
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  return best;
+}
+
+function stepIdx(times: number[], cur: number | null, dir: 1 | -1): number | null {
+  const valid = times.map((t, i) => (Number.isFinite(t) ? i : -1)).filter((i) => i >= 0);
+  if (valid.length === 0) return null;
+  if (cur === null) return dir === 1 ? valid[0] : valid[valid.length - 1];
+  const pos = valid.indexOf(cur);
+  const next = pos === -1 ? 0 : Math.min(valid.length - 1, Math.max(0, pos + dir));
+  return valid[next];
+}
+
+function ChartPopup({ xPct, title, rows }: {
+  xPct: number;
+  title: string;
+  rows: { dot: string; label: string; value: string }[];
+}) {
+  const flip = xPct > 55;
+  return (
+    <div
+      className="pointer-events-none absolute top-1 z-10 rounded-lg border border-subtle bg-surface px-2.5 py-2 shadow-lg"
+      style={{ left: `${xPct}%`, transform: flip ? "translateX(calc(-100% - 10px))" : "translateX(10px)" }}
+    >
+      <p className="font-mono-num text-[11px] font-semibold whitespace-nowrap text-ink">{title}</p>
+      {rows.map((r) => (
+        <p key={r.label} className="mt-0.5 flex items-center gap-1.5 text-[11px] whitespace-nowrap text-muted">
+          <span aria-hidden className={`inline-block size-2 shrink-0 rounded-full ${r.dot}`} />
+          {r.label}
+          <span className="font-mono-num font-medium text-ink">{r.value}</span>
+        </p>
+      ))}
+    </div>
+  );
+}
+
 /** Ringkasan histori satu garis Rx (ONU atau OLT): terendah / rata-rata / tertinggi
  *  + jumlah bacaan tidak online. Dipanggil sekali per garis, field jadi parameter. */
 function rxStats(points: SignalPoint[], field: "rx_power_dbm" | "olt_rx_power_dbm") {
@@ -49,8 +106,9 @@ function rxStats(points: SignalPoint[], field: "rx_power_dbm" | "olt_rx_power_db
 
 /** Grafik Rx: sparkline SVG dari histori, ambang sebagai garis putus.
  *  ponytail: tanpa library chart — satu polyline sudah menjawab "trennya turun atau tidak".
- *  skipped: tooltip per titik & zoom, tambah kalau operator memang memintanya. */
+ *  Popup hover per titik ditambah atas permintaan pemilik 2026-12-03. */
 function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | null }) {
+  const hover = useHoverIdx();
   const SERIES = [
     { field: "rx_power_dbm", label: "ONU Rx", line: "text-fiber", dot: "fill-fiber" },
     { field: "olt_rx_power_dbm", label: "OLT Rx", line: "text-ink", dot: "fill-ink" },
@@ -96,6 +154,15 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
   const lastRxValue = lastRxPoint
     ? (validRx(lastRxPoint.rx_power_dbm) ? lastRxPoint.rx_power_dbm : lastRxPoint.olt_rx_power_dbm)
     : null;
+  const onHoverMove = (clientX: number) => {
+    const el = hover.ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const i = nearestIdx(times, tStart, tEnd, (clientX - r.left) / r.width);
+    if (i !== null) hover.setIdx(i);
+  };
+  const hoverPoint = hover.idx !== null ? points[hover.idx] : null;
+  const hi = hover.idx;
   return (
     <>
     <div className="my-2 flex gap-2.5">
@@ -105,6 +172,18 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
         {axisTickLabels(ticks).map((label, i) => <span key={i}>{label}</span>)}
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
+        <div ref={hover.ref} className="relative touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-fiber/50 rounded-md"
+             tabIndex={0}
+             onPointerMove={(e) => onHoverMove(e.clientX)}
+             onPointerDown={(e) => onHoverMove(e.clientX)}
+             onPointerLeave={() => hover.setIdx(null)}
+             onBlur={() => hover.setIdx(null)}
+             onFocus={() => hover.setIdx((cur) => cur ?? stepIdx(times, null, -1))}
+             onKeyDown={(e) => {
+               if (e.key === "ArrowRight") { e.preventDefault(); hover.setIdx((cur) => stepIdx(times, cur, 1)); }
+               else if (e.key === "ArrowLeft") { e.preventDefault(); hover.setIdx((cur) => stepIdx(times, cur, -1)); }
+               else if (e.key === "Escape") hover.setIdx(null);
+             }}>
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-36 w-full" role="img"
              aria-label={`Grafik Rx ONU dan OLT, ${nf.format(all.length)} titik, terendah ${comma(dataMin, 1)} dBm`}>
           {ticks.map((t, i) => (
@@ -160,7 +239,31 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
               </g>
             );
           })}
+          {hi !== null && hoverPoint && (
+            <g aria-hidden>
+              <line x1={x(hi)} x2={x(hi)} y1="0" y2="100" stroke="currentColor"
+                    strokeWidth="0.4" className="text-line-strong" vectorEffect="non-scaling-stroke" />
+              {SERIES.map((s) => validRx(hoverPoint[s.field]) && (
+                <circle key={s.label} cx={x(hi)} cy={y(hoverPoint[s.field] as number)} r="1.8"
+                        className={`${s.dot} stroke-surface`} strokeWidth="0.8" vectorEffect="non-scaling-stroke" />
+              ))}
+            </g>
+          )}
         </svg>
+        {hi !== null && hoverPoint && (
+          <ChartPopup
+            xPct={x(hi)}
+            title={fmtDateTime(hoverPoint.sampled_at)}
+            rows={[
+              { dot: "bg-fiber", label: "ONU Rx", value: validRx(hoverPoint.rx_power_dbm) ? `${comma(hoverPoint.rx_power_dbm, 1)} dBm` : "—" },
+              { dot: "bg-ink", label: "OLT Rx", value: validRx(hoverPoint.olt_rx_power_dbm) ? `${comma(hoverPoint.olt_rx_power_dbm, 1)} dBm` : "—" },
+              ...(hoverPoint.status !== "online"
+                ? [{ dot: "bg-down", label: "Status", value: statusLabel(hoverPoint.status) }]
+                : []),
+            ]}
+          />
+        )}
+        </div>
         <p className="mt-1.5 px-1 font-mono-num text-[11px] text-faint">dBm</p>
         <TimeAxis tStart={tStart} tEnd={tEnd} />
       </div>
@@ -268,7 +371,7 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
  *
  *  ponytail: satu SVG polyline seperti RxChart/LiveChart, bukan library chart —
  *  pertanyaan operator ("kapan jenuh / kapan sepi") sudah terjawab garis.
- *  skipped: tooltip per titik, zoom; tambah kalau operator memintanya. */
+ *  Popup hover per titik ditambah atas permintaan pemilik 2026-12-03. */
 /* Ambang celah mengikuti keranjang agregasi server per rentang (24 jam
  * mentah 5 menit, 7 hari 30 menit, 30 hari 2 jam): ambang tetap 15 menit
  * memutus garis rentang panjang di setiap titik. */
@@ -281,6 +384,7 @@ const HISTORY_GAP_MS: Record<RangeKey, number> = {
 function TrafficHistoryChart({ points, drop, range }: {
   points: TrafficHistoryPoint[]; drop?: DropInfo | null; range: RangeKey;
 }) {
+  const hover = useHoverIdx();
   const rated = points.filter((p) => p.in_bps !== null || p.out_bps !== null);
   if (rated.length < 2) {
     return (
@@ -338,6 +442,14 @@ function TrafficHistoryChart({ points, drop, range }: {
   };
   // Sampel terakhir yang lajunya diketahui di minimal satu arah.
   const lastTraffic = [...points].reverse().find((p) => p.in_bps !== null || p.out_bps !== null);
+  const onHoverMove = (clientX: number) => {
+    const el = hover.ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const i = nearestIdx(times, tStart, tEnd, (clientX - r.left) / r.width);
+    if (i !== null) hover.setIdx(i);
+  };
+  const hoverPoint = hover.idx !== null ? points[hover.idx] : null;
   return (
     <>
     <div className="my-2 flex gap-2.5">
@@ -347,6 +459,18 @@ function TrafficHistoryChart({ points, drop, range }: {
         {axisTickLabels([...ticks].reverse()).map((label, i) => <span key={i}>{label}</span>)}
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
+        <div ref={hover.ref} className="relative touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-fiber/50 rounded-md"
+             tabIndex={0}
+             onPointerMove={(e) => onHoverMove(e.clientX)}
+             onPointerDown={(e) => onHoverMove(e.clientX)}
+             onPointerLeave={() => hover.setIdx(null)}
+             onBlur={() => hover.setIdx(null)}
+             onFocus={() => hover.setIdx((cur) => cur ?? stepIdx(times, null, -1))}
+             onKeyDown={(e) => {
+               if (e.key === "ArrowRight") { e.preventDefault(); hover.setIdx((cur) => stepIdx(times, cur, 1)); }
+               else if (e.key === "ArrowLeft") { e.preventDefault(); hover.setIdx((cur) => stepIdx(times, cur, -1)); }
+               else if (e.key === "Escape") hover.setIdx(null);
+             }}>
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-36 w-full" role="img"
              aria-label={`Grafik riwayat trafik, ${nf.format(rated.length)} sampel, puncak ${comma(peak, 2)} Mbps`}>
           {ticks.map((t) => (
@@ -374,7 +498,32 @@ function TrafficHistoryChart({ points, drop, range }: {
             <circle key={`down-dot-${i}`} cx={pt.split(",")[0]} cy={pt.split(",")[1]} r="1.2"
                     className="fill-fiber" vectorEffect="non-scaling-stroke" />
           ))}
+          {hover.idx !== null && hoverPoint && (
+            <g aria-hidden>
+              <line x1={x(hover.idx)} x2={x(hover.idx)} y1="0" y2="100" stroke="currentColor"
+                    strokeWidth="0.4" className="text-line-strong" vectorEffect="non-scaling-stroke" />
+              {hoverPoint.in_bps !== null && (
+                <circle cx={x(hover.idx)} cy={y(hoverPoint.in_bps / 1e6)} r="1.8"
+                        className="fill-fiber stroke-surface" strokeWidth="0.8" vectorEffect="non-scaling-stroke" />
+              )}
+              {hoverPoint.out_bps !== null && (
+                <circle cx={x(hover.idx)} cy={y(hoverPoint.out_bps / 1e6)} r="1.8"
+                        className="fill-ink stroke-surface" strokeWidth="0.8" vectorEffect="non-scaling-stroke" />
+              )}
+            </g>
+          )}
         </svg>
+        {hover.idx !== null && hoverPoint && (
+          <ChartPopup
+            xPct={x(hover.idx)}
+            title={fmtDateTime(hoverPoint.sampled_at)}
+            rows={[
+              { dot: "bg-fiber", label: "Download", value: hoverPoint.in_bps !== null ? mbpsId(hoverPoint.in_bps / 1e6) : "—" },
+              { dot: "bg-ink", label: "Upload", value: hoverPoint.out_bps !== null ? mbpsId(hoverPoint.out_bps / 1e6) : "—" },
+            ]}
+          />
+        )}
+        </div>
         <p className="mt-1.5 px-1 font-mono-num text-[11px] text-faint">Mbps</p>
         <TimeAxis tStart={tStart} tEnd={tEnd} />
       </div>
