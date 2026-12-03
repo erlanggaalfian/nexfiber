@@ -179,6 +179,7 @@ async def test_load_only_log_dan_olt_tidak_menarik_kolom_berat():
     try:
         async with SessionLocal() as db:
             db.add(ActivityLog(
+                created_at=datetime.now(UTC),
                 user_id=ids.admin_id, olt_id=ids.olt_id, onu_id=ids.onu_id,
                 action="onu.reboot", entity_type="onu",
                 entity_id=str(ids.onu_id), success=True,

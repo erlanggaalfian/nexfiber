@@ -545,7 +545,10 @@ async def test_s13_graph_stats_size_and_delete_by_olt():
             r = await c.get("/api/settings/graph-data/stats",
                             headers=_headers(ids.root_id, "superadmin"))
             assert all(s["size_bytes"] is not None for s in r.json())
-        today = now.date()
+        # Jendela hapus memakai tanggal WIB (graph_data_service._window):
+        # tanggal UTC membuat tes gagal pada 00:00-07:00 WIB karena baris
+        # 2 jam lalu jatuh di luar akhir jendela (gagal nyata 02:37 WIB).
+        today = datetime.now(graph_svc.WIB).date()
         body = GraphDeleteRequest(
             kinds=["signal"], date_from=today - timedelta(days=1),
             date_to=today, olt_id=ids.olt_id, confirm=True)
