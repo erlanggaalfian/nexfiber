@@ -303,6 +303,45 @@ async def test_fetch_interfaces_probes_cards_when_ifdescr_empty(monkeypatch):
     zte_c320._UPLINK_NAMES_CACHE.clear()
 
 
+async def test_port_status_prefers_prompt_read_and_falls_back(monkeypatch):
+    """Port-status dibaca menunggu prompt (show), bukan jeda tetap.
+
+    Terukur di WNG 2026-12-03: send_command_timing 2,2 detik per port,
+    pembacaan prompt 0,5 detik dengan keluaran identik. Bila pembacaan
+    prompt gagal, jatuh ke bentuk timing lama supaya perilaku tidak
+    pernah lebih buruk dari sebelumnya.
+    """
+    driver = _driver()
+    status = (FIXTURES / "zte_show_interface_port_status.txt").read_text()
+    calls: list[str] = []
+
+    class FakeCli:
+        def __init__(self, show_fails: bool):
+            self._show_fails = show_fails
+
+        async def show(self, command: str) -> str:
+            calls.append(f"show:{command}")
+            if self._show_fails:
+                raise TimeoutError("prompt tidak ditemukan")
+            return status
+
+        async def send_command(self, command: str) -> str:
+            calls.append(f"timing:{command}")
+            return status
+
+    out = await driver._port_status(FakeCli(show_fails=False), "xgei_1/19/1")
+    assert out == status
+    assert calls == ["show:show interface port-status xgei_1/19/1"]
+
+    calls.clear()
+    out = await driver._port_status(FakeCli(show_fails=True), "xgei_1/19/1")
+    assert out == status
+    assert calls == [
+        "show:show interface port-status xgei_1/19/1",
+        "timing:show interface port-status xgei_1/19/1",
+    ]
+
+
 async def test_parse_baseinfo_joins_wrapped_type_column():
     """Nama tipe yang melebihi lebar kolom Type dipecah perangkat ke baris
     lanjutan berindentasi; parser menggabungkannya kembali utuh (transkrip

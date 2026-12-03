@@ -820,7 +820,7 @@ class ZteC320Driver(OltDriver):
         async with self._open_cli() as cli:
             if names:
                 output = "\n".join([
-                    await cli.send_command(f"show interface port-status {n}") for n in names
+                    await self._port_status(cli, n) for n in names
                 ])
                 rows = _parse_port_status(output)
                 if rows or not from_cache:
@@ -832,6 +832,30 @@ class ZteC320Driver(OltDriver):
                     time.monotonic(), sorted({r.name for r in rows}),
                 )
             return rows
+
+    async def _port_status(self, cli, name: str) -> str:
+        """Satu `show interface port-status <nama>`, dibaca menunggu prompt.
+
+        `send_command` transport adalah send_command_timing netmiko: ia
+        menunggu jeda tetap sesudah keluaran berhenti, terukur 2,2 detik
+        per port di WNG (2026-12-03) sehingga 4 port memakan ~9 detik di
+        atas ~3,5 detik connect dan tab Uplink lama di skeleton. Bentuk
+        prompt-based (`show`, pola yang sama dengan `write` di _run_write)
+        kembali begitu prompt perangkat muncul, terukur 0,5 detik dengan
+        keluaran identik. Keluaran port-status hanya beberapa baris
+        sehingga tidak ada paging yang bisa menggantung pembacaan prompt.
+        Bila pembacaan prompt gagal (prompt tidak dikenali), jatuh ke
+        bentuk timing yang lama: perilaku tidak pernah lebih buruk dari
+        sebelumnya.
+        """
+        command = f"show interface port-status {name}"
+        show = getattr(cli, "show", None)
+        if show is not None:
+            try:
+                return await show(command)
+            except Exception:
+                pass
+        return await cli.send_command(command)
 
     async def _probe_uplink_ports(self, cli) -> list[InterfaceStatus]:
         """Cari port uplink dari `show card` saat ifDescr kosong.
@@ -847,14 +871,14 @@ class ZteC320Driver(OltDriver):
                 continue
             for prefix in ("xgei", "gei"):
                 first = _parse_port_status(
-                    await cli.send_command(f"show interface port-status {prefix}_1/{card.slot}/1")
+                    await self._port_status(cli, f"{prefix}_1/{card.slot}/1")
                 )
                 if not first:
                     continue
                 rows += first
                 for port in range(2, card.port_count + 1):
-                    rows += _parse_port_status(await cli.send_command(
-                        f"show interface port-status {prefix}_1/{card.slot}/{port}"
+                    rows += _parse_port_status(await self._port_status(
+                        cli, f"{prefix}_1/{card.slot}/{port}"
                     ))
                 break
         return rows
