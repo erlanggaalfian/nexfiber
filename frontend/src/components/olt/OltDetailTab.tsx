@@ -122,7 +122,7 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
           <InfoItem label="Nama" value={d.name} />
           <InfoItem label="Model" value={`${vendorLabel(d.vendor)} ${d.model}`} />
           <InfoItem label="Status" value={<StatusBadge status={d.status} withLabel />} />
-          <InfoItem label="Uptime" value={d.status !== "online" && d.uptime_seconds !== null ? `${fmtUptime(d.uptime_seconds)} (terakhir)` : fmtUptime(d.uptime_seconds)} mono />
+          <InfoItem label="Uptime" value={d.status !== "online" && d.uptime_seconds !== null ? `${fmtUptime(d.uptime_seconds)} (terakhir)` : fmtUptime(d.uptime_seconds)} />
           <InfoItem label="Alamat manajemen" value={d.host} mono />
           <InfoItem label="Lokasi" value={d.location ?? "—"} />
           <InfoItem label="Pemilik" value={d.owner_name} />

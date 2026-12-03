@@ -236,7 +236,7 @@ function QuickSearchTrigger({ onOpen, compact = false }: { onOpen: () => void; c
     >
       <MagnifyingGlass size={15} aria-hidden className="shrink-0" />
       <span className="min-w-0 flex-1 truncate text-left">Cari SN, nama pelanggan, OLT…</span>
-      <kbd className="hidden shrink-0 rounded border border-subtle bg-surface px-1.5 py-0.5 font-mono text-[11px] leading-none xl:block">⌘K</kbd>
+      <kbd className="hidden shrink-0 rounded-sm border border-subtle bg-surface px-1.5 py-0.5 font-mono text-[11px] leading-none xl:block">⌘K</kbd>
     </button>
   );
 }

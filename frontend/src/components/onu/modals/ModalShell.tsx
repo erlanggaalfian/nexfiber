@@ -194,7 +194,7 @@ export function Select(
 ) {
   return (
     <span className="relative flex items-center">
-      <select className={`${selectCls} appearance-none pr-6${mono ? " font-mono-num" : ""}`} value={value} aria-label={label} id={id}
+      <select className={`${selectCls} appearance-none pr-6 ${mono ? "font-mono-num" : ""}`} value={value} aria-label={label} id={id}
               autoFocus={autoFocus && shouldAutoFocus()} onChange={(e) => onChange(e.target.value)}>
         {placeholder !== undefined && <option value="">{placeholder}</option>}
         {children}

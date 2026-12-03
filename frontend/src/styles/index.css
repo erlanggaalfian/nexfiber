@@ -29,6 +29,7 @@
 @theme {
   --color-*: initial;
   --color-white: #ffffff;
+  --color-black: #000000;
   --color-transparent: transparent;
   --color-app: var(--bg-app);
   --color-surface: var(--bg-surface);
@@ -36,6 +37,7 @@
   --color-raised: var(--raised);
   --color-line: var(--border);
   --color-line-strong: var(--border-strong);
+  --color-strong: var(--border-strong);
   --color-rule: var(--rule);
   --color-ink: var(--text);
   --color-muted: var(--text-muted);

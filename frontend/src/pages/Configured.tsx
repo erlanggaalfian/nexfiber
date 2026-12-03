@@ -153,7 +153,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
         </div>
       </dl>
       {open && (
-        <div className="mt-4 animate-[entrance-rise_150ms_ease-out] border-t border-subtle/70 pt-3.5 motion-reduce:animate-none">
+        <div className="mt-4 animate-[entrance-rise_150ms_ease-out] border-t border-subtle pt-3.5 motion-reduce:animate-none">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
             <div>
               <dt className={metaLabel}>Tipe ONU</dt>

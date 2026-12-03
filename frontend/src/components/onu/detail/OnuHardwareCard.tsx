@@ -244,7 +244,7 @@ export function OnuExtraServicesCard(
             ? () => onAction({ kind: "voip-enable", port: 1 })
             : undefined} linkValue />
           <DRow label="IPTV" value={
-            <span className="inline-flex items-center rounded border border-line bg-sunken px-2 py-0.5 text-xs font-medium text-muted">
+            <span className="inline-flex items-center rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs font-medium text-muted">
               Segera
             </span>
           } onEdit={() => onAction({ kind: "iptv" })} />
