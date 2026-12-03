@@ -7,7 +7,7 @@ import {
   Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, input,
 } from "../crud";
 import { Button } from "../ui/button";
-import { Pagination } from "../ui/Pagination";
+import { PageFooter, Pagination } from "../ui/Pagination";
 import { api, qs, type Vlan } from "../../lib/api";
 import { DONE, useJob } from "../../lib/jobs";
 import { nf } from "../data";
@@ -390,12 +390,9 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
         )}
       />
       {pages > 1 && (
-        <div className="mt-4 flex flex-col items-center gap-2">
-          <p className="text-sm text-muted">
-            Menampilkan {(safePage - 1) * PAGE_SIZE + 1} sampai {(safePage - 1) * PAGE_SIZE + pageRows.length} dari {nf.format(rows.length)} VLAN.
-          </p>
+        <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={rows.length} unit="VLAN">
           <Pagination page={safePage} pages={pages} onPage={setPage} />
-        </div>
+        </PageFooter>
       )}
       {(adding || edit) && (
         <VlanDrawer oltId={oltId} edit={edit} onClose={() => { setAdding(false); setEdit(null); }} />

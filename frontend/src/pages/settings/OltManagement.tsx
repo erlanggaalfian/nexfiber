@@ -9,7 +9,7 @@ import { Bar, PageTitle, StatusBadge, fmtDateTime } from "../../components/data"
 import { CheckField, Drawer, Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { ConfirmShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { OltSyncProgressRow } from "../../components/OltSyncProgress";
-import { Button, buttonClass } from "../../components/ui/button";
+import { Button } from "../../components/ui/button";
 import { api, qs, type Olt, type OltRow } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { shouldAutoFocus } from "../../lib/desktopFocus";
@@ -402,8 +402,9 @@ export function OltManagement() {
             <td className="font-mono-num text-right">{o.temperature_c === null ? "—" : `${Number(o.temperature_c).toFixed(0)}°C`}</td>
             <td className="font-mono-num text-right">{fmtDateTime(o.last_sync_at)}</td>
             <td className="text-right">
+              {/* Tanpa tautan "Detail OLT" terpisah: nama OLT dan klik
+                  baris sudah membuka detail yang sama. */}
               <div className="flex justify-end gap-2" onClick={(e) => e.stopPropagation()}>
-                <Link to={`/olt/${o.id}`} className={buttonClass("quiet", "sm")}>OLT Detail</Link>
                 <Button size="sm" variant="quiet" onClick={() => setDrawer({ edit: o })}>Ubah</Button>
                 <Button size="sm" variant="quiet" onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>
                   {recheckLabel(o)}

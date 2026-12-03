@@ -20,7 +20,7 @@ check("dua jenis memakai satu markup kartu", () => {
 });
 check("retensi dan alur pratinjau-konfirmasi-hapus terhubung API", () => {
   for (const endpoint of ["/retention", "/preview-delete", "/delete"]) assert.ok(page.includes(endpoint));
-  for (const label of ["Pratinjau", "Hapus data", "Retensi auto-delete"]) assert.ok(page.includes(label));
+  for (const label of ["Pratinjau", "Hapus data", "Retensi hapus otomatis"]) assert.ok(page.includes(label));
   assert.match(page, /<Confirm/);
 });
 check("tanggal dibatasi hari WIB dan OLT opsional", () => {

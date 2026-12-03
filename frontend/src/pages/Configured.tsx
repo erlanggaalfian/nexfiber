@@ -19,7 +19,7 @@ import { PageTitle, RX_BUCKETS, fmt1, nf, ponLabel, profileMbps, reasonLabel, st
 import { OpticalBadge } from "../components/ui/OpticalBadge";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { Button } from "../components/ui/button";
-import { Pagination } from "../components/ui/Pagination";
+import { PageFooter, Pagination } from "../components/ui/Pagination";
 import { MobileFilterHead } from "../components/ui/MobileFilterHead";
 import {
   api, download, qsMulti,
@@ -600,10 +600,7 @@ export function Configured() {
         )}
       />
 
-      <div className="mt-5 flex flex-col items-center gap-3 text-muted sm:flex-row sm:flex-wrap sm:justify-between">
-        <span className="font-mono-num">
-          {total === 0 ? "0" : `${(page - 1) * size + 1} sampai ${Math.min(page * size, total)}`} dari {nf.format(total)} ONU
-        </span>
+      <PageFooter from={(page - 1) * size + 1} to={Math.min(page * size, total)} total={total} unit="ONU">
         <div className="flex flex-col items-center gap-3 sm:flex-row">
           <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p }, false)} />
           <select aria-label="Jumlah per halaman" className={filterInput} value={size}
@@ -611,7 +608,7 @@ export function Configured() {
             {SIZES.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         </div>
-      </div>
+      </PageFooter>
 
       {picked.length > 0 && (
         <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 mt-4 flex flex-wrap items-center gap-2.5 rounded-xl border border-subtle bg-surface p-3 shadow-overlay lg:bottom-0">

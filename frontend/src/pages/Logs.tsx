@@ -10,7 +10,7 @@ import { MobileCard, TableCard, filterInput } from "../components/crud";
 import { ModalShell } from "../components/onu/modals/ModalShell";
 import { PageTitle, fmtAgo, fmtDateTime, fmtDateTimeSec, nf } from "../components/data";
 import { Button } from "../components/ui/button";
-import { Pagination } from "../components/ui/Pagination";
+import { PageFooter, Pagination } from "../components/ui/Pagination";
 import { MobileFilterHead } from "../components/ui/MobileFilterHead";
 import { actionTitle } from "../lib/actionTitles";
 import { api, qs, type LogPage, type LogRow, type Olt, type User } from "../lib/api";
@@ -320,10 +320,9 @@ export function Logs() {
         )}
       />
 
-      <div className="mt-3 flex flex-col items-center gap-3 text-muted sm:flex-row sm:flex-wrap sm:justify-between">
-        <span className="font-mono-num">{total === 0 ? "0" : `${(page - 1) * size + 1} sampai ${Math.min(page * size, total)}`} dari {nf.format(total)} log</span>
+      <PageFooter from={(page - 1) * size + 1} to={Math.min(page * size, total)} total={total} unit="log">
         <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p })} />
-      </div>
+      </PageFooter>
 
       {detail && <Detail log={detail} onClose={() => setDetail(null)} />}
     </>

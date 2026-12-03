@@ -8,9 +8,9 @@ import { MagnifyingGlass } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { MobileCard, TableCard, filterInput } from "../../crud";
-import { nf, profileMbps } from "../../data";
+import { profileMbps } from "../../data";
 import { onuLabel, wanLabel } from "../../onu/detail/shared";
-import { Pagination } from "../../ui/Pagination";
+import { PageFooter, Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
 import { api, type OnuPreset, type OnuType, type SpeedProfile } from "../../../lib/api";
 import { FilterBar } from "./FilterBar";
@@ -115,12 +115,9 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
         )}
       />
       {pages > 1 && (
-        <div className="mt-4 flex flex-col items-center gap-2">
-          <p className="text-sm text-muted">
-            Menampilkan {(safePage - 1) * PAGE_SIZE + 1} sampai {(safePage - 1) * PAGE_SIZE + pageRows.length} dari {nf.format(all.length)} preset.
-          </p>
+        <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={all.length} unit="preset">
           <Pagination page={safePage} pages={pages} onPage={setPage} />
-        </div>
+        </PageFooter>
       )}
     </>
   );

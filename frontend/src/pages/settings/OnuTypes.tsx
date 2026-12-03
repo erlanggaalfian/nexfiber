@@ -210,11 +210,10 @@ export function OnuTypes() {
             <td className="font-mono-num text-right">{t.eth_ports}</td>
             <td className="font-mono-num text-right">{t.wifi_ssids}</td>
             <td className="font-mono-num text-right">{t.voip_ports}</td>
+            {/* CATV adalah kemampuan, bukan status: teks polos tanpa
+                titik status supaya tidak terbaca seperti kolom Status. */}
             <td className="text-center">
-              <span className="inline-flex items-center gap-1.5">
-                <span className={`size-1.5 shrink-0 rounded-full ${t.catv ? "bg-up" : "bg-idle"}`} aria-hidden />
-                {t.catv ? "Ya" : "Tidak"}
-              </span>
+              {t.catv ? <span className="font-medium text-ink">Ya</span> : <span className="text-muted">Tidak</span>}
             </td>
             <td>{label(CAPABILITIES, t.capability)}</td>
             <td className="text-center">

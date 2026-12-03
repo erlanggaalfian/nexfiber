@@ -11,9 +11,9 @@ import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
 import { Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, filterInput, input } from "../../components/crud";
-import { PageTitle, nf, profileMbps, profileMbpsTable } from "../../components/data";
+import { PageTitle, profileMbps, profileMbpsTable } from "../../components/data";
 import { Button } from "../../components/ui/button";
-import { Pagination } from "../../components/ui/Pagination";
+import { PageFooter, Pagination } from "../../components/ui/Pagination";
 import { PillTabs } from "../../components/ui/PillTabs";
 import { api, qs, type Olt, type SpeedProfileRow, type Vlan } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -246,9 +246,13 @@ export function SpeedProfile() {
                  placeholder="Cari profil…" aria-label="Cari profil" className={`${filterInput} w-full pl-9`} />
         </span>
         {canWrite && (
-          <Button onClick={() => sync.mutate()} disabled={!oltId || sync.isPending}>
+          <Button onClick={() => sync.mutate()} disabled={!oltId || sync.isPending}
+                  title={!oltId ? "Pilih satu OLT dulu untuk membaca profil dari perangkat." : undefined}>
             {sync.isPending ? "Membaca…" : "Baca dari OLT"}
           </Button>
+        )}
+        {canWrite && !oltId && !note && (
+          <span className="text-xs text-muted">Pilih satu OLT untuk membaca profil dari perangkat.</span>
         )}
         {note && <span className={noteError ? "text-down" : "text-muted"} role={noteError ? "alert" : "status"}>{note}</span>}
       </div>
@@ -315,12 +319,9 @@ export function SpeedProfile() {
         )}
       />
       {pages > 1 && (
-        <div className="mt-4 flex flex-col items-center gap-2">
-          <p className="text-sm text-muted">
-            Menampilkan {(safePage - 1) * PAGE_SIZE + 1} sampai {(safePage - 1) * PAGE_SIZE + pageRows.length} dari {nf.format(rows.length)} profil.
-          </p>
+        <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={rows.length} unit="profil">
           <Pagination page={safePage} pages={pages} onPage={setPage} />
-        </div>
+        </PageFooter>
       )}
 
       {drawer && (

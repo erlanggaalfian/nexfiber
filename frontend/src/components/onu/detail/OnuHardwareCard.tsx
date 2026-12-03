@@ -82,7 +82,7 @@ export function OnuHardwareCard(
         {specs && specs.eth_ports > 0 ? (
           <>
             <div className="mb-2 hidden overflow-x-auto md:block">
-              <table className="tbl tbl--fixed tbl--roomy">
+              <table className="tbl tbl--fixed">
                 <thead>
                   <tr>
                     <th className="w-[24%]">Port</th>
@@ -127,11 +127,17 @@ export function OnuHardwareCard(
                     <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi eth_0/${i + 1}`}
                                    onClick={() => onAction({ kind: "eth-port", port: i + 1 })} />
                   </div>
-                  <div className="mt-1 grid grid-cols-3 gap-2 text-xs">
-                    <p><span className="text-muted">Status</span><br /><PortStatus enabled={cfg ? cfg.enabled : null} /></p>
-                    <p><span className="text-muted">Mode</span><br />{cfg?.mode ? ethModeLabel(cfg.mode) : "—"}</p>
-                    <p><span className="text-muted">DHCP</span><br />{cfg?.dhcp ? cfg.dhcp : "—"}</p>
-                  </div>
+                  {/* Port yang belum pernah terbaca tidak menampilkan
+                      tiga strip Status/Mode/DHCP berulang: keterangan
+                      "Belum dibaca dari OLT" di bawah daftar sudah
+                      menjelaskannya sekali untuk semua port. */}
+                  {cfg && (
+                    <div className="mt-1 grid grid-cols-3 gap-2 text-xs">
+                      <p><span className="text-muted">Status</span><br /><PortStatus enabled={cfg.enabled} /></p>
+                      <p><span className="text-muted">Mode</span><br />{cfg.mode ? ethModeLabel(cfg.mode) : "—"}</p>
+                      <p><span className="text-muted">DHCP</span><br />{cfg.dhcp ? cfg.dhcp : "—"}</p>
+                    </div>
+                  )}
                 </article>
                 );
               })}
@@ -150,7 +156,7 @@ export function OnuHardwareCard(
         {specs && specs.wifi_ssids > 0 ? (
           <>
             <div className="mb-2 hidden overflow-x-auto md:block">
-              <table className="tbl tbl--fixed tbl--roomy">
+              <table className="tbl tbl--fixed">
                 <thead>
                   <tr>
                     <th className="w-[24%]">Port</th>
@@ -195,11 +201,13 @@ export function OnuHardwareCard(
                     <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi wifi_0/${i + 1}`}
                                    onClick={() => onAction({ kind: "wifi-port", port: i + 1 })} />
                   </div>
-                  <div className="mt-1 grid grid-cols-3 gap-2 text-xs">
-                    <p><span className="text-muted">Status</span><br /><PortStatus enabled={cfg ? cfg.enabled : null} /></p>
-                    <p><span className="text-muted">Mode</span><br />{cfg?.mode ? ethModeLabel(cfg.mode) : "—"}</p>
-                    <p><span className="text-muted">SSID</span><br /><span className="font-mono-num">{cfg?.ssid ? cfg.ssid : "—"}</span></p>
-                  </div>
+                  {cfg && (
+                    <div className="mt-1 grid grid-cols-3 gap-2 text-xs">
+                      <p><span className="text-muted">Status</span><br /><PortStatus enabled={cfg.enabled} /></p>
+                      <p><span className="text-muted">Mode</span><br />{cfg.mode ? ethModeLabel(cfg.mode) : "—"}</p>
+                      <p><span className="text-muted">SSID</span><br /><span className="font-mono-num">{cfg.ssid ? cfg.ssid : "—"}</span></p>
+                    </div>
+                  )}
                 </article>
                 );
               })}

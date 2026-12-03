@@ -5,8 +5,7 @@
 import { MagnifyingGlass } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { MobileCard, TableCard, filterInput } from "../../crud";
-import { nf } from "../../data";
-import { Pagination } from "../../ui/Pagination";
+import { PageFooter, Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
 import type { Zone } from "../../../lib/api";
 import { FilterBar } from "./FilterBar";
@@ -90,12 +89,9 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
         )}
       />
       {pages > 1 && (
-        <div className="mt-4 flex flex-col items-center gap-2">
-          <p className="text-sm text-muted">
-            Menampilkan {(safePage - 1) * PAGE_SIZE + 1} sampai {(safePage - 1) * PAGE_SIZE + pageRows.length} dari {nf.format(all.length)} zona.
-          </p>
+        <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={all.length} unit="zona">
           <Pagination page={safePage} pages={pages} onPage={setPage} />
-        </div>
+        </PageFooter>
       )}
     </>
   );

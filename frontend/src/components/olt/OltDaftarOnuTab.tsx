@@ -3,10 +3,10 @@ import { CaretDown, MagnifyingGlass } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { MobileCard, TableCard, filterInput } from "../crud";
-import { nf, reasonLabel, statusAccent, ponLabel } from "../data";
+import { reasonLabel, statusAccent, ponLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { StatusBadge } from "../ui/StatusBadge";
-import { Pagination } from "../ui/Pagination";
+import { PageFooter, Pagination } from "../ui/Pagination";
 import { api, qs, type OnuRow, type Page } from "../../lib/api";
 import { TabHead } from "./TabHead";
 
@@ -135,14 +135,9 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
           </tr>
         )}
       />
-      {/* Footer mengikuti pola Configured: mobile menumpuk (hitungan di
-          tengah, pagination dua baris di bawahnya), desktop sebaris. */}
-      <div className="mt-4 flex flex-col items-center gap-3 sm:flex-row sm:flex-wrap sm:justify-between">
-        <p className="text-xs text-muted">
-          Menampilkan {from} sampai {to} dari {nf.format(total)} ONU.
-        </p>
+      <PageFooter from={from} to={to} total={total} unit="ONU">
         <Pagination page={page} pages={pages} onPage={(p) => setPage(p)} />
-      </div>
+      </PageFooter>
     </>
   );
 }

@@ -362,9 +362,11 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                           series={trafficSeries(pts)} dropT={dropT} domain={chartDomain}
                         />
                       )}
-                      {/* Slot catatan putus selalu dicadangkan setinggi satu
-                          baris supaya baris Rx sejajar antar kartu sebaris. */}
-                      <p className="mt-1.5 min-h-[1.125rem] font-mono-num text-[11px] text-down">
+                      {/* Slot catatan putus dicadangkan setinggi satu baris
+                          mulai sm supaya baris Rx sejajar antar kartu
+                          sebaris; di mobile satu kolom slot kosong itu
+                          hanya ruang mati, jadi disembunyikan. */}
+                      <p className={`mt-1.5 font-mono-num text-[11px] text-down ${dropped ? "" : "hidden sm:block sm:min-h-[1.125rem]"}`}>
                         {dropped
                           ? `${dropLabel(o.status)} ${dropWhen(o.last_down_at as string)} · trafik kini 0 Mbps`
                           : ""}
@@ -479,7 +481,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
       {/* Label Field membawa mb-3 sendiri; di dalam kotak ini margin itu
           membuat bantalan bawah lebih tebal dari atasnya. */}
       <div className="mb-6 rounded-sm bg-sunken p-3 [&_label]:mb-0">
-        <Field label="Retensi auto-delete">
+        <Field label="Retensi hapus otomatis">
           <select
             aria-label={`Retensi ${meta.title}`}
             className={input}

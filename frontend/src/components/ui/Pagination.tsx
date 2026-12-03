@@ -1,4 +1,6 @@
+import type { ReactNode } from "react";
 import { Button } from "./button";
+import { nf } from "../data";
 import { pageWindow } from "../../lib/pagination";
 
 /** Pager bersama untuk semua daftar terpaginasi (Logs, Configured, tab ONU
@@ -12,9 +14,11 @@ import { pageWindow } from "../../lib/pagination";
  *  nomor — supaya muat tanpa mengecilkan target sentuh (DESIGN §9: semua
  *  tombol pager `min-w-11` = 44px).
  *
- *  Yang TIDAK diubah komponen ini: teks jumlah ("X–Y dari Z") dan pemilih
- *  ukuran halaman tetap di halaman pemakai, karena itu milik konteks
- *  masing-masing, bukan pager.
+ *  Teks jumlah dan tata letak footer tinggal di `PageFooter` di berkas
+ *  yang sama: satu pola untuk semua daftar terpaginasi (sebelumnya footer
+ *  settings menengah berkolom sedangkan Configured, Log, dan Daftar ONU
+ *  sebaris, dengan kata dan jarak yang berbeda-beda). Pemilih ukuran
+ *  halaman tetap milik halaman pemakai, diteruskan sebagai anak footer.
  */
 export function Pagination({
   page,
@@ -65,5 +69,33 @@ export function Pagination({
         </Button>
       </div>
     </nav>
+  );
+}
+
+/** Footer daftar terpaginasi: hitungan "Menampilkan X sampai Y dari Z
+ *  satuan." dan pager (plus pemilih ukuran halaman bila ada) dalam satu
+ *  pola. Desktop sebaris (hitungan kiri, pager kanan); mobile menumpuk
+ *  (hitungan di tengah, pagination dua baris di bawahnya). */
+export function PageFooter({ from, to, total, unit, children }: {
+  from: number;
+  to: number;
+  total: number;
+  unit: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="mt-4 flex flex-col items-center gap-3 sm:flex-row sm:flex-wrap sm:justify-between">
+      <p className="text-sm text-muted">
+        {total === 0 ? (
+          <>Menampilkan 0 dari 0 {unit}.</>
+        ) : (
+          <>
+            Menampilkan <span className="font-mono-num">{from} sampai {to}</span> dari{" "}
+            <span className="font-mono-num">{nf.format(total)}</span> {unit}.
+          </>
+        )}
+      </p>
+      {children}
+    </div>
   );
 }

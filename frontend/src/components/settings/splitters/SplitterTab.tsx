@@ -5,8 +5,7 @@
 import { MagnifyingGlass } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { MobileCard, TableCard, UsageBar, filterInput } from "../../crud";
-import { nf } from "../../data";
-import { Pagination } from "../../ui/Pagination";
+import { PageFooter, Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
 import type { Splitter, Zone } from "../../../lib/api";
 import { FilterBar } from "./FilterBar";
@@ -123,12 +122,9 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
         )}
       />
       {pages > 1 && (
-        <div className="mt-4 flex flex-col items-center gap-2">
-          <p className="text-sm text-muted">
-            Menampilkan {(safePage - 1) * PAGE_SIZE + 1} sampai {(safePage - 1) * PAGE_SIZE + pageRows.length} dari {nf.format(all.length)} splitter.
-          </p>
+        <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={all.length} unit="splitter">
           <Pagination page={safePage} pages={pages} onPage={setPage} />
-        </div>
+        </PageFooter>
       )}
     </>
   );
