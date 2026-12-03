@@ -124,18 +124,26 @@ async def search_onus(db: AsyncSession, user: User, *, q: str | None, olt_id: in
                       onu_type: str | None = None,
                       # Filter multi-nilai dari Configured (UI mengirim berulang).
                       # Bila diisi, daftar ini MENGGANTIKAN nilai tunggal di atas.
+                      # Nilai "none" = kolom belum terisi (mis. splitter None).
                       olt_ids: list[int] | None = None,
-                      vlan_ids: list[int] | None = None,
-                      zone_ids: list[int] | None = None,
-                      splitter_ids: list[int] | None = None,
-                      download_speed_profile_ids: list[int] | None = None,
-                      upload_speed_profile_ids: list[int] | None = None,
+                      vlan_ids: list[str] | None = None,
+                      zone_ids: list[str] | None = None,
+                      splitter_ids: list[str] | None = None,
+                      download_speed_profile_ids: list[str] | None = None,
+                      upload_speed_profile_ids: list[str] | None = None,
                       onu_types: list[str] | None = None) -> tuple[list[OnuRow], int]:
     if sort.lstrip("-") not in onu_repo.SORT_COLUMNS:
         raise ValidationAppError(f"Unknown sort '{sort}'")
     for bucket in signal or []:
         if bucket not in BUCKETS:
             raise ValidationAppError(f"Unknown rx bucket '{bucket}'")
+    for label, values in (("vlan_id", vlan_ids), ("zone_id", zone_ids),
+                          ("splitter_id", splitter_ids),
+                          ("download_speed_profile_id", download_speed_profile_ids),
+                          ("upload_speed_profile_id", upload_speed_profile_ids)):
+        for value in values or []:
+            if str(value).lower() != "none" and not str(value).isdigit():
+                raise ValidationAppError(f"Filter {label} tidak sah: '{value}'")
     rows, total = await onu_repo.search(
         db, scope_olt_ids(user), q=q, olt_id=olt_id, pon_port_id=pon_port_id, state=state,
         download_speed_profile_id=download_speed_profile_id,

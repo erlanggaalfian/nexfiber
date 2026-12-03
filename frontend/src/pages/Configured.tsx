@@ -409,6 +409,7 @@ export function Configured() {
   const goOnu = useCallback((id: number) => { navigate(`/onu/${id}`); }, [navigate]);
 
   const labelFor = (key: MultiKey, value: string) => {
+    if (value === "none") return "None";
     const find = <T extends { id: number }>(list: T[] | undefined, name: (t: T) => string) =>
       name(list?.find((x) => String(x.id) === value) ?? ({} as T)) || value;
     switch (key) {
@@ -489,22 +490,22 @@ export function Configured() {
             <MultiFilter label="Sinyal" value={multi.signal} onChange={(v) => patch({ signal: v })}
               options={SIGNAL_OPTIONS} />
             <MultiFilter label="Tipe" value={multi.onu_type} onChange={(v) => patch({ onu_type: v })}
-              options={onuTypes} />
+              options={[{ value: "none", label: "None" }, ...onuTypes]} />
             <MultiFilter label="Profil download" value={multi.download_speed_profile_id}
               onChange={(v) => patch({ download_speed_profile_id: v })}
-              options={(profiles.data ?? []).filter((p) => p.direction === "download")
-                .map((p) => ({ value: String(p.id), label: profileLabel(p.name, p.speed_kbps) }))} />
+              options={[{ value: "none", label: "None" }, ...(profiles.data ?? []).filter((p) => p.direction === "download")
+                .map((p) => ({ value: String(p.id), label: profileLabel(p.name, p.speed_kbps) }))]} />
             <MultiFilter label="Profil upload" value={multi.upload_speed_profile_id}
               onChange={(v) => patch({ upload_speed_profile_id: v })}
-              options={(profiles.data ?? []).filter((p) => p.direction === "upload")
-                .map((p) => ({ value: String(p.id), label: profileLabel(p.name, p.speed_kbps) }))} />
+              options={[{ value: "none", label: "None" }, ...(profiles.data ?? []).filter((p) => p.direction === "upload")
+                .map((p) => ({ value: String(p.id), label: profileLabel(p.name, p.speed_kbps) }))]} />
             <MultiFilter label="VLAN" value={multi.vlan_id} onChange={(v) => patch({ vlan_id: v })}
-              options={(vlans.data ?? []).map((v) => ({ value: String(v.id), label: `VLAN ${v.vlan_id} · ${v.name}` }))} />
+              options={[{ value: "none", label: "None" }, ...(vlans.data ?? []).map((v) => ({ value: String(v.id), label: `VLAN ${v.vlan_id} · ${v.name}` }))]} />
             <MultiFilter label="Zona" value={multi.zone_id} onChange={(v) => patch({ zone_id: v })}
-              options={(zones.data ?? []).map((z) => ({ value: String(z.id), label: z.name }))} />
+              options={[{ value: "none", label: "None" }, ...(zones.data ?? []).map((z) => ({ value: String(z.id), label: z.name }))]} />
             <MultiFilter label="Splitter" value={multi.splitter_id}
               onChange={(v) => patch({ splitter_id: v })}
-              options={(splitters.data ?? []).map((s) => ({ value: String(s.id), label: s.name }))} />
+              options={[{ value: "none", label: "None" }, ...(splitters.data ?? []).map((s) => ({ value: String(s.id), label: s.name }))]} />
           </div>
         </div>
       )}

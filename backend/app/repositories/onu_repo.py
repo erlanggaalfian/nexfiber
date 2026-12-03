@@ -50,6 +50,27 @@ def _onu_rows() -> Select:
         .where(Onu.deleted_at.is_(None))
     )
 
+def _multi_id_condition(column, values, single):
+    """Kondisi filter ID multi-nilai, termasuk pilihan "none" (belum terisi).
+
+    UI Configured mengirim nilai berulang; nilai "none" berarti kolomnya
+    kosong (mis. ONU tanpa splitter/ODP). "none" bisa digabung dengan ID
+    nyata: hasilnya OR antara IN dan IS NULL. Nilai sudah divalidasi di
+    service (angka atau "none"), jadi int() di sini tidak meledak.
+    """
+    if values:
+        ids = [int(v) for v in values if str(v).lower() != "none"]
+        conds = []
+        if ids:
+            conds.append(column.in_(ids))
+        if any(str(v).lower() == "none" for v in values):
+            conds.append(column.is_(None))
+        return or_(*conds) if conds else None
+    if single:
+        return column == single
+    return None
+
+
 def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
                    download_speed_profile_id, upload_speed_profile_id,
                    rx_warn_dbm: float, signal=None, status=None, vlan_id=None, zone_id=None,
@@ -71,28 +92,27 @@ def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
         stmt = stmt.where(Onu.olt_id == olt_id)
     if pon_port_id:
         stmt = stmt.where(Onu.pon_port_id == pon_port_id)
-    if download_speed_profile_ids:
-        stmt = stmt.where(Onu.download_speed_profile_id.in_(download_speed_profile_ids))
-    elif download_speed_profile_id:
-        stmt = stmt.where(Onu.download_speed_profile_id == download_speed_profile_id)
-    if upload_speed_profile_ids:
-        stmt = stmt.where(Onu.upload_speed_profile_id.in_(upload_speed_profile_ids))
-    elif upload_speed_profile_id:
-        stmt = stmt.where(Onu.upload_speed_profile_id == upload_speed_profile_id)
-    if vlan_ids:
-        stmt = stmt.where(Onu.vlan_id.in_(vlan_ids))
-    elif vlan_id:
-        stmt = stmt.where(Onu.vlan_id == vlan_id)
-    if zone_ids:
-        stmt = stmt.where(Onu.zone_id.in_(zone_ids))
-    elif zone_id:
-        stmt = stmt.where(Onu.zone_id == zone_id)
-    if splitter_ids:
-        stmt = stmt.where(Onu.splitter_id.in_(splitter_ids))
-    elif splitter_id:
-        stmt = stmt.where(Onu.splitter_id == splitter_id)
+    for column, values, single in (
+        (Onu.download_speed_profile_id, download_speed_profile_ids,
+         download_speed_profile_id),
+        (Onu.upload_speed_profile_id, upload_speed_profile_ids,
+         upload_speed_profile_id),
+        (Onu.vlan_id, vlan_ids, vlan_id),
+        (Onu.zone_id, zone_ids, zone_id),
+        (Onu.splitter_id, splitter_ids, splitter_id),
+    ):
+        cond = _multi_id_condition(column, values, single)
+        if cond is not None:
+            stmt = stmt.where(cond)
     if onu_types:
-        stmt = stmt.where(Onu.onu_type.in_(onu_types))
+        types = [t for t in onu_types if t.lower() != "none"]
+        conds = []
+        if types:
+            conds.append(Onu.onu_type.in_(types))
+        if any(t.lower() == "none" for t in onu_types):
+            conds.append(or_(Onu.onu_type.is_(None), Onu.onu_type == ""))
+        if conds:
+            stmt = stmt.where(or_(*conds))
     elif onu_type:
         stmt = stmt.where(Onu.onu_type == onu_type)
     if status:
