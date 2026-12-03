@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { CaretDoubleLeft, CaretDoubleRight, CaretLeft, CaretRight } from "@phosphor-icons/react";
 import { Button } from "./button";
 import { nf } from "../data";
 import { pageWindow } from "../../lib/pagination";
@@ -6,8 +7,10 @@ import { pageWindow } from "../../lib/pagination";
 /** Pager bersama untuk semua daftar terpaginasi (Logs, Configured, tab ONU
  *  OltDetail). Satu tempat, satu pola — jangan tulis pager inline lagi.
  *
- *  Pola: `« ‹ 1 2 3 4 5 › »` — jendela geser 5 nomor (lihat `pageWindow`),
- *  simbol « ‹ › » (bukan `<< < > >>` harfiah). Halaman aktif solid brand
+ *  Pola: panah ganda, panah tunggal, nomor 1 2 3 4 5, panah tunggal,
+ *  panah ganda — jendela geser 5 nomor (lihat `pageWindow`), panah memakai
+ *  ikon Phosphor Caret supaya konsisten dengan ikon lain di aplikasi dan
+ *  terbaca jelas pada target sentuh 44px. Halaman aktif solid brand
  *  (bg-brand + teks on-fiber yang kontras), nomor lain quiet, panah
  *  secondary. Nomor halaman memakai .font-mono-num (angka tabular). Di bawah 768px dua baris (pola yang
  *  sama seperti Pagination NetraVision): baris 1 panah « ‹ › », baris 2
@@ -39,10 +42,10 @@ export function Pagination({
     >
       <div className="flex items-center gap-2">
         <Button size="sm" className="min-h-11 min-w-11" disabled={page <= 1} onClick={() => onPage(1)} aria-label="Halaman pertama">
-          «
+          <CaretDoubleLeft size={16} aria-hidden />
         </Button>
         <Button size="sm" className="min-h-11 min-w-11" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Halaman sebelumnya">
-          ‹
+          <CaretLeft size={16} aria-hidden />
         </Button>
       </div>
       <div className="order-3 flex w-full items-center justify-center gap-1.5 sm:order-none sm:w-auto">
@@ -62,10 +65,10 @@ export function Pagination({
       </div>
       <div className="flex items-center gap-2">
         <Button size="sm" className="min-h-11 min-w-11" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Halaman berikutnya">
-          ›
+          <CaretRight size={16} aria-hidden />
         </Button>
         <Button size="sm" className="min-h-11 min-w-11" disabled={page >= pages} onClick={() => onPage(pages)} aria-label="Halaman terakhir">
-          »
+          <CaretDoubleRight size={16} aria-hidden />
         </Button>
       </div>
     </nav>

@@ -450,6 +450,7 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
   const autoSaveMins = v.auto_save_config_minutes >= 5 && v.auto_save_config_minutes <= 1440
     ? v.auto_save_config_minutes : q.data.auto_save_config_minutes;
   const valid = v.polling_status_seconds >= 30 && v.polling_status_seconds <= 3600
+    && v.polling_metadata_seconds >= 30 && v.polling_metadata_seconds <= 3600
     && v.polling_optical_seconds >= 60 && v.polling_optical_seconds <= 86400
     && v.polling_unconfigured_seconds >= 30 && v.polling_unconfigured_seconds <= 3600
     && v.traffic_sample_minutes >= 1 && v.traffic_sample_minutes <= 60
@@ -468,6 +469,7 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
       <fieldset disabled={!isSuperadmin} className="min-w-0">
       <div className="grid gap-x-4 sm:grid-cols-2">
         <Field label="Interval sinkron status ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_status_seconds)} onChange={num("polling_status_seconds")} />{humanSecs(v.polling_status_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_status_seconds)}</span>}</Field>
+        <Field label="Interval sinkron metadata ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_metadata_seconds)} onChange={num("polling_metadata_seconds")} />{humanSecs(v.polling_metadata_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_metadata_seconds)}</span>}</Field>
         <Field label="Interval sinkron optik dan metrik (detik)"><input className={`${input} font-mono-num`} type="number" min={60} max={86400} value={numVal(v.polling_optical_seconds)} onChange={num("polling_optical_seconds")} />{humanSecs(v.polling_optical_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_optical_seconds)}</span>}</Field>
         <Field label="Interval pindai unconfigured (detik)"><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_unconfigured_seconds)} onChange={num("polling_unconfigured_seconds")} />{humanSecs(v.polling_unconfigured_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_unconfigured_seconds)}</span>}</Field>
         <Field label="Interval sampel trafik (menit)"><input className={`${input} font-mono-num`} type="number" min={1} max={60} value={numVal(v.traffic_sample_minutes)} onChange={num("traffic_sample_minutes")} />{humanMins(v.traffic_sample_minutes) && <span className="mt-1.5 block text-xs text-muted">{humanMins(v.traffic_sample_minutes)}</span>}</Field>
@@ -493,7 +495,7 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
       </div>
       {save.isError && <p className="mt-2 text-sm text-down" role="alert">{errText(save.error)}</p>}
       {saveConfig.isError && <p className="mt-2 text-sm text-down" role="alert">Simpan konfigurasi ke OLT gagal: {errText(saveConfig.error)}</p>}
-      {dirty && !valid && <p className="mt-2 text-sm text-down" role="alert">Interval belum valid: status 30 sampai 3.600 detik, optik 60 sampai 86.400 detik, pindai 30 sampai 3.600 detik, sampel trafik 1 sampai 60 menit, simpan otomatis 5 sampai 1.440 menit.</p>}
+      {dirty && !valid && <p className="mt-2 text-sm text-down" role="alert">Interval belum valid: status 30 sampai 3.600 detik, metadata 30 sampai 3.600 detik, optik 60 sampai 86.400 detik, pindai 30 sampai 3.600 detik, sampel trafik 1 sampai 60 menit, simpan otomatis 5 sampai 1.440 menit.</p>}
       </fieldset>
       <div className="mt-5 flex flex-wrap gap-2.5">
         <Button variant="fiber" busy={save.isPending} disabled={!dirty || !valid || !isSuperadmin}

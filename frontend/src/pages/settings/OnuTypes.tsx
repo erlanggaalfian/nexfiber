@@ -216,7 +216,7 @@ export function OnuTypes() {
         row={(t: OnuType) => (
           <tr key={t.id}>
             <td>{label(PON_TYPES, t.pon_type)}</td>
-            <td className="font-mono-num font-medium break-words">{t.name}</td>
+            <td className="font-mono-num font-medium"><span className="block max-w-[15rem] truncate" title={t.name}>{t.name}</span></td>
             <td className="font-mono-num text-right">{t.onu_count}</td>
             <td className="font-mono-num text-right">{t.eth_ports}</td>
             <td className="font-mono-num text-right">{t.wifi_ssids}</td>

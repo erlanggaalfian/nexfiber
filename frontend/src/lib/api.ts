@@ -194,7 +194,7 @@ export type OltSettings = {
 };
 
 export type AdvancedSettings = {
-  polling_status_seconds: number; polling_optical_seconds: number;
+  polling_status_seconds: number; polling_metadata_seconds: number; polling_optical_seconds: number;
   polling_unconfigured_seconds: number; traffic_sample_minutes: number;
   auto_save_config_enabled: boolean; auto_save_config_minutes: number;
   auto_delete_missing_enabled: boolean; requires_worker_restart: boolean;

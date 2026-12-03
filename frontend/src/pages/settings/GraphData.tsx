@@ -240,13 +240,16 @@ const HISTORY_GAP_MS: Record<ChartRange, number> = {
   "30d": 5 * 3600 * 1000,
 };
 
+/* Warna seri sama dengan grafik Detail ONU dan LIVE: Unduh cobalt brand,
+   Unggah oranye token chart-up, supaya makna warna tidak berubah antar
+   halaman. */
 const trafficSeries = (points: TrafficHistoryPoint[]): Series[] => [
   {
     label: "Unduh", line: "text-brand", dot: "fill-brand", swatch: "bg-brand",
     points: points.map((p) => ({ t: Date.parse(p.sampled_at), v: p.in_bps === null ? null : p.in_bps / 1e6 })),
   },
   {
-    label: "Unggah", line: "text-ink", dot: "fill-ink", swatch: "bg-ink",
+    label: "Unggah", line: "text-chart-up", dot: "fill-chart-up", swatch: "bg-chart-up",
     points: points.map((p) => ({ t: Date.parse(p.sampled_at), v: p.out_bps === null ? null : p.out_bps / 1e6 })),
   },
 ];
@@ -367,8 +370,8 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 aria-label="Pilih OLT" className={filterInput}>
           {olts.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select>
-        <div className="ml-auto">
-          <SegmentedControl label="Rentang grafik" value={range} onChange={setRange} options={RANGES} />
+        <div className="w-full sm:ml-auto sm:w-auto">
+          <SegmentedControl label="Rentang grafik" value={range} onChange={setRange} options={RANGES} className="flex w-full justify-between sm:inline-flex sm:w-auto" />
         </div>
       </div>
 
@@ -408,7 +411,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                       emptyText="Belum ada sampel trafik. Tunggu sinkron berikutnya."
                       series={[
                         { label: "Unduh", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggTraffic.down },
-                        { label: "Unggah", line: "text-ink", dot: "fill-ink", swatch: "bg-ink", points: aggTraffic.up },
+                        { label: "Unggah", line: "text-chart-up", dot: "fill-chart-up", swatch: "bg-chart-up", points: aggTraffic.up },
                       ]}
                     />
                   </>

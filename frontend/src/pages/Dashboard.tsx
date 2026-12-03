@@ -560,7 +560,7 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className={`size-1.5 shrink-0 rounded-full ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
                   <span className="shrink-0 text-muted">{l.username ?? "sistem"}</span>
-                  <span className="truncate" title={l.action}>{actionTitle(l.action, l.success)}</span>
+                  <span className="line-clamp-2 min-w-0" title={l.action}>{actionTitle(l.action, l.success)}</span>
                   {count > 1 && (
                     <span className="shrink-0 rounded-full border border-line-strong px-1.5 font-mono-num text-[11px] text-muted"
                           aria-label={`${count} kali`}>×{count}</span>
