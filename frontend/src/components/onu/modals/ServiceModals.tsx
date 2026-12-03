@@ -178,18 +178,29 @@ export function VoipEnableModal(
 }
 
 export function IptvModal(
-  { current, onSubmit, ...c }:
-  Common & { current: boolean; onSubmit: (body: { enabled: boolean }) => void },
+  { onSubmit, ...c }:
+  Common & { onSubmit: (body: { enabled: boolean }) => void },
 ) {
-  const [on, setOn] = useState<"on" | "off">(current ? "on" : "off");
+  // Keadaan IPTV ONU tidak terbaca dari OLT (tidak ada sumber bacanya di
+  // Nexfiber), jadi modal ini menjalankan aksi yang dipilih operator,
+  // pola yang sama dengan modal VoIP. Nilai awal karangan "Nonaktif"
+  // tidak dipakai: itu akan terbaca sebagai keadaan perangkat.
+  const [mode, setMode] = useState<"enable" | "disable">("enable");
   return (
-    <ModalShell title="Perbarui IPTV" action="Simpan" {...c} dirty={(on === "on") !== current}
-                disabled={(on === "on") === current}
-                onSubmit={() => onSubmit({ enabled: on === "on" })}>
-      <Row label="Status IPTV">
-        <Radios name="iptv-status" value={on} onChange={setOn} autoFocus
-                options={[{ value: "off", label: "Nonaktif" }, { value: "on", label: "Aktif" }]} />
+    <ModalShell title="Layanan IPTV" action={mode === "enable" ? "Aktifkan" : "Ya, matikan"}
+                warn={mode === "disable"} {...c}
+                onSubmit={() => onSubmit({ enabled: mode === "enable" })}>
+      <Row label="Aksi">
+        <Radios name="iptv-mode" value={mode} onChange={setMode} autoFocus
+                options={[
+                  { value: "enable", label: "Aktifkan" },
+                  { value: "disable", label: "Nonaktifkan" },
+                ]} />
       </Row>
+      <Help>
+        Keadaan IPTV ONU ini tidak terbaca dari OLT, jadi pilihan di atas
+        menjalankan aksi yang dipilih.
+      </Help>
     </ModalShell>
   );
 }

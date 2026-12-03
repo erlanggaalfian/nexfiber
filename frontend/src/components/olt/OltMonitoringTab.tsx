@@ -67,7 +67,7 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
   return (
     <>
       <TabHead title="Monitoring" action={isManager ? (
-        <Button size="sm" onClick={() => refresh.mutate()} disabled={refresh.isPending || jobBusy} busy={refresh.isPending || jobBusy}>
+        <Button onClick={() => refresh.mutate()} disabled={refresh.isPending || jobBusy} busy={refresh.isPending || jobBusy}>
           <ArrowClockwise size={14} aria-hidden /> Perbarui metrik
         </Button>
       ) : undefined} />

@@ -139,9 +139,14 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
           </tr>
         )}
       />
-      <PageFooter from={from} to={to} total={total} unit="ONU">
-        <Pagination page={page} pages={pages} onPage={(p) => setPage(p)} />
-      </PageFooter>
+      {/* Footer hanya sesudah data tiba (selama memuat total 0 terbaca
+          sebagai OLT kosong) dan pager hanya bila halamannya lebih dari
+          satu, sama seperti tab daftar lain. */}
+      {q.data && (
+        <PageFooter from={from} to={to} total={total} unit="ONU">
+          {pages > 1 && <Pagination page={page} pages={pages} onPage={(p) => setPage(p)} />}
+        </PageFooter>
+      )}
     </>
   );
 }

@@ -35,7 +35,9 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-base font-semibold text-ink">ONU pada OLT ini</h3>
         <button type="button" onClick={onOpenAll} className="inline-flex items-center text-sm font-medium text-brand hover:underline max-lg:min-h-11">
-          Lihat semua {nf.format(total)} ONU
+          {/* Total hanya disebut sesudah data tiba: selama memuat angka
+              0 akan terbaca sebagai OLT tanpa ONU. */}
+          {q.data ? `Lihat semua ${nf.format(total)} ONU` : "Lihat semua ONU"}
         </button>
       </div>
       <TableCard
@@ -44,7 +46,8 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
           { label: "Status", className: "w-[24%] text-center" }, { label: "Rx", className: "w-[18%] text-right" }]}
         card={(o) => (
           <MobileCard key={o.id}>
-            <Link to={`/onu/${o.id}`} className="block truncate font-medium text-brand hover:underline">
+            <Link to={`/onu/${o.id}`} title={o.customer_name ?? o.name ?? undefined}
+                  className="line-clamp-2 block font-medium text-brand hover:underline">
               {o.customer_name ?? o.name ?? "—"}
             </Link>
             <p className="mt-1 truncate font-mono-num text-xs text-muted">{o.serial_number}</p>

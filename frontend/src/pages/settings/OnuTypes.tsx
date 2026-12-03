@@ -188,7 +188,7 @@ export function OnuTypes() {
         card={(t: OnuType) => (
           <MobileCard key={t.id}>
             <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate font-medium">{t.name}</span>
+              <span className="min-w-0 truncate font-medium" title={t.name}>{t.name}</span>
               <span className="inline-flex shrink-0 items-center gap-1.5 text-xs">
                 <span className={`size-1.5 shrink-0 rounded-full ${t.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
                 {t.is_active ? "Aktif" : "Nonaktif"}

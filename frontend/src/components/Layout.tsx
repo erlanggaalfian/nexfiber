@@ -406,7 +406,7 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
             <button
               type="button"
               onClick={() => setQ("")}
-              className="flex size-10 shrink-0 items-center justify-center rounded-sm text-secondary hover:bg-subtle hover:text-primary"
+              className="flex size-11 shrink-0 items-center justify-center rounded-sm text-secondary hover:bg-subtle hover:text-primary"
               aria-label="Bersihkan pencarian"
             >
               <X size={16} aria-hidden />

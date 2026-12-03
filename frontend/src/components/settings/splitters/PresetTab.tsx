@@ -16,10 +16,13 @@ import { api, type OnuPreset, type OnuType, type SpeedProfile } from "../../../l
 import { FilterBar } from "./FilterBar";
 import type { TableQuery } from "./types";
 
-export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyAction, addAction,
+export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager, emptyAction, addAction,
   onEdit, onDelete }: {
   query: TableQuery<OnuPreset[]>;
   onuTypes: OnuType[];
+  /** Daftar tipe sudah tiba: sebelum itu nama tipe belum diketahui,
+   *  bukan kosong. */
+  typesReady: boolean;
   q: string; onQChange: (v: string) => void;
   isManager: boolean;
   emptyAction?: ReactNode;
@@ -43,7 +46,8 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
   const modeText = (p: OnuPreset) => p.onu_mode === "bridging"
     ? (onuLabel(p.onu_mode) ?? "—")
     : `${onuLabel(p.onu_mode) ?? "—"} · ${wanLabel(p.wan_mode) ?? "—"}`;
-  const typeName = (p: OnuPreset) => onuTypes.find((t) => t.id === p.onu_type_id)?.name ?? "—";
+  const typeName = (p: OnuPreset) =>
+    onuTypes.find((t) => t.id === p.onu_type_id)?.name ?? (typesReady ? "—" : "Memuat…");
   // Kecepatan profil ikut tampil di samping namanya, sama seperti pilihan
   // di drawer preset: nama profil saja tidak menyebut lajunya. Query yang
   // sama dengan drawer (kunci ["speed-profiles", "all"]) supaya tidak ada

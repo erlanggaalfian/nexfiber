@@ -250,11 +250,18 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
       error={save.error?.message}
     >
       {allPorts.length === 0 ? (
-        <p className="text-muted">
-          {live.isPending
-            ? "Membaca port uplink dari OLT…"
-            : "Port uplink tidak terbaca dari OLT. Periksa bacaan langsungnya di tab Uplink."}
-        </p>
+        live.isError ? (
+          <p className="flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
+            Port uplink gagal dibaca dari OLT.
+            <Button size="sm" variant="secondary" onClick={() => live.refetch()}>Coba lagi</Button>
+          </p>
+        ) : (
+          <p className="text-muted">
+            {live.isPending
+              ? "Membaca port uplink dari OLT…"
+              : "Port uplink tidak terbaca dari OLT. Periksa bacaan langsungnya di tab Uplink."}
+          </p>
+        )
       ) : (
         allPorts.map((port) => (
           <Field key={port} label={knownPorts.includes(port) ? port : `${port} (tersimpan)`}>
@@ -264,8 +271,8 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
               onChange={(e) => setValue((v) => ({ ...v, [port]: e.target.value }))}
             >
               <option value="">Tidak dikonfigurasi</option>
-              <option value="tagged">Tagged</option>
-              <option value="untagged">Untagged</option>
+              <option value="tagged">Bertag</option>
+              <option value="untagged">Tanpa tag</option>
             </select>
           </Field>
         ))
@@ -427,7 +434,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
         card={(v) => (
           <MobileCard key={v.id}>
             <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate font-medium">{v.name}</span>
+              <span className="min-w-0 truncate font-medium" title={v.name}>{v.name}</span>
               {v.name.replace(/\s+/g, "").toUpperCase() !== `VLAN${v.vlan_id}` && (
                 <span className="shrink-0 font-mono-num text-xs text-muted">VLAN {v.vlan_id}</span>
               )}
@@ -483,7 +490,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
                 <span className="flex flex-wrap gap-x-2.5 gap-y-1">
                   {uplinkEntries(v).map(([p, m]) => (
                     <span key={p} className="whitespace-nowrap">
-                      {p}: {m === "tagged" ? "Tagged" : "Untagged"}
+                      {p}: {m === "tagged" ? "Bertag" : "Tanpa tag"}
                     </span>
                   ))}
                 </span>

@@ -148,6 +148,11 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
       <Field label="Tipe ONU" error={formState.errors.onu_type_id?.message}>
         <select className={input} {...register("onu_type_id")}>
           <option value="">Pilih tipe…</option>
+          {/* Tipe tersimpan yang belum ada di daftar (daftar masih
+              dimuat) tetap tampil supaya select tidak terbaca kosong. */}
+          {edit?.onu_type_id != null && !types.some((t) => t.id === edit.onu_type_id) && (
+            <option value={edit.onu_type_id}>Tipe tersimpan (id {edit.onu_type_id})</option>
+          )}
           {types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </select>
       </Field>
@@ -168,7 +173,7 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
         {vlans.isPending && <span className="mt-1 block text-xs text-muted">Memuat daftar VLAN…</span>}
         {vlans.isError && <span className="mt-1 block text-xs text-down" role="alert">Daftar VLAN gagal dimuat, pilihan di atas belum lengkap.</span>}
       </Field>
-      <Field label="Profil download (opsional)" error={formState.errors.download_profile?.message}>
+      <Field label="Profil unduh (opsional)" error={formState.errors.download_profile?.message}>
         {/* Terkendali oleh nilai formulir: pilihan tiba async, select
             tak terkendali kehilangan nilai tersimpan saat opsi diganti. */}
         <select className={input} {...register("download_profile")} value={downloadProfile ?? ""}>
@@ -177,7 +182,7 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
         {profiles.isPending && <span className="mt-1 block text-xs text-muted">Memuat profil kecepatan…</span>}
         {profiles.isError && <span className="mt-1 block text-xs text-down" role="alert">Daftar profil gagal dimuat, pilihan di atas belum lengkap.</span>}
       </Field>
-      <Field label="Profil upload (opsional)" error={formState.errors.upload_profile?.message}>
+      <Field label="Profil unggah (opsional)" error={formState.errors.upload_profile?.message}>
         <select className={input} {...register("upload_profile")} value={uploadProfile ?? ""}>
           {profileOptions("upload", uploadProfile)}
         </select>
@@ -208,6 +213,9 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
         <Field label="Zona (opsional)">
           <select className={input} {...register("zone_id")}>
             <option value="">Tanpa zona</option>
+            {edit?.zone_id != null && !zones.some((zn) => zn.id === edit.zone_id) && (
+              <option value={edit.zone_id}>Zona tersimpan (id {edit.zone_id})</option>
+            )}
             {zones.map((zn) => <option key={zn.id} value={zn.id}>{zn.name}</option>)}
           </select>
         </Field>

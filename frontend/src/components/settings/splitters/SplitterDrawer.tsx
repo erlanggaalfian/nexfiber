@@ -125,6 +125,11 @@ export function SplitterDrawer({ edit, zones, onClose }: {
       <Field label="Zona" error={formState.errors.zone_id?.message}>
         <select className={input} {...register("zone_id")}>
           <option value="">Pilih zona…</option>
+          {/* Zona tersimpan yang belum ada di daftar (daftar masih
+              dimuat) tetap tampil supaya select tidak terbaca kosong. */}
+          {edit?.zone_id != null && !zones.some((zn) => zn.id === edit.zone_id) && (
+            <option value={edit.zone_id}>Zona tersimpan (id {edit.zone_id})</option>
+          )}
           {zones.map((zn) => <option key={zn.id} value={zn.id}>{zn.name}</option>)}
         </select>
       </Field>

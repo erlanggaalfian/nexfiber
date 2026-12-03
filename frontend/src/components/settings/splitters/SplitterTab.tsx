@@ -63,11 +63,13 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
           ? <Button size="sm" onClick={() => { onQChange(""); onZoneIdChange(""); }}>Hapus filter</Button>
           : emptyAction}
         columns={[
-          { label: "Nama", className: "w-[30%]" },
+          { label: "Nama", className: "w-[26%]" },
           { label: "ID eksternal", className: "hidden w-[11%] xl:table-cell" },
           { label: "Tipe", className: "w-[8%]" },
           { label: "Induk", className: "hidden w-[7%] xl:table-cell" },
-          { label: "Koordinat", className: "hidden w-[7%] text-right lg:table-cell" },
+          /* Koordinat lima desimal butuh ruang lebih dari 7 persen
+             supaya pasangan lintang/bujur tidak pecah tiga baris. */
+          { label: "Koordinat", className: "hidden w-[11%] text-right lg:table-cell" },
           { label: "Penggunaan", className: "w-[15%]" }, { label: "Zona", className: "w-[11%]" },
           { label: "Aksi", className: "w-[11%] text-right" },
         ]}
@@ -91,7 +93,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
             {(s.parent_name || (s.latitude != null && s.longitude != null)) && (
               <p className="truncate font-mono-num text-xs text-muted">
                 {[s.parent_name ? `Induk ${s.parent_name}` : null,
-                  s.latitude != null && s.longitude != null ? `${s.latitude}, ${s.longitude}` : null,
+                  s.latitude != null && s.longitude != null ? `${Number(s.latitude).toFixed(5)}, ${Number(s.longitude).toFixed(5)}` : null,
                 ].filter(Boolean).join(" · ")}
               </p>
             )}
@@ -118,7 +120,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
             <td>{s.type.toUpperCase()}</td>
             <td className="hidden break-words xl:table-cell">{s.parent_name ?? "—"}</td>
             <td className="hidden font-mono-num text-right lg:table-cell">
-              {s.latitude != null && s.longitude != null ? `${s.latitude}, ${s.longitude}` : "—"}
+              {s.latitude != null && s.longitude != null ? `${Number(s.latitude).toFixed(5)}, ${Number(s.longitude).toFixed(5)}` : "—"}
             </td>
             <td>
               <UsageBar used={s.onu_count} capacity={s.capacity} />

@@ -11,7 +11,7 @@ import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
 import { cliTokenName } from "../../lib/formSchemas";
-import { Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, filterInput, input } from "../../components/crud";
+import { Confirm, Drawer, Field, FilterStateNote, JobTrace, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { PageTitle, profileMbps, profileMbpsTable } from "../../components/data";
 import { Button } from "../../components/ui/button";
 import { TonePill } from "../../components/ui/StatusBadge";
@@ -95,7 +95,7 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
 
   return (
     <Drawer
-      title={edit ? `Ubah ${edit.name}` : `Tambah profil ${direction === "download" ? "download" : "upload"}`}
+      title={edit ? `Ubah ${edit.name}` : `Tambah profil ${direction === "download" ? "unduh" : "unggah"}`}
       onClose={onClose}
       dirty={formState.isDirty}
       disabled={edit ? !formState.isDirty : false}
@@ -128,6 +128,10 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
           {vlanFallback && <option value={String(edit!.vlan_db_id)}>VLAN tidak tersedia (id {edit!.vlan_db_id})</option>}
           {vlanRows.map((v) => <option key={v.id} value={v.id}>{v.vlan_id} · {v.name}</option>)}
         </select>
+        {/* Daftar VLAN tiba async: pilihan kosong saat memuat atau gagal
+            tidak boleh terbaca sebagai memang tidak ada VLAN. */}
+        {vlans.isPending && <span className="mt-1 block text-xs text-muted">Memuat daftar VLAN…</span>}
+        {vlans.isError && <span className="mt-1 block text-xs text-down" role="alert">Daftar VLAN gagal dimuat, pilihan di atas belum lengkap.</span>}
       </Field>
       <Field label="Keterangan" error={formState.errors.description?.message}>
         <input className={input} autoComplete="off" {...register("description")} />
@@ -211,7 +215,7 @@ export function SpeedProfile() {
 
   const addButton = canWrite ? (
     <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>
-      + Tambah profil {direction === "download" ? "download" : "upload"}
+      + Tambah profil {direction === "download" ? "unduh" : "unggah"}
     </Button>
   ) : null;
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
@@ -227,12 +231,12 @@ export function SpeedProfile() {
       <PageTitle title="Speed Profile" icon={<Gauge size={16} aria-hidden />}>
         {!isEmpty && addButton}
       </PageTitle>
-      <p className="mb-4 text-sm text-secondary">Profil kecepatan download dan upload yang bisa didorong ke OLT. Tiap ONU memasangkan satu profil download dan satu profil upload.</p>
+      <p className="mb-4 text-sm text-secondary">Profil kecepatan unduh dan unggah yang bisa didorong ke OLT. Tiap ONU memasangkan satu profil unduh dan satu profil unggah.</p>
 
       <div className="mb-4">
         <PillTabs
           label="Arah speed profile"
-          tabs={[{ value: "download", label: "Download" }, { value: "upload", label: "Upload" }] as const}
+          tabs={[{ value: "download", label: "Unduh" }, { value: "upload", label: "Unggah" }] as const}
           value={direction}
           onChange={setDirection}
         />
@@ -255,7 +259,10 @@ export function SpeedProfile() {
             {sync.isPending ? "Membaca…" : "Baca dari OLT"}
           </Button>
         )}
-        {canWrite && !oltId && !note && (
+        {olts.isError && (
+          <FilterStateNote error={olts.error.message} onRetry={() => olts.refetch()} />
+        )}
+        {canWrite && !oltId && !note && !olts.isError && (
           <span className="text-xs text-muted">Pilih satu OLT untuk membaca profil dari perangkat.</span>
         )}
         {note && <span className={noteError ? "text-down" : "text-muted"} role={noteError ? "alert" : "status"}>{note}</span>}
@@ -265,7 +272,7 @@ export function SpeedProfile() {
       <TableCard
         query={{ ...profiles, data: pageRows }}
         loadingText="Memuat profil kecepatan…"
-        empty={searching ? "Tidak ada profil yang cocok dengan pencarian." : `Belum ada profil kecepatan ${direction === "download" ? "Download" : "Upload"}.`}
+        empty={searching ? "Tidak ada profil yang cocok dengan pencarian." : `Belum ada profil kecepatan ${direction === "download" ? "unduh" : "unggah"}.`}
         emptyIcon={searching ? <MagnifyingGlass size={22} aria-hidden /> : <Gauge size={22} aria-hidden />}
         emptyAction={searching
           ? <Button size="sm" onClick={() => setQ("")}>Hapus pencarian</Button>
@@ -281,7 +288,7 @@ export function SpeedProfile() {
         card={(p: SpeedProfileRow) => (
           <MobileCard key={p.id}>
             <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate font-medium">{p.name}</span>
+              <span className="min-w-0 truncate font-medium" title={p.name}>{p.name}</span>
               <span className="inline-flex shrink-0 items-center gap-1.5 text-xs">
                 <span className={`size-1.5 shrink-0 rounded-full ${p.is_active ? "bg-up" : "bg-idle"}`} aria-hidden />
                 {p.is_active ? "Aktif" : "Nonaktif"}

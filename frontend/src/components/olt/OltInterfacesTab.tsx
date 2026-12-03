@@ -126,7 +126,7 @@ export function OltInterfacesTab({ oltId }: { oltId: number }) {
   return (
     <>
       <TabHead title="Uplink" action={
-        <Button size="sm" className="shrink-0" onClick={() => q.refetch()} disabled={q.isFetching}>
+        <Button className="shrink-0" onClick={() => q.refetch()} disabled={q.isFetching}>
           <ArrowClockwise size={14} className={q.isFetching ? "animate-spin" : undefined} /> Baca ulang
         </Button>
       } />

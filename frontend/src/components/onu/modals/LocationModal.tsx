@@ -67,7 +67,7 @@ export function LocationModal(
   const coordsValid = coordOk(f.latitude, -90, 90) && coordOk(f.longitude, -180, 180)
     && (f.latitude.trim() === "") === (f.longitude.trim() === "");
   const portValid = f.splitter_port.trim() === ""
-    || (f.splitter_id !== "" && Number(f.splitter_port) >= 1);
+    || (f.splitter_id !== "" && Number.isInteger(Number(f.splitter_port)) && Number(f.splitter_port) >= 1);
   // Alasan Simpan mati tampil di bawah isian penyebabnya, pola Field settings.
   const pairIncomplete = (f.latitude.trim() === "") !== (f.longitude.trim() === "");
   const latError = !coordOk(f.latitude, -90, 90)
@@ -77,7 +77,7 @@ export function LocationModal(
     ? "Bujur harus angka -180 sampai 180."
     : pairIncomplete && f.longitude.trim() === "" ? "Isi Lintang dan Bujur sekaligus, atau kosongkan keduanya." : undefined;
   const portError = !portValid
-    ? (f.splitter_id === "" ? "Pilih splitter dulu untuk mengisi port." : "Port splitter harus 1 atau lebih.")
+    ? (f.splitter_id === "" ? "Pilih splitter dulu untuk mengisi port." : "Port splitter harus bilangan bulat 1 atau lebih.")
     : undefined;
 
   const locate = () => {
@@ -144,26 +144,33 @@ export function LocationModal(
                  aria-label="Port splitter" onChange={(e) => set("splitter_port", e.target.value)} />
         )}
       </Row>
+      {/* Batas karakter sama dengan skema backend (nama 255, alamat
+          500, kontak 100) supaya isian kepanjangan tertangkap di sini,
+          bukan sebagai galat umum sesudah terkirim. */}
       <Row label="Nama pelanggan">
-        <input className={field} value={f.customer_name} aria-label="Nama pelanggan"
+        <input className={field} value={f.customer_name} aria-label="Nama pelanggan" maxLength={255}
                onChange={(e) => set("customer_name", e.target.value)} />
       </Row>
       <Row label="Alamat atau komentar">
-        <input className={field} value={f.address} aria-label="Alamat atau komentar"
+        <input className={field} value={f.address} aria-label="Alamat atau komentar" maxLength={500}
                onChange={(e) => set("address", e.target.value)} />
       </Row>
       <Row label="Kontak">
-        <input className={field} value={f.contact} aria-label="Kontak"
+        <input className={field} value={f.contact} aria-label="Kontak" maxLength={100}
                onChange={(e) => set("contact", e.target.value)} />
       </Row>
-      <Row label="Lintang" error={latError}>
-        <input className={`${field} font-mono-num`} value={f.latitude} placeholder="-6.200000" aria-label="Lintang"
-               onChange={(e) => set("latitude", e.target.value)} />
-      </Row>
-      <Row label="Bujur" error={lonError}>
-        <input className={`${field} font-mono-num`} value={f.longitude} placeholder="106.816660" aria-label="Bujur"
-               onChange={(e) => set("longitude", e.target.value)} />
-      </Row>
+      {/* Lintang dan Bujur sepasang: dua kolom mulai sm seperti drawer
+          Zona dan Splitter, satu kolom di layar sempit. */}
+      <div className="grid grid-cols-1 gap-x-3 sm:grid-cols-2">
+        <Row label="Lintang" error={latError}>
+          <input className={`${field} font-mono-num`} value={f.latitude} placeholder="-6.200000" aria-label="Lintang"
+                 onChange={(e) => set("latitude", e.target.value)} />
+        </Row>
+        <Row label="Bujur" error={lonError}>
+          <input className={`${field} font-mono-num`} value={f.longitude} placeholder="106.816660" aria-label="Bujur"
+                 onChange={(e) => set("longitude", e.target.value)} />
+        </Row>
+      </div>
       {/* Tombol lokasi + tautan peta sebaris di bawah Bujur, sejajar tepi
           kiri isian (label Row kini di atas isian, bukan kolom samping). */}
       <div className="flex flex-wrap items-center gap-3">

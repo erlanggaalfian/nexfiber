@@ -142,6 +142,7 @@ export function Splitters() {
         <PresetTab
           query={{ ...presets, data: presetRows }}
           onuTypes={onuTypes.data ?? []}
+          typesReady={onuTypes.data !== undefined}
           q={qPreset} onQChange={setQPreset}
           isManager={isManager}
           emptyAction={addButton ?? undefined}

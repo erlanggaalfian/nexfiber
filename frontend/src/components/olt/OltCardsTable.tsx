@@ -83,7 +83,7 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
                 <span className="font-mono-num font-medium">Slot {c.slot}</span>
                 <span className="text-xs text-muted"><StatusCell c={c} /></span>
               </div>
-              <p className="mt-1 truncate text-xs text-muted">
+              <p className="mt-1 truncate text-xs text-muted" title={`${c.real_type ?? c.cfg_type ?? "—"}${cardFunction(c) ? ` · ${cardFunction(c)}` : ""}`}>
                 {c.real_type ?? c.cfg_type ?? "—"}{cardFunction(c) ? ` · ${cardFunction(c)}` : ""}
               </p>
               <p className="mt-1 font-mono-num text-xs text-muted">

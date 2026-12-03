@@ -463,11 +463,15 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
           <section className="entrance mt-5">
             <h2 className="mb-1 text-lg font-semibold text-ink">Grafik per ONU pada OLT {d.name}</h2>
             <p className="mb-4 text-sm text-muted">
-              Menampilkan {rows.length ? (page - 1) * 12 + 1 : 0} sampai {(page - 1) * 12 + rows.length} dari {nf.format(onus.data?.total ?? 0)} ONU. Buka Detail ONU untuk riwayat lengkapnya.
+              {onus.data
+                ? `Menampilkan ${rows.length ? (page - 1) * 12 + 1 : 0} sampai ${(page - 1) * 12 + rows.length} dari ${nf.format(onus.data.total)} ONU. Buka Detail ONU untuk riwayat lengkapnya.`
+                : "Memuat daftar ONU…"}
             </p>
             {onus.isError && onus.data && <StaleBanner onRetry={() => onus.refetch()} />}
             {onus.isError && !onus.data ? (
               <ErrorState message={`Gagal memuat daftar ONU: ${onus.error.message}`} onRetry={() => onus.refetch()} />
+            ) : onus.isPending ? (
+              <Skeleton text="Memuat daftar ONU…" rows={3} />
             ) : rows.length === 0 ? (
               <p className="text-sm text-muted">Belum ada ONU terdaftar di OLT ini.</p>
             ) : (
@@ -481,7 +485,8 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                     <article key={o.id} className="rounded-card border border-subtle bg-surface p-4 shadow-card">
                       <div className="mb-2 flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <Link to={`/onu/${o.id}`} className="block truncate text-sm font-semibold text-brand hover:underline">
+                          <Link to={`/onu/${o.id}`} title={o.customer_name || o.name || o.serial_number}
+                                className="block truncate text-sm font-semibold text-brand hover:underline">
                             {o.customer_name || o.name || o.serial_number}
                           </Link>
                           <p className="truncate font-mono-num text-xs text-muted">{o.serial_number} · {ponLabel(o.slot, o.port, o.onu_index)}</p>
@@ -591,8 +596,10 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
     onSuccess: (result) => { setPreview(result); setDeleted(null); },
   });
   const remove = useMutation({
+    // confirm=true wajib di server: mutation ini hanya jalan dari dialog
+    // konfirmasi sesudah pratinjau, jadi konfirmasinya eksplisit di sini.
     mutationFn: () => api<DeleteResult>("/api/settings/graph-data/delete", {
-      method: "POST", json: payload,
+      method: "POST", json: { ...payload, confirm: true },
     }),
     onSuccess: (result) => {
       setConfirm(false);

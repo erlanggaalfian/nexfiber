@@ -102,21 +102,21 @@ export function SpeedProfileModal(
                   download_profile: dn === "" ? null : Number(dn),
                   upload_profile: up === "" ? null : Number(up),
                 })}>
-      <Row label="Profil download" error={dnStale ? "Profil tersimpan tidak aktif lagi. Pilih profil aktif." : undefined}>
+      <Row label="Profil unduh" error={dnStale ? "Profil tersimpan tidak aktif lagi. Pilih profil aktif." : undefined}>
         <Select value={dn} onChange={setDn} autoFocus
                 placeholder={current.download === null ? "Pilih profil…" : "Jangan ubah"}
-                label="Profil download">
+                label="Profil unduh">
           {fallback(dn, currentName?.download)}
           {byDir("download").map((p) => <option key={p.id} value={p.id}>{profileLabel(p.name, p.speed_kbps)}</option>)}
         </Select>
       </Row>
-      <Row label="Profil upload" error={
+      <Row label="Profil unggah" error={
         upStale ? "Profil tersimpan tidak aktif lagi. Pilih profil aktif."
         : dn === "" && up === "" && !unchanged ? "Pilih minimal satu profil untuk diubah." : undefined
       }>
         <Select value={up} onChange={setUp}
                 placeholder={current.upload === null ? "Pilih profil…" : "Jangan ubah"}
-                label="Profil upload">
+                label="Profil unggah">
           {fallback(up, currentName?.upload)}
           {byDir("upload").map((p) => <option key={p.id} value={p.id}>{profileLabel(p.name, p.speed_kbps)}</option>)}
         </Select>

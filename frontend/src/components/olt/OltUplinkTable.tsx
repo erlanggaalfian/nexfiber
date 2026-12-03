@@ -92,7 +92,7 @@ export function OltUplinkTable({ query, onEdit }: {
             {/* Deskripsi dan Mode kosong dilewati: baris strip berulang di
                 semua kartu hanya menambah keramaian (pola kartu splitter). */}
             {p.description && <p><span className="text-muted">Deskripsi</span><br />{p.description}</p>}
-            {p.mode && <p><span className="text-muted">Mode</span><br />{modeLabel(p.mode)}{p.tagged_vlans ? ` · tag ${p.tagged_vlans}` : ""}</p>}
+            {p.mode && <p><span className="text-muted">Mode</span><br />{modeLabel(p.mode)}{p.tagged_vlans ? ` · VLAN bertag ${p.tagged_vlans}` : ""}</p>}
           </div>
           {p.link === "down" && (
             <p className="mt-2 text-xs text-muted">Belum ada tautan pada port ini.</p>
@@ -118,7 +118,7 @@ export function OltUplinkTable({ query, onEdit }: {
           <td>
             <span className="block">{modeLabel(p.mode)}</span>
             {p.tagged_vlans && (
-              <span className="block font-mono-num text-xs text-muted">{`tag ${p.tagged_vlans}`}</span>
+              <span className="block font-mono-num text-xs text-muted">{`VLAN bertag ${p.tagged_vlans}`}</span>
             )}
           </td>
           <td className="font-mono-num text-right">{p.mtu ?? "—"}</td>

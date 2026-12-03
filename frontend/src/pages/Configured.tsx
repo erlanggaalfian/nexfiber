@@ -427,7 +427,7 @@ export function Configured() {
   };
   const chipTitle: Record<MultiKey, string> = {
     status: "Status", signal: "Sinyal", olt_id: "OLT", vlan_id: "VLAN", zone_id: "Zona",
-    splitter_id: "Splitter", download_speed_profile_id: "Profil download", upload_speed_profile_id: "Profil upload",
+    splitter_id: "Splitter", download_speed_profile_id: "Profil unduh", upload_speed_profile_id: "Profil unggah",
     onu_type: "Tipe",
   };
   const activeChips = MULTI_KEYS.flatMap((k) => multi[k].map((v) => ({ key: k, value: v })));
@@ -494,12 +494,12 @@ export function Configured() {
             <MultiFilter label="Tipe" value={multi.onu_type} onChange={(v) => patch({ onu_type: v })}
               loading={onuTypeCatalog.isPending} error={onuTypeCatalog.error?.message ?? null} onRetry={() => onuTypeCatalog.refetch()}
               options={[{ value: "none", label: "None" }, ...onuTypes]} />
-            <MultiFilter label="Profil download" value={multi.download_speed_profile_id}
+            <MultiFilter label="Profil unduh" value={multi.download_speed_profile_id}
               onChange={(v) => patch({ download_speed_profile_id: v })}
               loading={profiles.isPending} error={profiles.error?.message ?? null} onRetry={() => profiles.refetch()}
               options={[{ value: "none", label: "None" }, ...(profiles.data ?? []).filter((p) => p.direction === "download")
                 .map((p) => ({ value: String(p.id), label: profileLabel(p.name, p.speed_kbps) }))]} />
-            <MultiFilter label="Profil upload" value={multi.upload_speed_profile_id}
+            <MultiFilter label="Profil unggah" value={multi.upload_speed_profile_id}
               onChange={(v) => patch({ upload_speed_profile_id: v })}
               loading={profiles.isPending} error={profiles.error?.message ?? null} onRetry={() => profiles.refetch()}
               options={[{ value: "none", label: "None" }, ...(profiles.data ?? []).filter((p) => p.direction === "upload")

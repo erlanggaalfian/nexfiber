@@ -165,7 +165,7 @@ export function DRow(
             sendiri (chip IP, mata kata sandi) tidak dibungkus tombol lain. */}
         {linkValue && onEdit ? (
           <button type="button" onClick={onEdit} aria-label={label}
-                  className="-my-2 min-w-0 py-2 text-left font-medium text-ink transition-colors duration-150 hover:text-fiber hover:underline focus-visible:text-fiber focus-visible:underline">
+                  className="-my-2 inline-flex min-h-11 min-w-0 items-center py-2 text-left font-medium text-ink transition-colors duration-150 hover:text-fiber hover:underline focus-visible:text-fiber focus-visible:underline lg:min-h-0">
             {value}
           </button>
         ) : value}
@@ -257,7 +257,7 @@ export function LastLogPopover(
           <ul className="min-w-0">
             {rows.map((l) => (
               <li key={l.id} className="flex min-h-9 flex-wrap items-center gap-x-1.5 border-b px-2 py-1 last:border-0 max-md:min-h-12">
-                <Link className="text-fiber hover:underline" to={href}>{logDesc(l.action)}</Link>
+                <Link className="inline-flex min-h-11 items-center text-fiber hover:underline lg:min-h-0" to={href}>{logDesc(l.action)}</Link>
                 <span className="text-xs text-muted">{fmtDateTime(l.created_at)}</span>
                 {!l.success && <span className="text-xs text-down">gagal</span>}
               </li>

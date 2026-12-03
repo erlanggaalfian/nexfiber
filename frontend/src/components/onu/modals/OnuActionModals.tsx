@@ -333,7 +333,7 @@ export function OnuActionModals(
         );
       }
       return (
-        <IptvModal {...common("iptv")} current={false}
+        <IptvModal {...common("iptv")}
           onSubmit={(body) => act("iptv", { ...body })} />
       );
     default:
