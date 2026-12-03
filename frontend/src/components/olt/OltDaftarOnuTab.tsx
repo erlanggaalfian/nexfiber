@@ -106,8 +106,8 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
            100 persen dan Rx rata kanan seperti kolom angka lain, supaya
            tabel tidak renggang di tengah. */
         columns={[
-          { label: "Pelanggan", className: "w-[40%]" }, { label: "PON", className: "w-[15%]" },
-          { label: "Status", className: "w-[25%]" }, { label: "Rx", className: "w-[20%] text-right" },
+          { label: "Pelanggan", className: "w-[44%]" }, { label: "PON", className: "w-[14%]" },
+          { label: "Status", className: "w-[24%]" }, { label: "Rx", className: "w-[18%] text-right" },
         ]}
         card={(o) => <DaftarOnuCard key={o.id} o={o} />}
         empty={term.trim() !== "" ? "Tidak ada ONU yang cocok dengan pencarian." : "Belum ada ONU terdaftar di OLT ini."}

@@ -125,7 +125,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
           <>
             <div className="hidden overflow-x-auto md:block">
               <table className="tbl tbl--fixed">
-                <thead><tr><th className="w-[16%]">Nama</th><th className="w-[15%]">Rentang</th><th className="w-[10%]">Jenis</th><th className="w-[12%] text-right">Terpakai</th><th className="w-[8%] text-right">Bebas</th><th className="w-[13%]">IP bebas berikutnya</th><th className="w-[10%]">Catatan</th><th className="w-[16%] text-right">Aksi</th></tr></thead>
+                <thead><tr><th className="w-[16%]">Nama</th><th className="w-[17%]">Rentang</th><th className="w-[8%]">Jenis</th><th className="w-[10%] text-right">Terpakai</th><th className="w-[6%] text-right">Bebas</th><th className="w-[15%]">IP bebas berikutnya</th><th className="w-[16%]">Catatan</th><th className="w-[12%] text-right">Aksi</th></tr></thead>
                 <tbody>
                   {q.data.map((p) => (
                     <tr key={p.id}>
@@ -229,7 +229,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
           <>
             <div className="hidden overflow-x-auto md:block">
               <table className="tbl tbl--fixed">
-                <thead><tr><th className="w-[24%]">Nama</th><th className="w-[20%]">Jaringan</th><th className="w-[20%]">Untuk</th><th className="w-[16%]">Catatan</th><th className="w-[20%] text-right">Aksi</th></tr></thead>
+                <thead><tr><th className="w-[24%]">Nama</th><th className="w-[20%]">Jaringan</th><th className="w-[20%]">Untuk</th><th className="w-[20%]">Catatan</th><th className="w-[16%] text-right">Aksi</th></tr></thead>
                 <tbody>
                   {q.data.map((a) => (
                     <tr key={a.id}>
@@ -333,7 +333,7 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
           <>
             <div className="hidden overflow-x-auto md:block">
               <table className="tbl tbl--fixed">
-                <thead><tr><th className="w-[30%]">Nama</th><th className="w-[26%]">Server SIP</th><th className="w-[22%]">Codec</th><th className="w-[22%] text-right">Aksi</th></tr></thead>
+                <thead><tr><th className="w-[28%]">Nama</th><th className="w-[34%]">Server SIP</th><th className="w-[20%]">Codec</th><th className="w-[18%] text-right">Aksi</th></tr></thead>
                 <tbody>
                   {q.data.map((v) => (
                     <tr key={v.id}>

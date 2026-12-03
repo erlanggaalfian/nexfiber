@@ -584,10 +584,10 @@ export function Configured() {
              membungkus dua baris hampir di semua baris, sedangkan Zona
              pendek dan menyisakan ruang kosong. */
           { label: "Nama pelanggan", className: "w-[26%]" },
-          { label: "OLT · PON", className: "w-[13%]" },
+          { label: "OLT · PON", className: "w-[12%]" },
           { label: "VLAN", className: "w-[7%] text-right" },
-          { label: "Splitter", className: "hidden w-[20%] lg:table-cell" },
-          { label: "Zona", className: "hidden w-[9%] lg:table-cell" },
+          { label: "Splitter", className: "hidden w-[22%] lg:table-cell" },
+          { label: "Zona", className: "hidden w-[8%] lg:table-cell" },
           { label: "Rx ONU", className: "w-[8%] text-right" },
           { label: "Rx OLT", className: "hidden w-[6%] text-right lg:table-cell" }]}
         card={(o: OnuRow) => (

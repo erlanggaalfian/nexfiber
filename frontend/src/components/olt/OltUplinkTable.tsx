@@ -58,14 +58,14 @@ export function OltUplinkTable({ query, onEdit }: {
       /* Media dan Admin dilebur ke subteks sel Port, Duplex ke Speed
          (prototipe putaran 12): kolom Aksi muat utuh, lebar kolom tetap. */
       columns={[
-        { label: "Port", className: "w-[14%]" },
-        { label: "Deskripsi", className: "w-[16%]" },
+        { label: "Port", className: "w-[16%]" },
+        { label: "Deskripsi", className: "w-[13%]" },
         { label: "PVID", className: "w-[8%] text-right" },
-        { label: "Mode dan VLAN", className: "w-[15%]" },
+        { label: "Mode dan VLAN", className: "w-[13%]" },
         { label: "MTU", className: "w-[8%] text-right" },
         { label: "Negosiasi otomatis", className: "w-[13%]" },
-        { label: "Kecepatan", className: "w-[10%] text-right" },
-        { label: "Link", className: "w-[9%]" },
+        { label: "Kecepatan", className: "w-[12%] text-right" },
+        { label: "Link", className: "w-[10%]" },
         { label: "Aksi", className: "w-[7%] text-right" },
       ]}
       card={(p) => (

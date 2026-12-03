@@ -143,6 +143,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
                 error={patch.isError ? errText(patch.error) : undefined}>
           <Field label="Maks ONU per port (kosong = ikut pengaturan OLT)">
             <input className={`${input} font-mono-num`} type="number" min={1} max={256} value={maxOnus}
+                   placeholder={String(configure.capacity)}
                    onChange={(e) => setMaxOnus(e.target.value)} />
           </Field>
           <p className="text-sm text-muted">Status admin, rentang, dan deteksi ONU liar belum bisa diubah dari sini karena perintah perangkatnya belum terverifikasi.</p>

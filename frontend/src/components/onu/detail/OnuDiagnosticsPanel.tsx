@@ -394,7 +394,7 @@ export function OnuDiagnosticsPanel(
               TR-069
             </Button>
           </div>
-          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <div className="ml-auto flex flex-wrap items-center gap-1.5 max-sm:w-full">
             {diagView && diagOutput && !cliOpen && (
               <Button className="min-h-11 lg:min-h-0" size="sm" variant="quiet"
                       onClick={() => setCliOpen(true)}>
@@ -405,7 +405,7 @@ export function OnuDiagnosticsPanel(
                 penanda ketersediaan, tint hijau lembut hanya saat aktif.
                 Isi hijau penuh sebelumnya mendominasi kartu dan tidak berubah
                 antara keadaan siap dan aktif. */}
-            <Button className="min-h-11 min-w-[110px] lg:min-h-0" size="sm" variant="secondary"
+            <Button className="min-h-11 min-w-[110px] max-sm:w-full lg:min-h-0" size="sm" variant="secondary"
                     aria-pressed={live} onClick={onToggleLive} disabled={!online}
                     title={liveNote ?? undefined}
                     style={live ? { backgroundColor: "color-mix(in srgb, var(--color-up) 18%, var(--bg-surface))", borderColor: "var(--color-up)" } : undefined}>

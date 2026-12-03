@@ -95,12 +95,12 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
              label fungsinya di bawah dalam sel yang sama. Lebar kolom tetap
              supaya tabel tidak renggang (prototipe putaran 12). */
           columns={[
-            { label: "Slot", className: "w-[26%]" },
+            { label: "Slot", className: "w-[22%]" },
             { label: "Port", className: "w-[8%] text-right" },
-            { label: "Versi HW", className: "hidden w-[14%] lg:table-cell" },
-            { label: "Versi SW", className: "hidden w-[14%] lg:table-cell" },
-            { label: "CPU", className: "w-[12%] text-right" },
-            { label: "RAM", className: "w-[12%] text-right" },
+            { label: "Versi HW", className: "hidden w-[12%] lg:table-cell" },
+            { label: "Versi SW", className: "hidden w-[12%] lg:table-cell" },
+            { label: "CPU", className: "w-[16%] text-right" },
+            { label: "RAM", className: "w-[16%] text-right" },
             { label: "Status", className: "w-[14%]" },
           ]}
           card={(c) => (

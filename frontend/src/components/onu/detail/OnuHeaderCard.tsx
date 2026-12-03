@@ -123,7 +123,7 @@ export function OnuHeaderCard(
             {d.last_seen_at ? `Terakhir terlihat ${fmtDateTime(d.last_seen_at)}` : "Belum pernah terlihat"}{showCause ? ` · ${cause}` : ""}
           </span>
         )}
-        <span className="min-w-0 text-xs text-faint">{summary}</span>
+        <span className="min-w-0 text-xs text-muted">{summary}</span>
         <CaretDown size={16} aria-hidden
                    className={`ml-auto shrink-0 text-muted transition-transform duration-150 ${open ? "rotate-180" : ""}`} />
       </button>

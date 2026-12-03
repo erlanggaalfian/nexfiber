@@ -414,7 +414,7 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
                   <span><span className="font-mono-num font-semibold text-ink">{o.onu_online}/{o.onu_count}</span> online</span>
                   <span>CPU <span className="font-mono-num font-semibold text-ink">{o.cpu_pct == null ? "—" : `${o.cpu_pct.toFixed(0)}%`}</span></span>
                   <span>RAM <span className="font-mono-num font-semibold text-ink">{o.ram_pct == null ? "—" : `${o.ram_pct.toFixed(0)}%`}</span></span>
-                  <span>suhu <span className="font-mono-num font-semibold text-ink">{o.temperature_c == null ? "—" : `${o.temperature_c.toFixed(0)}°C`}</span></span>
+                  <span>Suhu <span className="font-mono-num font-semibold text-ink">{o.temperature_c == null ? "—" : `${o.temperature_c.toFixed(0)}°C`}</span></span>
                   <span>sinkron <span className="font-mono-num font-semibold text-ink">{fmtTime(o.last_sync_at)}</span></span>
                 </span>
               </Link>

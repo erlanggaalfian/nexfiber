@@ -39,7 +39,8 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
       </div>
       <TableCard
         query={rows}
-        columns={["Pelanggan", "PON", "Status", { label: "Rx", className: "text-right" }]}
+        columns={[{ label: "Pelanggan", className: "w-[44%]" }, { label: "PON", className: "w-[14%]" },
+          { label: "Status", className: "w-[24%]" }, { label: "Rx", className: "w-[18%] text-right" }]}
         card={(o) => (
           <MobileCard key={o.id}>
             <Link to={`/onu/${o.id}`} className="block truncate font-medium text-brand hover:underline">
@@ -57,7 +58,8 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
         row={(o) => (
           <tr key={o.id}>
             <td>
-              <Link to={`/onu/${o.id}`} className="block max-w-56 truncate text-sm font-semibold text-brand hover:underline">
+              <Link to={`/onu/${o.id}`} title={o.customer_name ?? o.name ?? undefined}
+                    className="block truncate text-sm font-semibold text-brand hover:underline">
                 {o.customer_name ?? o.name ?? "—"}
               </Link>
               <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>

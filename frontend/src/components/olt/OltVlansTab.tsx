@@ -332,9 +332,9 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
         /* "Nama" dilebur ke kolom VLAN (Tahap 3): nama di atas, nomor VLAN
            mono-num di bawah dalam sel yang sama. */
         columns={[
-          { label: "VLAN", className: "w-[18%]" }, { label: "Tipe", className: "w-[14%]" },
-          { label: "Tag", className: "w-[16%]" }, { label: "Port uplink", className: "w-[22%]" },
-          { label: "Cakupan", className: "w-[16%]" }, { label: "Aksi", className: "w-[14%] text-right" },
+          { label: "VLAN", className: "w-[20%]" }, { label: "Tipe", className: "w-[16%]" },
+          { label: "Tag", className: "w-[10%]" }, { label: "Port uplink", className: "w-[26%]" },
+          { label: "Cakupan", className: "w-[14%]" }, { label: "Aksi", className: "w-[14%] text-right" },
         ]}
         card={(v) => (
           <MobileCard key={v.id}>

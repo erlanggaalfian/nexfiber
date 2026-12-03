@@ -44,9 +44,9 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
         empty={q.trim() !== "" ? "Tidak ada zona yang cocok dengan pencarian." : "Belum ada zona."}
         emptyAction={q.trim() !== "" ? undefined : emptyAction}
         columns={[
-          { label: "Nama", className: "w-[24%]" }, { label: "ID eksternal", className: "w-[20%]" },
+          { label: "Nama", className: "w-[32%]" }, { label: "ID eksternal", className: "w-[16%]" },
           { label: "Splitter", className: "w-[12%] text-right" }, { label: "ONU", className: "w-[12%] text-right" },
-          { label: "Koordinat", className: "hidden w-[18%] text-right lg:table-cell" },
+          { label: "Koordinat", className: "hidden w-[14%] text-right lg:table-cell" },
           { label: "Aksi", className: "w-[14%] text-right" },
         ]}
         card={(zn: Zone) => (
