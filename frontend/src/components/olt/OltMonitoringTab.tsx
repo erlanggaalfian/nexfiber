@@ -2,7 +2,7 @@ import { ArrowClockwise } from "@phosphor-icons/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { JobTrace } from "../crud";
-import { Bar, Panel, nf } from "../data";
+import { Bar, Panel, fmt1, nf } from "../data";
 import { StatusBadge } from "../ui/StatusBadge";
 import { Button } from "../ui/button";
 import { api, type OltDetail as Detail } from "../../lib/api";
@@ -58,6 +58,9 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
     }
   }, [job.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
   const statusRows = Object.entries(d.onu_by_status).sort((a, b) => b[1] - a[1]);
+  // Pangsa per status dari jumlah baris status itu sendiri, supaya
+  // persen selalu menjumlah ke total yang ditampilkan daftar ini.
+  const statusTotal = statusRows.reduce((sum, [, count]) => sum + count, 0);
   // Tombol mati selama job perbarui berjalan, bukan hanya saat permintaan
   // terkirim: klik berulang tidak menumpuk job yang sama.
   const jobBusy = jobId !== null && !(job.data && DONE.has(job.data.status));
@@ -74,9 +77,9 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
         <Metric
           label="Suhu"
           value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`}
-          note="suhu perangkat saat sinkron terakhir"
+          note={d.temperature_c === null ? "belum terbaca pada sinkron terakhir" : "suhu perangkat saat sinkron terakhir"}
         />
-        <Metric label="Uptime" value={fmtUptime(d.uptime_seconds)} note="tanpa restart perangkat" mono={false} />
+        <Metric label="Uptime" value={fmtUptime(d.uptime_seconds)} note={d.uptime_seconds === null ? "belum terbaca pada sinkron terakhir" : "tanpa restart perangkat"} mono={false} />
       </div>
       <Panel title="Status ONU" className="mb-4">
         {statusRows.length === 0 ? (
@@ -89,14 +92,19 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
               // jadi yang dihilangkan garisnya dihitung dari jumlah item.
               <li key={status} className={`flex items-center justify-between gap-3 border-subtle py-2 ${i === statusRows.length - 1 ? "" : "border-b"} ${i >= statusRows.length - (statusRows.length % 2 === 0 ? 2 : 1) ? "sm:border-b-0" : ""}`}>
                 <StatusBadge status={status} withLabel />
-                <span className="font-mono-num text-sm font-semibold text-ink">{nf.format(count)}</span>
+                <span className="font-mono-num text-sm font-semibold whitespace-nowrap text-ink">
+                  {nf.format(count)}
+                  {statusTotal > 0 && <span className="font-normal text-muted"> · {fmt1((count / statusTotal) * 100)}%</span>}
+                </span>
               </li>
             ))}
           </ul>
         )}
       </Panel>
       {refresh.isError && (
-        <Panel title="Perbarui metrik gagal" className="mb-4">
+        <Panel title="Perbarui metrik gagal" className="mb-4" action={isManager ? (
+          <Button size="sm" variant="secondary" onClick={() => refresh.mutate()} disabled={refresh.isPending || jobBusy} busy={refresh.isPending || jobBusy}>Coba lagi</Button>
+        ) : undefined}>
           <p className="text-down">{refresh.error.message}</p>
         </Panel>
       )}

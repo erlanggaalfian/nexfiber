@@ -7,14 +7,14 @@ import * as z from "zod";
 import { Drawer, Field, input } from "../../crud";
 import { api, type Zone } from "../../../lib/api";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
-import { coord, num } from "./forms";
+import { coord, num, refineCoordPair } from "./forms";
 
 const zoneSchema = z.object({
   name: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
   external_id: z.string().max(50, "Maksimal 50 karakter"),
   latitude: coord(-90, 90),
   longitude: coord(-180, 180),
-});
+}).superRefine(refineCoordPair);
 type ZoneForm = z.infer<typeof zoneSchema>;
 
 export function ZoneDrawer({ edit, onClose }: { edit: Zone | null; onClose: () => void }) {

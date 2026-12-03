@@ -63,15 +63,27 @@ const schema = z.object({
     message: "Port splitter harus angka ≥ 1",
   }),
   latitude: z.string().refine((v) => isNumIn(v, -90, 90), {
-    message: "Lintang harus angka -90 s.d. 90",
+    message: "Lintang harus angka -90 sampai 90",
   }),
   longitude: z.string().refine((v) => isNumIn(v, -180, 180), {
-    message: "Bujur harus angka -180 s.d. 180",
+    message: "Bujur harus angka -180 sampai 180",
   }),
 }).refine((f) => f.onu_mode !== "routing" || f.wan_mode !== "pppoe" || f.pppoe_username.length > 0, {
   // Mode WAN hanya dirender saat Routing; tanpa cek onu_mode, Bridging gagal validasi di
   // field yang tidak tampak dan tombol Otorisasi diam saja.
   path: ["pppoe_username"], message: "Wajib diisi untuk PPPoE",
+}).superRefine((f, ctx) => {
+  // Pasangan koordinat wajib lengkap, sama seperti popup lokasi
+  // Detail ONU: satu koordinat saja tersimpan sebagai titik setengah
+  // yang tautan petanya tidak bisa dipakai.
+  const latEmpty = f.latitude.trim() === "";
+  const lonEmpty = f.longitude.trim() === "";
+  if (latEmpty === lonEmpty) return;
+  ctx.addIssue({
+    code: "custom",
+    path: [latEmpty ? "latitude" : "longitude"],
+    message: "Isi Lintang dan Bujur sekaligus, atau kosongkan keduanya.",
+  });
 });
 type Form = z.infer<typeof schema>;
 
@@ -429,7 +441,7 @@ export function AuthorizeOnu() {
                     <Field label="Nama pengguna PPPoE *" error={formState.errors.pppoe_username?.message}>
                       <input className={input} autoComplete="off" {...register("pppoe_username")} />
                     </Field>
-                    <Field label="Kata sandi PPPoE">
+                    <Field label="Kata sandi PPPoE" error={formState.errors.pppoe_password?.message}>
                       <input className={input} type="password" autoComplete="new-password"
                              {...register("pppoe_password")} />
                     </Field>
@@ -522,14 +534,14 @@ export function AuthorizeOnu() {
                 <Field label="ID pelanggan *" error={formState.errors.customer_id?.message}>
                   <input className={input} autoComplete="off" {...register("customer_id")} />
                 </Field>
-                <Field label="Kontak (HP/WA)"><input className={input} autoComplete="off" {...register("contact")} /></Field>
-                <Field label="Alamat"><input className={input} autoComplete="off" {...register("address")} /></Field>
-                <Field label="ID eksternal ONU"><input className={input} autoComplete="off" {...register("external_id")} /></Field>
+                <Field label="Kontak (HP/WA)" error={formState.errors.contact?.message}><input className={input} autoComplete="off" {...register("contact")} /></Field>
+                <Field label="Alamat" error={formState.errors.address?.message}><input className={input} autoComplete="off" {...register("address")} /></Field>
+                <Field label="ID eksternal ONU" error={formState.errors.external_id?.message}><input className={input} autoComplete="off" {...register("external_id")} /></Field>
               </div>
               <p className="mt-1 mb-1.5 text-xs font-semibold text-muted">Koordinat</p>
               <div className="grid gap-x-4 sm:grid-cols-2">
-                <Field label="Lintang"><input className={`${input} font-mono-num`} inputMode="decimal" {...register("latitude")} /></Field>
-                <Field label="Bujur"><input className={`${input} font-mono-num`} inputMode="decimal" {...register("longitude")} /></Field>
+                <Field label="Lintang" error={formState.errors.latitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("latitude")} /></Field>
+                <Field label="Bujur" error={formState.errors.longitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("longitude")} /></Field>
               </div>
               <Button onClick={() => {
                 if (!navigator.geolocation) {

@@ -435,9 +435,20 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
   const humanSecs = (n: number) => n >= 3600
     ? `Setara ${(n / 3600).toFixed(n % 3600 ? 1 : 0).replace(".", ",")} jam`
     : n >= 60 ? `Setara ${(n / 60).toFixed(n % 60 ? 1 : 0).replace(".", ",")} menit` : "";
-  const valid = v.polling_status_seconds >= 30 && v.polling_optical_seconds >= 60
-    && v.polling_unconfigured_seconds >= 30 && v.traffic_sample_minutes >= 1
-    && v.traffic_sample_minutes <= 60 && v.auto_save_config_minutes >= 5;
+  const humanMins = (n: number) => n >= 60
+    ? `Setara ${(n / 60).toFixed(n % 60 ? 1 : 0).replace(".", ",")} jam` : "";
+  // Batas atas sama dengan skema backend AdvancedSettingsUpdate: tanpa
+  // cek ini nilai di atas batas lolos di UI lalu ditolak 422 generik.
+  // Interval simpan otomatis hanya wajib valid saat sakelarnya aktif;
+  // saat mati isian dinonaktifkan dan nilai tersimpan yang terkirim,
+  // supaya mematikan simpan otomatis tidak terhalang isian kosong.
+  const autoSaveMins = v.auto_save_config_minutes >= 5 && v.auto_save_config_minutes <= 1440
+    ? v.auto_save_config_minutes : q.data.auto_save_config_minutes;
+  const valid = v.polling_status_seconds >= 30 && v.polling_status_seconds <= 3600
+    && v.polling_optical_seconds >= 60 && v.polling_optical_seconds <= 86400
+    && v.polling_unconfigured_seconds >= 30 && v.polling_unconfigured_seconds <= 3600
+    && v.traffic_sample_minutes >= 1 && v.traffic_sample_minutes <= 60
+    && (!v.auto_save_config_enabled || (v.auto_save_config_minutes >= 5 && v.auto_save_config_minutes <= 1440));
   const toggle = (key: keyof AdvancedSettings) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm({ ...v, [key]: e.target.checked });
   // Kotor hanya bila nilai benar-benar beda dari tersimpan (mengubah lalu
@@ -447,10 +458,10 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
   return (
     <TabShell title="Lanjutan" form>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Interval sinkron status ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={numVal(v.polling_status_seconds)} onChange={num("polling_status_seconds")} />{humanSecs(v.polling_status_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_status_seconds)}</span>}</Field>
-        <Field label="Interval sinkron optik dan metrik (detik)"><input className={`${input} font-mono-num`} type="number" min={60} value={numVal(v.polling_optical_seconds)} onChange={num("polling_optical_seconds")} />{humanSecs(v.polling_optical_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_optical_seconds)}</span>}</Field>
-        <Field label="Interval scan unconfigured (detik)"><input className={`${input} font-mono-num`} type="number" min={30} value={numVal(v.polling_unconfigured_seconds)} onChange={num("polling_unconfigured_seconds")} />{humanSecs(v.polling_unconfigured_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_unconfigured_seconds)}</span>}</Field>
-        <Field label="Interval sampel trafik (menit)"><input className={`${input} font-mono-num`} type="number" min={1} max={60} value={numVal(v.traffic_sample_minutes)} onChange={num("traffic_sample_minutes")} /></Field>
+        <Field label="Interval sinkron status ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_status_seconds)} onChange={num("polling_status_seconds")} />{humanSecs(v.polling_status_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_status_seconds)}</span>}</Field>
+        <Field label="Interval sinkron optik dan metrik (detik)"><input className={`${input} font-mono-num`} type="number" min={60} max={86400} value={numVal(v.polling_optical_seconds)} onChange={num("polling_optical_seconds")} />{humanSecs(v.polling_optical_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_optical_seconds)}</span>}</Field>
+        <Field label="Interval scan unconfigured (detik)"><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_unconfigured_seconds)} onChange={num("polling_unconfigured_seconds")} />{humanSecs(v.polling_unconfigured_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_unconfigured_seconds)}</span>}</Field>
+        <Field label="Interval sampel trafik (menit)"><input className={`${input} font-mono-num`} type="number" min={1} max={60} value={numVal(v.traffic_sample_minutes)} onChange={num("traffic_sample_minutes")} />{humanMins(v.traffic_sample_minutes) && <span className="mt-1.5 block text-xs text-muted">{humanMins(v.traffic_sample_minutes)}</span>}</Field>
       </div>
       <div className="mt-4 grid items-start gap-4 sm:grid-cols-2">
         <div className="rounded-xl border border-subtle bg-subtle p-5">
@@ -459,7 +470,7 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
             Simpan konfigurasi OLT otomatis
           </label>
           <div className="mt-3">
-            <Field label="Interval simpan otomatis (menit)"><input className={`${input} font-mono-num`} type="number" min={5} value={numVal(v.auto_save_config_minutes)} onChange={num("auto_save_config_minutes")} /></Field>
+            <Field label="Interval simpan otomatis (menit)"><input className={`${input} font-mono-num disabled:opacity-50`} type="number" min={5} max={1440} disabled={!v.auto_save_config_enabled} value={numVal(v.auto_save_config_minutes)} onChange={num("auto_save_config_minutes")} />{v.auto_save_config_enabled && humanMins(v.auto_save_config_minutes) && <span className="mt-1.5 block text-xs text-muted">{humanMins(v.auto_save_config_minutes)}</span>}</Field>
           </div>
         </div>
         <div className="rounded-xl border border-subtle bg-subtle p-5">
@@ -471,10 +482,11 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
         </div>
       </div>
       {save.isError && <p className="mt-2 text-sm text-down" role="alert">{errText(save.error)}</p>}
-      {dirty && !valid && <p className="mt-2 text-sm text-down" role="alert">Interval belum valid: status minimal 30 detik, optik minimal 60 detik, scan minimal 30 detik, sampel trafik 1 sampai 60 menit, simpan otomatis minimal 5 menit.</p>}
+      {saveConfig.isError && <p className="mt-2 text-sm text-down" role="alert">Simpan konfigurasi ke OLT gagal: {errText(saveConfig.error)}</p>}
+      {dirty && !valid && <p className="mt-2 text-sm text-down" role="alert">Interval belum valid: status 30 sampai 3.600 detik, optik 60 sampai 86.400 detik, scan 30 sampai 3.600 detik, sampel trafik 1 sampai 60 menit, simpan otomatis 5 sampai 1.440 menit.</p>}
       <div className="mt-5 flex flex-wrap gap-2.5">
         <Button variant="fiber" busy={save.isPending} disabled={!dirty || !valid}
-                onClick={() => form && save.mutate(form)}>Simpan</Button>
+                onClick={() => form && save.mutate({ ...form, auto_save_config_minutes: autoSaveMins })}>Simpan</Button>
         {dirty && <Button variant="secondary" onClick={() => setForm(null)}>Urungkan perubahan</Button>}
         <Button busy={saveConfig.isPending} onClick={() => saveConfig.mutate()}>Simpan konfigurasi ke OLT</Button>
       </div>

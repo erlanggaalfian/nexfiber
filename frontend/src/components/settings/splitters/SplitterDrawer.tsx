@@ -10,7 +10,7 @@ import {
   api, type Splitter, type SplitterDetail, type Zone,
 } from "../../../lib/api";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
-import { coord, num } from "./forms";
+import { coord, num, refineCoordPair } from "./forms";
 
 const RATIOS = ["1:2", "1:4", "1:8", "1:16", "1:32", "1:64"] as const;
 const TYPES = [["odc", "ODC"], ["odp", "ODP"]] as const;
@@ -26,7 +26,7 @@ const splitterSchema = z.object({
   latitude: coord(-90, 90),
   longitude: coord(-180, 180),
   notes: z.string().max(500, "Maksimal 500 karakter"),
-});
+}).superRefine(refineCoordPair);
 type SplitterForm = z.infer<typeof splitterSchema>;
 
 export function SplitterDrawer({ edit, zones, onClose }: {
