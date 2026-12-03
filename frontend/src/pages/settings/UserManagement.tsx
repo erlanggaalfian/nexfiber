@@ -160,7 +160,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
               {isSuper && role === "user" && (
                 <Field label="Admin induk" error={formState.errors.admin_id?.message}>
                   <select className={input} {...register("admin_id")}>
-                    <option value="">Pilih Admin</option>
+                    <option value="">Pilih Admin…</option>
                     {(admins.data ?? []).map((a) => (
                       <option key={a.id} value={a.id}>{a.username}</option>
                     ))}
@@ -271,7 +271,7 @@ export function UserManagement() {
             type="search"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Cari nama pengguna atau nama"
+            placeholder="Cari nama pengguna atau nama…"
             aria-label="Cari nama pengguna atau nama"
             className={`${filterInput} w-full pl-9`}
           />
@@ -298,8 +298,8 @@ export function UserManagement() {
           { label: "Nama pengguna", className: "w-[10%]" }, { label: "Nama", className: "w-[10%]" },
           { label: "Peran", className: "w-[9%]" }, { label: "Admin induk", className: "w-[8%]" },
           { label: "OLT", className: "w-[5%] text-right" }, { label: "Aktif", className: "w-[8%] text-center" },
-          { label: "Login terakhir", className: "w-[10%] text-right" }, { label: "Dibuat", className: "w-[10%] text-right" },
-          { label: "Aksi", className: "w-[30%] text-right" },
+          { label: "Login terakhir", className: "w-[10%] text-right" }, { label: "Dibuat", className: "w-[12%] text-right" },
+          { label: "Aksi", className: "w-[28%] text-right" },
         ]}
         card={(u) => (
           <MobileCard key={u.id}>
@@ -380,7 +380,7 @@ export function UserManagement() {
       {off && (
         <Confirm
           title={`Nonaktifkan ${off.username}?`}
-          body="User tidak dihapus, hanya tidak bisa login lagi."
+          body="Pengguna tidak dihapus, hanya tidak bisa login lagi."
           action="Nonaktifkan"
           /* Disable = aksi berbahaya (DESIGN §15.8 butir 2): tombol aksi
              destructive rose, bukan primary cobalt. */
@@ -394,7 +394,7 @@ export function UserManagement() {
       {del && (
         <Confirm danger
           title={`Hapus ${del.username}?`}
-          body="User hilang dari daftar tapi tetap tersimpan (soft-delete) supaya Logs dan kepemilikan OLT lama tetap utuh. Tidak bisa login lagi."
+          body="Pengguna hilang dari daftar tapi tetap tersimpan (soft-delete) supaya Logs dan kepemilikan OLT lama tetap utuh. Tidak bisa login lagi."
           action="Hapus"
           busy={remove.isPending}
           error={remove.error?.message}

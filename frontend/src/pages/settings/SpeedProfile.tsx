@@ -243,7 +243,7 @@ export function SpeedProfile() {
         <span className="relative w-full sm:w-64">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
-                 placeholder="Cari profil" aria-label="Cari profil" className={`${filterInput} w-full pl-9`} />
+                 placeholder="Cari profil…" aria-label="Cari profil" className={`${filterInput} w-full pl-9`} />
         </span>
         {canWrite && (
           <Button onClick={() => sync.mutate()} disabled={!oltId || sync.isPending}>
@@ -257,7 +257,7 @@ export function SpeedProfile() {
       <TableCard
         query={{ ...profiles, data: pageRows }}
         loadingText="Memuat profil kecepatan…"
-        empty={searching ? "Tidak ada profil yang cocok dengan pencarian." : `Belum ada profil kecepatan ${direction === "download" ? "download" : "upload"}.`}
+        empty={searching ? "Tidak ada profil yang cocok dengan pencarian." : `Belum ada profil kecepatan ${direction === "download" ? "Download" : "Upload"}.`}
         emptyAction={searching ? undefined : addButton ?? undefined}
         columns={[
           /* Aksi 26%: tiga aksi (Ubah, Simpan ke OLT, Hapus) butuh

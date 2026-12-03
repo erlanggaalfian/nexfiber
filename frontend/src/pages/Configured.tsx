@@ -122,7 +122,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
             44px dan sejajar tengah, bukan checkbox menempel atas dengan
             chevron melayang di bawahnya. */}
         <div className="flex shrink-0 items-center">
-          <span className="flex size-11 items-center justify-center" onClick={(e) => e.stopPropagation()}>
+          <label className="flex size-11 cursor-pointer items-center justify-center" onClick={(e) => e.stopPropagation()}>
             <input
               className="size-5 shrink-0"
               type="checkbox"
@@ -130,7 +130,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
               checked={checked}
               onChange={(e) => onToggle(o.serial_number, e.target.checked)}
             />
-          </span>
+          </label>
           <button
             type="button"
             aria-expanded={open}
@@ -462,7 +462,7 @@ export function Configured() {
     <>
       <input
         className={`${input} min-w-56 flex-1 sm:max-w-md`}
-        placeholder="Nama, SN, alamat, PPPoE, ID eksternal…"
+        placeholder="Cari nama, SN, alamat, PPPoE, ID eksternal…"
         value={searchText}
         aria-label="Cari ONU"
         onChange={(e) => setSearchText(e.target.value)}

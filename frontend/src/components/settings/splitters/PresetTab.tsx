@@ -63,7 +63,7 @@ export function PresetTab({ query, onuTypes, q, onQChange, isManager, emptyActio
         <span className="relative w-60 max-lg:w-auto max-lg:flex-1">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input type="search" value={q} onChange={(e) => onQChange(e.target.value)}
-                 placeholder="Cari preset" aria-label="Cari preset" className={`${filterInput} w-full pl-9`} />
+                 placeholder="Cari preset…" aria-label="Cari preset" className={`${filterInput} w-full pl-9`} />
         </span>
       </FilterBar>
       <TableCard

@@ -92,7 +92,7 @@ export function MgmtIpModal(
             <Row label="Ambil dari pool manajemen" hint="Mengisi IP bebas berikutnya dan netmask pool.">
               <select className={field} defaultValue="" aria-label="Pool manajemen"
                       onChange={(e) => pickPool(e.target.value)}>
-                <option value="">Pilih pool</option>
+                <option value="">Pilih pool…</option>
                 {mgmtPools.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} · {p.cidr} · bebas {p.free_addresses}

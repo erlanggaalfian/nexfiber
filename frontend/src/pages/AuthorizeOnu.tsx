@@ -381,7 +381,7 @@ export function AuthorizeOnu() {
                 </Field>
                 <Field label="Tipe ONU *" error={formState.errors.onu_type_id?.message}>
                   <select className={input} {...register("onu_type_id")}>
-                    <option value="">Pilih tipe ONU</option>
+                    <option value="">Pilih tipe ONU…</option>
                     {(onuTypes.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                   </select>
                   <PresetTag show={isFromPreset("onu_type_id")} />
@@ -437,7 +437,7 @@ export function AuthorizeOnu() {
                 )}
                 <Field label="VLAN *" error={formState.errors.vlan_id?.message}>
                   <select className={input} {...register("vlan_id")}>
-                    <option value="">Pilih VLAN</option>
+                    <option value="">Pilih VLAN…</option>
                     {(vlans.data ?? []).map((v) => <option key={v.id} value={v.id}>{v.vlan_id} · {v.name}</option>)}
                   </select>
                   <PresetTag show={isFromPreset("vlan_id")} />
@@ -472,7 +472,7 @@ export function AuthorizeOnu() {
                       </>
                     ) : (
                       <select className={input} {...register("splitter_port")}>
-                        <option value="">Pilih port</option>
+                        <option value="">Pilih port…</option>
                         {freePorts.map((pt) => <option key={pt} value={pt}>{pt}</option>)}
                       </select>
                     )
@@ -482,7 +482,7 @@ export function AuthorizeOnu() {
                           port tetap bisa diisi manual, bukan dropdown kosong
                           yang membuat port tidak pernah bisa dipilih. */}
                       <input className={`${input} font-mono-num`} type="number" min={1} inputMode="numeric"
-                             placeholder={splitterId ? "Nomor port" : "Pilih splitter dulu"}
+                             placeholder={splitterId ? "Nomor port" : "Pilih splitter dulu…"}
                              disabled={!splitterId} {...register("splitter_port")} />
                       {splitterId && (
                         <span className="mt-1 block text-xs text-faint">
@@ -494,7 +494,7 @@ export function AuthorizeOnu() {
                 </Field>
                 <Field label="Kecepatan unduh *" error={formState.errors.download_speed_profile_id?.message}>
                   <select className={input} {...register("download_speed_profile_id")}>
-                    <option value="">Pilih profil unduh</option>
+                    <option value="">Pilih profil unduh…</option>
                     {(profiles.data ?? []).filter((sp) => sp.direction === "download").map((sp) => (
                       <option key={sp.id} value={sp.id}>{sp.name} · {profileMbps(sp.speed_kbps)}</option>
                     ))}
@@ -503,7 +503,7 @@ export function AuthorizeOnu() {
                 </Field>
                 <Field label="Kecepatan unggah *" error={formState.errors.upload_speed_profile_id?.message}>
                   <select className={input} {...register("upload_speed_profile_id")}>
-                    <option value="">Pilih profil unggah</option>
+                    <option value="">Pilih profil unggah…</option>
                     {(profiles.data ?? []).filter((sp) => sp.direction === "upload").map((sp) => (
                       <option key={sp.id} value={sp.id}>{sp.name} · {profileMbps(sp.speed_kbps)}</option>
                     ))}

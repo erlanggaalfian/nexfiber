@@ -153,7 +153,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
                 error={changeZone.isError ? errText(changeZone.error) : undefined}>
           <Field label="Zona untuk semua ONU di port ini">
             <select className={input} value={zoneId} onChange={(e) => setZoneId(e.target.value)}>
-              <option value="" disabled>Pilih zona</option>
+              <option value="" disabled>Pilih zona…</option>
               <option value="none">Tanpa zona (lepas dari semua ONU di port ini)</option>
               {(zones.data ?? []).map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
             </select>

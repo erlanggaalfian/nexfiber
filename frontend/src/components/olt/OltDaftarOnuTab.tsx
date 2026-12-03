@@ -3,7 +3,7 @@ import { CaretDown, MagnifyingGlass } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { MobileCard, TableCard, filterInput } from "../crud";
-import { reasonLabel, statusAccent, ponLabel } from "../data";
+import { nf, reasonLabel, statusAccent, ponLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { StatusBadge } from "../ui/StatusBadge";
 import { Pagination } from "../ui/Pagination";
@@ -31,7 +31,7 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
           aria-expanded={open}
           aria-label={`Detail ${o.customer_name ?? o.name ?? o.serial_number}`}
           onClick={() => setOpen((v) => !v)}
-          className="ml-auto flex size-9 shrink-0 items-center justify-center rounded-full text-muted transition duration-150 ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle"
+          className="ml-auto flex size-10 shrink-0 items-center justify-center rounded-full text-muted transition duration-150 ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle"
         >
           <CaretDown size={16} aria-hidden className={`transition-transform duration-150 ease-out motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
         </button>
@@ -95,7 +95,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
         <span className="relative block w-full sm:w-72">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input type="search" value={term} onChange={(e) => setTerm(e.target.value)}
-                 placeholder="Cari nama atau serial ONU" aria-label="Cari nama atau serial ONU"
+                 placeholder="Cari nama atau serial ONU…" aria-label="Cari nama atau serial ONU"
                  className={`${filterInput} w-full pl-9`} />
         </span>
       </div>
@@ -139,7 +139,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
           tengah, pagination dua baris di bawahnya), desktop sebaris. */}
       <div className="mt-4 flex flex-col items-center gap-3 sm:flex-row sm:flex-wrap sm:justify-between">
         <p className="text-xs text-muted">
-          Menampilkan {from} sampai {to} dari {total} ONU.
+          Menampilkan {from} sampai {to} dari {nf.format(total)} ONU.
         </p>
         <Pagination page={page} pages={pages} onPage={(p) => setPage(p)} />
       </div>

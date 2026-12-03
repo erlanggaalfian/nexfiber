@@ -343,7 +343,7 @@ export function OltManagement() {
             type="search"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Cari nama, IP, tipe"
+            placeholder="Cari nama, IP, tipe…"
             aria-label="Cari nama, IP, tipe"
             className={`${filterInput} w-full pl-9`}
           />

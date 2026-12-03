@@ -207,7 +207,7 @@ export function OnuModeModal(
                      hint={pickedPool
                        ? `IP bebas berikutnya ${pickedPool.next_free_ip ?? "tidak ada"} dari ${pickedPool.cidr}.`
                        : "Pool dikelola di Detail OLT tab Pool IP."}>
-                  <Select value={poolId} onChange={setPoolId} label="Pool IP WAN" placeholder="Pilih pool">
+                  <Select value={poolId} onChange={setPoolId} label="Pool IP WAN" placeholder="Pilih pool…">
                     {wanPools.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name} · {p.cidr} · bebas {p.free_addresses}

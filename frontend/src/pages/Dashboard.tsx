@@ -16,7 +16,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { ErrorState, PageTitle, RX_BUCKETS, fmt1, fmtAgo, fmtTime, nf, ponLabel } from "../components/data";
+import { ErrorState, PageTitle, RX_BUCKETS, fmt1, fmtAgo, fmtDateTime, fmtTime, nf, ponLabel } from "../components/data";
 import { Button, buttonClass } from "../components/ui/button";
 import { Card } from "../components/ui/Card";
 import { IconTile, KpiCard, SectionHead } from "../components/ui/KpiCard";
@@ -168,7 +168,8 @@ function buildAttention(d: Dash): AttnItem[] {
     const now = new Date();
     const sameDay = dt.getDate() === now.getDate() && dt.getMonth() === now.getMonth() && dt.getFullYear() === now.getFullYear();
     const time = dt.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
-    return ` sejak ${sameDay ? time : `${dt.getDate()}/${dt.getMonth() + 1} ${time}`}`;
+    // Bukan hari ini: gaya tanggal bersama (dd/mm/yy, HH.mm), bukan d/M lepas.
+    return ` sejak ${sameDay ? time : fmtDateTime(iso)}`;
   };
   for (const a of d.attention ?? []) {
     const meta = ATTN_KIND[a.kind] ?? ATTN_KIND.down;

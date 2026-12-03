@@ -198,7 +198,7 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
     <button
       type="button"
       onClick={() => setTheme(nextValue)}
-      className={`flex size-8 items-center justify-center rounded-sm text-secondary transition-colors duration-[var(--motion-hover)] hover:bg-subtle hover:text-primary motion-reduce:transition-none ${className}`}
+      className={`flex size-10 items-center justify-center rounded-sm text-secondary transition-colors duration-[var(--motion-hover)] hover:bg-subtle hover:text-primary motion-reduce:transition-none ${className}`}
       aria-label={hint}
       title={hint}
     >
@@ -386,7 +386,7 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
             <button
               type="button"
               onClick={() => setQ("")}
-              className="flex size-8 shrink-0 items-center justify-center rounded-sm text-secondary hover:bg-subtle hover:text-primary"
+              className="flex size-10 shrink-0 items-center justify-center rounded-sm text-secondary hover:bg-subtle hover:text-primary"
               aria-label="Bersihkan pencarian"
             >
               <X size={16} aria-hidden />

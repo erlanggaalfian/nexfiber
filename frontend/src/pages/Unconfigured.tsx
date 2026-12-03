@@ -197,7 +197,7 @@ export function Unconfigured() {
         <span className="relative min-w-52 flex-1 sm:max-w-sm">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
-                 placeholder="Cari serial, tipe, atau OLT" aria-label="Cari serial, tipe, atau OLT"
+                 placeholder="Cari serial, tipe, atau OLT…" aria-label="Cari serial, tipe, atau OLT"
                  className={`${filterInput} w-full pl-9`} />
         </span>
         <select value={oltId} onChange={(e) => { setOltId(e.target.value); setNote(null); }}
@@ -218,7 +218,7 @@ export function Unconfigured() {
         loadingText="Memuat ONU belum terdaftar…"
         /* Waktu scan dan keadaan antrean sudah tampil di kepala halaman,
            jadi teks kosong tidak mengulanginya. */
-        empty={needle !== "" ? `Tidak ada ONU cocok dengan "${q.trim()}".`
+        empty={needle !== "" ? `Tidak ada ONU cocok dengan “${q.trim()}”.`
           : "Tidak ada ONU baru terdeteksi."}
         emptyAction={scanButton}
         /* "Tipe deteksi" dilebur ke kolom Nomor seri (Tahap 3): SN di atas,

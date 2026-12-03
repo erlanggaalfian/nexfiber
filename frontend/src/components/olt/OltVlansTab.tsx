@@ -316,7 +316,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
           type="search"
           value={search}
           onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-          placeholder="Cari nama, nomor, atau tipe VLAN"
+          placeholder="Cari nama, nomor, atau tipe VLAN…"
           aria-label="Cari VLAN"
           className={`${input} max-w-sm`}
         />

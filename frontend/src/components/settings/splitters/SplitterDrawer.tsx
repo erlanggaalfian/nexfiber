@@ -120,7 +120,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
       </div>
       <Field label="Zona" error={formState.errors.zone_id?.message}>
         <select className={input} {...register("zone_id")}>
-          <option value="">Pilih zona</option>
+          <option value="">Pilih zona…</option>
           {zones.map((zn) => <option key={zn.id} value={zn.id}>{zn.name}</option>)}
         </select>
       </Field>

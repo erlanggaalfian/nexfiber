@@ -112,7 +112,7 @@ export function EthPortModal(
       </Row>
       {usesVlan && (
         <Row label="VLAN-ID" error={vlanError}>
-          <Select value={vlan} onChange={setVlan} placeholder="Pilih VLAN" label="VLAN-ID" mono>
+          <Select value={vlan} onChange={setVlan} placeholder="Pilih VLAN…" label="VLAN-ID" mono>
             {vlanList.map((v) => <option key={v.number} value={v.number}>{v.number} - {v.name}</option>)}
           </Select>
         </Row>

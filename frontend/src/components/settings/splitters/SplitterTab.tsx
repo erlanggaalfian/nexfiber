@@ -40,7 +40,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
         <span className="relative w-60 max-lg:w-auto max-lg:flex-1">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input type="search" value={q} onChange={(e) => onQChange(e.target.value)}
-                 placeholder="Cari splitter" aria-label="Cari splitter" className={`${filterInput} w-full pl-9`} />
+                 placeholder="Cari splitter…" aria-label="Cari splitter" className={`${filterInput} w-full pl-9`} />
         </span>
         <select value={zoneId} onChange={(e) => onZoneIdChange(e.target.value)}
                 aria-label="Filter zona" className={`${filterInput} max-lg:order-3 max-lg:w-full`}>

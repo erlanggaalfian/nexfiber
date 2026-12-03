@@ -127,7 +127,7 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
       </Field>
       <Field label="Tipe ONU" error={formState.errors.onu_type_id?.message}>
         <select className={input} {...register("onu_type_id")}>
-          <option value="">Pilih tipe</option>
+          <option value="">Pilih tipe…</option>
           {types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </select>
       </Field>

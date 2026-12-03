@@ -159,7 +159,7 @@ export function OnuTypes() {
         <span className="relative w-full sm:w-72">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
-                 placeholder="Cari tipe ONU" aria-label="Cari tipe ONU" className={`${filterInput} w-full pl-9`} />
+                 placeholder="Cari tipe ONU…" aria-label="Cari tipe ONU" className={`${filterInput} w-full pl-9`} />
         </span>
         <select value={pon} onChange={(e) => setPon(e.target.value)} aria-label="Filter tipe PON"
                 className={filterInput}>

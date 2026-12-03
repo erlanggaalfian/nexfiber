@@ -6,7 +6,7 @@
  *  grafik hanya menggambar sampel yang benar-benar tersimpan di DB.
  */
 import type { UseQueryResult } from "@tanstack/react-query";
-import { ChartSkeleton, ErrorState, RX_BUCKETS, dropLabel, dropWhen, fmt1, fmtDateTime } from "../../data";
+import { ChartSkeleton, ErrorState, RX_BUCKETS, dropLabel, dropWhen, fmt1, fmtDateTime, nf } from "../../data";
 import type { SignalPoint, TrafficHistoryPoint } from "../../../lib/api";
 import { SectionHeader } from "../../ui/SectionHeader";
 import { SegmentedControl } from "../../ui/SegmentedControl";
@@ -195,7 +195,7 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
       ? "bg-down" : on < chunk.length ? "bg-warn" : "bg-fiber";
     const title = chunk.length === 1
       ? `${fmtDateTime(chunk[0].sampled_at)} · ${chunk[0].status === "online" ? "Online" : (dropLabel(chunk[0].status))}`
-      : `${fmtDateTime(chunk[0].sampled_at)} sampai ${fmtDateTime(chunk[chunk.length - 1].sampled_at)} · ${on} dari ${chunk.length} bacaan online`;
+      : `${fmtDateTime(chunk[0].sampled_at)} sampai ${fmtDateTime(chunk[chunk.length - 1].sampled_at)} · ${nf.format(on)} dari ${nf.format(chunk.length)} bacaan online`;
     blocks.push({ title, tone: worst });
   }
   // Durasi dari selisih cap waktu antar sampel berurutan: legenda menyebut
@@ -214,11 +214,11 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
     <div className="mt-2">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <span className="text-xs font-medium">Riwayat status</span>
-        <span className="font-mono-num text-[10px] text-faint">{points.length} bacaan · {downs} tidak online</span>
+        <span className="font-mono-num text-[10px] text-faint">{nf.format(points.length)} bacaan · {downs} tidak online</span>
       </div>
       {longest.count > 0 && (
         <p className="mb-1 font-mono-num text-[10px] text-faint">
-          Putus terpanjang: {longest.count} bacaan · {fmtDateTime(longest.start)} → {fmtDateTime(longest.end)}
+          Putus terpanjang: {nf.format(longest.count)} bacaan · {fmtDateTime(longest.start)} → {fmtDateTime(longest.end)}
         </p>
       )}
       <p className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-num text-[10px] text-faint">
@@ -487,7 +487,7 @@ export function OnuOpticalCard(
                 <LegendRow color="bg-ink" label={`Upload (${RANGE_TITLE[range].replace(" terakhir", "")})`}
                   value={tStats ? `maks ${mbpsId(tStats.upMax)} · rata-rata ${mbpsId(tStats.upAvg)}` : "—"} />
                 <LegendRow color="bg-line-strong" label="Sampel dengan laju terbaca"
-                  value={tStats ? String(tStats.count) : "0"} />
+                  value={tStats ? nf.format(tStats.count) : "0"} />
                 {drop && (
                   <LegendRow color="bg-down" label={`Trafik kini (${dropLabel(drop.status)} ${dropWhen(drop.since)})`}
                     value="0 Mbps" />

@@ -366,7 +366,7 @@ export function FilterChip({ label, onRemove }: { label: string; onRemove: () =>
   return (
     <span className="inline-flex items-center gap-1 rounded-sm border bg-sunken px-2 py-0.5 text-xs">
       {label}
-      <button type="button" onClick={onRemove} aria-label={`Hapus filter ${label}`} className="-m-1 p-1 text-muted hover:text-ink">
+      <button type="button" onClick={onRemove} aria-label={`Hapus filter ${label}`} className="-my-3 -mr-3 flex size-10 items-center justify-center text-muted hover:text-ink">
         <X size={10} aria-hidden />
       </button>
     </span>
