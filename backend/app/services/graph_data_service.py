@@ -132,10 +132,21 @@ async def stats(db: AsyncSession, user: User) -> list[GraphStat]:
     return out
 
 
+MAX_DELETE_DAYS = 366
+
+
 def _window(date_from: date, date_to: date) -> tuple[datetime, datetime]:
     """Rentang tanggal WIB inklusif -> batas waktu [awal hari, awal hari berikutnya)."""
     if date_from > date_to:
         raise ValidationAppError("Tanggal awal tidak boleh setelah tanggal akhir")
+    if (date_to - date_from).days + 1 > MAX_DELETE_DAYS:
+        # Satu panggilan hapus dibatasi setahun: recompute rollup dan
+        # batch hapus rentang tak terbatas bisa menahan worker dan
+        # transaksi sangat lama. Penghapusan lebih panjang diulang
+        # per tahun oleh operator.
+        raise ValidationAppError(
+            f"Rentang hapus maksimal {MAX_DELETE_DAYS} hari per panggilan; "
+            "ulangi per tahun untuk rentang yang lebih panjang")
     today = datetime.now(WIB).date()
     if date_to > today:
         raise ValidationAppError("Tanggal akhir tidak boleh di masa depan")
@@ -234,6 +245,12 @@ async def _write_dirty_marker(db: AsyncSession, start: datetime, end: datetime,
         "start": start.isoformat(), "end": end.isoformat(),
         "kinds": list(kinds),
         "onu_ids": [int(i) for i in onu_ids] if onu_ids is not None else None,
+        # Fase deleting: penghapusan mentah masih berjalan, refresh
+        # tidak boleh menyembuhkan lalu membuang penanda ini di tengah
+        # batch. Pemanggil memajukannya ke ready sesudah batch selesai
+        # (_mark_dirty_ready) dan memperbarui updated_at per tahap.
+        "phase": "deleting",
+        "updated_at": datetime.now(UTC).isoformat(),
     }
     if purge_before is not None:
         value["purge_before"] = purge_before.isoformat()
@@ -241,6 +258,29 @@ async def _write_dirty_marker(db: AsyncSession, start: datetime, end: datetime,
                    description="Jendela rollup graph menunggu hitung ulang"))
     await db.flush()
     return key
+
+
+async def _mark_dirty_ready(db: AsyncSession, key: str) -> None:
+    """Majukan penanda ke fase ready (batch hapus selesai) dan commit:
+    refresh boleh menyembuhkannya mulai titik ini."""
+    row = await db.get(Setting, key)
+    if row is None:
+        return
+    value = dict(row.value or {})
+    value["phase"] = "ready"
+    value["updated_at"] = datetime.now(UTC).isoformat()
+    row.value = value
+    await db.commit()
+
+
+async def _dirty_heartbeat(db: AsyncSession, key: str) -> None:
+    row = await db.get(Setting, key)
+    if row is None:
+        return
+    value = dict(row.value or {})
+    value["updated_at"] = datetime.now(UTC).isoformat()
+    row.value = value
+    await db.commit()
 
 
 async def _clear_dirty_marker(db: AsyncSession, key: str) -> None:
@@ -259,13 +299,24 @@ def _parse_dirty_marker(value: object) -> dict | None:
         if not kinds:
             return None
         onu_ids = value.get("onu_ids")
+        if onu_ids is not None and not isinstance(onu_ids, list):
+            return None
+        start = datetime.fromisoformat(value["start"])
+        end = datetime.fromisoformat(value["end"])
+        if start.tzinfo is None or end.tzinfo is None or end <= start:
+            return None
+        updated = value.get("updated_at")
         return {
-            "start": datetime.fromisoformat(value["start"]),
-            "end": datetime.fromisoformat(value["end"]),
+            "start": start,
+            "end": end,
             "kinds": kinds,
             "onu_ids": [int(i) for i in onu_ids] if onu_ids is not None else None,
             "purge_before": (datetime.fromisoformat(value["purge_before"])
                              if value.get("purge_before") else None),
+            # Penanda lama tanpa fase dianggap ready (perilaku lama).
+            "phase": value.get("phase") if value.get("phase") in ("deleting", "ready") else "ready",
+            "updated_at": (datetime.fromisoformat(updated)
+                           if isinstance(updated, str) else None),
         }
     except (KeyError, TypeError, ValueError):
         return None
@@ -274,7 +325,7 @@ def _parse_dirty_marker(value: object) -> dict | None:
 async def _dirty_markers(db: AsyncSession) -> list[tuple[str, dict | None]]:
     rows = (await db.execute(
         select(Setting.key, Setting.value)
-        .where(Setting.key.startswith(DIRTY_PREFIX)))).all()
+        .where(Setting.key.startswith(DIRTY_PREFIX, autoescape=True)))).all()
     return [(key, _parse_dirty_marker(value)) for key, value in rows]
 
 
@@ -355,12 +406,35 @@ async def delete_range(db: AsyncSession, body, user: User) -> GraphDeleteResult:
     # berbatch membuat potret lama tidak menjumlah ke total.
     counts: dict[str, int] = {}
     merged: dict[int, dict[str, int]] = {}
-    for kind in dict.fromkeys(body.kinds):
-        model = MODELS[kind]
-        counts[kind], per_olt = await _delete_batched_by_olt(
-            db, model, _range_filter(model, start, end, onu_ids))
-        for olt_id, n in per_olt.items():
-            merged.setdefault(olt_id, {})[kind] = n
+    actor_id = user.id  # dibaca sebelum rollback potensial mengedaluarsakan objek user
+    try:
+        for kind in dict.fromkeys(body.kinds):
+            model = MODELS[kind]
+            counts[kind], per_olt = await _delete_batched_by_olt(
+                db, model, _range_filter(model, start, end, onu_ids))
+            for olt_id, n in per_olt.items():
+                merged.setdefault(olt_id, {})[kind] = n
+            await _dirty_heartbeat(db, marker_key)
+    except Exception:
+        # Batch gagal di tengah: batch sebelumnya sudah ter-commit,
+        # jadi catat kegagalan dengan hitungan parsial dan penanda
+        # yang tetap ada, lalu lempar ulang. Tanpa log ini penghapusan
+        # parsial tidak meninggalkan jejak audit.
+        await db.rollback()
+        await activity_log_repo.log_activity(
+            db, action="graph_data.delete", entity_type="graph_data", success=False,
+            user_id=actor_id, olt_id=body.olt_id,
+            after={"kinds": list(kinds),
+                   "date_from": body.date_from.isoformat(),
+                   "date_to": body.date_to.isoformat(),
+                   "olt_id": body.olt_id,
+                   "onu_serial": getattr(body, "onu_serial", None),
+                   "deleted": counts, "total": sum(counts.values()),
+                   "rollup_pending": True, "partial": True},
+        )
+        await db.commit()
+        raise
+    await _mark_dirty_ready(db, marker_key)
     names = {}
     if merged:
         names = {oid: name for oid, name in await db.execute(
@@ -376,15 +450,29 @@ async def delete_range(db: AsyncSession, body, user: User) -> GraphDeleteResult:
     # penanda kotor dibiarkan supaya refresh berikutnya menyembuhkan
     # jendela ini, dan selama penanda ada seri memakai agregasi mentah.
     rollup_pending = False
-    actor_id = user.id  # dibaca sebelum rollback potensial mengedaluarsakan objek user
     try:
-        await recompute_rollup(db, start, end, onu_ids=onu_ids, kinds=kinds)
+        # Recompute per potongan hari dengan commit per potongan:
+        # jendela lebar tidak menjadi satu transaksi besar yang
+        # kegagalan potongan terakhirnya membatalkan potongan awal.
+        chunk = _floor_hour(start)
+        win_end = _ceil_hour(end)
+        while chunk < win_end:
+            chunk_end = min(chunk + timedelta(days=1), win_end)
+            await recompute_rollup(db, chunk, chunk_end, onu_ids=onu_ids, kinds=kinds)
+            await db.commit()
+            chunk = chunk_end
         await _clear_dirty_marker(db, marker_key)
     except Exception:
         await db.rollback()
         rollup_pending = True
         log.exception("recompute rollup sesudah hapus graph gagal; "
                       "penanda kotor %s ditinggalkan untuk refresh", marker_key)
+        # Penanda bisa sudah hilang (disembuhkan refresh dari fase
+        # deleting yang basi): tulis ulang supaya jendela ini tetap
+        # disembuhkan refresh berikutnya, bukan rollup basi permanen.
+        if await db.get(Setting, marker_key) is None:
+            marker_key = await _write_dirty_marker(db, start, end, kinds, onu_ids)
+            await _mark_dirty_ready(db, marker_key)
     await activity_log_repo.log_activity(
         db, action="graph_data.delete", entity_type="graph_data", success=True,
         user_id=actor_id, olt_id=body.olt_id,
@@ -456,17 +544,34 @@ async def purge_expired(db: AsyncSession, now: datetime | None = None) -> dict[s
             db, _floor_hour(cutoff), cutoff + timedelta(hours=1), (kind,), None,
             purge_before=_floor_hour(cutoff))
         await db.commit()
-        purged[kind] = await _delete_batched(db, model, [model.sampled_at < cutoff])
-        # Rollup mengikuti retensi yang sama: jam yang sepenuhnya sebelum
-        # cutoff dibuang, jam yang terpotong cutoff dihitung ulang dari
-        # sisa mentah.
-        await db.execute(delete(OnuGraphRollup).where(
-            OnuGraphRollup.kind == kind,
-            OnuGraphRollup.hour_start < _floor_hour(cutoff)))
-        await recompute_rollup(db, _floor_hour(cutoff), cutoff + timedelta(hours=1),
-                               kinds=(kind,))
-        await _clear_dirty_marker(db, marker_key)
-        await db.commit()
+        # Kegagalan satu jenis tidak menghentikan jenis lain: penanda
+        # jenis yang gagal tetap ada untuk disembuhkan refresh, dan
+        # ringkasan purge tetap kembali dengan hitungan yang sudah
+        # ter-commit per batch.
+        try:
+            purged[kind] = await _delete_batched(db, model, [model.sampled_at < cutoff])
+        except Exception:
+            await db.rollback()
+            purged[kind] = 0
+            log.exception("purge %s gagal di batch hapus; penanda %s ditinggalkan",
+                          kind, marker_key)
+            continue
+        await _mark_dirty_ready(db, marker_key)
+        try:
+            # Rollup mengikuti retensi yang sama: jam yang sepenuhnya sebelum
+            # cutoff dibuang, jam yang terpotong cutoff dihitung ulang dari
+            # sisa mentah.
+            await db.execute(delete(OnuGraphRollup).where(
+                OnuGraphRollup.kind == kind,
+                OnuGraphRollup.hour_start < _floor_hour(cutoff)))
+            await recompute_rollup(db, _floor_hour(cutoff), cutoff + timedelta(hours=1),
+                                   kinds=(kind,))
+            await _clear_dirty_marker(db, marker_key)
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            log.exception("recompute rollup purge %s gagal; penanda %s ditinggalkan",
+                          kind, marker_key)
     return purged
 
 
@@ -574,21 +679,42 @@ async def refresh_rollup(db: AsyncSession, now: datetime | None = None) -> dict[
             await _clear_dirty_marker(db, key)
             await db.commit()
             continue
-        for kind in marker["kinds"]:
-            if marker["purge_before"] is not None:
-                await db.execute(delete(OnuGraphRollup).where(
-                    OnuGraphRollup.kind == kind,
-                    OnuGraphRollup.hour_start < marker["purge_before"]))
-            chunk = _floor_hour(marker["start"])
-            win_end = _ceil_hour(marker["end"])
-            while chunk < win_end:
-                chunk_end = min(chunk + timedelta(days=1), win_end)
-                out[kind] += await recompute_rollup(
-                    db, chunk, chunk_end, onu_ids=marker["onu_ids"],
-                    kinds=(kind,))
-                chunk = chunk_end
-        await _clear_dirty_marker(db, key)
-        await db.commit()
+        if marker["phase"] == "deleting":
+            # Penghapusan mentah masih berjalan: menyembuhkan sekarang
+            # akan menghitung dari data yang baru terhapus sebagian
+            # lalu membuang penandanya. Penanda deleting yang basi
+            # (proses penghapus mati) tetap disembuhkan.
+            updated = marker["updated_at"]
+            if updated is not None and now - updated < timedelta(minutes=30):
+                continue
+        try:
+            for kind in marker["kinds"]:
+                if marker["purge_before"] is not None:
+                    await db.execute(delete(OnuGraphRollup).where(
+                        OnuGraphRollup.kind == kind,
+                        OnuGraphRollup.hour_start < marker["purge_before"]))
+                    await db.commit()
+                chunk = _floor_hour(marker["start"])
+                win_end = _ceil_hour(marker["end"])
+                while chunk < win_end:
+                    chunk_end = min(chunk + timedelta(days=1), win_end)
+                    out[kind] += await recompute_rollup(
+                        db, chunk, chunk_end, onu_ids=marker["onu_ids"],
+                        kinds=(kind,))
+                    # Commit per potongan hari seperti refresh maju:
+                    # kegagalan potongan terakhir tidak membatalkan
+                    # potongan yang sudah sembuh.
+                    await db.commit()
+                    chunk = chunk_end
+            await _clear_dirty_marker(db, key)
+            await db.commit()
+        except Exception:
+            # Satu penanda buruk tidak memblokir penanda berikutnya
+            # dan refresh maju: penanda ini tetap ada untuk jalan
+            # berikutnya, sisanya lanjut.
+            await db.rollback()
+            log.exception("penyembuhan penanda rollup %s gagal; penanda ditinggalkan", key)
+            continue
     for kind, model in MODELS.items():
         last = await db.scalar(select(func.max(OnuGraphRollup.hour_start))
                                .where(OnuGraphRollup.kind == kind))
@@ -646,7 +772,24 @@ async def _rollup_probe(db: AsyncSession, kind: str) -> tuple:
     return probe
 
 
-async def _rollup_ready(db: AsyncSession, kind: str, start: datetime, end: datetime) -> bool:
+async def _marker_blocks(db: AsyncSession, marker: dict, onu_ids) -> bool:
+    """Penanda hanya memblokir cakupan yang beririsan dengan cakupan
+    penandanya. Penanda cakupan semua ONU (onu_ids None) memblokir
+    semua; permintaan tanpa cakupan (semua ONU) diblokir penanda apa
+    pun. Penanda rusak ditangani pemanggil (memblokir semua)."""
+    marker_ids = marker["onu_ids"]
+    if marker_ids is None or onu_ids is None:
+        return True
+    if isinstance(onu_ids, (list, tuple, set)):
+        return bool(set(marker_ids) & set(onu_ids))
+    overlap = await db.scalar(
+        select(func.count()).select_from(Onu).where(
+            Onu.id.in_(marker_ids), Onu.id.in_(onu_ids)))
+    return bool(overlap)
+
+
+async def _rollup_ready(db: AsyncSession, kind: str, start: datetime, end: datetime,
+                        onu_ids=None) -> bool:
     """Rollup boleh melayani rentang ini hanya bila backfill-nya menjangkau
     awal rentang (atau awal data mentah bila lebih muda) dan segar sampai
     dekat akhir rentang. Di luar itu seri jatuh kembali ke agregasi
@@ -655,16 +798,38 @@ async def _rollup_ready(db: AsyncSession, kind: str, start: datetime, end: datet
     # masih memuat data yang sudah dihapus: layani dari mentah sampai
     # refresh menyembuhkannya. Penanda rusak diperlakukan sama (tidak
     # siap) supaya keadaan tak terbaca tidak menampilkan data basi.
+    # Penanda hanya memblokir cakupan yang beririsan dengannya:
+    # penanda OLT lain tidak membuat seri OLT ini lambat tanpa alasan.
     for _key, marker in await _dirty_markers(db):
         if marker is None:
             return False
-        if kind in marker["kinds"] and marker["start"] < end and marker["end"] > start:
+        if kind in marker["kinds"] and marker["start"] < end and marker["end"] > start \
+                and await _marker_blocks(db, marker, onu_ids):
             return False
     lo, hi, raw_min = await _rollup_probe(db, kind)
     if lo is None or hi is None:
         return False
     needed_lo = _floor_hour(max(start, raw_min)) if raw_min is not None else _floor_hour(start)
-    return lo <= needed_lo + timedelta(hours=1) and hi >= _floor_hour(end) - timedelta(hours=1)
+    if not (lo <= needed_lo + timedelta(hours=1) and hi >= _floor_hour(end) - timedelta(hours=1)):
+        return False
+    # Cakupan per ONU: ONU baru yang baru punya sampel mentah belum
+    # punya baris rollup pada rentang ini. Rollup global yang siap
+    # tidak cukup: seri agregat akan menghilangkan ONU itu dari
+    # rata-rata sampai refresh berikutnya. Ada ONU ber-sampel mentah
+    # tanpa cakupan rollup pada rentang = tidak siap.
+    model = MODELS[kind]
+    raw_onus = select(model.onu_id).distinct().where(
+        model.sampled_at >= start, model.sampled_at < end)
+    rollup_onus = select(OnuGraphRollup.onu_id).distinct().where(
+        OnuGraphRollup.kind == kind,
+        OnuGraphRollup.hour_start >= _ceil_hour(start),
+        OnuGraphRollup.hour_start < end)
+    if onu_ids is not None:
+        raw_onus = raw_onus.where(model.onu_id.in_(onu_ids))
+        rollup_onus = rollup_onus.where(OnuGraphRollup.onu_id.in_(onu_ids))
+    missing = await db.scalar(
+        select(func.count()).select_from(raw_onus.except_(rollup_onus).subquery()))
+    return not missing
 
 
 def _covered_buckets(rows: list, fleet_total: int | None = None) -> list:
@@ -805,7 +970,7 @@ async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end:
 
 async def _series_rows(db: AsyncSession, kind: str, start: datetime, end: datetime,
                        onu_ids, bucket_min: int) -> list:
-    if bucket_min >= 60 and await _rollup_ready(db, kind, start, end):
+    if bucket_min >= 60 and await _rollup_ready(db, kind, start, end, onu_ids):
         rows = await _series_rows_rollup(db, kind, start, end, onu_ids, bucket_min)
         if rows:
             return rows

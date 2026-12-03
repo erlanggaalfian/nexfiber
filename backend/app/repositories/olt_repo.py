@@ -116,8 +116,15 @@ async def list_pon_ports(db: AsyncSession, olt_id: int) -> list[tuple[PonPort, i
     ]
 
 async def access_user_ids(db: AsyncSession, olt_id: int) -> list[int]:
-    """Admin/Superadmin dengan akses tambahan ke satu OLT (bukan pemilik utama)."""
-    stmt = select(OltAccess.user_id).where(OltAccess.olt_id == olt_id).order_by(OltAccess.user_id)
+    """Admin/Superadmin aktif dengan akses tambahan ke satu OLT (bukan
+    pemilik utama). Baris akses user yang dinonaktifkan, terhapus,
+    atau turun peran tidak lagi ditampilkan: daftar ini adalah data
+    pengelolaan akses kini, bukan riwayat."""
+    stmt = (select(OltAccess.user_id)
+            .join(User, User.id == OltAccess.user_id)
+            .where(OltAccess.olt_id == olt_id, User.deleted_at.is_(None),
+                   User.is_active.is_(True), User.role.in_(("superadmin", "admin")))
+            .order_by(OltAccess.user_id))
     return list((await db.execute(stmt)).scalars().all())
 
 async def access_map(db: AsyncSession, olt_ids: list[int]) -> dict[int, list[int]]:
@@ -125,7 +132,10 @@ async def access_map(db: AsyncSession, olt_ids: list[int]) -> dict[int, list[int
     if not olt_ids:
         return {}
     stmt = (select(OltAccess.olt_id, OltAccess.user_id)
-            .where(OltAccess.olt_id.in_(olt_ids)).order_by(OltAccess.user_id))
+            .join(User, User.id == OltAccess.user_id)
+            .where(OltAccess.olt_id.in_(olt_ids), User.deleted_at.is_(None),
+                   User.is_active.is_(True), User.role.in_(("superadmin", "admin")))
+            .order_by(OltAccess.user_id))
     out: dict[int, list[int]] = {}
     for olt_id, user_id in await db.execute(stmt):
         out.setdefault(olt_id, []).append(user_id)

@@ -132,6 +132,14 @@ class PonPort(TimestampMixin, Base):
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+def pon_capacity(pon: PonPort, olt: Olt) -> int:
+    """Kapasitas efektif satu PON: override operator menang atas default
+    OLT. Satu sumber untuk authorize, pick index worker, move, dan
+    guard penurunan kapasitas; jangan hitung ulang `pon.max_onus or
+    olt.max_onu_per_port` di tempat lain."""
+    return getattr(pon, "max_onus", None) or olt.max_onu_per_port
+
+
 class OltConfigBackup(Base):
     __tablename__ = "olt_config_backups"
     # Backup terbaru per OLT dibaca urut taken_at desc; tanpa indeks ini

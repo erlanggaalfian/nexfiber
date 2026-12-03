@@ -200,6 +200,30 @@ async def update_vlan(db: AsyncSession, vlan_db_id: int, body: VlanUpdate, user:
     return vlan
 
 
+def _normalize_ports(ports: object) -> dict[str, str]:
+    """Normalisasi map port uplink satu bentuk untuk enqueue + worker.
+
+    Map kosong/bukan dict/mode tidak sah ditolak: driver sukses untuk
+    perintah kosong, jadi menerima payload kosong berarti job sukses
+    palsu tanpa mengubah perangkat. Dua bentuk nama yang menormalisasi
+    ke port sama (gei-1/1/1 dan gei_1/1/1) dengan mode bertentangan
+    ditolak, bukan diam-diam salah satu menang."""
+    from app.drivers.zte_c320 import normalize_uplink_name
+
+    if not isinstance(ports, dict) or not ports:
+        raise ValidationAppError("Daftar port uplink kosong")
+    out: dict[str, str] = {}
+    for name, mode in ports.items():
+        if mode not in ("tagged", "untagged"):
+            raise ValidationAppError(f"Mode port tidak valid: {mode!r}")
+        key = normalize_uplink_name(str(name))
+        if key in out and out[key] != mode:
+            raise ValidationAppError(
+                f"Port {key} disebut dua kali dengan mode bertentangan")
+        out[key] = mode
+    return out
+
+
 async def set_ports(db: AsyncSession, vlan_db_id: int, ports: dict[str, str],
                     user: User) -> int:
     """Konfigurasi tagged/untagged port uplink: enqueue job push, TANPA menulis DB dulu.
@@ -227,16 +251,17 @@ async def set_ports(db: AsyncSession, vlan_db_id: int, ports: dict[str, str],
             f"VLAN {vlan.vlan_id} belum aktif di OLT; push VLAN dulu sebelum mengatur port")
     ensure_writes_allowed()
     await _require_olt_active(db, vlan.olt_id)
-    # Validasi port terhadap daftar uplink OLT, normalisasi sama seperti
-    # set_port_config: salah ketik ditolak 422 di muka, bukan job gagal di
-    # perangkat. Daftar uplink kosong (belum pernah tersinkron) mempertahankan
-    # perilaku longgar yang ada.
+    # Normalisasi selalu berjalan (bukan hanya saat daftar uplink
+    # dikenal): payload job dan DB menyimpan bentuk kanonik yang sama
+    # dengan perintah perangkat. Validasi terhadap daftar uplink OLT
+    # menolak salah ketik 422 di muka; daftar kosong (belum pernah
+    # tersinkron) mempertahankan perilaku longgar yang ada.
     from app.drivers.zte_c320 import normalize_uplink_name
 
+    ports = _normalize_ports(ports)
     olt = await db.get(Olt, vlan.olt_id)
     known = {normalize_uplink_name(str(p)) for p in (olt.uplink_ports or [])} if olt else set()
     if known:
-        ports = {normalize_uplink_name(name): mode for name, mode in ports.items()}
         unknown = sorted(p for p in ports if p not in known)
         if unknown:
             raise ValidationAppError(
@@ -427,7 +452,10 @@ async def push_ports(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         # terpasang tidak boleh menerima perintah switchport.
         raise ConflictError(
             f"VLAN {vlan.vlan_id} belum aktif di OLT; push VLAN dulu sebelum mengatur port")
-    ports: dict[str, str] = job.payload.get("ports", {})
+    # Payload job lama bisa kosong atau belum ternormalisasi (antre
+    # sebelum validasi enqueue ada): validasi ulang di worker supaya
+    # job kosong gagal permanen, bukan sukses palsu dari driver.
+    ports = _normalize_ports(job.payload.get("ports", {}))
     result = await driver.set_vlan_ports(vlan.vlan_id, ports)
     await _record(db, job, vlan, "vlan.push_ports", result)
     # BARU ditulis di sini (setelah driver sukses), bukan saat enqueue. Port yang

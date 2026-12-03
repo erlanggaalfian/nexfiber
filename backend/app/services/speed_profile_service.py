@@ -366,8 +366,25 @@ async def get_or_create_from_device(db: AsyncSession, olt_id: int, device_name: 
         direction=direction,
         speed_kbps=kbps, olt_id=olt_id, device_profile_id=device_name[:50],
     )
-    db.add(profile)
-    await db.flush()
+    try:
+        # Savepoint: dua sinkron bersamaan dapat sama-sama lolos cek
+        # keberadaan di atas lalu bertabrakan di indeks unik. Yang
+        # kalah mengambil baris pemenang, bukan menggagalkan seluruh
+        # transaksi sinkron.
+        async with db.begin_nested():
+            db.add(profile)
+            await db.flush()
+    except IntegrityError:
+        winner = await db.scalar(
+            select(SpeedProfile).where(
+                SpeedProfile.olt_id == olt_id,
+                SpeedProfile.direction == direction,
+                func.lower(SpeedProfile.name) == display_name.lower(),
+            )
+        )
+        if winner is None:
+            raise
+        return winner
     return profile
 
 
@@ -473,6 +490,14 @@ async def push_to_olt(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         # boleh salah ditolak.
         raise ConflictError(
             "Speed profile nonaktif; aktifkan dulu sebelum push ke OLT")
+    if profile.olt_id != job.olt_id:
+        # Profile dipindah ke OLT lain (atau menjadi global) sesudah
+        # enqueue: driver job ini menunjuk OLT job, bukan OLT profile.
+        # Push tetap jalan akan menulis device_profile_id seolah
+        # ter-push padahal OLT tujuan profile tidak menerimanya.
+        raise ConflictError(
+            "Speed profile sudah berpindah OLT sejak job diantrekan; "
+            "antrekan ulang push dari OLT tujuannya")
     result = await driver.create_traffic_profile(
         profile.name, profile.direction, profile.speed_kbps
     )
@@ -528,9 +553,14 @@ def merge_profiles(existing: list[SpeedProfile], device: list) -> list[tuple[str
     for item in device:
         suffix = DEVICE_SUFFIX[item.direction]
         name = item.name.removesuffix(suffix)
-        if (clean_profile_name(name), item.direction) in known or item.kbps is None:
+        key = (clean_profile_name(name), item.direction)
+        if key in known or item.kbps is None:
             continue
         rows.append((name, item.direction, item.kbps))
+        # Nama bersih yang sama dari dua nama perangkat (mis.
+        # SMARTOLT-5M dan 5M) adalah satu profil: tanpa ini baris
+        # kedua menabrak indeks unik saat commit sinkron.
+        known.add(key)
     return rows
 
 

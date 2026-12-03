@@ -447,6 +447,9 @@ async def _identity_conflict(db: AsyncSession, kind: str, onu: Onu, body: dict,
             Onu.id != onu.id))).scalar_one()
         if capacity and used >= capacity:
             return f"PON tujuan {target.slot}/{target.port} penuh ({used}/{capacity} ONU)"
+        if onu.onu_index is not None and capacity and onu.onu_index > capacity:
+            return (f"ONU ID {onu.onu_index} melebihi kapasitas PON tujuan "
+                    f"{target.slot}/{target.port} ({capacity})")
         if onu.onu_index is not None:
             clash = (await db.execute(select(Onu.id).where(
                 Onu.pon_port_id == target.id, Onu.onu_index == onu.onu_index,
@@ -653,6 +656,9 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         if capacity and used >= capacity:
             raise ValidationError(
                 f"PON tujuan {board}/{port} penuh ({used}/{capacity} ONU)")
+        if onu.onu_index is not None and capacity and onu.onu_index > capacity:
+            raise ValidationError(
+                f"ONU ID {onu.onu_index} melebihi kapasitas PON tujuan {board}/{port} ({capacity})")
         target_pon_id = target.id
         if onu.onu_index is not None:
             clash = (await db.execute(select(Onu).where(

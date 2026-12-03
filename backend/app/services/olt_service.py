@@ -95,11 +95,12 @@ async def list_olts(db: AsyncSession, user: User) -> list[Olt]:
 async def list_rows(db: AsyncSession, user: User, search: str | None = None) -> list[OltRow]:
     rows = await olt_repo.list_rows(db, scope_olt_ids(user), search)
     # access_user_ids adalah data pengelolaan akses (siapa saja yang
-    # diberi akses ke OLT ini): hanya manager yang membutuhkannya
-    # (pemilih akses di OLT Management). Role User menerima daftar
-    # kosong, bukan enumerasi id pengguna lain.
-    access = await olt_repo.access_map(db, [olt.id for olt, *_ in rows]) \
-        if user.role in MANAGERS else {}
+    # diberi akses ke OLT ini): hanya Superadmin dan pemilik OLT yang
+    # melihatnya. Admin penerima akses bersama tidak perlu enumerasi
+    # penerima lain, dan role User menerima daftar kosong.
+    visible_ids = [olt.id for olt, *_ in rows
+                   if user.role == SUPERADMIN or olt.owner_id == user.id]
+    access = await olt_repo.access_map(db, visible_ids) if visible_ids else {}
     return [
         OltRow(**OltOut.model_validate(olt).model_dump(), owner_name=owner_name,
                access_user_ids=access.get(olt.id, []),
@@ -694,6 +695,17 @@ async def _pon_onu_count(db: AsyncSession, pon_id: int) -> int:
             Onu.pon_port_id == pon_id, Onu.deleted_at.is_(None))) or 0)
 
 
+async def _pon_max_index(db: AsyncSession, pon_id: int) -> int | None:
+    from sqlalchemy import func, select
+
+    from app.models.onu import Onu
+
+    value = await db.scalar(
+        select(func.max(Onu.onu_index)).where(
+            Onu.pon_port_id == pon_id, Onu.deleted_at.is_(None)))
+    return int(value) if value is not None else None
+
+
 async def _check_pon_capacity_floor(db: AsyncSession, olt: Olt,
                                     pon=None, new_max_onus: int | None = None,
                                     new_default: int | None = None) -> None:
@@ -712,6 +724,15 @@ async def _check_pon_capacity_floor(db: AsyncSession, olt: Olt,
                 f"Kapasitas PON {pon.slot}/{pon.port} ({new_max_onus}) lebih kecil "
                 f"dari {count} ONU yang sudah ada di PON ini; "
                 "pindahkan ONU-nya dulu sebelum menurunkan kapasitas")
+        if new_max_onus is not None:
+            # Jumlah saja tidak cukup: satu ONU di index 100 lolos
+            # penurunan ke 50 bila hanya jumlah yang dibandingkan.
+            max_index = await _pon_max_index(db, pon.id)
+            if max_index is not None and max_index > new_max_onus:
+                raise ConflictError(
+                    f"Kapasitas PON {pon.slot}/{pon.port} ({new_max_onus}) lebih kecil "
+                    f"dari ONU ID terbesar yang sudah ada ({max_index}); "
+                    "pindahkan ONU-nya dulu sebelum menurunkan kapasitas")
         return
     if new_default is None:
         return
@@ -722,6 +743,14 @@ async def _check_pon_capacity_floor(db: AsyncSession, olt: Olt,
                 f"max_onu_per_port ({new_default}) lebih kecil dari {count} ONU "
                 f"di PON {row_pon.slot}/{row_pon.port}; pindahkan ONU-nya dulu "
                 "atau beri PON itu kapasitas sendiri sebelum menurunkan default")
+        if row_pon.max_onus is None:
+            max_index = await _pon_max_index(db, row_pon.id)
+            if max_index is not None and max_index > new_default:
+                raise ConflictError(
+                    f"max_onu_per_port ({new_default}) lebih kecil dari ONU ID "
+                    f"terbesar ({max_index}) di PON {row_pon.slot}/{row_pon.port}; "
+                    "pindahkan ONU-nya dulu atau beri PON itu kapasitas "
+                    "sendiri sebelum menurunkan default")
 
 
 async def update_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int,
@@ -738,6 +767,17 @@ async def update_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int,
             "belum terverifikasi perintah CLI-nya di perangkat nyata")
     if body.max_onus is not None:
         olt = await get_olt(db, olt_id, user)
+        # Kunci baris PON selama cek lantai + tulis: worker authorize
+        # mengunci baris yang sama saat pick index, jadi penurunan
+        # kapasitas tidak balapan dengan klaim index baru.
+        from sqlalchemy import select as _select
+
+        from app.models.olt import PonPort as _PonPort
+
+        locked = await db.scalar(_select(_PonPort).where(
+            _PonPort.id == pon.id).with_for_update())
+        if locked is not None:
+            pon = locked
         await _check_pon_capacity_floor(db, olt, pon=pon, new_max_onus=body.max_onus)
         pon.max_onus = body.max_onus
         await log_activity(db, action="olt.pon_max_onus", entity_type="olt",
@@ -803,12 +843,18 @@ async def _reboot_onus(db: AsyncSession, olt_id: int, user: User,
     from app.models.onu import Onu
     from app.models.olt import PonPort
 
+    # Gate yang sama dengan reboot satuan: writes mati menolak di
+    # muka, dan hanya ONU ter-provisioning (config_state success +
+    # index) yang diantrekan. ONU online ber-config_state failed
+    # ditolak gate satuan, jadi massal tidak boleh meloloskannya.
+    ensure_writes_allowed()
     # Antre job reboot untuk OLT nonaktif ditolak di muka (409), bukan
     # job yang lalu dibatalkan worker satu per satu.
     await get_olt_for_action(db, olt_id, user)
     stmt = (select(Onu).join(PonPort, Onu.pon_port_id == PonPort.id)
             .where(PonPort.olt_id == olt_id, Onu.deleted_at.is_(None),
-                   Onu.status == "online", Onu.onu_index.is_not(None)))
+                   Onu.status == "online", Onu.onu_index.is_not(None),
+                   Onu.config_state == "success"))
     if slot is not None:
         stmt = stmt.where(PonPort.slot == slot)
     if port is not None:
@@ -838,6 +884,17 @@ async def pon_reboot_onus(db: AsyncSession, olt_id: int, slot: int, port: int,
 
 async def slot_reboot_onus(db: AsyncSession, olt_id: int, slot: int,
                            user: User) -> PonBulkResult:
+    # Slot yang tidak ada adalah 404, bukan sukses 0 job: varian PON
+    # sudah mengecek keberadaan port lewat _get_pon.
+    await get_olt(db, olt_id, user)
+    from sqlalchemy import func, select
+
+    from app.models.olt import PonPort
+
+    exists = await db.scalar(select(func.count(PonPort.id)).where(
+        PonPort.olt_id == olt_id, PonPort.slot == slot))
+    if not exists:
+        raise NotFoundError(f"Slot {slot} tidak ditemukan di OLT ini")
     return await _reboot_onus(db, olt_id, user, slot, None)
 
 
@@ -863,9 +920,10 @@ async def get_detail(db: AsyncSession, olt_id: int, user: User) -> OltDetail:
     return OltDetail(
         **OltOut.model_validate(olt).model_dump(),
         owner_name=await olt_repo.owner_name(db, olt),
-        # Sama seperti list_rows: daftar akses hanya untuk manager.
+        # Sama seperti list_rows: daftar akses hanya untuk Superadmin
+        # dan pemilik OLT.
         access_user_ids=await olt_repo.access_user_ids(db, olt_id)
-        if user.role in MANAGERS else [],
+        if user.role == SUPERADMIN or olt.owner_id == user.id else [],
         onu_count=sum(by_status.values()),
         onu_by_status=by_status,
         cpu_pct=olt.cpu_pct,

@@ -226,6 +226,13 @@ async def update_onu_type(db: AsyncSession, type_id: int, body: OnuTypeUpdate,
         name = values["name"]
     if name and await repo.onu_type_name_taken(db, name, type_id):
         raise ConflictError(f"Tipe ONU '{name}' sudah ada")
+    if values.get("is_active") is False and onu_type.is_active is not False:
+        # Penonaktifan sama seperti penghapusan bagi preset perujuk:
+        # preset menunjuk tipe nonaktif tidak akan pernah cocok di
+        # authorize. Tolak 409, sama dengan guard delete.
+        if await repo.count_rows(db, OnuPreset, OnuPreset.onu_type_id == type_id):
+            raise ConflictError(
+                "Tipe ONU masih dipakai preset, tidak bisa dinonaktifkan")
     _apply(onu_type, values)
     await _save(db, onu_type, action="onu_type.update", entity="onu_type", user=user,
                 after=body.model_dump(exclude_unset=True, mode="json"))
@@ -795,9 +802,14 @@ async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
         # profile utuh untuk validasi preset. Profile nonaktif tidak
         # dihitung: dropdown authorize tidak menawarkannya, jadi preset
         # yang menunjuknya tidak akan pernah cocok saat dipakai.
+        # Profile milik OLT terhapus tidak dihitung ada: scope
+        # Superadmin (None) dulu meloloskannya, padahal authorize
+        # tidak akan pernah bisa memakainya.
+        live_olts = select(Olt.id).where(Olt.deleted_at.is_(None))
         stmt = select(SpeedProfile.name).where(
             SpeedProfile.direction == direction,
-            SpeedProfile.is_active.is_(True))
+            SpeedProfile.is_active.is_(True),
+            or_(SpeedProfile.olt_id.is_(None), SpeedProfile.olt_id.in_(live_olts)))
         if scope is not None:
             stmt = stmt.where(or_(SpeedProfile.olt_id.is_(None),
                                   SpeedProfile.olt_id.in_(scope)))
@@ -809,8 +821,10 @@ async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
     if body.vlan is not None:
         # VLAN nonaktif (push gagal/belum terpasang) sama seperti tidak
         # ada bagi authorize; preset tidak boleh menunjuknya.
-        stmt = select(Vlan).where(Vlan.vlan_id == body.vlan,
-                                  Vlan.is_active.is_(True))
+        live_olts = select(Olt.id).where(Olt.deleted_at.is_(None))
+        stmt = select(Vlan).where(
+            Vlan.vlan_id == body.vlan, Vlan.is_active.is_(True),
+            or_(Vlan.olt_id.is_(None), Vlan.olt_id.in_(live_olts)))
         if scope is not None:
             stmt = stmt.where(or_(Vlan.olt_id.is_(None), Vlan.olt_id.in_(scope)))
         if await db.scalar(stmt) is None:

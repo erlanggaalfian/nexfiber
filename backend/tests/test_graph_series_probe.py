@@ -40,7 +40,9 @@ class _ProbeDb:
 
     async def scalar(self, stmt, *args, **kwargs):
         self.scalar_calls += 1
-        return self.raw_min
+        # Probe raw_min memakai min(sampled_at); cek cakupan per ONU
+        # memakai count() atas except: tidak ada ONU yang hilang.
+        return self.raw_min if "min(" in str(stmt) else 0
 
     async def scalars(self, stmt, *args, **kwargs):
         # Cek penanda jendela kotor rollup: tidak ada penanda.
@@ -69,8 +71,11 @@ async def test_rollup_probe_cached_across_series_calls():
     # seri; cek penanda jendela kotor tetap jalan tiap panggilan
     # (satu query settings murah, tidak di-cache supaya seri tidak
     # membaca rollup basi sesudah hapus manual gagal recompute).
+    # Cek cakupan per ONU (sampel mentah tanpa baris rollup) juga
+    # jalan tiap panggilan: satu scalar per panggilan, tidak di-cache
+    # supaya ONU baru tidak hilang dari seri agregat.
     assert db.execute_calls == 3
-    assert db.scalar_calls == 1
+    assert db.scalar_calls == 3
 
 
 async def test_rollup_not_ready_when_backfill_short():

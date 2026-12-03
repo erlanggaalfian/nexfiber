@@ -323,8 +323,26 @@ async def test_push_ports_rejected_raises(monkeypatch):
     vlan = Vlan(id=3, olt_id=8, vlan_id=100, name="INTERNET")
     monkeypatch.setattr(vlan_service, "log_activity", _noop_log)
     with pytest.raises(CommandRejectedError):
+        await vlan_service.push_ports(
+            PortsDb(vlan),
+            FakeJob({"vlan_db_id": 3, "ports": {"gei_1/5/1": "tagged"}}),
+            PortsDriver(success=False))
+
+
+async def test_push_ports_empty_payload_rejected_before_driver(monkeypatch):
+    # Payload kosong (job lama sebelum validasi enqueue) gagal
+    # permanen di worker: driver sukses untuk perintah kosong akan
+    # menjadi sukses palsu.
+    from app.core.exceptions import ValidationAppError
+    from app.models.vlan import Vlan
+
+    vlan = Vlan(id=3, olt_id=8, vlan_id=100, name="INTERNET")
+    driver = PortsDriver()
+    monkeypatch.setattr(vlan_service, "log_activity", _noop_log)
+    with pytest.raises(ValidationAppError):
         await vlan_service.push_ports(PortsDb(vlan), FakeJob({"vlan_db_id": 3, "ports": {}}),
-                                      PortsDriver(success=False))
+                                      driver)
+    assert driver.calls == []
 
 
 def test_driver_builds_hybrid_before_untag():

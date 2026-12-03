@@ -37,7 +37,7 @@ from app.drivers.errors import is_absence_output, result_error
 from app.drivers.onu_report import parse_management_ip, parse_pppoe, parse_wan_vlan, wan_vlan_not_management
 from app.drivers.types import AuthorizeRequest, DriverResult, ModifyRequest
 from app.models.job import Job
-from app.models.olt import Olt, PonPort
+from app.models.olt import Olt, PonPort, pon_capacity
 from app.models.onu import Onu
 from app.models.onu_preset import OnuPreset
 from app.models.onu_type import OnuType
@@ -726,8 +726,14 @@ async def _check_authorize(db: AsyncSession, body: AuthorizeBody, user: User) ->
         if catalog_type is None or catalog_type.is_active is False:
             raise NotFoundError(f"ONU type {body.onu_type_id} not found")
     if body.onu_index is not None:
-        if body.onu_index > olt.max_onu_per_port:
-            raise ValidationAppError(f"ONU ID must be 1..{olt.max_onu_per_port}")
+        # Batas index adalah kapasitas efektif PON (override operator
+        # menang), bukan default OLT: PON override 8 menolak index 9
+        # walau default OLT 128, dan override di atas default tetap
+        # terjangkau authorize eksplisit.
+        pon = await db.get(PonPort, pending.pon_port_id)
+        capacity = pon_capacity(pon, olt) if pon is not None else olt.max_onu_per_port
+        if body.onu_index > capacity:
+            raise ValidationAppError(f"ONU ID must be 1..{capacity}")
         if await onu_repo.exists_index(db, pending.pon_port_id, body.onu_index):
             raise ConflictError(f"ONU ID {body.onu_index} is already used on this PON")
     # VLAN/profile harus milik OLT ini atau global (olt_id NULL). Tanpa cek ini,
@@ -1069,23 +1075,45 @@ def pick_free_onu_index(used: list[int], max_index: int) -> int | None:
 async def authorize_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     ensure_writes_allowed()
     onu, pon = await _load(db, job)
+    olt = await db.get(Olt, onu.olt_id)
+    capacity = pon_capacity(pon, olt) if olt is not None else getattr(pon, "max_onus", None) or 0
+    if onu.onu_index is not None and capacity and onu.onu_index > capacity:
+        # Index eksplisit bisa menjadi tidak sah antara antre dan
+        # eksekusi (kapasitas PON diturunkan sesudah enqueue): gagalkan
+        # sebelum CLI, tandai failed seperti PON penuh supaya resync
+        # bisa jalan sesudah kapasitas diperbaiki.
+        onu.config_state = "failed"
+        await db.commit()
+        raise CommandRejectedError(
+            f"ONU ID {onu.onu_index} melebihi kapasitas PON {pon.slot}/{pon.port} ({capacity})")
     if onu.onu_index is None:
         # Read live from the OLT inside the job, TAPI gabungkan dengan index yang
         # sudah diklaim DB: baris authorize gagal tetap menyimpan index hasil pick-nya,
         # jadi pick dari perangkat saja bisa memilih index yang sama lalu menabrak
         # partial unique di commit worker. Index yang sudah ada di DB untuk PON ini
         # dianggap terpakai juga.
-        olt = await db.get(Olt, onu.olt_id)
         used = set(await driver.list_onu_ids(pon.slot, pon.port))
+        # Kunci baris PON selama pick + klaim (sesudah baca perangkat,
+        # supaya kunci tidak ditahan selama panggilan CLI): dua worker
+        # authorize PON yang sama tidak memilih index yang sama, dan
+        # klaim di-commit sebelum CLI supaya request API bersamaan
+        # melihat index itu terpakai (bukan tertahan di indeks unik
+        # sampai CLI selesai).
+        locked_pon = await db.scalar(select(PonPort).where(
+            PonPort.id == pon.id).with_for_update())
+        if locked_pon is not None:
+            pon = locked_pon
+            capacity = pon_capacity(pon, olt) if olt is not None else capacity
         db_used = (await db.execute(select(Onu.onu_index).where(
             Onu.pon_port_id == pon.id, Onu.onu_index.is_not(None),
             Onu.deleted_at.is_(None)))).scalars().all()
         used.update(i for i in db_used if i is not None)
-        onu.onu_index = pick_free_onu_index(sorted(used), olt.max_onu_per_port)
+        onu.onu_index = pick_free_onu_index(sorted(used), capacity)
         if onu.onu_index is None:
             onu.config_state = "failed"
             await db.commit()
             raise CommandRejectedError(f"PON {pon.slot}/{pon.port} full")
+        await db.commit()
     # Validasi ulang di worker (bukan hanya di enqueue): baris bisa berubah
     # antara antre dan eksekusi (dinonaktifkan/dipindah OLT). Bila tidak valid,
     # GAGALKAN job sebelum perintah dikirim — jangan kirim perintah dengan

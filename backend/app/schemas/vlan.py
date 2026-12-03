@@ -41,7 +41,7 @@ class VlanCreate(RequestModel):
     name: str = Field(min_length=1, max_length=100)
     type: str = Field("internet", pattern=VLAN_TYPES)
     description: str | None = Field(None, max_length=255)
-    gemport: int | None = Field(None, ge=1)
+    gemport: int | None = Field(None, ge=1, le=2147483647)
     tag_action: str = Field("tag", pattern=TAG_ACTIONS)
     user_vlan: int | None = Field(None, ge=1, le=4094)
 
@@ -67,7 +67,7 @@ class VlanUpdate(PatchModel):
     name: str | None = Field(None, min_length=1, max_length=100)
     type: str | None = Field(None, pattern=VLAN_TYPES)
     description: str | None = Field(None, max_length=255)
-    gemport: int | None = Field(None, ge=1)
+    gemport: int | None = Field(None, ge=1, le=2147483647)
     tag_action: str | None = Field(None, pattern=TAG_ACTIONS)
     user_vlan: int | None = Field(None, ge=1, le=4094)
 
@@ -93,10 +93,13 @@ class VlanPorts(RequestModel):
     @field_validator("ports", mode="after")
     @classmethod
     def _port_names(cls, v):
-        # Nama port masuk perintah `interface <port>` apa adanya.
+        # Nama port masuk perintah `interface <port>` apa adanya:
+        # hanya bentuk uplink ZTE yang sah (gei/xgei + rack/slot/port,
+        # pemisah _ atau -), maksimal 32 karakter. Bentuk longgar lama
+        # menerima ".." dan nama karangan yang baru gagal di perangkat.
         import re
 
         for name in v:
-            if not re.fullmatch(r"[A-Za-z0-9_./-]+", name):
+            if len(name) > 32 or not re.fullmatch(r"(?i)(x?gei)[_-]\d+/\d+/\d+", name):
                 raise ValueError(f"Nama port tidak valid: {name!r}")
         return v

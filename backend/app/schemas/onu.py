@@ -212,7 +212,10 @@ class AuthorizeBody(RequestModel):
     pppoe_password: str | None = Field(None, max_length=100)  # disimpan terenkripsi
     latitude: float | None = Field(None, ge=-90, le=90)
     longitude: float | None = Field(None, ge=-180, le=180)
-    onu_index: int | None = Field(None, ge=1, le=BIGINT_MAX, description="Empty = smallest free ID on the OLT")
+    # Kapasitas PON maksimum 256 (batas PonPortUpdate.max_onus dan
+    # max_onu_per_port): index di atas itu tidak pernah sah, tolak di
+    # skema bukan menunggu validasi kapasitas per PON.
+    onu_index: int | None = Field(None, ge=1, le=256, description="Empty = smallest free ID on the OLT")
 
     @field_validator("serial_number", "onu_type", "line_profile_id", "srv_profile_id",
                      "pppoe_username", mode="after")
