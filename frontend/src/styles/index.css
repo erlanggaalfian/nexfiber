@@ -53,6 +53,7 @@
   --color-on-down: var(--on-down);
   --color-focus: var(--focus);
   --color-chart-blue: var(--chart-blue);
+  --color-chart-up: var(--chart-up);
 
   /* Token spec audit §1.3 (2026-11-30) sebagai utility Tailwind, nama baru
      (§1 agen; komponen lama tetap memakai utility lama di atas):
@@ -203,6 +204,7 @@
   --on-fiber: #ffffff;
   --on-down: #ffffff;
   --chart-blue: #1d4ed8;
+  --chart-up: #ea580c;
   --st-up: #047857;
   --st-warn: #b45309;
   --st-down: #dc2626;
@@ -274,6 +276,7 @@
   --on-fiber: #ffffff;
   --on-down: #0a0a0a;
   --chart-blue: #5b8def;
+  --chart-up: #fb923c;
   --st-up: #34d399;
   --st-warn: #fbbf24;
   --st-down: #f87171;

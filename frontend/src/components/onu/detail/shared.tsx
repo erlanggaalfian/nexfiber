@@ -61,12 +61,12 @@ export const MGMT_MODE_LABEL: Record<string, string> = {
   static: "Statis", dhcp: "DHCP", inactive: "Tidak aktif",
 };
 
-/** Interval polling LIVE (`GET /api/onus/{serial}/live`): satu sampel gabungan
- *  Rx + laju trafik tiap 2 detik. Backend mengoalesensi bacaan per ONU dalam
- *  jendela 2 detik dan `sampled_at` menunjukkan umur sampel sebenarnya, jadi
- *  polling lebih cepat tidak menambah beban SNMP — tetapi sampel yang sama
- *  bisa kembali dua kali dan tidak boleh digambar dua kali. */
-export const LIVE_POLL_MS = 2_000;
+/** Interval polling LIVE (`GET /api/onus/{serial}/live`): satu sampel laju
+ *  trafik tiap 1 detik (hanya trafik sejak keputusan pemilik 2026-12-03).
+ *  Backend mengoalesensi bacaan per ONU dalam jendela 1 detik dan
+ *  `sampled_at` menunjukkan umur sampel sebenarnya; sampel yang sama bisa
+ *  kembali dua kali dan tidak boleh digambar dua kali. */
+export const LIVE_POLL_MS = 1_000;
 
 /** Entri log yang ditampilkan di pop up aksi (histori penuh tetap di halaman Logs). */
 export const LOG_POPUP_ROWS = 5;
@@ -555,4 +555,170 @@ export function attachedVlanNumbers(d: DetailWithVlans): number[] {
     if (typeof v.vlan_id === "number") seen.add(v.vlan_id);
   }
   return [...seen].sort((a, b) => a - b);
+}
+
+/* --- Grafik gaya dummy (2026-12-03): area terisi, legenda "saat ini/maks",
+ *     ekspor PNG/CSV nyata. Dipakai grafik trafik, sinyal, dan LIVE. --- */
+
+/** Satu segmen garis grafik dalam koordinat viewBox 0..100. */
+export type ChartSeg = { x: number; y: number }[];
+
+/** Path area di bawah segmen (isi 12% seperti dummy), baseline = dasar grafik. */
+export const areaPath = (seg: ChartSeg): string =>
+  seg.length > 1
+    ? `M${seg.map((p) => `${p.x},${p.y}`).join(" L")} L${seg[seg.length - 1].x},100 L${seg[0].x},100 Z`
+    : "";
+
+export const segPoints = (seg: ChartSeg): string => seg.map((p) => `${p.x},${p.y}`).join(" ");
+
+const fmtJam = (ms: number) => {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}.${String(d.getMinutes()).padStart(2, "0")}`;
+};
+const fmtTgl = (ms: number) => {
+  const d = new Date(ms);
+  return `${d.getDate()}/${d.getMonth() + 1}`;
+};
+
+/** Label sumbu X gaya dummy dari rentang waktu nyata data: 24/48 jam = 5
+ *  label (pertama tanggal + jam), 7 hari = 8 label tanggal, 30 hari = 5. */
+export function dummyXLabels(tStart: number, tEnd: number, range: string): { x: number; label: string }[] {
+  if (!Number.isFinite(tStart) || !Number.isFinite(tEnd) || tEnd <= tStart) return [];
+  const steps = range === "7d" ? 8 : 5;
+  return Array.from({ length: steps }, (_, i) => {
+    const t = tStart + ((tEnd - tStart) * i) / (steps - 1);
+    const label = range === "24h" || range === "48h"
+      ? (i === 0 ? `${fmtTgl(t)} ${fmtJam(t)}` : fmtJam(t))
+      : fmtTgl(t);
+    return { x: (i / (steps - 1)) * 100, label };
+  });
+}
+
+export function DummyXAxis({ tStart, tEnd, range }: { tStart: number; tEnd: number; range: string }) {
+  const labels = dummyXLabels(tStart, tEnd, range);
+  if (labels.length === 0) return null;
+  return (
+    <p className="mt-1 flex justify-between px-1 font-mono-num text-[11px] text-faint" aria-hidden>
+      {labels.map((l, i) => <span key={i}>{l.label}</span>)}
+    </p>
+  );
+}
+
+/** Legenda dummy: garis warna + "Unduh · saat ini X · maks Y". */
+export function ChartLegend({ items }: { items: { swatch: string; text: string }[] }) {
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-num text-[11px] text-muted">
+      {items.map((it) => (
+        <span key={it.text} className="flex items-center gap-1.5">
+          <span aria-hidden className={`inline-block h-0.5 w-4 shrink-0 rounded ${it.swatch}`} />
+          {it.text}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+export function downloadCsv(filename: string, header: string, rows: string[]): void {
+  const blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export type ChartExportSpec = {
+  title: string;
+  unit: string;
+  yTicks: { y: number; label: string }[];
+  xLabels: { x: number; label: string }[];
+  series: { colorVar: string; segments: ChartSeg[] }[];
+  thresholds?: { y: number; label: string }[];
+  marker?: { x: number; label: string } | null;
+  legend: { colorVar: string; text: string }[];
+};
+
+const cssVar = (name: string, fallback: string): string => {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
+};
+
+/** Ekspor PNG nyata: SVG mandiri dibangun dari geometri grafik yang sama
+ *  (sumbu, area, garis, legenda), lalu dirasterisasi ke canvas. Warna
+ *  diambil dari token tema aktif supaya PNG sama dengan layar. */
+export function downloadChartPng(filename: string, spec: ChartExportSpec): void {
+  const W = 1280, H = 640, L = 120, R = 40, T = 90, B = 120;
+  const pw = W - L - R, ph = H - T - B;
+  const X = (x: number) => L + (x / 100) * pw;
+  const Y = (y: number) => T + (y / 100) * ph;
+  const bg = cssVar("--bg-surface", "#ffffff");
+  const ink = cssVar("--text", "#111827");
+  const muted = cssVar("--text-muted", "#6b7280");
+  const grid = cssVar("--border-strong", "#e5e7eb");
+  const down = cssVar("--st-down", "#dc2626");
+  const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const font = "font-family=\"'IBM Plex Sans',sans-serif\"";
+  const mono = "font-family=\"'IBM Plex Mono',monospace\"";
+  const parts: string[] = [];
+  parts.push(`<rect width="${W}" height="${H}" fill="${bg}"/>`);
+  parts.push(`<text x="${L}" y="44" font-size="26" font-weight="700" fill="${ink}" ${font}>${esc(spec.title)}</text>`);
+  parts.push(`<text x="${L - 12}" y="${T - 14}" font-size="20" font-weight="700" fill="${ink}" text-anchor="end" ${font}>${esc(spec.unit)}</text>`);
+  for (const t of spec.yTicks) {
+    parts.push(`<line x1="${L}" x2="${W - R}" y1="${Y(t.y)}" y2="${Y(t.y)}" stroke="${grid}" stroke-width="1"/>`);
+    parts.push(`<text x="${L - 12}" y="${Y(t.y) + 7}" font-size="19" fill="${muted}" text-anchor="end" ${mono}>${esc(t.label)}</text>`);
+  }
+  for (const th of spec.thresholds ?? []) {
+    parts.push(`<line x1="${L}" x2="${W - R}" y1="${Y(th.y)}" y2="${Y(th.y)}" stroke="${muted}" stroke-width="1" stroke-dasharray="6 5"/>`);
+    parts.push(`<text x="${W - R - 4}" y="${Y(th.y) - 6}" font-size="17" fill="${muted}" text-anchor="end" ${mono}>${esc(th.label)}</text>`);
+  }
+  for (const s of spec.series) {
+    const col = cssVar(s.colorVar, "#2563eb");
+    for (const seg of s.segments) {
+      if (seg.length === 1) {
+        parts.push(`<circle cx="${X(seg[0].x)}" cy="${Y(seg[0].y)}" r="5" fill="${col}"/>`);
+      } else if (seg.length > 1) {
+        const d = seg.map((p, i) => `${i ? "L" : "M"}${X(p.x).toFixed(1)} ${Y(p.y).toFixed(1)}`).join(" ");
+        parts.push(`<path d="${d} L${X(seg[seg.length - 1].x).toFixed(1)} ${Y(100)} L${X(seg[0].x).toFixed(1)} ${Y(100)} Z" fill="${col}" opacity="0.12"/>`);
+        parts.push(`<path d="${d}" fill="none" stroke="${col}" stroke-width="3" stroke-linejoin="round"/>`);
+      }
+    }
+  }
+  if (spec.marker) {
+    const mx = X(spec.marker.x);
+    const anchorEnd = mx > W - 320;
+    parts.push(`<line x1="${mx}" x2="${mx}" y1="${T}" y2="${Y(100)}" stroke="${down}" stroke-width="2" stroke-dasharray="7 5"/>`);
+    parts.push(`<text x="${anchorEnd ? mx - 8 : mx + 8}" y="${T + 4}" font-size="19" font-weight="700" fill="${down}" text-anchor="${anchorEnd ? "end" : "start"}" ${mono}>${esc(spec.marker.label)}</text>`);
+  }
+  for (const l of spec.xLabels) {
+    const anchor = l.x === 0 ? "start" : l.x === 100 ? "end" : "middle";
+    parts.push(`<text x="${X(l.x)}" y="${Y(100) + 32}" font-size="19" fill="${muted}" text-anchor="${anchor}" ${mono}>${esc(l.label)}</text>`);
+  }
+  let lx = L;
+  for (const item of spec.legend) {
+    const col = cssVar(item.colorVar, "#2563eb");
+    parts.push(`<rect x="${lx}" y="${H - 52}" width="30" height="5" rx="2" fill="${col}"/>`);
+    parts.push(`<text x="${lx + 40}" y="${H - 44}" font-size="19" fill="${muted}" ${mono}>${esc(item.text)}</text>`);
+    lx += 40 + item.text.length * 11.5 + 36;
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${parts.join("")}</svg>`;
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(img, 0, 0);
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    }, "image/png");
+  };
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }

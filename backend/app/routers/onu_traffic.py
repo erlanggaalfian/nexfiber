@@ -25,7 +25,7 @@ router = APIRouter(prefix="/api/onus", tags=["onus"])
 @router.get("/{serial}/traffic/history", response_model=list[OnuTrafficPoint])
 async def onu_traffic_history(
     serial: str,
-    range: Literal["24h", "7d", "30d"] = "24h",
+    range: Literal["24h", "48h", "7d", "30d"] = "24h",
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> list:

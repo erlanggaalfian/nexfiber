@@ -215,7 +215,7 @@ async def diagnostics(serial: str, body: DiagnosticBody, response: Response,
     return JobAccepted(job_id=job_id)
 
 @router.get("/{serial}/signal", response_model=list[SignalPoint])
-async def signal(serial: str, range: Literal["24h", "7d", "30d"] = "24h",
+async def signal(serial: str, range: Literal["24h", "48h", "7d", "30d"] = "24h",
                  db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     return await onu_service.signal_history(db, serial, range, user)
 

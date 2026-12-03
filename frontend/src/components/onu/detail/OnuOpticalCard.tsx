@@ -12,13 +12,21 @@ import type { SignalPoint, TrafficHistoryPoint } from "../../../lib/api";
 import { SectionHeader } from "../../ui/SectionHeader";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { TitleIcon } from "../icons";
-import { TimeAxis, axisTickLabels, comma, mbpsId, niceTop, signalDomain } from "./shared";
+import {
+  ChartLegend, DummyXAxis, areaPath, axisTickLabels, comma, downloadChartPng, downloadCsv,
+  dummyXLabels, mbpsId, segPoints, signalDomain, type ChartSeg,
+} from "./shared";
+import { ArrowsOut } from "@phosphor-icons/react";
+import { Button } from "../../ui/button";
+import { ModalShell } from "../modals/ModalShell";
 
-export type RangeKey = "24h" | "7d" | "30d";
-const RANGES = [["24h", "24 jam"], ["7d", "7 hari"], ["30d", "30 hari"]] as const;
-const RANGE_TITLE: Record<RangeKey, string> = {
-  "24h": "24 jam terakhir", "7d": "7 hari terakhir", "30d": "30 hari terakhir",
-};
+export type RangeKey = "24h" | "48h" | "7d" | "30d";
+const RANGES = [["24h", "1 hari"], ["48h", "2 hari"], ["7d", "1 minggu"], ["30d", "1 bulan"]] as const;
+
+
+/** Aksi ekspor satu grafik, diisi komponen grafik untuk tombol di kepala kartu. */
+type ChartExport = { png: () => void; csv: () => void };
+type ChartExportRef = { current: ChartExport | null };
 
 /** Rx sah hanya negatif (daya terima GPON sesudah rugi splitter selalu
  *  di bawah 0 dBm). Nilai >= 0 adalah artefak "belum terukur" pada baris
@@ -89,29 +97,17 @@ function ChartPopup({ xPct, title, rows }: {
   );
 }
 
-/** Ringkasan histori satu garis Rx (ONU atau OLT): terendah / rata-rata / tertinggi
- *  + jumlah bacaan tidak online. Dipanggil sekali per garis, field jadi parameter. */
-function rxStats(points: SignalPoint[], field: "rx_power_dbm" | "olt_rx_power_dbm") {
-  const values = points.map((p) => p[field]).filter(validRx);
-  const downs = points.filter((p) => p.status !== "online").length;
-  if (values.length === 0) return null;
-  return {
-    min: Math.min(...values),
-    max: Math.max(...values),
-    avg: values.reduce((a, b) => a + b, 0) / values.length,
-    downs,
-    count: values.length,
-  };
-}
-
-/** Grafik Rx: sparkline SVG dari histori, ambang sebagai garis putus.
- *  ponytail: tanpa library chart — satu polyline sudah menjawab "trennya turun atau tidak".
- *  Popup hover per titik ditambah atas permintaan pemilik 2026-12-03. */
-function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | null }) {
+/** Grafik Rx gaya dummy: area terisi 12%, garis 2px, legenda "saat ini/maks",
+ *  penanda putus berlabel. Domain tetap dBm bulat (signalDomain) dan garis
+ *  ambang tetap digambar: kejujuran ambang tidak dikorbankan demi gaya. */
+function RxChart({ points, drop, range, big, exportRef, serial }: {
+  points: SignalPoint[]; drop?: DropInfo | null; range: RangeKey; big?: boolean;
+  exportRef?: ChartExportRef; serial: string;
+}) {
   const hover = useHoverIdx();
   const SERIES = [
-    { field: "rx_power_dbm", label: "ONU Rx", line: "text-fiber", dot: "fill-fiber" },
-    { field: "olt_rx_power_dbm", label: "OLT Rx", line: "text-ink", dot: "fill-ink" },
+    { field: "rx_power_dbm", label: "ONU Rx 1490 nm", line: "text-fiber", dot: "fill-fiber", swatch: "bg-fiber", colorVar: "--fiber" },
+    { field: "olt_rx_power_dbm", label: "OLT Rx 1310 nm", line: "text-chart-up", dot: "fill-chart-up", swatch: "bg-chart-up", colorVar: "--chart-up" },
   ] as const;
   // Satu sampel BUKAN "belum cukup data": sampler optik jalan tiap 15 menit, jadi sesaat
   // setelah worker restart memang baru ada 1 titik. Polyline 1 titik tidak tergambar, maka
@@ -149,11 +145,64 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
     !Number.isFinite(times[i]) || tEnd === tStart ? 50 : ((times[i] - tStart) / (tEnd - tStart)) * 100;
   const y = (v: number) => 100 - ((v - min) / span) * 100;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => max - f * span);
-  // Titik sah terakhir (ONU Rx dulu, fallback OLT Rx) untuk baris "Terakhir".
-  const lastRxPoint = [...points].reverse().find((p) => validRx(p.rx_power_dbm) || validRx(p.olt_rx_power_dbm));
-  const lastRxValue = lastRxPoint
-    ? (validRx(lastRxPoint.rx_power_dbm) ? lastRxPoint.rx_power_dbm : lastRxPoint.olt_rx_power_dbm)
-    : null;
+  const segmentsOf = (field: "rx_power_dbm" | "olt_rx_power_dbm"): ChartSeg[] => {
+    // Garis diputus di null (LOS/offline) dan di celah waktu di atas
+    // SIGNAL_GAP_MS: menyambungnya mengarang Rx stabil selama masa buta.
+    const segs: ChartSeg[] = [];
+    let current: ChartSeg = [];
+    let prevValidT: number | null = null;
+    points.forEach((p, i) => {
+      if (!validRx(p[field])) {
+        if (current.length) segs.push(current);
+        current = [];
+        prevValidT = null;
+        return;
+      }
+      if (prevValidT !== null && Number.isFinite(times[i]) && times[i] - prevValidT > SIGNAL_GAP_MS) {
+        if (current.length) segs.push(current);
+        current = [];
+      }
+      current.push({ x: x(i), y: y(p[field] as number) });
+      if (Number.isFinite(times[i])) prevValidT = times[i];
+    });
+    if (current.length) segs.push(current);
+    return segs;
+  };
+  const lastOf = (field: "rx_power_dbm" | "olt_rx_power_dbm") =>
+    [...points].reverse().find((p) => validRx(p[field]))?.[field] ?? null;
+  const legendItems = SERIES.map((s) => {
+    const vals = series.find((v) => v.field === s.field)?.values ?? [];
+    const last = lastOf(s.field);
+    const mx = vals.length ? Math.max(...vals) : null;
+    const text = drop
+      ? `${s.label} · terakhir ${last !== null ? comma(last, 2) : "—"} dBm`
+      : `${s.label} · saat ini ${last !== null ? comma(last, 2) : "—"} · maks ${mx !== null ? comma(mx, 2) : "—"}`;
+    return { swatch: s.swatch, colorVar: s.colorVar, text };
+  });
+  const dropX = drop && drop.t > tStart && drop.t < tEnd ? ((drop.t - tStart) / (tEnd - tStart)) * 100 : null;
+  const chartH = big ? "h-64" : "h-36";
+  if (exportRef) {
+    exportRef.current = {
+      png: () => downloadChartPng(`riwayat-sinyal-${serial}-${range}.png`, {
+        title: "Riwayat sinyal dan status",
+        unit: "dBm",
+        yTicks: ticks.map((t) => ({ y: y(t), label: comma(t, 0) })),
+        xLabels: dummyXLabels(tStart, tEnd, range),
+        series: SERIES.map((s) => ({ colorVar: s.colorVar, segments: segmentsOf(s.field) })),
+        thresholds: [-25, -27, -28].map((t) => ({ y: y(t), label: String(t) })),
+        marker: dropX !== null && drop ? { x: dropX, label: `${dropLabel(drop.status)} ${dropWhen(drop.since)}` } : null,
+        legend: legendItems.map((l) => ({ colorVar: l.colorVar, text: l.text })),
+      }),
+      csv: () => downloadCsv(`riwayat-sinyal-${serial}-${range}.csv`,
+        "waktu,onu_rx_dbm,olt_rx_dbm,status",
+        points.map((p) => [
+          p.sampled_at,
+          validRx(p.rx_power_dbm) ? p.rx_power_dbm.toFixed(2) : "",
+          validRx(p.olt_rx_power_dbm) ? p.olt_rx_power_dbm.toFixed(2) : "",
+          p.status,
+        ].join(","))),
+    };
+  }
   const onHoverMove = (clientX: number) => {
     const el = hover.ref.current;
     if (!el) return;
@@ -167,9 +216,12 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
     <>
     <div className="my-2 flex gap-2.5">
       {/* Label sumbu Y di luar SVG: SVG non-uniform scale, teks di dalamnya ikut melar.
-          Gutter w-10 supaya label 11px ("-32") tidak terpotong di tepi. */}
-      <div className="flex h-36 w-10 shrink-0 flex-col justify-between py-1 text-right font-mono-num text-[11px] text-faint">
-        {axisTickLabels(ticks).map((label, i) => <span key={i}>{label}</span>)}
+          Satuan di atas tick seperti dummy. */}
+      <div className={`flex ${chartH} w-10 shrink-0 flex-col py-1 text-right font-mono-num text-[11px] text-faint`}>
+        <span className="mb-1 font-sans font-bold text-muted">dBm</span>
+        <span className="flex flex-1 flex-col justify-between">
+          {axisTickLabels(ticks).map((label, i) => <span key={i}>{label}</span>)}
+        </span>
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <div ref={hover.ref} className="relative touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-fiber/50 rounded-md"
@@ -184,7 +236,7 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
                else if (e.key === "ArrowLeft") { e.preventDefault(); hover.setIdx((cur) => stepIdx(times, cur, -1)); }
                else if (e.key === "Escape") hover.setIdx(null);
              }}>
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-36 w-full" role="img"
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={`${chartH} w-full`} role="img"
              aria-label={`Grafik Rx ONU dan OLT, ${nf.format(all.length)} titik, terendah ${comma(dataMin, 1)} dBm`}>
           {ticks.map((t, i) => (
             <line key={i} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
@@ -194,51 +246,26 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
             <line key={t} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                   strokeWidth="0.4" strokeDasharray="2 2" className="text-muted" vectorEffect="non-scaling-stroke" />
           ))}
-          {drop && drop.t > tStart && drop.t < tEnd && (
-            <line x1={((drop.t - tStart) / (tEnd - tStart)) * 100} x2={((drop.t - tStart) / (tEnd - tStart)) * 100}
+          {dropX !== null && (
+            <line x1={dropX} x2={dropX}
                   y1="0" y2="100" stroke="currentColor" strokeWidth="0.5" strokeDasharray="3 2"
                   className="text-down" vectorEffect="non-scaling-stroke" />
           )}
-          {series.map((s) => {
-            // Garis diputus di null (LOS/offline) dan di celah waktu di atas
-            // SIGNAL_GAP_MS, seperti grafik trafik — sebelumnya titik null
-            // dibuang lalu ujungnya disambung, sehingga LOS tidak terlihat,
-            // dan jeda tanpa pengukuran tampil sebagai Rx stabil.
-            // Segmen satu titik digambar sebagai lingkaran (polyline 1 titik tak terlihat).
-            if (s.values.length === 1) {
-              const i = points.findIndex((p) => validRx(p[s.field]));
-              return <circle key={s.label} cx={x(i)} cy={y(s.values[0])} r="1.2" className={s.dot} vectorEffect="non-scaling-stroke" />;
-            }
-            const segments: string[][] = [];
-            let current: string[] = [];
-            let prevValidT: number | null = null;
-            points.forEach((p, i) => {
-              if (!validRx(p[s.field])) {
-                if (current.length) segments.push(current);
-                current = [];
-                prevValidT = null;
-                return;
-              }
-              if (prevValidT !== null && Number.isFinite(times[i])
-                  && times[i] - prevValidT > SIGNAL_GAP_MS) {
-                if (current.length) segments.push(current);
-                current = [];
-              }
-              current.push(`${x(i)},${y(p[s.field] as number)}`);
-              if (Number.isFinite(times[i])) prevValidT = times[i];
-            });
-            if (current.length) segments.push(current);
-            return (
-              <g key={s.label}>
-                {segments.map((seg, si) =>
-                  seg.length === 1
-                    ? <circle key={si} cx={seg[0].split(",")[0]} cy={seg[0].split(",")[1]} r="1.2" className={s.dot} vectorEffect="non-scaling-stroke" />
-                    : <polyline key={si} points={seg.join(" ")} fill="none" stroke="currentColor" strokeWidth="1.2"
-                                className={s.line} vectorEffect="non-scaling-stroke" />
-                )}
-              </g>
-            );
-          })}
+          {SERIES.map((s) => (
+            <g key={s.label}>
+              {segmentsOf(s.field).map((seg, si) =>
+                seg.length === 1
+                  ? <circle key={si} cx={seg[0].x} cy={seg[0].y} r="1.2" className={s.dot} vectorEffect="non-scaling-stroke" />
+                  : (
+                    <g key={si}>
+                      <path d={areaPath(seg)} className={s.dot} opacity="0.12" />
+                      <polyline points={segPoints(seg)} fill="none" stroke="currentColor" strokeWidth="2"
+                                strokeLinejoin="round" className={s.line} vectorEffect="non-scaling-stroke" />
+                    </g>
+                  )
+              )}
+            </g>
+          ))}
           {hi !== null && hoverPoint && (
             <g aria-hidden>
               <line x1={x(hi)} x2={x(hi)} y1="0" y2="100" stroke="currentColor"
@@ -250,13 +277,19 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
             </g>
           )}
         </svg>
+        {dropX !== null && drop && (
+          <span aria-hidden className="pointer-events-none absolute top-0 font-mono-num text-[10px] font-bold whitespace-nowrap text-down"
+                style={{ left: `${dropX}%`, transform: dropX > 60 ? "translateX(calc(-100% - 4px))" : "translateX(4px)" }}>
+            {dropLabel(drop.status)} {dropWhen(drop.since)}
+          </span>
+        )}
         {hi !== null && hoverPoint && (
           <ChartPopup
             xPct={x(hi)}
             title={fmtDateTime(hoverPoint.sampled_at)}
             rows={[
               { dot: "bg-fiber", label: "ONU Rx", value: validRx(hoverPoint.rx_power_dbm) ? `${comma(hoverPoint.rx_power_dbm, 1)} dBm` : "—" },
-              { dot: "bg-ink", label: "OLT Rx", value: validRx(hoverPoint.olt_rx_power_dbm) ? `${comma(hoverPoint.olt_rx_power_dbm, 1)} dBm` : "—" },
+              { dot: "bg-chart-up", label: "OLT Rx", value: validRx(hoverPoint.olt_rx_power_dbm) ? `${comma(hoverPoint.olt_rx_power_dbm, 1)} dBm` : "—" },
               ...(hoverPoint.status !== "online"
                 ? [{ dot: "bg-down", label: "Status", value: statusLabel(hoverPoint.status) }]
                 : []),
@@ -264,21 +297,15 @@ function RxChart({ points, drop }: { points: SignalPoint[]; drop?: DropInfo | nu
           />
         )}
         </div>
-        <p className="mt-1.5 px-1 font-mono-num text-[11px] text-faint">dBm</p>
-        <TimeAxis tStart={tStart} tEnd={tEnd} />
+        <DummyXAxis tStart={tStart} tEnd={tEnd} range={range} />
       </div>
     </div>
-    {/* Label garis ambang: kolom gutter Y hanya berisi angka tick, jadi labelnya
-        ditulis sebagai baris keterangan di bawah grafik (bukan di dalam SVG yang
-        non-uniform scale) — tetap text-faint 10px, tanpa tooltip/zoom/library baru. */}
-    <p className="px-1 font-mono-num text-[10px] text-faint">Garis putus: −25 {RX_BUCKETS.fair.label} · −27 {RX_BUCKETS.weak.label} · −28 {RX_BUCKETS.critical.label}</p>
+    <ChartLegend items={legendItems} />
+    <p className="mt-1 px-1 font-mono-num text-[10px] text-faint">Garis putus: −25 {RX_BUCKETS.fair.label} · −27 {RX_BUCKETS.weak.label} · −28 {RX_BUCKETS.critical.label}</p>
     {drop && (
       <p className="px-1 font-mono-num text-[10px] text-down">
-        {dropLabel(drop.status)} {dropWhen(drop.since)} · tanpa bacaan sejak itu
+        Tanpa bacaan sejak {dropWhen(drop.since)}
       </p>
-    )}
-    {lastRxPoint && lastRxValue !== null && (
-      <p className="px-1 font-mono-num text-[10px] text-faint">Terakhir: {comma(lastRxValue, 1)} dBm · {fmtDateTime(lastRxPoint.sampled_at)}</p>
     )}
     <StatusStrip points={points} />
     </>
@@ -364,25 +391,23 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
   );
 }
 
-/** Grafik `Traffic history`: dua polyline dari sampel bps yang BENAR-BENAR tersimpan di
- *  DB (sampler worker, ±5 menit sekali). Titik dengan `null` (laju tidak diketahui:
- *  sampel pertama, counter wrap, sampler berhenti) MEMUTUS garis — tidak pernah
- *  digambar sebagai nol.
- *
- *  ponytail: satu SVG polyline seperti RxChart/LiveChart, bukan library chart —
- *  pertanyaan operator ("kapan jenuh / kapan sepi") sudah terjawab garis.
- *  Popup hover per titik ditambah atas permintaan pemilik 2026-12-03. */
 /* Ambang celah mengikuti keranjang agregasi server per rentang (24 jam
- * mentah 5 menit, 7 hari 30 menit, 30 hari 2 jam): ambang tetap 15 menit
- * memutus garis rentang panjang di setiap titik. */
+ * mentah 5 menit, 2 hari 15 menit, 7 hari 30 menit, 30 hari 2 jam):
+ * ambang tetap 15 menit memutus garis rentang panjang di setiap titik. */
 const HISTORY_GAP_MS: Record<RangeKey, number> = {
   "24h": 15 * 60 * 1000,
+  "48h": 45 * 60 * 1000,
   "7d": 75 * 60 * 1000,
   "30d": 5 * 3600 * 1000,
 };
 
-function TrafficHistoryChart({ points, drop, range }: {
-  points: TrafficHistoryPoint[]; drop?: DropInfo | null; range: RangeKey;
+/** Grafik `Traffic history` gaya dummy: area terisi 12%, garis 2px, skala
+ *  puncak + bantalan 12%, legenda "saat ini/maks", penanda putus berlabel.
+ *  Titik null MEMUTUS garis — tidak pernah digambar sebagai nol.
+ *  Popup hover per titik ditambah atas permintaan pemilik 2026-12-03. */
+function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
+  points: TrafficHistoryPoint[]; drop?: DropInfo | null; range: RangeKey; big?: boolean;
+  exportRef?: ChartExportRef; serial: string;
 }) {
   const hover = useHoverIdx();
   const rated = points.filter((p) => p.in_bps !== null || p.out_bps !== null);
@@ -398,16 +423,18 @@ function TrafficHistoryChart({ points, drop, range }: {
   const peak = Math.max(...rated.flatMap((p) => [p.in_bps ?? 0, p.out_bps ?? 0])) / 1e6;
   if (peak === 0) {
     /* Semua sampel nol: garis rata di dasar sumbu terbaca seperti sumbu itu
-     * sendiri (keadaan yang sama ditangani teks di kartu Graph Data).
-     * Keadaan jujurnya teks setinggi area grafik. */
+     * sendiri. Keadaan jujurnya teks setinggi area grafik. */
     return (
       <p className="flex h-44 items-center justify-center px-2 text-center text-muted">
         Semua sampel 0 Mbps pada rentang ini.
       </p>
     );
   }
-  const top = niceTop(peak);
+  // Skala dummy: puncak + bantalan 12%, lima tick lurus dari nol.
+  const top = peak * 1.12;
+  const gbps = top >= 1000;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * top);
+  const tickLabel = (v: number) => comma(gbps ? v / 1000 : v, 1);
   // Sumbu waktu nyata, seperti RxChart: indeks seragam menyembunyikan celah sampler.
   const times = points.map((p) => Date.parse(p.sampled_at));
   const tStart = Math.min(...times.filter(Number.isFinite));
@@ -415,33 +442,61 @@ function TrafficHistoryChart({ points, drop, range }: {
   const x = (i: number) =>
     !Number.isFinite(times[i]) || tEnd === tStart ? 50 : ((times[i] - tStart) / (tEnd - tStart)) * 100;
   const y = (mbpsValue: number) => 100 - (mbpsValue / top) * 100;
-  /** Segmen terpisah per rentetan titik yang lajunya diketahui: jeda sampler = garis
-   *  putus. Segmen diputus juga bila selisih waktu antar titik melewati ambang
-   *  rentangnya (HISTORY_GAP_MS, 2,5x lebar keranjang server) — menyambung
-   *  melintasi celah itu akan mengarang trafik yang tidak pernah diukur.
-   *  Titik terisolasi digambar sebagai lingkaran, bukan dibuang. */
-  const segments = (pick: (p: TrafficHistoryPoint) => number | null) => {
-    const lines: string[] = [];
-    const dots: string[] = [];
-    let current: string[] = [];
-    const flush = () => {
-      if (current.length === 1) dots.push(current[0]);
-      else if (current.length > 1) lines.push(current.join(" "));
-      current = [];
-    };
+  /** Segmen per rentetan titik yang lajunya diketahui: jeda sampler = garis
+   *  putus. Segmen diputus juga bila selisih waktu melewati ambang rentangnya
+   *  (HISTORY_GAP_MS) — menyambung melintasi celah mengarang trafik. */
+  const segmentsOf = (pick: (p: TrafficHistoryPoint) => number | null): ChartSeg[] => {
+    const segs: ChartSeg[] = [];
+    let current: ChartSeg = [];
+    const flush = () => { if (current.length) segs.push(current); current = []; };
     points.forEach((p, i) => {
       const v = pick(p);
       const gap = i > 0 && Number.isFinite(times[i]) && Number.isFinite(times[i - 1])
         && times[i] - times[i - 1] > HISTORY_GAP_MS[range];
-      if (v === null) flush();
-      else if (gap) flush();
-      if (v !== null) current.push(`${x(i)},${y(v / 1e6)}`);
+      if (v === null || gap) flush();
+      if (v !== null) current.push({ x: x(i), y: y(v / 1e6) });
     });
     flush();
-    return { lines, dots };
+    return segs;
   };
-  // Sampel terakhir yang lajunya diketahui di minimal satu arah.
-  const lastTraffic = [...points].reverse().find((p) => p.in_bps !== null || p.out_bps !== null);
+  const SERIES = [
+    { key: "down", pick: (p: TrafficHistoryPoint) => p.in_bps, line: "text-fiber", dot: "fill-fiber", swatch: "bg-fiber", colorVar: "--fiber" },
+    { key: "up", pick: (p: TrafficHistoryPoint) => p.out_bps, line: "text-chart-up", dot: "fill-chart-up", swatch: "bg-chart-up", colorVar: "--chart-up" },
+  ] as const;
+  const lastOf = (pick: (p: TrafficHistoryPoint) => number | null) =>
+    [...points].reverse().find((p) => pick(p) !== null)?.[pick === SERIES[0].pick ? "in_bps" : "out_bps"] ?? null;
+  const maxOf = (pick: (p: TrafficHistoryPoint) => number | null) =>
+    Math.max(0, ...points.map((p) => pick(p) ?? 0)) / 1e6;
+  const legendItems = [
+    { swatch: "bg-fiber", colorVar: "--fiber", text: drop
+      ? `Unduh · saat ini 0 Mbps · maks ${comma(maxOf(SERIES[0].pick), 2)} sebelum putus`
+      : `Unduh · saat ini ${comma((lastOf(SERIES[0].pick) ?? 0) / 1e6, 2)} Mbps · maks ${comma(maxOf(SERIES[0].pick), 2)}` },
+    { swatch: "bg-chart-up", colorVar: "--chart-up", text: drop
+      ? `Unggah · saat ini 0 Mbps · maks ${comma(maxOf(SERIES[1].pick), 2)} sebelum putus`
+      : `Unggah · saat ini ${comma((lastOf(SERIES[1].pick) ?? 0) / 1e6, 2)} Mbps · maks ${comma(maxOf(SERIES[1].pick), 2)}` },
+  ];
+  const dropX = drop && drop.t > tStart && drop.t < tEnd ? ((drop.t - tStart) / (tEnd - tStart)) * 100 : null;
+  const chartH = big ? "h-64" : "h-36";
+  if (exportRef) {
+    exportRef.current = {
+      png: () => downloadChartPng(`riwayat-trafik-${serial}-${range}.png`, {
+        title: "Riwayat trafik",
+        unit: gbps ? "Gbps" : "Mbps",
+        yTicks: ticks.map((t) => ({ y: y(t), label: tickLabel(t) })),
+        xLabels: dummyXLabels(tStart, tEnd, range),
+        series: SERIES.map((s) => ({ colorVar: s.colorVar, segments: segmentsOf(s.pick) })),
+        marker: dropX !== null && drop ? { x: dropX, label: `${dropLabel(drop.status)} ${dropWhen(drop.since)}` } : null,
+        legend: legendItems.map((l) => ({ colorVar: l.colorVar, text: l.text })),
+      }),
+      csv: () => downloadCsv(`riwayat-trafik-${serial}-${range}.csv`,
+        "waktu,download_mbps,upload_mbps",
+        points.map((p) => [
+          p.sampled_at,
+          p.in_bps !== null ? (p.in_bps / 1e6).toFixed(3) : "",
+          p.out_bps !== null ? (p.out_bps / 1e6).toFixed(3) : "",
+        ].join(","))),
+    };
+  }
   const onHoverMove = (clientX: number) => {
     const el = hover.ref.current;
     if (!el) return;
@@ -454,9 +509,12 @@ function TrafficHistoryChart({ points, drop, range }: {
     <>
     <div className="my-2 flex gap-2.5">
       {/* Label sumbu Y di luar SVG: SVG-nya non-uniform scale, teks di dalamnya ikut melar.
-          Gutter w-10 supaya label 11px tidak terpotong di tepi. */}
-      <div className="flex h-36 w-10 shrink-0 flex-col justify-between py-1 text-right font-mono-num text-[11px] text-faint">
-        {axisTickLabels([...ticks].reverse()).map((label, i) => <span key={i}>{label}</span>)}
+          Satuan di atas tick seperti dummy. */}
+      <div className={`flex ${chartH} w-10 shrink-0 flex-col py-1 text-right font-mono-num text-[11px] text-faint`}>
+        <span className="mb-1 font-sans font-bold text-muted">{gbps ? "Gbps" : "Mbps"}</span>
+        <span className="flex flex-1 flex-col justify-between">
+          {[...ticks].reverse().map((t, i) => <span key={i}>{tickLabel(t)}</span>)}
+        </span>
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <div ref={hover.ref} className="relative touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-fiber/50 rounded-md"
@@ -471,32 +529,31 @@ function TrafficHistoryChart({ points, drop, range }: {
                else if (e.key === "ArrowLeft") { e.preventDefault(); hover.setIdx((cur) => stepIdx(times, cur, -1)); }
                else if (e.key === "Escape") hover.setIdx(null);
              }}>
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-36 w-full" role="img"
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={`${chartH} w-full`} role="img"
              aria-label={`Grafik riwayat trafik, ${nf.format(rated.length)} sampel, puncak ${comma(peak, 2)} Mbps`}>
           {ticks.map((t) => (
             <line key={t} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                   strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
           ))}
-          {drop && drop.t > tStart && drop.t < tEnd && (
-            <line x1={((drop.t - tStart) / (tEnd - tStart)) * 100} x2={((drop.t - tStart) / (tEnd - tStart)) * 100}
+          {dropX !== null && (
+            <line x1={dropX} x2={dropX}
                   y1="0" y2="100" stroke="currentColor" strokeWidth="0.5" strokeDasharray="3 2"
                   className="text-down" vectorEffect="non-scaling-stroke" />
           )}
-          {segments((p) => p.out_bps).lines.map((pts, i) => (
-            <polyline key={`up-${i}`} points={pts} fill="none" stroke="currentColor"
-                      strokeWidth="1.2" className="text-ink" vectorEffect="non-scaling-stroke" />
-          ))}
-          {segments((p) => p.out_bps).dots.map((pt, i) => (
-            <circle key={`up-dot-${i}`} cx={pt.split(",")[0]} cy={pt.split(",")[1]} r="1.2"
-                    className="fill-ink" vectorEffect="non-scaling-stroke" />
-          ))}
-          {segments((p) => p.in_bps).lines.map((pts, i) => (
-            <polyline key={`down-${i}`} points={pts} fill="none" stroke="currentColor"
-                      strokeWidth="1.2" className="text-fiber" vectorEffect="non-scaling-stroke" />
-          ))}
-          {segments((p) => p.in_bps).dots.map((pt, i) => (
-            <circle key={`down-dot-${i}`} cx={pt.split(",")[0]} cy={pt.split(",")[1]} r="1.2"
-                    className="fill-fiber" vectorEffect="non-scaling-stroke" />
+          {SERIES.map((s) => (
+            <g key={s.key}>
+              {segmentsOf(s.pick).map((seg, si) =>
+                seg.length === 1
+                  ? <circle key={si} cx={seg[0].x} cy={seg[0].y} r="1.2" className={s.dot} vectorEffect="non-scaling-stroke" />
+                  : (
+                    <g key={si}>
+                      <path d={areaPath(seg)} className={s.dot} opacity="0.12" />
+                      <polyline points={segPoints(seg)} fill="none" stroke="currentColor" strokeWidth="2"
+                                strokeLinejoin="round" className={s.line} vectorEffect="non-scaling-stroke" />
+                    </g>
+                  )
+              )}
+            </g>
           ))}
           {hover.idx !== null && hoverPoint && (
             <g aria-hidden>
@@ -508,31 +565,35 @@ function TrafficHistoryChart({ points, drop, range }: {
               )}
               {hoverPoint.out_bps !== null && (
                 <circle cx={x(hover.idx)} cy={y(hoverPoint.out_bps / 1e6)} r="1.8"
-                        className="fill-ink stroke-surface" strokeWidth="0.8" vectorEffect="non-scaling-stroke" />
+                        className="fill-chart-up stroke-surface" strokeWidth="0.8" vectorEffect="non-scaling-stroke" />
               )}
             </g>
           )}
         </svg>
+        {dropX !== null && drop && (
+          <span aria-hidden className="pointer-events-none absolute top-0 font-mono-num text-[10px] font-bold whitespace-nowrap text-down"
+                style={{ left: `${dropX}%`, transform: dropX > 60 ? "translateX(calc(-100% - 4px))" : "translateX(4px)" }}>
+            {dropLabel(drop.status)} {dropWhen(drop.since)}
+          </span>
+        )}
         {hover.idx !== null && hoverPoint && (
           <ChartPopup
             xPct={x(hover.idx)}
             title={fmtDateTime(hoverPoint.sampled_at)}
             rows={[
               { dot: "bg-fiber", label: "Download", value: hoverPoint.in_bps !== null ? mbpsId(hoverPoint.in_bps / 1e6) : "—" },
-              { dot: "bg-ink", label: "Upload", value: hoverPoint.out_bps !== null ? mbpsId(hoverPoint.out_bps / 1e6) : "—" },
+              { dot: "bg-chart-up", label: "Upload", value: hoverPoint.out_bps !== null ? mbpsId(hoverPoint.out_bps / 1e6) : "—" },
             ]}
           />
         )}
         </div>
-        <p className="mt-1.5 px-1 font-mono-num text-[11px] text-faint">Mbps</p>
-        <TimeAxis tStart={tStart} tEnd={tEnd} />
+        <DummyXAxis tStart={tStart} tEnd={tEnd} range={range} />
       </div>
     </div>
-    {lastTraffic && (
-      <p className="px-1 font-mono-num text-[10px] text-faint">
-        Terakhir: <span className="whitespace-nowrap">Download {lastTraffic.in_bps !== null ? mbpsId(lastTraffic.in_bps / 1e6) : "—"}</span> · <span className="whitespace-nowrap">Upload {lastTraffic.out_bps !== null ? mbpsId(lastTraffic.out_bps / 1e6) : "—"}</span> · <span className="whitespace-nowrap">{fmtDateTime(lastTraffic.sampled_at)}</span>
-      </p>
-    )}
+    <ChartLegend items={legendItems} />
+    <p className="mt-1 px-1 font-mono-num text-[10px] text-faint">
+      {nf.format(rated.length)} sampel dengan laju terbaca
+    </p>
     {drop && (
       <p className="px-1 font-mono-num text-[10px] text-down">
         {dropLabel(drop.status)} {dropWhen(drop.since)} · trafik kini 0 Mbps, garis putus sejak itu
@@ -542,56 +603,35 @@ function TrafficHistoryChart({ points, drop, range }: {
   );
 }
 
-/** Ringkasan histori trafik: puncak & rata-rata per arah dari sampel yang lajunya diketahui. */
-function trafficStats(points: TrafficHistoryPoint[]) {
-  const pick = (f: (p: TrafficHistoryPoint) => number | null) =>
-    points.map(f).filter((v): v is number => v !== null);
-  const down = pick((p) => p.in_bps);
-  const up = pick((p) => p.out_bps);
-  if (down.length === 0 && up.length === 0) return null;
-  const avg = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
-  return {
-    // Jumlah baris sampel yang punya laju di minimal satu arah (bukan max per arah,
-    // yang bukan jumlah baris bila satu arah lebih banyak terbaca).
-    count: points.filter((p) => p.in_bps !== null || p.out_bps !== null).length,
-    downMax: Math.max(0, ...down) / 1e6, downAvg: avg(down) / 1e6,
-    upMax: Math.max(0, ...up) / 1e6, upAvg: avg(up) / 1e6,
-  };
-}
-
-/** Kartu grafik acuan mock (`.graph-item`): kotak berangka 1px, judul tebal kiri + pemilih
- *  rentang kanan, latar permukaan seperti interior grafik. */
+/** Kartu grafik gaya dummy: judul kiri, pemilih rentang + tombol
+ *  Perbesar/PNG/CSV kanan. Klik grafik (mouse) membuka modal besar;
+ *  sentuh tetap untuk menggeser popup hover. */
 function ChartCard(
-  { title, toggle, children, legend, id }:
-  { title: string; toggle?: React.ReactNode; children: React.ReactNode; legend?: React.ReactNode; id?: string },
+  { title, toggle, children, id, exportRef, onOpen }:
+  {
+    title: string; toggle?: React.ReactNode; children: React.ReactNode; id?: string;
+    exportRef: ChartExportRef; onOpen: () => void;
+  },
 ) {
-  // De-nesting: kartu grafik tanpa border sendiri di dalam section berborder.
+  const touchRef = useRef(false);
   return (
     <div id={id} className="min-w-0 scroll-mt-14 rounded-xl border border-subtle bg-subtle p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-bold text-ink">{title}</h3>
-        {toggle}
+        <span className="flex flex-wrap items-center gap-1.5">
+          {toggle}
+          <Button size="sm" variant="secondary" className="min-h-10" onClick={onOpen}>
+            <ArrowsOut size={13} aria-hidden /> Perbesar
+          </Button>
+          <Button size="sm" variant="secondary" className="min-h-10" onClick={() => exportRef.current?.png()}>PNG</Button>
+          <Button size="sm" variant="secondary" className="min-h-10" onClick={() => exportRef.current?.csv()}>CSV</Button>
+        </span>
       </div>
-      {children}
-      {legend && <div className="mt-3 grid gap-1.5 border-t pt-2.5 text-xs">{legend}</div>}
-    </div>
-  );
-}
-
-function LegendRow({ color, label, value }: { color: string; label: string; value: string }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
-      <span className="flex items-center gap-2 text-muted">
-        <span aria-hidden className={`inline-block size-2 shrink-0 rounded-full ${color}`} />
-        {label}
-      </span>
-      {/* Nilai berpasangan ("maks X · rata-rata Y") dibungkus per pasangan
-          supaya di mobile turun baris utuh, tidak terputus di tengah angka. */}
-      <span className="font-mono-num font-medium text-ink">
-        {value.split(" · ").map((seg, i) => (
-          <span key={i}>{i > 0 && " · "}<span className="whitespace-nowrap">{seg}</span></span>
-        ))}
-      </span>
+      <div title="Klik untuk memperbesar"
+           onPointerDown={(e) => { touchRef.current = e.pointerType === "touch"; }}
+           onClick={() => { if (!touchRef.current) onOpen(); }}>
+        {children}
+      </div>
     </div>
   );
 }
@@ -644,80 +684,78 @@ function trailingDrop(points: SignalPoint[]): DropInfo | null {
  *  perubahan tipe bersama di `lib/api.ts`. */
 
 export function OnuOpticalCard(
-  { range, srange, onRange, onSrange, signal, trafficHistory }:
+  { range, srange, onRange, onSrange, signal, trafficHistory, serial }:
   {
     range: RangeKey; srange: RangeKey;
     onRange: (v: RangeKey) => void; onSrange: (v: RangeKey) => void;
     signal: UseQueryResult<SignalPoint[]>;
     trafficHistory: UseQueryResult<TrafficHistoryPoint[]>;
+    serial: string;
   },
 ) {
   const drop = trailingDrop(signal.data ?? []);
-  const stats = rxStats(signal.data ?? [], "rx_power_dbm");
-  const oltStats = rxStats(signal.data ?? [], "olt_rx_power_dbm");
-  const tStats = trafficStats(trafficHistory.data ?? []);
+  const [modal, setModal] = useState<"traffic" | "signal" | null>(null);
+  const trafficExport = useRef<ChartExport | null>(null);
+  const signalExport = useRef<ChartExport | null>(null);
+  const trafficChart = (big: boolean) => (
+    trafficHistory.isPending ? (
+      <ChartSkeleton />
+    ) : trafficHistory.isError ? (
+      <ErrorState message="Riwayat trafik gagal dimuat." onRetry={() => trafficHistory.refetch()} />
+    ) : (
+      <TrafficHistoryChart points={trafficHistory.data ?? []} drop={drop} range={range}
+        big={big} exportRef={trafficExport} serial={serial} />
+    )
+  );
+  const signalChart = (big: boolean) => (
+    signal.isPending ? (
+      <ChartSkeleton />
+    ) : signal.isError ? (
+      <ErrorState message="Riwayat sinyal gagal dimuat." onRetry={() => signal.refetch()} />
+    ) : (
+      <RxChart points={signal.data ?? []} drop={drop} range={srange}
+        big={big} exportRef={signalExport} serial={serial} />
+    )
+  );
+  const modalToolbar = (kind: "traffic" | "signal") => (
+    <div className="mb-3 flex flex-wrap items-center gap-1.5">
+      {kind === "traffic"
+        ? <RangeToggle value={range} onChange={onRange} aria="Rentang riwayat trafik" />
+        : <RangeToggle value={srange} onChange={onSrange} aria="Rentang riwayat sinyal" />}
+      <Button size="sm" variant="secondary" className="min-h-10"
+        onClick={() => (kind === "traffic" ? trafficHistory.refetch() : signal.refetch())}>
+        Cek grafik
+      </Button>
+      <span className="ml-auto flex gap-1.5">
+        <Button size="sm" variant="secondary" className="min-h-10"
+          onClick={() => (kind === "traffic" ? trafficExport.current?.png() : signalExport.current?.png())}>PNG</Button>
+        <Button size="sm" variant="secondary" className="min-h-10"
+          onClick={() => (kind === "traffic" ? trafficExport.current?.csv() : signalExport.current?.csv())}>CSV</Button>
+      </span>
+    </div>
+  );
   return (
       <section id="trafik" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 sm:p-6">
         <SectionHeader icon={<TitleIcon title="Trafik & Riwayat Sinyal" />} title="Trafik & Riwayat Sinyal"
           className="mb-3 border-b border-line pb-2.5" />
         <div className="stagger grid gap-5 lg:grid-cols-2">
-          <ChartCard title={`Trafik ${RANGE_TITLE[range]}`}
+          <ChartCard title="Riwayat trafik"
             toggle={<RangeToggle value={range} onChange={onRange} aria="Rentang riwayat trafik" />}
-            legend={
-              <>
-                {/* Semua sampel 0: baris maks dan rata-rata 0,00 hanya
-                    mengulang teks jujur di badan grafik, jadi disembunyikan
-                    dan legenda cukup menyebut jumlah sampelnya. */}
-                {!(tStats && tStats.downMax === 0 && tStats.upMax === 0) && (
-                  <>
-                    <LegendRow color="bg-fiber" label={`Download (${RANGE_TITLE[range].replace(" terakhir", "")})`}
-                      value={tStats ? `maks ${mbpsId(tStats.downMax)} · rata-rata ${mbpsId(tStats.downAvg)}` : "—"} />
-                    <LegendRow color="bg-ink" label={`Upload (${RANGE_TITLE[range].replace(" terakhir", "")})`}
-                      value={tStats ? `maks ${mbpsId(tStats.upMax)} · rata-rata ${mbpsId(tStats.upAvg)}` : "—"} />
-                  </>
-                )}
-                <LegendRow color="bg-line-strong" label="Sampel dengan laju terbaca"
-                  value={tStats ? nf.format(tStats.count) : "0"} />
-                {drop && (
-                  <LegendRow color="bg-down" label={`Trafik kini (${dropLabel(drop.status)} ${dropWhen(drop.since)})`}
-                    value="0 Mbps" />
-                )}
-              </>
-            }>
-            {/* Sampel counter dikumpulkan sampler worker (job `sample_onu_traffic`, 5 menit
-                sekali, 2 bulkwalk per OLT) dan disimpan di `onu_traffic_history`. Halaman
-                ini hanya menggambar sampel yang ADA — pesan kosong hanya muncul kalau
-                sampelnya memang belum terkumpul. */}
-            {trafficHistory.isPending ? (
-              <ChartSkeleton />
-            ) : trafficHistory.isError ? (
-              <ErrorState message="Riwayat trafik gagal dimuat." onRetry={() => trafficHistory.refetch()} />
-            ) : (
-              <TrafficHistoryChart points={trafficHistory.data ?? []} drop={drop} range={range} />
-            )}
+            exportRef={trafficExport} onOpen={() => setModal("traffic")}>
+            {trafficChart(false)}
           </ChartCard>
-          <ChartCard title={`Sinyal ${RANGE_TITLE[srange]}`} id="sinyal"
+          <ChartCard title="Riwayat sinyal dan status" id="sinyal"
             toggle={<RangeToggle value={srange} onChange={onSrange} aria="Rentang riwayat sinyal" />}
-            legend={
-              <>
-                <LegendRow color="bg-fiber" label="ONU Rx 1490nm"
-                  value={stats
-                    ? `min ${comma(stats.min, 1)} · rata-rata ${comma(stats.avg, 1)} · maks ${comma(stats.max, 1)}`
-                    : "—"} />
-                <LegendRow color="bg-ink" label="OLT Rx 1310nm"
-                  value={oltStats
-                    ? `min ${comma(oltStats.min, 1)} · rata-rata ${comma(oltStats.avg, 1)} · maks ${comma(oltStats.max, 1)}`
-                    : "—"} />
-              </>
-            }>
-            {signal.isPending ? (
-              <ChartSkeleton />
-            ) : signal.isError ? (
-              <ErrorState message="Riwayat sinyal gagal dimuat." onRetry={() => signal.refetch()} />
-            ) : (
-              <RxChart points={signal.data ?? []} drop={drop} />
-            )}
+            exportRef={signalExport} onOpen={() => setModal("signal")}>
+            {signalChart(false)}
           </ChartCard>
         </div>
+        {modal && (
+          <ModalShell title={modal === "traffic" ? "Riwayat trafik" : "Riwayat sinyal dan status"}
+            wide onClose={() => setModal(null)} closeLabel="Tutup">
+            {modalToolbar(modal)}
+            {modal === "traffic" ? trafficChart(true) : signalChart(true)}
+          </ModalShell>
+        )}
       </section>  );
 }

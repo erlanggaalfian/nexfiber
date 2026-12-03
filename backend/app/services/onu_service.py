@@ -65,14 +65,15 @@ from app.services import job_service, master_data_service
 from app.services.onu_device_metadata import classify_service_vlans, parse_device_description
 
 RX_DEFAULTS = {"warn": -25.0, "crit": -27.0}  # PRD 3.4; overridable via settings.rx_threshold
-SIGNAL_RANGES = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
+SIGNAL_RANGES = {"24h": timedelta(hours=24), "48h": timedelta(hours=48), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 # Lebar bucket histori sinyal per rentang, sama seperti histori trafik
 # (onu_traffic_history_service.HISTORY_BUCKETS): 24h mentah, 7d per 30
 # menit, 30d per 2 jam. Baris sinyal ditulis per transisi status,
 # sehingga ONU yang flap tiap menit menghasilkan puluhan ribu titik
 # mentah pada rentang 30d; bucket membatasinya ke <= ~360 titik.
 SIGNAL_BUCKETS: dict[str, timedelta | None] = {
-    "24h": None, "7d": timedelta(minutes=30), "30d": timedelta(hours=2),
+    "24h": None, "48h": timedelta(minutes=15),
+    "7d": timedelta(minutes=30), "30d": timedelta(hours=2),
 }
 _SIGNAL_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # Peringkat keburukan status untuk agregasi bucket: status terburuk

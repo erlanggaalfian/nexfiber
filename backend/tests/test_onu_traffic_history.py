@@ -74,8 +74,21 @@ def test_keranjang_histori_per_rentang():
     from app.services.onu_traffic_history_service import HISTORY_BUCKETS
 
     assert HISTORY_BUCKETS["24h"] is None
+    assert HISTORY_BUCKETS["48h"] == timedelta(minutes=15)
     assert HISTORY_BUCKETS["7d"] == timedelta(minutes=30)
     assert HISTORY_BUCKETS["30d"] == timedelta(hours=2)
+
+
+def test_rentang_48_jam_tersedia_di_trafik_dan_sinyal():
+    """Rentang 2 hari dummy (2026-12-03): kedua endpoint histori menerimanya."""
+    from datetime import timedelta
+
+    from app.services.onu_service import SIGNAL_BUCKETS, SIGNAL_RANGES
+    from app.services.onu_traffic_history_service import RANGES
+
+    assert RANGES["48h"] == timedelta(hours=48)
+    assert SIGNAL_RANGES["48h"] == timedelta(hours=48)
+    assert SIGNAL_BUCKETS["48h"] == timedelta(minutes=15)
     # Titik maksimum per rentang tetap ratusan, bukan ribuan.
     assert 7 * 24 * 60 / 30 <= 336
     assert 30 * 24 / 2 <= 360

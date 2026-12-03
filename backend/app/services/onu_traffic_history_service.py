@@ -45,7 +45,8 @@ SAMPLE_INTERVAL_MINUTES = 5
 # Retensi TIDAK lagi di sini: diatur per jenis data di Settings -> Graph Data
 # (`graph_data_service`, job harian `purge_graph_data`), bukan konstanta sampler.
 RANGES: dict[str, timedelta] = {
-    "24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30),
+    "24h": timedelta(hours=24), "48h": timedelta(hours=48),
+    "7d": timedelta(days=7), "30d": timedelta(days=30),
 }
 # Lebar keranjang agregasi per rentang: sampel mentah 5 menit membuat
 # rentang 30 hari berisi 8.640 titik per ONU — 12 grafik kecil Graph Data
@@ -54,7 +55,8 @@ RANGES: dict[str, timedelta] = {
 # per keranjang menjaga bentuk grafik tetap jujur pada resolusi yang
 # benar-benar bisa dibaca mata; 24 jam tetap mentah.
 HISTORY_BUCKETS: dict[str, timedelta | None] = {
-    "24h": None, "7d": timedelta(minutes=30), "30d": timedelta(hours=2),
+    "24h": None, "48h": timedelta(minutes=15),
+    "7d": timedelta(minutes=30), "30d": timedelta(hours=2),
 }
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # Delta waktu di atas ini (worker mati lama) tetap dihitung? Tidak: rata-rata lintas jam
@@ -199,7 +201,7 @@ async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
             "samples_with_rate": with_rate, "samples_partial_table": len(partial)}
 
 
-async def history(db: AsyncSession, serial: str, range_: Literal["24h", "7d", "30d"],
+async def history(db: AsyncSession, serial: str, range_: Literal["24h", "48h", "7d", "30d"],
                   user: User) -> list:
     """Titik grafik untuk satu ONU. Scope OLT ditegakkan lewat repo yang sama dengan
     endpoint ONU lain: ONU milik Admin lain -> 404.

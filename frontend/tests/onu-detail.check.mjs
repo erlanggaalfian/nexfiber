@@ -148,8 +148,8 @@ check("running-config hanya dirender untuk manager (RBAC backend tetap penentu)"
   assert.ok(page.slice(i - 400, i).includes("isManager"), "tombol running-config tanpa isManager");
 });
 
-check("LIVE: interval polling 2 s, auto-off 10 menit, jeda saat tab tersembunyi, mati saat unmount", () => {
-  assert.ok(page.includes("const LIVE_POLL_MS = 2_000"), "interval polling 2 s");
+check("LIVE: interval polling 1 s, auto-off 10 menit, jeda saat tab tersembunyi, mati saat unmount", () => {
+  assert.ok(page.includes("const LIVE_POLL_MS = 1_000"), "interval polling 1 s");
   assert.ok(page.includes("setInterval(() => void tick(), LIVE_POLL_MS)"), "polling memakai LIVE_POLL_MS");
   assert.ok(!page.includes('"429"'), "tidak ada lagi cabang khusus 429 (backend mengoalesensi)");
   assert.ok(page.includes("LIVE_MAX_MS = 10 * 60_000"), "auto-off 10 menit");
@@ -158,8 +158,10 @@ check("LIVE: interval polling 2 s, auto-off 10 menit, jeda saat tab tersembunyi,
   assert.ok(page.includes("useEffect(() => () => setLive(false), [])"), "LIVE mati saat unmount");
 });
 
-check("tidak ada angka trafik karangan: grafik butuh dua sampel nyata", () => {
-  assert.ok(page.includes("points.length < 2"), "penjaga dua sampel");
+check("tidak ada angka trafik karangan: titik LIVE pertama laju terukur backend", () => {
+  // Backend membaca counter dua kali pada panggilan dingin, jadi satu titik
+  // pun laju terukur; grafik hanya kosong sebelum titik pertama tiba.
+  assert.ok(page.includes("points.length < 1"), "penjaga titik pertama");
   assert.ok(!/inMbps:\s*\d/.test(page), "nilai Mbps hardcode");
 });
 
@@ -178,7 +180,7 @@ check("VLAN terpasang = daftar; VLAN management disembunyikan tanpa nomor hardco
   assert.ok(page.includes("v.is_management === true"), "penanda management dari data");
   // Tidak boleh ada nomor VLAN yang jadi aturan penyaringan (mis. 100).
   assert.ok(!/vlan_id\s*[!=]==?\s*\d/.test(page), "nomor VLAN di-hardcode sebagai aturan");
-  assert.ok(!/=== 100|!== 100/.test(page), "VLAN 100 di-hardcode");
+  assert.ok(!/vlan\w*\s*(===|!==)\s*100|100\s*(===|!==)\s*\w*vlan/i.test(page), "VLAN 100 di-hardcode");
   // Tampilan tidak boleh bergantung pada satu vlan_number saja di luar fallback
   // dan baris VLAN primer (yang memang menampilkan nomor VLAN primer itu sendiri).
   assert.equal((page.match(/d\.vlan_number/g) ?? []).length, 2, "masih bergantung vlan_number");
@@ -433,19 +435,18 @@ check("panel LIVE hanya dirender saat LIVE aktif, Pps/ukuran rata-rata '—' tan
 });
 
 check("kartu Traffic history menggambar sampel tersimpan, bukan angka karangan", () => {
-  const i = page.indexOf("<ChartCard title={`Trafik ${RANGE_TITLE[range]}`}");
+  const i = page.indexOf('<ChartCard title="Riwayat trafik"');
   assert.notEqual(i, -1, "kartu histori trafik hilang");
-  const card = page.slice(i, i + 2200);
-  assert.ok(card.includes("<TrafficHistoryChart points={trafficHistory.data ?? []}"),
+  assert.ok(page.includes("points={trafficHistory.data ?? []}"),
             "grafik tidak dipasang ke data endpoint histori");
   // Pesan lama ("backend belum menyimpan") tidak boleh kembali: backend sudah menyimpan.
   assert.ok(!page.includes("backend belum menyimpan sampel counter"), "klaim lama kembali");
   // Data diambil dari endpoint histori, bukan dihitung ulang di halaman.
   assert.ok(page.includes("/traffic/history?range=${range}"), "endpoint histori tidak dipanggil");
   const chart = page.slice(page.indexOf("function TrafficHistoryChart"),
-                           page.indexOf("function trafficStats"));
+                           page.indexOf("function ChartCard"));
   // Sampel tanpa laju memutus garis; tidak pernah diganti 0.
-  assert.ok(chart.includes("if (v === null)") && chart.includes("current = []"),
+  assert.ok(chart.includes("if (v === null || gap) flush()"),
             "titik null tidak memutus garis");
   assert.ok(chart.includes("Belum ada sampel trafik") && chart.includes("Tunggu sinkron berikutnya"),
             "pesan kosong harus menyebut sebab dan satu aksi");
@@ -562,7 +563,7 @@ check("kartu Signal & Status history tidak menyerah pada satu sampel", () => {
             "ambang 2 titik kembali: satu bacaan Rx akan dianggap 'belum cukup data'");
   assert.ok(chart.includes("all.length === 0"),
             "pesan kosong harus hanya untuk 0 bacaan Rx (dihitung dari semua garis)");
-  assert.ok(chart.includes("s.values.length === 1") && chart.includes("<circle"),
+  assert.ok(chart.includes("seg.length === 1") && chart.includes("<circle"),
             "satu titik harus digambar sebagai lingkaran (polyline 1 titik tidak terlihat)");
   assert.ok(chart.includes("SIGNAL_GAP_MS") && chart.includes("prevValidT"),
             "garis Rx harus putus di celah waktu tanpa pengukuran, bukan menyambung melintasinya");
@@ -572,8 +573,8 @@ check("kartu Signal & Status history tidak menyerah pada satu sampel", () => {
             "domain Rx harus tetap memuat ambang -25 dan -27");
   assert.ok(!chart.includes("Math.min(...all, -30)") && !chart.includes("Math.max(...all, -8)"),
             "domain Rx lebar lama kembali");
-  assert.ok(page.includes("<ChartCard title={`Sinyal ${RANGE_TITLE[srange]}`}"),
-            "judul kartu sinyal harus mengikuti rentang terpilih");
+  assert.ok(page.includes('<ChartCard title="Riwayat sinyal dan status"'),
+            "judul kartu sinyal gaya dummy hilang");
   assert.ok((page.match(/<StatusStrip points=\{points\} \/>/g) ?? []).length >= 2,
             "pita Status history tidak dirender di kedua cabang RxChart");
   const strip = page.slice(page.indexOf("function StatusStrip"));
@@ -594,8 +595,6 @@ check("sumbu sinyal Detail ONU bertick dBm bulat, bukan pecahan", () => {
   const chart = page.slice(page.indexOf("function RxChart"), page.indexOf("function StatusStrip"));
   assert.ok(chart.includes("signalDomain(rawMin, rawMax)"), "RxChart tidak memakai signalDomain");
   assert.ok(chart.includes("axisTickLabels(ticks)"), "label tick RxChart tidak dari axisTickLabels");
-  const live = page.slice(page.indexOf("function RxLiveChart"), page.indexOf("function RxLiveChart") + 3000);
-  assert.ok(live.includes("signalDomain(dataMin - 1, dataMax + 1)"), "RxLiveChart tidak memakai signalDomain");
 });
 
 check("histori dan log Detail ONU tidak mengulang 404/403", () => {
