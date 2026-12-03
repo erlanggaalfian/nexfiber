@@ -36,16 +36,20 @@ def upgrade() -> None:
     # Nilai enum job baru untuk job pindah PON (D7).
     op.execute("COMMIT")
     op.execute("ALTER TYPE job_type ADD VALUE IF NOT EXISTS 'move_onu'")
+    # Idempoten: percobaan deploy pertama sempat menerapkan sebagian
+    # DDL sebelum gagal (COMMIT enum mengakhiri transaksi), jadi semua
+    # langkah memakai IF EXISTS / IF NOT EXISTS.
     for table, old_key, olt_idx, global_idx in _MASTERS:
-        op.drop_constraint(old_key, table, type_="unique")
         op.execute(
-            f"CREATE UNIQUE INDEX {olt_idx} ON {table} "
+            f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {old_key}")
+        op.execute(
+            f"CREATE UNIQUE INDEX IF NOT EXISTS {olt_idx} ON {table} "
             f"(olt_id, lower(name)) WHERE olt_id IS NOT NULL")
         op.execute(
-            f"CREATE UNIQUE INDEX {global_idx} ON {table} "
+            f"CREATE UNIQUE INDEX IF NOT EXISTS {global_idx} ON {table} "
             f"(lower(name)) WHERE olt_id IS NULL")
     for name, table, column in _TRGM:
-        op.drop_index(name, table_name=table)
+        op.execute(f"DROP INDEX IF EXISTS {name}")
         op.create_index(name, table, [column], postgresql_using="gin",
                         postgresql_ops={column: "gin_trgm_ops"},
                         postgresql_where="deleted_at IS NULL")
