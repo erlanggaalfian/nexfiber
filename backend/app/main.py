@@ -308,10 +308,14 @@ async def system_status(
     last = hb.updated_at if hb else None
     scope = scope_olt_ids(user)
     queued = scoped(select(func.count(Job.id)).where(Job.status == "pending"), Job.olt_id, scope)
+    # Macet = sudah boleh diklaim (run_after lewat) tetapi tidak diklaim
+    # lebih dari JOB_STALLED_AFTER. Job dalam masa backoff atau penundaan
+    # (run_after di masa depan) menunggu dengan sengaja; menghitungnya
+    # dari created_at menyalakan "Sistem tertunda" palsu setiap ada retry.
     stalled = scoped(
         select(func.count(Job.id)).where(
             Job.status == "pending",
-            Job.created_at < datetime.now(UTC) - JOB_STALLED_AFTER,
+            Job.run_after <= datetime.now(UTC) - JOB_STALLED_AFTER,
         ), Job.olt_id, scope)
     return {
         "worker_alive": last is not None and datetime.now(UTC) - last < WORKER_ALIVE,

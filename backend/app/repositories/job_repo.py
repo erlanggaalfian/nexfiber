@@ -59,6 +59,11 @@ async def claim_next(db: AsyncSession, worker_name: str) -> Job | None:
     """
     # Lapis tambahan K2: job milik OLT nonaktif/terhapus tidak pernah
     # diklaim (recheck run_job tetap membatalkannya bila lolos).
+    # of=Job wajib: PostgreSQL menolak FOR UPDATE polos pada sisi nullable
+    # outer join ("FOR UPDATE cannot be applied to the nullable side of
+    # an outer join") — tanpa of=Job setiap klaim gagal dan worker berhenti
+    # mengklaim job sama sekali (insiden produksi 2026-12-04 05:07 WIB,
+    # terdeteksi jalan 05:20 dari 6 job pending tanpa job berjalan).
     stmt = (
         select(Job)
         .outerjoin(Olt, Job.olt_id == Olt.id)
@@ -67,7 +72,7 @@ async def claim_next(db: AsyncSession, worker_name: str) -> Job | None:
                    (Olt.deleted_at.is_(None)) & (Olt.is_active.is_(True))))
         .order_by(Job.priority, Job.id)
         .limit(1)
-        .with_for_update(skip_locked=True)
+        .with_for_update(skip_locked=True, of=Job)
     )
     job = (await db.execute(stmt)).scalar_one_or_none()
     if job is None:
