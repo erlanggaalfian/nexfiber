@@ -20,6 +20,7 @@ from app.drivers.transport.ssh import SshTransport
 from app.drivers.types import DriverResult, debug_log
 from app.drivers.zte_c320 import (
     OID_IF_DESCR,
+    OID_IF_NAME,
     OID_ONU_PHASE_STATE,
     OID_ONU_RX_POWER,
     ZteC320Driver,
@@ -114,20 +115,29 @@ async def test_fetch_optical_skips_malformed_rows(monkeypatch):
     assert [(s.slot, s.port, s.onu_id) for s in samples] == [(6, 1, 1)]
 
 
-async def test_list_pon_ports_skips_broken_ifdescr(monkeypatch):
+async def test_list_pon_ports_skips_broken_ifname(monkeypatch):
+    """ifName adalah sumber utama daftar PON (di C320 produksi ifDescr port
+    GPON berisi deskripsi operator, bukan nama antarmuka — terverifikasi WNG
+    2026-12-02, sama seperti fetch_pon_oper_states). Baris ifName yang rusak
+    atau berposisi mustahil dilewati, dan ifDescr tidak dikonsultasikan
+    selama ifName menghasilkan port."""
     driver = _driver()
+    calls = []
 
     async def fake_bulkwalk(base_oid):
-        assert base_oid == OID_IF_DESCR
-        return [
-            (f"{OID_IF_DESCR}.268501248", "gpon-olt_1/1/1"),
-            (f"{OID_IF_DESCR}.268501249", "gpon-olt_rusak"),     # bentuk rusak
-            (f"{OID_IF_DESCR}.268501250", "gpon-olt_1/999/1"),   # slot tak masuk akal
-        ]
+        calls.append(base_oid)
+        if base_oid == OID_IF_NAME:
+            return [
+                (f"{OID_IF_NAME}.268501248", "gpon_1/1/1"),
+                (f"{OID_IF_NAME}.268501249", "gpon_rusak"),      # bentuk rusak
+                (f"{OID_IF_NAME}.268501250", "gpon_1/999/1"),    # slot tak masuk akal
+            ]
+        return [(f"{OID_IF_DESCR}.268501251", "gpon-olt_1/1/2")]
 
     monkeypatch.setattr(driver._snmp, "bulkwalk", fake_bulkwalk)
     ports = await driver.list_pon_ports()
     assert [(p.slot, p.port, p.ifindex) for p in ports] == [(1, 1, 268501248)]
+    assert calls == [OID_IF_NAME]
 
 
 async def test_fetch_onu_metadata_skips_malformed_rows(monkeypatch):

@@ -9,8 +9,10 @@ Urutan tahap dipakai apa adanya dari job yang SUDAH ADA — tidak ada job_type b
 
 Tahap berikutnya hanya diantre kalau tahap sebelumnya `success`; satu tahap `failed`
 menghentikan rantai dan alasannya tersimpan supaya frontend bisa menampilkannya.
-Retry/backoff tetap milik job queue (`job_repo.mark_failed` + `max_attempts`), jadi
-rantai tidak pernah mengulang sendiri tanpa batas.
+Retry/backoff milik job queue (`job_repo.mark_failed` + `max_attempts`), ditambah
+satu kali antre ulang per tahap oleh rantai bila job tahapnya berakhir `failed`
+(job sinkron berkala tidak retry di antrean, jadi tanpa antre ulang itu satu
+kegagalan sesaat membunuh rantai) — rantai tidak pernah mengulang tanpa batas.
 
 Progres disimpan di satu baris `settings` per OLT (`olt_sync:<id>`, JSONB) — tabel itu
 sudah ada, jadi fitur ini TIDAK butuh migrasi.
@@ -204,6 +206,24 @@ async def _advance_one(db: AsyncSession, olt_id: int, record: dict) -> bool:
         if job.status in ACTIVE_STATES:
             return False
         if job.status != "success":
+            # Satu kali antre ulang tahap yang job-nya failed: job sinkron
+            # berkala tidak retry di antrean (tick berikutnya retry-nya)
+            # dan job yang diadopsi rantai bisa jadi job scheduler yang
+            # gagal sesaat (OLT blip) — tanpa antre ulang ini, satu
+            # kegagalan sesaat membunuh seluruh rantai padahal percobaan
+            # segar sesudahnya lazim berhasil. Batasnya satu kali per
+            # tahap (flag retried di record) supaya rantai tetap berakhir
+            # failed pada kegagalan sungguhan, bukan berputar tanpa batas;
+            # timeout rantai 2 jam tetap jaring terakhirnya. Job cancelled
+            # (operator/OLT nonaktif) tidak diantre ulang.
+            if job.status == "failed" and not stage.get("retried"):
+                stage["retried"] = True
+                stage["job_id"] = None
+                stage["status"] = "pending"
+                stage["error"] = None
+                stage["started_at"] = None
+                stage["finished_at"] = None
+                return True
             stage["status"] = "failed"
             stage["error"] = (job.error_message or job.status)[:300]
             stage["finished_at"] = (job.finished_at or datetime.now(UTC)).isoformat()

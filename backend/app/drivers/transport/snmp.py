@@ -107,6 +107,14 @@ class SnmpTransport:
                     if not row:
                         continue
                     oid, value = row[0]
+                    if type(value).__name__ in (
+                            "EndOfMibView", "NoSuchObject", "NoSuchInstance"):
+                        # Agen menandai akhir tabel dengan varbind exception
+                        # ber-OID sama seperti baris terakhir: tanpa saringan
+                        # ini baris exception ikut terkumpul sebagai data
+                        # dan putaran berikutnya gagal "tidak maju".
+                        done = True
+                        break
                     if not _in_subtree(str(oid), base_oid):
                         done = True
                         break

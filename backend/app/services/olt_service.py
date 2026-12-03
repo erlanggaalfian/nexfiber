@@ -896,6 +896,7 @@ OLT_SETTINGS_DEFAULTS = {
 
 ADVANCED_DEFAULTS = {
     "polling_status_seconds": 60,
+    "polling_metadata_seconds": 60,
     "polling_optical_seconds": 900,
     "polling_unconfigured_seconds": 60,
     "traffic_sample_minutes": 5,
@@ -1024,7 +1025,8 @@ async def update_advanced_settings(db: AsyncSession, body: AdvancedSettingsUpdat
 
     current = await get_advanced_settings(db)
     data = body.model_dump(exclude_unset=True)
-    interval_keys = {"polling_status_seconds", "polling_optical_seconds",
+    interval_keys = {"polling_status_seconds", "polling_metadata_seconds",
+                     "polling_optical_seconds",
                      "polling_unconfigured_seconds", "traffic_sample_minutes",
                      "auto_save_config_minutes"}
     restart = any(k in data and data[k] != current.get(k) for k in interval_keys)

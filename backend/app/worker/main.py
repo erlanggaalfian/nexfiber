@@ -177,7 +177,10 @@ async def _listen_job_notifications(wake: asyncio.Event, stop: asyncio.Event) ->
 
 # Job CLI yang MENGUBAH konfigurasi perangkat. Hanya job ini yang diserialkan
 # per OLT (kunci advisory lintas proses): dua sesi config bersamaan bisa
-# menyisipkan perintah yang saling bertabrakan. Job CLI baca-saja (sinkron
+# menyisipkan perintah yang saling bertabrakan. sync_speed_profiles TIDAK
+# masuk daftar ini: handlernya hanya membaca profile perangkat (dua perintah
+# show) dan menulis baris DB, jadi ia job baca paralel seperti sinkron lain.
+# Job CLI baca-saja (sinkron
 # inventaris/unconfigured, diagnostik, backup baca, test_connection) berjalan
 # PARALEL tanpa batas sesi per OLT — keputusan pemilik 2026-12-02: "berjalan
 # paralel, lalu kalau OLT menolak baru di tunda dulu sampai ada yang selesai"
@@ -192,8 +195,21 @@ WRITE_CLI_JOBS = frozenset({
     "authorize_onu", "delete_onu", "reboot_onu", "set_state",
     "apply_speed_profile", "resync_onu", "set_onu_vlan", "replace_onu",
     "restore_factory", "create_vlan", "delete_vlan", "push_speed_profile",
-    "sync_speed_profiles", "set_vlan_ports", "set_port_config",
+    "set_vlan_ports", "set_port_config",
     "save_olt_config", "tr069_push",
+})
+
+# Job sinkron berkala yang tick scheduler-nya adalah retry-nya: kegagalan
+# job ini tidak di-retry antrean (tick berikutnya mengantrekan job segar).
+# Daftar eksplisit, BUKAN awalan "sync_": sync_speed_profiles tidak punya
+# tick scheduler (manual "Baca dari OLT" + tahap rantai onboarding), jadi
+# kegagalan sesaatnya harus retry dengan backoff seperti job lain, bukan
+# ditutup permanen pada percobaan pertama. sync_onu_optical masuk daftar
+# karena siklus status 60 detik mengantrekannya ulang bila masih perlu
+# dan siklus metrik 15 menit menutup optik yang sama.
+PERIODIC_SYNC_JOBS = frozenset({
+    "sync_onu_status", "sync_onu_metadata", "sync_onu_optical",
+    "sync_olt_metrics", "sync_unconfigured",
 })
 
 _cli_sessions: dict[int, int] = {}
@@ -401,7 +417,47 @@ async def run_job(job_id: int, olt_id: int | None,
                     return
             log.warning("job %s (%s) failed: %s", job_id,
                         job.job_type if job is not None else "?", exc)
-            await _fail(db, job_id, exc, claim_token)
+            try:
+                await _fail(db, job_id, exc, claim_token)
+            except Exception:
+                # Pencatatan kegagalan sendiri gagal (mis. DB putus di
+                # tengah mark_failed): tanpa jalur cadangan, galat ini
+                # lolos dari run_job sebagai exception task yang tidak
+                # pernah diambil dan job menggantung running sampai
+                # stale-release 15 menit. Coba sekali lagi lewat sesi
+                # segar; bila itu pun gagal, stale-release tetap jaring
+                # terakhirnya.
+                log.exception("job %s: pencatatan kegagalan gagal; "
+                              "mencoba sesi segar", job_id)
+                await _fail_fallback(job_id, exc, claim_token)
+
+
+async def _fail_fallback(job_id: int, exc: Exception, claim_token=None) -> None:
+    """Tandai job gagal lewat sesi segar sesudah _fail gagal mencatat.
+
+    Fencing yang sama seperti _fail: hanya klaim yang masih running pada
+    token ini yang ditandai; klaim yang sudah berpindah atau sudah
+    tercatat (status bukan running) dilewati. Penanda status OLT tidak
+    ditulis di jalur cadangan ini: sesi segar tidak tahu apakah _fail
+    sempat menulisnya, dan mark_failed yang bersyarat token adalah
+    penentu tunggal hasil akhir job."""
+    try:
+        async with SessionLocal() as db:
+            job = await db.get(Job, job_id, populate_existing=True)
+            if job is None or job.status != "running":
+                return
+            if claim_token is not None and job.started_at != claim_token:
+                return
+            if job.job_type in PERIODIC_SYNC_JOBS or isinstance(exc, PERMANENT_ERRORS):
+                job.attempts = job.max_attempts
+            message = str(exc) if isinstance(exc, AppError) else (
+                "Kesalahan internal saat menjalankan job")
+            await job_repo.mark_failed(
+                db, job, message or type(exc).__name__,
+                type(exc).__name__[:50], started_at=claim_token)
+    except Exception:
+        log.exception("job %s: pencatatan kegagalan cadangan juga gagal; "
+                      "stale-release akan memulihkan", job_id)
 
 async def _heartbeat_loop(job_id: int, stop: asyncio.Event,
                           claim_token=None) -> None:
@@ -457,10 +513,11 @@ async def _fail(db, job_id: int, exc: Exception, claim_token=None) -> None:
         # hanya menyembunyikan galat aslinya.
         log.warning("job %s tidak ditemukan saat mencatat kegagalan: %s", job_id, exc)
         return
-    is_sync = job.job_type.startswith("sync_")
-    # sync_* never retries: the next scheduled tick is the retry, and anti-pileup holds
-    # new ticks back while a retry sits pending.
-    if is_sync or isinstance(exc, PERMANENT_ERRORS):
+    # Job sinkron berkala tidak retry: tick scheduler berikutnya adalah
+    # retry-nya, dan anti-tumpuk menahan tick baru selagi retry pending.
+    # Hanya PERIODIC_SYNC_JOBS yang begitu; sync_speed_profiles (manual +
+    # rantai onboarding, tanpa tick) retry dengan backoff biasa.
+    if job.job_type in PERIODIC_SYNC_JOBS or isinstance(exc, PERMANENT_ERRORS):
         job.attempts = job.max_attempts
     # Status OLT hanya ditulis untuk kegagalan konektivitas yang sesungguhnya, dan
     # TIDAK PERNAH dari job diagnostik baca-saja: satu perintah ditolak / validasi
@@ -473,14 +530,20 @@ async def _fail(db, job_id: int, exc: Exception, claim_token=None) -> None:
         if olt is not None:
             olt.status = "unreachable"
             olt.last_error = str(exc)[:500]
-    if job.olt_id and job.job_type == "test_connection":
-        # Handler test_connection sudah menulis unreachable + last_error SEBELUM
-        # raise, tetapi _fail melakukan rollback dulu — penanda itu hilang dan
-        # job tercatat failed sementara status OLT di DB tetap nilai lama
-        # (temuan putaran sebelumnya). Tulis ulang penanda di sini, tepat
-        # sebelum mark_failed meng-commit, supaya penanda tidak hilang lagi.
-        # Ini BUKAN pengecualian untuk diagnostik (test_connection bukan job
-        # diagnostik): kedua protokol gagal memang bukti OLT tidak terjangkau.
+    if (job.olt_id and job.job_type == "test_connection"
+            and isinstance(exc, CommandRejectedError)):
+        # Handler test_connection menulis unreachable + last_error SEBELUM
+        # raise CommandRejectedError (kedua protokol gagal), tetapi _fail
+        # melakukan rollback dulu — penanda itu hilang dan job tercatat
+        # failed sementara status OLT di DB tetap nilai lama (temuan
+        # putaran sebelumnya). Tulis ulang penanda di sini, tepat sebelum
+        # mark_failed meng-commit, supaya penanda tidak hilang lagi.
+        # Hanya CommandRejectedError handler yang berarti "kedua protokol
+        # gagal": galat tak terduga (bug pemrograman, galat DB) pada job
+        # test_connection bukan bukti OLT tidak terjangkau, dan str(exc)
+        # galat semacam itu tidak boleh bocor ke last_error yang tampil
+        # di UI. Galat koneksi sungguhan (DriverError/Timeout) sudah
+        # ditandai cabang CONNECTION_ERRORS di atas.
         olt = await db.get(Olt, job.olt_id, populate_existing=True)
         if olt is not None:
             olt.status = "unreachable"
@@ -526,6 +589,15 @@ def _job_done_callback(tasks: set, wake: asyncio.Event):
     def _done(task: asyncio.Task) -> None:
         tasks.discard(task)
         wake.set()
+        # Ambil exception task: run_job menjaga badannya sendiri, tetapi
+        # galat di luar penjagaan itu (sesi gagal dibuka, _fail cadangan
+        # gagal) tidak boleh hilang sebagai "Task exception was never
+        # retrieved" di log GC — catat di sini dengan konteksnya.
+        if not task.cancelled():
+            exc = task.exception()
+            if exc is not None:
+                log.error("task job berakhir dengan galat tak tertangkap: %s",
+                          exc, exc_info=exc)
     return _done
 
 

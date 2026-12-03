@@ -261,8 +261,11 @@ async def test_adopt_inventory_refreshes_truncated_type_and_links_catalog():
 
 
 async def test_adopt_inventory_fills_device_metadata_without_guessing_zone():
-    """Nama/deskripsi perangkat masuk kolom onus.name/description; zone & splitter tetap
-    NULL karena perangkat tidak punya field itu (dan description = teks bebas)."""
+    """Nama/deskripsi perangkat masuk kolom onus.name/description dan nama
+    pelanggan mengikuti nama perangkat (perangkat sumber kebenaran,
+    keputusan auto-sinkron 2026-12-03 — sama seperti jalur update baris
+    yang sudah ada); zone & splitter tetap NULL di jalur adopsi ini karena
+    token deskripsi diteruskan sinkron turunan, bukan ditebak di sini."""
     from datetime import UTC, datetime
 
     inv = OltInventory(
@@ -279,7 +282,10 @@ async def test_adopt_inventory_fills_device_metadata_without_guessing_zone():
     assert row.description == "zone_WILAYAHA_descr_Alamat"  # apa adanya, tidak dipecah
     assert getattr(row, "zone_id", None) is None
     assert getattr(row, "splitter_id", None) is None
-    assert getattr(row, "customer_name", None) is None  # nama pelanggan tetap milik operator
+    # Baris baru hasil adopsi belum punya nilai operator: nama pelanggan
+    # diisi dari nama perangkat, konsisten dengan adopsi perubahan nama
+    # pada baris yang sudah ada (device-wins 2026-12-03).
+    assert row.customer_name == "Pelanggan Satu"
     assert out["onus_with_device_name"] == 1
     assert out["onus_with_device_description"] == 1
 

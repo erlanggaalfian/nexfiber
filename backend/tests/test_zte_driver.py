@@ -11,6 +11,7 @@ from app.drivers.errors import ZTE_ERROR_PATTERNS, is_error_output
 from app.drivers.registry import get_driver_class
 from app.drivers.zte_c320 import (
     OID_IF_DESCR,
+    OID_IF_NAME,
     OID_OLT_RX_POWER,
     OID_ONU_PHASE_STATE,
     OID_ONU_RX_POWER,
@@ -192,9 +193,18 @@ def test_parse_onu_ids_from_real_transcript():
     assert _parse_onu_ids(text) == [59]
 
 async def test_list_pon_ports_filters_ifdescr(monkeypatch):
+    """Jalur cadangan ifDescr tetap hidup: bila walk ifName tidak menghasilkan
+    port PON (firmware lama tanpa ifXTable, atau hanya antarmuka non-PON),
+    daftar PON dibaca dari ifDescr dan antarmuka non-PON tersaring keluar.
+    ifName selalu dikonsultasikan lebih dulu (di C320 produksi ifDescr port
+    GPON berisi deskripsi operator)."""
     driver = _driver()
+    calls = []
 
     async def fake_bulkwalk(base_oid):
+        calls.append(base_oid)
+        if base_oid == OID_IF_NAME:
+            return [(f"{OID_IF_NAME}.1", "gei_1/9/1")]  # bukan PON: tidak menghasilkan port
         assert base_oid == OID_IF_DESCR
         return [(f"{OID_IF_DESCR}.{IFX_1_3_6}", "gpon-olt_1/3/6"),
                 (f"{OID_IF_DESCR}.1", "gei_1/9/1")]
@@ -202,6 +212,7 @@ async def test_list_pon_ports_filters_ifdescr(monkeypatch):
     monkeypatch.setattr(driver._snmp, "bulkwalk", fake_bulkwalk)
     ports = await driver.list_pon_ports()
     assert [(p.slot, p.port, p.ifindex) for p in ports] == [(3, 6, IFX_1_3_6)]
+    assert calls == [OID_IF_NAME, OID_IF_DESCR]
 
 
 # --- Tab Interfaces: port uplink (PRD 3.4.7) ----------------------------------

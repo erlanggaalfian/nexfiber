@@ -1128,24 +1128,16 @@ async def authorize_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     if await onu_repo.exists_index(db, pon.id, onu.onu_index, exclude_id=onu.id):
         raise ConflictError(f"ONU ID {onu.onu_index} sudah dipakai di PON ini")
     result = await driver.authorize(req)
-    if not result.success and any(
-        marker in (result.raw_output or "").lower()
-        for marker in ("62391", "entry is existed", "re-create operation",
-                       "already exist")
-    ):
-        # Idempotensi authorize: retry setelah timeout (perangkat sudah menerapkan,
-        # respons hilang) akan ditolak entry-exists (bentuk nyata ZTE:
-        # `%Code 62391 ... The entry is existed. This is a re-create
-        # operation.`). Itu sukses bila index ini memang ada di perangkat DAN
-        # tidak ada baris DB lain di posisi itu (sudah dicek di atas) — kalau
-        # index tidak ada di perangkat, penolakan tetap gagal. Driver ZTE
-        # kini menangani entry-exists sendiri (verifikasi serial + terapkan
-        # sisa konfigurasi); cabang ini jaring pengaman untuk driver lain.
-        live_ids = await driver.list_onu_ids(pon.slot, pon.port)
-        if onu.onu_index in live_ids:
-            result = DriverResult(success=True, raw_command=result.raw_command,
-                                  raw_output=result.raw_output,
-                                  message="Sudah terdaftar di perangkat (idempoten)")
+    # Idempotensi entry-exists (62391) SEPENUHNYA milik driver: driver ZTE
+    # memverifikasi serial di index itu lewat baseinfo lalu tetap mengirim
+    # blok penerapan, dan mengembalikan sukses hanya bila keduanya terbukti.
+    # Kegagalan yang sampai di sini sesudah driver menangani entry-exists
+    # adalah kegagalan yang sudah dinilai driver (serial lain di index itu,
+    # atau blok penerapan ditolak perangkat) dan raw_output-nya tetap memuat
+    # penanda 62391 dari blok pembuatan. Mengubahnya menjadi sukses hanya
+    # karena index ada di perangkat (perilaku lama) menandai ONU success
+    # padahal konfigurasinya tidak pernah diterapkan atau index itu milik
+    # serial lain — sukses palsu yang dilarang DECISIONS.md.
     await _record(db, job, onu, "onu.authorize", result)
     onu.config_state = "success"
     onu.registered_at = datetime.now(UTC)

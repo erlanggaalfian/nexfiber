@@ -48,7 +48,11 @@ def test_pick_profile_takes_lowest_tcont_not_voip_management():
     # ONU 1/2/1:3 nyata: tcont 1 = paket pelanggan, tcont 2 = VoIP/manajemen.
     assert pick_profile({"2": "SMARTOLT-VOIPMNG-10M", "1": "SMARTOLT-HFA_Lite-UP"}) \
         == "SMARTOLT-HFA_Lite-UP"
-    assert pick_profile({"1": None, "2": "SMARTOLT-VOIPMNG-10M"}) == "SMARTOLT-VOIPMNG-10M"
+    # Tcont terkecil ADA tetapi namanya tidak teresolusi katalog siklus ini
+    # (None): jawab tidak terbaca, JANGAN jatuh ke tcont VoIP/manajemen —
+    # melabeli profil VoIP sebagai paket pelanggan adalah data karangan.
+    # Pemanggil menandai arah ini unresolved dan mempertahankan tautan lama.
+    assert pick_profile({"1": None, "2": "SMARTOLT-VOIPMNG-10M"}) is None
     assert pick_profile({}) is None
 
 

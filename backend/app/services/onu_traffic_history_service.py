@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.rbac import scope_olt_ids
 from app.core.security import decrypt_secret
 from app.drivers.transport.snmp import SnmpTransport
-from app.drivers.zte_c320 import decode_optical_ifindex
+from app.drivers.zte_c320 import _oid_suffix_ints, decode_optical_ifindex
 from app.models.olt import Olt, PonPort
 from app.models.onu import Onu, OnuTrafficHistory
 from app.models.user import User
@@ -89,6 +89,11 @@ def delta_bps(prev_octets: int, octets: int, seconds: float, bits: int,
     if seconds <= 0 or seconds > max_delta_s:
         return None
     modulus = 1 << bits
+    if not (0 <= prev_octets < modulus and 0 <= octets < modulus):
+        # Counter di luar lebarnya (lebar counter berganti antar sampel
+        # atau nilai rusak tersimpan): delta modulo tidak bermakna dan
+        # bisa menghasilkan bps negatif, jadi tidak diketahui.
+        return None
     delta = octets - prev_octets
     if delta < 0:
         delta += modulus
@@ -108,17 +113,21 @@ async def _walk_table(snmp: SnmpTransport, base_oid: str) -> dict[tuple[int, int
     """
     out: dict[tuple[int, int, int], tuple[int, int]] = {}
     for oid, value in await snmp.bulkwalk(base_oid):
-        suffix = oid[len(base_oid) + 1:].split(".")
-        if len(suffix) != 2 or not all(s.isdigit() for s in suffix):
+        # _oid_suffix_ints menolak digit Unicode non-desimal yang lolos
+        # str.isdigit() tetapi meledak di int(): satu suffix aneh tidak
+        # boleh menggagalkan sampel seluruh OLT.
+        suffix = _oid_suffix_ints(oid, base_oid, 2)
+        if suffix is None:
             continue
-        slot, port = decode_optical_ifindex(int(suffix[0]))
+        slot, port = decode_optical_ifindex(suffix[0])
         try:
             octets = int(str(value))
         except (TypeError, ValueError):
             continue
-        if octets < 0:
-            continue  # counter SNMP unsigned; negatif = nilai rusak, bukan sampel
-        out[(slot, port, int(suffix[1]))] = (octets, counter_bits(value))
+        bits = counter_bits(value)
+        if not 0 <= octets < (1 << bits):
+            continue  # counter di luar lebarnya = nilai rusak, bukan sampel
+        out[(slot, port, suffix[1])] = (octets, bits)
     return out
 
 

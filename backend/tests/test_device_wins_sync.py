@@ -427,8 +427,13 @@ async def _run_metadata(existing, samples, monkeypatch):
     derived_calls = []
 
     async def fake_derived(_db, _olt, _driver, *, create_master=True,
-                           description_changed_ids=None):
-        derived_calls.append(set(description_changed_ids or set()))
+                           description_changed_ids=None,
+                           provisioning_exclude_positions=None):
+        # Posisi yang serialnya tidak cocok/tidak terverifikasi wajib
+        # diteruskan sebagai pengecualian cermin provisioning: profil/VLAN
+        # ONU perangkat yang salah tidak boleh menempel ke baris posisi itu.
+        derived_calls.append((set(description_changed_ids or set()),
+                              set(provisioning_exclude_positions or set())))
         return {"relinked_zone": 1, "relinked_splitter": 1}
 
     async def fake_type(_db, _name):
@@ -451,7 +456,7 @@ async def test_metadata_snmp_adopts_name_description_and_derived(monkeypatch):
     assert existing.name == "Nama Perangkat"
     assert existing.customer_name == "Nama Perangkat"
     assert existing.description == "zone_Wonogiri_odb_WNG-01B0907"
-    assert derived_calls == [{7}]
+    assert derived_calls == [({7}, set())]  # cocok serial: tidak ada posisi dikecualikan
     assert out["names_adopted"] == 1 and out["descriptions_adopted"] == 1
     assert out["relinked_splitter"] == 1
 
@@ -469,10 +474,51 @@ async def test_metadata_snmp_keeps_operator_edit_when_device_unchanged(monkeypat
 
 async def test_metadata_snmp_skips_serial_mismatch(monkeypatch):
     existing = _onu(name="Nama Lama", device_name="Nama Lama", onu_type="ALL-ONT")
-    out, _ = await _run_metadata(
+    out, derived_calls = await _run_metadata(
         existing, [_meta_sample(serial_number="TESTSN99999999")], monkeypatch)
     assert existing.name == "Nama Lama"
     assert out["serial_mismatch_skipped"] == 1 and out["matched"] == 0
+    assert derived_calls == []  # tidak ada deskripsi berubah: turunan tidak jalan
+
+
+async def test_metadata_snmp_excludes_unverified_positions_from_provisioning(monkeypatch):
+    """Posisi berserial tak cocok dikecualikan dari cermin provisioning yang
+    ikut jalan lewat turunan deskripsi: profil/VLAN ONU perangkat yang
+    menempati posisi itu tidak boleh menempel ke baris serial lama, walau
+    ONU lain pada siklus yang sama memicu sinkron turunan."""
+    from app.services import onboarding_sync
+
+    matched_onu = _onu(name="Nama Lama", customer_name="Nama Lama",
+                       device_name="Nama Lama", description="zone_Lama",
+                       device_description="zone_Lama", onu_type="ALL-ONT")
+    reused_onu = _onu(id=8, serial_number="TESTSN00000002", name="Penghuni Lama",
+                      device_name="Penghuni Lama", onu_type="ALL-ONT")
+    derived_calls = []
+
+    async def fake_by_position(_db, _olt_id):
+        return {(6, 1, 40): matched_onu, (6, 1, 41): reused_onu}
+
+    async def fake_derived(_db, _olt, _driver, *, create_master=True,
+                           description_changed_ids=None,
+                           provisioning_exclude_positions=None):
+        derived_calls.append((set(description_changed_ids or set()),
+                              set(provisioning_exclude_positions or set())))
+        return {}
+
+    async def fake_type(_db, _name):
+        return SimpleNamespace(id=99)
+
+    monkeypatch.setattr(sync_service, "_onus_by_position", fake_by_position)
+    monkeypatch.setattr(onboarding_sync, "sync_onu_metadata", fake_derived)
+    monkeypatch.setattr(sync_service.master_data_service,
+                        "get_or_create_onu_type", fake_type)
+    out = await sync_service.sync_onu_metadata_snmp(
+        _Db(matched_onu), SimpleNamespace(id=31),
+        _MetaDriver([_meta_sample(),
+                     _meta_sample(onu_id=41, serial_number="TESTSN99999999")]))
+    assert out["matched"] == 1 and out["serial_mismatch_skipped"] == 1
+    assert reused_onu.name == "Penghuni Lama"  # metadata ONU asing tidak diterapkan
+    assert derived_calls == [({7}, {(6, 1, 41)})]
 
 
 async def test_metadata_snmp_empty_walk_changes_nothing(monkeypatch):

@@ -38,6 +38,16 @@ OLT_LEVEL_SINGLE_ACTIVE = {
     "save_olt_config",
 }
 
+# Job yang targetnya satu baris payload, bukan seluruh OLT: satu job aktif
+# per (OLT, tipe, nilai payload kunci). create/delete VLAN untuk VLAN
+# berbeda tetap boleh antre bersamaan, tetapi klik ganda untuk VLAN yang
+# sama tidak mengantrekan job kedua yang pasti gagal sesudah job pertama
+# selesai (baris sudah terhapus/terpasang).
+PAYLOAD_SINGLE_ACTIVE = {
+    "create_vlan": "vlan_db_id",
+    "delete_vlan": "vlan_db_id",
+}
+
 # Hasil job yang memuat kredensial pelanggan dan hanya boleh dibaca manager:
 # refresh_onu_detail mengembalikan running_config utuh, diagnostik running
 # mengembalikan output running-config utuh. Pembaca non-manager tetap boleh
@@ -64,19 +74,25 @@ def redact_job(job: Job, viewer: User | None) -> JobOut:
     return out
 
 
-async def _single_active_xact_lock(db: AsyncSession, olt_id: int, job_type: str) -> None:
+async def _single_active_xact_lock(db: AsyncSession, olt_id: int, job_type: str,
+                                   discriminator: object = None) -> None:
     """Serialkan cek anti-tumpuk OLT_LEVEL_SINGLE_ACTIVE antartransaksi.
 
     Hanya Postgres yang punya advisory lock; sesi tanpa dialect
     postgresql (fake sesi di tes unit) melewatinya, karena di sana tidak
-    ada transaksi bersamaan yang perlu diserialkan."""
+    ada transaksi bersamaan yang perlu diserialkan. `discriminator`
+    (nilai payload target) membuat kunci per target untuk
+    PAYLOAD_SINGLE_ACTIVE, bukan per OLT penuh."""
     bind = getattr(db, "bind", None)
     dialect = getattr(bind, "dialect", None)
     if getattr(dialect, "name", None) != "postgresql":
         return
+    key = f"nexfiber:job-single-active:{olt_id}:{job_type}"
+    if discriminator is not None:
+        key = f"{key}:{discriminator}"
     await db.execute(
         text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
-        {"key": f"nexfiber:job-single-active:{olt_id}:{job_type}"},
+        {"key": key},
     )
 
 
@@ -124,6 +140,18 @@ async def enqueue(
         await _single_active_xact_lock(db, olt_id, job_type)
         if await job_repo.exists_active_for_olt(db, olt_id, job_type):
             raise ConflictError(f"Job {job_type} untuk OLT ini masih pending/running")
+    payload_key = PAYLOAD_SINGLE_ACTIVE.get(job_type)
+    if payload_key is not None and olt_id is not None and payload is not None \
+            and payload.get(payload_key) is not None:
+        # Anti-tumpuk per target payload (create/delete VLAN satu baris):
+        # kunci advisory + cek yang sama seperti di atas, tetapi kunci dan
+        # ceknya per nilai payload supaya operasi VLAN berbeda tidak ikut
+        # tertolak.
+        await _single_active_xact_lock(db, olt_id, job_type, payload[payload_key])
+        if await job_repo.exists_active_for_olt_payload(
+                db, olt_id, job_type, payload_key, payload[payload_key]):
+            raise ConflictError(
+                f"Job {job_type} untuk target ini masih pending/running")
     job = Job(
         job_type=job_type,
         olt_id=olt_id,
@@ -439,7 +467,11 @@ async def stream_job_events(scope: Scope, viewer: User | None = None,
                 fresh = await _stream_viewer(viewer.id)
                 if fresh is None or not fresh.is_active or fresh.deleted_at is not None:
                     return
-                viewer = fresh
+                # Scope dihitung ulang dari user segar, sama seperti jalur
+                # token: tanpa ini, perubahan kepemilikan/akses OLT di
+                # tengah koneksi tidak berlaku dan stream fallback terus
+                # mengirim job OLT yang sudah bukan cakupan viewer.
+                viewer, scope = fresh, scope_olt_ids(fresh)
         cutoff = datetime.now(UTC) - STREAM_OVERLAP
         new = False
         keys = await _changed_keys(max(started, cutoff), scope)

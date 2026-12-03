@@ -288,6 +288,11 @@ class OnuProvisioning:
     onu_id: int
     upload_profile: str | None = None
     download_profile: str | None = None
+    # Referensi profil arah ini ADA di perangkat tetapi namanya tidak
+    # teresolusi katalog siklus ini: profil None berarti tidak terbaca,
+    # bukan dicabut — cermin wajib mempertahankan tautan lama.
+    upload_unresolved: bool = False
+    download_unresolved: bool = False
     vlan_ids: list[int] = field(default_factory=list)
     distance_m: int | None = None
 

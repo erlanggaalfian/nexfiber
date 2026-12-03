@@ -283,8 +283,12 @@ async def test_metadata_snmp_clips_long_device_strings(monkeypatch):
     async def fake_by_position(_db, _olt_id):
         return {(6, 1, 40): existing}
 
+    derived_calls = []
+
     async def fake_derived(_db, _olt, _driver, *, create_master=True,
-                           description_changed_ids=None):
+                           description_changed_ids=None,
+                           provisioning_exclude_positions=None):
+        derived_calls.append(set(provisioning_exclude_positions or set()))
         return {"relinked_zone": 0, "relinked_splitter": 0}
 
     async def fake_type(_db, _name):
@@ -302,6 +306,7 @@ async def test_metadata_snmp_clips_long_device_strings(monkeypatch):
     out = await sync_service.sync_onu_metadata_snmp(
         _MetaDb(existing), SimpleNamespace(id=31), _MetaDriver())
     assert out["matched"] == 1
+    assert derived_calls == [set()]  # serial cocok: tidak ada posisi dikecualikan
     assert existing.name == long_name[:100]
     assert existing.device_name == long_name[:100]
     assert existing.description == long_desc[:128]

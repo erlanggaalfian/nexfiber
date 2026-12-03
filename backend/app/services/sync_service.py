@@ -190,7 +190,13 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
             if sample.status == "online":
                 still_online.append(onu.id)
             continue
-        if onu.status == "online" and sample.status in DEFINITE_DOWN_STATUSES:
+        if sample.status in DEFINITE_DOWN_STATUSES \
+                and onu.status not in DEFINITE_DOWN_STATUSES:
+            # Masuk down pasti dari status apa pun yang belum down
+            # (online maupun unknown transien): kejadian down ini yang
+            # dicatat. Dari online saja melewatkan jalur
+            # online -> unknown -> los, sehingga last_down_at menunjuk
+            # kejadian lama.
             onu.last_down_at = now
             onu.last_down_reason = sample.status
         if sample.status == "online":
@@ -293,6 +299,10 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
     descriptions_unread = 0
     serial_mismatch = serial_unverified = unmatched = 0
     description_changed: set[int] = set()
+    # Posisi yang serialnya tidak cocok/tidak terverifikasi: provisioning
+    # SNMP yang ikut jalan lewat turunan deskripsi tidak boleh mencerminkan
+    # profil/VLAN ONU perangkat yang salah ke baris posisi ini.
+    unverified_positions: set[tuple[int, int, int]] = set()
     # Cache katalog tipe per siklus (pola type_cache jalur inventaris):
     # armada satu OLT hampir selalu berbagi segelintir tipe, jadi
     # get_or_create_onu_type per ONU mengulang query yang sama ratusan
@@ -310,9 +320,11 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
             # menerapkan apa pun". Posisi yang dipakai ulang serial lain
             # tidak boleh menerima nama/deskripsi ONU yang salah.
             serial_unverified += 1
+            unverified_positions.add((sample.slot, sample.port, sample.onu_id))
             continue
         if sample.serial_number.upper() != (onu.serial_number or "").upper():
             serial_mismatch += 1
+            unverified_positions.add((sample.slot, sample.port, sample.onu_id))
             continue
         matched += 1
         if sample.serial_number:
@@ -338,8 +350,12 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
         if dev_name != (onu.device_name if onu.device_name is not None
                         else (onu.name or "")):
             onu.name = dev_name or None
-            if onu.name:
-                onu.customer_name = onu.name
+            # Nama pelanggan mengikuti perubahan nama perangkat termasuk
+            # pengosongannya (sama seperti jalur inventaris CLI): tanpa
+            # ini customer_name lama bertahan selamanya karena baseline
+            # device_name sudah diperbarui di sini dan CLI tidak pernah
+            # mengadopsi ulang kekosongan itu.
+            onu.customer_name = onu.name
             names_adopted += 1
         onu.device_name = dev_name
         if sample.description is None:
@@ -373,6 +389,7 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
         derived = await onboarding_sync.sync_onu_metadata(
             db, olt, driver, create_master=True,
             description_changed_ids=description_changed,
+            provisioning_exclude_positions=unverified_positions,
         )
     return {"samples": len(samples), "matched": matched,
             "names_adopted": names_adopted,
@@ -568,6 +585,23 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
     # pemilik 2026-12-02). Cache per nama supaya satu siklus tidak query berulang.
     type_cache: dict[str, int | None] = {}
     types_linked = 0
+    # Pertukaran posisi dua ONU (serial A kini di index lama B dan
+    # sebaliknya, mis. dua ONU fisik tertukar port lewat CLI) menabrak
+    # unique (pon_port_id, onu_index) bila posisi baru ditulis satu per
+    # satu: UPDATE pertama melanggar karena pasangannya masih memegang
+    # posisi itu, dan seluruh job metrik gagal berulang. Lepas index
+    # semua baris yang berpindah lebih dulu, flush, baru loop utama
+    # menulis posisi finalnya.
+    moved = False
+    for snap in inv.onus:
+        onu = existing.get(normalize_serial(snap.serial_number))
+        pon_port_id = pon_ports.get((snap.slot, snap.port))
+        if onu is not None and pon_port_id is not None and (
+                onu.pon_port_id != pon_port_id or onu.onu_index != snap.onu_id):
+            onu.onu_index = None
+            moved = True
+    if moved:
+        await db.flush()
     for snap in sorted(inv.onus, key=lambda s: s.serial_number):
         # Bentuk kanonis sejak titik simpan: snapshot dari driver lain
         # (atau fixture) yang berhuruf campuran tidak boleh menjadi
@@ -593,6 +627,15 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
         wan_ip = next((row[2] for row in snap.management_ips or []
                        if row[0] not in management_vlans and row[2]), None) \
             if management_vlans else None
+        wan_candidate = next(
+            (row for row in snap.management_ips or [] if row[0] not in management_vlans),
+            None,
+        ) if management_vlans else None
+        # Kandidat ip-host hanya bisa diklasifikasi management/non-management
+        # bila master management ada; tanpa master, daftar kandidat kosong
+        # (stanza terbaca, memang tidak ada ip-host) tetap bukti sah,
+        # sedangkan kandidat yang ada tidak bisa dinilai.
+        candidates_classifiable = bool(management_vlans) or snap.management_ips == []
         if mgmt:
             with_management += 1
         type_id: int | None = None
@@ -625,11 +668,27 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 position_owner.last_down_reason = "position_reused_by_new_serial"
                 position_owner.onu_index = None
                 _clear_optical(position_owner)
+            # Baris baru menerima keadaan WAN perangkat yang sama seperti
+            # jalur update: tanpa ini ONU hasil adopsi tampil tanpa
+            # PPPoE/VLAN WAN sampai siklus metrik berikutnya (15 menit).
+            insert_wan_mode = insert_onu_mode = None
+            if snap.pppoe_username:
+                insert_wan_mode, insert_onu_mode = "pppoe", "routing"
+                with_pppoe += 1
+            elif snap.mng_read and wan_candidate is not None \
+                    and wan_candidate[1] in ("dhcp", "static"):
+                insert_wan_mode, insert_onu_mode = wan_candidate[1], "routing"
+            insert_wan_vlan = None
+            if snap.wan_vlan is not None:
+                insert_wan_vlan = wan_vlan_not_management(
+                    snap.wan_vlan, snap.management_ips, set(management_vlans))
+                with_wan_vlan += 1
             stmt = insert(Onu).values(
                 olt_id=olt.id, pon_port_id=pon_port_id, onu_index=snap.onu_id,
                 serial_number=serial, auth_type="sn", onu_type=_clip(snap.onu_type, 50),
                 onu_type_id=type_id,
-                name=_clip(snap.name, 100), description=_clip(snap.description, 128),
+                name=_clip(snap.name, 100), customer_name=_clip(snap.name, 100),
+                description=_clip(snap.description, 128),
                 device_name=_clip(snap.name, 100),
                 device_description=_clip(snap.description, 128),
                 status=snap.status, config_state="success",
@@ -637,6 +696,11 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 mgmt_ip_mode=mgmt[1] if mgmt else None,
                 ip_address=mgmt[2] if mgmt else None,
                 wan_ip_address=wan_ip,
+                wan_mode=insert_wan_mode, onu_mode=insert_onu_mode,
+                pppoe_username=snap.pppoe_username[:100] if snap.pppoe_username else None,
+                pppoe_password_enc=encrypt_secret(snap.pppoe_password)
+                if snap.pppoe_password else None,
+                wan_vlan=insert_wan_vlan,
                 last_seen_at=now if snap.status == "online" else None,
                 last_sync_at=now, registered_at=now,
             )

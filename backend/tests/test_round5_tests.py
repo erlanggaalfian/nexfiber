@@ -157,12 +157,48 @@ async def test_scheduler_registers_locked_intervals():
         assert by_type["sync_onu_metadata"].trigger.interval == timedelta(seconds=60)
         assert by_type["save_olt_config"].trigger.interval == timedelta(minutes=60)
         assert "sync_olt_health" not in by_type
-        # Job non-per-OLT: rollup 15 menit, purge graph 03:00, purge
-        # housekeeping 03:30, partisi log tanggal 25, rantai onboarding 5 dtk.
-        assert len(others) == 5
-        intervals = sorted(str(job.trigger.interval) for job in others
-                           if hasattr(job.trigger, "interval"))
-        assert intervals == ["0:00:05", "0:15:00"]
+
+        def cron_fields(job):
+            return {f.name: str(f) for f in job.trigger.fields}
+
+        # Backup harian terkunci 02:00 jam dinding WIB: zona cron kini
+        # eksplisit Asia/Jakarta (sebelumnya mengikuti zona server), jadi
+        # jamnya tidak bergeser bila server dibangun ulang di UTC.
+        backup = cron_fields(by_type["backup_olt_config"])
+        assert (backup["hour"], backup["minute"]) == ("2", "0")
+        assert str(by_type["backup_olt_config"].trigger.timezone) == "Asia/Jakarta"
+        # Job non-per-OLT berkala: rollup 15 menit, purge graph 03:00,
+        # purge housekeeping 03:30, partisi log tanggal 25, rantai
+        # onboarding 5 dtk. Tiga job catch-up sekali jalan (DateTrigger)
+        # ditambahkan sesudah restart untuk menutup cron yang terlewat
+        # selagi worker mati; hitungan lama (5) memeriksa jumlah saja,
+        # sekarang identitas + jadwal tiap job dikunci eksplisit supaya
+        # tambahan job baru tidak lolos diam-diam.
+        by_name = {job.func.__name__: job for job in others}
+        assert set(by_name) == {
+            "refresh_graph_rollup", "purge_graph_data", "purge_housekeeping",
+            "create_next_activity_log_partition", "advance_active_chains",
+            "ensure_activity_log_partitions", "enqueue_missed_daily_backup",
+            "catch_up_purges",
+        }
+        assert by_name["refresh_graph_rollup"].trigger.interval == timedelta(minutes=15)
+        assert by_name["advance_active_chains"].trigger.interval == timedelta(seconds=5)
+        purge_graph = cron_fields(by_name["purge_graph_data"])
+        assert (purge_graph["hour"], purge_graph["minute"]) == ("3", "0")
+        purge_hk = cron_fields(by_name["purge_housekeeping"])
+        assert (purge_hk["hour"], purge_hk["minute"]) == ("3", "30")
+        partition = cron_fields(by_name["create_next_activity_log_partition"])
+        assert (partition["day"], partition["hour"], partition["minute"]) == ("25", "4", "0")
+        for name in ("purge_graph_data", "purge_housekeeping",
+                     "create_next_activity_log_partition"):
+            assert str(by_name[name].trigger.timezone) == "Asia/Jakarta"
+        # Catch-up harus sekali jalan sesudah boot, bukan jadwal berkala
+        # kedua yang menggandakan cron aslinya.
+        from apscheduler.triggers.date import DateTrigger
+
+        for name in ("ensure_activity_log_partitions",
+                     "enqueue_missed_daily_backup", "catch_up_purges"):
+            assert isinstance(by_name[name].trigger, DateTrigger)
     finally:
         scheduler.shutdown(wait=False)
 

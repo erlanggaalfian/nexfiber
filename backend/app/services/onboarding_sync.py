@@ -42,7 +42,8 @@ from app.services.onu_device_metadata import parse_device_description
 
 async def sync_onu_metadata(db: AsyncSession, olt: Olt, driver: OltDriver,
                             *, create_master: bool = True,
-                            description_changed_ids: set[int] | None = None) -> dict:
+                            description_changed_ids: set[int] | None = None,
+                            provisioning_exclude_positions: set[tuple[int, int, int]] | None = None) -> dict:
     """Lengkapi metadata + provisioning semua ONU satu OLT. Commit diserahkan pemanggil.
 
     Kontrak untuk rantai onboarding: dijalankan SETELAH inventory ONU masuk DB
@@ -63,7 +64,9 @@ async def sync_onu_metadata(db: AsyncSession, olt: Olt, driver: OltDriver,
         db, olt, onus, create_master=create_master,
         description_changed_ids=description_changed_ids or set(),
     )
-    stats.update(await _provisioning_from_snmp(db, olt, driver, onus, now))
+    stats.update(await _provisioning_from_snmp(
+        db, olt, driver, onus, now,
+        exclude_positions=provisioning_exclude_positions or set()))
     stats["onus"] = len(onus)
     return stats
 
@@ -172,8 +175,17 @@ async def _metadata_from_description(db: AsyncSession, olt: Olt, onus: list[Onu]
 
 
 async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
-                                  onus: list[Onu], now: datetime) -> dict:
-    """Profil kecepatan per arah, VLAN layanan, dan jarak — semuanya dari SNMP."""
+                                  onus: list[Onu], now: datetime,
+                                  *, exclude_positions: set[tuple[int, int, int]] | None = None) -> dict:
+    """Profil kecepatan per arah, VLAN layanan, dan jarak — semuanya dari SNMP.
+
+    `exclude_positions` = posisi yang serial perangkatnya tidak cocok
+    atau tidak terverifikasi pada sinkron metadata pemanggil: cermin
+    provisioning per posisi dilewati untuk posisi itu supaya profil/VLAN
+    ONU perangkat yang salah tidak menempel ke baris serial lama.
+    Jalur metrik (sesudah inventaris CLI merekonsiliasi posisi) tidak
+    mengirim pengecualian.
+    """
     provisioning = await driver.fetch_provisioning()
     by_position = await _onus_by_position(db, olt.id, onus)
     kbps = {(p.name, p.direction): p.kbps for p in provisioning.profiles}
@@ -207,7 +219,12 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
     vlans_read = vlan_rows_decoded > 0
     profile_unresolved = 0
 
+    excluded = exclude_positions or set()
+    provisioning_excluded = 0
     for item in provisioning.onus:
+        if (item.slot, item.port, item.onu_id) in excluded:
+            provisioning_excluded += 1
+            continue
         onu = by_position.get((item.slot, item.port, item.onu_id))
         if onu is None:
             continue
@@ -222,6 +239,12 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
             (item.upload_profile, "upload", "upload_speed_profile_id"),
         ):
             if not direction_read[direction]:
+                continue
+            if device_name is None and getattr(item, f"{direction}_unresolved", False):
+                # Referensi profil ada tetapi namanya tidak teresolusi
+                # katalog siklus ini: tautan lama dipertahankan, bukan
+                # dilepas seolah profil dicabut perangkat.
+                profile_unresolved += 1
                 continue
             profile_id: int | None = None
             if device_name:
@@ -272,6 +295,7 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
         onu.last_sync_at = now
 
     return {"provisioning_rows": len(provisioning.onus), "provisioning_matched": matched,
+            "provisioning_excluded_unverified": provisioning_excluded,
             "device_profiles": len(provisioning.profiles),
             "vlan_rows_decoded": vlan_rows_decoded,
             "vlan_mirror_skipped": not vlans_read,

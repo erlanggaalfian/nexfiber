@@ -107,6 +107,7 @@ class OltSettingsUpdate(RequestModel):
 
 class AdvancedSettingsOut(BaseModel):
     polling_status_seconds: int
+    polling_metadata_seconds: int = 60
     polling_optical_seconds: int
     polling_unconfigured_seconds: int
     traffic_sample_minutes: int
@@ -118,6 +119,11 @@ class AdvancedSettingsOut(BaseModel):
 
 class AdvancedSettingsUpdate(RequestModel):
     polling_status_seconds: int | None = Field(None, ge=30, le=3600)
+    # Interval sinkron metadata ONU via SNMP (DECISIONS 2026-12-03):
+    # scheduler membacanya sejak job itu ada, tetapi field ini belum ada
+    # di schema sehingga nilainya tidak pernah bisa diatur operator
+    # (extra=forbid menolaknya) dan selalu jatuh ke default 60.
+    polling_metadata_seconds: int | None = Field(None, ge=30, le=3600)
     polling_optical_seconds: int | None = Field(None, ge=60, le=86400)
     polling_unconfigured_seconds: int | None = Field(None, ge=30, le=3600)
     traffic_sample_minutes: int | None = Field(None, ge=1, le=60)

@@ -107,15 +107,22 @@ def parse_device_description(description: str | None) -> DeviceMetadata:
 
 
 def _parse_authd(desc: str) -> date | None:
-    """`_authd_YYYYMMDD` -> date. Tanggal tidak valid diabaikan (bukan ditebak)."""
+    """`_authd_YYYYMMDD` -> date. Tanggal tidak valid diabaikan (bukan ditebak).
+
+    Rentang sah 2000-01-01 s/d hari ini: tanggal masa depan atau sentinel
+    epoch dari token rusak tidak boleh menjadi registered_at (menampilkan
+    tanggal otorisasi karangan dan melumpuhkan logika bacaan-pertama
+    reject_below yang membandingkan sampled_at >= registered_at).
+    """
     m = re.search(r"(?:^|_)authd_(\d{8})", desc, re.I)
     if not m:
         return None
     raw = m.group(1)
     try:
-        return date(int(raw[:4]), int(raw[4:6]), int(raw[6:]))
+        parsed = date(int(raw[:4]), int(raw[4:6]), int(raw[6:]))
     except ValueError:
         return None
+    return parsed if date(2000, 1, 1) <= parsed <= date.today() else None
 
 
 # --- VLAN layanan per-ONU dari running-config ---------------------------------------

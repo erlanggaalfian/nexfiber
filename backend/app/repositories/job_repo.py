@@ -309,6 +309,26 @@ async def exists_active_for_olt(db: AsyncSession, olt_id: int, job_type: str) ->
     tidak menumpuk job dan payload basi tidak menang atas yang baru."""
     return await active_id_for_olt(db, olt_id, job_type) is not None
 
+
+async def exists_active_for_olt_payload(db: AsyncSession, olt_id: int, job_type: str,
+                                        payload_key: str, payload_value: object) -> bool:
+    """Anti-tumpuk per target payload: ada job tipe sama untuk OLT ini yang
+    masih pending/running DENGAN nilai payload yang sama?
+
+    Dipakai create_vlan/delete_vlan: anti-tumpuk per OLT penuh akan menolak
+    operasi VLAN berbeda yang sah (buat VLAN 100 lalu 200), sedangkan tanpa
+    penjaga sama sekali klik hapus ganda mengantrekan dua delete_vlan untuk
+    baris yang sama dan job kedua berakhir failed "VLAN not found" sesudah
+    job pertama menghapus barisnya. Perbandingan lewat teks JSONB supaya
+    nilai int payload cocok tanpa bergantung tipe JSON-nya."""
+    stmt = select(Job.id).where(
+        Job.olt_id == olt_id,
+        Job.job_type == job_type,
+        Job.status.in_(("pending", "running")),
+        Job.payload[payload_key].astext == str(payload_value),
+    ).limit(1)
+    return await db.scalar(stmt) is not None
+
 async def refresh_lock(db: AsyncSession, job_id: int,
                        started_at=_TOKEN_UNSET) -> None:
     """Heartbeat: perbarui locked_at job yang sedang berjalan, supaya stale-release

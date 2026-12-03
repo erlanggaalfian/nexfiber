@@ -134,7 +134,8 @@ async def _walk_octets(snmp: SnmpTransport, base_oid: str, ifindex: int,
         if not oid.startswith(prefix + "."):
             continue
         suffix = oid[len(prefix) + 1:].split(".")
-        if suffix and suffix[0].isdigit() and int(suffix[0]) == onu_index:
+        if suffix and suffix[0].isascii() and suffix[0].isdigit() \
+                and int(suffix[0]) == onu_index:
             return _counter_value(oid, value)
     raise DriverError(
         f"OLT tidak melaporkan counter trafik untuk ONU index {onu_index} di {base_oid}"
