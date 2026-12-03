@@ -82,8 +82,8 @@ import {
   api, ApiError, qs, type OnuLog, type OnuType, type SignalPoint,
   type TrafficHistoryPoint, type Vlan,
 } from "../lib/api";
-import { Field, JobTrace } from "../components/crud";
-import { ModalShell } from "../components/onu/modals/ModalShell";
+import { JobTrace } from "../components/crud";
+import { ModalShell, Row, Select } from "../components/onu/modals/ModalShell";
 import { Button } from "../components/ui/button";
 import { useAuth } from "../lib/auth";
 import { DONE, useJob } from "../lib/jobs";
@@ -229,20 +229,23 @@ function PrimaryVlanModal({ serial, oltId, currentVlanId, onClose, onDone }: {
       </ModalShell>
     );
   }
+  const dirty = selected !== (currentVlanId != null ? String(currentVlanId) : "");
   return (
     <ModalShell title="Ubah VLAN primer" icon={<Tag size={16} aria-hidden />} onClose={onClose} action="Simpan"
-                busy={save.isPending} error={save.error?.message ?? null}
-                disabled={!selected || Number(selected) === currentVlanId}
+                busy={save.isPending} error={save.error?.message ?? null} dirty={dirty}
+                disabled={!selected || Number(selected) === currentVlanId || vlans.isPending}
                 onSubmit={() => save.mutate()}>
-      <Field label="VLAN">
-        <select className="h-[42px] w-full rounded-md border border-strong bg-surface px-3.5 text-sm"
-                value={selected} onChange={(e) => setSelected(e.target.value)}>
-          <option value="">Pilih VLAN…</option>
-          {rows.map((v) => (
-            <option key={v.id} value={v.id}>VLAN {v.vlan_id}{v.name ? ` · ${v.name}` : ""}</option>
-          ))}
-        </select>
-      </Field>
+      <Row label="VLAN">
+        {vlans.isPending ? (
+          <p className="text-sm text-muted" role="status">Memuat daftar VLAN…</p>
+        ) : (
+          <Select value={selected} onChange={setSelected} label="VLAN" placeholder="Pilih VLAN…" mono autoFocus>
+            {rows.map((v) => (
+              <option key={v.id} value={v.id}>VLAN {v.vlan_id}{v.name ? ` · ${v.name}` : ""}</option>
+            ))}
+          </Select>
+        )}
+      </Row>
       {vlans.error && <p className="mt-2 text-xs text-down">{vlans.error.message}</p>}
     </ModalShell>
   );

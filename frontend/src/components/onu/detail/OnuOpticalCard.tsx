@@ -598,8 +598,8 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
   }
   const hoverPoint = hover.idx !== null ? points[hover.idx] : null;
   const hoverRows = hoverPoint ? [
-    { dot: "bg-fiber", label: "Download", value: hoverPoint.in_bps !== null ? mbpsId(hoverPoint.in_bps / 1e6) : "—" },
-    { dot: "bg-chart-up", label: "Upload", value: hoverPoint.out_bps !== null ? mbpsId(hoverPoint.out_bps / 1e6) : "—" },
+    { dot: "bg-fiber", label: "Unduh", value: hoverPoint.in_bps !== null ? mbpsId(hoverPoint.in_bps / 1e6) : "—" },
+    { dot: "bg-chart-up", label: "Unggah", value: hoverPoint.out_bps !== null ? mbpsId(hoverPoint.out_bps / 1e6) : "—" },
   ] : [];
   return (
     <>

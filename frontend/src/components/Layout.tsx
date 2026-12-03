@@ -267,20 +267,6 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
     setQ("");
     setDebounced("");
     setActive(0);
-    // Ingat elemen yang fokus sebelum palette terbuka (tombol pemicu atau
-    // elemen lain saat dibuka lewat Ctrl+K), supaya fokus bisa kembali
-    // ke sana saat palette ditutup tanpa navigasi.
-    const prev = document.activeElement;
-    restoreFocusRef.current = prev instanceof HTMLElement && prev !== inputRef.current ? prev : null;
-    // Palette pencarian selalu memfokuskan isiannya, termasuk di mobile:
-    // membuka pencarian memang untuk mengetik, jadi keyboard harus
-    // langsung siap tanpa ketukan kedua (kebijakan shouldAutoFocus
-    // untuk modal form tidak berlaku di sini).
-    inputRef.current?.focus();
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = "";
-    };
   }, [open ]);
   useEffect(() => {
     const t = setTimeout(() => setDebounced(q.trim()), 200);
@@ -327,10 +313,10 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
   const onuHits = hits.filter((h) => h.kind === "onu");
   const oltHits = hits.filter((h) => h.kind === "olt");
 
-  if (!open) return null;
+  // Pemulihan fokus ditangani onCloseAutoFocus Dialog di bawah: fokus
+  // kembali ke elemen yang fokus sebelum palette terbuka.
   const close = () => {
     onClose();
-    restoreFocusRef.current?.focus();
   };
   const go = (hit: SearchHit) => {
     onClose();
@@ -348,10 +334,9 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (hits[active]) go(hits[active]);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      close();
     }
+    // Esc ditangani Dialog Radix (onOpenChange), jadi menutup dari
+    // fokus mana pun di dalam panel, bukan hanya dari isian.
   };
   const row = (hit: SearchHit, index: number) => (
     <li key={hit.key} id={hit.key} role="option" aria-selected={index === active}>
@@ -371,15 +356,38 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
     </li>
   );
   return (
-    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Pencarian cepat">
-      <button
-        type="button"
-        aria-label="Tutup pencarian"
-        onClick={close}
-        className="absolute inset-0 cursor-default bg-black/40 backdrop-blur-[3px]"
-      />
-      <div className="entrance relative mx-auto mt-[10vh] w-[calc(100%-2rem)] max-w-[560px] overflow-hidden rounded-lg border border-subtle bg-surface shadow-modal">
-        <div className="flex h-12 items-center gap-2 border-b border-subtle px-4">
+    <Dialog.Root open={open} onOpenChange={(o) => !o && close()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[3px] data-[state=open]:animate-[fade-in_150ms_ease-out] data-[state=closed]:animate-[dialog-fade-out_150ms_ease-in] motion-reduce:animate-none" />
+        <Dialog.Content
+          aria-label="Pencarian cepat"
+          onOpenAutoFocus={(e) => {
+            // Ingat elemen yang fokus sebelum palette terbuka (tombol
+            // pemicu atau elemen lain saat dibuka lewat Ctrl+K), lalu
+            // fokuskan isian: membuka pencarian memang untuk mengetik,
+            // termasuk di mobile (kebijakan shouldAutoFocus modal form
+            // tidak berlaku di sini).
+            e.preventDefault();
+            const prev = document.activeElement;
+            restoreFocusRef.current = prev instanceof HTMLElement && prev !== inputRef.current ? prev : null;
+            inputRef.current?.focus();
+          }}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            restoreFocusRef.current?.focus();
+          }}
+          onKeyDown={(e) => {
+            // Panah tetap bekerja sesudah fokus pindah ke tombol hasil;
+            // Enter pada tombol hasil adalah klik tombol itu sendiri.
+            if (e.target !== inputRef.current && (e.key === "ArrowDown" || e.key === "ArrowUp")) onKeyDown(e);
+          }}
+          className="entrance fixed top-[10vh] left-1/2 z-50 flex max-h-[calc(100dvh-12vh)] w-[calc(100vw-2rem)] max-w-[560px] -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-subtle bg-surface shadow-modal outline-none"
+        >
+        <Dialog.Title className="sr-only">Pencarian cepat</Dialog.Title>
+        <Dialog.Description className="sr-only">
+          Cari ONU berdasarkan nomor seri atau nama pelanggan, atau cari OLT berdasarkan nama.
+        </Dialog.Description>
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-subtle px-4">
           <MagnifyingGlass size={16} aria-hidden className="shrink-0 text-secondary" />
           <input
             ref={inputRef}
@@ -406,7 +414,10 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
           )}
           <kbd className="hidden shrink-0 rounded-sm border border-subtle px-1 font-mono text-xs text-secondary sm:block">Esc</kbd>
         </div>
-        <div id="quick-search-results" role="listbox" aria-label="Hasil pencarian" className="max-h-[50vh] overflow-y-auto p-1">
+        {/* Daftar hasil satu-satunya area gulir: panel dibatasi
+            max-h keseluruhan, jadi di layar pendek atau saat keyboard
+            terbuka panel tidak memanjang melewati tepi bawah. */}
+        <div id="quick-search-results" role="listbox" aria-label="Hasil pencarian" className="min-h-0 flex-1 overflow-y-auto p-1">
           {debounced.length < 2 ? (
             <p className="px-3 py-4 text-sm text-secondary">Ketik minimal 2 karakter untuk mencari nomor seri, nama pelanggan, atau OLT.</p>
           ) : searching ? (
@@ -437,12 +448,13 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
             </>
           )}
         </div>
-        <p className="border-t border-subtle px-4 py-2 text-xs text-secondary">
+        <p className="shrink-0 border-t border-subtle px-4 py-2 text-xs text-secondary">
           <span className="hidden sm:inline">Panah atas/bawah untuk memilih, Enter untuk membuka, Esc untuk menutup. Tekan / untuk mencari di halaman.</span>
           <span className="sm:hidden">Ketuk hasil untuk membuka.</span>
         </p>
-      </div>
-    </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
@@ -556,6 +568,9 @@ function SettingsSheet({ open, onClose }: { open: boolean; onClose: () => void }
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[3px] data-[state=open]:animate-[fade-in_150ms_ease-out] motion-reduce:animate-none lg:hidden" />
         <Dialog.Content className="fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-xl border-t border-subtle bg-surface px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-modal data-[state=open]:animate-[sheet-in_var(--motion-panel)_ease-out] motion-reduce:animate-none lg:hidden">
+          <Dialog.Description className="sr-only">
+            Menu pengaturan, Logs, dan ubah kata sandi.
+          </Dialog.Description>
           <div className="mb-2 flex items-center justify-between">
             <Dialog.Title className="text-lg font-semibold text-primary">Pengaturan</Dialog.Title>
             <Dialog.Close className="flex size-11 items-center justify-center rounded-sm text-muted hover:bg-subtle" aria-label="Tutup">

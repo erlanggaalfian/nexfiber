@@ -219,7 +219,13 @@ export function Select(
  *  frosted berat diturunkan jadi gelap lembut dengan blur 2px saja. */
 const OVERLAY =
   "fixed inset-0 z-40 bg-black/40 backdrop-blur-[3px] data-[state=open]:animate-[fade-in_150ms_ease-out] data-[state=closed]:animate-[dialog-fade-out_150ms_ease-in] motion-reduce:animate-none";
+/* Overlay guard buang perubahan: dialog kedua di atas dialog induk.
+ * Tanpa blur tambahan dan gelap yang sama, supaya latar tidak digelapkan
+ * dua kali; z-index eksplisit di atas panel induk. */
+const OVERLAY_GUARD =
+  "fixed inset-0 z-[60] bg-black/40 data-[state=open]:animate-[fade-in_150ms_ease-out] data-[state=closed]:animate-[dialog-fade-out_150ms_ease-in] motion-reduce:animate-none";
 const PANEL = "fixed z-50 flex flex-col overflow-hidden border border-subtle bg-surface shadow-modal";
+const PANEL_GUARD = "fixed z-[70] flex flex-col overflow-hidden border border-subtle bg-surface shadow-modal";
 /** Mobile (<768px, sama dengan batas kartu DESIGN §12.10): tempel ke bawah
  *  layar, sudut atas membulat, animasi naik, hormati safe-area. */
 const SHEET =
@@ -240,9 +246,11 @@ const CENTER =
  * dialog konfirmasi. Varian drawer kanan 480px dihapus supaya tidak ada
  * halaman yang bisa kembali ke posisi samping diam-diam. */
 
-export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onClose, onSubmit, footer, busy, children }: {
+export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onClose, onSubmit, footer, busy, guard, children }: {
   /** Kelas `max-w-*` dialog tengah. */
   width?: string;
+  /** Dialog guard di atas dialog induk: overlay tanpa blur tambahan. */
+  guard?: boolean;
   /** Mutasi berjalan: silang, Esc, dan klik overlay tidak menutup
    *  modal, supaya jejak job tidak hilang dari layar selagi permintaan
    *  tetap berjalan di server. */
@@ -265,21 +273,39 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
     <>
     <Dialog.Root open onOpenChange={(o) => !o && !busy && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className={OVERLAY} />
+        <Dialog.Overlay className={guard ? OVERLAY_GUARD : OVERLAY} />
         <Dialog.Content
-          className={`${PANEL} ${CENTER} ${width} ${SHEET}`}
+          className={`${guard ? PANEL_GUARD : PANEL} ${CENTER} ${width} ${SHEET}`}
+          onOpenAutoFocus={(e) => {
+            /* Fokus awal tidak jatuh ke tombol silang (elemen tabbable
+             * pertama menurut urutan DOM). Isian ber-autoFocus hanya
+             * difokuskan di desktop pointer presisi (kebijakan
+             * desktopFocus); selain itu konten dialog jadi titik awal
+             * supaya pembaca layar menerima judul lebih dulu. */
+            const content = e.currentTarget as HTMLElement;
+            const auto = shouldAutoFocus()
+              ? content.querySelector<HTMLElement>("[autofocus]")
+              : null;
+            e.preventDefault();
+            (auto ?? content).focus();
+          }}
         >
+          <Dialog.Description className="sr-only">
+            {typeof title === "string" ? `Dialog ${title}.` : "Dialog aplikasi Nexfiber."}
+          </Dialog.Description>
           <div className="flex items-start justify-between gap-3 border-b border-subtle px-6 py-5">
             {branded ? (
               <div className="flex min-w-0 items-start gap-2.5">
                 {icon && <IconTile icon={icon} size="sm" />}
                 <div className="min-w-0">
-                  <Dialog.Title className="text-lg font-semibold text-primary">{title}</Dialog.Title>
-                  {subtitle && <div className="text-xs text-muted">{subtitle}</div>}
+                  <Dialog.Title className="min-w-0 text-lg font-semibold break-words text-primary">{title}</Dialog.Title>
+                  {subtitle && <div className="min-w-0 text-xs break-words text-muted">{subtitle}</div>}
                 </div>
               </div>
             ) : (
-              <Dialog.Title className="text-lg font-semibold text-primary">{title}</Dialog.Title>
+              <div className="min-w-0">
+                <Dialog.Title className="min-w-0 text-lg font-semibold break-words text-primary">{title}</Dialog.Title>
+              </div>
             )}
             <Dialog.Close
               disabled={busy}
@@ -333,7 +359,7 @@ function useDiscardGuard(dirty: boolean | undefined, onClose: () => void) {
   const requestClose = () => { if (dirty) setDiscard(true); else onClose(); };
   const discardDialog = discard ? (
     <ConfirmShell title="Buang perubahan?" body="Perubahan yang belum disimpan akan hilang."
-                  action="Buang perubahan" danger
+                  action="Buang perubahan" danger guard
                   onConfirm={onClose} onClose={() => setDiscard(false)} />
   ) : null;
   return { requestClose, discardDialog };
@@ -511,12 +537,15 @@ export function DrawerShell({
  *  dialog baca-saja tetap "Tutup" lewat prop closeLabel yang sudah ada. */
 export function ConfirmShell({
   title, body, action, onConfirm, onClose, error, busy, disabled, danger = true,
-  closeLabel = "Batal", dirty, children,
+  closeLabel = "Batal", dirty, guard, children,
 }: {
   title: ReactNode; body?: ReactNode; action: string;
   onConfirm: () => void; onClose: () => void;
   error?: string | null; busy?: boolean; disabled?: boolean; danger?: boolean;
-  closeLabel?: string; dirty?: boolean; children?: ReactNode;
+  closeLabel?: string; dirty?: boolean;
+  /** Render sebagai guard di atas dialog induk (overlay tanpa blur tambahan). */
+  guard?: boolean;
+  children?: ReactNode;
 }) {
   const { requestClose: guardClose, discardDialog } = useDiscardGuard(dirty, onClose);
   const requestClose = () => { if (!busy) guardClose(); };
@@ -526,6 +555,7 @@ export function ConfirmShell({
       title={title}
       onClose={requestClose}
       busy={busy}
+      guard={guard}
       width="max-w-[400px]"
       onSubmit={onConfirm}
       footer={

@@ -3,7 +3,7 @@
  *  hanya di state lokal, "Clear WiFi port settings" memakai kind `wifi-clear`.
  *  Tidak ada field DHCP: tidak ada sintaks DHCP WiFi yang terbukti di repo, jadi field
  *  itu hanya akan dibuang diam-diam oleh backend kalau tetap ditampilkan. */
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { serviceVlanOptions, type OnuConfigOptions } from "../../../lib/onuActions";
 import { ETH_MODE_OPTIONS, ethModeLabel } from "../../data";
 import { Help, ModalShell, PasswordInput, Radios, Row, Select, VlanMulti, field } from "./ModalShell";
@@ -64,6 +64,17 @@ export function WifiPortModal(
   // Konfirmasi dua klik untuk Clear (tanpa modal baru): klik pertama meminta
   // konfirmasi, klik kedua menjalankan. Tombol juga mati saat aksi lain berjalan.
   const [confirmClear, setConfirmClear] = useState(false);
+  // Konfirmasi tidak menggantung: kedaluwarsa sesudah 5 detik dan reset
+  // setiap isian form berubah, supaya klik yang dikira klik pertama
+  // tidak langsung menghapus setelan.
+  useEffect(() => {
+    if (!confirmClear) return;
+    const t = setTimeout(() => setConfirmClear(false), 5000);
+    return () => clearTimeout(t);
+  }, [confirmClear]);
+  useEffect(() => {
+    setConfirmClear(false);
+  }, [enabled, mode, vlan, allowed, ssid, auth, pass]);
   const vlanList = serviceVlanOptions(options);
   const showAllowed = mode === "trunk" || mode === "hybrid";
   const text = (v: string) => (v.trim() === "" ? null : v.trim());

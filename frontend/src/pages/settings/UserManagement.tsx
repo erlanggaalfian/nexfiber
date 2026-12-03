@@ -7,7 +7,7 @@ import { Navigate } from "react-router";
 import * as z from "zod";
 import { masterName } from "../../lib/formSchemas";
 import { PageTitle, ROLE_LABEL, fmtDateTime } from "../../components/data";
-import { Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
+import { Field, FilterStateNote, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { ConfirmShell, DrawerShell, ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
 import { TonePill } from "../../components/ui/StatusBadge";
@@ -129,7 +129,10 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
     <DrawerShell
       title={edit ? `Ubah ${edit.username}` : "Tambah pengguna"}
       dirty={formState.isDirty || picked !== null}
-      disabled={edit ? !(formState.isDirty || picked !== null) : false}
+      /* Akses OLT pengguna yang diubah gagal dimuat: Simpan mati supaya
+         daftar akses yang tidak lengkap tidak menimpa akses tersimpan. */
+      disabled={(edit ? !(formState.isDirty || picked !== null) : false)
+        || (!!edit && access.isError)}
       onClose={onClose}
       onSubmit={() => void handleSubmit((f) => save.mutate(f))()}
       busy={save.isPending}
@@ -161,17 +164,27 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
               )}
               {isSuper && role === "user" && (
                 <Field label="Admin induk" error={formState.errors.admin_id?.message}>
-                  <select className={input} {...register("admin_id")}>
-                    <option value="">Pilih Admin…</option>
-                    {(admins.data ?? []).map((a) => (
-                      <option key={a.id} value={a.id}>{a.username}</option>
-                    ))}
-                  </select>
+                  {admins.isError ? (
+                    <FilterStateNote error="Daftar Admin gagal dimuat." onRetry={() => admins.refetch()} />
+                  ) : admins.isPending ? (
+                    <FilterStateNote loading />
+                  ) : (
+                    <select className={input} {...register("admin_id")}>
+                      <option value="">Pilih Admin…</option>
+                      {(admins.data ?? []).map((a) => (
+                        <option key={a.id} value={a.id}>{a.username}</option>
+                      ))}
+                    </select>
+                  )}
                 </Field>
               )}
               {isSuper && role !== "user" && (
                 <Field label="OLT yang dikelola">
-                  {olts.isPending || access.isPending ? (
+                  {olts.isError ? (
+                    <FilterStateNote error="Daftar OLT gagal dimuat." onRetry={() => olts.refetch()} />
+                  ) : access.isError ? (
+                    <FilterStateNote error="Akses OLT pengguna ini gagal dimuat." onRetry={() => access.refetch()} />
+                  ) : olts.isPending || access.isPending ? (
                     <p className="text-muted">Memuat OLT…</p>
                   ) : (olts.data ?? []).length === 0 ? (
                     <p className="text-muted">Belum ada OLT.</p>

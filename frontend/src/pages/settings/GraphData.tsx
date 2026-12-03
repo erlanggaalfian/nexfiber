@@ -247,11 +247,11 @@ const HISTORY_GAP_MS: Record<ChartRange, number> = {
 
 const trafficSeries = (points: TrafficHistoryPoint[]): Series[] => [
   {
-    label: "Download", line: "text-brand", dot: "fill-brand", swatch: "bg-brand",
+    label: "Unduh", line: "text-brand", dot: "fill-brand", swatch: "bg-brand",
     points: points.map((p) => ({ t: Date.parse(p.sampled_at), v: p.in_bps === null ? null : p.in_bps / 1e6 })),
   },
   {
-    label: "Upload", line: "text-ink", dot: "fill-ink", swatch: "bg-ink",
+    label: "Unggah", line: "text-ink", dot: "fill-ink", swatch: "bg-ink",
     points: points.map((p) => ({ t: Date.parse(p.sampled_at), v: p.out_bps === null ? null : p.out_bps / 1e6 })),
   },
 ];
@@ -412,8 +412,8 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                       resetKey={`olt-traffic:${oltId}:${range}`}
                       emptyText="Belum ada sampel trafik. Tunggu sinkron berikutnya."
                       series={[
-                        { label: "Download", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggTraffic.down },
-                        { label: "Upload", line: "text-ink", dot: "fill-ink", swatch: "bg-ink", points: aggTraffic.up },
+                        { label: "Unduh", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggTraffic.down },
+                        { label: "Unggah", line: "text-ink", dot: "fill-ink", swatch: "bg-ink", points: aggTraffic.up },
                       ]}
                     />
                   </>
@@ -574,7 +574,13 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
     mutationFn: (days: number) => api<Retention>("/api/settings/graph-data/retention", {
       method: "PUT", json: { ...retention, [kind]: days },
     }),
-    onSuccess: (data) => qc.setQueryData(["graph-data", "retention"], data),
+    onSuccess: (data) => {
+      qc.setQueryData(["graph-data", "retention"], data);
+      // Dialog konfirmasi retensi menutup sesudah simpan sukses, sama
+      // seperti Confirm lain; selama berjalan busy dan galat tampil di
+      // dalam dialog.
+      setRetentionConfirm(null);
+    },
   });
   const previewDelete = useMutation({
     mutationFn: () => api<DeleteResult>("/api/settings/graph-data/preview-delete", {
@@ -750,7 +756,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
           busy={saveRetention.isPending}
           error={saveRetention.error?.message}
           onClose={() => setRetentionConfirm(null)}
-          onConfirm={() => { const days = retentionConfirm; setRetentionConfirm(null); saveRetention.mutate(days); }}
+          onConfirm={() => saveRetention.mutate(retentionConfirm)}
         />
       )}
 

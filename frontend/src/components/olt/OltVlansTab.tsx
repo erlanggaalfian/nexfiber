@@ -233,15 +233,20 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
       if (job.data.status === "success") setInitial({ ...value });
     }
   }, [job.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Pola VlanDrawer: mutasi selesai begitu job_id diterima, jadi busy
+  // harus mengikuti job-nya, bukan mutasinya. Selagi job berjalan drawer
+  // tidak bisa ditutup dan Simpan tidak bisa mengirim job kedua; sesudah
+  // job gagal busy lepas dan Simpan hidup lagi untuk coba ulang.
+  const jobRunning = jobId !== null && !(job.data && DONE.has(job.data.status));
 
   return (
     <Drawer
       title={`Port uplink VLAN ${vlan.vlan_id}`}
       onClose={onClose}
       onSubmit={() => save.mutate()}
-      busy={save.isPending}
-      dirty={dirty}
-      disabled={!dirty || allPorts.length === 0}
+      busy={save.isPending || jobRunning}
+      dirty={dirty && !jobRunning}
+      disabled={!dirty || jobRunning || allPorts.length === 0}
       error={save.error?.message}
     >
       {allPorts.length === 0 ? (

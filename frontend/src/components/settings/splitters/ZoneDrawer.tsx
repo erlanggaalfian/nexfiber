@@ -59,7 +59,7 @@ export function ZoneDrawer({ edit, onClose }: { edit: Zone | null; onClose: () =
       <Field label="ID eksternal" error={formState.errors.external_id?.message}><input className={input} autoComplete="off" placeholder="Contoh: WNG" {...register("external_id")} /></Field>
       {/* Tahap 3D: satu kolom di bawah sm supaya field lat/long tidak sempit
         di bottom sheet mobile; desktop (viewport >= 640px) tetap 2 kolom. */}
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-2 sm:grid-cols-2">
         <Field label="Lintang" error={formState.errors.latitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" placeholder="-6.200000" {...register("latitude")} /></Field>
         <Field label="Bujur" error={formState.errors.longitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" placeholder="106.816660" {...register("longitude")} /></Field>
       </div>

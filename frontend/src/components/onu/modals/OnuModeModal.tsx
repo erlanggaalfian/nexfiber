@@ -14,6 +14,7 @@ import { useState, type ReactNode } from "react";
 import { api, type IpPool } from "../../../lib/api";
 import { type OnuConfigOptions } from "../../../lib/onuActions";
 import { wanVlanChoices } from "../../../lib/wanVlan";
+import { Button } from "../../ui/button";
 import { Help, ModalShell, PasswordInput, Radios, Row, Select, field } from "./ModalShell";
 
 export type OnuModeBody = {
@@ -133,19 +134,25 @@ export function OnuModeModal(
     const parts = v.trim().split(".");
     return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
   };
-  const poolError = !isStatic || ipSource !== "pool" ? undefined
-    : wanPools.length === 0
-      ? "Belum ada pool IP WAN untuk OLT ini. Buat pool di Detail OLT tab Pool IP, atau pilih IP manual."
-      : poolId === "" ? "Pilih pool IP WAN."
-        : pickedPool && !pickedPool.next_free_ip ? "Pool ini tidak punya IP bebas."
-          : undefined;
+  // Tiga keadaan pool dibedakan: memuat dan gagal tidak boleh terbaca
+  // sebagai belum ada pool. Memuat menahan Simpan lewat poolLoading,
+  // gagal dan kosong sungguhan lewat poolError.
+  const poolLoading = isStatic && ipSource === "pool" && pools.isPending;
+  const poolError = !isStatic || ipSource !== "pool" || pools.isPending ? undefined
+    : pools.isError
+      ? "Pool IP WAN gagal dimuat."
+      : wanPools.length === 0
+        ? "Belum ada pool IP WAN untuk OLT ini. Buat pool di Detail OLT tab Pool IP, atau pilih IP manual."
+        : poolId === "" ? "Pilih pool IP WAN."
+          : pickedPool && !pickedPool.next_free_ip ? "Pool ini tidak punya IP bebas."
+            : undefined;
   const ipError = !isStatic || ipSource !== "manual" ? undefined
     : ip.trim() === "" ? "Alamat IP WAN wajib diisi."
       : !ipv4Ok(ip) ? "Format alamat IP tidak sah, contoh 10.0.0.2."
         : undefined;
   const userError = isPppoe && user.trim() === "" ? "Nama pengguna PPPoE wajib diisi." : undefined;
   const passError = isPppoe && pass === "" ? "Kata sandi PPPoE wajib diisi." : undefined;
-  const valid = !poolError && !ipError && !userError && !passError;
+  const valid = !poolError && !poolLoading && !ipError && !userError && !passError;
 
   return (
     <ModalShell title="Perbarui mode ONU" icon={icon} subtitle={subtitle} action="Simpan" supported={supported} note={note}
@@ -210,13 +217,21 @@ export function OnuModeModal(
                      hint={pickedPool
                        ? `IP bebas berikutnya ${pickedPool.next_free_ip ?? "tidak ada"} dari ${pickedPool.cidr}.`
                        : "Pool dikelola di Detail OLT tab Pool IP."}>
-                  <Select value={poolId} onChange={setPoolId} label="Pool IP WAN" placeholder="Pilih pool…">
-                    {wanPools.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} · {p.cidr} · bebas {p.free_addresses}
-                      </option>
-                    ))}
-                  </Select>
+                  {pools.isPending ? (
+                    <p className="text-sm text-muted" role="status">Memuat pool IP WAN…</p>
+                  ) : pools.isError ? (
+                    <span className="flex flex-wrap items-center gap-2">
+                      <Button size="sm" variant="secondary" onClick={() => pools.refetch()}>Coba lagi</Button>
+                    </span>
+                  ) : (
+                    <Select value={poolId} onChange={setPoolId} label="Pool IP WAN" placeholder="Pilih pool…">
+                      {wanPools.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} · {p.cidr} · bebas {p.free_addresses}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
                 </Row>
               )}
               {ipSource === "manual" && (

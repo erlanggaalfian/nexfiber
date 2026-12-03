@@ -11,6 +11,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, type IpPool } from "../../../lib/api";
+import { Button } from "../../ui/button";
 import { ModalShell, Help, Radios, Row, field } from "./ModalShell";
 /** Netmask dari panjang prefix CIDR pool, mis. /22 -> 255.255.252.0. */
 function netmaskOf(cidr: string): string {
@@ -88,8 +89,19 @@ export function MgmtIpModal(
       </Row>
       {mode === "manual" && (
         <>
-          {mgmtPools.length > 0 && (
-            <Row label="Ambil dari pool manajemen" hint="Mengisi IP bebas berikutnya dan netmask pool.">
+          {/* Baris pool selalu tampil: kegagalan muat tidak boleh hilang
+              diam-diam seolah pool memang tidak ada. */}
+          <Row label="Ambil dari pool manajemen" hint="Mengisi IP bebas berikutnya dan netmask pool.">
+            {pools.isPending ? (
+              <p className="text-sm text-muted" role="status">Memuat pool manajemen…</p>
+            ) : pools.isError ? (
+              <span className="flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
+                Pool manajemen gagal dimuat.
+                <Button size="sm" variant="secondary" onClick={() => pools.refetch()}>Coba lagi</Button>
+              </span>
+            ) : mgmtPools.length === 0 ? (
+              <p className="text-sm text-muted">Belum ada pool manajemen untuk OLT ini. Isi alamat IP manual di bawah.</p>
+            ) : (
               <select className={field} defaultValue="" aria-label="Pool manajemen"
                       onChange={(e) => pickPool(e.target.value)}>
                 <option value="">Pilih pool…</option>
@@ -99,8 +111,8 @@ export function MgmtIpModal(
                   </option>
                 ))}
               </select>
-            </Row>
-          )}
+            )}
+          </Row>
           <Row label="Alamat IP manajemen" error={ipError}>
             <input className={`${field} font-mono-num`} value={ip} autoComplete="off" aria-label="Alamat IP manajemen"
                    onChange={(e) => setIp(e.target.value.trim())} />

@@ -145,6 +145,7 @@ export function AuthorizeOnu() {
   // Catatan GPS terpisah dari catatan preset di atas formulir: pesan GPS
   // tampil di bawah tombol GPS, bukan di atas halaman yang sudah tergulir.
   const [gpsNote, setGpsNote] = useState<string | null>(null);
+  const [gpsBusy, setGpsBusy] = useState(false);
 
   const pending = useQuery({
     queryKey: ["pending", oltId],
@@ -239,7 +240,7 @@ export function AuthorizeOnu() {
       return api<OnuPreset>("/api/onu-presets", {
         method: "POST",
         json: {
-          name: presetName, onu_type_id: Number(f.onu_type_id), vlan: vlan?.vlan_id ?? null,
+          name: presetName.trim(), onu_type_id: Number(f.onu_type_id), vlan: vlan?.vlan_id ?? null,
           download_profile: dn?.name ?? null, upload_profile: up?.name ?? null,
           onu_mode: f.onu_mode, wan_mode: f.wan_mode,
           zone_id: numOrNull(f.zone_id), splitter_id: numOrNull(f.splitter_id),
@@ -309,6 +310,11 @@ export function AuthorizeOnu() {
     !filteredSplitters.some((s) => s.id === selectedSplitter.id)
     ? [...filteredSplitters, selectedSplitter] : filteredSplitters;
   const splitter = (splitters.data ?? []).find((s) => String(s.id) === splitterId);
+  // Port terpakai hanya dipercaya sesudah detail splitter termuat: selagi
+  // memuat atau gagal, daftar port kosong akan terbaca sebagai semua port
+  // bebas dan operator bisa memilih port yang sudah dipakai ONU lain.
+  const detailPending = !!splitterId && splitterDetail.isPending;
+  const detailFailed = !!splitterId && splitterDetail.isError;
   const usedPorts = new Set(
     (splitterDetail.data?.onus ?? []).map((o) => o.splitter_port).filter((p): p is number => p != null),
   );
@@ -403,14 +409,18 @@ export function AuthorizeOnu() {
               <p className="-mt-1 mb-3 text-xs text-faint">
                 Preset mengisi tipe, VLAN, kecepatan, dan mode secara otomatis.
               </p>
-              <Button disabled={!presetName || savePreset.isPending} onClick={() => savePreset.mutate()}
+              <Button disabled={presetName.trim() === "" || savePreset.isPending} onClick={() => savePreset.mutate()}
                       className="max-md:w-full">
                 Simpan sebagai preset
               </Button>
-              <div className="mt-5 grid gap-x-4 sm:grid-cols-3">
-                <Field label="OLT">
-                  <input className={`${input} text-muted`} value={onu.olt_name} readOnly />
-                </Field>
+              {/* Slot dan Port dua angka pendek: sebaris dua kolom di
+                  mobile, OLT penuh di atasnya; mulai sm tiga kolom. */}
+              <div className="mt-5 grid grid-cols-2 gap-x-4 sm:grid-cols-3">
+                <div className="col-span-2 sm:col-span-1">
+                  <Field label="OLT">
+                    <input className={`${input} text-muted`} value={onu.olt_name} readOnly />
+                  </Field>
+                </div>
                 <Field label="Slot">
                   <input className={`${input} font-mono-num text-muted`} value={onu.slot} readOnly />
                 </Field>
@@ -444,8 +454,8 @@ export function AuthorizeOnu() {
             <Card>
               <SectionHeader title="Layanan" description="Mode, VLAN, zona, dan kecepatan" />
               <div className="mt-4 grid gap-x-4 sm:grid-cols-2">
-                <div className="mb-3.5">
-                  <span className="mb-1 block text-xs font-medium text-muted">Mode ONU *</span>
+                <fieldset className="mb-3.5 min-w-0">
+                  <legend className="mb-1.5 block text-sm font-semibold text-ink">Mode ONU *</legend>
                   <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Mode ONU">
                     {(["routing", "bridging"] as const).map((m) => (
                       <label key={m}
@@ -459,7 +469,7 @@ export function AuthorizeOnu() {
                     ))}
                   </div>
                   <PresetTag show={isFromPreset("onu_mode")} />
-                </div>
+                </fieldset>
                 {onuMode === "routing" && (
                   <Field label="Mode WAN *">
                     <select className={input} {...register("wan_mode")}>
@@ -505,9 +515,28 @@ export function AuthorizeOnu() {
                 </Field>
                 <Field label="Port splitter"
                        error={formState.errors.splitter_port?.message
-                         ?? (values.splitter_port && usedPorts.has(Number(values.splitter_port))
+                         ?? (!detailPending && !detailFailed && values.splitter_port && usedPorts.has(Number(values.splitter_port))
                            ? "Port ini sudah dipakai ONU lain" : undefined)}>
-                  {splitter?.capacity ? (
+                  {detailPending ? (
+                    <>
+                      <select className={input} disabled aria-label="Port splitter">
+                        <option>Memuat port splitter…</option>
+                      </select>
+                      <span className="mt-1 block text-xs text-faint" role="status">
+                        Memuat daftar port yang sudah dipakai…
+                      </span>
+                    </>
+                  ) : detailFailed ? (
+                    <>
+                      <select className={input} disabled aria-label="Port splitter">
+                        <option>Port belum bisa dipilih</option>
+                      </select>
+                      <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-down" role="alert">
+                        Daftar port terpakai gagal dimuat, pilihan port belum bisa dipercaya.
+                        <Button size="sm" variant="quiet" onClick={() => splitterDetail.refetch()}>Coba lagi</Button>
+                      </span>
+                    </>
+                  ) : splitter?.capacity ? (
                     freePorts.length === 0 ? (
                       <>
                         <select className={input} disabled aria-label="Port splitter">
@@ -578,21 +607,26 @@ export function AuthorizeOnu() {
                 <Field label="Lintang" error={formState.errors.latitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("latitude")} /></Field>
                 <Field label="Bujur" error={formState.errors.longitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" {...register("longitude")} /></Field>
               </div>
-              <Button onClick={() => {
+              <Button disabled={gpsBusy} busy={gpsBusy} onClick={() => {
                 if (!navigator.geolocation) {
                   setGpsNote("GPS tidak tersedia di perangkat ini. Isi koordinat manual.");
                   return;
                 }
+                setGpsBusy(true);
                 navigator.geolocation.getCurrentPosition(
                   (pos) => {
+                    setGpsBusy(false);
                     setGpsNote(null);
                     setValue("latitude", String(pos.coords.latitude), { shouldDirty: true });
                     setValue("longitude", String(pos.coords.longitude), { shouldDirty: true });
                   },
-                  () => setGpsNote("Lokasi tidak bisa dibaca. Izinkan akses lokasi atau isi koordinat manual."),
+                  () => {
+                    setGpsBusy(false);
+                    setGpsNote("Lokasi tidak bisa dibaca. Izinkan akses lokasi atau isi koordinat manual.");
+                  },
                 );
               }}>
-                Gunakan GPS
+                {gpsBusy ? "Mencari lokasi…" : "Gunakan GPS"}
               </Button>
               {gpsNote && <p className="mt-2 text-sm text-down" role="alert">{gpsNote}</p>}
             </Card>
@@ -650,7 +684,10 @@ export function AuthorizeOnu() {
           {jobFailed ? (
             <Button type="button" variant="fiber" className="max-lg:flex-1" disabled={resync.isPending || jobBusy}
                     onClick={() => resync.mutate()}>
-              {resync.isPending ? "Mengirim sinkron ulang…" : "Sinkron ulang (perbaiki baris gagal)"}
+              {/* Label pendek di bar mobile: setengah lebar 390px tidak
+                  muat label panjang yang tidak boleh membungkus; maksudnya
+                  dijelaskan paragraf pemulihan di atas bar ini. */}
+              {resync.isPending ? "Mengirim…" : "Sinkron ulang"}
             </Button>
           ) : (
             <Button type="submit" variant="fiber" className="max-lg:flex-1" disabled={jobBusy}>

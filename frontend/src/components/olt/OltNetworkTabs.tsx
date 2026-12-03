@@ -466,7 +466,7 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
           menerima perubahan dari Superadmin, jadi Admin melihatnya
           baca-saja (bukan tombol Simpan yang pasti ditolak 403). */}
       <fieldset disabled={!isSuperadmin} className="min-w-0">
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-x-4 sm:grid-cols-2">
         <Field label="Interval sinkron status ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_status_seconds)} onChange={num("polling_status_seconds")} />{humanSecs(v.polling_status_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_status_seconds)}</span>}</Field>
         <Field label="Interval sinkron optik dan metrik (detik)"><input className={`${input} font-mono-num`} type="number" min={60} max={86400} value={numVal(v.polling_optical_seconds)} onChange={num("polling_optical_seconds")} />{humanSecs(v.polling_optical_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_optical_seconds)}</span>}</Field>
         <Field label="Interval pindai unconfigured (detik)"><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_unconfigured_seconds)} onChange={num("polling_unconfigured_seconds")} />{humanSecs(v.polling_unconfigured_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_unconfigured_seconds)}</span>}</Field>
@@ -632,7 +632,7 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
             error={save.isError ? errText(save.error) : undefined}>
       <Field label="Nama OLT" error={tried ? errors.name || undefined : undefined}><input className={input} value={val("name", d.name)} onChange={set("name")} /></Field>
       <Field label="Alamat manajemen" error={tried ? errors.host || undefined : undefined}><input className={`${input} font-mono-num`} value={val("host", d.host)} onChange={set("host")} /></Field>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-x-4 sm:grid-cols-2">
         <Field label="Port CLI" error={tried ? errors.cli_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" value={val("cli_port", String(d.cli_port))} onChange={set("cli_port")} /></Field>
         <Field label="Port SNMP" error={tried ? errors.snmp_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" value={val("snmp_port", String(d.snmp_port))} onChange={set("snmp_port")} /></Field>
       </div>
@@ -640,7 +640,7 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
       <Field label="Kata sandi CLI baru (kosongkan bila tidak berubah)"><input className={input} type="password" autoComplete="new-password" value={val("cli_password", "")} onChange={set("cli_password")} placeholder="Tersimpan terenkripsi" /></Field>
       <Field label="Community SNMP baru (kosongkan bila tidak berubah)"><input className={input} type="password" autoComplete="new-password" value={val("snmp_community", "")} onChange={set("snmp_community")} placeholder="Tersimpan terenkripsi" /></Field>
       <Field label="Catatan koneksi"><input className={input} value={val("connection_note", d.connection_note ?? "")} onChange={set("connection_note")} placeholder="VPN tunnel, route, dan sebagainya" /></Field>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-x-4 sm:grid-cols-2">
         <Field label="Ambang sinyal peringatan (dBm)" error={tried ? errors.signal_warn_dbm || undefined : undefined}><input className={`${input} font-mono-num`} type="number" step="0.1" value={val("signal_warn_dbm", String(d.signal_warn_dbm))} onChange={set("signal_warn_dbm")} /></Field>
         <Field label="Ambang sinyal kritis (dBm)" error={tried ? errors.signal_critical_dbm || undefined : undefined}><input className={`${input} font-mono-num`} type="number" step="0.1" value={val("signal_critical_dbm", String(d.signal_critical_dbm))} onChange={set("signal_critical_dbm")} /></Field>
         <Field label="Peringatan bila Rx di bawah (dBm)" error={tried ? errors.reject_below_dbm || undefined : undefined}>

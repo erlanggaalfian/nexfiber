@@ -114,8 +114,8 @@ function LiveChart({ points, exportRef, serial }: {
   }
   const hoverPoint = hover.idx !== null ? points[hover.idx] : null;
   const hoverRows = hoverPoint ? [
-    { dot: "bg-fiber", label: "Download", value: mbps(hoverPoint.inMbps) },
-    { dot: "bg-chart-up", label: "Upload", value: mbps(hoverPoint.outMbps) },
+    { dot: "bg-fiber", label: "Unduh", value: mbps(hoverPoint.inMbps) },
+    { dot: "bg-chart-up", label: "Unggah", value: mbps(hoverPoint.outMbps) },
   ] : [];
   return (
     <>
@@ -212,7 +212,9 @@ function CliModal(
       {queueMsg && <p className="mb-2 text-sm text-warn" role="status">{queueMsg}</p>}
       <div className="overflow-hidden rounded-lg bg-[#101010]">
         <div className="flex items-center gap-2 border-b border-[#2a2a2a] px-3 py-2">
-          <span className="min-w-0 grow truncate font-mono-num text-xs text-[#a3a3a3]" title={command || undefined}>
+          {/* Perintah membungkus dua baris supaya utuh terbaca di sentuh,
+              bukan terpotong titik-titik dengan tooltip title saja. */}
+          <span className="min-w-0 grow font-mono-num text-xs break-words text-[#a3a3a3]">
             {command || (running ? "Menunggu perintah dari job…" : DIAG_LABEL[view])}
           </span>
           <button type="button" onClick={copy} disabled={!output}
@@ -445,8 +447,8 @@ export function OnuDiagnosticsPanel(
               </span>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              {rxTile("Download", latest ? mbps(latest.inMbps) : "—")}
-              {rxTile("Upload", latest ? mbps(latest.outMbps) : "—")}
+              {rxTile("Unduh", latest ? mbps(latest.inMbps) : "—")}
+              {rxTile("Unggah", latest ? mbps(latest.outMbps) : "—")}
             </div>
             <div className="mt-4 rounded-xl border border-subtle bg-subtle p-3">
               <CardHead title="Trafik realtime" note={`${trafficPoints.length} sampel · tiap ${LIVE_POLL_MS / 1000} detik`} />

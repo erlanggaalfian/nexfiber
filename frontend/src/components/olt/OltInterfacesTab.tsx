@@ -56,16 +56,21 @@ function PortConfigDrawer({ oltId, port, onClose }: {
       if (job.data.status === "success") setInitial({ autoNego, speed, duplex });
     }
   }, [job.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Pola VlanDrawer: mutasi selesai begitu job_id diterima, jadi busy
+  // harus mengikuti job-nya, bukan mutasinya. Selagi job berjalan drawer
+  // tidak bisa ditutup dan Simpan tidak bisa mengirim job kedua; sesudah
+  // job gagal busy lepas dan Simpan hidup lagi untuk coba ulang.
+  const jobRunning = jobId !== null && !(job.data && DONE.has(job.data.status));
 
   const speeds = PORT_SPEEDS.filter((s) => s !== "10000" || isTenGig(port.name));
   return (
     <Drawer
       title={`Konfigurasi ${port.name}`}
       onClose={onClose}
-      onSubmit={() => { if (canSave && dirty) save.mutate(); }}
-      busy={save.isPending}
-      dirty={dirty}
-      disabled={!canSave || !dirty}
+      onSubmit={() => { if (canSave && dirty && !jobRunning) save.mutate(); }}
+      busy={save.isPending || jobRunning}
+      dirty={dirty && !jobRunning}
+      disabled={!canSave || !dirty || jobRunning}
       error={!canSave ? "Status live port ini tidak diketahui; pilih nilai negosiasi otomatis, kecepatan, dan dupleks yang sebenarnya sebelum menyimpan." : save.error?.message}
     >
       <Field label="Negosiasi otomatis">
