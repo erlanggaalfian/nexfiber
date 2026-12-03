@@ -702,22 +702,31 @@ async def test_signal_history_bucketed_service():
     ids = await _seed(tag)
     try:
         now = datetime.now(UTC)
-        base = now.replace(minute=0, second=0, microsecond=0) \
-            - timedelta(minutes=30)
+        # Sampel ditaruh relatif terhadap batas bucket 2 jam produksi
+        # (SIGNAL_BUCKETS 7d, date_bin berorigin epoch): satu bucket
+        # offline penuh lalu bucket berikutnya berisi online/los/online.
+        # Bentuk lama menaruh sampel +31 menit dan mengharap bucket
+        # 30 menit; lebar bucket produksi berubah 2026-12-03 (603759f)
+        # menjadi 48h 30 menit, 7d 2 jam, 30d 6 jam.
+        epoch = datetime(1970, 1, 1, tzinfo=UTC)
+        bucket_start = epoch + timedelta(
+            hours=2 * int((now - epoch).total_seconds() // 7200))
+        older = bucket_start - timedelta(hours=4)
+        newer = bucket_start - timedelta(hours=2)
         async with SessionLocal() as db:
             db.add_all([
-                OnuSignalHistory(onu_id=ids.onu_id, rx_power_dbm=-20.0,
-                                 tx_power_dbm=2.0, status="online",
-                                 sampled_at=base + timedelta(minutes=1)),
-                OnuSignalHistory(onu_id=ids.onu_id, rx_power_dbm=None,
-                                 status="los",
-                                 sampled_at=base + timedelta(minutes=2)),
-                OnuSignalHistory(onu_id=ids.onu_id, rx_power_dbm=5.0,
-                                 tx_power_dbm=3.0, status="online",
-                                 sampled_at=base + timedelta(minutes=3)),
                 OnuSignalHistory(onu_id=ids.onu_id, rx_power_dbm=-22.0,
                                  status="offline",
-                                 sampled_at=base + timedelta(minutes=31)),
+                                 sampled_at=older + timedelta(minutes=1)),
+                OnuSignalHistory(onu_id=ids.onu_id, rx_power_dbm=-20.0,
+                                 tx_power_dbm=2.0, status="online",
+                                 sampled_at=newer + timedelta(minutes=1)),
+                OnuSignalHistory(onu_id=ids.onu_id, rx_power_dbm=None,
+                                 status="los",
+                                 sampled_at=newer + timedelta(minutes=2)),
+                OnuSignalHistory(onu_id=ids.onu_id, rx_power_dbm=5.0,
+                                 tx_power_dbm=3.0, status="online",
+                                 sampled_at=newer + timedelta(minutes=3)),
             ])
             await db.commit()
         async with SessionLocal() as db:
@@ -728,17 +737,18 @@ async def test_signal_history_bucketed_service():
                 db, ids.serial, "30d", admin)
         # 24h tetap mentah: empat baris apa adanya.
         assert [r.status for r in raw] == [
-            "online", "los", "online", "offline"]
-        # 7d bucket 30 menit: bucket pertama LOS menang, artefak 5.0
-        # tidak menarik rata-rata, sample_count menghitung sampel mentah.
+            "offline", "online", "los", "online"]
+        # 7d bucket 2 jam: bucket offline sendiri, bucket berikutnya LOS
+        # menang, artefak 5.0 tidak menarik rata-rata, sample_count
+        # menghitung sampel mentah.
         assert len(week) == 2
-        assert week[0].status == "los"
-        assert week[0].rx_power_dbm == -20.0
-        assert week[0].tx_power_dbm == 2.5
-        assert week[0].sample_count == 3
-        assert week[1].status == "offline"
-        assert week[1].rx_power_dbm == -22.0
-        # 30d bucket 2 jam: jumlah sampel utuh, titik jauh lebih sedikit.
+        assert week[0].status == "offline"
+        assert week[0].rx_power_dbm == -22.0
+        assert week[1].status == "los"
+        assert week[1].rx_power_dbm == -20.0
+        assert week[1].tx_power_dbm == 2.5
+        assert week[1].sample_count == 3
+        # 30d bucket 6 jam: jumlah sampel utuh, titik jauh lebih sedikit.
         assert sum(p.sample_count for p in month) == 4
         assert len(month) <= 2
         assert any(p.status == "los" for p in month)
