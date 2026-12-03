@@ -252,11 +252,13 @@ async def count_by_signal(db: AsyncSession, scope: Scope) -> dict[str, int]:
         counts[rx_bucket(rx)] += 1
     return counts
 
-async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> list[dict]:
+async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> tuple[list[dict], int]:
     """ONU paling perlu perhatian: LOS lebih dulu, lalu Down, PowerDown,
     Rx kritis, Rx lemah (urutan prototipe putaran 17 supaya Down dan
     PowerDown tidak tenggelam di bawah Rx lemah). Batas bucket dari
-    core.signal (satu sumber)."""
+    core.signal (satu sumber). Mengembalikan (baris terbatas, total
+    semua ONU yang memenuhi syarat) supaya UI bisa menyatakan
+    "menampilkan X dari N" alih-alih memotong diam-diam."""
 
     stmt = (
         select(Onu.id, Onu.serial_number, Onu.customer_name, Onu.name, Onu.status,
@@ -312,7 +314,7 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8) -> list
             "last_down_at": down_at.isoformat() if down_at else None,
             "olt_name": olt_name, "slot": slot, "port": port,
         })
-    return out
+    return out, len(rows)
 
 
 def _global_or_scoped(stmt: Select, col, olt_id: int | None, scope: Scope) -> Select:

@@ -460,10 +460,11 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Interval sinkron status ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_status_seconds)} onChange={num("polling_status_seconds")} />{humanSecs(v.polling_status_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_status_seconds)}</span>}</Field>
         <Field label="Interval sinkron optik dan metrik (detik)"><input className={`${input} font-mono-num`} type="number" min={60} max={86400} value={numVal(v.polling_optical_seconds)} onChange={num("polling_optical_seconds")} />{humanSecs(v.polling_optical_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_optical_seconds)}</span>}</Field>
-        <Field label="Interval scan unconfigured (detik)"><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_unconfigured_seconds)} onChange={num("polling_unconfigured_seconds")} />{humanSecs(v.polling_unconfigured_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_unconfigured_seconds)}</span>}</Field>
+        <Field label="Interval pindai unconfigured (detik)"><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_unconfigured_seconds)} onChange={num("polling_unconfigured_seconds")} />{humanSecs(v.polling_unconfigured_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_unconfigured_seconds)}</span>}</Field>
         <Field label="Interval sampel trafik (menit)"><input className={`${input} font-mono-num`} type="number" min={1} max={60} value={numVal(v.traffic_sample_minutes)} onChange={num("traffic_sample_minutes")} />{humanMins(v.traffic_sample_minutes) && <span className="mt-1.5 block text-xs text-muted">{humanMins(v.traffic_sample_minutes)}</span>}</Field>
       </div>
-      <div className="mt-4 grid items-start gap-4 sm:grid-cols-2">
+      {/* Tanpa items-start: dua kartu sakelar sama tinggi satu baris. */}
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
         <div className="rounded-xl border border-subtle bg-subtle p-5">
           <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium">
             <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={v.auto_save_config_enabled} onChange={toggle("auto_save_config_enabled")} />
@@ -483,7 +484,7 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
       </div>
       {save.isError && <p className="mt-2 text-sm text-down" role="alert">{errText(save.error)}</p>}
       {saveConfig.isError && <p className="mt-2 text-sm text-down" role="alert">Simpan konfigurasi ke OLT gagal: {errText(saveConfig.error)}</p>}
-      {dirty && !valid && <p className="mt-2 text-sm text-down" role="alert">Interval belum valid: status 30 sampai 3.600 detik, optik 60 sampai 86.400 detik, scan 30 sampai 3.600 detik, sampel trafik 1 sampai 60 menit, simpan otomatis 5 sampai 1.440 menit.</p>}
+      {dirty && !valid && <p className="mt-2 text-sm text-down" role="alert">Interval belum valid: status 30 sampai 3.600 detik, optik 60 sampai 86.400 detik, pindai 30 sampai 3.600 detik, sampel trafik 1 sampai 60 menit, simpan otomatis 5 sampai 1.440 menit.</p>}
       <div className="mt-5 flex flex-wrap gap-2.5">
         <Button variant="fiber" busy={save.isPending} disabled={!dirty || !valid}
                 onClick={() => form && save.mutate({ ...form, auto_save_config_minutes: autoSaveMins })}>Simpan</Button>
@@ -621,12 +622,12 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
         <Field label="Tolak otorisasi di bawah (dBm)" error={tried ? errors.reject_below_dbm || undefined : undefined}><input className={`${input} font-mono-num`} type="number" step="0.1" placeholder="Kosong = tanpa batas" value={val("reject_below_dbm", d.reject_below_dbm === null ? "" : String(d.reject_below_dbm))} onChange={set("reject_below_dbm")} /></Field>
         <Field label="Maks ONU per port" error={tried ? errors.max_onu_per_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" min={1} max={256} value={val("max_onu_per_port", String(d.max_onu_per_port))} onChange={set("max_onu_per_port")} /></Field>
       </div>
-      <Field label="Server NTP (pisah koma)"><input className={`${input} font-mono-num`} value={val("ntp_servers", d.ntp_servers.join(", "))} onChange={set("ntp_servers")} /></Field>
+      <Field label="Server NTP (pisah koma)"><input className={`${input} font-mono-num`} placeholder="Contoh: 192.168.1.1, 192.168.1.2" value={val("ntp_servers", d.ntp_servers.join(", "))} onChange={set("ntp_servers")} /></Field>
       <CheckField label="Modul IPTV aktif">
         <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={val("iptv_enabled", d.iptv_enabled ? "1" : "0") === "1"}
                onChange={(e) => setForm({ ...form, iptv_enabled: e.target.checked ? "1" : "0" })} />
       </CheckField>
-      <CheckField label="SNMP traps aktif">
+      <CheckField label="Trap SNMP aktif">
         <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={val("snmp_traps_enabled", d.snmp_traps_enabled ? "1" : "0") === "1"}
                onChange={(e) => setForm({ ...form, snmp_traps_enabled: e.target.checked ? "1" : "0" })} />
       </CheckField>

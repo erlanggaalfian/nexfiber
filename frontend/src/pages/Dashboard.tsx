@@ -219,6 +219,10 @@ const ATTN_CHIP: Record<KpiTint, string> = {
 
 function AttentionCard({ d }: { d: Dash }) {
   const items = buildAttention(d);
+  // Daftar ONU dibatasi backend (8 baris teratas); totalnya dinyatakan
+  // supaya potongan itu tidak terbaca sebagai seluruh masalah.
+  const shownOnus = d.attention?.length ?? 0;
+  const totalOnus = d.attention_total ?? shownOnus;
   return (
     <Card>
       <SectionHead icon={<Warning size={16} />} tint="down" title="Perlu perhatian"
@@ -254,6 +258,11 @@ function AttentionCard({ d }: { d: Dash }) {
             );
           })}
         </ul>
+      )}
+      {totalOnus > shownOnus && (
+        <p className="mt-3 text-sm text-muted">
+          Menampilkan {nf.format(shownOnus)} dari {nf.format(totalOnus)} ONU yang perlu perhatian, urut dari yang paling mendesak.
+        </p>
       )}
     </Card>
   );

@@ -47,9 +47,11 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
               {o.customer_name ?? o.name ?? "—"}
             </Link>
             <p className="mt-1 truncate font-mono-num text-xs text-muted">{o.serial_number}</p>
-            <div className="mt-2 flex items-center gap-2">
+            {/* flex-wrap: pill status panjang (Dying Gasp) dan PON
+                tidak saling menyempitkan di layar sempit. */}
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5">
               <OnuStatusBadge status={o.status} reason={o.last_down_reason} withLabel />
-              <span className="ml-auto font-mono-num text-xs text-muted">{ponLabel(o.slot, o.port, o.onu_index)}</span>
+              <span className="ml-auto font-mono-num text-xs whitespace-nowrap text-muted">{ponLabel(o.slot, o.port, o.onu_index)}</span>
             </div>
           </MobileCard>
         )}
@@ -90,28 +92,29 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
   const extra = settingsQ.data;
   // Nilai teknis (IP, port, angka, versi) mono; nilai kalimat biasa
   // memakai huruf normal supaya tabel tidak terasa seperti keluaran CLI.
+  // Nama, alamat manajemen, versi perangkat lunak, dan sinkron terakhir
+  // sudah tampil di Informasi OLT di atas; tabel ini hanya memuat
+  // pengaturan yang belum terlihat di sana supaya halaman tidak
+  // mengulang nilai yang sama dua kali.
   const settings: [string, string, boolean][] = [
-    ["Nama", d.name, false],
-    ["Alamat IP", d.host, true],
     ["Protokol CLI", d.cli_protocol === "ssh" ? "SSH" : d.cli_protocol === "telnet" ? "Telnet" : d.cli_protocol.toUpperCase(), true],
     ["Port CLI", String(d.cli_port), true],
     ["Nama pengguna CLI", d.cli_username, true],
     ["Kata sandi CLI", "Tersimpan terenkripsi", false],
     ["Port SNMP", String(d.snmp_port), true],
     ["Community SNMP", "Tersimpan terenkripsi", false],
-    ["Versi perangkat lunak", d.software_version ?? "—", true],
     ["Nama sistem (sysName)", d.sys_name ?? "—", true],
     ["Lokasi sistem (sysLocation)", d.sys_location ?? "—", false],
     ["Kapasitas", `${nf.format(d.pon_port_count)} port PON × ${nf.format(d.max_onu_per_port)} ONU`, false],
     ["Simpan konfigurasi", "Otomatis tiap jam, atau tombol Simpan konfigurasi", false],
-    ["Sinkron terakhir", fmtDateTime(d.last_sync_at), true],
     ...(extra ? ([
+      ["Maks ONU per port", nf.format(extra.max_onu_per_port), true],
       ["Ambang sinyal peringatan", `${fmt1(extra.signal_warn_dbm)} dBm`, true],
       ["Ambang sinyal kritis", `${fmt1(extra.signal_critical_dbm)} dBm`, true],
       ["Tolak otorisasi di bawah", extra.reject_below_dbm === null ? "Tanpa batas" : `${fmt1(extra.reject_below_dbm)} dBm`, extra.reject_below_dbm !== null],
       ["Server NTP", extra.ntp_servers.join(", ") || "—", true],
       ["Modul IPTV", extra.iptv_enabled ? "Aktif" : "Nonaktif", false],
-      ["SNMP traps", extra.snmp_traps_enabled ? "Aktif" : "Nonaktif", false],
+      ["Trap SNMP", extra.snmp_traps_enabled ? "Aktif" : "Nonaktif", false],
       ["Catatan koneksi", extra.connection_note ?? "—", false],
     ] as [string, string, boolean][]) : []),
   ];
@@ -120,7 +123,9 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
       <TabHead title="Detail OLT" />
       <section className="entrance rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
         <h3 className="mb-4 text-base font-semibold text-ink">Informasi OLT</h3>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-5 lg:grid-cols-4">
+        {/* 10 item: 5 kolom di desktop memberi dua baris penuh, 4 kolom
+            menyisakan setengah baris kosong di bawah. */}
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-5 lg:grid-cols-5">
           <InfoItem label="Nama" value={d.name} />
           <InfoItem label="Model" value={`${vendorLabel(d.vendor)} ${d.model}`} />
           <InfoItem label="Status" value={<StatusBadge status={d.status} withLabel />} />

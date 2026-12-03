@@ -330,6 +330,7 @@ export type Dashboard = {
   olts: OltRow[];
   recent_activity: LogRow[];
   attention: AttentionOnu[];
+  attention_total?: number;
 };
 
 export type SystemStatus = {
