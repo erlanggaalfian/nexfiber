@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 export function TabHead({ title, action }: { title: string; action?: ReactNode }) {
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-      <h2 className="text-lg font-semibold text-ink">{title}</h2>
+      <h2 className="text-lg font-semibold text-balance text-ink">{title}</h2>
       {action}
     </div>
   );

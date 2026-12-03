@@ -535,6 +535,14 @@
   * {
     border-color: var(--border);
   }
+  /* Sentuh: tanpa jeda zoom ketuk-dua dan tanpa kilat abu bawaan browser;
+     umpan tekan aplikasi sendiri (active:scale/bg) yang berbicara. */
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+  button, a, summary, label, [role="button"], [role="radio"], [role="tab"] {
+    touch-action: manipulation;
+  }
   /* Satu aturan global, bukan per halaman: semua baris tabel yang berubah
      warna saat hover menganimasikan 150ms, jadi tidak ada baris yang
      melompat warnanya sementara baris lain halus. */

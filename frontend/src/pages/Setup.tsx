@@ -57,7 +57,7 @@ export function Setup() {
     <AuthCard onSubmit={submit}>
       <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">Setup awal</h1>
       <p className="mb-5 text-sm text-muted">Buat akun Superadmin pertama untuk memulai.</p>
-      <Field label="Nama pengguna" name="username" autoFocus={shouldAutoFocus()} autoComplete="username"
+      <Field label="Nama pengguna" name="username" autoFocus={shouldAutoFocus()} autoComplete="username" spellCheck={false}
              pattern="[A-Za-z0-9_.\-]{3,64}" placeholder="superadmin"
              hint="3 sampai 64 karakter: huruf, angka, titik, garis bawah, atau strip." />
       <Field label="Nama" name="full_name" autoComplete="name" hint="Nama lengkap pemilik akun Superadmin." />

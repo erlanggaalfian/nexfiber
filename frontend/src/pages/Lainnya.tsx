@@ -1,6 +1,7 @@
 import { CaretRight, ClockCounterClockwise, Key, Palette, SignOut } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
+import { input } from "../components/crud";
 import { PageTitle } from "../components/data";
 import { useAuth } from "../lib/auth";
 import { settingsFor } from "../lib/nav";
@@ -63,7 +64,7 @@ export function Lainnya() {
             value={theme}
             onChange={(e) => setTheme(e.target.value as Theme)}
             aria-label="Tema"
-            className="h-[42px] min-w-0 flex-1 rounded-md border border-strong bg-surface px-3.5 text-sm"
+            className={`${input} flex-1`}
           >
             {THEMES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>

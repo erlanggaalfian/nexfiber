@@ -102,10 +102,9 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
   const showReason = o.status !== "online" && o.last_down_reason && o.last_down_reason !== o.status;
   const pon = ponLabel(o.slot, o.port, o.onu_index);
   return (
-    /* Bantalan kartu 20px dari MobileCard (p-5). Jarak antar kartu 16px:
-       tray TableCard memberi gap 10px, ditambah mb 6px di sini (kartu
-       terakhir tanpa margin) tanpa mengubah komponen bersama. */
-    <MobileCard onClick={() => onNavigate(o.id)} className={`${statusAccent(statusKey)} mb-1.5 last:mb-0`}>
+    /* Bantalan kartu 20px dari MobileCard (p-5); jarak antar kartu 16px
+       dari tray TableCard bersama, sama dengan daftar mobile lain. */
+    <MobileCard onClick={() => onNavigate(o.id)} className={statusAccent(statusKey)}>
       {/* Muka kartu mengikuti prototipe: ikon status, nama + serial,
           checkbox pilih, chevron detail, lalu metadata Rx dan PON dua
           kolom berlabel kecil. Detail lain masuk dropdown chevron. */}

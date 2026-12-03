@@ -53,6 +53,10 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
   const qc = useQueryClient();
   const isSuper = me.role === "superadmin";
   const mayPickRole = isSuper || !edit;
+  /* Kata sandi SENDIRI hanya diganti lewat halaman Ubah kata sandi
+     (memverifikasi kata sandi lama); backend menolaknya di PATCH ini,
+     jadi isiannya tidak ditawarkan untuk akun sendiri. */
+  const isSelf = !!edit && edit.id === me.id;
   const admins = useQuery({
     queryKey: ["users", "admin"],
     queryFn: () => api<UserRow[]>("/api/users?role=admin"),
@@ -90,7 +94,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
   const save = useMutation({
     mutationFn: async (f: Form) => {
       const body: Record<string, unknown> = { full_name: f.full_name, role: f.role };
-      if (f.password) body.password = f.password;
+      if (f.password && !isSelf) body.password = f.password;
       if (isSuper && f.role === "user") body.admin_id = Number(f.admin_id) || null;
       if (!isSuper) delete body.role;
       // PENYIMPANGAN dari instruksi literal "hapus role di POST bila bukan
@@ -140,19 +144,25 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
     >
               {!edit && (
                 <Field label="Nama pengguna" error={formState.errors.username?.message}>
-                  <input className={`${input} font-mono-num`} autoFocus={shouldAutoFocus()} autoComplete="off" placeholder="Contoh: operator1" {...register("username")} />
+                  <input className={`${input} font-mono-num`} autoFocus={shouldAutoFocus()} autoComplete="off" spellCheck={false} placeholder="Contoh: operator1" {...register("username")} />
                 </Field>
               )}
               <Field label="Nama" error={formState.errors.full_name?.message}>
                 <input className={input} autoComplete="off" placeholder="Contoh: Operator Satu" {...register("full_name")} />
               </Field>
-              <Field
-                label={edit ? "Kata sandi baru (kosong = tidak diubah)" : "Kata sandi"}
-                error={formState.errors.password?.message}
-              >
-                <PasswordInput label="Kata sandi" value={watch("password") ?? ""}
-                               onChange={(v) => setValue("password", v, { shouldValidate: true, shouldDirty: true })} />
-              </Field>
+              {isSelf ? (
+                <p className="mb-3.5 text-sm text-muted">
+                  Kata sandi akun sendiri diganti lewat halaman Ubah kata sandi.
+                </p>
+              ) : (
+                <Field
+                  label={edit ? "Kata sandi baru (kosong = tidak diubah)" : "Kata sandi"}
+                  error={formState.errors.password?.message}
+                >
+                  <PasswordInput label="Kata sandi" value={watch("password") ?? ""}
+                                 onChange={(v) => setValue("password", v, { shouldValidate: true, shouldDirty: true })} />
+                </Field>
+              )}
               {mayPickRole && (
                 <Field label="Peran">
                   <select className={input} {...register("role")}>

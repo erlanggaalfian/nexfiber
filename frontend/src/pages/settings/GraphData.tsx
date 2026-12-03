@@ -389,9 +389,9 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
             </p>
           )}
           <section className="entrance rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
-            <h2 className="mb-4 text-lg font-semibold text-ink">OLT {d.name} · {vendorLabel(d.vendor)} {d.model}</h2>
+            <h2 className="mb-4 text-lg font-semibold text-balance text-ink">OLT {d.name} · {vendorLabel(d.vendor)} {d.model}</h2>
             <div className="grid gap-4 lg:grid-cols-2">
-              <div className="rounded-xl border border-subtle bg-subtle p-4">
+              <div className="rounded-xl border border-subtle bg-subtle p-5 sm:p-6">
                 <h3 className="mb-2 text-sm font-semibold text-ink">Trafik OLT {d.name}</h3>
                 {oltTraffic.isError && !oltTraffic.data ? (
                   <div className="flex min-h-44 flex-col items-center justify-center gap-2 px-2 text-center">
@@ -414,7 +414,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                   </>
                 )}
               </div>
-              <div className="rounded-xl border border-subtle bg-subtle p-4">
+              <div className="rounded-xl border border-subtle bg-subtle p-5 sm:p-6">
                 <h3 className="mb-2 text-sm font-semibold text-ink">Sinyal OLT {d.name}</h3>
                 {oltSignal.isError && !oltSignal.data ? (
                   <div className="flex min-h-44 flex-col items-center justify-center gap-2 px-2 text-center">
@@ -456,7 +456,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
           </section>
 
           <section className="entrance mt-5">
-            <h2 className="mb-1 text-lg font-semibold text-ink">Grafik per ONU pada OLT {d.name}</h2>
+            <h2 className="mb-1 text-lg font-semibold text-balance text-ink">Grafik per ONU pada OLT {d.name}</h2>
             <p className="mb-4 text-sm text-muted">
               {onus.data
                 ? `Menampilkan ${rows.length ? (page - 1) * 12 + 1 : 0} sampai ${(page - 1) * 12 + rows.length} dari ${nf.format(onus.data.total)} ONU. Buka Detail ONU untuk riwayat lengkapnya.`
@@ -477,14 +477,14 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                   const dropped = o.status !== "online" && o.last_down_at;
                   const dropT = dropped ? Date.parse(o.last_down_at as string) : null;
                   return (
-                    <article key={o.id} className="rounded-card border border-subtle bg-surface p-4 shadow-card">
-                      <div className="mb-2 flex items-start justify-between gap-2">
+                    <article key={o.id} className="rounded-card border border-subtle bg-surface p-5 shadow-card">
+                      <div className="mb-3 flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <Link to={`/onu/${o.id}`} title={o.customer_name || o.name || o.serial_number}
                                 className="block truncate text-sm font-semibold text-brand hover:underline">
                             {o.customer_name || o.name || o.serial_number}
                           </Link>
-                          <p className="truncate font-mono-num text-xs text-muted">{o.serial_number} · {ponLabel(o.slot, o.port, o.onu_index)}</p>
+                          <p className="truncate font-mono-num text-xs text-muted" title={`${o.serial_number} · ${ponLabel(o.slot, o.port, o.onu_index)}`}>{o.serial_number} · {ponLabel(o.slot, o.port, o.onu_index)}</p>
                         </div>
                         <StatusBadge status={o.status} reason={o.last_down_reason} withLabel={false} />
                       </div>
@@ -632,7 +632,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
   return (
     <section data-graph-kind={kind} className="entrance w-full overflow-hidden rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
       <div className="mb-4 flex items-center gap-2">
-        <h2 className="text-lg font-semibold text-ink">{meta.title}</h2>
+        <h2 className="text-lg font-semibold text-balance text-ink">{meta.title}</h2>
       </div>
 
       <dl className="mb-5 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">

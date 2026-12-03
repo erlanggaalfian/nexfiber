@@ -127,7 +127,7 @@ export function SectionHead({
   return (
     <div className="flex items-center gap-2.5">
       <IconTile icon={icon} tint={tint} size="sm" />
-      <h2 className="text-lg font-semibold text-ink">{title}</h2>
+      <h2 className="text-lg font-semibold text-balance text-ink">{title}</h2>
       {right && <div className="ml-auto flex items-center gap-2">{right}</div>}
     </div>
   );

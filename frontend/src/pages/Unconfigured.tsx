@@ -35,12 +35,11 @@ const metaValue = "mt-0.5 truncate font-mono-num text-sm font-medium text-ink";
 
 const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: UnconfiguredRowProps) {
   return (
-    /* Bantalan kartu 20px dari MobileCard (p-5). Jarak antar kartu 16px:
-       tray TableCard memberi gap 10px, ditambah mb 6px di sini (kartu
-       terakhir tanpa margin) tanpa mengubah komponen bersama. */
-    <MobileCard className="mb-1.5 last:mb-0">
+    /* Bantalan kartu 20px dari MobileCard (p-5); jarak antar kartu 16px
+       dari tray TableCard bersama, sama dengan daftar mobile lain. */
+    <MobileCard>
       <div className="flex items-center gap-2.5">
-        <p className="min-w-0 flex-1 truncate font-mono-num text-[15px] font-semibold text-ink">{p.serial_number}</p>
+        <p className="min-w-0 flex-1 truncate font-mono-num text-[15px] font-semibold text-ink" title={p.serial_number}>{p.serial_number}</p>
         <span className="shrink-0 rounded-full border border-line bg-sunken px-2 py-0.5 text-xs font-medium text-muted">{p.olt_name}</span>
       </div>
       <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">

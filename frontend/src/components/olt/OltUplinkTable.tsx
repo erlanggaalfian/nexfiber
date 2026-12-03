@@ -113,7 +113,7 @@ export function OltUplinkTable({ query, onEdit }: {
               {mediaLabel(p.media)}{p.admin_status ? ` · ${adminLabel(p.admin_status)}` : ""}
             </span>
           </td>
-          <td className="max-w-56 truncate" title={p.description ?? undefined}>{p.description ?? "—"}</td>
+          <td><span className="block max-w-56 truncate" title={p.description ?? undefined}>{p.description ?? "—"}</span></td>
           <td className="font-mono-num text-right">{p.pvid ?? "—"}</td>
           <td>
             <span className="block">{modeLabel(p.mode)}</span>

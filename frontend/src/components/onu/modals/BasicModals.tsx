@@ -139,7 +139,7 @@ export function ReplaceSnModal(
         <span className="font-mono-num text-sm text-muted">{currentSn}</span>
       </Row>
       <Row label="Nomor seri baru">
-        <input className={`${field} font-mono-num`} value={sn} autoComplete="off" aria-label="Nomor seri baru" autoFocus={shouldAutoFocus()}
+        <input className={`${field} font-mono-num`} value={sn} autoComplete="off" spellCheck={false} aria-label="Nomor seri baru" autoFocus={shouldAutoFocus()}
                placeholder="Nomor seri ONU pengganti"
                onChange={(e) => setSn(e.target.value.trim().toUpperCase())} />
         {sn !== "" && !ok && (

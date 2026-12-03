@@ -30,7 +30,7 @@ export function Switch({ checked, onCheckedChange, label, disabled = false, clas
          8px atas-bawah menjadi 44px supaya switch tidak jadi target
          kecil di mobile tanpa mengubah bentuknya. */
       className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors duration-100 ease-out after:absolute after:inset-x-0 after:-inset-y-2 after:content-[''] motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50 ${
-        checked ? "border-brand bg-brand" : "border-line bg-subtle"
+        checked ? "border-brand bg-brand hover:opacity-90" : "border-line bg-subtle hover:border-line-strong"
       } ${className}`}
       {...restProps}
     >

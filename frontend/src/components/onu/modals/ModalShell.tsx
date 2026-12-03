@@ -15,12 +15,12 @@ import { shouldAutoFocus } from "../../../lib/desktopFocus";
 import { Button } from "../../ui/button";
 import { IconTile } from "../../ui/KpiCard";
 
-/** Kontrol form: SATU tinggi dengan crud.input (DESIGN §8: kontrol default
- *  32px desktop, 48px di bawah 768px). Nilai ini kini SAMA PERSIS dengan
+/** Kontrol form: SATU tinggi dengan crud.input (42px desktop, 44px di
+ *  bawah lg mengikuti target sentuh DESIGN S9). Nilai ini SAMA PERSIS dengan
  *  crud.input (`bg-subtle border-subtle text-primary`, diselaraskan Tahap 5)
  *  — penyelarasan yang dulu ditunda ke agen §3 sudah mendarat. */
 export const field =
-  "h-[42px] w-full min-w-0 rounded-md border border-strong bg-surface px-3.5 text-sm text-primary";
+  "h-[42px] w-full min-w-0 rounded-md border border-strong bg-surface px-3.5 text-sm text-primary max-lg:h-11";
 export const selectCls = field;
 
 /** Kotak catatan acuan (`.help-block` di dalam panel): kartu `surface` di atas badan `sunken`. */
@@ -174,7 +174,7 @@ export function VlanMulti(
         {shown.map((o) => (
           <label key={o.number} className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm hover:bg-sunken">
             <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={value.includes(o.number)} onChange={() => toggle(o.number)} />
-            <span className="truncate font-mono-num text-xs">{o.name === `VLAN${o.number}` ? o.name : `${o.number} - ${o.name}`}</span>
+            <span className="truncate font-mono-num text-xs" title={o.name === `VLAN${o.number}` ? o.name : `${o.number} - ${o.name}`}>{o.name === `VLAN${o.number}` ? o.name : `${o.number} - ${o.name}`}</span>
           </label>
         ))}
       </div>

@@ -180,7 +180,7 @@ export function Panel({ title, action, children, className = "" }: { title?: Rea
   return (
     <section className={`entrance rounded-card border border-line bg-surface p-5 shadow-card sm:p-6 ${className}`}>
       {title && (
-        <header className="flex items-center justify-between gap-2 pb-2">
+        <header className="flex items-center justify-between gap-2 pb-4">
           <h2 className="text-xs font-medium uppercase tracking-[0.02em] text-muted">{title}</h2>
           {action}
         </header>
@@ -201,7 +201,7 @@ export function PageTitle({ title, icon, meta, actionsClassName = "", children }
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
         {icon && <span className="max-lg:hidden"><IconTile icon={icon} size="sm" /></span>}
         <div className="min-w-0">
-          <h1 className="text-xl font-bold max-lg:sr-only">{title}</h1>
+          <h1 className="text-xl font-bold text-balance max-lg:sr-only">{title}</h1>
           {meta && <p className="text-sm leading-snug text-muted">{meta}</p>}
         </div>
       </div>

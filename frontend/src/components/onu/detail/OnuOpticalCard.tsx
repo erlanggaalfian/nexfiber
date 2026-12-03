@@ -702,18 +702,18 @@ function ChartCard(
 ) {
   const touchRef = useRef(false);
   return (
-    <div id={id} className="flex h-full min-w-0 scroll-mt-14 flex-col rounded-xl border border-subtle bg-subtle p-4">
+    <div id={id} className="flex h-full min-w-0 scroll-mt-14 flex-col rounded-xl border border-subtle bg-subtle p-5 sm:p-6">
       {/* Kepala kartu dua baris yang sama di kedua kartu supaya area grafik
           kanan dan kiri mulai di ketinggian yang sama: judul + aksi, lalu rentang. */}
-      <div className="mb-2 flex flex-col gap-2">
+      <div className="mb-3 flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-ink">{title}</h3>
           <span className="flex shrink-0 items-center gap-1.5">
-            <Button size="sm" variant="secondary" className="min-h-10" onClick={onOpen}>
+            <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" onClick={onOpen}>
               <ArrowsOut size={13} aria-hidden /> Perbesar
             </Button>
-            <Button size="sm" variant="secondary" className="min-h-10" onClick={() => exportRef.current?.png()}>PNG</Button>
-            <Button size="sm" variant="secondary" className="min-h-10" onClick={() => exportRef.current?.csv()}>CSV</Button>
+            <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" onClick={() => exportRef.current?.png()}>PNG</Button>
+            <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" onClick={() => exportRef.current?.csv()}>CSV</Button>
           </span>
         </div>
         {toggle}
@@ -822,14 +822,14 @@ export function OnuOpticalCard(
       {kind === "traffic"
         ? <RangeToggle value={range} onChange={onRange} aria="Rentang riwayat trafik" />
         : <RangeToggle value={srange} onChange={onSrange} aria="Rentang riwayat sinyal" />}
-      <Button size="sm" variant="secondary" className="min-h-10"
+      <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10"
         onClick={() => (kind === "traffic" ? trafficHistory.refetch() : signal.refetch())}>
         Cek grafik
       </Button>
       <span className="ml-auto flex gap-1.5">
-        <Button size="sm" variant="secondary" className="min-h-10"
+        <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10"
           onClick={() => (kind === "traffic" ? trafficExport.current?.png() : signalExport.current?.png())}>PNG</Button>
-        <Button size="sm" variant="secondary" className="min-h-10"
+        <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10"
           onClick={() => (kind === "traffic" ? trafficExport.current?.csv() : signalExport.current?.csv())}>CSV</Button>
       </span>
     </div>

@@ -319,7 +319,7 @@ export function OnuDiagnosticsPanel(
     return () => clearInterval(id);
   }, [live, livePaused]);
   const rxTile = (label: string, value: string) => (
-    <div className="rounded-xl border border-subtle bg-subtle p-3">
+    <div className="rounded-xl border border-subtle bg-subtle p-4">
       <p className="text-xs font-medium text-muted">{label}</p>
       <p className="mt-1 font-mono-num text-lg font-bold text-ink">{value}</p>
     </div>
@@ -441,14 +441,14 @@ export function OnuDiagnosticsPanel(
               </span>
               <span className="font-mono-num text-xs text-muted">berjalan {liveSecs} detik</span>
               <span className="ml-auto flex gap-1.5">
-                <Button size="sm" variant="secondary" className="min-h-10" onClick={onTogglePause}>
+                <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" onClick={onTogglePause}>
                   {livePaused ? <Play size={13} aria-hidden /> : <Pause size={13} aria-hidden />}
                   {livePaused ? "Lanjut" : "Jeda"}
                 </Button>
-                <Button size="sm" variant="secondary" className="min-h-10" onClick={() => liveExport.current?.png()} disabled={trafficPoints.length === 0}>
+                <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" onClick={() => liveExport.current?.png()} disabled={trafficPoints.length === 0}>
                   PNG
                 </Button>
-                <Button size="sm" variant="secondary" className="min-h-10" onClick={exportCsv} disabled={trafficPoints.length === 0}>
+                <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" onClick={exportCsv} disabled={trafficPoints.length === 0}>
                   CSV
                 </Button>
               </span>
@@ -457,7 +457,7 @@ export function OnuDiagnosticsPanel(
               {rxTile("Unduh", latest ? mbps(latest.inMbps) : "—")}
               {rxTile("Unggah", latest ? mbps(latest.outMbps) : "—")}
             </div>
-            <div className="mt-4 rounded-xl border border-subtle bg-subtle p-3">
+            <div className="mt-4 rounded-xl border border-subtle bg-subtle p-4 sm:p-5">
               <CardHead title="Trafik realtime" note={`${trafficPoints.length} sampel · tiap ${LIVE_POLL_MS / 1000} detik`} />
               <LiveChart points={trafficPoints} exportRef={liveExport} serial={d.serial_number} />
               <div className="mt-1.5 flex flex-col">

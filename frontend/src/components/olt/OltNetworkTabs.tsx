@@ -136,7 +136,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
                       <td className="text-right font-mono-num">{nf.format(p.used_addresses)} / {nf.format(p.total_addresses)}</td>
                       <td className="text-right font-mono-num">{nf.format(p.free_addresses)}</td>
                       <td className="font-mono-num">{p.next_free_ip ?? "—"}</td>
-                      <td className="max-w-40 truncate" title={p.note ?? undefined}>{p.note ?? "—"}</td>
+                      <td><span className="block max-w-40 truncate" title={p.note ?? undefined}>{p.note ?? "—"}</span></td>
                       <td className="text-right"><span className="inline-flex gap-2">
                         <Button size="sm" variant="quiet" onClick={() => open(p)}>Ubah</Button>
                         <Button size="sm" variant="dangerQuiet" onClick={() => setDel(p)}>Hapus</Button>
@@ -146,7 +146,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
                 </tbody>
               </table>
             </div>
-            <div className="flex flex-col gap-2.5 p-2.5 md:hidden">
+            <div className="flex flex-col gap-4 md:hidden">
               {q.data.map((p) => (
                 <MobileCard key={p.id}>
                   <p className="font-semibold">{p.name}</p>
@@ -237,7 +237,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
                       <td className="font-semibold">{a.name}</td>
                       <td className="font-mono-num">{a.cidr}</td>
                       <td>{a.purpose === "wan" ? "Akses remote WAN" : "Manajemen"}</td>
-                      <td className="max-w-40 truncate" title={a.note ?? undefined}>{a.note ?? "—"}</td>
+                      <td><span className="block max-w-40 truncate" title={a.note ?? undefined}>{a.note ?? "—"}</span></td>
                       <td className="text-right"><span className="inline-flex gap-2">
                         <Button size="sm" variant="quiet" onClick={() => open(a)}>Ubah</Button>
                         <Button size="sm" variant="dangerQuiet" onClick={() => setDel(a)}>Hapus</Button>
@@ -247,7 +247,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
                 </tbody>
               </table>
             </div>
-            <div className="flex flex-col gap-2.5 p-2.5 md:hidden">
+            <div className="flex flex-col gap-4 md:hidden">
               {q.data.map((a) => (
                 <MobileCard key={a.id}>
                   <p className="font-semibold">{a.name}</p>
@@ -355,7 +355,7 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
                 </tbody>
               </table>
             </div>
-            <div className="flex flex-col gap-2.5 p-2.5 md:hidden">
+            <div className="flex flex-col gap-4 md:hidden">
               {q.data.map((v) => (
                 <MobileCard key={v.id}>
                   <p className="font-semibold">{v.name}{v.is_default && (
@@ -581,8 +581,10 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
   // kritis harus di bawah ambang peringatan (lebih negatif): tanpa cek
   // silang ini pasangan terbalik tersimpan dan peringatan tidak pernah
   // mendahului kritis.
+  /* Cerminan skema backend: ambang dBm hidup di domain Rx sah
+     -40 <= dBm < 0; ambang >= 0 membuat semua ONU masuk perhatian. */
   const dbmError = (v: string) =>
-    numError(v) || (Number(v) < -40 || Number(v) > 10 ? "Harus -40 sampai 10 dBm" : "");
+    numError(v) || (Number(v) < -40 || Number(v) >= 0 ? "Harus -40 sampai di bawah 0 dBm" : "");
   const errors = {
     name: !val("name", d.name).trim() ? "Wajib diisi" : "",
     host: !val("host", d.host).trim() ? "Wajib diisi" : !ipv4Valid(val("host", d.host).trim()) ? "Format IPv4 tidak valid" : "",

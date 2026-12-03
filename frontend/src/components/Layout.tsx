@@ -387,7 +387,7 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
         <Dialog.Description className="sr-only">
           Cari ONU berdasarkan nomor seri atau nama pelanggan, atau cari OLT berdasarkan nama.
         </Dialog.Description>
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-subtle px-4">
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-subtle px-4 focus-within:shadow-[inset_0_-2px_0_var(--brand-primary)]">
           <MagnifyingGlass size={16} aria-hidden className="shrink-0 text-secondary" />
           <input
             ref={inputRef}
@@ -400,6 +400,7 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
             aria-activedescendant={hits[active]?.key}
             placeholder="Cari nomor seri, nama pelanggan, OLT…"
             aria-label="Cari nomor seri, nama pelanggan, OLT"
+            autoComplete="off" spellCheck={false}
             className="min-w-0 flex-1 bg-transparent text-base text-primary outline-none placeholder:text-faint focus:shadow-none"
           />
           {q && (

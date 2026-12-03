@@ -145,7 +145,7 @@ export function Login() {
     <AuthCard onSubmit={submit}>
       <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">Masuk</h1>
       <p className="mb-5 text-sm text-muted">Kelola OLT dan ONU dari satu tempat.</p>
-      <Field label="Nama pengguna" name="username" autoFocus={shouldAutoFocus()} autoComplete="username"
+      <Field label="Nama pengguna" name="username" autoFocus={shouldAutoFocus()} autoComplete="username" spellCheck={false}
              placeholder="Contoh: operator1" />
       <PasswordField label="Kata sandi" value={password} onChange={setPassword}
                      autoComplete="current-password" />

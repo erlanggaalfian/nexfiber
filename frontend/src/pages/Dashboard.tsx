@@ -383,11 +383,11 @@ function SignalCard({ d, changed, hovered, onHover }: {
           </span>
         ))}
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {buckets.map((b) => (
           <Link key={b.key} to={b.to} aria-label={`Sinyal ${b.label}: ${nf.format(b.value)} ONU`}
             {...hoverProps(b.key)}
-            className={`block rounded-xl px-3 py-2.5 transition duration-200 ease-out motion-reduce:transition-none hover:bg-sunken active:bg-subtle ${b.key === "los" ? "max-sm:col-span-2" : ""} ${changed.has(b.changedKey) ? "bg-sunken" : ""} ${dim(b.key, false)}`}>
+            className={`block rounded-xl px-4 py-3.5 transition duration-200 ease-out motion-reduce:transition-none hover:bg-sunken active:bg-subtle ${b.key === "los" ? "max-sm:col-span-2" : ""} ${changed.has(b.changedKey) ? "bg-sunken" : ""} ${dim(b.key, false)}`}>
             <span className="block font-mono-num text-[22px] leading-none font-bold tracking-display">
               <CountUp value={b.value} />
             </span>
@@ -553,7 +553,7 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
           <li key={l.id}>
             <Link
               to={l.onu_serial ? `/logs?q=${encodeURIComponent(l.onu_serial)}` : "/logs"}
-              className="flex h-full items-center gap-2.5 rounded-lg border border-line/60 bg-sunken p-3.5 text-sm hover:border-line-strong"
+              className="flex h-full items-center gap-3 rounded-lg border border-line/60 bg-sunken p-4 text-sm hover:border-line-strong"
             >
               <IconTile icon={<TileIcon size={16} />} tint={tile.tint} size="sm" />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -592,9 +592,9 @@ function DashboardSkeleton() {
       <div className="rounded-xl border border-line/60 bg-surface p-5 sm:p-6" aria-hidden>
         <div className="h-5 w-44 bg-sunken" />
         <div className="mt-4 h-[26px] rounded-md bg-sunken" />
-        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {Array.from({ length: 5 }, (_, i) => (
-            <div key={i} className={`h-14 rounded-xl bg-sunken ${i === 4 ? "max-sm:col-span-2" : ""}`} />
+            <div key={i} className={`h-20 rounded-xl bg-sunken ${i === 4 ? "max-sm:col-span-2" : ""}`} />
           ))}
         </div>
       </div>

@@ -107,7 +107,7 @@ export function Section(
     <section id={id} className={`entrance flex scroll-mt-14 flex-col gap-1 lg:flex-row lg:items-start ${ROW_GAP} ${className}`}>
       <div className={`${LABEL_W} lg:shrink-0 lg:text-right`}>
         {/* Judul section jadi jangkar pindai tanpa menambah garis atau panel. */}
-        <h2 className="flex items-center gap-2 text-lg font-semibold text-ink">
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-balance text-ink">
           <TitleIcon title={label} />{label}
         </h2>
         {note && <p className="font-mono-num text-xs text-faint">{note}</p>}

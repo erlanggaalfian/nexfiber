@@ -184,17 +184,19 @@ export function OnuSpeedProfileCard(
               <tr>
                 <td className="text-left align-middle font-medium text-ink">Internet</td>
                 <td className="text-left align-middle font-mono-num text-muted">{vlanText ?? "—"}</td>
-                <td className="truncate text-left align-middle font-mono-num"
-                    title={dnDev !== dnName ? `${dnName} (${dnDev})` : dnName}>
+                <td className="text-left align-middle font-mono-num">
+                  <span className="block truncate" title={dnDev !== dnName ? `${dnName} (${dnDev})` : dnName}>
                   <span className="font-semibold text-ink">{dnName}</span>
                   {d.download_profile_kbps && !profileSpeedRedundant(dnName, d.download_profile_kbps) ? <span className="ml-2 text-xs text-muted">· {profileMbps(d.download_profile_kbps)}</span> : null}
                   {dnDev !== dnName && <span className="ml-2 text-xs text-faint">({dnDev})</span>}
+                  </span>
                 </td>
-                <td className="truncate text-left align-middle font-mono-num"
-                    title={upDev !== upName ? `${upName} (${upDev})` : upName}>
+                <td className="text-left align-middle font-mono-num">
+                  <span className="block truncate" title={upDev !== upName ? `${upName} (${upDev})` : upName}>
                   <span className="font-semibold text-ink">{upName}</span>
                   {d.upload_profile_kbps && !profileSpeedRedundant(upName, d.upload_profile_kbps) ? <span className="ml-2 text-xs text-muted">· {profileMbps(d.upload_profile_kbps)}</span> : null}
                   {upDev !== upName && <span className="ml-2 text-xs text-faint">({upDev})</span>}
+                  </span>
                 </td>
                 <td className="text-right">
                   <ConfigureLink label="Konfigurasi profil kecepatan"

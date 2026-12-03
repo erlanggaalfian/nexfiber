@@ -42,7 +42,7 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
           <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
             <div>
               <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Nomor seri</dt>
-              <dd className="mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink">{o.serial_number}</dd>
+              <dd className="mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink" title={o.serial_number}>{o.serial_number}</dd>
             </div>
             <div>
               <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Tipe ONU</dt>

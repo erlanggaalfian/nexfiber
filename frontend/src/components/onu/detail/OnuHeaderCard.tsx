@@ -128,8 +128,8 @@ export function OnuHeaderCard(
   return (
     <section id="perangkat" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 sm:p-6">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
-              className="flex w-full flex-wrap items-center gap-x-2.5 gap-y-2 text-left">
-        <span className="text-lg font-semibold text-ink">Perangkat</span>
+              className="group flex min-h-11 w-full flex-wrap items-center gap-x-2.5 gap-y-2 text-left">
+        <span className="text-lg font-semibold text-balance text-ink transition-colors duration-150 ease-out group-hover:text-brand motion-reduce:transition-none">Perangkat</span>
         <StatusBadge status={statusKey} reason={d.last_down_reason} withLabel />
         {/* ONU tidak online: terakhir online dan sebabnya tampil di kepala
             kartu, bukan hanya di telemetri (prototipe putaran 16-17).
@@ -149,7 +149,7 @@ export function OnuHeaderCard(
           ))}
         </span>
         <CaretDown size={16} aria-hidden
-                   className={`ml-auto shrink-0 text-muted transition-transform duration-150 ${open ? "rotate-180" : ""}`} />
+                   className={`ml-auto shrink-0 text-muted transition duration-150 ease-out group-hover:text-brand motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
         <div className="mt-4 flex flex-col gap-4 border-t border-line pt-4">

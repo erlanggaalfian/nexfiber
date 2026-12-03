@@ -12,16 +12,16 @@ import { Bar, ErrorState, Skeleton, StaleBanner } from "./data";
 import { EmptyState } from "./ui/EmptyState";
 import { Button } from "./ui/button";
 
-/* SATU tinggi form di seluruh aplikasi (DESIGN §8: kontrol default 32px):
-   crud.input dan ModalShell.field memakai nilai yang sama persis; di bawah
-   768px naik ke 48px (target sentuh DESIGN §9). min-w-0 mencegah input
+/* SATU tinggi form di seluruh aplikasi: crud.input dan ModalShell.field
+   memakai nilai yang sama persis, 42px di desktop dan 44px di bawah lg
+   (target sentuh mengikuti navigasi bawah <1024px, DESIGN S9). min-w-0 mencegah input
    meluber di grid sempit (mis. lat/long AuthorizeOnu). */
 export const input =
-  "h-[42px] w-full min-w-0 rounded-md border border-strong bg-surface px-3.5 text-sm text-primary";
+  "h-[42px] w-full min-w-0 rounded-md border border-strong bg-surface px-3.5 text-sm text-primary max-lg:h-11";
 /* Dipertahankan untuk halaman yang masih memakainya; TableCard sendiri tidak
    lagi memakai token ini — padding selnya diatur .tbl di index.css. */
 export const filterInput =
-  "h-[42px] min-w-0 rounded-md border border-strong bg-surface px-3.5 text-sm text-primary placeholder:text-faint";
+  "h-[42px] min-w-0 rounded-md border border-strong bg-surface px-3.5 text-sm text-primary placeholder:text-faint max-lg:h-11";
 
 export function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
   // Galat menandai pembungkus (bingkai merah dari index.css) dan kontrol
@@ -224,7 +224,7 @@ export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, ro
   return (
     <section className="entrance w-full overflow-hidden rounded-xl border border-subtle bg-surface shadow-card max-md:border-0 max-md:bg-transparent max-md:shadow-none">
       {staleError && (
-        <div className="p-4 pb-0 max-md:px-2.5">
+        <div className="p-4 pb-0 max-md:px-0">
           <StaleBanner onRetry={() => query.refetch()} />
         </div>
       )}
@@ -240,10 +240,12 @@ export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, ro
       ) : (
         <>
           {card && (
-            /* Mobile: tray bg-subtle berisi kartu putih terpisah (gap 10px),
-               pola daftar aplikasi — bukan lagi baris divide-y dalam satu
-               lembar (desain ulang 2026-12-01 atas perintah pemilik). */
-            <div className="flex flex-col gap-2.5 p-2.5 md:hidden">{shownRows.map(card)}</div>
+            /* Mobile: kartu putih terpisah berjarak 16px, tepi kartu sejajar
+               tepi kolom konten (judul dan filter) — bukan lagi baris
+               divide-y dalam satu lembar (desain ulang 2026-12-01 atas
+               perintah pemilik). Satu ritme jarak untuk semua daftar:
+               halaman tidak lagi menambah margin sendiri per kartu. */
+            <div className="flex flex-col gap-4 md:hidden">{shownRows.map(card)}</div>
           )}
           <div className={`overflow-x-auto ${card ? "hidden md:block" : ""}`}>
             {/* Kolom berlebar persen (w-[..%]) memakai layout tetap supaya

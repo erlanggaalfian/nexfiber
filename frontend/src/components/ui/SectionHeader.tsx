@@ -39,7 +39,7 @@ export function SectionHeader({
         <SectionHead icon={icon} tint={tint} title={title} right={actions} />
       ) : (
         <div className="flex items-center gap-2.5">
-          <h2 className="text-lg font-semibold text-ink">{title}</h2>
+          <h2 className="text-lg font-semibold text-balance text-ink">{title}</h2>
           {actions && <div className="ml-auto flex items-center gap-2">{actions}</div>}
         </div>
       )}
