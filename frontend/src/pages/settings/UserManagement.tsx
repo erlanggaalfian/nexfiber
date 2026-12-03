@@ -59,6 +59,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
   const schema = useMemo(() => makeSchema(!edit, isSuper), [edit, isSuper]);
   const { register, handleSubmit, watch, setValue, formState } = useForm<Form>({
     resolver: zodResolver(schema),
+    mode: "onTouched",
     defaultValues: {
       username: edit?.username ?? "",
       full_name: edit?.full_name ?? "",

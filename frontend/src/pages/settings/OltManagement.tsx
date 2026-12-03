@@ -15,7 +15,7 @@ import { useAuth } from "../../lib/auth";
 import { shouldAutoFocus } from "../../lib/desktopFocus";
 
 const inRange = (min: number, max: number) =>
-  z.string().refine(
+  z.string().min(1, "Wajib diisi").refine(
     (v) => /^\d+$/.test(v) && Number(v) >= min && Number(v) <= max, `Angka ${min}-${max}`);
 const schema = z.object({
   name: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
@@ -61,6 +61,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
   const qc = useQueryClient();
   const { register, handleSubmit, getValues, watch, setValue, setError, formState } = useForm<Form>({
     resolver: zodResolver(schema),
+    mode: "onTouched",
     defaultValues: defaults(edit),
   });
   // Port CLI mengikuti protokol HANYA bila port saat ini masih bernilai

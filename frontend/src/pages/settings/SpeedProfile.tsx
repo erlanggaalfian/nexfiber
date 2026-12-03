@@ -25,7 +25,11 @@ const nullable = (v: string) => (v === "" ? null : v);
 
 const schema = z.object({
   name: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
-  speed_kbps: z.coerce.number("Harus berupa angka").int("Harus bilangan bulat").min(64, "Minimal 64 kbps").max(10_000_000, "Maksimal 10.000.000 kbps"),
+  // Kosong harus "Wajib diisi", bukan "Minimal 64 kbps" dari coerce "" -> 0.
+  speed_kbps: z.string().min(1, "Wajib diisi")
+    .refine((v) => /^\d+$/.test(v.trim()), "Harus bilangan bulat")
+    .refine((v) => Number(v) >= 64, "Minimal 64 kbps")
+    .refine((v) => Number(v) <= 10_000_000, "Maksimal 10.000.000 kbps"),
   olt_id: z.string(),
   vlan_db_id: z.string(),
   description: z.string().max(255, "Maksimal 255 karakter"),
@@ -40,7 +44,7 @@ const toPayload = (f: Form, direction: "download" | "upload", edit: boolean) => 
   return {
     name: v.name,
     direction,
-    speed_kbps: v.speed_kbps,
+    speed_kbps: Number(v.speed_kbps),
     olt_id: nullable(v.olt_id) && Number(v.olt_id),
     vlan_db_id: nullable(v.vlan_db_id) && Number(v.vlan_db_id),
     description: nullable(v.description),
@@ -55,9 +59,10 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
   const qc = useQueryClient();
   const { register, handleSubmit, watch, formState } = useForm<Form>({
     resolver: zodResolver(schema),
+    mode: "onTouched",
     defaultValues: {
       name: edit?.name ?? "",
-      speed_kbps: edit?.speed_kbps ?? 20000,
+      speed_kbps: String(edit?.speed_kbps ?? 20000),
       olt_id: edit?.olt_id ? String(edit.olt_id) : ALL,
       vlan_db_id: edit?.vlan_db_id ? String(edit.vlan_db_id) : ALL,
       description: edit?.description ?? "",

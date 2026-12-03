@@ -33,7 +33,7 @@ const vlanNum = (min: number, max: number, label: string) =>
     `${label} harus ${min}-${max}`,
   );
 const vlanSchema = z.object({
-  vlan_id: z.string().refine(
+  vlan_id: z.string().min(1, "Wajib diisi").refine(
     (v) => /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 4094, "Angka 1-4094"),
   name: z.string().min(1, "Nama wajib diisi").max(100, "Nama maksimal 100 karakter"),
   type: z.enum(VLAN_TYPES),
@@ -48,6 +48,7 @@ function VlanDrawer({ oltId, edit, onClose }: { oltId: number; edit: Vlan | null
   const qc = useQueryClient();
   const { register, handleSubmit, formState } = useForm<VlanForm>({
     resolver: zodResolver(vlanSchema),
+    mode: "onTouched",
     defaultValues: {
       vlan_id: edit ? String(edit.vlan_id) : "",
       name: edit?.name ?? "",

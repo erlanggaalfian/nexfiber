@@ -38,6 +38,7 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
   const qc = useQueryClient();
   const { register, handleSubmit, formState, control, setValue } = useForm<PresetForm>({
     resolver: zodResolver(presetSchema),
+    mode: "onTouched",
     defaultValues: {
       name: edit?.name ?? "",
       onu_type_id: edit?.onu_type_id ? String(edit.onu_type_id) : "",

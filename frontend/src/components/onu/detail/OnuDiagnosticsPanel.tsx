@@ -233,7 +233,9 @@ function CliModal(
             {copied ? "Tersalin" : "Salin"}
           </button>
         </div>
-        <pre className="max-h-[50vh] overflow-auto p-4 font-mono-num text-xs leading-relaxed whitespace-pre text-[#f5f5f5]">
+        {/* Baris CLI panjang (Description) membungkus turun, bukan terpotong
+            di tepi kanan terminal; kolom sejajar yang muat tidak berubah. */}
+        <pre className="max-h-[50vh] overflow-auto p-4 font-mono-num text-xs leading-relaxed whitespace-pre-wrap break-all text-[#f5f5f5]">
           {text}
         </pre>
       </div>

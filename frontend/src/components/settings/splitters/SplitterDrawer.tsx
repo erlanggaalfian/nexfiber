@@ -44,6 +44,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
   });
   const { register, handleSubmit, watch, formState } = useForm<SplitterForm>({
     resolver: zodResolver(splitterSchema),
+    mode: "onTouched",
     defaultValues: {
       name: edit?.name ?? "",
       type: (edit?.type ?? "odp") as SplitterForm["type"],

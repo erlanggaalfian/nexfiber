@@ -22,12 +22,19 @@ const CAPABILITIES = [
 const label = (pairs: readonly (readonly [string, string])[], v: string) =>
   pairs.find(([k]) => k === v)?.[1] ?? v;
 
+// Angka wajib: kosong harus "Wajib diisi", bukan 0 diam-diam (coerce "" -> 0
+// membuat port yang dikosongkan tersimpan 0 tanpa pesan).
+const intIn = (min: number, max: number) =>
+  z.string().min(1, "Wajib diisi")
+    .refine((v) => /^\d+$/.test(v.trim()), "Harus bilangan bulat")
+    .refine((v) => Number(v) >= min, `Minimal ${min}`)
+    .refine((v) => Number(v) <= max, `Maksimal ${max}`);
 const schema = z.object({
   pon_type: z.enum(["gpon", "epon", "xgpon", "xgspon"]),
   name: z.string().min(1, "Wajib diisi").max(100, "Maksimal 100 karakter"),
-  eth_ports: z.coerce.number("Harus berupa angka").int("Harus bilangan bulat").min(0, "Minimal 0").max(32, "Maksimal 32"),
-  wifi_ssids: z.coerce.number("Harus berupa angka").int("Harus bilangan bulat").min(0, "Minimal 0").max(32, "Maksimal 32"),
-  voip_ports: z.coerce.number("Harus berupa angka").int("Harus bilangan bulat").min(0, "Minimal 0").max(32, "Maksimal 32"),
+  eth_ports: intIn(0, 32),
+  wifi_ssids: intIn(0, 32),
+  voip_ports: intIn(0, 32),
   catv: z.boolean(),
   capability: z.enum(["bridging", "bridging_routing"]),
   allow_custom_profiles: z.boolean(),
@@ -39,12 +46,13 @@ function OnuTypeDrawer({ edit, onClose }: { edit: OnuType | null; onClose: () =>
   const qc = useQueryClient();
   const { register, handleSubmit, formState } = useForm<Form>({
     resolver: zodResolver(schema),
+    mode: "onTouched",
     defaultValues: {
       pon_type: (edit?.pon_type ?? "gpon") as Form["pon_type"],
       name: edit?.name ?? "",
-      eth_ports: edit?.eth_ports ?? 1,
-      wifi_ssids: edit?.wifi_ssids ?? 0,
-      voip_ports: edit?.voip_ports ?? 0,
+      eth_ports: String(edit?.eth_ports ?? 1),
+      wifi_ssids: String(edit?.wifi_ssids ?? 0),
+      voip_ports: String(edit?.voip_ports ?? 0),
       catv: edit?.catv ?? false,
       capability: (edit?.capability ?? "bridging") as Form["capability"],
       allow_custom_profiles: edit?.allow_custom_profiles ?? false,
@@ -52,10 +60,13 @@ function OnuTypeDrawer({ edit, onClose }: { edit: OnuType | null; onClose: () =>
     },
   });
   const save = useMutation({
-    mutationFn: (f: Form) =>
-      edit
-        ? api<OnuType>(`/api/onu-types/${edit.id}`, { method: "PATCH", json: schema.parse(f) })
-        : api<OnuType>("/api/onu-types", { method: "POST", json: schema.parse(f) }),
+    mutationFn: (f: Form) => {
+      const v = schema.parse(f);
+      const json = { ...v, eth_ports: Number(v.eth_ports), wifi_ssids: Number(v.wifi_ssids), voip_ports: Number(v.voip_ports) };
+      return edit
+        ? api<OnuType>(`/api/onu-types/${edit.id}`, { method: "PATCH", json })
+        : api<OnuType>("/api/onu-types", { method: "POST", json });
+    },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["onu-types"] }); onClose(); },
   });
 

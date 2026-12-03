@@ -149,7 +149,7 @@ export function AuthorizeOnu() {
   const presets = useQuery({ queryKey: ["onu-presets"], queryFn: () => api<OnuPreset[]>("/api/onu-presets") });
 
   const { register, handleSubmit, watch, reset, getValues, setValue, formState } = useForm<Form>({
-    resolver: zodResolver(schema), defaultValues: DEFAULTS,
+    resolver: zodResolver(schema), mode: "onTouched", defaultValues: DEFAULTS,
   });
   const wanMode = watch("wan_mode");
   const onuMode = watch("onu_mode");

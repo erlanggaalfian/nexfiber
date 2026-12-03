@@ -21,6 +21,7 @@ export function ZoneDrawer({ edit, onClose }: { edit: Zone | null; onClose: () =
   const qc = useQueryClient();
   const { register, handleSubmit, formState } = useForm<ZoneForm>({
     resolver: zodResolver(zoneSchema),
+    mode: "onTouched",
     defaultValues: {
       name: edit?.name ?? "",
       external_id: edit?.external_id ?? "",
