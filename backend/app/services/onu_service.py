@@ -22,6 +22,7 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationAppError,
     integrity_constraint,
+    is_fk_violation,
     is_unique_violation,
 )
 from app.core.profile_name import clean_profile_name
@@ -112,6 +113,56 @@ def _is_customer_id_conflict(exc: IntegrityError) -> bool:
     msg = str(getattr(exc, "orig", exc))
     return "uq_onus_customer_id_active" in constraint \
         or "uq_onus_customer_id_active" in msg
+
+
+def _constraint_name(exc: IntegrityError) -> str:
+    return integrity_constraint(exc) or str(getattr(exc, "orig", exc))
+
+
+def _onu_write_conflict(exc: IntegrityError, *, serial: str | None = None,
+                        customer_id: str | None = None,
+                        onu_index: int | None = None,
+                        splitter_port: int | None = None) -> AppError | None:
+    """Petakan balapan constraint tulis ONU ke galat klien yang spesifik.
+
+    Cek aplikasi di _check_authorize/_update_info_onu sudah menjawab
+    pesan spesifik untuk duplikat yang terlihat saat cek; yang sampai
+    ke flush adalah balapan dua request bersamaan. Sebelumnya hanya
+    customer_id yang dipetakan, sisanya jatuh ke 409 generik handler
+    global ("Data bertentangan...") sehingga operator tidak tahu
+    identitas mana yang bentrok. FK yang menabrak di flush berarti
+    rujukan (zone/splitter/VLAN/profile/preset/tipe/PON) hilang di
+    tengah balapan: jawab 404 seperti cek keberadaan di muka, bukan
+    409 "masih dirujuk" yang arahnya terbalik. Constraint tak dikenal
+    mengembalikan None: pemanggil melempar ulang supaya handler global
+    mencatatnya sebagai galat server, bukan menyamarkannya."""
+    name = _constraint_name(exc)
+    if is_unique_violation(exc):
+        if "uq_onus_customer_id_active" in name:
+            return ConflictError(f"Customer ID {customer_id} is already used")
+        if "uq_onu_olt_serial" in name:
+            return ConflictError(f"ONU {serial} is already registered")
+        if "uq_onu_ponport_index" in name:
+            return ConflictError(f"ONU ID {onu_index} is already used on this PON")
+        if "uq_onu_splitter_port" in name:
+            return ConflictError(
+                f"Port splitter {splitter_port} sudah dipakai ONU lain")
+        return None
+    if is_fk_violation(exc):
+        for token, message in (
+            ("splitter_id", "Splitter tidak ditemukan"),
+            ("zone_id", "Zone tidak ditemukan"),
+            ("vlan_id", "VLAN tidak ditemukan untuk OLT ini"),
+            ("speed_profile_id", "Speed profile tidak ditemukan untuk OLT ini"),
+            ("preset_id", "Preset tidak ditemukan"),
+            ("onu_type_id", "Tipe ONU tidak ditemukan"),
+            ("pon_port_id", "Port PON tidak ditemukan"),
+            ("olt_id", "OLT tidak ditemukan"),
+        ):
+            if token in name:
+                return NotFoundError(message)
+        return None
+    return None
 
 
 async def _serial_taken(db: AsyncSession, olt_id: int, serial: str,
@@ -494,6 +545,10 @@ async def _update_info_onu(db: AsyncSession, onu: Onu, body: OnuInfoBody,
             raise ConflictError(f"Port splitter {eff_port} sudah dipakai ONU lain")
     for field, value in values.items():
         setattr(onu, field, value)
+    # Dibaca sebelum commit/rollback: rollback mengedaluarsakan objek
+    # onu, dan membaca atributnya sesudah itu memicu lazy-load sinkron
+    # yang gagal di sesi async.
+    onu_serial, onu_customer_id, onu_index = onu.serial_number, onu.customer_id, onu.onu_index
     try:
         await log_activity(db, action="onu.update_info", entity_type="onu", entity_id=str(onu.id),
                            success=True, user_id=user.id, olt_id=onu.olt_id, onu_id=onu.id,
@@ -501,9 +556,17 @@ async def _update_info_onu(db: AsyncSession, onu: Onu, body: OnuInfoBody,
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        if _is_customer_id_conflict(exc):
-            raise ConflictError(
-                f"Customer ID {values.get('customer_id')} sudah dipakai ONU lain") from exc
+        mapped = _onu_write_conflict(
+            exc, serial=onu_serial,
+            customer_id=values.get("customer_id") or onu_customer_id,
+            onu_index=onu_index, splitter_port=eff_port)
+        if mapped is not None:
+            # Pesan customer_id jalur edit memakai redaksi Indonesia yang
+            # sama dengan cek di muka fungsi ini.
+            if _is_customer_id_conflict(exc):
+                raise ConflictError(
+                    f"Customer ID {values.get('customer_id')} sudah dipakai ONU lain") from exc
+            raise mapped from exc
         raise
     # Baca ulang berkunci id: baris yang baru diubah inilah yang harus
     # kembali, bukan hasil pencarian serial yang bisa ambigu antar-OLT.
@@ -682,9 +745,11 @@ async def create_and_enqueue_authorize(db: AsyncSession, body: AuthorizeBody, us
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        if _is_customer_id_conflict(exc):
-            raise ConflictError(
-                f"Customer ID {body.customer_id} is already used") from exc
+        mapped = _onu_write_conflict(
+            exc, serial=body.serial_number, customer_id=body.customer_id,
+            onu_index=body.onu_index, splitter_port=body.splitter_port)
+        if mapped is not None:
+            raise mapped from exc
         raise
     return job.id
 
@@ -784,6 +849,28 @@ async def enqueue_bulk(db: AsyncSession, serials: list[str], job_type: str, user
         raise ValidationAppError("Tidak ada ONU dipilih")
     if len(serials) > BULK_MAX:
         raise ValidationAppError(f"Maksimal {BULK_MAX} ONU per aksi massal")
+    # Validasi payload yang tidak bergantung ONU mana pun gagal cepat
+    # sebagai 422 satu permintaan, sama seperti enqueue satuan:
+    # sebelumnya payload global yang salah (set_state tanpa enabled,
+    # apply_speed_profile tanpa profile, set_onu_vlan tanpa vlan_id,
+    # alasan hapus tidak sah) menjawab 202 dengan galat identik di
+    # semua item, menyamarkan kesalahan bentuk permintaan sebagai
+    # kegagalan per ONU. Validasi per-OLT/per-ONU (profile milik OLT
+    # lain, VLAN sama, config_state) tetap per item di bawah.
+    payload = payload or {}
+    if job_type == "set_state" and not isinstance(payload.get("enabled"), bool):
+        raise ValidationAppError("set_state butuh field enabled (true/false)")
+    if job_type == "apply_speed_profile" and not payload.get("download_speed_profile_id") \
+            and not payload.get("upload_speed_profile_id"):
+        raise ValidationAppError("Pilih minimal satu profile (download/upload)")
+    if job_type == "set_onu_vlan" and payload.get("vlan_id") is None:
+        raise ValidationAppError("set_onu_vlan butuh vlan_id")
+    if job_type == "delete_onu":
+        reason = payload.get("reason")
+        if reason is not None and reason not in DELETE_REASONS:
+            raise ValidationAppError("Alasan hapus tidak dikenal")
+        if reason == "other" and not str(payload.get("details") or "").strip():
+            raise ValidationAppError("Alasan Other wajib diisi rinciannya")
     results: list[dict] = []
     # Normalisasi serial SEBELUM banding dan dedup: "zteg..." dan " ZTEG... "
     # adalah ONU yang sama; tanpa ini bulk bisa mengantre job ganda untuk satu

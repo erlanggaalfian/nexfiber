@@ -381,7 +381,11 @@ def _oid_suffix_ints(oid: str, base_oid: str, count: int) -> tuple[int, ...] | N
     if not oid.startswith(prefix):
         return None
     parts = oid[len(prefix):].split(".")
-    if len(parts) != count or not all(p.isdigit() for p in parts):
+    # isascii wajib: str.isdigit() menerima digit Unicode non-desimal
+    # (mis. "²") yang ditolak int() dengan ValueError — satu suffix
+    # aneh lalu menjatuhkan seluruh job, persis yang fungsi ini ada
+    # untuk mencegahnya.
+    if len(parts) != count or not all(p.isascii() and p.isdigit() for p in parts):
         return None
     return tuple(int(p) for p in parts)
 
@@ -1023,7 +1027,15 @@ class ZteC320Driver(OltDriver):
         iface = f"gpon-olt_1/{slot}/{port}"
         commands = [f"interface {iface}", f"no onu {onu_id}", "exit"]
         async with self._open_cli() as cli:
-            return await self._send_config(cli, commands, persist=True)
+            # absent_ok: layer service memang menganggap "sudah tidak
+            # ada" sebagai sukses, tetapi tanpa toleransi di sini
+            # _send_config berhenti pada error itu SEBELUM langkah
+            # write — retry sesudah kegagalan write percobaan pertama
+            # lalu melaporkan sukses sementara startup-config masih
+            # memuat ONU yang terhapus (hidup lagi sesudah OLT reboot).
+            return await self._send_config(
+                cli, commands, persist=True,
+                absent_ok=frozenset({f"no onu {onu_id}"}))
 
     async def set_state(self, slot: int, port: int, onu_id: int, enabled: bool) -> DriverResult:
         # UNVERIFIED: public syntax.
@@ -1155,7 +1167,16 @@ class ZteC320Driver(OltDriver):
             samples.append(OnuMetadataSample(
                 slot=slot, port=port, onu_id=onu_id,
                 name=_snmp_text(name),
-                description=_snmp_text(tables["description"].get((pon_ifindex, onu_id), "")),
+                # Baris deskripsi absen dari tabel = tidak terbaca (None),
+                # BUKAN deskripsi kosong: menyamakannya dengan "" membuat
+                # sinkron mengadopsi kekosongan itu dan melepas turunan
+                # deskripsi (zona/splitter/alamat/kontak) hanya karena
+                # satu baris tabel tidak kembali. Semantik sama dengan
+                # jalur CLI (stanza tidak terbaca = None, terbaca tanpa
+                # baris = "") dan dengan onu_type di bawah.
+                description=(_snmp_text(tables["description"][(pon_ifindex, onu_id)])
+                             if (pon_ifindex, onu_id) in tables["description"]
+                             else None),
                 onu_type=(_snmp_text(tables["type"][(pon_ifindex, onu_id)])
                           if (pon_ifindex, onu_id) in tables["type"] else None),
                 serial_number=_decode_onu_serial(
@@ -1314,7 +1335,14 @@ class ZteC320Driver(OltDriver):
     async def delete_vlan(self, vlan_id: int) -> DriverResult:
         commands = [f"no vlan {vlan_id}"]
         async with self._open_cli() as cli:
-            return await self._send_config(cli, commands, persist=True)
+            # absent_ok: retry sesudah percobaan pertama menghapus VLAN
+            # di perangkat tetapi gagal sesudahnya (mis. `write` tidak
+            # selesai) tidak boleh berhenti permanen pada "vlan does not
+            # exist" — keadaan tujuan sudah tercapai, dan langkah write
+            # tetap harus jalan supaya startup-config ikut bersih.
+            return await self._send_config(
+                cli, commands, persist=True,
+                absent_ok=frozenset(commands))
 
     async def create_traffic_profile(
         self, name: str, direction: str, kbps: int
@@ -1591,8 +1619,16 @@ class ZteC320Driver(OltDriver):
         """
         if not commands:
             raise ValueError("commands kosong")
+        # Perintah penghapusan (`no service-port N`, `no ssid ctrl ...`,
+        # `no vlan port ...`) bersifat absent-toleran seperti set_onu_vlan:
+        # target yang sudah tidak ada di perangkat (DB dan perangkat
+        # bergeser, atau klik ulang sesudah kegagalan parsial) adalah
+        # keadaan tujuan yang tercapai, bukan alasan menggagalkan seluruh
+        # aksi selamanya. Error lain pada perintah yang sama tetap gagal.
+        absent_ok = frozenset(c for c in commands if c.startswith("no "))
         async with self._open_cli() as cli:
-            return await self._send_config(cli, commands, persist=True)
+            return await self._send_config(cli, commands, persist=True,
+                                           absent_ok=absent_ok)
 
     async def restore_factory(self, slot: int, port: int, onu_id: int) -> DriverResult:
         """# UNVERIFIED: uji di ONU test.
@@ -2002,7 +2038,8 @@ def _parse_onu_ids(output: str) -> list[int]:
     ids: list[int] = []
     for line in output.splitlines():
         parts = line.split()
-        if len(parts) >= 3 and parts[0] == "onu" and parts[1].isdigit() and parts[2] == "type":
+        if len(parts) >= 3 and parts[0] == "onu" and parts[1].isascii() \
+                and parts[1].isdigit() and parts[2] == "type":
             onu_id = _bounded_int(int(parts[1]), 1, MAX_ONU_ID)
             if onu_id is not None:
                 ids.append(onu_id)
@@ -2020,7 +2057,7 @@ def _kbps_after(parts: list[str], keyword: str) -> int | None:
     if keyword not in parts:
         return None
     value = parts[parts.index(keyword) + 1 :]
-    if not value or not value[0].isdigit():
+    if not value or not (value[0].isascii() and value[0].isdigit()):
         return None
     return _bounded_int(int(value[0]), 0, MAX_PROFILE_KBPS)
 
@@ -2232,7 +2269,8 @@ def _duration_seconds(value: str) -> int | None:
         except ValueError:
             return None
     parts = rest.strip().split(":")
-    if len(parts) != 3 or not all(p.strip().isdigit() for p in parts):
+    if len(parts) != 3 or not all(
+            p.strip().isascii() and p.strip().isdigit() for p in parts):
         return None
     h, m, s = (int(p) for p in parts)
     if m >= 60 or s >= 60 or days > 36_500:

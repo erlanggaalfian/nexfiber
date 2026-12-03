@@ -9,9 +9,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator
 
-from app.schemas.base import PatchModel, RequestModel
-
-from app.schemas.base import PatchModel, RequestModel
+from app.schemas.base import IdInt, PatchModel, RequestModel
 
 def _no_control_chars(value):
     """Deskripsi VLAN masuk perintah config; newline di dalamnya adalah
@@ -38,7 +36,7 @@ TAG_ACTIONS = "^(transparent|translate|tag)$"
 
 
 class VlanCreate(RequestModel):
-    olt_id: int | None = None  # NULL = VLAN global (semua OLT), tanpa push ke device
+    olt_id: IdInt | None = None  # NULL = VLAN global (semua OLT), tanpa push ke device
     vlan_id: int = Field(ge=1, le=4094)
     name: str = Field(min_length=1, max_length=100)
     type: str = Field("internet", pattern=VLAN_TYPES)
@@ -87,7 +85,10 @@ class VlanUpdate(PatchModel):
 class VlanPorts(RequestModel):
     """{nama_port_uplink: "tagged"|"untagged"}; port yang hilang dari map = tidak disentuh."""
 
-    ports: dict[str, Literal["tagged", "untagged"]] = Field(max_length=64)
+    # Map kosong ditolak: driver tidak punya perintah cabut, jadi
+    # "kosongkan semua port" tidak bisa diterapkan; menerimanya berarti
+    # job sukses tanpa mengubah perangkat apa pun.
+    ports: dict[str, Literal["tagged", "untagged"]] = Field(min_length=1, max_length=64)
 
     @field_validator("ports", mode="after")
     @classmethod

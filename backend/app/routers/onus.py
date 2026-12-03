@@ -29,7 +29,7 @@ from app.schemas.onu import (
     VlanBody,
 )
 from app.services import olt_service, onu_service
-from app.schemas.base import IdInt, PathId
+from app.schemas.base import BIGINT_MAX, IdInt, PathId
 
 router = APIRouter(prefix="/api/onus", tags=["onus"])
 ACCEPTED = {"response_model": JobAccepted, "status_code": status.HTTP_202_ACCEPTED}
@@ -44,14 +44,14 @@ async def list_onus(
     olt_id: list[IdInt] | None = Query(None, max_length=200),
     pon_port_id: IdInt | None = None,
     state: Literal["online", "down", "rx_warn", "not_configured"] | None = None,
-    download_speed_profile_id: list[str] | None = Query(None),
-    upload_speed_profile_id: list[str] | None = Query(None),
-    signal: list[SignalBucket] | None = Query(None, description="Filter bucket RX, bisa banyak"),
-    onu_status: list[OnuStatus] | None = Query(None, alias="status"),
-    vlan_id: list[str] | None = Query(None),
-    zone_id: list[str] | None = Query(None),
-    splitter_id: list[str] | None = Query(None),
-    onu_type: list[str] | None = Query(None),
+    download_speed_profile_id: list[str] | None = Query(None, max_length=200),
+    upload_speed_profile_id: list[str] | None = Query(None, max_length=200),
+    signal: list[SignalBucket] | None = Query(None, max_length=200, description="Filter bucket RX, bisa banyak"),
+    onu_status: list[OnuStatus] | None = Query(None, max_length=200, alias="status"),
+    vlan_id: list[str] | None = Query(None, max_length=200),
+    zone_id: list[str] | None = Query(None, max_length=200),
+    splitter_id: list[str] | None = Query(None, max_length=200),
+    onu_type: list[str] | None = Query(None, max_length=200),
     sort: str = "serial",
     page: int = Query(1, ge=1, le=10000),
     size: int = Query(50, ge=1, le=200),
@@ -75,14 +75,14 @@ async def export_csv(
     olt_id: list[IdInt] | None = Query(None, max_length=200),
     pon_port_id: IdInt | None = None,
     state: Literal["online", "down", "rx_warn", "not_configured"] | None = None,
-    download_speed_profile_id: list[str] | None = Query(None),
-    upload_speed_profile_id: list[str] | None = Query(None),
-    signal: list[SignalBucket] | None = Query(None),
-    onu_status: list[OnuStatus] | None = Query(None, alias="status"),
-    vlan_id: list[str] | None = Query(None),
-    zone_id: list[str] | None = Query(None),
-    splitter_id: list[str] | None = Query(None),
-    onu_type: list[str] | None = Query(None),
+    download_speed_profile_id: list[str] | None = Query(None, max_length=200),
+    upload_speed_profile_id: list[str] | None = Query(None, max_length=200),
+    signal: list[SignalBucket] | None = Query(None, max_length=200),
+    onu_status: list[OnuStatus] | None = Query(None, max_length=200, alias="status"),
+    vlan_id: list[str] | None = Query(None, max_length=200),
+    zone_id: list[str] | None = Query(None, max_length=200),
+    splitter_id: list[str] | None = Query(None, max_length=200),
+    onu_type: list[str] | None = Query(None, max_length=200),
     sort: str = "serial",
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -114,7 +114,7 @@ async def export_csv(
 @router.get("/pending", response_model=list[PendingOnu])
 async def list_pending(response: Response, olt_id: IdInt | None = None,
                        limit: int = Query(1000, ge=1, le=1000),
-                       offset: int = Query(0, ge=0),
+                       offset: int = Query(0, ge=0, le=BIGINT_MAX),
                        db: AsyncSession = Depends(get_db),
                        user: User = Depends(get_current_user)):
     # Bentuk respons tetap daftar polos (frontend mengharapkan PendingOnu[]);

@@ -11,6 +11,9 @@ class Zone(TimestampMixin, Base):
     # "jakarta" milik owner yang sama tidak boleh jadi dua baris.
     __table_args__ = (
         Index("uq_zone_owner_name_lower", "owner_id", text("lower(name)"), unique=True),
+        # Pencarian q ILIKE '%...%' pada nama (migrasi d1820b000002).
+        Index("ix_zones_name_trgm", "name", postgresql_using="gin",
+              postgresql_ops={"name": "gin_trgm_ops"}),
     )
 
     owner_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False, index=True)

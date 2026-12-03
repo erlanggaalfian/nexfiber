@@ -29,7 +29,7 @@ from app.repositories import olt_repo, onu_repo
 from app.repositories.activity_log_repo import log_activity
 from app.schemas.vlan import VlanCreate, VlanUpdate
 from app.services import job_service
-from app.services.onu_service import ensure_writes_allowed
+from app.services.onu_service import _require_olt_active, ensure_writes_allowed
 
 
 async def list_vlans(db: AsyncSession, olt_id: int | None, user: User,
@@ -88,6 +88,9 @@ async def push_vlan(db: AsyncSession, vlan_db_id: int, user: User) -> int:
     if vlan.is_active:
         raise ConflictError(f"VLAN {vlan.vlan_id} sudah aktif di OLT")
     ensure_writes_allowed()
+    # OLT nonaktif ditolak di enqueue (409), bukan job 202 yang lalu
+    # dibatalkan worker: pola yang sama dengan enqueue ONU/OLT.
+    await _require_olt_active(db, vlan.olt_id)
     jobs = (await db.execute(select(Job).where(
         Job.job_type == "create_vlan", Job.olt_id == vlan.olt_id,
         Job.status.in_(("pending", "running"))))).scalars().all()
@@ -134,6 +137,7 @@ async def create_vlan(db: AsyncSession, body: VlanCreate, user: User) -> tuple[V
     if body.olt_id is not None:
         await _get_olt(db, body.olt_id, user)
         ensure_writes_allowed()
+        await _require_olt_active(db, body.olt_id)
     elif user.role != SUPERADMIN:
         raise ForbiddenError("VLAN global hanya bisa dibuat Superadmin")
     vlan = Vlan(**body.model_dump())
@@ -215,7 +219,14 @@ async def set_ports(db: AsyncSession, vlan_db_id: int, ports: dict[str, str],
     vlan = await _get_scoped(db, vlan_db_id, user)
     if vlan.olt_id is None:
         raise ConflictError("VLAN global tidak punya port uplink; pilih VLAN milik OLT")
+    if vlan.is_active is False:
+        # VLAN belum terpasang di perangkat (push gagal/masih antre):
+        # perintah switchport untuk VLAN yang belum ada hanya gagal di
+        # perangkat. Push VLAN-nya dulu sampai aktif.
+        raise ConflictError(
+            f"VLAN {vlan.vlan_id} belum aktif di OLT; push VLAN dulu sebelum mengatur port")
     ensure_writes_allowed()
+    await _require_olt_active(db, vlan.olt_id)
     # Validasi port terhadap daftar uplink OLT, normalisasi sama seperti
     # set_port_config: salah ketik ditolak 422 di muka, bukan job gagal di
     # perangkat. Daftar uplink kosong (belum pernah tersinkron) mempertahankan
@@ -263,6 +274,7 @@ async def delete_vlan(db: AsyncSession, vlan_db_id: int, user: User) -> int | No
             raise ConflictError(f"VLAN {vlan.vlan_id} masih dipakai, tidak bisa dihapus") from exc
         return None
     ensure_writes_allowed()
+    await _require_olt_active(db, vlan.olt_id)
     # is_active TIDAK diubah saat enqueue: baris tetap tampil aktif sampai
     # worker sukses menghapusnya (lalu baris dihapus). Bila worker gagal, baris
     # tetap aktif apa adanya — tidak perlu "mengembalikan" nilai, karena nilai
@@ -410,6 +422,11 @@ async def push_delete(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
 async def push_ports(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     ensure_writes_allowed()
     vlan = await _load(db, job)
+    if vlan.is_active is False:
+        # Job lama yang antre sebelum gate enqueue ada: VLAN yang belum
+        # terpasang tidak boleh menerima perintah switchport.
+        raise ConflictError(
+            f"VLAN {vlan.vlan_id} belum aktif di OLT; push VLAN dulu sebelum mengatur port")
     ports: dict[str, str] = job.payload.get("ports", {})
     result = await driver.set_vlan_ports(vlan.vlan_id, ports)
     await _record(db, job, vlan, "vlan.push_ports", result)

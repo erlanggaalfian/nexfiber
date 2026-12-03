@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
@@ -14,7 +14,7 @@ superadmin = require_roles({SUPERADMIN})  # katalog global: tulis hanya Superadm
 
 
 @router.get("", response_model=list[OnuTypeOut])
-async def list_onu_types(q: str | None = None, active_only: bool = False,
+async def list_onu_types(q: str | None = Query(None, max_length=200), active_only: bool = False,
                          db: AsyncSession = Depends(get_db),
                          user: User = Depends(get_current_user)):
     return await svc.list_onu_types(db, q, active_only)

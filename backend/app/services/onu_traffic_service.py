@@ -188,11 +188,16 @@ async def read_sample(db: AsyncSession, serial: str, user: User) -> OnuTrafficSa
 
 
 async def _get_olt(db: AsyncSession, olt_id: int):
+    from app.core.exceptions import ConflictError
     from app.models.olt import Olt
 
     olt = await db.get(Olt, olt_id)
     if olt is None or olt.deleted_at is not None:
         raise NotFoundError(f"OLT {olt_id} not found")
+    if getattr(olt, "is_active", True) is False:
+        # Sampel/LIVE membaca SNMP langsung ke perangkat: OLT nonaktif
+        # tidak disentuh, sama seperti job baca manual.
+        raise ConflictError(f"OLT {olt_id} nonaktif; aktifkan dulu sebelum antre job")
     return olt
 
 

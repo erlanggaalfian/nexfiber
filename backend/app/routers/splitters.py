@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
@@ -14,7 +14,7 @@ manager = require_roles(MANAGERS)  # User hanya baca (PRD 3.7)
 
 
 @router.get("", response_model=list[SplitterOut])
-async def list_splitters(q: str | None = None, zone_id: IdInt | None = None,
+async def list_splitters(q: str | None = Query(None, max_length=200), zone_id: IdInt | None = None,
                          db: AsyncSession = Depends(get_db),
                          user: User = Depends(get_current_user)):
     return await svc.list_splitters(db, user, q, zone_id)

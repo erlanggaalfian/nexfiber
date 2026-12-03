@@ -10,7 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.serial import CLI_TOKEN_PATTERN
-from app.schemas.base import PatchModel, RequestModel
+from app.schemas.base import IdInt, PatchModel, RequestModel
 from app.schemas.master_data import clean_name
 
 # Nama profil masuk perintah perangkat sebagai token (`profile tcont
@@ -28,8 +28,8 @@ class SpeedProfileCreate(RequestModel):
     name: str = PROFILE_NAME
     direction: Direction
     speed_kbps: int = KBPS
-    olt_id: int | None = None  # NULL = berlaku semua OLT
-    vlan_db_id: int | None = None  # id baris tabel vlans (dropdown, read-only di halaman ini)
+    olt_id: IdInt | None = None  # NULL = berlaku semua OLT
+    vlan_db_id: IdInt | None = None  # id baris tabel vlans (dropdown, read-only di halaman ini)
     description: str | None = Field(None, max_length=255)
 
     _v_name = field_validator("name")(clean_name)
@@ -42,8 +42,8 @@ class SpeedProfileUpdate(PatchModel):
 
     name: str | None = Field(None, min_length=1, max_length=61, pattern=CLI_TOKEN_PATTERN)
     speed_kbps: int | None = Field(None, ge=64, le=10_000_000)
-    olt_id: int | None = None
-    vlan_db_id: int | None = None
+    olt_id: IdInt | None = None
+    vlan_db_id: IdInt | None = None
     description: str | None = Field(None, max_length=255)
     is_active: bool | None = None
 

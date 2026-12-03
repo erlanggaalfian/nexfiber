@@ -115,7 +115,8 @@ async def test_graph_data_api_scope_range_validation_and_retention() -> None:
                                   json={**payload, "date_to": (today + timedelta(days=1)).isoformat()})
             empty = await c.post("/api/settings/graph-data/preview-delete", headers=auth,
                                  json={**payload, "kinds": []})
-            removed = await c.post("/api/settings/graph-data/delete", headers=auth, json=payload)
+            removed = await c.post("/api/settings/graph-data/delete", headers=auth,
+                                   json={**payload, "confirm": True})
         # GET pertama bisa memuat nilai pengguna lama; default diuji terpisah di bawah.
         assert default.status_code == 200
         assert admin_ret.status_code == 403

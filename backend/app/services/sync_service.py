@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.core.security import decrypt_secret, encrypt_secret
 from app.core.serial import normalize_serial
@@ -25,6 +26,35 @@ from app.repositories.activity_log_repo import log_activity
 from app.services import master_data_service, onboarding_sync
 
 
+# Kolom yang benar-benar dibaca/ditulis tiga pemakai _onus_by_position
+# (sync_onu_status, sync_onu_metadata_snmp, sync_onu_optical) plus
+# onboarding_sync.sync_onu_metadata yang memakai ulang instans yang
+# sama dari identity map pada jalur metadata (turunan deskripsi +
+# provisioning SNMP). Kolom berat/rahasia (port_configs JSONB,
+# *_password_enc, IP, koordinat, WAN/PPPoE) tidak pernah disentuh
+# jalur-jalur ini, jadi tidak dimuat tiap menit untuk seluruh armada.
+# DAFTAR INI WAJIB mencakup setiap atribut yang diakses pemakai:
+# atribut di luar load_only pada sesi async memicu lazy-load sinkron
+# yang gagal (MissingGreenlet), bukan query tambahan yang diam-diam
+# benar.
+_POSITION_ONU_COLUMNS = (
+    Onu.id, Onu.olt_id, Onu.pon_port_id, Onu.onu_index, Onu.serial_number,
+    Onu.status, Onu.config_state,
+    Onu.rx_power_dbm, Onu.tx_power_dbm, Onu.olt_rx_power_dbm,
+    Onu.temperature_c, Onu.voltage_v, Onu.bias_current_ma,
+    Onu.last_down_at, Onu.last_down_reason, Onu.last_seen_at,
+    Onu.last_sync_at, Onu.registered_at, Onu.deleted_at,
+    Onu.name, Onu.customer_name, Onu.device_name,
+    Onu.description, Onu.device_description,
+    Onu.onu_type, Onu.onu_type_id,
+    Onu.zone_id, Onu.splitter_id, Onu.splitter_port,
+    Onu.address, Onu.contact, Onu.external_id,
+    Onu.vlan_id, Onu.service_vlan_ids,
+    Onu.download_speed_profile_id, Onu.upload_speed_profile_id,
+    Onu.line_profile_id, Onu.srv_profile_id, Onu.distance_m,
+)
+
+
 async def _onus_by_position(db: AsyncSession, olt_id: int) -> dict[tuple[int, int, int], Onu]:
     # Baris tanpa onu_index (authorize menunggu ID, atau posisi dipakai ulang
     # serial baru) tidak punya posisi perangkat: tidak akan pernah cocok
@@ -37,6 +67,7 @@ async def _onus_by_position(db: AsyncSession, olt_id: int) -> dict[tuple[int, in
         .join(Onu, Onu.pon_port_id == PonPort.id)
         .where(Onu.olt_id == olt_id, Onu.deleted_at.is_(None),
                Onu.onu_index.is_not(None))
+        .options(load_only(*_POSITION_ONU_COLUMNS))
     )
     return {(slot, port, onu.onu_index): onu for slot, port, onu in rows}
 
@@ -253,11 +284,13 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
     samples = await driver.fetch_onu_metadata()
     if not samples:
         return {"samples": 0, "matched": 0, "names_adopted": 0,
-                "descriptions_adopted": 0, "types_adopted": 0,
+                "descriptions_adopted": 0, "descriptions_unread_skipped": 0,
+                "types_adopted": 0,
                 "serial_mismatch_skipped": 0, "serial_unverified_skipped": 0,
                 "unmatched": 0}
     onus = await _onus_by_position(db, olt.id)
     matched = names_adopted = descriptions_adopted = types_adopted = 0
+    descriptions_unread = 0
     serial_mismatch = serial_unverified = unmatched = 0
     description_changed: set[int] = set()
     # Cache katalog tipe per siklus (pola type_cache jalur inventaris):
@@ -309,14 +342,22 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
                 onu.customer_name = onu.name
             names_adopted += 1
         onu.device_name = dev_name
-        dev_desc = _clip(sample.description, 128) or ""
-        if dev_desc != (onu.device_description
-                        if onu.device_description is not None
-                        else (onu.description or "")):
-            onu.description = dev_desc or None
-            description_changed.add(onu.id)
-            descriptions_adopted += 1
-        onu.device_description = dev_desc
+        if sample.description is None:
+            # Baris deskripsi absen dari tabel SNMP = tidak terbaca:
+            # kolom dan baseline tidak disentuh. Mengadopsinya sebagai
+            # "" akan mengosongkan deskripsi dan melepas turunan
+            # zona/splitter/alamat/kontak hanya karena satu baris
+            # tabel tidak kembali (semantik None jalur inventaris CLI).
+            descriptions_unread += 1
+        else:
+            dev_desc = _clip(sample.description, 128) or ""
+            if dev_desc != (onu.device_description
+                            if onu.device_description is not None
+                            else (onu.description or "")):
+                onu.description = dev_desc or None
+                description_changed.add(onu.id)
+                descriptions_adopted += 1
+            onu.device_description = dev_desc
         dev_type = _clip(sample.onu_type, 50)
         if dev_type and dev_type != onu.onu_type:
             onu.onu_type = dev_type
@@ -336,6 +377,7 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
     return {"samples": len(samples), "matched": matched,
             "names_adopted": names_adopted,
             "descriptions_adopted": descriptions_adopted,
+            "descriptions_unread_skipped": descriptions_unread,
             "types_adopted": types_adopted,
             "serial_mismatch_skipped": serial_mismatch,
             "serial_unverified_skipped": serial_unverified,

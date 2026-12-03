@@ -44,6 +44,9 @@ class Splitter(TimestampMixin, Base):
         # parent; dua kolom FK ini sebelumnya tanpa indeks.
         Index("ix_splitters_zone", "zone_id"),
         Index("ix_splitters_parent", "parent_id"),
+        # Pencarian q ILIKE '%...%' pada nama (migrasi d1820b000002).
+        Index("ix_splitters_name_trgm", "name", postgresql_using="gin",
+              postgresql_ops={"name": "gin_trgm_ops"}),
     )
 
     parent_id: Mapped[int | None] = mapped_column(

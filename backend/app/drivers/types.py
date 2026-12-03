@@ -247,14 +247,16 @@ class OnuMetadataSample:
     Nilai string kosong berarti barisnya terbaca dan perangkat memang tidak
     punya nilai itu; ONU yang tidak muncul di tabel tidak menghasilkan sampel
     sama sekali (tidak terbaca), supaya pemanggil tidak mengosongkan data
-    hanya karena barisnya absen.
+    hanya karena barisnya absen. `description` None berarti baris deskripsi
+    ONU itu absen dari tabelnya walau baris nama ada: tidak terbaca, kolom
+    DB tidak disentuh (sama seperti `onu_type` None).
     """
 
     slot: int
     port: int
     onu_id: int
     name: str
-    description: str
+    description: str | None
     onu_type: str | None
     serial_number: str | None
 

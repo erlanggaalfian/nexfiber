@@ -34,7 +34,7 @@ from app.repositories import olt_repo, onu_repo
 from app.repositories.activity_log_repo import log_activity
 from app.schemas.speed_profile import SpeedProfileCreate, SpeedProfileRow, SpeedProfileUpdate
 from app.services import job_service
-from app.services.onu_service import ensure_writes_allowed
+from app.services.onu_service import _require_olt_active, ensure_writes_allowed
 
 # Suffix nama profile di device per arah (dipakai push_to_olt + sync_from_olt).
 DEVICE_SUFFIX = {"download": "_DN", "upload": "_UP"}
@@ -242,9 +242,22 @@ async def update_profile(db: AsyncSession, profile_id: int, body: SpeedProfileUp
             "ke ONU, atau lepaskan dulu profile ini dari ONU.")
     for field, value in values.items():
         setattr(profile, field, value)
+    # Profile yang sudah ter-push: mengubah nama/kecepatan/OLT membuat
+    # device_profile_id menunjuk profile perangkat lama (nama dan kbps
+    # lama), sementara DB mengklaim nilai baru. Tandai kotor dengan
+    # mengosongkan device_profile_id supaya apply_speed_profile menolak
+    # sampai profile di-push ulang, bukan diam-diam menerapkan profile
+    # perangkat yang berbeda dari yang tampil. vlan_db_id tidak dikirim
+    # ke perangkat oleh push, jadi mengubahnya tidak mengotori.
+    device_cleared = bool(
+        profile.device_profile_id
+        and any(f in changed for f in ("name", "speed_kbps", "olt_id")))
+    if device_cleared:
+        profile.device_profile_id = None
     await log_activity(db, action="speed_profile.update", entity_type="speed_profile",
                        entity_id=str(profile.id), success=True, user_id=user.id,
-                       olt_id=profile.olt_id, after=values)
+                       olt_id=profile.olt_id,
+                       after={**values, "device_profile_cleared": device_cleared})
     try:
         await db.commit()
     except IntegrityError as exc:
@@ -357,6 +370,13 @@ async def enqueue_push(db: AsyncSession, profile_id: int, user: User) -> int:
     profile = await _get(db, profile_id, user)
     if profile.olt_id is None:
         raise ConflictError("Profile global (semua OLT) tidak bisa dipush ke satu OLT")
+    if not profile.is_active:
+        # Profile nonaktif tidak bisa diterapkan ke ONU (authorize dan
+        # apply menolaknya): mem-push-nya hanya membuat profile
+        # perangkat yang tidak bisa dipakai. Aktifkan dulu.
+        raise ConflictError(
+            "Speed profile nonaktif; aktifkan dulu sebelum push ke OLT")
+    await _require_olt_active(db, profile.olt_id)
     job = await job_service.enqueue(db, "push_speed_profile", olt_id=profile.olt_id,
                                     payload={"speed_profile_id": profile.id},
                                     created_by=user.id)
@@ -373,6 +393,7 @@ async def enqueue_sync(db: AsyncSession, olt_id: int, user: User) -> int:
     """Tombol "Baca dari OLT" -> job sync_speed_profiles."""
     if await olt_repo.get_active(db, olt_id, scope_olt_ids(user)) is None:
         raise NotFoundError(f"OLT {olt_id} not found")
+    await _require_olt_active(db, olt_id)
     job = await job_service.enqueue(db, "sync_speed_profiles", olt_id=olt_id,
                                     created_by=user.id)
     await log_activity(db, action="speed_profile.sync_requested", entity_type="speed_profile",
@@ -388,19 +409,53 @@ async def push_to_olt(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     profile = await db.get(SpeedProfile, job.payload["speed_profile_id"])
     if profile is None:
         raise NotFoundError(f"Speed profile {job.payload['speed_profile_id']} not found")
+    if profile.is_active is False:
+        # Dinonaktifkan sesudah enqueue (atau job lama sebelum gate
+        # enqueue ada): jangan buat profile perangkat yang tidak bisa
+        # diterapkan ke ONU mana pun. `is False`, bukan `not`, mengikuti
+        # konvensi repo: objek belum ter-flush ber-is_active None tidak
+        # boleh salah ditolak.
+        raise ConflictError(
+            "Speed profile nonaktif; aktifkan dulu sebelum push ke OLT")
     result = await driver.create_traffic_profile(
         profile.name, profile.direction, profile.speed_kbps
     )
+    verified_existing = False
+    if not result.success and any(
+            marker in (result.raw_output or "").lower()
+            for marker in ("already exist", "entry is existed", "existed")):
+        # Idempotensi push: percobaan sebelumnya bisa sudah membuat
+        # profile di perangkat lalu gagal sesudahnya (mis. `write`
+        # tidak selesai), dan retry ditolak "already exist" secara
+        # permanen padahal keadaan perangkat sudah benar. Penolakan
+        # itu hanya diterima sebagai sukses bila profile terbukti ada
+        # di perangkat dengan arah dan kbps yang sama persis — profile
+        # senama ber-kbps lain (dibuat manual) tetap gagal jujur.
+        device_name = f"{profile.name}{DEVICE_SUFFIX[profile.direction]}"
+        try:
+            device_profiles = await driver.list_traffic_profiles()
+        except Exception:
+            device_profiles = []
+        verified_existing = any(
+            item.name.upper() == device_name.upper()
+            and item.direction == profile.direction
+            and item.kbps == profile.speed_kbps
+            for item in device_profiles)
     await log_activity(db, action="speed_profile.push", entity_type="speed_profile",
-                       entity_id=str(profile.id), success=result.success,
+                       entity_id=str(profile.id),
+                       success=result.success or verified_existing,
                        user_id=job.created_by, job_id=job.id, olt_id=profile.olt_id,
-                       raw_command=result.raw_command, raw_output=result.raw_output)
-    if not result.success:
+                       raw_command=result.raw_command, raw_output=result.raw_output,
+                       after={"verified_existing": True} if verified_existing else None)
+    if not result.success and not verified_existing:
         await db.commit()
         raise result_error(result, "OLT rejected command")
     # Nama profile di device = yang dipakai saat authorize/modify ONU.
     profile.device_profile_id = f"{profile.name}{DEVICE_SUFFIX[profile.direction]}"
-    return {"raw_command": result.raw_command}
+    out = {"raw_command": result.raw_command}
+    if verified_existing:
+        out["verified_existing"] = True
+    return out
 
 
 def merge_profiles(existing: list[SpeedProfile], device: list) -> list[tuple[str, str, int]]:

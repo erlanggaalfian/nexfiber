@@ -178,7 +178,7 @@ EXTRA_CASES = [
     (SpeedProfileUpdate, {}),
     (VlanCreate, {"vlan_id": 100, "name": "V"}),
     (VlanUpdate, {}),
-    (VlanPorts, {"ports": {}}),
+    (VlanPorts, {"ports": {"gei-1/5/1": "tagged"}}),
     (AuthorizeBody, {"olt_id": 1, "serial_number": "ZTEG1234",
                      "customer_id": "C1", "customer_name": "Pelanggan"}),
     (StateBody, {"enabled": True}),
@@ -467,7 +467,8 @@ def test_alembic_single_head_is_serial_canonical():
             revisions[rev.group(1)] = down.group(1) if down else None
     referenced = {d for d in revisions.values() if d}
     heads = sorted(set(revisions) - referenced)
-    assert heads == ["d1820b000001"]
+    assert heads == ["d1820b000002"]
+    assert revisions["d1820b000002"] == "d1820b000001"
     assert revisions["d1820b000001"] == "f0a1b2c3d4e5"
     assert revisions["f0a1b2c3d4e5"] == "e0f1a2b3c4d5"
 

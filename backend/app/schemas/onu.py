@@ -317,6 +317,12 @@ class BulkActionBody(RequestModel):
     download_speed_profile_id: IdInt | None = None  # untuk apply_speed_profile
     upload_speed_profile_id: IdInt | None = None    # untuk apply_speed_profile
     vlan_id: IdInt | None = None           # untuk set_onu_vlan
+    # Alasan hapus massal, sama seperti hapus satuan (payload delete_onu
+    # divalidasi _validate_job_payload): tanpa field ini bulk delete
+    # tidak pernah bisa membawa alasan, dan klien yang mengirimnya
+    # ditolak extra=forbid.
+    reason: str | None = Field(None, max_length=50)    # untuk delete_onu
+    details: str | None = Field(None, max_length=500)  # untuk delete_onu
 
 class BulkActionItem(BaseModel):
     serial_number: str

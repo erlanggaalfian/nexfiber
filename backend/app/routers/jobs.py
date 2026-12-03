@@ -12,7 +12,7 @@ from app.core.security import SSE_TOKEN_SECONDS, create_sse_token, decode_sse_to
 from app.models.user import User
 from app.schemas.job import JobOut
 from app.services import auth_service, job_service
-from app.schemas.base import IdInt, PathId
+from app.schemas.base import BIGINT_MAX, IdInt, PathId
 
 router = APIRouter(tags=["jobs"])
 
@@ -26,7 +26,7 @@ async def list_jobs(response: Response,
                     status: Literal["pending", "running", "success", "failed", "cancelled"] | None = None,
                     olt_id: IdInt | None = None,
                     onu_id: IdInt | None = None, limit: int = Query(50, ge=1, le=200),
-                    offset: int = Query(0, ge=0),
+                    offset: int = Query(0, ge=0, le=BIGINT_MAX),
                     db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     # Bentuk respons tetap daftar polos (kontrak klien saat ini); total
     # dikirim lewat header X-Total-Count dan offset membuka halaman

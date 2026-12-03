@@ -5,7 +5,7 @@ entities share validation vocabulary (ratio, koordinat) and are edited from the 
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.serial import CLI_TOKEN_PATTERN
-from app.schemas.base import PatchModel, RequestModel
+from app.schemas.base import IdInt, PatchModel, RequestModel
 
 PON_TYPES = "^(gpon|epon|xgpon|xgspon)$"
 CAPABILITIES = "^(bridging|bridging_routing)$"
@@ -130,10 +130,10 @@ class SplitterCreate(RequestModel):
     name: str = Field(min_length=1, max_length=100)
     type: str = Field("odp", pattern=SPLITTER_TYPES)
     ratio: str = Field("1:8", pattern=RATIO_PATTERN)
-    zone_id: int  # zone menentukan pemilik splitter (PRD 3.4.11)
-    parent_id: int | None = None  # ODC -> ODP
-    olt_id: int | None = None
-    pon_port_id: int | None = None
+    zone_id: IdInt  # zone menentukan pemilik splitter (PRD 3.4.11)
+    parent_id: IdInt | None = None  # ODC -> ODP
+    olt_id: IdInt | None = None
+    pon_port_id: IdInt | None = None
     code: str | None = Field(None, max_length=50)
     location: str | None = Field(None, max_length=255)
     latitude: float | None = LAT
@@ -157,10 +157,10 @@ class SplitterUpdate(PatchModel):
     name: str | None = Field(None, min_length=1, max_length=100)
     type: str | None = Field(None, pattern=SPLITTER_TYPES)
     ratio: str | None = Field(None, pattern=RATIO_PATTERN)
-    zone_id: int | None = None
-    parent_id: int | None = None
-    olt_id: int | None = None
-    pon_port_id: int | None = None
+    zone_id: IdInt | None = None
+    parent_id: IdInt | None = None
+    olt_id: IdInt | None = None
+    pon_port_id: IdInt | None = None
     code: str | None = Field(None, max_length=50)
     location: str | None = Field(None, max_length=255)
     latitude: float | None = LAT
@@ -212,14 +212,14 @@ class OnuPresetCreate(RequestModel):
     nilai, bukan FK ke baris OLT tertentu — dicocokkan per OLT saat preset dipakai (PRD 4.6)."""
 
     name: str = Field(min_length=1, max_length=100)
-    onu_type_id: int
+    onu_type_id: IdInt
     vlan: int | None = Field(None, ge=1, le=4094)
     download_profile: str | None = Field(None, max_length=50)
     upload_profile: str | None = Field(None, max_length=50)
     onu_mode: str = Field("routing", pattern="^(routing|bridging)$")
     wan_mode: str = Field("dhcp", pattern="^(webpage|dhcp|static|pppoe)$")
-    zone_id: int | None = None
-    splitter_id: int | None = None
+    zone_id: IdInt | None = None
+    splitter_id: IdInt | None = None
 
     _v_name = field_validator("name")(clean_name)
     _v_profiles = field_validator("download_profile", "upload_profile")(
@@ -234,14 +234,14 @@ class OnuPresetPatch(PatchModel):
                            "zone_id", "splitter_id"})
 
     name: str | None = Field(None, min_length=1, max_length=100)
-    onu_type_id: int | None = None
+    onu_type_id: IdInt | None = None
     vlan: int | None = Field(None, ge=1, le=4094)
     download_profile: str | None = Field(None, max_length=50)
     upload_profile: str | None = Field(None, max_length=50)
     onu_mode: str | None = Field(None, pattern="^(routing|bridging)$")
     wan_mode: str | None = Field(None, pattern="^(webpage|dhcp|static|pppoe)$")
-    zone_id: int | None = None
-    splitter_id: int | None = None
+    zone_id: IdInt | None = None
+    splitter_id: IdInt | None = None
 
     _v_name = field_validator("name")(clean_name)
     _v_profiles = field_validator("download_profile", "upload_profile")(

@@ -723,7 +723,10 @@ async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
     bisa menyimpan pasangan zone/splitter yang tidak cocok, lalu otorisasi yang
     memakai preset itu gagal atau menempelkan ONU ke splitter di zone lain.
     """
-    if await db.get(OnuType, body.onu_type_id) is None:
+    onu_type = await db.get(OnuType, body.onu_type_id)
+    if onu_type is None or onu_type.is_active is False:
+        # Tipe nonaktif ditolak authorize: preset yang menunjuknya
+        # adalah jalan buntu yang baru ketahuan saat preset dipakai.
         raise NotFoundError(f"Tipe ONU {body.onu_type_id} tidak ditemukan")
     if body.zone_id is not None:
         await _zone_for_write(db, body.zone_id, user)
@@ -751,8 +754,12 @@ async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
             continue
         cleaned = (clean_profile_name(value) or value).lower()
         # Hanya kolom nama yang dibutuhkan pencocokan; jangan muat baris
-        # profile utuh untuk validasi preset.
-        stmt = select(SpeedProfile.name).where(SpeedProfile.direction == direction)
+        # profile utuh untuk validasi preset. Profile nonaktif tidak
+        # dihitung: dropdown authorize tidak menawarkannya, jadi preset
+        # yang menunjuknya tidak akan pernah cocok saat dipakai.
+        stmt = select(SpeedProfile.name).where(
+            SpeedProfile.direction == direction,
+            SpeedProfile.is_active.is_(True))
         if scope is not None:
             stmt = stmt.where(or_(SpeedProfile.olt_id.is_(None),
                                   SpeedProfile.olt_id.in_(scope)))
@@ -762,7 +769,10 @@ async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
             raise ValidationAppError(
                 f"Profile {direction} '{value}' tidak ditemukan di speed profiles")
     if body.vlan is not None:
-        stmt = select(Vlan).where(Vlan.vlan_id == body.vlan)
+        # VLAN nonaktif (push gagal/belum terpasang) sama seperti tidak
+        # ada bagi authorize; preset tidak boleh menunjuknya.
+        stmt = select(Vlan).where(Vlan.vlan_id == body.vlan,
+                                  Vlan.is_active.is_(True))
         if scope is not None:
             stmt = stmt.where(or_(Vlan.olt_id.is_(None), Vlan.olt_id.in_(scope)))
         if await db.scalar(stmt) is None:

@@ -239,6 +239,12 @@ async def refresh_ip(db: AsyncSession, onu_id: int, user: User) -> dict:
     """
     onu, pon = await _onu_and_pon(db, onu_id, user)
     olt = await db.get(Olt, onu.olt_id)
+    if olt is None or getattr(olt, "deleted_at", None) is not None:
+        raise NotFoundError(f"OLT {onu.olt_id} not found")
+    if getattr(olt, "is_active", True) is False:
+        # Baca live menyentuh perangkat: OLT nonaktif tidak disentuh,
+        # sama seperti job baca manual dan tab Interfaces.
+        raise ConflictError(f"OLT {olt.id} nonaktif; aktifkan dulu sebelum antre job")
     if olt.vendor != "zte":
         raise NotSupportedError(f"Vendor {olt.vendor} belum didukung untuk refresh-ip")
     if onu.onu_index is None:
@@ -491,6 +497,14 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                 "detail": f"job {JOB_KINDS[kind]} #{job_id} dibuat", "commands": []}
 
     olt = await db.get(Olt, onu.olt_id)
+    if olt is None or getattr(olt, "deleted_at", None) is not None:
+        raise NotFoundError(f"OLT {onu.olt_id} not found")
+    if getattr(olt, "is_active", True) is False:
+        # Aksi langsung menulis ke perangkat tanpa melewati worker:
+        # gate OLT nonaktif harus ada di sini, bukan hanya di enqueue
+        # job. Kind berbasis job di atas sudah melewati gate yang sama
+        # di enqueue_onu_job.
+        raise ConflictError(f"OLT {olt.id} nonaktif; aktifkan dulu sebelum antre job")
     if olt.vendor != "zte":
         raise NotSupportedError(f"Vendor {olt.vendor} belum didukung untuk aksi {kind}")
 

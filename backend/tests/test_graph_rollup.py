@@ -188,7 +188,7 @@ async def test_delete_range_recomputes_rollup():
             # Hapus hari tengah (tanggal WIB dari base+1 hari).
             middle = (base + timedelta(days=1)).astimezone(svc.WIB).date()
             body = GraphDeleteRequest(kinds=["traffic"], date_from=middle,
-                                      date_to=middle, olt_id=olt.id)
+                                      date_to=middle, olt_id=olt.id, confirm=True)
             result = await svc.delete_range(db, body, admin)
             await db.commit()
             assert result.deleted["traffic"] > 0

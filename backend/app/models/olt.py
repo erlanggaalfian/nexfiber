@@ -33,6 +33,18 @@ class Olt(TimestampMixin, Base):
             "uq_olt_host_cliport", "host", "cli_port", unique=True,
             postgresql_where=text("deleted_at IS NULL"),
         ),
+        # Pencarian q daftar OLT ILIKE '%...%' pada nama/model
+        # (migrasi d1820b000002).
+        Index(
+            "ix_olts_name_trgm", "name", postgresql_using="gin",
+            postgresql_ops={"name": "gin_trgm_ops"},
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "ix_olts_model_trgm", "model", postgresql_using="gin",
+            postgresql_ops={"model": "gin_trgm_ops"},
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
     )
 
     name: Mapped[str] = mapped_column(String(100), nullable=False)

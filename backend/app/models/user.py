@@ -36,6 +36,13 @@ class User(TimestampMixin, Base):
             "ix_users_admin_active", "admin_id",
             postgresql_where=text("deleted_at IS NULL AND admin_id IS NOT NULL"),
         ),
+        # Pencarian q Logs meng-ILIKE username lewat join (migrasi
+        # d1820b000002).
+        Index(
+            "ix_users_username_trgm", "username", postgresql_using="gin",
+            postgresql_ops={"username": "gin_trgm_ops"},
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
     )
 
     username: Mapped[str] = mapped_column(String(64), nullable=False)

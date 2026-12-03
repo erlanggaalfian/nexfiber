@@ -33,11 +33,21 @@ class _ProbeDb:
         class _R:
             def one(self_inner):
                 return (lo, hi)
+
+            def all(self_inner):
+                return []  # tidak ada penanda jendela kotor
         return _R()
 
     async def scalar(self, stmt, *args, **kwargs):
         self.scalar_calls += 1
         return self.raw_min
+
+    async def scalars(self, stmt, *args, **kwargs):
+        # Cek penanda jendela kotor rollup: tidak ada penanda.
+        class _S:
+            def all(self_inner):
+                return []
+        return _S()
 
 
 @pytest.fixture(autouse=True)
@@ -55,8 +65,11 @@ async def test_rollup_probe_cached_across_series_calls():
     start, end = now - timedelta(hours=720), now
     assert await svc._rollup_ready(db, "traffic", start, end) is True
     assert await svc._rollup_ready(db, "traffic", start, end) is True
-    # Tiga query probe hanya jalan sekali untuk dua panggilan seri.
-    assert db.execute_calls == 1
+    # Probe (lo/hi + raw_min) hanya jalan sekali untuk dua panggilan
+    # seri; cek penanda jendela kotor tetap jalan tiap panggilan
+    # (satu query settings murah, tidak di-cache supaya seri tidak
+    # membaca rollup basi sesudah hapus manual gagal recompute).
+    assert db.execute_calls == 3
     assert db.scalar_calls == 1
 
 

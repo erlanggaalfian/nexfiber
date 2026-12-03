@@ -101,6 +101,42 @@ class Onu(TimestampMixin, Base):
         Index("ix_onus_pon_status_rx_active", "pon_port_id", "status",
               postgresql_where=text("deleted_at IS NULL"),
               postgresql_include=["rx_power_dbm"]),
+        # Pencarian q daftar ONU adalah ILIKE '%...%' di delapan kolom
+        # teks (onu_repo.search): indeks trigram GIN supaya pola
+        # berawalan wildcard tidak memindai tabel penuh (migrasi
+        # d1820b000002, ekstensi pg_trgm).
+        Index("ix_onus_serial_trgm", "serial_number",
+              postgresql_using="gin",
+              postgresql_ops={"serial_number": "gin_trgm_ops"},
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_customer_name_trgm", "customer_name",
+              postgresql_using="gin",
+              postgresql_ops={"customer_name": "gin_trgm_ops"},
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_customer_id_trgm", "customer_id",
+              postgresql_using="gin",
+              postgresql_ops={"customer_id": "gin_trgm_ops"},
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_mac_trgm", "mac_address",
+              postgresql_using="gin",
+              postgresql_ops={"mac_address": "gin_trgm_ops"},
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_name_trgm", "name",
+              postgresql_using="gin",
+              postgresql_ops={"name": "gin_trgm_ops"},
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_address_trgm", "address",
+              postgresql_using="gin",
+              postgresql_ops={"address": "gin_trgm_ops"},
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_pppoe_username_trgm", "pppoe_username",
+              postgresql_using="gin",
+              postgresql_ops={"pppoe_username": "gin_trgm_ops"},
+              postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_external_id_trgm", "external_id",
+              postgresql_using="gin",
+              postgresql_ops={"external_id": "gin_trgm_ops"},
+              postgresql_where=text("deleted_at IS NULL")),
     )
 
     olt_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("olts.id"), nullable=False)

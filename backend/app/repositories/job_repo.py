@@ -117,10 +117,18 @@ async def mark_failed(db: AsyncSession, job: Job, error_message: str, error_code
     """
     token = job.started_at if started_at is _TOKEN_UNSET else started_at
     now = datetime.now(UTC)
-    values: dict = {"error_message": error_message[:1000], "error_code": error_code}
+    # attempts ikut ditulis: _fail menaikkan attempts di memori menjadi
+    # max_attempts untuk kegagalan permanen/sync, dan tanpa penulisan
+    # ini baris terminal menyimpan hitungan percobaan yang lebih kecil
+    # dari kenyataannya (tampil "1/3" untuk job yang sudah ditutup).
+    values: dict = {"error_message": error_message[:1000], "error_code": error_code,
+                    "attempts": job.attempts}
     if job.attempts >= job.max_attempts:
+        # Kunci klaim dilepas seperti mark_success/cancel_claimed:
+        # baris terminal tidak boleh tampak masih dipegang worker.
         values.update(status="failed", finished_at=now,
-                      duration_ms=_duration_ms(token, now))
+                      duration_ms=_duration_ms(token, now),
+                      locked_at=None, locked_by=None)
     else:
         values.update(status="pending", run_after=now + backoff_delay(job.attempts),
                       locked_at=None, locked_by=None)

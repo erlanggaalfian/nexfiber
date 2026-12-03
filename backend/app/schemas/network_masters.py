@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.schemas.base import PatchModel, RequestModel
+from app.schemas.base import IdInt, PatchModel, RequestModel
 from app.schemas.master_data import clean_name
 
 
@@ -78,7 +78,7 @@ class IpPoolIn(RequestModel):
     name: str = Field(min_length=1, max_length=100)
     cidr: str = Field(min_length=1, max_length=64)
     kind: Literal["wan", "management"] = "wan"
-    olt_id: int | None = None
+    olt_id: IdInt | None = None
     gateway: str | None = Field(None, max_length=45)
     note: str | None = Field(None, max_length=255)
 
@@ -100,7 +100,7 @@ class IpPoolPatch(PatchModel):
     name: str | None = Field(None, min_length=1, max_length=100)
     cidr: str | None = Field(None, min_length=1, max_length=64)
     kind: Literal["wan", "management"] | None = None
-    olt_id: int | None = None
+    olt_id: IdInt | None = None
     gateway: str | None = Field(None, max_length=45)
     note: str | None = Field(None, max_length=255)
 
@@ -121,7 +121,7 @@ class RemoteAclIn(RequestModel):
     name: str = Field(min_length=1, max_length=100)
     cidr: str = Field(min_length=1, max_length=64)
     purpose: Literal["wan", "management"] = "wan"
-    olt_id: int | None = None
+    olt_id: IdInt | None = None
     note: str | None = Field(None, max_length=255)
 
     _v_name = field_validator("name")(clean_name)
@@ -136,7 +136,7 @@ class RemoteAclPatch(PatchModel):
     name: str | None = Field(None, min_length=1, max_length=100)
     cidr: str | None = Field(None, min_length=1, max_length=64)
     purpose: Literal["wan", "management"] | None = None
-    olt_id: int | None = None
+    olt_id: IdInt | None = None
     note: str | None = Field(None, max_length=255)
 
     _v_name = field_validator("name")(clean_name)
@@ -152,7 +152,7 @@ class VoipProfileIn(RequestModel):
     sip_server: str = Field(min_length=1, max_length=255)
     sip_port: int = Field(5060, ge=1, le=65535)
     codecs: list[Literal["G.711", "G.729", "G.722"]] = Field([], max_length=3)
-    olt_id: int | None = None
+    olt_id: IdInt | None = None
     is_default: bool = False
     note: str | None = Field(None, max_length=255)
 
@@ -170,7 +170,7 @@ class VoipProfilePatch(PatchModel):
     sip_server: str | None = Field(None, min_length=1, max_length=255)
     sip_port: int | None = Field(None, ge=1, le=65535)
     codecs: list[Literal["G.711", "G.729", "G.722"]] | None = Field(None, max_length=3)
-    olt_id: int | None = None
+    olt_id: IdInt | None = None
     is_default: bool | None = None
     note: str | None = Field(None, max_length=255)
 

@@ -85,7 +85,7 @@ async def get_olt_for_action(db: AsyncSession, olt_id: int, user: User) -> Olt:
     set_port_config). Detail/list sengaja tetap pakai get_olt: OLT nonaktif tetap
     harus bisa dilihat dan diaktifkan kembali, bukan 404/409 di halaman detailnya."""
     olt = await get_olt(db, olt_id, user)
-    if not olt.is_active:
+    if getattr(olt, "is_active", True) is False:
         raise ConflictError(f"OLT {olt_id} nonaktif; aktifkan dulu sebelum antre job")
     return olt
 
@@ -94,7 +94,12 @@ async def list_olts(db: AsyncSession, user: User) -> list[Olt]:
 
 async def list_rows(db: AsyncSession, user: User, search: str | None = None) -> list[OltRow]:
     rows = await olt_repo.list_rows(db, scope_olt_ids(user), search)
-    access = await olt_repo.access_map(db, [olt.id for olt, *_ in rows])
+    # access_user_ids adalah data pengelolaan akses (siapa saja yang
+    # diberi akses ke OLT ini): hanya manager yang membutuhkannya
+    # (pemilih akses di OLT Management). Role User menerima daftar
+    # kosong, bukan enumerasi id pengguna lain.
+    access = await olt_repo.access_map(db, [olt.id for olt, *_ in rows]) \
+        if user.role in MANAGERS else {}
     return [
         OltRow(**OltOut.model_validate(olt).model_dump(), owner_name=owner_name,
                access_user_ids=access.get(olt.id, []),
@@ -382,6 +387,9 @@ async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User)
         if running:
             raise ConflictError(
                 f"OLT sedang menjalankan {running} job; tunggu job selesai lalu nonaktifkan lagi")
+    if values.get("max_onu_per_port") is not None:
+        await _check_pon_capacity_floor(
+            db, olt, new_default=values["max_onu_per_port"])
     access = values.pop("access_user_ids", None)
     # OltOut kini memasker cli_username (S6): form edit lama yang mengisi
     # ulang nilai masker itu tidak boleh menimpanya menjadi username asli.
@@ -487,7 +495,9 @@ async def list_interfaces(db: AsyncSession, olt_id: int, user: User) -> list[Int
     Baca-saja, jadi dipanggil langsung dari endpoint — sama alasannya dengan cek koneksi
     pra-simpan: tidak ada state yang diubah, dan nilainya tidak berguna kalau basi.
     """
-    olt = await get_olt(db, olt_id, user)
+    # Baca live menyentuh perangkat: OLT nonaktif tidak disentuh sama
+    # sekali (pola yang sama dengan job baca manual), dijawab 409.
+    olt = await get_olt_for_action(db, olt_id, user)
     # Baca live ini job baca: berjalan paralel tanpa kunci sesi tulis
     # (keputusan pemilik 2026-12-02, sama seperti job CLI baca di worker).
     # Sebelumnya endpoint ini mengambil kunci tulis advisory, sehingga tab
@@ -674,6 +684,46 @@ async def _get_pon(db: AsyncSession, olt_id: int, slot: int, port: int, user: Us
     return pon
 
 
+async def _pon_onu_count(db: AsyncSession, pon_id: int) -> int:
+    from sqlalchemy import func, select
+
+    from app.models.onu import Onu
+
+    return int(await db.scalar(
+        select(func.count(Onu.id)).where(
+            Onu.pon_port_id == pon_id, Onu.deleted_at.is_(None))) or 0)
+
+
+async def _check_pon_capacity_floor(db: AsyncSession, olt: Olt,
+                                    pon=None, new_max_onus: int | None = None,
+                                    new_default: int | None = None) -> None:
+    """Kapasitas PON tidak boleh diturunkan di bawah ONU yang sudah ada.
+
+    Pola yang sama dengan guard ratio splitter: kapasitas adalah batas
+    keras penempatan (authorize/move menolak PON penuh), jadi
+    menurunkannya di bawah isi saat ini diam-diam membuat PON
+    over-capacity dan tampilan beban berbohong. `pon`+`new_max_onus`
+    untuk override satu PON; `new_default` untuk max_onu_per_port OLT
+    (hanya PON tanpa override yang diatur default itu)."""
+    if pon is not None:
+        count = await _pon_onu_count(db, pon.id)
+        if new_max_onus is not None and count > new_max_onus:
+            raise ConflictError(
+                f"Kapasitas PON {pon.slot}/{pon.port} ({new_max_onus}) lebih kecil "
+                f"dari {count} ONU yang sudah ada di PON ini; "
+                "pindahkan ONU-nya dulu sebelum menurunkan kapasitas")
+        return
+    if new_default is None:
+        return
+    rows = await olt_repo.list_pon_ports(db, olt.id)
+    for row_pon, count, _online, _avg_rx in rows:
+        if row_pon.max_onus is None and count > new_default:
+            raise ConflictError(
+                f"max_onu_per_port ({new_default}) lebih kecil dari {count} ONU "
+                f"di PON {row_pon.slot}/{row_pon.port}; pindahkan ONU-nya dulu "
+                "atau beri PON itu kapasitas sendiri sebelum menurunkan default")
+
+
 async def update_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int,
                           body: PonPortUpdate, user: User) -> PonPortOut:
     """Configure port PON: max_onus disimpan sebagai metadata aplikasi;
@@ -687,6 +737,8 @@ async def update_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int,
             "Konfigurasi perangkat port PON (admin state, range, rogue ONU detect) "
             "belum terverifikasi perintah CLI-nya di perangkat nyata")
     if body.max_onus is not None:
+        olt = await get_olt(db, olt_id, user)
+        await _check_pon_capacity_floor(db, olt, pon=pon, new_max_onus=body.max_onus)
         pon.max_onus = body.max_onus
         await log_activity(db, action="olt.pon_max_onus", entity_type="olt",
                            entity_id=str(olt_id), success=True, user_id=user.id,
@@ -751,7 +803,9 @@ async def _reboot_onus(db: AsyncSession, olt_id: int, user: User,
     from app.models.onu import Onu
     from app.models.olt import PonPort
 
-    await get_olt(db, olt_id, user)
+    # Antre job reboot untuk OLT nonaktif ditolak di muka (409), bukan
+    # job yang lalu dibatalkan worker satu per satu.
+    await get_olt_for_action(db, olt_id, user)
     stmt = (select(Onu).join(PonPort, Onu.pon_port_id == PonPort.id)
             .where(PonPort.olt_id == olt_id, Onu.deleted_at.is_(None),
                    Onu.status == "online", Onu.onu_index.is_not(None)))
@@ -809,7 +863,9 @@ async def get_detail(db: AsyncSession, olt_id: int, user: User) -> OltDetail:
     return OltDetail(
         **OltOut.model_validate(olt).model_dump(),
         owner_name=await olt_repo.owner_name(db, olt),
-        access_user_ids=await olt_repo.access_user_ids(db, olt_id),
+        # Sama seperti list_rows: daftar akses hanya untuk manager.
+        access_user_ids=await olt_repo.access_user_ids(db, olt_id)
+        if user.role in MANAGERS else [],
         onu_count=sum(by_status.values()),
         onu_by_status=by_status,
         cpu_pct=olt.cpu_pct,
@@ -893,6 +949,9 @@ async def update_olt_settings(db: AsyncSession, olt_id: int, body: OltSettingsUp
     conn_fields = ("host", "cli_protocol", "cli_port", "cli_username",
                    "snmp_version", "snmp_port")
     before_conn = {f: str(getattr(olt, f)) for f in conn_fields}
+    if data.get("max_onu_per_port") is not None:
+        await _check_pon_capacity_floor(
+            db, olt, new_default=data["max_onu_per_port"])
     for field in ("name", "host", "cli_protocol", "cli_port", "cli_username",
                   "snmp_version", "snmp_port", "max_onu_per_port"):
         if field in data and data[field] is not None:

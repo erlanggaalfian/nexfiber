@@ -17,6 +17,8 @@ class OnuType(TimestampMixin, Base):
     # katalog lewat balapan get_or_create.
     __table_args__ = (
         Index("uq_onu_type_name_lower", text("lower(name)"), unique=True),
+        Index("ix_onu_types_name_trgm", "name", postgresql_using="gin",
+              postgresql_ops={"name": "gin_trgm_ops"}),
     )
 
     pon_type: Mapped[str] = mapped_column(OnuPonType, nullable=False, default="gpon")

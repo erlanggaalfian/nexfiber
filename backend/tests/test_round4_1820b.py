@@ -555,7 +555,7 @@ async def test_s13_graph_stats_size_and_delete_by_olt():
         today = now.date()
         body = GraphDeleteRequest(
             kinds=["signal"], date_from=today - timedelta(days=1),
-            date_to=today, olt_id=ids.olt_id)
+            date_to=today, olt_id=ids.olt_id, confirm=True)
         async with SessionLocal() as db:
             admin = await db.get(User, ids.admin_id)
             result = await graph_svc.delete_range(db, body, admin)

@@ -65,10 +65,16 @@ async def _check_olt_scope(db: AsyncSession, olt_id: int | None, user: User) -> 
         if user.role != SUPERADMIN:
             raise ForbiddenError("Baris global hanya bisa diubah Superadmin")
         return
+    # Keberadaan + belum terhapus dicek untuk SEMUA peran: sebelumnya
+    # Superadmin (scope None) lolos tanpa cek, sehingga olt_id tak
+    # dikenal meledak FK 409 generik dan OLT ter-soft-delete bisa
+    # diikat master baru. Scope subquery juga tidak memfilter
+    # deleted_at, jadi filter itu eksplisit di sini.
+    stmt = select(Olt.id).where(Olt.id == olt_id, Olt.deleted_at.is_(None))
     scope = scope_olt_ids(user)
-    if scope is None:
-        return
-    found = await db.scalar(select(Olt.id).where(Olt.id == olt_id, Olt.id.in_(scope)))
+    if scope is not None:
+        stmt = stmt.where(Olt.id.in_(scope))
+    found = await db.scalar(stmt)
     if found is None:
         raise NotFoundError("OLT tidak ditemukan")
 

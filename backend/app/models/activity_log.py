@@ -32,6 +32,15 @@ class ActivityLog(Base):
         # mengurutkan created_at saja; indeks komposit di atas tidak bisa
         # seek untuk urutan global itu.
         Index("ix_activity_logs_created", "created_at"),
+        # Pencarian q Logs ILIKE '%...%' pada action/entity_id
+        # (migrasi d1820b000002); indeks GIN pada tabel terpartisi
+        # menyebar ke tiap partisi.
+        Index("ix_activity_logs_action_trgm", "action",
+              postgresql_using="gin",
+              postgresql_ops={"action": "gin_trgm_ops"}),
+        Index("ix_activity_logs_entity_trgm", "entity_id",
+              postgresql_using="gin",
+              postgresql_ops={"entity_id": "gin_trgm_ops"}),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
 
