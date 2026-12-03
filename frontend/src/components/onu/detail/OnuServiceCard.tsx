@@ -13,7 +13,7 @@ import {
   PppoePassword, Section, serviceVlans, wanLabel,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
-import { profileMbps, profileSpeedRedundant } from "../../data";
+import { onuStatusKey, profileMbps, profileSpeedRedundant } from "../../data";
 import { RxBox } from "./OnuHeaderCard";
 
 
@@ -60,8 +60,8 @@ export function OnuServiceCard(
                 <span className="font-mono-num text-[11px] text-faint">Baik −8 s/d −25 dBm</span>
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <RxBox title="ONU Rx 1490nm" value={d.rx_power_dbm} status={d.admin_state === "disabled" ? "disabled" : d.status} lastSample={lastRxSample} />
-                <RxBox title="OLT Rx 1310nm" value={d.olt_rx_power_dbm} status={d.admin_state === "disabled" ? "disabled" : d.status} lastSample={lastOltRxSample} />
+                <RxBox title="ONU Rx 1490nm" value={d.rx_power_dbm} status={onuStatusKey(d)} lastSample={lastRxSample} />
+                <RxBox title="OLT Rx 1310nm" value={d.olt_rx_power_dbm} status={onuStatusKey(d)} lastSample={lastOltRxSample} />
               </div>
             </div>
             {/* Mgmt IP: "<Static|DHCP> · VLAN N" + chip IP hijau menuju

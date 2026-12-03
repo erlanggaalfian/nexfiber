@@ -4,13 +4,14 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ChartDot, ChartLiveRegion, ChartPopup, useChartHover } from "../../components/chartHover";
 import { Confirm, Field, filterInput, input } from "../../components/crud";
-import { ChartSkeleton, ErrorState, PageTitle, Skeleton, StaleBanner, dropLabel, dropWhen, fmt1, fmt2, fmtDateTime, nf, ponLabel, validRxDbm, vendorLabel } from "../../components/data";
+import { ChartSkeleton, ErrorState, PageTitle, Skeleton, StaleBanner, dropLabel, dropWhen, fmt1, fmt2, fmtDateTime, nf, onuStatusKey, ponLabel, validRxDbm, vendorLabel } from "../../components/data";
 import { TimeAxis, axisTick, axisTickLabels, niceTop, signalDomain } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { KpiCard } from "../../components/ui/KpiCard";
 import { Pagination } from "../../components/ui/Pagination";
 import { PillTabs } from "../../components/ui/PillTabs";
+import { OpticalBadge } from "../../components/ui/OpticalBadge";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { buttonClass } from "../../components/ui/button";
@@ -500,7 +501,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                           </Link>
                           <p className="truncate font-mono-num text-xs text-muted" title={`${o.serial_number} · ${ponLabel(o.slot, o.port, o.onu_index)}`}>{o.serial_number} · {ponLabel(o.slot, o.port, o.onu_index)}</p>
                         </div>
-                        <StatusBadge status={o.status} reason={o.last_down_reason} withLabel={false} />
+                        <StatusBadge status={onuStatusKey(o)} reason={o.last_down_reason} withLabel={false} />
                       </div>
                       {traffic[i]?.isError ? (
                         /* Galat histori bukan "belum ada sampel": keadaan
@@ -537,7 +538,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                           : ""}
                       </p>
                       <p className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted">
-                        <span className="font-mono-num">Rx {validRxDbm(o.rx_power_dbm) ? `${fmt1(o.rx_power_dbm)} dBm` : "—"}</span>
+                        <span className="flex items-center gap-1.5">Rx <OpticalBadge dbm={o.rx_power_dbm} status={onuStatusKey(o)} /></span>
                         <Link to={`/onu/${o.id}`} className={`${buttonClass("quiet", "sm")} min-h-11`}>Buka Detail ONU</Link>
                       </p>
                     </article>
@@ -657,9 +658,9 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
       </dl>
       {(stat?.rows ?? 0) === 0 && <p className="mb-5 text-sm text-muted">Belum ada data riwayat.</p>}
 
-      {/* Label Field membawa mb-3 sendiri; di dalam kotak ini margin itu
-          membuat bantalan bawah lebih tebal dari atasnya. */}
-      <div className="mb-6 rounded-sm bg-sunken p-3 [&_label]:mb-0">
+      {/* Margin bawah pembungkus Field dinetralkan supaya bantalan kotak
+          rata; jarak label ke isian tetap 6px seperti Field lain. */}
+      <div className="mb-6 rounded-sm bg-sunken p-3 [&>div]:mb-0">
         <Field label="Retensi hapus otomatis">
           <select
             aria-label={`Retensi ${meta.title}`}

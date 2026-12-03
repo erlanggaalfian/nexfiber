@@ -70,7 +70,9 @@ check("G11 dan G12 sumbu sinyal bersama dan satu sampel digambar titik", () => {
   assert.match(page, /signalDomain\(Math\.min/);
   assert.match(page, /axisTickLabels/);
   assert.match(page, /<ChartDot/);
-  assert.match(page, /validRxDbm\(o\.rx_power_dbm\)/);
+  // Rx kartu per ONU kini OpticalBadge bersama (validRxDbm di dalamnya),
+  // bukan teks polos: LOS mendapat pill LOS seperti daftar ONU lain.
+  assert.match(page, /<OpticalBadge dbm=\{o\.rx_power_dbm\} status=\{onuStatusKey\(o\)\}/);
 });
 check("G19 opsi retensi dinamis untuk nilai di luar daftar standar", () => {
   assert.match(page, /DAYS\.includes\(retention\[kind\]\)/);

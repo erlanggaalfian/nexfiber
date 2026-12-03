@@ -12,7 +12,7 @@
 import { CaretDown } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link } from "react-router";
-import { fmt1, fmt2, fmtDateTime, fmtTime, rxBucket, RX_BUCKETS, statusLabel, validRxDbm } from "../../data";
+import { fmt1, fmt2, fmtDateTime, fmtTime, onuStatusKey, rxBucket, RX_BUCKETS, statusLabel, validRxDbm } from "../../data";
 import { StatusBadge } from "../../ui/StatusBadge";
 import type { OnuType } from "../../../lib/api";
 import type { OnuModalState } from "../modals/OnuActionModals";
@@ -102,7 +102,7 @@ export function OnuHeaderCard(
   // sebelumnya tampil terbuka di blok Status Perangkat. Badge status tetap
   // di kepala: admin_state disabled menang atas status perangkat.
   const [open, setOpen] = useState(false);
-  const statusKey = d.admin_state === "disabled" ? "disabled" : d.status;
+  const statusKey = onuStatusKey(d);
   const rxText = validRxDbm(d.rx_power_dbm)
     ? `Rx ${fmt1(d.rx_power_dbm)} dBm`
     : (statusKey === "los" ? "Rx LOS" : "Rx tanpa bacaan");

@@ -279,9 +279,8 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
       )}
       {removed.length > 0 && (
         <p className="text-xs text-down">
-          Port {removed.join(", ")} yang diubah ke "Tidak dikonfigurasi" tidak akan
-          dihapus dari perangkat pada versi ini (driver belum mendukung perintah
-          hapus); nilai tersimpannya dipertahankan.
+          Port {removed.join(", ")} yang diubah ke "Tidak dikonfigurasi" akan
+          dicabut keanggotaan VLAN ini dari perangkat saat job berjalan.
         </p>
       )}
       {allPorts.length > 0 && (

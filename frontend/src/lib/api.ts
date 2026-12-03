@@ -364,7 +364,8 @@ export type OltRow = Olt & {
 
 export type AttentionOnu = {
   onu_id: number; serial_number: string; customer_name: string | null;
-  status: string; kind: "los" | "critical" | "weak" | "powerdown" | "down";
+  status: string; admin_state?: string | null;
+  kind: "los" | "critical" | "weak" | "powerdown" | "down";
   rx_power_dbm: number | null; last_down_reason: string | null;
   last_down_at?: string | null;
   olt_name: string; slot: number; port: number;

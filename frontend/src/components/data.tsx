@@ -26,6 +26,15 @@ const ONU_STATUS: Record<string, [label: string, icon: Icon, color: string]> = {
   unreachable: ["Tak terjangkau", Warning, "text-down"],
 };
 
+/** Kunci status tampilan satu ONU: admin_state disabled selalu menang
+ *  atas status perangkat, supaya ONU yang dinonaktifkan admin terbaca
+ *  Nonaktif di semua permukaan (Configured, Detail ONU, tab OLT,
+ *  Graph Data, Dashboard), bukan berlabel status perangkat di sebagian
+ *  tempat. Satu-satunya sumber aturan ini. */
+export function onuStatusKey(o: { status: string; admin_state?: string | null }): string {
+  return o.admin_state === "disabled" ? "disabled" : o.status;
+}
+
 /** Warna teks kanonik satu status (satu-satunya sumber; dipakai StatusBadge
  *  di sini dan kapsul `ui/StatusBadge`, supaya tint latar kapsul selalu
  *  mengikuti peta ONU_STATUS ini, bukan salinan kedua). */

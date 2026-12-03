@@ -184,10 +184,14 @@ function buildAttention(d: Dash): AttnItem[] {
     // Jenis powerdown menggabungkan dying_gasp dan power_off di backend;
     // label baris mengikuti status ONU-nya supaya sama dengan pill di
     // Detail ONU (Dying Gasp untuk dying_gasp, PowerDown untuk power_off).
-    const label = a.kind === "powerdown" && a.status === "dying_gasp" ? "Dying Gasp" : meta.label;
+    const kindLabel = a.kind === "powerdown" && a.status === "dying_gasp" ? "Dying Gasp" : meta.label;
+    // ONU nonaktif admin terbaca Nonaktif seperti di daftar ONU lain;
+    // jenis masalah perangkatnya tetap disebut dalam kurung.
+    const disabled = a.admin_state === "disabled";
+    const label = disabled ? `Nonaktif (${kindLabel})` : kindLabel;
     const customer = a.customer_name?.trim();
     items.push({
-      key: `onu-${a.onu_id}`, icon: meta.icon, tint: meta.tint,
+      key: `onu-${a.onu_id}`, icon: meta.icon, tint: disabled ? "idle" : meta.tint,
       title: customer ? customer : a.serial_number,
       why: `${label} · ${a.olt_name} PON ${ponLabel(a.slot, a.port)}${rx}${down ? since(a.last_down_at) : ""}`,
       chip: a.serial_number, to: `/onu/${a.onu_id}`, action: "Detail",

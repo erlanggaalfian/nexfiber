@@ -202,7 +202,12 @@ check("metadata description dipakai hanya saat master kosong, tanpa label asal",
 });
 
 check("status header: admin_state disabled menang atas status perangkat", () => {
-  assert.ok(page.includes('d.admin_state === "disabled" ? "disabled" : d.status'));
+  // Aturan disabled menang kini satu helper bersama onuStatusKey di
+  // data.tsx (putaran 10), dipakai header dan semua daftar ONU.
+  assert.ok(page.includes("onuStatusKey(d)"), "helper onuStatusKey dipakai");
+  const dataSrc = readFileSync(join(here, "..", "src", "components", "data.tsx"), "utf8");
+  assert.ok(dataSrc.includes('o.admin_state === "disabled" ? "disabled" : o.status'),
+    "aturan disabled ada di data.tsx");
 });
 
 check("StatusBadge dipakai apa adanya (ikon default + withLabel), bukan ikon lokal", () => {

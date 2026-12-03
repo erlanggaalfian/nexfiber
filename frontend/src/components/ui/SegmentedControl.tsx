@@ -19,7 +19,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className={`inline-flex rounded-full border border-subtle bg-surface p-1 ${className}`}
+      className={`flex w-full max-w-full rounded-full border border-subtle bg-surface p-1 sm:inline-flex sm:w-auto ${className}`}
     >
       {options.map((o) => (
         <button
@@ -31,7 +31,7 @@ export function SegmentedControl<T extends string>({
           onClick={() => onChange(o.value)}
           /* Desktop 32px + bantalan wadah 4px dua sisi + bingkai = 42px,
              sejajar isian filter di sebelahnya; mobile tetap 44px. */
-          className={`min-h-11 rounded-full px-3 text-sm whitespace-nowrap transition-colors duration-150 ease-out motion-reduce:transition-none lg:min-h-8 ${
+          className={`min-h-11 min-w-0 flex-1 rounded-full px-1 text-sm whitespace-nowrap transition-colors duration-150 ease-out motion-reduce:transition-none sm:flex-none sm:px-3 lg:min-h-8 ${
             value === o.value
               ? "bg-brand-soft font-semibold text-brand-text"
               : "font-medium text-muted hover:text-ink"

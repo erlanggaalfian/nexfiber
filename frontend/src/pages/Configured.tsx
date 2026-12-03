@@ -8,14 +8,14 @@
  *  Bucket sinyal TIDAK dihitung di halaman ini: nilai dBm dirender lewat OpticalBadge dan
  *  filternya dikirim ke backend (app/core/signal.py). Satu definisi bucket saja.
  */
-import { CaretDown, ListBullets } from "@phosphor-icons/react";
+import { CaretDown, ListBullets, MagnifyingGlass } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import {
-  Confirm, FilterChip, MobileCard, MultiFilter, TableCard, filterInput, input,
+  Confirm, FilterChip, MobileCard, MultiFilter, TableCard, filterInput,
 } from "../components/crud";
-import { PageTitle, RX_BUCKETS, fmt1, nf, ponLabel, profileLabel, reasonLabel, statusAccent } from "../components/data";
+import { PageTitle, RX_BUCKETS, fmt1, nf, onuStatusKey, ponLabel, profileLabel, reasonLabel, statusAccent } from "../components/data";
 import { OpticalBadge } from "../components/ui/OpticalBadge";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { Button } from "../components/ui/button";
@@ -82,19 +82,17 @@ const metaLabel = "text-[11px] font-medium uppercase tracking-wide text-muted";
 const metaValue = "mt-0.5 truncate text-[13px] font-medium text-ink";
 const metaMono = "mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink";
 
-/** Rx ONU: nilai null tampil strip (prototipe rxPill), bukan kapsul LOS;
- *  status LOS tetap terbaca dari ikon status. Nilai terukur lewat
- *  OpticalBadge bersama (dot bucket + angka dBm). */
+/** Rx ONU lewat OpticalBadge bersama: nilai terukur menjadi kapsul
+ *  bucket, tanpa bacaan tampil strip, dan status LOS mendapat pill
+ *  LOS. Cabang null di sini dulu melewati OpticalBadge sehingga ONU
+ *  serat putus terbaca sama dengan ONU tanpa bacaan biasa. */
 function RxValue({ o }: { o: OnuRow }) {
-  if (o.rx_power_dbm === null) {
-    return <span className="font-mono-num" title="Rx: tanpa bacaan">—</span>;
-  }
-  return <OpticalBadge dbm={o.rx_power_dbm} status={o.admin_state === "disabled" ? "disabled" : o.status} />;
+  return <OpticalBadge dbm={o.rx_power_dbm} status={onuStatusKey(o)} />;
 }
 
 const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNavigate }: ConfiguredRowProps) {
   const [open, setOpen] = useState(false);
-  const statusKey = o.admin_state === "disabled" ? "disabled" : o.status;
+  const statusKey = onuStatusKey(o);
   /* Sebab terakhir hanya masuk dropdown detail, dan hanya bila ONU tidak
      online serta sebabnya bukan nama statusnya sendiri: di muka kartu
      logo status sudah cukup menunjukkan keadaan (perintah pemilik
@@ -224,7 +222,7 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
          * sr-only untuk pembaca layar — withLabel={false} memakai keduanya
          * lewat StatusBadge, tanpa tooltip kustom. Kartu mobile halaman
          * ini tetap berlabel karena sentuhan tidak punya hover. */}
-        <StatusBadge status={o.admin_state === "disabled" ? "disabled" : o.status}
+        <StatusBadge status={onuStatusKey(o)}
                      reason={o.last_down_reason} withLabel={false} />
       </td>
       {/* Nama/OLT/splitter/zone dibungkus span block break-words
@@ -466,13 +464,17 @@ export function Configured() {
 
   const filterControls = () => (
     <>
-      <input
-        className={`${input} min-w-56 flex-1 sm:max-w-md`}
-        placeholder="Cari nama, nomor seri, alamat, PPPoE, ID eksternal…"
-        value={searchText}
-        aria-label="Cari ONU"
-        onChange={(e) => setSearchText(e.target.value)}
-      />
+      <span className="relative min-w-56 flex-1 sm:max-w-md">
+        <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
+        <input
+          type="search"
+          className={`${filterInput} w-full pl-9`}
+          placeholder="Cari nama, nomor seri, alamat, PPPoE, ID eksternal…"
+          value={searchText}
+          aria-label="Cari ONU"
+          onChange={(e) => setSearchText(e.target.value)}
+        />
+      </span>
       <MultiFilter label="OLT" value={multi.olt_id} onChange={(v) => patch({ olt_id: v })}
         loading={olts.isPending} error={olts.error?.message ?? null} onRetry={() => olts.refetch()}
         options={(olts.data ?? []).map((o) => ({ value: String(o.id), label: o.name }))} />

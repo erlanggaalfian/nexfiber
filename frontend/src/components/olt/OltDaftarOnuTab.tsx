@@ -3,7 +3,7 @@ import { CaretDown, ListBullets, MagnifyingGlass } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { MobileCard, TableCard, filterInput } from "../crud";
-import { reasonLabel, statusAccent, ponLabel } from "../data";
+import { onuStatusKey, reasonLabel, statusAccent, ponLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { StatusBadge } from "../ui/StatusBadge";
 import { PageFooter, Pagination } from "../ui/Pagination";
@@ -19,15 +19,15 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
   const [open, setOpen] = useState(false);
   const showReason = o.status !== "online" && o.last_down_reason && o.last_down_reason !== o.status;
   return (
-    <MobileCard className={statusAccent(o.status)}>
+    <MobileCard className={statusAccent(onuStatusKey(o))}>
       {/* Nama adalah jalan utama ke Detail ONU: target sentuh 44px,
           bukan baris teks 21px (probe tangkapan 0200). */}
       <Link to={`/onu/${o.id}`} className="flex min-h-11 items-center text-[15px] font-semibold leading-snug text-fiber hover:underline">
         <span className="line-clamp-2">{o.customer_name ?? o.name ?? "—"}</span>
       </Link>
       <div className="mt-2 flex items-center gap-2">
-        <StatusBadge status={o.status} reason={o.last_down_reason} withLabel={false} />
-        <OpticalBadge dbm={o.rx_power_dbm} status={o.status} className="text-xs text-muted" />
+        <StatusBadge status={onuStatusKey(o)} reason={o.last_down_reason} withLabel={false} />
+        <OpticalBadge dbm={o.rx_power_dbm} status={onuStatusKey(o)} className="text-xs text-muted" />
         <span className="font-mono-num text-xs text-muted">{ponLabel(o.slot, o.port, o.onu_index)}</span>
         <button
           type="button"
@@ -136,8 +136,8 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
               <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>
             </td>
             <td className="font-mono-num">{ponLabel(o.slot, o.port, o.onu_index)}</td>
-            <td className="text-center"><StatusBadge status={o.status} reason={o.last_down_reason} withLabel /></td>
-            <td className="text-right"><OpticalBadge dbm={o.rx_power_dbm} status={o.status} /></td>
+            <td className="text-center"><StatusBadge status={onuStatusKey(o)} reason={o.last_down_reason} withLabel /></td>
+            <td className="text-right"><OpticalBadge dbm={o.rx_power_dbm} status={onuStatusKey(o)} /></td>
           </tr>
         )}
       />

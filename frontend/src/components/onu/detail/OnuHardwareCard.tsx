@@ -173,7 +173,7 @@ export function OnuHardwareCard(
                       </td>
                       <td><PortStatus enabled={cfg ? cfg.enabled : null} /></td>
                       <td className="text-muted">{cfg?.mode ? ethModeLabel(cfg.mode) : "—"}</td>
-                      <td className="font-mono-num text-muted">{cfg?.ssid ? cfg.ssid : "—"}</td>
+                      <td className="font-mono-num text-muted"><span className="block truncate" title={cfg?.ssid ?? undefined}>{cfg?.ssid ? cfg.ssid : "—"}</span></td>
                       <td className="text-right">
                         <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi wifi_0/${i + 1}`}
                                        onClick={() => onAction({ kind: "wifi-port", port: i + 1 })} />
@@ -201,7 +201,7 @@ export function OnuHardwareCard(
                     <div className="mt-1 grid grid-cols-3 gap-2 text-xs">
                       <p><span className="text-muted">Status</span><br /><PortStatus enabled={cfg.enabled} /></p>
                       <p><span className="text-muted">Mode</span><br />{cfg.mode ? ethModeLabel(cfg.mode) : "—"}</p>
-                      <p><span className="text-muted">SSID</span><br /><span className="font-mono-num">{cfg.ssid ? cfg.ssid : "—"}</span></p>
+                      <p className="min-w-0"><span className="text-muted">SSID</span><br /><span className="block truncate font-mono-num" title={cfg.ssid ?? undefined}>{cfg.ssid ? cfg.ssid : "—"}</span></p>
                     </div>
                   )}
                 </article>
