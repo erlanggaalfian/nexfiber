@@ -665,9 +665,49 @@ class ZteC320Driver(OltDriver):
         return _parse_unconfigured(output)
 
     async def authorize(self, req: AuthorizeRequest) -> DriverResult:
-        commands = build_authorize_commands(req)
+        """Otorisasi idempoten: entry yang sudah ada bukan kegagalan.
+
+        Bukti produksi 2026-12-03: resync ONU yang sudah terdaftar ditolak
+        perangkat dengan `%Code 62391-GPONSRV : The entry is existed. This is
+        a re-create operation.` pada perintah `onu <id> type ... sn ...`, dan
+        penolakan itu menghentikan seluruh urutan sehingga profil/VLAN/nama
+        tidak pernah diterapkan ulang dan ONU sehat ditandai failed. Alur
+        kini: blok pembuatan dikirim terpisah; penolakan entry-exists
+        diverifikasi serialnya lewat baseinfo (index yang sama harus memang
+        serial ini), lalu blok penerapan (nama/deskripsi/tcont/gemport/
+        service-port) tetap dikirim. Serial berbeda di index itu = gagal
+        jujur, konfigurasi tidak diterapkan ke ONU yang salah.
+        """
         async with self._open_cli() as cli:
-            return await self._send_config(cli, commands, persist=True)
+            created = await self._send_config(
+                cli, build_authorize_create_commands(req), persist=False)
+            outputs = [created.raw_output]
+            sent = [created.raw_command]
+            if not created.success:
+                if not _is_entry_exists(created.raw_output):
+                    return created
+                baseinfo_out = await cli.send_command(
+                    f"show gpon onu baseinfo gpon-olt_1/{req.slot}/{req.port}")
+                outputs.append(baseinfo_out)
+                serial, _onu_type = _parse_onu_baseinfo(baseinfo_out).get(
+                    (req.slot, req.port, req.onu_id), (None, None))
+                if not serial or serial.upper() != req.serial_number.upper():
+                    return DriverResult(
+                        success=False, raw_command=created.raw_command,
+                        raw_output="\n".join(outputs),
+                        message=f"ONU ID {req.onu_id} sudah dipakai serial lain "
+                                "di perangkat")
+            applied = await self._send_config(
+                cli, build_authorize_apply_commands(req), persist=True)
+            outputs.append(applied.raw_output)
+            sent.append(applied.raw_command)
+            raw_command = " ; ".join(part for part in sent if part)
+            if not applied.success:
+                return DriverResult(success=False, raw_command=raw_command,
+                                    raw_output="\n".join(outputs),
+                                    message=applied.message)
+            return DriverResult(success=True, raw_command=raw_command,
+                                raw_output="\n".join(outputs))
 
     async def modify(self, req: ModifyRequest) -> DriverResult:
         # PRD 4.2: ZTE needs delete-then-recreate for active VLAN changes; plain attribute
@@ -1232,21 +1272,26 @@ def build_port_config_commands(port: str, auto_nego: str, speed: str | None,
             f"duplex {duplex}", "exit"]
 
 
-def build_authorize_commands(req: AuthorizeRequest) -> list[str]:
-    """Scope MVP otorisasi (DECISIONS "Scope authorize_onu"): onu + type + sn + tcont +
-    gemport + service-port. Blok `pon-onu-mng` (flow/switchport-bind/PPPoE) sengaja TIDAK
-    dikirim di sini — domainnya Detail ONU. Urutan mengikuti NEXFIBER-CLI-REFERENCE
-    "Ubah — Otorisasi ONU": T-CONT dan gemport wajib sebelum `service-port`.
-
-    Pure function supaya bisa diuji tanpa device (fixture test, bukan OLT nyata).
-    """
-    onu_iface = f"gpon-onu_1/{req.slot}/{req.port}:{req.onu_id}"
-    commands = [
+def build_authorize_create_commands(req: AuthorizeRequest) -> list[str]:
+    """Blok pembuatan entry ONU. Perangkat menolak blok ini dengan
+    `%Code 62391 ... The entry is existed` bila ONU sudah terdaftar —
+    penolakan itu idempoten, bukan kegagalan (lihat `authorize`)."""
+    return [
         f"interface gpon-olt_1/{req.slot}/{req.port}",
         f"onu {req.onu_id} type {req.onu_type} sn {req.serial_number}",
         "exit",
-        f"interface {onu_iface}",
     ]
+
+
+def build_authorize_apply_commands(req: AuthorizeRequest) -> list[str]:
+    """Blok penerapan konfigurasi ONU (nama/deskripsi/tcont/gemport/service-port).
+
+    Perintah-perintah ini bisa dikirim ulang ke ONU yang sudah terdaftar,
+    jadi resync menerapkannya lagi sesudah blok pembuatan dinyatakan
+    entry-exists.
+    """
+    onu_iface = f"gpon-onu_1/{req.slot}/{req.port}:{req.onu_id}"
+    commands = [f"interface {onu_iface}"]
     if req.name:
         commands.append(f"name {req.name}")
     if req.description:
@@ -1262,6 +1307,29 @@ def build_authorize_commands(req: AuthorizeRequest) -> list[str]:
         )
     commands.append("exit")
     return commands
+
+
+def build_authorize_commands(req: AuthorizeRequest) -> list[str]:
+    """Scope MVP otorisasi (DECISIONS "Scope authorize_onu"): onu + type + sn + tcont +
+    gemport + service-port. Blok `pon-onu-mng` (flow/switchport-bind/PPPoE) sengaja TIDAK
+    dikirim di sini — domainnya Detail ONU. Urutan mengikuti NEXFIBER-CLI-REFERENCE
+    "Ubah — Otorisasi ONU": T-CONT dan gemport wajib sebelum `service-port`.
+
+    Pure function supaya bisa diuji tanpa device (fixture test, bukan OLT nyata).
+    Gabungan blok pembuatan + penerapan; `authorize` mengirimnya terpisah
+    supaya entry-exists pada blok pembuatan tidak menghentikan penerapan.
+    """
+    return build_authorize_create_commands(req) + build_authorize_apply_commands(req)
+
+
+_ENTRY_EXISTS_MARKERS = ("62391", "entry is existed", "re-create operation",
+                         "already exist")
+
+
+def _is_entry_exists(output: str) -> bool:
+    """Penolakan perangkat karena entry ONU sudah ada (bentuk nyata 62391)."""
+    lowered = (output or "").lower()
+    return any(marker in lowered for marker in _ENTRY_EXISTS_MARKERS)
 
 logger = logging.getLogger(__name__)
 

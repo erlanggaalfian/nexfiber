@@ -663,7 +663,13 @@ async def _record(db: AsyncSession, job: Job, onu: Onu, action: str, result: Dri
         raw_command=result.raw_command, raw_output=result.raw_output,
     )
     if not result.success:
-        if action == "onu.authorize":
+        # Hanya otorisasi awal yang gagal menandai baris failed. Resync yang
+        # gagal tidak boleh meracuni ONU yang konfigurasinya sudah jalan di
+        # perangkat (bukti produksi 2026-12-03: resync ditolak entry-exists
+        # membuat ONU online tidak bisa Get Status); replace mengelola
+        # penandaan failed-nya sendiri. Sinkron inventaris menyembuhkan
+        # config_state dari bukti keberadaan di perangkat.
+        if action == "onu.authorize" and job.job_type == "authorize_onu":
             onu.config_state = "failed"
         await db.commit()
         raise CommandRejectedError(result.message or "OLT rejected command")
@@ -743,11 +749,19 @@ async def authorize_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     if await onu_repo.exists_index(db, pon.id, onu.onu_index, exclude_id=onu.id):
         raise ConflictError(f"ONU ID {onu.onu_index} sudah dipakai di PON ini")
     result = await driver.authorize(req)
-    if not result.success and "already exist" in (result.raw_output or "").lower():
+    if not result.success and any(
+        marker in (result.raw_output or "").lower()
+        for marker in ("62391", "entry is existed", "re-create operation",
+                       "already exist")
+    ):
         # Idempotensi authorize: retry setelah timeout (perangkat sudah menerapkan,
-        # respons hilang) akan ditolak "already exist". Itu sukses bila index ini
-        # memang ada di perangkat DAN tidak ada baris DB lain di posisi itu (sudah
-        # dicek di atas) — kalau index tidak ada di perangkat, penolakan tetap gagal.
+        # respons hilang) akan ditolak entry-exists (bentuk nyata ZTE:
+        # `%Code 62391 ... The entry is existed. This is a re-create
+        # operation.`). Itu sukses bila index ini memang ada di perangkat DAN
+        # tidak ada baris DB lain di posisi itu (sudah dicek di atas) — kalau
+        # index tidak ada di perangkat, penolakan tetap gagal. Driver ZTE
+        # kini menangani entry-exists sendiri (verifikasi serial + terapkan
+        # sisa konfigurasi); cabang ini jaring pengaman untuk driver lain.
         live_ids = await driver.list_onu_ids(pon.slot, pon.port)
         if onu.onu_index in live_ids:
             result = DriverResult(success=True, raw_command=result.raw_command,
@@ -912,8 +926,10 @@ async def resync_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     """"Resync config": kirim ulang konfigurasi dari DB ke OLT (idempoten).
 
     Dipakai kalau config di OLT hilang/berbeda dari DB. Pakai ulang authorize_onu karena
-    perintah ZTE `onu <id> type ... sn ...` + profile + service-port memang idempoten;
-    menulis ulang alur yang sama di sini akan menduplikasi logika (dilarang di AGENTS.md).
+    urutan perintahnya sama; idempotensinya kini nyata di driver: entry yang
+    sudah ada (penolakan 62391) diverifikasi serialnya lalu blok penerapan
+    (nama/profil/service-port) tetap dikirim, bukan berhenti sebagai gagal.
+    Menulis ulang alur yang sama di sini akan menduplikasi logika (dilarang di AGENTS.md).
     """
     return await authorize_onu(db, job, driver)
 
@@ -1071,7 +1087,11 @@ async def enqueue_diagnostic(db: AsyncSession, serial: str, view: str, user: Use
     await _require_olt_active(db, onu.olt_id)
     if view in MANAGER_ONLY_VIEWS and user.role not in MANAGERS:
         raise ForbiddenError("Peran Anda tidak boleh membuka running-config ONU")
-    if onu.onu_index is None or onu.config_state != "success":
+    # Diagnostik baca-saja hanya butuh posisi ONU di perangkat (onu_index).
+    # config_state failed tidak boleh memblokir pembacaan ONU yang terbukti
+    # ada di perangkat (bukti produksi 2026-12-03: resync gagal membuat ONU
+    # online tidak bisa Get Status); gate tulis tetap menuntut success.
+    if onu.onu_index is None:
         raise ConflictError(f"ONU {serial} is not provisioned yet")
     job_type = DIAGNOSTIC_JOBS[view]
     for diag_type in DIAGNOSTIC_JOBS.values():

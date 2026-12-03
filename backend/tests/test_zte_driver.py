@@ -473,3 +473,75 @@ interface xgei_1/19/1
     assert parsed["gei_1/10/1"]["tagged_vlans"] == "1,200"
     assert parsed["xgei_1/19/1"]["tagged_vlans"] == "1,15,39,100,200"
     assert parsed["xgei_1/19/1"]["mtu"] is None  # tidak ada barisnya, tidak ditebak
+
+
+# --- authorize idempoten: entry sudah ada (bukti produksi 2026-12-03) ---------
+
+class _FakeCli:
+    """CLI palsu: pembuatan entry ditolak 62391 seperti OLT produksi WNG."""
+
+    def __init__(self, baseinfo_serial="TESTSN00000001"):
+        self.sent: list[str] = []
+        self.baseinfo_serial = baseinfo_serial
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return False
+
+    async def send_command(self, cmd):
+        self.sent.append(cmd)
+        if cmd.startswith("onu "):
+            return ("%Code 62391-GPONSRV : The entry is existed. "
+                    "This is a re-create operation.")
+        if cmd.startswith("show gpon onu baseinfo"):
+            return (f"gpon-onu_1/6/1:40    ALL-ONT     sn      "
+                    f"SN:{self.baseinfo_serial}       ready\n")
+        if cmd == "write":
+            return "Writing configuration into flash....[OK]"
+        return ""
+
+
+def _authorize_driver(cli):
+    from app.drivers.zte_c320 import ZteC320Driver
+
+    driver = ZteC320Driver(host="192.0.2.1", cli_username="u", cli_password="p",
+                           cli_protocol="telnet", cli_port=23, snmp_community="c",
+                           snmp_port=161)
+    driver._open_cli = lambda: cli  # noqa: SLF001 - test seam
+    return driver
+
+
+async def test_authorize_entry_exists_applies_rest_of_config():
+    """Resync ONU terdaftar: 62391 bukan kegagalan — serial diverifikasi lalu
+    nama/profil/service-port tetap diterapkan."""
+    from app.drivers.types import AuthorizeRequest
+
+    cli = _FakeCli()
+    req = AuthorizeRequest(slot=6, port=1, onu_id=40, serial_number="TESTSN00000001",
+                           auth_type="sn", onu_type="ALL-ONT", name="Pelanggan Uji",
+                           upload_profile="UP1", vlan_id=15)
+    result = await _authorize_driver(cli).authorize(req)
+    assert result.success
+    assert any(c.startswith("show gpon onu baseinfo") for c in cli.sent)
+    assert "name Pelanggan Uji" in cli.sent
+    assert "tcont 1 profile UP1" in cli.sent
+    assert "service-port 1 vport 1 user-vlan 15 vlan 15" in cli.sent
+    assert "write" in cli.sent
+
+
+async def test_authorize_entry_exists_other_serial_fails_without_applying():
+    """Index dipakai serial lain: gagal jujur, konfigurasi tidak diterapkan
+    ke ONU yang salah."""
+    from app.drivers.types import AuthorizeRequest
+
+    cli = _FakeCli(baseinfo_serial="TESTSN99999999")
+    req = AuthorizeRequest(slot=6, port=1, onu_id=40, serial_number="TESTSN00000001",
+                           auth_type="sn", onu_type="ALL-ONT", name="Pelanggan Uji",
+                           upload_profile="UP1", vlan_id=15)
+    result = await _authorize_driver(cli).authorize(req)
+    assert not result.success
+    assert "serial lain" in (result.message or "")
+    assert not any(c.startswith("tcont") for c in cli.sent)
+    assert "write" not in cli.sent

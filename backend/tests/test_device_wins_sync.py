@@ -325,3 +325,59 @@ async def test_provisioning_skips_profile_mirror_when_catalog_empty(monkeypatch)
     assert onu.service_vlan_ids == []  # VLAN kosong jujur tetap dicatat
     assert onu.vlan_id is None
     assert onu.distance_m == 900
+
+
+# --- config_state: sembuh dari bukti perangkat, resync gagal tidak meracuni --
+
+async def test_adoption_heals_failed_config_state_from_device_presence():
+    existing = _onu(config_state="failed", onu_index=40)
+    out = await _adopt(existing, OnuSnapshot(
+        slot=6, port=1, onu_id=40, serial_number="TESTSN00000001",
+        status="online"))
+    assert existing.config_state == "success"
+    assert out["config_healed"] == 1
+
+
+async def test_adoption_does_not_heal_while_write_job_active():
+    existing = _onu(config_state="configuring", onu_index=40)
+    await _adopt(existing, OnuSnapshot(
+        slot=6, port=1, onu_id=40, serial_number="TESTSN00000001",
+        status="online"))
+    assert existing.config_state == "configuring"
+
+
+async def test_resync_failure_keeps_config_state_authorize_failure_sets_it():
+    """_record: kegagalan resync tidak menandai ONU sehat sebagai failed;
+    kegagalan otorisasi awal tetap menandainya."""
+    import pytest
+
+    from app.core.exceptions import CommandRejectedError
+    from app.drivers.types import DriverResult
+    from app.models.job import Job
+    from app.services import onu_service
+
+    class _DbRec:
+        def __init__(self):
+            self.committed = False
+
+        async def commit(self):
+            self.committed = True
+
+        async def flush(self):
+            pass
+
+        def add(self, _obj):
+            pass
+
+    failed = DriverResult(success=False, raw_command="onu 40 ...",
+                          raw_output="%Code 62391", message="ditolak")
+    onu = SimpleNamespace(id=7, olt_id=31, config_state="success")
+    with pytest.raises(CommandRejectedError):
+        await onu_service._record(_DbRec(), Job(job_type="resync_onu", created_by=1),
+                                  onu, "onu.authorize", failed)
+    assert onu.config_state == "success"
+
+    with pytest.raises(CommandRejectedError):
+        await onu_service._record(_DbRec(), Job(job_type="authorize_onu", created_by=1),
+                                  onu, "onu.authorize", failed)
+    assert onu.config_state == "failed"

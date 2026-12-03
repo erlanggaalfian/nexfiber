@@ -291,6 +291,30 @@ Aturan baru: job CLI baca-saja (sinkron inventaris/unconfigured, diagnostik, bac
 
 Pemilik memerintahkan "deploy nexfiber dengan ui itu" sesudah prototipe desain di port 8089 dinilai cukup bagus: tampilan aplikasi asli mengikuti prototipe (DESIGN.md §16). Pokoknya: palet terang cobalt #1D4ED8, mode gelap hitam dan abu tua netral tanpa ungu, font IBM Plex, negative space lega di semua menu, blur tipis di belakang semua popup dengan satu tombol utama, pagination mobile dua baris, navigasi bawah mobile 4 tab dengan Logs di dalam sheet Pengaturan, dashboard agregat tanpa pemilih OLT. Ini perubahan lapisan tampilan; fungsi, data, dan perilaku backend tidak berubah. Keputusan terkunci lama yang tidak bertentangan (header tabel tidak pernah sticky, LOS hanya untuk serat putus, job CLI paralel) tetap berlaku.
 
+## Resync idempoten dan config_state sembuh dari perangkat (perbaikan 2026-12-03)
+
+Bukti produksi 2026-12-03 14:08 WIB: resync ONU yang sudah terdaftar
+(FHTTC1966825, index 40) ditolak perangkat dengan `%Code 62391-GPONSRV :
+The entry is existed. This is a re-create operation.` pada perintah
+`onu 40 type ALL-ONT sn ...`. Penolakan itu menghentikan seluruh urutan
+authorize, baris ditandai `config_state=failed`, dan sesudahnya Get Status
+dan diagnostik lain ditolak 409 "belum ter-provisioning" padahal ONU online
+dengan Rx terbaca. Aturan yang berlaku sekarang:
+
+- Driver ZTE mengirim blok pembuatan entry terpisah dari blok penerapan.
+  Penolakan entry-exists (62391) diverifikasi serialnya lewat baseinfo;
+  serial cocok berarti blok penerapan (nama, deskripsi, tcont, gemport,
+  service-port) tetap dikirim. Serial berbeda di index itu gagal jujur
+  tanpa menerapkan konfigurasi ke ONU yang salah.
+- Kegagalan resync tidak lagi menandai baris `failed`; hanya kegagalan
+  otorisasi awal yang menandainya. Replace mengelola penandaannya sendiri.
+- Sinkron inventaris menyembuhkan `config_state` failed/initial menjadi
+  success bila snapshot membuktikan ONU terdaftar di perangkat pada
+  posisinya dan tidak ada job aktif untuk ONU itu.
+- Diagnostik baca-saja (Get Status, running-config, info perangkat lunak)
+  hanya menuntut posisi ONU di perangkat (`onu_index`), bukan
+  `config_state=success`. Gate job tulis tidak berubah.
+
 ## Auto-sinkron semua data perangkat, perubahan CLI ikut masuk (keputusan pemilik, 2026-12-03)
 
 Pemilik memerintahkan: "buat auto sinkron untuk semuanya, nama deskripsi, odp dan lain lain, sampai ke wan dan lain lain". Latar: sebelumnya `name`/`description` perangkat dan turunan deskripsi (zona, splitter/ODP, alamat, kontak, ID eksternal) hanya mengisi kolom DB yang masih kosong, jadi perubahan lewat CLI langsung tidak pernah masuk aplikasi; tautan splitter/zona yang sudah terisi juga tidak berpindah.

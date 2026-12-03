@@ -285,8 +285,17 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             management_vlans[vlan.vlan_id] = vlan
     added = updated = skipped = 0
     with_name = with_descr = with_pppoe = with_wan_vlan = with_management = 0
-    names_adopted = descriptions_adopted = wan_cleared = 0
+    names_adopted = descriptions_adopted = wan_cleared = config_healed = 0
     description_changed: set[int] = set()
+    # ONU dengan job aktif tidak disentuh penyembuhan config_state di bawah:
+    # job tulis yang sedang berjalan adalah pemilik keadaan konfigurasinya.
+    active_onu_ids = set((await db.execute(
+        select(Job.onu_id).where(
+            Job.olt_id == olt.id,
+            Job.status.in_(("pending", "running")),
+            Job.onu_id.is_not(None),
+        )
+    )).scalars())
     # Katalog Tipe ONU: tipe yang dilaporkan perangkat adalah master yang sah;
     # baris katalog dibuat otomatis saat ada ONU yang memakainya (keputusan
     # pemilik 2026-12-02). Cache per nama supaya satu siklus tidak query berulang.
@@ -366,6 +375,14 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             continue
         onu.pon_port_id, onu.onu_index = pon_port_id, snap.onu_id
         onu.status, onu.last_sync_at = snap.status, now
+        if getattr(onu, "config_state", None) in ("failed", "initial") \
+                and getattr(onu, "id", None) not in active_onu_ids:
+            # Snapshot membuktikan ONU ini terdaftar di perangkat pada
+            # posisinya: provisioning-nya nyata, config_state failed/initial
+            # adalah sisa kegagalan lama (mis. resync ditolak entry-exists)
+            # yang tidak boleh terus memblokir diagnostik dan job tulis.
+            onu.config_state = "success"
+            config_healed += 1
         if snap.onu_type:
             # Tipe perangkat = sumber kebenaran: string disegarkan (memperbaiki
             # nama terpotong dari parser lama) dan tautan katalog mengikuti
@@ -477,13 +494,6 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
         if not snapshot_complete:
             _skip_auto_delete("snapshot_tidak_utuh", len(missing))
         else:
-            active_onu_ids = set((await db.execute(
-                select(Job.onu_id).where(
-                    Job.olt_id == olt.id,
-                    Job.status.in_(("pending", "running")),
-                    Job.onu_id.is_not(None),
-                )
-            )).scalars())
             candidates = []
             for onu in missing:
                 if onu.id in active_onu_ids:
@@ -532,7 +542,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             "names_adopted": names_adopted,
             "descriptions_adopted": descriptions_adopted,
             "description_changed_onu_ids": sorted(description_changed),
-            "wan_cleared": wan_cleared}
+            "wan_cleared": wan_cleared, "config_healed": config_healed}
 
 async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict:
     """Optical ONU + kesehatan OLT + adopsi inventory dalam SATU job per OLT

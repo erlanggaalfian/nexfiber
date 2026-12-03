@@ -387,7 +387,7 @@ export function OnuDetail() {
         // Backend memakai 409 untuk dua penyebab berbeda: job sejenis masih diproses
         // ("masih diproses") vs ONU belum ter-provisioning ("not provisioned yet").
         setDiagMsg(e.message.includes("not provisioned")
-          ? "ONU ini belum ter-provisioning (belum ada onu_index atau konfigurasi belum sukses)."
+          ? "ONU ini belum ter-provisioning (belum ada posisi ONU di perangkat)."
           : "Pembacaan untuk ONU ini masih berjalan, tunggu selesai.");
         return;
       }

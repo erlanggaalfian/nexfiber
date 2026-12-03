@@ -1112,3 +1112,25 @@ def test_sync_wan_from_running_sets_wan_vlan_and_keeps_old_when_absent():
             "  gemport 1 flow 1\n  gemport 2 flow 2\n")
     _sync_wan_from_running(onu, body, {15})
     assert onu.wan_vlan == 100
+
+
+async def test_enqueue_diagnostic_allowed_when_config_failed_but_position_known(
+        enqueue_patched):
+    """Diagnostik baca-saja tidak diblokir config_state failed selama posisi
+    ONU di perangkat diketahui (bukti produksi 2026-12-03: resync gagal
+    membuat ONU online tidak bisa Get Status)."""
+    onu, enqueued, _state = enqueue_patched
+    onu.config_state = "failed"
+    job_id = await onu_service.enqueue_diagnostic(
+        FakeDb(), "TESTSN000011", "status", User(id=1, role="admin"))
+    assert job_id == 42
+    assert enqueued[0]["job_type"] == "read_onu_status"
+
+
+async def test_enqueue_diagnostic_rejected_without_position(enqueue_patched):
+    onu, enqueued, _state = enqueue_patched
+    onu.onu_index = None
+    with pytest.raises(ConflictError):
+        await onu_service.enqueue_diagnostic(
+            FakeDb(), "TESTSN000011", "status", User(id=1, role="admin"))
+    assert enqueued == []
