@@ -121,3 +121,14 @@ else
     echo -e "${RED}Kode lama di-restore dari ${APP_BACKUP}. DB TIDAK di-rollback otomatis; restore DB dari ${DB_DUMP} bila migrasi sudah jalan.${NC}"
     exit 1
 fi
+
+# Retensi backup: sisakan 5 set terbaru (dump DB, salinan aplikasi, config)
+# agar /var/backups/nexfiber tidak menumpuk tanpa batas. Insiden disk penuh
+# 2026-12-03: 106 dump menumpuk sampai 25 GB dan PostgreSQL PANIC. Blok ini
+# hanya tercapai sesudah health check lulus (kegagalan keluar lebih dulu),
+# jadi backup rollback putaran ini tidak pernah ikut terhapus.
+KEEP_BACKUPS=5
+ls -t "$BACKUP_DIR"/db-*.sql 2>/dev/null | tail -n +$((KEEP_BACKUPS+1)) | xargs -r rm -f || true
+ls -dt "$BACKUP_DIR"/app-* 2>/dev/null | tail -n +$((KEEP_BACKUPS+1)) | xargs -r rm -rf || true
+ls -t "$BACKUP_DIR"/config.ini.* 2>/dev/null | tail -n +$((KEEP_BACKUPS+1)) | xargs -r rm -f || true
+echo -e "${CYAN}Retensi backup: menyisakan ${KEEP_BACKUPS} set terbaru di ${BACKUP_DIR}.${NC}"
