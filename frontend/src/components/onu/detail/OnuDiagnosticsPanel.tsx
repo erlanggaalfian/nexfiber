@@ -176,7 +176,9 @@ function LiveChart({ points, exportRef, serial }: {
         )}
         </div>
         <p className="mt-1 flex justify-between px-1 font-mono-num text-[11px] text-faint" aria-hidden>
-          {xLabels.map((l, i) => <span key={i}>{l.label}</span>)}
+          {xLabels.map((l, i) => (
+            <span key={i} className={l.label === "sekarang" ? "ml-auto" : undefined}>{l.label}</span>
+          ))}
         </p>
       </div>
     </div>
