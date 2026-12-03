@@ -83,6 +83,14 @@ async def test_graph_data_api_scope_range_validation_and_retention() -> None:
         if row:
             old_setting = (dict(row.value), row.updated_by, row.description)
     auth = {"Authorization": f"Bearer {create_access_token(admin.id, admin.role)}"}
+    # Retensi global hanya Superadmin (sapuan 1450): Admin ditolak 403,
+    # Superadmin tetap divalidasi 422 untuk nilai di luar daftar.
+    async with SessionLocal() as db:
+        superadmin = User(username=f"gdsa_{tag}", full_name=tag, password_hash="x",
+                          role="superadmin")
+        db.add(superadmin)
+        await db.commit()
+    sa_auth = {"Authorization": f"Bearer {create_access_token(superadmin.id, superadmin.role)}"}
     today = datetime.now(svc.WIB).date()
     payload = {"kinds": ["traffic", "signal"],
                "date_from": (today - timedelta(days=11)).isoformat(),
@@ -90,9 +98,11 @@ async def test_graph_data_api_scope_range_validation_and_retention() -> None:
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
             default = await c.get("/api/settings/graph-data/retention", headers=auth)
-            invalid_ret = await c.put("/api/settings/graph-data/retention", headers=auth,
+            admin_ret = await c.put("/api/settings/graph-data/retention", headers=auth,
+                                    json={"traffic": 7, "signal": 180})
+            invalid_ret = await c.put("/api/settings/graph-data/retention", headers=sa_auth,
                                       json={"traffic": 15, "signal": 90})
-            valid_ret = await c.put("/api/settings/graph-data/retention", headers=auth,
+            valid_ret = await c.put("/api/settings/graph-data/retention", headers=sa_auth,
                                     json={"traffic": 7, "signal": 180})
             preview = await c.post("/api/settings/graph-data/preview-delete", headers=auth,
                                    json=payload)
@@ -108,6 +118,7 @@ async def test_graph_data_api_scope_range_validation_and_retention() -> None:
             removed = await c.post("/api/settings/graph-data/delete", headers=auth, json=payload)
         # GET pertama bisa memuat nilai pengguna lama; default diuji terpisah di bawah.
         assert default.status_code == 200
+        assert admin_ret.status_code == 403
         assert invalid_ret.status_code == 422
         assert valid_ret.json() == {"traffic": 7, "signal": 180}
         # Kontrak baru: rincian per OLT ikut dikembalikan (pratinjau maupun hapus);
@@ -137,7 +148,8 @@ async def test_graph_data_api_scope_range_validation_and_retention() -> None:
                 row.value, row.updated_by, row.description = value, updated_by, description
             else:
                 await db.execute(delete(Setting).where(Setting.key == svc.SETTING_KEY))
-            await db.execute(delete(ActivityLog).where(ActivityLog.user_id.in_([admin.id, other.id])))
+            await db.execute(delete(ActivityLog).where(ActivityLog.user_id.in_([admin.id, other.id, superadmin.id])))
+            await db.execute(delete(User).where(User.id == superadmin.id))
             await db.execute(delete(OnuTrafficHistory).where(
                 OnuTrafficHistory.onu_id.in_([onu_a.id, onu_b.id])))
             await db.execute(delete(OnuSignalHistory).where(
@@ -182,7 +194,8 @@ async def test_purge_per_kind_retention_and_zero_disabled() -> None:
                 row.value, row.updated_by, row.description = value, updated_by, description
             else:
                 await db.execute(delete(Setting).where(Setting.key == svc.SETTING_KEY))
-            await db.execute(delete(ActivityLog).where(ActivityLog.user_id.in_([admin.id, other.id])))
+            await db.execute(delete(ActivityLog).where(ActivityLog.user_id.in_([admin.id, other.id, superadmin.id])))
+            await db.execute(delete(User).where(User.id == superadmin.id))
             await db.execute(delete(OnuTrafficHistory).where(OnuTrafficHistory.onu_id.in_([onu_a.id, onu_b.id])))
             await db.execute(delete(OnuSignalHistory).where(OnuSignalHistory.onu_id.in_([onu_a.id, onu_b.id])))
             await db.execute(delete(Onu).where(Onu.id.in_([onu_a.id, onu_b.id])))

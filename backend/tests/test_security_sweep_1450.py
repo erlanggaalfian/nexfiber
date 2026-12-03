@@ -206,7 +206,7 @@ async def _seed_users_olt(tag: str):
         db.add(pon)
         await db.flush()
         onu = Onu(olt_id=olt.id, pon_port_id=pon.id, onu_index=1,
-                  serial_number=f"S{tag}1", status="online")
+                  serial_number=f"S{tag.upper()}1", status="online")
         db.add(onu)
         await db.commit()
     return superadmin, admin, olt, pon, onu
@@ -287,7 +287,7 @@ async def test_aksi_langsung_menolak_saat_kunci_tulis_terpakai(monkeypatch):
         async with SessionLocal() as db:
             with pytest.raises(ConflictError):
                 await onu_action_service.run_action(
-                    db, onu.id, "reboot", {"confirm": True}, superadmin)
+                    db, onu.id, "voip-disable", {"confirm": True}, superadmin)
         assert fake.called is False
 
         @asynccontextmanager
@@ -297,7 +297,7 @@ async def test_aksi_langsung_menolak_saat_kunci_tulis_terpakai(monkeypatch):
         monkeypatch.setattr(onu_action_service, "olt_cli_lock", free_lock)
         async with SessionLocal() as db:
             result = await onu_action_service.run_action(
-                db, onu.id, "reboot", {"confirm": True}, superadmin)
+                db, onu.id, "voip-disable", {"confirm": True}, superadmin)
         assert fake.called is True
         assert result["ok"] is True
     finally:
