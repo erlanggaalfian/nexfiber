@@ -94,12 +94,15 @@ export function OnuHeaderCard(
   const rxText = d.rx_power_dbm === null
     ? (statusKey === "los" ? "Rx LOS" : "Rx tanpa bacaan")
     : `Rx ${fmt1(d.rx_power_dbm)} dBm`;
-  const summary = [
-    "Kondisi fisik dan riwayat",
-    d.onu_type ? d.onu_type : "Tipe belum terdaftar",
-    rxText,
-    d.distance_m === null ? null : `jarak ${fmtDistance(d.distance_m)}`,
-  ].filter(Boolean).join(" · ");
+  // Segmen angka+satuan (Rx, jarak) tidak boleh patah di tengah saat
+  // ringkasan membungkus di mobile: "603 m" pernah menyisakan "m"
+  // sendirian di baris kedua.
+  const summaryParts: { text: string; keep?: boolean }[] = [
+    { text: "Kondisi fisik dan riwayat" },
+    { text: d.onu_type ? d.onu_type : "Tipe belum terdaftar" },
+    { text: rxText, keep: true },
+    ...(d.distance_m === null ? [] : [{ text: `jarak ${fmtDistance(d.distance_m)}`, keep: true }]),
+  ];
   // Sebab di pill terakhir-terlihat hanya tampil bila menambah info di
   // luar label status di sebelahnya (status Dying Gasp tidak diulang
   // sebagai sebab "Dying Gasp" pada pill yang sama barisnya). Sebab yang
@@ -123,7 +126,11 @@ export function OnuHeaderCard(
             {d.last_seen_at ? `Terakhir terlihat ${fmtDateTime(d.last_seen_at)}` : "Belum pernah terlihat"}{showCause ? ` · ${cause}` : ""}
           </span>
         )}
-        <span className="min-w-0 text-xs text-muted">{summary}</span>
+        <span className="min-w-0 text-xs text-muted">
+          {summaryParts.map((p, i) => (
+            <span key={p.text}>{i > 0 ? " · " : ""}<span className={p.keep ? "whitespace-nowrap" : undefined}>{p.text}</span></span>
+          ))}
+        </span>
         <CaretDown size={16} aria-hidden
                    className={`ml-auto shrink-0 text-muted transition-transform duration-150 ${open ? "rotate-180" : ""}`} />
       </button>

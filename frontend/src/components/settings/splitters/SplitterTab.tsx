@@ -5,6 +5,7 @@
 import { MagnifyingGlass } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { MobileCard, TableCard, UsageBar, filterInput } from "../../crud";
+import { fmt1 } from "../../data";
 import { PageFooter, Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
 import type { Splitter, Zone } from "../../../lib/api";
@@ -71,7 +72,9 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
           <MobileCard key={s.id}>
             <p className="font-medium leading-snug break-words">{s.name}</p>
             <p className="mt-1 truncate font-mono-num text-xs text-muted">
-              {[s.code, s.type.toUpperCase(), s.zone_name].filter(Boolean).join(" · ")}
+              {[s.code, s.type.toUpperCase(), s.zone_name,
+                s.insertion_loss_db != null ? `redaman ${fmt1(s.insertion_loss_db)} dB` : null,
+              ].filter(Boolean).join(" · ")}
             </p>
             <p className="mt-1 text-xs text-muted">
               <UsageBar used={s.onu_count} capacity={s.capacity} />
@@ -99,7 +102,12 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
         )}
         row={(s: Splitter) => (
           <tr key={s.id}>
-            <td className="font-semibold">{s.name}</td>
+            <td>
+              <span className="block font-semibold">{s.name}</span>
+              {s.insertion_loss_db != null && (
+                <span className="block font-mono-num text-xs text-muted">redaman {fmt1(s.insertion_loss_db)} dB</span>
+              )}
+            </td>
             <td className="hidden font-mono-num xl:table-cell">{s.code ?? "—"}</td>
             <td>{s.type.toUpperCase()}</td>
             <td className="hidden xl:table-cell">{s.parent_name ?? "—"}</td>

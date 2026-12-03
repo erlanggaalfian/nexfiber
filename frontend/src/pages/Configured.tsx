@@ -207,13 +207,17 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
       onClick={() => onNavigate(o.id)}
     >
       <td className="text-center" onClick={(e) => e.stopPropagation()}>
-        <input
-          className="size-5 accent-brand"
-          type="checkbox"
-          aria-label={`Pilih ${o.serial_number}`}
-          checked={checked}
-          onChange={(e) => onToggle(o.serial_number, e.target.checked)}
-        />
+        {/* Seluruh sel adalah target klik, bukan hanya kotak 20px:
+            klik di bantalan sel ikut memilih baris. */}
+        <label className="flex min-h-11 cursor-pointer items-center justify-center">
+          <input
+            className="size-5 accent-brand"
+            type="checkbox"
+            aria-label={`Pilih ${o.serial_number}`}
+            checked={checked}
+            onChange={(e) => onToggle(o.serial_number, e.target.checked)}
+          />
+        </label>
       </td>
       <td className="text-center">
         {/* Kolom Status tabel ini ikon-saja (permintaan user 2026-10-28):
@@ -573,9 +577,11 @@ export function Configured() {
         empty="Tidak ada ONU yang cocok dengan filter ini."
         columns={[
           { label: "", header: (
-            <input type="checkbox" className="size-5 accent-brand" aria-label="Pilih semua di halaman ini" checked={allPicked}
-                   ref={(el) => { if (el) el.indeterminate = picked.length > 0 && !allPicked; }}
-                   onChange={(e) => setPicked(e.target.checked ? rows.map((r) => r.serial_number) : [])} />
+            <label className="flex min-h-11 cursor-pointer items-center justify-center">
+              <input type="checkbox" className="size-5 accent-brand" aria-label="Pilih semua di halaman ini" checked={allPicked}
+                     ref={(el) => { if (el) el.indeterminate = picked.length > 0 && !allPicked; }}
+                     onChange={(e) => setPicked(e.target.checked ? rows.map((r) => r.serial_number) : [])} />
+            </label>
           ), className: "w-[4%] text-center" },
           { label: "Status", className: "w-[7%] text-center" },
           /* "Serial number ↑" dilebur ke kolom Nama pelanggan (Tahap 3);

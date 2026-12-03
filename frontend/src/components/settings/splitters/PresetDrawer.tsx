@@ -21,7 +21,7 @@ const presetSchema = z.object({
   onu_type_id: z.string().min(1, "Pilih tipe ONU"),
   vlan: z.string().refine(
     (v) => v === "" || (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 4094),
-    "VLAN harus 1-4094"),
+    "VLAN harus 1 sampai 4094"),
   download_profile: z.string().max(50, "Maksimal 50 karakter"),
   upload_profile: z.string().max(50, "Maksimal 50 karakter"),
   onu_mode: z.enum(["routing", "bridging"]),

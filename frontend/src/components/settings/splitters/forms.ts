@@ -14,6 +14,21 @@ export const coord = (min: number, max: number) =>
     `Harus angka ${min} sampai ${max}`,
   );
 
+/** Angka desimal koma atau titik dalam rentang (mis. redaman 3,5 dB):
+ *  kosong = null, selain itu harus angka sah dalam rentang. */
+export const decNum = (v: string) => {
+  const t = v.trim().replace(",", ".");
+  return t === "" ? null : Number(t);
+};
+export const decRange = (min: number, max: number) =>
+  z.string().refine(
+    (v) => {
+      const n = decNum(v);
+      return n === null || (!Number.isNaN(n) && n >= min && n <= max);
+    },
+    `Harus angka ${min} sampai ${max}`,
+  );
+
 /** Pasangan koordinat wajib lengkap: Lintang tanpa Bujur (atau
  *  sebaliknya) tersimpan sebagai titik setengah yang tautan petanya
  *  tidak bisa dipakai. Aturan dan kalimat yang sama dengan popup

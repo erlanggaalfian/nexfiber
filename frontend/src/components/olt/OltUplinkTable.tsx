@@ -33,7 +33,7 @@ const adminLabel = (v: string | null) => {
   return v;
 };
 const duplexLabel = (v: string | null) =>
-  v === null ? "—" : v.toLowerCase().includes("full") ? "dupleks penuh" : v.toLowerCase().includes("half") ? "dupleks setengah" : v.toLowerCase().includes("auto") ? "otomatis" : v;
+  v === null ? "—" : v.toLowerCase().includes("full") ? "dupleks penuh" : v.toLowerCase().includes("half") ? "dupleks setengah" : v.toLowerCase().includes("auto") ? "dupleks otomatis" : v;
 const negoLabel = (v: string | null) =>
   v === null ? "—" : v.toLowerCase().includes("enable") ? "Aktif" : v.toLowerCase().includes("disable") ? "Nonaktif" : v;
 const modeLabel = (v: string | null) => {
@@ -84,8 +84,10 @@ export function OltUplinkTable({ query, onEdit }: {
             <p><span className="text-muted">Dupleks</span><br />{duplexLabel(p.duplex)}</p>
             <p><span className="text-muted">Admin</span><br />{adminLabel(p.admin_status)}</p>
             <p><span className="text-muted">Negosiasi otomatis</span><br />{negoLabel(p.auto_nego)}</p>
-            <p><span className="text-muted">Deskripsi</span><br />{p.description ?? "—"}</p>
-            <p><span className="text-muted">Mode</span><br />{modeLabel(p.mode)}{p.tagged_vlans ? ` · tag ${p.tagged_vlans}` : ""}</p>
+            {/* Deskripsi dan Mode kosong dilewati: baris strip berulang di
+                semua kartu hanya menambah keramaian (pola kartu splitter). */}
+            {p.description && <p><span className="text-muted">Deskripsi</span><br />{p.description}</p>}
+            {p.mode && <p><span className="text-muted">Mode</span><br />{modeLabel(p.mode)}{p.tagged_vlans ? ` · tag ${p.tagged_vlans}` : ""}</p>}
           </div>
           {p.link !== "up" && (
             <p className="mt-2 text-xs text-muted">Belum ada tautan pada port ini.</p>

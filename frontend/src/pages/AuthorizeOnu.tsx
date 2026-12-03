@@ -60,7 +60,7 @@ const schema = z.object({
   zone_id: z.string(),
   splitter_id: z.string(),
   splitter_port: z.string().refine((v) => v === "" || (/^\d+$/.test(v) && Number(v) >= 1), {
-    message: "Port splitter harus angka ≥ 1",
+    message: "Port splitter harus angka 1 atau lebih",
   }),
   latitude: z.string().refine((v) => isNumIn(v, -90, 90), {
     message: "Lintang harus angka -90 sampai 90",

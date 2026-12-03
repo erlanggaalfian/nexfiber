@@ -31,16 +31,16 @@ type VlanForm = z.infer<typeof vlanSchema>;
 const vlanNum = (min: number, max: number, label: string) =>
   z.string().refine(
     (v) => v === "" || (/^\d+$/.test(v) && Number(v) >= min && Number(v) <= max),
-    `${label} harus ${min}-${max}`,
+    `${label} harus ${min} sampai ${max}`,
   );
 const vlanSchema = z.object({
   vlan_id: z.string().min(1, "Wajib diisi").refine(
-    (v) => /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 4094, "Angka 1-4094"),
+    (v) => /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 4094, "Angka 1 sampai 4094"),
   name: z.string().min(1, "Nama wajib diisi").max(100, "Nama maksimal 100 karakter"),
   type: z.enum(VLAN_TYPES),
   description: z.string().max(255, "Deskripsi maksimal 255 karakter"),
   gemport: z.string().refine(
-    (v) => v === "" || (/^\d+$/.test(v) && Number(v) >= 1), "GEM port harus >= 1"),
+    (v) => v === "" || (/^\d+$/.test(v) && Number(v) >= 1), "GEM port harus 1 atau lebih"),
   tag_action: z.enum(TAG_ACTIONS),
   user_vlan: vlanNum(1, 4094, "User VLAN"),
 });
@@ -116,7 +116,7 @@ function VlanDrawer({ oltId, edit, onClose }: { oltId: number; edit: Vlan | null
       disabled={edit ? !formState.isDirty : false}
       error={save.error?.message}
     >
-      <Field label="Nomor VLAN (1-4094)" error={formState.errors.vlan_id?.message}>
+      <Field label="Nomor VLAN (1 sampai 4094)" error={formState.errors.vlan_id?.message}>
         <input className={`${input} font-mono-num`} {...register("vlan_id")} disabled={!!edit} inputMode="numeric" />
       </Field>
       <Field label="Nama" error={formState.errors.name?.message}>

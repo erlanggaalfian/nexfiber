@@ -10,7 +10,7 @@ import {
   api, type Splitter, type SplitterDetail, type Zone,
 } from "../../../lib/api";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
-import { coord, num, refineCoordPair } from "./forms";
+import { coord, decNum, decRange, num, refineCoordPair } from "./forms";
 
 const RATIOS = ["1:2", "1:4", "1:8", "1:16", "1:32", "1:64"] as const;
 const TYPES = [["odc", "ODC"], ["odp", "ODP"]] as const;
@@ -25,6 +25,7 @@ const splitterSchema = z.object({
   location: z.string().max(255, "Maksimal 255 karakter"),
   latitude: coord(-90, 90),
   longitude: coord(-180, 180),
+  insertion_loss_db: decRange(0, 99),
   notes: z.string().max(500, "Maksimal 500 karakter"),
 }).superRefine(refineCoordPair);
 type SplitterForm = z.infer<typeof splitterSchema>;
@@ -55,6 +56,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
       location: edit?.location ?? "",
       latitude: edit?.latitude != null ? String(edit.latitude) : "",
       longitude: edit?.longitude != null ? String(edit.longitude) : "",
+      insertion_loss_db: edit?.insertion_loss_db != null ? String(edit.insertion_loss_db).replace(".", ",") : "",
       notes: edit?.notes ?? "",
     },
   });
@@ -63,7 +65,8 @@ export function SplitterDrawer({ edit, zones, onClose }: {
       const body = {
         name: f.name, type: f.type, ratio: f.ratio, zone_id: Number(f.zone_id),
         parent_id: num(f.parent_id), code: f.code || null, location: f.location || null,
-        latitude: num(f.latitude), longitude: num(f.longitude), notes: f.notes || null,
+        latitude: num(f.latitude), longitude: num(f.longitude),
+        insertion_loss_db: decNum(f.insertion_loss_db), notes: f.notes || null,
       };
       return edit
         ? api<SplitterDetail>(`/api/splitters/${edit.id}`, { method: "PATCH", json: body })
@@ -138,7 +141,10 @@ export function SplitterDrawer({ edit, zones, onClose }: {
         <Field label="Lintang" error={formState.errors.latitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" placeholder="-6.200000" {...register("latitude")} /></Field>
         <Field label="Bujur" error={formState.errors.longitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" placeholder="106.816660" {...register("longitude")} /></Field>
       </div>
-      <Field label="Catatan" error={formState.errors.notes?.message}><input className={input} {...register("notes")} /></Field>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <Field label="Redaman sisipan (dB, opsional)" error={formState.errors.insertion_loss_db?.message}><input className={`${input} font-mono-num`} inputMode="decimal" placeholder="Contoh: 3,5" {...register("insertion_loss_db")} /></Field>
+        <Field label="Catatan" error={formState.errors.notes?.message}><input className={input} {...register("notes")} /></Field>
+      </div>
 
       {edit && (
         <div className="mt-2">
