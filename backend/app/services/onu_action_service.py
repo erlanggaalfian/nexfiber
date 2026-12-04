@@ -493,6 +493,31 @@ async def _identity_conflict(db: AsyncSession, kind: str, onu: Onu, body: dict,
     return None
 
 
+_LOCK_BUSY = object()
+
+
+async def _lock_onu_row(db, onu_id: int, *, attempts: int):
+    """Ambil kunci FOR UPDATE baris ONU dengan percobaan ulang terbatas.
+
+    Mengembalikan baris ONU, None bila baris hilang/terhapus, atau
+    _LOCK_BUSY bila kunci tetap dipegang sesudah semua percobaan.
+    lock_timeout per percobaan 5 detik, jeda antar percobaan 1,5 detik:
+    transaksi sinkron berkala yang memegang baris sebentar terserap,
+    aksi bersamaan sungguhan tetap berakhir 409 oleh pemanggil.
+    """
+    for attempt in range(attempts):
+        await db.execute(text("SET LOCAL lock_timeout = '5000'"))
+        try:
+            row = await db.scalar(select(Onu).where(
+                Onu.id == onu_id, Onu.deleted_at.is_(None)).with_for_update())
+            return row
+        except DBAPIError:
+            await db.rollback()
+            if attempt + 1 < attempts:
+                await asyncio.sleep(1.5)
+    return _LOCK_BUSY
+
+
 def _assert_built_identity(onu, built_identity) -> None:
     """Posisi ONU masih sama dengan yang dipakai membangun perintah?
 
@@ -856,16 +881,14 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # yang sama atau mengisi slot PON tujuan selama CLI berjalan, lalu
     # commit menabrak indeks unik sesudah perangkat terlanjur berubah.
     await db.commit()
-    # lock_timeout pendek: aksi bersamaan kedua gagal 409 cepat, bukan
-    # menunggu tanpa batas di belakang CLI aksi pertama.
-    await db.execute(text("SET LOCAL lock_timeout = '5000'"))
-    try:
-        locked = await db.scalar(select(Onu).where(
-            Onu.id == onu.id, Onu.deleted_at.is_(None)).with_for_update())
-    except DBAPIError as exc:
-        await db.rollback()
+    # Kunci baris dicoba ulang beberapa kali: transaksi sinkron berkala
+    # memegang baris ONU sebentar, dan tabrakan sesaat itu tidak layak
+    # menjadi 409 untuk operator (terbukti live 2026-12-04). Aksi tulis
+    # bersamaan yang sungguhan tetap berakhir 409 sesudah percobaan habis.
+    locked = await _lock_onu_row(db, onu.id, attempts=4)
+    if locked is _LOCK_BUSY:
         raise ConflictError(
-            "ONU sedang diubah aksi lain; coba lagi sesaat lagi") from exc
+            "ONU sedang diubah aksi lain; coba lagi sesaat lagi")
     if locked is None:
         raise ConflictError("ONU sudah berubah atau terhapus; muat ulang lalu coba lagi")
     onu = locked
@@ -937,15 +960,11 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # Ambil lagi kunci baris untuk tulis balik (kunci dilepas commit log
     # niat sebelum CLI). Baris hilang sesudah perangkat berubah adalah
     # bentrok jujur 409, bukan tulis balik ke baris yang sudah tidak ada.
-    await db.execute(text("SET LOCAL lock_timeout = '5000'"))
-    try:
-        relocked = await db.scalar(select(Onu).where(
-            Onu.id == onu.id, Onu.deleted_at.is_(None)).with_for_update())
-    except DBAPIError as exc:
-        await db.rollback()
+    relocked = await _lock_onu_row(db, onu.id, attempts=6)
+    if relocked is _LOCK_BUSY:
         raise ConflictError(
             "Perangkat sudah berubah, tetapi ONU sedang diubah aksi lain; "
-            "sinkronkan OLT lalu periksa ONU ini") from exc
+            "sinkronkan OLT lalu periksa ONU ini")
     if relocked is None:
         raise ConflictError(
             "Perangkat sudah berubah, tetapi ONU sudah terhapus; "

@@ -658,3 +658,49 @@ async def test_fetch_onu_metadata_reads_four_tables():
     assert s.description == "zone_Wonogiri_odb_WNG-01B0907"
     assert s.onu_type == "ALL-ONT"
     assert s.serial_number == "FHTTC1966825"
+
+
+
+async def test_send_config_tolerated_error_mendarat_di_exit():
+    """Error perintah opsional yang mendarat telat di keluaran `exit`
+    tetap ditoleransi (bukti live 2026-12-04: security-mgmt telnet
+    %Code 63994 terbaca pada exit sesudahnya)."""
+    driver = _driver()
+
+    class LateErrorCli:
+        def __init__(self):
+            self.sent: list[str] = []
+            self._pending_error = ""
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def send_command(self, cmd: str) -> str:
+            self.sent.append(cmd)
+            out = self._pending_error
+            self._pending_error = ""
+            if "security-mgmt 2" in cmd:
+                # Error perintah ini baru kembali pada bacaan berikutnya.
+                self._pending_error = (
+                    "%Code 63994-GPONRM : ONT return error:unknown ME instance.\n")
+                return "OLT(config-if)#"
+            if cmd == "write":
+                return "write\nWriting configuration into flash....[OK]\nOLT#"
+            return out + "OLT#"
+
+    cli = LateErrorCli()
+    commands = [
+        "pon-onu-mng gpon-onu_1/2/3:46",
+        "security-mgmt 1 state enable mode discard ingress-type wan protocol web",
+        "security-mgmt 2 state enable mode discard ingress-type wan protocol telnet",
+        "exit",
+    ]
+    result = await driver._send_config(
+        cli, commands, persist=True,
+        tolerated_ok=frozenset(c for c in commands if c.startswith("security-mgmt")))
+    assert result.success is True
+    assert "security-mgmt 2" in result.message
+    assert "write" in result.raw_command

@@ -734,10 +734,19 @@ class ZteC320Driver(OltDriver):
         if is_error_output(first, ZTE_ERROR_PATTERNS):
             sent.append("configure terminal")
             return _done(False, "OLT menolak masuk mode konfigurasi")
+        prev_cmd = ""
         for cmd in commands:
             out = await _send(cmd)
             outputs.append(out)
             sent.append(cmd)
+            # Pembacaan timing bisa membuat %Error perintah sebelumnya
+            # mendarat di keluaran `exit` berikutnya (terbukti live
+            # 2026-12-04: error security-mgmt telnet terbaca pada exit
+            # sehingga toleransi perintah opsional tidak kena). Error
+            # pada `exit` diatribusikan ke perintah bermakna terakhir.
+            effective = prev_cmd if cmd == "exit" and prev_cmd else cmd
+            if cmd != "exit":
+                prev_cmd = cmd
             if has_confirmation_prompt(out):
                 # Batalkan, jangan auto-"y": konfirmasi destruktif tidak boleh
                 # dijawab oleh kode tanpa operator yang sedang menunggu.
@@ -751,22 +760,22 @@ class ZteC320Driver(OltDriver):
                     f"Perintah '{redact_secrets(cmd)}' menunggu konfirmasi; "
                     "dibatalkan, tidak dilaporkan sukses")
             if is_error_output(out, ZTE_ERROR_PATTERNS):
-                if cmd in absent_ok and is_absence_output(out):
+                if effective in absent_ok and is_absence_output(out):
                     # Target penghapusan sudah tidak ada (mis. percobaan
                     # sebelumnya menghapusnya lalu gagal di langkah
                     # berikutnya): keadaan tujuan tercapai, lanjutkan
                     # urutan alih-alih menggagalkan retry selamanya.
                     continue
-                if cmd in tolerated_ok:
+                if effective in tolerated_ok:
                     # Perintah opsional yang tidak didukung sebagian ONT
                     # (mis. security-mgmt ingress-type wan): lewati dan
                     # catat, inti operasi tetap dinilai dari perintah lain.
-                    skipped.append(cmd)
+                    skipped.append(effective)
                     continue
                 await _leave_config()
                 return _done(
                     False,
-                    f"OLT menolak perintah '{redact_secrets(cmd)}'; perintah "
+                    f"OLT menolak perintah '{redact_secrets(effective)}'; perintah "
                     "setelahnya tidak dikirim")
         exit_out = await _leave_config()
         # Keluaran `exit` wajib diperiksa seperti perintah lain: pembacaan
@@ -774,7 +783,11 @@ class ZteC320Driver(OltDriver):
         # di keluaran exit, dan tanpa cek ini write [OK] sesudahnya
         # melaporkan sukses palsu untuk perintah yang ditolak perangkat.
         if is_error_output(exit_out, ZTE_ERROR_PATTERNS):
-            last_cmd = commands[-1] if commands else "configure terminal"
+            # Atribusi ke perintah bermakna terakhir, bukan `exit` penutup
+            # daftar (error telat perintah opsional tidak boleh gagal palsu).
+            last_cmd = next(
+                (c for c in reversed(commands) if c != "exit"),
+                commands[-1] if commands else "configure terminal")
             if last_cmd in tolerated_ok:
                 skipped.append(last_cmd)
             elif not (last_cmd in absent_ok and is_absence_output(exit_out)):
