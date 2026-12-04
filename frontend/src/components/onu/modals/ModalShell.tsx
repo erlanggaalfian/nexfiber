@@ -232,7 +232,7 @@ export function VlanMulti(
           {allShown ? "Kosongkan" : "Pilih semua"}
         </Button>
       </div>
-      <div className="max-h-52 overflow-y-auto p-1.5">
+      <div className="max-h-64 overflow-y-auto p-1.5">
         {shown.length === 0 && (
           <p className="p-1.5 text-xs text-muted">
             {options.length === 0 ? "Belum ada VLAN" : "Tidak cocok"}

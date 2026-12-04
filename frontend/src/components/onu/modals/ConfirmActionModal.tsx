@@ -118,8 +118,9 @@ export function ConfirmActionModal(
       {needsTyped && (
         <div className="mt-4">
           <Row label="Ketik nomor seri untuk konfirmasi"
+               hint={`Nomor seri ONU ini: ${serial}`}
                error={typed !== "" && typed !== serial ? "Nomor seri belum cocok." : undefined}>
-            <input className={`${field} font-mono-num`} value={typed} autoComplete="off" placeholder={serial} autoFocus={shouldAutoFocus()}
+            <input className={`${field} font-mono-num`} value={typed} autoComplete="off" placeholder="Ketik nomor seri" autoFocus={shouldAutoFocus()}
                    aria-label="Konfirmasi nomor seri"
                    onChange={(e) => setTyped(e.target.value.trim())} />
           </Row>

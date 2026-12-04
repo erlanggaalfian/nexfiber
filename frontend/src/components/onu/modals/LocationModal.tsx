@@ -168,11 +168,11 @@ export function LocationModal(
           Zona dan Splitter, satu kolom di layar sempit. */}
       <div className="grid grid-cols-1 gap-x-3 sm:grid-cols-2">
         <Row label="Lintang" error={latError}>
-          <input className={`${field} font-mono-num`} value={f.latitude} placeholder="-6.200000" aria-label="Lintang"
+          <input className={`${field} font-mono-num`} value={f.latitude} placeholder="-7.810000" aria-label="Lintang"
                  onChange={(e) => set("latitude", e.target.value)} />
         </Row>
         <Row label="Bujur" error={lonError}>
-          <input className={`${field} font-mono-num`} value={f.longitude} placeholder="106.816660" aria-label="Bujur"
+          <input className={`${field} font-mono-num`} value={f.longitude} placeholder="110.920000" aria-label="Bujur"
                  onChange={(e) => set("longitude", e.target.value)} />
         </Row>
       </div>
