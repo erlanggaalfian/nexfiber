@@ -47,16 +47,38 @@ type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
    *  `busy`, tanpa menulis spinner sendiri. buttonClass hanya merangkai class,
    *  jadi slot spinner tinggal di komponen ini. */
   busy?: boolean;
+  /** Terhalang tetapi tetap bisa diklik: klik membuka dialog yang
+   *  menjelaskan sebabnya. Warna muted, bukan opacity. */
+  blocked?: boolean;
 };
 
-export const buttonClass = (variant: keyof typeof VARIANTS = "secondary", size: keyof typeof SIZES = "md") =>
-  `inline-flex items-center justify-center gap-1.5 rounded-md text-sm whitespace-nowrap transition duration-150 ease-out motion-reduce:transition-none active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 ${VARIANTS[variant]} ${SIZES[size]}`;
+/* Aksi terhalang tetapi tetap bisa diklik (dialognya menjelaskan
+   sebabnya; tooltip tombol disabled tidak pernah tampil, apalagi di
+   sentuh). Isyarat visualnya warna muted berkontras penuh, bukan
+   opacity: opacity 50 persen pada teks merah menghasilkan merah muda
+   pudar yang terbaca seperti glitch dan gagal kontras. Keluarga isi
+   (primary/destructive) tidak punya bentuk terhalang yang sah, jadi
+   jatuh ke garis muted yang sama. */
+const BLOCKED_VARIANTS: Record<keyof typeof VARIANTS, string> = {
+  fiber: "border border-line bg-surface text-muted hover:bg-sunken",
+  primary: "border border-line bg-surface text-muted hover:bg-sunken",
+  secondary: "border border-line bg-surface text-muted hover:bg-sunken",
+  quiet: "text-muted hover:underline",
+  ghost: "text-muted hover:bg-sunken",
+  danger: "border border-line text-muted hover:bg-sunken",
+  dangerQuiet: "text-muted hover:underline",
+  dangerSolid: "border border-line bg-surface text-muted hover:bg-sunken",
+  destructive: "border border-line bg-surface text-muted hover:bg-sunken",
+};
 
-export function Button({ variant = "secondary", size = "md", busy, disabled, className = "", type = "button", children, ...rest }: Props) {
+export const buttonClass = (variant: keyof typeof VARIANTS = "secondary", size: keyof typeof SIZES = "md", blocked = false) =>
+  `inline-flex items-center justify-center gap-1.5 rounded-md text-sm whitespace-nowrap transition duration-150 ease-out motion-reduce:transition-none active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 ${blocked ? BLOCKED_VARIANTS[variant] : VARIANTS[variant]} ${SIZES[size]}`;
+
+export function Button({ variant = "secondary", size = "md", busy, blocked, disabled, className = "", type = "button", children, ...rest }: Props) {
   // busy menyiratkan disabled: tombol sibuk tidak boleh bisa diklik
   // lagi hanya karena pemanggil lupa memasang disabled sendiri.
   return (
-    <button type={type} aria-busy={busy || undefined} disabled={disabled || busy} className={`${buttonClass(variant, size)} ${className}`} {...rest}>
+    <button type={type} aria-busy={busy || undefined} disabled={disabled || busy} className={`${buttonClass(variant, size, blocked)} ${className}`} {...rest}>
       {busy && <CircleNotch size={14} aria-hidden className="animate-spin motion-reduce:animate-none" />}
       {children}
     </button>

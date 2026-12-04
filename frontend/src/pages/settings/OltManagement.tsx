@@ -333,7 +333,9 @@ export function OltManagement() {
     { label: "Alamat IP", className: isSuper ? "w-[10%] text-right" : "w-[11%] text-right" },
     { label: "Tipe", className: isSuper ? "hidden w-[9%] xl:table-cell" : "hidden w-[10%] xl:table-cell" },
     ...(isSuper ? [{ label: "Pemilik", className: "w-[9%]" }] : []),
-    { label: "Status koneksi", className: isSuper ? "w-[9%] text-center" : "w-[10%] text-center" },
+    /* Status 11/12%: kepala "STATUS KONEKSI" satu baris (9% lama
+       membungkusnya dua baris, tangkapan 1840); ruangnya dari Aksi. */
+    { label: "Status koneksi", className: isSuper ? "w-[11%] text-center whitespace-nowrap" : "w-[12%] text-center whitespace-nowrap" },
     /* ONU online 13/15%: bar + "226/248" + "1 LOS" nowrap butuh ±175px;
        11% membuat isinya meluber menempel nilai Suhu (terbukti probe
        tangkapan 0100). Lebarnya dipertahankan; ruang Aksi diambil dari
@@ -343,11 +345,12 @@ export function OltManagement() {
     // Sinkron 12/13%: tanggal "04/12/26, 13.56" nowrap butuh ±150px;
     // 10% lama membungkusnya jadi dua baris (tangkapan 1350).
     { label: "Sinkron terakhir", className: isSuper ? "w-[12%] text-right" : "w-[13%] text-right" },
-    // Aksi 24% menampung tiga tombol teks sebaris (Ubah, Cek koneksi,
-    // Hapus, sekitar 260px termasuk bantalan sel). Tipe dan Suhu tampil
-    // mulai xl; di bawah itu ruangnya untuk bar ONU online dan Aksi,
-    // nilainya tetap ada di kartu di bawah lg dan di Detail OLT.
-    { label: "Aksi", className: "w-[24%] text-right" },
+    // Aksi 22% menampung tiga tombol teks sebaris (Ubah, Cek koneksi,
+    // Hapus, sekitar 260px termasuk bantalan sel; audit tabel
+    // 2026-12-03 membuktikan 22% muat). Tipe dan Suhu tampil mulai xl;
+    // di bawah itu ruangnya untuk bar ONU online dan Aksi, nilainya
+    // tetap ada di kartu di bawah lg dan di Detail OLT.
+    { label: "Aksi", className: "w-[22%] text-right" },
   ];
   const connected = (olts.data ?? []).filter((o) => o.status === "online").length;
 
@@ -403,10 +406,13 @@ export function OltManagement() {
               <StatusBadge status={o.status} withLabel />
             </div>
             <p className="mt-1.5 font-mono-num text-xs break-all text-muted">{o.host} · {vendorLabel(o.vendor)} {o.model}</p>
+            {/* Pemisah "·" di dalam segmen nowrap berikutnya: bungkus
+                baris tidak pernah meninggalkan titik menggantung di
+                ujung baris (tangkapan mobile 1840). */}
             <p className="mt-1 font-mono-num text-xs text-muted">
               {o.status !== "online"
-                ? <><span className="whitespace-nowrap">—/{o.onu_count}</span> · <span className="whitespace-nowrap">status belum diketahui</span> · <span className="whitespace-nowrap">{fmtDateTime(o.last_sync_at)}</span></>
-                : <><span className="whitespace-nowrap">{o.onu_online}/{o.onu_count} online</span>{o.onu_los > 0 ? <> · <span className="whitespace-nowrap">{o.onu_los} LOS</span></> : null}{o.temperature_c !== null ? <> · <span className="whitespace-nowrap">{Number(o.temperature_c).toFixed(0)}°C</span></> : null} · <span className="whitespace-nowrap">{fmtDateTime(o.last_sync_at)}</span></>}
+                ? <><span className="whitespace-nowrap">—/{o.onu_count}</span><span className="whitespace-nowrap"> · status belum diketahui</span><span className="whitespace-nowrap"> · {fmtDateTime(o.last_sync_at)}</span></>
+                : <><span className="whitespace-nowrap">{o.onu_online}/{o.onu_count} online</span>{o.onu_los > 0 ? <span className="whitespace-nowrap"> · {o.onu_los} LOS</span> : null}{o.temperature_c !== null ? <span className="whitespace-nowrap"> · {Number(o.temperature_c).toFixed(0)}°C</span> : null}<span className="whitespace-nowrap"> · {fmtDateTime(o.last_sync_at)}</span></>}
             </p>
             {o.last_error && <p className="mt-1 text-xs break-words text-muted">{o.last_error}</p>}
             <div className={cardActions} onClick={(e) => e.stopPropagation()}>

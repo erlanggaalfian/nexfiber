@@ -320,7 +320,7 @@ export function UserManagement() {
           value={role}
           onChange={(e) => setRole(e.target.value)}
           aria-label="Filter peran"
-          className={filterInput}
+          className={`${filterInput} w-full sm:w-auto`}
         >
           <option value="">Semua peran</option>
           {me.role === "superadmin" && <option value="superadmin">{ROLE_LABEL.superadmin}</option>}
@@ -338,8 +338,11 @@ export function UserManagement() {
           ? <Button size="sm" onClick={() => { setQ(""); setRole(""); }}>Hapus filter</Button>
           : addButton}
         columns={[
-          { label: "Nama pengguna", className: "w-[10%] 2xl:w-[9%]" }, { label: "Nama", className: "w-[11%] 2xl:w-[10%]" },
-          { label: "Peran", className: "w-[12%] 2xl:w-[10%]" }, { label: "Admin induk", className: "hidden w-[10%] xl:table-cell 2xl:w-[8%]" },
+          /* Nama pengguna 12/11%: kepala "NAMA PENGGUNA" satu baris
+             (10% lama membungkusnya dua baris, tangkapan 1840);
+             ruangnya dari Nama dan Peran. */
+          { label: "Nama pengguna", className: "w-[12%] whitespace-nowrap 2xl:w-[11%]" }, { label: "Nama", className: "w-[10%] 2xl:w-[10%]" },
+          { label: "Peran", className: "w-[11%] 2xl:w-[9%]" }, { label: "Admin induk", className: "hidden w-[10%] xl:table-cell 2xl:w-[8%]" },
           { label: "OLT", className: "w-[5%] text-right" }, { label: "Aktif", className: "w-[10%] text-center 2xl:w-[9%]" },
           // Dua kolom tanggal dilebarkan dari kolom nama: pada lebar lama
           // "08.35" dan "24/10/26" nyaris menyatu dan terbaca satu rentang.
@@ -350,7 +353,7 @@ export function UserManagement() {
           // 28% supaya empat aksi muat sebaris seperti tabel lain;
           // ruangnya diambil dari kolom nama, peran, dan tanggal.
           { label: "Login terakhir", className: "w-[12%] text-right 2xl:w-[11%]" }, { label: "Dibuat", className: "hidden w-[10%] text-right 2xl:table-cell" },
-          { label: "Aksi", className: "w-[19%] text-right 2xl:w-[28%]" },
+          { label: "Aksi", className: "w-[19%] text-right 2xl:w-[27%]" },
         ]}
         card={(u) => (
           <MobileCard key={u.id}>
@@ -377,12 +380,12 @@ export function UserManagement() {
                 <Button size="sm" variant="secondary" className="w-full" aria-label={`Atur ulang kata sandi ${u.username}`} onClick={() => setReset(u)}>Atur ulang</Button>
               )}
               {u.id !== me.id && (u.is_active ? (
-                <Button size="sm" variant="secondary" className={`w-full ${oltBlock(u) ? "opacity-50" : ""}`} title={oltBlock(u)} aria-label={oltBlock(u) ? `Nonaktifkan ${u.username} (${oltBlock(u)})` : `Nonaktifkan ${u.username}`} onClick={() => setOff(u)}>Nonaktifkan</Button>
+                <Button size="sm" variant="secondary" className="w-full" blocked={!!oltBlock(u)} title={oltBlock(u)} aria-label={oltBlock(u) ? `Nonaktifkan ${u.username} (${oltBlock(u)})` : `Nonaktifkan ${u.username}`} onClick={() => setOff(u)}>Nonaktifkan</Button>
               ) : (
                 <Button size="sm" variant="secondary" className="w-full" aria-label={`Aktifkan ${u.username}`} disabled={setActive.isPending} onClick={() => setActive.mutate({ u, is_active: true })}>Aktifkan</Button>
               ))}
               {u.id !== me.id && (
-                <Button size="sm" variant="danger" className={`w-full ${oltBlock(u) ? "opacity-50" : ""}`} title={oltBlock(u)} aria-label={oltBlock(u) ? `Hapus ${u.username} (${oltBlock(u)})` : `Hapus ${u.username}`} onClick={() => setDel(u)}>Hapus</Button>
+                <Button size="sm" variant="danger" className="w-full" blocked={!!oltBlock(u)} title={oltBlock(u)} aria-label={oltBlock(u) ? `Hapus ${u.username} (${oltBlock(u)})` : `Hapus ${u.username}`} onClick={() => setDel(u)}>Hapus</Button>
               )}
             </div>
           </MobileCard>
@@ -417,7 +420,7 @@ export function UserManagement() {
                 )}
                 {u.id !== me.id && (
                   u.is_active ? (
-                    <Button size="sm" variant="quiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Nonaktifkan ${u.username} (${oltBlock(u)})` : `Nonaktifkan ${u.username}`} onClick={() => setOff(u)}>Nonaktifkan</Button>
+                    <Button size="sm" variant="quiet" blocked={!!oltBlock(u)} title={oltBlock(u)} aria-label={oltBlock(u) ? `Nonaktifkan ${u.username} (${oltBlock(u)})` : `Nonaktifkan ${u.username}`} onClick={() => setOff(u)}>Nonaktifkan</Button>
                   ) : (
                     <Button
                       size="sm"
@@ -431,7 +434,7 @@ export function UserManagement() {
                   )
                 )}
                 {u.id !== me.id && (
-                  <Button size="sm" variant="dangerQuiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Hapus ${u.username} (${oltBlock(u)})` : `Hapus ${u.username}`} onClick={() => setDel(u)}>Hapus</Button>
+                  <Button size="sm" variant="dangerQuiet" blocked={!!oltBlock(u)} title={oltBlock(u)} aria-label={oltBlock(u) ? `Hapus ${u.username} (${oltBlock(u)})` : `Hapus ${u.username}`} onClick={() => setDel(u)}>Hapus</Button>
                 )}
               </div>
             </td>

@@ -164,7 +164,7 @@ export function OnuTypes() {
                  placeholder="Cari tipe ONU…" aria-label="Cari tipe ONU" className={`${filterInput} w-full pl-9`} />
         </span>
         <select value={pon} onChange={(e) => setPon(e.target.value)} aria-label="Filter tipe PON"
-                className={filterInput}>
+                className={`${filterInput} w-full sm:w-auto`}>
           <option value="">Semua tipe PON</option>
           {PON_TYPES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
         </select>
@@ -179,13 +179,15 @@ export function OnuTypes() {
           ? <Button size="sm" onClick={() => { setQ(""); setPon(""); }}>Hapus filter</Button>
           : addButton ?? undefined}
         columns={[
-          { label: "Tipe PON", className: "w-[9%]" }, { label: "Tipe ONU", className: "w-[16%]" },
+          { label: "Tipe PON", className: "w-[9%]" }, { label: "Tipe ONU", className: "w-[14%]" },
           { label: "ONU", className: "w-[7%] text-right" }, { label: "Ethernet", className: "w-[9%] text-right" },
           { label: "WiFi", className: "w-[7%] text-right" }, { label: "VoIP", className: "w-[7%] text-right" },
-          { label: "CATV", className: "hidden w-[8%] text-center xl:table-cell" }, { label: "Kemampuan", className: "w-[10%]" },
+          /* Kemampuan 13% + nowrap: "Bridging + Routing" satu baris,
+             baris tidak lagi setinggi dua baris teks di semua baris. */
+          { label: "CATV", className: "hidden w-[8%] text-center xl:table-cell" }, { label: "Kemampuan", className: "w-[13%] whitespace-nowrap" },
           { label: "Status", className: "w-[10%] text-center" },
-          /* Aksi 17%: Ubah + Hapus sebaris seperti tabel settings lain. */
-          { label: "Aksi", className: "w-[17%] text-right" },
+          /* Aksi 16%: Ubah + Hapus sebaris seperti tabel settings lain. */
+          { label: "Aksi", className: "w-[16%] text-right" },
         ]}
         card={(t: OnuType) => (
           <MobileCard key={t.id}>
@@ -206,7 +208,7 @@ export function OnuTypes() {
                 {/* Hapus yang terhalang tetap bisa diklik: dialognya menjelaskan
                     sebabnya (tooltip pada tombol disabled tidak pernah tampil,
                     apalagi di sentuh). Redup = isyarat visual saja. */}
-                <Button size="sm" variant="danger" className={`w-full ${t.onu_count > 0 ? "opacity-50" : ""}`}
+                <Button size="sm" variant="danger" className="w-full" blocked={t.onu_count > 0}
                         title={t.onu_count > 0 ? `Dipakai ${t.onu_count} ONU, tidak bisa dihapus` : undefined}
                         aria-label={t.onu_count > 0 ? `Hapus ${t.name} (dipakai ${t.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${t.name}`}
                         onClick={() => setDel(t)}>Hapus</Button>
@@ -227,7 +229,7 @@ export function OnuTypes() {
             <td className="hidden text-center xl:table-cell">
               {t.catv ? <span className="font-medium text-ink">Ya</span> : <span className="text-muted">Tidak</span>}
             </td>
-            <td>{label(CAPABILITIES, t.capability)}</td>
+            <td className="whitespace-nowrap">{label(CAPABILITIES, t.capability)}</td>
             <td className="text-center">
               <TonePill tone={t.is_active ? "up" : "idle"}>{t.is_active ? "Aktif" : "Nonaktif"}</TonePill>
             </td>
@@ -235,7 +237,7 @@ export function OnuTypes() {
               {canWrite ? (
                 <div className={rowActions}>
                   <Button size="sm" variant="quiet" aria-label={`Ubah ${t.name}`} onClick={() => setDrawer({ edit: t })}>Ubah</Button>
-                  <Button size="sm" variant="dangerQuiet" className={t.onu_count > 0 ? "opacity-50" : ""}
+                  <Button size="sm" variant="dangerQuiet" blocked={t.onu_count > 0}
                           title={t.onu_count > 0 ? `Dipakai ${t.onu_count} ONU, tidak bisa dihapus` : undefined}
                           aria-label={t.onu_count > 0 ? `Hapus ${t.name} (dipakai ${t.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${t.name}`}
                           onClick={() => setDel(t)}>Hapus</Button>

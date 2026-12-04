@@ -100,7 +100,7 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
             {isManager && (
               <div className={cardActions}>
                 <Button size="sm" variant="secondary" className="w-full" onClick={() => onEdit(p)}>Ubah</Button>
-                <Button size="sm" variant="danger" className={`w-full ${p.onu_count > 0 ? "opacity-50" : ""}`}
+                <Button size="sm" variant="danger" className="w-full" blocked={p.onu_count > 0}
                         title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
                         aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${p.onu_count} ONU, tidak bisa dihapus)` : undefined}
                         onClick={() => onDelete(p)}>Hapus</Button>
@@ -125,7 +125,7 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
               {isManager ? (
                 <div className={rowActions}>
                   <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Ubah</Button>
-                  <Button size="sm" variant="dangerQuiet" className={p.onu_count > 0 ? "opacity-50" : ""}
+                  <Button size="sm" variant="dangerQuiet" blocked={p.onu_count > 0}
                           title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
                           aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${p.onu_count} ONU, tidak bisa dihapus)` : undefined}
                           onClick={() => onDelete(p)}>Hapus</Button>

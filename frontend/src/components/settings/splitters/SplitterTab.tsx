@@ -108,7 +108,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
             {isManager && (
               <div className={cardActions}>
                 <Button size="sm" variant="secondary" className="w-full" onClick={() => onEdit(s)}>Ubah</Button>
-                <Button size="sm" variant="danger" className={`w-full ${s.onu_count > 0 ? "opacity-50" : ""}`}
+                <Button size="sm" variant="danger" className="w-full" blocked={s.onu_count > 0}
                         title={s.onu_count > 0 ? `Dipakai ${s.onu_count} ONU, tidak bisa dihapus` : undefined}
                         aria-label={s.onu_count > 0 ? `Hapus ${s.name} (dipakai ${s.onu_count} ONU, tidak bisa dihapus)` : undefined}
                         onClick={() => onDelete(s)}>Hapus</Button>
@@ -138,7 +138,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
               {isManager ? (
                 <div className={rowActions}>
                   <Button size="sm" variant="quiet" onClick={() => onEdit(s)}>Ubah</Button>
-                  <Button size="sm" variant="dangerQuiet" className={s.onu_count > 0 ? "opacity-50" : ""}
+                  <Button size="sm" variant="dangerQuiet" blocked={s.onu_count > 0}
                           title={s.onu_count > 0 ? `Dipakai ${s.onu_count} ONU, tidak bisa dihapus` : undefined}
                           aria-label={s.onu_count > 0 ? `Hapus ${s.name} (dipakai ${s.onu_count} ONU, tidak bisa dihapus)` : undefined}
                           onClick={() => onDelete(s)}>Hapus</Button>

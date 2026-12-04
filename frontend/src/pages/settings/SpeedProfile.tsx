@@ -257,7 +257,7 @@ export function SpeedProfile() {
 
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <select value={oltId} onChange={(e) => { setOltId(e.target.value); setNote(""); setNoteError(false); }}
-                aria-label="Pilih OLT" className={filterInput}>
+                aria-label="Pilih OLT" className={`${filterInput} w-full sm:w-auto`}>
           <option value={ALL}>Semua OLT</option>
           {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select>
@@ -267,7 +267,7 @@ export function SpeedProfile() {
                  placeholder="Cari profil…" aria-label="Cari profil" className={`${filterInput} w-full pl-9`} />
         </span>
         {canWrite && (
-          <Button onClick={() => sync.mutate()} disabled={!oltId || sync.isPending}
+          <Button onClick={() => sync.mutate()} disabled={!oltId || sync.isPending} className="w-full sm:w-auto"
                   title={!oltId ? "Pilih satu OLT dulu untuk membaca profil dari perangkat." : undefined}>
             {sync.isPending ? "Membaca…" : "Baca dari OLT"}
           </Button>
@@ -314,13 +314,13 @@ export function SpeedProfile() {
                 <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ${p.name}`} onClick={() => setDrawer({ edit: p })}>Ubah</Button>
                 {/* Profil Semua OLT: klik membuka Ubah supaya OLT-nya bisa dipilih
                     (tombol disabled + tooltip tidak menjelaskan apa pun di sentuh). */}
-                <Button size="sm" variant="secondary" disabled={push.isPending} className={`w-full ${!p.olt_id ? "opacity-50" : ""}`}
+                <Button size="sm" variant="secondary" disabled={push.isPending} className="w-full" blocked={!p.olt_id}
                         title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Klik untuk mengubah profil dan memilih OLT-nya." : undefined}
                         aria-label={!p.olt_id ? `Simpan ${p.name} ke OLT (profil Semua OLT, klik untuk memilih OLT)` : `Simpan ${p.name} ke OLT`}
                         onClick={() => { if (!p.olt_id) { setDrawer({ edit: p }); return; } setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
                 {/* Tiga aksi dalam grid dua kolom: Hapus melebar penuh di
                     baris kedua supaya tidak jadi tombol yatim setengah lebar. */}
-                <Button size="sm" variant="danger" className={`col-span-2 w-full ${p.onu_count > 0 ? "opacity-50" : ""}`}
+                <Button size="sm" variant="danger" className="col-span-2 w-full" blocked={p.onu_count > 0}
                         title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
                         aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${p.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${p.name}`}
                         onClick={() => setDel(p)}>Hapus</Button>
@@ -342,11 +342,11 @@ export function SpeedProfile() {
               {canWrite ? (
                 <div className={rowActions}>
                   <Button size="sm" variant="quiet" aria-label={`Ubah ${p.name}`} onClick={() => setDrawer({ edit: p })}>Ubah</Button>
-                  <Button size="sm" variant="quiet" disabled={push.isPending} className={!p.olt_id ? "opacity-50" : ""}
+                  <Button size="sm" variant="quiet" disabled={push.isPending} blocked={!p.olt_id}
                           title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Klik untuk mengubah profil dan memilih OLT-nya." : undefined}
                           aria-label={!p.olt_id ? `Simpan ${p.name} ke OLT (profil Semua OLT, klik untuk memilih OLT)` : `Simpan ${p.name} ke OLT`}
                           onClick={() => { if (!p.olt_id) { setDrawer({ edit: p }); return; } setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
-                  <Button size="sm" variant="dangerQuiet" className={p.onu_count > 0 ? "opacity-50" : ""}
+                  <Button size="sm" variant="dangerQuiet" blocked={p.onu_count > 0}
                           title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
                           aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${p.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${p.name}`}
                           onClick={() => setDel(p)}>Hapus</Button>
