@@ -213,6 +213,15 @@ async def test_deactivate_admin_race_never_leaves_active_child_or_olt():
                 assert len(owned) == 1
     finally:
         async with SessionLocal() as db:
+            # log_activity selama tes merujuk user/OLT seed lewat FK:
+            # bersihkan log dulu supaya delete user tidak menabrak FK.
+            from app.models.activity_log import ActivityLog
+
+            await db.execute(delete(ActivityLog).where(
+                ActivityLog.user_id.in_([root_id, admin_id])))
+            await db.execute(delete(ActivityLog).where(
+                ActivityLog.olt_id.in_(
+                    select(Olt.id).where(Olt.owner_id == admin_id))))
             await db.execute(delete(Olt).where(Olt.owner_id == admin_id))
             await db.execute(delete(User).where(User.admin_id == admin_id))
             await db.execute(delete(User).where(User.id.in_([root_id, admin_id])))

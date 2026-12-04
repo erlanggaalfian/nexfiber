@@ -15,6 +15,7 @@ from app.core.db import SessionLocal, engine
 from app.core.exceptions import NotFoundError, ValidationAppError
 from app.drivers.errors import CommandValidationError
 from app.drivers.zte_onu_actions import validate_netmask
+from app.models.activity_log import ActivityLog
 from app.models.network_masters import IpPool
 from app.models.olt import Olt, PonPort
 from app.models.onu import Onu
@@ -179,6 +180,8 @@ async def test_zombie_master_delete_scoped_to_owner():
             assert await db.get(IpPool, pool_id) is None
     finally:
         async with SessionLocal() as db:
+            await db.execute(delete(ActivityLog).where(
+                ActivityLog.user_id.in_([owner_id, other_id])))
             await db.execute(delete(IpPool).where(IpPool.id == pool_id))
             await db.execute(delete(Olt).where(Olt.id == olt_id))
             await db.execute(delete(User).where(
@@ -224,6 +227,8 @@ async def test_vlan_list_explicit_olt_validated_and_zombie_hidden():
             assert await db.get(Vlan, vlan_id) is None
     finally:
         async with SessionLocal() as db:
+            await db.execute(delete(ActivityLog).where(
+                ActivityLog.user_id.in_([owner_id, other_id])))
             await db.execute(delete(Vlan).where(Vlan.id == vlan_id))
             await db.execute(delete(Olt).where(Olt.id == olt_id))
             await db.execute(delete(User).where(
@@ -268,6 +273,8 @@ async def test_pon_max_onus_null_clears_and_zone_null_clears():
             assert onu.zone_id is None
     finally:
         async with SessionLocal() as db:
+            await db.execute(delete(ActivityLog).where(
+                ActivityLog.user_id == owner_id))
             await db.execute(delete(Onu).where(Onu.id == onu_id))
             await db.execute(delete(PonPort).where(PonPort.id == pon_id))
             await db.execute(delete(Zone).where(Zone.id == zone_id))
