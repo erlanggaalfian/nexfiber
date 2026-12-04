@@ -386,7 +386,8 @@ async def onu_detail(db: AsyncSession, onu_id: int, user: User) -> dict:
     acs_error = None
     try:
         client = await _client(db)
-        device_id, raw = await _verified_device(client, onu)
+        device_id, raw = await _verified_device(
+            client, onu, await _onu_mgmt_ip(db, onu))
         if device_id and raw:
             # GET murni baca: id hasil resolusi dipakai lokal untuk
             # ringkasan ini saja. Penyimpanan cache id adalah tugas
@@ -891,9 +892,10 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     registered = False
     try:
         client = await _client(db)
+        mgmt_ip = await _onu_mgmt_ip(db, onu)
         for _ in range(18):
             device_id = await client.find_device_id(
-                onu.serial_number, onu.ip_address)
+                onu.serial_number, mgmt_ip)
             if device_id:
                 if len(device_id) <= 100:
                     onu.genieacs_device_id = device_id
@@ -908,8 +910,23 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
                           else "; ONU akan inform ke ACS.")}
 
 
+async def _onu_mgmt_ip(db: AsyncSession, onu: Onu) -> str | None:
+    """IP manajemen ONU untuk pencocokan device ACS.
+
+    Objek ONU dari jalur baca bisa membawa ip_address belum termuat
+    (identity map dari query serial), jadi nilai kosong dibaca ulang
+    eksplisit dari DB, bukan dipercaya sebagai tidak ada IP.
+    """
+    if onu.ip_address:
+        return str(onu.ip_address)
+    value = await db.scalar(
+        select(Onu.ip_address).where(Onu.id == onu.id))
+    return str(value) if value else None
+
+
 async def _verified_device(
-        client: acs.GenieAcsClient, onu: Onu) -> tuple[str | None, dict | None]:
+        client: acs.GenieAcsClient, onu: Onu,
+        mgmt_ip: str | None = None) -> tuple[str | None, dict | None]:
     """(device_id, raw) yang serialnya terbukti milik ONU ini.
 
     Id tersimpan hanya dipercaya bila serial device cocok dengan
@@ -921,15 +938,15 @@ async def _verified_device(
     if device_id:
         raw = await client.get_device(device_id)
         if raw is not None and (client.serial_matches(onu.serial_number, raw)
-                                or client.ip_matches(onu.ip_address, raw)):
+                                or client.ip_matches(mgmt_ip, raw)):
             return device_id, raw
         device_id = None
-    device_id = await client.find_device_id(onu.serial_number, onu.ip_address)
+    device_id = await client.find_device_id(onu.serial_number, mgmt_ip)
     if not device_id:
         return None, None
     raw = await client.get_device(device_id)
     if raw is not None and not client.serial_matches(onu.serial_number, raw) \
-            and not client.ip_matches(onu.ip_address, raw):
+            and not client.ip_matches(mgmt_ip, raw):
         return None, None
     return device_id, raw
 
@@ -940,7 +957,8 @@ async def _resolve_device_raw(
     saat verifikasi serial: pemanggil yang butuh pohonnya (derive)
     tidak membayar get_device kedua untuk data yang sama."""
     client = await _client(db)
-    device_id, raw = await _verified_device(client, onu)
+    device_id, raw = await _verified_device(
+        client, onu, await _onu_mgmt_ip(db, onu))
     if not device_id:
         raise CommandRejectedError(
             f"ONU {onu.serial_number} belum terdaftar di GenieACS; "
