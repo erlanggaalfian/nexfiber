@@ -22,8 +22,9 @@ from app.drivers.types import (
 
 
 class OltDriver(ABC):
-    """Vendor-agnostic contract (PRD 4.3). MVP ships a ZTE implementation only; CDATA/TR-069
-    are Phase 2 and must not be added here.
+    """Vendor-agnostic contract (PRD 4.3). MVP ships a ZTE implementation only; CDATA
+    remains Phase 2. TR-069 profile push joined the contract 2026-12-04
+    (ZTE implementation proven in SmartOLT production).
     """
 
     vendor: str

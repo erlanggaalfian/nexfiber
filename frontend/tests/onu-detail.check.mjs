@@ -221,18 +221,23 @@ check("bucket sinyal tidak dihitung ulang: pakai rxBucket/RX_BUCKETS bersama", (
   assert.ok(!/-2[578]\s*\)?\s*\?/.test(page.replace(/\[-25, -27\]/g, "")), "ambang bucket ditulis ulang");
 });
 
-check("penanda TR-069 tidak jadi tombol aktif (prasyarat ACS internal belum ada)", () => {
+check("tombol TR-069 aktif khusus manajer menuju panel TR-069 (ACS nyata sejak 2026-12-04)", () => {
   const i = page.search(/TR-069\s*<\/Button>/);
   assert.notEqual(i, -1, "tombol TR-069 hilang");
-  const btn = page.slice(i - 260, i);
-  assert.ok(btn.includes("disabled"), "tombol TR-069 tanpa disabled");
-  assert.ok(!btn.includes("onClick"), "tombol TR-069 punya onClick");
-  assert.ok(!page.includes("tr069_profile"));
+  const btn = page.slice(i - 400, i);
+  assert.ok(btn.includes("disabled={!isManager}"), "tombol TR-069 tidak khusus manajer");
+  assert.ok(btn.includes("onClick"), "tombol TR-069 tanpa onClick");
+  assert.ok(btn.includes("tr069"), "tombol TR-069 tidak menuju panel tr069");
+  // Firmware tetap mati: backend belum mendukungnya.
+  const f = page.search(/Firmware\s*<\/Button>/);
+  assert.notEqual(f, -1, "tombol Firmware hilang");
+  assert.ok(page.slice(f - 200, f).includes("disabled"), "tombol Firmware tanpa disabled");
 });
 
-check("password PPPoE tampil (dari backend, manager saja) dan TR-069 bertanda Segera", () => {
+check("password PPPoE tampil (dari backend, manager saja) dan Profil TR-069 nyata tanpa Segera", () => {
   assert.ok(page.includes("d.pppoe_password"));
-  assert.ok(page.includes("· Segera"));
+  assert.ok(page.includes("config_method"), "keadaan TR-069 tidak dibaca dari config_method");
+  assert.ok(!page.includes("Tidak aktif <span"), "label Segera lama masih ada");
 });
 
 check("aksi merusak tetap minta ketik serial + manager-only", () => {
@@ -395,7 +400,9 @@ check("baris spesifikasi koneksi memakai label hasil rename (tabel pemilik)", ()
   }
   // Tanpa data: TR-069 `Inactive`, Mgmt IP mode kosong = "None" (keputusan user: bukan
   // "belum terbaca", bukan fakta karangan), dan mode "—" redup.
-  assert.ok(page.includes('label="Profil TR-069" value={<>Tidak aktif'), "Profil TR-069 Tidak aktif");
+  assert.ok(page.includes('label="Profil TR-069"'), "baris Profil TR-069 hilang");
+  assert.ok(page.includes('d.config_method === "tr069" ? "Aktif" : "Tidak aktif"'),
+    "Profil TR-069 tidak mengikuti config_method nyata");
   assert.ok(page.includes("mgmtMode === null ? NONE"),
             "Mgmt IP kosong = None (konstanta NONE bersama, miring sama seperti blok identitas)");
   assert.ok(page.includes("wanMode === null ? DASH"), "Setup WAN kosong = — redup");

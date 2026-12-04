@@ -82,10 +82,15 @@ export function OnuServiceCard(
                   : <IpStatic ip={ipLive} />)}
               </>
             } onEdit={isManager ? () => onAction({ kind: "mgmt-ip" }) : undefined} />
-            {/* Nexfiber belum punya profil ACS/TR-069 internal (DECISIONS.md), jadi nilainya
-                selalu `Inactive` apa adanya dengan titik netral — bukan badge "via Mgmt IP"
-                milik aplikasi lain. */}
-            <DRow label="Profil TR-069" value={<>Tidak aktif <span className="text-faint">· Segera</span></>} dot="idle" />
+            {/* Keadaan TR-069 nyata dari config_method ONU (GenieACS aktif
+                sejak 2026-12-04): aktif hanya bila profil ACS terpasang.
+                Pensil melompat ke panel TR-069 di halaman ini. */}
+            <DRow
+              label="Profil TR-069"
+              value={d.config_method === "tr069" ? "Aktif" : "Tidak aktif"}
+              dot={d.config_method === "tr069" ? "up" : "idle"}
+              onEdit={isManager ? () => document.getElementById("tr069")?.scrollIntoView({ behavior: "smooth" }) : undefined}
+            />
             <DRow label="Autentikasi" value={d.auth_type === "loid" ? `LOID · ${dash(d.loid)}` : d.auth_type === "sn" ? "Nomor seri" : d.auth_type === "password" ? "Kata sandi" : d.auth_type.toUpperCase()} />
             <DRow label="VLAN terpasang" value={
               vlanList === null ? (

@@ -10,7 +10,8 @@ export type SettingsItem = NavItem & { roles: Role[]; soon?: boolean };
 const ALL: Role[] = ["superadmin", "admin", "user"];
 const MANAGERS: Role[] = ["superadmin", "admin"];
 
-/** DESIGN 11: fixed order, hidden per role (PRD 3.7). Phase 2 items stay visible but disabled. */
+/** DESIGN 11: fixed order, hidden per role (PRD 3.7). VPN Tunnels dan TR-069
+ *  sudah halaman nyata sejak 2026-12-04 (sebelumnya item Phase 2 nonaktif). */
 export const SETTINGS: SettingsItem[] = [
   { label: "OLT Management", to: "/settings/olts", icon: HardDrives, roles: MANAGERS },
   { label: "User Management", to: "/settings/users", icon: Users, roles: MANAGERS },

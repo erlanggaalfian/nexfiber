@@ -384,15 +384,18 @@ export function OnuDiagnosticsPanel(
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:gap-2 sm:border-l sm:border-line sm:pl-2.5">
-            {/* Firmware dan TR-069 ada di acuan, tapi backend Nexfiber belum
-                mendukung keduanya: dirender MATI dengan alasan yang jelas,
-                bukan tombol yang menembak endpoint karangan. */}
+            {/* Firmware belum didukung backend: dirender MATI dengan alasan
+                jelas. TR-069 sudah nyata (GenieACS, 2026-12-04): tombolnya
+                melompat ke panel TR-069 di halaman ini, khusus manajer
+                karena panelnya hanya dirender untuk manajer. */}
             <Button className="min-h-11 max-sm:w-full lg:min-h-0" size="sm" variant="secondary" disabled
                     title="Belum didukung backend Nexfiber">
               Firmware
             </Button>
-            <Button className="min-h-11 max-sm:w-full lg:min-h-0" size="sm" variant="secondary" disabled
-                    title="Butuh profil ACS/TR-069 internal yang belum ada di Nexfiber">
+            <Button className="min-h-11 max-sm:w-full lg:min-h-0" size="sm" variant="secondary"
+                    disabled={!isManager}
+                    title={isManager ? "Buka panel TR-069" : "Panel TR-069 khusus manajer"}
+                    onClick={() => document.getElementById("tr069")?.scrollIntoView({ behavior: "smooth" })}>
               TR-069
             </Button>
           </div>
