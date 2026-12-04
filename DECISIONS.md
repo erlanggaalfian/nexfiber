@@ -431,3 +431,18 @@ security/lan_dhcp/lan_port/voice/general/port_forward, refresh
 menerima daftar paths. Bukti live ONU 652 (HWTC23097EB1): 16 kartu
 terbaca data nyata (CPU, RAM, uptime, 4 port LAN, 3 WLAN, 12 hosts),
 uji ubah Security telnet_port job 126388 sukses.
+
+## Panel TR-069 sunting langsung di kartu (keputusan pemilik, 2026-12-04)
+
+Tidak ada popup/drawer ubah di panel TR-069. Setiap kartu akordeon
+menampilkan field yang bisa disunting langsung di tempatnya; begitu
+ada perubahan, baris "Ada perubahan belum diterapkan" dengan tombol
+Batal dan Terapkan muncul di kaki kartu. Terapkan mengirim hanya
+field yang berubah sebagai job set-params, Batal mengembalikan nilai
+perangkat. Kata sandi yang terbaca dari perangkat (PPPoE dan WiFi,
+Huawei mengekspos keduanya) boleh ditampilkan di panel dengan tombol
+mata; kata sandi CLI/web/SIP tidak terbaca dari perangkat sehingga
+field-nya kosong berarti tidak diubah. Bukti live 2026-12-04: SSID
+Nisa Comel disunting di kartu Wireless LAN 1 ONU HWTC15FEC6B1,
+Terapkan/Batal muncul, Batal memulihkan nilai, job set-params wmm
+126492 sukses.
