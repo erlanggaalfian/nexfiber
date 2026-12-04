@@ -488,6 +488,19 @@ async def _identity_conflict(db: AsyncSession, kind: str, onu: Onu, body: dict,
     return None
 
 
+def _assert_built_identity(onu, built_identity) -> None:
+    """Posisi ONU masih sama dengan yang dipakai membangun perintah?
+
+    Perintah CLI menunjuk gpon-onu_1/<slot>/<port>:<idx> dari identitas
+    saat pembangunan. Job move/replace yang selesai sesudahnya
+    memindahkan ONU dan posisi lama bisa ditempati ONU lain: kirim
+    perintah lama berarti menulis ke perangkat yang salah.
+    """
+    if (onu.pon_port_id, onu.onu_index, onu.serial_number) != built_identity:
+        raise ConflictError(
+            "ONU berpindah posisi atau berganti nomor seri; muat ulang lalu coba lagi")
+
+
 async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                      user: User) -> dict:
     """Satu pintu POST /api/onus/{id}/actions/{kind}."""
@@ -763,6 +776,12 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                 raise ValidationError(
                     f"ONU ID {onu.onu_index} sudah terpakai di PON tujuan {board}/{port}")
 
+    # Identitas posisi yang dipakai membangun perintah: perintah CLI
+    # menunjuk gpon-onu_1/<slot>/<port>:<idx> dari nilai ini. Sesudah
+    # kunci baris dan sebelum kirim, identitas wajib sama; job
+    # move/replace yang selesai di antaranya memindahkan ONU dan
+    # posisi lama bisa sudah ditempati ONU pelanggan lain.
+    built_identity = (onu.pon_port_id, onu.onu_index, onu.serial_number)
     try:
         commands = _build_commands(kind, onu, pon, body, vlan_numbers,
                                    previous_vlan_count=previous_vlan_count,
@@ -797,6 +816,11 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     if locked is None:
         raise ConflictError("ONU sudah berubah atau terhapus; muat ulang lalu coba lagi")
     onu = locked
+    try:
+        _assert_built_identity(onu, built_identity)
+    except ConflictError:
+        await db.rollback()
+        raise
     if target_pon_id is not None:
         await db.scalar(select(PonPort.id).where(
             PonPort.id == target_pon_id).with_for_update())
@@ -827,6 +851,19 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         if not acquired:
             raise ConflictError(
                 "OLT sedang dipakai sesi tulis lain; coba lagi sesaat lagi")
+        # Commit log niat melepas kunci baris selama menunggu kunci
+        # tulis ini: baca ulang identitas di dalam kunci tulis, tepat
+        # sebelum kirim. Job tulis worker memegang kunci yang sama
+        # selama menulis perangkat, jadi posisi tidak bisa berubah
+        # di antara cek ini dan pengiriman.
+        fresh = await db.scalar(select(Onu).where(
+            Onu.id == onu.id, Onu.deleted_at.is_(None))
+            .execution_options(populate_existing=True))
+        if fresh is None:
+            raise ConflictError(
+                "ONU berpindah posisi atau berganti nomor seri; muat ulang lalu coba lagi")
+        _assert_built_identity(fresh, built_identity)
+        onu = fresh
         try:
             result = await driver.run_onu_commands(commands)
         except Exception as exc:

@@ -82,7 +82,6 @@ DIAGNOSTIC_JOBS = frozenset({
 # status kesehatan (K3).
 CONNECTION_ERRORS = (TimeoutError, ConnectionError, OSError, SessionRefusedError)
 STATUS_OWNER_JOBS = frozenset({"sync_onu_status", "sync_olt_metrics", "test_connection"})
-NO_STATUS_MARK_JOBS = DIAGNOSTIC_JOBS | {"sample_onu_traffic", "sync_onu_optical"}
 
 # Heartbeat job berjalan: refresh locked_at tiap 60 detik, jauh di bawah
 # STALE_AFTER 5 menit, supaya stale-release tidak me-requeue job yang masih
@@ -157,6 +156,10 @@ ACS_JOBS = frozenset({
     "tr069_reboot", "tr069_factory_reset", "tr069_refresh",
     "tr069_set_params", "tr069_delete_device",
 })
+# Kegagalan job ACS adalah bukti GenieACS/NBI tidak terjangkau, bukan
+# bukti OLT tidak terjangkau: AcsError timeout tidak boleh menulis
+# olt.status unreachable pada OLT yang CLI/SNMP-nya sehat.
+NO_STATUS_MARK_JOBS = DIAGNOSTIC_JOBS | {"sample_onu_traffic", "sync_onu_optical"} | ACS_JOBS
 # OLT sedang dipakai sesi CLI lain: bukan error, cuma antre. Coba lagi sebentar lagi.
 CLI_BUSY_RETRY = timedelta(seconds=5)
 

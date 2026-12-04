@@ -308,15 +308,12 @@ async def onu_detail(db: AsyncSession, onu_id: int, user: User) -> dict:
     acs_error = None
     try:
         client = await _client(db)
-        device_id = onu.genieacs_device_id or await client.find_device_id(
-            onu.serial_number)
-        if device_id:
-            raw = await client.get_device(device_id)
-            if raw:
-                device = acs.device_summary(raw)
-                if onu.genieacs_device_id != device_id:
-                    onu.genieacs_device_id = device_id
-                    await db.commit()
+        device_id, raw = await _verified_device(client, onu)
+        if device_id and raw:
+            device = acs.device_summary(raw)
+            if onu.genieacs_device_id != device_id:
+                onu.genieacs_device_id = device_id
+                await db.commit()
     except (acs.AcsError, ForbiddenError) as exc:
         acs_error = exc.message if hasattr(exc, "message") else str(exc)
     return {
@@ -437,15 +434,33 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
             "message": f"Profil TR-069 {profile.name} terpasang; ONU akan inform ke ACS."}
 
 
-async def _resolve_device(db: AsyncSession, onu: Onu) -> tuple[acs.GenieAcsClient, str]:
-    client = await _client(db)
+async def _verified_device(
+        client: acs.GenieAcsClient, onu: Onu) -> tuple[str | None, dict | None]:
+    """(device_id, raw) yang serialnya terbukti milik ONU ini.
+
+    Id tersimpan hanya dipercaya bila serial device cocok dengan
+    serial ONU kini: sesudah replace, device lama masih ada di ACS
+    dan tidak boleh menerima aksi untuk ONU baru. Tidak cocok atau
+    device hilang berarti cari ulang per serial.
+    """
     device_id = onu.genieacs_device_id
     if device_id:
         raw = await client.get_device(device_id)
-        if raw is None:
-            device_id = None
+        if raw is not None and client.serial_matches(onu.serial_number, raw):
+            return device_id, raw
+        device_id = None
+    device_id = await client.find_device_id(onu.serial_number)
     if not device_id:
-        device_id = await client.find_device_id(onu.serial_number)
+        return None, None
+    raw = await client.get_device(device_id)
+    if raw is not None and not client.serial_matches(onu.serial_number, raw):
+        return None, None
+    return device_id, raw
+
+
+async def _resolve_device(db: AsyncSession, onu: Onu) -> tuple[acs.GenieAcsClient, str]:
+    client = await _client(db)
+    device_id, _raw = await _verified_device(client, onu)
     if not device_id:
         raise CommandRejectedError(
             f"ONU {onu.serial_number} belum terdaftar di GenieACS; "

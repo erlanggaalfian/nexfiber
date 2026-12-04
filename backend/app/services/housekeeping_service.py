@@ -45,6 +45,7 @@ from app.models.activity_log import ActivityLog
 from app.models.job import Job
 from app.models.olt import OltConfigBackup
 from app.repositories import activity_log_repo
+from app.services.job_service import scrub_payload_secrets
 
 # Lihat docstring modul untuk asal tiap angka.
 ACTIVITY_LOG_RETENTION_DAYS = 365
@@ -171,6 +172,36 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
                     result.pop(k, None)
                 result["sensitive_scrubbed"] = True
                 job.result = result
+                changed += 1
+        if changed:
+            await db.commit()
+            total += changed
+        if len(rows) < BATCH or changed == 0:
+            break
+    # Payload tr069_set_params memuat password PPPoE/WiFi mentah: sesudah
+    # job terminal melewati ambang yang sama, password dikosongkan
+    # permanen dari DB (worker tidak lagi membutuhkannya). Penanda
+    # sensitive_scrubbed di payload menghentikan pemrosesan ulang.
+    while True:
+        rows = list((await db.execute(
+            select(Job).where(
+                Job.job_type == "tr069_set_params",
+                Job.status.in_(("success", "failed", "cancelled")),
+                Job.finished_at.is_not(None), Job.finished_at < cutoff,
+                Job.payload.is_not(None),
+                ~Job.payload.has_key("sensitive_scrubbed"),
+            ).order_by(Job.id).limit(BATCH)
+        )).scalars())
+        changed = 0
+        for job in rows:
+            payload = scrub_payload_secrets(job.payload)
+            if payload is not None and payload != job.payload:
+                payload["sensitive_scrubbed"] = True
+                job.payload = payload
+                changed += 1
+            elif payload is not None:
+                payload["sensitive_scrubbed"] = True
+                job.payload = payload
                 changed += 1
         if changed:
             await db.commit()

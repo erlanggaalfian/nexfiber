@@ -1708,6 +1708,7 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # serial yang tidak ada di perangkat.
     old_type = onu.onu_type
     old_mac, old_sw, old_hw = onu.mac_address, onu.software_version, onu.hardware_version
+    old_genieacs = onu.genieacs_device_id
     onu.onu_type = job.payload.get("onu_type") or onu.onu_type
     try:
         # authorize_onu memakai onu.serial_number untuk perintah perangkat, jadi
@@ -1716,6 +1717,10 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         onu.mac_address = None  # perangkat baru: MAC/versi lama tidak berlaku lagi
         onu.software_version = None
         onu.hardware_version = None
+        # Device ACS lama milik ONU fisik lama: id-nya tidak boleh
+        # menempel ke serial baru (aksi TR-069 bisa mengenai perangkat
+        # lama). Resolusi berikutnya mencari ulang per serial baru.
+        onu.genieacs_device_id = None
         onu.config_state = "configuring"
         authorize_result = await authorize_onu(db, job, driver)
     except Exception:
@@ -1732,6 +1737,7 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         # terpasang (authorize gagal), jadi datanya tetap berlaku dan
         # tidak boleh hilang permanen hanya karena replace gagal.
         onu.mac_address, onu.software_version, onu.hardware_version = old_mac, old_sw, old_hw
+        onu.genieacs_device_id = old_genieacs
         onu.onu_type = old_type
         onu.config_state = "failed"
         # Entry perangkat bisa setengah terbuat ber-serial baru:

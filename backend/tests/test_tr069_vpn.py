@@ -76,6 +76,14 @@ async def test_find_device_id_konversi_hex_huawei():
         seen.append(str(request.url))
         if "48575443AB12" in str(request.url) and "SerialNumber" in str(request.url):
             return httpx.Response(200, json=[{"_id": "00259E-HG8145V5-48575443AB12"}])
+        if "00259E" in str(request.url):
+            # get_device untuk verifikasi serial penuh hasil query.
+            return httpx.Response(200, json=[{
+                "_id": "00259E-HG8145V5-48575443AB12",
+                "InternetGatewayDevice": {
+                    "DeviceInfo": {"SerialNumber": {"_value": "48575443AB12"}},
+                },
+            }])
         return httpx.Response(200, json=[])
 
     found = await _client(handler).find_device_id("HWTCAB12")
@@ -86,13 +94,45 @@ async def test_find_device_id_konversi_hex_huawei():
 @pytest.mark.asyncio
 async def test_find_device_id_suffix_fallback():
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/devices/" and "projection=_id" in str(request.url) \
-                and "query" not in str(request.url):
+        url = str(request.url)
+        if request.url.path == "/devices/" and "projection=_id" in url \
+                and "query" not in url:
             return httpx.Response(200, json=[{"_id": "000AC2-HG6045F3-FHTTC19C67EA"}])
+        if "query" in url and "000AC2" in url:
+            # get_device kandidat suffix: serial penuh harus cocok
+            # sebelum kandidat diterima (putaran 23).
+            return httpx.Response(200, json=[{
+                "_id": "000AC2-HG6045F3-FHTTC19C67EA",
+                "InternetGatewayDevice": {
+                    "DeviceInfo": {"SerialNumber": {"_value": "FHTTC19C67EA"}},
+                },
+            }])
         return httpx.Response(200, json=[])
 
     found = await _client(handler).find_device_id("FHTTC19C67EA")
     assert found == "000AC2-HG6045F3-FHTTC19C67EA"
+
+
+@pytest.mark.asyncio
+async def test_find_device_id_suffix_serial_beda_ditolak():
+    """Kandidat suffix yang serial penuhnya beda tidak boleh diterima:
+    ekor serial sama bisa milik device pelanggan lain."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if request.url.path == "/devices/" and "projection=_id" in url \
+                and "query" not in url:
+            return httpx.Response(200, json=[{"_id": "000AC2-HG6045F3-XXXXXC19C67EA"}])
+        if "query" in url:
+            return httpx.Response(200, json=[{
+                "_id": "000AC2-HG6045F3-XXXXXC19C67EA",
+                "InternetGatewayDevice": {
+                    "DeviceInfo": {"SerialNumber": {"_value": "XXXXXC19C67EA"}},
+                },
+            }])
+        return httpx.Response(200, json=[])
+
+    found = await _client(handler).find_device_id("FHTTC19C67EA")
+    assert found is None
 
 
 @pytest.mark.asyncio

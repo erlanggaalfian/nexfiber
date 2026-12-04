@@ -333,20 +333,27 @@ def build_wifi_port(slot: int, port: int, onu_id: int, *, wifi_port: int, enable
         raise CommandValidationError(
             "Pengaturan DHCP WiFi belum terbukti di perangkat; "
             "hanya pilihan none yang bisa diterapkan")
-    if auth_mode != "open":
-        if not password:
-            raise CommandValidationError("Password wajib untuk auth wpa2/auto")
-        validate_wpa_key(password)
+    if auth_mode == "open":
+        # Firmware tidak bisa menghapus baris ssid auth wpa lama (bukti
+        # di docstring build_wifi_clear): menerima open berarti DB/UI
+        # mengklaim terbuka padahal perangkat tetap meminta kunci lama.
+        # Ditolak jujur seperti DHCP WiFi, bukan dibuang diam-diam (D23).
+        raise CommandValidationError(
+            "Auth WiFi terbuka belum terbukti di perangkat: firmware "
+            "tidak bisa menghapus auth WPA lama, jadi pilihan terbuka "
+            "tidak bisa diterapkan")
+    if not password:
+        raise CommandValidationError("Password wajib untuk auth wpa2/auto")
+    validate_wpa_key(password)
     uni = wifi_uni(wifi_port)
     iface = onu_iface(slot, port, onu_id)
     cmds = [f"pon-onu-mng {iface}",
             f"interface wifi {uni} state {'unlock' if enabled else 'lock'}"]
     if ssid:
         cmds.append(f"ssid ctrl {uni} name {validate_ssid(ssid)}")
-    if auth_mode != "open":
-        cmds.append(
-            f"ssid auth wpa {uni} {WIFI_AUTH_CLI[auth_mode]} encrypt aes key {password}"
-        )
+    cmds.append(
+        f"ssid auth wpa {uni} {WIFI_AUTH_CLI[auth_mode]} encrypt aes key {password}"
+    )
     cli_mode = ETH_MODE_CLI[mode]
     if cli_mode == "tag":
         cmds.append(f"vlan port {uni} mode tag vlan {validate_vlan(vlan_id)}")

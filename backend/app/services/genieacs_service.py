@@ -113,6 +113,35 @@ class GenieAcsClient:
             return data[0]
         return None
 
+    def serial_matches(self, serial: str, raw: dict | None) -> bool:
+        """Device ACS ini benar milik nomor seri ONU tersebut?
+
+        Serial device dibaca dari DeviceInfo.SerialNumber; _id GenieACS
+        (OUI-ProductClass-Serial) jadi cadangan bila parameter belum
+        terisi. Bentuk hex Huawei (alt_serial) ikut dicocokkan dua arah.
+        Tanpa kecocokan serial penuh, id device tidak boleh dipercaya:
+        sesudah replace ONU, device lama masih terdaftar di ACS dan
+        aksi reboot/set-params tidak boleh mengenainya.
+        """
+        if not raw:
+            return False
+        want = {_clean_serial(serial)}
+        alt = alt_serial(serial)
+        if alt:
+            want.add(_clean_serial(alt))
+        want.discard("")
+        if not want:
+            return False
+        for root in ("InternetGatewayDevice", "Device"):
+            got = tree_get(raw, f"{root}.DeviceInfo.SerialNumber")
+            if got:
+                got_clean = _clean_serial(str(got))
+                if got_clean in want or _clean_serial(alt_serial(str(got))) in want:
+                    return True
+                return False
+        device_id = str(raw.get("_id") or "").upper()
+        return any(w and w in device_id for w in want)
+
     async def find_device_id(self, serial: str) -> str | None:
         serial = _clean_serial(serial)
         if not serial:
@@ -126,7 +155,8 @@ class GenieAcsClient:
                 data = await self._request("GET", f"/devices/{quote(s, safe='')}")
             except AcsError:
                 data = None
-            if isinstance(data, dict) and data.get("_id"):
+            if isinstance(data, dict) and data.get("_id") \
+                    and self.serial_matches(serial, data):
                 return data["_id"]
             for root in ("InternetGatewayDevice", "Device"):
                 q = quote(json.dumps({f"{root}.DeviceInfo.SerialNumber._value": s}))
@@ -136,8 +166,18 @@ class GenieAcsClient:
                 except AcsError:
                     arr = None
                 if isinstance(arr, list) and arr and arr[0].get("_id"):
-                    return arr[0]["_id"]
-        # Cadangan terakhir: cocokkan 8 karakter ekor nomor seri pada _id.
+                    # Hasil query projection hanya membawa _id: verifikasi
+                    # serial penuh device-nya sebelum dipercaya, sama
+                    # seperti jalur suffix. Query SerialNumber seharusnya
+                    # eksak, tetapi jawaban ACS tidak boleh dipercaya
+                    # buta untuk aksi tulis ke perangkat.
+                    raw = await self.get_device(arr[0]["_id"])
+                    if self.serial_matches(serial, raw):
+                        return arr[0]["_id"]
+        # Cadangan terakhir: kandidat dari 8 karakter ekor nomor seri
+        # pada _id, tetapi kandidat hanya diterima sesudah serial penuh
+        # device terbukti cocok. Kecocokan substring saja bisa mengenai
+        # device pelanggan lain yang ekor serialnya sama.
         suffix = serial[-8:].upper()
         try:
             all_devs = await self._request("GET", "/devices/?projection=_id")
@@ -145,8 +185,11 @@ class GenieAcsClient:
             return None
         if isinstance(all_devs, list):
             for dev in all_devs:
-                if suffix in str(dev.get("_id", "")).upper():
-                    return dev["_id"]
+                candidate = str(dev.get("_id", ""))
+                if suffix in candidate.upper():
+                    raw = await self.get_device(candidate)
+                    if self.serial_matches(serial, raw):
+                        return candidate
         return None
 
     async def _task(self, device_id: str, task: dict, timeout: float = 15.0):

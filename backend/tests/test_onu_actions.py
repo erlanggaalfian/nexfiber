@@ -89,11 +89,14 @@ def test_wifi_dhcp_belum_terbukti_ditolak():
                            auth_mode="open", password=None, dhcp="onu")
 
 
-def test_wifi_open_tanpa_password():
-    cmds = za.build_wifi_port(SLOT, PORT, IDX, wifi_port=1, enabled=True, mode="lan",
-                              vlan_id=15, allowed_vlans=None, ssid="Terbuka",
-                              auth_mode="open", password=None, dhcp="none")
-    assert not [c for c in cmds if "key" in c]
+def test_wifi_open_ditolak():
+    # Firmware tidak bisa menghapus ssid auth wpa lama (build_wifi_clear):
+    # open diterima berarti DB mengklaim terbuka padahal perangkat tetap
+    # meminta kunci lama. Ditolak jujur seperti DHCP WiFi (D23).
+    with pytest.raises(ValueError):
+        za.build_wifi_port(SLOT, PORT, IDX, wifi_port=1, enabled=True, mode="lan",
+                           vlan_id=15, allowed_vlans=None, ssid="Terbuka",
+                           auth_mode="open", password=None, dhcp="none")
 
 
 @pytest.mark.parametrize("pwd", ["pendek", "a" * 64, "ada spasi disini"])

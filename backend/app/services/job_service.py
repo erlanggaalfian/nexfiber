@@ -54,6 +54,39 @@ PAYLOAD_SINGLE_ACTIVE = {
 # melihat status job dan field lain, tapi bukan isi sensitifnya.
 _SENSITIVE_JOB_TYPES = {"refresh_onu_detail", "read_onu_running_config"}
 
+_SECRET_KEY_PARTS = ("password", "keypassphrase", "psk", "secret")
+
+
+def scrub_payload_secrets(payload: dict | None) -> dict | None:
+    """Salinan payload tanpa nilai rahasia (password PPPoE/WiFi TR-069).
+
+    Payload tr069_set_params membawa fields.password dan items generik
+    berpath password; tanpa sensor ini pengguna non-manager membaca
+    kredensial pelanggan dari JobOut. Nilai diganti None, struktur
+    dipertahankan supaya UI tetap tahu field apa yang dikirim.
+    Dipakai redact_job (baca) dan housekeeping (scrub permanen).
+    """
+    if not payload:
+        return payload
+    out = dict(payload)
+    fields = out.get("fields")
+    if isinstance(fields, dict):
+        out["fields"] = {
+            k: (None if any(part in k.lower() for part in _SECRET_KEY_PARTS) else v)
+            for k, v in fields.items()
+        }
+    items = out.get("items")
+    if isinstance(items, list):
+        scrubbed = []
+        for item in items:
+            if isinstance(item, dict):
+                path = str(item.get("path") or "").lower()
+                if any(part in path for part in _SECRET_KEY_PARTS):
+                    item = {**item, "value": None}
+            scrubbed.append(item)
+        out["items"] = scrubbed
+    return out
+
 
 def redact_job(job: Job, viewer: User | None) -> JobOut:
     """JobOut dengan hasil sensitif disensor untuk non-manager.
@@ -65,12 +98,17 @@ def redact_job(job: Job, viewer: User | None) -> JobOut:
     out = JobOut.model_validate(job)
     if viewer is not None and viewer.role in MANAGERS:
         return out
+    updates: dict = {}
     if job.job_type in _SENSITIVE_JOB_TYPES and out.result:
         result = dict(out.result)
         result.pop("running_config", None)
         if job.job_type == "read_onu_running_config":
             result["output"] = None
-        out = out.model_copy(update={"result": result})
+        updates["result"] = result
+    if job.job_type == "tr069_set_params" and out.payload:
+        updates["payload"] = scrub_payload_secrets(out.payload)
+    if updates:
+        out = out.model_copy(update=updates)
     return out
 
 
