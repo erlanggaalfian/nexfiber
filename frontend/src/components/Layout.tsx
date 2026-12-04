@@ -11,7 +11,7 @@ import { describeJobError, formatJobError } from "../lib/jobError";
 import { HEADER, TABS, pageTitle, settingsFor } from "../lib/nav";
 import { CaretRight, ClockCounterClockwise, Key } from "@phosphor-icons/react";
 import { THEMES, useTheme, type Theme } from "../lib/theme";
-import { ROLE_LABEL, fmtTime, ponLabel, statusDot, statusLabel } from "./data";
+import { fmtTime, ponLabel, roleLabel, statusDot, statusLabel } from "./data";
 import { ToastProvider, useToast } from "./ui/Toast";
 import { Button } from "./ui/button";
 const overlay = "z-50 rounded-md border border-subtle bg-surface p-1 shadow-overlay";
@@ -167,7 +167,7 @@ function AvatarMenu() {
         <DropdownMenu.Content align="end" sideOffset={4} className={`${overlay} w-60`}>
           <div className="px-2 py-1.5">
             <p className="truncate text-sm text-primary">{me.full_name}</p>
-            <p className="text-xs text-secondary">{ROLE_LABEL[me.role]}</p>
+            <p className="text-xs text-secondary">{roleLabel(me.role)}</p>
           </div>
           <DropdownMenu.Separator className="my-1 h-px bg-line" />
           <DropdownMenu.Item asChild className={menuItem}>

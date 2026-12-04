@@ -12,7 +12,7 @@
 import { CaretDown } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link } from "react-router";
-import { fmt1, fmt2, fmtDateTime, fmtTime, onuStatusKey, rxBucket, RX_BUCKETS, SignalSegments, statusLabel, validRxDbm } from "../../data";
+import { coordText, fmt1, fmt2, fmtDateTime, fmtTime, onuStatusKey, rxBucket, RX_BUCKETS, SignalSegments, statusLabel, validRxDbm } from "../../data";
 import { IconTile } from "../../ui/KpiCard";
 import { InfoTag, StatusBadge } from "../../ui/StatusBadge";
 import { TitleIcon } from "../icons";
@@ -269,7 +269,7 @@ export function OnuIdentityCard(
             <DRow label="Lokasi" value={d.latitude !== null && d.longitude !== null
               ? <a className="inline-flex min-h-11 items-center text-fiber hover:underline lg:min-h-0" target="_blank" rel="noreferrer"
                    href={`https://www.openstreetmap.org/?mlat=${d.latitude}&mlon=${d.longitude}#map=17/${d.latitude}/${d.longitude}`}>
-                  {Number(d.latitude).toFixed(5)}, {Number(d.longitude).toFixed(5)}
+                  {coordText(d.latitude, d.longitude)}
                 </a>
               : DASH} onEdit={() => onAction({ kind: "location" })} />
           </div>

@@ -17,7 +17,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { ErrorState, PageTitle, RX_BUCKETS, StaleBanner, dropWhen, fmt1, fmtAgo, fmtTimeDay, nf, ponLabel, validRxDbm, vendorLabel } from "../components/data";
+import { ErrorState, PageTitle, RX_BUCKETS, StaleBanner, dropWhen, fmt1, fmtAgo, fmtPct, fmtTemp, fmtTimeDay, nf, ponLabel, validRxDbm, vendorLabel } from "../components/data";
 import { Button, buttonClass } from "../components/ui/button";
 import { Card } from "../components/ui/Card";
 import { IconTile, KpiCard, SectionHead } from "../components/ui/KpiCard";
@@ -478,9 +478,9 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
                 </span>
                 <span className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-muted">
                   <span className="whitespace-nowrap"><span className="font-mono-num font-semibold text-ink">{o.onu_online}/{o.onu_count}</span> online</span>
-                  <span className="whitespace-nowrap">CPU <span className="font-mono-num font-semibold text-ink">{o.cpu_pct == null ? "—" : `${o.cpu_pct.toFixed(0)}%`}</span></span>
-                  <span className="whitespace-nowrap">RAM <span className="font-mono-num font-semibold text-ink">{o.ram_pct == null ? "—" : `${o.ram_pct.toFixed(0)}%`}</span></span>
-                  <span className="whitespace-nowrap">Suhu <span className="font-mono-num font-semibold text-ink">{o.temperature_c == null ? "—" : `${o.temperature_c.toFixed(0)}°C`}</span></span>
+                  <span className="whitespace-nowrap">CPU <span className="font-mono-num font-semibold text-ink">{fmtPct(o.cpu_pct)}</span></span>
+                  <span className="whitespace-nowrap">RAM <span className="font-mono-num font-semibold text-ink">{fmtPct(o.ram_pct)}</span></span>
+                  <span className="whitespace-nowrap">Suhu <span className="font-mono-num font-semibold text-ink">{fmtTemp(o.temperature_c)}</span></span>
                   <span className="whitespace-nowrap">Sinkron <span className="font-mono-num font-semibold text-ink">{fmtTimeDay(o.last_sync_at)}</span></span>
                 </span>
               </Link>
@@ -517,7 +517,7 @@ function NetworkSummary({ d }: { d: Dash }) {
     { label: "ONU belum diketahui statusnya", value: nf.format(unknown) },
     {
       label: "Suhu tertinggi",
-      value: hottest ? `${hottest.temperature_c?.toFixed(0)}°C (${hottest.name})` : "—",
+      value: hottest && hottest.temperature_c != null ? `${fmtTemp(hottest.temperature_c)} (${hottest.name})` : "—",
     },
   ];
   return (

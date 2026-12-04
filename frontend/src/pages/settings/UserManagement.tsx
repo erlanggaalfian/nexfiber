@@ -6,7 +6,7 @@ import { useForm } from "react-hook-form";
 import { Navigate } from "react-router";
 import * as z from "zod";
 import { masterName } from "../../lib/formSchemas";
-import { PageTitle, ROLE_LABEL, fmtDateTime } from "../../components/data";
+import { PageTitle, ROLE_LABEL, fmtDateTime, roleLabel } from "../../components/data";
 import { Field, FieldGroup, FilterStateNote, MobileCard, TableCard, cardActions, filterInput, input } from "../../components/crud";
 import { ConfirmShell, DrawerShell, ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
@@ -363,8 +363,8 @@ export function UserManagement() {
               <span className="min-w-0 break-words font-medium leading-snug" title={u.full_name}>{u.full_name}</span>
               <span className="shrink-0"><TonePill tone={u.is_active ? "up" : "idle"}>{u.is_active ? "Aktif" : "Nonaktif"}</TonePill></span>
             </div>
-            <p className="mt-1.5 break-words font-mono-num text-xs leading-snug text-muted" title={`${u.username} · ${ROLE_LABEL[u.role]}${u.admin_username ? ` · ${u.admin_username}` : ""}`}>
-              {u.username} · {ROLE_LABEL[u.role]}
+            <p className="mt-1.5 break-words font-mono-num text-xs leading-snug text-muted" title={`${u.username} · ${roleLabel(u.role)}${u.admin_username ? ` · ${u.admin_username}` : ""}`}>
+              {u.username} · {roleLabel(u.role)}
               {u.admin_username ? ` · ${u.admin_username}` : ""}
             </p>
             <p className="mt-1 font-mono-num text-xs text-muted">
@@ -397,7 +397,7 @@ export function UserManagement() {
             <td className="font-mono-num break-all">{u.username}</td>
             <td className="font-semibold break-words">{u.full_name}</td>
             <td>
-              <TonePill tone={u.role === "superadmin" ? "warn" : "idle"} dot={false}>{ROLE_LABEL[u.role]}</TonePill>
+              <TonePill tone={u.role === "superadmin" ? "warn" : "idle"} dot={false}>{roleLabel(u.role)}</TonePill>
             </td>
             <td className="hidden font-mono-num break-all xl:table-cell">{u.admin_username ?? "—"}</td>
             <td className="font-mono-num text-right">{u.role === "user" ? "—" : u.olt_count}</td>

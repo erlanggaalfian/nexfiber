@@ -3,7 +3,7 @@ import { lazy, StrictMode, Suspense, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router";
 import { Compass, LockKey } from "@phosphor-icons/react";
-import { EmptyPageCard, NotFoundPage, PageTitle, ROLE_LABEL, Skeleton } from "./components/data";
+import { EmptyPageCard, NotFoundPage, PageTitle, Skeleton, roleLabel } from "./components/data";
 import { Layout } from "./components/Layout";
 import { ChangePasswordPage, RequireAuth, useAuth } from "./lib/auth";
 // Side effect: lib/theme menerapkan tema tersimpan/sistem saat dimuat, sebelum
@@ -101,7 +101,7 @@ function RequireSettingsRole({ roles, children }: { roles: Role[]; children: Rea
         <PageEmpty
           icon={<LockKey size={24} />}
           title="Peran tidak mencukupi"
-          body={`Halaman ini hanya untuk ${roles.map((r) => ROLE_LABEL[r] ?? r).join(", ")}. Peran kamu: ${ROLE_LABEL[me.role] ?? me.role}.`}
+          body={`Halaman ini hanya untuk ${roles.map((r) => roleLabel(r)).join(", ")}. Peran kamu: ${roleLabel(me.role)}.`}
         />
       </>
     );

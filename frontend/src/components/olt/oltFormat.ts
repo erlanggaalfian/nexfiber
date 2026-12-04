@@ -1,12 +1,5 @@
-/** Format angka metrik OLT yang dipakai lebih dari satu tab Detail OLT. */
-
-export function fmtUptime(seconds: number | null) {
-  if (seconds === null) return "—";
-  const d = Math.floor(seconds / 86400);
-  const h = Math.floor((seconds % 86400) / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  // Satuan Indonesia: h=hari, j=jam, m=menit — jangan pakai "h" untuk jam supaya tidak rancu.
-  return d > 0 ? `${d} hari ${h} jam` : h > 0 ? `${h} jam ${m} mnt` : `${m} menit`;
-}
-
-export const pct = (v: number | null) => (v === null ? "—" : `${Number(v).toFixed(0)}%`);
+/** Format angka metrik OLT: definisinya kini satu sumber di
+ *  components/data (fmtUptime, fmtPct) supaya tab OLT, Dashboard,
+ *  dan panel TR-069 tidak menampilkan angka yang sama berbeda.
+ *  Berkas ini hanya meneruskan nama lama untuk pemanggil tab OLT. */
+export { fmtPct as pct, fmtUptime } from "../data";

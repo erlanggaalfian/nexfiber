@@ -16,7 +16,7 @@ import { ArrowClockwise, Broadcast, Globe, LinkBreak, Thermometer } from "@phosp
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useParams, useSearchParams } from "react-router";
 import {
-  BackLink, ErrorPage, NotFoundPage, PageTitle, Skeleton, StaleBanner, StatusBadge, fmt1, fmtDateTime, nf, vendorLabel,
+  BackLink, ErrorPage, NotFoundPage, PageTitle, Skeleton, StaleBanner, StatusBadge, fmt1, fmtDateTime, fmtTemp, nf, vendorLabel,
 } from "../components/data";
 import { OltSyncProgress } from "../components/OltSyncProgress";
 import { Button } from "../components/ui/button";
@@ -200,7 +200,7 @@ export function OltDetail() {
         />
         <KpiCard
           label="Suhu"
-          value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`}
+          value={fmtTemp(d.temperature_c)}
           context={d.last_sync_at ? (unreachable ? `terakhir ${lastSync}` : `sinkron metrik ${lastSync}`) : "belum pernah tersinkron"}
           icon={<Thermometer size={16} aria-hidden />}
           tint="idle"

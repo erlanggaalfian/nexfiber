@@ -21,7 +21,7 @@ import { syncElapsedMs, syncFinishedAt } from "../lib/oltSyncStages";
 import { formatJobError } from "../lib/jobError";
 import { useAuth } from "../lib/auth";
 import { Button } from "./ui/button";
-import { Bar, fmtDateTime, nf } from "./data";
+import { Bar, fmtDateTime, fmtPct, nf } from "./data";
 
 /** "mm:ss" (di bawah satu jam) atau "h:mm:ss". */
 function formatElapsed(ms: number) {
@@ -112,7 +112,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
         )}
         {!waiting && !staleSuccess && (
           <>
-            <span className="w-[4ch] shrink-0 text-right font-mono tabular-nums">{Math.round(pct)}%</span>
+            <span className="w-[4ch] shrink-0 text-right font-mono tabular-nums">{fmtPct(pct)}</span>
             <span
               className="min-w-[5ch] shrink-0 text-right font-mono tabular-nums text-muted"
               title={elapsedTitle}

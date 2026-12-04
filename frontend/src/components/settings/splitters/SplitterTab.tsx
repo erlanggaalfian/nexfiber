@@ -5,7 +5,7 @@
 import { MagnifyingGlass, ShareNetwork } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { MobileCard, TableCard, UsageBar, cardActions, filterInput, rowActions } from "../../crud";
-import { fmt1 } from "../../data";
+import { coordText, fmt1 } from "../../data";
 import { PageFooter, Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
 import type { Splitter, Zone } from "../../../lib/api";
@@ -98,10 +98,10 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
             {(s.parent_name || (s.latitude != null && s.longitude != null)) && (
               <p className="truncate font-mono-num text-xs text-muted"
                  title={[s.parent_name ? `Induk ${s.parent_name}` : null,
-                   s.latitude != null && s.longitude != null ? `${Number(s.latitude).toFixed(5)}, ${Number(s.longitude).toFixed(5)}` : null,
+                   coordText(s.latitude, s.longitude),
                  ].filter(Boolean).join(" · ")}>
                 {[s.parent_name ? `Induk ${s.parent_name}` : null,
-                  s.latitude != null && s.longitude != null ? `${Number(s.latitude).toFixed(5)}, ${Number(s.longitude).toFixed(5)}` : null,
+                  coordText(s.latitude, s.longitude),
                 ].filter(Boolean).join(" · ")}
               </p>
             )}
@@ -128,7 +128,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
             <td>{s.type.toUpperCase()}</td>
             <td className="hidden break-words xl:table-cell">{s.parent_name ?? "—"}</td>
             <td className="hidden font-mono-num text-right lg:table-cell">
-              {s.latitude != null && s.longitude != null ? `${Number(s.latitude).toFixed(5)}, ${Number(s.longitude).toFixed(5)}` : "—"}
+              {coordText(s.latitude, s.longitude) ?? "—"}
             </td>
             <td>
               <UsageBar used={s.onu_count} capacity={s.capacity} />

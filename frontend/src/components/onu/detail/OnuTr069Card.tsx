@@ -12,7 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import { Confirm, JobTrace, input } from "../../crud";
 import { Help, ModalShell, PasswordInput, Radios, Row as ModalRow, Select } from "../modals/ModalShell";
-import { fmtAgo, formatBytes } from "../../data";
+import { fmtAgo, fmtUptime, formatBytes } from "../../data";
 import { Button } from "../../ui/button";
 import { TonePill } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
@@ -20,26 +20,19 @@ import {
   api, type OnuDetail, type OnuTr069, type Tr069Profile,
 } from "../../../lib/api";
 import { useJob } from "../../../lib/jobs";
-import { Section } from "./shared";
+import { Section, dash } from "./shared";
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-1">
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-1.5">
       <span className="w-40 shrink-0 text-sm text-muted">{label}</span>
       <span className="min-w-0 text-sm">{children}</span>
     </div>
   );
 }
 
-const dash = (v: unknown) => (v == null || v === "" ? "—" : String(v));
 const yesNo = (v: boolean | null | undefined) => (v == null ? "—" : v ? "Ya" : "Tidak");
 /* Ukuran byte memakai formatBytes bersama di components/data. */
-const fmtUptime = (v: unknown) => {
-  const n = typeof v === "number" ? v : Number(v);
-  if (!Number.isFinite(n) || n <= 0) return "—";
-  const d = Math.floor(n / 86400), h = Math.floor((n % 86400) / 3600), m = Math.floor((n % 3600) / 60);
-  return [d ? `${d} hari` : "", h ? `${h} jam` : "", `${m} mnt`].filter(Boolean).join(" ");
-};
 const fmtSpeed = (v: unknown) => {
   const s = dash(v);
   const m = s.match(/^(?:Auto_)?(\d+)$/);
@@ -83,13 +76,13 @@ function AccordionCard({ icon, title, summary, defaultOpen, onRefresh, refreshBu
     <div className="overflow-hidden rounded-xl border border-line bg-surface">
       <div className="flex items-center gap-2 pr-2">
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
-                className="flex min-w-0 flex-1 items-center gap-3 px-3.5 py-3 text-left">
+                className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3.5 text-left sm:px-5">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand">
             {icon}
           </span>
           <span className="min-w-0">
-            <span className="block truncate text-sm font-semibold text-ink">{title}</span>
-            {summary && <span className="block truncate text-xs text-muted">{summary}</span>}
+            <span className="block truncate text-sm font-semibold text-ink" title={title}>{title}</span>
+            {summary && <span className="block truncate text-xs text-muted" title={summary}>{summary}</span>}
           </span>
           <CaretDown size={16} aria-hidden
                      className={`ml-auto shrink-0 text-muted transition-transform duration-300 ${open ? "rotate-180" : ""}`} />
@@ -104,7 +97,7 @@ function AccordionCard({ icon, title, summary, defaultOpen, onRefresh, refreshBu
       <div className="grid transition-[grid-template-rows] duration-300 ease-out"
            style={{ gridTemplateRows: open ? "1fr" : "0fr" }}>
         <div className="min-h-0 overflow-hidden">
-          <div className="border-t border-subtle px-3.5 py-2.5">{children}</div>
+          <div className="border-t border-subtle px-4 py-3.5 sm:px-5">{children}</div>
         </div>
       </div>
     </div>

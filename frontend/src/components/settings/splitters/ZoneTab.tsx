@@ -8,6 +8,7 @@ import { MobileCard, TableCard, cardActions, filterInput, rowActions } from "../
 import { PageFooter, Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
 import type { Zone } from "../../../lib/api";
+import { coordText } from "../../data";
 import { FilterBar } from "./FilterBar";
 import type { TableQuery } from "./types";
 
@@ -62,7 +63,7 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
             </p>
             {zn.latitude != null && zn.longitude != null && (
               <p className="mt-0.5 truncate font-mono-num text-xs text-muted">
-                {`${Number(zn.latitude).toFixed(5)}, ${Number(zn.longitude).toFixed(5)}`}
+                {coordText(zn.latitude, zn.longitude)}
               </p>
             )}
             {isManager && (
@@ -83,7 +84,7 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
             <td className="font-mono-num text-right">{zn.splitter_count}</td>
             <td className="font-mono-num text-right">{zn.onu_count}</td>
             <td className="hidden font-mono-num text-right lg:table-cell">
-              {zn.latitude != null && zn.longitude != null ? `${Number(zn.latitude).toFixed(5)}, ${Number(zn.longitude).toFixed(5)}` : "—"}
+              {coordText(zn.latitude, zn.longitude) ?? "—"}
             </td>
             <td className="text-right">
               {isManager ? (

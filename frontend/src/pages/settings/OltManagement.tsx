@@ -6,7 +6,7 @@ import { useForm } from "react-hook-form";
 import { Link, Navigate, useNavigate } from "react-router";
 import * as z from "zod";
 import { masterName } from "../../lib/formSchemas";
-import { Bar, PageTitle, StatusBadge, fmtDateTime, vendorLabel } from "../../components/data";
+import { Bar, PageTitle, StatusBadge, fmtDateTime, fmtTemp, vendorLabel } from "../../components/data";
 import { CheckField, Drawer, Field, MobileCard, TableCard, cardActions, filterInput, input, rowActions } from "../../components/crud";
 import { ConfirmShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { OltSyncProgressRow } from "../../components/OltSyncProgress";
@@ -412,7 +412,7 @@ export function OltManagement() {
             <p className="mt-1 font-mono-num text-xs text-muted">
               {o.status !== "online"
                 ? <><span className="whitespace-nowrap">—/{o.onu_count}</span><span className="whitespace-nowrap"> · status belum diketahui</span><span className="whitespace-nowrap"> · {fmtDateTime(o.last_sync_at)}</span></>
-                : <><span className="whitespace-nowrap">{o.onu_online}/{o.onu_count} online</span>{o.onu_los > 0 ? <span className="whitespace-nowrap"> · {o.onu_los} LOS</span> : null}{o.temperature_c !== null ? <span className="whitespace-nowrap"> · {Number(o.temperature_c).toFixed(0)}°C</span> : null}<span className="whitespace-nowrap"> · {fmtDateTime(o.last_sync_at)}</span></>}
+                : <><span className="whitespace-nowrap">{o.onu_online}/{o.onu_count} online</span>{o.onu_los > 0 ? <span className="whitespace-nowrap"> · {o.onu_los} LOS</span> : null}{o.temperature_c !== null ? <span className="whitespace-nowrap"> · {fmtTemp(o.temperature_c)}</span> : null}<span className="whitespace-nowrap"> · {fmtDateTime(o.last_sync_at)}</span></>}
             </p>
             {o.last_error && <p className="mt-1 text-xs break-words text-muted">{o.last_error}</p>}
             <div className={cardActions} onClick={(e) => e.stopPropagation()}>
@@ -453,7 +453,7 @@ export function OltManagement() {
                 </span>
               )}
             </td>
-            <td className="hidden font-mono-num text-right xl:table-cell">{o.temperature_c === null ? "—" : `${Number(o.temperature_c).toFixed(0)}°C`}</td>
+            <td className="hidden font-mono-num text-right xl:table-cell">{fmtTemp(o.temperature_c)}</td>
             <td className="font-mono-num whitespace-nowrap text-right">{fmtDateTime(o.last_sync_at)}</td>
             <td className="text-right">
               {/* Tanpa tautan "Detail OLT" terpisah: nama OLT dan klik

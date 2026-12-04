@@ -11,7 +11,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { Popover } from "radix-ui";
-import { APP_TIME_ZONE, fmtDateTime, jakartaDayKey, nf, reasonLabel } from "../../data";
+import { APP_TIME_ZONE, fmtDateTime, fmtDec, jakartaDayKey, nf, reasonLabel } from "../../data";
 import { actionTitle } from "../../../lib/actionTitles";
 import { TitleIcon } from "../icons";
 import type { OnuDetail as Detail, OnuLog } from "../../../lib/api";
@@ -19,7 +19,7 @@ import { SectionHeader } from "../../ui/SectionHeader";
 
 export const dash = (v: unknown) => (v === null || v === undefined || v === "" ? "—" : String(v));
 /** Nilai legenda statistik memakai desimal koma seperti gaya pemilik (`5,38 Mbps · 0,28`). */
-export const comma = (v: number, digits: number) => v.toFixed(digits).replace(".", ",");
+export const comma = fmtDec;
 export const mbpsId = (v: number) => `${comma(v, v < 10 ? 2 : 1)} Mbps`;
 export const mbps = mbpsId;
 

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ChartDot, ChartLiveRegion, ChartPopup, useChartHover } from "../../components/chartHover";
 import { Confirm, Field, filterInput, input } from "../../components/crud";
-import { ChartSkeleton, ErrorState, PageTitle, Skeleton, StaleBanner, dropLabel, dropWhen, fmt1, fmt2, fmtDateTime, formatBytes, nf, onuStatusKey, ponLabel, validRxDbm, vendorLabel } from "../../components/data";
+import { ChartSkeleton, ErrorState, PageTitle, Skeleton, StaleBanner, dropLabel, dropWhen, fmt1, fmt2, fmtDateTime, fmtTemp, formatBytes, nf, onuStatusKey, ponLabel, validRxDbm, vendorLabel } from "../../components/data";
 import { TimeAxis, areaPath, axisTick, axisTickLabels, niceTop, segPoints, signalDomain } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -462,7 +462,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
               <KpiCard label="Total ONU" value={nf.format(d.onu_count)} context={`kapasitas ${nf.format(d.pon_port_count * d.max_onu_per_port)}`} icon={<Broadcast size={16} aria-hidden />} />
               <KpiCard label="Online" value={d.status !== "online" ? "—" : nf.format(online)} context={d.status !== "online" ? `${nf.format(d.onu_by_status.unknown ?? 0)} belum diketahui` : d.onu_count > 0 ? `${fmt1((online / d.onu_count) * 100)}% dari total` : "—"} icon={<Globe size={16} aria-hidden />} tint="up" />
               <KpiCard label="LOS" value={d.status !== "online" ? "—" : <span className={los > 0 ? "text-down" : undefined}>{nf.format(los)}</span>} context={d.status !== "online" ? "belum diketahui" : "kabel fiber putus"} icon={<LinkBreak size={16} aria-hidden />} tint={d.status === "online" && los > 0 ? "down" : "idle"} />
-              <KpiCard label="Suhu" value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`} context={d.last_sync_at ? `sinkron ${fmtDateTime(d.last_sync_at)}` : "belum pernah tersinkron"} icon={<Thermometer size={16} aria-hidden />} tint="idle" />
+              <KpiCard label="Suhu" value={fmtTemp(d.temperature_c)} context={d.last_sync_at ? `sinkron ${fmtDateTime(d.last_sync_at)}` : "belum pernah tersinkron"} icon={<Thermometer size={16} aria-hidden />} tint="idle" />
             </div>
           </section>
 
@@ -654,12 +654,14 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
       </div>
 
       <dl className="mb-5 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-        <div><dt className="text-xs text-muted">Baris</dt><dd className="font-mono-num">{nf.format(stat?.rows ?? 0)}</dd></div>
+        <div><dt className="text-xs text-muted">Baris</dt><dd className="font-mono-num">{stat ? nf.format(stat.rows) : "—"}</dd></div>
         <div><dt className="text-xs text-muted">Ukuran tabel (semua OLT)</dt><dd className="font-mono-num">{formatBytes(stat?.size_bytes ?? null)}</dd></div>
         <div><dt className="text-xs text-muted">Tertua</dt><dd className="font-mono-num">{fmtDateTime(stat?.oldest_at ?? null)}</dd></div>
         <div><dt className="text-xs text-muted">Terbaru</dt><dd className="font-mono-num">{fmtDateTime(stat?.newest_at ?? null)}</dd></div>
       </dl>
-      {(stat?.rows ?? 0) === 0 && <p className="mb-5 text-sm text-muted">Belum ada data riwayat.</p>}
+      {!stat
+        ? <p className="mb-5 text-sm text-muted">Statistik jenis ini tidak terbaca dari server.</p>
+        : stat.rows === 0 && <p className="mb-5 text-sm text-muted">Belum ada data riwayat.</p>}
 
       {/* Margin bawah pembungkus Field dinetralkan supaya bantalan kotak
           rata; jarak label ke isian tetap 6px seperti Field lain. */}

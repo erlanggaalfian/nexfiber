@@ -89,12 +89,11 @@ function LiveChart({ points, exportRef, serial }: {
     { key: "down", pick: (p: TrafficPoint) => p.inMbps, line: "text-fiber", dot: "fill-fiber", swatch: "bg-fiber", colorVar: "--fiber", label: "Unduh" },
     { key: "up", pick: (p: TrafficPoint) => p.outMbps, line: "text-chart-up", dot: "fill-chart-up", swatch: "bg-chart-up", colorVar: "--chart-up", label: "Unggah" },
   ] as const;
-  const f2 = (v: number) => v.toFixed(2).replace(".", ",");
   const legendItems = SERIES.map((s) => {
     const last = points[points.length - 1];
     const mx = Math.max(...points.map(s.pick));
-    const now = `sekarang ${f2(s.pick(last))} Mbps`;
-    const peak = `tertinggi ${f2(mx)} Mbps`;
+    const now = `sekarang ${fmt2(s.pick(last))} Mbps`;
+    const peak = `tertinggi ${fmt2(mx)} Mbps`;
     return { swatch: s.swatch, colorVar: s.colorVar, name: s.label, now, peak, text: `${s.label} · ${now} · ${peak}` };
   });
   const totalSec = Math.max(0, Math.round((tEnd - tStart) / 1000));

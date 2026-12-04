@@ -548,6 +548,9 @@ export function fmtAgo(iso: string | null) {
 export const ROLE_LABEL: Record<string, string> = {
   superadmin: "Superadmin", admin: "Admin", user: "Pengguna",
 };
+/** Label peran dengan cadangan: peran di luar daftar tampil apa
+ *  adanya, tidak pernah kosong diam-diam di menu atau tabel. */
+export const roleLabel = (role: string) => ROLE_LABEL[role] ?? role;
 
 /** Label mode port Ethernet/WiFi satu sumber (popup port dan tabel
  *  port Detail ONU): nilai perangkat tetap Inggris, label tampil
@@ -566,6 +569,50 @@ export const nf = new Intl.NumberFormat("id-ID");
  *  bercampur titik dan koma. Format mesin (CSV) tidak memakai ini. */
 export const fmt1 = (v: number) => v.toFixed(1).replace(".", ",");
 export const fmt2 = (v: number) => v.toFixed(2).replace(".", ",");
+export const fmtDec = (v: number, digits: number) => v.toFixed(digits).replace(".", ",");
+
+/** Suhu perangkat satu sumber untuk semua permukaan (kartu OLT
+ *  Dashboard, Detail OLT, tabel PON, OLT Management, Graph Data):
+ *  nilai tak terbaca tampil strip, bukan 0°C atau NaN°C. Menerima
+ *  string karena sebagian respons membawa Decimal sebagai string. */
+export const fmtTemp = (v: number | string | null | undefined) => {
+  if (v === null || v === undefined) return "—";
+  const n = Number(v);
+  return Number.isFinite(n) ? `${n.toFixed(0)}°C` : "—";
+};
+
+/** Persen beban satu sumber (CPU/RAM OLT dan kartu, progres sinkron):
+ *  nilai tak terbaca tampil strip. */
+export const fmtPct = (v: number | string | null | undefined) => {
+  if (v === null || v === undefined) return "—";
+  const n = Number(v);
+  return Number.isFinite(n) ? `${n.toFixed(0)}%` : "—";
+};
+
+/** Uptime detik satu sumber untuk OLT dan perangkat TR-069. Nilai tak
+ *  terbaca (kosong/bukan angka) tampil strip; 0 detik adalah bacaan
+ *  sah sesaat sesudah boot dan tampil "0 menit". Menit ikut tampil
+ *  bila ada supaya uptime 1 hari 2 jam 3 menit tidak kehilangan
+ *  menitnya di permukaan mana pun. */
+export const fmtUptime = (v: unknown) => {
+  if (v === null || v === undefined) return "—";
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) return "—";
+  const d = Math.floor(n / 86400), h = Math.floor((n % 86400) / 3600), m = Math.floor((n % 3600) / 60);
+  if (d > 0) return m > 0 ? `${d} hari ${h} jam ${m} mnt` : `${d} hari ${h} jam`;
+  return h > 0 ? `${h} jam ${m} mnt` : `${m} menit`;
+};
+
+/** Pasangan koordinat tampil 5 desimal satu sumber (Detail ONU,
+ *  kartu dan tabel Zone/Splitter). Null bila salah satu kosong atau
+ *  bukan angka, supaya pemanggil bisa memilih strip atau
+ *  menyembunyikan barisnya; presisi isian form (6 desimal) tidak
+ *  memakai helper tampil ini. */
+export const coordText = (lat: number | string | null | undefined, lng: number | string | null | undefined): string | null => {
+  if (lat === null || lat === undefined || lng === null || lng === undefined) return null;
+  const a = Number(lat), b = Number(lng);
+  return Number.isFinite(a) && Number.isFinite(b) ? `${a.toFixed(5)}, ${b.toFixed(5)}` : null;
+};
 
 /** Nama vendor OLT tampil dengan kapital mereknya (data backend huruf
  *  kecil: zte, cdata, ...). Satu sumber untuk kepala Detail OLT, tab

@@ -1,4 +1,4 @@
-import { fmtAgo, nf, ponLabel } from "../data";
+import { fmtAgo, fmtPct, nf, ponLabel } from "../data";
 import type { OltDetail as Detail } from "../../lib/api";
 
 /** Health Strip Detail OLT (AUDIT §5 Tahap 3, UX-04): ringkasan anomali di atas
@@ -63,8 +63,8 @@ const ONU_DOWN_LABELS: Record<string, string> = {
 
 function loadItem(label: string, v: number | null): Item | null {
   if (v === null) return null;
-  if (v >= 90) return { severity: "down", title: `${label} ${v.toFixed(0)}%`, detail: "kritis (≥ 90%)" };
-  if (v >= 75) return { severity: "warn", title: `${label} ${v.toFixed(0)}%`, detail: "tinggi (≥ 75%)" };
+  if (v >= 90) return { severity: "down", title: `${label} ${fmtPct(v)}`, detail: "kritis (≥ 90%)" };
+  if (v >= 75) return { severity: "warn", title: `${label} ${fmtPct(v)}`, detail: "tinggi (≥ 75%)" };
   return null;
 }
 

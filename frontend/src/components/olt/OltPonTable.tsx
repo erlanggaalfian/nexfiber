@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, type PonPort, type Zone } from "../../lib/api";
 import { Confirm, Drawer, Field, FilterStateNote, MobileCard, TableCard, UsageBar, cardActions, input, rowActions } from "../crud";
-import { StatusBadge, fmt1, fmtAgo, fmtDateTime, ponLabel } from "../data";
+import { StatusBadge, fmt1, fmtAgo, fmtDateTime, fmtTemp, ponLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { TabHead } from "./TabHead";
 import { Button } from "../ui/button";
@@ -116,7 +116,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
                 </>)}
                 {p.temperature_c !== null && (<>
                   <span aria-hidden>·</span>
-                  <span className="whitespace-nowrap">{p.temperature_c.toFixed(0)}°C</span>
+                  <span className="whitespace-nowrap">{fmtTemp(p.temperature_c)}</span>
                 </>)}
               </p>
               <p className="mt-0.5 font-mono-num text-xs text-faint">{p.last_sync_at ? `sinkron terakhir ${fmtDateTime(p.last_sync_at)}` : "belum pernah tersinkron"}</p>
@@ -142,7 +142,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
               </td>
               <td className="text-right"><OpticalBadge kind="neutral" title={p.avg_rx_dbm === null ? "Rata-rata sinyal: tanpa bacaan" : `Rata-rata sinyal ${fmt1(p.avg_rx_dbm)} dBm`} dbm={p.avg_rx_dbm} /></td>
               {hasTx && <td className="text-right"><OpticalBadge kind="tx" dbm={p.tx_power_dbm} /></td>}
-              {hasTemp && <td className="text-right font-mono-num">{p.temperature_c === null ? "—" : `${p.temperature_c.toFixed(0)}°C`}</td>}
+              {hasTemp && <td className="text-right font-mono-num">{fmtTemp(p.temperature_c)}</td>}
               <td className="text-right">
                 <span className="block font-mono-num whitespace-nowrap">{fmtDateTime(p.last_sync_at)}</span>
                 <span className="block font-mono-num text-xs whitespace-nowrap text-muted">{fmtAgo(p.last_sync_at)}</span>
