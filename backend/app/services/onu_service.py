@@ -449,6 +449,10 @@ async def _detail_from_row(db: AsyncSession, row, user: User) -> OnuDetail:
                 # Perangkat sumber kebenaran: mode bukan PPPoE berarti
                 # kredensial PPPoE lama tidak berlaku lagi; tanpa ini
                 # username/kata sandi basi bertahan sesudah ganti DHCP.
+                # Respons pertama pun harus bersih: detail dibangun
+                # dari baris sebelum derive, jadi username basi di
+                # detail ikut dibersihkan, bukan hanya kolom DB.
+                detail.pppoe_username = None
                 if row[0].pppoe_username is not None:
                     row[0].pppoe_username = None
                     changed = True

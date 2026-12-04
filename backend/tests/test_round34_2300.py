@@ -259,9 +259,9 @@ async def test_derive_wan_modes_username_kepanjangan(monkeypatch):
             return device
 
     async def fake_resolve(db, onu):
-        return FakeClient(), "d1"
+        return FakeClient(), "d1", device
 
-    monkeypatch.setattr(tr069, "_resolve_device", fake_resolve)
+    monkeypatch.setattr(tr069, "_resolve_device_raw", fake_resolve)
     out = await tr069.derive_wan_modes(None, object())
     # Username kepanjangan dan IP sentinel tidak diteruskan ke
     # penulis DB Detail ONU; mode tetap terbaca jujur.

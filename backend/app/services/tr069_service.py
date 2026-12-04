@@ -895,21 +895,27 @@ async def _verified_device(
     device_id = onu.genieacs_device_id
     if device_id:
         raw = await client.get_device(device_id)
-        if raw is not None and client.serial_matches(onu.serial_number, raw):
+        if raw is not None and (client.serial_matches(onu.serial_number, raw)
+                                or client.ip_matches(onu.ip_address, raw)):
             return device_id, raw
         device_id = None
-    device_id = await client.find_device_id(onu.serial_number)
+    device_id = await client.find_device_id(onu.serial_number, onu.ip_address)
     if not device_id:
         return None, None
     raw = await client.get_device(device_id)
-    if raw is not None and not client.serial_matches(onu.serial_number, raw):
+    if raw is not None and not client.serial_matches(onu.serial_number, raw) \
+            and not client.ip_matches(onu.ip_address, raw):
         return None, None
     return device_id, raw
 
 
-async def _resolve_device(db: AsyncSession, onu: Onu) -> tuple[acs.GenieAcsClient, str]:
+async def _resolve_device_raw(
+        db: AsyncSession, onu: Onu) -> tuple[acs.GenieAcsClient, str, dict | None]:
+    """Seperti _resolve_device, plus pohon device yang sudah diambil
+    saat verifikasi serial: pemanggil yang butuh pohonnya (derive)
+    tidak membayar get_device kedua untuk data yang sama."""
     client = await _client(db)
-    device_id, _raw = await _verified_device(client, onu)
+    device_id, raw = await _verified_device(client, onu)
     if not device_id:
         raise CommandRejectedError(
             f"ONU {onu.serial_number} belum terdaftar di GenieACS; "
@@ -919,6 +925,11 @@ async def _resolve_device(db: AsyncSession, onu: Onu) -> tuple[acs.GenieAcsClien
     # pencarian berikutnya tetap menemukan device lewat serial.
     if len(device_id) <= 100:
         onu.genieacs_device_id = device_id
+    return client, device_id, raw
+
+
+async def _resolve_device(db: AsyncSession, onu: Onu) -> tuple[acs.GenieAcsClient, str]:
+    client, device_id, _raw = await _resolve_device_raw(db, onu)
     return client, device_id
 
 
@@ -956,8 +967,9 @@ async def derive_wan_modes(db: AsyncSession, onu: Onu) -> dict | None:
     bila device tidak terbaca, pemanggil jatuh ke default jujur.
     """
     try:
-        client, device_id = await _resolve_device(db, onu)
-        device = await client.get_device(device_id)
+        client, device_id, device = await _resolve_device_raw(db, onu)
+        if device is None:
+            device = await client.get_device(device_id)
     except Exception:
         return None
     if not device:

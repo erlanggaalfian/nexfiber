@@ -140,8 +140,11 @@ async def tunnel_token(db: AsyncSession, username: str) -> str:
     yang bocor memberi .key dan skrip berisi password tunnel lain.
     Token kini turunan HMAC dari token induk tersimpan, diikat ke
     username tunnel; token induk sendiri tidak pernah keluar.
+    Scope berawalan "tunnel:" memisahkan domainnya dari token CA:
+    username "ca" yang sah tidak boleh menghasilkan token yang
+    sama dengan token CA yang tertanam di setiap skrip .rsc.
     """
-    return _derive_token(await api_token(db), username.lower())
+    return _derive_token(await api_token(db), f"tunnel:{username.lower()}")
 
 
 async def ca_token(db: AsyncSession) -> str:

@@ -84,9 +84,9 @@ async def test_derive_melewati_koneksi_ip_manajemen(monkeypatch):
             return device
 
     async def resolve(_db, _onu):
-        return C(), "dev1"
+        return C(), "dev1", device
 
-    monkeypatch.setattr(tr069, "_resolve_device", resolve)
+    monkeypatch.setattr(tr069, "_resolve_device_raw", resolve)
     derived = await tr069.derive_wan_modes(_FakeDb(), _FakeOnu())
     assert derived["wan_ip_address"] == "172.29.97.35"
     assert derived["wan_vlan"] == 200
@@ -103,9 +103,9 @@ async def test_derive_hanya_manajemen_menjawab_none(monkeypatch):
             return device
 
     async def resolve(_db, _onu):
-        return C(), "dev1"
+        return C(), "dev1", device
 
-    monkeypatch.setattr(tr069, "_resolve_device", resolve)
+    monkeypatch.setattr(tr069, "_resolve_device_raw", resolve)
     assert await tr069.derive_wan_modes(_FakeDb(), _FakeOnu()) is None
 
 
@@ -124,9 +124,9 @@ async def test_derive_melewati_ppp_nonaktif(monkeypatch):
             return device
 
     async def resolve(_db, _onu):
-        return C(), "dev1"
+        return C(), "dev1", device
 
-    monkeypatch.setattr(tr069, "_resolve_device", resolve)
+    monkeypatch.setattr(tr069, "_resolve_device_raw", resolve)
     derived = await tr069.derive_wan_modes(_FakeDb(), _FakeOnu())
     assert derived["wan_mode"] == "dhcp"
     assert derived["pppoe_username"] is None

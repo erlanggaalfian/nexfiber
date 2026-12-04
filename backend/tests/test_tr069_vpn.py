@@ -550,9 +550,9 @@ async def test_derive_wan_modes_dari_acs(monkeypatch):
             return device
 
     async def fake_resolve(db, onu):
-        return FakeClient(), "d1"
+        return FakeClient(), "d1", device
 
-    monkeypatch.setattr(tr069_service, "_resolve_device", fake_resolve)
+    monkeypatch.setattr(tr069_service, "_resolve_device_raw", fake_resolve)
     out = await tr069_service.derive_wan_modes(None, object())
     assert out == {"onu_mode": "routing", "wan_mode": "pppoe",
                    "pppoe_username": "user@x", "pppoe_password": None,

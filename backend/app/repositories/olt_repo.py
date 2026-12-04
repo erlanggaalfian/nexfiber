@@ -107,15 +107,15 @@ async def list_rows(db: AsyncSession, scope: Scope, search: str | None = None):
     sama dengan seluruh query ONU lain), bukan join PonPort: satu
     definisi kepemilikan OLT di semua hitungan. Predikat deleted_at di
     klausa ON join supaya OLT tanpa ONU aktif tetap muncul dengan
-    hitungan 0. count() dengan filter id IS NOT NULL, bukan
-    count(Onu.id): indeks parsial (olt_id, status, rx) tidak memuat id
-    sehingga count(id) tidak bisa dijawab index-only (konvensi sama
-    dengan count_onus di bawah, E putaran 15).
+    hitungan 0. count(Onu.olt_id), bukan count() filter id IS NOT
+    NULL: filter id menggugurkan index-only scan karena indeks
+    parsial (olt_id, status, rx) tidak memuat id, sedangkan olt_id
+    adalah kolom pertama indeks itu (E putaran 36).
     """
     owner = aliased(User)
     stmt = (
         select(Olt, owner.full_name,
-               func.count().filter(Onu.id.isnot(None)),
+               func.count(Onu.olt_id),
                func.count().filter(Onu.status == "online"),
                func.count().filter(Onu.status == "los"))
         # Hanya kolom yang dibaca OltRow (OltOut + cpu/ram/suhu):
@@ -182,7 +182,7 @@ async def list_pon_ports(db: AsyncSession, olt_id: int) -> list[tuple[PonPort, i
     """
     stmt = (
         select(PonPort,
-               func.count().filter(Onu.id.isnot(None)),
+               func.count(Onu.pon_port_id),
                func.count().filter(Onu.status == "online"),
                # Rata-rata hanya dari bacaan sah (-40..0): artefak lama
                # >= 0 atau di bawah lantai sentinel tidak boleh menarik
