@@ -1,0 +1,518 @@
+"""Fitur TR-069: profil ACS, status GenieACS, detail per ONU, dan
+eksekusi job (dorong profil via CLI OLT + aksi ACS via NBI).
+
+Aturan Nexfiber tetap berlaku: aksi perangkat adalah job (tanpa
+optimistic UI), ONU di luar scope menjawab 404, kredensial tidak
+pernah keluar di respons/log, dan kegagalan ACS dilaporkan jujur.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import (
+    CommandRejectedError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    ValidationAppError,
+)
+from app.core.rbac import scope_olt_ids
+from app.core.security import decrypt_secret, encrypt_secret
+from app.core.config import settings as app_settings
+from app.drivers.base import OltDriver
+from app.models.job import Job
+from app.models.olt import PonPort
+from app.models.onu import Onu
+from app.models.setting import Setting
+from app.models.tr069 import Tr069Profile
+from app.models.user import User
+from app.repositories.activity_log_repo import log_activity
+from app.repositories import onu_repo
+from app.services import genieacs_service as acs
+from app.services.job_service import enqueue
+
+SETTING_KEY = "tr069"
+DEFAULTS = {"enabled": True, "nbi_url": acs.DEFAULT_NBI_URL,
+            "cwmp_url": acs.DEFAULT_CWMP_URL}
+
+
+async def get_settings(db: AsyncSession) -> dict:
+    row = await db.get(Setting, SETTING_KEY)
+    value = dict(DEFAULTS)
+    if row is not None and isinstance(row.value, dict):
+        value.update({k: v for k, v in row.value.items() if k in DEFAULTS})
+    return value
+
+
+async def update_settings(db: AsyncSession, body: dict, user: User) -> dict:
+    current = await get_settings(db)
+    for key in ("enabled", "nbi_url", "cwmp_url"):
+        if key in body and body[key] is not None:
+            current[key] = body[key]
+    if not str(current["nbi_url"]).startswith(("http://", "https://")):
+        raise ValidationAppError("URL NBI harus http:// atau https://")
+    if not str(current["cwmp_url"]).startswith(("http://", "https://")):
+        raise ValidationAppError("URL CWMP harus http:// atau https://")
+    row = await db.get(Setting, SETTING_KEY)
+    if row is None:
+        db.add(Setting(key=SETTING_KEY, value=current,
+                       description="TR-069 GenieACS", updated_by=user.id))
+    else:
+        row.value = current
+        row.updated_by = user.id
+    await db.commit()
+    return current
+
+
+async def _client(db: AsyncSession) -> acs.GenieAcsClient:
+    cfg = await get_settings(db)
+    if not cfg["enabled"]:
+        raise ForbiddenError("Fitur TR-069 dinonaktifkan di pengaturan")
+    return acs.GenieAcsClient(str(cfg["nbi_url"]))
+
+
+# ---------------------------------------------------------------- profil
+
+def _profile_out(p: Tr069Profile) -> dict:
+    return {
+        "id": p.id, "name": p.name, "acs_url": p.acs_url,
+        "username": p.username, "has_password": p.password_enc is not None,
+        "periodic_inform_interval": p.periodic_inform_interval,
+        "mgmt_vlan": p.mgmt_vlan, "mgmt_priority": p.mgmt_priority,
+        "vlan_mode": p.vlan_mode, "is_default": p.is_default,
+        "is_active": p.is_active, "description": p.description,
+        "created_at": p.created_at, "updated_at": p.updated_at,
+    }
+
+
+async def list_profiles(db: AsyncSession) -> list[dict]:
+    rows = (await db.execute(
+        select(Tr069Profile).order_by(
+            Tr069Profile.is_default.desc(), Tr069Profile.name))).scalars().all()
+    return [_profile_out(p) for p in rows]
+
+
+async def _clear_default(db: AsyncSession, keep_id: int | None) -> None:
+    stmt = update(Tr069Profile).values(is_default=False)
+    if keep_id is not None:
+        stmt = stmt.where(Tr069Profile.id != keep_id)
+    await db.execute(stmt)
+
+
+def _apply_profile_fields(p: Tr069Profile, body: dict, *, partial: bool) -> None:
+    if not partial or "name" in body:
+        name = str(body.get("name") or "").strip()
+        if not name:
+            raise ValidationAppError("Nama profil wajib diisi")
+        p.name = name
+    if not partial or "acs_url" in body:
+        url = str(body.get("acs_url") or "").strip()
+        if not url.startswith(("http://", "https://")) or any(
+                c.isspace() for c in url):
+            raise ValidationAppError("URL ACS harus http(s) tanpa spasi")
+        p.acs_url = url
+    if not partial or "username" in body:
+        p.username = (str(body["username"]).strip() or None) if body.get("username") else None
+    if body.get("password"):
+        p.password_enc = encrypt_secret(str(body["password"]))
+    elif not partial:
+        p.password_enc = None
+    if not partial or "periodic_inform_interval" in body:
+        interval = int(body.get("periodic_inform_interval") or 300)
+        if not 30 <= interval <= 86400:
+            raise ValidationAppError("Interval inform berkala harus 30..86400 detik")
+        p.periodic_inform_interval = interval
+    if not partial or "mgmt_vlan" in body:
+        vlan = body.get("mgmt_vlan")
+        if vlan is not None and not 1 <= int(vlan) <= 4094:
+            raise ValidationAppError("VLAN manajemen harus 1..4094")
+        p.mgmt_vlan = int(vlan) if vlan is not None else None
+    if not partial or "mgmt_priority" in body:
+        pri = int(body.get("mgmt_priority") if body.get("mgmt_priority") is not None else 2)
+        if not 0 <= pri <= 7:
+            raise ValidationAppError("Prioritas VLAN harus 0..7")
+        p.mgmt_priority = pri
+    if not partial or "vlan_mode" in body:
+        mode = str(body.get("vlan_mode") or "management")
+        if mode not in ("management", "internet"):
+            raise ValidationAppError("Mode VLAN harus management atau internet")
+        p.vlan_mode = mode
+    if p.vlan_mode == "management" and p.mgmt_vlan is None and body.get("require_vlan"):
+        raise ValidationAppError("Mode management butuh VLAN manajemen")
+    if not partial or "is_active" in body:
+        p.is_active = bool(body.get("is_active", True))
+    if not partial or "description" in body:
+        p.description = (str(body["description"]).strip() or None) if body.get("description") else None
+
+
+async def create_profile(db: AsyncSession, body: dict, user: User) -> dict:
+    p = Tr069Profile()
+    _apply_profile_fields(p, body, partial=False)
+    p.is_default = bool(body.get("is_default"))
+    db.add(p)
+    await db.flush()
+    if p.is_default:
+        await _clear_default(db, p.id)
+    await log_activity(db, action="tr069.profile_create", entity_type="tr069_profile",
+                       entity_id=str(p.id), success=True, user_id=user.id)
+    await db.commit()
+    return _profile_out(p)
+
+
+async def update_profile(db: AsyncSession, profile_id: int, body: dict,
+                         user: User) -> dict:
+    p = await db.get(Tr069Profile, profile_id)
+    if p is None:
+        raise NotFoundError(f"Profil TR-069 {profile_id} tidak ditemukan")
+    _apply_profile_fields(p, body, partial=True)
+    if body.get("is_default") is True:
+        await _clear_default(db, p.id)
+        p.is_default = True
+    elif body.get("is_default") is False:
+        p.is_default = False
+    await log_activity(db, action="tr069.profile_update", entity_type="tr069_profile",
+                       entity_id=str(p.id), success=True, user_id=user.id)
+    await db.commit()
+    return _profile_out(p)
+
+
+async def delete_profile(db: AsyncSession, profile_id: int, user: User) -> None:
+    p = await db.get(Tr069Profile, profile_id)
+    if p is None:
+        raise NotFoundError(f"Profil TR-069 {profile_id} tidak ditemukan")
+    in_use = await db.scalar(
+        select(Onu.id).where(Onu.tr069_profile_id == profile_id,
+                             Onu.deleted_at.is_(None)).limit(1))
+    if in_use is not None:
+        raise ConflictError(
+            "Profil masih dipakai ONU aktif; lepas dulu dari ONU tersebut")
+    await db.delete(p)
+    await log_activity(db, action="tr069.profile_delete", entity_type="tr069_profile",
+                       entity_id=str(profile_id), success=True, user_id=user.id)
+    await db.commit()
+
+
+# ---------------------------------------------------------------- status
+
+async def status(db: AsyncSession) -> dict:
+    cfg = await get_settings(db)
+    client = acs.GenieAcsClient(str(cfg["nbi_url"]))
+    health = await client.health()
+    online_24h = 0
+    faults_count = 0
+    if health["nbi_ok"]:
+        try:
+            devices = await client.list_devices()
+            cutoff = datetime.now(UTC) - timedelta(hours=24)
+            for d in devices:
+                last = d.get("_lastInform")
+                if last:
+                    try:
+                        ts = datetime.fromisoformat(str(last).replace("Z", "+00:00"))
+                        if ts > cutoff:
+                            online_24h += 1
+                    except ValueError:
+                        pass
+            faults_count = len(await client.faults(200))
+        except acs.AcsError:
+            health["nbi_ok"] = False
+    tr069_count = await db.scalar(
+        select(func.count(Onu.id)).where(Onu.config_method == "tr069",
+                                         Onu.deleted_at.is_(None)))
+    return {
+        "enabled": cfg["enabled"], "cwmp_url": cfg["cwmp_url"],
+        "nbi_url": cfg["nbi_url"], "services": health["services"],
+        "nbi_ok": health["nbi_ok"], "device_count": health["device_count"],
+        "online_24h": online_24h, "faults_count": faults_count,
+        "tr069_onu_count": tr069_count or 0,
+    }
+
+
+async def list_devices(db: AsyncSession, user: User) -> list[dict]:
+    client = await _client(db)
+    devices = await client.list_devices()
+    scope = scope_olt_ids(user)
+    # Cocokkan nomor seri ACS ke ONU dalam scope pengguna.
+    serials = {}
+    for d in devices:
+        serial = acs.tree_get(d, "InternetGatewayDevice.DeviceInfo.SerialNumber")
+        if serial:
+            serials[str(serial).upper()] = d
+    matched: dict[str, Onu] = {}
+    if serials:
+        stmt = select(Onu).where(Onu.deleted_at.is_(None))
+        if scope is not None:
+            stmt = stmt.where(Onu.olt_id.in_(scope))
+        for onu in (await db.execute(stmt)).scalars().all():
+            key = (onu.serial_number or "").upper()
+            if key in serials:
+                matched[key] = onu
+            alt = acs.alt_serial(key)
+            if alt and alt in serials:
+                matched[alt] = onu
+    out = []
+    for d in devices:
+        summary = acs.device_summary(d)
+        serial = str(summary.get("serial_number") or "").upper()
+        onu = matched.get(serial)
+        out.append({
+            "device_id": summary["device_id"],
+            "serial_number": summary["serial_number"],
+            "manufacturer": summary["manufacturer"],
+            "model": summary["model"] or summary["product_class"],
+            "software_version": summary["software_version"],
+            "last_inform": summary["last_inform"],
+            "optical_power": summary["optical_power"],
+            "onu_id": onu.id if onu else None,
+            "onu_name": onu.name if onu else None,
+            "config_method": onu.config_method if onu else None,
+        })
+    out.sort(key=lambda r: (r["onu_id"] is None, str(r["serial_number"] or "")))
+    return out
+
+
+async def list_faults(db: AsyncSession, limit: int = 50) -> list[dict]:
+    client = await _client(db)
+    faults = await client.faults(limit)
+    return [{
+        "id": f.get("_id"), "device_id": f.get("device"),
+        "code": f.get("code"), "message": f.get("message"),
+        "detail": f.get("detail"), "timestamp": f.get("timestamp"),
+        "retries": f.get("retries"),
+    } for f in faults]
+
+
+# ---------------------------------------------------------------- per ONU
+
+async def _scoped_onu(db: AsyncSession, onu_id: int, user: User) -> Onu:
+    serial = await onu_repo.get_serial_by_id(db, onu_id, scope_olt_ids(user))
+    if serial is None:
+        raise NotFoundError(f"ONU {onu_id} tidak ditemukan")
+    onu = await onu_repo.get_active(db, onu_id)
+    if onu is None:
+        raise NotFoundError(f"ONU {onu_id} tidak ditemukan")
+    return onu
+
+
+async def onu_detail(db: AsyncSession, onu_id: int, user: User) -> dict:
+    onu = await _scoped_onu(db, onu_id, user)
+    profile = None
+    if onu.tr069_profile_id:
+        p = await db.get(Tr069Profile, onu.tr069_profile_id)
+        profile = _profile_out(p) if p else None
+    device = None
+    acs_error = None
+    try:
+        client = await _client(db)
+        device_id = onu.genieacs_device_id or await client.find_device_id(
+            onu.serial_number)
+        if device_id:
+            raw = await client.get_device(device_id)
+            if raw:
+                device = acs.device_summary(raw)
+                if onu.genieacs_device_id != device_id:
+                    onu.genieacs_device_id = device_id
+                    await db.commit()
+    except (acs.AcsError, ForbiddenError) as exc:
+        acs_error = exc.message if hasattr(exc, "message") else str(exc)
+    return {
+        "onu_id": onu.id, "serial_number": onu.serial_number,
+        "config_method": onu.config_method, "profile": profile,
+        "device": device, "acs_error": acs_error,
+    }
+
+
+async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
+                         body: dict, user: User) -> int:
+    onu = await _scoped_onu(db, onu_id, user)
+    if kind == "push-profile":
+        profile_id = body.get("profile_id")
+        if profile_id is not None:
+            p = await db.get(Tr069Profile, int(profile_id))
+            if p is None or not p.is_active:
+                raise NotFoundError("Profil TR-069 tidak ditemukan atau nonaktif")
+        job = await enqueue(db, "tr069_push", olt_id=onu.olt_id, onu_id=onu.id,
+                            payload={"profile_id": profile_id},
+                            created_by=user.id)
+    elif kind in ("reboot", "factory-reset", "refresh", "delete-device"):
+        job_type = {"reboot": "tr069_reboot",
+                    "factory-reset": "tr069_factory_reset",
+                    "refresh": "tr069_refresh",
+                    "delete-device": "tr069_delete_device"}[kind]
+        job = await enqueue(db, job_type, olt_id=onu.olt_id, onu_id=onu.id,
+                            payload={}, created_by=user.id,
+                            max_attempts=1 if kind in ("reboot", "factory-reset") else 3)
+    elif kind == "set-params":
+        section = str(body.get("section") or "")
+        if section not in ("ppp", "wlan", "ip", "generic"):
+            raise ValidationAppError("section harus ppp, wlan, ip, atau generic")
+        payload = {"section": section, "fields": body.get("fields") or {},
+                   "items": body.get("items") or [],
+                   "wlan_index": body.get("wlan_index") or 1,
+                   "base_path": body.get("base_path")}
+        job = await enqueue(db, "tr069_set_params", olt_id=onu.olt_id,
+                            onu_id=onu.id, payload=payload, created_by=user.id)
+    else:
+        raise ValidationAppError(f"Aksi TR-069 tidak dikenal: {kind}")
+    await db.commit()
+    return job.id
+
+
+# ---------------------------------------------------------------- eksekusi job
+
+async def _load_onu_pon(db: AsyncSession, job: Job) -> tuple[Onu, PonPort]:
+    onu = await db.get(Onu, job.onu_id) if job.onu_id else None
+    if onu is None or onu.deleted_at is not None:
+        raise NotFoundError(f"ONU {job.onu_id} tidak ditemukan")
+    pon = await db.get(PonPort, onu.pon_port_id)
+    if pon is None:
+        raise NotFoundError(f"PON port {onu.pon_port_id} tidak ditemukan")
+    if onu.onu_index is None:
+        raise ValidationAppError(
+            f"ONU {onu.serial_number} belum punya ONU ID di perangkat")
+    return onu, pon
+
+
+async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
+    if not app_settings.allow_write_commands:
+        raise ForbiddenError(
+            "ALLOW_WRITE_COMMANDS=false: perintah tulis ke OLT dinonaktifkan")
+    onu, pon = await _load_onu_pon(db, job)
+    profile_id = (job.payload or {}).get("profile_id")
+    if profile_id is None:
+        result = await driver.set_tr069_profile(
+            pon.slot, pon.port, onu.onu_index, acs_url=None)
+        await log_activity(
+            db, action="onu.tr069_remove", entity_type="onu",
+            entity_id=str(onu.id), success=result.success,
+            user_id=job.created_by, job_id=job.id, olt_id=onu.olt_id,
+            onu_id=onu.id, raw_command=result.raw_command,
+            raw_output=result.raw_output)
+        if not result.success:
+            await db.commit()
+            raise CommandRejectedError(result.message or "OLT menolak pelepasan TR-069")
+        onu.config_method = "omci"
+        onu.tr069_profile_id = None
+        return {"raw_command": result.raw_command,
+                "message": "TR-069 dinonaktifkan, konfigurasi kembali OMCI."}
+    profile = await db.get(Tr069Profile, int(profile_id))
+    if profile is None:
+        raise NotFoundError(f"Profil TR-069 {profile_id} tidak ditemukan")
+    password = (decrypt_secret(profile.password_enc)
+                if profile.password_enc else None)
+    internet_vlan = None
+    if profile.vlan_mode == "internet" and onu.vlan_id:
+        from app.models.vlan import Vlan
+        vlan_row = await db.get(Vlan, onu.vlan_id)
+        internet_vlan = vlan_row.vlan_id if vlan_row else None
+    result = await driver.set_tr069_profile(
+        pon.slot, pon.port, onu.onu_index, acs_url=profile.acs_url,
+        username=profile.username, password=password,
+        mgmt_vlan=profile.mgmt_vlan, mgmt_priority=profile.mgmt_priority,
+        vlan_mode=profile.vlan_mode, internet_vlan=internet_vlan)
+    await log_activity(
+        db, action="onu.tr069_push", entity_type="onu",
+        entity_id=str(onu.id), success=result.success,
+        user_id=job.created_by, job_id=job.id, olt_id=onu.olt_id,
+        onu_id=onu.id, raw_command=result.raw_command,
+        raw_output=result.raw_output)
+    if not result.success:
+        await db.commit()
+        raise CommandRejectedError(result.message or "OLT menolak profil TR-069")
+    onu.config_method = "tr069"
+    onu.tr069_profile_id = profile.id
+    return {"raw_command": result.raw_command,
+            "message": f"Profil TR-069 {profile.name} terpasang; ONU akan inform ke ACS."}
+
+
+async def _resolve_device(db: AsyncSession, onu: Onu) -> tuple[acs.GenieAcsClient, str]:
+    client = await _client(db)
+    device_id = onu.genieacs_device_id
+    if device_id:
+        raw = await client.get_device(device_id)
+        if raw is None:
+            device_id = None
+    if not device_id:
+        device_id = await client.find_device_id(onu.serial_number)
+    if not device_id:
+        raise CommandRejectedError(
+            f"ONU {onu.serial_number} belum terdaftar di GenieACS; "
+            "pasang profil TR-069 dan tunggu inform pertama")
+    onu.genieacs_device_id = device_id
+    return client, device_id
+
+
+async def _record_acs(db: AsyncSession, job: Job, onu: Onu, action: str,
+                      success: bool, message: str) -> None:
+    await log_activity(
+        db, action=action, entity_type="onu", entity_id=str(onu.id),
+        success=success, user_id=job.created_by, job_id=job.id,
+        olt_id=onu.olt_id, onu_id=onu.id, raw_output=message[:2000])
+
+
+async def run_acs_action(db: AsyncSession, job: Job) -> dict:
+    onu = await db.get(Onu, job.onu_id) if job.onu_id else None
+    if onu is None or onu.deleted_at is not None:
+        raise NotFoundError(f"ONU {job.onu_id} tidak ditemukan")
+    kind = job.job_type
+    client, device_id = await _resolve_device(db, onu)
+    try:
+        if kind == "tr069_reboot":
+            await client.reboot(device_id)
+            message = "Perintah reboot terkirim via TR-069."
+            onu.status = "offline"
+            onu.rx_power_dbm = None
+        elif kind == "tr069_factory_reset":
+            await client.factory_reset(device_id)
+            message = "Perintah reset pabrik terkirim via TR-069."
+            onu.status = "offline"
+            onu.rx_power_dbm = None
+        elif kind == "tr069_refresh":
+            await client.refresh_interfaces(device_id)
+            message = "Refresh interfaces terkirim via TR-069."
+        elif kind == "tr069_delete_device":
+            await client.delete_device(device_id)
+            onu.genieacs_device_id = None
+            message = f"Device {device_id} dihapus dari GenieACS."
+        elif kind == "tr069_set_params":
+            payload = job.payload or {}
+            section = payload.get("section")
+            fields = payload.get("fields") or {}
+            if section == "ppp":
+                base = payload.get("base_path")
+                res = await acs.edit_ppp_params(client, device_id, fields, base)
+            elif section == "wlan":
+                res = await acs.edit_wlan_params(
+                    client, device_id, fields, int(payload.get("wlan_index") or 1))
+            elif section == "ip":
+                base = payload.get("base_path")
+                if not base:
+                    raise ValidationAppError("base_path WAN IP wajib diisi")
+                res = await acs.edit_ip_params(client, device_id, fields, base)
+            elif section == "generic":
+                res = await acs.edit_generic_params(
+                    client, device_id, payload.get("items") or [])
+            else:
+                raise ValidationAppError(f"section tidak dikenal: {section}")
+            sent, failed = res["sent"], res["failed"]
+            if not sent and not failed:
+                raise ValidationAppError("Tidak ada field untuk diubah")
+            if failed:
+                message = (f"Sebagian gagal terkirim: {', '.join(failed)}"
+                           + (f" (berhasil: {', '.join(sent)})" if sent else ""))
+                await _record_acs(db, job, onu, "onu.tr069_set_params", False, message)
+                await db.commit()
+                raise CommandRejectedError(message)
+            message = f"Perubahan TR-069 terkirim ({', '.join(sent)})."
+        else:
+            raise ValidationAppError(f"Tipe job ACS tidak dikenal: {kind}")
+    except acs.AcsError as exc:
+        await _record_acs(db, job, onu, f"onu.{kind}", False, exc.message)
+        await db.commit()
+        raise
+    await _record_acs(db, job, onu, f"onu.{kind}", True, message)
+    return {"message": message, "device_id": device_id}

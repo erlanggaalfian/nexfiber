@@ -47,8 +47,10 @@ from app.routers import (
     onus,
     speed_profiles,
     splitters,
+    tr069,
     users,
     vlans,
+    vpn,
     zones,
 )
 
@@ -333,8 +335,10 @@ async def system_status(
 for module in (auth, olts, onu_by_id, onu_actions, onu_traffic, onus, jobs, master_data,
                users, zones,
                onu_types, splitters, vlans, speed_profiles, onu_presets, activity_logs,
-               graph_data):
+               graph_data, tr069, vpn):
     app.include_router(module.router)
+app.include_router(tr069.onu_router)
+app.include_router(vpn.cert_router)
 for router in (network_masters.pools, network_masters.acls, network_masters.voip):
     app.include_router(router)
 

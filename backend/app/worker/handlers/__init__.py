@@ -17,6 +17,7 @@ from app.services import (
     onu_traffic_history_service,
     speed_profile_service,
     sync_service,
+    tr069_service,
     vlan_service,
 )
 
@@ -147,7 +148,12 @@ async def set_port_config(db, job, olt, driver):
     return await olt_service.push_port_config(db, job, driver)
 
 async def tr069_push(db, job, olt, driver):
-    raise NotImplementedPhase2("Phase 2, belum diimplementasi")
+    return await tr069_service.run_tr069_push(db, job, driver)
+
+
+async def tr069_acs(db, job, olt, driver):
+    """Aksi ACS lewat NBI GenieACS (bukan CLI OLT; driver tidak dipakai)."""
+    return await tr069_service.run_acs_action(db, job)
 
 HANDLERS: dict[str, Handler] = {
     "authorize_onu": authorize_onu,
@@ -180,4 +186,9 @@ HANDLERS: dict[str, Handler] = {
     "set_vlan_ports": set_vlan_ports,
     "set_port_config": set_port_config,
     "tr069_push": tr069_push,
+    "tr069_reboot": tr069_acs,
+    "tr069_factory_reset": tr069_acs,
+    "tr069_refresh": tr069_acs,
+    "tr069_set_params": tr069_acs,
+    "tr069_delete_device": tr069_acs,
 }

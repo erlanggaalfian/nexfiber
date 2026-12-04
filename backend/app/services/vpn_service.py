@@ -1,0 +1,398 @@
+"""Fitur VPN Tunnels: OpenVPN untuk MikroTik lokasi pelanggan
+(diadaptasi dari SmartOLT vpn-tunnels.php + api-vpn-script.php).
+
+Perbaikan atas SmartOLT yang disengaja:
+- status disinkronkan per CN sertifikat (SmartOLT memetakan menurut
+  urutan baris sehingga status bisa menempel ke tunnel yang salah);
+- password tersimpan terenkripsi Fernet (SmartOLT plaintext);
+- operasi root (CCD, ip route, chap-secrets, sertifikat) lewat helper
+  sudo bervalidasi, argumen subprocess berbentuk daftar (tanpa shell).
+
+Sertifikat dan skrip .rsc diunduh MikroTik dengan token di URL
+(kebutuhan /tool fetch); token dibandingkan constant-time dan hanya
+memberi akses unduh berkas tunnel yang diminta.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hmac
+import ipaddress
+import re
+import secrets
+from datetime import UTC, datetime
+from pathlib import Path
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import (
+    ConflictError,
+    DriverError,
+    ForbiddenError,
+    NotFoundError,
+    ValidationAppError,
+)
+from app.core.security import decrypt_secret, encrypt_secret
+from app.models.setting import Setting
+from app.models.user import User
+from app.models.vpn import VpnTunnel
+from app.repositories.activity_log_repo import log_activity
+
+SETTING_KEY = "vpn"
+# server_host = host publik OpenVPN yang dihubungi MikroTik; operator
+# mengisinya di pengaturan VPN (kosong = belum diatur).
+DEFAULTS = {"enabled": True, "server_host": "",
+            "port": 1194, "subnet": "10.198.198.0/24"}
+
+STATUS_LOG = Path("/var/log/openvpn/openvpn-status.log")
+CERT_DIR = Path("/opt/genieacs/certs")
+CA_FILE = "ca-Erlangga-SmartOLT.crt"
+HELPER = "/usr/local/bin/nexfiber-vpn-helper"
+CERT_SCRIPT = "/opt/openvpn-ca/gen-client-cert.sh"
+
+_USERNAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+async def get_settings(db: AsyncSession) -> dict:
+    row = await db.get(Setting, SETTING_KEY)
+    value = dict(DEFAULTS)
+    if row is not None and isinstance(row.value, dict):
+        value.update({k: v for k, v in row.value.items()
+                      if k in DEFAULTS or k == "api_token_enc"})
+    return value
+
+
+async def save_settings(db: AsyncSession, value: dict, user_id: int | None) -> None:
+    row = await db.get(Setting, SETTING_KEY)
+    if row is None:
+        db.add(Setting(key=SETTING_KEY, value=value,
+                       description="VPN OpenVPN", updated_by=user_id))
+    else:
+        row.value = value
+        row.updated_by = user_id
+
+
+async def api_token(db: AsyncSession) -> str:
+    """Token unduh MikroTik; dibuat sekali lalu tersimpan terenkripsi."""
+    cfg = await get_settings(db)
+    enc = cfg.get("api_token_enc")
+    if enc:
+        try:
+            return decrypt_secret(base64.b64decode(enc))
+        except Exception:
+            pass
+    token = secrets.token_urlsafe(32)
+    cfg["api_token_enc"] = base64.b64encode(encrypt_secret(token)).decode()
+    await save_settings(db, cfg, None)
+    await db.commit()
+    return token
+
+
+async def token_ok(db: AsyncSession, given: str | None) -> bool:
+    if not given:
+        return False
+    return hmac.compare_digest(given, await api_token(db))
+
+
+def parse_status_log(text: str) -> dict[str, dict]:
+    """status-version 2 -> {CN: {client_ip, tunnel_ip, bytes_in, bytes_out}}."""
+    clients: dict[str, dict] = {}
+    routing: dict[str, str] = {}
+    for line in text.splitlines():
+        parts = line.split(",")
+        if parts[0] == "CLIENT_LIST" and len(parts) >= 6 and parts[1] != "Common Name":
+            cn = parts[1]
+            clients[cn] = {
+                "client_ip": parts[2].rsplit(":", 1)[0],
+                "tunnel_ip": parts[3] or None,
+                "bytes_in": int(parts[5]) if parts[5].isdigit() else None,
+                "bytes_out": int(parts[6]) if len(parts) > 6 and parts[6].isdigit() else None,
+            }
+        elif parts[0] == "ROUTING_TABLE" and len(parts) >= 3 and parts[1] != "Virtual Address":
+            routing[parts[2]] = parts[1]
+    for cn, info in clients.items():
+        if not info["tunnel_ip"]:
+            info["tunnel_ip"] = routing.get(cn)
+    return clients
+
+
+async def _run(args: list[str], *, stdin: str | None = None) -> None:
+    proc = await asyncio.create_subprocess_exec(
+        *args,
+        stdin=asyncio.subprocess.PIPE if stdin is not None else None,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    _out, err = await proc.communicate(
+        stdin.encode() if stdin is not None else None)
+    if proc.returncode != 0:
+        raise DriverError(
+            f"Perintah VPN gagal ({args[1] if len(args) > 1 else args[0]}): "
+            f"{err.decode(errors='replace').strip()[:200]}")
+
+
+def _ccd_content(routes: list[str]) -> str:
+    lines = []
+    for rt in routes:
+        net = ipaddress.IPv4Network(rt, strict=False)
+        lines.append(f"iroute {net.network_address} {net.netmask}")
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+async def _apply_routes(tunnel: VpnTunnel, *, remove: bool = False) -> None:
+    if not tunnel.tunnel_ip:
+        return
+    for rt in tunnel.routes or []:
+        await _run(["sudo", HELPER, "route", "del" if remove else "replace",
+                    rt, tunnel.tunnel_ip])
+
+
+async def _sync_chap_secrets(db: AsyncSession) -> None:
+    rows = (await db.execute(select(VpnTunnel))).scalars().all()
+    lines = ["# Auto-generated by Nexfiber — do not edit manually",
+             "# client    server    secret    IP addresses"]
+    for t in rows:
+        lines.append(
+            f"{t.username}    l2tp-server    {decrypt_secret(t.password_enc)}    *")
+    await _run(["sudo", HELPER, "chap-sync"], stdin="\n".join(lines) + "\n")
+
+
+async def sync_status(db: AsyncSession, *, apply_routes: bool = True) -> dict:
+    """Sinkronkan status dari status log OpenVPN per CN; terapkan routes."""
+    try:
+        text = STATUS_LOG.read_text(errors="replace")
+    except OSError:
+        text = ""
+    live = parse_status_log(text)
+    tunnels = (await db.execute(select(VpnTunnel))).scalars().all()
+    now = datetime.now(UTC)
+    connected = 0
+    for t in tunnels:
+        info = live.get(t.username)
+        if info:
+            changed = (t.status != "connected" or t.tunnel_ip != info["tunnel_ip"])
+            t.status = "connected"
+            t.client_ip = info["client_ip"]
+            t.tunnel_ip = info["tunnel_ip"]
+            t.last_seen_at = now
+            connected += 1
+            if apply_routes and changed:
+                await _apply_routes(t)
+                await _run(["sudo", HELPER, "ccd-write", t.username],
+                           stdin=_ccd_content(list(t.routes or [])))
+        elif t.status == "connected":
+            if apply_routes:
+                await _apply_routes(t, remove=True)
+            t.status = "disconnected"
+            t.client_ip = None
+            t.tunnel_ip = None
+    await db.commit()
+    return {"total": len(tunnels), "connected": connected,
+            "disconnected": len(tunnels) - connected}
+
+
+def _validate_username(username: str) -> str:
+    username = (username or "").strip()
+    if not _USERNAME_RE.match(username):
+        raise ValidationAppError(
+            "Username VPN hanya huruf, angka, strip, dan garis bawah (maks 64)")
+    return username
+
+
+def _validate_routes(routes) -> list[str]:
+    out: list[str] = []
+    for rt in routes or []:
+        rt = str(rt).strip()
+        if not rt:
+            continue
+        try:
+            net = ipaddress.IPv4Network(rt, strict=False)
+        except ValueError:
+            raise ValidationAppError(f"Route tidak valid (butuh CIDR IPv4): {rt}")
+        out.append(str(net))
+    if len(out) > 32:
+        raise ValidationAppError("Maksimal 32 route per tunnel")
+    return sorted(set(out))
+
+
+def _out(t: VpnTunnel, live: dict | None = None) -> dict:
+    info = (live or {}).get(t.username)
+    return {
+        "id": t.id, "username": t.username, "routes": list(t.routes or []),
+        "status": t.status, "client_ip": t.client_ip,
+        "tunnel_ip": t.tunnel_ip, "last_seen_at": t.last_seen_at,
+        "cert_issued_at": t.cert_issued_at,
+        "bytes_in": info.get("bytes_in") if info else None,
+        "bytes_out": info.get("bytes_out") if info else None,
+        "created_at": t.created_at, "updated_at": t.updated_at,
+    }
+
+
+async def list_tunnels(db: AsyncSession) -> dict:
+    await sync_status(db)
+    cfg = await get_settings(db)
+    try:
+        live = parse_status_log(STATUS_LOG.read_text(errors="replace"))
+    except OSError:
+        live = {}
+    tunnels = (await db.execute(
+        select(VpnTunnel).order_by(VpnTunnel.username))).scalars().all()
+    connected = sum(1 for t in tunnels if t.status == "connected")
+    return {
+        "subnet": cfg["subnet"], "server_host": cfg["server_host"],
+        "port": cfg["port"], "enabled": cfg["enabled"],
+        "total": len(tunnels), "connected": connected,
+        "disconnected": len(tunnels) - connected,
+        "tunnels": [_out(t, live) for t in tunnels],
+    }
+
+
+async def _ensure_cert(username: str) -> bool:
+    if (CERT_DIR / f"{username}.crt").exists():
+        return False
+    await _run(["sudo", CERT_SCRIPT, username])
+    return True
+
+
+async def create_tunnel(db: AsyncSession, body: dict, user: User) -> dict:
+    username = _validate_username(body.get("username") or "")
+    password = str(body.get("password") or "")
+    if len(password) < 6:
+        raise ValidationAppError("Password VPN minimal 6 karakter")
+    if any(c.isspace() for c in password):
+        raise ValidationAppError("Password VPN tidak boleh memuat spasi")
+    routes = _validate_routes(body.get("routes"))
+    exists = await db.scalar(
+        select(VpnTunnel.id).where(func.lower(VpnTunnel.username) == username.lower()))
+    if exists:
+        raise ConflictError(f"Username VPN {username} sudah dipakai")
+    t = VpnTunnel(username=username, password_enc=encrypt_secret(password),
+                  routes=routes, created_by=user.id)
+    db.add(t)
+    await db.flush()
+    issued = await _ensure_cert(username)
+    if issued:
+        t.cert_issued_at = datetime.now(UTC)
+    await _run(["sudo", HELPER, "ccd-write", username],
+               stdin=_ccd_content(routes))
+    await _sync_chap_secrets(db)
+    await log_activity(db, action="vpn.tunnel_create", entity_type="vpn_tunnel",
+                       entity_id=str(t.id), success=True, user_id=user.id)
+    await db.commit()
+    return _out(t)
+
+
+async def update_tunnel(db: AsyncSession, tunnel_id: int, body: dict,
+                        user: User) -> dict:
+    t = await db.get(VpnTunnel, tunnel_id)
+    if t is None:
+        raise NotFoundError(f"Tunnel VPN {tunnel_id} tidak ditemukan")
+    old_routes = list(t.routes or [])
+    if body.get("password"):
+        password = str(body["password"])
+        if len(password) < 6 or any(c.isspace() for c in password):
+            raise ValidationAppError("Password VPN minimal 6 karakter tanpa spasi")
+        t.password_enc = encrypt_secret(password)
+    if "routes" in body:
+        t.routes = _validate_routes(body.get("routes"))
+    await db.flush()
+    if t.status == "connected" and t.tunnel_ip:
+        for rt in old_routes:
+            if rt not in (t.routes or []):
+                await _run(["sudo", HELPER, "route", "del", rt, t.tunnel_ip])
+        await _apply_routes(t)
+    await _run(["sudo", HELPER, "ccd-write", t.username],
+               stdin=_ccd_content(list(t.routes or [])))
+    await _sync_chap_secrets(db)
+    await log_activity(db, action="vpn.tunnel_update", entity_type="vpn_tunnel",
+                       entity_id=str(t.id), success=True, user_id=user.id)
+    await db.commit()
+    return _out(t)
+
+
+async def delete_tunnel(db: AsyncSession, tunnel_id: int, user: User) -> None:
+    t = await db.get(VpnTunnel, tunnel_id)
+    if t is None:
+        raise NotFoundError(f"Tunnel VPN {tunnel_id} tidak ditemukan")
+    if t.status == "connected" and t.tunnel_ip:
+        await _apply_routes(t, remove=True)
+    await _run(["sudo", HELPER, "ccd-delete", t.username])
+    await db.delete(t)
+    await db.flush()
+    await _sync_chap_secrets(db)
+    await log_activity(db, action="vpn.tunnel_delete", entity_type="vpn_tunnel",
+                       entity_id=str(tunnel_id), success=True, user_id=user.id)
+    await db.commit()
+
+
+async def mikrotik_script(db: AsyncSession, tunnel_id: int) -> tuple[str, str]:
+    t = await db.get(VpnTunnel, tunnel_id)
+    if t is None:
+        raise NotFoundError(f"Tunnel VPN {tunnel_id} tidak ditemukan")
+    await _ensure_cert(t.username)
+    cfg = await get_settings(db)
+    server = str(cfg["server_host"]).strip()
+    if not server:
+        raise ValidationAppError(
+            "Host publik VPN belum diatur; isi di pengaturan VPN dulu")
+    token = await api_token(db)
+    port = int(cfg["port"])
+    password = decrypt_secret(t.password_enc)
+    cert_base = f"https://{server}/api/vpn-cert"
+    rsc_name = f"setup-VPN-Nexfiber-{t.username}.rsc"
+    # Semua perintah satu baris: CLI MikroTik tidak mendukung kelanjutan baris.
+    lines = [
+        f"# === VPN Nexfiber Setup - {t.username} ===",
+        "",
+        "# 1. Unduh sertifikat",
+        f'/tool fetch url="{cert_base}/{CA_FILE}/{token}" dst-path={CA_FILE}',
+        ":delay 2s",
+        f'/tool fetch url="{cert_base}/{t.username}.crt/{token}" dst-path={t.username}.crt',
+        ":delay 2s",
+        f'/tool fetch url="{cert_base}/{t.username}.key/{token}" dst-path={t.username}.key',
+        ":delay 3s",
+        "",
+        "# 2. Impor sertifikat",
+        f'/certificate import file-name={CA_FILE} passphrase=""',
+        ":delay 1s",
+        f'/certificate import file-name={t.username}.crt passphrase=""',
+        ":delay 1s",
+        f'/certificate import file-name={t.username}.key passphrase=""',
+        ":delay 1s",
+        "",
+        "# 3. Tambah klien OpenVPN",
+        (f"/interface ovpn-client add name=ovpn-{t.username} connect-to={server} "
+         f"port={port} mode=ip user={t.username} password={password} "
+         f"certificate={t.username}.crt_0 cipher=aes128 auth=sha1 "
+         f"add-default-route=no use-peer-dns=no disabled=no"),
+        "",
+        "# 4. Bersihkan berkas dari MikroTik",
+        f"/file remove {CA_FILE}",
+        f"/file remove {t.username}.crt",
+        f"/file remove {t.username}.key",
+        f"/file remove {rsc_name}",
+        ":delay 1s",
+        "",
+        "# 5. Selesai",
+        f':log info "VPN Nexfiber setup selesai untuk {t.username}"',
+        ":delay 2s",
+        f"/interface ovpn-client print where name=ovpn-{t.username}",
+        "",
+        "# 6. Bersihkan skrip",
+        ":delay 5s",
+        "/system script remove vpn-setup",
+    ]
+    return rsc_name, "\n".join(lines) + "\n"
+
+
+def cert_path(filename: str) -> Path:
+    """Berkas sertifikat yang boleh diunduh token: CA + crt/key tunnel."""
+    if filename == CA_FILE:
+        return CERT_DIR / CA_FILE
+    m = re.match(r"^([A-Za-z0-9_-]{1,64})\.(crt|key)$", filename)
+    if not m:
+        raise NotFoundError("Berkas sertifikat tidak ditemukan")
+    path = CERT_DIR / filename
+    if not path.is_file():
+        raise NotFoundError("Berkas sertifikat tidak ditemukan")
+    return path

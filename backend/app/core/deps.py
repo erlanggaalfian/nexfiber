@@ -82,6 +82,26 @@ async def _user_from_token(db: AsyncSession, token: str,
     return user
 
 
+oauth2_optional = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
+
+
+async def get_optional_user(
+        token: str | None = Depends(oauth2_optional),
+        db: AsyncSession = Depends(get_db)) -> User | None:
+    """Pengguna sesi bila token sah, None bila tidak ada/tidak sah.
+
+    Hanya untuk endpoint yang punya jalur otorisasi kedua yang eksplisit
+    (unduhan skrip VPN: sesi admin ATAU token unduh MikroTik). Endpoint
+    biasa tetap memakai get_current_user/require_roles.
+    """
+    if not token:
+        return None
+    try:
+        return await _user_from_token(db, token)
+    except HTTPException:
+        return None
+
+
 def require_roles(allowed: set[str]) -> Callable:
     """Role gate (403). Data scope is separate: services filter by rbac.scope_olt_ids (404)."""
 

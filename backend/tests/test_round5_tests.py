@@ -180,9 +180,10 @@ async def test_scheduler_registers_locked_intervals():
             "refresh_graph_rollup", "purge_graph_data", "purge_housekeeping",
             "create_next_activity_log_partition", "advance_active_chains",
             "ensure_activity_log_partitions", "enqueue_missed_daily_backup",
-            "catch_up_purges", "scrub_sensitive_results",
+            "catch_up_purges", "scrub_sensitive_results", "sync_vpn_status",
         }
         assert by_name["refresh_graph_rollup"].trigger.interval == timedelta(minutes=15)
+        assert by_name["sync_vpn_status"].trigger.interval == timedelta(seconds=60)
         assert by_name["advance_active_chains"].trigger.interval == timedelta(seconds=5)
         purge_graph = cron_fields(by_name["purge_graph_data"])
         assert (purge_graph["hour"], purge_graph["minute"]) == ("3", "0")

@@ -445,6 +445,56 @@ def build_state(slot: int, port: int, onu_id: int, *, enabled: bool) -> list[str
             "enable" if enabled else "disable", "exit"]
 
 
+def _validate_acs_token(value: str, label: str) -> str:
+    """Token tunggal perintah tr069-mgmt: tanpa spasi/kontrol/'?'."""
+    value = value.strip()
+    if not value or len(value) > 255 or any(
+            c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value) or "?" in value:
+        raise CommandValidationError(f"{label} TR-069 tidak valid")
+    return value
+
+
+def build_tr069(slot: int, port: int, onu_id: int, *, acs_url: str | None,
+                username: str | None = None, password: str | None = None,
+                mgmt_vlan: int | None = None, mgmt_priority: int = 2,
+                vlan_mode: str = "management",
+                internet_vlan: int | None = None) -> list[str]:
+    """Dorong/lepas profil TR-069 ke ONU (sintaks produksi SmartOLT C320).
+
+    acs_url kosong = nonaktifkan: lock + hapus ACS (tag VLAN tidak bisa
+    dihapus di perangkat, dibiarkan). Mode management memakai iphost 2
+    lewat `veip 1 port udp 1232 host 2`; mode internet ikut iphost 1.
+    Tanpa veip bind, klien TR-069 ONU tidak tahu host mana yang dipakai
+    walau tag VLAN sudah benar.
+    """
+    iface = onu_iface(slot, port, onu_id)
+    if not acs_url:
+        return [f"pon-onu-mng {iface}", "tr069-mgmt 1 state lock",
+                "no tr069-mgmt 1 acs", "exit"]
+    url = _validate_acs_token(acs_url, "URL ACS")
+    if not (url.startswith("http://") or url.startswith("https://")):
+        raise CommandValidationError("URL ACS harus http:// atau https://")
+    if not 0 <= mgmt_priority <= 7:
+        raise CommandValidationError("Prioritas VLAN manajemen harus 0..7")
+    validate = ""
+    if username and password:
+        validate = (f" validate basic username {_validate_acs_token(username, 'Username ACS')}"
+                    f" password {_validate_acs_token(password, 'Password ACS')}")
+    commands = [f"pon-onu-mng {iface}", "tr069-mgmt 1 state unlock",
+                f"tr069-mgmt 1 acs {url}{validate}"]
+    if vlan_mode == "internet":
+        if internet_vlan:
+            commands.append(
+                f"tr069-mgmt 1 tag pri {mgmt_priority} vlan {validate_vlan(internet_vlan)}")
+        commands.append("veip 1 port udp 1232 host 1")
+    elif mgmt_vlan:
+        commands.append(
+            f"tr069-mgmt 1 tag pri {mgmt_priority} vlan {validate_vlan(mgmt_vlan)}")
+        commands.append("veip 1 port udp 1232 host 2")
+    commands.append("exit")
+    return commands
+
+
 def build_replace_sn(slot: int, port: int, onu_id: int, *, onu_type: str,
                      new_sn: str) -> list[str]:
     """Replace ONU by SN: daftar ulang onu id yang sama dengan SN baru."""

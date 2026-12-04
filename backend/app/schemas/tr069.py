@@ -1,0 +1,124 @@
+"""Payload TR-069: profil ACS, pengaturan, aksi per ONU."""
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from app.schemas.base import IdInt, PatchModel, RequestModel
+
+
+class Tr069SettingsOut(BaseModel):
+    enabled: bool
+    nbi_url: str
+    cwmp_url: str
+
+
+class Tr069SettingsUpdate(RequestModel):
+    enabled: bool | None = None
+    nbi_url: str | None = Field(None, max_length=255)
+    cwmp_url: str | None = Field(None, max_length=255)
+
+
+class Tr069ProfileCreate(RequestModel):
+    name: str = Field(min_length=1, max_length=100)
+    acs_url: str = Field(min_length=1, max_length=255)
+    username: str | None = Field(None, max_length=100)
+    password: str | None = Field(None, max_length=255)
+    periodic_inform_interval: int = Field(300, ge=30, le=86400)
+    mgmt_vlan: int | None = Field(None, ge=1, le=4094)
+    mgmt_priority: int = Field(2, ge=0, le=7)
+    vlan_mode: Literal["management", "internet"] = "management"
+    is_default: bool = False
+    is_active: bool = True
+    description: str | None = Field(None, max_length=255)
+
+
+class Tr069ProfileUpdate(PatchModel):
+    name: str | None = Field(None, min_length=1, max_length=100)
+    acs_url: str | None = Field(None, min_length=1, max_length=255)
+    username: str | None = Field(None, max_length=100)
+    password: str | None = Field(None, max_length=255)
+    periodic_inform_interval: int | None = Field(None, ge=30, le=86400)
+    mgmt_vlan: int | None = Field(None, ge=1, le=4094)
+    mgmt_priority: int | None = Field(None, ge=0, le=7)
+    vlan_mode: Literal["management", "internet"] | None = None
+    is_default: bool | None = None
+    is_active: bool | None = None
+    description: str | None = Field(None, max_length=255)
+
+    CLEARABLE = {"username", "mgmt_vlan", "description"}
+
+
+class Tr069ProfileOut(BaseModel):
+    id: int
+    name: str
+    acs_url: str
+    username: str | None
+    has_password: bool
+    periodic_inform_interval: int
+    mgmt_vlan: int | None
+    mgmt_priority: int
+    vlan_mode: str
+    is_default: bool
+    is_active: bool
+    description: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class Tr069ServiceOut(BaseModel):
+    name: str
+    port: int
+    status: str
+    http_code: int
+
+
+class Tr069StatusOut(BaseModel):
+    enabled: bool
+    cwmp_url: str
+    nbi_url: str
+    services: dict[str, Tr069ServiceOut]
+    nbi_ok: bool
+    device_count: int
+    online_24h: int
+    faults_count: int
+    tr069_onu_count: int
+
+
+class Tr069DeviceRow(BaseModel):
+    device_id: str
+    serial_number: str | None
+    manufacturer: str | None
+    model: str | None
+    software_version: str | None
+    last_inform: str | None
+    optical_power: object | None
+    onu_id: int | None
+    onu_name: str | None
+    config_method: str | None
+
+
+class Tr069FaultRow(BaseModel):
+    id: str | None
+    device_id: str | None
+    code: str | None
+    message: str | None
+    detail: object | None
+    timestamp: str | None
+    retries: int | None
+
+
+class Tr069GenericItem(RequestModel):
+    path: str = Field(min_length=1, max_length=300)
+    value: object = ""
+    type: str = Field("xsd:string", max_length=30)
+
+
+class Tr069ActionBody(RequestModel):
+    profile_id: IdInt | None = None
+    section: Literal["ppp", "wlan", "ip", "generic"] | None = None
+    fields: dict | None = None
+    items: list[Tr069GenericItem] | None = None
+    wlan_index: int = Field(1, ge=1, le=8)
+    base_path: str | None = Field(None, max_length=300)

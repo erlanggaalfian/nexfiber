@@ -148,6 +148,15 @@ JOB_TIMEOUT_S = 1800.0
 # CLI). Job ini tidak perlu kunci CLI, jadi status/optical satu OLT boleh jalan bersamaan
 # dengan job CLI OLT lain tanpa ikut mengantre.
 SNMP_ONLY_JOBS = frozenset({"sync_onu_status", "sync_onu_metadata", "sync_onu_optical", "sample_onu_traffic"})
+
+# Job ACS (TR-069 lewat NBI GenieACS): tidak menyentuh CLI OLT sama
+# sekali, jadi tanpa slot sesi CLI, tanpa kunci tulis, dan tanpa
+# penundaan penolakan sesi. Anti-numpuk per ONU tetap dijaga indeks
+# uq_jobs_active_per_onu. tr069_push BUKAN di sini: ia job CLI tulis.
+ACS_JOBS = frozenset({
+    "tr069_reboot", "tr069_factory_reset", "tr069_refresh",
+    "tr069_set_params", "tr069_delete_device",
+})
 # OLT sedang dipakai sesi CLI lain: bukan error, cuma antre. Coba lagi sebentar lagi.
 CLI_BUSY_RETRY = timedelta(seconds=5)
 
@@ -262,7 +271,7 @@ WRITE_CLI_JOBS = frozenset({
 # Semua tipe job CLI (bukan SNMP-only): kelas progres untuk tenggat
 # penundaan jalur penolakan sesi — selesainya job CLI mana pun pada
 # OLT yang sama membuktikan antrean sesi bergerak.
-CLI_JOB_TYPES = frozenset(set(HANDLERS) - SNMP_ONLY_JOBS)
+CLI_JOB_TYPES = frozenset(set(HANDLERS) - SNMP_ONLY_JOBS - ACS_JOBS)
 
 # Job sinkron berkala yang tick scheduler-nya adalah retry-nya: kegagalan
 # job ini tidak di-retry antrean (tick berikutnya mengantrekan job segar).
@@ -462,6 +471,10 @@ async def run_job(job_id: int, olt_id: int | None,
             # pernah mulai sesudah nonaktifkan commit. Objek tetap
             # valid (expire_on_commit=False).
             await db.commit()
+            if job.job_type in ACS_JOBS:
+                # ACS/NBI murni: jalan langsung tanpa slot/lock CLI.
+                await _execute_with_heartbeat(db, job, olt, claim_token)
+                return
             if job.job_type in SNMP_ONLY_JOBS:
                 # SNMP-only tidak pakai kunci CLI, tapi tetap tidak boleh double-run
                 # untuk OLT yang sama dalam satu proses worker: kunci per OLT di
@@ -516,9 +529,11 @@ async def run_job(job_id: int, olt_id: int | None,
             # keadaan gagal sesudah exception handler, dan query di atas
             # sesi gagal meledak PendingRollbackError.
             if (job is not None and job.job_type not in SNMP_ONLY_JOBS
+                    and job.job_type not in ACS_JOBS
                     and _is_session_refusal(exc)):
                 await db.rollback()
             if (job is not None and job.job_type not in SNMP_ONLY_JOBS
+                    and job.job_type not in ACS_JOBS
                     and _is_session_refusal(exc)
                     and not await _defer_expired(db, job, CLI_JOB_TYPES)
                     and await _other_cli_activity(db, olt_id, job_id)):

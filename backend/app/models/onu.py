@@ -243,8 +243,14 @@ class Onu(TimestampMixin, Base):
     splitter_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("splitters.id"), nullable=True)
     line_profile_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
     srv_profile_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    tr069_profile_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    genieacs_device_id: Mapped[str | None] = mapped_column(String(100), nullable=True)  # Phase 2
+    # Metode konfigurasi WAN: omci (CLI OLT sumber kebenaran) atau tr069
+    # (GenieACS sumber kebenaran WAN; sinkron CLI tidak menimpa WAN).
+    config_method: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="omci")
+    tr069_profile_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("tr069_profiles.id", ondelete="SET NULL"),
+        nullable=True)
+    genieacs_device_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     zone_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("zones.id"), nullable=True)
     onu_type_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("onu_types.id"), nullable=True)

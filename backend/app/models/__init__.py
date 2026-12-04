@@ -8,6 +8,8 @@ from app.models.onu_type import OnuType
 from app.models.setting import Setting
 from app.models.speed_profile import SpeedProfile
 from app.models.splitter import Splitter
+from app.models.tr069 import Tr069Profile
+from app.models.vpn import VpnTunnel
 from app.models.unconfigured_onu import UnconfiguredOnu
 from app.models.user import User
 from app.models.vlan import Vlan
@@ -28,6 +30,8 @@ __all__ = [
     "OnuGraphRollup",
     "OnuSignalHistory",
     "OnuTrafficHistory",
+    "Tr069Profile",
+    "VpnTunnel",
     "OnuType",
     "Setting",
     "SpeedProfile",

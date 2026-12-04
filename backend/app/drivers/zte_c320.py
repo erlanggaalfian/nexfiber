@@ -477,7 +477,7 @@ class ZteC320Driver(OltDriver):
     vendor = "zte"
     model = "C320"
     port_range = (1, 16)
-    capabilities = {"cli_rx", "snmp_rx"}
+    capabilities = {"cli_rx", "snmp_rx", "tr069_profile"}
 
     def __init__(
         self,
@@ -1344,6 +1344,29 @@ class ZteC320Driver(OltDriver):
         commands = [f"pon-onu-mng {za.onu_iface(slot, port, onu_id)}", "reboot", "exit"]
         async with self._open_cli() as cli:
             return await self._send_config(cli, commands, persist=False)
+
+    async def set_tr069_profile(self, slot: int, port: int, onu_id: int, *,
+                                acs_url: str | None,
+                                username: str | None = None,
+                                password: str | None = None,
+                                mgmt_vlan: int | None = None,
+                                mgmt_priority: int = 2,
+                                vlan_mode: str = "management",
+                                internet_vlan: int | None = None) -> DriverResult:
+        """Profil TR-069 via pon-onu-mng (sintaks produksi SmartOLT C320:
+        tr069-mgmt 1 state/acs/tag + veip bind UDP 1232). Tulis
+        konfigurasi: persist=True. Pelepasan memakai absent_ok pada
+        `no tr069-mgmt 1 acs` supaya retry sesudah lepas sebagian tidak
+        berhenti pada target yang sudah tidak ada."""
+        commands = za.build_tr069(
+            slot, port, onu_id, acs_url=acs_url, username=username,
+            password=password, mgmt_vlan=mgmt_vlan,
+            mgmt_priority=mgmt_priority, vlan_mode=vlan_mode,
+            internet_vlan=internet_vlan)
+        absent = frozenset({"no tr069-mgmt 1 acs"}) if not acs_url else frozenset()
+        async with self._open_cli() as cli:
+            return await self._send_config(
+                cli, commands, persist=True, absent_ok=absent)
 
     async def fetch_inventory(self) -> OltInventory:
         """ONU terdaftar + VLAN perangkat dalam SATU sesi CLI (read-only).

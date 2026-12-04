@@ -377,5 +377,22 @@ def start_scheduler(advanced: dict | None = None) -> AsyncIOScheduler:
     # 5 detik = progres terasa langsung di UI tanpa membebani DB (query 1 tabel settings).
     scheduler.add_job(olt_onboarding.advance_active_chains, "interval", seconds=5,
                       max_instances=1, coalesce=True)
+    # Status tunnel VPN dari status log OpenVPN tiap menit (bukan job
+    # per-OLT: sinkronisasi langsung membaca berkas lokal + DB).
+    scheduler.add_job(sync_vpn_status, "interval", seconds=60,
+                      max_instances=1, coalesce=True,
+                      next_run_time=boot + timedelta(seconds=20))
     scheduler.start()
     return scheduler
+
+
+async def sync_vpn_status() -> None:
+    from app.services import vpn_service
+
+    async with SessionLocal() as db:
+        try:
+            cfg = await vpn_service.get_settings(db)
+            if cfg["enabled"]:
+                await vpn_service.sync_status(db)
+        except Exception:
+            log.warning("sinkron status VPN gagal", exc_info=True)

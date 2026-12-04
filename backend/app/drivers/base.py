@@ -74,6 +74,22 @@ class OltDriver(ABC):
     @abstractmethod
     async def reboot(self, slot: int, port: int, onu_id: int) -> DriverResult: ...
 
+    async def set_tr069_profile(self, slot: int, port: int, onu_id: int, *,
+                                acs_url: str | None,
+                                username: str | None = None,
+                                password: str | None = None,
+                                mgmt_vlan: int | None = None,
+                                mgmt_priority: int = 2,
+                                vlan_mode: str = "management",
+                                internet_vlan: int | None = None) -> DriverResult:
+        """Dorong/lepas profil TR-069 (acs_url None = nonaktifkan).
+
+        Bawaan: tidak didukung vendor ini (501 jujur, sintaks tidak
+        dikarang). Implementasi ZTE memakai sintaks produksi SmartOLT.
+        """
+        raise NotSupportedError(
+            "Profil TR-069 belum didukung driver vendor ini")
+
     @abstractmethod
     async def fetch_inventory(self) -> OltInventory: ...
 
