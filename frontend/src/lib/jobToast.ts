@@ -53,7 +53,12 @@ const JOB_TYPE_LABEL: Record<string, string> = {
   test_connection: "Cek koneksi OLT",
   set_vlan_ports: "Atur port VLAN",
   set_port_config: "Atur port OLT",
-  tr069_push: "Dorong TR-069",
+  tr069_push: "Pasang profil TR-069",
+  tr069_reboot: "Restart ONU via TR-069",
+  tr069_factory_reset: "Reset pabrik via TR-069",
+  tr069_refresh: "Refresh interfaces TR-069",
+  tr069_set_params: "Ubah parameter TR-069",
+  tr069_delete_device: "Hapus device dari ACS",
 };
 
 export function jobTypeLabel(job: Pick<Job, "job_type" | "payload">): string {

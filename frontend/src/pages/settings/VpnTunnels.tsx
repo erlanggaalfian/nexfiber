@@ -1,0 +1,324 @@
+/** Settings -> VPN Tunnels: OpenVPN untuk MikroTik lokasi pelanggan.
+ *  Status disinkronkan server tiap menit dari status log OpenVPN;
+ *  halaman ini juga menyinkronkan saat dibuka.
+ */
+import {
+  ArrowsClockwise, Copy, DownloadSimple, PencilSimple, Plus, ShieldCheck,
+  Terminal, Trash,
+} from "@phosphor-icons/react";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { useForm } from "react-hook-form";
+import * as z from "zod";
+import {
+  Confirm, Drawer, Field, MobileCard, TableCard, cardActions, input, rowActions,
+} from "../../components/crud";
+import { PageTitle, fmtAgo, nf } from "../../components/data";
+import { Button } from "../../components/ui/button";
+import { TonePill } from "../../components/ui/StatusBadge";
+import { api, download, getToken, type VpnList, type VpnTunnel } from "../../lib/api";
+import { shouldAutoFocus } from "../../lib/desktopFocus";
+
+const schema = z.object({
+  username: z.string().min(1, "Wajib diisi").max(64, "Maksimal 64 karakter")
+    .refine((v) => /^[A-Za-z0-9_-]+$/.test(v.trim()),
+      "Hanya huruf, angka, strip, dan garis bawah"),
+  password: z.string().max(128, "Maksimal 128 karakter"),
+  routes: z.string().max(2000, "Terlalu panjang"),
+});
+type Form = z.input<typeof schema>;
+
+function fmtBytes(n: number | null): string {
+  if (n === null) return "—";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1).replace(".", ",")} KB`;
+  return `${(n / 1024 / 1024).toFixed(1).replace(".", ",")} MB`;
+}
+
+function TunnelDrawer({ edit, onClose }: { edit: VpnTunnel | null; onClose: () => void }) {
+  const qc = useQueryClient();
+  const { register, handleSubmit, formState } = useForm<Form>({
+    resolver: zodResolver(schema),
+    mode: "onTouched",
+    defaultValues: {
+      username: edit?.username ?? "",
+      password: "",
+      routes: edit ? edit.routes.join("\n") : "",
+    },
+  });
+  const save = useMutation({
+    mutationFn: (f: Form) => {
+      const v = schema.parse(f);
+      const routes = v.routes.split("\n").map((r) => r.trim()).filter(Boolean);
+      if (!edit && v.password.length < 6) {
+        throw new Error("Password minimal 6 karakter");
+      }
+      if (edit) {
+        return api<VpnTunnel>(`/api/settings/vpn-tunnels/${edit.id}`, {
+          method: "PATCH",
+          json: { routes, ...(v.password ? { password: v.password } : {}) },
+        });
+      }
+      return api<VpnTunnel>("/api/settings/vpn-tunnels", {
+        method: "POST",
+        json: { username: v.username.trim(), password: v.password, routes },
+      });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["vpn-tunnels"] });
+      onClose();
+    },
+  });
+
+  return (
+    <Drawer
+      title={edit ? `Ubah ${edit.username}` : "Tambah tunnel VPN"}
+      onClose={onClose}
+      dirty={formState.isDirty}
+      disabled={edit ? !formState.isDirty : false}
+      onSubmit={handleSubmit((f) => save.mutate(f))}
+      busy={save.isPending}
+      error={save.error?.message}
+    >
+      <Field label="Username (CN sertifikat)" required error={formState.errors.username?.message}>
+        <input
+          className={input}
+          autoFocus={shouldAutoFocus()}
+          autoComplete="off"
+          placeholder="Contoh: mikrotik-3"
+          disabled={!!edit}
+          {...register("username")}
+        />
+      </Field>
+      <Field label={edit ? "Password baru (kosongkan bila tetap)" : "Password"} required={!edit} error={formState.errors.password?.message}>
+        <input className={input} type="password" autoComplete="new-password" {...register("password")} />
+      </Field>
+      <Field label="Routes (satu CIDR per baris)" error={formState.errors.routes?.message}>
+        <textarea
+          className={input}
+          rows={4}
+          placeholder={"10.10.0.0/24\n192.168.10.0/24"}
+          {...register("routes")}
+        />
+      </Field>
+    </Drawer>
+  );
+}
+
+function ScriptModal({ tunnel, onClose }: { tunnel: VpnTunnel; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const script = useQuery({
+    queryKey: ["vpn-script", tunnel.id],
+    queryFn: async () => {
+      const res = await fetch(`/api/settings/vpn-tunnels/${tunnel.id}/mikrotik-script`, {
+        headers: { Authorization: `Bearer ${getToken() ?? ""}` },
+      });
+      if (!res.ok) throw new Error(`Gagal memuat skrip (HTTP ${res.status})`);
+      return res.text();
+    },
+  });
+  const dl = useMutation({
+    mutationFn: () => download(
+      `/api/settings/vpn-tunnels/${tunnel.id}/mikrotik-script`,
+      `setup-VPN-Nexfiber-${tunnel.username}.rsc`),
+  });
+  return (
+    <Drawer title={`Skrip MikroTik ${tunnel.username}`} onClose={onClose} onSubmit={onClose}>
+      <p className="mb-3 text-sm text-muted">
+        Jalankan skrip ini di MikroTik (System, Scripts, atau tempel di terminal).
+        Skrip mengunduh sertifikat, mengimpornya, lalu membuat klien OpenVPN.
+      </p>
+      {script.isPending ? (
+        <p className="text-muted">Memuat skrip</p>
+      ) : script.isError ? (
+        <p className="text-down">{script.error.message}</p>
+      ) : (
+        <pre className="max-h-96 overflow-auto rounded-sm bg-sunken p-3 font-mono text-xs whitespace-pre-wrap break-words">
+          {script.data}
+        </pre>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button
+          variant="primary"
+          disabled={!script.data}
+          onClick={async () => {
+            if (script.data) {
+              await navigator.clipboard.writeText(script.data);
+              setCopied(true);
+            }
+          }}
+        >
+          <Copy size={14} /> {copied ? "Tersalin" : "Salin skrip"}
+        </Button>
+        <Button busy={dl.isPending} onClick={() => dl.mutate()}>
+          <DownloadSimple size={14} /> Unduh .rsc
+        </Button>
+      </div>
+      {dl.error && <p className="mt-2 text-sm text-down">{dl.error.message}</p>}
+    </Drawer>
+  );
+}
+
+export function VpnTunnels() {
+  const qc = useQueryClient();
+  const [drawer, setDrawer] = useState<{ edit: VpnTunnel | null } | null>(null);
+  const [del, setDel] = useState<VpnTunnel | null>(null);
+  const [scriptFor, setScriptFor] = useState<VpnTunnel | null>(null);
+  const [host, setHost] = useState<string | null>(null);
+
+  const list = useQuery({
+    queryKey: ["vpn-tunnels"],
+    queryFn: () => api<VpnList>("/api/settings/vpn-tunnels"),
+    refetchInterval: 30_000,
+  });
+  const sync = useMutation({
+    mutationFn: () => api("/api/settings/vpn-tunnels/sync", { method: "POST" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["vpn-tunnels"] }),
+  });
+  const delMut = useMutation({
+    mutationFn: (id: number) => api(`/api/settings/vpn-tunnels/${id}`, { method: "DELETE" }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["vpn-tunnels"] });
+      setDel(null);
+    },
+  });
+  const saveHost = useMutation({
+    mutationFn: (server_host: string) => api<VpnList>("/api/settings/vpn-tunnels/settings", {
+      method: "PUT", json: { server_host },
+    }),
+    onSuccess: (data) => {
+      qc.setQueryData(["vpn-tunnels"], data);
+      setHost(null);
+    },
+  });
+
+  const d = list.data;
+  const tableQuery = {
+    isPending: list.isPending,
+    isError: list.isError,
+    error: list.error,
+    data: d?.tunnels,
+    dataUpdatedAt: list.dataUpdatedAt,
+    refetch: list.refetch,
+  };
+
+  return (
+    <div>
+      <PageTitle title="VPN Tunnels" icon={<ShieldCheck size={20} />}
+                 meta={`OpenVPN ${d ? `${d.server_host || "host belum diatur"}:${d.port}` : ""} · subnet ${d?.subnet ?? "—"}`}>
+        <Button busy={sync.isPending} onClick={() => sync.mutate()}>
+          <ArrowsClockwise size={14} /> Sinkronkan status
+        </Button>
+        <Button variant="primary" onClick={() => setDrawer({ edit: null })}>
+          <Plus size={14} /> Tambah tunnel
+        </Button>
+      </PageTitle>
+
+      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[
+          ["Total tunnel", d ? nf.format(d.total) : "—"],
+          ["Terhubung", d ? nf.format(d.connected) : "—"],
+          ["Terputus", d ? nf.format(d.disconnected) : "—"],
+          ["Subnet", d?.subnet ?? "—"],
+        ].map(([label, value]) => (
+          <div key={label} className="rounded-xl border border-subtle bg-surface p-4 shadow-card max-lg:border-0 max-lg:shadow-none">
+            <p className="text-xs font-semibold tracking-wide text-muted uppercase">{label}</p>
+            <p className="font-mono-num mt-1.5 text-xl font-bold">{value}</p>
+          </div>
+        ))}
+      </div>
+
+      <section className="mb-5 rounded-xl border border-subtle bg-surface p-4 shadow-card max-lg:border-0 max-lg:shadow-none">
+        <h2 className="mb-3 text-sm font-semibold">Host publik OpenVPN</h2>
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="min-w-64 flex-1">
+            <Field label="Host yang dihubungi MikroTik">
+              <input
+                className={input}
+                value={host ?? d?.server_host ?? ""}
+                onChange={(e) => setHost(e.target.value)}
+                placeholder="vpn.example.com"
+              />
+            </Field>
+          </div>
+          <Button
+            variant="primary"
+            disabled={host === null || host.trim() === "" || host === d?.server_host}
+            busy={saveHost.isPending}
+            onClick={() => host && saveHost.mutate(host.trim())}
+          >
+            Simpan
+          </Button>
+        </div>
+        {saveHost.error && <p className="mt-2 text-sm text-down">{saveHost.error.message}</p>}
+      </section>
+
+      <TableCard
+        query={tableQuery}
+        columns={[
+          { label: "Status", className: "w-[13%]" },
+          { label: "Username", className: "w-[15%]" },
+          { label: "IP klien", className: "w-[14%]" },
+          { label: "IP tunnel", className: "w-[13%]" },
+          { label: "Routes", className: "w-[13%]" },
+          { label: "Trafik", className: "w-[17%]" },
+          { label: "Aksi", className: "w-[15%] text-right" },
+        ]}
+        empty="Belum ada tunnel VPN."
+        emptyAction={<Button variant="primary" onClick={() => setDrawer({ edit: null })}><Plus size={14} /> Tambah tunnel</Button>}
+        loadingText="Memuat tunnel VPN"
+        row={(t: VpnTunnel) => (
+          <tr key={t.id}>
+            <td><TonePill tone={t.status === "connected" ? "up" : "down"}>{t.status === "connected" ? "Terhubung" : "Terputus"}</TonePill></td>
+            <td className="font-mono-num font-medium">{t.username}</td>
+            <td className="font-mono-num">{t.client_ip ?? "—"}</td>
+            <td className="font-mono-num">{t.tunnel_ip ?? "—"}</td>
+            <td>{t.routes.length ? <span className="font-mono-num">{t.routes.join(", ")}</span> : "—"}</td>
+            <td className="font-mono-num text-sm">{fmtBytes(t.bytes_in)} / {fmtBytes(t.bytes_out)}</td>
+            <td>
+              <div className={rowActions}>
+                <Button size="sm" onClick={() => setScriptFor(t)}><Terminal size={14} /> Skrip</Button>
+                <Button size="sm" onClick={() => setDrawer({ edit: t })}><PencilSimple size={14} /> Ubah</Button>
+                <Button size="sm" variant="danger" onClick={() => setDel(t)}><Trash size={14} /> Hapus</Button>
+              </div>
+            </td>
+          </tr>
+        )}
+        card={(t: VpnTunnel) => (
+          <MobileCard key={t.id}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono-num font-medium">{t.username}</span>
+              <TonePill tone={t.status === "connected" ? "up" : "down"}>{t.status === "connected" ? "Terhubung" : "Terputus"}</TonePill>
+            </div>
+            <p className="font-mono-num mt-1 text-sm text-muted">
+              {t.client_ip ?? "—"} · tunnel {t.tunnel_ip ?? "—"}
+            </p>
+            <p className="mt-1 text-sm text-muted">
+              {t.routes.length ? t.routes.join(", ") : "Tanpa route"} · terakhir {fmtAgo(t.last_seen_at)}
+            </p>
+            <div className={cardActions}>
+              <Button size="sm" onClick={() => setScriptFor(t)}><Terminal size={14} /> Skrip</Button>
+              <Button size="sm" onClick={() => setDrawer({ edit: t })}><PencilSimple size={14} /> Ubah</Button>
+              <Button size="sm" variant="danger" onClick={() => setDel(t)}><Trash size={14} /> Hapus</Button>
+            </div>
+          </MobileCard>
+        )}
+      />
+
+      {drawer && <TunnelDrawer edit={drawer.edit} onClose={() => setDrawer(null)} />}
+      {scriptFor && <ScriptModal tunnel={scriptFor} onClose={() => setScriptFor(null)} />}
+      {del && (
+        <Confirm
+          title={`Hapus tunnel ${del.username}?`}
+          body="Sertifikat tetap ada di server, tetapi tunnel tidak bisa lagi dipakai dan routes-nya dicabut."
+          action="Hapus tunnel"
+          onConfirm={() => delMut.mutate(del.id)}
+          onClose={() => setDel(null)}
+          busy={delMut.isPending}
+          error={delMut.error?.message}
+        />
+      )}
+    </div>
+  );
+}

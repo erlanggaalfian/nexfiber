@@ -18,8 +18,8 @@ export const SETTINGS: SettingsItem[] = [
   { label: "Splitters & Zone", to: "/settings/splitters", icon: TreeStructure, roles: ALL },
   { label: "Speed Profile", to: "/settings/speed-profiles", icon: Gauge, roles: ALL },
   { label: "Graph Data", to: "/settings/graph-data", icon: ChartLine, roles: MANAGERS },
-  { label: "VPN Tunnels", to: "/settings/vpn", icon: ShieldCheck, roles: MANAGERS, soon: true },
-  { label: "TR-069", to: "/settings/tr069", icon: Broadcast, roles: MANAGERS, soon: true },
+  { label: "VPN Tunnels", to: "/settings/vpn", icon: ShieldCheck, roles: MANAGERS },
+  { label: "TR-069", to: "/settings/tr069", icon: Broadcast, roles: MANAGERS },
 ];
 
 export const settingsFor = (role: Role) => SETTINGS.filter((s) => s.roles.includes(role));

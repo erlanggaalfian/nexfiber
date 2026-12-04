@@ -49,6 +49,10 @@ const Splitters = lazy(() =>
   import("./pages/settings/Splitters").then((m) => ({ default: m.Splitters })));
 const SpeedProfile = lazy(() =>
   import("./pages/settings/SpeedProfile").then((m) => ({ default: m.SpeedProfile })));
+const Tr069 = lazy(() =>
+  import("./pages/settings/Tr069").then((m) => ({ default: m.Tr069 })));
+const VpnTunnels = lazy(() =>
+  import("./pages/settings/VpnTunnels").then((m) => ({ default: m.VpnTunnels })));
 
 function PageFallback() {
   return <Skeleton rows={4} text="Memuat halaman…" />;
@@ -109,9 +113,8 @@ const MANAGERS: Role[] = ["superadmin", "admin"];
 
 // Hanya halaman "Segera" yang dikenal yang masih memakai Placeholder; URL settings
 // lain yang tidak dikenal diarahkan ke NotFound (bukan Placeholder yang menyamarkan typo).
-const LATER = [
-  "/settings/vpn", "/settings/tr069",
-];
+// VPN Tunnels dan TR-069 sudah jadi halaman nyata (2026-12-04).
+const LATER: string[] = [];
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -136,6 +139,8 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/settings/splitters" element={<Suspense fallback={<PageFallback />}><Splitters /></Suspense>} />
             <Route path="/settings/speed-profiles" element={<Suspense fallback={<PageFallback />}><SpeedProfile /></Suspense>} />
             <Route path="/settings/graph-data" element={<RequireSettingsRole roles={MANAGERS}><GraphData /></RequireSettingsRole>} />
+            <Route path="/settings/tr069" element={<Suspense fallback={<PageFallback />}><RequireSettingsRole roles={MANAGERS}><Tr069 /></RequireSettingsRole></Suspense>} />
+            <Route path="/settings/vpn" element={<Suspense fallback={<PageFallback />}><RequireSettingsRole roles={MANAGERS}><VpnTunnels /></RequireSettingsRole></Suspense>} />
             <Route path="/logs" element={<Suspense fallback={<PageFallback />}><Logs /></Suspense>} />
             {LATER.map((p) => <Route key={p} path={p} element={<Placeholder />} />)}
             <Route path="/settings/*" element={<NotFound />} />

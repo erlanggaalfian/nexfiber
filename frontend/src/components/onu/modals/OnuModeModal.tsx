@@ -199,7 +199,7 @@ export function OnuModeModal(
                       disabled: allowed.length > 0 && !allowed.includes(m.value),
                     }))} />
           </Row>
-          <Row label="Metode konfigurasi" hint="TR-069 belum tersedia, konfigurasi memakai OMCI.">
+          <Row label="Metode konfigurasi" hint="Ganti metode lewat panel TR-069 di halaman ini (pasang atau lepas profil ACS).">
             <Radios name="config-method" value={cfg} onChange={setCfg}
                     options={[
                       { value: "omci", label: "OMCI" },

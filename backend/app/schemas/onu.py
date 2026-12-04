@@ -122,6 +122,9 @@ class OnuDetail(OnuRow):
     upload_speed_profile_id: int | None
     line_profile_id: str | None
     srv_profile_id: str | None
+    # Metode konfigurasi WAN (omci/tr069) + profil TR-069 terpasang.
+    config_method: str = "omci"
+    tr069_profile_id: int | None = None
     software_version: str | None
     hardware_version: str | None
     # Mode EFEKTIF yang dipakai UI: hasil baca CLI/running-config bila ada, kalau tidak

@@ -260,6 +260,8 @@ export type OnuDetail = OnuRow & {
   splitter_port: number | null;
   download_speed_profile_id: number | null; upload_speed_profile_id: number | null;
   line_profile_id: string | null; srv_profile_id: string | null;
+  /** Metode konfigurasi WAN: omci (CLI) atau tr069 (GenieACS). */
+  config_method?: string; tr069_profile_id?: number | null;
   software_version: string | null; hardware_version: string | null;
   onu_mode: string | null; wan_mode: string | null; mgmt_ip_mode: string | null;
   mgmt_vlan?: number | null;
@@ -426,4 +428,75 @@ export type OnuPreset = {
   download_profile: string | null; upload_profile: string | null;
   onu_mode: "routing" | "bridging"; wan_mode: "webpage" | "dhcp" | "static" | "pppoe";
   zone_id: number | null; splitter_id: number | null;
+};
+/** TR-069 (GenieACS) — Settings + panel Detail ONU. */
+export type Tr069Profile = {
+  id: number; name: string; acs_url: string; username: string | null;
+  has_password: boolean; periodic_inform_interval: number;
+  mgmt_vlan: number | null; mgmt_priority: number;
+  vlan_mode: "management" | "internet"; is_default: boolean;
+  is_active: boolean; description: string | null;
+  created_at: string; updated_at: string;
+};
+
+export type Tr069Status = {
+  enabled: boolean; cwmp_url: string; nbi_url: string;
+  services: Record<string, { name: string; port: number; status: string; http_code: number }>;
+  nbi_ok: boolean; device_count: number; online_24h: number;
+  faults_count: number; tr069_onu_count: number;
+};
+
+export type Tr069DeviceRow = {
+  device_id: string; serial_number: string | null; manufacturer: string | null;
+  model: string | null; software_version: string | null;
+  last_inform: string | null; optical_power: unknown;
+  onu_id: number | null; onu_name: string | null; config_method: string | null;
+};
+
+export type Tr069Fault = {
+  id: string | null; device_id: string | null; code: string | null;
+  message: string | null; detail: unknown; timestamp: string | null;
+  retries: number | null;
+};
+
+export type Tr069DeviceSummary = {
+  device_id: string; manufacturer: string | null; model: string | null;
+  product_class: string | null; serial_number: string | null;
+  software_version: string | null; hardware_version: string | null;
+  last_inform: string | null; registered: string | null;
+  connection_request_url: string | null;
+  periodic_inform_interval: number | null; optical_power: unknown;
+  ppp: { path: string; name: string | null; username: string | null;
+         connection_status: string | null; external_ip: string | null;
+         vlan: unknown; nat: boolean | null }[];
+  ip: { path: string; name: string | null; connection_type: string | null;
+        addressing_type: string | null; external_ip: string | null;
+        connection_status: string | null; vlan: unknown }[];
+  wlan: { index: number; ssid: string | null; enable: boolean | null;
+          channel: unknown; auto_channel: boolean | null;
+          standard: string | null; ssid_broadcast: boolean | null;
+          tx_power: unknown; max_devices: unknown; wmm: boolean | null }[];
+  lan: { ip: string | null; subnet: string | null; dhcp_enable: boolean | null;
+         dhcp_start: string | null; dhcp_end: string | null };
+};
+
+export type OnuTr069 = {
+  onu_id: number; serial_number: string; config_method: string;
+  profile: Tr069Profile | null; device: Tr069DeviceSummary | null;
+  acs_error: string | null;
+};
+
+/** VPN Tunnels (OpenVPN MikroTik). */
+export type VpnTunnel = {
+  id: number; username: string; routes: string[]; status: string;
+  client_ip: string | null; tunnel_ip: string | null;
+  last_seen_at: string | null; cert_issued_at: string | null;
+  bytes_in: number | null; bytes_out: number | null;
+  created_at: string; updated_at: string;
+};
+
+export type VpnList = {
+  subnet: string; server_host: string; port: number; enabled: boolean;
+  total: number; connected: number; disconnected: number;
+  tunnels: VpnTunnel[];
 };

@@ -37,7 +37,8 @@
  *    (`onu_traffic_history`, diisi job worker `sample_onu_traffic` tiap 5 menit lewat
  *    SNMP); titik tanpa laju (sampel pertama/wrap/sampler berhenti) memutus garis, tidak
  *    pernah digambar nol, dan pesan kosong hanya muncul kalau sampelnya memang belum ada;
- *  - tombol `TR-069` dirender MATI (belum ada ACS internal), bukan tombol ke endpoint karangan.
+ *  - panel `TR-069` (khusus manajer) memakai GenieACS nyata: profil didorong
+ *    sebagai job CLI, aksi ACS sebagai job NBI; tanpa data karangan.
  *
  *  Warna memakai token Nexfiber sendiri (`bg-surface`, `text-fiber`, dst.), bukan palet/CDN
  *  desain acuan, dan tidak ada data contoh dari desain yang disalin: semua nilai dari API.
@@ -93,6 +94,7 @@ import {
 } from "../components/onu/detail/shared";
 import { OnuHeaderCard, OnuIdentityCard } from "../components/onu/detail/OnuHeaderCard";
 import { OnuServiceCard, OnuSpeedProfileCard } from "../components/onu/detail/OnuServiceCard";
+import { OnuTr069Card } from "../components/onu/detail/OnuTr069Card";
 import {
   DIAG_LABEL, OnuActionsCard, OnuDiagnosticsPanel, type DiagView,
 } from "../components/onu/detail/OnuDiagnosticsPanel";
@@ -593,6 +595,8 @@ export function OnuDetail() {
       />
 
       <OnuSpeedProfileCard d={d} onAction={setModal} />
+
+      {isManager && <OnuTr069Card d={d} />}
 
       <div className="grid items-start gap-5">
         <OnuHardwareCard d={d} specs={specs} onAction={setModal} />
