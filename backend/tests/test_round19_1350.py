@@ -210,6 +210,9 @@ async def test_noop_patches_write_no_update_log() -> None:
             assert await _log_count("graph_data.set_retention", "graph_retention") == base
     finally:
         async with SessionLocal() as db:
+            await db.execute(text(
+                "DELETE FROM activity_logs WHERE user_id IN "
+                "(SELECT id FROM users WHERE username LIKE :p)"), {"p": f"%{tag}%"})
             for stmt in (
                 "DELETE FROM splitters WHERE name LIKE :p",
                 "DELETE FROM zones WHERE name LIKE :p",
@@ -284,6 +287,9 @@ async def test_olt_settings_same_secret_starts_no_chain() -> None:
                     "DELETE FROM olts WHERE id = :i",
                 ):
                     await db.execute(text(stmt), {"i": olt_id})
+            await db.execute(text(
+                "DELETE FROM activity_logs WHERE user_id IN "
+                "(SELECT id FROM users WHERE username LIKE :p)"), {"p": f"r19o_{tag}%"})
             await db.execute(text("DELETE FROM users WHERE username LIKE :p"),
                              {"p": f"r19o_{tag}%"})
             await db.commit()
