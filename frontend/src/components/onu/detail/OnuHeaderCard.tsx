@@ -215,11 +215,15 @@ export function OnuIdentityCard(
         <Block title="Informasi ONU" sub="Koneksi dan pelanggan" id="identitas" className="h-full lg:col-span-6"
                action={<span className="font-mono-num text-xs text-faint">ID: {d.id}</span>}>
           <div className="flex flex-col gap-1">
+            {/* Tautan nilai memakai pola tombol DRow (-my-2 py-2): area
+                klik desktop sekitar 35px tanpa meninggikan baris,
+                mobile 44px. Tautan teks polos hanya 19px (probe
+                putaran 39). */}
             <DRow label="OLT" value={
-              <Link className="inline-flex min-h-11 items-center text-fiber hover:underline lg:min-h-0" to={`/olt/${d.olt_id}`}>{d.olt_name}</Link>
+              <Link className="-my-2 inline-flex min-h-11 items-center py-2 text-fiber hover:underline lg:min-h-0" to={`/olt/${d.olt_id}`}>{d.olt_name}</Link>
             } />
             <DRow label="ONU" value={
-              <Link className="inline-flex min-h-11 items-center text-fiber hover:underline lg:min-h-0" to={`/configured?olt_id=${d.olt_id}`}>
+              <Link className="-my-2 inline-flex min-h-11 items-center py-2 text-fiber hover:underline lg:min-h-0" to={`/configured?olt_id=${d.olt_id}`}>
                 {onuIf}
               </Link>
             } />
@@ -261,13 +265,13 @@ export function OnuIdentityCard(
                 )}
                 {/* "History" pada acuan = tautan ke riwayat ONU; di Nexfiber riwayatnya ada
                     di halaman Logs, dicari lewat param `q` yang memang dipakai halaman itu. */}
-                <Link className="inline-flex min-h-11 items-center text-fiber hover:underline lg:min-h-0" to={`/logs?q=${encodeURIComponent(d.serial_number)}`}>
+                <Link className="-my-2 inline-flex min-h-11 items-center py-2 text-fiber hover:underline lg:min-h-0" to={`/logs?q=${encodeURIComponent(d.serial_number)}`}>
                   Riwayat
                 </Link>
               </>
             } />
             <DRow label="Lokasi" value={d.latitude !== null && d.longitude !== null
-              ? <a className="inline-flex min-h-11 items-center text-fiber hover:underline lg:min-h-0" target="_blank" rel="noreferrer"
+              ? <a className="-my-2 inline-flex min-h-11 items-center py-2 text-fiber hover:underline lg:min-h-0" target="_blank" rel="noreferrer"
                    href={`https://www.openstreetmap.org/?mlat=${d.latitude}&mlon=${d.longitude}#map=17/${d.latitude}/${d.longitude}`}>
                   {coordText(d.latitude, d.longitude)}
                 </a>

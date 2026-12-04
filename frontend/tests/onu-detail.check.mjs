@@ -737,14 +737,18 @@ check("G30 Button busy menyiratkan disabled dan modal busy tidak bisa ditutup", 
 });
 
 check("baseline dummy: rentang 1 hari, 2 hari, 1 minggu, 1 bulan dan legenda LIVE tunggal", () => {
-  const optical = readFileSync(join(DETAIL_DIR, "OnuOpticalCard.tsx"), "utf8");
+  /* Label rentang satu sumber di shared.tsx (HISTORY_RANGES) sejak
+     putaran 39; kartu optik dan Graph Data mengimpornya. */
+  const shared = readFileSync(join(DETAIL_DIR, "shared.tsx"), "utf8");
   for (const label of ['"1 hari"', '"2 hari"', '"1 minggu"', '"1 bulan"']) {
-    assert.ok(optical.includes(label), `label rentang ${label} hilang`);
+    assert.ok(shared.includes(label), `label rentang ${label} hilang`);
   }
+  const optical = readFileSync(join(DETAIL_DIR, "OnuOpticalCard.tsx"), "utf8");
+  assert.ok(optical.includes("HISTORY_RANGES"), "kartu optik tidak memakai rentang bersama");
   const diag = readFileSync(join(DETAIL_DIR, "OnuDiagnosticsPanel.tsx"), "utf8");
   assert.equal((diag.match(/<ChartLegend/g) ?? []).length, 1, "legenda LIVE ganda kembali");
-  assert.ok(diag.includes("top >= 1 ? 1 : 2"), "tick trafik LIVE tidak desimal saat puncak di bawah 1 Mbps");
-  const shared = readFileSync(join(DETAIL_DIR, "shared.tsx"), "utf8");
+  assert.ok(diag.includes("trafficTickLabels"), "tick trafik LIVE tidak memakai helper bersama");
+  assert.ok(shared.includes("top >= 1 ? 1 : 2"), "tick trafik tidak desimal saat puncak di bawah 1 Mbps");
   assert.ok(shared.includes("hi <= 1 ? 2 : 1"), "axisTickLabels tidak desimal untuk sumbu paling tinggi 1");
 });
 
@@ -765,6 +769,19 @@ check("1910 sumbu grafik berakhir di sekarang dan legenda menyatakan umur sampel
   assert.ok(optical.includes("staleLabel(lastRatedT, HISTORY_GAP_MS[range] * 2)"), "legenda trafik tidak menyatakan umur");
   const header = readFileSync(join(DETAIL_DIR, "OnuHeaderCard.tsx"), "utf8");
   assert.ok(header.includes("Sampel terakhir"), "subteks sampel terakhir kotak Rx hilang");
+});
+
+check("kontrak putaran 39: dialog Logs mengambil teks utuh dan badge pending count-only", () => {
+  const logs = readFileSync(join(here, "..", "src", "pages", "Logs.tsx"), "utf8");
+  assert.ok(logs.includes("`/api/logs/${log.id}`"), "dialog Logs tidak mengambil teks utuh per id");
+  assert.ok(logs.includes("enabled: log.has_raw"), "pengambilan teks utuh tidak digerbangi has_raw");
+  assert.ok(logs.includes("Teks di atas terpotong di daftar, memuat teks utuh"), "penanda potong selama memuat hilang");
+  assert.ok(logs.includes("Teks utuh gagal dimuat"), "kegagalan memuat teks utuh tidak dinyatakan");
+  const layout = readFileSync(join(here, "..", "src", "components", "Layout.tsx"), "utf8");
+  assert.ok(layout.includes('"/api/onus/pending/count"'), "badge pending tidak memakai endpoint count");
+  assert.ok(!layout.includes('api<PendingOnu[]>("/api/onus/pending")'), "badge pending masih memuat daftar pending");
+  const api = readFileSync(join(here, "..", "src", "lib", "api.ts"), "utf8");
+  assert.ok(api.includes("has_raw: boolean; raw_truncated: boolean;"), "tipe LogRow/OnuLog tidak membawa penanda raw");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

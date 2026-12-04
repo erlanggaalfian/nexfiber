@@ -108,7 +108,9 @@ function KpiGrid({ d, changed }: { d: Dash; changed: ReadonlySet<string> }) {
         context={<><span className="font-mono-num">{nf.format(d.olts.length)}</span> OLT · <span className="font-mono-num">{nf.format(oltOnline)}</span> terhubung</>}
         icon={<Users size={20} />} tint="fiber" to="/configured" changed={changed.has("total")} />
       <KpiCard label="Online" value={<CountUp value={online} />}
-        context={<><span className="font-mono-num font-semibold text-ink">{pctLabel}%</span> dari total</>}
+        context={total > 0
+          ? <><span className="font-mono-num font-semibold text-ink">{pctLabel}%</span> dari total</>
+          : "belum ada ONU"}
         icon={<Globe size={20} />} tint="up" to="/configured?status=online" changed={changed.has("online")} />
       <KpiCard label="LOS"
         value={<span className={los > 0 ? "text-down" : undefined}><CountUp value={los} /></span>}
@@ -467,9 +469,12 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
             return (
               <Link key={o.id} to={`/olt/${o.id}`}
                 className="block rounded-lg px-2 py-3.5 transition-colors duration-[var(--motion-hover)] hover:bg-sunken focus-visible:bg-sunken active:bg-subtle motion-reduce:transition-none">
+                {/* Nama dan model membungkus penuh: baris ini tautan
+                    sentuh di mobile, truncate + title tidak bisa
+                    dipulihkan tanpa hover. */}
                 <span className="flex items-center gap-2.5">
-                  <span className="min-w-0 truncate font-semibold text-ink" title={o.name}>{o.name}</span>
-                  <span className="min-w-0 truncate text-sm text-muted" title={`${vendorLabel(o.vendor)} ${o.model ?? ""}`.trim()}>{vendorLabel(o.vendor)} {o.model}</span>
+                  <span className="min-w-0 break-words font-semibold text-ink" title={o.name}>{o.name}</span>
+                  <span className="min-w-0 break-words text-sm text-muted" title={`${vendorLabel(o.vendor)} ${o.model ?? ""}`.trim()}>{vendorLabel(o.vendor)} {o.model}</span>
                   <span className="ml-auto shrink-0"><StatusBadge status={o.status} withLabel /></span>
                 </span>
                 <span className="mt-2.5 block h-1.5 overflow-hidden rounded-full bg-sunken" aria-hidden>
@@ -604,7 +609,7 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
                   )}
                 </span>
                 {(l.onu_serial || l.olt_name) && (
-                  <span className="truncate font-mono-num text-xs text-muted"
+                  <span className="break-all font-mono-num text-xs text-muted"
                         title={l.onu_serial ? `${l.onu_serial}${l.olt_name ? ` @ ${l.olt_name}` : ""}` : `OLT ${l.olt_name}`}>
                     {l.onu_serial
                       ? `${l.onu_serial}${l.olt_name ? ` @ ${l.olt_name}` : ""}`

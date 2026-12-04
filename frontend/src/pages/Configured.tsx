@@ -14,8 +14,9 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import {
   Confirm, FilterChip, MobileCard, MultiFilter, TableCard, filterInput,
+  metaLabel, metaMono, metaValue,
 } from "../components/crud";
-import { fmtAgo, fmtDateTime, PageTitle, RX_BUCKETS, fmt1, nf, onuStatusKey, ponLabel, profileLabel, reasonLabel, statusAccent } from "../components/data";
+import { fmtAgo, fmtDateTime, PageTitle, RX_BUCKETS, fmt1, nf, onuStatusKey, ponLabel, profileLabel, reasonLabel, statusAccent, statusParts } from "../components/data";
 import { OpticalBadge } from "../components/ui/OpticalBadge";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { Button } from "../components/ui/button";
@@ -28,14 +29,11 @@ import {
 } from "../lib/api";
 import { useAuth } from "../lib/auth";
 
-const STATUS_OPTIONS = [
-  { value: "online", label: "Online" },
-  { value: "offline", label: "Offline" },
-  { value: "los", label: "LOS" },
-  { value: "dying_gasp", label: "Dying Gasp" },
-  { value: "power_off", label: "Mati listrik" },
-  { value: "unknown", label: "Belum diketahui" },
-];
+/* Label filter status diturunkan dari peta status bersama
+   (statusParts), bukan salinan kedua: daftar nilai tetap lokal
+   karena hanya subset status yang bisa difilter di halaman ini. */
+const STATUS_OPTIONS = ["online", "offline", "los", "dying_gasp", "power_off", "unknown"]
+  .map((value) => ({ value, label: statusParts(value).short }));
 
 /** Label bucket diambil dari RX_BUCKETS supaya tidak ada daftar bucket kedua. */
 const SIGNAL_OPTIONS = [
@@ -75,15 +73,8 @@ type ConfiguredRowProps = {
  *  kali. Memo hanya berguna karena props-nya stabil: `o` dari cache,
  *  `checked` boolean, callback useCallback. Baris hanya me-render ulang bila
  *  datanya berubah atau checkbox-nya di-toggle. */
-/* Label metadata kartu mobile: uppercase 11px muted di atas nilai
-   (pola .drow prototipe). Satu gaya dipakai semua sel metadata kartu
-   halaman ini supaya tidak ada variasi label per sel. */
-const metaLabel = "text-[11px] font-medium uppercase tracking-wide text-muted";
-/* Nilai metadata membungkus penuh, tidak truncate: sel setengah lebar
-   kartu memotong nama splitter berlabel lokasi dan tipe ONU panjang
-   tanpa jalan pulih di sentuh (title tidak ada di kartu ini). */
-const metaValue = "mt-0.5 break-words text-[13px] leading-snug font-medium text-ink";
-const metaMono = "mt-0.5 break-words font-mono-num text-[13px] leading-snug font-medium text-ink";
+/* Gaya metadata kartu mobile (metaLabel/metaValue/metaMono) tinggal
+   di crud.tsx, dipakai bersama kartu Unconfigured. */
 
 /** Rx ONU lewat OpticalBadge bersama: nilai terukur menjadi kapsul
  *  bucket, tanpa bacaan tampil strip untuk semua status termasuk LOS
@@ -115,7 +106,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
               dua baris memotong nama panjang seperti "Bapak Gatot suharto
               (terminal Ngadirojo)" yang sebelumnya utuh. */}
           <span className="line-clamp-3 text-[15px] font-semibold leading-snug text-ink">{o.customer_name ?? o.name ?? "—"}</span>
-          <span className="mt-0.5 block truncate font-mono-num text-xs text-muted">{o.serial_number}</span>
+          <span className="mt-0.5 block truncate font-mono-num text-xs text-muted" title={o.serial_number}>{o.serial_number}</span>
         </div>
         {/* Klaster kontrol kanan: checkbox dan chevron sama-sama target
             44px dan sejajar tengah, bukan checkbox menempel atas dengan
@@ -230,7 +221,7 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
             padding .tbl, jadi area klik menutup sel penuh tanpa
             meninggikan baris (min-h-11 lama membuat baris 70px dan
             header 71px, jauh di atas tabel lain yang 43px). */}
-        <label className="flex cursor-pointer items-center justify-center -my-[0.8125rem] -mx-[0.875rem] px-[0.875rem] py-[0.8125rem]">
+        <label className="flex cursor-pointer items-center justify-center -my-[0.8125rem] -mx-[0.875rem] px-[0.875rem] py-[0.8125rem] has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-fiber">
           <input
             className="size-5 accent-brand"
             type="checkbox"
@@ -625,7 +616,7 @@ export function Configured() {
                16px menyamai tinggi baris teks kepala (text-xxs) supaya
                checkbox 20px tidak meninggikan header menjadi 47px di
                atas 43px tabel lain; checkbox tetap 20px dan terpusat. */
-            <label className="flex cursor-pointer items-center justify-center -my-[0.8125rem] -mx-[0.875rem] px-[0.875rem] py-[0.8125rem]">
+            <label className="flex cursor-pointer items-center justify-center -my-[0.8125rem] -mx-[0.875rem] px-[0.875rem] py-[0.8125rem] has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-fiber">
               <span className="flex h-4 items-center justify-center">
               <input type="checkbox" className="size-5 shrink-0 accent-brand" aria-label="Pilih semua di halaman ini" checked={allPicked}
                      ref={(el) => { if (el) el.indeterminate = picked.length > 0 && !allPicked; }}

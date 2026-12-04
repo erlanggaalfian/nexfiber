@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const page = await readFile(new URL("../src/pages/settings/GraphData.tsx", import.meta.url), "utf8");
+const data = await readFile(new URL("../src/components/data.tsx", import.meta.url), "utf8");
+const shared = await readFile(new URL("../src/components/onu/detail/shared.tsx", import.meta.url), "utf8");
 const nav = await readFile(new URL("../src/lib/nav.ts", import.meta.url), "utf8");
 const routes = await readFile(new URL("../src/main.tsx", import.meta.url), "utf8");
 let passed = 0;
@@ -24,8 +26,11 @@ check("retensi dan alur pratinjau-konfirmasi-hapus terhubung API", () => {
   assert.match(page, /<Confirm/);
 });
 check("tanggal dibatasi hari WIB dan OLT opsional", () => {
-  assert.match(page, /timeZone: "Asia\/Jakarta"/);
-  assert.match(page, /max={todayWib\(\)}/);
+  /* Hari WIB satu sumber di data.tsx (jakartaDayKey) sejak putaran 39;
+     halaman memakainya untuk batas tanggal. */
+  assert.match(data, /APP_TIME_ZONE = "Asia\/Jakarta"/);
+  assert.match(page, /jakartaDayKey\(Date\.now\(\)\)/);
+  assert.match(page, /max={today}/);
   assert.match(page, /Semua OLT dalam cakupan/);
 });
 check("bawaan OLT online pertama, bukan OLT pertama daftar", () => {
@@ -84,9 +89,11 @@ check("G20 halaman grafik per ONU dijepit ke halaman terakhir", () => {
   assert.match(page, /<Pagination page=\{page\}/);
 });
 check("rentang baseline 1 hari, 2 hari, 1 minggu, 1 bulan dengan 48h ke 2d", () => {
-  for (const label of ['"1 hari"', '"2 hari"', '"1 minggu"', '"1 bulan"']) assert.ok(page.includes(label), label);
+  /* Label dan ambang celah satu sumber di shared.tsx sejak putaran 39. */
+  for (const label of ['"1 hari"', '"2 hari"', '"1 minggu"', '"1 bulan"']) assert.ok(shared.includes(label), label);
   assert.match(page, /range === "48h" \? "2d"/);
-  assert.match(page, /"48h": 45 \* 60 \* 1000/);
+  assert.match(shared, /"48h": 45 \* 60 \* 1000/);
+  assert.match(page, /HISTORY_GAP_MS\[range\]/);
 });
 check("G29 tint KPI Suhu netral, tanpa ambang karangan", () => {
   assert.match(page, /<KpiCard label="Suhu"[\s\S]{0,300}?tint="idle"/);

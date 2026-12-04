@@ -45,6 +45,18 @@ const digitsParam = (v: string | null): string => (v && /^\d+$/.test(v) ? v : ""
  *  yang sama dengan judul modal asalnya, lewat modul bersama
  *  `lib/actionTitles.ts` (dipakai juga dialog status job OnuActionModals). */
 function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
+  /* Daftar hanya membawa kepala raw 4.000 karakter (putaran 39): teks
+     utuh diambil dari GET /api/logs/{id} saat dialog dibuka. Selama
+     memuat, kepala daftar tampil dengan penanda potong yang jujur;
+     gagal memuat tidak menyembunyikan kepala, hanya menyatakan teks
+     utuh belum terbaca. */
+  const full = useQuery({
+    queryKey: ["log", log.id],
+    queryFn: () => api<LogRow>(`/api/logs/${log.id}`),
+    enabled: log.has_raw,
+  });
+  const shown = full.data ?? log;
+  const headOnly = log.has_raw && !full.data;
   return (
     <ModalShell title={actionTitle(log.action, log.success)} onClose={onClose} closeLabel="Tutup">
       {/* dd dipaksa min-w-0 + break-words: di grid 2 kolom, nilai default
@@ -57,7 +69,7 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
         <dt className="text-muted">ONU</dt><dd className="break-all font-mono-num">{log.onu_serial ?? "—"}</dd>
         <dt className="text-muted">Hasil</dt><dd><ResultPill success={log.success} /></dd>
       </dl>
-      {log.raw_command && (
+      {shown.raw_command && (
         <>
           <p className="mb-1 text-xs text-muted">Perintah dikirim</p>
           {/* Perintah satu baris panjang dibungkus pada batas kata, bukan
@@ -65,16 +77,28 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
               diputus di tengah token (break-all membuat "vlan" terbaca
               "vl an"); token yang sendirian melebihi lebar tetap diputus
               break-words. Sama seperti Respons perangkat di bawahnya. */}
-          <pre className="mb-4 max-h-48 overflow-auto rounded-md bg-sunken p-3 font-mono text-xs whitespace-pre-wrap break-words">{log.raw_command}</pre>
+          <pre className="mb-4 max-h-48 overflow-auto rounded-md bg-sunken p-3 font-mono text-xs whitespace-pre-wrap break-words">{shown.raw_command}</pre>
         </>
       )}
-      {log.raw_output && (
+      {shown.raw_output && (
         <>
           <p className="mb-1 text-xs text-muted">Respons perangkat</p>
-          <pre className="mb-4 max-h-48 overflow-auto rounded-md bg-sunken p-3 font-mono text-xs whitespace-pre-wrap break-words">{log.raw_output}</pre>
+          <pre className="mb-4 max-h-48 overflow-auto rounded-md bg-sunken p-3 font-mono text-xs whitespace-pre-wrap break-words">{shown.raw_output}</pre>
         </>
       )}
-      {!log.raw_command && !log.raw_output && <p className="text-muted">Tidak ada perintah perangkat untuk aksi ini.</p>}
+      {headOnly && log.raw_truncated && full.isPending && (
+        <p className="text-sm text-muted" role="status">Teks di atas terpotong di daftar, memuat teks utuh…</p>
+      )}
+      {headOnly && log.raw_truncated && full.isError && (
+        <p className="flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
+          Teks utuh gagal dimuat, yang tampil hanya potongan awal.
+          <Button size="sm" variant="quiet" onClick={() => full.refetch()}>Coba lagi</Button>
+        </p>
+      )}
+      {full.data?.raw_truncated && (
+        <p className="text-sm text-muted" role="status">Teks utuh melebihi batas tampil server, ditampilkan sebatas 100.000 karakter pertama.</p>
+      )}
+      {!log.has_raw && <p className="text-muted">Tidak ada perintah perangkat untuk aksi ini.</p>}
     </ModalShell>
   );
 }
@@ -134,7 +158,7 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
         <span className="block font-mono-num whitespace-nowrap">{fmtDateTime(l.created_at)}</span>
         <span className="block font-mono-num text-xs whitespace-nowrap text-muted">{fmtAgo(l.created_at)}</span>
       </td>
-      <td>{l.username ?? "sistem"}</td>
+      <td className="break-all">{l.username ?? "sistem"}</td>
       <td className="hidden xl:table-cell">
         <span className="block max-w-40 truncate" title={l.olt_name ?? undefined}>
           {l.olt_name ?? "—"}
@@ -303,7 +327,7 @@ export function Logs() {
   return (
     <>
       <PageTitle title="Log" icon={<ClockCounterClockwise size={16} />}>
-        <span className="text-muted">{logs.data ? `${nf.format(total)} log` : "— log"}</span>
+        <span className="text-muted">{logs.data ? <><span className="font-mono-num">{nf.format(total)}</span> log</> : "— log"}</span>
       </PageTitle>
 
       <div className="mb-5 flex flex-wrap items-center gap-3">

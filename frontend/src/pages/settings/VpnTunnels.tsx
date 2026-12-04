@@ -3,7 +3,7 @@
  *  halaman ini juga menyinkronkan saat dibuka.
  */
 import {
-  ArrowsClockwise, Copy, DownloadSimple, Plus, ShieldCheck,
+  ArrowsClockwise, Check, Copy, DownloadSimple, Plus, ShieldCheck,
 } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,16 +11,16 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
 import {
-  Confirm, Drawer, Field, MobileCard, TableCard, cardActions, input, rowActions,
+  Confirm, Drawer, Field, InlineSettingCard, MobileCard, TableCard, cardActions, input, rowActions,
 } from "../../components/crud";
 import { PageTitle, fmtAgo, fmtDateTime, formatBytes, nf } from "../../components/data";
 import { ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
-import { SectionHeader } from "../../components/ui/SectionHeader";
 import { StatCard } from "../../components/ui/StatCard";
 import { TonePill } from "../../components/ui/StatusBadge";
 import { api, download, getToken, type VpnList, type VpnTunnel } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
+import { copyText } from "../../lib/clipboard";
 import { shouldAutoFocus } from "../../lib/desktopFocus";
 
 const schema = z.object({
@@ -113,6 +113,7 @@ function TunnelDrawer({ edit, onClose }: { edit: VpnTunnel | null; onClose: () =
 
 function ScriptModal({ tunnel, onClose }: { tunnel: VpnTunnel; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const script = useQuery({
     queryKey: ["vpn-script", tunnel.id],
     queryFn: async () => {
@@ -150,19 +151,25 @@ function ScriptModal({ tunnel, onClose }: { tunnel: VpnTunnel; onClose: () => vo
         <Button
           variant="primary"
           disabled={!script.data}
-          onClick={async () => {
-            if (script.data) {
-              await navigator.clipboard.writeText(script.data);
-              setCopied(true);
-            }
+          onClick={() => {
+            if (!script.data) return;
+            /* Salin lewat copyText bersama: kegagalan clipboard
+               (izin browser) dinyatakan, bukan diam-diam, dan
+               penanda Tersalin kembali sesudah dua detik. */
+            void copyText(script.data).then((ok) => {
+              setCopied(ok);
+              setCopyFailed(!ok);
+              if (ok) window.setTimeout(() => setCopied(false), 2000);
+            });
           }}
         >
-          <Copy size={14} /> {copied ? "Tersalin" : "Salin skrip"}
+          {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Tersalin" : "Salin skrip"}
         </Button>
         <Button busy={dl.isPending} onClick={() => dl.mutate()}>
           <DownloadSimple size={14} /> Unduh .rsc
         </Button>
       </div>
+      {copyFailed && <p className="mt-2 text-sm text-down">Skrip gagal disalin. Unduh berkas .rsc atau salin teksnya manual.</p>}
       {dl.error && <p className="mt-2 text-sm text-down">{dl.error.message}</p>}
     </ModalShell>
   );
@@ -219,7 +226,7 @@ export function VpnTunnels() {
   return (
     <div>
       <PageTitle title="VPN Tunnels" icon={<ShieldCheck size={16} aria-hidden />}
-                 meta={`OpenVPN ${d ? `${d.server_host || "host belum diatur"}:${d.port}` : ""} · subnet ${d?.subnet ?? "—"}`}>
+                 meta={d ? `OpenVPN ${d.server_host || "host belum diatur"}:${d.port} · subnet ${d.subnet}` : "OpenVPN"}>
         {canWrite && (
           <>
             <Button busy={sync.isPending} onClick={() => sync.mutate()}>
@@ -238,7 +245,7 @@ export function VpnTunnels() {
         </p>
       )}
 
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard label="Total tunnel" value={d ? nf.format(d.total) : "—"} />
         <StatCard label="Terhubung" value={d ? nf.format(d.connected) : "—"} />
         <StatCard label="Terputus" value={d ? nf.format(d.disconnected) : "—"} />
@@ -246,35 +253,20 @@ export function VpnTunnels() {
         <StatCard label="Subnet" value={d?.subnet ?? "—"} smallValue />
       </div>
 
-      <section className="mb-5 rounded-xl border border-subtle bg-surface p-5 shadow-card max-lg:border-0 max-lg:shadow-none sm:p-6">
-        <SectionHeader title="Host publik OpenVPN" className="mb-3" />
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="min-w-64 flex-1">
-            <Field label="Host yang dihubungi MikroTik">
-              <input
-                className={input}
-                value={host ?? d?.server_host ?? ""}
-                onChange={(e) => setHost(e.target.value)}
-                placeholder="vpn.example.com"
-                disabled={!canWrite || !d}
-              />
-            </Field>
-          </div>
-          {canWrite && (
-            <Button
-              variant="primary"
-              className="w-full sm:w-auto"
-              disabled={!d || host === null || host.trim() === "" || host === d?.server_host}
-              busy={saveHost.isPending}
-              onClick={() => host && saveHost.mutate(host.trim())}
-            >
-              Simpan
-            </Button>
-          )}
-        </div>
-        {saveHost.error && <p className="mt-2 text-sm text-down">{saveHost.error.message}</p>}
-        {!canWrite && <p className="mt-2 text-sm text-muted">Tunnel dan host VPN global hanya bisa diubah Superadmin.</p>}
-      </section>
+      <InlineSettingCard
+        title="Host publik OpenVPN"
+        label="Host yang dihubungi MikroTik"
+        value={host ?? d?.server_host ?? ""}
+        onChange={setHost}
+        placeholder="vpn.example.com"
+        disabled={!canWrite || !d}
+        canWrite={canWrite}
+        saveDisabled={!d || host === null || host.trim() === "" || host === d?.server_host}
+        busy={saveHost.isPending}
+        onSave={() => host && saveHost.mutate(host.trim())}
+        error={saveHost.error?.message ?? null}
+        note={!canWrite ? <p className="mt-2 text-sm text-muted">Tunnel dan host VPN global hanya bisa diubah Superadmin.</p> : undefined}
+      />
 
       <TableCard
         query={tableQuery}
@@ -293,10 +285,10 @@ export function VpnTunnels() {
         row={(t: VpnTunnel) => (
           <tr key={t.id}>
             <td><TonePill tone={t.status === "connected" ? "up" : "down"}>{t.status === "connected" ? "Terhubung" : "Terputus"}</TonePill></td>
-            <td className="font-mono-num font-medium">{t.username}</td>
+            <td className="font-mono-num font-medium break-all">{t.username}</td>
             <td className="font-mono-num">{t.client_ip ?? "—"}</td>
             <td className="font-mono-num">{t.tunnel_ip ?? "—"}</td>
-            <td>{t.routes.length ? <span className="font-mono-num">{t.routes.join(", ")}</span> : "—"}</td>
+            <td>{t.routes.length ? <span className="font-mono-num break-words">{t.routes.join(", ")}</span> : "—"}</td>
             <td className="font-mono-num text-sm">masuk {formatBytes(t.bytes_in)} · keluar {formatBytes(t.bytes_out)}</td>
             <td>
               <div className={rowActions}>

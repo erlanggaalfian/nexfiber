@@ -10,6 +10,7 @@ import { DONE, jobStatusLabel, useJob } from "../lib/jobs";
 import { ConfirmShell, DrawerShell } from "./onu/modals/ModalShell";
 import { Bar, ErrorState, Skeleton, StaleBanner } from "./data";
 import { EmptyState } from "./ui/EmptyState";
+import { SectionHeader } from "./ui/SectionHeader";
 import { Button } from "./ui/button";
 
 /* SATU tinggi form di seluruh aplikasi: crud.input dan ModalShell.field
@@ -42,6 +43,52 @@ export const rowActions = "flex flex-nowrap items-center justify-end gap-1";
  *  menyisakan tombol yatim di baris kedua (Hapus pada kartu pengguna).
  *  Tombol terakhir ganjil diberi col-span-2 oleh pemanggil. */
 export const cardActions = "mt-3 grid grid-cols-2 gap-2";
+
+/** Metadata kartu mobile satu pola (label kecil di atas nilai, pola
+ *  .drow prototipe): dipakai kartu Configured dan Unconfigured supaya
+ *  label dan nilai metadata tidak ditulis ulang per halaman. Nilai
+ *  membungkus penuh, tidak truncate: sel setengah lebar kartu memotong
+ *  nama splitter berlabel lokasi dan tipe ONU panjang tanpa jalan
+ *  pulih di sentuh. */
+export const metaLabel = "text-[11px] font-medium uppercase tracking-wide text-muted";
+export const metaValue = "mt-0.5 break-words text-[13px] leading-snug font-medium text-ink";
+export const metaMono = "mt-0.5 break-words font-mono-num text-[13px] leading-snug font-medium text-ink";
+
+/** Kartu pengaturan sebaris satu pola (Pengaturan ACS TR-069 dan Host
+ *  publik OpenVPN VPN): judul section, satu isian berlabel di atas,
+ *  tombol Simpan di kanan (penuh lebar di mobile), galat simpan dan
+ *  catatan di bawahnya. Sebelumnya kedua halaman menulis cangkang dan
+ *  baris isian yang sama sendiri-sendiri. `banner` tampil di atas
+ *  baris isian (mis. status gagal dimuat), `note` di bawahnya. */
+export function InlineSettingCard({ title, label, value, onChange, placeholder, disabled, canWrite, saveDisabled, busy, onSave, error, banner, note }: {
+  title: string; label: string; value: string; onChange: (v: string) => void;
+  placeholder?: string; disabled?: boolean; canWrite: boolean;
+  saveDisabled?: boolean; busy?: boolean; onSave: () => void;
+  error?: string | null; banner?: ReactNode; note?: ReactNode;
+}) {
+  return (
+    <section className="mb-5 rounded-xl border border-subtle bg-surface p-5 shadow-card max-lg:border-0 max-lg:shadow-none sm:p-6">
+      <SectionHeader title={title} className="mb-3" />
+      {banner}
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="min-w-64 flex-1">
+          <Field label={label}>
+            <input className={input} value={value} placeholder={placeholder}
+                   disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+          </Field>
+        </div>
+        {canWrite && (
+          <Button variant="primary" className="w-full sm:w-auto"
+                  disabled={saveDisabled} busy={busy} onClick={onSave}>
+            Simpan
+          </Button>
+        )}
+      </div>
+      {error && <p className="mt-2 text-sm text-down">{error}</p>}
+      {note}
+    </section>
+  );
+}
 
 export function Field({ label, error, required, children }: { label: string; error?: string; required?: boolean; children: ReactNode }) {
   /* Label terikat lewat htmlFor + id suntikan ke kontrol pertama,
@@ -515,7 +562,7 @@ export function MultiFilter({ label, options, value, onChange, loading, error, o
             )}
             {shown.map((o) => (
               <label key={o.value} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-sm px-1 py-1.5 hover:bg-sunken">
-                <input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} className="size-4 shrink-0 accent-brand" />
+                <input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} className="size-5 shrink-0 accent-brand" />
                 {/* Label panjang (nama profil + kecepatan) membungkus utuh,
                     bukan terpotong titik-titik di tengah kecepatan. */}
                 <span className="min-w-0 leading-snug break-words">{o.label}</span>

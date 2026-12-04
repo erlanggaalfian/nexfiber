@@ -11,7 +11,7 @@ import { PlusCircle, MagnifyingGlass } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useState } from "react";
 import { useNavigate } from "react-router";
-import { FilterStateNote, MobileCard, TableCard, filterInput } from "../components/crud";
+import { FilterStateNote, MobileCard, TableCard, filterInput, metaLabel, metaMono } from "../components/crud";
 import { PageTitle, fmtAgo, fmtDateTime, nf, ponLabel } from "../components/data";
 import { Button } from "../components/ui/button";
 import { InfoTag } from "../components/ui/StatusBadge";
@@ -28,14 +28,11 @@ type UnconfiguredRowProps = {
  *  ulang halaman, tapi data baris (identitas referensial dari cache React
  *  Query) tidak berubah — tanpa memo, 2×N elemen baris dihitung ulang tiap
  *  poll. Callback `onAuthorize` stabil (useCallback) supaya memo tidak batal. */
-/* Label metadata kartu mobile: uppercase 11px muted di atas nilai mono
-   (pola .umeta prototipe). Satu gaya dipakai semua sel metadata kartu
-   halaman ini supaya tidak ada variasi label per sel. */
-const metaLabel = "text-[11px] font-medium uppercase tracking-wide text-muted";
-/* Nilai metadata membungkus penuh: tipe deteksi panjang
+/* Gaya metadata kartu mobile (metaLabel/metaMono) tinggal di
+   crud.tsx, dipakai bersama kartu Configured. Nilai metadata
+   membungkus penuh: tipe deteksi panjang
    (ONU-type-eth-4-pots-2-catv-0) terpotong elipsis di sel setengah
    lebar dan sentuhan tidak punya hover untuk memulihkannya. */
-const metaValue = "mt-0.5 break-words font-mono-num text-sm leading-snug font-medium text-ink";
 
 const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: UnconfiguredRowProps) {
   return (
@@ -51,19 +48,19 @@ const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: Unco
       <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
         <div>
           <dt className={metaLabel}>PON</dt>
-          <dd className={metaValue}>{ponLabel(p.slot, p.port)}</dd>
+          <dd className={metaMono}>{ponLabel(p.slot, p.port)}</dd>
         </div>
         <div>
           <dt className={metaLabel}>Tipe deteksi</dt>
-          <dd className={metaValue} title={p.onu_type ?? undefined}>{p.onu_type ?? "—"}</dd>
+          <dd className={metaMono} title={p.onu_type ?? undefined}>{p.onu_type ?? "—"}</dd>
         </div>
         <div>
           <dt className={metaLabel}>Pertama terlihat</dt>
-          <dd className={metaValue}>{fmtAgo(p.first_seen_at)}</dd>
+          <dd className={metaMono}>{fmtAgo(p.first_seen_at)}</dd>
         </div>
         <div>
           <dt className={metaLabel}>Terakhir terlihat</dt>
-          <dd className={metaValue}>{fmtAgo(p.last_seen_at)}</dd>
+          <dd className={metaMono}>{fmtAgo(p.last_seen_at)}</dd>
         </div>
       </dl>
       {/* Aksi tunggal halaman ini memakai tombol isi fiber, penuh lebar
@@ -143,14 +140,17 @@ export function Unconfigured() {
         const first = settled.find((s) => s.status === "rejected") as PromiseRejectedResult | undefined;
         throw first?.reason instanceof Error ? first.reason : new Error("Pindai ulang gagal.");
       }
-      return ids;
+      return { ids, failed: settled.length - ids.length };
     },
-    onSuccess: (ids) => {
+    onSuccess: ({ ids, failed }) => {
+      /* Keberhasilan sebagian harus jujur: OLT yang gagal dibuatkan
+         job disebut jumlahnya, bukan dilaporkan sukses penuh. */
+      const jobs = ids.length === 1
+        ? `Pindai ulang berjalan sebagai job #${ids[0]}.`
+        : `Pindai ulang berjalan sebagai job #${ids.join(", #")}.`;
       setNote({
-        text: ids.length === 1
-          ? `Pindai ulang berjalan sebagai job #${ids[0]}.`
-          : `Pindai ulang berjalan sebagai job #${ids.join(", #")}.`,
-        warn: false,
+        text: failed > 0 ? `${jobs} ${failed} OLT gagal dibuatkan job pindai.` : jobs,
+        warn: failed > 0,
       });
       qc.invalidateQueries({ queryKey: ["pending"] });
     },
@@ -201,7 +201,7 @@ export function Unconfigured() {
           selebar baris di bawahnya. Desktop tetap sebaris. */}
       <PageTitle title="Unconfigured" icon={<PlusCircle size={16} />} actionsClassName="max-md:basis-full">
         <div className="flex w-full flex-wrap items-center gap-2">
-          <span className="shrink-0 text-muted">{pending.data ? `${nf.format(filtered.length)} ONU${selectedOltName ? ` di ${selectedOltName}` : ""}${needle !== "" ? " cocok dengan pencarian" : ""}` : "— ONU"}</span>
+          <span className="shrink-0 text-muted">{pending.data ? <><span className="font-mono-num">{nf.format(filtered.length)}</span> ONU{selectedOltName ? ` di ${selectedOltName}` : ""}{needle !== "" ? " cocok dengan pencarian" : ""}</> : "— ONU"}</span>
           {/* Waktu pindai hanya diketahui dari baris antrean; "Antrean
               kosong" hanya sesudah data tiba, selama memuat strip supaya
               tidak terbaca antrean benar-benar kosong. */}

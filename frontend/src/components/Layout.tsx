@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DropdownMenu, Popover } from "radix-ui";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { api, qs, type OltRow, type OnuRow, type Page, type PendingOnu, type SystemStatus } from "../lib/api";
+import { api, qs, type OltRow, type OnuRow, type Page, type SystemStatus } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useJobStream } from "../lib/jobs";
 import { jobToastTracker } from "../lib/jobToast";
@@ -19,11 +19,15 @@ const menuItem =
   "flex h-9 cursor-pointer items-center gap-2 rounded-sm px-2 text-sm text-primary outline-none data-[highlighted]:bg-subtle data-[highlighted]:outline-2 data-[highlighted]:outline-solid data-[highlighted]:outline-focus max-lg:min-h-12";
 
 function usePending() {
+  /* Badge hanya butuh angka: endpoint count-only ber-scope (putaran
+     39), bukan daftar pending sampai 1.000 baris yang panjangnya juga
+     salah di atas 1.000. Kunci ["pending", "count"] ikut terinvalidate
+     oleh invalidasi prefix ["pending"] sesudah job authorize. */
   return useQuery({
-    queryKey: ["pending"],
-    queryFn: () => api<PendingOnu[]>("/api/onus/pending"),
+    queryKey: ["pending", "count"],
+    queryFn: () => api<{ count: number }>("/api/onus/pending/count"),
     refetchInterval: 60_000,
-  }).data?.length ?? 0;
+  }).data?.count ?? 0;
 }
 
 function Badge({ n, className = "" }: { n: number; className?: string }) {

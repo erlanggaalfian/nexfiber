@@ -314,7 +314,11 @@ export type TrafficHistoryPoint = {
 
 export type OnuLog = {
   id: number; created_at: string; username: string | null; action: string; success: boolean;
-  job_id: number | null; raw_command: string | null; raw_output: string | null;
+  job_id: number | null;
+  /* Daftar log per ONU ramping sejak putaran 39: raw_* selalu null,
+     has_raw menandai ada transkrip (teks utuh di GET /api/logs/{id}). */
+  raw_command: string | null; raw_output: string | null;
+  has_raw: boolean; raw_truncated: boolean;
 };
 
 export type Vlan = {
@@ -361,7 +365,12 @@ export type LogRow = {
   id: number; created_at: string; username: string | null; action: string; category: LogCategory;
   olt_id: number | null; olt_name: string | null; onu_id: number | null; onu_serial: string | null;
   entity_type: string; entity_id: string | null; success: boolean;
+  /* Daftar Logs membawa raw sebatas 4.000 karakter per field
+     (raw_truncated bila dipotong; teks utuh sebatasi 100.000 karakter
+     di GET /api/logs/{id}). Aktivitas Dashboard tidak membawa raw
+     (raw_* null) tetapi has_raw tetap menandai ada transkripnya. */
   raw_command: string | null; raw_output: string | null;
+  has_raw: boolean; raw_truncated: boolean;
 };
 export type LogPage = { items: LogRow[]; total: number; page: number; size: number };
 

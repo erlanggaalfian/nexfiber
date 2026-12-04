@@ -248,6 +248,13 @@ function PrimaryVlanModal({ serial, oltId, currentVlanId, onClose, onDone }: {
           </Select>
         )}
       </Row>
+      {/* Daftar kosong harus jujur: pemilih tanpa pilihan dan Simpan
+          mati tanpa penjelasan terlihat seperti popup rusak. */}
+      {!vlans.isPending && !vlans.error && rows.length === 0 && (
+        <p className="mt-2 text-sm text-muted" role="status">
+          Belum ada VLAN aktif untuk OLT ini. Aktifkan VLAN di Detail OLT dulu.
+        </p>
+      )}
       {vlans.error && <p className="mt-2 text-xs text-down">{vlans.error.message}</p>}
     </ModalShell>
   );
@@ -290,7 +297,11 @@ export function OnuDetail() {
   // menontonnya (perintah pemilik 2026-12-04).
   const [tr069JobId, setTr069JobId] = useState<number | null>(null);
   const [vlanPrimerOpen, setVlanPrimerOpen] = useState(false);
-  const [note, setNote] = useState("");
+  /* Nota hasil aksi satu pola dengan Configured/Unconfigured: kotak
+     semibold, amber untuk peringatan, netral untuk sukses. Nota polos
+     text-muted lama membuat galat dan sukses tampil sama. */
+  const [note, setNoteState] = useState<{ text: string; warn: boolean } | null>(null);
+  const setNote = (text: string, warn = false) => setNoteState(text ? { text, warn } : null);
   /** Panel output diagnostik: satu panel, isi = hasil job view yang terakhir diminta. */
   const [diagView, setDiagView] = useState<DiagView | null>(null);
   const [diagJobId, setDiagJobId] = useState<number | null>(null);
@@ -353,7 +364,7 @@ export function OnuDetail() {
       })
       // Jangan diam-diam: kalau pembacaan IP gagal, operator harus tahu bahwa
       // IP yang tampil masih dari cache, bukan hasil baca perangkat terbaru.
-      .catch((e: Error) => setNote(`IP perangkat gagal dibaca: ${e.message}`));
+      .catch((e: Error) => setNote(`IP perangkat gagal dibaca: ${e.message}`, true));
   };
   // Refresh IP HANYA saat dibuka bila salah satu kolom masih kosong di cache DB — satu
   // POST mengisi dua-duanya (`ip_address` management + `wan_ip_address` non-management);
@@ -424,7 +435,7 @@ export function OnuDetail() {
           : "Pembacaan untuk ONU ini masih berjalan, tunggu selesai.");
         return;
       }
-      setNote(e.message);
+      setNote(e.message, true);
     },
   });
 
@@ -542,7 +553,8 @@ export function OnuDetail() {
       {onu.isError && <StaleBanner onRetry={() => onu.refetch()} />}
 
       {note && (
-        <p className="text-muted" role="status">{note}</p>
+        <p className={`rounded-xl border px-4 py-3 text-sm font-semibold ${note.warn ? "border-warn/30 bg-warn/10 text-warn" : "border-line bg-sunken text-ink"}`}
+           role="status">{note.text}</p>
       )}
 
       {/* Baris kepala: navigasi kembali (desktop saja, mobile sudah punya
@@ -558,7 +570,7 @@ export function OnuDetail() {
                   onClick={() => {
                     onu.refetch(); fetchIp();
                     if (d.status !== "online" || d.admin_state === "disabled") {
-                      setNote(`ONU belum online, data yang tampil adalah data terakhir ${d.last_seen_at ? fmtDateTime(d.last_seen_at) : ""}.`);
+                      setNote(`ONU belum online, data yang tampil adalah data terakhir ${d.last_seen_at ? fmtDateTime(d.last_seen_at) : ""}.`, true);
                     }
                   }}>
             {onu.isFetching ? "Memuat…" : "Muat ulang dari OLT"}

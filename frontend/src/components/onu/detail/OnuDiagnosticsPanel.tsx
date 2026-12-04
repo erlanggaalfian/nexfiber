@@ -24,7 +24,7 @@ import type { OnuLog } from "../../../lib/api";
 import type { TrafficPoint } from "../../../lib/traffic";
 import {
   ChartLegend, areaPath, CardHead, downloadChartPng, LastLogPopover, LIVE_POLL_MS,
-  mbps, oltUnreachable, onuOnline, Section, segPoints, type ChartSeg,
+  mbps, oltUnreachable, onuOnline, Section, segPoints, trafficTickLabels, type ChartSeg,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
 
@@ -65,7 +65,7 @@ function LiveChart({ points, exportRef, serial }: {
   const top = peak > 0 ? peak * 1.12 : 1;
   const gbps = top >= 1000;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * top);
-  const tickLabel = (v: number) => (gbps ? v / 1000 : v).toFixed(top >= 1 ? 1 : 2).replace(".", ",");
+  const yLabels = trafficTickLabels(ticks, gbps);
   // Sumbu X waktu nyata: gap >3x interval poll memutus garis.
   const tStart = points[0].t;
   const tEnd = points[points.length - 1].t;
@@ -111,7 +111,7 @@ function LiveChart({ points, exportRef, serial }: {
       png: () => downloadChartPng(`trafik-live-${serial}.png`, {
         title: "Trafik realtime",
         unit: gbps ? "Gbps" : "Mbps",
-        yTicks: ticks.map((t) => ({ y: y(t), label: tickLabel(t) })),
+        yTicks: ticks.map((t, i) => ({ y: y(t), label: yLabels[i] })),
         xLabels,
         series: SERIES.map((s) => ({ colorVar: s.colorVar, segments: segmentsOf(s.pick) })),
         legend: legendItems.map((l) => ({ colorVar: l.colorVar, text: l.text })),
@@ -131,7 +131,7 @@ function LiveChart({ points, exportRef, serial }: {
       <div className="flex h-40 w-12 shrink-0 flex-col py-0.5 text-right font-mono-num text-[11px] text-faint">
         <span className="mb-1 font-sans font-bold text-muted">{gbps ? "Gbps" : "Mbps"}</span>
         <span className="flex flex-1 flex-col justify-between">
-          {[...ticks].reverse().map((t, i) => <span key={i}>{tickLabel(t)}</span>)}
+          {[...yLabels].reverse().map((label, i) => <span key={i}>{label}</span>)}
         </span>
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
@@ -232,7 +232,7 @@ function CliModal(
             {command || (running ? "Menunggu perintah dari job…" : DIAG_LABEL[view])}
           </span>
           <button type="button" onClick={copy} disabled={!output}
-                  className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md border border-[#404040] px-2.5 py-1 text-xs font-medium text-[#e5e5e5] transition-colors hover:bg-[#262626] disabled:cursor-not-allowed disabled:border-[#333333] disabled:text-[#a3a3a3] disabled:hover:bg-transparent lg:min-h-8">
+                  className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md border border-[#404040] px-2.5 py-1 text-xs font-medium text-[#e5e5e5] transition-colors hover:bg-[#262626] disabled:cursor-not-allowed disabled:border-[#333333] disabled:text-[#a3a3a3] disabled:hover:bg-transparent lg:min-h-10">
             {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
             {copied ? "Tersalin" : "Salin"}
           </button>
@@ -367,7 +367,7 @@ export function OnuDiagnosticsPanel(
               tidak ada tombol sendirian membungkus dengan ruang kosong di
               sampingnya; desktop tetap sebaris membungkus. */}
           <div className="flex flex-wrap items-center gap-1.5 max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:gap-2">
-            <Button className="min-h-11 max-sm:w-full lg:min-h-0" size="sm" variant="fiber"
+            <Button className="min-h-11 max-sm:w-full lg:min-h-10" size="sm" variant="fiber"
                     onClick={() => run("status")} disabled={diagRunning || oltDown}
                     title={oltDown ? "OLT tidak terjangkau, job baca tidak dapat dijalankan" : undefined}>
               {DIAG_LABEL.status}{diagRunning && diagRunView === "status" ? "…" : ""}
@@ -375,12 +375,12 @@ export function OnuDiagnosticsPanel(
             {/* Running-config utuh memuat nilai konfigurasi sensitif: tombolnya hanya dirender
                 untuk admin/superadmin, dan backend tetap menolak role lain (403). */}
             {isManager && (
-              <Button className="min-h-11 max-sm:w-full lg:min-h-0" size="sm" variant="secondary"
+              <Button className="min-h-11 max-sm:w-full lg:min-h-10" size="sm" variant="secondary"
                       onClick={() => run("running")} disabled={diagRunning || oltDown}>
                 {DIAG_LABEL.running}{diagRunning && diagRunView === "running" ? "…" : ""}
               </Button>
             )}
-            <Button className={`min-h-11 max-sm:w-full lg:min-h-0 ${isManager ? "max-sm:col-span-2" : ""}`} size="sm" variant="secondary"
+            <Button className={`min-h-11 max-sm:w-full lg:min-h-10 ${isManager ? "max-sm:col-span-2" : ""}`} size="sm" variant="secondary"
                     onClick={() => run("software")} disabled={diagRunning || oltDown}>
               {DIAG_LABEL.software}{diagRunning && diagRunView === "software" ? "…" : ""}
             </Button>
@@ -390,14 +390,14 @@ export function OnuDiagnosticsPanel(
                 jelas. TR-069 sudah nyata (GenieACS, 2026-12-04): tombolnya
                 melompat ke panel TR-069 di halaman ini, khusus manajer
                 karena panelnya hanya dirender untuk manajer. */}
-            <Button className="min-h-11 max-sm:w-full lg:min-h-0" size="sm" variant="secondary" disabled
+            <Button className="min-h-11 max-sm:w-full lg:min-h-10" size="sm" variant="secondary" disabled
                     title="Belum didukung backend Nexfiber">
               Firmware
             </Button>
             {/* Tombol TR-069 hanya bisa diklik bila Profil TR-069 ONU ini
                 memakai TR-069 dari aplikasi (config_method tr069); ONU OMCI
                 memasang profil dulu lewat baris Profil TR-069. */}
-            <Button className="min-h-11 max-sm:w-full lg:min-h-0" size="sm" variant={tr069Open ? "primary" : "secondary"}
+            <Button className="min-h-11 max-sm:w-full lg:min-h-10" size="sm" variant={tr069Open ? "primary" : "secondary"}
                     disabled={!isManager || d.config_method !== "tr069"}
                     aria-pressed={tr069Open}
                     title={!isManager
@@ -411,7 +411,7 @@ export function OnuDiagnosticsPanel(
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-1.5 max-sm:w-full">
             {diagView && diagOutput && !cliOpen && (
-              <Button className="min-h-11 lg:min-h-0" size="sm" variant="quiet"
+              <Button className="min-h-11 lg:min-h-10" size="sm" variant="quiet"
                       onClick={() => setCliOpen(true)}>
                 Lihat output
               </Button>
@@ -420,7 +420,7 @@ export function OnuDiagnosticsPanel(
                 penanda ketersediaan, tint hijau lembut hanya saat aktif.
                 Isi hijau penuh sebelumnya mendominasi kartu dan tidak berubah
                 antara keadaan siap dan aktif. */}
-            <Button className="min-h-11 min-w-[110px] max-sm:w-full lg:min-h-0" size="sm" variant="secondary"
+            <Button className="min-h-11 min-w-[110px] max-sm:w-full lg:min-h-10" size="sm" variant="secondary"
                     aria-pressed={live} onClick={onToggleLive} disabled={!online}
                     title={liveNote ?? undefined}
                     style={live ? { backgroundColor: "color-mix(in srgb, var(--color-up) 18%, var(--bg-surface))", borderColor: "var(--color-up)" } : undefined}>

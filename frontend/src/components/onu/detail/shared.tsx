@@ -306,10 +306,12 @@ export function LastLogPopover(
 
 export function ConfigureLink({ label, onClick, disabled = false }: { label: string; onClick: () => void; disabled?: boolean }) {
   // Ambang lg, bukan md: navigasi bawah sentuh berlaku sampai 1024px,
-  // jadi target "Atur" harus tetap 44px di 768–1023px.
+  // jadi target "Atur" harus tetap 44px di 768–1023px. Desktop 36px
+  // (lg:min-h-9) selaras tombol sm di sel tabel yang sama, bukan teks
+  // polos setinggi baris.
   return (
     <button type="button" onClick={onClick} disabled={disabled} aria-label={label} title={label}
-            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 px-2 text-fiber hover:underline disabled:cursor-not-allowed disabled:text-faint disabled:no-underline lg:min-h-0 lg:min-w-0 lg:px-0">
+            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 px-2 text-fiber hover:underline disabled:cursor-not-allowed disabled:text-faint disabled:no-underline lg:min-h-9 lg:min-w-0 lg:px-0">
       <PlusCircle size={13} aria-hidden />
       Atur
     </button>
@@ -380,7 +382,7 @@ export function PppoePassword({ password }: { password: string | null }) {
       <button type="button" onClick={() => setShown(!shown)}
               aria-pressed={shown}
               aria-label={shown ? "Sembunyikan kata sandi PPPoE" : "Tampilkan kata sandi PPPoE"}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-sm text-fiber hover:bg-sunken lg:min-h-8 lg:min-w-8"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-sm text-fiber hover:bg-sunken lg:min-h-9 lg:min-w-9"
               title={shown ? "Sembunyikan" : "Tampilkan"}>
         {shown ? <EyeSlash size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
       </button>
@@ -401,7 +403,7 @@ export function PppoeUsername({ username }: { username: string | null }) {
       <button type="button" onClick={() => setShown(!shown)}
               aria-pressed={shown}
               aria-label={shown ? "Sembunyikan nama pengguna PPPoE" : "Tampilkan nama pengguna PPPoE"}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-sm text-fiber hover:bg-sunken lg:min-h-8 lg:min-w-8"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-sm text-fiber hover:bg-sunken lg:min-h-9 lg:min-w-9"
               title={shown ? "Sembunyikan" : "Tampilkan"}>
         {shown ? <EyeSlash size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
       </button>
@@ -468,6 +470,38 @@ export function signalDomain(rawMin: number, rawMax: number): [number, number] {
   const span = hi - lo;
   if (span % 4 !== 0) hi += 4 - (span % 4);
   return [lo, hi];
+}
+
+/** Rentang histori grafik satu sumber untuk Detail ONU dan Graph Data:
+ *  pilihan, lebar jendela, dan ambang celah mengikuti keranjang
+ *  agregasi server per rentang (1 hari mentah 5 menit, 2 hari keranjang
+ *  15 menit, 1 minggu keranjang 30 menit, 1 bulan keranjang 2 jam):
+ *  ambang tetap 15 menit memutus garis rentang panjang di setiap titik.
+ *  Sebelumnya ketiga tabel ini disalin di kedua halaman. */
+export type HistoryRange = "24h" | "48h" | "7d" | "30d";
+export const HISTORY_RANGES: { value: HistoryRange; label: string }[] = [
+  { value: "24h", label: "1 hari" },
+  { value: "48h", label: "2 hari" },
+  { value: "7d", label: "1 minggu" },
+  { value: "30d", label: "1 bulan" },
+];
+export const HISTORY_RANGE_MS: Record<HistoryRange, number> = {
+  "24h": 24 * 3600e3, "48h": 48 * 3600e3, "7d": 7 * 24 * 3600e3, "30d": 30 * 24 * 3600e3,
+};
+export const HISTORY_GAP_MS: Record<HistoryRange, number> = {
+  "24h": 15 * 60 * 1000,
+  "48h": 45 * 60 * 1000,
+  "7d": 75 * 60 * 1000,
+  "30d": 5 * 3600 * 1000,
+};
+
+/** Label tick sumbu trafik gaya dummy satu sumber (grafik histori dan
+ *  LIVE): satuan di atas tick, satu desimal, dua desimal bila puncak
+ *  di bawah 1, Gbps membagi seribu. Sumbu bilangan bulat tetap satu
+ *  desimal ("4,0") seperti dummy, bukan tanpa desimal. */
+export function trafficTickLabels(ticks: number[], gbps: boolean): string[] {
+  const top = Math.max(...ticks.map((t) => Math.abs(t)));
+  return ticks.map((t) => comma(gbps ? t / 1000 : t, top >= 1 ? 1 : 2));
 }
 
 /** Tengah malam Asia/Jakarta untuk satu cap waktu. Jakarta tetap

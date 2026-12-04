@@ -7,8 +7,8 @@ import { Navigate } from "react-router";
 import * as z from "zod";
 import { masterName } from "../../lib/formSchemas";
 import { PageTitle, ROLE_LABEL, fmtDateTime, roleLabel } from "../../components/data";
-import { Field, FieldGroup, FilterStateNote, MobileCard, TableCard, cardActions, filterInput, input } from "../../components/crud";
-import { ConfirmShell, DrawerShell, ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
+import { Confirm, Field, FieldGroup, FilterStateNote, MobileCard, TableCard, cardActions, filterInput, input } from "../../components/crud";
+import { DrawerShell, ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
 import { TonePill } from "../../components/ui/StatusBadge";
 import { api, qs, type Olt, type Role } from "../../lib/api";
@@ -209,11 +209,11 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
                         >
                           <input
                             type="checkbox"
-                            className="size-4 shrink-0 accent-brand"
+                            className="size-5 shrink-0 accent-brand"
                             checked={oltIds.includes(o.id)}
                             onChange={() => toggleOlt(o.id)}
                           />
-                          <span className="min-w-0 truncate">{o.name}</span>
+                          <span className="min-w-0 break-words" title={o.name}>{o.name}</span>
                           <span className="ml-auto shrink-0 font-mono-num text-xs text-muted">{o.host}</span>
                         </label>
                       ))}
@@ -228,15 +228,10 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
   );
 }
 
-function Confirm({ title, body, action, onConfirm, onClose, error, busy, danger, disabled }: {
-  title: string; body: string; action: string; onConfirm: () => void; onClose: () => void;
-  error?: string; busy?: boolean; danger?: boolean; disabled?: boolean;
-}) {
-  return (
-    <ConfirmShell title={title} body={body} action={action} danger={danger ?? false}
-                  onConfirm={onConfirm} onClose={onClose} error={error} busy={busy} disabled={disabled} />
-  );
-}
+/* Dialog konfirmasi memakai Confirm bersama dari crud.tsx; komponen
+   lokal lama hanya membungkus ConfirmShell yang sama dengan default
+   danger berbeda. Atur ulang kata sandi bukan aksi destruktif, jadi
+   danger={false} ditulis eksplisit di pemanggilnya. */
 
 export function UserManagement() {
   const { me, isManager } = useAuth();
@@ -477,7 +472,7 @@ export function UserManagement() {
         />
       )}
       {reset && (
-        <Confirm
+        <Confirm danger={false}
           title={`Atur ulang kata sandi ${reset.username}?`}
           body="Kata sandi lama langsung tidak berlaku; kata sandi sementara ditampilkan sekali dan wajib diganti saat masuk berikutnya."
           action="Atur ulang"

@@ -2,13 +2,15 @@
  *  label uppercase kecil, nilai mono besar, konteks opsional menempel
  *  di dasar kartu. Satu sumber di sini: sebelumnya kedua halaman
  *  menulis markup yang sama sendiri-sendiri (aturan DRY AGENTS.md).
- *  Bentuk mengikuti KpiCard (bantalan p-5, label text-xxs, konteks
- *  mt-auto) supaya kartu angka di Graph Data dan settings terasa satu
- *  keluarga; bedanya StatCard tanpa tile ikon dan rata tanpa bingkai
- *  di bawah lg, mengikuti pola section settings lain. Nada status
- *  mewarnai nilai dan titiknya, bukan pill terpisah: nilai status
- *  ("Aktif") plus pill ("Berjalan") mengucapkan hal yang sama dua
- *  kali dalam satu kartu. */
+ *  Bentuk mengikuti KpiCard (bantalan p-5 sm:p-6, label text-xxs,
+ *  konteks mt-auto) supaya kartu angka di Graph Data dan settings
+ *  terasa satu keluarga; bedanya StatCard tanpa tile ikon dan rata
+ *  tanpa bingkai di bawah lg, mengikuti pola section settings lain.
+ *  Nada status mewarnai nilai dan titiknya, bukan pill terpisah:
+ *  nilai status ("Aktif") plus pill ("Berjalan") mengucapkan hal
+ *  yang sama dua kali dalam satu kartu. */
+import type { ReactNode } from "react";
+
 const TONE_TEXT = {
   up: "text-up",
   down: "text-down",
@@ -21,8 +23,9 @@ export function StatCard({ label, value, context, tone, smallValue = false }: {
   value: string;
   /** Baris keterangan di dasar kartu: nilai panjang tidak boleh ikut
    *  membungkus di ubin separuh lebar mobile, dan konteks antar kartu
-   *  sebaris sejajar di dasar seperti KpiCard. */
-  context?: string;
+   *  sebaris sejajar di dasar seperti KpiCard. ReactNode supaya angka
+   *  konteks bisa memakai font-mono-num seperti KpiCard. */
+  context?: ReactNode;
   /** Nada keadaan hidup: nilai dan titik di depannya berwarna nada
    *  ini, satu sinyal status tanpa pill duplikat. */
   tone?: "up" | "down" | "warn" | "idle";
@@ -31,7 +34,7 @@ export function StatCard({ label, value, context, tone, smallValue = false }: {
   smallValue?: boolean;
 }) {
   return (
-    <div className="flex flex-col rounded-xl border border-line bg-surface p-5 shadow-card max-lg:border-0 max-lg:shadow-none">
+    <div className="flex flex-col rounded-xl border border-line bg-surface p-5 shadow-card max-lg:border-0 max-lg:shadow-none sm:p-6">
       <p className="text-xxs font-semibold tracking-wider text-muted uppercase">{label}</p>
       <div className="mt-2 flex items-center gap-2">
         {tone && <span aria-hidden className={`size-2 shrink-0 rounded-full bg-current ${TONE_TEXT[tone]}`} />}

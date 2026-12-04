@@ -12,7 +12,7 @@ const row = "flex min-h-12 items-center gap-3 px-4 text-base";
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="entrance mb-5">
-      <h2 className="mb-1 px-1 text-xs text-muted">{title}</h2>
+      <h2 className="mb-2 px-1 text-xs text-muted">{title}</h2>
       <ul className="divide-y overflow-hidden rounded-xl border border-subtle bg-surface">{children}</ul>
     </section>
   );
@@ -59,12 +59,16 @@ export function Lainnya() {
           </Link>
         </li>
         <li className={`${row} py-2`}>
-          <Palette size={20} /> <span>Tema</span>
+          <Palette size={20} />
+          {/* Label terikat ke select lewat htmlFor/id, bukan aria-label
+              saja; lebar select tetap w-40 supaya tidak membentang
+              selebar daftar di desktop. */}
+          <label htmlFor="lainnya-tema" className="flex-1">Tema</label>
           <select
+            id="lainnya-tema"
             value={theme}
             onChange={(e) => setTheme(e.target.value as Theme)}
-            aria-label="Tema"
-            className={`${input} flex-1`}
+            className={`${input} w-40 shrink-0`}
           >
             {THEMES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>

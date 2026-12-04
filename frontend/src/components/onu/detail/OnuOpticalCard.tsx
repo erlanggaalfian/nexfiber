@@ -14,18 +14,18 @@ import { SectionHeader } from "../../ui/SectionHeader";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { TitleIcon } from "../icons";
 import {
-  ChartLegend, DummyXAxis, areaPath, axisTickLabels, comma, downloadChartPng, downloadCsv,
-  dummyXLabels, mbpsId, segPoints, signalDomain, type ChartSeg,
+  ChartLegend, DummyXAxis, HISTORY_GAP_MS, HISTORY_RANGE_MS, HISTORY_RANGES, areaPath,
+  axisTickLabels, comma, downloadChartPng, downloadCsv,
+  dummyXLabels, mbpsId, segPoints, signalDomain, trafficTickLabels,
+  type ChartSeg, type HistoryRange,
 } from "./shared";
 import { ArrowsOut } from "@phosphor-icons/react";
 import { Button } from "../../ui/button";
 import { ModalShell } from "../modals/ModalShell";
 
-export type RangeKey = "24h" | "48h" | "7d" | "30d";
-const RANGES = [["24h", "1 hari"], ["48h", "2 hari"], ["7d", "1 minggu"], ["30d", "1 bulan"]] as const;
-const RANGE_MS: Record<RangeKey, number> = {
-  "24h": 24 * 3600e3, "48h": 48 * 3600e3, "7d": 7 * 24 * 3600e3, "30d": 30 * 24 * 3600e3,
-};
+/** Rentang histori bersama Detail ONU dan Graph Data (shared.tsx);
+ *  nama RangeKey dipertahankan untuk pemanggil halaman Detail ONU. */
+export type RangeKey = HistoryRange;
 
 /** Jendela sumbu waktu berakhir di SEKARANG, bukan di sampel terakhir:
  *  ujung di sampel terakhir membuat data lama menempel di tepi kanan dan
@@ -34,7 +34,7 @@ const RANGE_MS: Record<RangeKey, number> = {
 function chartWindow(finiteTimes: number[], range: RangeKey): { tStart: number; tEnd: number } {
   const tEnd = Date.now();
   const first = finiteTimes.length ? Math.min(...finiteTimes) : tEnd;
-  return { tStart: Math.min(first, tEnd - RANGE_MS[range]), tEnd };
+  return { tStart: Math.min(first, tEnd - HISTORY_RANGE_MS[range]), tEnd };
 }
 
 /** Sampel terakhir lebih tua dari ambang kesegaran = legenda menulis
@@ -488,15 +488,8 @@ function TrafficCoverage({ points, range }: { points: TrafficHistoryPoint[]; ran
   );
 }
 
-/* Ambang celah mengikuti keranjang agregasi server per rentang (1 hari
- * mentah 5 menit, 2 hari 15 menit, 1 minggu 30 menit, 1 bulan 2 jam):
- * ambang tetap 15 menit memutus garis rentang panjang di setiap titik. */
-const HISTORY_GAP_MS: Record<RangeKey, number> = {
-  "24h": 15 * 60 * 1000,
-  "48h": 45 * 60 * 1000,
-  "7d": 75 * 60 * 1000,
-  "30d": 5 * 3600 * 1000,
-};
+/* Ambang celah HISTORY_GAP_MS tinggal di shared.tsx, dipakai bersama
+ * Graph Data. */
 
 /** Grafik `Traffic history` gaya dummy: area terisi 12%, garis 2px, skala
  *  puncak + bantalan 12%, legenda "saat ini/maks", penanda putus berlabel.
@@ -538,7 +531,7 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
   const top = peak * 1.12;
   const gbps = top >= 1000;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * top);
-  const tickLabel = (v: number) => comma(gbps ? v / 1000 : v, top >= 1 ? 1 : 2);
+  const yLabels = trafficTickLabels(ticks, gbps);
   const x = (i: number) =>
     !Number.isFinite(times[i]) || tEnd === tStart ? 50 : ((times[i] - tStart) / (tEnd - tStart)) * 100;
   const y = (mbpsValue: number) => 100 - (mbpsValue / top) * 100;
@@ -597,7 +590,7 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
       png: () => downloadChartPng(`riwayat-trafik-${serial}-${range}.png`, {
         title: "Riwayat trafik",
         unit: gbps ? "Gbps" : "Mbps",
-        yTicks: ticks.map((t) => ({ y: y(t), label: tickLabel(t) })),
+        yTicks: ticks.map((t, i) => ({ y: y(t), label: yLabels[i] })),
         xLabels: dummyXLabels(tStart, tEnd, range),
         series: SERIES.map((s) => ({ colorVar: s.colorVar, segments: segmentsOf(s.pick) })),
         marker: dropX !== null && drop ? { x: dropX, label: `${dropLabel(drop.status)} ${dropWhen(drop.since)}` } : null,
@@ -625,7 +618,7 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
       <div className={`flex ${chartH} w-10 shrink-0 flex-col py-1 text-right font-mono-num text-[11px] text-faint`}>
         <span className="mb-1 font-sans font-bold text-muted">{gbps ? "Gbps" : "Mbps"}</span>
         <span className="flex flex-1 flex-col justify-between">
-          {[...ticks].reverse().map((t, i) => <span key={i}>{tickLabel(t)}</span>)}
+          {[...yLabels].reverse().map((label, i) => <span key={i}>{label}</span>)}
         </span>
       </div>
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
@@ -759,7 +752,7 @@ function RangeToggle(
       label={aria}
       value={value}
       onChange={onChange}
-      options={RANGES.map(([v, label]) => ({ value: v, label }))}
+      options={HISTORY_RANGES}
     />
   );
 }
@@ -839,7 +832,16 @@ export function OnuOpticalCard(
       </>
     )
   );
-  const modalToolbar = (kind: "traffic" | "signal") => (
+  /* Ekspor hanya hidup bila ada bacaan nyata yang tergambar: baris
+     histori yang seluruhnya kosong (trafik tanpa laju, sinyal tanpa
+     Rx sah) tidak menghasilkan grafik, dan exportRef grafik kosong
+     tidak pernah diisi ulang, jadi tombol aktifnya akan mengekspor
+     grafik rentang sebelumnya. */
+  const trafficCanExport = (trafficHistory.data ?? []).some((p) => p.in_bps !== null || p.out_bps !== null);
+  const signalCanExport = (signal.data ?? []).some((p) => validRxDbm(p.rx_power_dbm) || validRxDbm(p.olt_rx_power_dbm));
+  const modalToolbar = (kind: "traffic" | "signal") => {
+    const canExport = kind === "traffic" ? trafficCanExport : signalCanExport;
+    return (
     <div className="mb-3 flex flex-wrap items-center gap-1.5">
       {kind === "traffic"
         ? <RangeToggle value={range} onChange={onRange} aria="Rentang riwayat trafik" />
@@ -850,16 +852,17 @@ export function OnuOpticalCard(
       </Button>
       <span className="ml-auto flex gap-1.5">
         <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10"
-          disabled={kind === "traffic" ? (trafficHistory.data ?? []).length === 0 : (signal.data ?? []).length === 0}
-          title={(kind === "traffic" ? (trafficHistory.data ?? []).length : (signal.data ?? []).length) === 0 ? "Belum ada data grafik untuk diekspor" : undefined}
+          disabled={!canExport}
+          title={canExport ? undefined : "Belum ada data grafik untuk diekspor"}
           onClick={() => (kind === "traffic" ? trafficExport.current?.png() : signalExport.current?.png())}>PNG</Button>
         <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10"
-          disabled={kind === "traffic" ? (trafficHistory.data ?? []).length === 0 : (signal.data ?? []).length === 0}
-          title={(kind === "traffic" ? (trafficHistory.data ?? []).length : (signal.data ?? []).length) === 0 ? "Belum ada data grafik untuk diekspor" : undefined}
+          disabled={!canExport}
+          title={canExport ? undefined : "Belum ada data grafik untuk diekspor"}
           onClick={() => (kind === "traffic" ? trafficExport.current?.csv() : signalExport.current?.csv())}>CSV</Button>
       </span>
     </div>
-  );
+    );
+  };
   return (
       <section id="trafik" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 sm:p-6">
         <SectionHeader icon={<TitleIcon title="Trafik & Riwayat Sinyal" />} title="Trafik & Riwayat Sinyal"
@@ -867,12 +870,12 @@ export function OnuOpticalCard(
         <div className="stagger grid gap-5 lg:grid-cols-2">
           <ChartCard title="Riwayat trafik"
             toggle={<RangeToggle value={range} onChange={onRange} aria="Rentang riwayat trafik" />}
-            exportRef={trafficExport} canExport={(trafficHistory.data ?? []).length > 0} onOpen={() => setModal("traffic")}>
+            exportRef={trafficExport} canExport={trafficCanExport} onOpen={() => setModal("traffic")}>
             {trafficChart(false)}
           </ChartCard>
           <ChartCard title="Riwayat sinyal dan status" id="sinyal"
             toggle={<RangeToggle value={srange} onChange={onSrange} aria="Rentang riwayat sinyal" />}
-            exportRef={signalExport} canExport={(signal.data ?? []).length > 0} onOpen={() => setModal("signal")}>
+            exportRef={signalExport} canExport={signalCanExport} onOpen={() => setModal("signal")}>
             {signalChart(false)}
           </ChartCard>
         </div>

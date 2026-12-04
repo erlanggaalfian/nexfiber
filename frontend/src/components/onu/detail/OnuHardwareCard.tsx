@@ -228,7 +228,7 @@ export function OnuHardwareCard(
                     <div className="mt-1 grid grid-cols-3 gap-2 text-xs">
                       <p><span className="text-muted">Status</span><br /><PortStatus enabled={cfg.enabled} /></p>
                       <p><span className="text-muted">Mode</span><br />{cfg.mode ? ethModeLabel(cfg.mode) : "—"}</p>
-                      <p className="min-w-0"><span className="text-muted">SSID</span><br /><span className="block truncate font-mono-num" title={cfg.ssid ?? undefined}>{cfg.ssid ? cfg.ssid : "—"}</span></p>
+                      <p className="min-w-0"><span className="text-muted">SSID</span><br /><span className="block break-all font-mono-num" title={cfg.ssid ?? undefined}>{cfg.ssid ? cfg.ssid : "—"}</span></p>
                     </div>
                   )}
                 </article>

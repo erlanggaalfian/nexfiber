@@ -4,8 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ChartDot, ChartLiveRegion, ChartPopup, useChartHover } from "../../components/chartHover";
 import { Confirm, Field, filterInput, input } from "../../components/crud";
-import { ChartSkeleton, ErrorState, PageTitle, Skeleton, StaleBanner, dropLabel, dropWhen, fmt1, fmt2, fmtDateTime, fmtTemp, formatBytes, nf, onuStatusKey, ponLabel, validRxDbm, vendorLabel } from "../../components/data";
-import { TimeAxis, areaPath, axisTick, axisTickLabels, niceTop, segPoints, signalDomain } from "../../components/onu/detail/shared";
+import { ChartSkeleton, ErrorState, PageTitle, Skeleton, StaleBanner, dropLabel, dropWhen, fmt1, fmt2, fmtDateTime, fmtTemp, formatBytes, jakartaDayKey, nf, onuStatusKey, ponLabel, validRxDbm, vendorLabel } from "../../components/data";
+import { HISTORY_GAP_MS, HISTORY_RANGE_MS, HISTORY_RANGES, TimeAxis, areaPath, axisTick, axisTickLabels, niceTop, segPoints, signalDomain, type HistoryRange } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { KpiCard } from "../../components/ui/KpiCard";
@@ -35,12 +35,12 @@ const META = {
 } as const;
 /* Format angka dan tanggal memakai nf dan fmtDateTime bersama dari
    components/data, sama seperti seluruh aplikasi. Ukuran byte juga
-   bersama: formatBytes di components/data. */
-const todayWib = () => new Intl.DateTimeFormat("en-CA", {
-  timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit",
-}).format(new Date());
+   bersama: formatBytes di components/data. Hari ini WIB memakai
+   jakartaDayKey bersama, bukan format tanggal salinan lokal. */
 
-type ChartRange = "24h" | "48h" | "7d" | "30d";
+/* Rentang grafik bersama Detail ONU (shared.tsx): pilihan, lebar
+   jendela, dan ambang celah satu sumber. */
+type ChartRange = HistoryRange;
 type GraphSeries = { kind: string; range: string;
                      points: { sampled_at: string; download_bps: number | null;
                                upload_bps: number | null; rx_dbm: number | null;
@@ -49,12 +49,7 @@ type GraphSeries = { kind: string; range: string;
                                // Opsional: server lama belum mengirimnya.
                                onu_measured?: number | null;
                                onu_total?: number | null }[] };
-const RANGES: { value: ChartRange; label: string }[] = [
-  { value: "24h", label: "1 hari" },
-  { value: "48h", label: "2 hari" },
-  { value: "7d", label: "1 minggu" },
-  { value: "30d", label: "1 bulan" },
-];
+const RANGES = HISTORY_RANGES;
 type Pt = { t: number; v: number | null };
 type Series = { label: string; line: string; dot: string; swatch: string; points: Pt[] };
 
@@ -228,17 +223,8 @@ const AGG_BUCKET_MS: Record<ChartRange, number> = {
   "30d": 720 * 60 * 1000,
 };
 
-/* Ambang celah grafik kecil per ONU mengikuti keranjang agregasi server
- * (histori 1 hari mentah 5 menit, 2 hari keranjang 15 menit, 1 minggu
- * keranjang 30 menit, 1 bulan keranjang 2 jam): ambang tetap 15 menit
- * memutus garis 1 bulan di setiap titik menjadi deretan titik
- * terisolasi. */
-const HISTORY_GAP_MS: Record<ChartRange, number> = {
-  "24h": 15 * 60 * 1000,
-  "48h": 45 * 60 * 1000,
-  "7d": 75 * 60 * 1000,
-  "30d": 5 * 3600 * 1000,
-};
+/* Ambang celah grafik kecil per ONU (HISTORY_GAP_MS) tinggal di
+ * shared.tsx, dipakai bersama Detail ONU. */
 
 /* Warna seri sama dengan grafik Detail ONU dan LIVE: Unduh cobalt brand,
    Unggah oranye token chart-up, supaya makna warna tidak berubah antar
@@ -352,7 +338,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
   // klien tertinggal), awalnya ujung dikurangi rentang terpilih. Ujung di
   // titik terakhir membuat data lama menempel di tepi kanan dan terbaca
   // sebagai data kini saat sampler berhenti; celah ekor harus terlihat.
-  const RANGE_MS: Record<ChartRange, number> = { "24h": 24 * 3600e3, "48h": 48 * 3600e3, "7d": 7 * 24 * 3600e3, "30d": 30 * 24 * 3600e3 };
+  const RANGE_MS = HISTORY_RANGE_MS;
   const windowEnd = Math.max(
     Date.now(),
     ...aggTraffic.down.map((p) => p.t), ...aggSignal.map((p) => p.t),
@@ -459,10 +445,13 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
               Agregat dihitung server dari seluruh ONU OLT ini: trafik rata-rata laju per keranjang waktu, sinyal rata-rata Rx per keranjang waktu. Grafik kecil di bawah menampilkan seluruh ONU OLT ini per halaman.
             </p>
             <div className="mt-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
-              <KpiCard label="Total ONU" value={nf.format(d.onu_count)} context={`kapasitas ${nf.format(d.pon_port_count * d.max_onu_per_port)}`} icon={<Broadcast size={16} aria-hidden />} />
-              <KpiCard label="Online" value={d.status !== "online" ? "—" : nf.format(online)} context={d.status !== "online" ? `${nf.format(d.onu_by_status.unknown ?? 0)} belum diketahui` : d.onu_count > 0 ? `${fmt1((online / d.onu_count) * 100)}% dari total` : "—"} icon={<Globe size={16} aria-hidden />} tint="up" />
-              <KpiCard label="LOS" value={d.status !== "online" ? "—" : <span className={los > 0 ? "text-down" : undefined}>{nf.format(los)}</span>} context={d.status !== "online" ? "belum diketahui" : "kabel fiber putus"} icon={<LinkBreak size={16} aria-hidden />} tint={d.status === "online" && los > 0 ? "down" : "idle"} />
-              <KpiCard label="Suhu" value={fmtTemp(d.temperature_c)} context={d.last_sync_at ? `sinkron ${fmtDateTime(d.last_sync_at)}` : "belum pernah tersinkron"} icon={<Thermometer size={16} aria-hidden />} tint="idle" />
+              {/* Konteks KPI jujur dan tabular seperti Dashboard: LOS 0
+                  bukan "kabel fiber putus", kapasitas nol tampil strip,
+                  angka konteks memakai font-mono-num. */}
+              <KpiCard label="Total ONU" value={nf.format(d.onu_count)} context={d.pon_port_count * d.max_onu_per_port > 0 ? <>kapasitas <span className="font-mono-num">{nf.format(d.pon_port_count * d.max_onu_per_port)}</span></> : "—"} icon={<Broadcast size={16} aria-hidden />} />
+              <KpiCard label="Online" value={d.status !== "online" ? "—" : nf.format(online)} context={d.status !== "online" ? <><span className="font-mono-num">{nf.format(d.onu_by_status.unknown ?? 0)}</span> belum diketahui</> : d.onu_count > 0 ? <><span className="font-mono-num">{fmt1((online / d.onu_count) * 100)}%</span> dari total</> : "belum ada ONU"} icon={<Globe size={16} aria-hidden />} tint="up" />
+              <KpiCard label="LOS" value={d.status !== "online" ? "—" : <span className={los > 0 ? "text-down" : undefined}>{nf.format(los)}</span>} context={d.status !== "online" ? "belum diketahui" : los > 0 ? "kabel fiber putus" : "tidak ada LOS"} icon={<LinkBreak size={16} aria-hidden />} tint={d.status === "online" && los > 0 ? "down" : "idle"} />
+              <KpiCard label="Suhu" value={fmtTemp(d.temperature_c)} context={d.last_sync_at ? <>sinkron <span className="font-mono-num">{fmtDateTime(d.last_sync_at)}</span></> : "belum pernah tersinkron"} icon={<Thermometer size={16} aria-hidden />} tint="idle" />
             </div>
           </section>
 
@@ -633,9 +622,10 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
   // Rentang tidak sah dicegah di klien dengan kalimat yang sama seperti
   // backend: sebelumnya Pratinjau tetap aktif dan galat baru muncul
   // sesudah permintaan terkirim.
+  const today = jakartaDayKey(Date.now()) ?? "";
   const dateError = form.date_from && form.date_to && form.date_from > form.date_to
     ? "Tanggal awal tidak boleh setelah tanggal akhir."
-    : form.date_to && form.date_to > todayWib()
+    : form.date_to && today && form.date_to > today
       ? "Tanggal akhir tidak boleh di masa depan."
       : "";
 
@@ -665,7 +655,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
 
       {/* Margin bawah pembungkus Field dinetralkan supaya bantalan kotak
           rata; jarak label ke isian tetap 6px seperti Field lain. */}
-      <div className="mb-6 rounded-sm bg-sunken p-4 [&>div]:mb-0">
+      <div className="mb-6 rounded-xl bg-sunken p-4 [&>div]:mb-0">
         <Field label="Retensi hapus otomatis">
           <select
             aria-label={`Retensi ${meta.title}`}
@@ -687,11 +677,11 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
           bawah sm, berdampingan mulai sm. */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="Dari tanggal" required>
-          <input aria-label={`Dari tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" lang="id-ID" max={todayWib()}
+          <input aria-label={`Dari tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" lang="id-ID" max={today}
                  value={form.date_from} onChange={(e) => change("date_from", e.target.value)} />
         </Field>
         <Field label="Sampai tanggal" required>
-          <input aria-label={`Sampai tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" lang="id-ID" max={todayWib()}
+          <input aria-label={`Sampai tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" lang="id-ID" max={today}
                  value={form.date_to} onChange={(e) => change("date_to", e.target.value)} />
         </Field>
         <div className="sm:col-span-2">

@@ -10,9 +10,9 @@ import { useForm } from "react-hook-form";
 import { Link } from "react-router";
 import * as z from "zod";
 import {
-  Confirm, Drawer, Field, MobileCard, TableCard, cardActions, input, rowActions,
+  Confirm, Drawer, Field, InlineSettingCard, MobileCard, TableCard, cardActions, input, rowActions,
 } from "../../components/crud";
-import { PageTitle, fmtAgo, fmtDateTime, nf } from "../../components/data";
+import { PageTitle, StaleBanner, fmtAgo, fmtDateTime, nf } from "../../components/data";
 import { PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
 import { SectionHeader } from "../../components/ui/SectionHeader";
@@ -204,8 +204,13 @@ export function Tr069() {
   });
 
   const s = status.data;
+  /* Nada NBI mengikuti sumber nilai kartunya (nbi_ok = hasil probe
+     NBI server), bukan status proses services.nbi: keduanya bisa
+     berbeda dan titik hijau di samping "Mati" berbohong. */
   const svcTone = (key: string): "up" | "down" | "idle" =>
-    !s ? "idle" : s.services[key]?.status === "running" ? "up" : "down";
+    !s ? "idle"
+      : key === "nbi" ? (s.nbi_ok ? "up" : "down")
+      : s.services[key]?.status === "running" ? "up" : "down";
 
   return (
     <div>
@@ -218,55 +223,46 @@ export function Tr069() {
         )}
       </PageTitle>
 
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard label="CWMP · 7547" value={s ? (s.services.cwmp?.status === "running" ? "Aktif" : "Mati") : "—"} tone={svcTone("cwmp")} />
         <StatCard label="NBI · 7559" value={s ? (s.nbi_ok ? "Aktif" : "Mati") : "—"} tone={svcTone("nbi")} />
         <StatCard label="Perangkat ACS" value={s ? nf.format(s.device_count) : "—"}
-                  context={s ? `${nf.format(s.online_24h)} aktif 24 jam` : undefined} />
+                  context={s ? <><span className="font-mono-num">{nf.format(s.online_24h)}</span> aktif 24 jam</> : undefined} />
         <StatCard label="ONU TR-069" value={s ? nf.format(s.tr069_onu_count) : "—"}
-                  context={s ? `${nf.format(s.faults_count)} kesalahan tercatat` : undefined} />
+                  context={s ? <><span className="font-mono-num">{nf.format(s.faults_count)}</span> kesalahan tercatat</> : undefined} />
       </div>
 
-      <section className="mb-5 rounded-xl border border-subtle bg-surface p-5 shadow-card max-lg:border-0 max-lg:shadow-none sm:p-6">
-        <SectionHeader title="Pengaturan ACS" className="mb-3" />
-        {/* Status ACS gagal dimuat tidak boleh terbaca sebagai ACS kosong:
-            isian mati sampai status terbaca dan galatnya dinyatakan. */}
-        {status.isError && !s && (
+      {/* Status ACS gagal dimuat tidak boleh terbaca sebagai ACS kosong:
+          isian mati sampai status terbaca dan galatnya dinyatakan.
+          Penyegaran gagal dengan data lama tampil sebagai banner basi,
+          bukan diam-diam memakai angka lama. */}
+      <InlineSettingCard
+        title="Pengaturan ACS"
+        label="URL CWMP untuk ONU"
+        value={cwmpUrl ?? s?.cwmp_url ?? ""}
+        onChange={setCwmpUrl}
+        placeholder="http://acs.example:7547"
+        disabled={!canWrite || !s}
+        canWrite={canWrite}
+        saveDisabled={!s || cwmpUrl === null || cwmpUrl.trim() === "" || cwmpUrl === s?.cwmp_url}
+        busy={saveSettings.isPending}
+        onSave={() => cwmpUrl && saveSettings.mutate(cwmpUrl.trim())}
+        error={saveSettings.error?.message ?? null}
+        banner={status.isError && !s ? (
           <p className="mb-3 flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
             Status ACS gagal dimuat: {status.error.message}
             <Button size="sm" variant="quiet" onClick={() => status.refetch()}>Coba lagi</Button>
           </p>
+        ) : status.isError && s ? (
+          <StaleBanner onRetry={() => status.refetch()} />
+        ) : undefined}
+        note={(
+          <p className="mt-2 text-sm text-muted">
+            NBI hanya diakses server ({s?.nbi_url ?? "—"}); URL NBI tidak pernah dikirim ke browser.
+            {!canWrite && " Pengaturan dan profil TR-069 global hanya bisa diubah Superadmin."}
+          </p>
         )}
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="min-w-64 flex-1">
-            <Field label="URL CWMP untuk ONU">
-              <input
-                className={input}
-                value={cwmpUrl ?? s?.cwmp_url ?? ""}
-                onChange={(e) => setCwmpUrl(e.target.value)}
-                placeholder="http://acs.example:7547"
-                disabled={!canWrite || !s}
-              />
-            </Field>
-          </div>
-          {canWrite && (
-            <Button
-              variant="primary"
-              className="w-full sm:w-auto"
-              disabled={!s || cwmpUrl === null || cwmpUrl.trim() === "" || cwmpUrl === s?.cwmp_url}
-              busy={saveSettings.isPending}
-              onClick={() => cwmpUrl && saveSettings.mutate(cwmpUrl.trim())}
-            >
-              Simpan
-            </Button>
-          )}
-        </div>
-        {saveSettings.error && <p className="mt-2 text-sm text-down">{saveSettings.error.message}</p>}
-        <p className="mt-2 text-sm text-muted">
-          NBI hanya diakses server ({s?.nbi_url ?? "—"}); URL NBI tidak pernah dikirim ke browser.
-          {!canWrite && " Pengaturan dan profil TR-069 global hanya bisa diubah Superadmin."}
-        </p>
-      </section>
+      />
 
       <SectionHeader title="Profil TR-069" className="mb-3" />
       <TableCard
@@ -274,7 +270,7 @@ export function Tr069() {
         columns={[
           { label: "Nama", className: "w-[18%]" },
           { label: "URL ACS", className: "w-[30%]" },
-          { label: "VLAN", className: "w-[14%]" },
+          { label: "VLAN", className: "w-[14%] text-right" },
           { label: "Mode", className: "w-[14%]" },
           { label: "Status", className: "w-[12%]" },
           { label: "Aksi", className: "w-[12%] text-right" },
@@ -286,7 +282,7 @@ export function Tr069() {
           <tr key={p.id}>
             <td className="font-medium">{p.name}{p.is_default && <span className="ml-2"><TonePill tone="brand">Bawaan</TonePill></span>}</td>
             <td className="font-mono-num text-sm break-all">{p.acs_url}</td>
-            <td className="font-mono-num">{p.mgmt_vlan ?? "—"}</td>
+            <td className="text-right font-mono-num">{p.mgmt_vlan ?? "—"}</td>
             <td>{p.vlan_mode === "management" ? "Manajemen" : "Internet"}</td>
             <td><TonePill tone={p.is_active ? "up" : "idle"}>{p.is_active ? "Aktif" : "Nonaktif"}</TonePill></td>
             <td>
@@ -338,8 +334,10 @@ export function Tr069() {
             <td>{d.model ?? d.manufacturer ?? "—"}</td>
             <td><span title={fmtDateTime(d.last_inform)}>{fmtAgo(d.last_inform)}</span></td>
             <td>
+              {/* Area klik tautan diperluas pola DRow (-my-2 py-2):
+                  tautan teks polos hanya setinggi baris teks. */}
               {d.onu_id ? (
-                <Link className="text-brand hover:underline" to={`/onu/${d.onu_id}`}>
+                <Link className="-my-2 inline-flex items-center py-2 text-brand hover:underline" to={`/onu/${d.onu_id}`}>
                   {d.onu_name ?? `ONU ${d.onu_id}`}
                 </Link>
               ) : <span className="text-muted">Tidak terpasang</span>}
