@@ -426,3 +426,12 @@ async def test_lock_olt_timeout_berhasil_pada_percobaan_kedua():
     db = FakeDb()
     assert await _lock_olt_id(db, 158, 1000) == 158
     assert db.calls == 2
+
+
+def test_vendor_serial_kebalikan_alt_serial():
+    from app.services.genieacs_service import alt_serial, vendor_serial
+
+    assert alt_serial("HWTC23097EB1") == "4857544323097EB1"
+    assert vendor_serial("4857544323097EB1") == "HWTC23097EB1"
+    assert vendor_serial("FHTTC19C1549") == ""
+    assert vendor_serial("") == ""

@@ -46,6 +46,14 @@ def alt_serial(serial: str) -> str:
     return "HWTC".encode().hex().upper() + m.group(1).upper()
 
 
+def vendor_serial(serial: str) -> str:
+    """Kebalikan alt_serial: hex ACS 48575443xxxx kembali ke HWTCxxxx."""
+    m = re.match(r"^48575443([A-F0-9]+)$", serial or "", re.IGNORECASE)
+    if not m:
+        return ""
+    return "HWTC" + m.group(1).upper()
+
+
 def tree_get(device: dict, path: str):
     node = device
     for part in path.split("."):

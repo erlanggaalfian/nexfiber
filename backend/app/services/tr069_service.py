@@ -223,9 +223,11 @@ async def _match_devices(db: AsyncSession, user: User,
         # jangan muat semua entitas ONU ter-scope per permintaan.
         candidates = set(serials)
         for s in serials:
-            alt = acs.alt_serial(s)
-            if alt:
-                candidates.add(alt)
+            # Dua arah: serial ACS bisa bentuk hex Huawei sedangkan
+            # serial ONU bentuk HWTC (dan sebaliknya).
+            for variant in (acs.alt_serial(s), acs.vendor_serial(s)):
+                if variant:
+                    candidates.add(variant)
         stmt = select(Onu).where(
             Onu.deleted_at.is_(None),
             func.upper(Onu.serial_number).in_(candidates))
