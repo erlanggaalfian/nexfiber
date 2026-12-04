@@ -869,7 +869,8 @@ def _covered_buckets(rows: list, fleet_total: int | None = None,
     return [r for r in rows if r[3] >= floor_of(r) and r[3] > 0]
 
 
-async def _fleet_by_bucket(db: AsyncSession, onu_ids, rows: list) -> dict:
+async def _fleet_by_bucket(db: AsyncSession, onu_ids, rows: list,
+                           width: timedelta | None = None) -> dict:
     """Armada aktif pada awal tiap bucket baris, dari created_at dan
     deleted_at ONU dalam cakupan seri. Bucket historis dinilai
     terhadap armada masanya, bukan armada hari ini.
@@ -887,17 +888,28 @@ async def _fleet_by_bucket(db: AsyncSession, onu_ids, rows: list) -> dict:
     starts = sorted({r[0] for r in rows if r[0] is not None})
     if not starts:
         return {}
-    # Lebar bucket dari jarak antar awal bucket (baris terurut waktu).
-    width = timedelta(hours=1)
-    diffs = [b - a for a, b in zip(starts, starts[1:]) if b > a]
-    if diffs:
-        width = min(diffs)
+    # Lebar bucket eksplisit dari pemanggil (RANGES): menebaknya dari
+    # selisih antar awal bucket teracuni bucket pertama yang labelnya
+    # dijepit ke start oleh _clamp_first_bucket, selisih pertamanya
+    # interval parsial sehingga jendela semua bucket menyusut dan ONU
+    # yang lahir di ekor bucket tidak terhitung. Tebakan hanya cadangan
+    # untuk pemanggil lama/tes tanpa lebar eksplisit. Akhir bucket =
+    # min(awal + lebar, awal bucket berikutnya): untuk bucket pertama
+    # terjepit akhir sejatinya adalah awal bucket berikutnya, untuk
+    # bucket sesudah celah akhir sejatinya awal + lebar.
+    if width is None:
+        width = timedelta(hours=1)
+        diffs = [b - a for a, b in zip(starts, starts[1:]) if b > a]
+        if diffs:
+            width = min(diffs)
+    ends = [min(ts + width, starts[i + 1]) if i + 1 < len(starts) else ts + width
+            for i, ts in enumerate(starts)]
     exprs = [
         func.count().filter(and_(
-            or_(Onu.created_at.is_(None), Onu.created_at < ts + width),
+            or_(Onu.created_at.is_(None), Onu.created_at < end),
             or_(Onu.deleted_at.is_(None), Onu.deleted_at > ts),
         ))
-        for ts in starts
+        for ts, end in zip(starts, ends, strict=True)
     ]
     stmt = select(*exprs).select_from(Onu)
     if onu_ids is not None:
@@ -1075,7 +1087,7 @@ async def series(db: AsyncSession, user: User, kind: str, range_key: str,
     onu_ids = await _onu_ids(db, user, olt_id, onu_serial)
     rows = await _series_rows(db, kind, start, end, onu_ids, bucket_min)
     fleet = await _fleet_total(db, onu_ids)
-    by_bucket = await _fleet_by_bucket(db, onu_ids, rows)
+    by_bucket = await _fleet_by_bucket(db, onu_ids, rows, timedelta(minutes=bucket_min))
     return GraphSeries(kind=kind, range=range_key,
                        points=_points(kind, rows, fleet, by_bucket))
 
@@ -1102,6 +1114,6 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
     onu_ids = select(Onu.id).where(Onu.pon_port_id == pon.id)
     rows = await _series_rows(db, "traffic", start, end, onu_ids, bucket_min)
     fleet = await _fleet_total(db, onu_ids)
-    by_bucket = await _fleet_by_bucket(db, onu_ids, rows)
+    by_bucket = await _fleet_by_bucket(db, onu_ids, rows, timedelta(minutes=bucket_min))
     return GraphSeries(kind="traffic", range=range_key,
                        points=_points("traffic", rows, fleet, by_bucket))

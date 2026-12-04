@@ -41,7 +41,7 @@ from app.drivers.types import debug_log
 from app.models.job import Job
 from app.models.olt import Olt
 from app.models.user import User
-from app.repositories import olt_repo
+from app.repositories import olt_repo, user_repo
 from app.repositories.activity_log_repo import log_activity
 from app.schemas.olt_settings import (
     AdvancedSettingsOut,
@@ -121,7 +121,11 @@ async def _manager(db: AsyncSession, user_id: int) -> User:
     hanya deleted_at yang dicek, sehingga user yang dinonaktifkan masih bisa
     dijadikan pemilik/penerima akses.
     """
-    manager = await db.get(User, user_id)
+    # Kunci baris penerima sebelum menilai aktifnya: deaktivasi user
+    # mengunci baris yang sama dan menghitung ulang OLT sesudah kunci,
+    # jadi transfer ke Admin yang sedang dinonaktifkan tidak bisa
+    # commit bersamaan meninggalkan Admin nonaktif pemilik OLT.
+    manager = await user_repo.lock_user(db, user_id)
     if manager is None or manager.deleted_at is not None \
             or manager.is_active is not True or manager.role not in MANAGERS:
         raise ValidationAppError("Pemilik/penerima akses OLT harus Admin atau Superadmin aktif")
@@ -137,7 +141,10 @@ async def _owner_id(db: AsyncSession, owner_id: int | None, user: User) -> int:
     disimpan. Bila owner_id tidak dikirim (None), pemiliknya tetap pemanggil.
     """
     if owner_id is None:
-        return user.id
+        # Pemilik = pemanggil: kunci barisnya juga, supaya deaktivasi
+        # pemanggil yang berjalan bersamaan tidak lolos cek jumlah OLT
+        # sebelum OLT baru ini commit.
+        return (await _manager(db, user.id)).id
     if user.role != SUPERADMIN:
         raise ForbiddenError("Hanya Superadmin bisa menentukan owner_id OLT")
     return (await _manager(db, owner_id)).id
@@ -151,7 +158,9 @@ async def _set_access(db: AsyncSession, olt: Olt, user_ids: list[int], user: Use
     if user.role != SUPERADMIN:
         raise ForbiddenError("Hanya Superadmin bisa mengatur akses bersama OLT")
     wanted = [uid for uid in dict.fromkeys(user_ids) if uid != olt.owner_id]
-    for uid in wanted:
+    # Kunci penerima dalam urutan id menaik (urutan global jalur user)
+    # supaya dua pengaturan akses bersamaan tidak deadlock.
+    for uid in sorted(wanted):
         await _manager(db, uid)
     await olt_repo.set_access(db, olt.id, wanted)
     return wanted
@@ -746,6 +755,21 @@ async def _pon_max_index(db: AsyncSession, pon_id: int) -> int | None:
     return int(value) if value is not None else None
 
 
+async def _pon_max_indexes(db: AsyncSession, olt_id: int) -> dict[int, int]:
+    """ONU ID terbesar per PON satu OLT dalam satu query GROUP BY:
+    jalur penurunan default tidak boleh memanggil _pon_max_index per
+    PON (N+1 puluhan query pada OLT banyak PON)."""
+    from sqlalchemy import func, select
+
+    from app.models.onu import Onu
+
+    rows = (await db.execute(
+        select(Onu.pon_port_id, func.max(Onu.onu_index))
+        .where(Onu.olt_id == olt_id, Onu.deleted_at.is_(None))
+        .group_by(Onu.pon_port_id))).all()
+    return {pon_id: int(mx) for pon_id, mx in rows if mx is not None}
+
+
 async def _check_pon_capacity_floor(db: AsyncSession, olt: Olt,
                                     pon=None, new_max_onus: int | None = None,
                                     new_default: int | None = None) -> None:
@@ -777,6 +801,7 @@ async def _check_pon_capacity_floor(db: AsyncSession, olt: Olt,
     if new_default is None:
         return
     rows = await olt_repo.list_pon_ports(db, olt.id)
+    max_indexes = await _pon_max_indexes(db, olt.id)
     for row_pon, count, _online, _avg_rx in rows:
         if row_pon.max_onus is None and count > new_default:
             raise ConflictError(
@@ -784,7 +809,7 @@ async def _check_pon_capacity_floor(db: AsyncSession, olt: Olt,
                 f"di PON {row_pon.slot}/{row_pon.port}; pindahkan ONU-nya dulu "
                 "atau beri PON itu kapasitas sendiri sebelum menurunkan default")
         if row_pon.max_onus is None:
-            max_index = await _pon_max_index(db, row_pon.id)
+            max_index = max_indexes.get(row_pon.id)
             if max_index is not None and max_index > new_default:
                 raise ConflictError(
                     f"max_onu_per_port ({new_default}) lebih kecil dari ONU ID "

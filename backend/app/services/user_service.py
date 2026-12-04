@@ -58,10 +58,17 @@ async def _parent_id(db: AsyncSession, role: str, admin_id: int | None, actor: U
     if role != USER:
         return None
     if actor.role != SUPERADMIN:
-        return actor.id
-    if admin_id is None:
+        parent_id = actor.id
+    elif admin_id is None:
         raise ValidationAppError("User wajib punya Admin induk")
-    parent = await db.get(User, admin_id)
+    else:
+        parent_id = admin_id
+    # Kunci baris induk sebelum menilai aktifnya: tanpa kunci, Admin
+    # induk bisa dinonaktifkan permintaan bersamaan sesudah cek ini
+    # tetapi sebelum commit, meninggalkan anak aktif di bawah Admin
+    # nonaktif. Jalur nonaktif mengunci baris yang sama, jadi tepat
+    # satu dari keduanya yang menang.
+    parent = await user_repo.lock_user(db, parent_id)
     if parent is None or parent.deleted_at is not None or parent.role != ADMIN \
             or not parent.is_active:
         # is_active sebelumnya tidak dicek padahal docstring menyebut "aktif":
@@ -75,7 +82,7 @@ async def _parent_active(db: AsyncSession, user: User) -> None:
     user itu akan langsung bekerja lewat scope Admin yang sudah nonaktif."""
     if user.admin_id is None:
         return
-    parent = await db.get(User, user.admin_id)
+    parent = await user_repo.lock_user(db, user.admin_id)
     if parent is not None and (parent.deleted_at is not None or not parent.is_active):
         raise ValidationAppError("Admin induk sudah tidak aktif; aktifkan induknya dulu")
 
@@ -164,9 +171,36 @@ async def _lock_last_superadmin(db: AsyncSession) -> None:
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext('nexfiber_last_superadmin'))"))
 
 
+async def _lock_user_rows(db: AsyncSession, user_ids, target_id: int) -> None:
+    """Kunci baris-baris user dalam urutan id menaik (urutan global yang
+    sama di semua jalur tulis user, supaya dua update yang saling
+    menunjuk induk tidak deadlock). Target yang ternyata sudah
+    ter-soft-delete sesudah cek visibilitas dibaca sebagai tidak ada;
+    induk terhapus dinilai cek induknya sendiri."""
+    for uid in sorted(set(user_ids)):
+        locked = await user_repo.lock_user(db, uid)
+        if uid == target_id and (locked is None or locked.deleted_at is not None):
+            raise NotFoundError(f"User {uid} not found")
+
+
 async def update_user(db: AsyncSession, user_id: int, body: UserUpdate, actor: User) -> UserOut:
     user, _, olt_count = await _get(db, user_id, actor)
     values = body.model_dump(exclude_unset=True)
+    # Kunci baris target (dan calon induknya) SEBELUM cek nonaktif/
+    # demote/reaktivasi, lalu hitung ulang jumlah OLT sesudah kunci:
+    # angka dari _get bisa basi bila transfer OLT atau pembuatan anak
+    # commit bersamaan di antara cek dan commit transaksi ini.
+    lock_ids = {user_id}
+    if values.get("is_active") is True and user.admin_id is not None:
+        lock_ids.add(user.admin_id)
+    if "role" in values or "admin_id" in values:
+        if values.get("role", user.role) == USER:
+            parent_candidate = actor.id if actor.role != SUPERADMIN \
+                else values.get("admin_id", user.admin_id)
+            if parent_candidate is not None:
+                lock_ids.add(parent_candidate)
+    await _lock_user_rows(db, lock_ids, user_id)
+    olt_count = await user_repo.count_owned_olts(db, user_id)
     # Ganti password SENDIRI hanya lewat POST /api/auth/change-password:
     # jalur itu memverifikasi password lama dan menolak password baru
     # yang sama dengan lama (temuan T6). PATCH ini tidak membawa
@@ -273,6 +307,10 @@ async def delete_user(db: AsyncSession, user_id: int, actor: User) -> None:
     """
     user, _, olt_count = await _get(db, user_id, actor)
     _not_self(user, actor, "menghapus")
+    # Kunci baris target dan hitung ulang OLT/anak sesudahnya, sama
+    # seperti update: cek hapus tidak boleh membaca angka basi.
+    await _lock_user_rows(db, {user_id}, user_id)
+    olt_count = await user_repo.count_owned_olts(db, user_id)
     if user.role == SUPERADMIN:
         await _lock_last_superadmin(db)
     await _check_deactivable(db, user, olt_count)

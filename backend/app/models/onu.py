@@ -152,6 +152,14 @@ class Onu(TimestampMixin, Base):
               postgresql_using="gin",
               postgresql_ops={"external_id": "gin_trgm_ops"},
               postgresql_where=text("deleted_at IS NULL")),
+        # Gerbang egress VLAN dan penjaga hapus VLAN mencari ONU lewat
+        # service_vlan_ids @> [nomor] (migrasi e2130a000005): indeks GIN
+        # jsonb_path_ops parsial dinyatakan di model supaya autogenerate
+        # Alembic tidak mengusulkan drop dan skema create_all memilikinya.
+        Index("ix_onus_service_vlan_ids_gin", "service_vlan_ids",
+              postgresql_using="gin",
+              postgresql_ops={"service_vlan_ids": "jsonb_path_ops"},
+              postgresql_where=text("deleted_at IS NULL")),
     )
 
     olt_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("olts.id"), nullable=False)

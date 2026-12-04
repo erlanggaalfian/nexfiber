@@ -414,7 +414,8 @@ def test_purge_jobs_statement_only_terminal_unreferenced():
 
 def test_may_set_role_matrix():
     sup = User(id=1, username="s", full_name="s", password_hash="x", role="superadmin")
-    adm = User(id=2, username="a", full_name="a", password_hash="x", role="admin")
+    adm = User(id=2, username="a", full_name="a", password_hash="x", role="admin",
+               is_active=True)
     user_service._may_set_role("superadmin", sup)
     user_service._may_set_role("admin", adm)
     user_service._may_set_role("user", adm)
@@ -437,13 +438,24 @@ class _GetDb:
     async def get(self, model, pk):
         return self.row
 
+    async def execute(self, stmt):
+        # lock_user membaca baris yang sama lewat SELECT ... FOR UPDATE.
+        row = self.row
+
+        class _R:
+            def scalar_one_or_none(self_inner):
+                return row
+
+        return _R()
+
 
 async def test_parent_id_rules():
-    adm = User(id=2, username="a", full_name="a", password_hash="x", role="admin")
+    adm = User(id=2, username="a", full_name="a", password_hash="x", role="admin",
+               is_active=True)
     sup = User(id=1, username="s", full_name="s", password_hash="x", role="superadmin")
     # Peran non-user tidak punya induk; Admin selalu induk user-nya sendiri.
     assert await user_service._parent_id(_GetDb(None), "admin", None, adm) is None
-    assert await user_service._parent_id(_GetDb(None), "user", 99, adm) == adm.id
+    assert await user_service._parent_id(_GetDb(adm), "user", 99, adm) == adm.id
     # Superadmin wajib menunjuk Admin aktif.
     with pytest.raises(ValidationAppError):
         await user_service._parent_id(_GetDb(None), "user", None, sup)

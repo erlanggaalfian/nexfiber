@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import DriverError
@@ -227,8 +227,14 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, provisioning,
         provisioning = await provisioning.fetch_provisioning()
     by_position = await _onus_by_position(db, olt.id, onus)
     kbps = {(p.name, p.direction): p.kbps for p in provisioning.profiles}
+    # Master VLAN mencakup baris global (olt_id NULL) plus baris OLT ini,
+    # baris OLT menang atas global bernomor sama (urutan nulls_first lalu
+    # dict ditimpa, pola _service_vlans): VLAN layanan yang hanya ada
+    # sebagai master global tetap menjadi VLAN utama, bukan dikosongkan
+    # tiap sinkron hanya karena barisnya global.
     vlan_rows = {v.vlan_id: v for v in (await db.execute(
-        select(Vlan).where(Vlan.olt_id == olt.id)
+        select(Vlan).where(or_(Vlan.olt_id == olt.id, Vlan.olt_id.is_(None)))
+        .order_by(Vlan.olt_id.nulls_first())
     )).scalars()}
     profile_cache: dict[tuple[str, str], int | None] = {}
     filled = {"download": 0, "upload": 0, "vlan": 0, "distance": 0, "service_vlans": 0}
@@ -364,11 +370,14 @@ def _primary_vlan(vlan_ids: list[int], master: dict[int, Vlan]) -> Vlan | None:
     Aturan terkunci user: VLAN dari service-port, kecuali yang ditandai management di
     master (`vlans.type`). Tidak ada nomor yang di-hardcode sebagai management, dan VLAN
     yang belum ada di master tidak dipaksa dibuat di sini (itu tugas inventory).
-    Semua VLAN ONU bertanda management -> None (jujur kosong).
+    Semua VLAN ONU bertanda management -> None (jujur kosong). Baris master
+    nonaktif tidak dipilih sebagai VLAN utama (jalur authorize menolak VLAN
+    nonaktif; nomor mentahnya tetap tampil lewat service_vlan_ids).
     """
     for vlan_id in vlan_ids:
         row = master.get(vlan_id)
-        if row is not None and row.type != "management":
+        if row is not None and row.type != "management" \
+                and getattr(row, "is_active", True) is not False:
             return row
     return None
 

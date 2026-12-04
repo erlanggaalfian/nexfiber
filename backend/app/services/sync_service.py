@@ -22,7 +22,7 @@ from app.drivers.errors import result_error
 from app.drivers.onu_report import wan_vlan_not_management
 from app.models.job import Job
 from app.models.olt import Olt, OltConfigBackup, PonPort
-from app.models.onu import Onu, OnuSignalHistory, OnuStatus
+from app.models.onu import Onu, OnuAdminState, OnuSignalHistory, OnuStatus
 from app.models.unconfigured_onu import UnconfiguredOnu
 from app.models.vlan import Vlan
 from app.repositories.activity_log_repo import log_activity
@@ -688,8 +688,18 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
     # posisi itu, dan seluruh job metrik gagal berulang. Lepas index
     # semua baris yang berpindah lebih dulu, flush, baru loop utama
     # menulis posisi finalnya.
+    # Status inventaris di luar enum onu_status (decoder driver lain /
+    # perangkat berubah) tidak boleh menggagalkan seluruh siklus metrik
+    # di flush enum: snapshotnya dilewati dan dihitung, sama seperti
+    # jalur status per menit. Serialnya tetap terlihat perangkat
+    # (seen_serials di bawah memakai inv.onus utuh), jadi barisnya
+    # tidak ikut auto-hapus; admin_state tak sah diperlakukan tidak
+    # terbaca (None), bukan ditulis apa adanya.
+    invalid_status = 0
     moved = False
     for snap in inv.onus:
+        if snap.status not in OnuStatus.enums:
+            continue
         onu = existing.get(normalize_serial(snap.serial_number))
         pon_port_id = pon_ports.get((snap.slot, snap.port))
         if onu is not None and pon_port_id is not None and (
@@ -703,6 +713,10 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
         # (atau fixture) yang berhuruf campuran tidak boleh menjadi
         # baris yang tidak ditemukan lookup berkunci serial.
         serial = normalize_serial(snap.serial_number)
+        if snap.status not in OnuStatus.enums:
+            invalid_status += 1
+            continue
+        snap_admin_state = snap.admin_state if snap.admin_state in OnuAdminState.enums else None
         if snap.name:
             with_name += 1
         if snap.description:
@@ -798,7 +812,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 device_name=_clip(snap.name, 100),
                 device_description=_clip_marked(snap.description, 512)[0],
                 status=snap.status, config_state="success",
-                admin_state=snap.admin_state,
+                admin_state=snap_admin_state,
                 mgmt_ip_mode=mgmt[1] if mgmt else None,
                 ip_address=mgmt[2] if mgmt else None,
                 wan_ip_address=wan_ip,
@@ -866,8 +880,8 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                     description_changed.add(onu.id)
                 descriptions_adopted += 1
             onu.device_description = device_description
-        if snap.admin_state:
-            onu.admin_state = snap.admin_state
+        if snap_admin_state:
+            onu.admin_state = snap_admin_state
         # ONU berjob tulis aktif: snapshot bisa menangkap keadaan
         # tengah jalan aksi (mis. PPPoE di tengah urutan hapus-tulis),
         # jadi mutasi WAN/management siklus ini dilewati seluruhnya
@@ -1023,7 +1037,8 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
         res = await db.execute(stmt.on_conflict_do_nothing(constraint="uq_vlan_olt_vlanid"))
         vlans_added += res.rowcount or 0
     return {"onus_added": added, "onus_updated": updated,
-            "onus_skipped_unknown_port": skipped, "vlans_added": vlans_added,
+            "onus_skipped_unknown_port": skipped,
+            "onus_skipped_invalid_status": invalid_status, "vlans_added": vlans_added,
             "onu_types_linked": types_linked,
             "onu_types_resolved": len([v for v in type_cache.values() if v is not None]),
             "onus_auto_deleted": auto_deleted,

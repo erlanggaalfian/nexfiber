@@ -51,6 +51,20 @@ async def get_visible(db: AsyncSession, user_id: int, viewer: User) -> Row | Non
     return (await db.execute(stmt)).first()
 
 
+async def lock_user(db: AsyncSession, user_id: int) -> User | None:
+    """Kunci baris user FOR UPDATE dan segarkan atributnya dari DB.
+
+    Dipakai jalur tulis yang keputusannya bergantung keadaan baris itu
+    (nonaktif/demote/hapus user, induk user baru, penerima OLT): tanpa
+    kunci, cek membaca angka basi dan dua permintaan bersamaan bisa
+    sama-sama lolos cek lalu commit meninggalkan keadaan yang justru
+    dilarang cek itu. populate_existing memastikan objek identitas yang
+    sudah terlanjur dimuat ikut segar sesudah kunci dipegang."""
+    stmt = select(User).where(User.id == user_id).with_for_update()
+    return (await db.execute(
+        stmt.execution_options(populate_existing=True))).scalar_one_or_none()
+
+
 async def count_owned_olts(db: AsyncSession, owner_id: int) -> int:
     return await db.scalar(
         select(func.count(Olt.id)).where(Olt.owner_id == owner_id, Olt.deleted_at.is_(None))
