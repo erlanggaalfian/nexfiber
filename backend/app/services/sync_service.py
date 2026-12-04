@@ -1260,12 +1260,16 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
         if health.uptime_seconds is not None \
                 and 0 <= health.uptime_seconds <= 4_294_967_295:
             olt.uptime_seconds = health.uptime_seconds
-        if health.software_version is not None:
-            olt.software_version = health.software_version
-        if health.sys_name is not None:
-            olt.sys_name = health.sys_name
-        if health.sys_location is not None:
-            olt.sys_location = health.sys_location
+        # Teks bebas perangkat dipotong ke lebar kolom seperti jalur
+        # inventaris: satu sysName kepanjangan tidak boleh
+        # meledakkan flush dan menggagalkan fase health seluruh OLT.
+        for column, value, limit in (
+                ("software_version", health.software_version, 100),
+                ("sys_name", health.sys_name, 255),
+                ("sys_location", health.sys_location, 255)):
+            clipped = _clip(value, limit)
+            if clipped:
+                setattr(olt, column, clipped)
         if health.cards:
             olt.cards = [asdict(card) for card in health.cards]
         if health.uplink_ports:

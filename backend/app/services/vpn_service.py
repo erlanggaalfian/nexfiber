@@ -393,6 +393,11 @@ async def create_tunnel(db: AsyncSession, body: dict, user: User) -> dict:
                   routes=routes, created_by=user.id)
     db.add(t)
     await db.flush()
+    # Sertifikat yang sudah ada sebelum percobaan ini (warisan
+    # SmartOLT) bukan milik percobaan gagal dan tidak boleh ikut
+    # dibersihkan; yang lahir di tengah percobaan harus dibersihkan
+    # walau skrip sertifikat gagal sesudah menulis sebagian berkas.
+    cert_existed = (CERT_DIR / f"{username}.crt").exists()
     issued = False
     try:
         issued = await _ensure_cert(username)
@@ -411,7 +416,7 @@ async def create_tunnel(db: AsyncSession, body: dict, user: User) -> dict:
             await _run(["sudo", HELPER, "ccd-delete", username])
         except Exception:
             pass
-        if issued:
+        if issued or not cert_existed:
             for ext in ("crt", "key"):
                 try:
                     (CERT_DIR / f"{username}.{ext}").unlink(missing_ok=True)
@@ -441,15 +446,16 @@ async def update_tunnel(db: AsyncSession, tunnel_id: int, body: dict,
         t.password_enc = encrypt_secret(password)
     if "routes" in body:
         t.routes = _validate_routes(body.get("routes"))
+    new_routes = list(t.routes or [])
     await db.flush()
     try:
         if t.status == "connected" and t.tunnel_ip:
             for rt in old_routes:
-                if rt not in (t.routes or []):
+                if rt not in new_routes:
                     await _run(["sudo", HELPER, "route", "del", rt, t.tunnel_ip])
             await _apply_routes(t)
         await _run(["sudo", HELPER, "ccd-write", t.username],
-                   stdin=_ccd_content(list(t.routes or [])))
+                   stdin=_ccd_content(new_routes))
         await _sync_chap_secrets(db)
     except Exception:
         # Efek eksternal tidak ikut rollback DB: kembalikan route,
@@ -461,6 +467,15 @@ async def update_tunnel(db: AsyncSession, tunnel_id: int, body: dict,
         if t is not None:
             try:
                 if t.status == "connected" and t.tunnel_ip:
+                    # Route baru yang sempat terpasang sebelum gagal
+                    # harus dicabut eksplisit: sync_status hanya
+                    # memasang route DB, tidak pernah mencabut route
+                    # kernel yatim, jadi tanpa ini route menyimpang
+                    # sampai tunnel putus.
+                    for rt in new_routes:
+                        if rt not in old_routes:
+                            await _run(["sudo", HELPER, "route", "del",
+                                        rt, t.tunnel_ip])
                     await _apply_routes(t)
                 await _run(["sudo", HELPER, "ccd-write", t.username],
                            stdin=_ccd_content(list(t.routes or [])))
