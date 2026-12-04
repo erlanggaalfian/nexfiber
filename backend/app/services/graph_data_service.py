@@ -106,6 +106,68 @@ async def set_retention(db: AsyncSession, body: GraphRetention, user: User) -> G
     return GraphRetention(**value)
 
 
+# Cache hitungan baris stats: count(*) eksak atas histori trafik
+# (2,1 jt baris produksi) adalah seq scan paralel ~420 ms dan sinyal
+# ~160 ms per muat halaman Graph Data (terukur 2026-12-04); bentuk
+# index-only jauh lebih lambat (9,7 dtk) karena visibility map tidak
+# all-visible sesudah purge berkala. Sampler menulis tiap 5 menit,
+# jadi hitungan yang berumur <= 60 detik tetap jujur untuk halaman
+# pengelolaan retensi ini, dan delete_range mengosongkan cache supaya
+# angka sesudah hapus langsung segar. Kunci = (kind, tuple id OLT
+# ter-scope yang dimaterialisasi) sehingga perubahan akses OLT tidak
+# pernah menyajikan hitungan cakupan lain. Hanya sesi Postgres nyata
+# yang memakai cache; sesi fake tes selalu menghitung langsung.
+_STATS_COUNT_TTL_S = 60.0
+_stats_count_cache: dict[tuple, tuple[float, int]] = {}
+
+
+def _invalidate_stats_counts() -> None:
+    _stats_count_cache.clear()
+
+
+async def _stats_count(db: AsyncSession, kind: str, model, scope_ids) -> int:
+    key = (kind, scope_ids)
+    if _is_postgres(db):
+        hit = _stats_count_cache.get(key)
+        if hit is not None and time.monotonic() - hit[0] < _STATS_COUNT_TTL_S:
+            return hit[1]
+    # count() bukan count(id): id adalah PK non-null sehingga hasilnya
+    # sama, tetapi count(id) memaksa Postgres mengambil nilai id dari
+    # heap per baris (indeks (sampled_at, onu_id) tidak memuat id),
+    # sedangkan count() bisa dijawab index-only dari indeks yang sama.
+    stmt = select(func.count()).select_from(model)
+    if scope_ids is not None:
+        stmt = stmt.where(model.onu_id.in_(
+            select(Onu.id).where(Onu.olt_id.in_(scope_ids))))
+    rows = int(await db.scalar(stmt) or 0)
+    if _is_postgres(db):
+        _stats_count_cache[key] = (time.monotonic(), rows)
+    return rows
+
+
+async def _stats_edge(db: AsyncSession, model, scope_ids, *, newest: bool):
+    """Sampel tertua/terbaru lewat ujung indeks, bukan pindai agregat.
+
+    min()+max() dalam satu agregat memaksa pemindaian seluruh tabel
+    bersama count. Tanpa cakupan, ORDER BY ... LIMIT 1 dijawab ujung
+    indeks (sampled_at, onu_id) dalam <2 ms. Ter-scope bentuk itu
+    berbahaya: pemindaian mundur indeks yang sama menyapu ratusan
+    ribu baris mencari kecocokan cakupan sempit (terukur 508 ms
+    produksi untuk cakupan tanpa sampel), jadi ujung per ONU dibaca
+    lewat indeks (onu_id, sampled_at) lalu diambil min/max-nya
+    (terukur 4-84 ms untuk seluruh armada). Semantik sama persis
+    dengan min/max lama, termasuk None saat cakupan kosong dan
+    histori ONU terhapus yang tetap ikut terhitung."""
+    if scope_ids is None:
+        order = model.sampled_at.desc() if newest else model.sampled_at.asc()
+        return await db.scalar(select(model.sampled_at).order_by(order).limit(1))
+    agg = func.max if newest else func.min
+    per_onu = (select(agg(model.sampled_at))
+               .where(model.onu_id == Onu.id).correlate(Onu).scalar_subquery())
+    return await db.scalar(
+        select(agg(per_onu)).select_from(Onu).where(Onu.olt_id.in_(scope_ids)))
+
+
 async def stats(db: AsyncSession, user: User) -> list[GraphStat]:
     """Jumlah baris + sampel tertua/terbaru dalam cakupan OLT user, plus ukuran tabel.
 
@@ -113,16 +175,18 @@ async def stats(db: AsyncSession, user: User) -> list[GraphStat]:
     jumlah baris tetap dibatasi cakupan supaya Admin tidak melihat volume Admin lain.
     """
     scope = scope_olt_ids(user)
+    # Scope dimaterialisasi sekali: jadi kunci cache hitungan yang
+    # persis dan menggantikan subquery IN yang sama di tiga query.
+    scope_ids = None if scope is None else tuple(
+        sorted(int(i) for i in (await db.execute(scope)).scalars()))
     out: list[GraphStat] = []
     for kind, model in MODELS.items():
-        # count() bukan count(id): id adalah PK non-null sehingga hasilnya
-        # sama, tetapi count(id) memaksa Postgres mengambil nilai id dari
-        # heap per baris (indeks (sampled_at, onu_id) tidak memuat id),
-        # sedangkan count() dijawab index-only dari indeks yang sama.
-        stmt = select(func.count(), func.min(model.sampled_at), func.max(model.sampled_at))
-        if scope is not None:
-            stmt = stmt.where(model.onu_id.in_(select(Onu.id).where(Onu.olt_id.in_(scope))))
-        rows, oldest, newest = (await db.execute(stmt)).one()
+        if scope_ids == ():
+            rows, oldest, newest = 0, None, None
+        else:
+            rows = await _stats_count(db, kind, model, scope_ids)
+            oldest = await _stats_edge(db, model, scope_ids, newest=False)
+            newest = await _stats_edge(db, model, scope_ids, newest=True)
         # Ukuran tabel global hanya untuk Superadmin: untuk scope terbatas
         # angka itu membocorkan volume tenant lain dan berpasangan
         # menyesatkan dengan hitungan baris ter-scope di sampingnya.
@@ -450,8 +514,12 @@ async def delete_range(db: AsyncSession, body, user: User) -> GraphDeleteResult:
                    "rollup_pending": True, "partial": True},
         )
         await db.commit()
+        # Batch sebelumnya sudah ter-commit: hitungan stats tersimpan
+        # tidak lagi menggambarkan tabel.
+        _invalidate_stats_counts()
         raise
     await _mark_dirty_ready(db, marker_key)
+    _invalidate_stats_counts()
     names = {}
     if merged:
         names = {oid: name for oid, name in await db.execute(

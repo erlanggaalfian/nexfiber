@@ -291,25 +291,37 @@ async def test_search_pagination_beyond_end_keeps_total():
 # --- hitungan Graph Data index-only --------------------------------------------
 
 async def test_graph_stats_counts_star_not_id():
+    # Bentuk query stats putaran 33: hitungan count(*) terpisah dari
+    # ujung min/max (ORDER BY sampled_at LIMIT 1) supaya ujung indeks
+    # tidak ikut memindai seluruh tabel bersama count. Kontrak yang
+    # dijaga tes ini tetap: count(*) bukan count(id), satu hitungan
+    # per kind, dan ujung tertua/terbaru terbaca jujur.
     captured: list[str] = []
-
-    class _Result:
-        def one(self):
-            return (0, None, None)
+    edge = datetime(2026, 12, 1, tzinfo=UTC)
 
     class _Db:
         async def execute(self, stmt):
             captured.append(_sql(stmt))
-            return _Result()
+            raise AssertionError("stats tidak lagi memakai execute().one()")
 
         async def scalar(self, stmt):
-            return 123
+            sql = _sql(stmt)
+            captured.append(sql)
+            if "count(*)" in sql:
+                return 7
+            if "pg_total_relation_size" in sql:
+                return 123
+            return edge
 
     user = User(id=1, username="root1940", full_name="root",
                 password_hash="x", role="superadmin")
     out = await graph_data_service.stats(_Db(), user)
     assert [s.kind for s in out] == ["traffic", "signal"]
-    assert len(captured) == 2
-    for sql in captured:
-        assert "count(*)" in sql
+    counts = [s for s in captured if "count(*)" in s]
+    assert len(counts) == 2
+    for sql in counts:
         assert ".id)" not in sql.split("count")[1].split(",")[0]
+    edges = [s for s in captured if "ORDER BY" in s and "LIMIT" in s]
+    assert len(edges) == 4  # tertua + terbaru per kind
+    assert all(s.rows == 7 and s.oldest_at == edge and s.newest_at == edge
+               for s in out)
