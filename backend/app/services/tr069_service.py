@@ -1057,13 +1057,16 @@ async def derive_wan_modes(db: AsyncSession, onu: Onu) -> dict | None:
     if not device:
         return None
     summary = acs.device_summary(device)
-    # Koneksi manajemen (TR069/MGMT) tidak pernah sumber mode WAN
-    # internet: memilihnya menulis IP/VLAN manajemen ke kolom WAN
-    # (melanggar aturan wt7). Koneksi nonaktif juga bukan mode aktif:
-    # utamakan enabled+Connected, lalu enabled; hanya manajemen atau
-    # hanya nonaktif berarti mode tidak terbaca (None jujur).
+    # Koneksi bukan-internet (manajemen, VOIP, IPTV) tidak pernah
+    # sumber mode WAN internet: memilihnya menulis IP/VLAN layanan
+    # itu ke kolom WAN (melanggar aturan wt7). Koneksi nonaktif juga
+    # bukan mode aktif: utamakan enabled+Connected, lalu enabled;
+    # hanya bukan-internet atau hanya nonaktif berarti mode tidak
+    # terbaca (None jujur).
     def pick(entries):
-        cands = [e for e in entries if not _is_mgmt_wan(e.get("name"))]
+        cands = [e for e in entries
+                 if not _is_non_internet_wan(e.get("name"),
+                                             e.get("service_list"))]
         # Enable belum terbaca (None) bukan nonaktif: pohon ACS yang
         # belum di-refresh tidak memuat nilainya. Hanya nilai False
         # eksplisit yang mengeluarkan koneksi dari pilihan.
@@ -1137,23 +1140,53 @@ def _as_vlan(value) -> int | None:
     return vlan if 1 <= vlan <= 4094 else None
 
 
-def _is_mgmt_wan(name) -> bool:
+_NON_INTERNET_NAME_MARKERS = ("TR069", "TR-069", "MGMT", "MANAGEMENT",
+                              "VOIP", "IPTV")
+
+
+def _is_non_internet_wan(name=None, service_list=None) -> bool:
+    """Klasifikasi tunggal koneksi WAN bukan-internet.
+
+    Daftar layanan perangkat (X_HW_SERVICELIST) menentukan bila ada:
+    koneksi bukan internet bila daftarnya tidak memuat INTERNET,
+    jadi TR069/VOIP/IPTV murni tersaring sedangkan gabungan yang
+    memuat INTERNET tetap kandidat internet. Daftar layanan kosong
+    atau belum terbaca jatuh ke pola nama (substring huruf besar),
+    yang mempertahankan perilaku lama untuk manajemen murni.
+    Dipakai derive_wan_modes, _wan_instance, _disable_other_wan,
+    dan jalur bridging supaya klasifikasinya tidak menyimpang.
+    """
+    tokens: set[str] = set()
+    if isinstance(service_list, str):
+        tokens = {t for t in re.split(r"[^A-Z0-9]+", service_list.upper()) if t}
+    elif isinstance(service_list, (list, tuple, set, frozenset)):
+        for item in service_list:
+            tokens.update(t for t in re.split(r"[^A-Z0-9]+", str(item).upper())
+                          if t)
+    if tokens:
+        return "INTERNET" not in tokens
     text = str(name or "").upper()
-    return "TR069" in text or "MGMT" in text or "MANAGEMENT" in text
+    return any(marker in text for marker in _NON_INTERNET_NAME_MARKERS)
+
+
+def _wan_node_is_non_internet(node) -> bool:
+    """Klasifikasi bukan-internet untuk node mentah pohon ACS."""
+    return _is_non_internet_wan(acs._val(node, "Name"),
+                                acs._val(node, "X_HW_SERVICELIST"))
 
 
 async def _wan_instance(client, device_id: str, kind: str):
     """Instance WAN internet perangkat; buat baru bila belum ada.
 
-    Koneksi manajemen (TR069/MGMT) tidak pernah dipilih: mengubahnya
-    memutus kendali ACS atas ONU ini.
+    Koneksi bukan-internet (manajemen, VOIP, IPTV) tidak pernah
+    dipilih: mengubah koneksi manajemen memutus kendali ACS atas
+    ONU ini, mengubah koneksi suara/gambar merusak layanan itu.
     """
     device = await client.get_device(device_id)
     wan = acs.find_wan_instances(device or {})
     entries = wan[kind]
     for entry in entries:
-        name = acs._val(entry["node"], "Name")
-        if not _is_mgmt_wan(name):
+        if not _wan_node_is_non_internet(entry["node"]):
             return entry["path"], False
     parent = ("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1."
               + ("WANPPPConnection" if kind == "ppp" else "WANIPConnection"))
@@ -1165,7 +1198,7 @@ async def _wan_instance(client, device_id: str, kind: str):
         raise _WanQueued()
     device = await client.get_device(device_id)
     entries = acs.find_wan_instances(device or {})[kind]
-    fresh = [e for e in entries if not _is_mgmt_wan(acs._val(e["node"], "Name"))]
+    fresh = [e for e in entries if not _wan_node_is_non_internet(e["node"])]
     if not fresh:
         raise acs.AcsError("Koneksi WAN baru tidak terbaca dari perangkat")
     return fresh[-1]["path"], True
@@ -1182,7 +1215,8 @@ async def _disable_other_wan(client, device_id: str, keep_kind: str) -> dict:
     Tanpa ini koneksi lama tetap enabled dan derive membaca mode
     lama kembali, sehingga ganti PPPoE ke DHCP (atau sebaliknya)
     tampak batal sendiri pada pembukaan Detail ONU berikutnya.
-    Koneksi manajemen tidak pernah disentuh.
+    Koneksi bukan-internet (manajemen, VOIP, IPTV) tidak pernah
+    disentuh.
     """
     device = await client.get_device(device_id)
     wan = acs.find_wan_instances(device or {})
@@ -1191,7 +1225,7 @@ async def _disable_other_wan(client, device_id: str, keep_kind: str) -> dict:
     failed: list[str] = []
     queued: list[str] = []
     for entry in wan[other]:
-        if _is_mgmt_wan(acs._val(entry["node"], "Name")):
+        if _wan_node_is_non_internet(entry["node"]):
             continue
         if acs._val(entry["node"], "Enable") not in (True, 1, "1", "true", "True"):
             continue
@@ -1240,7 +1274,7 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
             device = await client.get_device(device_id)
             wan = acs.find_wan_instances(device or {})
             ppp_inet = [e for e in wan["ppp"]
-                        if not _is_mgmt_wan(acs._val(e["node"], "Name"))]
+                        if not _wan_node_is_non_internet(e["node"])]
             if ppp_inet:
                 base = ppp_inet[0]["path"]
                 edit = {"connection_type": "PPPoE_Bridged", "enable": True}

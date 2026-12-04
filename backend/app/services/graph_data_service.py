@@ -607,24 +607,28 @@ async def _delete_batched(db: AsyncSession, model, conds: list) -> int:
 
 async def _delete_batched_by_olt(db: AsyncSession, model, conds: list) -> tuple[int, dict[int, int]]:
     """Sama seperti _delete_batched, tetapi mengembalikan hitungan per OLT
-    dari baris yang benar-benar terhapus (RETURNING onu_id per batch),
-    sehingga jumlah per-OLT selalu sama dengan total."""
+    dari baris yang benar-benar terhapus, sehingga jumlah per-OLT selalu
+    sama dengan total.
+
+    Satu statement per batch: CTE DELETE ... RETURNING onu_id langsung
+    di-JOIN ke onus dan di-GROUP BY olt_id di server, bukan DELETE lalu
+    query pemetaan onu->OLT terpisah plus hitung di Python per batch.
+    onu_id histori selalu ada di onus (FK, soft-delete saja) sehingga
+    hitungan JOIN sama dengan baris yang terhapus."""
     total = 0
     per_olt: dict[int, int] = {}
     while True:
         ids = select(model.id).where(*conds).limit(BATCH).scalar_subquery()
-        result = await db.execute(
-            delete(model).where(model.id.in_(ids)).returning(model.onu_id))
-        removed_onu_ids = list(result.scalars().all())
-        removed = len(removed_onu_ids)
+        deleted = (delete(model).where(model.id.in_(ids))
+                   .returning(model.onu_id).cte("del"))
+        stmt = (select(Onu.olt_id, func.count())
+                .select_from(deleted.join(Onu, Onu.id == deleted.c.onu_id))
+                .group_by(Onu.olt_id))
+        removed = 0
+        for olt_id, n in await db.execute(stmt):
+            removed += int(n)
+            per_olt[olt_id] = per_olt.get(olt_id, 0) + int(n)
         total += removed
-        if removed_onu_ids:
-            olt_of = {oid: olt for oid, olt in await db.execute(
-                select(Onu.id, Onu.olt_id).where(Onu.id.in_(set(removed_onu_ids))))}
-            for onu_id in removed_onu_ids:
-                olt_id = olt_of.get(onu_id)
-                if olt_id is not None:
-                    per_olt[olt_id] = per_olt.get(olt_id, 0) + 1
         await db.commit()
         if removed < BATCH:
             return total, per_olt
@@ -769,6 +773,32 @@ async def recompute_rollup(db: AsyncSession, start: datetime, end: datetime,
     return written
 
 
+async def _rollup_gap_min(db: AsyncSession, kind: str, model):
+    """Sampel tertua ONU yang belum punya baris rollup jenis ini.
+
+    Kandidat berakar di tabel onus (kecil) dengan NOT EXISTS baris
+    rollup jenis itu, lalu min(sampled_at) per kandidat dari histori
+    lewat indeks (onu_id, sampled_at). Bentuk lama distinct EXCEPT
+    atas seluruh histori memindai jutaan baris hanya untuk
+    menemukan segelintir ONU baru. Semantik sama: kandidat adalah
+    ONU berhistori tanpa baris rollup jenis ini (join histori
+    membuang kandidat tanpa sampel, dan setiap onu_id histori ada
+    di onus karena FK dan soft-delete saja), hasilnya sampel
+    tertua di antara kandidat itu.
+    """
+    has_rollup = exists(select(1).select_from(OnuGraphRollup).where(
+        OnuGraphRollup.onu_id == Onu.id,
+        OnuGraphRollup.kind == kind))
+    per_candidate = (
+        select(func.min(model.sampled_at).label("m"))
+        .select_from(Onu)
+        .join(model, model.onu_id == Onu.id)
+        .where(~has_rollup)
+        .group_by(Onu.id)
+        .subquery())
+    return await db.scalar(select(func.min(per_candidate.c.m)))
+
+
 async def refresh_rollup(db: AsyncSession, now: datetime | None = None) -> dict[str, int]:
     """Perbarui rollup sampai jam berjalan; backfill penuh pada jalan pertama.
 
@@ -838,11 +868,7 @@ async def refresh_rollup(db: AsyncSession, now: datetime | None = None) -> dict[
         # atas; tanpa perbaikan ini jam-jam awalnya hilang selamanya dari
         # grafik rentang panjang. Jendela ditarik mundur ke sampel tertua
         # ONU-ONU itu.
-        gap_min = await db.scalar(
-            select(func.min(model.sampled_at)).where(model.onu_id.in_(
-                select(model.onu_id).distinct().except_(
-                    select(OnuGraphRollup.onu_id)
-                    .where(OnuGraphRollup.kind == kind).distinct()))))
+        gap_min = await _rollup_gap_min(db, kind, model)
         if gap_min is not None:
             window_start = min(window_start, _floor_hour(gap_min))
         window_end = _ceil_hour(now)
@@ -1240,7 +1266,9 @@ async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end:
                             / func.nullif(inner.c.n_b, 0)),
                    measured, func.count())
             .group_by(inner.c.bucket).order_by(inner.c.bucket))
-    await _set_series_work_mem(db)
+    # Tanpa work_mem khusus: agregasi rollup hanya membaca ribuan
+    # baris per jam, set_config per panggilan adalah biaya sia-sia
+    # di jalur panas ini. work_mem 64MB hanya untuk jalur mentah.
     return _clamp_first_bucket(list(await db.execute(stmt)), start)
 
 

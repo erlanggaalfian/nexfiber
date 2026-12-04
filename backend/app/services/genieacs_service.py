@@ -851,6 +851,7 @@ def device_summary(device: dict) -> dict:
             "mac": val(node, "MACAddress"),
             "vlan": val(node, "X_HW_VLAN") or val(node, "VLANID"),
             "nat": val(node, "NATEnabled"),
+            "service_list": val(node, "X_HW_SERVICELIST"),
             "uptime": val(node, "Uptime"),
             "service_name": val(node, "PPPoEServiceName"),
             "trigger": val(node, "ConnectionTrigger"),
@@ -876,6 +877,7 @@ def device_summary(device: dict) -> dict:
             "connection_status": val(node, "ConnectionStatus"),
             "vlan": val(node, "X_HW_VLAN") or val(node, "VLANID"),
             "nat": val(node, "NATEnabled"),
+            "service_list": val(node, "X_HW_SERVICELIST"),
             "port_mappings": _port_mappings(node, entry["path"]),
         })
 
