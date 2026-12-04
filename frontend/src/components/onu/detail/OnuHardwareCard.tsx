@@ -101,9 +101,15 @@ export function OnuHardwareCard(
                         <td><PortStatus enabled={cfg.enabled} /></td>
                         <td className="text-muted">{cfg.mode ? ethModeLabel(cfg.mode) : "—"}</td>
                         <td className="text-muted">{cfg.dhcp ? cfg.dhcp : "—"}</td>
-                      </>) : (
-                        <td colSpan={3} className="text-muted">Belum dibaca dari OLT</td>
-                      )}
+                      </>) : (<>
+                        {/* Port belum terbaca: strip per kolom, keterangan
+                            asal data sekali di chip bawah tabel (sama
+                            seperti kartu mobile), bukan kalimat yang
+                            diulang di setiap baris. */}
+                        <td className="text-faint">—</td>
+                        <td className="text-faint">—</td>
+                        <td className="text-faint">—</td>
+                      </>)}
                       <td className="text-right">
                         <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi eth_0/${i + 1}`}
                                        onClick={() => onAction({ kind: "eth-port", port: i + 1 })} />
@@ -142,12 +148,19 @@ export function OnuHardwareCard(
                 );
               })}
             </div>
-            {/* Chip asal data: "Terakhir ditulis Nexfiber" tampil di
-                semua ukuran; "Belum dibaca dari OLT" hanya di kartu
-                mobile, karena tabel desktop sudah menyebutnya di
-                setiap baris port (putaran 20: tidak diulang dua kali). */}
-            <span className={`inline-block rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs text-muted ${d.port_configs?.eth && Object.keys(d.port_configs.eth).length > 0 ? "" : "md:hidden"}`}>
-              {d.port_configs?.eth && Object.keys(d.port_configs.eth).length > 0 ? "Terakhir ditulis Nexfiber" : "Belum dibaca dari OLT"}
+            {/* Chip asal data sekali untuk seluruh tabel/kartu:
+                port terbaca = terakhir ditulis Nexfiber; port belum
+                terbaca = belum dibaca dari OLT (ONU TR-069: data port
+                dikelola ACS, jadi keterangannya menunjuk panel). */}
+            <span className="inline-flex flex-wrap gap-1.5">
+              {d.port_configs?.eth && Object.keys(d.port_configs.eth).length > 0 && (
+                <span className="inline-block rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs text-muted">Terakhir ditulis Nexfiber</span>
+              )}
+              {(!d.port_configs?.eth || Object.keys(d.port_configs.eth).length < specs.eth_ports) && (
+                <span className="inline-block rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs text-muted">
+                  {d.config_method === "tr069" ? "Data port dikelola TR-069" : "Belum dibaca dari OLT"}
+                </span>
+              )}
             </span>
           </>
         ) : (
@@ -183,9 +196,11 @@ export function OnuHardwareCard(
                         <td><PortStatus enabled={cfg.enabled} /></td>
                         <td className="text-muted">{cfg.mode ? ethModeLabel(cfg.mode) : "—"}</td>
                         <td className="font-mono-num text-muted"><span className="block truncate" title={cfg.ssid ?? undefined}>{cfg.ssid ? cfg.ssid : "—"}</span></td>
-                      </>) : (
-                        <td colSpan={3} className="text-muted">Belum dibaca dari OLT</td>
-                      )}
+                      </>) : (<>
+                        <td className="text-faint">—</td>
+                        <td className="text-faint">—</td>
+                        <td className="text-faint">—</td>
+                      </>)}
                       <td className="text-right">
                         <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi wifi_0/${i + 1}`}
                                        onClick={() => onAction({ kind: "wifi-port", port: i + 1 })} />
@@ -220,8 +235,15 @@ export function OnuHardwareCard(
                 );
               })}
             </div>
-            <span className="inline-block rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs text-muted">
-              {d.port_configs?.wifi && Object.keys(d.port_configs.wifi).length > 0 ? "Terakhir ditulis Nexfiber" : "Perlu TR-069"}
+            <span className="inline-flex flex-wrap gap-1.5">
+              {d.port_configs?.wifi && Object.keys(d.port_configs.wifi).length > 0 && (
+                <span className="inline-block rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs text-muted">Terakhir ditulis Nexfiber</span>
+              )}
+              {(!d.port_configs?.wifi || Object.keys(d.port_configs.wifi).length < specs.wifi_ssids) && (
+                <span className="inline-block rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs text-muted">
+                  {d.config_method === "tr069" ? "Data WiFi dikelola TR-069" : "Perlu TR-069"}
+                </span>
+              )}
             </span>
           </>
         ) : (

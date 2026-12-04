@@ -56,6 +56,19 @@ const fmtRam = (kb: unknown) => {
   return Number.isFinite(n) ? `${Math.round(n / 1024)} MB` : "—";
 };
 
+/** Label indeks antarmuka WAN "2.1" diturunkan dari path perangkat
+ *  (WANConnectionDevice.2.WANIPConnection.1), bukan dari field index
+ *  ringkasan: pohon ACS yang belum lengkap bisa memberi index kosong
+ *  atau bukan angka, dan judul tidak boleh menampilkan undefined/NaN.
+ *  Path tidak terbaca jatuh ke index numerik bila sah, selain itu
+ *  judul tanpa nomor. */
+const wanIndexLabel = (path: string | null | undefined, index: unknown): string | null => {
+  const m = String(path ?? "").match(/WANConnectionDevice\.(\d+)\.WAN(?:PPP|IP)Connection\.(\d+)/);
+  if (m) return `${m[1]}.${m[2]}`;
+  const n = typeof index === "number" ? index : Number(index);
+  return Number.isFinite(n) ? `${n}.1` : null;
+};
+
 /** Kartu akordeon panel TR-069: kepala bisa diklik untuk buka tutup,
  *  isi tampil dengan animasi tinggi halus. Ikon + judul + ringkasan
  *  satu baris di kepala; tombol muat ulang subtree dan Ubah di kanan. */
@@ -174,8 +187,8 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
   const selectedProfile = profileId || (t?.profile ? String(t.profile.id) : "");
 
   const headerAction = (
-    <div className="flex items-center gap-2">
-      <div className="w-44 shrink-0">
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="w-full shrink-0 sm:w-44">
       <select
         className={input}
         value={selectedProfile}
@@ -395,9 +408,11 @@ function ApplyBar({ dirty, busy, disabled, onApply, onCancel }: {
 }
 
 function ERow({ label, children }: { label: string; children: React.ReactNode }) {
+  /* Mobile: label di atas isian supaya isian selebar kartu dan tidak
+     terpotong; desktop label dan isian sebaris seperti baris baca. */
   return (
-    <div className="flex items-center gap-3 py-1">
-      <span className="w-40 shrink-0 text-sm text-muted">{label}</span>
+    <div className="flex flex-col gap-1 py-1 sm:flex-row sm:items-center sm:gap-3">
+      <span className="text-sm text-muted sm:w-40 sm:shrink-0">{label}</span>
       <span className="min-w-0 flex-1">{children}</span>
     </div>
   );
@@ -506,9 +521,10 @@ function PppCard({ ppp, managed, busy, onRefresh, onApply }: {
     nat: boolStr(ppp.nat),
   });
   const dis = !managed || busy;
+  const idx = wanIndexLabel(ppp.path, ppp.index);
   return (
     <AccordionCard icon={<Globe size={16} aria-hidden />}
-      title={`PPP Interface ${ppp.index}.1 · ${ppp.name ?? "PPPoE"}`}
+      title={`PPP Interface${idx ? ` ${idx}` : ""} · ${ppp.name ?? "PPPoE"}`}
       summary={`${ppp.connection_status ?? "-"} · ${ppp.external_ip ?? "-"}`}
       onRefresh={onRefresh} refreshBusy={busy}>
       <Row label="Status"><TonePill tone={ppp.connection_status === "Connected" ? "up" : "idle"}>{ppp.connection_status ?? "Tidak diketahui"}</TonePill></Row>
@@ -568,9 +584,10 @@ function IpCard({ ip, managed, busy, onRefresh, onApply }: {
   });
   const dis = !managed || busy;
   const isStatic = form.values.addressing_type === "Static";
+  const idx = wanIndexLabel(ip.path, ip.index);
   return (
     <AccordionCard icon={<Globe size={16} aria-hidden />}
-      title={`IP Interface ${Number(ip.index) + 1}.1 · ${ip.name ?? "WAN IP"}`}
+      title={`IP Interface${idx ? ` ${idx}` : ""} · ${ip.name ?? "WAN IP"}`}
       summary={`${ip.connection_status ?? "-"} · ${ip.external_ip ?? "-"}`}
       onRefresh={onRefresh} refreshBusy={busy}>
       <Row label="Status"><TonePill tone={ip.connection_status === "Connected" ? "up" : "idle"}>{ip.connection_status ?? "Tidak diketahui"}</TonePill></Row>

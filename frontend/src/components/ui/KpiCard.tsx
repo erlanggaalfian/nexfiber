@@ -126,10 +126,10 @@ export function SectionHead({
   right?: ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-2.5">
+    <div className="flex flex-wrap items-center gap-2.5">
       <IconTile icon={icon} tint={tint} size="sm" />
       <h2 className="text-lg font-semibold text-balance text-ink">{title}</h2>
-      {right && <div className="ml-auto flex items-center gap-2">{right}</div>}
+      {right && <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">{right}</div>}
     </div>
   );
 }
