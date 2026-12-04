@@ -56,7 +56,7 @@ async def test_config_options_cleans_speed_profile_names(monkeypatch):
 
     profile = SpeedProfile(id=7, name="SMARTOLT-HFA_Lite-DOWN", direction="download",
                            speed_kbps=25600)
-    onu = SimpleNamespace(olt_id=158)
+    onu = SimpleNamespace(olt_id=158, splitter_id=None, pon_port_id=11)
 
     async def fake_onu_and_pon(db, onu_id, user):
         return onu, None

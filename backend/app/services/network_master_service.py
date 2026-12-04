@@ -187,13 +187,29 @@ def _pool_out(pool: IpPool, used: set[ipaddress.IPv4Address]) -> IpPoolOut:
             gateway = ipaddress.ip_address(pool.gateway)
         except ValueError:
             gateway = None
-    next_free = _next_free_ip(network, used,
-                              gateway if isinstance(gateway, ipaddress.IPv4Address) else None)
+    gateway = gateway if isinstance(gateway, ipaddress.IPv4Address) else None
+    next_free = _next_free_ip(network, used, gateway)
+    # used/free dihitung atas alamat HOST yang sama dengan yang bisa
+    # ditawarkan next_free_ip: alamat network/broadcast yang tercatat
+    # sebagai IP ONU (artefak bacaan) bukan pemakaian host, dan
+    # gateway menempati satu alamat host yang tidak pernah ditawarkan.
+    # Tanpa ini free_addresses bisa 1 sementara next_free_ip None
+    # (gateway + satu ONU memenuhi /30) atau mengklaim 2 bebas padahal
+    # hanya satu host yang bisa diberikan.
+    host_start = int(network.network_address)
+    host_end = int(network.broadcast_address)
+    if network.prefixlen < 31:
+        host_start += 1
+        host_end -= 1
+    used_hosts = {ip for ip in used if host_start <= int(ip) <= host_end}
+    occupied = set(used_hosts)
+    if gateway is not None and host_start <= int(gateway) <= host_end:
+        occupied.add(gateway)
     return IpPoolOut(
         id=pool.id, name=pool.name, cidr=str(pool.cidr), kind=pool.kind,
         olt_id=pool.olt_id, gateway=pool.gateway, note=pool.note,
-        total_addresses=total, used_addresses=len(used),
-        free_addresses=max(total - len(used), 0), next_free_ip=next_free)
+        total_addresses=total, used_addresses=len(used_hosts),
+        free_addresses=max(total - len(occupied), 0), next_free_ip=next_free)
 
 
 async def _validate_list_olt(db: AsyncSession, olt_id: int | None, user: User) -> None:

@@ -85,7 +85,7 @@ class _ProfileDb:
 
 
 async def test_push_management_tanpa_mgmt_vlan_ditolak_422(monkeypatch):
-    onu = SimpleNamespace(id=7, olt_id=3, config_method="omci")
+    onu = SimpleNamespace(id=7, olt_id=3, config_method="omci", service_vlan_ids=None)
 
     async def fake_scoped(db, onu_id, user):
         return onu

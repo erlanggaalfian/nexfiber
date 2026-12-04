@@ -137,7 +137,7 @@ def test_phase2_menus_are_labelled_not_fake_buttons(src: str):
     window = src[tr.start() - 700 : tr.start()]
     assert 'disabled={!isManager || d.config_method !== "tr069"}' in window
     assert "onClick={onToggleTr069}" in window
-    assert "{tr069Open && isManager && <OnuTr069Card d={d} embedded />}" in src
+    assert "{tr069Open && isManager && <OnuTr069Card d={d} embedded watchJobId={tr069JobId} />}" in src
     assert "Tidak aktif <span" not in src  # label Segera lama sudah pergi
     # Kolom aksi port Ethernet memakai tautan konfigurasi ke modal yang ada,
     # bukan tombol ke endpoint karangan: tidak ada <Button di blok port.

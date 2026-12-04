@@ -188,6 +188,18 @@ async def config_options(db: AsyncSession, onu_id: int, user: User) -> dict:
     if owner is not None:
         splitter_stmt = splitter_stmt.where(
             Splitter.zone_id.in_([z.id for z in zones]))
+    # Hanya splitter yang benar-benar bisa dipasang ke ONU ini yang
+    # ditawarkan: update lokasi menolak splitter milik OLT/PON lain
+    # (_update_info_onu), jadi menawarkannya di dropdown hanya
+    # menghasilkan 422 saat disimpan. Splitter yang sedang terpasang
+    # selalu ikut (baris lama bisa melanggar invariant itu, dan
+    # menyaringnya keluar membuat select mengaku "tanpa splitter").
+    splitter_stmt = splitter_stmt.where(or_(
+        Splitter.id == onu.splitter_id,
+        (Splitter.olt_id.is_(None) | (Splitter.olt_id == onu.olt_id))
+        & (Splitter.pon_port_id.is_(None)
+           | (Splitter.pon_port_id == onu.pon_port_id)),
+    ))
     splitters = (await db.execute(splitter_stmt)).scalars().all()
     # Tipe nonaktif tidak boleh ditawarkan/diterapkan lewat modal (konsisten dengan
     # daftar VLAN dan speed profile yang sudah memfilter is_active).

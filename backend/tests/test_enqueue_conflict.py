@@ -120,9 +120,11 @@ async def test_single_active_enqueue_serializes_check_with_xact_lock() -> None:
     db = _PgSession(active_job_id=777)
     with pytest.raises(ConflictError):
         await job_service.enqueue(db, "set_port_config", olt_id=31, created_by=1)
-    assert len(db.executed) == 1
-    sql, params = db.executed[0]
-    assert "pg_advisory_xact_lock" in sql
+    # Kunci advisory dibungkus pasangan SET LOCAL lock_timeout (enqueue
+    # tidak menggantung di kunci OLT): pernyataan kuncinya yang dipaku.
+    locks = [(sql, params) for sql, params in db.executed if "pg_advisory_xact_lock" in sql]
+    assert len(locks) == 1
+    sql, params = locks[0]
     assert params["key"] == "nexfiber:job-single-active:31:set_port_config"
 
 
