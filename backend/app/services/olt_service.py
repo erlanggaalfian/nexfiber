@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
+from app.core.changes import effective_changes, same_value
 from app.core.config import settings
 from app.core.exceptions import (
     AppError,
@@ -24,7 +25,7 @@ from app.core.exceptions import (
     is_unique_violation,
 )
 from app.core.rbac import MANAGERS, SUPERADMIN, owner_scope_id, scope_olt_ids
-from app.core.security import encrypt_secret
+from app.core.security import decrypt_secret, encrypt_secret
 from app.core.signal import (
     SIGNAL_CRITICAL_DEFAULT_DBM,
     SIGNAL_WARN_DEFAULT_DBM,
@@ -149,19 +150,36 @@ async def _owner_id(db: AsyncSession, owner_id: int | None, user: User) -> int:
         raise ForbiddenError("Hanya Superadmin bisa menentukan owner_id OLT")
     return (await _manager(db, owner_id)).id
 
+def _secret_changed(olt: Olt, field: str, plaintext: str) -> bool:
+    """Rahasia PATCH sama dengan tersimpan = bukan perubahan: membandingkan
+    ciphertext tidak bisa (enkripsi ber-nonce), jadi bandingkan plaintext
+    hasil dekripsi. Tanpa ini form edit yang mengisi ulang kredensial
+    yang sama memulai rantai sinkron dan membatalkan job pending."""
+    stored = getattr(olt, SECRET_FIELDS[field])
+    return stored is None or decrypt_secret(stored) != plaintext
+
+
+async def _access_wanted(db: AsyncSession, owner_id: int, user_ids: list[int],
+                         user: User) -> list[int]:
+    """Validasi daftar akses bersama: Superadmin saja, penerima manager
+    aktif, pemilik utama tidak perlu baris sendiri."""
+    if user.role != SUPERADMIN:
+        raise ForbiddenError("Hanya Superadmin bisa mengatur akses bersama OLT")
+    wanted = [uid for uid in dict.fromkeys(user_ids) if uid != owner_id]
+    # Kunci penerima dalam urutan id menaik (urutan global jalur user)
+    # supaya dua pengaturan akses bersamaan tidak deadlock.
+    for uid in sorted(wanted):
+        await _manager(db, uid)
+    return wanted
+
+
 async def _set_access(db: AsyncSession, olt: Olt, user_ids: list[int], user: User) -> list[int]:
     """Daftar akses tambahan dikirim utuh. Pemilik utama tidak perlu baris sendiri.
 
     Hanya Superadmin yang boleh membagi OLT, sealasan dengan pindah pemilik (PRD 3.7
     aturan “Pindah pemilik OLT: Superadmin”); Admin tidak bisa memperluas akses sendiri.
     """
-    if user.role != SUPERADMIN:
-        raise ForbiddenError("Hanya Superadmin bisa mengatur akses bersama OLT")
-    wanted = [uid for uid in dict.fromkeys(user_ids) if uid != olt.owner_id]
-    # Kunci penerima dalam urutan id menaik (urutan global jalur user)
-    # supaya dua pengaturan akses bersamaan tidak deadlock.
-    for uid in sorted(wanted):
-        await _manager(db, uid)
+    wanted = await _access_wanted(db, olt.owner_id, user_ids, user)
     await olt_repo.set_access(db, olt.id, wanted)
     return wanted
 
@@ -182,6 +200,9 @@ async def set_user_access(db: AsyncSession, user_id: int, olt_ids: list[int],
             raise NotFoundError(f"OLT {olt_id} not found")
         if olt.owner_id != target.id:
             wanted.append(olt.id)
+    if set(wanted) == set(await olt_repo.access_olt_ids(db, target.id)):
+        await db.rollback()
+        return wanted
     await olt_repo.set_user_access(db, target.id, wanted)
     await log_activity(db, action="olt.set_user_access", entity_type="user",
                        entity_id=str(target.id), success=True, user_id=actor.id,
@@ -434,29 +455,51 @@ async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User)
         del values["cli_username"]
     # Empty secret = field left blank in the form = keep the stored credential (PRD 3.4.8).
     values = {k: v for k, v in values.items() if not (k in SECRET_FIELDS and not v)}
-    _apply(olt, values)
+    # Perubahan efektif dihitung dari NILAI, bukan kunci yang dikirim:
+    # form edit mengisi ulang host dan kredensial yang sama persis, dan
+    # sebelumnya itu tetap memulai rantai sinkron, membatalkan job
+    # pending, dan menulis log "olt.update" tanpa perubahan nyata.
+    changed = effective_changes(
+        olt, {k: v for k, v in values.items() if k not in SECRET_FIELDS})
+    for field in SECRET_FIELDS:
+        if field in values and _secret_changed(olt, field, values[field]):
+            changed[field] = values[field]
+    wanted_access: list[int] | None = None
+    access_changed = False
+    if access is not None:
+        wanted_access = await _access_wanted(
+            db, values.get("owner_id", olt.owner_id), access, user)
+        access_changed = set(wanted_access) != set(
+            await olt_repo.access_user_ids(db, olt.id))
+    if not changed and not access_changed:
+        await db.rollback()
+        await db.refresh(olt)
+        return olt
+    _apply(olt, changed)
     await _flush(db)
     transferred: dict = {}
     if olt.owner_id != old_owner:
         transferred = await _transfer_masters(db, olt.id, old_owner, olt.owner_id)
         await _flush(db)
-    if access is not None:
-        values["access_user_ids"] = await _set_access(db, olt, access, user)
+    if access_changed and wanted_access is not None:
+        await olt_repo.set_access(db, olt.id, wanted_access)
         await _flush(db)
     # Nonaktifkan = hentikan pekerjaan yang masih antre untuk OLT ini dan rantai
     # onboardingnya, supaya job lama tidak berjalan di OLT yang sudah dimatikan.
     if was_active and not olt.is_active:
         await job_repo.cancel_pending_for_olt(db, olt.id)
         await olt_onboarding.cancel_chain(db, olt.id, reason="olt_deactivated")
-    after = OltUpdate(**values).model_dump(
+    after = OltUpdate(**changed).model_dump(
         exclude_unset=True, exclude=set(SECRET_FIELDS), mode="json")
+    if access_changed:
+        after["access_user_ids"] = wanted_access
     if transferred:
         after["masters_transferred"] = transferred
     await log_activity(db, action="olt.update", entity_type="olt", entity_id=str(olt.id),
                        success=True, user_id=user.id, olt_id=olt.id, after=after)
     # Alamat/port/kredensial berubah, atau OLT dinyalakan kembali = data lama tidak bisa
     # dipercaya; sinkron ulang sendiri dengan rantai yang sama.
-    reconnected = bool(olt_onboarding.RECONNECT_FIELDS & values.keys())
+    reconnected = bool(olt_onboarding.RECONNECT_FIELDS & changed.keys())
     if olt.is_active and (reconnected or not was_active):
         await olt_onboarding.start_chain(
             db, olt.id, trigger="reconnect" if reconnected else "reactivate",
@@ -851,12 +894,15 @@ async def update_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int,
         # dilewati, supaya PON tidak diam-diam over-capacity.
         effective = body.max_onus if body.max_onus is not None else olt.max_onu_per_port
         await _check_pon_capacity_floor(db, olt, pon=pon, new_max_onus=effective)
-        pon.max_onus = body.max_onus
-        await log_activity(db, action="olt.pon_max_onus", entity_type="olt",
-                           entity_id=str(olt_id), success=True, user_id=user.id,
-                           olt_id=olt_id, after={"slot": slot, "port": port,
-                                                 "max_onus": body.max_onus})
-        await db.commit()
+        if pon.max_onus == body.max_onus:
+            await db.rollback()
+        else:
+            pon.max_onus = body.max_onus
+            await log_activity(db, action="olt.pon_max_onus", entity_type="olt",
+                               entity_id=str(olt_id), success=True, user_id=user.id,
+                               olt_id=olt_id, after={"slot": slot, "port": port,
+                                                     "max_onus": body.max_onus})
+            await db.commit()
     olt = await get_olt(db, olt_id, user)
     rows = await olt_repo.list_pon_ports(db, olt_id)
     return next(p for p in _pon_ports(olt, rows) if p.slot == slot and p.port == port)
@@ -1112,37 +1158,40 @@ async def update_olt_settings(db: AsyncSession, olt_id: int, body: OltSettingsUp
     # Nilai masker username (S6) berarti tidak berubah, bukan username baru.
     if data.get("cli_username") == "********":
         del data["cli_username"]
+    # Perubahan dihitung dari nilai efektif, bukan kunci yang dikirim:
+    # tab Settings mengisi ulang seluruh form, jadi PATCH bernilai sama
+    # sebelumnya tetap menulis log, membatalkan job pending, dan
+    # memulai rantai sinkron untuk "perubahan" yang tidak terjadi.
     changed: list[str] = []
-    # Potret field koneksi sebelum diubah: perubahan host/port/kredensial
-    # lewat tab Settings harus berperilaku sama seperti update_olt
-    # (batalkan pending lama, mulai rantai sinkron), bukan diam-diam
-    # membiarkan job lama berjalan ke perangkat baru.
     conn_fields = ("host", "cli_protocol", "cli_port", "cli_username",
                    "snmp_version", "snmp_port")
-    before_conn = {f: str(getattr(olt, f)) for f in conn_fields}
     if data.get("max_onu_per_port") is not None:
         await _check_pon_capacity_floor(
             db, olt, new_default=data["max_onu_per_port"])
     for field in ("name", "host", "cli_protocol", "cli_port", "cli_username",
                   "snmp_version", "snmp_port", "max_onu_per_port"):
-        if field in data and data[field] is not None:
+        if field in data and data[field] is not None \
+                and not same_value(getattr(olt, field), data[field]):
             setattr(olt, field, data[field])
             changed.append(field)
+    secret_changed = False
     for field, column in SECRET_FIELDS.items():
-        if data.get(field):
+        if data.get(field) and _secret_changed(olt, field, data[field]):
             setattr(olt, column, encrypt_secret(data[field]))
             changed.append(field)
-    reconnected = any(str(getattr(olt, f)) != before_conn[f] for f in conn_fields) \
-        or any(data.get(f) for f in SECRET_FIELDS)
+            secret_changed = True
+    reconnected = any(f in changed for f in conn_fields) or secret_changed
     settings = dict(olt.settings or {})
+    effective_settings = {**OLT_SETTINGS_DEFAULTS, **settings}
     for key in OLT_SETTINGS_DEFAULTS:
-        if key in data and data[key] is not None:
+        if key in data and data[key] is not None \
+                and not same_value(effective_settings.get(key), data[key]):
             settings[key] = data[key]
             changed.append(key)
-    if data.get("clear_reject_below"):
+    if data.get("clear_reject_below") and effective_settings.get("reject_below_dbm") is not None:
         settings["reject_below_dbm"] = None
         changed.append("reject_below_dbm")
-    if data.get("clear_max_igmp_channels"):
+    if data.get("clear_max_igmp_channels") and effective_settings.get("max_igmp_channels") is not None:
         settings["max_igmp_channels"] = None
         changed.append("max_igmp_channels")
     # Mengosongkan kredensial opsional adalah perubahan koneksi:
@@ -1164,6 +1213,10 @@ async def update_olt_settings(db: AsyncSession, olt_id: int, body: OltSettingsUp
     if olt_signal_critical_dbm(settings) >= olt_signal_warn_dbm(settings):
         raise ValidationAppError(
             "Ambang kritis harus lebih rendah (lebih negatif) dari ambang peringatan")
+    if not changed:
+        await db.rollback()
+        await db.refresh(olt)
+        return _settings_out(olt)
     olt.settings = settings
     try:
         await db.flush()
@@ -1223,9 +1276,13 @@ async def update_advanced_settings(db: AsyncSession, body: AdvancedSettingsUpdat
                      "polling_optical_seconds",
                      "polling_unconfigured_seconds", "traffic_sample_minutes",
                      "auto_save_config_minutes"}
-    restart = any(k in data and data[k] is not None and data[k] != current.get(k)
-                  for k in interval_keys)
-    current.update({k: v for k, v in data.items() if v is not None})
+    changed = {k: v for k, v in data.items()
+               if v is not None and not same_value(current.get(k), v)}
+    if not changed:
+        await db.rollback()
+        return AdvancedSettingsOut(**current, requires_worker_restart=False)
+    restart = any(k in changed for k in interval_keys)
+    current.update(changed)
     from sqlalchemy import select
 
     from sqlalchemy.dialects.postgresql import insert as _pg_insert
@@ -1239,6 +1296,6 @@ async def update_advanced_settings(db: AsyncSession, body: AdvancedSettingsUpdat
     await db.execute(stmt)
     await log_activity(db, action="settings.advanced_update", entity_type="setting",
                        entity_id=ADVANCED_KEY, success=True, user_id=user.id,
-                       after={"changed": sorted(data.keys())})
+                       after={"changed": sorted(changed)})
     await db.commit()
     return AdvancedSettingsOut(**current, requires_worker_restart=restart)

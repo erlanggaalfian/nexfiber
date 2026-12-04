@@ -14,6 +14,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.changes import changed_after, effective_changes
 from app.core.config import settings
 from app.core.exceptions import (
     AppError,
@@ -590,7 +591,11 @@ async def _update_info_onu(db: AsyncSession, onu: Onu, body: OnuInfoBody,
             Onu.deleted_at.is_(None), Onu.id != onu.id))
         if clash is not None:
             raise ConflictError(f"Port splitter {eff_port} sudah dipakai ONU lain")
-    for field, value in values.items():
+    changed = effective_changes(onu, values)
+    if not changed:
+        await db.rollback()
+        return await get_onu_by_id(db, onu.id, user)
+    for field, value in changed.items():
         setattr(onu, field, value)
     # Dibaca sebelum commit/rollback: rollback mengedaluarsakan objek
     # onu, dan membaca atributnya sesudah itu memicu lazy-load sinkron
@@ -599,7 +604,8 @@ async def _update_info_onu(db: AsyncSession, onu: Onu, body: OnuInfoBody,
     try:
         await log_activity(db, action="onu.update_info", entity_type="onu", entity_id=str(onu.id),
                            success=True, user_id=user.id, olt_id=onu.olt_id, onu_id=onu.id,
-                           after=body.model_dump(exclude_unset=True, mode="json"))
+                           after=changed_after(
+                               body.model_dump(exclude_unset=True, mode="json"), changed))
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()

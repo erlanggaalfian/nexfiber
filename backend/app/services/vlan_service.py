@@ -7,6 +7,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.changes import changed_after, effective_changes
 from app.core.exceptions import (
     ConflictError,
     ForbiddenError,
@@ -213,11 +214,14 @@ async def update_vlan(db: AsyncSession, vlan_db_id: int, body: VlanUpdate, user:
     # buat ulang. Menolak lebih jujur daripada peringatan yang bisa diabaikan.
     if "type" in values and values["type"] is not None and values["type"] != vlan.type:
         await _ensure_unused(db, vlan, reason="mengubah tipe")
-    for field, value in values.items():
+    changed = effective_changes(vlan, values)
+    if not changed:
+        return vlan
+    for field, value in changed.items():
         setattr(vlan, field, value)
     await log_activity(db, action="vlan.update", entity_type="vlan", entity_id=str(vlan.id),
                        success=True, user_id=user.id, olt_id=vlan.olt_id,
-                       after=body.model_dump(exclude_unset=True, mode="json"))
+                       after=changed_after(body.model_dump(exclude_unset=True, mode="json"), changed))
     await db.commit()
     await db.refresh(vlan)
     return vlan

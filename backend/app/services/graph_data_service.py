@@ -86,6 +86,9 @@ async def set_retention(db: AsyncSession, body: GraphRetention, user: User) -> G
                 f"Retensi {kind} harus salah satu dari {list(ALLOWED_DAYS)} hari"
             )
     value = {kind: getattr(body, kind) for kind in DEFAULT_RETENTION}
+    current = await get_retention(db)
+    if value == {kind: getattr(current, kind) for kind in DEFAULT_RETENTION}:
+        return current
     stmt = insert(Setting).values(
         key=SETTING_KEY, value=value, updated_by=user.id,
         description="Retensi data graph (hari, 0 = nonaktif)",
@@ -96,7 +99,9 @@ async def set_retention(db: AsyncSession, body: GraphRetention, user: User) -> G
     ))
     await activity_log_repo.log_activity(
         db, action="graph_data.set_retention", entity_type="setting", entity_id=SETTING_KEY,
-        success=True, user_id=user.id, after=value,
+        success=True, user_id=user.id,
+        after={kind: days for kind, days in value.items()
+               if days != getattr(current, kind)},
     )
     return GraphRetention(**value)
 

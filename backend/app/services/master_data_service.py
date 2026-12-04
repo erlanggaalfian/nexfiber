@@ -18,6 +18,7 @@ from app.core.exceptions import (
     is_fk_violation,
     is_unique_violation,
 )
+from app.core.changes import changed_after, effective_changes
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import SUPERADMIN, owner_of, owner_scope_id, scope_olt_ids
 from app.models.olt import Olt, PonPort
@@ -159,9 +160,15 @@ async def update_zone(db: AsyncSession, zone_id: int, body: ZoneUpdate, user: Us
         name = values["name"]
     if name and await repo.zone_name_taken(db, zone.owner_id, name, zone.id):
         raise ConflictError(f"Zone '{name}' sudah ada")
-    _apply(zone, values)
+    # PATCH tanpa perubahan efektif (body kosong / nilai sama) tidak
+    # menulis log "zone.update": Log tidak boleh mengklaim perubahan
+    # yang tidak terjadi.
+    changed = effective_changes(zone, values)
+    if not changed:
+        return await get_zone(db, zone.id, user)
+    _apply(zone, changed)
     await _save(db, zone, action="zone.update", entity="zone", user=user,
-                after=body.model_dump(exclude_unset=True, mode="json"))
+                after=changed_after(body.model_dump(exclude_unset=True, mode="json"), changed))
     return await get_zone(db, zone.id, user)
 
 
@@ -234,9 +241,12 @@ async def update_onu_type(db: AsyncSession, type_id: int, body: OnuTypeUpdate,
         if await repo.count_rows(db, OnuPreset, OnuPreset.onu_type_id == type_id):
             raise ConflictError(
                 "Tipe ONU masih dipakai preset, tidak bisa dinonaktifkan")
-    _apply(onu_type, values)
+    changed = effective_changes(onu_type, values)
+    if not changed:
+        return await get_onu_type(db, type_id)
+    _apply(onu_type, changed)
     await _save(db, onu_type, action="onu_type.update", entity="onu_type", user=user,
-                after=body.model_dump(exclude_unset=True, mode="json"))
+                after=changed_after(body.model_dump(exclude_unset=True, mode="json"), changed))
     return await get_onu_type(db, type_id)
 
 
@@ -492,9 +502,12 @@ async def update_splitter(db: AsyncSession, splitter_id: int, body: SplitterUpda
             raise ConflictError(
                 f"Ratio {values['ratio']} (kapasitas {values['capacity']}) lebih kecil "
                 f"dari port splitter {max_port} yang sedang dipakai ONU")
-    _apply(splitter, values)
+    changed = effective_changes(splitter, values)
+    if not changed:
+        return await get_splitter(db, splitter_id, user)
+    _apply(splitter, changed)
     await _save(db, splitter, action="splitter.update", entity="splitter", user=user,
-                after=body.model_dump(exclude_unset=True, mode="json"))
+                after=changed_after(body.model_dump(exclude_unset=True, mode="json"), changed))
     return await get_splitter(db, splitter_id, user)
 
 
@@ -928,11 +941,16 @@ async def update_preset(db: AsyncSession, preset_id: int, body: OnuPresetPatch,
     if taken is not None:
         raise ConflictError(f"Preset '{name}' sudah ada")
     await _validate_preset_refs(db, merged, user)
-    for field, value in values.items():
+    candidate = {**values, "name": name}
+    changed = effective_changes(preset, candidate)
+    if not changed:
+        return _preset_out(preset, await repo.count_onus(db, Onu.preset_id == preset.id))
+    for field, value in changed.items():
         setattr(preset, field, value)
-    preset.name = name
     await _save(db, preset, action="onu_preset.update", entity="onu_preset", user=user,
-                after=body.model_dump(exclude_unset=True, mode="json"))
+                after=changed_after(
+                    {**body.model_dump(exclude_unset=True, mode="json"), "name": name},
+                    changed))
     return _preset_out(preset, await repo.count_onus(db, Onu.preset_id == preset.id))
 
 

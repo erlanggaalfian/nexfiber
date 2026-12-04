@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.changes import effective_changes
 from app.core.exceptions import (
     ConflictError,
     ForbiddenError,
@@ -253,7 +254,10 @@ async def update_ip_pool(db: AsyncSession, pool_id: int, body: IpPoolPatch, user
                               values.get("gateway", pool.gateway))
     except ValueError as exc:
         raise ValidationAppError(str(exc)) from exc
-    for key, value in values.items():
+    changed = effective_changes(pool, values)
+    if not changed:
+        return _pool_out(pool, await _used_ips(db, pool, user))
+    for key, value in changed.items():
         setattr(pool, key, value)
     try:
         await db.flush()
@@ -264,7 +268,7 @@ async def update_ip_pool(db: AsyncSession, pool_id: int, body: IpPoolPatch, user
         raise
     await log_activity(db, action="ip_pool.update", entity_type="ip_pool",
                        entity_id=str(pool.id), success=True, user_id=user.id,
-                       olt_id=pool.olt_id, after={"name": pool.name})
+                       olt_id=pool.olt_id, after={"name": pool.name, "changed": sorted(changed)})
     await db.commit()
     return _pool_out(pool, await _used_ips(db, pool, user))
 
@@ -318,7 +322,11 @@ async def update_acl(db: AsyncSession, acl_id: int, body: RemoteAclPatch, user: 
     values = body.model_dump(exclude_unset=True)
     if "olt_id" in values:
         await _check_olt_scope(db, values["olt_id"], user)
-    for key, value in values.items():
+    changed = effective_changes(row, values)
+    if not changed:
+        return RemoteAclOut(id=row.id, name=row.name, cidr=str(row.cidr), purpose=row.purpose,
+                            olt_id=row.olt_id, note=row.note)
+    for key, value in changed.items():
         setattr(row, key, value)
     try:
         await db.flush()
@@ -329,7 +337,7 @@ async def update_acl(db: AsyncSession, acl_id: int, body: RemoteAclPatch, user: 
         raise
     await log_activity(db, action="remote_acl.update", entity_type="remote_acl",
                        entity_id=str(row.id), success=True, user_id=user.id,
-                       olt_id=row.olt_id, after={"name": row.name})
+                       olt_id=row.olt_id, after={"name": row.name, "changed": sorted(changed)})
     await db.commit()
     return RemoteAclOut(id=row.id, name=row.name, cidr=str(row.cidr), purpose=row.purpose,
                         olt_id=row.olt_id, note=row.note)
@@ -408,11 +416,16 @@ async def update_voip_profile(db: AsyncSession, profile_id: int, body: VoipProfi
         await _check_olt_scope(db, values["olt_id"], user)
     if "codecs" in values and not values["codecs"]:
         raise ValidationAppError("Pilih minimal satu codec")
+    changed = effective_changes(row, values)
+    if not changed:
+        return VoipProfileOut(id=row.id, name=row.name, sip_server=row.sip_server,
+                              sip_port=row.sip_port, codecs=list(row.codecs or []),
+                              olt_id=row.olt_id, is_default=row.is_default, note=row.note)
     final_default = values.get("is_default", row.is_default)
     final_olt = values.get("olt_id", row.olt_id)
     if final_default:
         await _clear_other_voip_defaults(db, final_olt, row.id)
-    for key, value in values.items():
+    for key, value in changed.items():
         setattr(row, key, value)
     try:
         await db.flush()
@@ -423,7 +436,7 @@ async def update_voip_profile(db: AsyncSession, profile_id: int, body: VoipProfi
         raise
     await log_activity(db, action="voip_profile.update", entity_type="voip_profile",
                        entity_id=str(row.id), success=True, user_id=user.id,
-                       olt_id=row.olt_id, after={"name": row.name})
+                       olt_id=row.olt_id, after={"name": row.name, "changed": sorted(changed)})
     await db.commit()
     return VoipProfileOut(id=row.id, name=row.name, sip_server=row.sip_server,
                           sip_port=row.sip_port, codecs=list(row.codecs or []),

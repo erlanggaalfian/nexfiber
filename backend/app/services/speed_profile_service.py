@@ -13,6 +13,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.changes import effective_changes
 from app.core.exceptions import (
     ConflictError,
     ForbiddenError,
@@ -310,7 +311,10 @@ async def update_profile(db: AsyncSession, profile_id: int, body: SpeedProfileUp
         raise ConflictError(
             f"Speed profile masih dipakai {len(preset_refs)} preset ONU; "
             "ubah presetnya dulu sebelum menonaktifkan profile ini")
-    for field, value in values.items():
+    effective = effective_changes(profile, values)
+    if not effective:
+        return await list_one(db, profile_id, user)
+    for field, value in effective.items():
         setattr(profile, field, value)
     if preset_refs and "name" in changed:
         field = "download_profile" if profile.direction == "download" \
@@ -332,7 +336,7 @@ async def update_profile(db: AsyncSession, profile_id: int, body: SpeedProfileUp
     await log_activity(db, action="speed_profile.update", entity_type="speed_profile",
                        entity_id=str(profile.id), success=True, user_id=user.id,
                        olt_id=profile.olt_id,
-                       after={**values, "device_profile_cleared": device_cleared})
+                       after={**effective, "device_profile_cleared": device_cleared})
     try:
         await db.commit()
     except IntegrityError as exc:
