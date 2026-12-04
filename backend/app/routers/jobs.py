@@ -36,12 +36,17 @@ async def list_jobs(response: Response,
         db, scope, status=status, olt_id=olt_id, onu_id=onu_id,
         limit=limit, offset=offset)
     response.headers["X-Total-Count"] = str(total)
+    # Respons job bisa memuat keluaran perintah perangkat (termasuk
+    # running-config): jangan biarkan perantara/peramban menyimpannya.
+    response.headers["Cache-Control"] = "no-store"
     return [job_service.redact_job(job, user) for job in jobs]
 
 @router.get("/api/jobs/{job_id}", response_model=JobOut)
-async def get_job(job_id: PathId, db: AsyncSession = Depends(get_db),
+async def get_job(job_id: PathId, response: Response,
+                  db: AsyncSession = Depends(get_db),
                   user: User = Depends(get_current_user)):
     job = await job_service.get_job(db, job_id, scope_olt_ids(user), viewer=user)
+    response.headers["Cache-Control"] = "no-store"
     return job_service.redact_job(job, user)
 
 @router.post("/api/jobs/{job_id}/cancel", response_model=JobOut)

@@ -9,13 +9,15 @@ hasil pencarian yang berbeda dari 'ZTEG...'.
 
 import re
 
-# Token serial yang sah masuk perintah CLI perangkat: tanpa spasi dan
-# tanpa karakter kontrol, pola sama dengan nama profil perangkat.
-# Serial ber-spasi atau ber-newline yang lolos sampai worker replace
-# menghapus entry ONU lama dulu baru gagal di builder authorize,
-# jadi bentuk ini ditolak di skema, di validasi payload, dan di
-# worker sebelum perintah destruktif pertama.
-SERIAL_PATTERN = r"^[\w.:/-]{4,32}$"
+# Serial GPON yang sah: alfanumerik 8-20 karakter (vendor 4 huruf +
+# heksadesimal, bentuk yang terbukti diterima perangkat dan dipakai
+# builder replace-sn). Pola lama [\w.:/-]{4,32} menerima "AB12",
+# "....", dan huruf Unicode: replace menghapus entry ONU lama dulu
+# baru authorize ditolak perangkat, layanan pelanggan putus. Bentuk
+# ini ditolak di skema, di validasi payload, dan di worker sebelum
+# perintah destruktif pertama. Huruf kecil diterima di pintu masuk
+# lalu dinormalisasi uppercase oleh normalize_serial.
+SERIAL_PATTERN = r"^[A-Za-z0-9]{8,20}$"
 _SERIAL_RE = re.compile(SERIAL_PATTERN)
 
 # Token CLI umum (tipe ONU, nama profil): satu argumen perintah tanpa

@@ -1170,7 +1170,8 @@ async def update_advanced_settings(db: AsyncSession, body: AdvancedSettingsUpdat
                      "polling_optical_seconds",
                      "polling_unconfigured_seconds", "traffic_sample_minutes",
                      "auto_save_config_minutes"}
-    restart = any(k in data and data[k] != current.get(k) for k in interval_keys)
+    restart = any(k in data and data[k] is not None and data[k] != current.get(k)
+                  for k in interval_keys)
     current.update({k: v for k, v in data.items() if v is not None})
     from sqlalchemy import select
 

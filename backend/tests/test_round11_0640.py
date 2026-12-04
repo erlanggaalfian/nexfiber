@@ -308,21 +308,13 @@ async def test_fetch_health_one_cli_failure_keeps_other_fields():
 # --- P4: gerbang egress VLAN ------------------------------------------------
 
 class _EgressDb:
-    def __init__(self, fk_hit=None, service_rows=()):
-        self.fk_hit = fk_hit
-        self.service_rows = list(service_rows)
+    # Gerbang egress kini dua query scalar: bukti FK vlan_id lalu bukti
+    # contains service_vlan_ids (dulu pemindaian Python atas execute).
+    def __init__(self, fk_hit=None, service_hit=None):
+        self.hits = [fk_hit, service_hit]
 
     async def scalar(self, _stmt):
-        return self.fk_hit
-
-    async def execute(self, _stmt):
-        rows = self.service_rows
-
-        class _R:
-            def all(self):
-                return rows
-
-        return _R()
+        return self.hits.pop(0) if self.hits else None
 
 
 @pytest.mark.asyncio
@@ -339,7 +331,7 @@ async def test_vlan_egress_gate_blocks_new_vlan_without_uplink():
     # VLAN adopsi yang sudah dipakai ONU lain: lolos.
     vlan.uplink_ports = {}
     await require_vlan_egress(_EgressDb(fk_hit=42), vlan, 158)
-    await require_vlan_egress(_EgressDb(service_rows=[(7, [77])]), vlan, 158)
+    await require_vlan_egress(_EgressDb(service_hit=7), vlan, 158)
     # VLAN global dikecualikan.
     vlan.olt_id = None
     await require_vlan_egress(_EgressDb(), vlan, 158)

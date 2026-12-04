@@ -252,8 +252,12 @@ async def search_onus(db: AsyncSession, user: User, *, q: str | None, olt_id: in
             # isdigit() menerima digit Unicode (mis. "²") yang ditolak
             # int() dengan ValueError 500; batasi ke digit ASCII.
             text = str(value)
+            # Panjang dibatasi sebelum int(): string digit di atas
+            # 4300 karakter menabrak batas konversi int Python dan
+            # meledak ValueError 500 sebelum perbandingan BIGINT.
             if text.lower() != "none" and not (
-                    text.isascii() and text.isdigit() and int(text) <= 2**63 - 1):
+                    text.isascii() and text.isdigit() and len(text) <= 19
+                    and int(text) <= 2**63 - 1):
                 raise ValidationAppError(f"Filter {label} tidak sah: '{value}'")
     if size is None:
         # Tidak ada hasil tak terbatas: pemanggil tanpa ukuran halaman
@@ -341,15 +345,21 @@ async def _service_vlans(db: AsyncSession, onu: Onu) -> list[OnuServiceVlan] | N
     # nulls_first membuat dict di bawah ditimpa baris OLT (pola yang sama
     # dengan management_vlans di sync_service). Tanpa urutan ini pemenang
     # dict bergantung urutan DB dan label management bisa salah.
+    # Anggota daftar JSONB yang bukan nomor VLAN sah (data korup dari
+    # jalur tulis lama) disaring, bukan meledakkan Detail ONU menjadi
+    # 500 lewat int() pada string/None (pola saringan yang sama dengan
+    # jalur attached-vlans di onu_action_service).
+    clean = [n for n in numbers
+             if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 4094]
     rows = (await db.execute(select(Vlan).where(
         or_(Vlan.olt_id == onu.olt_id, Vlan.olt_id.is_(None)),
-        Vlan.vlan_id.in_([int(n) for n in numbers]),
+        Vlan.vlan_id.in_(clean),
     ).order_by(Vlan.olt_id.nulls_first()))).scalars()
     master = {v.vlan_id: (v.name, v.type) for v in rows}
     return [
         OnuServiceVlan(vlan_id=v.vlan_id, name=v.name, is_management=v.is_management,
                        in_master=v.in_master)
-        for v in classify_service_vlans([int(n) for n in numbers], master)
+        for v in classify_service_vlans(clean, master)
     ]
 
 def _apply_mode_defaults(detail: OnuDetail) -> None:
@@ -679,17 +689,34 @@ async def require_vlan_egress(db: AsyncSession, vlan: Vlan, olt_id: int,
         stmt = stmt.where(Onu.id != exclude_onu_id)
     if await db.scalar(stmt) is not None:
         return
-    rows = (await db.execute(select(Onu.id, Onu.service_vlan_ids).where(
+    # Bukti pemakaian dari daftar service VLAN ONU lain dicari di SQL
+    # (contains JSONB + indeks GIN), bukan memindai seluruh armada OLT
+    # di Python setiap panggilan gerbang ini.
+    stmt = select(Onu.id).where(
         Onu.olt_id == olt_id, Onu.deleted_at.is_(None),
-        Onu.service_vlan_ids.is_not(None)))).all()
-    for onu_id, numbers in rows:
-        if exclude_onu_id is not None and onu_id == exclude_onu_id:
-            continue
-        if isinstance(numbers, list) and vlan.vlan_id in numbers:
-            return
+        Onu.service_vlan_ids.contains([vlan.vlan_id])).limit(1)
+    if exclude_onu_id is not None:
+        stmt = stmt.where(Onu.id != exclude_onu_id)
+    if await db.scalar(stmt) is not None:
+        return
     raise ValidationAppError(
         f"VLAN {vlan.vlan_id} belum punya port uplink di OLT ini; "
         "atur port uplink VLAN dulu di tab VLAN Detail OLT")
+
+
+def _reject_management_vlan(vlan: Vlan) -> None:
+    """VLAN bertipe management tidak pernah menjadi VLAN utama pelanggan.
+
+    Jalur saudara (attached-vlans, port eth/wifi) sudah menolaknya;
+    authorize dan set_onu_vlan dulu tidak, sehingga panggilan API
+    langsung bisa memasang service-port pelanggan pada VLAN management
+    dan sinkron berikutnya menghitung ulang VLAN utama menjadi
+    non-management, membuat DB dan perangkat menyimpang.
+    """
+    if vlan.type == "management":
+        raise ValidationAppError(
+            f"VLAN {vlan.vlan_id} adalah VLAN management, "
+            "tidak bisa menjadi VLAN utama ONU")
 
 
 async def _check_authorize(db: AsyncSession, body: AuthorizeBody, user: User) -> UnconfiguredOnu:
@@ -793,6 +820,7 @@ async def _check_authorize(db: AsyncSession, body: AuthorizeBody, user: User) ->
         if vlan is None or vlan.is_active is False \
                 or (vlan.olt_id is not None and vlan.olt_id != body.olt_id):
             raise NotFoundError(f"VLAN {body.vlan_id} not found for this OLT")
+        _reject_management_vlan(vlan)
         await require_vlan_egress(db, vlan, body.olt_id)
     for pid, direction in ((body.download_speed_profile_id, "download"),
                            (body.upload_speed_profile_id, "upload")):
@@ -932,17 +960,20 @@ async def _validate_job_payload(db: AsyncSession, onu: Onu, job_type: str,
             raise NotFoundError(f"VLAN {payload['vlan_id']} not found for this OLT")
         if vlan.id == onu.vlan_id:
             raise ConflictError("VLAN ONU sudah sama dengan yang dipilih")
+        _reject_management_vlan(vlan)
         await require_vlan_egress(db, vlan, onu.olt_id, exclude_onu_id=onu.id)
     elif job_type == "replace_onu":
         # Kanonisasi di sini supaya validasi dan worker memakai bentuk yang sama;
         # payload asli tidak diubah (worker menormalisasi ulang sebelum menyimpan).
-        serial = normalize_serial(str(payload.get("serial_number") or ""))
+        raw_serial = payload.get("serial_number")
+        serial = normalize_serial(raw_serial) if isinstance(raw_serial, str) else ""
         if not serial:
             raise ValidationAppError("replace_onu butuh serial_number")
         if not is_valid_serial(serial):
             raise ValidationAppError("Serial number baru tidak valid (token tanpa spasi)")
         new_type = payload.get("onu_type")
-        if new_type is not None and not is_valid_cli_token(str(new_type)):
+        if new_type is not None and (not isinstance(new_type, str)
+                                     or not is_valid_cli_token(new_type)):
             raise ValidationAppError("Tipe ONU tidak valid (token tanpa spasi)")
         if serial == normalize_serial(onu.serial_number):
             raise ConflictError("Serial number baru sama dengan yang sekarang")
@@ -1038,6 +1069,7 @@ async def enqueue_bulk(db: AsyncSession, serials: list[str], job_type: str, user
         vlan = await db.get(Vlan, payload["vlan_id"])
         if vlan is None or vlan.is_active is False:
             raise NotFoundError(f"VLAN {payload['vlan_id']} tidak ditemukan")
+        _reject_management_vlan(vlan)
     if job_type == "delete_onu":
         reason = payload.get("reason")
         if reason is not None and reason not in DELETE_REASONS:
@@ -1252,6 +1284,9 @@ async def authorize_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
                              or (vlan.olt_id is not None and vlan.olt_id != onu.olt_id)):
         raise NotFoundError(f"VLAN {vlan.id} tidak valid untuk OLT ini")
     if vlan is not None:
+        # Tipe VLAN bisa berubah menjadi management antara enqueue dan
+        # eksekusi; tolak sebelum perintah dikirim.
+        _reject_management_vlan(vlan)
         # Gerbang egress dicek ulang di worker: port uplink bisa
         # dicabut antara enqueue dan eksekusi.
         await require_vlan_egress(db, vlan, onu.olt_id, exclude_onu_id=onu.id)
@@ -1310,8 +1345,14 @@ async def authorize_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     onu.line_profile_id = dn_profile.device_profile_id if dn_profile else None
     onu.srv_profile_id = up_profile.device_profile_id if up_profile else None
     onu.config_state = "success"
-    onu.registered_at = datetime.now(UTC)
-    onu.registered_by = job.created_by
+    # Tanggal dan pendaftar registrasi hanya ditulis pada authorize
+    # pertama. authorize_onu juga dipakai resync, move, dan replace:
+    # menulis ulang di sana mengubah riwayat registrasi menjadi
+    # resync/pindah terakhir dan memicu ulang peringatan tolak-bawah
+    # Rx yang memakai registered_at sebagai awal jendela bukti.
+    if job.job_type == "authorize_onu" or onu.registered_at is None:
+        onu.registered_at = datetime.now(UTC)
+        onu.registered_by = job.created_by
     await db.execute(delete(UnconfiguredOnu).where(
         UnconfiguredOnu.olt_id == onu.olt_id,
         func.upper(UnconfiguredOnu.serial_number)
@@ -1496,6 +1537,7 @@ async def set_onu_vlan(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     if vlan is None or vlan.is_active is False \
             or (vlan.olt_id is not None and vlan.olt_id != onu.olt_id):
         raise NotFoundError(f"VLAN {job.payload['vlan_id']} not found for this OLT")
+    _reject_management_vlan(vlan)
     await require_vlan_egress(db, vlan, onu.olt_id, exclude_onu_id=onu.id)
     old = await db.get(Vlan, onu.vlan_id) if onu.vlan_id else None
     result = await driver.set_onu_vlan(pon.slot, pon.port, onu.onu_index,
@@ -1585,7 +1627,8 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     """
     ensure_writes_allowed()
     onu, pon = await _load(db, job)
-    new_serial = normalize_serial(str(job.payload.get("serial_number") or ""))
+    raw_serial = job.payload.get("serial_number")
+    new_serial = normalize_serial(raw_serial) if isinstance(raw_serial, str) else ""
     if not new_serial:
         raise ValidationAppError("replace_onu butuh serial_number")
     # Validasi token SEBELUM delete: serial tidak sah yang baru gagal di
@@ -1594,7 +1637,8 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     if not is_valid_serial(new_serial):
         raise ValidationAppError("Serial number baru tidak valid (token tanpa spasi)")
     new_type = job.payload.get("onu_type")
-    if new_type is not None and not is_valid_cli_token(str(new_type)):
+    if new_type is not None and (not isinstance(new_type, str)
+                                 or not is_valid_cli_token(new_type)):
         raise ValidationAppError("Tipe ONU tidak valid (token tanpa spasi)")
     if await _serial_taken(db, onu.olt_id, new_serial, exclude_id=onu.id):
         raise ConflictError(f"ONU {new_serial} sudah terdaftar di OLT ini")
@@ -1677,8 +1721,8 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         db, action="onu.replace.config_cleared", entity_type="onu",
         entity_id=str(onu.id), success=True, user_id=job.created_by,
         job_id=job.id, olt_id=onu.olt_id, onu_id=onu.id,
-        detail="Konfigurasi perangkat lama (port, WiFi, PPPoE, VoIP, "
-               "mgmt-IP) tidak terbawa replace dan perlu diterapkan ulang")
+        after={"detail": "Konfigurasi perangkat lama (port, WiFi, PPPoE, VoIP, "
+               "mgmt-IP) tidak terbawa replace dan perlu diterapkan ulang"})
     await db.execute(delete(UnconfiguredOnu).where(
         UnconfiguredOnu.olt_id == onu.olt_id,
         func.upper(UnconfiguredOnu.serial_number) == new_serial
@@ -1747,8 +1791,8 @@ async def move_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         db, action="onu.move.config_cleared", entity_type="onu",
         entity_id=str(onu.id), success=True, user_id=job.created_by,
         job_id=job.id, olt_id=onu.olt_id, onu_id=onu.id,
-        detail="Konfigurasi perangkat lama (port, WiFi, PPPoE, VoIP, "
-               "mgmt-IP) tidak terbawa pindah PON dan perlu diterapkan ulang")
+        after={"detail": "Konfigurasi perangkat lama (port, WiFi, PPPoE, VoIP, "
+               "mgmt-IP) tidak terbawa pindah PON dan perlu diterapkan ulang"})
     await db.flush()
     return {"raw_command": f"{delete_result.raw_command} ; {authorize_result['raw_command']}"}
 

@@ -175,7 +175,7 @@ async def delete_zone(db: AsyncSession, zone_id: int, user: User) -> None:
     detached = await repo.detach_deleted_onu_refs(db, Onu.zone_id, zone_id)
     try:
         await db.delete(zone)
-        await log_activity(db, action="zone.delete", detail=(f"{detached} rujukan ONU terhapus dilepas" if detached else None), entity_type="zone", entity_id=str(zone.id),
+        await log_activity(db, action="zone.delete", after=({"detached_deleted_onu_refs": detached} if detached else None), entity_type="zone", entity_id=str(zone.id),
                            success=True, user_id=user.id)
         await db.commit()
     except IntegrityError as exc:
@@ -251,7 +251,7 @@ async def delete_onu_type(db: AsyncSession, type_id: int, user: User) -> None:
     detached = await repo.detach_deleted_onu_refs(db, Onu.onu_type_id, type_id)
     try:
         await db.delete(onu_type)
-        await log_activity(db, action="onu_type.delete", detail=(f"{detached} rujukan ONU terhapus dilepas" if detached else None), entity_type="onu_type",
+        await log_activity(db, action="onu_type.delete", after=({"detached_deleted_onu_refs": detached} if detached else None), entity_type="onu_type",
                            entity_id=str(type_id), success=True, user_id=user.id)
         await db.commit()
     except IntegrityError as exc:
@@ -512,7 +512,7 @@ async def delete_splitter(db: AsyncSession, splitter_id: int, user: User) -> Non
         db, Onu.splitter_id, splitter_id, also_null=(Onu.splitter_port,))
     try:
         await db.delete(row[0])
-        await log_activity(db, action="splitter.delete", detail=(f"{detached} rujukan ONU terhapus dilepas" if detached else None), entity_type="splitter",
+        await log_activity(db, action="splitter.delete", after=({"detached_deleted_onu_refs": detached} if detached else None), entity_type="splitter",
                            entity_id=str(splitter_id), success=True, user_id=user.id)
         await db.commit()
     except IntegrityError as exc:
@@ -863,8 +863,19 @@ async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
             or_(Vlan.olt_id.is_(None), Vlan.olt_id.in_(live_olts)))
         if scope is not None:
             stmt = stmt.where(or_(Vlan.olt_id.is_(None), Vlan.olt_id.in_(scope)))
-        if await db.scalar(stmt) is None:
+        rows = (await db.execute(stmt)).scalars().all()
+        if not rows:
             raise ValidationAppError(f"VLAN {body.vlan} tidak ditemukan di master VLAN")
+        # Nomor yang di semua OLT dalam scope hanya ada sebagai VLAN
+        # management tidak akan pernah bisa menjadi VLAN utama saat
+        # preset dipakai (authorize menolaknya); tolak di sini supaya
+        # preset tidak menjadi jalan buntu. Bila nomor yang sama juga
+        # ada sebagai non-management di OLT lain, preset tetap sah dan
+        # penjaga per-OLT di authorize yang memutuskan.
+        if all(v.type == "management" for v in rows):
+            raise ValidationAppError(
+                f"VLAN {body.vlan} adalah VLAN management, "
+                "tidak bisa menjadi VLAN utama preset")
 
 
 async def create_preset(db: AsyncSession, body: OnuPresetCreate, user: User) -> OnuPresetOut:
@@ -930,7 +941,7 @@ async def delete_preset(db: AsyncSession, preset_id: int, user: User) -> None:
     detached = await repo.detach_deleted_onu_refs(db, Onu.preset_id, preset_id)
     try:
         await db.delete(preset)
-        await log_activity(db, action="onu_preset.delete", detail=(f"{detached} rujukan ONU terhapus dilepas" if detached else None), entity_type="onu_preset",
+        await log_activity(db, action="onu_preset.delete", after=({"detached_deleted_onu_refs": detached} if detached else None), entity_type="onu_preset",
                            entity_id=str(preset_id), success=True, user_id=user.id)
         await db.commit()
     except IntegrityError as exc:

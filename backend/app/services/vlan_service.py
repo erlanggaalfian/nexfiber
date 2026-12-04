@@ -25,7 +25,7 @@ from app.models.onu_preset import OnuPreset
 from app.models.speed_profile import SpeedProfile
 from app.models.user import User
 from app.models.vlan import Vlan
-from app.repositories import olt_repo, onu_repo
+from app.repositories import master_data_repo, olt_repo, onu_repo
 from app.repositories.activity_log_repo import log_activity
 from app.schemas.vlan import VlanCreate, VlanUpdate
 from app.services import job_service
@@ -296,10 +296,17 @@ async def delete_vlan(db: AsyncSession, vlan_db_id: int, user: User) -> int | No
     _require_global_write(vlan, user)
     await _ensure_unused(db, vlan)
     if vlan.olt_id is None:
+        # _ensure_unused hanya menghitung ONU aktif; FK dari baris ONU
+        # ter-soft-delete menabrak delete keras selamanya. Kosongkan
+        # rujukan baris terhapus dalam transaksi yang sama.
+        detached = await master_data_repo.detach_deleted_onu_refs(
+            db, Onu.vlan_id, vlan.id)
         try:
             await db.delete(vlan)
             await log_activity(db, action="vlan.delete", entity_type="vlan", entity_id=str(vlan_db_id),
-                               success=True, user_id=user.id)
+                               success=True, user_id=user.id,
+                               after=({"detached_deleted_onu_refs": detached}
+                                      if detached else None))
             await db.commit()
         except IntegrityError as exc:
             # Guard di atas seharusnya sudah menolak, tapi race tetap mungkin:

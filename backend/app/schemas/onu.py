@@ -194,7 +194,7 @@ class AuthorizeBody(RequestModel):
     existing, DECISIONS "Scope authorize_onu"), bukan nomor VLAN."""
 
     olt_id: IdInt
-    serial_number: str = Field(min_length=4, max_length=32, pattern=SERIAL_PATTERN)
+    serial_number: str = Field(min_length=8, max_length=20, pattern=SERIAL_PATTERN)
     customer_id: str = Field(min_length=1, max_length=50)
     customer_name: str = Field(min_length=1, max_length=255)
     address: str | None = Field(None, max_length=500)
@@ -302,7 +302,7 @@ class ReplaceOnuBody(RequestModel):
     perangkat lalu gagal di builder authorize.
     """
 
-    serial_number: str = Field(min_length=4, max_length=32, pattern=SERIAL_PATTERN)
+    serial_number: str = Field(min_length=8, max_length=20, pattern=SERIAL_PATTERN)
     onu_type: str | None = Field(None, max_length=50, pattern=CLI_TOKEN_PATTERN)
 
     @field_validator("serial_number", "onu_type", mode="after")

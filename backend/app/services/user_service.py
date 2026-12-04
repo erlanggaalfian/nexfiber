@@ -289,6 +289,14 @@ async def delete_user(db: AsyncSession, user_id: int, actor: User) -> None:
 async def reset_password(db: AsyncSession, user_id: int, actor: User) -> str:
     """Returns a one-time temp password; the user must change it at next login."""
     user, _, _ = await _get(db, user_id, actor)
+    # Reset diri sendiri ditolak seperti PATCH password sendiri: respons
+    # mengembalikan temp password, jadi sesi yang dicuri bisa mengambil
+    # alih akun permanen tanpa tahu password lama. Ganti password
+    # sendiri hanya lewat POST /api/auth/change-password.
+    if user.id == actor.id:
+        raise ValidationAppError(
+            "Ganti kata sandi sendiri lewat halaman Ubah kata sandi, "
+            "bukan lewat atur ulang kata sandi")
     temp = secrets.token_urlsafe(TEMP_PASSWORD_BYTES)
     user.password_hash = hash_password(temp)
     user.must_change_password = True

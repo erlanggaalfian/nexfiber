@@ -31,7 +31,7 @@ from app.models.onu_preset import OnuPreset
 from app.models.speed_profile import SpeedProfile
 from app.models.user import User
 from app.models.vlan import Vlan
-from app.repositories import olt_repo, onu_repo
+from app.repositories import master_data_repo, olt_repo, onu_repo
 from app.repositories.activity_log_repo import log_activity
 from app.schemas.speed_profile import SpeedProfileCreate, SpeedProfileRow, SpeedProfileUpdate
 from app.services import job_service
@@ -429,11 +429,18 @@ async def delete_profile(db: AsyncSession, profile_id: int, user: User) -> None:
     # untuk referensi nomor preset).
     if await _preset_refs(db, profile, profile.name):
         raise ConflictError("Speed profile masih dipakai preset ONU, tidak bisa dihapus")
+    # Rujukan dari ONU ter-soft-delete tidak menghalangi hapus (cek di
+    # atas hanya menghitung ONU aktif), tetapi FK-nya menabrak delete
+    # keras selamanya: kosongkan rujukan baris terhapus dalam transaksi
+    # yang sama (pola detach_deleted_onu_refs master data lain).
+    detached = await master_data_repo.detach_deleted_onu_refs(db, col, profile.id)
     try:
         await db.delete(profile)
         await log_activity(db, action="speed_profile.delete", entity_type="speed_profile",
                            entity_id=str(profile_id), success=True, user_id=user.id,
-                           olt_id=profile.olt_id)
+                           olt_id=profile.olt_id,
+                           after=({"detached_deleted_onu_refs": detached}
+                                  if detached else None))
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()

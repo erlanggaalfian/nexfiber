@@ -2172,12 +2172,17 @@ def build_authorize_create_commands(req: AuthorizeRequest) -> list[str]:
     `%Code 62391 ... The entry is existed` bila ONU sudah terdaftar —
     penolakan itu idempoten, bukan kegagalan (lihat `authorize`)."""
     # Tipe dan nomor seri adalah token tunggal pada perintah ini: spasi di
-    # dalamnya menggeser argumen, newline menambah perintah. Validasi yang
-    # sama seperti nama profil (tanpa spasi/kontrol).
+    # dalamnya menggeser argumen, newline menambah perintah. Serial
+    # divalidasi bentuk GPON ketat yang sama dengan builder replace-sn,
+    # bukan pola nama profil yang longgar: serial cacat harus gagal di
+    # builder, bukan ditolak perangkat sesudah entry lama terhapus.
+    sn = req.serial_number.strip().upper()
+    if not re.match(r"^[A-Z0-9]{8,20}$", sn):
+        raise CommandValidationError(f"Serial number tidak valid: {req.serial_number!r}")
     return [
         f"interface gpon-olt_1/{req.slot}/{req.port}",
         f"onu {req.onu_id} type {za.validate_profile_name(req.onu_type)} "
-        f"sn {za.validate_profile_name(req.serial_number)}",
+        f"sn {sn}",
         "exit",
     ]
 

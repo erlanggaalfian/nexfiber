@@ -9,7 +9,7 @@ from ipaddress import IPv4Address
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.schemas.base import RequestModel
+from app.schemas.base import PatchModel
 from app.schemas.master_data import clean_name
 
 
@@ -70,7 +70,11 @@ def _host_ip(value):
         raise ValueError("Host harus alamat IPv4 yang sah") from exc
 
 
-class OltSettingsUpdate(RequestModel):
+class OltSettingsUpdate(PatchModel):
+    # Null eksplisit ditolak PatchModel: service mengabaikan null di
+    # semua field ini (pengosongan reject_below memakai flag
+    # clear_reject_below), jadi null yang diterima diam-diam adalah
+    # sukses palsu tanpa perubahan.
     name: str | None = Field(None, min_length=1, max_length=100)
     host: str | None = Field(None, max_length=45)
     cli_protocol: str | None = Field(None, pattern="^(ssh|telnet)$")
@@ -117,7 +121,10 @@ class AdvancedSettingsOut(BaseModel):
     requires_worker_restart: bool = False
 
 
-class AdvancedSettingsUpdate(RequestModel):
+class AdvancedSettingsUpdate(PatchModel):
+    # Null eksplisit ditolak PatchModel: dulu null dijawab 200 tanpa
+    # perubahan tetapi requires_worker_restart menyala palsu karena
+    # None dibandingkan dengan nilai berjalan sebelum dibuang.
     polling_status_seconds: int | None = Field(None, ge=30, le=3600)
     # Interval sinkron metadata ONU via SNMP (DECISIONS 2026-12-03):
     # scheduler membacanya sejak job itu ada, tetapi field ini belum ada

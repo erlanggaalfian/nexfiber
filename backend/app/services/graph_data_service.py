@@ -834,7 +834,8 @@ async def _rollup_ready(db: AsyncSession, kind: str, start: datetime, end: datet
     return not missing
 
 
-def _covered_buckets(rows: list, fleet_total: int | None = None) -> list:
+def _covered_buckets(rows: list, fleet_total: int | None = None,
+                     fleet_by_bucket: dict | None = None) -> list:
     """Buang bucket agregat yang cakupan ONU-nya jauh di bawah armada.
 
     Rata-rata OLT/PON dari segelintir ONU menyesatkan: bucket terakhir yang
@@ -857,8 +858,35 @@ def _covered_buckets(rows: list, fleet_total: int | None = None) -> list:
         return rows
     if fleet_total is None:
         fleet_total = max(r[4] if len(r) > 4 else r[3] for r in rows)
-    floor = fleet_total / 2
-    return [r for r in rows if r[3] >= floor and r[3] > 0]
+    # Armada per bucket (dari created_at/deleted_at) menang atas armada
+    # saat ini: bucket historis yang penuh pada masanya tidak boleh
+    # dibuang menjadi celah palsu hanya karena armada sesudahnya tumbuh.
+    def floor_of(row) -> float:
+        fleet = fleet_total
+        if fleet_by_bucket is not None:
+            fleet = fleet_by_bucket.get(row[0], fleet_total)
+        return fleet / 2
+    return [r for r in rows if r[3] >= floor_of(r) and r[3] > 0]
+
+
+async def _fleet_by_bucket(db: AsyncSession, onu_ids, rows: list) -> dict:
+    """Armada aktif pada awal tiap bucket baris, dari created_at dan
+    deleted_at ONU dalam cakupan seri. Bucket historis dinilai
+    terhadap armada masanya, bukan armada hari ini."""
+    if not rows:
+        return {}
+    stmt = select(Onu.created_at, Onu.deleted_at)
+    if onu_ids is not None:
+        stmt = stmt.where(Onu.id.in_(onu_ids))
+    spans = (await db.execute(stmt)).all()
+    out = {}
+    for row in rows:
+        ts = row[0]
+        out[ts] = sum(
+            1 for created, deleted in spans
+            if (created is None or created <= ts)
+            and (deleted is None or deleted > ts))
+    return out
 
 
 async def _fleet_total(db: AsyncSession, onu_ids) -> int:
@@ -982,19 +1010,24 @@ async def _series_rows(db: AsyncSession, kind: str, start: datetime, end: dateti
     return await _series_rows_raw(db, kind, start, end, onu_ids, bucket_min)
 
 
-def _points(kind: str, rows: list, fleet_total: int | None = None):
+def _points(kind: str, rows: list, fleet_total: int | None = None,
+            fleet_by_bucket: dict | None = None):
     from app.schemas.graph_data import GraphSeriesPoint
 
-    covered = _covered_buckets(rows, fleet_total)
+    covered = _covered_buckets(rows, fleet_total, fleet_by_bucket)
     points = []
     for row in covered:
         ts, a, b, measured = row[0], row[1], row[2], row[3]
         if fleet_total is not None:
-            # Penyebut = armada aktif cakupan seri (sama untuk semua
-            # titik). max() menjaga total tidak pernah di bawah terukur
-            # bila histori ONU yang baru ter-soft-delete masih menyumbang
+            # Penyebut = armada aktif cakupan seri pada bucket itu
+            # (armada saat ini bila peta per bucket tidak tersedia).
+            # max() menjaga total tidak pernah di bawah terukur bila
+            # histori ONU yang baru ter-soft-delete masih menyumbang
             # nilai pada rentang ini.
-            total = max(fleet_total, int(measured))
+            fleet_at = fleet_total
+            if fleet_by_bucket is not None:
+                fleet_at = fleet_by_bucket.get(ts, fleet_total)
+            total = max(fleet_at, int(measured))
         else:
             # Baris lama berbentuk 4-tuple (tes): total = terukur.
             total = row[4] if len(row) > 4 else measured
@@ -1025,8 +1058,9 @@ async def series(db: AsyncSession, user: User, kind: str, range_key: str,
     onu_ids = await _onu_ids(db, user, olt_id, onu_serial)
     rows = await _series_rows(db, kind, start, end, onu_ids, bucket_min)
     fleet = await _fleet_total(db, onu_ids)
+    by_bucket = await _fleet_by_bucket(db, onu_ids, rows)
     return GraphSeries(kind=kind, range=range_key,
-                       points=_points(kind, rows, fleet))
+                       points=_points(kind, rows, fleet, by_bucket))
 
 
 
@@ -1051,5 +1085,6 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
     onu_ids = select(Onu.id).where(Onu.pon_port_id == pon.id)
     rows = await _series_rows(db, "traffic", start, end, onu_ids, bucket_min)
     fleet = await _fleet_total(db, onu_ids)
+    by_bucket = await _fleet_by_bucket(db, onu_ids, rows)
     return GraphSeries(kind="traffic", range=range_key,
-                       points=_points("traffic", rows, fleet))
+                       points=_points("traffic", rows, fleet, by_bucket))

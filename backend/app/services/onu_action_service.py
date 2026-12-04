@@ -37,7 +37,7 @@ from app.core.exceptions import ValidationAppError as ValidationError
 from app.core.exceptions import format_validation_errors
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, owner_scope_id, scope_olt_ids
-from app.core.serial import normalize_serial
+from app.core.serial import is_valid_serial, normalize_serial
 from app.schemas.base import BIGINT_MAX
 from app.drivers import zte_onu_actions as za
 from app.drivers.errors import CommandValidationError
@@ -369,6 +369,19 @@ def _str_field(body: dict, key: str) -> str:
     return v
 
 
+def _opt_str_field(body: dict, key: str, default: str | None = None) -> str | None:
+    """Field string opsional: None berarti tidak dikirim, selain itu
+    wajib string. Nilai mentah bertipe lain yang diteruskan ke builder
+    meledak AttributeError/TypeError (500), dan password berupa list
+    dulu lolos sampai repr list-nya masuk perintah CLI."""
+    v = body.get(key)
+    if v is None:
+        return default
+    if not isinstance(v, str):
+        raise ValidationError(f"{key} harus teks, dapat {type(v).__name__}")
+    return v
+
+
 def _build_commands(kind: str, onu: Onu, pon: PonPort, body: dict,
                     vlan_numbers: list[int] | None = None,
                     previous_vlan_count: int | None = None,
@@ -390,15 +403,18 @@ def _build_commands(kind: str, onu: Onu, pon: PonPort, body: dict,
             slot, port, idx, eth_port=_int_field(body, "port", lo=1, hi=24),
             enabled=_bool_field(body, "enabled", True),
             mode=_str_field(body, "mode"), vlan_id=body.get("vlan_id"),
-            allowed_vlans=body.get("allowed_vlans"), dhcp=body.get("dhcp", "none"))
+            allowed_vlans=body.get("allowed_vlans"),
+            dhcp=_opt_str_field(body, "dhcp", "none"))
     if kind == "wifi-port":
         return za.build_wifi_port(
             slot, port, idx, wifi_port=_int_field(body, "port", lo=1, hi=8),
             enabled=_bool_field(body, "enabled", True),
             mode=_str_field(body, "mode"), vlan_id=body.get("vlan_id"),
-            allowed_vlans=body.get("allowed_vlans"), ssid=body.get("ssid"),
-            auth_mode=body.get("auth_mode", "wpa2"), password=body.get("password"),
-            dhcp=body.get("dhcp", "none"))
+            allowed_vlans=body.get("allowed_vlans"),
+            ssid=_opt_str_field(body, "ssid"),
+            auth_mode=_opt_str_field(body, "auth_mode", "wpa2"),
+            password=_opt_str_field(body, "password"),
+            dhcp=_opt_str_field(body, "dhcp", "none"))
     if kind == "wifi-clear":
         return za.build_wifi_clear(slot, port, idx,
                                    wifi_port=_int_field(body, "port", lo=1, hi=8))
@@ -407,7 +423,8 @@ def _build_commands(kind: str, onu: Onu, pon: PonPort, body: dict,
                                  onu_type=_str_field(body, "onu_type_name"))
     if kind == "mgmt-ip":
         return za.build_mgmt_ip(slot, port, idx, mode=_str_field(body, "mode"),
-                                ip=body.get("ip"), netmask=body.get("netmask"))
+                                ip=_opt_str_field(body, "ip"),
+                                netmask=_opt_str_field(body, "netmask"))
     if kind in ("voip-enable", "voip-disable"):
         # Nomor/sandi SIP TIDAK punya sintaks OLT-CLI yang terbukti (hanya
         # `voip protocol sip|none`). Modal lama mengirim keduanya dan backend
@@ -416,6 +433,10 @@ def _build_commands(kind: str, onu: Onu, pon: PonPort, body: dict,
         # lagi mengirim field ini; penolakan ini menjaga pemanggil API langsung.
         for key in ("phone_number", "password"):
             value = body.get(key)
+            if value is not None and not isinstance(value, str):
+                # Nilai bertipe salah tidak boleh diabaikan diam-diam
+                # seolah field tidak dikirim.
+                raise ValidationError(f"VoIP {key} harus teks")
             if isinstance(value, str) and value.strip():
                 raise ValidationError(
                     f"VoIP {key} tidak bisa diprovisi lewat CLI OLT: tidak ada "
@@ -652,24 +673,34 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                     raise ValidationError(f"VLAN {value} adalah VLAN management")
                 await onu_service.require_vlan_egress(db, row, onu.olt_id)
         allowed = body.get("allowed_vlans")
-        if allowed is not None:
+        # allowed_vlans hanya dipakai builder pada mode trunk/hybrid;
+        # mode lain mengabaikannya, jadi validasinya pun hanya di sana.
+        if allowed is not None and body.get("mode") in ("trunk", "hybrid"):
             if not isinstance(allowed, list):
                 raise ValidationError("allowed_vlans harus daftar angka")
+            # Trunk/hybrid dengan allowed kosong tidak punya perintah hapus yang
+            # terbukti, jadi kirimannya hanya akan diam-diam mempertahankan daftar
+            # lama — tolak di sini daripada menyesatkan.
+            if len(allowed) == 0:
+                raise ValidationError(
+                    "Mode trunk/hybrid butuh minimal satu allowed VLAN")
             for n in allowed:
                 if not isinstance(n, int) or isinstance(n, bool):
                     raise ValidationError("allowed_vlans harus daftar angka")
+            # Dedup + batas 32 SEBELUM loop egress: daftar mentah berisi
+            # ratusan ribu duplikat dulu menjalankan query egress per
+            # item dan menahan koneksi pool.
+            try:
+                allowed_numbers = za.validate_vlans(allowed)
+            except (ValueError, TypeError) as exc:
+                raise ValidationError(str(exc)) from exc
+            for n in allowed_numbers:
                 row = by_number.get(n)
                 if row is None:
                     raise ValidationError(f"VLAN {n} tidak terdaftar di OLT ini")
                 if row.type == "management":
                     raise ValidationError(f"VLAN {n} adalah VLAN management")
                 await onu_service.require_vlan_egress(db, row, onu.olt_id)
-            # Trunk/hybrid dengan allowed kosong tidak punya perintah hapus yang
-            # terbukti, jadi kirimannya hanya akan diam-diam mempertahankan daftar
-            # lama — tolak di sini daripada menyesatkan.
-            if body.get("mode") in ("trunk", "hybrid") and len(allowed) == 0:
-                raise ValidationError(
-                    "Mode trunk/hybrid butuh minimal satu allowed VLAN")
     if kind == "onu-type":
         # onu_type_id "abc"/true diteruskan ke db.get meledak DataError
         # 22P02 / memilih tipe 1 diam-diam; wajib int di sini.
@@ -686,7 +717,11 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # Pre-check bentrok SEBELUM perintah dikirim ke perangkat: kalau dicek sesudah,
     # perangkat sudah berubah tapi commit DB gagal (unique index) dan keduanya menyimpang.
     if kind == "replace-sn":
-        new_sn = normalize_serial(str(body.get("new_sn", "")))
+        raw_sn = body.get("new_sn")
+        if not isinstance(raw_sn, str) or not is_valid_serial(raw_sn):
+            raise ValidationError(
+                "Serial number baru tidak valid (alfanumerik 8-20 karakter)")
+        new_sn = normalize_serial(raw_sn)
         if new_sn == normalize_serial(onu.serial_number):
             raise ValidationError("Serial number baru sama dengan yang sekarang")
         if new_sn and await onu_repo.exists_serial(db, onu.olt_id, new_sn):
