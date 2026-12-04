@@ -9,7 +9,7 @@ import { TimeAxis, axisTick, axisTickLabels, niceTop, signalDomain } from "../..
 import { Button } from "../../components/ui/button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { KpiCard } from "../../components/ui/KpiCard";
-import { Pagination } from "../../components/ui/Pagination";
+import { PageFooter, Pagination } from "../../components/ui/Pagination";
 import { PillTabs } from "../../components/ui/PillTabs";
 import { OpticalBadge } from "../../components/ui/OpticalBadge";
 import { StatusBadge } from "../../components/ui/StatusBadge";
@@ -471,9 +471,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
           <section className="entrance mt-5">
             <h2 className="mb-1 text-lg font-semibold text-balance text-ink">Grafik per ONU pada OLT {d.name}</h2>
             <p className="mb-4 text-sm text-muted">
-              {onus.data
-                ? `Menampilkan ${rows.length ? (page - 1) * 12 + 1 : 0} sampai ${(page - 1) * 12 + rows.length} dari ${nf.format(onus.data.total)} ONU. Buka Detail ONU untuk riwayat lengkapnya.`
-                : "Memuat daftar ONU…"}
+              {onus.data ? "Buka Detail ONU untuk riwayat lengkapnya." : "Memuat daftar ONU…"}
             </p>
             {onus.isError && onus.data && <StaleBanner onRetry={() => onus.refetch()} />}
             {onus.isError && !onus.data ? (
@@ -546,10 +544,11 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 })}
               </div>
             )}
-            {totalPages > 1 && (
-              <div className="mt-5 flex justify-center">
-                <Pagination page={page} pages={totalPages} onPage={setOnuPage} />
-              </div>
+            {onus.data && (
+              <PageFooter from={rows.length ? (page - 1) * 12 + 1 : 0} to={(page - 1) * 12 + rows.length}
+                          total={onus.data.total} unit="ONU">
+                {totalPages > 1 && <Pagination page={page} pages={totalPages} onPage={setOnuPage} />}
+              </PageFooter>
             )}
           </section>
         </>

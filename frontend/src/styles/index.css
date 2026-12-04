@@ -696,6 +696,18 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* Aturan global: semua transisi dan animasi dipersingkat mendekati
+     nol, termasuk transisi warna rakitan tangan dan ikon berputar yang
+     tidak membawa motion-reduce sendiri. Transform akhir tidak
+     dihapus: panel dialog memusatkan diri lewat transform. */
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
   tbody tr,
   .hover-lift,
   .hover-lift:hover,

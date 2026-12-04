@@ -9,7 +9,7 @@ import {
   api, type AdvancedSettings, type IpPool, type OltSettings, type RemoteAcl, type VoipProfile,
 } from "../../lib/api";
 import { Globe, PhoneCall, ShieldCheck } from "@phosphor-icons/react";
-import { CheckField, Confirm, Drawer, Field, MobileCard, input } from "../crud";
+import { CheckField, Confirm, Drawer, Field, FieldGroup, MobileCard, input } from "../crud";
 import { ErrorState, Skeleton, nf } from "../data";
 import { EmptyState } from "../ui/EmptyState";
 import { Button } from "../ui/button";
@@ -380,7 +380,7 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
           <Field label="Nama profil" required error={tried ? errors.name || undefined : undefined}><input className={input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
           <Field label="Server SIP" required error={tried ? errors.sip_server || undefined : undefined}><input className={`${input} font-mono-num`} value={form.sip_server} onChange={(e) => setForm({ ...form, sip_server: e.target.value })} /></Field>
           <Field label="Port SIP" required error={tried ? errors.sip_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" min={1} max={65535} value={form.sip_port} onChange={(e) => setForm({ ...form, sip_port: Number(e.target.value) })} /></Field>
-          <Field label="Codec" error={tried ? errors.codecs || undefined : undefined}>
+          <FieldGroup label="Codec" required error={tried ? errors.codecs || undefined : undefined}>
             <div className="flex flex-wrap gap-4 py-1">
               {CODECS.map((c) => (
                 <label key={c} className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
@@ -388,7 +388,7 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
                 </label>
               ))}
             </div>
-          </Field>
+          </FieldGroup>
           <CheckField label="Jadikan profil bawaan">
             <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={form.is_default} onChange={(e) => setForm({ ...form, is_default: e.target.checked })} />
           </CheckField>

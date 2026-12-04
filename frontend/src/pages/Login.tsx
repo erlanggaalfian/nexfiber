@@ -5,7 +5,9 @@ import { Navigate, useNavigate } from "react-router";
 import { Button } from "../components/ui/button";
 import { ThemeToggle } from "../components/Layout";
 import { input } from "../components/crud";
-import { PasswordInput } from "../components/onu/modals/ModalShell";
+import { PasswordField } from "../components/onu/modals/ModalShell";
+
+export { PasswordField };
 import { api, getToken, setToken } from "../lib/api";
 import { login } from "../lib/auth";
 import { shouldAutoFocus } from "../lib/desktopFocus";
@@ -47,35 +49,6 @@ export function Field({ label, hint, id, ...rest }: { label: string; hint?: stri
       </label>
       <input required={required} aria-required={required || undefined} className={input} id={fieldId} aria-describedby={hintId} {...rest} />
       {hint && <span id={hintId} className="mt-1.5 block text-xs text-muted">{hint}</span>}
-    </div>
-  );
-}
-
-/** Isian kata sandi auth: tombol mata dari PasswordInput bersama,
- *  petunjuk persisten di bawahnya. Nilai dipegang state pemanggil. */
-export function PasswordField({ label, hint, error, value, onChange, autoComplete, placeholder, minLength, required = true }: {
-  label: string; hint?: string; error?: string; value: string; onChange: (v: string) => void;
-  autoComplete: string; placeholder?: string; minLength?: number; required?: boolean;
-}) {
-  const id = useId();
-  const hintId = hint ? `${id}-hint` : undefined;
-  const errorId = error ? `${id}-error` : undefined;
-  const describedBy = [hintId, errorId].filter(Boolean).join(" ") || undefined;
-  return (
-    <div className="mb-3.5">
-      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">
-        {label}
-        {required && <span aria-hidden className="text-down"> *</span>}
-      </label>
-      <PasswordInput id={id} label={label} value={value} onChange={onChange}
-                     autoComplete={autoComplete} placeholder={placeholder}
-                     ariaInvalid={Boolean(error)} ariaDescribedBy={describedBy}
-                     ariaRequired={required} />
-      {hint && <span id={hintId} className="mt-1.5 block text-xs text-muted">{hint}</span>}
-      {error && <span id={errorId} className="mt-1.5 block text-xs text-down" role="alert">{error}</span>}
-      {minLength !== undefined && value.length > 0 && value.length < minLength && (
-        <span className="mt-1.5 block text-xs text-down">Minimal {minLength} karakter.</span>
-      )}
     </div>
   );
 }

@@ -127,26 +127,63 @@ export function Radios<T extends string>(
 /** Kata sandi: hanya di state lokal pemanggil, tombol mata untuk melihat sementara.
  *  Tidak pernah ditulis ke URL/console — komponen ini tidak menyimpan apa pun sendiri. */
 export function PasswordInput(
-  { value, onChange, placeholder, label, id, autoComplete = "new-password", name, ariaInvalid, ariaDescribedBy, ariaRequired, disabled }:
-  { value: string; onChange: (v: string) => void; placeholder?: string; label: string; id?: string; autoComplete?: string; name?: string; ariaInvalid?: boolean; ariaDescribedBy?: string; ariaRequired?: boolean; disabled?: boolean },
+  { value, onChange, placeholder, label, id, autoComplete = "new-password", name, ariaLabel, ariaInvalid, ariaDescribedBy, ariaRequired, disabled }:
+  { value: string; onChange: (v: string) => void; placeholder?: string; label: string; id?: string; autoComplete?: string; name?: string; ariaLabel?: string; ariaInvalid?: boolean; ariaDescribedBy?: string; ariaRequired?: boolean; disabled?: boolean },
 ) {
   const [shown, setShown] = useState(false);
+  // Di dalam Row, label terlihat terhubung lewat htmlFor/id, jadi
+  // aria-label tidak dipasang (aria-label akan menimpa label terlihat
+  // dan nama aksesibelnya bisa berbeda dari teks yang dilihat).
+  // Pemakaian langsung tanpa Row tetap memakai label sebagai nama.
+  const name_ = ariaLabel ?? label;
   return (
     <span className="relative flex items-center">
       <input className={`${field} pr-11`} type={shown ? "text" : "password"} value={value}
-             autoComplete={autoComplete} placeholder={placeholder} aria-label={label} id={id} name={name}
+             autoComplete={autoComplete} placeholder={placeholder} aria-label={ariaLabel ? undefined : label} id={id} name={name}
              aria-invalid={ariaInvalid || undefined} aria-describedby={ariaDescribedBy}
              aria-required={ariaRequired || undefined} disabled={disabled}
              onChange={(e) => onChange(e.target.value)} />
       {/* Target sentuh 44px (DESIGN §9): tombol 44×44 terpusat di dalam input,
           jadi di desktop (input 32px) ia sedikit meluber vertikal, tapi tetap
           di dalam baris form dan tidak menggeser field lain. */}
-      <button type="button" onClick={() => setShown(!shown)} aria-pressed={shown}
-              className="absolute right-0.5 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center text-fiber hover:opacity-80">
+      <button type="button" onClick={() => setShown(!shown)} aria-pressed={shown} disabled={disabled}
+              className="absolute right-0.5 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center text-fiber hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40">
         {shown ? <EyeSlash size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
-        <span className="sr-only">{shown ? `Sembunyikan ${label}` : `Tampilkan ${label}`}</span>
+        <span className="sr-only">{shown ? `Sembunyikan ${name_}` : `Tampilkan ${name_}`}</span>
       </button>
     </span>
+  );
+}
+
+/** Isian kata sandi berlabel untuk halaman auth dan ganti kata sandi:
+ *  label terlihat terhubung htmlFor, petunjuk dan galat terhubung
+ *  aria-describedby, galat menandai aria-invalid. Satu pembungkus ini
+ *  dipakai Login, Setup, dan form ganti kata sandi supaya kaitan
+ *  aksesibilitasnya tidak berbeda antar halaman. */
+export function PasswordField({ label, hint, error, value, onChange, autoComplete, placeholder, minLength, required = true }: {
+  label: string; hint?: string; error?: string; value: string; onChange: (v: string) => void;
+  autoComplete: string; placeholder?: string; minLength?: number; required?: boolean;
+}) {
+  const id = useId();
+  const hintId = hint ? `${id}-hint` : undefined;
+  const errorId = error ? `${id}-error` : undefined;
+  const describedBy = [hintId, errorId].filter(Boolean).join(" ") || undefined;
+  return (
+    <div className="mb-3.5" data-field-invalid={error ? "true" : undefined}>
+      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">
+        {label}
+        {required && <span aria-hidden className="text-down"> *</span>}
+      </label>
+      <PasswordInput id={id} label={label} ariaLabel={label} value={value} onChange={onChange}
+                     autoComplete={autoComplete} placeholder={placeholder}
+                     ariaInvalid={Boolean(error)} ariaDescribedBy={describedBy}
+                     ariaRequired={required} />
+      {hint && <span id={hintId} className="mt-1.5 block text-xs text-muted">{hint}</span>}
+      {error && <span id={errorId} className="mt-1.5 block text-xs text-down" role="alert">{error}</span>}
+      {minLength !== undefined && value.length > 0 && value.length < minLength && (
+        <span className="mt-1.5 block text-xs text-down">Minimal {minLength} karakter.</span>
+      )}
+    </div>
   );
 }
 

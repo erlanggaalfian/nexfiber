@@ -1,10 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { lazy, StrictMode, Suspense, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router";
 import { Compass, LockKey } from "@phosphor-icons/react";
-import { NotFoundPage, PageTitle, ROLE_LABEL, Skeleton } from "./components/data";
-import { Card } from "./components/ui/Card";
+import { EmptyPageCard, NotFoundPage, PageTitle, ROLE_LABEL, Skeleton } from "./components/data";
 import { Layout } from "./components/Layout";
 import { ChangePasswordPage, RequireAuth, useAuth } from "./lib/auth";
 // Side effect: lib/theme menerapkan tema tersimpan/sistem saat dimuat, sebelum
@@ -61,22 +60,11 @@ const queryClient = new QueryClient({
   },
 });
 
-/** Keadaan kosong satu halaman penuh: ikon, judul, satu kalimat, satu
- *  aksi utama. Dipakai 404, halaman belum dibangun, dan gerbang peran
- *  supaya tiga layar itu tidak polos dan seragam. */
+/** Keadaan kosong satu halaman penuh memakai EmptyPageCard bersama
+ *  (components/data.tsx): 404, halaman belum dibangun, dan gerbang peran
+ *  satu bentuk yang sama. */
 function PageEmpty({ icon, title, body }: { icon: ReactNode; title: string; body: string }) {
-  return (
-    <Card className="mx-auto mt-10 flex max-w-xl flex-col items-center px-6 py-14 text-center">
-      <span aria-hidden className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-subtle text-muted">
-        {icon}
-      </span>
-      <h2 className="text-lg font-semibold text-ink">{title}</h2>
-      <p className="mt-1.5 max-w-sm text-sm text-muted">{body}</p>
-      <Link to="/" className="mt-6 inline-flex min-h-11 items-center rounded-full bg-brand px-5 text-sm font-semibold text-on-fiber">
-        Kembali ke Dashboard
-      </Link>
-    </Card>
-  );
+  return <EmptyPageCard icon={icon} title={title} detail={body} />;
 }
 
 function NotFound() {

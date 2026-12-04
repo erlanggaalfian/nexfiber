@@ -220,6 +220,14 @@ export function Unconfigured() {
           </select>
           <FilterStateNote loading={olts.isPending} error={olts.error?.message ?? null} onRetry={() => olts.refetch()} />
         </span>
+        {/* Reset toolbar saat filter aktif dan hasil tidak kosong;
+            saat hasil kosong reset yang sama tampil di empty state,
+            tidak dobel (pola Configured). */}
+        {filteredEmpty && filtered.length > 0 && (
+          <Button variant="quiet" size="sm" onClick={() => { setQ(""); setOltId(""); setNote(null); }}>
+            Reset filter
+          </Button>
+        )}
       </div>
 
       {note && (

@@ -28,7 +28,8 @@ export function PillTabs<T extends string>({
     const left = btn.offsetLeft;
     const right = left + btn.offsetWidth;
     if (left < list.scrollLeft || right > list.scrollLeft + list.clientWidth) {
-      list.scrollTo({ left: left - (list.clientWidth - btn.offsetWidth) / 2, behavior: "smooth" });
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      list.scrollTo({ left: left - (list.clientWidth - btn.offsetWidth) / 2, behavior: reduced ? "auto" : "smooth" });
     }
   }, [value]);
   // Pudar tepi mengikuti posisi gulir: sisi yang masih bisa digeser

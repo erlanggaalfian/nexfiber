@@ -1,4 +1,4 @@
-import { MagnifyingGlass, Users } from "@phosphor-icons/react";
+import { Check, Copy, MagnifyingGlass, Users } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -7,13 +7,14 @@ import { Navigate } from "react-router";
 import * as z from "zod";
 import { masterName } from "../../lib/formSchemas";
 import { PageTitle, ROLE_LABEL, fmtDateTime } from "../../components/data";
-import { Field, FilterStateNote, MobileCard, TableCard, filterInput, input } from "../../components/crud";
+import { Field, FieldGroup, FilterStateNote, MobileCard, TableCard, filterInput, input } from "../../components/crud";
 import { ConfirmShell, DrawerShell, ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
 import { TonePill } from "../../components/ui/StatusBadge";
 import { api, qs, type Olt, type Role } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { shouldAutoFocus } from "../../lib/desktopFocus";
+import { copyText } from "../../lib/clipboard";
 
 export type UserRow = {
   id: number; username: string; full_name: string; role: Role; admin_id: number | null;
@@ -190,7 +191,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
                 </Field>
               )}
               {isSuper && role !== "user" && (
-                <Field label="OLT yang dikelola">
+                <FieldGroup label="OLT yang dikelola">
                   {olts.isError ? (
                     <FilterStateNote error="Daftar OLT gagal dimuat." onRetry={() => olts.refetch()} />
                   ) : access.isError ? (
@@ -221,7 +222,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
                   <span className="mt-1 block text-xs text-muted">
                     OLT milik pengguna ini tetap bisa dikelola walau tidak dicentang.
                   </span>
-                </Field>
+                </FieldGroup>
               )}
     </DrawerShell>
   );
@@ -247,6 +248,8 @@ export function UserManagement() {
   const [del, setDel] = useState<UserRow | null>(null);
   const [reset, setReset] = useState<UserRow | null>(null);
   const [temp, setTemp] = useState("");
+  const [tempCopied, setTempCopied] = useState(false);
+  const [tempCopyFailed, setTempCopyFailed] = useState(false);
   const users = useUsers(role, isManager);
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["users"] });
@@ -460,9 +463,26 @@ export function UserManagement() {
         />
       )}
       {temp && (
-        <ModalShell title="Kata sandi sementara" onClose={() => setTemp("")} closeLabel="Selesai">
+        <ModalShell title="Kata sandi sementara" closeLabel="Selesai"
+                    onClose={() => { setTemp(""); setTempCopied(false); setTempCopyFailed(false); }}>
           <p className="mb-3 text-muted">Catat sekarang; tidak bisa dilihat lagi.</p>
-          <p className="rounded-sm bg-sunken px-2 py-1.5 font-mono-num select-all">{temp}</p>
+          <div className="flex items-center gap-2">
+            <p className="min-w-0 flex-1 rounded-sm bg-sunken px-2 py-1.5 font-mono-num break-all select-all">{temp}</p>
+            <Button size="md" variant="secondary"
+                    onClick={() => void copyText(temp).then((ok) => {
+                      setTempCopied(ok);
+                      setTempCopyFailed(!ok);
+                      if (ok) setTimeout(() => setTempCopied(false), 2000);
+                    })}>
+              {tempCopied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+              {tempCopied ? "Tersalin" : "Salin"}
+            </Button>
+          </div>
+          {tempCopyFailed && (
+            <p className="mt-2 text-sm text-down" role="alert">
+              Salin otomatis gagal di peramban ini. Ketuk kata sandi untuk memilihnya, lalu salin manual.
+            </p>
+          )}
         </ModalShell>
       )}
     </>

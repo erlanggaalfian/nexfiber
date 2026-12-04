@@ -34,7 +34,7 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
     <section className="entrance mt-5">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-base font-semibold text-ink">ONU pada OLT ini</h3>
-        <button type="button" onClick={onOpenAll} className="inline-flex items-center text-sm font-medium text-brand hover:underline max-lg:min-h-11">
+        <button type="button" onClick={onOpenAll} className="inline-flex min-h-11 items-center text-sm font-medium text-brand hover:underline">
           {/* Total hanya disebut sesudah data tiba: selama memuat angka
               0 akan terbaca sebagai OLT tanpa ONU. */}
           {q.data ? `Lihat semua ${nf.format(total)} ONU` : "Lihat semua ONU"}
@@ -73,11 +73,15 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
         row={(o) => (
           <tr key={o.id}>
             <td>
+              {/* Nama + nomor seri satu tautan 44px, pola sama dengan
+                  tab Daftar ONU (probe tablet 0810: nama saja 18px). */}
               <Link to={`/onu/${o.id}`} title={o.customer_name ?? o.name ?? undefined}
-                    className="block truncate text-sm font-semibold text-brand hover:underline">
-                {o.customer_name ?? o.name ?? "—"}
+                    className="group flex min-h-11 flex-col justify-center">
+                <span className="block truncate text-sm font-semibold text-brand group-hover:underline">
+                  {o.customer_name ?? o.name ?? "—"}
+                </span>
+                <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>
               </Link>
-              <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>
             </td>
             <td className="font-mono-num">{ponLabel(o.slot, o.port, o.onu_index)}</td>
             <td className="text-center"><OnuStatusBadge status={onuStatusKey(o)} reason={o.last_down_reason} withLabel /></td>

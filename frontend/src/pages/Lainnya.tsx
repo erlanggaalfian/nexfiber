@@ -13,7 +13,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="entrance mb-5">
       <h2 className="mb-1 px-1 text-xs text-muted">{title}</h2>
-      <ul className="divide-y rounded-lg border border-subtle bg-surface">{children}</ul>
+      <ul className="divide-y overflow-hidden rounded-xl border border-subtle bg-surface">{children}</ul>
     </section>
   );
 }

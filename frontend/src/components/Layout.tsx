@@ -13,6 +13,7 @@ import { CaretRight, ClockCounterClockwise, Key } from "@phosphor-icons/react";
 import { THEMES, useTheme, type Theme } from "../lib/theme";
 import { ROLE_LABEL, fmtTime, ponLabel, statusDot, statusLabel } from "./data";
 import { ToastProvider, useToast } from "./ui/Toast";
+import { Button } from "./ui/button";
 const overlay = "z-50 rounded-md border border-subtle bg-surface p-1 shadow-overlay";
 const menuItem =
   "flex h-9 cursor-pointer items-center gap-2 rounded-sm px-2 text-sm text-primary outline-none data-[highlighted]:bg-subtle data-[highlighted]:outline-2 data-[highlighted]:outline-solid data-[highlighted]:outline-focus max-lg:min-h-12";
@@ -322,8 +323,15 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
     onClose();
     navigate(hit.to);
   };
-  const searching = ready && (onus.isPending || olts.isPending);
-  const failed = ready && (onus.isError || olts.isError);
+  // Keadaan per grup, bukan gabungan: satu query gagal atau lambat tidak
+  // boleh membuang hasil grup lain yang sudah tiba (P14).
+  const onuSearching = ready && onus.isPending;
+  const oltSearching = ready && olts.isPending;
+  const onuFailed = ready && onus.isError;
+  const oltFailed = ready && olts.isError;
+  const anySettled = ready && (!onus.isPending || !olts.isPending);
+  const noHits = anySettled && hits.length === 0 && !onuSearching && !oltSearching
+    && !onuFailed && !oltFailed;
   const onKeyDown = (e: ReactKeyboardEvent) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -421,31 +429,47 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
         <div id="quick-search-results" role="listbox" aria-label="Hasil pencarian" className="min-h-0 flex-1 overflow-y-auto p-1">
           {debounced.length < 2 ? (
             <p className="px-3 py-4 text-sm text-secondary">Ketik minimal 2 karakter untuk mencari nomor seri, nama pelanggan, atau OLT.</p>
-          ) : searching ? (
-            <p className="px-3 py-4 text-sm text-secondary">Mencari…</p>
-          ) : failed ? (
-            <p className="px-3 py-4 text-sm text-down">Pencarian gagal. Coba lagi.</p>
-          ) : hits.length === 0 ? (
+          ) : noHits ? (
             <p className="px-3 py-4 text-sm text-secondary">Tidak ada hasil untuk “{debounced}”.</p>
           ) : (
             <>
-              {onuHits.length > 0 && (
-                <section aria-label="ONU">
-                  <h2 className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-secondary">ONU</h2>
-                  <ul>{onuHits.map((h) => row(h, hits.indexOf(h)))}</ul>
-                  {(onus.data?.total ?? 0) > onuHits.length && (
-                    <p className="px-3 py-1.5 text-xs text-secondary">
-                      Menampilkan {onuHits.length} dari {onus.data?.total} ONU. Persempit kata kunci untuk melihat lainnya.
-                    </p>
-                  )}
-                </section>
-              )}
-              {oltHits.length > 0 && (
-                <section aria-label="OLT">
-                  <h2 className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-secondary">OLT</h2>
+              <section aria-label="ONU">
+                <h2 className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-secondary">ONU</h2>
+                {onuSearching ? (
+                  <p className="px-3 py-2 text-sm text-secondary">Mencari…</p>
+                ) : onuFailed ? (
+                  <p className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm text-down" role="alert">
+                    Pencarian ONU gagal.
+                    <Button size="sm" variant="secondary" busy={onus.isFetching} onClick={() => onus.refetch()}>Coba lagi</Button>
+                  </p>
+                ) : onuHits.length > 0 ? (
+                  <>
+                    <ul>{onuHits.map((h) => row(h, hits.indexOf(h)))}</ul>
+                    {(onus.data?.total ?? 0) > onuHits.length && (
+                      <p className="px-3 py-1.5 text-xs text-secondary">
+                        Menampilkan {onuHits.length} dari {onus.data?.total} ONU. Persempit kata kunci untuk melihat lainnya.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="px-3 py-2 text-sm text-secondary">Tidak ada ONU yang cocok.</p>
+                )}
+              </section>
+              <section aria-label="OLT">
+                <h2 className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-secondary">OLT</h2>
+                {oltSearching ? (
+                  <p className="px-3 py-2 text-sm text-secondary">Mencari…</p>
+                ) : oltFailed ? (
+                  <p className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm text-down" role="alert">
+                    Pencarian OLT gagal.
+                    <Button size="sm" variant="secondary" busy={olts.isFetching} onClick={() => olts.refetch()}>Coba lagi</Button>
+                  </p>
+                ) : oltHits.length > 0 ? (
                   <ul>{oltHits.map((h) => row(h, hits.indexOf(h)))}</ul>
-                </section>
-              )}
+                ) : (
+                  <p className="px-3 py-2 text-sm text-secondary">Tidak ada OLT yang cocok.</p>
+                )}
+              </section>
             </>
           )}
         </div>
@@ -523,7 +547,14 @@ function MobileTopBar({ isTab, title, section, disconnected, onSearchOpen }: {
   const navigate = useNavigate();
   // Bila tidak ada riwayat kembali (mis. dibuka langsung lewat URL), kembali ke
   // Dashboard, bukan navigate(-1) yang tidak ke mana-mana.
-  const goBack = () => { window.history.length > 1 ? navigate(-1) : navigate("/"); };
+  // Kembali hanya ke riwayat dalam aplikasi: history.state.idx dari
+  // react-router menandai entri yang dibuat router ini; riwayat situs
+  // lain (length > 1) tidak boleh membuat tombol ini keluar aplikasi.
+  const goBack = () => {
+    const idx = (window.history.state as { idx?: number } | null)?.idx;
+    if (typeof idx === "number" && idx > 0) navigate(-1);
+    else navigate("/");
+  };
   return (
     <header className="sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-1 border-b border-subtle bg-surface px-3 pt-[env(safe-area-inset-top)] lg:hidden">
       {!isTab && (

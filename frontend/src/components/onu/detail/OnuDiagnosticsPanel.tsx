@@ -16,6 +16,7 @@ import { ChartDot, ChartLiveRegion, ChartPopup, useChartHover } from "../../char
 import { ModalShell } from "../modals/ModalShell";
 import { fmt2, fmtDateTime, nf } from "../../data";
 import { jobStatusLabel } from "../../../lib/jobs";
+import { copyText } from "../../../lib/clipboard";
 import { TitleIcon } from "../icons";
 import type { OnuModalState } from "../modals/OnuActionModals";
 import type { OnuLog } from "../../../lib/api";
@@ -200,11 +201,17 @@ function CliModal(
   },
 ) {
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const copy = () => {
     if (!output) return;
-    void navigator.clipboard?.writeText(output).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+    void copyText(output).then((ok) => {
+      if (ok) {
+        setCopied(true);
+        setCopyFailed(false);
+        setTimeout(() => setCopied(false), 2000);
+      } else {
+        setCopyFailed(true);
+      }
     });
   };
   return (
@@ -230,6 +237,11 @@ function CliModal(
             {copied ? "Tersalin" : "Salin"}
           </button>
         </div>
+        {copyFailed && (
+          <p className="border-b border-[#2a2a2a] px-3 py-2 text-xs text-[#fca5a5]" role="alert">
+            Salin otomatis gagal di peramban ini. Blok teks output di bawah lalu salin manual.
+          </p>
+        )}
         {/* Baris CLI panjang (Description) membungkus turun pada batas kata,
             bukan terpotong di tepi kanan terminal dan bukan diputus di
             tengah token; kolom sejajar yang muat tidak berubah. */}

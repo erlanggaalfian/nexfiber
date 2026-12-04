@@ -90,7 +90,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
   return (
     <>
       <TabHead title="Daftar ONU" action={
-        <Link to={`/configured?olt_id=${oltId}`} className="inline-flex items-center text-sm text-fiber hover:underline max-lg:min-h-11">
+        <Link to={`/configured?olt_id=${oltId}`} className="inline-flex min-h-11 items-center text-sm text-fiber hover:underline">
           Buka di Configured
         </Link>
       } />
@@ -129,11 +129,16 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
                 semibold (tautan ke detail, sama seperti kartu mobile) di
                 atas, SN mono-num muted di bawah. */}
             <td>
+              {/* Nama + nomor seri satu tautan setinggi 44px: di tablet
+                  (1024px, tabel desktop tampil) baris teks nama saja
+                  hanya 18px, terlalu kecil untuk sentuh (probe 0810). */}
               <Link to={`/onu/${o.id}`} title={o.customer_name ?? o.name ?? undefined}
-                    className="block truncate text-sm font-semibold text-fiber hover:underline">
-                {o.customer_name ?? o.name ?? "—"}
+                    className="group flex min-h-11 flex-col justify-center">
+                <span className="block truncate text-sm font-semibold text-fiber group-hover:underline">
+                  {o.customer_name ?? o.name ?? "—"}
+                </span>
+                <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>
               </Link>
-              <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>
             </td>
             <td className="font-mono-num">{ponLabel(o.slot, o.port, o.onu_index)}</td>
             <td className="text-center"><StatusBadge status={onuStatusKey(o)} reason={o.last_down_reason} withLabel /></td>

@@ -1,10 +1,10 @@
-import { Compass, Globe, GlobeX, LinkBreak, Plug, Power, Prohibit, Question, Warning } from "@phosphor-icons/react";
+import { ArrowLeft, Compass, Globe, GlobeX, LinkBreak, Plug, Power, Prohibit, Question, Warning } from "@phosphor-icons/react";
 import type { Icon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { Card } from "./ui/Card";
 import { IconTile } from "./ui/KpiCard";
-import { Button } from "./ui/button";
+import { Button, buttonClass } from "./ui/button";
 
 /** Satu-satunya peta status -> ikon/warna/label untuk seluruh aplikasi (AGENTS "DRY").
  *  Kunci = nilai enum backend: onus.status (online/offline/los/dying_gasp/power_off/
@@ -255,11 +255,14 @@ export function ChartSkeleton() {
   );
 }
 
-export function ErrorState({ message, cause, onRetry }: { message: string; cause?: string; onRetry?: () => void }) {
+export function ErrorState({ message, cause, onRetry, retryBusy, action }: {
+  message: string; cause?: string; onRetry?: () => void; retryBusy?: boolean; action?: ReactNode;
+}) {
   return (
     <div className="flex flex-wrap items-center gap-3 p-4" role="alert">
       <p className="text-down">{message}</p>
-      {onRetry && <Button onClick={onRetry}>Coba lagi</Button>}
+      {onRetry && <Button onClick={onRetry} busy={retryBusy}>Coba lagi</Button>}
+      {action}
       {cause && <p className="w-full text-xs text-muted">{cause}</p>}
     </div>
   );
@@ -287,6 +290,48 @@ export function StaleBanner({ onRetry, message }: { onRetry?: () => void; messag
   );
 }
 
+/** Tautan kembali satu bentuk untuk halaman detail: ikon panah + label
+ *  daftar tujuan. Kembali lewat riwayat dalam aplikasi (navigate(-1))
+ *  supaya filter, halaman, dan posisi gulir daftar asal dipertahankan;
+ *  bila halaman dibuka langsung tanpa riwayat aplikasi (history.state
+ *  react-router idx 0), jatuh ke rute daftar cadangan. Riwayat situs
+ *  lain tidak pernah dipakai: idx hanya ada pada entri yang dibuat
+ *  router aplikasi ini. */
+export function BackLink({ to, label, className = "" }: { to: string; label: string; className?: string }) {
+  const navigate = useNavigate();
+  const goBack = () => {
+    const idx = (window.history.state as { idx?: number } | null)?.idx;
+    if (typeof idx === "number" && idx > 0) navigate(-1);
+    else navigate(to);
+  };
+  return (
+    <button type="button" onClick={goBack}
+            className={`inline-flex min-h-11 items-center gap-1 text-sm text-fiber hover:underline ${className}`}>
+      <ArrowLeft size={16} aria-hidden /> {label}
+    </button>
+  );
+}
+
+/** Kartu halaman kosong satu bentuk: ikon, judul, satu kalimat, satu
+ *  aksi utama kembali ke Dashboard. Dipakai halaman tidak ditemukan,
+ *  halaman belum dibangun, dan gerbang peran supaya tiga layar itu
+ *  seragam. Tombol memakai buttonClass (radius-md + hover), bukan pill:
+ *  pill hanya untuk badge status (DESIGN §6). */
+export function EmptyPageCard({ icon, title, detail }: { icon: ReactNode; title: string; detail: string }) {
+  return (
+    <Card className="mx-auto mt-10 flex max-w-xl flex-col items-center px-6 py-14 text-center">
+      <span aria-hidden className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-subtle text-muted">
+        {icon}
+      </span>
+      <h2 className="text-lg font-semibold text-ink">{title}</h2>
+      <p className="mt-1.5 max-w-sm text-sm text-muted">{detail}</p>
+      <Link to="/" className={`${buttonClass("primary", "md")} mt-6`}>
+        Kembali ke Dashboard
+      </Link>
+    </Card>
+  );
+}
+
 /** Halaman tidak ditemukan satu bentuk untuk rute tak dikenal dan alamat
  *  detail tak sah (mis. /olt/abc): judul, satu kalimat, satu aksi utama
  *  kembali ke Dashboard. Dipakai main.tsx (rute *) dan halaman detail
@@ -296,16 +341,7 @@ export function NotFoundPage({ title = "Alamat ini tidak ada di Nexfiber", detai
   return (
     <>
       <PageTitle title="Halaman tidak ditemukan" />
-      <Card className="mx-auto mt-10 flex max-w-xl flex-col items-center px-6 py-14 text-center">
-        <span aria-hidden className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-subtle text-muted">
-          <Compass size={24} />
-        </span>
-        <h2 className="text-lg font-semibold text-ink">{title}</h2>
-        <p className="mt-1.5 max-w-sm text-sm text-muted">{detail}</p>
-        <Link to="/" className="mt-6 inline-flex min-h-11 items-center rounded-full bg-brand px-5 text-sm font-semibold text-on-fiber">
-          Kembali ke Dashboard
-        </Link>
-      </Card>
+      <EmptyPageCard icon={<Compass size={24} />} title={title} detail={detail} />
     </>
   );
 }

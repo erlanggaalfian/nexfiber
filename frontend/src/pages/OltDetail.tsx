@@ -12,11 +12,11 @@
  *  nama tab lama (VLANs, Interfaces, Konfigurasi) supaya tautan lama
  *  tetap membuka tab yang sama isinya.
  */
-import { ArrowClockwise, ArrowLeft, Broadcast, Globe, LinkBreak, Thermometer } from "@phosphor-icons/react";
+import { ArrowClockwise, Broadcast, Globe, LinkBreak, Thermometer } from "@phosphor-icons/react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link, useParams, useSearchParams } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 import {
-  ErrorState, NotFoundPage, PageTitle, Skeleton, StaleBanner, StatusBadge, fmt1, fmtDateTime, nf, vendorLabel,
+  BackLink, ErrorState, NotFoundPage, PageTitle, Skeleton, StaleBanner, StatusBadge, fmt1, fmtDateTime, nf, vendorLabel,
 } from "../components/data";
 import { OltSyncProgress } from "../components/OltSyncProgress";
 import { Button } from "../components/ui/button";
@@ -134,13 +134,10 @@ export function OltDetail() {
   return (
     <>
       {q.isError && <StaleBanner onRetry={() => q.refetch()} />}
-      <PageTitle title={d.name}>
-        {/* Mobile sudah punya panah kembali di header aplikasi; tautan ini
-            hanya untuk desktop supaya tidak ada dua tombol kembali. */}
-        <Link to="/settings/olts" className="hidden items-center gap-1 text-brand hover:underline lg:inline-flex">
-          <ArrowLeft size={16} aria-hidden /> OLT
-        </Link>
-      </PageTitle>
+      {/* Mobile sudah punya panah kembali di header aplikasi; tautan ini
+          hanya untuk desktop supaya tidak ada dua tombol kembali. */}
+      <BackLink to="/settings/olts" label="OLT Management" className="mb-1 hidden lg:inline-flex" />
+      <PageTitle title={d.name} />
       <div className="entrance mb-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
         <StatusBadge status={d.status} withLabel />
         <span className="min-w-0 break-all font-mono-num text-sm">{d.host}</span>

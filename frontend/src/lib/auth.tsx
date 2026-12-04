@@ -1,9 +1,9 @@
 import { WaveSine } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useId, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate } from "react-router";
 import { PageTitle, StaleBanner } from "../components/data";
-import { PasswordInput } from "../components/onu/modals/ModalShell";
+import { PasswordField } from "../components/onu/modals/ModalShell";
 import { Button } from "../components/ui/button";
 import { api, getToken, setToken, type Me } from "./api";
 
@@ -25,23 +25,6 @@ export async function login(username: string, password: string) {
     password_hash berubah, jadi token sesi ini ikut diganti lewat login ulang
     sederhana: form ini memanggil change-password lalu memaksa login ulang
     dengan password baru supaya sesi berjalan dengan token yang baru. */
-function PwField({ label, hint, error, value, onChange, autoComplete }: {
-  label: string; hint?: string; error?: string; value: string; onChange: (v: string) => void; autoComplete: string;
-}) {
-  const id = useId();
-  return (
-    <div className="mb-3.5" data-field-invalid={error ? "true" : undefined}>
-      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">{label}</label>
-      <PasswordInput id={id} label={label} value={value} onChange={onChange} autoComplete={autoComplete} />
-      {/* Galat (kata sandi belum sama) tampil merah seperti PasswordField
-          Setup, bukan petunjuk abu-abu yang terbaca sebagai keterangan. */}
-      {error
-        ? <span className="mt-1.5 block text-xs text-down" role="alert">{error}</span>
-        : hint && <span className="mt-1.5 block text-xs text-muted">{hint}</span>}
-    </div>
-  );
-}
-
 function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => void; title?: string; page?: boolean }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -84,8 +67,8 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
   }
   const fields = (
     <>
-      <PwField label="Kata sandi saat ini" value={oldPw} onChange={setOldPw} autoComplete="current-password" />
-      <PwField label="Kata sandi baru" value={newPw} onChange={setNewPw} autoComplete="new-password"
+      <PasswordField label="Kata sandi saat ini" value={oldPw} onChange={setOldPw} autoComplete="current-password" />
+      <PasswordField label="Kata sandi baru" value={newPw} onChange={setNewPw} autoComplete="new-password"
                hint={strengthHint} />
       {newPw.length > 0 && (
         <div className="-mt-1 mb-3">
@@ -97,7 +80,7 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
           <p className="mt-1 text-xs text-muted" aria-live="polite">Kekuatan: {strengthLabel || "Lemah"}</p>
         </div>
       )}
-      <PwField label="Ulangi kata sandi baru" value={confirm} onChange={setConfirm} autoComplete="new-password"
+      <PasswordField label="Ulangi kata sandi baru" value={confirm} onChange={setConfirm} autoComplete="new-password"
                hint="Ketik ulang kata sandi baru yang sama."
                error={mismatch ? "Kata sandi baru belum sama." : undefined} />
       {error && <p className="mb-3 text-down" role="alert">{error}</p>}

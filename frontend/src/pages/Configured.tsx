@@ -455,8 +455,8 @@ export function Configured() {
    * identik — hanya wadahnya yang berbeda di bawah 768px. Fungsi render biasa
    * (bukan komponen) supaya tidak me-remount dan input cari tidak kehilangan
    * fokus saat mengetik. */
-  /* Reset semua filter: satu fungsi dipakai tombol Reset di toolbar dan
-     tombol "Hapus semua filter" di baris chip aktif. */
+  /* Reset semua filter: satu fungsi untuk tombol "Reset filter" di
+     toolbar dan di keadaan kosong. */
   const resetFilters = () => {
     setSearchText("");
     setParams(new URLSearchParams(), { replace: true });
@@ -520,7 +520,7 @@ export function Configured() {
       )}
       {(activeChips.length > 0 || q) && (
         <Button variant="quiet" size="sm" onClick={resetFilters}>
-          Reset
+          Reset filter
         </Button>
       )}
     </>
@@ -564,9 +564,9 @@ export function Configured() {
               onRemove={() => patch({ [key]: multi[key].filter((v) => v !== value) })}
             />
           ))}
-          <Button variant="quiet" size="sm" onClick={resetFilters}>
-            Hapus semua filter
-          </Button>
+          {/* Reset menyeluruh cukup satu di toolbar ("Reset filter");
+              baris chip hanya melepas filter satu-satu lewat chip-nya,
+              supaya satu aksi tidak tampil tiga kali (P19). */}
         </div>
       )}
 

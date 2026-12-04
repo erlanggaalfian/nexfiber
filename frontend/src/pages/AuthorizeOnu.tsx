@@ -15,11 +15,11 @@ import { Link, useNavigate, useParams } from "react-router";
 import * as z from "zod";
 import { masterName } from "../lib/formSchemas";
 import { Field, input } from "../components/crud";
-import { ErrorState, NotFoundPage, PageTitle, Skeleton, profileLabel } from "../components/data";
+import { BackLink, ErrorState, NotFoundPage, PageTitle, Skeleton, profileLabel } from "../components/data";
 import { Card } from "../components/ui/Card";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { shouldAutoFocus } from "../lib/desktopFocus";
-import { Button } from "../components/ui/button";
+import { Button, buttonClass } from "../components/ui/button";
 import {
   api, qs, type OnuPreset, type OnuType, type PendingOnu, type SpeedProfile, type Splitter,
   type SplitterDetail, type Vlan, type Zone,
@@ -299,11 +299,12 @@ export function AuthorizeOnu() {
   }
   if (pending.isPending) return <Skeleton text="Memuat ONU…" rows={4} />;
   if (pending.isError) {
-    return <ErrorState message={pending.error.message} onRetry={() => pending.refetch()} />;
+    return <ErrorState message={pending.error.message} onRetry={() => pending.refetch()} retryBusy={pending.isFetching} />;
   }
   if (!onu) {
     return (
-      <ErrorState message={`${serial} tidak ada di daftar unconfigured OLT ini (mungkin sudah diotorisasi).`} />
+      <ErrorState message={`${serial} tidak ada di daftar unconfigured OLT ini (mungkin sudah diotorisasi).`}
+                  action={<Link to="/unconfigured" className={buttonClass("secondary", "md")}>Kembali ke Unconfigured</Link>} />
     );
   }
 
@@ -363,7 +364,7 @@ export function AuthorizeOnu() {
 
   return (
     <>
-      <Link to="/unconfigured" className="mb-2 hidden text-fiber hover:underline lg:inline-block">← Unconfigured</Link>
+      <BackLink to="/unconfigured" label="Unconfigured" className="mb-1 hidden lg:inline-flex" />
       <PageTitle title="Otorisasi ONU"
                  meta={`ONU terdeteksi pada OLT ${onu.olt_name}, lengkapi data lalu simpan`} />
       {note && (

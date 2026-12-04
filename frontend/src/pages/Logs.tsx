@@ -326,7 +326,7 @@ export function Logs() {
           : hasFilter ? "Tidak ada log yang cocok dengan filter ini." : "Belum ada log."}
         emptyIcon={<ClockCounterClockwise size={22} aria-hidden />}
         emptyAction={hasFilter ? (
-          <Button variant="quiet" onClick={clearFilters}>Hapus filter</Button>
+          <Button variant="quiet" onClick={clearFilters}>Reset filter</Button>
         ) : undefined}
         columns={[{ label: "Waktu", className: "w-[13%] text-right" }, { label: "Pengguna", className: "w-[11%]" },
           { label: "Target OLT", className: "w-[11%]" }, { label: "Target ONU", className: "w-[15%]" },

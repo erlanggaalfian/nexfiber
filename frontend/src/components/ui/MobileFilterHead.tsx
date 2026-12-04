@@ -13,7 +13,7 @@
  *  Precision Utility 2026-12-01 — sudah sesuai token baru, tidak ada
  *  perubahan kode di komponen ini selain komentar).
  *  Chevron berputar 100ms (motion-micro, DESIGN §2.1 — indikator perubahan
- *  state toggle, sama seperti knob Switch; bukan 150ms motion-hover yang
+ *  state toggle; bukan 150ms motion-hover yang
  *  hanya untuk umpan hover).
  */
 import { CaretDown } from "@phosphor-icons/react";
