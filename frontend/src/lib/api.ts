@@ -12,6 +12,12 @@ export class ApiError extends Error {
   }
 }
 
+/** Teks galat tampil dari nilai error apa pun: pesan Error apa adanya,
+ *  cadangan jujur bila bukan Error. Satu sumber untuk tab Detail OLT
+ *  (sebelumnya dua salinan lokal dengan cadangan berbeda). */
+export const errText = (e: unknown, fallback = "Gagal") =>
+  e instanceof Error ? e.message : fallback;
+
 /** Label Indonesia untuk nama field yang muncul di galat validasi 422.
  *  Field yang tidak dikenal ditampilkan apa adanya (lebih jujur daripada
  *  ditebak), pesan backend sendiri sudah berbahasa Indonesia. */

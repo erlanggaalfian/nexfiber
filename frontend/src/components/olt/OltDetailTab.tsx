@@ -31,7 +31,7 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
   const rows = { ...q, data: q.data?.items };
   const total = q.data?.total ?? 0;
   return (
-    <section className="entrance mt-5">
+    <section className="entrance mt-6">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-base font-semibold text-ink">ONU pada OLT ini</h3>
         <button type="button" onClick={onOpenAll} className="inline-flex min-h-11 items-center text-sm font-medium text-brand hover:underline">
@@ -125,7 +125,8 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
     ["Kapasitas", `${nf.format(d.pon_port_count)} port PON × ${nf.format(d.max_onu_per_port)} ONU`, false],
     ["Simpan konfigurasi", "Otomatis tiap jam, atau tombol Simpan konfigurasi", false],
     ...(extra ? ([
-      ["Maks ONU per port", nf.format(extra.max_onu_per_port), true],
+      // Maks ONU per port tidak diulang: baris Kapasitas di atas
+      // sudah menyebutnya ("16 port PON × 128 ONU").
       ["Ambang sinyal peringatan", `${fmt1(extra.signal_warn_dbm)} dBm`, true],
       ["Ambang sinyal kritis", `${fmt1(extra.signal_critical_dbm)} dBm`, true],
       ["Peringatan Rx di bawah", extra.reject_below_dbm === null ? "Tanpa peringatan" : `${fmt1(extra.reject_below_dbm)} dBm`, extra.reject_below_dbm !== null],
@@ -163,7 +164,7 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
 
       {editSettings && <OltSettingsModal oltId={oltId} onClose={() => setEditSettings(false)} />}
       {isManager && (
-        <section className="entrance mt-5 rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
+        <section className="entrance mt-6 rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-base font-semibold text-ink">Pengaturan OLT</h3>
             <Button size="sm" variant="fiber" onClick={() => setEditSettings(true)}>Ubah pengaturan</Button>

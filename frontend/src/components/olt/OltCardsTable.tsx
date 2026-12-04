@@ -1,6 +1,6 @@
 import { Cpu } from "@phosphor-icons/react";
 import { MobileCard, TableCard } from "../crud";
-import { Bar } from "../data";
+import { Bar, loadTone } from "../data";
 import { TabHead } from "./TabHead";
 import type { OltCard } from "../../lib/api";
 import { pct } from "./oltFormat";
@@ -38,12 +38,12 @@ function StatusCell({ c }: { c: OltCard }) {
 }
 
 /** Sel persen kartu dengan bar mini sewarna kartu metrik Monitoring
- *  (>=90 merah, >=75 kuning, selebihnya cobalt): beban kartu terbaca
- *  sekilas tanpa membuka tab Monitoring. Tanpa bacaan tampil strip,
- *  bukan bar kosong yang terbaca 0 persen. */
+ *  (ambang loadTone bersama): beban kartu terbaca sekilas tanpa
+ *  membuka tab Monitoring. Tanpa bacaan tampil strip, bukan bar
+ *  kosong yang terbaca 0 persen. */
 function PctCell({ value }: { value: number | null }) {
   if (value === null) return <span className="font-mono-num">—</span>;
-  const tone = value >= 90 ? "bg-down" : value >= 75 ? "bg-warn" : "bg-brand";
+  const tone = loadTone(value);
   return (
     <span className="flex flex-col items-end gap-1.5">
       <span className="font-mono-num">{pct(value)}</span>
@@ -72,13 +72,15 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
              label fungsinya di bawah dalam sel yang sama. Lebar kolom tetap
              supaya tabel tidak renggang (prototipe putaran 12). */
           columns={[
-            { label: "Slot", className: "w-[24%]" },
+            { label: "Slot", className: "w-[21%]" },
             { label: "Port", className: "w-[7%] text-right" },
             { label: "Versi HW", className: "hidden w-[10%] lg:table-cell" },
             { label: "Versi SW", className: "hidden w-[10%] lg:table-cell" },
             { label: "CPU", className: "w-[20%] text-right" },
             { label: "RAM", className: "w-[20%] text-right" },
-            { label: "Status", className: "w-[9%]" },
+            /* Status 12%: pill "Belum diketahui" tidak meluber keluar
+               sel (9% lama lebih sempit dari pill-nya di lebar lg). */
+            { label: "Status", className: "w-[12%]" },
           ]}
           card={(c) => (
             <MobileCard key={c.slot} className={isOffline(c) ? "opacity-60" : undefined}>
@@ -86,7 +88,9 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
                 <span className="font-mono-num font-medium">Slot {c.slot}</span>
                 <span className="text-xs text-muted"><StatusCell c={c} /></span>
               </div>
-              <p className="mt-1 truncate text-xs text-muted" title={`${c.real_type ?? c.cfg_type ?? "—"}${cardFunction(c) ? ` · ${cardFunction(c)}` : ""}`}>
+              {/* Tipe membungkus penuh: di sentuhan tidak ada tooltip
+                  untuk memulihkan teks yang terpotong elipsis. */}
+              <p className="mt-1 text-xs break-words text-muted" title={`${c.real_type ?? c.cfg_type ?? "—"}${cardFunction(c) ? ` · ${cardFunction(c)}` : ""}`}>
                 {c.real_type ?? c.cfg_type ?? "—"}{cardFunction(c) ? ` · ${cardFunction(c)}` : ""}
               </p>
               <p className="mt-1 font-mono-num text-xs text-muted">

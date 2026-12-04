@@ -39,8 +39,8 @@ const pushFailed = (v: Vlan) =>
 const pushPending = (v: Vlan) => v.push_state === "pending";
 
 function PushStatePill({ vlan }: { vlan: Vlan }) {
-  if (pushFailed(vlan)) return <TonePill tone="down">Push gagal</TonePill>;
-  if (pushPending(vlan)) return <TonePill tone="warn">Push berjalan</TonePill>;
+  if (pushFailed(vlan)) return <TonePill tone="down">Kirim gagal</TonePill>;
+  if (pushPending(vlan)) return <TonePill tone="warn">Kirim berjalan</TonePill>;
   return null;
 }
 
@@ -139,22 +139,26 @@ function VlanDrawer({ oltId, edit, onClose }: { oltId: number; edit: Vlan | null
       <Field label="Nama" required error={formState.errors.name?.message}>
         <input className={input} {...register("name")} />
       </Field>
-      <Field label="Tipe">
-        <select className={input} {...register("type")}>
-          {VLAN_TYPES.map((t) => <option key={t} value={t}>{typeLabel(t)}</option>)}
-        </select>
-      </Field>
-      <Field label="Aksi tag">
-        <select className={input} {...register("tag_action")}>
-          {TAG_ACTIONS.map((t) => <option key={t} value={t}>{tagLabel(t)}</option>)}
-        </select>
-      </Field>
-      <Field label="GEM port" error={formState.errors.gemport?.message}>
-        <input className={`${input} font-mono-num`} {...register("gemport")} inputMode="numeric" />
-      </Field>
-      <Field label="User VLAN" error={formState.errors.user_vlan?.message}>
-        <input className={`${input} font-mono-num`} {...register("user_vlan")} inputMode="numeric" />
-      </Field>
+      {/* Pasangan isian dua kolom seperti drawer settings lain:
+          drawer lebih pendek digulir, isian tetap lega. */}
+      <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
+        <Field label="Tipe">
+          <select className={input} {...register("type")}>
+            {VLAN_TYPES.map((t) => <option key={t} value={t}>{typeLabel(t)}</option>)}
+          </select>
+        </Field>
+        <Field label="Aksi tag">
+          <select className={input} {...register("tag_action")}>
+            {TAG_ACTIONS.map((t) => <option key={t} value={t}>{tagLabel(t)}</option>)}
+          </select>
+        </Field>
+        <Field label="GEM port" error={formState.errors.gemport?.message}>
+          <input className={`${input} font-mono-num`} {...register("gemport")} inputMode="numeric" />
+        </Field>
+        <Field label="User VLAN" error={formState.errors.user_vlan?.message}>
+          <input className={`${input} font-mono-num`} {...register("user_vlan")} inputMode="numeric" />
+        </Field>
+      </div>
       <Field label="Deskripsi" error={formState.errors.description?.message}>
         <input className={input} {...register("description")} />
       </Field>
@@ -274,7 +278,7 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
       )}
       {allPorts.length > 0 && (
         <p className="text-xs text-muted">
-          Menyimpan mengantre job push ke OLT. Untagged otomatis mengubah port ke mode hybrid.
+          Menyimpan mengantre job kirim ke OLT. Untagged otomatis mengubah port ke mode hybrid.
         </p>
       )}
       <JobTrace jobId={jobId} />
@@ -375,8 +379,8 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
     v.name.toLowerCase().includes(needle)
     || String(v.vlan_id).includes(needle)
     || typeLabel(v.type).toLowerCase().includes(needle)
-    || (pushFailed(v) && "push gagal".includes(needle))
-    || (pushPending(v) && "push berjalan".includes(needle)));
+    || (pushFailed(v) && "kirim gagal".includes(needle))
+    || (pushPending(v) && "kirim berjalan".includes(needle)));
   // Terpaginasi 20 per halaman seperti daftar master lain (Splitter,
   // Profil kecepatan): daftar VLAN satu OLT bisa puluhan baris.
   const rows = filtered ?? [];
@@ -430,7 +434,9 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
                 <span className="shrink-0 font-mono-num text-xs text-muted">VLAN {v.vlan_id}</span>
               )}
             </div>
-            <p className="mt-1 truncate text-xs text-muted"
+            {/* Meta membungkus penuh: di sentuhan tidak ada tooltip
+                untuk memulihkan teks yang terpotong elipsis. */}
+            <p className="mt-1 text-xs break-words text-muted"
                title={[typeLabel(v.type), tagLabel(v.tag_action), v.olt_id === null ? "Global" : "OLT",
                  uplinkEntries(v).length > 0 ? portCountLabel(v) : null].filter(Boolean).join(" · ")}>
               {[typeLabel(v.type), tagLabel(v.tag_action), v.olt_id === null ? "Global" : "OLT",
@@ -445,7 +451,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
             <div className={cardActions}>
               {pushFailed(v) && (
                 <Button size="sm" variant="fiber" className="w-full" disabled={pushBusyFor(v)} onClick={() => pushAgain.mutate(v)}>
-                  {pushBusyFor(v) ? "Mengantre push…" : "Push ulang"}
+                  {pushBusyFor(v) ? "Mengantre kirim…" : "Kirim ulang"}
                 </Button>
               )}
               <Button size="sm" variant="secondary" className="w-full" disabled={v.olt_id === null || pushFailed(v) || pushPending(v)} onClick={() => setPorts(v)}>Port</Button>
@@ -498,11 +504,11 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
               <div className={pushFailed(v) ? "flex flex-wrap items-center justify-end gap-1" : rowActions}>
                 {pushFailed(v) && (
                   <Button size="sm" variant="fiber" disabled={pushBusyFor(v)} onClick={() => pushAgain.mutate(v)}>
-                    {pushBusyFor(v) ? "Mengantre push…" : "Push ulang"}
+                    {pushBusyFor(v) ? "Mengantre kirim…" : "Kirim ulang"}
                   </Button>
                 )}
                 <Button size="sm" variant="quiet" disabled={v.olt_id === null || pushFailed(v) || pushPending(v)}
-                        title={v.olt_id === null ? "VLAN global tidak punya port uplink" : pushFailed(v) ? "Push VLAN ini gagal, push ulang dulu" : pushPending(v) ? "Push VLAN ini masih berjalan" : undefined}
+                        title={v.olt_id === null ? "VLAN global tidak punya port uplink" : pushFailed(v) ? "Kirim VLAN ini gagal, kirim ulang dulu" : pushPending(v) ? "Kirim VLAN ini masih berjalan" : undefined}
                         onClick={() => setPorts(v)}>Port</Button>
                 <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Ubah</Button>
                 <Button size="sm" variant="dangerQuiet" onClick={() => setRemove(v)}>Hapus</Button>
@@ -524,15 +530,15 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
       )}
       {pushTarget && (
         <ModalShell
-          title={`Job push ulang VLAN ${pushTarget.vlan_id}`}
+          title={`Job kirim ulang VLAN ${pushTarget.vlan_id}`}
           onClose={() => setPushTarget(null)}
           closeLabel="Tutup"
           error={pushAgain.error?.message ?? null}
         >
           <p className="text-sm text-muted">
             {pushAgain.isPending
-              ? "Mengantre job push ulang ke OLT…"
-              : "Push ulang berjalan sebagai job ke OLT. Baris VLAN tetap tampil gagal sampai job sukses di perangkat."}
+              ? "Mengantre job kirim ulang ke OLT…"
+              : "Kirim ulang berjalan sebagai job ke OLT. Baris VLAN tetap tampil gagal sampai job sukses di perangkat."}
           </p>
           <JobTrace jobId={pushJobId} />
         </ModalShell>

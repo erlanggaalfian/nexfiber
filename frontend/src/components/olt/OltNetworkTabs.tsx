@@ -6,11 +6,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
-  api, type AdvancedSettings, type IpPool, type OltSettings, type RemoteAcl, type VoipProfile,
+  api, errText, type AdvancedSettings, type IpPool, type OltSettings, type RemoteAcl, type VoipProfile,
 } from "../../lib/api";
 import { Globe, PhoneCall, ShieldCheck } from "@phosphor-icons/react";
-import { CheckField, Confirm, Drawer, Field, FieldGroup, MobileCard, input } from "../crud";
-import { ErrorState, Skeleton, nf } from "../data";
+import { CheckField, Confirm, Drawer, Field, FieldGroup, MobileCard, cardActions, input, rowActions } from "../crud";
+import { ErrorState, Skeleton, fmtDec, nf } from "../data";
 import { EmptyState } from "../ui/EmptyState";
 import { Button } from "../ui/button";
 import { TonePill } from "../ui/StatusBadge";
@@ -19,8 +19,6 @@ import { TabHead } from "./TabHead";
 import { PasswordInput } from "../onu/modals/ModalShell";
 import { useToast } from "../ui/Toast";
 import { useAuth } from "../../lib/auth";
-
-const errText = (e: unknown) => (e instanceof Error ? e.message : "Gagal menyimpan");
 
 /** Validasi klien drawer jaringan: bentuk IPv4 dan CIDR dicek di sini
  *  supaya galat tampil di bawah isian dengan kalimat Indonesia, bukan
@@ -132,17 +130,17 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
                 <tbody>
                   {q.data.map((p) => (
                     <tr key={p.id}>
-                      <td className="font-semibold">{p.name}</td>
+                      <td className="font-semibold break-words">{p.name}</td>
                       <td className="font-mono-num">{p.cidr}</td>
                       <td>{p.kind === "wan" ? "WAN" : "Manajemen"}</td>
                       <td className="text-right font-mono-num">{nf.format(p.used_addresses)} / {nf.format(p.total_addresses)}</td>
                       <td className="text-right font-mono-num">{nf.format(p.free_addresses)}</td>
                       <td className="font-mono-num">{p.next_free_ip ?? "—"}</td>
                       <td><span className="block max-w-40 truncate" title={p.note ?? undefined}>{p.note ?? "—"}</span></td>
-                      <td className="text-right"><span className="inline-flex gap-2">
+                      <td className="text-right"><div className={rowActions}>
                         <Button size="sm" variant="quiet" onClick={() => open(p)}>Ubah</Button>
                         <Button size="sm" variant="dangerQuiet" onClick={() => setDel(p)}>Hapus</Button>
-                      </span></td>
+                      </div></td>
                     </tr>
                   ))}
                 </tbody>
@@ -151,14 +149,14 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
             <div className="flex flex-col gap-4 lg:hidden">
               {q.data.map((p) => (
                 <MobileCard key={p.id}>
-                  <p className="font-semibold">{p.name}</p>
+                  <p className="font-semibold break-words">{p.name}</p>
                   <p className="font-mono-num text-sm text-muted">{p.cidr} · {p.kind === "wan" ? "WAN" : "Manajemen"}</p>
                   <p className="mt-2 text-sm">Terpakai {nf.format(p.used_addresses)} dari {nf.format(p.total_addresses)} · bebas {nf.format(p.free_addresses)}</p>
                   <p className="mt-1 text-sm text-muted">IP bebas berikutnya <span className="font-mono-num">{p.next_free_ip ?? "—"}</span></p>
                   {p.note && <p className="mt-1 text-sm text-muted">{p.note}</p>}
-                  <div className="mt-3 flex gap-2">
-                    <Button size="sm" variant="secondary" onClick={() => open(p)}>Ubah</Button>
-                    <Button size="sm" variant="danger" onClick={() => setDel(p)}>Hapus</Button>
+                  <div className={cardActions}>
+                    <Button size="sm" variant="secondary" className="w-full" onClick={() => open(p)}>Ubah</Button>
+                    <Button size="sm" variant="danger" className="w-full" onClick={() => setDel(p)}>Hapus</Button>
                   </div>
                 </MobileCard>
               ))}
@@ -236,14 +234,14 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
                 <tbody>
                   {q.data.map((a) => (
                     <tr key={a.id}>
-                      <td className="font-semibold">{a.name}</td>
+                      <td className="font-semibold break-words">{a.name}</td>
                       <td className="font-mono-num">{a.cidr}</td>
                       <td>{a.purpose === "wan" ? "Akses remote WAN" : "Manajemen"}</td>
                       <td><span className="block max-w-40 truncate" title={a.note ?? undefined}>{a.note ?? "—"}</span></td>
-                      <td className="text-right"><span className="inline-flex gap-2">
+                      <td className="text-right"><div className={rowActions}>
                         <Button size="sm" variant="quiet" onClick={() => open(a)}>Ubah</Button>
                         <Button size="sm" variant="dangerQuiet" onClick={() => setDel(a)}>Hapus</Button>
-                      </span></td>
+                      </div></td>
                     </tr>
                   ))}
                 </tbody>
@@ -252,13 +250,13 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
             <div className="flex flex-col gap-4 lg:hidden">
               {q.data.map((a) => (
                 <MobileCard key={a.id}>
-                  <p className="font-semibold">{a.name}</p>
+                  <p className="font-semibold break-words">{a.name}</p>
                   <p className="font-mono-num text-sm text-muted">{a.cidr}</p>
                   <p className="mt-2 text-sm">{a.purpose === "wan" ? "Akses remote WAN" : "Manajemen"}</p>
                   {a.note && <p className="mt-1 text-sm text-muted">{a.note}</p>}
-                  <div className="mt-3 flex gap-2">
-                    <Button size="sm" variant="secondary" onClick={() => open(a)}>Ubah</Button>
-                    <Button size="sm" variant="danger" onClick={() => setDel(a)}>Hapus</Button>
+                  <div className={cardActions}>
+                    <Button size="sm" variant="secondary" className="w-full" onClick={() => open(a)}>Ubah</Button>
+                    <Button size="sm" variant="danger" className="w-full" onClick={() => setDel(a)}>Hapus</Button>
                   </div>
                 </MobileCard>
               ))}
@@ -343,15 +341,15 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
                 <tbody>
                   {q.data.map((v) => (
                     <tr key={v.id}>
-                      <td className="font-semibold">{v.name}{v.is_default && (
+                      <td className="font-semibold break-words">{v.name}{v.is_default && (
                         <TonePill tone="brand" dot={false} className="ml-2 align-middle">Bawaan</TonePill>
                       )}</td>
-                      <td className="font-mono-num">{v.sip_server}:{v.sip_port}</td>
+                      <td className="font-mono-num break-all">{v.sip_server}:{v.sip_port}</td>
                       <td>{v.codecs.join(", ")}</td>
-                      <td className="text-right"><span className="inline-flex gap-2">
+                      <td className="text-right"><div className={rowActions}>
                         <Button size="sm" variant="quiet" onClick={() => open(v)}>Ubah</Button>
                         <Button size="sm" variant="dangerQuiet" onClick={() => setDel(v)}>Hapus</Button>
-                      </span></td>
+                      </div></td>
                     </tr>
                   ))}
                 </tbody>
@@ -360,14 +358,14 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
             <div className="flex flex-col gap-4 lg:hidden">
               {q.data.map((v) => (
                 <MobileCard key={v.id}>
-                  <p className="font-semibold">{v.name}{v.is_default && (
+                  <p className="font-semibold break-words">{v.name}{v.is_default && (
                     <TonePill tone="brand" dot={false} className="ml-2 align-middle">Bawaan</TonePill>
                   )}</p>
-                  <p className="font-mono-num text-sm text-muted">{v.sip_server}:{v.sip_port}</p>
+                  <p className="font-mono-num text-sm break-all text-muted">{v.sip_server}:{v.sip_port}</p>
                   <p className="mt-2 text-sm">Codec {v.codecs.join(", ")}</p>
-                  <div className="mt-3 flex gap-2">
-                    <Button size="sm" variant="secondary" onClick={() => open(v)}>Ubah</Button>
-                    <Button size="sm" variant="danger" onClick={() => setDel(v)}>Hapus</Button>
+                  <div className={cardActions}>
+                    <Button size="sm" variant="secondary" className="w-full" onClick={() => open(v)}>Ubah</Button>
+                    <Button size="sm" variant="danger" className="w-full" onClick={() => setDel(v)}>Hapus</Button>
                   </div>
                 </MobileCard>
               ))}
@@ -442,10 +440,10 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
   // Padanan manusia untuk interval detik besar (900 terbaca sebagai
   // 15 menit tanpa hitung mental); di bawah semenit tidak perlu.
   const humanSecs = (n: number) => n >= 3600
-    ? `Setara ${(n / 3600).toFixed(n % 3600 ? 1 : 0).replace(".", ",")} jam`
-    : n >= 60 ? `Setara ${(n / 60).toFixed(n % 60 ? 1 : 0).replace(".", ",")} menit` : "";
+    ? `Setara ${fmtDec(n / 3600, n % 3600 ? 1 : 0)} jam`
+    : n >= 60 ? `Setara ${fmtDec(n / 60, n % 60 ? 1 : 0)} menit` : "";
   const humanMins = (n: number) => n >= 60
-    ? `Setara ${(n / 60).toFixed(n % 60 ? 1 : 0).replace(".", ",")} jam` : "";
+    ? `Setara ${fmtDec(n / 60, n % 60 ? 1 : 0)} jam` : "";
   // Batas atas sama dengan skema backend AdvancedSettingsUpdate: tanpa
   // cek ini nilai di atas batas lolos di UI lalu ditolak 422 generik.
   // Interval simpan otomatis hanya wajib valid saat sakelarnya aktif;

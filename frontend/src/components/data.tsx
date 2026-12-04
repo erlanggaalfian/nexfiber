@@ -589,6 +589,14 @@ export const fmtPct = (v: number | string | null | undefined) => {
   return Number.isFinite(n) ? `${n.toFixed(0)}%` : "—";
 };
 
+/** Ambang beban CPU/RAM satu sumber untuk bar metrik Monitoring, sel
+ *  persen kartu OLT, dan strip kesehatan: >= 90 kritis, >= 75 tinggi.
+ *  Sebelumnya tiga salinan angka yang sama di tiga berkas tab OLT. */
+export const LOAD_WARN_PCT = 75;
+export const LOAD_DOWN_PCT = 90;
+export const loadTone = (pct: number) =>
+  pct >= LOAD_DOWN_PCT ? "bg-down" : pct >= LOAD_WARN_PCT ? "bg-warn" : "bg-brand";
+
 /** Uptime detik satu sumber untuk OLT dan perangkat TR-069. Nilai tak
  *  terbaca (kosong/bukan angka) tampil strip; 0 detik adalah bacaan
  *  sah sesaat sesudah boot dan tampil "0 menit". Menit ikut tampil

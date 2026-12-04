@@ -1,4 +1,5 @@
 import { PlugsConnected } from "@phosphor-icons/react";
+import type { ReactNode } from "react";
 import { MobileCard, TableCard, cardActions } from "../crud";
 import { Button } from "../ui/button";
 import { TonePill } from "../ui/StatusBadge";
@@ -75,35 +76,47 @@ export function OltUplinkTable({ query, onEdit }: {
            ke kolom Link pada lebar lg. */
         { label: "Aksi", className: "w-[10%] text-right" },
       ]}
-      card={(p) => (
-        <MobileCard key={p.name}>
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-mono-num font-medium">{p.name}</span>
-            <LinkChip link={p.link} />
-          </div>
-          {/* Port tidak aktif tetap menampilkan data konfigurasinya
-              (deskripsi, PVID, mode) seperti tabel desktop; hanya
-              kecepatan dan dupleks yang memang tidak terbaca. */}
-          <div className="mt-1 grid grid-cols-2 gap-2 text-xs">
-            <p><span className="text-muted">Media</span><br />{mediaLabel(p.media)}</p>
-            <p><span className="text-muted">PVID</span><br /><span className="font-mono-num">{p.pvid ?? "—"}</span></p>
-            <p><span className="text-muted">Kecepatan</span><br /><span className="font-mono-num">{speedLabel(p.speed)}</span></p>
-            <p><span className="text-muted">Dupleks</span><br />{duplexLabel(p.duplex)}</p>
-            <p><span className="text-muted">Admin</span><br />{adminLabel(p.admin_status)}</p>
-            <p><span className="text-muted">Negosiasi otomatis</span><br />{negoLabel(p.auto_nego)}</p>
-            {/* Deskripsi dan Mode kosong dilewati: baris strip berulang di
-                semua kartu hanya menambah keramaian (pola kartu splitter). */}
-            {p.description && <p><span className="text-muted">Deskripsi</span><br />{p.description}</p>}
-            {p.mode && <p><span className="text-muted">Mode</span><br />{modeLabel(p.mode)}{p.tagged_vlans ? ` · VLAN bertag ${p.tagged_vlans}` : ""}</p>}
-          </div>
-          {p.link === "down" && (
-            <p className="mt-2 text-xs text-muted">Belum ada tautan pada port ini.</p>
-          )}
-          <div className={cardActions}>
-            <Button size="sm" variant="secondary" className="col-span-2 w-full" onClick={() => onEdit(p)}>Ubah</Button>
-          </div>
-        </MobileCard>
-      )}
+      card={(p) => {
+        /* Baris bernilai kosong dilewati seluruhnya (bukan hanya
+           Deskripsi dan Mode): enam baris strip berulang di semua
+           kartu hanya menambah keramaian (pola kartu splitter).
+           Port tidak aktif tetap menampilkan data konfigurasinya
+           yang terbaca seperti tabel desktop. Bila tidak ada satu
+           pun yang terbaca, satu kalimat jujur menggantikannya. */
+        const rows: [string, ReactNode][] = [
+          ...(p.media !== null ? [["Media", mediaLabel(p.media)] as [string, ReactNode]] : []),
+          ...(p.pvid !== null ? [["PVID", <span className="font-mono-num">{p.pvid}</span>] as [string, ReactNode]] : []),
+          ...(p.speed !== null ? [["Kecepatan", <span className="font-mono-num">{speedLabel(p.speed)}</span>] as [string, ReactNode]] : []),
+          ...(p.duplex !== null ? [["Dupleks", duplexLabel(p.duplex)] as [string, ReactNode]] : []),
+          ...(p.admin_status !== null ? [["Admin", adminLabel(p.admin_status)] as [string, ReactNode]] : []),
+          ...(p.auto_nego !== null ? [["Negosiasi otomatis", negoLabel(p.auto_nego)] as [string, ReactNode]] : []),
+          ...(p.description ? [["Deskripsi", p.description] as [string, ReactNode]] : []),
+          ...(p.mode ? [["Mode", `${modeLabel(p.mode)}${p.tagged_vlans ? ` · VLAN bertag ${p.tagged_vlans}` : ""}`] as [string, ReactNode]] : []),
+        ];
+        return (
+          <MobileCard key={p.name}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono-num font-medium">{p.name}</span>
+              <LinkChip link={p.link} />
+            </div>
+            {rows.length > 0 ? (
+              <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
+                {rows.map(([label, value]) => (
+                  <p key={label}><span className="text-muted">{label}</span><br />{value}</p>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-muted">Data port belum terbaca dari OLT.</p>
+            )}
+            {p.link === "down" && (
+              <p className="mt-2 text-xs text-muted">Belum ada tautan pada port ini.</p>
+            )}
+            <div className={cardActions}>
+              <Button size="sm" variant="secondary" className="col-span-2 w-full" onClick={() => onEdit(p)}>Ubah</Button>
+            </div>
+          </MobileCard>
+        );
+      }}
       empty="Tidak ada port uplink terbaca di OLT ini."
       emptyIcon={<PlugsConnected size={22} aria-hidden />}
       loadingText="Membaca port uplink dari OLT…"

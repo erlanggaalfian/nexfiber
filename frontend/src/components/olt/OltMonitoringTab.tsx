@@ -2,7 +2,7 @@ import { ArrowClockwise } from "@phosphor-icons/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { JobTrace } from "../crud";
-import { Bar, Panel, fmt1, fmtAgo, nf, statusDot } from "../data";
+import { Bar, Panel, fmt1, fmtAgo, loadTone, nf, statusDot } from "../data";
 import { StatusBadge } from "../ui/StatusBadge";
 import { Button } from "../ui/button";
 import { api, type OltDetail as Detail } from "../../lib/api";
@@ -19,7 +19,7 @@ import { fmtUptime, pct } from "./oltFormat";
  *  tinggi isi sejajar kartu berbar di baris yang sama. */
 function Metric({ label, value, fill, note, mono = true }: { label: string; value: string; fill?: number | null; note?: string; mono?: boolean }) {
   const width = fill === null || fill === undefined ? 0 : Math.min(Math.max(fill, 0), 100);
-  const tone = width >= 90 ? "bg-down" : width >= 75 ? "bg-warn" : "bg-brand";
+  const tone = loadTone(width);
   return (
     <div className="flex flex-col rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
       <p className="text-xxs font-semibold uppercase tracking-wider text-muted">{label}</p>

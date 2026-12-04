@@ -57,12 +57,14 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
         card={(zn: Zone) => (
           <MobileCard key={zn.id}>
             <p className="font-medium leading-snug break-words">{zn.name}</p>
-            <p className="mt-1 truncate font-mono-num text-xs text-muted"
+            {/* Meta membungkus penuh: di sentuhan tidak ada tooltip
+                untuk memulihkan teks yang terpotong elipsis. */}
+            <p className="mt-1 font-mono-num text-xs break-words text-muted"
                title={[zn.external_id, `Splitter ${zn.splitter_count}`, `ONU ${zn.onu_count}`].filter(Boolean).join(" · ")}>
               {[zn.external_id, `Splitter ${zn.splitter_count}`, `ONU ${zn.onu_count}`].filter(Boolean).join(" · ")}
             </p>
             {zn.latitude != null && zn.longitude != null && (
-              <p className="mt-0.5 truncate font-mono-num text-xs text-muted">
+              <p className="mt-0.5 font-mono-num text-xs break-words text-muted">
                 {coordText(zn.latitude, zn.longitude)}
               </p>
             )}

@@ -1,4 +1,4 @@
-import { fmtAgo, fmtPct, nf, ponLabel } from "../data";
+import { LOAD_DOWN_PCT, LOAD_WARN_PCT, fmtAgo, fmtPct, nf, ponLabel } from "../data";
 import type { OltDetail as Detail } from "../../lib/api";
 
 /** Health Strip Detail OLT (AUDIT §5 Tahap 3, UX-04): ringkasan anomali di atas
@@ -7,10 +7,8 @@ import type { OltDetail as Detail } from "../../lib/api";
  *  yang sudah di-fetch halaman ini — tanpa endpoint baru, tanpa field API baru.
  *
  *  Ambang yang dipakai (semuanya sudah ada di kode, bukan karangan):
- *  - CPU/RAM: >= 90% down, >= 75% warn — ambang yang sama dengan bar metrik
- *    `Metric` di OltMonitoringTab. Duplikasi angka disengaja: mengekstraknya
- *    berarti menyentuh file Tahap 2 di luar cakupan tahap ini; bila ambang
- *    berubah, ubah di kedua tempat.
+ *  - CPU/RAM: LOAD_DOWN_PCT/LOAD_WARN_PCT dari components/data, ambang
+ *    yang sama dengan bar metrik Monitoring dan sel persen kartu OLT.
  *  - Port PON down: hanya `oper_state === "down"`. Nilai null berarti
  *    SNMP belum terbaca (bukan port mati): dihitung terpisah sebagai
  *    peringatan "status port belum terbaca", tidak pernah diklaim down.
@@ -63,8 +61,8 @@ const ONU_DOWN_LABELS: Record<string, string> = {
 
 function loadItem(label: string, v: number | null): Item | null {
   if (v === null) return null;
-  if (v >= 90) return { severity: "down", title: `${label} ${fmtPct(v)}`, detail: "kritis (≥ 90%)" };
-  if (v >= 75) return { severity: "warn", title: `${label} ${fmtPct(v)}`, detail: "tinggi (≥ 75%)" };
+  if (v >= LOAD_DOWN_PCT) return { severity: "down", title: `${label} ${fmtPct(v)}`, detail: `kritis (≥ ${LOAD_DOWN_PCT}%)` };
+  if (v >= LOAD_WARN_PCT) return { severity: "warn", title: `${label} ${fmtPct(v)}`, detail: `tinggi (≥ ${LOAD_WARN_PCT}%)` };
   return null;
 }
 
@@ -168,10 +166,13 @@ export function OltHealthStrip({ d }: { d: Detail }) {
       role="status"
     >
       {items.map((it) => (
-        <span key={it.title} className="inline-flex min-w-0 items-center gap-1.5" title={it.full ?? it.detail}>
+        /* Rincian membungkus, tidak terpotong elipsis: strip ini
+           tampil di mobile juga, dan sentuhan tidak punya tooltip
+           untuk memulihkan rincian yang terpotong. */
+        <span key={it.title} className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5" title={it.full ?? it.detail}>
           <span className={`size-2 shrink-0 rounded-full ${DOT[it.severity]}`} aria-hidden />
           <span className="text-sm font-semibold whitespace-nowrap text-ink">{it.title}</span>
-          {it.detail && <span className="min-w-0 truncate text-sm text-muted">{it.detail}</span>}
+          {it.detail && <span className="min-w-0 text-sm break-words text-muted">{it.detail}</span>}
         </span>
       ))}
     </div>

@@ -172,7 +172,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       </Field>
       {/* Enam isian berpasangan dua kolom: Port CLI tidak lagi sendirian
           separuh lebar dengan sel kosong di sebelahnya. */}
-      <div className="grid grid-cols-1 gap-x-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
         <Field label="Tipe OLT" required error={formState.errors.model?.message}>
           <input className={input} autoComplete="off" {...register("model")} />
         </Field>

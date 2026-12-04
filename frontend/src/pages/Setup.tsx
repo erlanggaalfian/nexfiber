@@ -23,8 +23,8 @@ export function Setup() {
       return setError("Nama pengguna harus 3 sampai 64 karakter: huruf, angka, titik, garis bawah, atau strip.");
     }
     if (!String(f.get("full_name") ?? "").trim()) return setError("Nama wajib diisi.");
-    if (password.length < 12) return setError("Kata sandi minimal 12 karakter");
-    if (password !== confirm) return setError("Kata sandi tidak sama");
+    if (password.length < 12) return setError("Kata sandi minimal 12 karakter.");
+    if (password !== confirm) return setError("Kata sandi tidak sama.");
     setBusy(true);
     setError("");
     try {
@@ -41,7 +41,7 @@ export function Setup() {
       qc.setQueryData(["setup"], { needed: false });
       navigate("/", { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Setup gagal");
+      setError(err instanceof Error ? err.message : "Penyiapan gagal.");
       setBusy(false);
     }
   }
@@ -49,13 +49,13 @@ export function Setup() {
   // Saat query pending tampilkan kerangka kartu auth bersama yang sama
   // bentuknya dengan form (4 field berpetunjuk + tombol).
   if (setup.isPending) return (
-    <AuthSkeleton title="Setup awal" subtitle="Buat akun Superadmin pertama untuk memulai." fields={4} hints />
+    <AuthSkeleton title="Penyiapan awal" subtitle="Buat akun Superadmin pertama untuk memulai." fields={4} hints />
   );
   if (!setup.data?.needed) return <Navigate to="/login" replace />;
   const mismatch = confirm.length > 0 && password !== confirm;
   return (
     <AuthCard onSubmit={submit}>
-      <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">Setup awal</h1>
+      <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">Penyiapan awal</h1>
       <p className="mb-5 text-sm text-muted">Buat akun Superadmin pertama untuk memulai.</p>
       <Field label="Nama pengguna" name="username" autoFocus={shouldAutoFocus()} autoComplete="username" spellCheck={false}
              pattern="[A-Za-z0-9_.\-]{3,64}" placeholder="superadmin"

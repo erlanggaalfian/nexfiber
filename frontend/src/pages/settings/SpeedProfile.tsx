@@ -11,7 +11,7 @@ import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
 import { cliTokenName } from "../../lib/formSchemas";
-import { Confirm, Drawer, Field, FilterStateNote, JobTrace, MobileCard, TableCard, cardActions, filterInput, input, rowActions } from "../../components/crud";
+import { CheckField, Confirm, Drawer, Field, FilterStateNote, JobTrace, MobileCard, TableCard, cardActions, filterInput, input, rowActions } from "../../components/crud";
 import { PageTitle, nf, profileMbps, profileSpeedParts } from "../../components/data";
 
 /** Nilai kecepatan profil: angka mono dengan satuan redup lebih kecil,
@@ -48,7 +48,7 @@ const schema = z.object({
   olt_id: z.string(),
   vlan_db_id: z.string(),
   description: z.string().max(255, "Maksimal 255 karakter"),
-  is_active: z.string().default("true"),
+  is_active: z.boolean().default(true),
 });
 type Form = z.input<typeof schema>;
 
@@ -65,7 +65,7 @@ const toPayload = (f: Form, direction: "download" | "upload", edit: boolean) => 
     olt_id: nullable(v.olt_id) && Number(v.olt_id),
     vlan_db_id: nullable(v.vlan_db_id) && Number(v.vlan_db_id),
     description: nullable(v.description),
-    ...(edit ? { is_active: v.is_active === "true" } : {}),
+    ...(edit ? { is_active: v.is_active } : {}),
   };
 };
 
@@ -83,7 +83,7 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
       olt_id: edit?.olt_id ? String(edit.olt_id) : ALL,
       vlan_db_id: edit?.vlan_db_id ? String(edit.vlan_db_id) : ALL,
       description: edit?.description ?? "",
-      is_active: edit ? String(edit.is_active) : "true",
+      is_active: edit ? edit.is_active : true,
     },
   });
   // VLAN difilter OLT yang dipilih DI DRAWER ini, bukan filter halaman — kalau
@@ -150,12 +150,11 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
         <input className={input} autoComplete="off" {...register("description")} />
       </Field>
       {edit && (
-        <Field label="Status">
-          <select className={input} {...register("is_active")}>
-            <option value="true">Aktif</option>
-            <option value="false">Nonaktif</option>
-          </select>
-        </Field>
+        /* Aktif sebagai kotak centang, sama seperti drawer ONU Types
+           dan OLT Management; select dua pilihan terasa beda keluarga. */
+        <CheckField label="Aktif">
+          <input type="checkbox" className="size-4 shrink-0 accent-brand" {...register("is_active")} />
+        </CheckField>
       )}
     </Drawer>
   );

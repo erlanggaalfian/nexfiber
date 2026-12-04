@@ -100,7 +100,11 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
         <PageTitle title="Ubah kata sandi" meta="Kata sandi akun masuk Nexfiber" />
         <form noValidate onSubmit={submit} className="entrance w-full rounded-card border border-subtle bg-surface p-7 shadow-card sm:p-8">
           {fields}
-          <div className="mt-2 flex justify-end">
+          {/* Sesudah simpan sesi lama tercabut dan pengguna masuk lagi
+              dengan kata sandi baru; nyatakan di muka supaya tidak
+              terbaca sebagai keluar mendadak tanpa sebab. */}
+          <p className="mt-1 text-sm text-muted">Sesudah disimpan, Anda akan keluar dan masuk lagi dengan kata sandi baru.</p>
+          <div className="mt-4 flex justify-end">
             <Button type="submit" variant="fiber" className="max-md:w-full" disabled={busy || !canSave} busy={busy}>
               {busy ? "Menyimpan…" : "Simpan kata sandi"}
             </Button>

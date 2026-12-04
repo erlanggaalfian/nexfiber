@@ -70,6 +70,14 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
                  placeholder="Cari preset…" aria-label="Cari preset" className={`${filterInput} w-full pl-9`} />
         </span>
       </FilterBar>
+      {/* Sufiks laju profil hilang bila daftar profil gagal dimuat:
+          nyatakan, jangan biarkan nama profil tampil seolah lengkap. */}
+      {profiles.isError && (
+        <p className="mb-3 flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
+          Daftar profil kecepatan gagal dimuat, laju di samping nama profil belum tampil.
+          <Button size="sm" variant="quiet" onClick={() => profiles.refetch()}>Coba lagi</Button>
+        </p>
+      )}
       <TableCard
         query={{ ...query, data: pageRows }}
         loadingText="Memuat preset…"
@@ -88,7 +96,9 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
         card={(p) => (
           <MobileCard key={p.id}>
             <p className="font-medium leading-snug break-words">{p.name}</p>
-            <p className="mt-1 truncate text-xs text-muted"
+            {/* Meta membungkus penuh: di sentuhan tidak ada tooltip
+                untuk memulihkan teks yang terpotong elipsis. */}
+            <p className="mt-1 text-xs break-words text-muted"
                title={`${typeName(p)}${p.vlan != null ? ` · VLAN ${p.vlan}` : ""}${p.onu_count > 0 ? ` · ONU ${p.onu_count}` : ""}`}>
               {typeName(p)}
               {p.vlan != null ? ` · VLAN ${p.vlan}` : ""}

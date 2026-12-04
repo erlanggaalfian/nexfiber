@@ -189,7 +189,7 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
       </Field>
       {/* Tahap 3D: satu kolom di bawah sm supaya field tidak sempit di bottom
         sheet mobile; desktop (viewport >= 640px) tetap 2 kolom. */}
-      <div className="grid grid-cols-1 gap-x-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
         {/* Mode ONU radio seperti Authorize dan modal Mode ONU, bukan
             select: dua pilihan yang sama di semua permukaan. */}
         <Field label="Mode ONU">

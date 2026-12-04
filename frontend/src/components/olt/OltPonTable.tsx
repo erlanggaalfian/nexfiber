@@ -1,15 +1,13 @@
 import { Broadcast } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, type PonPort, type Zone } from "../../lib/api";
+import { api, errText, type PonPort, type Zone } from "../../lib/api";
 import { Confirm, Drawer, Field, FilterStateNote, MobileCard, TableCard, UsageBar, cardActions, input, rowActions } from "../crud";
 import { StatusBadge, fmt1, fmtAgo, fmtDateTime, fmtTemp, ponLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { TabHead } from "./TabHead";
 import { Button } from "../ui/button";
 import { useToast } from "../ui/Toast";
-
-const errText = (e: unknown) => (e instanceof Error ? e.message : "Gagal");
 
 /** Tabel port PON Detail OLT. Kolom mengikuti prototipe: status, jumlah ONU
  *  online, beban kapasitas, rata-rata sinyal, Tx, suhu, maks ONU. Aksi

@@ -40,8 +40,8 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
         </button>
       </div>
       {open && (
-        <div className="mt-2.5 animate-[entrance-rise_150ms_ease-out] border-t border-subtle pt-2.5 motion-reduce:animate-none">
-          <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
+        <div className="mt-3 animate-[entrance-rise_150ms_ease-out] border-t border-subtle pt-3 motion-reduce:animate-none">
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
             <div>
               <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Nomor seri</dt>
               <dd className="mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink" title={o.serial_number}>{o.serial_number}</dd>
