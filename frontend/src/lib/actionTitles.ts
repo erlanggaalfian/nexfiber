@@ -40,6 +40,23 @@ export const ACTION_TITLES: Record<string, string> = {
   "onu.apply_speed_profile": "Terapkan profil kecepatan",
   "onu.replace.delete": "Hapus ONU lama saat ganti nomor seri",
   "onu.delete_reason": "Catat alasan hapus ONU",
+  "onu.move.config_cleared": "Bersihkan konfigurasi lama sesudah pindah PON",
+  "onu.replace.config_cleared": "Bersihkan konfigurasi lama sesudah ganti nomor seri",
+  "onu.replace.conflict": "Bentrok saat ganti nomor seri",
+  "onu.signal_below_reject_threshold": "Sinyal di bawah ambang penolakan",
+  "onu.tr069_push": "Dorong profil TR-069 ke ONU",
+  "onu.tr069_remove": "Cabut TR-069 dari ONU",
+  "onu.tr069_reboot": "Restart ONU via TR-069",
+  "onu.tr069_factory_reset": "Reset pabrik ONU via TR-069",
+  "onu.tr069_refresh": "Segarkan data TR-069 ONU",
+  "onu.tr069_delete_device": "Hapus device TR-069 ONU",
+  "onu.tr069_set_params": "Ubah parameter TR-069 ONU",
+  "tr069.profile_create": "Tambah profil TR-069",
+  "tr069.profile_update": "Perbarui profil TR-069",
+  "tr069.profile_delete": "Hapus profil TR-069",
+  "vpn.tunnel_create": "Tambah tunnel VPN",
+  "vpn.tunnel_update": "Perbarui tunnel VPN",
+  "vpn.tunnel_delete": "Hapus tunnel VPN",
   "olt.create": "Tambah OLT",
   "olt.update": "Perbarui OLT",
   "olt.delete": "Hapus OLT",
@@ -71,6 +88,7 @@ export const ACTION_TITLES: Record<string, string> = {
   "vlan.update": "Perbarui VLAN",
   "vlan.delete": "Hapus VLAN",
   "vlan.delete_requested": "Minta hapus VLAN",
+  "vlan.push_requested": "Minta dorong VLAN ke OLT",
   "vlan.push_create": "Dorong VLAN baru ke OLT",
   "vlan.push_delete": "Hapus VLAN di OLT",
   "vlan.set_ports": "Atur port VLAN",
@@ -111,5 +129,16 @@ export const ACTION_TITLES: Record<string, string> = {
  *  atau pill kecil di sampingnya. */
 export function actionTitle(action: string, success?: boolean): string {
   if (action === "user.login" && success === false) return "Login gagal";
-  return ACTION_TITLES[action] ?? ACTION_TITLES[`onu.action.${action}`] ?? action;
+  const exact = ACTION_TITLES[action] ?? ACTION_TITLES[`onu.action.${action}`];
+  if (exact) return exact;
+  /* Baris niat (`.intent`) dicatat sebelum CLI jalan: judulnya bentuk
+     permintaan dari aksi dasarnya, mengikuti pola label `*_requested`
+     ("Minta dorong profil kecepatan"), supaya tidak tampil mentah dan
+     tidak sama persis dengan baris penyelesaiannya. Aksi dasar tak
+     dikenal tetap mentah, bukan dikarang. */
+  if (action.endsWith(".intent")) {
+    const base = ACTION_TITLES[action.slice(0, -".intent".length)];
+    if (base) return `Minta ${base.charAt(0).toLowerCase()}${base.slice(1)}`;
+  }
+  return action;
 }

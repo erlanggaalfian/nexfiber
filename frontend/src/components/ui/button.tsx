@@ -71,8 +71,26 @@ const BLOCKED_VARIANTS: Record<keyof typeof VARIANTS, string> = {
   destructive: "border border-line bg-surface text-muted hover:bg-sunken",
 };
 
+/* Keadaan nonaktif memakai permukaan muted berkontras penuh, bukan
+   opacity: opacity 50 persen pada tombol isi brand menghasilkan biru
+   pucat dengan teks putih setengah transparan yang gagal kontras dan
+   terbaca seperti glitch (sama alasannya dengan BLOCKED_VARIANTS).
+   Keluarga isi jatuh ke permukaan sunken bergaris, keluarga garis dan
+   teks cukup berganti warna teks; hover dimatikan saat nonaktif. */
+const DISABLED_VARIANTS: Record<keyof typeof VARIANTS, string> = {
+  fiber: "disabled:border-line disabled:bg-sunken disabled:text-muted disabled:hover:opacity-100",
+  primary: "disabled:border-line disabled:bg-sunken disabled:text-muted disabled:hover:opacity-100",
+  secondary: "disabled:text-muted disabled:hover:bg-surface",
+  quiet: "disabled:text-muted disabled:hover:no-underline",
+  ghost: "disabled:text-muted disabled:hover:bg-transparent",
+  danger: "disabled:border-line disabled:text-muted disabled:hover:bg-transparent",
+  dangerQuiet: "disabled:text-muted disabled:hover:no-underline",
+  dangerSolid: "disabled:border-line disabled:bg-sunken disabled:text-muted disabled:hover:opacity-100",
+  destructive: "disabled:border-line disabled:bg-sunken disabled:text-muted disabled:hover:opacity-100",
+};
+
 export const buttonClass = (variant: keyof typeof VARIANTS = "secondary", size: keyof typeof SIZES = "md", blocked = false) =>
-  `inline-flex items-center justify-center gap-1.5 rounded-md text-sm whitespace-nowrap transition duration-150 ease-out motion-reduce:transition-none active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 ${blocked ? BLOCKED_VARIANTS[variant] : VARIANTS[variant]} ${SIZES[size]}`;
+  `inline-flex items-center justify-center gap-1.5 rounded-md text-sm whitespace-nowrap transition duration-150 ease-out motion-reduce:transition-none active:scale-[0.98] disabled:cursor-not-allowed disabled:active:scale-100 ${blocked ? BLOCKED_VARIANTS[variant] : VARIANTS[variant]} ${DISABLED_VARIANTS[variant]} ${SIZES[size]}`;
 
 export function Button({ variant = "secondary", size = "md", busy, blocked, disabled, className = "", type = "button", children, ...rest }: Props) {
   // busy menyiratkan disabled: tombol sibuk tidak boleh bisa diklik
