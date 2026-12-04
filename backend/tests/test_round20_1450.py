@@ -340,7 +340,8 @@ async def _seed_olt(db, tag: str) -> tuple[User, Olt]:
     user = User(username=f"r20_{tag}", full_name="r20", password_hash="x", role="admin")
     db.add(user)
     await db.flush()
-    olt = Olt(name=f"OLT-{tag}", host="10.0.0.9", vendor="zte", model="C320",
+    host = f"10.0.{int(tag[:2], 16)}.{int(tag[2:4], 16) or 9}"
+    olt = Olt(name=f"OLT-{tag}", host=host, vendor="zte", model="C320",
               owner_id=user.id, cli_username="u",
               cli_password_enc=encrypt_secret("p"),
               snmp_community_enc=encrypt_secret("public"),
