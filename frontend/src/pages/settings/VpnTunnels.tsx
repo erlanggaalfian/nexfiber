@@ -222,6 +222,12 @@ export function VpnTunnels() {
         </Button>
       </PageTitle>
 
+      {d && !d.status_log_readable && (
+        <p role="status" className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 text-sm font-semibold text-warn">
+          Log status OpenVPN tidak terbaca. Status tunnel di bawah adalah keadaan terakhir yang diketahui, bukan bacaan baru.
+        </p>
+      )}
+
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Total tunnel" value={d ? nf.format(d.total) : "—"} />
         <StatCard label="Terhubung" value={d ? nf.format(d.connected) : "—"} />

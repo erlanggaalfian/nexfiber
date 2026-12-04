@@ -498,5 +498,9 @@ export type VpnTunnel = {
 export type VpnList = {
   subnet: string; server_host: string; port: number; enabled: boolean;
   total: number; connected: number; disconnected: number;
+  /** False = log status OpenVPN tidak terbaca siklus ini: status tunnel
+   *  yang tampil adalah keadaan terakhir yang diketahui, bukan bacaan
+   *  baru (backend mempertahankan keadaan dan tidak mencabut route). */
+  status_log_readable: boolean;
   tunnels: VpnTunnel[];
 };
