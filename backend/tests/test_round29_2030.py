@@ -186,6 +186,10 @@ async def test_demote_ke_user_menghapus_olt_access() -> None:
             assert rows == []
     finally:
         async with SessionLocal() as db:
+            await db.execute(text(
+                "DELETE FROM activity_logs WHERE user_id = ANY(:i) "
+                "OR olt_id = :o"),
+                {"i": [sup_id, induk_id, target_id], "o": olt_id})
             await db.execute(delete(OltAccess).where(OltAccess.olt_id == olt_id))
             await db.execute(delete(Olt).where(Olt.id == olt_id))
             await db.execute(delete(User).where(
