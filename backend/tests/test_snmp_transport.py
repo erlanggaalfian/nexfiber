@@ -75,3 +75,57 @@ async def test_bulkwalk_tidak_membocorkan_socket(monkeypatch):
     with pytest.raises(DriverError):
         await t.bulkwalk("1.3.6.1.2.1.1.1")
     assert len(closed) == 4, "socket walk GAGAL juga harus ditutup"
+
+
+class _FakeOidSeq:
+    """ObjectIdentity pysnmp terurai menjadi komponen OID (int) bila
+    di-unpack; inilah yang meledak pada get() sebelum perbaikan."""
+
+    def __iter__(self):
+        return iter([1, 3, 6, 1, 2, 1, 1, 3, 0])
+
+
+class _FakeObjectType:
+    """ObjectType pysnmp: bukan list/tuple, terurai langsung menjadi
+    (oid, value) dan item[0] adalah ObjectIdentity."""
+
+    def __init__(self, oid, value):
+        self._pair = (oid, value)
+
+    def __iter__(self):
+        return iter(self._pair)
+
+    def __getitem__(self, i):
+        return self._pair[i]
+
+
+@pytest.mark.asyncio
+async def test_get_unpacks_getcmd_flat_var_binds(monkeypatch):
+    """BUG NYATA (produksi, 2026-12-04): getCmd mengembalikan var_binds
+    sebagai daftar DATAR ObjectType, bukan daftar baris seperti bulkCmd.
+    get() lama mengambil row[0] (ObjectIdentity) lalu meng-unpack-nya
+    menjadi komponen OID: ValueError "too many values to unpack" dan
+    endpoint LIVE menjawab 500."""
+    t = SnmpTransport("10.0.0.1", "public", 161)
+
+    async def fake_get_cmd(*_args, **_kwargs):
+        return (None, 0, 0, [_FakeObjectType(_FakeOidSeq(), 4242)])
+
+    monkeypatch.setattr("app.drivers.transport.snmp.getCmd", fake_get_cmd)
+    assert await t.get("1.3.6.1.2.1.1.3.0") == 4242
+
+
+@pytest.mark.asyncio
+async def test_get_bentuk_aneh_menjadi_driver_error(monkeypatch):
+    """Balasan getCmd berbentuk tidak dikenal wajib menjadi DriverError
+    (terpetakan jujur), bukan ValueError yang lolos menjadi 500."""
+    from app.core.exceptions import DriverError
+
+    t = SnmpTransport("10.0.0.1", "public", 161)
+
+    async def fake_get_cmd(*_args, **_kwargs):
+        return (None, 0, 0, [object()])
+
+    monkeypatch.setattr("app.drivers.transport.snmp.getCmd", fake_get_cmd)
+    with pytest.raises(DriverError):
+        await t.get("1.3.6.1.2.1.1.3.0")

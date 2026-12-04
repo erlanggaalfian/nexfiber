@@ -103,10 +103,21 @@ class SnmpTransport:
             if error_indication or error_status:
                 reason = error_indication or error_status
                 raise DriverError(f"SNMP get {oid} failed: {reason}")
-            for row in var_binds or []:
-                if not row:
+            for item in var_binds or []:
+                if not item:
                     continue
-                _oid, value = row[0]
+                # getCmd mengembalikan daftar DATAR ObjectType (item
+                # langsung pasangan oid/nilai), sedangkan bulkCmd dan
+                # nextCmd mengembalikan daftar baris berisi ObjectType.
+                # Mengambil item[0] pada ObjectType datar menghasilkan
+                # ObjectIdentity yang terurai menjadi komponen OID dan
+                # meledak ValueError (insiden LIVE 500, 2026-12-04).
+                pair = item[0] if isinstance(item, (list, tuple)) else item
+                try:
+                    _oid, value = pair
+                except (TypeError, ValueError) as exc:
+                    raise DriverError(
+                        f"SNMP get {oid} balasan tidak dikenal") from exc
                 if type(value).__name__ in _EXCEPTION_NAMES:
                     return None
                 return value
