@@ -294,8 +294,15 @@ def test_parse_wan_remote_dari_running_config():
         "pon-onu-mng gpon-onu_1/1/1:7\n"
         "  flow 1 switch switch_0/1\n"
         "!\n"
+        # Render perangkat nyata (ONU 633, 2026-12-04): forward tanpa
+        # ingress-type dan tanpa kata mode sama sekali.
+        "pon-onu-mng gpon-onu_1/1/1:8\n"
+        "  security-mgmt 1 state enable protocol web\n"
+        "  security-mgmt 998 state enable mode forward ingress-type lan protocol web https\n"
+        "!\n"
     )
     rows = _parse_onu_wan_remote(out)
     assert rows[(1, 1, 5)] is True
     assert rows[(1, 1, 6)] is False
     assert (1, 1, 7) not in rows
+    assert rows[(1, 1, 8)] is True
