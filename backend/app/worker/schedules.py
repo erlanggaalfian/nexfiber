@@ -393,6 +393,10 @@ async def sync_vpn_status() -> None:
         try:
             cfg = await vpn_service.get_settings(db)
             if cfg["enabled"]:
-                await vpn_service.sync_status(db)
+                result = await vpn_service.sync_status(db)
+                if not result.get("status_log_readable", True):
+                    log.warning(
+                        "status log OpenVPN tidak terbaca: status tunnel "
+                        "VPN dipertahankan dari keadaan terakhir")
         except Exception:
             log.warning("sinkron status VPN gagal", exc_info=True)

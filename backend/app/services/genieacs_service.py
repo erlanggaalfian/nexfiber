@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import httpx
 
@@ -246,16 +246,27 @@ class GenieAcsClient:
         return data if isinstance(data, list) else []
 
     async def health(self) -> dict:
-        """Tiga layanan GenieACS + hitungan device dari NBI."""
+        """Tiga layanan GenieACS + hitungan device dari NBI.
+
+        Host probe mengikuti host NBI yang dikonfigurasi (self._base):
+        GenieACS yang berjalan di host lain tidak boleh dilaporkan
+        down hanya karena port loopback lokal kosong, dan sebaliknya
+        layanan lokal lain di port yang sama tidak boleh menyamar
+        GenieACS sehat. Port NBI mengikuti base_url; CWMP/FS adalah
+        port baku GenieACS pada host yang sama."""
+        parsed = urlparse(self._base)
+        scheme = parsed.scheme or "http"
+        host = parsed.hostname or "127.0.0.1"
+        nbi_port = parsed.port or 7559
         services = {}
         for key, name, port in (("cwmp", "CWMP", 7547),
-                                ("nbi", "NBI API", 7559),
+                                ("nbi", "NBI API", nbi_port),
                                 ("fs", "File Server", 7567)):
             code = 0
             try:
                 async with httpx.AsyncClient(
                         timeout=3.0, transport=self._transport) as client:
-                    resp = await client.head(f"http://127.0.0.1:{port}/")
+                    resp = await client.head(f"{scheme}://{host}:{port}/")
                     code = resp.status_code
             except httpx.HTTPError:
                 code = 0

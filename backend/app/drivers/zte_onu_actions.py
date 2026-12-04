@@ -180,6 +180,12 @@ def validate_ssid(ssid: str) -> str:
     ssid = ssid.strip()
     if not 1 <= len(ssid) <= SSID_MAX:
         raise CommandValidationError(f"SSID 1..{SSID_MAX} karakter")
+    # Batas perangkat 1..32 adalah byte (WORD CLI dan SSID 802.11
+    # sama-sama berorde byte): SSID multibyte 32 karakter bisa
+    # melebihi 32 byte dan ditolak/dipotong perangkat sesudah
+    # perintah terkirim. Tolak di validator dengan sebab yang benar.
+    if len(ssid.encode("utf-8")) > SSID_MAX:
+        raise CommandValidationError(f"SSID maksimal {SSID_MAX} byte")
     if any(c.isspace() and c != " " for c in ssid) or '"' in ssid or "?" in ssid:
         raise CommandValidationError("SSID memuat karakter yang tidak diterima CLI OLT")
     return ssid
@@ -483,6 +489,17 @@ def build_tr069(slot: int, port: int, onu_id: int, *, acs_url: str | None,
         raise CommandValidationError("URL ACS harus http:// atau https://")
     if not 0 <= mgmt_priority <= 7:
         raise CommandValidationError("Prioritas VLAN manajemen harus 0..7")
+    if vlan_mode not in ("management", "internet"):
+        raise CommandValidationError("Mode VLAN TR-069 harus management atau internet")
+    if vlan_mode == "management" and not mgmt_vlan:
+        # Tanpa tag VLAN tidak ada veip bind host 2: perintah yang
+        # terkirim hanya unlock + ACS, klien TR-069 ONU tidak tahu
+        # host mana yang dipakai dan tidak akan inform, tetapi job
+        # lama melaporkan profil terpasang. Tolak jujur di builder
+        # (satu-satunya titik semua pemanggil melewati).
+        raise CommandValidationError(
+            "Mode management TR-069 butuh VLAN manajemen: tanpa tag "
+            "VLAN dan veip bind host 2 klien TR-069 tidak bisa inform")
     validate = ""
     if username and password:
         validate = (f" validate basic username {_validate_acs_token(username, 'Username ACS')}"

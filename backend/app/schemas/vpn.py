@@ -41,6 +41,9 @@ class VpnListOut(BaseModel):
     total: int
     connected: int
     disconnected: int
+    # False = status log OpenVPN tidak terbaca siklus ini: status
+    # tunnel adalah keadaan terakhir yang diketahui, bukan bacaan kini.
+    status_log_readable: bool = True
     tunnels: list[VpnTunnelOut]
 
 

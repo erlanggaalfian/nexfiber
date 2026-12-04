@@ -332,6 +332,17 @@ class OltProvisioning:
     # supaya tautan semua ONU tidak terlepas massal. None = driver tidak
     # melaporkan hitungan (dianggap terbaca, perilaku lama).
     profile_ref_rows: dict[str, int] | None = None
+    # Jangkauan tiap walk destruktif ({"download": ..., "upload": ...,
+    # "vlan": ...}): posisi (slot, port, onu_id) baris TERAKHIR yang
+    # dicapai walk itu dalam urutan walk (OID naik per PON lalu ONU).
+    # Walk berjalan per PON berurutan, jadi PON sebelum jangkauan
+    # terbukti dilewati utuh; PON jangkauan sendiri hanya utuh bila
+    # tidak ada PON dikenal sesudahnya (walk berhenti di tengah PON itu
+    # tidak bisa dibedakan dari berhenti di ujung tabel tanpa bukti
+    # PON berikutnya). Nilai None per walk = walk tidak membaca baris
+    # apa pun. Dict None = driver tidak melaporkan jangkauan
+    # (perilaku lama: hanya penjaga global + hitungan item per PON).
+    walk_reach: dict[str, tuple[int, int, int] | None] | None = None
 
 
 @dataclass

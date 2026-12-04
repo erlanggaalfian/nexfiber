@@ -279,6 +279,44 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, provisioning,
             items_per_pon.get((item.slot, item.port), 0) + 1
     incomplete_pons = {pon for pon, n in known_per_pon.items()
                        if items_per_pon.get(pon, 0) < n}
+    # Kelengkapan per walk per PON (putaran 24): hitungan item di atas
+    # adalah gabungan semua walk, jadi truncasi satu walk (referensi
+    # profil atau VLAN) tertutupi item dari walk jarak dan PON ekor
+    # tampak lengkap padahal walk itu tidak pernah mencapainya.
+    # Jangkauan per walk dari driver menutup celah itu: walk naik per
+    # PON berurutan, jadi PON sebelum PON jangkauan terbukti dilewati
+    # utuh; PON jangkauan hanya utuh bila tidak ada PON dikenal
+    # sesudahnya (berhenti di tengah PON itu tidak terbedakan dari
+    # berhenti di ujung tabel); PON sesudah jangkauan tidak terbaca.
+    # Roster = PON dikenal DB + PON item siklus ini (walk lain yang
+    # mencapai PON lebih jauh adalah bukti truncasi walk ini).
+    roster_pons = set(known_per_pon) | set(items_per_pon)
+    max_roster_pon = max(roster_pons) if roster_pons else None
+    walk_reach = getattr(provisioning, "walk_reach", None)
+
+    def complete_pons(walk: str) -> set[tuple[int, int]] | None:
+        """PON yang terbukti lengkap untuk walk ini; None = driver
+        tidak melaporkan jangkauan (penjaga lama yang berlaku)."""
+        if walk_reach is None:
+            return None
+        reach = walk_reach.get(walk)
+        if reach is None:
+            return set()
+        reach_pon = (reach[0], reach[1])
+        return {pon for pon in roster_pons
+                if pon < reach_pon
+                or (pon == reach_pon
+                    and (max_roster_pon is None or reach_pon >= max_roster_pon))}
+
+    walk_complete = {walk: complete_pons(walk)
+                     for walk in ("download", "upload", "vlan")}
+
+    def walk_ok(walk: str, pon: tuple[int, int]) -> bool:
+        complete = walk_complete[walk]
+        return complete is None or pon in complete
+
+    profile_skipped_incomplete_walk = 0
+    vlan_skipped_incomplete_walk = 0
     for item in provisioning.onus:
         if (item.slot, item.port, item.onu_id) in excluded:
             provisioning_excluded += 1
@@ -306,6 +344,12 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, provisioning,
                 continue
             if device_name is None and (item.slot, item.port) in incomplete_pons:
                 continue  # PON tidak lengkap: jangan lepas tautan (D6)
+            if device_name is None and not walk_ok(direction, (item.slot, item.port)):
+                # Walk referensi arah ini tidak terbukti melewati PON
+                # ini utuh: None di sini bisa berarti baris referensi
+                # tidak terbaca truncasi, bukan profil dicabut.
+                profile_skipped_incomplete_walk += 1
+                continue
             profile_id: int | None = None
             if device_name:
                 key = (device_name, direction)
@@ -335,7 +379,14 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, provisioning,
         # jadi selalu ditimpa — kalau tidak, ONU yang VLAN-nya diubah di OLT akan terus
         # menampilkan daftar lama. Nomor disimpan mentah: VLAN yang belum ada di master
         # tetap data nyata. `None` -> `[]` juga dihitung (NULL = belum pernah disinkron).
-        if vlans_read and (item.slot, item.port) not in incomplete_pons \
+        pon_walk_ok = walk_ok("vlan", (item.slot, item.port))
+        if vlans_read and not pon_walk_ok:
+            # Walk VLAN tidak terbukti melewati PON ini utuh: daftar
+            # VLAN item bisa potongan (service-port ekor tidak
+            # terbaca), jadi daftar dan VLAN utama lama dipertahankan.
+            vlan_skipped_incomplete_walk += 1
+        if vlans_read and pon_walk_ok \
+                and (item.slot, item.port) not in incomplete_pons \
                 and onu.service_vlan_ids != item.vlan_ids:
             onu.service_vlan_ids = list(item.vlan_ids)
             filled["service_vlans"] += 1
@@ -344,7 +395,8 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, provisioning,
         # CLI langsung tercermin, termasuk kosong jujur bila tidak ada lagi
         # VLAN non-management di master. Hanya bila walk VLAN terbaca
         # (vlans_read): walk parsial tidak boleh mengosongkan VLAN primer.
-        if vlans_read and (item.slot, item.port) not in incomplete_pons:
+        if vlans_read and pon_walk_ok \
+                and (item.slot, item.port) not in incomplete_pons:
             vlan = _primary_vlan(item.vlan_ids, vlan_rows)
             vlan_id = vlan.id if vlan is not None else None
             if onu.vlan_id != vlan_id:
@@ -361,6 +413,8 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, provisioning,
             "vlan_rows_decoded": vlan_rows_decoded,
             "vlan_mirror_skipped": not vlans_read,
             "profile_unresolved_skipped": profile_unresolved,
+            "profile_mirror_skipped_incomplete_walk": profile_skipped_incomplete_walk,
+            "vlan_mirror_skipped_incomplete_walk": vlan_skipped_incomplete_walk,
             **{f"filled_{k}": v for k, v in filled.items()}}
 
 

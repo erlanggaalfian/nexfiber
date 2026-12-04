@@ -45,6 +45,7 @@ class TelnetTransport:
         }
         self._conn = None
         self._broken = False
+        self._poison_task: asyncio.Task | None = None
 
     async def connect(self) -> None:
         # shield + callback penutup seperti transport SSH: thread connect
@@ -77,6 +78,16 @@ class TelnetTransport:
             raise wrap_connect_error(exc) from exc
 
     async def disconnect(self) -> None:
+        # Sesi teracuni: tunggu disconnect latarnya (berbatas) supaya
+        # sesi perangkat benar-benar tertutup sebelum kunci sesi CLI
+        # dilepas worker, sama seperti transport SSH.
+        task, self._poison_task = self._poison_task, None
+        if task is not None:
+            try:
+                await asyncio.wait_for(asyncio.shield(task),
+                                       timeout=DISCONNECT_TIMEOUT_S)
+            except Exception:
+                pass
         if self._conn is not None:
             conn, self._conn = self._conn, None
             try:
@@ -102,7 +113,7 @@ class TelnetTransport:
         self._broken = True
         if conn is not None:
             try:
-                asyncio.get_running_loop().create_task(
+                self._poison_task = asyncio.get_running_loop().create_task(
                     asyncio.to_thread(conn.disconnect))
             except Exception:
                 pass

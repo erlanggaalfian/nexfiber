@@ -260,7 +260,10 @@ def _decode_onu_rx_dbm(value: object) -> float | None:
     except (TypeError, ValueError, OverflowError):
         return None
     # 2147483647 = sentinel SNMP umum, 65535 = "tidak ada sinyal" ONU ZTE, 0 = belum diukur.
-    if raw in {2147483647, 65535, 0}:
+    # -1 adalah bit yang sama dengan 65535 bila agen mengembalikan
+    # nilai 16-bit itu sebagai Integer32 bertanda: tanpa penolakan ini
+    # sentinel lolos sebagai -30,0 dBm yang kelihatan sah.
+    if raw in {2147483647, 65535, 0, -1}:
         return None
     if raw >= 32768:
         raw -= 65536
@@ -1665,6 +1668,25 @@ class ZteC320Driver(OltDriver):
             self._snmp.bulkwalk(OID_ONU_DISTANCE),
         )
         profile_ref_rows = {"upload": 0, "download": 0}
+        # Jangkauan per walk (putaran 24): posisi baris terakhir yang
+        # dicapai tiap walk destruktif. Walk SNMP naik per PON lalu
+        # ONU, jadi jangkauan ini bukti PON mana yang dilewati utuh;
+        # cermin provisioning memakainya supaya truncasi satu walk
+        # tidak melepas tautan / mengosongkan VLAN PON ekor yang
+        # sebenarnya tidak terbaca walk itu (item gabungan dari walk
+        # jarak menutupi truncasi itu pada penjaga hitungan lama).
+        walk_reach: dict[str, tuple[int, int, int] | None] = {
+            "upload": None, "download": None, "vlan": None}
+
+        def _reach(walk: str, pon_ifindex: int, onu_id: int) -> None:
+            slot, port = decode_pon_ifindex(pon_ifindex)
+            if not _valid_position(slot, port, onu_id):
+                return
+            candidate = (slot, port, onu_id)
+            current = walk_reach[walk]
+            if current is None or candidate > current:
+                walk_reach[walk] = candidate
+
         for oid_base, catalog, field_name, ref_raw in (
             (OID_ONU_TCONT_PROFILE_REF, up_names, "upload_profile", up_ref_raw),
             (OID_ONU_GEMPORT_DOWN_PROFILE_REF, dn_names, "download_profile", dn_ref_raw),
@@ -1676,6 +1698,7 @@ class ZteC320Driver(OltDriver):
                 if suffix is None:
                     continue
                 profile_ref_rows[direction] += 1
+                _reach(direction, suffix[0], suffix[1])
                 per_onu.setdefault((suffix[0], suffix[1]), {})[str(suffix[2])] = (
                     catalog[0].get(str(value)))
             for (pon_ifindex, onu_id), by_index in per_onu.items():
@@ -1694,6 +1717,10 @@ class ZteC320Driver(OltDriver):
             suffix = _oid_suffix_ints(oid, OID_ONU_SERVICE_PORT_VLAN, 4)
             if suffix is None:
                 continue
+            # Jangkauan dihitung dari posisi OID, bukan hasil decode
+            # nilai: baris yang nilainya gagal decode tetap bukti
+            # walk mencapai ONU itu.
+            _reach("vlan", suffix[0], suffix[1])
             vlan_id = decode_service_port_vlan(value)
             entry = row(suffix[0], suffix[1])
             if entry is not None and vlan_id is not None:
@@ -1724,7 +1751,8 @@ class ZteC320Driver(OltDriver):
 
         return OltProvisioning(profiles=up_names[1] + dn_names[1], onus=list(onus.values()),
                                vlan_rows_decoded=vlan_rows_decoded,
-                               profile_ref_rows=profile_ref_rows)
+                               profile_ref_rows=profile_ref_rows,
+                               walk_reach=walk_reach)
 
     async def _snmp_profile_catalog(
         self, name_oid: str, kbps_oid: str, direction: str
@@ -1991,6 +2019,20 @@ class ZteC320Driver(OltDriver):
             power_out = await self._read(cli, commands[1])
             equip_out = await self._read(cli, commands[2])
             config_out = await self._read(cli, commands[3], read_timeout=120)
+        # %Error pada detail-info / running-config adalah kegagalan
+        # baca jujur, bukan detail kosong yang sukses: tanpa cek ini
+        # job refresh sukses dengan teks %Error tersimpan sebagai
+        # running-config dan phase kosong yang menyamar parser gagal.
+        # Atenuasi/equip yang %Error tetap ditoleransi sebagai tidak
+        # terbaca (parser menghasilkan None, nilai lama dipertahankan
+        # pemanggil): ONU tidak online bisa menolak bacaan optik
+        # tanpa membatalkan detail yang sah.
+        if is_error_output(detail_out, ZTE_ERROR_PATTERNS):
+            raise DriverError(
+                f"{commands[0]} ditolak perangkat (%Error)")
+        if is_error_output(config_out, ZTE_ERROR_PATTERNS):
+            raise DriverError(
+                f"{commands[3]} ditolak perangkat (%Error)")
         detail = _parse_onu_detail_info(detail_out)
         detail.rx_power_dbm, detail.tx_power_dbm, detail.olt_rx_power_dbm = _parse_attenuation(
             power_out, detail.rx_power_dbm, detail.tx_power_dbm, detail.olt_rx_power_dbm

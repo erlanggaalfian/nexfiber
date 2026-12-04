@@ -579,27 +579,57 @@ def _valid_vlan(text: str) -> int | None:
     return _small_int(text, 1, 4094)
 
 
+def _unique_map(pairs) -> tuple[dict, set]:
+    """Peta kunci -> nilai dari pasangan berurutan; kunci dengan dua
+    nilai BERBEDA adalah konflik dan dikeluarkan dari peta (pola
+    D14-12/D20: konflik tidak diselesaikan diam-diam first/last-wins).
+    Duplikat bernilai sama tetap satu nilai sah."""
+    out: dict = {}
+    conflicted: set = set()
+    for key, value in pairs:
+        if key in conflicted:
+            continue
+        if key in out and out[key] != value:
+            conflicted.add(key)
+            del out[key]
+        else:
+            out[key] = value
+    return out, conflicted
+
+
 def _host_vlan_map(running: str) -> dict[int, int]:
-    """VLAN tiap host `N` dari running-config: pasangan PERTAMA `vlan-filter iphost N
+    """VLAN tiap host `N` dari running-config: pasangan `vlan-filter iphost N
     ... vlan V` (jalur nyata — host bisa punya IP walau tanpa baris `ip-host N`, lihat
     laporan produksi), fallback pasangan lama `ip-host N` ↔ `gemport N flow F`
-    ↔ `flow F ... vlan V` (aturan DECISIONS.md). Host tanpa pasangan dilewati."""
+    ↔ `flow F ... vlan V` (aturan DECISIONS.md). Host tanpa pasangan dilewati.
+
+    Duplikat bertentangan (host yang sama dipasangkan ke dua VLAN
+    berbeda, atau flow/gemport fallback yang sama menunjuk dua
+    tujuan): host tidak ter-resolve dan dilewati, bukan dipilihkan
+    salah satu diam-diam — klasifikasi management vs WAN dari
+    pasangan karangan bisa menempelkan IP ke kelas yang salah.
+    Host berkonflik pada jalur vlan-filter tidak diselamatkan
+    fallback: dua sumber yang bertentangan berarti tidak terbaca."""
     text = running or ""
-    out = {n_int: v for n, raw in _VLANFILTER_RE.findall(text)
-           if (v := _valid_vlan(raw)) is not None
-           and (n_int := _small_int(n, 1, 64)) is not None}
-    flows = {f_int: v for f, raw in _FLOW_RE.findall(text)
-             if (v := _valid_vlan(raw)) is not None
-             and (f_int := _small_int(f, 1, 64)) is not None}
-    gems = {g_int: f_int for g, f in _GEM_FLOW_RE.findall(text)
-            if (g_int := _small_int(g, 1, 64)) is not None
-            and (f_int := _small_int(f, 1, 64)) is not None}
+    out, conflicted_hosts = _unique_map(
+        (n_int, v) for n, raw in _VLANFILTER_RE.findall(text)
+        if (v := _valid_vlan(raw)) is not None
+        and (n_int := _small_int(n, 1, 64)) is not None)
+    flows, _flow_conflicts = _unique_map(
+        (f_int, v) for f, raw in _FLOW_RE.findall(text)
+        if (v := _valid_vlan(raw)) is not None
+        and (f_int := _small_int(f, 1, 64)) is not None)
+    gems, _gem_conflicts = _unique_map(
+        (g_int, f_int) for g, f in _GEM_FLOW_RE.findall(text)
+        if (g_int := _small_int(g, 1, 64)) is not None
+        and (f_int := _small_int(f, 1, 64)) is not None)
     for n, _ in _IPHOST_RE.findall(text):
         # BUG lama: `n` dari regex adalah str, sedangkan kunci `out` int — `n not in
         # out` selalu True, jadi fallback bisa MENIMPA pasangan vlan-filter yang sudah
         # benar dengan pasangan flow lama. Bandingkan dalam bentuk int.
         n_int = _small_int(n, 1, 64)
-        if n_int is not None and n_int not in out and n_int in gems and gems[n_int] in flows:
+        if n_int is not None and n_int not in out and n_int not in conflicted_hosts \
+                and n_int in gems and gems[n_int] in flows:
             out[n_int] = flows[gems[n_int]]
     return out
 
@@ -863,9 +893,12 @@ def parse_wan_vlan(running: str) -> int | None:
     `flow 1` adalah flow yang dipakai gemport 1 (layanan WAN) pada semua stanza nyata OLT
     ini; flow 2 dst. milik layanan lain (mgmt/VoIP) dan sengaja TIDAK dianggap VLAN WAN.
     None bila perangkat tidak melaporkan baris itu — tidak ada tebakan dari VLAN lain.
+    Dua baris `flow 1` dengan VLAN berbeda = konflik, tidak ter-resolve
+    (None), bukan baris pertama menang diam-diam.
     """
-    m = _WAN_FLOW_RE.search(running or "")
-    return _valid_vlan(m.group(1)) if m else None
+    values = {v for raw in _WAN_FLOW_RE.findall(running or "")
+              if (v := _valid_vlan(raw)) is not None}
+    return values.pop() if len(values) == 1 else None
 
 
 _FLOW_RE = re.compile(r"^\s*flow\s+(\d+)\s+pri\s+\d+\s+vlan\s+(\d+)\s*$", re.I | re.M)
@@ -886,14 +919,25 @@ def parse_management_ip(running: str) -> list[tuple[int, str, str | None]] | Non
     hilang, kolom IP management kosong walau host lain valid).
     """
     text = running or ""
-    flows = {f_int: v for flow, raw in _FLOW_RE.findall(text)
-             if (v := _valid_vlan(raw)) is not None
-             and (f_int := _small_int(flow, 1, 64)) is not None}
-    gems = {g_int: f_int for gem, flow in _GEM_FLOW_RE.findall(text)
-            if (g_int := _small_int(gem, 1, 64)) is not None
-            and (f_int := _small_int(flow, 1, 64)) is not None}
-    hosts = {n_int: value.strip() for n, value in _IPHOST_RE.findall(text)
-             if (n_int := _small_int(n, 1, 64)) is not None}
+    flows, flow_conflicts = _unique_map(
+        (f_int, v) for flow, raw in _FLOW_RE.findall(text)
+        if (v := _valid_vlan(raw)) is not None
+        and (f_int := _small_int(flow, 1, 64)) is not None)
+    gems, gem_conflicts = _unique_map(
+        (g_int, f_int) for gem, flow in _GEM_FLOW_RE.findall(text)
+        if (g_int := _small_int(gem, 1, 64)) is not None
+        and (f_int := _small_int(flow, 1, 64)) is not None)
+    hosts, host_conflicts = _unique_map(
+        (n_int, value.strip()) for n, value in _IPHOST_RE.findall(text)
+        if (n_int := _small_int(n, 1, 64)) is not None)
+    # Duplikat bertentangan pada rantai yang BERPASANGAN (gemport
+    # menunjuk dua flow, flow ber-VLAN ganda, ip-host ganda berbeda)
+    # adalah bentuk ambigu: seluruh daftar tidak ter-resolve (None),
+    # bukan salah satu nilai dipilihkan diam-diam. Konflik pada host
+    # tak berpasangan tetap dilewati seperti host tak berpasangan lain.
+    if gem_conflicts or flow_conflicts & set(gems.values()) \
+            or host_conflicts & set(gems):
+        return None
     out: list[tuple[int, str, str | None]] = []
     for gem, flow in sorted(gems.items()):
         if flow not in flows:

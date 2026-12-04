@@ -158,13 +158,21 @@ async def _sync_chap_secrets(db: AsyncSession) -> None:
 
 
 async def sync_status(db: AsyncSession, *, apply_routes: bool = True) -> dict:
-    """Sinkronkan status dari status log OpenVPN per CN; terapkan routes."""
+    """Sinkronkan status dari status log OpenVPN per CN; terapkan routes.
+
+    Status log tidak terbaca (berkas hilang / izin) BUKAN bukti nol
+    klien: keadaan terakhir di DB dipertahankan apa adanya dan tidak
+    ada route yang dicabut, hasil ditandai status_log_readable False.
+    Log terbaca tetapi kosong dari klien tetap berarti semua putus."""
+    tunnels = (await db.execute(select(VpnTunnel))).scalars().all()
     try:
         text = STATUS_LOG.read_text(errors="replace")
     except OSError:
-        text = ""
+        connected = sum(1 for t in tunnels if t.status == "connected")
+        return {"total": len(tunnels), "connected": connected,
+                "disconnected": len(tunnels) - connected,
+                "status_log_readable": False}
     live = parse_status_log(text)
-    tunnels = (await db.execute(select(VpnTunnel))).scalars().all()
     now = datetime.now(UTC)
     connected = 0
     for t in tunnels:
@@ -188,7 +196,8 @@ async def sync_status(db: AsyncSession, *, apply_routes: bool = True) -> dict:
             t.tunnel_ip = None
     await db.commit()
     return {"total": len(tunnels), "connected": connected,
-            "disconnected": len(tunnels) - connected}
+            "disconnected": len(tunnels) - connected,
+            "status_log_readable": True}
 
 
 def _validate_username(username: str) -> str:
@@ -229,7 +238,7 @@ def _out(t: VpnTunnel, live: dict | None = None) -> dict:
 
 
 async def list_tunnels(db: AsyncSession) -> dict:
-    await sync_status(db)
+    sync = await sync_status(db)
     cfg = await get_settings(db)
     try:
         live = parse_status_log(STATUS_LOG.read_text(errors="replace"))
@@ -243,6 +252,7 @@ async def list_tunnels(db: AsyncSession) -> dict:
         "port": cfg["port"], "enabled": cfg["enabled"],
         "total": len(tunnels), "connected": connected,
         "disconnected": len(tunnels) - connected,
+        "status_log_readable": sync.get("status_log_readable", True),
         "tunnels": [_out(t, live) for t in tunnels],
     }
 
