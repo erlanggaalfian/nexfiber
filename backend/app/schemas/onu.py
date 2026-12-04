@@ -125,6 +125,7 @@ class OnuDetail(OnuRow):
     # Metode konfigurasi WAN (omci/tr069) + profil TR-069 terpasang.
     config_method: str = "omci"
     tr069_profile_id: int | None = None
+    tr069_profile_name: str | None = None
     wan_remote_access: bool = False
     software_version: str | None
     hardware_version: str | None

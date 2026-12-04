@@ -437,8 +437,15 @@ check("baris spesifikasi koneksi memakai label hasil rename (tabel pemilik)", ()
   // Tanpa data: TR-069 `Inactive`, Mgmt IP mode kosong = "None" (keputusan user: bukan
   // "belum terbaca", bukan fakta karangan), dan mode "—" redup.
   assert.ok(page.includes('label="Profil TR-069"'), "baris Profil TR-069 hilang");
-  assert.ok(page.includes('d.config_method === "tr069" ? "Aktif" : "Tidak aktif"'),
+  assert.ok(page.includes('d.config_method === "tr069"')
+    && page.includes("d.tr069_profile_name ? `Aktif · ${d.tr069_profile_name}`"),
     "Profil TR-069 tidak mengikuti config_method nyata");
+  // Kontrol profil di kepala panel TR-069 dihapus: pasang/lepas
+  // cukup lewat baris Profil TR-069 ini (pemilik, 2026-12-04).
+  assert.ok(!tr069Src.includes("Pasang profil") || tr069Src.includes("Tr069ProfileModal"),
+    "tombol Pasang profil panel kembali");
+  assert.ok(!tr069Src.includes('onClick={() => setConfirm("remove")}'),
+    "tombol Lepas TR-069 panel kembali");
   assert.ok(page.includes("mgmtMode === null ? NONE"),
             "Mgmt IP kosong = None (konstanta NONE bersama, miring sama seperti blok identitas)");
   assert.ok(page.includes("wanMode === null ? DASH"), "Setup WAN kosong = — redup");

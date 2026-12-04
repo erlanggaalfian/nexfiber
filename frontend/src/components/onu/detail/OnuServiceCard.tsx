@@ -90,7 +90,9 @@ export function OnuServiceCard(
                 Pensil melompat ke panel TR-069 di halaman ini. */}
             <DRow
               label="Profil TR-069"
-              value={d.config_method === "tr069" ? "Aktif" : "Tidak aktif"}
+              value={d.config_method === "tr069"
+                ? (d.tr069_profile_name ? `Aktif · ${d.tr069_profile_name}` : "Aktif")
+                : "Tidak aktif"}
               dot={d.config_method === "tr069" ? "up" : "idle"}
               onEdit={isManager ? onOpenTr069 : undefined}
               linkValue

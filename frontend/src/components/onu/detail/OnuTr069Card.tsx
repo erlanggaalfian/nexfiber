@@ -122,17 +122,12 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
   useEffect(() => {
     if (watchJobId != null) setJobId(watchJobId);
   }, [watchJobId]);
-  const [profileId, setProfileId] = useState<string>("");
-  const [confirm, setConfirm] = useState<"factory-reset" | "delete-device" | "remove" | null>(null);
+  const [confirm, setConfirm] = useState<"factory-reset" | "delete-device" | null>(null);
   const [mappingDelete, setMappingDelete] = useState<string | null>(null);
 
   const tr069 = useQuery({
     queryKey: ["onu-tr069", d.id],
     queryFn: () => api<OnuTr069>(`/api/onus/${d.id}/tr069`),
-  });
-  const profiles = useQuery({
-    queryKey: ["tr069-profiles"],
-    queryFn: () => api<Tr069Profile[]>("/api/settings/tr069/profiles"),
   });
   const job = useJob(jobId);
   const jobDone = job.data && ["success", "failed", "cancelled"].includes(job.data.status);
@@ -183,37 +178,6 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
 
   const t = tr069.data;
   const dev = t?.device ?? null;
-  const activeProfiles = (profiles.data ?? []).filter((p) => p.is_active);
-  const selectedProfile = profileId || (t?.profile ? String(t.profile.id) : "");
-
-  const headerAction = (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="w-full shrink-0 sm:w-44">
-      <select
-        className={input}
-        value={selectedProfile}
-        onChange={(e) => setProfileId(e.target.value)}
-        aria-label="Profil TR-069"
-      >
-        <option value="">Pilih profil</option>
-        {activeProfiles.map((p) => (
-          <option key={p.id} value={p.id}>{p.name}{p.is_default ? " (bawaan)" : ""}</option>
-        ))}
-      </select>
-      </div>
-      <Button
-        size="sm" variant="primary"
-        disabled={!selectedProfile || act.isPending}
-        busy={act.isPending}
-        onClick={() => act.mutate({ kind: "push-profile", body: { profile_id: Number(selectedProfile) } })}
-      >
-        Pasang profil
-      </Button>
-      {t?.config_method === "tr069" && (
-        <Button size="sm" variant="danger" onClick={() => setConfirm("remove")}>Lepas TR-069</Button>
-      )}
-    </div>
-  );
 
   const body = (
     <>
@@ -298,15 +262,6 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
           onClose={() => setConfirm(null)}
         />
       )}
-      {confirm === "remove" && (
-        <Confirm
-          title="Lepas TR-069 dari ONU ini?"
-          body="Profil TR-069 dikunci dan dihapus dari ONU lewat OLT; konfigurasi WAN kembali dikelola OMCI."
-          action="Lepas TR-069"
-          onConfirm={() => { act.mutate({ kind: "push-profile", body: { profile_id: null } }); setConfirm(null); }}
-          onClose={() => setConfirm(null)}
-        />
-      )}
       {mappingDelete && (
         <Confirm
           title="Hapus port forward ini?"
@@ -327,16 +282,15 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
   if (embedded) {
     return (
       <div id="tr069" className="mt-3 rounded-xl border border-line bg-sunken/50 p-4">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-2">
           <span className="text-sm font-semibold text-ink">TR-069</span>
-          {headerAction}
         </div>
         {body}
       </div>
     );
   }
   return (
-    <Section label="TR-069" card id="tr069" action={headerAction}>
+    <Section label="TR-069" card id="tr069">
       {body}
     </Section>
   );

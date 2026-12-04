@@ -414,6 +414,12 @@ async def _detail_from_row(db: AsyncSession, row, user: User) -> OnuDetail:
     # olt_status/olt_last_sync_at datang dari join _onu_rows lewat
     # _row; tidak ada lagi db.get(Olt) entitas penuh di jalur ini.
     detail.mgmt_vlan = next((v.vlan_id for v in detail.service_vlans or [] if v.is_management), None)
+    # Nama profil TR-069 terpasang untuk baris Profil TR-069: aktif
+    # saja tidak cukup, pemilik ingin tahu profil apa yang dipakai.
+    if row[0].tr069_profile_id:
+        from app.models.tr069 import Tr069Profile
+        prof = await db.get(Tr069Profile, row[0].tr069_profile_id)
+        detail.tr069_profile_name = prof.name if prof else None
     # ONU TR-069 aplikasi: Mode ONU dan Setup WAN sinkron dari pohon
     # ACS perangkat (keputusan pemilik 2026-12-04), bukan default.
     # Nilai terbaca disimpan ke DB supaya daftar dan pencarian ikut
