@@ -126,7 +126,8 @@ export function OltUplinkTable({ query, onEdit }: {
               di atas, media dan admin mono-num muted di bawah. */}
           <td>
             <span className="block font-mono-num text-sm font-semibold">{p.name}</span>
-            <span className="block truncate text-xs text-muted">
+            <span className="block truncate text-xs text-muted"
+                  title={`${mediaLabel(p.media)}${p.admin_status ? ` · ${adminLabel(p.admin_status)}` : ""}`}>
               {mediaLabel(p.media)}{p.admin_status ? ` · ${adminLabel(p.admin_status)}` : ""}
             </span>
           </td>

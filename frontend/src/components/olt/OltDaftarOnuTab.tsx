@@ -79,10 +79,17 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
   // Pencarian nama/SN memakai parameter q endpoint yang sama dengan
   // Configured; halaman kembali ke 1 setiap pencarian berubah.
   const [term, setTerm] = useState("");
-  useEffect(() => { setPage(1); }, [term]);
+  // Debounce 300 ms yang sama dengan Configured: tanpa ini tiap
+  // ketikan menembak pencarian delapan kolom ILIKE (E-09 putaran 40).
+  const [debouncedTerm, setDebouncedTerm] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedTerm(term.trim()), 300);
+    return () => clearTimeout(t);
+  }, [term]);
+  useEffect(() => { setPage(1); }, [debouncedTerm]);
   const q = useQuery({
-    queryKey: ["onus", { olt_id: oltId, page, q: term.trim() }],
-    queryFn: () => api<Page<OnuRow>>(`/api/onus${qs({ olt_id: oltId, page, size: 50, q: term.trim() })}`),
+    queryKey: ["onus", { olt_id: oltId, page, q: debouncedTerm }],
+    queryFn: () => api<Page<OnuRow>>(`/api/onus${qs({ olt_id: oltId, page, size: 50, q: debouncedTerm })}`),
   });
   const rows = { ...q, data: q.data?.items };
   const total = q.data?.total ?? 0;

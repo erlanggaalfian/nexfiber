@@ -359,8 +359,8 @@ export function IpStatic({ ip }: { ip: string }) {
  *  Nexfiber juga memuat pemilih rentang, jadi tanpa judul isinya ambigu. */
 export function CardHead({ title, note, action }: { title: string; note?: string; action?: React.ReactNode }) {
   return (
-    <div className="mb-1.5 flex flex-wrap items-center gap-2">
-      <h3 className="font-semibold">{title}</h3>
+    <div className="mb-3 flex flex-wrap items-center gap-2.5">
+      <h3 className="text-sm font-semibold">{title}</h3>
       {note && <span className="text-xs text-faint">{note}</span>}
       {action && <span className="ml-auto">{action}</span>}
     </div>

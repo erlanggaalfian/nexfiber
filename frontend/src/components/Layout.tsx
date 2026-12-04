@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DropdownMenu, Popover } from "radix-ui";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { api, qs, type OltRow, type OnuRow, type Page, type SystemStatus } from "../lib/api";
+import { api, qs, type OnuRow, type Page, type SystemStatus } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useJobStream } from "../lib/jobs";
 import { jobToastTracker } from "../lib/jobToast";
@@ -170,7 +170,7 @@ function AvatarMenu() {
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={4} className={`${overlay} w-60`}>
           <div className="px-2 py-1.5">
-            <p className="truncate text-sm text-primary">{me.full_name}</p>
+            <p className="truncate text-sm text-primary" title={me.full_name}>{me.full_name}</p>
             <p className="text-xs text-secondary">{roleLabel(me.role)}</p>
           </div>
           <DropdownMenu.Separator className="my-1 h-px bg-line" />
@@ -256,8 +256,8 @@ function QuickSearchTrigger({ onOpen, compact = false }: { onOpen: () => void; c
 /** Palette Quick Search (DESIGN §11/§13: ⌘K/Ctrl+K atau "/"). Mencari SN /
  *  nama pelanggan lewat endpoint list yang sudah ada — GET /api/onus?q=
  *  (mencocokkan serial, nama pelanggan, customer_id, MAC, nama, alamat,
- *  PPPoE, external_id) dan GET /api/olts/rows?search= untuk OLT — tanpa
- *  endpoint backend baru. Hasil dikelompokkan ONU · OLT; Enter/klik
+ *  PPPoE, external_id) dan GET /api/olts/quick-search untuk OLT
+ *  (ringan, tanpa agregat ONU). Hasil dikelompokkan ONU · OLT; Enter/klik
  *  membuka Detail ONU (/onu/:id) atau Detail OLT (/olt/:id). */
 function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const navigate = useNavigate();
@@ -279,7 +279,9 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
   }, [q]);
   useEffect(() => { setActive(0); }, [debounced]);
 
-  const ready = open && debounced.length >= 2;
+  // Minimal 3 karakter: pola ILIKE di bawah 3 karakter tidak membentuk
+  // trigram sehingga pencarian memindai tabel (E-09 putaran 40).
+  const ready = open && debounced.length >= 3;
   const onus = useQuery({
     queryKey: ["quick-search-onus", debounced],
     queryFn: () => api<Page<OnuRow>>(`/api/onus${qs({ q: debounced, page: 1, size: 8, sort: "serial" })}`),
@@ -287,7 +289,9 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
   });
   const olts = useQuery({
     queryKey: ["quick-search-olts", debounced],
-    queryFn: () => api<OltRow[]>(`/api/olts/rows${qs({ search: debounced })}`),
+    // Endpoint ringan tanpa GROUP BY hitungan ONU per jeda ketik.
+    queryFn: () => api<{ id: number; name: string; host: string; model: string; status: string }[]>(
+      `/api/olts/quick-search${qs({ q: debounced })}`),
     enabled: ready,
   });
 
@@ -308,7 +312,7 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
         key: `olt-${o.id}`,
         kind: "olt",
         title: o.name,
-        sub: `${o.host} · ${statusLabel(o.status)} · ${o.onu_online}/${o.onu_count} ONU online`,
+        sub: `${o.host} · ${o.model} · ${statusLabel(o.status)}`,
         to: `/olt/${o.id}`,
         status: o.status,
       });
@@ -431,8 +435,8 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
             max-h keseluruhan, jadi di layar pendek atau saat keyboard
             terbuka panel tidak memanjang melewati tepi bawah. */}
         <div id="quick-search-results" role="listbox" aria-label="Hasil pencarian" className="min-h-0 flex-1 overflow-y-auto p-1">
-          {debounced.length < 2 ? (
-            <p className="px-3 py-4 text-sm text-secondary">Ketik minimal 2 karakter untuk mencari nomor seri, nama pelanggan, atau OLT.</p>
+          {debounced.length < 3 ? (
+            <p className="px-3 py-4 text-sm text-secondary">Ketik minimal 3 karakter untuk mencari nomor seri, nama pelanggan, atau OLT.</p>
           ) : noHits ? (
             <p className="px-3 py-4 text-sm text-secondary">Tidak ada hasil untuk “{debounced}”.</p>
           ) : (
@@ -572,9 +576,11 @@ function MobileTopBar({ isTab, title, section, disconnected, onSearchOpen }: {
           pill status + cari + avatar di kanan. */}
       <span className="min-w-0 flex-1">
         {section && (
-          <span className="block truncate text-[11px] font-medium uppercase tracking-wider text-muted">{section}</span>
+          <span className="block truncate text-[11px] font-medium uppercase tracking-wider text-muted" title={section}>{section}</span>
         )}
-        <span className="block truncate text-base font-semibold leading-tight tracking-display text-primary">{title}</span>
+        {/* Judul membungkus dua baris sebelum terpotong: nama OLT atau
+            halaman panjang tetap terbaca di sentuh tanpa hover. */}
+        <span className="line-clamp-2 text-base font-semibold leading-tight tracking-display text-primary" title={title}>{title}</span>
       </span>
       <StatusPill disconnected={disconnected} compact />
       <QuickSearchTrigger onOpen={onSearchOpen} compact />

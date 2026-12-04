@@ -489,7 +489,7 @@ function PppCard({ ppp, managed, busy, onRefresh, onApply }: {
   return (
     <AccordionCard icon={<Globe size={16} aria-hidden />}
       title={`PPP Interface${idx ? ` ${idx}` : ""} · ${ppp.name ?? "PPPoE"}`}
-      summary={`${ppp.connection_status ?? "-"} · ${ppp.external_ip ?? "-"}`}
+      summary={`${ppp.connection_status ?? "—"} · ${ppp.external_ip ?? "—"}`}
       onRefresh={onRefresh} refreshBusy={busy}>
       <Row label="Status"><TonePill tone={ppp.connection_status === "Connected" ? "up" : "idle"}>{ppp.connection_status ?? "Tidak diketahui"}</TonePill></Row>
       <Row label="Nama koneksi">{dash(ppp.name)}</Row>
@@ -552,7 +552,7 @@ function IpCard({ ip, managed, busy, onRefresh, onApply }: {
   return (
     <AccordionCard icon={<Globe size={16} aria-hidden />}
       title={`IP Interface${idx ? ` ${idx}` : ""} · ${ip.name ?? "WAN IP"}`}
-      summary={`${ip.connection_status ?? "-"} · ${ip.external_ip ?? "-"}`}
+      summary={`${ip.connection_status ?? "—"} · ${ip.external_ip ?? "—"}`}
       onRefresh={onRefresh} refreshBusy={busy}>
       <Row label="Status"><TonePill tone={ip.connection_status === "Connected" ? "up" : "idle"}>{ip.connection_status ?? "Tidak diketahui"}</TonePill></Row>
       <Row label="Tipe koneksi">{dash(ip.connection_type)}</Row>
@@ -622,7 +622,7 @@ function LanDhcpCard({ dev, managed, busy, onRefresh, onApply }: {
   const dis = !managed || busy;
   return (
     <AccordionCard icon={<PlugsConnected size={16} aria-hidden />} title="LAN DHCP Server"
-      summary={`${lan.dhcp_enable ? "Aktif" : "Nonaktif"} · ${lan.ip ?? "-"}`}
+      summary={`${lan.dhcp_enable ? "Aktif" : "Nonaktif"} · ${lan.ip ?? "—"}`}
       onRefresh={onRefresh} refreshBusy={busy}>
       <ERow label="Server DHCP">
         <EBool value={form.values.dhcp_enable} disabled={dis} onChange={(v) => form.set("dhcp_enable", v)} />
@@ -721,7 +721,7 @@ function WlanCard({ wlan, managed, busy, onRefresh, onApply }: {
   return (
     <AccordionCard icon={<Broadcast size={16} aria-hidden />}
       title={`Wireless LAN ${wlan.index}${wlan.rf_band ? ` · ${String(wlan.rf_band)}` : ""}`}
-      summary={`${wlan.ssid ?? "-"} · ${wlan.enable ? "Aktif" : "Nonaktif"}`}
+      summary={`${wlan.ssid ?? "—"} · ${wlan.enable ? "Aktif" : "Nonaktif"}`}
       onRefresh={onRefresh} refreshBusy={busy}>
       <ERow label="SSID"><EText value={form.values.ssid} disabled={dis} onChange={(v) => form.set("ssid", v)} /></ERow>
       <ERow label="Kata sandi WiFi">
@@ -1196,9 +1196,9 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
       </ModalRow>
       <div className="rounded-sm border border-line bg-sunken px-3 py-2.5">
         <p className="text-sm"><span className="font-semibold text-ink">ACS URL:</span>{" "}
-          <span className="font-mono-num text-muted">{chosen?.acs_url ?? "-"}</span></p>
+          <span className="font-mono-num text-muted">{chosen?.acs_url ?? "—"}</span></p>
         <p className="text-sm"><span className="font-semibold text-ink">Username:</span>{" "}
-          <span className="font-mono-num text-muted">{chosen?.username ?? "-"}</span></p>
+          <span className="font-mono-num text-muted">{chosen?.username ?? "—"}</span></p>
       </div>
       <Help>
         Pilih profil, lalu Simpan untuk mendorong konfigurasi TR-069 ke ONU

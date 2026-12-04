@@ -733,7 +733,7 @@ function ChartCard(
         </div>
         {toggle}
       </div>
-      <div title="Klik untuk memperbesar" className="flex flex-1 flex-col"
+      <div title="Klik untuk memperbesar" className="flex flex-1 cursor-pointer flex-col rounded-lg transition-shadow duration-150 ease-out motion-reduce:transition-none hover:shadow-[inset_0_0_0_1px_var(--border-subtle)]"
            onPointerDown={(e) => { touchRef.current = e.pointerType === "touch"; }}
            onClick={() => { if (!touchRef.current) onOpen(); }}>
         {children}

@@ -71,7 +71,10 @@ export function InlineSettingCard({ title, label, value, onChange, placeholder, 
       <SectionHeader title={title} className="mb-3" />
       {banner}
       <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-64 flex-1">
+        {/* Margin bawah Field dinetralkan di baris ini: items-end
+            meratakan tombol ke tepi bawah item flex, jadi margin
+            14px Field membuat tombol duduk lebih rendah dari isian. */}
+        <div className="min-w-64 flex-1 [&>div]:mb-0">
           <Field label={label}>
             <input className={input} value={value} placeholder={placeholder}
                    disabled={disabled} onChange={(e) => onChange(e.target.value)} />

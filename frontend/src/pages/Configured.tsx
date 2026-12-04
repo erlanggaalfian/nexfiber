@@ -673,7 +673,7 @@ export function Configured() {
       )}
 
       {picked.length > 0 && (
-        <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 mt-4 flex flex-wrap items-center gap-2.5 rounded-xl border border-subtle bg-surface p-3 shadow-overlay lg:bottom-0">
+        <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-subtle bg-surface p-4 shadow-overlay sm:p-5 lg:bottom-0">
           <span className="font-mono-num font-semibold">{picked.length} dipilih</span>
           {/* Reboot, Sinkron ulang, dan Nonaktifkan memutus atau mengubah
               layanan pelanggan: garis rose (danger) seperti kelompok
