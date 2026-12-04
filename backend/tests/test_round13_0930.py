@@ -233,6 +233,7 @@ async def _cleanup(ids) -> None:
         await db.execute(delete(SpeedProfile).where(
             SpeedProfile.olt_id == ids.olt.id))
         await db.execute(delete(Vlan).where(Vlan.olt_id == ids.olt.id))
+        await db.execute(delete(Vlan).where(Vlan.name.like("R13G-%")))
         await db.execute(delete(PonPort).where(PonPort.olt_id == ids.olt.id))
         await db.execute(delete(Zone).where(Zone.owner_id.in_(user_ids)))
         await db.execute(delete(OnuPreset).where(
@@ -431,7 +432,7 @@ async def test_egress_via_service_vlan_ids_and_allowed_bound():
             with pytest.raises(ActionValidationError):
                 await onu_action_service.run_action(
                     db, onu.id, "eth-port",
-                    {"port": 1, "mode": "trunk",
+                    {"port": 1, "mode": "trunk", "confirm": True,
                      "allowed_vlans": list(range(200, 233))}, ids.admin)
             # 1000 duplikat satu VLAN: dedup membuat egress terpanggil
             # sekali, bukan seribu kali.
@@ -457,7 +458,7 @@ async def test_egress_via_service_vlan_ids_and_allowed_bound():
             try:
                 out = await onu_action_service.run_action(
                     db, onu.id, "eth-port",
-                    {"port": 1, "mode": "trunk",
+                    {"port": 1, "mode": "trunk", "confirm": True,
                      "allowed_vlans": [200] * 1000}, ids.admin)
             finally:
                 onu_service.require_vlan_egress = orig_egress
@@ -480,8 +481,8 @@ async def test_delete_profile_and_global_vlan_detach_soft_deleted_refs():
                 db, SpeedProfileCreate(name=f"R13-{tag}", direction="download",
                                        speed_kbps=20480, olt_id=ids.olt.id),
                 ids.admin)
-            gvlan = Vlan(olt_id=None, vlan_id=300, name="GLOBAL",
-                         type="internet")
+            gvlan = Vlan(olt_id=None, vlan_id=1000 + int(tag, 16) % 2000,
+                         name=f"R13G-{tag}", type="internet")
             db.add(gvlan)
             await db.flush()
             dead = await _mk_onu(
