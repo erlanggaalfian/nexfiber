@@ -12,7 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import { Confirm, Drawer, Field, JobTrace, input } from "../../crud";
 import { Help, ModalShell, PasswordInput, Radios, Row as ModalRow, Select } from "../modals/ModalShell";
-import { fmtAgo } from "../../data";
+import { fmtAgo, formatBytes } from "../../data";
 import { Button } from "../../ui/button";
 import { TonePill } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
@@ -43,14 +43,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 const dash = (v: unknown) => (v == null || v === "" ? "—" : String(v));
 const yesNo = (v: boolean | null | undefined) => (v == null ? "—" : v ? "Ya" : "Tidak");
-const fmtBytes = (v: unknown) => {
-  const n = typeof v === "number" ? v : Number(v);
-  if (!Number.isFinite(n)) return "—";
-  if (n >= 1e9) return `${(n / 1e9).toFixed(2).replace(".", ",")} GB`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace(".", ",")} MB`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(1).replace(".", ",")} KB`;
-  return `${n} B`;
-};
+/* Ukuran byte memakai formatBytes bersama di components/data. */
 const fmtUptime = (v: unknown) => {
   const n = typeof v === "number" ? v : Number(v);
   if (!Number.isFinite(n) || n < 0) return "—";
@@ -517,7 +510,7 @@ function Tr069Sections({ dev, managed, busy, onRefresh, onEditPpp, onEditWlan, o
         {(dev.lan_ports ?? []).map((p) => (
           <Row key={p.index} label={dash(p.name)}>
             <span className="font-mono-num text-xs">
-              ↓ {fmtBytes(p.counters.bytes_received)} · ↑ {fmtBytes(p.counters.bytes_sent)}
+              ↓ {formatBytes(p.counters.bytes_received)} · ↑ {formatBytes(p.counters.bytes_sent)}
               {" "}· paket ↓ {dash(p.counters.packets_received)} ↑ {dash(p.counters.packets_sent)}
               {" "}· galat ↓ {dash(p.counters.errors_received)} ↑ {dash(p.counters.errors_sent)}
             </span>
@@ -560,7 +553,7 @@ function Tr069Sections({ dev, managed, busy, onRefresh, onEditPpp, onEditWlan, o
         {dev.wlan.map((w) => (
           <Row key={w.index} label={w.ssid ?? `WiFi ${w.index}`}>
             <span className="font-mono-num text-xs">
-              ↓ {fmtBytes(w.counters?.bytes_received)} · ↑ {fmtBytes(w.counters?.bytes_sent)}
+              ↓ {formatBytes(w.counters?.bytes_received)} · ↑ {formatBytes(w.counters?.bytes_sent)}
               {" "}· gagal PSK {dash(w.counters?.psk_failures)}
             </span>
           </Row>

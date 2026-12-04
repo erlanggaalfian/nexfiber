@@ -8,7 +8,7 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { ChartDot, ChartLiveRegion, ChartPopup, useChartHover } from "../../chartHover";
-import { ChartSkeleton, ErrorState, RX_BUCKETS, StaleBanner, dropLabel, dropWhen, fmt1, fmtDateTime, fmtTime, nf, statusLabel, validRxDbm } from "../../data";
+import { ChartSkeleton, ErrorState, RX_BUCKETS, StaleBanner, dropLabel, dropWhen, fmt1, fmtDateTime, fmtTime, formatBytes, nf, statusLabel, validRxDbm } from "../../data";
 import type { SignalPoint, TrafficHistoryPoint } from "../../../lib/api";
 import { SectionHeader } from "../../ui/SectionHeader";
 import { SegmentedControl } from "../../ui/SegmentedControl";
@@ -464,8 +464,7 @@ function TrafficCoverage({ points, range }: { points: TrafficHistoryPoint[]; ran
     pushBlock(Math.max(dt, 1), isGap ? "bg-line-strong" : "bg-fiber",
       `${fmtDateTime(p.sampled_at)} · ${isGap ? "tidak ada sampel" : "ada sampel"}`);
   });
-  const fmtBytes = (b: number) =>
-    b >= 1e9 ? `${comma(b / 1e9, 2)} GB` : b >= 1e6 ? `${comma(b / 1e6, 1)} MB` : `${comma(b / 1e3, 0)} KB`;
+  /* Volume perkiraan memakai formatBytes bersama di components/data. */
   return (
     <div className="mt-2">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
@@ -473,7 +472,7 @@ function TrafficCoverage({ points, range }: { points: TrafficHistoryPoint[]; ran
         <span className="text-[11px] text-muted">{nf.format(points.length)} titik, {nf.format(gaps)} celah</span>
       </div>
       <p className="mb-1 text-[11px] text-muted">
-        Total unduh ±{fmtBytes(downBytes)}, unggah ±{fmtBytes(upBytes)} (perkiraan dari sampel)
+        Total unduh ±{formatBytes(downBytes)}, unggah ±{formatBytes(upBytes)} (perkiraan dari sampel)
       </p>
       <div className="flex h-2 w-full overflow-hidden rounded-sm bg-line-strong" role="img"
            aria-label={`Cakupan sampel trafik: ${nf.format(points.length)} titik, ${nf.format(gaps)} celah`}>

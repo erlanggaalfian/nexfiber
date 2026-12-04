@@ -485,6 +485,24 @@ export const fmtDateTimeSec = (iso: string | null) => {
   return d ? `${dateFmt.format(d)}, ${timeSecFmt.format(d)}` : "—";
 };
 
+/** Satu formatter ukuran byte untuk seluruh aplikasi (ukuran tabel
+ *  Graph Data, trafik tunnel VPN, counter TR-069, perkiraan volume
+ *  sampel): basis 1024, satuan B sampai TB, desimal koma. Sebelumnya
+ *  empat salinan lokal dengan basis dan presisi berbeda, dan salinan
+ *  VPN berhenti di MB sehingga trafik di atas 1 GB tampil ribuan MB.
+ *  Nilai tak terbaca (null, bukan angka, negatif) tampil strip,
+ *  bukan mengarang nol. */
+export function formatBytes(value: unknown): string {
+  const n = typeof value === "number" ? value : Number(value);
+  if (value == null || !Number.isFinite(n) || n < 0) return "—";
+  if (n < 1024) return `${Math.round(n)} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let scaled = n / 1024;
+  let unit = units[0];
+  for (let i = 1; i < units.length && scaled >= 1024; i += 1) { scaled /= 1024; unit = units[i]; }
+  return `${scaled.toFixed(scaled >= 10 ? 0 : 1).replace(".", ",")} ${unit}`;
+}
+
 /** Jam saja bila hari ini (Asia/Jakarta), bertanggal bila bukan: waktu
  *  sinkron terakhir kemarin tidak terbaca sebagai hari ini. */
 export function fmtTimeDay(iso: string | null): string {

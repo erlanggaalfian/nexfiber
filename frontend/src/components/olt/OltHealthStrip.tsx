@@ -85,7 +85,9 @@ function collectItems(d: Detail): Item[] {
     down.push({
       severity: "down",
       title: `${nf.format(ponDown.length)} port PON tidak aktif`,
-      detail: ponDown.length > 3 ? `${names.join(", ")} +${ponDown.length - 3} lagi` : names.join(", "),
+      /* Nama port diawali kata "port": tanpa itu "1 port PON tidak
+         aktif 1/2/2" terbaca seperti hitungan ganda. */
+      detail: ponDown.length > 3 ? `port ${names.join(", ")} +${ponDown.length - 3} lagi` : `port ${names.join(", ")}`,
     });
   }
   const ponUnknown = d.pon_ports.filter((p) => p.oper_state !== "up" && p.oper_state !== "down" && p.onu_count > 0);
@@ -94,7 +96,7 @@ function collectItems(d: Detail): Item[] {
     warn.push({
       severity: "warn",
       title: `Status ${nf.format(ponUnknown.length)} port PON belum terbaca`,
-      detail: ponUnknown.length > 3 ? `${names.join(", ")} +${ponUnknown.length - 3} lagi` : names.join(", "),
+      detail: ponUnknown.length > 3 ? `port ${names.join(", ")} +${ponUnknown.length - 3} lagi` : `port ${names.join(", ")}`,
     });
   }
   const cardsDown = d.cards.filter((c) => (c.status ?? "").toLowerCase().includes("offline"));

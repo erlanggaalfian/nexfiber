@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ChartDot, ChartLiveRegion, ChartPopup, useChartHover } from "../../components/chartHover";
 import { Confirm, Field, filterInput, input } from "../../components/crud";
-import { ChartSkeleton, ErrorState, PageTitle, Skeleton, StaleBanner, dropLabel, dropWhen, fmt1, fmt2, fmtDateTime, nf, onuStatusKey, ponLabel, validRxDbm, vendorLabel } from "../../components/data";
+import { ChartSkeleton, ErrorState, PageTitle, Skeleton, StaleBanner, dropLabel, dropWhen, fmt1, fmt2, fmtDateTime, formatBytes, nf, onuStatusKey, ponLabel, validRxDbm, vendorLabel } from "../../components/data";
 import { TimeAxis, areaPath, axisTick, axisTickLabels, niceTop, segPoints, signalDomain } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -34,16 +34,8 @@ const META = {
   signal: { title: "Riwayat sinyal" },
 } as const;
 /* Format angka dan tanggal memakai nf dan fmtDateTime bersama dari
-   components/data, sama seperti seluruh aplikasi. */
-const bytes = (value: number | null) => {
-  if (value === null) return "—";
-  if (value < 1024) return `${value} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let n = value / 1024;
-  let unit = units[0];
-  for (let i = 1; i < units.length && n >= 1024; i += 1) { n /= 1024; unit = units[i]; }
-  return `${n.toFixed(n >= 10 ? 0 : 1).replace(".", ",")} ${unit}`;
-};
+   components/data, sama seperti seluruh aplikasi. Ukuran byte juga
+   bersama: formatBytes di components/data. */
 const todayWib = () => new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit",
 }).format(new Date());
@@ -663,7 +655,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
 
       <dl className="mb-5 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
         <div><dt className="text-xs text-muted">Baris</dt><dd className="font-mono-num">{nf.format(stat?.rows ?? 0)}</dd></div>
-        <div><dt className="text-xs text-muted">Ukuran tabel (semua OLT)</dt><dd className="font-mono-num">{bytes(stat?.size_bytes ?? null)}</dd></div>
+        <div><dt className="text-xs text-muted">Ukuran tabel (semua OLT)</dt><dd className="font-mono-num">{formatBytes(stat?.size_bytes ?? null)}</dd></div>
         <div><dt className="text-xs text-muted">Tertua</dt><dd className="font-mono-num">{fmtDateTime(stat?.oldest_at ?? null)}</dd></div>
         <div><dt className="text-xs text-muted">Terbaru</dt><dd className="font-mono-num">{fmtDateTime(stat?.newest_at ?? null)}</dd></div>
       </dl>

@@ -13,7 +13,7 @@ import * as z from "zod";
 import {
   Confirm, Drawer, Field, MobileCard, TableCard, cardActions, input, rowActions,
 } from "../../components/crud";
-import { PageTitle, fmtAgo, fmtDateTime, nf } from "../../components/data";
+import { PageTitle, fmtAgo, fmtDateTime, formatBytes, nf } from "../../components/data";
 import { PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
 import { SectionHeader } from "../../components/ui/SectionHeader";
@@ -32,12 +32,10 @@ const schema = z.object({
 });
 type Form = z.input<typeof schema>;
 
-function fmtBytes(n: number | null): string {
-  if (n === null) return "—";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1).replace(".", ",")} KB`;
-  return `${(n / 1024 / 1024).toFixed(1).replace(".", ",")} MB`;
-}
+/* Ukuran byte memakai formatBytes bersama di components/data.
+   Arah trafik dari sudut server OpenVPN: bytes_in diterima server
+   dari MikroTik, bytes_out dikirim server ke MikroTik, jadi labelnya
+   masuk/keluar, bukan panah unduh/unggah yang sudutnya ambigu. */
 
 function TunnelDrawer({ edit, onClose }: { edit: VpnTunnel | null; onClose: () => void }) {
   const qc = useQueryClient();
@@ -296,7 +294,7 @@ export function VpnTunnels() {
             <td className="font-mono-num">{t.client_ip ?? "—"}</td>
             <td className="font-mono-num">{t.tunnel_ip ?? "—"}</td>
             <td>{t.routes.length ? <span className="font-mono-num">{t.routes.join(", ")}</span> : "—"}</td>
-            <td className="font-mono-num text-sm">{fmtBytes(t.bytes_in)} / {fmtBytes(t.bytes_out)}</td>
+            <td className="font-mono-num text-sm">masuk {formatBytes(t.bytes_in)} · keluar {formatBytes(t.bytes_out)}</td>
             <td>
               <div className={rowActions}>
                 <Button size="sm" variant="quiet" aria-label={`Skrip ${t.username}`} onClick={() => setScriptFor(t)}>Skrip</Button>
@@ -321,7 +319,7 @@ export function VpnTunnels() {
             </p>
             <p className="mt-1 text-sm break-words text-muted">
               {t.routes.length ? <span className="font-mono-num">{t.routes.join(", ")}</span> : "Tanpa rute"}
-              {" · "}<span className="font-mono-num">{fmtBytes(t.bytes_in)} / {fmtBytes(t.bytes_out)}</span>
+              {" · "}<span className="font-mono-num">masuk {formatBytes(t.bytes_in)} · keluar {formatBytes(t.bytes_out)}</span>
               {" · terakhir "}<span title={fmtDateTime(t.last_seen_at)}>{fmtAgo(t.last_seen_at)}</span>
             </p>
             <div className={cardActions}>
