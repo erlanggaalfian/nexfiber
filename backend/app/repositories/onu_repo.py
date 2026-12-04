@@ -56,7 +56,12 @@ def _onu_rows(list_only: bool = False) -> Select:
     stmt = (
         select(Onu, Olt.name, PonPort.slot, PonPort.port, DownProfile.name, UpProfile.name,
                Vlan.vlan_id, Zone.name, Splitter.name, OnuPreset.name, User.username,
-               DownProfile.speed_kbps, UpProfile.speed_kbps)
+               DownProfile.speed_kbps, UpProfile.speed_kbps,
+               # Status + sinkron terakhir OLT pemilik untuk Detail ONU:
+               # join Olt per PK ini sudah ada, jadi dua kolom ini ikut
+               # di sini alih-alih db.get(Olt) entitas penuh (JSONB
+               # cards/settings + kredensial terenkripsi) per muat detail.
+               Olt.status, Olt.last_sync_at)
         .join(Olt, Olt.id == Onu.olt_id)
         .join(PonPort, PonPort.id == Onu.pon_port_id)
         .outerjoin(DownProfile, DownProfile.id == Onu.download_speed_profile_id)

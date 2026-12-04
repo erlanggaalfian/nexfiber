@@ -111,14 +111,18 @@ async def list_profiles(db: AsyncSession, olt_id: int | None, user: User,
     # baris itu (pola yang sama dengan _onu_count di master_data_repo, hanya
     # saja kolom FK-nya bergantung arah). _row_for (satu baris) tetap memakai
     # count langsung — itu bukan N+1.
+    # count() bukan count(id): id PK non-null sehingga hasilnya sama,
+    # tetapi indeks parsial profil (download/upload_speed_profile_id)
+    # tidak memuat id sehingga count(id) memaksa kunjungan heap per
+    # baris; count() dijawab index-only (konvensi _onu_count).
     dl_count = (
-        select(func.count(Onu.id))
+        select(func.count()).select_from(Onu)
         .where(Onu.download_speed_profile_id == SpeedProfile.id,
                Onu.deleted_at.is_(None))
         .scalar_subquery()
     )
     ul_count = (
-        select(func.count(Onu.id))
+        select(func.count()).select_from(Onu)
         .where(Onu.upload_speed_profile_id == SpeedProfile.id,
                Onu.deleted_at.is_(None))
         .scalar_subquery()
@@ -291,7 +295,7 @@ async def update_profile(db: AsyncSession, profile_id: int, body: SpeedProfileUp
     col = Onu.download_speed_profile_id if profile.direction == "download" \
         else Onu.upload_speed_profile_id
     in_use = await db.scalar(
-        select(func.count(Onu.id)).where(col == profile.id, Onu.deleted_at.is_(None))) or 0
+        select(func.count()).select_from(Onu).where(col == profile.id, Onu.deleted_at.is_(None))) or 0
     device_fields = {"name": profile.name, "speed_kbps": profile.speed_kbps,
                      "olt_id": profile.olt_id, "vlan_db_id": profile.vlan_db_id}
     changed = [f for f, old in device_fields.items()
@@ -427,7 +431,7 @@ async def _row_for(db: AsyncSession, profile: SpeedProfile) -> SpeedProfileRow:
     col = Onu.download_speed_profile_id if profile.direction == "download" \
         else Onu.upload_speed_profile_id
     onu_count = await db.scalar(
-        select(func.count(Onu.id)).where(col == profile.id, Onu.deleted_at.is_(None))) or 0
+        select(func.count()).select_from(Onu).where(col == profile.id, Onu.deleted_at.is_(None))) or 0
     return _row(profile, olt_name, vlan, onu_count)
 
 

@@ -255,8 +255,12 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
         # walk parsial yang kehilangan satu PON kecil tidak boleh
         # menghukum ONU PON itu (penjaga massal global saja tidak cukup).
         represented_pons = {(slot, port) for (slot, port, _idx) in reported_keys}
+        # Hanya job OLT ini: kandidat absent di bawah seluruhnya ONU
+        # OLT ini, jadi job aktif OLT lain tidak pernah mengubah
+        # hasilnya dan tidak perlu dimuat tiap siklus menit.
         _active_result = await db.execute(
             select(Job.onu_id).where(
+                Job.olt_id == olt.id,
                 Job.onu_id.is_not(None),
                 Job.status.in_(("pending", "running"))))
         _scalars = getattr(_active_result, "scalars", None)

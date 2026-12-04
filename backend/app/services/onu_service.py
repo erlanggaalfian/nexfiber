@@ -184,6 +184,8 @@ def _row(onu: Onu, olt_name: str, slot: int, port: int, download_profile_name: s
          preset_name: str | None = None, registered_by_name: str | None = None,
          download_profile_kbps: int | None = None,
          upload_profile_kbps: int | None = None,
+         olt_status: str | None = None,
+         olt_last_sync_at=None,
          fields: dict | None = None) -> dict:
     # fields membatasi kolom Onu yang dibaca: jalur daftar memuat entitas
     # terpangkas (onu_repo load_only), dan membaca atribut di luar
@@ -206,7 +208,7 @@ def _row(onu: Onu, olt_name: str, slot: int, port: int, download_profile_name: s
         data["ip_address"] = str(onu.ip_address) if onu.ip_address else None
     if "wan_ip_address" in wanted:
         data["wan_ip_address"] = str(onu.wan_ip_address) if onu.wan_ip_address else None
-    return {**data, "olt_name": olt_name, "slot": slot, "port": port,
+    out = {**data, "olt_name": olt_name, "slot": slot, "port": port,
             "download_profile_name": clean_profile_name(download_profile_name),
             "upload_profile_name": clean_profile_name(upload_profile_name),
             "download_profile_kbps": download_profile_kbps,
@@ -214,6 +216,14 @@ def _row(onu: Onu, olt_name: str, slot: int, port: int, download_profile_name: s
             "vlan_number": vlan_number,
             "zone_name": zone_name, "splitter_name": splitter_name,
             "preset_name": preset_name, "registered_by_name": registered_by_name}
+    # Hanya OnuDetail yang punya field ini; OnuRow mengabaikan kunci
+    # asing. olt_status None (baris lama tanpa kolom ini) tidak
+    # ditulis supaya default skema ("online") tetap berlaku, bukan
+    # None yang ditolak validasi str.
+    if olt_status is not None:
+        out["olt_status"] = olt_status
+        out["olt_last_sync_at"] = olt_last_sync_at
+    return out
 
 async def search_onus(db: AsyncSession, user: User, *, q: str | None, olt_id: int | None = None,
                       pon_port_id: int | None = None, state: str | None = None,
@@ -352,11 +362,13 @@ async def _service_vlans(db: AsyncSession, onu: Onu) -> list[OnuServiceVlan] | N
     # jalur attached-vlans di onu_action_service).
     clean = [n for n in numbers
              if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 4094]
-    rows = (await db.execute(select(Vlan).where(
+    # Hanya tiga kolom yang dibaca classify_service_vlans: entitas
+    # Vlan penuh ikut menarik kolom lain per muat Detail ONU.
+    rows = await db.execute(select(Vlan.vlan_id, Vlan.name, Vlan.type).where(
         or_(Vlan.olt_id == onu.olt_id, Vlan.olt_id.is_(None)),
         Vlan.vlan_id.in_(clean),
-    ).order_by(Vlan.olt_id.nulls_first()))).scalars()
-    master = {v.vlan_id: (v.name, v.type) for v in rows}
+    ).order_by(Vlan.olt_id.nulls_first()))
+    master = {vlan_id: (name, type_) for vlan_id, name, type_ in rows}
     return [
         OnuServiceVlan(vlan_id=v.vlan_id, name=v.name, is_management=v.is_management,
                        in_master=v.in_master)
@@ -399,10 +411,8 @@ async def _detail_from_row(db: AsyncSession, row, user: User) -> OnuDetail:
         authorized_on=meta.authorized_on.isoformat() if meta.authorized_on else None,
         structured=meta.structured)
     detail.service_vlans = await _service_vlans(db, row[0])
-    olt = await db.get(Olt, row[0].olt_id)
-    if olt is not None:
-        detail.olt_status = olt.status
-        detail.olt_last_sync_at = olt.last_sync_at
+    # olt_status/olt_last_sync_at datang dari join _onu_rows lewat
+    # _row; tidak ada lagi db.get(Olt) entitas penuh di jalur ini.
     detail.mgmt_vlan = next((v.vlan_id for v in detail.service_vlans or [] if v.is_management), None)
     _apply_mode_defaults(detail)
     # Password PPPoE = kredensial pelanggan: sama seperti running-config, manager saja.
@@ -1557,14 +1567,21 @@ async def refresh_onu_detail(db: AsyncSession, job: Job, driver: OltDriver) -> d
     def _field(name):
         return getattr(detail, name, None)
 
+    def _rx_bounded(value):
+        # float() polos pada nilai non-numerik meledakkan job ini
+        # dengan ValueError, padahal maksud batas titik tulis adalah
+        # nilai melanggar kontrak dibaca sebagai tidak terbaca.
+        if value is None:
+            return None
+        try:
+            return valid_rx_dbm(float(value))
+        except (TypeError, ValueError):
+            return None
+
     bounded = {
-        "rx_power_dbm": valid_rx_dbm(
-            float(_field("rx_power_dbm"))
-            if _field("rx_power_dbm") is not None else None),
+        "rx_power_dbm": _rx_bounded(_field("rx_power_dbm")),
         "tx_power_dbm": _bounded(_field("tx_power_dbm"), -10.0, 15.0),
-        "olt_rx_power_dbm": valid_rx_dbm(
-            float(_field("olt_rx_power_dbm"))
-            if _field("olt_rx_power_dbm") is not None else None),
+        "olt_rx_power_dbm": _rx_bounded(_field("olt_rx_power_dbm")),
         "temperature_c": _bounded(_field("temperature_c"), -40.0, 125.0),
         "voltage_v": _bounded(_field("voltage_v"), 0.0, 30.0),
         "bias_current_ma": _bounded(_field("bias_current_ma"), 0.0, 200.0),

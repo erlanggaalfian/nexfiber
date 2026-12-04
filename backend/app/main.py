@@ -312,21 +312,27 @@ async def system_status(
     hb = await db.get(Setting, "worker_heartbeat")
     last = hb.updated_at if hb else None
     scope = scope_olt_ids(user)
-    queued = scoped(select(func.count(Job.id)).where(Job.status == "pending"), Job.olt_id, scope)
+    now = datetime.now(UTC)
+    # Pending + macet dalam satu agregat FILTER atas himpunan pending
+    # yang sama: endpoint ini dipolling header tiap 30 detik, jadi dua
+    # scan indeks status per poll adalah kerja ganda. count() bukan
+    # count(id): PK non-null, hasil sama, index-only lebih mudah.
     # Macet = sudah boleh diklaim (run_after lewat) tetapi tidak diklaim
     # lebih dari JOB_STALLED_AFTER. Job dalam masa backoff atau penundaan
     # (run_after di masa depan) menunggu dengan sengaja; menghitungnya
     # dari created_at menyalakan "Sistem tertunda" palsu setiap ada retry.
-    stalled = scoped(
-        select(func.count(Job.id)).where(
-            Job.status == "pending",
-            Job.run_after <= datetime.now(UTC) - JOB_STALLED_AFTER,
-        ), Job.olt_id, scope)
+    counts = scoped(
+        select(
+            func.count(),
+            func.count().filter(Job.run_after <= now - JOB_STALLED_AFTER),
+        ).select_from(Job).where(Job.status == "pending"),
+        Job.olt_id, scope)
+    pending, stalled = (await db.execute(counts)).one()
     return {
-        "worker_alive": last is not None and datetime.now(UTC) - last < WORKER_ALIVE,
+        "worker_alive": last is not None and now - last < WORKER_ALIVE,
         "worker_heartbeat_at": last,
-        "jobs_pending": await db.scalar(queued),
-        "jobs_stalled": await db.scalar(stalled),
+        "jobs_pending": pending or 0,
+        "jobs_stalled": stalled or 0,
         "last_poll_at": await olt_repo.last_sync_at(db, scope),
     }
 

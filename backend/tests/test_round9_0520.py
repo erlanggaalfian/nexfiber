@@ -346,8 +346,10 @@ def test_system_status_stalled_uses_run_after():
     from app import main as main_mod
 
     source = inspect.getsource(main_mod.system_status)
-    assert "Job.run_after <= datetime.now(UTC) - JOB_STALLED_AFTER" in source
-    assert "Job.created_at < datetime.now(UTC) - JOB_STALLED_AFTER" not in source
+    # Bentuk agregat FILTER putaran 30: ambang macet tetap run_after
+    # terhadap satu cap `now` yang sama dengan cek heartbeat.
+    assert "Job.run_after <= now - JOB_STALLED_AFTER" in source
+    assert "Job.created_at" not in source
 
 
 # --- R9: no-store Detail ONU dan ekspor CSV -----------------------------------

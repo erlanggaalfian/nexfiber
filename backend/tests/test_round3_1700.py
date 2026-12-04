@@ -338,7 +338,12 @@ async def test_system_status_reports_stalled_separately():
     hb = SimpleNamespace(updated_at=datetime.now(UTC))
     db = MagicMock()
     db.get = AsyncMock(return_value=hb)
-    db.scalar = AsyncMock(side_effect=[5, 2, datetime.now(UTC)])
+    # Pending + macet kini satu agregat FILTER (putaran 30): execute
+    # mengembalikan pasangan (5, 2); scalar tinggal last_sync_at.
+    counts_result = MagicMock()
+    counts_result.one = MagicMock(return_value=(5, 2))
+    db.execute = AsyncMock(return_value=counts_result)
+    db.scalar = AsyncMock(return_value=datetime.now(UTC))
     user = User(id=1, username="uji", full_name="Uji", password_hash="x",
                 role="superadmin")
     out = await system_status(user=user, db=db)

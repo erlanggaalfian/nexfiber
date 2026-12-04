@@ -144,13 +144,17 @@ async def get_splitter_row(db: AsyncSession, splitter_id: int,
     return (await db.execute(stmt)).first()
 
 
-async def splitter_onus(db: AsyncSession, splitter_id: int) -> list[Onu]:
+async def splitter_onus(db: AsyncSession, splitter_id: int) -> list:
+    # Hanya kolom SplitterOnu: entitas penuh ikut menarik bytes
+    # kredensial terenkripsi dan JSONB per ONU pada tiap muat detail
+    # splitter. Baris hasil mendukung akses atribut per nama kolom.
     stmt = (
-        select(Onu)
+        select(Onu.id, Onu.serial_number, Onu.name, Onu.customer_name,
+               Onu.splitter_port)
         .where(Onu.splitter_id == splitter_id, Onu.deleted_at.is_(None))
         .order_by(Onu.splitter_port, Onu.serial_number)
     )
-    return list((await db.execute(stmt)).scalars().all())
+    return list(await db.execute(stmt))
 
 
 async def count_children(db: AsyncSession, splitter_id: int) -> int:
