@@ -10,6 +10,7 @@ import {
 } from "../crud";
 import { ModalShell } from "../onu/modals/ModalShell";
 import { Button } from "../ui/button";
+import { TonePill } from "../ui/StatusBadge";
 import { PageFooter, Pagination } from "../ui/Pagination";
 import { api, qs, type OltInterface, type Vlan } from "../../lib/api";
 import { DONE, useJob } from "../../lib/jobs";
@@ -38,20 +39,8 @@ const pushFailed = (v: Vlan) =>
 const pushPending = (v: Vlan) => v.push_state === "pending";
 
 function PushStatePill({ vlan }: { vlan: Vlan }) {
-  if (pushFailed(vlan)) {
-    return (
-      <span className="inline-flex shrink-0 items-center rounded-full border border-down/20 bg-down/10 px-2 py-0.5 text-xs font-medium text-down">
-        Push gagal
-      </span>
-    );
-  }
-  if (pushPending(vlan)) {
-    return (
-      <span className="inline-flex shrink-0 items-center rounded-full border border-warn/20 bg-warn/10 px-2 py-0.5 text-xs font-medium text-warn">
-        Push berjalan
-      </span>
-    );
-  }
+  if (pushFailed(vlan)) return <TonePill tone="down">Push gagal</TonePill>;
+  if (pushPending(vlan)) return <TonePill tone="warn">Push berjalan</TonePill>;
   return null;
 }
 
@@ -433,7 +422,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
         card={(v) => (
           <MobileCard key={v.id}>
             <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate font-medium" title={v.name}>{v.name}</span>
+              <span className="min-w-0 break-words font-medium leading-snug" title={v.name}>{v.name}</span>
               {v.name.replace(/\s+/g, "").toUpperCase() !== `VLAN${v.vlan_id}` && (
                 <span className="shrink-0 font-mono-num text-xs text-muted">VLAN {v.vlan_id}</span>
               )}
@@ -456,9 +445,9 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
                   {pushBusyFor(v) ? "Mengantre push…" : "Push ulang"}
                 </Button>
               )}
-              <Button size="sm" variant="quiet" disabled={v.olt_id === null || pushFailed(v) || pushPending(v)} onClick={() => setPorts(v)}>Port</Button>
-              <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Ubah</Button>
-              <Button size="sm" variant="dangerQuiet" onClick={() => setRemove(v)}>Hapus</Button>
+              <Button size="sm" variant="secondary" disabled={v.olt_id === null || pushFailed(v) || pushPending(v)} onClick={() => setPorts(v)}>Port</Button>
+              <Button size="sm" variant="secondary" onClick={() => setEdit(v)}>Ubah</Button>
+              <Button size="sm" variant="danger" onClick={() => setRemove(v)}>Hapus</Button>
             </div>
           </MobileCard>
         )}
@@ -498,8 +487,8 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
               )}
             </td>
             <td>{v.olt_id === null ? "Global" : "OLT"}</td>
-            <td className="text-right whitespace-nowrap">
-              <div className="flex justify-end gap-2">
+            <td className="text-right">
+              <div className="flex flex-wrap justify-end gap-2">
                 {pushFailed(v) && (
                   <Button size="sm" variant="fiber" disabled={pushBusyFor(v)} onClick={() => pushAgain.mutate(v)}>
                     {pushBusyFor(v) ? "Mengantre push…" : "Push ulang"}

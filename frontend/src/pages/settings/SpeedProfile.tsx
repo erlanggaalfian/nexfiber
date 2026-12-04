@@ -242,7 +242,7 @@ export function SpeedProfile() {
         />
       </div>
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="mb-5 flex flex-wrap items-center gap-3">
         <select value={oltId} onChange={(e) => { setOltId(e.target.value); setNote(""); setNoteError(false); }}
                 aria-label="Pilih OLT" className={filterInput}>
           <option value={ALL}>Semua OLT</option>
@@ -278,8 +278,9 @@ export function SpeedProfile() {
           ? <Button size="sm" onClick={() => setQ("")}>Hapus pencarian</Button>
           : addButton ?? undefined}
         columns={[
-          /* Aksi 26%: tiga aksi (Ubah, Simpan ke OLT, Hapus) butuh
-             ~250px; 14% lama membuat Ubah menempel ke kolom Status. */
+          /* Aksi 22%: tiga aksi (Ubah, Simpan ke OLT, Hapus) butuh
+             ~250px; 14% lama membuat Ubah menempel ke kolom Status.
+             Di bawah 1280 wadahnya membungkus, bukan meluber. */
           { label: "Nama", className: "w-[26%]" }, { label: "Kecepatan", className: "w-[14%] text-right" },
           { label: "OLT", className: "w-[12%]" }, { label: "VLAN", className: "w-[7%] text-right" },
           { label: "ONU", className: "w-[7%] text-right" }, { label: "Status", className: "w-[12%] text-center" },
@@ -288,7 +289,7 @@ export function SpeedProfile() {
         card={(p: SpeedProfileRow) => (
           <MobileCard key={p.id}>
             <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate font-medium" title={p.name}>{p.name}</span>
+              <span className="min-w-0 break-words font-medium leading-snug" title={p.name}>{p.name}</span>
               <span className="shrink-0"><TonePill tone={p.is_active ? "up" : "idle"}>{p.is_active ? "Aktif" : "Nonaktif"}</TonePill></span>
             </div>
             <p className="mt-1 font-mono-num text-xs text-muted">
@@ -296,14 +297,14 @@ export function SpeedProfile() {
             </p>
             {canWrite && (
               <div className="mt-2 flex flex-wrap gap-2">
-                <Button size="sm" variant="quiet" aria-label={`Ubah ${p.name}`} onClick={() => setDrawer({ edit: p })}>Ubah</Button>
+                <Button size="sm" variant="secondary" aria-label={`Ubah ${p.name}`} onClick={() => setDrawer({ edit: p })}>Ubah</Button>
                 {/* Profil Semua OLT: klik membuka Ubah supaya OLT-nya bisa dipilih
                     (tombol disabled + tooltip tidak menjelaskan apa pun di sentuh). */}
-                <Button size="sm" variant="quiet" disabled={push.isPending} className={!p.olt_id ? "opacity-50" : ""}
+                <Button size="sm" variant="secondary" disabled={push.isPending} className={!p.olt_id ? "opacity-50" : ""}
                         title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Klik untuk mengubah profil dan memilih OLT-nya." : undefined}
                         aria-label={!p.olt_id ? `Simpan ${p.name} ke OLT (profil Semua OLT, klik untuk memilih OLT)` : `Simpan ${p.name} ke OLT`}
                         onClick={() => { if (!p.olt_id) { setDrawer({ edit: p }); return; } setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
-                <Button size="sm" variant="dangerQuiet" className={p.onu_count > 0 ? "opacity-50" : ""}
+                <Button size="sm" variant="danger" className={p.onu_count > 0 ? "opacity-50" : ""}
                         title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
                         aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${p.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${p.name}`}
                         onClick={() => setDel(p)}>Hapus</Button>
@@ -323,7 +324,7 @@ export function SpeedProfile() {
             </td>
             <td className="text-right">
               {canWrite ? (
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap justify-end gap-2">
                   <Button size="sm" variant="quiet" aria-label={`Ubah ${p.name}`} onClick={() => setDrawer({ edit: p })}>Ubah</Button>
                   <Button size="sm" variant="quiet" disabled={push.isPending} className={!p.olt_id ? "opacity-50" : ""}
                           title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Klik untuk mengubah profil dan memilih OLT-nya." : undefined}

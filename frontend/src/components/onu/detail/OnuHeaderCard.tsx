@@ -13,7 +13,7 @@ import { CaretDown } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { fmt1, fmt2, fmtDateTime, fmtTime, onuStatusKey, rxBucket, RX_BUCKETS, statusLabel, validRxDbm } from "../../data";
-import { StatusBadge } from "../../ui/StatusBadge";
+import { InfoTag, StatusBadge } from "../../ui/StatusBadge";
 import type { OnuType } from "../../../lib/api";
 import type { OnuModalState } from "../modals/OnuActionModals";
 import { OnuHardwareRearPanel } from "./OnuHardwareCard";
@@ -139,9 +139,9 @@ export function OnuHeaderCard(
             ONU yang belum pernah online tetap bisa terbaca jarak dan
             inventarisnya dari perangkat. */}
         {!onuOnline(d) && (
-          <span className="rounded-full border border-subtle bg-sunken px-2 py-0.5 text-xs font-medium text-secondary">
+          <InfoTag>
             {d.last_seen_at ? `Terakhir online ${fmtDateTime(d.last_seen_at)}` : "Belum pernah online"}{showCause ? ` · ${cause}` : ""}
-          </span>
+          </InfoTag>
         )}
         <span className="min-w-0 text-xs text-muted">
           {summaryParts.map((p, i) => (

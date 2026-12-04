@@ -304,7 +304,7 @@ export function UserManagement() {
       </PageTitle>
       <p className="mb-4 text-sm text-secondary">Pengguna aplikasi, peran, dan OLT yang boleh mereka kelola.</p>
 
-      <div className="mb-4 flex flex-wrap gap-2">
+      <div className="mb-5 flex flex-wrap gap-3">
         <span className="relative w-full sm:w-72">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input
@@ -338,37 +338,46 @@ export function UserManagement() {
           ? <Button size="sm" onClick={() => { setQ(""); setRole(""); }}>Hapus filter</Button>
           : addButton}
         columns={[
-          { label: "Nama pengguna", className: "w-[13%]" }, { label: "Nama", className: "w-[14%]" },
-          { label: "Peran", className: "w-[9%]" }, { label: "Admin induk", className: "w-[10%]" },
-          { label: "OLT", className: "w-[5%] text-right" }, { label: "Aktif", className: "w-[8%] text-center" },
+          { label: "Nama pengguna", className: "w-[10%]" }, { label: "Nama", className: "w-[11%]" },
+          { label: "Peran", className: "w-[12%]" }, { label: "Admin induk", className: "hidden w-[10%] xl:table-cell" },
+          { label: "OLT", className: "w-[5%] text-right" }, { label: "Aktif", className: "w-[10%] text-center" },
           // Dua kolom tanggal dilebarkan dari kolom nama: pada lebar lama
           // "08.35" dan "24/10/26" nyaris menyatu dan terbaca satu rentang.
-          { label: "Login terakhir", className: "w-[11%] text-right" }, { label: "Dibuat", className: "w-[11%] text-right" },
+          // Admin induk tampil mulai xl dan Dibuat mulai 2xl: pada
+          // 1024-1279 ruangnya dipakai pill Peran/Aktif dan grid Aksi
+          // yang tidak boleh meluber; kedua nilai tetap ada di kartu
+          // di bawah lg dan di drawer Ubah.
+          { label: "Login terakhir", className: "w-[12%] text-right" }, { label: "Dibuat", className: "hidden w-[11%] text-right 2xl:table-cell" },
           { label: "Aksi", className: "w-[19%] text-right" },
         ]}
         card={(u) => (
           <MobileCard key={u.id}>
             <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate font-medium" title={u.full_name}>{u.full_name}</span>
+              <span className="min-w-0 break-words font-medium leading-snug" title={u.full_name}>{u.full_name}</span>
               <span className="shrink-0"><TonePill tone={u.is_active ? "up" : "idle"}>{u.is_active ? "Aktif" : "Nonaktif"}</TonePill></span>
             </div>
-            <p className="mt-1.5 truncate font-mono-num text-xs text-muted" title={`${u.username} · ${ROLE_LABEL[u.role]}${u.admin_username ? ` · ${u.admin_username}` : ""}`}>
+            <p className="mt-1.5 break-words font-mono-num text-xs leading-snug text-muted" title={`${u.username} · ${ROLE_LABEL[u.role]}${u.admin_username ? ` · ${u.admin_username}` : ""}`}>
               {u.username} · {ROLE_LABEL[u.role]}
               {u.admin_username ? ` · ${u.admin_username}` : ""}
             </p>
             <p className="mt-1 font-mono-num text-xs text-muted">
               OLT {u.role === "user" ? "—" : u.olt_count} · Login terakhir {fmtDateTime(u.last_login_at)} · Dibuat {fmtDateTime(u.created_at)}
             </p>
+            {/* Kartu sentuh: aksi berbingkai (secondary/danger) supaya
+                area sentuh 44px terlihat sebagai tombol, bukan teks
+                tautan; baris tabel desktop tetap quiet. */}
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" variant="quiet" aria-label={`Ubah ${u.username}`} onClick={() => setDrawer({ edit: u })}>Ubah</Button>
-              <Button size="sm" variant="quiet" aria-label={`Atur ulang kata sandi ${u.username}`} onClick={() => setReset(u)}>Atur ulang kata sandi</Button>
+              <Button size="sm" variant="secondary" aria-label={`Ubah ${u.username}`} onClick={() => setDrawer({ edit: u })}>Ubah</Button>
+              {u.id !== me.id && (
+                <Button size="sm" variant="secondary" aria-label={`Atur ulang kata sandi ${u.username}`} onClick={() => setReset(u)}>Atur ulang</Button>
+              )}
               {u.id !== me.id && (u.is_active ? (
-                <Button size="sm" variant="quiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Nonaktifkan ${u.username} (${oltBlock(u)})` : `Nonaktifkan ${u.username}`} onClick={() => setOff(u)}>Nonaktifkan</Button>
+                <Button size="sm" variant="secondary" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Nonaktifkan ${u.username} (${oltBlock(u)})` : `Nonaktifkan ${u.username}`} onClick={() => setOff(u)}>Nonaktifkan</Button>
               ) : (
-                <Button size="sm" variant="quiet" aria-label={`Aktifkan ${u.username}`} disabled={setActive.isPending} onClick={() => setActive.mutate({ u, is_active: true })}>Aktifkan</Button>
+                <Button size="sm" variant="secondary" aria-label={`Aktifkan ${u.username}`} disabled={setActive.isPending} onClick={() => setActive.mutate({ u, is_active: true })}>Aktifkan</Button>
               ))}
               {u.id !== me.id && (
-                <Button size="sm" variant="dangerQuiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Hapus ${u.username} (${oltBlock(u)})` : `Hapus ${u.username}`} onClick={() => setDel(u)}>Hapus</Button>
+                <Button size="sm" variant="danger" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Hapus ${u.username} (${oltBlock(u)})` : `Hapus ${u.username}`} onClick={() => setDel(u)}>Hapus</Button>
               )}
             </div>
           </MobileCard>
@@ -378,23 +387,29 @@ export function UserManagement() {
             <td className="font-mono-num break-all">{u.username}</td>
             <td className="font-semibold break-words">{u.full_name}</td>
             <td>
-              <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${u.role === "superadmin" ? "border-warn/20 bg-warn/10 text-warn" : "border-subtle bg-subtle text-secondary"}`}>
-                {ROLE_LABEL[u.role]}
-              </span>
+              <TonePill tone={u.role === "superadmin" ? "warn" : "idle"} dot={false}>{ROLE_LABEL[u.role]}</TonePill>
             </td>
-            <td className="font-mono-num break-all">{u.admin_username ?? "—"}</td>
+            <td className="hidden font-mono-num break-all xl:table-cell">{u.admin_username ?? "—"}</td>
             <td className="font-mono-num text-right">{u.role === "user" ? "—" : u.olt_count}</td>
             <td className="text-center">
               <TonePill tone={u.is_active ? "up" : "idle"}>{u.is_active ? "Aktif" : "Nonaktif"}</TonePill>
             </td>
             <td className="font-mono-num whitespace-nowrap text-right">{fmtDateTime(u.last_login_at)}</td>
-            <td className="font-mono-num whitespace-nowrap text-right">{fmtDateTime(u.created_at)}</td>
+            <td className="hidden font-mono-num whitespace-nowrap text-right 2xl:table-cell">{fmtDateTime(u.created_at)}</td>
             <td className="text-right">
-              {/* flex-wrap: empat aksi tidak boleh meluber menimpa kolom
-                  tanggal di sebelahnya; di kolom sempit aksi turun baris. */}
-              <div className="flex flex-wrap justify-end gap-x-1 gap-y-1">
+              {/* Grid dua kolom: empat aksi tersusun 2x2 dengan tepi kanan
+                  sejajar antarbaris (Ubah di atas Nonaktifkan, Atur ulang
+                  di atas Hapus), menggantikan flex-wrap yang titik
+                  patahnya acak mengikuti lebar kolom. Label terlihat
+                  "Atur ulang" pendek supaya grid muat di lebar 1024;
+                  aria-label dan judul dialog tetap "Atur ulang kata
+                  sandi". Baris diri sendiri hanya punya dua aksi dan
+                  mengisi baris pertama. */}
+              <div className="grid grid-cols-[auto_auto] justify-end justify-items-end gap-x-1 gap-y-1">
                 <Button size="sm" variant="quiet" aria-label={`Ubah ${u.username}`} onClick={() => setDrawer({ edit: u })}>Ubah</Button>
-                <Button size="sm" variant="quiet" aria-label={`Atur ulang kata sandi ${u.username}`} onClick={() => setReset(u)}>Atur ulang kata sandi</Button>
+                {u.id !== me.id && (
+                  <Button size="sm" variant="quiet" aria-label={`Atur ulang kata sandi ${u.username}`} onClick={() => setReset(u)}>Atur ulang</Button>
+                )}
                 {u.id !== me.id && (
                   u.is_active ? (
                     <Button size="sm" variant="quiet" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Nonaktifkan ${u.username} (${oltBlock(u)})` : `Nonaktifkan ${u.username}`} onClick={() => setOff(u)}>Nonaktifkan</Button>

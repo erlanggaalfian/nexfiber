@@ -22,7 +22,7 @@ import { Button, buttonClass } from "../components/ui/button";
 import { Card } from "../components/ui/Card";
 import { IconTile, KpiCard, SectionHead } from "../components/ui/KpiCard";
 import type { KpiTint } from "../components/ui/KpiCard";
-import { StatusBadge } from "../components/ui/StatusBadge";
+import { StatusBadge, TonePill } from "../components/ui/StatusBadge";
 import { EmptyState } from "../components/ui/EmptyState";
 import { api, type Dashboard as Dash, type OltRow } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -222,13 +222,14 @@ function buildAttention(d: Dash): AttnItem[] {
   return items;
 }
 
-/** Kapsul jumlah per baris perhatian, tint mengikuti nada barisnya. */
-const ATTN_CHIP: Record<KpiTint, string> = {
-  fiber: "border-brand-soft bg-brand-soft text-brand",
-  up: "border-up/20 bg-up/10 text-up",
-  down: "border-down/20 bg-down/10 text-down",
-  warn: "border-warn/20 bg-warn/10 text-warn",
-  idle: "border-line bg-subtle text-muted",
+/** Nada kapsul per baris perhatian mengikuti nada barisnya, lewat
+ *  TonePill bersama (satu peta warna kapsul di StatusBadge). */
+const ATTN_TONE: Record<KpiTint, "brand" | "up" | "down" | "warn" | "idle"> = {
+  fiber: "brand",
+  up: "up",
+  down: "down",
+  warn: "warn",
+  idle: "idle",
 };
 
 function AttentionCard({ d }: { d: Dash }) {
@@ -271,9 +272,7 @@ function AttentionCard({ d }: { d: Dash }) {
                 </span>
                 {/* Di mobile kapsul + tombol turun ke baris kedua sejajar
                     teks (prototipe .attn2), bukan menyempitkan teks. */}
-                <span className={`shrink-0 rounded-full border px-2 py-0.5 font-mono-num text-xs font-medium max-sm:ml-[46px] ${ATTN_CHIP[x.tint]}`}>
-                  {x.chip}
-                </span>
+                <TonePill tone={ATTN_TONE[x.tint]} dot={false} className="font-mono-num max-sm:ml-[46px]">{x.chip}</TonePill>
                 <Link to={x.to} className={`${buttonClass("secondary", "sm")} shrink-0`}>
                   {x.action}
                 </Link>
@@ -301,18 +300,19 @@ function AttentionCard({ d }: { d: Dash }) {
  *  murni visual; statistik per bucket adalah tautan ke Configured
  *  terfilter. */
 const SIGNAL_ORDER = [
-  { key: "good", label: RX_BUCKETS.good.label, range: "-8 s/d -25", color: RX_BUCKETS.good.color, text: "text-up", tick: "-25" },
+  { key: "good", label: RX_BUCKETS.good.label, range: "-8 s/d -25", color: RX_BUCKETS.good.color, text: "text-up", tick: "-25", tickOptional: false },
   // Cukup dan Lemah satu warna amber, jadi batas -27 tidak punya garis
-  // warna di bar; penandanya ditiadakan supaya penanda -28 (batas
-  // amber ke merah) tidak tertindih aturan jarak antar penanda.
-  { key: "fair", label: RX_BUCKETS.fair.label, range: "-25 s/d -27", color: RX_BUCKETS.fair.color, text: "text-warn", tick: null },
-  { key: "weak", label: RX_BUCKETS.weak.label, range: "-27 s/d -28", color: RX_BUCKETS.weak.color, text: "text-warn", tick: "-28 dBm" },
-  { key: "critical", label: RX_BUCKETS.critical.label, range: "≤ -28 atau > -8", color: RX_BUCKETS.critical.color, text: "text-down", tick: null },
+  // warna di bar. Penandanya opsional: tampil hanya bila jaraknya ke
+  // penanda -25 dan -28 cukup lega (lihat aturan dua tahap di bawah),
+  // pemisah segmen bar tetap menunjukkan batasnya walau label sembunyi.
+  { key: "fair", label: RX_BUCKETS.fair.label, range: "-25 s/d -27", color: RX_BUCKETS.fair.color, text: "text-warn", tick: "-27", tickOptional: true },
+  { key: "weak", label: RX_BUCKETS.weak.label, range: "-27 s/d -28", color: RX_BUCKETS.weak.color, text: "text-warn", tick: "-28 dBm", tickOptional: false },
+  { key: "critical", label: RX_BUCKETS.critical.label, range: "≤ -28 atau > -8", color: RX_BUCKETS.critical.color, text: "text-down", tick: null, tickOptional: false },
   // Bucket kunci "los" dari backend menghitung ONU tanpa bacaan Rx
   // (belum terukur + tidak online), bukan hanya serat putus. Labelnya
   // "Tanpa bacaan" supaya tidak bertabrakan dengan KPI LOS (serat putus
   // saja) di halaman yang sama; kuncinya tetap untuk filter backend.
-  { key: "los", label: "Tanpa bacaan", range: "belum terukur", color: "bg-signal-los", text: "text-ink", tick: null },
+  { key: "los", label: "Tanpa bacaan", range: "belum terukur", color: "bg-signal-los", text: "text-ink", tick: null, tickOptional: false },
 ] as const;
 
 function SignalCard({ d, changed, hovered, onHover }: {
@@ -343,19 +343,28 @@ function SignalCard({ d, changed, hovered, onHover }: {
   const dim = (key: string, inset: boolean) =>
     hovered === key ? `ring-2 ${inset ? "ring-inset" : ""} ring-fiber` : hovered ? "opacity-45" : "";
   // Posisi penanda ambang: kumulatif persen sampai bucket berpenanda.
-  // Penanda hanya digambar bila bucketnya punya isi dan posisinya tidak
-  // menempel penanda sebelumnya, supaya bucket kosong tidak menumpuk
-  // label -25 dan -28 di titik yang sama.
+  // Dua tahap: penanda batas warna (-25, -28) wajib dan hanya gugur
+  // bila menempel penanda wajib sebelumnya (<6%); penanda opsional
+  // (-27, batas tanpa garis warna) tampil hanya bila berjarak minimal
+  // 10% dari kedua penanda wajib, supaya label tidak bertabrakan di
+  // bar sempit tetapi batas -27 tetap terlabel saat Lemah membesar.
   let acc = 0;
-  let lastTickPct = -100;
-  const ticks = buckets.flatMap((b) => {
+  const cum = buckets.map((b) => {
     acc += b.value;
-    if (!b.tick || measured === 0 || b.value === 0) return [];
-    const pct = Math.min(96, Math.max(4, (acc / measured) * 100));
+    return { ...b, rawPct: measured > 0 ? (acc / measured) * 100 : 0 };
+  });
+  const tickable = cum.filter((b) => b.tick && measured > 0 && b.value > 0);
+  let lastTickPct = -100;
+  const mandatory = tickable.filter((b) => !b.tickOptional).flatMap((b) => {
+    const pct = Math.min(96, Math.max(4, b.rawPct));
     if (pct - lastTickPct < 6) return [];
     lastTickPct = pct;
-    return [{ key: b.key, label: b.tick, pct }];
+    return [{ key: b.key, label: b.tick as string, pct, rawPct: b.rawPct }];
   });
+  const optional = tickable.filter((b) => b.tickOptional
+    && mandatory.every((m) => Math.abs(m.rawPct - b.rawPct) >= 10))
+    .map((b) => ({ key: b.key, label: b.tick as string, pct: Math.min(96, Math.max(4, b.rawPct)), rawPct: b.rawPct }));
+  const ticks = [...mandatory, ...optional].sort((a, b) => a.pct - b.pct);
   return (
     <Card>
       <SectionHead icon={<Pulse size={16} />} title="Distribusi sinyal Rx"
@@ -368,7 +377,9 @@ function SignalCard({ d, changed, hovered, onHover }: {
           ubin bucket di bawahnya sudah menjadi tautan yang sama dengan
           label yang sama, jadi segmen tidak interaktif (hover mouse
           tetap menyorot silang lewat hoverProps). */}
-      <div className="mt-5 flex h-[26px] overflow-hidden rounded-md bg-sunken" aria-hidden>
+      {/* Pemisah 2px antar segmen: latar sunken menunjukkan semua batas
+          bucket, termasuk -27 antara Cukup dan Lemah yang satu warna. */}
+      <div className="mt-5 flex h-[26px] gap-[2px] overflow-hidden rounded-md bg-sunken" aria-hidden>
         {buckets.filter((b) => b.value > 0).map((b) => {
           const pct = measured > 0 ? Math.min(b.value / measured, 1) * 100 : 0;
           return (
@@ -391,7 +402,7 @@ function SignalCard({ d, changed, hovered, onHover }: {
         {buckets.map((b) => (
           <Link key={b.key} to={b.to} aria-label={`Sinyal ${b.label}: ${nf.format(b.value)} ONU`}
             {...hoverProps(b.key)}
-            className={`block rounded-xl px-4 py-3.5 transition duration-200 ease-out motion-reduce:transition-none hover:bg-sunken active:bg-subtle ${b.key === "los" ? "max-sm:col-span-2" : ""} ${changed.has(b.changedKey) ? "bg-sunken" : ""} ${dim(b.key, false)}`}>
+            className={`block rounded-xl px-4 py-3.5 transition duration-200 ease-out motion-reduce:transition-none hover:bg-sunken active:bg-subtle max-lg:bg-sunken ${b.key === "los" ? "max-sm:col-span-2" : ""} ${changed.has(b.changedKey) ? "bg-sunken" : ""} ${dim(b.key, false)}`}>
             <span className="block font-mono-num text-[22px] leading-none font-bold tracking-display">
               <CountUp value={b.value} />
             </span>

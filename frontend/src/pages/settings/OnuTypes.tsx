@@ -157,7 +157,7 @@ export function OnuTypes() {
       </PageTitle>
       <p className="mb-4 text-sm text-secondary">Katalog tipe ONU: port Ethernet, SSID WiFi, port VoIP, dan kemampuan.</p>
 
-      <div className="mb-4 flex flex-wrap gap-2">
+      <div className="mb-5 flex flex-wrap gap-3">
         <span className="relative w-full sm:w-72">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
@@ -179,16 +179,18 @@ export function OnuTypes() {
           ? <Button size="sm" onClick={() => { setQ(""); setPon(""); }}>Hapus filter</Button>
           : addButton ?? undefined}
         columns={[
-          { label: "Tipe PON", className: "w-[10%]" }, { label: "Tipe ONU", className: "w-[17%]" },
+          { label: "Tipe PON", className: "w-[9%]" }, { label: "Tipe ONU", className: "w-[19%]" },
           { label: "ONU", className: "w-[7%] text-right" }, { label: "Ethernet", className: "w-[9%] text-right" },
           { label: "WiFi", className: "w-[7%] text-right" }, { label: "VoIP", className: "w-[7%] text-right" },
-          { label: "CATV", className: "w-[8%] text-center" }, { label: "Kemampuan", className: "w-[13%]" },
+          { label: "CATV", className: "hidden w-[8%] text-center xl:table-cell" }, { label: "Kemampuan", className: "w-[12%]" },
           { label: "Status", className: "w-[10%] text-center" }, { label: "Aksi", className: "w-[12%] text-right" },
         ]}
         card={(t: OnuType) => (
           <MobileCard key={t.id}>
             <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate font-medium" title={t.name}>{t.name}</span>
+              {/* Nama tipe panjang membungkus penuh, tidak dipotong
+                  elipsis: nama utuh adalah identitas katalognya. */}
+              <span className="min-w-0 break-words font-medium" title={t.name}>{t.name}</span>
               <span className="shrink-0"><TonePill tone={t.is_active ? "up" : "idle"}>{t.is_active ? "Aktif" : "Nonaktif"}</TonePill></span>
             </div>
             <p className="mt-1 font-mono-num text-xs text-muted">
@@ -198,11 +200,11 @@ export function OnuTypes() {
             <p className="mt-0.5 text-xs text-muted">{label(CAPABILITIES, t.capability)}</p>
             {canWrite && (
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" variant="quiet" aria-label={`Ubah ${t.name}`} onClick={() => setDrawer({ edit: t })}>Ubah</Button>
+                <Button size="sm" variant="secondary" aria-label={`Ubah ${t.name}`} onClick={() => setDrawer({ edit: t })}>Ubah</Button>
                 {/* Hapus yang terhalang tetap bisa diklik: dialognya menjelaskan
                     sebabnya (tooltip pada tombol disabled tidak pernah tampil,
                     apalagi di sentuh). Redup = isyarat visual saja. */}
-                <Button size="sm" variant="dangerQuiet" className={t.onu_count > 0 ? "opacity-50" : ""}
+                <Button size="sm" variant="danger" className={t.onu_count > 0 ? "opacity-50" : ""}
                         title={t.onu_count > 0 ? `Dipakai ${t.onu_count} ONU, tidak bisa dihapus` : undefined}
                         aria-label={t.onu_count > 0 ? `Hapus ${t.name} (dipakai ${t.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${t.name}`}
                         onClick={() => setDel(t)}>Hapus</Button>
@@ -213,14 +215,14 @@ export function OnuTypes() {
         row={(t: OnuType) => (
           <tr key={t.id}>
             <td>{label(PON_TYPES, t.pon_type)}</td>
-            <td className="font-mono-num font-medium"><span className="block max-w-[15rem] truncate" title={t.name}>{t.name}</span></td>
+            <td className="font-mono-num font-medium"><span className="block break-words" title={t.name}>{t.name}</span></td>
             <td className="font-mono-num text-right">{t.onu_count}</td>
             <td className="font-mono-num text-right">{t.eth_ports}</td>
             <td className="font-mono-num text-right">{t.wifi_ssids}</td>
             <td className="font-mono-num text-right">{t.voip_ports}</td>
             {/* CATV adalah kemampuan, bukan status: teks polos tanpa
                 titik status supaya tidak terbaca seperti kolom Status. */}
-            <td className="text-center">
+            <td className="hidden text-center xl:table-cell">
               {t.catv ? <span className="font-medium text-ink">Ya</span> : <span className="text-muted">Tidak</span>}
             </td>
             <td>{label(CAPABILITIES, t.capability)}</td>
@@ -229,7 +231,7 @@ export function OnuTypes() {
             </td>
             <td className="text-right">
               {canWrite ? (
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap justify-end gap-2">
                   <Button size="sm" variant="quiet" aria-label={`Ubah ${t.name}`} onClick={() => setDrawer({ edit: t })}>Ubah</Button>
                   <Button size="sm" variant="dangerQuiet" className={t.onu_count > 0 ? "opacity-50" : ""}
                           title={t.onu_count > 0 ? `Dipakai ${t.onu_count} ONU, tidak bisa dihapus` : undefined}

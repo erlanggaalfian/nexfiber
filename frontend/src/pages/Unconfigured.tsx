@@ -14,6 +14,7 @@ import { useNavigate } from "react-router";
 import { FilterStateNote, MobileCard, TableCard, filterInput } from "../components/crud";
 import { PageTitle, fmtAgo, fmtDateTime, nf, ponLabel } from "../components/data";
 import { Button } from "../components/ui/button";
+import { InfoTag } from "../components/ui/StatusBadge";
 import { api, qs, type Olt, type PendingOnu } from "../lib/api";
 
 const ALL = "";
@@ -31,7 +32,10 @@ type UnconfiguredRowProps = {
    (pola .umeta prototipe). Satu gaya dipakai semua sel metadata kartu
    halaman ini supaya tidak ada variasi label per sel. */
 const metaLabel = "text-[11px] font-medium uppercase tracking-wide text-muted";
-const metaValue = "mt-0.5 truncate font-mono-num text-sm font-medium text-ink";
+/* Nilai metadata membungkus penuh: tipe deteksi panjang
+   (ONU-type-eth-4-pots-2-catv-0) terpotong elipsis di sel setengah
+   lebar dan sentuhan tidak punya hover untuk memulihkannya. */
+const metaValue = "mt-0.5 break-words font-mono-num text-sm leading-snug font-medium text-ink";
 
 const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: UnconfiguredRowProps) {
   return (
@@ -40,7 +44,7 @@ const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: Unco
     <MobileCard>
       <div className="flex items-center gap-2.5">
         <p className="min-w-0 flex-1 truncate font-mono-num text-[15px] font-semibold text-ink" title={p.serial_number}>{p.serial_number}</p>
-        <span className="max-w-32 shrink-0 truncate rounded-full border border-line bg-sunken px-2 py-0.5 text-xs font-medium text-muted" title={p.olt_name}>{p.olt_name}</span>
+        <InfoTag className="max-w-32" title={p.olt_name}><span className="truncate">{p.olt_name}</span></InfoTag>
       </div>
       <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
         <div>
@@ -80,7 +84,7 @@ const UnconfiguredRow = memo(function UnconfiguredRow({ p, onAuthorize }: Unconf
       data-kb-row
     >
       <td className="text-left">
-        <span className="inline-block max-w-44 truncate rounded-full border border-line bg-sunken px-2 py-0.5 text-xs font-medium text-muted" title={p.olt_name}>{p.olt_name}</span>
+        <InfoTag className="max-w-44" title={p.olt_name}><span className="truncate">{p.olt_name}</span></InfoTag>
       </td>
       {/* PON satu kolom format penuh rak/slot/port seperti kartu mobile
           dan daftar ONU lain, bukan slot dan port terpisah. */}

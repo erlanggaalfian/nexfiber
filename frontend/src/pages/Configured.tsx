@@ -79,8 +79,11 @@ type ConfiguredRowProps = {
    (pola .drow prototipe). Satu gaya dipakai semua sel metadata kartu
    halaman ini supaya tidak ada variasi label per sel. */
 const metaLabel = "text-[11px] font-medium uppercase tracking-wide text-muted";
-const metaValue = "mt-0.5 truncate text-[13px] font-medium text-ink";
-const metaMono = "mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink";
+/* Nilai metadata membungkus penuh, tidak truncate: sel setengah lebar
+   kartu memotong nama splitter berlabel lokasi dan tipe ONU panjang
+   tanpa jalan pulih di sentuh (title tidak ada di kartu ini). */
+const metaValue = "mt-0.5 break-words text-[13px] leading-snug font-medium text-ink";
+const metaMono = "mt-0.5 break-words font-mono-num text-[13px] leading-snug font-medium text-ink";
 
 /** Rx ONU lewat OpticalBadge bersama: nilai terukur menjadi kapsul
  *  bucket, tanpa bacaan tampil strip, dan status LOS mendapat pill
@@ -599,18 +602,21 @@ export function Configured() {
           ), className: "w-[4%] text-center" },
           { label: "Status", className: "w-[7%] text-center" },
           /* "Serial number ↑" dilebur ke kolom Nama pelanggan (Tahap 3);
-             sortir server tetap sort=serial di query. Lebar tetap 100%:
-             Splitter dilebarkan dari Zona karena nama ODP panjang dan
-             membungkus dua baris hampir di semua baris, sedangkan Zona
-             pendek dan menyisakan ruang kosong. */
+             sortir server tetap sort=serial di query. Lebar tetap 100%
+             (4+7+26+12+7+19+11+8+6). */
           { label: "Nama pelanggan", className: "w-[26%]" },
           { label: "OLT · PON", className: "w-[12%]" },
           { label: "VLAN", className: "w-[7%] text-right" },
-          /* Splitter 23% dari Zona 7%: nama ODP berlabel lokasi panjang,
-             nama zona pendek. Teks tetap membungkus utuh (permintaan
-             user 2026-10-28), hanya lebih jarang membungkus. */
-          { label: "Splitter", className: "hidden w-[23%] lg:table-cell" },
-          { label: "Zona", className: "hidden w-[7%] lg:table-cell" },
+          /* Splitter 19% dan Zona 11%: Zona 7% memecah kata satu kata
+             seperti Wuryantoro menjadi dua baris di tengah kata
+             (tangkapan 2026-12-04), dan 10% masih memecahnya pada
+             lebar 1024 (ruang pakai ±66px dari kebutuhan ±73px),
+             sedangkan nama ODP panjang memang membungkus dua baris di
+             lebar berapa pun yang wajar. Teks tetap membungkus utuh
+             (permintaan user 2026-10-28), hanya kata zona yang umum
+             kini muat satu baris di semua lebar tabel. */
+          { label: "Splitter", className: "hidden w-[19%] lg:table-cell" },
+          { label: "Zona", className: "hidden w-[11%] lg:table-cell" },
           { label: "Rx ONU", className: "w-[8%] text-right" },
           { label: "Rx OLT", className: "hidden w-[6%] text-right lg:table-cell" }]}
         card={(o: OnuRow) => (

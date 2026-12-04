@@ -10,7 +10,7 @@ import { FilterStateNote, MobileCard, TableCard, filterInput } from "../componen
 import { ModalShell } from "../components/onu/modals/ModalShell";
 import { PageTitle, fmtAgo, fmtDateTime, fmtDateTimeSec, nf } from "../components/data";
 import { Button } from "../components/ui/button";
-import { TonePill } from "../components/ui/StatusBadge";
+import { InfoTag, TonePill } from "../components/ui/StatusBadge";
 import { PageFooter, Pagination } from "../components/ui/Pagination";
 import { MobileFilterHead } from "../components/ui/MobileFilterHead";
 import { actionTitle } from "../lib/actionTitles";
@@ -135,16 +135,14 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
         <span className="block font-mono-num text-xs whitespace-nowrap text-muted">{fmtAgo(l.created_at)}</span>
       </td>
       <td>{l.username ?? "sistem"}</td>
-      <td>
+      <td className="hidden xl:table-cell">
         <span className="block max-w-40 truncate" title={l.olt_name ?? undefined}>
           {l.olt_name ?? "—"}
         </span>
       </td>
       <td className="font-mono-num">{l.onu_serial ?? "—"}</td>
       <td>
-        <span className="inline-flex items-center rounded-sm border border-subtle bg-subtle px-2 py-0.5 text-xs font-medium whitespace-nowrap">
-          {CATEGORIES.find((c) => c.value === l.category)?.label ?? l.category}
-        </span>
+        <InfoTag>{CATEGORIES.find((c) => c.value === l.category)?.label ?? l.category}</InfoTag>
       </td>
       <td>
         {/* Keterangan bahasa operator di atas, kode aksi mentah kecil di
@@ -301,12 +299,12 @@ export function Logs() {
         <span className="text-muted">{nf.format(total)} log</span>
       </PageTitle>
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="mb-5 flex flex-wrap items-center gap-3">
         {primaryControls()}
         <span className="max-md:hidden md:contents">{secondaryControls()}</span>
       </div>
       {/* Mobile (<768px): filter lanjutan terlipat di kepala "Filter · N aktif". */}
-      <MobileFilterHead activeCount={activeFilterCount} className="mb-4">
+      <MobileFilterHead activeCount={activeFilterCount} className="mb-5">
         {secondaryControls()}
       </MobileFilterHead>
 
@@ -329,7 +327,7 @@ export function Logs() {
           <Button variant="quiet" onClick={clearFilters}>Reset filter</Button>
         ) : undefined}
         columns={[{ label: "Waktu", className: "w-[13%] text-right" }, { label: "Pengguna", className: "w-[11%]" },
-          { label: "Target OLT", className: "w-[11%]" }, { label: "Target ONU", className: "w-[15%]" },
+          { label: "Target OLT", className: "hidden w-[11%] xl:table-cell" }, { label: "Target ONU", className: "w-[15%]" },
           { label: "Kategori", className: "w-[10%]" }, { label: "Keterangan", className: "w-[29%]" },
           { label: "Hasil", className: "w-[11%] text-center" }]}
         card={(l: LogRow) => (

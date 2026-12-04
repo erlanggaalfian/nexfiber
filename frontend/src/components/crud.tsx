@@ -288,9 +288,9 @@ export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, ro
     return () => io.disconnect();
   }, [windowing, rows.length]);
   return (
-    <section className="entrance w-full overflow-hidden rounded-xl border border-subtle bg-surface shadow-card max-md:border-0 max-md:bg-transparent max-md:shadow-none">
+    <section className="entrance w-full overflow-hidden rounded-xl border border-subtle bg-surface shadow-card max-lg:border-0 max-lg:bg-transparent max-lg:shadow-none">
       {staleError && (
-        <div className="p-4 pb-0 max-md:px-0">
+        <div className="p-4 pb-0 max-lg:px-0">
           <StaleBanner onRetry={() => query.refetch()} />
         </div>
       )}
@@ -306,14 +306,18 @@ export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, ro
       ) : (
         <>
           {card && (
-            /* Mobile: kartu putih terpisah berjarak 16px, tepi kartu sejajar
-               tepi kolom konten (judul dan filter) — bukan lagi baris
-               divide-y dalam satu lembar (desain ulang 2026-12-01 atas
-               perintah pemilik). Satu ritme jarak untuk semua daftar:
-               halaman tidak lagi menambah margin sendiri per kartu. */
-            <div className="flex flex-col gap-4 md:hidden">{shownRows.map(card)}</div>
+            /* Di bawah lg (wilayah navigasi bawah, termasuk tablet
+               768-1023): kartu putih terpisah berjarak 16px, tepi kartu
+               sejajar tepi kolom konten (judul dan filter) — bukan lagi
+               baris divide-y dalam satu lembar (desain ulang 2026-12-01
+               atas perintah pemilik). Tabel berkolom persen tetap mulai
+               lg: pada 768-1023 tabel itu membungkus berlebihan dan
+               meluber, sedangkan kartu memuat data yang sama. Satu
+               ritme jarak untuk semua daftar: halaman tidak lagi
+               menambah margin sendiri per kartu. */
+            <div className="flex flex-col gap-4 lg:hidden">{shownRows.map(card)}</div>
           )}
-          <div className={`overflow-x-auto ${card ? "hidden md:block" : ""}`}>
+          <div className={`overflow-x-auto ${card ? "hidden lg:block" : ""}`}>
             {/* Kolom berlebar persen (w-[..%]) memakai layout tetap supaya
                 tabel renggang tidak menyebar (prototipe putaran 12). */}
             <table className={`tbl ${columns.some((c) => typeof c !== "string" && /w-\[/.test(c.className ?? "")) ? "tbl--fixed" : ""}`}>
@@ -501,14 +505,17 @@ export function MultiFilter({ label, options, value, onChange, loading, error, o
   );
 }
 
-/** Chip filter aktif (DESIGN 12.5): "Status: Offline ✕". */
+/** Chip filter aktif (DESIGN 12.5): "Status: Offline ✕". Seluruh chip
+ *  adalah tombol setinggi 44px: bentuk lama menaruh tombol X 44px
+ *  dengan margin negatif di dalam chip 22px sehingga area sentuhnya
+ *  meluber dan bertumpuk chip baris sebelah, sementara badan chip
+ *  sendiri tidak bisa diklik. */
 export function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-sm border bg-sunken px-2 py-0.5 text-xs">
+    <button type="button" onClick={onRemove} aria-label={`Hapus filter ${label}`}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-sm border bg-sunken px-2.5 text-xs text-ink transition-colors duration-150 ease-out hover:bg-subtle motion-reduce:transition-none">
       {label}
-      <button type="button" onClick={onRemove} aria-label={`Hapus filter ${label}`} className="-my-3 -mr-3 flex size-11 items-center justify-center text-muted hover:text-ink">
-        <X size={10} aria-hidden />
-      </button>
-    </span>
+      <X size={12} aria-hidden className="shrink-0 text-muted" />
+    </button>
   );
 }

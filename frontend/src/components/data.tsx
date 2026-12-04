@@ -297,16 +297,21 @@ export function StaleBanner({ onRetry, message }: { onRetry?: () => void; messag
  *  react-router idx 0), jatuh ke rute daftar cadangan. Riwayat situs
  *  lain tidak pernah dipakai: idx hanya ada pada entri yang dibuat
  *  router aplikasi ini. */
-export function BackLink({ to, label, className = "" }: { to: string; label: string; className?: string }) {
+export function BackLink({ to, label, className = "inline-flex" }: { to: string; label: string; className?: string }) {
   const navigate = useNavigate();
   const goBack = () => {
     const idx = (window.history.state as { idx?: number } | null)?.idx;
     if (typeof idx === "number" && idx > 0) navigate(-1);
     else navigate(to);
   };
+  // Display tidak dikunci di kelas dasar: pemanggil yang menyembunyikan
+  // tautan di mobile (hidden lg:inline-flex, karena top bar mobile sudah
+  // punya tombol kembali) akan kalah oleh inline-flex dasar yang
+  // sebidang, sehingga tautan tampil dobel. Display jadi nilai bawaan
+  // className yang bisa diganti utuh oleh pemanggil.
   return (
     <button type="button" onClick={goBack}
-            className={`inline-flex min-h-11 items-center gap-1 text-sm text-fiber hover:underline ${className}`}>
+            className={`min-h-11 items-center gap-1 text-sm text-fiber hover:underline ${className}`}>
       <ArrowLeft size={16} aria-hidden /> {label}
     </button>
   );

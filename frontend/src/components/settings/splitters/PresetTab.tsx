@@ -98,8 +98,8 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
             </p>
             {isManager && (
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Ubah</Button>
-                <Button size="sm" variant="dangerQuiet" className={p.onu_count > 0 ? "opacity-50" : ""}
+                <Button size="sm" variant="secondary" onClick={() => onEdit(p)}>Ubah</Button>
+                <Button size="sm" variant="danger" className={p.onu_count > 0 ? "opacity-50" : ""}
                         title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
                         aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${p.onu_count} ONU, tidak bisa dihapus)` : undefined}
                         onClick={() => onDelete(p)}>Hapus</Button>
@@ -122,7 +122,7 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
             <td className="hidden break-words lg:table-cell">{modeText(p)}</td>
             <td className="text-right">
               {isManager ? (
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap justify-end gap-2">
                   <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Ubah</Button>
                   <Button size="sm" variant="dangerQuiet" className={p.onu_count > 0 ? "opacity-50" : ""}
                           title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}

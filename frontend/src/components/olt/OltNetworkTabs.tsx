@@ -13,6 +13,7 @@ import { CheckField, Confirm, Drawer, Field, FieldGroup, MobileCard, input } fro
 import { ErrorState, Skeleton, nf } from "../data";
 import { EmptyState } from "../ui/EmptyState";
 import { Button } from "../ui/button";
+import { TonePill } from "../ui/StatusBadge";
 import { Card } from "../ui/Card";
 import { TabHead } from "./TabHead";
 import { useToast } from "../ui/Toast";
@@ -50,7 +51,7 @@ function TabShell({ title, action, form = false, children }: { title: string; ac
  *  supaya MobileCard tampil sebagai kartu mandiri. */
 function NetTable({ children }: { children: React.ReactNode }) {
   return (
-    <section className="entrance w-full overflow-hidden rounded-xl border border-subtle bg-surface shadow-card max-md:border-0 max-md:bg-transparent max-md:shadow-none">
+    <section className="entrance w-full overflow-hidden rounded-xl border border-subtle bg-surface shadow-card max-lg:border-0 max-lg:bg-transparent max-lg:shadow-none">
       {children}
     </section>
   );
@@ -124,7 +125,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
         )
         : (
           <>
-            <div className="hidden overflow-x-auto md:block">
+            <div className="hidden overflow-x-auto lg:block">
               <table className="tbl tbl--fixed">
                 <thead><tr><th scope="col" className="w-[16%]">Nama</th><th scope="col" className="w-[17%]">Rentang</th><th scope="col" className="w-[8%]">Jenis</th><th scope="col" className="w-[10%] text-right">Terpakai</th><th scope="col" className="w-[6%] text-right">Bebas</th><th scope="col" className="w-[15%]">IP bebas berikutnya</th><th scope="col" className="w-[16%]">Catatan</th><th scope="col" className="w-[12%] text-right">Aksi</th></tr></thead>
                 <tbody>
@@ -146,7 +147,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
                 </tbody>
               </table>
             </div>
-            <div className="flex flex-col gap-4 md:hidden">
+            <div className="flex flex-col gap-4 lg:hidden">
               {q.data.map((p) => (
                 <MobileCard key={p.id}>
                   <p className="font-semibold">{p.name}</p>
@@ -155,8 +156,8 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
                   <p className="mt-1 text-sm text-muted">IP bebas berikutnya <span className="font-mono-num">{p.next_free_ip ?? "—"}</span></p>
                   {p.note && <p className="mt-1 text-sm text-muted">{p.note}</p>}
                   <div className="mt-3 flex gap-2">
-                    <Button size="sm" variant="quiet" onClick={() => open(p)}>Ubah</Button>
-                    <Button size="sm" variant="dangerQuiet" onClick={() => setDel(p)}>Hapus</Button>
+                    <Button size="sm" variant="secondary" onClick={() => open(p)}>Ubah</Button>
+                    <Button size="sm" variant="danger" onClick={() => setDel(p)}>Hapus</Button>
                   </div>
                 </MobileCard>
               ))}
@@ -228,7 +229,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
           <EmptyState icon={<ShieldCheck size={22} aria-hidden />} message="Belum ada ACL remote." />
         ) : (
           <>
-            <div className="hidden overflow-x-auto md:block">
+            <div className="hidden overflow-x-auto lg:block">
               <table className="tbl tbl--fixed">
                 <thead><tr><th scope="col" className="w-[24%]">Nama</th><th scope="col" className="w-[20%]">Jaringan</th><th scope="col" className="w-[20%]">Untuk</th><th scope="col" className="w-[20%]">Catatan</th><th scope="col" className="w-[16%] text-right">Aksi</th></tr></thead>
                 <tbody>
@@ -247,7 +248,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
                 </tbody>
               </table>
             </div>
-            <div className="flex flex-col gap-4 md:hidden">
+            <div className="flex flex-col gap-4 lg:hidden">
               {q.data.map((a) => (
                 <MobileCard key={a.id}>
                   <p className="font-semibold">{a.name}</p>
@@ -255,8 +256,8 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
                   <p className="mt-2 text-sm">{a.purpose === "wan" ? "Akses remote WAN" : "Manajemen"}</p>
                   {a.note && <p className="mt-1 text-sm text-muted">{a.note}</p>}
                   <div className="mt-3 flex gap-2">
-                    <Button size="sm" variant="quiet" onClick={() => open(a)}>Ubah</Button>
-                    <Button size="sm" variant="dangerQuiet" onClick={() => setDel(a)}>Hapus</Button>
+                    <Button size="sm" variant="secondary" onClick={() => open(a)}>Ubah</Button>
+                    <Button size="sm" variant="danger" onClick={() => setDel(a)}>Hapus</Button>
                   </div>
                 </MobileCard>
               ))}
@@ -335,14 +336,14 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
           <EmptyState icon={<PhoneCall size={22} aria-hidden />} message="Belum ada profil VoIP." />
         ) : (
           <>
-            <div className="hidden overflow-x-auto md:block">
+            <div className="hidden overflow-x-auto lg:block">
               <table className="tbl tbl--fixed">
                 <thead><tr><th scope="col" className="w-[28%]">Nama</th><th scope="col" className="w-[34%]">Server SIP</th><th scope="col" className="w-[20%]">Codec</th><th scope="col" className="w-[18%] text-right">Aksi</th></tr></thead>
                 <tbody>
                   {q.data.map((v) => (
                     <tr key={v.id}>
                       <td className="font-semibold">{v.name}{v.is_default && (
-                        <span className="ml-2 inline-flex items-center rounded-full border border-brand-soft bg-brand-soft px-2 py-0.5 align-middle text-xs font-medium text-brand">Bawaan</span>
+                        <TonePill tone="brand" dot={false} className="ml-2 align-middle">Bawaan</TonePill>
                       )}</td>
                       <td className="font-mono-num">{v.sip_server}:{v.sip_port}</td>
                       <td>{v.codecs.join(", ")}</td>
@@ -355,17 +356,17 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
                 </tbody>
               </table>
             </div>
-            <div className="flex flex-col gap-4 md:hidden">
+            <div className="flex flex-col gap-4 lg:hidden">
               {q.data.map((v) => (
                 <MobileCard key={v.id}>
                   <p className="font-semibold">{v.name}{v.is_default && (
-                    <span className="ml-2 inline-flex items-center rounded-full border border-brand-soft bg-brand-soft px-2 py-0.5 align-middle text-xs font-medium text-brand">Bawaan</span>
+                    <TonePill tone="brand" dot={false} className="ml-2 align-middle">Bawaan</TonePill>
                   )}</p>
                   <p className="font-mono-num text-sm text-muted">{v.sip_server}:{v.sip_port}</p>
                   <p className="mt-2 text-sm">Codec {v.codecs.join(", ")}</p>
                   <div className="mt-3 flex gap-2">
-                    <Button size="sm" variant="quiet" onClick={() => open(v)}>Ubah</Button>
-                    <Button size="sm" variant="dangerQuiet" onClick={() => setDel(v)}>Hapus</Button>
+                    <Button size="sm" variant="secondary" onClick={() => open(v)}>Ubah</Button>
+                    <Button size="sm" variant="danger" onClick={() => setDel(v)}>Hapus</Button>
                   </div>
                 </MobileCard>
               ))}

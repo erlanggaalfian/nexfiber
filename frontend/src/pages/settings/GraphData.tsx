@@ -375,7 +375,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
   }
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="mb-5 flex flex-wrap items-center gap-3">
         <select value={oltId ?? ""} onChange={(e) => { setOltId(Number(e.target.value)); setOnuPage(1); }}
                 aria-label="Pilih OLT" className={filterInput}>
           {olts.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}

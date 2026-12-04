@@ -323,17 +323,20 @@ export function OltManagement() {
   const columns = [
     { label: "Nama OLT", className: isSuper ? "w-[9%]" : "w-[12%]" },
     { label: "Alamat IP", className: isSuper ? "w-[11%] text-right" : "w-[12%] text-right" },
-    { label: "Tipe", className: isSuper ? "w-[9%]" : "w-[10%]" },
+    { label: "Tipe", className: isSuper ? "hidden w-[9%] xl:table-cell" : "hidden w-[10%] xl:table-cell" },
     ...(isSuper ? [{ label: "Pemilik", className: "w-[10%]" }] : []),
     { label: "Status koneksi", className: isSuper ? "w-[11%] text-center" : "w-[12%] text-center" },
     /* ONU online 13/15%: bar + "226/248" + "1 LOS" nowrap butuh ±175px;
        11% membuat isinya meluber menempel nilai Suhu (terbukti probe
        tangkapan 0100). Ruang diambil dari Aksi 22% ke 20%. */
     { label: "ONU online", className: isSuper ? "w-[13%] text-right" : "w-[15%] text-right" },
-    { label: "Suhu", className: isSuper ? "w-[6%] text-right" : "w-[7%] text-right" },
+    { label: "Suhu", className: isSuper ? "hidden w-[6%] text-right xl:table-cell" : "hidden w-[7%] text-right xl:table-cell" },
     { label: "Sinkron terakhir", className: isSuper ? "w-[11%] text-right" : "w-[12%] text-right" },
-    // Aksi menampung tiga tombol teks (Ubah, Cek koneksi, Hapus):
-    // di bawah 22% tombolnya meluber menimpa kolom Sinkron terakhir.
+    // Aksi menampung tiga tombol teks (Ubah, Cek koneksi, Hapus) dalam
+    // wadah flex-wrap: pada lebar sempit tombol turun baris, bukan
+    // meluber menimpa kolom Sinkron terakhir. Tipe dan Suhu tampil
+    // mulai xl; di bawah itu ruangnya untuk bar ONU online dan Aksi,
+    // nilainya tetap ada di kartu di bawah lg dan di Detail OLT.
     { label: "Aksi", className: isSuper ? "w-[20%] text-right" : "w-[20%] text-right" },
   ];
   const connected = (olts.data ?? []).filter((o) => o.status === "online").length;
@@ -365,7 +368,7 @@ export function OltManagement() {
           : "OLT yang terhubung ke aplikasi, beserta status koneksi dan sinkronisasi terakhir."}
       </p>
 
-      <div className="mb-4 flex flex-wrap gap-2">
+      <div className="mb-5 flex flex-wrap gap-3">
         <span className="relative w-full sm:w-72">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input
@@ -397,9 +400,9 @@ export function OltManagement() {
             </p>
             {o.last_error && <p className="mt-1 text-xs break-words text-muted">{o.last_error}</p>}
             <div className="mt-3 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
-              <Button size="sm" variant="quiet" aria-label={`Ubah ${o.name}`} onClick={() => setDrawer({ edit: o })}>Ubah</Button>
-              <Button size="sm" variant="quiet" aria-label={`Cek koneksi ${o.name}`} onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>{recheckLabel(o)}</Button>
-              <Button size="sm" variant="dangerQuiet" aria-label={`Hapus ${o.name}`} onClick={() => setRemove(o)}>Hapus</Button>
+              <Button size="sm" variant="secondary" aria-label={`Ubah ${o.name}`} onClick={() => setDrawer({ edit: o })}>Ubah</Button>
+              <Button size="sm" variant="secondary" aria-label={`Cek koneksi ${o.name}`} onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>{recheckLabel(o)}</Button>
+              <Button size="sm" variant="danger" aria-label={`Hapus ${o.name}`} onClick={() => setRemove(o)}>Hapus</Button>
             </div>
           </MobileCard>
         )}
@@ -418,7 +421,7 @@ export function OltManagement() {
               <Link to={`/olt/${o.id}`} className="text-brand hover:underline" onClick={(e) => e.stopPropagation()}>{o.name}</Link>
             </td>
             <td className="font-mono-num text-right">{o.host}</td>
-            <td>{vendorLabel(o.vendor)} {o.model}</td>
+            <td className="hidden xl:table-cell">{vendorLabel(o.vendor)} {o.model}</td>
             {isSuper && <td>{o.owner_name}</td>}
             <td className="text-center">
               <StatusBadge status={o.status} withLabel />
@@ -434,7 +437,7 @@ export function OltManagement() {
                 </span>
               )}
             </td>
-            <td className="font-mono-num text-right">{o.temperature_c === null ? "—" : `${Number(o.temperature_c).toFixed(0)}°C`}</td>
+            <td className="hidden font-mono-num text-right xl:table-cell">{o.temperature_c === null ? "—" : `${Number(o.temperature_c).toFixed(0)}°C`}</td>
             <td className="font-mono-num text-right">{fmtDateTime(o.last_sync_at)}</td>
             <td className="text-right">
               {/* Tanpa tautan "Detail OLT" terpisah: nama OLT dan klik

@@ -66,8 +66,8 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
             )}
             {isManager && (
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" variant="quiet" onClick={() => onEdit(zn)}>Ubah</Button>
-                <Button size="sm" variant="dangerQuiet" className={zn.splitter_count + zn.onu_count > 0 ? "opacity-50" : ""}
+                <Button size="sm" variant="secondary" onClick={() => onEdit(zn)}>Ubah</Button>
+                <Button size="sm" variant="danger" className={zn.splitter_count + zn.onu_count > 0 ? "opacity-50" : ""}
                         title={zn.splitter_count + zn.onu_count > 0 ? `Dipakai ${zn.splitter_count} splitter dan ${zn.onu_count} ONU, tidak bisa dihapus` : undefined}
                         aria-label={zn.splitter_count + zn.onu_count > 0 ? `Hapus ${zn.name} (dipakai ${zn.splitter_count} splitter dan ${zn.onu_count} ONU, tidak bisa dihapus)` : undefined}
                         onClick={() => onDelete(zn)}>Hapus</Button>
@@ -86,7 +86,7 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
             </td>
             <td className="text-right">
               {isManager ? (
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap justify-end gap-2">
                   <Button size="sm" variant="quiet" onClick={() => onEdit(zn)}>Ubah</Button>
                   <Button size="sm" variant="dangerQuiet" className={zn.splitter_count + zn.onu_count > 0 ? "opacity-50" : ""}
                           title={zn.splitter_count + zn.onu_count > 0 ? `Dipakai ${zn.splitter_count} splitter dan ${zn.onu_count} ONU, tidak bisa dihapus` : undefined}
