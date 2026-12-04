@@ -504,6 +504,34 @@ def _validate_set_params(payload: dict) -> None:
             raise ValidationAppError(f"Field {key} harus boolean")
 
 
+async def _resolve_mgmt_vlan(db: AsyncSession, onu: Onu,
+                             profile: Tr069Profile) -> int | None:
+    """VLAN manajemen efektif untuk push mode management.
+
+    mgmt_vlan profil menang. Kosong berarti pakai VLAN manajemen
+    yang sudah terpasang di ONU ini (dari IP Manajemen): nomor di
+    service_vlan_ids yang master VLAN-nya bertipe management,
+    baris OLT menang atas global bernomor sama (pola _service_vlans).
+    """
+    if profile.mgmt_vlan is not None:
+        return profile.mgmt_vlan
+    numbers = [n for n in (onu.service_vlan_ids or [])
+               if isinstance(n, int) and not isinstance(n, bool)
+               and 1 <= n <= 4094]
+    if not numbers:
+        return None
+    from sqlalchemy import or_
+
+    from app.models.vlan import Vlan
+    rows = await db.execute(select(Vlan.vlan_id).where(
+        or_(Vlan.olt_id == onu.olt_id, Vlan.olt_id.is_(None)),
+        Vlan.vlan_id.in_(numbers),
+        Vlan.type == "management",
+    ).order_by(Vlan.olt_id.nulls_first()))
+    found = [v for (v,) in rows]
+    return found[-1] if found else None
+
+
 async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
                          body: dict, user: User) -> int:
     onu = await _scoped_onu(db, onu_id, user)
@@ -524,15 +552,19 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
         vlan_mode = body.get("vlan_mode")
         if vlan_mode is not None and vlan_mode not in ("management", "internet"):
             raise ValidationAppError("vlan_mode harus management atau internet")
-        # Mode efektif management tanpa VLAN manajemen pada profil:
-        # tolak sekarang dengan 422, bukan job yang gagal di worker
-        # sesudah unlock terkirim (putaran 25).
+        # Mode efektif management: VLAN manajemen dari profil, atau
+        # VLAN manajemen yang sudah terpasang di ONU (IP Manajemen
+        # DHCP/Static, mis. VLAN 100) supaya TR-069 lewat jalur yang
+        # sudah ada. Tolak 422 hanya bila keduanya kosong, bukan job
+        # yang gagal di worker sesudah unlock terkirim (putaran 25).
         if profile_id is not None:
             effective_mode = vlan_mode or p.vlan_mode
-            if effective_mode == "management" and p.mgmt_vlan is None:
+            if effective_mode == "management" and \
+                    await _resolve_mgmt_vlan(db, onu, p) is None:
                 raise ValidationAppError(
                     "Profil mode management butuh VLAN manajemen; "
-                    "isi mgmt_vlan pada profil atau pilih mode internet")
+                    "isi mgmt_vlan pada profil, pasang IP Manajemen "
+                    "di ONU, atau pilih mode internet")
         job = await enqueue(db, "tr069_push", olt_id=onu.olt_id, onu_id=onu.id,
                             payload={"profile_id": profile_id,
                                      "vlan_mode": vlan_mode},
@@ -624,10 +656,14 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         from app.models.vlan import Vlan
         vlan_row = await db.get(Vlan, onu.vlan_id)
         internet_vlan = vlan_row.vlan_id if vlan_row else None
+    # VLAN manajemen efektif: profil menang; kosong berarti pakai
+    # VLAN manajemen yang sudah terpasang di ONU (IP Manajemen).
+    mgmt_vlan = await _resolve_mgmt_vlan(db, onu, profile) \
+        if vlan_mode == "management" else profile.mgmt_vlan
     result = await driver.set_tr069_profile(
         pon.slot, pon.port, onu.onu_index, acs_url=profile.acs_url,
         username=profile.username, password=password,
-        mgmt_vlan=profile.mgmt_vlan, mgmt_priority=profile.mgmt_priority,
+        mgmt_vlan=mgmt_vlan, mgmt_priority=profile.mgmt_priority,
         vlan_mode=vlan_mode, internet_vlan=internet_vlan)
     await log_activity(
         db, action="onu.tr069_push", entity_type="onu",

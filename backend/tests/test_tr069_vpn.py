@@ -324,3 +324,34 @@ async def test_push_profile_vlan_mode_popup(monkeypatch):
     await svc.enqueue_action(_FakeDb(), 7, "push-profile",
                              {"profile_id": None, "vlan_mode": "internet"}, user)
     assert seen["payload"]["vlan_mode"] == "internet"
+
+
+@pytest.mark.asyncio
+async def test_resolve_mgmt_vlan_jatuh_ke_vlan_manajemen_onu():
+    """Profil tanpa mgmt_vlan memakai VLAN manajemen yang sudah
+    terpasang di ONU (IP Manajemen), mis. VLAN 100."""
+    from types import SimpleNamespace
+
+    from app.services.tr069_service import _resolve_mgmt_vlan
+
+    class FakeDb:
+        def __init__(self, rows):
+            self.rows = rows
+
+        async def execute(self, _stmt):
+            return iter(self.rows)
+
+    onu = SimpleNamespace(olt_id=1, service_vlan_ids=[15, 100])
+    profile = SimpleNamespace(mgmt_vlan=None)
+
+    # Master management VLAN 100 ditemukan: dipakai.
+    assert await _resolve_mgmt_vlan(FakeDb([(100,)]), onu, profile) == 100
+    # mgmt_vlan profil menang tanpa menyentuh DB.
+    profile.mgmt_vlan = 99
+    assert await _resolve_mgmt_vlan(FakeDb([]), onu, profile) == 99
+    # Tanpa VLAN manajemen di ONU: None (422 di pintu masuk).
+    profile.mgmt_vlan = None
+    assert await _resolve_mgmt_vlan(FakeDb([]), onu, profile) is None
+    # service_vlan_ids kosong: None tanpa query.
+    onu.service_vlan_ids = None
+    assert await _resolve_mgmt_vlan(FakeDb([(100,)]), onu, profile) is None
