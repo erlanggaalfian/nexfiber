@@ -5,7 +5,7 @@ import { Link, useSearchParams } from "react-router";
 import { ChartDot, ChartLiveRegion, ChartPopup, useChartHover } from "../../components/chartHover";
 import { Confirm, Field, filterInput, input } from "../../components/crud";
 import { ChartSkeleton, ErrorState, PageTitle, Skeleton, StaleBanner, dropLabel, dropWhen, fmt1, fmt2, fmtDateTime, nf, onuStatusKey, ponLabel, validRxDbm, vendorLabel } from "../../components/data";
-import { TimeAxis, axisTick, axisTickLabels, niceTop, signalDomain } from "../../components/onu/detail/shared";
+import { TimeAxis, areaPath, axisTick, axisTickLabels, niceTop, segPoints, signalDomain } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { KpiCard } from "../../components/ui/KpiCard";
@@ -135,6 +135,9 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
     flush();
     return { lines, dots };
   };
+  // Segmen dihitung sekali per seri lalu dipakai garis, area, dan titik
+  // tunggal: sebelumnya segments() dipanggil dua kali per seri per render.
+  const segs = series.map((s) => segments(s));
   const selectedT = hover.idx !== null ? unionTimes[hover.idx] : null;
   const fmtValue = (v: number) => unit === "dBm"
     ? `${fmt1(v)} dBm`
@@ -167,23 +170,26 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
                       strokeWidth="0.5" strokeDasharray="3 2" className="text-down"
                       vectorEffect="non-scaling-stroke" />
               )}
-              {series.map((s) => {
-                const seg = segments(s);
-                return (
-                  <g key={s.label}>
-                    {seg.lines.map((pts, i) => (
-                      <polyline key={i} points={pts.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke="currentColor" strokeWidth="1.4"
-                                className={s.line} vectorEffect="non-scaling-stroke" />
-                    ))}
-                  </g>
-                );
-              })}
+              {series.map((s, si) => (
+                <g key={s.label}>
+                  {/* Area terisi 12% sama seperti grafik Detail ONU dan LIVE:
+                      garis polos membuat grafik agregat terasa lebih tipis
+                      dan bahasanya beda dari grafik per ONU. */}
+                  {segs[si].lines.map((pts, i) => (
+                    <path key={`a${i}`} d={areaPath(pts)} className={s.dot} opacity="0.12" />
+                  ))}
+                  {segs[si].lines.map((pts, i) => (
+                    <polyline key={i} points={segPoints(pts)} fill="none" stroke="currentColor" strokeWidth="1.4"
+                              className={s.line} vectorEffect="non-scaling-stroke" />
+                  ))}
+                </g>
+              ))}
               {selectedT !== null && (
                 <line x1={x(selectedT)} x2={x(selectedT)} y1="0" y2="100" stroke="currentColor"
                       strokeWidth="0.4" className="text-line-strong" vectorEffect="non-scaling-stroke" aria-hidden />
               )}
             </svg>
-            {series.flatMap((s) => segments(s).dots.map((pt, i) => (
+            {series.flatMap((s, si) => segs[si].dots.map((pt, i) => (
               <ChartDot key={`${s.label}-${i}`} xPct={pt.x} yPct={pt.y} className={s.swatch} />
             )))}
             {selectedT !== null && series.map((s) => {

@@ -16,6 +16,7 @@ import {
 } from "../../components/crud";
 import { PageTitle, fmtAgo, nf } from "../../components/data";
 import { Button } from "../../components/ui/button";
+import { StatCard } from "../../components/ui/StatCard";
 import { TonePill } from "../../components/ui/StatusBadge";
 import { api, download, getToken, type VpnList, type VpnTunnel } from "../../lib/api";
 import { shouldAutoFocus } from "../../lib/desktopFocus";
@@ -216,17 +217,11 @@ export function VpnTunnels() {
       </PageTitle>
 
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {[
-          ["Total tunnel", d ? nf.format(d.total) : "—"],
-          ["Terhubung", d ? nf.format(d.connected) : "—"],
-          ["Terputus", d ? nf.format(d.disconnected) : "—"],
-          ["Subnet", d?.subnet ?? "—"],
-        ].map(([label, value]) => (
-          <div key={label} className="rounded-xl border border-subtle bg-surface p-4 shadow-card max-lg:border-0 max-lg:shadow-none">
-            <p className="text-xs font-semibold tracking-wide text-muted uppercase">{label}</p>
-            <p className="font-mono-num mt-1.5 text-xl font-bold">{value}</p>
-          </div>
-        ))}
+        <StatCard label="Total tunnel" value={d ? nf.format(d.total) : "—"} />
+        <StatCard label="Terhubung" value={d ? nf.format(d.connected) : "—"} />
+        <StatCard label="Terputus" value={d ? nf.format(d.disconnected) : "—"} />
+        {/* Subnet panjang: ukuran kecil supaya tidak terpotong di ubin mobile. */}
+        <StatCard label="Subnet" value={d?.subnet ?? "—"} smallValue />
       </div>
 
       <section className="mb-5 rounded-xl border border-subtle bg-surface p-4 shadow-card max-lg:border-0 max-lg:shadow-none">

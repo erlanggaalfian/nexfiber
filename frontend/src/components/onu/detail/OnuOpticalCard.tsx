@@ -178,7 +178,7 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
     return { swatch: s.swatch, colorVar: s.colorVar, name: s.label, now, peak, text };
   });
   const dropX = drop && drop.t > tStart && drop.t < tEnd ? ((drop.t - tStart) / (tEnd - tStart)) * 100 : null;
-  const chartH = big ? "h-64" : "h-36";
+  const chartH = big ? "h-52 sm:h-64" : "h-36"; /* big di mobile lebih pendek: sheet 85dvh harus memuat legenda dan cakupan tanpa bar terpotong di lipatan */
   const strokeW = all.length > 160 ? (big ? 1.5 : 1.25) : 2;
   // Perubahan level berkelanjutan pada ONU Rx (mis. redaman bertambah sesudah
   // pekerjaan serat): median 3 titik sebelum vs sesudah, ambang 1,5 dB.
@@ -591,7 +591,7 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
     };
   });
   const dropX = drop && drop.t > tStart && drop.t < tEnd ? ((drop.t - tStart) / (tEnd - tStart)) * 100 : null;
-  const chartH = big ? "h-64" : "h-36";
+  const chartH = big ? "h-52 sm:h-64" : "h-36";
   const strokeW = points.length > 160 ? (big ? 1.5 : 1.25) : 2;
   if (exportRef) {
     exportRef.current = {

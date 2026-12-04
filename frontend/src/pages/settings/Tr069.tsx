@@ -14,6 +14,7 @@ import {
 } from "../../components/crud";
 import { PageTitle, fmtAgo, nf } from "../../components/data";
 import { Button } from "../../components/ui/button";
+import { StatCard } from "../../components/ui/StatCard";
 import { TonePill } from "../../components/ui/StatusBadge";
 import {
   api, type Tr069DeviceRow, type Tr069Fault, type Tr069Profile, type Tr069Status,
@@ -147,20 +148,6 @@ function ProfileDrawer({ edit, defaultAcsUrl, onClose }: {
   );
 }
 
-function StatCard({ label, value, tone }: {
-  label: string; value: string; tone?: "up" | "down" | "warn" | "idle";
-}) {
-  return (
-    <div className="rounded-xl border border-subtle bg-surface p-4 shadow-card max-lg:border-0 max-lg:shadow-none">
-      <p className="text-xs font-semibold tracking-wide text-muted uppercase">{label}</p>
-      <div className="mt-1.5 flex items-center gap-2">
-        <span className="font-mono-num text-xl font-bold">{value}</span>
-        {tone && <TonePill tone={tone}>{tone === "up" ? "Berjalan" : tone === "down" ? "Mati" : tone}</TonePill>}
-      </div>
-    </div>
-  );
-}
-
 export function Tr069() {
   const qc = useQueryClient();
   const [drawer, setDrawer] = useState<{ edit: Tr069Profile | null } | null>(null);
@@ -218,9 +205,10 @@ export function Tr069() {
       </PageTitle>
 
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label="CWMP :7547" value={s ? (s.services.cwmp?.status === "running" ? "Aktif" : "Mati") : "—"} tone={svcTone("cwmp")} />
-        <StatCard label="NBI :7559" value={s ? (s.nbi_ok ? "Aktif" : "Mati") : "—"} tone={svcTone("nbi")} />
-        <StatCard label="Device ACS" value={s ? `${nf.format(s.device_count)} (${nf.format(s.online_24h)} aktif 24 jam)` : "—"} />
+        <StatCard label="CWMP · 7547" value={s ? (s.services.cwmp?.status === "running" ? "Aktif" : "Mati") : "—"} tone={svcTone("cwmp")} />
+        <StatCard label="NBI · 7559" value={s ? (s.nbi_ok ? "Aktif" : "Mati") : "—"} tone={svcTone("nbi")} />
+        <StatCard label="Device ACS" value={s ? nf.format(s.device_count) : "—"}
+                  context={s ? `${nf.format(s.online_24h)} aktif 24 jam` : undefined} />
         <StatCard label="ONU TR-069 / Faults" value={s ? `${nf.format(s.tr069_onu_count)} / ${nf.format(s.faults_count)}` : "—"} />
       </div>
 
