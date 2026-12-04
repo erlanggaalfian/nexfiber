@@ -685,7 +685,11 @@ def build_mgmt_ip_host_upsert(slot: int, port: int, onu_id: int, *, mode: str,
     if mng_state.get("flow_mode", {}).get(2) != \
             "tag-filter vlan-filter untag-filter discard":
         mng_cmds.append("flow mode 2 tag-filter vlan-filter untag-filter discard")
-    if mng_state.get("flow_pri_vlan", {}).get(2) != (2, v):
+    flow2 = mng_state.get("flow_pri_vlan", {}).get(2, [])
+    for pri, fvlan in flow2:
+        if (pri, fvlan) != (2, v):
+            mng_cmds.append(f"no flow 2 pri {pri} vlan {fvlan}")
+    if (2, v) not in flow2:
         mng_cmds.append(f"flow 2 pri 2 vlan {v}")
     if mng_state.get("gemport_flow", {}).get(2) != 2:
         mng_cmds.append("gemport 2 flow 2")
@@ -695,7 +699,11 @@ def build_mgmt_ip_host_upsert(slot: int, port: int, onu_id: int, *, mode: str,
             "tag-filter vlan-filter untag-filter discard":
         mng_cmds.append(
             "vlan-filter-mode iphost 2 tag-filter vlan-filter untag-filter discard")
-    if mng_state.get("vlan_filter", {}).get(2) != (2, v):
+    vf2 = mng_state.get("vlan_filter", {}).get(2, [])
+    for pri, fvlan in vf2:
+        if (pri, fvlan) != (2, v):
+            mng_cmds.append(f"no vlan-filter iphost 2 pri {pri} vlan {fvlan}")
+    if (2, v) not in vf2:
         mng_cmds.append(f"vlan-filter iphost 2 pri 2 vlan {v}")
     current_ip = mng_state.get("ip_host", {}).get(2)
     if mode == "dhcp":
@@ -733,12 +741,14 @@ def build_mgmt_ip_host_upsert(slot: int, port: int, onu_id: int, *, mode: str,
 
 
 def build_wan_vlan_upsert(slot: int, port: int, onu_id: int, *, new_vlan: int,
+                          old_vlan: int | None = None,
                           iface_state: dict, mng_state: dict) -> list[str]:
     """Setup WAN (service-port 1 + flow 1 + vlan-filter iphost 1) upsert.
 
-    Keadaan perangkat yang menentukan, bukan catatan DB: bagian yang
-    sudah menunjuk VLAN tujuan tidak disentuh, yang berbeda diganti
-    entri pri/vlan-nya saja, yang belum ada ditambahkan.
+    Keadaan perangkat yang menentukan: entri tujuan yang sudah ada
+    tidak disentuh, yang belum ada ditambahkan, dan hanya entri VLAN
+    WAN lama (old_vlan) yang diganti. Entri lain pada flow 1 adalah
+    VLAN terpasang dan tidak boleh ikut terhapus.
     """
     v = validate_vlan(new_vlan)
     iface = onu_iface(slot, port, onu_id)
@@ -750,17 +760,15 @@ def build_wan_vlan_upsert(slot: int, port: int, onu_id: int, *, new_vlan: int,
         iface_cmds.append("no service-port 1")
         iface_cmds.append(f"service-port 1 vport 1 user-vlan {v} vlan {v}")
     mng_cmds: list[str] = []
-    flow = mng_state.get("flow_pri_vlan", {}).get(1)
-    if flow is None:
+    flow1 = mng_state.get("flow_pri_vlan", {}).get(1, [])
+    if old_vlan is not None and old_vlan != v and (0, old_vlan) in flow1:
+        mng_cmds.append(f"no flow 1 pri 0 vlan {old_vlan}")
+    if (0, v) not in flow1:
         mng_cmds.append(f"flow 1 pri 0 vlan {v}")
-    elif flow != (0, v):
-        mng_cmds.append(f"no flow 1 pri {flow[0]} vlan {flow[1]}")
-        mng_cmds.append(f"flow 1 pri 0 vlan {v}")
-    vf = mng_state.get("vlan_filter", {}).get(1)
-    if vf is None:
-        mng_cmds.append(f"vlan-filter iphost 1 pri 0 vlan {v}")
-    elif vf != (0, v):
-        mng_cmds.append(f"no vlan-filter iphost 1 pri {vf[0]} vlan {vf[1]}")
+    vf1 = mng_state.get("vlan_filter", {}).get(1, [])
+    if old_vlan is not None and old_vlan != v and (0, old_vlan) in vf1:
+        mng_cmds.append(f"no vlan-filter iphost 1 pri 0 vlan {old_vlan}")
+    if (0, v) not in vf1:
         mng_cmds.append(f"vlan-filter iphost 1 pri 0 vlan {v}")
     commands: list[str] = []
     if iface_cmds:

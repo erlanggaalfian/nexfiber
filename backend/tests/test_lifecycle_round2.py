@@ -86,8 +86,10 @@ async def test_send_config_success_sends_all_and_exits():
     driver = _driver(cli)
     result = await driver.set_onu_vlan(1, 1, 1, None, 100)
     assert result.success is True
-    # Upsert membaca keadaan perangkat dulu, baru masuk mode config.
-    assert cli.sent[0] == "show onu running config gpon-onu_1/1/1:1"
+    # Upsert membaca keadaan perangkat dulu (stanza interface lalu
+    # pon-onu-mng), baru masuk mode config.
+    assert cli.sent[0] == "show running-config interface gpon-onu_1/1/1:1"
+    assert cli.sent[1] == "show onu running config gpon-onu_1/1/1:1"
     assert "configure terminal" in cli.sent
     # Tulis konfigurasi kini di-persist: `write` adalah perintah terakhir,
     # setelah keluar dari mode config (bukan lagi `exit` penutup).

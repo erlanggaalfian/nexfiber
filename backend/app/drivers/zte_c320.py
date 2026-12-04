@@ -1320,8 +1320,8 @@ class ZteC320Driver(OltDriver):
             # kirim hanya yang belum ada atau berbeda (konsep pemilik
             # 2026-12-04). Entry yang baru dibuat tetap wajib write
             # walau selisihnya kosong, supaya entry-nya tersimpan.
-            running = await self._read(
-                cli, f"show onu running config gpon-onu_1/{req.slot}/{req.port}:{req.onu_id}")
+            running = await self._read_onu_state(
+                cli, f"gpon-onu_1/{req.slot}/{req.port}:{req.onu_id}")
             outputs.append(running)
             iface_state, _mng_state = parse_onu_running_state(running)
             if iface_state is None:
@@ -1370,8 +1370,7 @@ class ZteC320Driver(OltDriver):
         onu_iface = f"gpon-onu_1/{req.slot}/{req.port}:{req.onu_id}"
         async with self._open_cli() as cli:
             # Upsert: baca keadaan interface, kirim hanya selisihnya.
-            running = await self._read(
-                cli, f"show onu running config {onu_iface}")
+            running = await self._read_onu_state(cli, onu_iface)
             iface_state, _mng_state = parse_onu_running_state(running)
             if iface_state is None:
                 commands = [f"interface {onu_iface}"]
@@ -2268,8 +2267,7 @@ class ZteC320Driver(OltDriver):
             # Bagian yang sudah menunjuk VLAN tujuan tidak disentuh;
             # catatan DB (old_vlan) hanya cadangan bila keadaan
             # perangkat tidak terbaca.
-            running = await self._read(
-                cli, f"show onu running config {onu_iface}")
+            running = await self._read_onu_state(cli, onu_iface)
             iface_state, mng_state = parse_onu_running_state(running)
             if iface_state is None or mng_state is None:
                 removals = ["no service-port 1"]
@@ -2293,7 +2291,7 @@ class ZteC320Driver(OltDriver):
                 return await self._send_config(cli, commands, persist=True,
                                                absent_ok=frozenset(removals))
             commands = za.build_wan_vlan_upsert(
-                slot, port, onu_id, new_vlan=new_vlan,
+                slot, port, onu_id, new_vlan=new_vlan, old_vlan=old_vlan,
                 iface_state=iface_state, mng_state=mng_state)
             if not commands:
                 return DriverResult(
@@ -2304,6 +2302,21 @@ class ZteC320Driver(OltDriver):
             removals = frozenset(c for c in commands if c.startswith("no "))
             return await self._send_config(cli, commands, persist=True,
                                            absent_ok=removals)
+
+    async def _read_onu_state(self, cli, iface: str) -> str:
+        """Dua sumber keadaan terpasang ONU dalam satu sesi.
+
+        `show onu running config` hanya memuat stanza pon-onu-mng;
+        stanza interface (tcont/gemport/service-port) ada di
+        `show running-config interface`. Keduanya wajib dibaca
+        sebelum upsert memutuskan perintah, kalau tidak bagian
+        interface dikira belum ada dan penambahan ulang ditolak
+        perangkat (66661, terbukti live 2026-12-04).
+        """
+        iface_cfg = await self._read(
+            cli, f"show running-config interface {iface}")
+        mng_cfg = await self._read(cli, f"show onu running config {iface}")
+        return iface_cfg + "\n" + mng_cfg
 
     async def set_mgmt_ip_host(self, slot: int, port: int, onu_id: int, *,
                                mode: str, vlan: int | None = None,
@@ -2321,8 +2334,7 @@ class ZteC320Driver(OltDriver):
         """
         iface = f"gpon-onu_1/{slot}/{port}:{onu_id}"
         async with self._open_cli() as cli:
-            running = await self._read(
-                cli, f"show onu running config {iface}")
+            running = await self._read_onu_state(cli, iface)
             iface_state, mng_state = parse_onu_running_state(running)
             if iface_state is None or mng_state is None:
                 commands = za.build_mgmt_ip_host(
@@ -3078,22 +3090,31 @@ def parse_onu_running_state(output: str) -> tuple[dict | None, dict | None]:
                     r"(?:\s+mode\s+(forward|discard))?"
                     r"(?:\s+ingress-type\s+wan)?\s+protocol", body, re.I):
                 security[int(i)] = (mode or "forward").lower()
+            # flow/vlan-filter bisa memuat beberapa entri pri/vlan
+            # (flow 1 WAN + VLAN terpasang): simpan daftar, bukan satu
+            # nilai yang tertimpa entri terakhir.
+            flow_pri_vlan: dict[int, list[tuple[int, int]]] = {}
+            for i, p, v in re.findall(
+                    r"^\s*flow\s+(\d+)\s+pri\s+(\d+)\s+vlan\s+(\d+)", body, re.M):
+                flow_pri_vlan.setdefault(int(i), []).append((int(p), int(v)))
+            vlan_filter: dict[int, list[tuple[int, int]]] = {}
+            for i, p, v in re.findall(
+                    r"^\s*vlan-filter\s+iphost\s+(\d+)\s+pri\s+(\d+)\s+vlan\s+(\d+)",
+                    body, re.M):
+                vlan_filter.setdefault(int(i), []).append((int(p), int(v)))
             mng = {
                 "flow_switch": {int(i): s for i, s in re.findall(
                     r"^\s*flow\s+(\d+)\s+switch\s+(\S+)", body, re.M)},
                 "flow_mode": {int(i): mode.strip() for i, mode in re.findall(
                     r"^\s*flow\s+mode\s+(\d+)\s+(.*)$", body, re.M)},
-                "flow_pri_vlan": {int(i): (int(p), int(v)) for i, p, v in re.findall(
-                    r"^\s*flow\s+(\d+)\s+pri\s+(\d+)\s+vlan\s+(\d+)", body, re.M)},
+                "flow_pri_vlan": flow_pri_vlan,
                 "gemport_flow": {int(i): int(f) for i, f in re.findall(
                     r"^\s*gemport\s+(\d+)\s+flow\s+(\d+)", body, re.M)},
                 "switchport_bind_iphost": {int(i): s for s, i in re.findall(
                     r"^\s*switchport-bind\s+(\S+)\s+iphost\s+(\d+)", body, re.M)},
                 "vlan_filter_mode": {int(i): mode.strip() for i, mode in re.findall(
                     r"^\s*vlan-filter-mode\s+iphost\s+(\d+)\s+(.*)$", body, re.M)},
-                "vlan_filter": {int(i): (int(p), int(v)) for i, p, v in re.findall(
-                    r"^\s*vlan-filter\s+iphost\s+(\d+)\s+pri\s+(\d+)\s+vlan\s+(\d+)",
-                    body, re.M)},
+                "vlan_filter": vlan_filter,
                 "ip_host": ip_host,
                 "security_mgmt": security,
                 "tr069_present": bool(re.search(r"^\s*tr069-mgmt\s+", body, re.M)),

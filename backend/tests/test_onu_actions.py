@@ -359,7 +359,7 @@ def test_parse_onu_running_state_bentuk_nyata():
     assert iface["service_port"][1]["vlan"] == 15
     assert mng["ip_host"][2] == {"mode": "dhcp"}
     assert mng["security_mgmt"][1] == "forward"
-    assert mng["vlan_filter"][2] == (2, 100)
+    assert mng["vlan_filter"][2] == [(2, 100)]
 
 
 def test_mgmt_ip_upsert_sudah_sesuai_tanpa_perintah():
@@ -434,11 +434,14 @@ def test_wan_vlan_upsert_sudah_sesuai_dan_ganti():
     from app.drivers.zte_onu_actions import build_wan_vlan_upsert
 
     iface, mng = parse_onu_running_state(_RUNNING_633)
-    mng = {**mng, "flow_pri_vlan": {1: (0, 15)}, "vlan_filter": {1: (0, 15)}}
+    mng = {**mng, "flow_pri_vlan": {1: [(0, 15), (0, 39)]},
+           "vlan_filter": {1: [(0, 15)]}}
     assert build_wan_vlan_upsert(
-        2, 3, 46, new_vlan=15, iface_state=iface, mng_state=mng) == []
+        2, 3, 46, new_vlan=15, old_vlan=15,
+        iface_state=iface, mng_state=mng) == []
     cmds = build_wan_vlan_upsert(
-        2, 3, 46, new_vlan=19, iface_state=iface, mng_state=mng)
+        2, 3, 46, new_vlan=19, old_vlan=15,
+        iface_state=iface, mng_state=mng)
     assert cmds == [
         "interface gpon-onu_1/2/3:46",
         "no service-port 1",
