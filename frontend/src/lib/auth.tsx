@@ -89,7 +89,7 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
       <PasswordField label="Ulangi kata sandi baru" value={confirm} onChange={setConfirm} autoComplete="new-password"
                hint="Ketik ulang kata sandi baru yang sama."
                error={mismatch ? "Kata sandi baru belum sama." : undefined} />
-      {error && <p className="mb-3 text-down" role="alert">{error}</p>}
+      {error && <p className="mb-3 text-sm text-down" role="alert">{error}</p>}
     </>
   );
   if (page) {
@@ -98,7 +98,7 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
       // ruang kosong di kanan terbaca sebagai ruang napas, bukan sisa.
       <div className="w-full max-w-[560px]">
         <PageTitle title="Ubah kata sandi" meta="Kata sandi akun masuk Nexfiber" />
-        <form noValidate onSubmit={submit} className="entrance w-full rounded-card border border-subtle bg-surface p-6 shadow-card sm:p-7">
+        <form noValidate onSubmit={submit} className="entrance w-full rounded-card border border-subtle bg-surface p-7 shadow-card sm:p-8">
           {fields}
           <div className="mt-2 flex justify-end">
             <Button type="submit" variant="fiber" className="max-md:w-full" disabled={busy || !canSave} busy={busy}>

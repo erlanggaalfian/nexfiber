@@ -15,7 +15,9 @@ import {
   Confirm, Drawer, Field, MobileCard, TableCard, cardActions, input, rowActions,
 } from "../../components/crud";
 import { PageTitle, fmtAgo, nf } from "../../components/data";
+import { PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
+import { SectionHeader } from "../../components/ui/SectionHeader";
 import { StatCard } from "../../components/ui/StatCard";
 import { TonePill } from "../../components/ui/StatusBadge";
 import { api, download, getToken, type VpnList, type VpnTunnel } from "../../lib/api";
@@ -39,7 +41,7 @@ function fmtBytes(n: number | null): string {
 
 function TunnelDrawer({ edit, onClose }: { edit: VpnTunnel | null; onClose: () => void }) {
   const qc = useQueryClient();
-  const { register, handleSubmit, formState } = useForm<Form>({
+  const { register, handleSubmit, formState, watch, setValue } = useForm<Form>({
     resolver: zodResolver(schema),
     mode: "onTouched",
     defaultValues: {
@@ -92,8 +94,12 @@ function TunnelDrawer({ edit, onClose }: { edit: VpnTunnel | null; onClose: () =
           {...register("username")}
         />
       </Field>
+      {/* PasswordInput bersama (tombol mata) seperti drawer settings
+          lain; shouldDirty wajib supaya Simpan dan guard buang
+          perubahan menyala saat kata sandi baru diketik. */}
       <Field label={edit ? "Password baru (kosongkan bila tetap)" : "Password"} required={!edit} error={formState.errors.password?.message}>
-        <input className={input} type="password" autoComplete="new-password" {...register("password")} />
+        <PasswordInput label="Password" value={watch("password") ?? ""}
+                       onChange={(v) => setValue("password", v, { shouldValidate: true, shouldDirty: true })} />
       </Field>
       <Field label="Routes (satu CIDR per baris)" error={formState.errors.routes?.message}>
         <textarea
@@ -206,7 +212,7 @@ export function VpnTunnels() {
 
   return (
     <div>
-      <PageTitle title="VPN Tunnels" icon={<ShieldCheck size={20} />}
+      <PageTitle title="VPN Tunnels" icon={<ShieldCheck size={16} aria-hidden />}
                  meta={`OpenVPN ${d ? `${d.server_host || "host belum diatur"}:${d.port}` : ""} · subnet ${d?.subnet ?? "—"}`}>
         <Button busy={sync.isPending} onClick={() => sync.mutate()}>
           <ArrowsClockwise size={14} /> Sinkronkan status
@@ -224,8 +230,8 @@ export function VpnTunnels() {
         <StatCard label="Subnet" value={d?.subnet ?? "—"} smallValue />
       </div>
 
-      <section className="mb-5 rounded-xl border border-subtle bg-surface p-4 shadow-card max-lg:border-0 max-lg:shadow-none">
-        <h2 className="mb-3 text-sm font-semibold">Host publik OpenVPN</h2>
+      <section className="mb-5 rounded-xl border border-subtle bg-surface p-5 shadow-card max-lg:border-0 max-lg:shadow-none sm:p-6">
+        <SectionHeader title="Host publik OpenVPN" className="mb-3" />
         <div className="flex flex-wrap items-end gap-3">
           <div className="min-w-64 flex-1">
             <Field label="Host yang dihubungi MikroTik">
@@ -239,6 +245,7 @@ export function VpnTunnels() {
           </div>
           <Button
             variant="primary"
+            className="w-full sm:w-auto"
             disabled={host === null || host.trim() === "" || host === d?.server_host}
             busy={saveHost.isPending}
             onClick={() => host && saveHost.mutate(host.trim())}
@@ -289,13 +296,17 @@ export function VpnTunnels() {
             <p className="font-mono-num mt-1 text-sm text-muted">
               {t.client_ip ?? "—"} · tunnel {t.tunnel_ip ?? "—"}
             </p>
-            <p className="mt-1 text-sm text-muted">
-              {t.routes.length ? t.routes.join(", ") : "Tanpa route"} · terakhir {fmtAgo(t.last_seen_at)}
+            <p className="mt-1 text-sm break-words text-muted">
+              {t.routes.length ? <span className="font-mono-num">{t.routes.join(", ")}</span> : "Tanpa route"}
+              {" · "}<span className="font-mono-num">{fmtBytes(t.bytes_in)} / {fmtBytes(t.bytes_out)}</span>
+              {" · terakhir "}{fmtAgo(t.last_seen_at)}
             </p>
             <div className={cardActions}>
               <Button size="sm" onClick={() => setScriptFor(t)}><Terminal size={14} /> Skrip</Button>
               <Button size="sm" onClick={() => setDrawer({ edit: t })}><PencilSimple size={14} /> Ubah</Button>
-              <Button size="sm" variant="danger" onClick={() => setDel(t)}><Trash size={14} /> Hapus</Button>
+              {/* Tombol terakhir ganjil selebar kartu, pola
+                  OltManagement dan SpeedProfile. */}
+              <Button size="sm" variant="danger" className="col-span-2 w-full" onClick={() => setDel(t)}><Trash size={14} /> Hapus</Button>
             </div>
           </MobileCard>
         )}

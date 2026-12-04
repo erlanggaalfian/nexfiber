@@ -671,7 +671,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
 
       {/* Margin bawah pembungkus Field dinetralkan supaya bantalan kotak
           rata; jarak label ke isian tetap 6px seperti Field lain. */}
-      <div className="mb-6 rounded-sm bg-sunken p-3 [&>div]:mb-0">
+      <div className="mb-6 rounded-sm bg-sunken p-4 [&>div]:mb-0">
         <Field label="Retensi hapus otomatis">
           <select
             aria-label={`Retensi ${meta.title}`}
@@ -688,7 +688,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
         {saveRetention.error && <p role="alert" className="mt-2 text-xs text-down">{saveRetention.error.message}</p>}
       </div>
 
-      <h3 className="mb-3 text-sm font-medium">Hapus manual</h3>
+      <h3 className="mb-3 text-sm font-semibold text-ink">Hapus manual</h3>
       {/* Input tanggal native sempit di 2 kolom mobile: tumpuk 1 kolom di
           bawah sm, berdampingan mulai sm. */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

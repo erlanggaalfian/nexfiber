@@ -13,7 +13,9 @@ import {
   Confirm, Drawer, Field, MobileCard, TableCard, cardActions, input, rowActions,
 } from "../../components/crud";
 import { PageTitle, fmtAgo, nf } from "../../components/data";
+import { PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
+import { SectionHeader } from "../../components/ui/SectionHeader";
 import { StatCard } from "../../components/ui/StatCard";
 import { TonePill } from "../../components/ui/StatusBadge";
 import {
@@ -48,7 +50,7 @@ function ProfileDrawer({ edit, defaultAcsUrl, onClose }: {
   edit: Tr069Profile | null; defaultAcsUrl: string; onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const { register, handleSubmit, formState } = useForm<Form>({
+  const { register, handleSubmit, formState, watch, setValue } = useForm<Form>({
     resolver: zodResolver(schema),
     mode: "onTouched",
     defaultValues: {
@@ -111,8 +113,12 @@ function ProfileDrawer({ edit, defaultAcsUrl, onClose }: {
       <Field label="Username ACS" error={formState.errors.username?.message}>
         <input className={input} autoComplete="off" {...register("username")} />
       </Field>
+      {/* PasswordInput bersama (tombol mata) seperti drawer settings
+          lain; shouldDirty wajib supaya Simpan dan guard buang
+          perubahan menyala saat kata sandi baru diketik. */}
       <Field label={edit?.has_password ? "Password ACS (kosongkan bila tetap)" : "Password ACS"} error={formState.errors.password?.message}>
-        <input className={input} type="password" autoComplete="new-password" {...register("password")} />
+        <PasswordInput label="Password ACS" value={watch("password") ?? ""}
+                       onChange={(v) => setValue("password", v, { shouldValidate: true, shouldDirty: true })} />
       </Field>
       <Field label="Interval inform berkala (detik)" required error={formState.errors.periodic_inform_interval?.message}>
         <input className={input} inputMode="numeric" {...register("periodic_inform_interval")} />
@@ -197,7 +203,7 @@ export function Tr069() {
 
   return (
     <div>
-      <PageTitle title="TR-069" icon={<Broadcast size={20} />}
+      <PageTitle title="TR-069" icon={<Broadcast size={16} aria-hidden />}
                  meta="GenieACS: profil, device terdaftar, dan faults">
         <Button variant="primary" onClick={() => setDrawer({ edit: null })}>
           <Plus size={14} /> Tambah profil
@@ -209,11 +215,12 @@ export function Tr069() {
         <StatCard label="NBI · 7559" value={s ? (s.nbi_ok ? "Aktif" : "Mati") : "—"} tone={svcTone("nbi")} />
         <StatCard label="Device ACS" value={s ? nf.format(s.device_count) : "—"}
                   context={s ? `${nf.format(s.online_24h)} aktif 24 jam` : undefined} />
-        <StatCard label="ONU TR-069 / Faults" value={s ? `${nf.format(s.tr069_onu_count)} / ${nf.format(s.faults_count)}` : "—"} />
+        <StatCard label="ONU TR-069" value={s ? nf.format(s.tr069_onu_count) : "—"}
+                  context={s ? `${nf.format(s.faults_count)} faults tercatat` : undefined} />
       </div>
 
-      <section className="mb-5 rounded-xl border border-subtle bg-surface p-4 shadow-card max-lg:border-0 max-lg:shadow-none">
-        <h2 className="mb-3 text-sm font-semibold">Pengaturan ACS</h2>
+      <section className="mb-5 rounded-xl border border-subtle bg-surface p-5 shadow-card max-lg:border-0 max-lg:shadow-none sm:p-6">
+        <SectionHeader title="Pengaturan ACS" className="mb-3" />
         <div className="flex flex-wrap items-end gap-3">
           <div className="min-w-64 flex-1">
             <Field label="URL CWMP untuk ONU">
@@ -227,6 +234,7 @@ export function Tr069() {
           </div>
           <Button
             variant="primary"
+            className="w-full sm:w-auto"
             disabled={cwmpUrl === null || cwmpUrl.trim() === "" || cwmpUrl === s?.cwmp_url}
             busy={saveSettings.isPending}
             onClick={() => cwmpUrl && saveSettings.mutate(cwmpUrl.trim())}
@@ -240,7 +248,7 @@ export function Tr069() {
         </p>
       </section>
 
-      <h2 className="mb-2 text-sm font-semibold">Profil TR-069</h2>
+      <SectionHeader title="Profil TR-069" className="mb-3" />
       <TableCard
         query={profiles}
         columns={[
@@ -257,7 +265,7 @@ export function Tr069() {
         row={(p: Tr069Profile) => (
           <tr key={p.id}>
             <td className="font-medium">{p.name}{p.is_default && <span className="ml-2"><TonePill tone="brand">Bawaan</TonePill></span>}</td>
-            <td className="font-mono-num text-sm">{p.acs_url}</td>
+            <td className="font-mono-num text-sm break-all">{p.acs_url}</td>
             <td className="font-mono-num">{p.mgmt_vlan ?? "—"}</td>
             <td>{p.vlan_mode === "management" ? "Manajemen" : "Internet"}</td>
             <td><TonePill tone={p.is_active ? "up" : "idle"}>{p.is_active ? "Aktif" : "Nonaktif"}</TonePill></td>
@@ -275,7 +283,7 @@ export function Tr069() {
               <span className="font-medium">{p.name}</span>
               <TonePill tone={p.is_active ? "up" : "idle"}>{p.is_active ? "Aktif" : "Nonaktif"}</TonePill>
             </div>
-            <p className="font-mono-num mt-1 text-sm text-muted">{p.acs_url}</p>
+            <p className="font-mono-num mt-1 text-sm break-all text-muted">{p.acs_url}</p>
             <p className="mt-1 text-sm text-muted">
               VLAN {p.mgmt_vlan ?? "—"} · {p.vlan_mode === "management" ? "Manajemen" : "Internet"}
               {p.is_default ? " · Bawaan" : ""}
@@ -288,7 +296,7 @@ export function Tr069() {
         )}
       />
 
-      <h2 className="mt-6 mb-2 text-sm font-semibold">Device di GenieACS</h2>
+      <SectionHeader title="Device di GenieACS" className="mt-6 mb-3" />
       <TableCard
         query={devices}
         columns={[
@@ -302,7 +310,7 @@ export function Tr069() {
         loadingText="Memuat device GenieACS"
         row={(d: Tr069DeviceRow) => (
           <tr key={d.device_id}>
-            <td className="font-mono-num">{d.serial_number ?? d.device_id}</td>
+            <td className="font-mono-num break-all">{d.serial_number ?? d.device_id}</td>
             <td>{d.model ?? d.manufacturer ?? "—"}</td>
             <td>{fmtAgo(d.last_inform)}</td>
             <td>
@@ -318,12 +326,14 @@ export function Tr069() {
         card={(d: Tr069DeviceRow) => (
           <MobileCard key={d.device_id}>
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono-num font-medium">{d.serial_number ?? d.device_id}</span>
+              <span className="font-mono-num font-medium break-all">{d.serial_number ?? d.device_id}</span>
               {d.config_method && <TonePill tone={d.config_method === "tr069" ? "brand" : "idle"}>{d.config_method === "tr069" ? "TR-069" : "OMCI"}</TonePill>}
             </div>
             <p className="mt-1 text-sm text-muted">{d.model ?? d.manufacturer ?? "—"} · inform {fmtAgo(d.last_inform)}</p>
             {d.onu_id && (
-              <Link className="mt-1 inline-block text-brand hover:underline" to={`/onu/${d.onu_id}`}>
+              /* Target sentuh 44px seperti tautan nama kartu Graph
+                 Data, bukan baris teks 20px (probe 1810). */
+              <Link className="mt-1 inline-flex min-h-11 items-center text-brand hover:underline" to={`/onu/${d.onu_id}`}>
                 {d.onu_name ?? `ONU ${d.onu_id}`}
               </Link>
             )}
@@ -331,7 +341,7 @@ export function Tr069() {
         )}
       />
 
-      <h2 className="mt-6 mb-2 text-sm font-semibold">Faults terakhir</h2>
+      <SectionHeader title="Faults terakhir" className="mt-6 mb-3" />
       <TableCard
         query={faults}
         columns={[
@@ -345,8 +355,8 @@ export function Tr069() {
         row={(f: Tr069Fault) => (
           <tr key={f.id ?? `${f.device_id}-${f.timestamp}`}>
             <td className="font-mono-num">{f.code ?? "—"}</td>
-            <td>{f.message ?? "—"}</td>
-            <td className="font-mono-num text-sm">{f.device_id ?? "—"}</td>
+            <td className="break-words">{f.message ?? "—"}</td>
+            <td className="font-mono-num text-sm break-all">{f.device_id ?? "—"}</td>
             <td>{fmtAgo(f.timestamp)}</td>
           </tr>
         )}
@@ -356,8 +366,8 @@ export function Tr069() {
               <span className="font-mono-num font-medium">{f.code ?? "—"}</span>
               <span className="text-sm text-muted">{fmtAgo(f.timestamp)}</span>
             </div>
-            <p className="mt-1 text-sm">{f.message ?? "—"}</p>
-            <p className="font-mono-num mt-1 text-sm text-muted">{f.device_id ?? "—"}</p>
+            <p className="mt-1 text-sm break-words">{f.message ?? "—"}</p>
+            <p className="font-mono-num mt-1 text-sm break-all text-muted">{f.device_id ?? "—"}</p>
           </MobileCard>
         )}
       />
