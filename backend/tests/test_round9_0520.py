@@ -145,7 +145,7 @@ async def test_live_prev_evicted_at_cap(monkeypatch):
 
     rows = _rows(_Counter64(2_000), _Counter64(8_000_000))
 
-    async def fake_walk(_self, base_oid):
+    async def fake_walk(_self, base_oid, stop_oid=None):
         # _walk_octets berjalan pada prefix "<base>.<ifindex>".
         for base, walk_rows in rows.items():
             if base_oid.startswith(base):
@@ -161,6 +161,7 @@ async def test_live_prev_evicted_at_cap(monkeypatch):
     svc._live_cache.clear()
     svc._live_locks.clear()
     svc._live_prev.clear()
+    svc._leaf_unsupported.clear()
     now = time.monotonic()
     # Tiga entri lama memenuhi cap; entri tertua (id 1) harus terbuang.
     svc._live_prev[1] = (now - 300, 1, 1, 64, 64)

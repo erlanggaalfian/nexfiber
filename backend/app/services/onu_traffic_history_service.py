@@ -16,6 +16,7 @@ Aturan:
   berikutnya; tidak ada baris ditulis, tidak ada lock yang dipegang.
 """
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -155,8 +156,13 @@ async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
     """Satu siklus sampler untuk satu OLT. Dipanggil handler job `sample_onu_traffic`."""
     now = datetime.now(UTC)
     snmp = SnmpTransport(str(olt.host), decrypt_secret(olt.snmp_community_enc), olt.snmp_port, olt.snmp_version)
-    upload = await _walk_table(snmp, OID_OLT_RX_OCTETS)   # OLT terima <- ONU = upload
-    download = await _walk_table(snmp, OID_OLT_TX_OCTETS)  # OLT kirim -> ONU = download
+    # Dua walk sejajar (putaran 21, pola sama dengan LIVE): engine
+    # SNMP dibuat per walk, jadi latensi siklus separuhnya (terukur
+    # 0,7-0,9 detik per walk di WNG) tanpa menambah paket ke OLT.
+    upload, download = await asyncio.gather(
+        _walk_table(snmp, OID_OLT_RX_OCTETS),   # OLT terima <- ONU = upload
+        _walk_table(snmp, OID_OLT_TX_OCTETS),   # OLT kirim -> ONU = download
+    )
 
     # Hanya id/onu_index/serial yang dibaca siklus ini: entitas Onu
     # penuh ikut menarik bytes kredensial terenkripsi dan JSONB

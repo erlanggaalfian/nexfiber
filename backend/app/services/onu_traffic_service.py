@@ -26,7 +26,7 @@ from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import DriverError, NotFoundError
+from app.core.exceptions import DriverError, NotFoundError, SnmpUnreachableError
 from app.core.rbac import scope_olt_ids
 from app.core.security import decrypt_secret
 from app.drivers.transport.snmp import SnmpTransport
@@ -117,6 +117,28 @@ def _counter_value(oid: str, value: object) -> tuple[int, Literal[32, 64]]:
     return number, bits
 
 
+# Cache negatif daun per (host, port, tabel): agen yang menjawab GET
+# daun dengan exception varbind (instance tidak ada) akan menjawab
+# sama pada polling berikutnya, jadi GET-nya dilewati selama TTL dan
+# langsung memakai walk cadangan yang berhenti di daun target. Walk
+# tetap otoritatif (baris yang baru muncul tetap ditemukan walk),
+# jadi cache ini hanya mengubah jalur, bukan kebenaran hasil.
+_LEAF_UNSUPPORTED_TTL_S = 300.0
+_leaf_unsupported: dict[tuple[str, int, str], float] = {}
+
+
+def _leaf_unsupported_fresh(key: tuple[str, int, str]) -> bool:
+    ts = _leaf_unsupported.get(key)
+    return ts is not None and time.monotonic() - ts < _LEAF_UNSUPPORTED_TTL_S
+
+
+def _mark_leaf_unsupported(key: tuple[str, int, str]) -> None:
+    if len(_leaf_unsupported) >= _MAX_TRACKED and key not in _leaf_unsupported:
+        oldest = min(_leaf_unsupported, key=_leaf_unsupported.get)
+        del _leaf_unsupported[oldest]
+    _leaf_unsupported[key] = time.monotonic()
+
+
 async def _walk_octets(snmp: SnmpTransport, base_oid: str, ifindex: int,
                        onu_index: int) -> tuple[int, Literal[32, 64]]:
     """Counter satu ONU: GET daun persis dulu, bulkwalk PON sebagai cadangan.
@@ -124,19 +146,34 @@ async def _walk_octets(snmp: SnmpTransport, base_oid: str, ifindex: int,
     OID daun `{base}.{ifindex}.{onu_index}` diketahui persis, jadi GET
     satu round-trip cukup (putaran 20: walk subtree PON penuh per baca
     LIVE membebani agen bila banyak popup terbuka). GET yang menjawab
-    exception varbind (instance tidak ada di agen ini) atau gagal
-    transport jatuh ke bulkwalk per-PON lama, yang tetap menjadi jalur
-    penentu "OLT tidak melaporkan counter" secara jujur.
+    exception varbind (instance tidak ada di agen ini) jatuh ke
+    bulkwalk per-PON yang berhenti di daun target (putaran 21), dan
+    ketidakdukungan daun itu diingat per agen+ tabel selama TTL supaya
+    polling 1 detik tidak membayar GET gagal yang sama berulang.
+    Agen yang tidak menjawab sama sekali (SnmpUnreachableError)
+    TIDAK jatuh ke walk: walk ke agen mati yang sama hanya mengulang
+    timeout retry yang sama dan menggandakan waktu tunggu popup.
+    Galat lain dari GET (agen menjawab galat) tetap jatuh ke walk,
+    yang menjadi jalur penentu "OLT tidak melaporkan counter".
     """
     leaf = f"{base_oid}.{ifindex}.{onu_index}"
-    try:
-        value = await snmp.get(leaf)
-    except DriverError:
-        value = None
+    key = (str(getattr(snmp, "host", "")), int(getattr(snmp, "port", 161)),
+           base_oid)
+    value = None
+    if not _leaf_unsupported_fresh(key):
+        try:
+            value = await snmp.get(leaf)
+        except SnmpUnreachableError:
+            raise
+        except DriverError:
+            value = None
+        else:
+            if value is None:
+                _mark_leaf_unsupported(key)
     if value is not None:
         return _counter_value(leaf, value)
     prefix = f"{base_oid}.{ifindex}"
-    for oid, value in await snmp.bulkwalk(prefix):
+    for oid, value in await snmp.bulkwalk(prefix, stop_oid=leaf):
         # Transport sudah menyaring subtree, tetapi suffix hanya boleh
         # dipotong dari OID yang benar-benar di bawah prefix pada batas
         # komponen: OID tabel sebelah yang lolos akan terbaca sebagai
@@ -273,8 +310,13 @@ async def read_live(db: AsyncSession, serial: str, user: User) -> OnuLiveSample:
                 _walk_octets(snmp, OID_OLT_TX_OCTETS, ifindex, onu.onu_index),
             )
 
-        now = time.monotonic()
         (upload, up_bits), (download, down_bits) = await read_counters()
+        # Cap waktu diambil SESUDAH counter terbaca (putaran 21):
+        # cap sebelum pembacaan ikut menghitung latensi SNMP (pada
+        # jalur cadangan walk bisa 1-2 detik) ke dalam jeda laju,
+        # sehingga bps bacaan dingin terbaca jauh di bawah laju
+        # sebenarnya.
+        now = time.monotonic()
 
         download_bps = upload_bps = None
         prev = _live_prev.get(onu.id)

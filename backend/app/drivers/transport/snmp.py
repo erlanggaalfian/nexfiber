@@ -20,7 +20,7 @@ from pysnmp.hlapi.asyncio import (
     nextCmd,
 )
 
-from app.core.exceptions import DriverError
+from app.core.exceptions import DriverError, SnmpUnreachableError
 
 # Batas kewajaran satu walk: tabel terbesar yang dikenal (optical/provisioning
 # OLT 32 PON) berorde ribuan baris. Agen perangkat yang rusak bisa mengulang
@@ -74,6 +74,10 @@ class SnmpTransport:
         self._auth = CommunityData(community, mpModel=1 if self._version == "2c" else 0)
         self._host = host
         self._port = port
+        # Cermin publik untuk kunci cache pemanggil (mis. cache negatif
+        # daun LIVE): identitas agen, bukan kredensial.
+        self.host = host
+        self.port = port
 
     def _target(self) -> UdpTransportTarget:
         # Default pysnmp (timeout=1s, retries=5) terlalu galak untuk OLT produksi:
@@ -100,9 +104,14 @@ class SnmpTransport:
                 raise
             except Exception as exc:
                 raise DriverError(f"SNMP get {oid} gagal: {type(exc).__name__}") from exc
-            if error_indication or error_status:
-                reason = error_indication or error_status
-                raise DriverError(f"SNMP get {oid} failed: {reason}")
+            if error_indication:
+                # Agen tidak menjawab sesudah semua retry: walk cadangan
+                # ke agen yang sama hanya mengulang timeout yang sama
+                # (putaran 21), jadi pemanggil boleh menyerah langsung.
+                raise SnmpUnreachableError(
+                    f"SNMP get {oid} failed: {error_indication}")
+            if error_status:
+                raise DriverError(f"SNMP get {oid} failed: {error_status}")
             for item in var_binds or []:
                 if not item:
                     continue
@@ -127,8 +136,15 @@ class SnmpTransport:
             if dispatcher is not None:
                 dispatcher.closeDispatcher()
 
-    async def bulkwalk(self, base_oid: str) -> list[tuple[str, object]]:
+    async def bulkwalk(self, base_oid: str,
+                       stop_oid: str | None = None) -> list[tuple[str, object]]:
         """Walk every OID under base_oid, returning (oid_string, value) pairs.
+
+        `stop_oid` (putaran 21): berhenti begitu baris stop_oid diterima
+        atau baris pertama melewatinya (OID walk wajib naik tegas, jadi
+        baris sesudahnya tidak mungkin lagi memuat target). Pemanggil
+        yang hanya butuh satu daun (cadangan LIVE) tidak lagi membayar
+        walk seluruh subtree sesudah daunnya ditemukan.
 
         BUG NYATA (worker produksi, 26-10-2026): SnmpEngine dibuat sekali di __init__ dan
         membuka satu socket UDP yang TIDAK PERNAH ditutup. build_driver() memanggil
@@ -155,8 +171,12 @@ class SnmpTransport:
             deadline = time.monotonic() + MAX_WALK_SECONDS
             prev_tuple: tuple[int, ...] | None = None
 
+            stop_tuple = _oid_tuple(stop_oid) if stop_oid else None
+
             def accept(oid: object, value: object) -> bool:
-                """True bila baris diterima; False bila walk selesai."""
+                """True bila baris diterima dan walk lanjut; False bila
+                walk selesai (baris terakhir yang diterima ikut masuk
+                hasil sebelum False dikembalikan pada stop_oid)."""
                 nonlocal prev_tuple
                 if type(value).__name__ in _EXCEPTION_NAMES:
                     # Agen menandai akhir tabel dengan varbind exception
@@ -171,13 +191,17 @@ class SnmpTransport:
                     raise DriverError(
                         f"SNMP walk {base_oid} OID tidak naik tegas di {oid_s}; "
                         "agen perangkat diduga rusak")
+                if stop_tuple is not None and tup > stop_tuple:
+                    # Target sudah terlewati dan OID naik tegas: baris
+                    # berikutnya tidak mungkin memuatnya.
+                    return False
                 prev_tuple = tup
                 results.append((oid_s, value))
                 if len(results) > MAX_WALK_ROWS:
                     raise DriverError(
                         f"SNMP walk {base_oid} melebihi {MAX_WALK_ROWS} baris; "
                         "agen perangkat diduga rusak")
-                return True
+                return stop_tuple is None or tup != stop_tuple
 
             if self._version == "1":
                 await self._walk_v1(engine, target, base_oid, deadline, accept)

@@ -109,6 +109,16 @@ class CommandRejectedError(DriverError):
     """OLT answered with an error pattern — deterministic, so the worker does not retry it."""
 
 
+class SnmpUnreachableError(DriverError):
+    """Agen SNMP tidak menjawab sama sekali (error_indication timeout
+    sesudah semua retry transport). Dibedakan dari DriverError biasa
+    karena agen yang tidak menjawab GET tidak akan menjawab walk
+    berikutnya ke target yang sama: jalur cadangan yang mengulang
+    pembacaan ke agen mati hanya menggandakan waktu tunggu (putaran
+    21). Galat error_status berarti agen MENJAWAB dengan galat, jadi
+    tetap DriverError biasa dan jalur cadangan masih masuk akal."""
+
+
 class SessionRefusedError(DriverError):
     """Sesi CLI BARU gagal dibuka (koneksi ditolak/reset, login gagal,
     timeout koneksi). Hanya dibangkitkan transport pada fase connect,

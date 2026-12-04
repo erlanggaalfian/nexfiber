@@ -201,7 +201,12 @@ async def set_user_access(db: AsyncSession, user_id: int, olt_ids: list[int],
         if olt.owner_id != target.id:
             wanted.append(olt.id)
     if set(wanted) == set(await olt_repo.access_olt_ids(db, target.id)):
+        # Aktor disegarkan sesudah rollback (putaran 21, pola putaran
+        # 19): rollback mengedaluarsakan semua objek sesi, dan
+        # pemanggil yang membaca aktor sesudahnya memicu lazy-load
+        # sinkron yang gagal di sesi async.
         await db.rollback()
+        await _refresh_actor(db, actor)
         return wanted
     await olt_repo.set_user_access(db, target.id, wanted)
     await log_activity(db, action="olt.set_user_access", entity_type="user",
@@ -218,6 +223,22 @@ def _apply(olt: Olt, values: dict) -> None:
             olt.host = str(value)
         else:
             setattr(olt, field, value)
+
+async def _refresh_actor(db: AsyncSession, user: User) -> None:
+    """Segarkan aktor sesudah rollback jalur no-op (putaran 21).
+
+    Rollback mengedaluarsakan objek yang persisten di sesi ini,
+    termasuk aktor yang dibaca cek scope panggilan berikutnya.
+    Aktor lepas dari sesi lain (mis. objek seed tes) tidak ikut
+    kedaluwarsa dan refresh() padanya justru meledak
+    InvalidRequestError, jadi hanya aktor persisten sesi ini yang
+    disegarkan."""
+    from sqlalchemy import inspect as sa_inspect
+
+    state = sa_inspect(user)
+    if state.persistent and state.session is db.sync_session:
+        await db.refresh(user)
+
 
 async def _flush(db: AsyncSession) -> None:
     try:
@@ -472,7 +493,12 @@ async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User)
         access_changed = set(wanted_access) != set(
             await olt_repo.access_user_ids(db, olt.id))
     if not changed and not access_changed:
+        # Pengguna ikut disegarkan (putaran 21): rollback
+        # mengedaluarsakan aktor juga, dan panggilan service
+        # berikutnya dengan sesi+aktor yang sama membaca user.role
+        # di cek scope (kegagalan tes s6 masked-username).
         await db.rollback()
+        await _refresh_actor(db, user)
         await db.refresh(olt)
         return olt
     _apply(olt, changed)
@@ -895,7 +921,10 @@ async def update_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int,
         effective = body.max_onus if body.max_onus is not None else olt.max_onu_per_port
         await _check_pon_capacity_floor(db, olt, pon=pon, new_max_onus=effective)
         if pon.max_onus == body.max_onus:
+            # Pengguna disegarkan: get_olt di bawah membaca
+            # user.role lewat cek scope sesudah rollback ini.
             await db.rollback()
+            await _refresh_actor(db, user)
         else:
             pon.max_onus = body.max_onus
             await log_activity(db, action="olt.pon_max_onus", entity_type="olt",
@@ -988,7 +1017,10 @@ async def _reboot_onus(db: AsyncSession, olt_id: int, user: User,
     # Antre job reboot untuk OLT nonaktif ditolak di muka (409), bukan
     # job yang lalu dibatalkan worker satu per satu.
     await get_olt_for_action(db, olt_id, user)
-    stmt = (select(Onu).join(PonPort, Onu.pon_port_id == PonPort.id)
+    # Hanya id yang dipakai antrean di bawah: entitas penuh ikut
+    # menarik kredensial terenkripsi dan JSONB per ONU untuk satu
+    # slot/PON penuh (putaran 21).
+    stmt = (select(Onu.id).join(PonPort, Onu.pon_port_id == PonPort.id)
             .where(PonPort.olt_id == olt_id, Onu.deleted_at.is_(None),
                    Onu.status == "online", Onu.onu_index.is_not(None),
                    Onu.config_state == "success"))
@@ -998,10 +1030,10 @@ async def _reboot_onus(db: AsyncSession, olt_id: int, user: User,
         stmt = stmt.where(PonPort.port == port)
     onus = list((await db.execute(stmt)).scalars().all())
     job_ids: list[int] = []
-    for onu in onus:
+    for onu_id in onus:
         try:
             job = await job_service.enqueue(db, "reboot_onu", olt_id=olt_id,
-                                            onu_id=onu.id, created_by=user.id)
+                                            onu_id=onu_id, created_by=user.id)
             job_ids.append(job.id)
         except ConflictError:
             continue
@@ -1215,6 +1247,7 @@ async def update_olt_settings(db: AsyncSession, olt_id: int, body: OltSettingsUp
             "Ambang kritis harus lebih rendah (lebih negatif) dari ambang peringatan")
     if not changed:
         await db.rollback()
+        await _refresh_actor(db, user)
         await db.refresh(olt)
         return _settings_out(olt)
     olt.settings = settings
@@ -1280,6 +1313,7 @@ async def update_advanced_settings(db: AsyncSession, body: AdvancedSettingsUpdat
                if v is not None and not same_value(current.get(k), v)}
     if not changed:
         await db.rollback()
+        await _refresh_actor(db, user)
         return AdvancedSettingsOut(**current, requires_worker_restart=False)
     restart = any(k in changed for k in interval_keys)
     current.update(changed)

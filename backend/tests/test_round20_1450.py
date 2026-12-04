@@ -277,7 +277,7 @@ class _FakeSnmpGet:
     async def get(self, _oid):
         return self._get_value
 
-    async def bulkwalk(self, prefix):
+    async def bulkwalk(self, prefix, stop_oid=None):
         self.walked = True
         return [(f"{prefix}.7", Counter64(999))]
 

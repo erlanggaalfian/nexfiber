@@ -340,6 +340,32 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
     # get_or_create_onu_type per ONU mengulang query yang sama ratusan
     # kali tiap menit.
     type_cache: dict[str, int | None] = {}
+    # Bentrok serial kanonis diperiksa SATU query sebelum loop
+    # (putaran 21): pola lama menjalankan satu scalar per baris
+    # berhuruf campuran tiap menit, dan baris yang bentrok sungguhan
+    # tidak pernah sembuh sehingga query-nya berulang selamanya.
+    # Kandidat = sampel yang serialnya cocok dengan barisnya tetapi
+    # bentuk tersimpan belum kanonis; hasilnya peta serial kanonis ->
+    # id baris aktif pemegangnya (termasuk baris tanpa onu_index yang
+    # tidak ada di peta posisi, sama seperti query lama).
+    heal_candidates: set[str] = set()
+    for sample in samples:
+        candidate_onu = onus.get((sample.slot, sample.port, sample.onu_id))
+        if candidate_onu is None or not sample.serial_number:
+            continue
+        if sample.serial_number.upper() != (candidate_onu.serial_number or "").upper():
+            continue
+        canonical = normalize_serial(sample.serial_number)
+        if candidate_onu.serial_number != canonical:
+            heal_candidates.add(canonical)
+    canonical_holders: dict[str, set[int]] = {}
+    if heal_candidates:
+        for holder_id, holder_serial in await db.execute(
+                select(Onu.id, func.upper(Onu.serial_number)).where(
+                    Onu.olt_id == olt.id,
+                    func.upper(Onu.serial_number).in_(sorted(heal_candidates)),
+                    Onu.deleted_at.is_(None))):
+            canonical_holders.setdefault(holder_serial, set()).add(holder_id)
     for sample in sorted(samples, key=lambda s: (s.slot, s.port, s.onu_id)):
         onu = onus.get((sample.slot, sample.port, sample.onu_id))
         if onu is None:
@@ -367,11 +393,9 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
                 # di atas), kecuali baris aktif lain di OLT ini sudah
                 # memegang bentuk kanonis itu: duplikat nyata tidak
                 # ditabrak diam-diam.
-                clash = await db.scalar(select(Onu.id).where(
-                    Onu.olt_id == olt.id,
-                    func.upper(Onu.serial_number) == canonical,
-                    Onu.deleted_at.is_(None), Onu.id != onu.id))
-                if clash is None:
+                clash = any(holder_id != onu.id for holder_id
+                            in canonical_holders.get(canonical, ()))
+                if not clash:
                     onu.serial_number = canonical
         # Potong ke lebar kolom seperti jalur inventaris CLI: satu nama
         # atau tipe perangkat yang kepanjangan tidak boleh menggagalkan
@@ -467,6 +491,25 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
     reject_below = olt_reject_below_dbm(getattr(olt, "settings", None))
     reject_warnings: list[str] = []
     optical_samples = await driver.fetch_optical(None, None)
+    # ONU yang sudah punya bacaan optik pertama sejak registered_at
+    # diambil SATU query sebelum loop (putaran 21): pola lama
+    # menjalankan satu scalar per ONU di bawah ambang tolak, jadi
+    # siklus pertama sesudah otorisasi massal membayar satu query
+    # per ONU. Query-nya berjalan sebelum baris histori siklus ini
+    # ditambahkan, sama seperti scalar lama yang mendahului penambahan
+    # histori ONU yang sama.
+    has_first_reading: set[int] = set()
+    if reject_below is not None:
+        registered_ids = [onu.id for onu in onus.values()
+                          if onu.registered_at is not None]
+        if registered_ids:
+            has_first_reading = set((await db.execute(
+                select(OnuSignalHistory.onu_id)
+                .join(Onu, Onu.id == OnuSignalHistory.onu_id)
+                .where(OnuSignalHistory.onu_id.in_(registered_ids),
+                       OnuSignalHistory.source == "optical",
+                       OnuSignalHistory.sampled_at >= Onu.registered_at)
+                .distinct())).scalars().all())
     for sample in sorted(optical_samples,
                          key=lambda s: (s.slot, s.port, s.onu_id)):
         onu = onus.get((sample.slot, sample.port, sample.onu_id))
@@ -527,11 +570,8 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
             float(sample.rx_power_dbm) if sample.rx_power_dbm is not None else None)
         if reject_below is not None and rx_valid is not None \
                 and rx_valid < reject_below and onu.registered_at is not None:
-            first_reading = await db.scalar(select(OnuSignalHistory.id).where(
-                OnuSignalHistory.onu_id == onu.id,
-                OnuSignalHistory.source == "optical",
-                OnuSignalHistory.sampled_at >= onu.registered_at).limit(1))
-            if first_reading is None:
+            if onu.id not in has_first_reading:
+                has_first_reading.add(onu.id)
                 await log_activity(
                     db, action="onu.signal_below_reject_threshold",
                     entity_type="onu", entity_id=str(onu.id), success=False,
@@ -1052,11 +1092,18 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                     after={"reason": "auto: tidak ada di OLT saat sinkron inventaris"},
                 )
     vlans_added = 0
-    for vid in inv.vlan_ids:
-        stmt = insert(Vlan).values(olt_id=olt.id, vlan_id=vid, name=f"VLAN{vid}")
-        # on_conflict_do_nothing: nama/tipe yang sudah diisi operator tidak ditimpa.
+    unique_vids = list(dict.fromkeys(inv.vlan_ids))
+    if unique_vids:
+        # Satu INSERT multi-baris (pola _upsert_pon_ports, putaran
+        # 21): sebelumnya satu execute per VLAN perangkat tiap siklus
+        # metrik. on_conflict_do_nothing: nama/tipe yang sudah diisi
+        # operator tidak ditimpa; rowcount Postgres = baris benar-benar
+        # masuk, sama dengan jumlah per-baris sebelumnya.
+        stmt = insert(Vlan).values([
+            {"olt_id": olt.id, "vlan_id": vid, "name": f"VLAN{vid}"}
+            for vid in unique_vids])
         res = await db.execute(stmt.on_conflict_do_nothing(constraint="uq_vlan_olt_vlanid"))
-        vlans_added += res.rowcount or 0
+        vlans_added = res.rowcount or 0
     return {"onus_added": added, "onus_updated": updated,
             "onus_skipped_unknown_port": skipped,
             "onus_skipped_invalid_status": invalid_status, "vlans_added": vlans_added,

@@ -35,7 +35,7 @@ class Counter32(int):
 
 
 def _fake_walk(rows: dict[str, list[tuple[str, object]]]):
-    async def walk(self, base_oid: str):  # noqa: ANN001
+    async def walk(self, base_oid: str, stop_oid=None):  # noqa: ANN001
         return rows.get(base_oid, [])
 
     return walk
@@ -131,6 +131,7 @@ def _patch(monkeypatch, *, row, rows=None, olt=_FakeOlt()):
     svc._live_cache.clear()
     svc._live_locks.clear()
     svc._live_prev.clear()
+    svc._leaf_unsupported.clear()
     return _FakeDb(olt)
 
 
@@ -185,7 +186,7 @@ async def test_missing_onu_row_raises_not_zero(monkeypatch):
 
 
 async def test_snmp_failure_propagates(monkeypatch):
-    async def boom(self, base_oid):  # noqa: ANN001
+    async def boom(self, base_oid, stop_oid=None):  # noqa: ANN001
         raise DriverError(f"SNMP walk {base_oid} failed: timeout")
 
     db = _patch(monkeypatch, row=_row())
@@ -261,7 +262,7 @@ async def test_second_read_within_window_reuses_sample_without_new_walk(monkeypa
     walks = {"n": 0}
     rows = _rows(up=Counter64(1), down=Counter64(2))
 
-    async def counting_walk(self, base_oid: str):
+    async def counting_walk(self, base_oid: str, stop_oid=None):
         walks["n"] += 1
         return rows.get(base_oid, [])
 
@@ -322,7 +323,7 @@ async def test_read_live_cold_start_returns_rate_immediately(monkeypatch):
             return _rows(up=Counter64(2_000), down=Counter64(8_000_000))
         return _rows(up=Counter64(64_500), down=Counter64(8_125_000))
 
-    async def fake_walk(_self, base_oid):
+    async def fake_walk(_self, base_oid, stop_oid=None):
         reads["n"] += 1
         return rows_for(reads["n"]).get(base_oid, [])
 
