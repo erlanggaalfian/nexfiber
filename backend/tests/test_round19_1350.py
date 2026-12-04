@@ -177,13 +177,14 @@ async def test_noop_patches_write_no_update_log() -> None:
             assert r.status_code == 200, r.text
             assert await _log_count("ip_pool.update", pid) == base + 1
 
-            # VLAN global: keterangan sama bukan perubahan.
-            rv = await c.post("/api/vlans", headers=_auth(adm), json={
+            # VLAN global: keterangan sama bukan perubahan (baris global
+            # hanya bisa ditulis Superadmin).
+            rv = await c.post("/api/vlans", headers=_auth(sup), json={
                 "vlan_id": 3999, "name": f"VLAN-{tag}", "description": "awal"})
             assert rv.status_code == 201, rv.text
             vid = rv.json()["id"]
             base = await _log_count("vlan.update", vid)
-            r = await c.patch(f"/api/vlans/{vid}", headers=_auth(adm),
+            r = await c.patch(f"/api/vlans/{vid}", headers=_auth(sup),
                               json={"description": "awal"})
             assert r.status_code == 200, r.text
             assert await _log_count("vlan.update", vid) == base
