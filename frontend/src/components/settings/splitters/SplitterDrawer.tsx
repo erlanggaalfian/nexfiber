@@ -66,7 +66,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
       const body = {
         name: f.name, type: f.type, ratio: f.ratio, zone_id: Number(f.zone_id),
         parent_id: num(f.parent_id), code: f.code || null, location: f.location || null,
-        latitude: num(f.latitude), longitude: num(f.longitude),
+        latitude: decNum(f.latitude), longitude: decNum(f.longitude),
         insertion_loss_db: decNum(f.insertion_loss_db), notes: f.notes || null,
       };
       return edit

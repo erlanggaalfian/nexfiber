@@ -13,6 +13,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useNavigate, useParams } from "react-router";
 import * as z from "zod";
+import { decimalInRange, parseDecimal } from "../lib/decimal";
 import { masterName } from "../lib/formSchemas";
 import { Field, input } from "../components/crud";
 import { BackLink, ErrorState, NotFoundPage, PageTitle, Skeleton, profileLabel } from "../components/data";
@@ -38,10 +39,12 @@ const numOrNull = (v: string) => {
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 };
-const isNumIn = (v: string, min: number, max: number) => {
-  if (v === "") return true;
-  const n = Number(v);
-  return Number.isFinite(n) && n >= min && n <= max;
+// Koordinat menerima desimal koma ("-7,123456") lewat pengurai
+// bersama; id dan port tetap bilangan bulat lewat numOrNull.
+const isNumIn = decimalInRange;
+const coordOrNull = (v: string) => {
+  const n = parseDecimal(v);
+  return n !== null && Number.isFinite(n) ? n : null;
 };
 
 const schema = z.object({
@@ -236,7 +239,7 @@ export function AuthorizeOnu() {
           wan_mode: f.onu_mode === "routing" ? f.wan_mode : null,
           pppoe_username: pppoe ? nullable(f.pppoe_username) : null,
           pppoe_password: pppoe ? nullable(f.pppoe_password) : null,
-          latitude: numOrNull(f.latitude), longitude: numOrNull(f.longitude),
+          latitude: coordOrNull(f.latitude), longitude: coordOrNull(f.longitude),
         },
       });
     },

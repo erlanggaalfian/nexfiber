@@ -321,23 +321,25 @@ export function OltManagement() {
   // auto membuat kolom renggang mengikuti isi terpanjang. Pemilik hanya
   // untuk superadmin, jadi lebar Nama OLT menyesuaikan.
   const columns = [
-    { label: "Nama OLT", className: isSuper ? "w-[7%]" : "w-[9%]" },
-    { label: "Alamat IP", className: isSuper ? "w-[11%] text-right" : "w-[12%] text-right" },
+    { label: "Nama OLT", className: isSuper ? "w-[8%]" : "w-[10%]" },
+    { label: "Alamat IP", className: isSuper ? "w-[10%] text-right" : "w-[11%] text-right" },
     { label: "Tipe", className: isSuper ? "hidden w-[9%] xl:table-cell" : "hidden w-[10%] xl:table-cell" },
     ...(isSuper ? [{ label: "Pemilik", className: "w-[9%]" }] : []),
-    { label: "Status koneksi", className: isSuper ? "w-[10%] text-center" : "w-[11%] text-center" },
+    { label: "Status koneksi", className: isSuper ? "w-[9%] text-center" : "w-[10%] text-center" },
     /* ONU online 13/15%: bar + "226/248" + "1 LOS" nowrap butuh ±175px;
        11% membuat isinya meluber menempel nilai Suhu (terbukti probe
        tangkapan 0100). Lebarnya dipertahankan; ruang Aksi diambil dari
-       Nama, Pemilik, Status, dan Sinkron. */
+       Nama, Pemilik, dan Status. */
     { label: "ONU online", className: isSuper ? "w-[13%] text-right" : "w-[15%] text-right" },
     { label: "Suhu", className: isSuper ? "hidden w-[6%] text-right xl:table-cell" : "hidden w-[7%] text-right xl:table-cell" },
-    { label: "Sinkron terakhir", className: isSuper ? "w-[10%] text-right" : "w-[11%] text-right" },
-    // Aksi 25% menampung tiga tombol teks sebaris (Ubah, Cek koneksi,
+    // Sinkron 12/13%: tanggal "04/12/26, 13.56" nowrap butuh ±150px;
+    // 10% lama membungkusnya jadi dua baris (tangkapan 1350).
+    { label: "Sinkron terakhir", className: isSuper ? "w-[12%] text-right" : "w-[13%] text-right" },
+    // Aksi 24% menampung tiga tombol teks sebaris (Ubah, Cek koneksi,
     // Hapus, sekitar 260px termasuk bantalan sel). Tipe dan Suhu tampil
     // mulai xl; di bawah itu ruangnya untuk bar ONU online dan Aksi,
     // nilainya tetap ada di kartu di bawah lg dan di Detail OLT.
-    { label: "Aksi", className: "w-[25%] text-right" },
+    { label: "Aksi", className: "w-[24%] text-right" },
   ];
   const connected = (olts.data ?? []).filter((o) => o.status === "online").length;
 
@@ -438,7 +440,7 @@ export function OltManagement() {
               )}
             </td>
             <td className="hidden font-mono-num text-right xl:table-cell">{o.temperature_c === null ? "—" : `${Number(o.temperature_c).toFixed(0)}°C`}</td>
-            <td className="font-mono-num text-right">{fmtDateTime(o.last_sync_at)}</td>
+            <td className="font-mono-num whitespace-nowrap text-right">{fmtDateTime(o.last_sync_at)}</td>
             <td className="text-right">
               {/* Tanpa tautan "Detail OLT" terpisah: nama OLT dan klik
                   baris sudah membuka detail yang sama. */}

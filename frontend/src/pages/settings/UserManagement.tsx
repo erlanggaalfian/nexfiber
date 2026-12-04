@@ -338,17 +338,19 @@ export function UserManagement() {
           ? <Button size="sm" onClick={() => { setQ(""); setRole(""); }}>Hapus filter</Button>
           : addButton}
         columns={[
-          { label: "Nama pengguna", className: "w-[10%]" }, { label: "Nama", className: "w-[11%]" },
-          { label: "Peran", className: "w-[12%]" }, { label: "Admin induk", className: "hidden w-[10%] xl:table-cell" },
-          { label: "OLT", className: "w-[5%] text-right" }, { label: "Aktif", className: "w-[10%] text-center" },
+          { label: "Nama pengguna", className: "w-[10%] 2xl:w-[9%]" }, { label: "Nama", className: "w-[11%] 2xl:w-[10%]" },
+          { label: "Peran", className: "w-[12%] 2xl:w-[10%]" }, { label: "Admin induk", className: "hidden w-[10%] xl:table-cell 2xl:w-[8%]" },
+          { label: "OLT", className: "w-[5%] text-right" }, { label: "Aktif", className: "w-[10%] text-center 2xl:w-[9%]" },
           // Dua kolom tanggal dilebarkan dari kolom nama: pada lebar lama
           // "08.35" dan "24/10/26" nyaris menyatu dan terbaca satu rentang.
           // Admin induk tampil mulai xl dan Dibuat mulai 2xl: pada
           // 1024-1279 ruangnya dipakai pill Peran/Aktif dan grid Aksi
           // yang tidak boleh meluber; kedua nilai tetap ada di kartu
-          // di bawah lg dan di drawer Ubah.
-          { label: "Login terakhir", className: "w-[12%] text-right" }, { label: "Dibuat", className: "hidden w-[11%] text-right 2xl:table-cell" },
-          { label: "Aksi", className: "w-[19%] text-right" },
+          // di bawah lg dan di drawer Ubah. Mulai 2xl Aksi melebar ke
+          // 28% supaya empat aksi muat sebaris seperti tabel lain;
+          // ruangnya diambil dari kolom nama, peran, dan tanggal.
+          { label: "Login terakhir", className: "w-[12%] text-right 2xl:w-[11%]" }, { label: "Dibuat", className: "hidden w-[10%] text-right 2xl:table-cell" },
+          { label: "Aksi", className: "w-[19%] text-right 2xl:w-[28%]" },
         ]}
         card={(u) => (
           <MobileCard key={u.id}>
@@ -400,15 +402,15 @@ export function UserManagement() {
             <td className="font-mono-num whitespace-nowrap text-right">{fmtDateTime(u.last_login_at)}</td>
             <td className="hidden font-mono-num whitespace-nowrap text-right 2xl:table-cell">{fmtDateTime(u.created_at)}</td>
             <td className="text-right">
-              {/* Grid dua kolom: empat aksi tersusun 2x2 dengan tepi kanan
-                  sejajar antarbaris (Ubah di atas Nonaktifkan, Atur ulang
-                  di atas Hapus), menggantikan flex-wrap yang titik
-                  patahnya acak mengikuti lebar kolom. Label terlihat
-                  "Atur ulang" pendek supaya grid muat di lebar 1024;
-                  aria-label dan judul dialog tetap "Atur ulang kata
-                  sandi". Baris diri sendiri hanya punya dua aksi dan
-                  mengisi baris pertama. */}
-              <div className="grid grid-cols-[auto_auto] justify-end justify-items-end gap-x-1 gap-y-1">
+              {/* Grid dua kolom di bawah 2xl: empat aksi tersusun 2x2
+                  dengan tepi kanan sejajar antarbaris (Ubah di atas
+                  Nonaktifkan, Atur ulang di atas Hapus), menggantikan
+                  flex-wrap yang titik patahnya acak mengikuti lebar
+                  kolom. Label terlihat "Atur ulang" pendek supaya grid
+                  muat di lebar 1024; aria-label dan judul dialog tetap
+                  "Atur ulang kata sandi". Mulai 2xl kolom Aksi cukup
+                  lebar untuk empat aksi sebaris seperti tabel lain. */}
+              <div className="grid grid-cols-[auto_auto] justify-end justify-items-end gap-x-1 gap-y-1 2xl:flex 2xl:flex-nowrap 2xl:items-center">
                 <Button size="sm" variant="quiet" aria-label={`Ubah ${u.username}`} onClick={() => setDrawer({ edit: u })}>Ubah</Button>
                 {u.id !== me.id && (
                   <Button size="sm" variant="quiet" aria-label={`Atur ulang kata sandi ${u.username}`} onClick={() => setReset(u)}>Atur ulang</Button>

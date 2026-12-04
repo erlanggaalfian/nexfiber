@@ -4,6 +4,7 @@
  *  `Splitter port` mengikuti kapasitas splitter terpilih (`ports`), bukan angka bebas, dan
  *  daftar splitter disaring ke zone terpilih bila splitter-nya memang punya zone. */
 import { useState, type ReactNode } from "react";
+import { decimalInRange, parseDecimal } from "../../../lib/decimal";
 import type { LocationBody, OnuConfigOptions } from "../../../lib/onuActions";
 import { ModalShell, Row, Select, field } from "./ModalShell";
 import { Button } from "../../ui/button";
@@ -60,9 +61,9 @@ export function LocationModal(
   const text = (v: string) => (v.trim() === "" ? null : v.trim());
   const hasCoords = f.latitude.trim() !== "" && f.longitude.trim() !== "";
   // Koordinat tidak valid tidak boleh diam-diam jadi null saat submit: matikan Save
-  // sampai diperbaiki. Sama untuk splitter port di bawah 1.
-  const coordOk = (v: string, min: number, max: number) =>
-    v.trim() === "" || (!Number.isNaN(Number(v)) && Number(v) >= min && Number(v) <= max);
+  // sampai diperbaiki. Sama untuk splitter port di bawah 1. Desimal
+  // koma diterima ("-7,123456"), sama seperti drawer Splitter/Zona.
+  const coordOk = decimalInRange;
   // Pasangan wajib lengkap: latitude tanpa longitude (atau sebaliknya) bisa tersimpan
   // dan tautan peta tidak bisa dipakai — keduanya terisi atau keduanya kosong.
   const coordsValid = coordOk(f.latitude, -90, 90) && coordOk(f.longitude, -180, 180)
@@ -116,7 +117,7 @@ export function LocationModal(
                   splitter_port: num(f.splitter_port),
                   customer_name: text(f.customer_name), address: text(f.address),
                   contact: text(f.contact),
-                  latitude: num(f.latitude), longitude: num(f.longitude),
+                  latitude: parseDecimal(f.latitude), longitude: parseDecimal(f.longitude),
                 })}>
       <Row label="Zona">
         <Select value={f.zone_id} placeholder="Tanpa zona" label="Zona" autoFocus
@@ -181,7 +182,7 @@ export function LocationModal(
         <Button size="md" busy={geoBusy} onClick={locate}>Ambil lokasi saat ini</Button>
         {hasCoords && coordsValid && (
           <a className="inline-flex min-h-11 items-center px-1 text-sm text-fiber hover:underline" target="_blank" rel="noreferrer"
-             href={`https://www.openstreetmap.org/?mlat=${f.latitude}&mlon=${f.longitude}#map=17/${f.latitude}/${f.longitude}`}>
+             href={`https://www.openstreetmap.org/?mlat=${parseDecimal(f.latitude)}&mlon=${parseDecimal(f.longitude)}#map=17/${parseDecimal(f.latitude)}/${parseDecimal(f.longitude)}`}>
             Buka di Peta
           </a>
         )}

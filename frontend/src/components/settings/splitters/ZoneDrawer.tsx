@@ -8,7 +8,7 @@ import { masterName } from "../../../lib/formSchemas";
 import { Drawer, Field, input } from "../../crud";
 import { api, type Zone } from "../../../lib/api";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
-import { coord, num, refineCoordPair } from "./forms";
+import { coord, decNum, refineCoordPair } from "./forms";
 
 const zoneSchema = z.object({
   name: masterName(),
@@ -34,7 +34,7 @@ export function ZoneDrawer({ edit, onClose }: { edit: Zone | null; onClose: () =
     mutationFn: (f: ZoneForm) => {
       const body = {
         name: f.name, external_id: f.external_id || null,
-        latitude: num(f.latitude), longitude: num(f.longitude),
+        latitude: decNum(f.latitude), longitude: decNum(f.longitude),
       };
       return edit
         ? api<Zone>(`/api/zones/${edit.id}`, { method: "PATCH", json: body })
