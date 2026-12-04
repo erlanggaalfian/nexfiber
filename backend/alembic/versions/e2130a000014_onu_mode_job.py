@@ -1,12 +1,12 @@
 """job onu_mode: Mode ONU OMCI diantrekan, bukan sinkron di HTTP
 
-Revision ID: e2130a000013
-Revises: e2130a000012
+Revision ID: e2130a000014
+Revises: e2130a000013
 """
 from alembic import op
 
-revision = "e2130a000013"
-down_revision = "e2130a000012"
+revision = "e2130a000014"
+down_revision = "e2130a000013"
 branch_labels = None
 depends_on = None
 
