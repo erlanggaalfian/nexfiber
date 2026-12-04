@@ -56,7 +56,37 @@ PAYLOAD_SINGLE_ACTIVE = {
 _SENSITIVE_JOB_TYPES = {"refresh_onu_detail", "read_onu_running_config"}
 
 _SECRET_KEY_PARTS = ("password", "keypassphrase", "presharedkey",
-                     "passphrase", "psk", "secret")
+                     "preshared", "passphrase", "psk", "secret",
+                     "wepkey", "authkey", "auth_key", "wpa_key")
+
+
+def _is_secret_name(name: object) -> bool:
+    text = str(name or "").lower()
+    return any(part in text for part in _SECRET_KEY_PARTS)
+
+
+def _scrub_value(value: object) -> object:
+    """Sensor rekursif satu nilai payload (dict/list/skalar).
+
+    Bentuk lama hanya menyensor kunci tingkat atas, fields, dan items:
+    item generik TR-069 berpath WEPKey (kunci WiFi WEP sah di TR-069)
+    tidak memuat satu pun kata kunci lama sehingga nilainya lolos ke
+    JobOut non-manager dan bertahan di DB, dan rahasia bersarang di
+    dict/list masa depan lolos dengan cara yang sama. Rekursi ini
+    menyensor kunci rahasia di kedalaman mana pun dan item berpath
+    rahasia, struktur lain dipertahankan apa adanya."""
+    if isinstance(value, dict):
+        path_secret = _is_secret_name(value.get("path"))
+        out = {}
+        for key, item in value.items():
+            if _is_secret_name(key) or (path_secret and key == "value"):
+                out[key] = None
+            else:
+                out[key] = _scrub_value(item)
+        return out
+    if isinstance(value, list):
+        return [_scrub_value(item) for item in value]
+    return value
 
 
 def scrub_payload_secrets(payload: dict | None) -> dict | None:
@@ -70,27 +100,7 @@ def scrub_payload_secrets(payload: dict | None) -> dict | None:
     """
     if not payload:
         return payload
-    out = dict(payload)
-    for key in list(out):
-        if any(part in key.lower() for part in _SECRET_KEY_PARTS):
-            out[key] = None
-    fields = out.get("fields")
-    if isinstance(fields, dict):
-        out["fields"] = {
-            k: (None if any(part in k.lower() for part in _SECRET_KEY_PARTS) else v)
-            for k, v in fields.items()
-        }
-    items = out.get("items")
-    if isinstance(items, list):
-        scrubbed = []
-        for item in items:
-            if isinstance(item, dict):
-                path = str(item.get("path") or "").lower()
-                if any(part in path for part in _SECRET_KEY_PARTS):
-                    item = {**item, "value": None}
-            scrubbed.append(item)
-        out["items"] = scrubbed
-    return out
+    return _scrub_value(payload)
 
 
 def redact_job(job: Job, viewer: User | None) -> JobOut:
@@ -114,6 +124,16 @@ def redact_job(job: Job, viewer: User | None) -> JobOut:
         if redacted != out.result["raw_command"]:
             out = out.model_copy(update={
                 "result": {**out.result, "raw_command": redacted}})
+    # Hasil job onu_mode/mgmt_ip membawa daftar `commands` turunan
+    # raw_command: pertahanan jalur baca yang sama wajib menutupnya,
+    # bukan hanya raw_command, supaya baris lama/jalur yang lolos
+    # redaksi sumber tidak mengembalikan rahasia lewat daftar itu.
+    if out.result and isinstance(out.result.get("commands"), list):
+        commands = [redact_secrets(c) if isinstance(c, str) else c
+                    for c in out.result["commands"]]
+        if commands != out.result["commands"]:
+            out = out.model_copy(update={
+                "result": {**out.result, "commands": commands}})
     if viewer is not None and viewer.role in MANAGERS:
         return out
     updates: dict = {}
@@ -123,8 +143,15 @@ def redact_job(job: Job, viewer: User | None) -> JobOut:
         if job.job_type == "read_onu_running_config":
             result["output"] = None
         updates["result"] = result
-    if job.job_type in ("tr069_set_params", "onu_mode") and out.payload:
-        updates["payload"] = scrub_payload_secrets(out.payload)
+    # Sensor payload berlaku semua tipe job untuk non-manager, bukan
+    # hanya dua tipe yang hari ini membawa rahasia: payload tipe lain
+    # tidak memuat kunci rahasia sehingga sensornya no-op, sedangkan
+    # tipe masa depan yang membawa rahasia tidak bocor hanya karena
+    # belum ditambahkan ke daftar di sini.
+    if out.payload:
+        scrubbed = scrub_payload_secrets(out.payload)
+        if scrubbed != out.payload:
+            updates["payload"] = scrubbed
     if updates:
         out = out.model_copy(update=updates)
     return out

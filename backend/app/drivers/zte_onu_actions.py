@@ -124,7 +124,7 @@ MAX_SERVICE_PORT_INDEX = 512
 
 
 def validate_vlans(vlans: list[int]) -> list[int]:
-    if not vlans:
+    if not isinstance(vlans, (list, tuple)) or not vlans:
         raise CommandValidationError("Daftar VLAN tidak boleh kosong")
     out = sorted({validate_vlan(v) for v in vlans})
     if len(out) > 32:
@@ -133,6 +133,13 @@ def validate_vlans(vlans: list[int]) -> list[int]:
 
 
 def validate_ip(value: str) -> str:
+    # Payload job lama/JSON bisa membawa non-string (None, angka,
+    # list): tanpa penjaga tipe, .strip() meledak AttributeError yang
+    # bukan CommandValidationError, sehingga worker me-retry kegagalan
+    # deterministik ini tiga kali dan melaporkannya "kesalahan
+    # internal" alih-alih validasi permanen yang jujur.
+    if not isinstance(value, str):
+        raise CommandValidationError(f"IP tidak valid: {value!r}")
     try:
         return str(ipaddress.IPv4Address(value.strip()))
     except Exception as exc:  # noqa: BLE001 - pesan pendek untuk API
@@ -155,24 +162,30 @@ _UNI_RE = re.compile(r"^(eth|wifi|veip)_\d+/\d+$")
 
 
 def eth_uni(port: int) -> str:
-    if not 1 <= port <= 24:
+    # bool adalah subclass int: eth_uni(True) sebelumnya menjawab
+    # eth_0/1 karangan dari nilai boolean payload.
+    if not isinstance(port, int) or isinstance(port, bool) \
+            or not 1 <= port <= 24:
         raise CommandValidationError("Port eth 1..24")
     return f"eth_0/{port}"
 
 
 def wifi_uni(port: int) -> str:
-    if not 1 <= port <= 8:
+    if not isinstance(port, int) or isinstance(port, bool) \
+            or not 1 <= port <= 8:
         raise CommandValidationError("Port WiFi 1..8")
     return f"wifi_0/{port}"
 
 
 def validate_uni(name: str) -> str:
-    if not _UNI_RE.match(name):
+    if not isinstance(name, str) or not _UNI_RE.match(name):
         raise CommandValidationError(f"Nama UNI tidak valid: {name!r}")
     return name
 
 
 def validate_ssid(ssid: str) -> str:
+    if not isinstance(ssid, str):
+        raise CommandValidationError(f"SSID tidak valid: {ssid!r}")
     ssid = ssid.strip()
     if not 1 <= len(ssid) <= SSID_MAX:
         raise CommandValidationError(f"SSID 1..{SSID_MAX} karakter")
@@ -188,6 +201,8 @@ def validate_ssid(ssid: str) -> str:
 
 
 def validate_wpa_key(key: str) -> str:
+    if not isinstance(key, str):
+        raise CommandValidationError("Password WiFi tidak valid")
     if not WPA_KEY_MIN <= len(key) <= WPA_KEY_MAX:
         raise CommandValidationError(f"Password WiFi {WPA_KEY_MIN}..{WPA_KEY_MAX} karakter")
     if any(c.isspace() for c in key) or "?" in key:
@@ -201,6 +216,8 @@ def validate_cli_text(value: str, label: str = "Teks") -> str:
     kontrol dan baris baru ditolak — string JSON bisa memuat newline, dan
     satu perintah yang mengandung newline adalah dua perintah di CLI
     perangkat (injeksi perintah config)."""
+    if not isinstance(value, str):
+        raise CommandValidationError(f"{label} tidak valid: {value!r}")
     if any(ord(c) < 32 or ord(c) == 127 for c in value):
         raise CommandValidationError(
             f"{label} memuat karakter kontrol atau baris baru")
@@ -213,6 +230,8 @@ def validate_cli_text(value: str, label: str = "Teks") -> str:
 
 
 def validate_profile_name(name: str) -> str:
+    if not isinstance(name, str):
+        raise CommandValidationError(f"Nama profil tidak valid: {name!r}")
     name = name.strip()
     if not name or len(name) > 64 or not re.match(r"^[\w.:/-]+$", name):
         raise CommandValidationError(f"Nama profil tidak valid: {name!r}")
@@ -456,6 +475,8 @@ def build_state(slot: int, port: int, onu_id: int, *, enabled: bool) -> list[str
 
 def _validate_acs_token(value: str, label: str) -> str:
     """Token tunggal perintah tr069-mgmt: tanpa spasi/kontrol/'?'."""
+    if not isinstance(value, str):
+        raise CommandValidationError(f"{label} tidak valid: {value!r}")
     value = value.strip()
     if not value or len(value) > 255 or any(
             c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value) or "?" in value:
@@ -518,6 +539,8 @@ def build_tr069(slot: int, port: int, onu_id: int, *, acs_url: str | None,
 def build_replace_sn(slot: int, port: int, onu_id: int, *, onu_type: str,
                      new_sn: str) -> list[str]:
     """Replace ONU by SN: daftar ulang onu id yang sama dengan SN baru."""
+    if not isinstance(new_sn, str):
+        raise CommandValidationError(f"Serial number tidak valid: {new_sn!r}")
     sn = new_sn.strip().upper()
     if not re.match(r"^[A-Z0-9]{8,20}$", sn):
         raise CommandValidationError(f"Serial number tidak valid: {new_sn!r}")
