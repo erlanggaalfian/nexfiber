@@ -81,7 +81,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
           columns={[
                     { label: "PON", className: hasTx || hasTemp ? "w-[9%]" : "w-[11%]" },
                     { label: "Status", className: hasTx || hasTemp ? "w-[11%]" : "w-[13%]" },
-                    { label: "ONU online", className: hasTx || hasTemp ? "w-[16%] text-right" : "w-[20%] text-right" },
+                    { label: "ONU online · terpasang", className: hasTx || hasTemp ? "w-[16%] text-right" : "w-[20%] text-right" },
                     { label: "Rata-rata sinyal", className: hasTx || hasTemp ? "w-[12%] text-right" : "w-[16%] text-right" },
                     ...(hasTx ? [{ label: "Tx", className: "w-[9%] text-right" }] : []),
                     ...(hasTemp ? [{ label: "Suhu", className: "w-[7%] text-right" }] : []),
@@ -120,11 +120,13 @@ export function OltPonTable({ ports, oltId, isManager }: {
             <tr key={p.id}>
               <td className="font-mono-num font-semibold">{ponLabel(p.slot, p.port)}</td>
               <td><StatusBadge status={ponStatus(p)} withLabel /></td>
-              <td className="text-right">
+              <td className="text-right" title={`${p.online_count} online, ${p.onu_count} terpasang dari kapasitas ${p.capacity}`}>
                 {/* Baris pertama jumlah online, bar di bawahnya dua nada:
                     cobalt untuk online, redup untuk sisa terpasang,
                     terhadap kapasitas. Angka total tidak diulang dua
-                    kali dalam satu sel. */}
+                    kali dalam satu sel. Kepala kolom menyebut kedua
+                    hitungan itu supaya angka bar tidak terbaca sebagai
+                    jumlah online kedua. */}
                 <span className="block font-mono-num">{p.online_count} online</span>
                 <UsageBar used={p.onu_count} capacity={p.capacity} active={p.online_count} />
               </td>

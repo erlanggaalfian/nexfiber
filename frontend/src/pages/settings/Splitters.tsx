@@ -192,6 +192,7 @@ export function Splitters() {
             : "Preset dihapus permanen."}
           action="Hapus"
           disabled={delPreset.onu_count > 0}
+          disabledReason={delPreset.onu_count > 0 ? `Dipakai ${delPreset.onu_count} ONU, tidak bisa dihapus` : undefined}
           busy={removePreset.isPending}
           error={removePreset.error?.message}
           onConfirm={() => removePreset.mutate(delPreset)}
@@ -206,6 +207,7 @@ export function Splitters() {
             : "Splitter dihapus permanen. Penghapusan juga ditolak bila splitter masih dipakai preset atau masih punya splitter turunan."}
           action="Hapus"
           disabled={delSplitter.onu_count > 0}
+          disabledReason={delSplitter.onu_count > 0 ? `Dipakai ${delSplitter.onu_count} ONU, tidak bisa dihapus` : undefined}
           busy={removeSplitter.isPending}
           error={removeSplitter.error?.message}
           onConfirm={() => removeSplitter.mutate(delSplitter)}
@@ -220,6 +222,7 @@ export function Splitters() {
             : "Zona dihapus permanen. Penghapusan juga ditolak bila zona masih dipakai preset."}
           action="Hapus"
           disabled={delZone.splitter_count + delZone.onu_count > 0}
+          disabledReason={delZone.splitter_count + delZone.onu_count > 0 ? `Dipakai ${delZone.splitter_count} splitter dan ${delZone.onu_count} ONU, tidak bisa dihapus` : undefined}
           busy={removeZone.isPending}
           error={removeZone.error?.message}
           onConfirm={() => removeZone.mutate(delZone)}

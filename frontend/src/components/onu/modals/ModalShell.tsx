@@ -604,12 +604,17 @@ export function DrawerShell({
  *  Label tutup default "Batal" (dialog konfirmasi bukan baca-saja, DESIGN §1);
  *  dialog baca-saja tetap "Tutup" lewat prop closeLabel yang sudah ada. */
 export function ConfirmShell({
-  title, body, action, onConfirm, onClose, error, busy, disabled, danger = true,
+  title, body, action, onConfirm, onClose, error, busy, disabled, disabledReason, danger = true,
   closeLabel = "Batal", dirty, guard, children,
 }: {
   title: ReactNode; body?: ReactNode; action: string;
   onConfirm: () => void; onClose: () => void;
-  error?: string | null; busy?: boolean; disabled?: boolean; danger?: boolean;
+  error?: string | null; busy?: boolean; disabled?: boolean;
+  /** Alasan aksi mati (mis. data masih dipakai): menjadi title tombol
+   *  aksi dan terhubung ke badan dialog lewat aria-describedby, supaya
+   *  tombol nonaktif tidak pernah tanpa penjelasan. */
+  disabledReason?: string;
+  danger?: boolean;
   closeLabel?: string; dirty?: boolean;
   /** Render sebagai guard di atas dialog induk (overlay tanpa blur tambahan). */
   guard?: boolean;
@@ -634,13 +639,15 @@ export function ConfirmShell({
             {closeLabel}
           </Button>
           <Button size="md" type="submit" variant={danger ? "destructive" : "fiber"}
-                  busy={busy} disabled={busy || disabled} className="max-md:order-1">
+                  busy={busy} disabled={busy || disabled} className="max-md:order-1"
+                  title={disabled && !busy ? disabledReason : undefined}
+                  aria-describedby={disabled && disabledReason ? "confirm-disabled-reason" : undefined}>
             {action}
           </Button>
         </>
       }
     >
-      {body && <p className="text-sm text-muted">{body}</p>}
+      {body && <p id={disabled && disabledReason ? "confirm-disabled-reason" : undefined} className="text-sm text-muted">{body}</p>}
       {children}
       {error && <ModalError>{error}</ModalError>}
     </ModalFrame>

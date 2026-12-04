@@ -31,12 +31,12 @@ export function IconTile({
   size?: "md" | "sm";
 }) {
   return (
-    <div
+    <span
       aria-hidden
       className={`flex shrink-0 items-center justify-center rounded-md border ${TINTS[tint]} ${size === "md" ? "size-8" : "size-6"}`}
     >
       {icon}
-    </div>
+    </span>
   );
 }
 

@@ -74,7 +74,7 @@ function LosBanner({ los }: { los: number }) {
         <span className="font-mono-num">{nf.format(los)}</span> LOS aktif
       </p>
       <p className="text-sm text-muted">Kabel fiber putus terdeteksi, periksa jalur fiber pelanggan terkait.</p>
-      <Link to="/configured?status=los" className={`${buttonClass("secondary", "sm")} ml-auto`}>
+      <Link to="/configured?status=los" className={`${buttonClass("secondary", "sm")} ml-auto max-sm:ml-0 max-sm:w-full`}>
         Lihat LOS
       </Link>
     </div>
@@ -402,7 +402,7 @@ function SignalCard({ d, changed, hovered, onHover }: {
         {buckets.map((b) => (
           <Link key={b.key} to={b.to} aria-label={`Sinyal ${b.label}: ${nf.format(b.value)} ONU`}
             {...hoverProps(b.key)}
-            className={`block rounded-xl px-4 py-3.5 transition duration-200 ease-out motion-reduce:transition-none hover:bg-sunken active:bg-subtle max-lg:bg-sunken ${b.key === "los" ? "max-sm:col-span-2" : ""} ${changed.has(b.changedKey) ? "bg-sunken" : ""} ${dim(b.key, false)}`}>
+            className={`block rounded-xl px-4 py-3.5 transition duration-200 ease-out motion-reduce:transition-none hover:bg-sunken active:bg-subtle max-lg:bg-sunken ${b.key === "los" ? "col-span-2 lg:col-span-1" : ""} ${changed.has(b.changedKey) ? "bg-sunken" : ""} ${dim(b.key, false)}`}>
             <span className="block font-mono-num text-[22px] leading-none font-bold tracking-display">
               <CountUp value={b.value} />
             </span>

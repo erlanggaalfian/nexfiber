@@ -41,15 +41,20 @@ check("hasil kosong jatuh kembali ke nama asli, bukan string kosong", () => {
 });
 
 // profileMbps tinggal di data.tsx (berisi JSX, tidak bisa diimpor Node
-// polos), jadi ambang Gbps-nya diperiksa sebagai teks seperti pola
+// polos), jadi ambang satuannya diperiksa sebagai teks seperti pola
 // olt-sync.check.mjs untuk komponen.
-check("laju profil 1000 Mbps ke atas tampil Gbps di teks berjalan dan tabel", () => {
+check("satuan laju profil: kbps di bawah 1000, Gbps eksak di 1000 Mbps ke atas", () => {
   const data = readFileSync(new URL("../src/components/data.tsx", import.meta.url), "utf8");
-  const fn = data.slice(data.indexOf("export const profileMbps"), data.indexOf("const normSpeedText"));
-  assert.equal((fn.match(/kbps >= 1_000_000/g) ?? []).length, 2,
-               "kedua varian (teks dan tabel) harus memakai ambang Gbps yang sama");
-  assert.match(fn, /fmt1\(gbps\)\} Gbps/);
-  assert.match(fn, /fmt1\(kbps \/ 1_000_000\)\} Gbps/);
+  const fn = data.slice(data.indexOf("export function profileSpeedParts"), data.indexOf("const normSpeedText"));
+  // Satu sumber ambang: kedua varian (teks dan tabel) membaca
+  // profileSpeedParts yang sama, jadi satuan tidak bisa berbeda.
+  assert.equal((fn.match(/kbps >= 1_000_000/g) ?? []).length, 1,
+               "ambang Gbps cukup satu di profileSpeedParts");
+  assert.match(fn, /kbps < 1000/);
+  assert.match(fn, /unit: "kbps"/);
+  assert.match(fn, /unit: "Gbps"/);
+  assert.match(fn, /toFixed\(3\)/, "Gbps menyimpan desimal eksak (1,024) bukan menyusut ke 1,0");
+  assert.match(fn, /profileSpeedParts\(kbps, true\)/, "varian tabel memakai sumber yang sama");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

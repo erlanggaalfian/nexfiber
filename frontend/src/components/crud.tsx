@@ -140,13 +140,13 @@ export function Drawer({ title, onClose, onSubmit, busy, error, dirty, disabled,
  *  `danger` default true (Hapus): pemanggil yang aksinya BUKAN destruktif
  *  (mis. Simpan retensi GraphData) wajib mengisi danger={false} supaya tombol
  *  aksinya primary cobalt, bukan rose. */
-export function Confirm({ title, body, action, onConfirm, onClose, error, busy, dirty, disabled, danger = true, children }: {
+export function Confirm({ title, body, action, onConfirm, onClose, error, busy, dirty, disabled, disabledReason, danger = true, children }: {
   title: string; body: string; action: string; onConfirm: () => void; onClose: () => void;
-  error?: string; busy?: boolean; dirty?: boolean; disabled?: boolean; danger?: boolean; children?: ReactNode;
+  error?: string; busy?: boolean; dirty?: boolean; disabled?: boolean; disabledReason?: string; danger?: boolean; children?: ReactNode;
 }) {
   return (
     <ConfirmShell title={title} body={body} action={action} danger={danger} onConfirm={onConfirm}
-                  onClose={onClose} error={error} busy={busy} dirty={dirty} disabled={disabled}>
+                  onClose={onClose} error={error} busy={busy} dirty={dirty} disabled={disabled} disabledReason={disabledReason}>
       {children}
     </ConfirmShell>
   );
@@ -315,7 +315,10 @@ export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, ro
                meluber, sedangkan kartu memuat data yang sama. Satu
                ritme jarak untuk semua daftar: halaman tidak lagi
                menambah margin sendiri per kartu. */
-            <div className="flex flex-col gap-4 lg:hidden">{shownRows.map(card)}</div>
+            /* Tablet (sm sampai lg) dua kolom: kartu selebar ponsel
+               berdampingan, bukan satu kartu selebar layar yang
+               separuh isinya kosong. Ponsel tetap satu kolom. */
+            <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:hidden">{shownRows.map(card)}</div>
           )}
           <div className={`overflow-x-auto ${card ? "hidden lg:block" : ""}`}>
             {/* Kolom berlebar persen (w-[..%]) memakai layout tetap supaya

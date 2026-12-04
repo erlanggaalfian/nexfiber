@@ -12,7 +12,20 @@ import { useSearchParams } from "react-router";
 import * as z from "zod";
 import { cliTokenName } from "../../lib/formSchemas";
 import { Confirm, Drawer, Field, FilterStateNote, JobTrace, MobileCard, TableCard, filterInput, input } from "../../components/crud";
-import { PageTitle, profileMbps, profileMbpsTable } from "../../components/data";
+import { PageTitle, nf, profileMbps, profileSpeedParts } from "../../components/data";
+
+/** Nilai kecepatan profil: angka mono dengan satuan redup lebih kecil,
+ *  satu bentuk untuk kolom tabel dan kartu mobile supaya laju yang
+ *  sama tidak tampil 20,0 Mbps di desktop dan 20 Mbps di kartu.
+ *  Nilai kbps persisnya tetap di title. */
+function SpeedValue({ kbps }: { kbps: number }) {
+  const p = profileSpeedParts(kbps, true);
+  return (
+    <span title={`${nf.format(kbps)} kbps`}>
+      {p.value} <span className="text-[11px] text-faint">{p.unit}</span>
+    </span>
+  );
+}
 import { Button } from "../../components/ui/button";
 import { TonePill } from "../../components/ui/StatusBadge";
 import { PageFooter, Pagination } from "../../components/ui/Pagination";
@@ -293,7 +306,7 @@ export function SpeedProfile() {
               <span className="shrink-0"><TonePill tone={p.is_active ? "up" : "idle"}>{p.is_active ? "Aktif" : "Nonaktif"}</TonePill></span>
             </div>
             <p className="mt-1 font-mono-num text-xs text-muted">
-              <span title={`${p.speed_kbps} kbps`}>{profileMbps(p.speed_kbps)}</span> · {p.olt_name ?? "Semua OLT"}{p.vlan_id !== null ? <> · VLAN {p.vlan_id}</> : null} · ONU {p.onu_count}
+              <SpeedValue kbps={p.speed_kbps} /> · {p.olt_name ?? "Semua OLT"}{p.vlan_id !== null ? <> · VLAN {p.vlan_id}</> : null} · ONU {p.onu_count}
             </p>
             {canWrite && (
               <div className="mt-2 flex flex-wrap gap-2">
@@ -315,7 +328,7 @@ export function SpeedProfile() {
         row={(p: SpeedProfileRow) => (
           <tr key={p.id}>
             <td className="font-semibold break-words">{p.name}</td>
-            <td className="font-mono-num text-right"><span title={`${p.speed_kbps} kbps`}>{profileMbpsTable(p.speed_kbps)}</span></td>
+            <td className="font-mono-num text-right"><SpeedValue kbps={p.speed_kbps} /></td>
             <td className="break-words">{p.olt_name ?? "Semua OLT"}</td>
             <td className="font-mono-num text-right">{p.vlan_id ?? "—"}</td>
             <td className="font-mono-num text-right">{p.onu_count}</td>
@@ -358,6 +371,7 @@ export function SpeedProfile() {
             : "Profil kecepatan dihapus permanen."}
           action="Hapus"
           disabled={del.onu_count > 0}
+          disabledReason={del.onu_count > 0 ? `Dipakai ${del.onu_count} ONU, tidak bisa dihapus` : undefined}
           busy={remove.isPending}
           error={remove.error?.message}
           onConfirm={() => remove.mutate(del)}

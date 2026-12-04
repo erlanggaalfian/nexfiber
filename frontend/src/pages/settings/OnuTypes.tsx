@@ -253,6 +253,7 @@ export function OnuTypes() {
             : "Tipe ONU dihapus permanen. Penghapusan juga ditolak bila tipe masih dipakai preset."}
           action="Hapus"
           disabled={del.onu_count > 0}
+          disabledReason={del.onu_count > 0 ? `Dipakai ${del.onu_count} ONU, tidak bisa dihapus` : undefined}
           busy={remove.isPending}
           error={remove.error?.message}
           onConfirm={() => remove.mutate(del)}

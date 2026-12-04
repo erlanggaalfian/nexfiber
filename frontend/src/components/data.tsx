@@ -486,32 +486,37 @@ const VENDOR_LABEL: Record<string, string> = {
 export const vendorLabel = (v: string) =>
   VENDOR_LABEL[v.toLowerCase()] ?? (v ? v[0].toUpperCase() + v.slice(1) : v);
 
-/** Kecepatan profil dari kbps: desimal koma satu angka bila ada pecahan,
- *  utuh bila bulat (307,2 Mbps, 100 Mbps). Satu sumber untuk halaman
- *  Speed Profile, dropdown Authorize, dan drawer Preset supaya angka
- *  yang sama tidak tampil 307 di satu tempat dan 307,2 di tempat lain.
- *  Laju 1000 Mbps ke atas memakai Gbps (1.024 Mbps terbaca 1,0 Gbps,
- *  bukan deretan digit Mbps yang sulit dibandingkan sekilas). */
-export const profileMbps = (kbps: number) => {
+/** Kecepatan profil dari kbps sebagai pasangan angka + satuan, satu
+ *  sumber untuk halaman Speed Profile, dropdown Authorize, dan drawer
+ *  Preset supaya angka yang sama tidak tampil berbeda antar tempat.
+ *  Satuan mengikuti besar laju: di bawah 1000 kbps tetap kbps (64 kbps
+ *  tidak terbaca 0,1 Mbps), 1000 Mbps ke atas memakai Gbps dengan
+ *  desimal seperlunya sampai tiga angka supaya 1.024 Mbps tidak
+ *  menyusut jadi 1,0 Gbps. Varian tabel selalu menyisakan satu
+ *  desimal supaya koma sejajar antar baris (20,0 di atas 307,2),
+ *  seperti kolom Rx yang selalu fmt1; teks berjalan membuang desimal
+ *  nol (100 Mbps). Ambang satuan sama di kedua varian supaya kolom
+ *  dan teks berjalan tidak menyebut satuan berbeda untuk laju sama. */
+export function profileSpeedParts(kbps: number, table = false): { value: string; unit: string } {
+  if (kbps < 1000) return { value: nf.format(kbps), unit: "kbps" };
   if (kbps >= 1_000_000) {
     const gbps = kbps / 1_000_000;
-    return `${Number.isInteger(gbps) ? nf.format(gbps) : fmt1(gbps)} Gbps`;
+    const fixed = gbps.toFixed(3).replace(/0+$/, "").replace(/\.$/, table ? ".0" : "");
+    return { value: fixed.replace(".", ","), unit: "Gbps" };
   }
-  const [int, frac] = (kbps / 1000).toFixed(kbps % 1000 ? 1 : 0).split(".");
+  const [int, frac] = (kbps / 1000).toFixed(table || kbps % 1000 ? 1 : 0).split(".");
   const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  return `${frac ? `${grouped},${frac}` : grouped} Mbps`;
+  return { value: frac ? `${grouped},${frac}` : grouped, unit: "Mbps" };
+}
+
+export const profileMbps = (kbps: number) => {
+  const p = profileSpeedParts(kbps);
+  return `${p.value} ${p.unit}`;
 };
 
-/** Varian kolom tabel profileMbps: selalu satu desimal supaya koma
- *  desimal sejajar antar baris (20,0 di atas 307,2), seperti kolom Rx
- *  yang selalu fmt1. Dropdown dan teks berjalan tetap profileMbps.
- *  Ambang Gbps sama dengan profileMbps supaya kolom dan teks berjalan
- *  tidak menyebut satuan berbeda untuk laju yang sama. */
 export const profileMbpsTable = (kbps: number) => {
-  if (kbps >= 1_000_000) return `${fmt1(kbps / 1_000_000)} Gbps`;
-  const [int, frac] = (kbps / 1000).toFixed(1).split(".");
-  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  return `${grouped},${frac} Mbps`;
+  const p = profileSpeedParts(kbps, true);
+  return `${p.value} ${p.unit}`;
 };
 
 /** Nama profil yang sudah mengkodekan lajunya sendiri (mis. "20Mbps"

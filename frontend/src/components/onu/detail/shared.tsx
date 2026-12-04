@@ -78,9 +78,13 @@ export const LOG_POPUP_ROWS = 5;
  *
  *  Acuan menumpuk label di atas nilai ketika layar < 1000px (`@media (min-width:1000px)`
  *  pada `.dl-horizontal`); `lg` Tailwind (1024px) adalah ambang terdekat yang sudah ada,
- *  jadi tidak ada breakpoint baru yang ditambahkan. */
+ *  jadi tidak ada breakpoint baru yang ditambahkan. Pengecualian DRow/TRow:
+ *  baris label-nilai di dalam kartu Detail ONU sudah dua kolom mulai `sm`,
+ *  karena pada tablet (768-1023) kartu selebar layar dengan label bertumpuk
+ *  membuat kartu panjang dan berongga, sedangkan kolom nilai di lebar itu
+ *  cukup lega untuk label 140px di kiri. */
 export const LABEL_W = "lg:w-[140px]";
-export const ROW_GAP = "lg:gap-x-[18px]";
+export const ROW_GAP = "sm:gap-x-[18px]";
 /** Tinggi baris acuan: line-height 1.4286 × ukuran font badan (13px) = 19px. */
 export const ROW_LH = "leading-[19px]";
 
@@ -151,7 +155,7 @@ export function DRow(
   { label, value, dot, onEdit, linkValue }:
   { label: string; value: React.ReactNode; dot?: "up" | "warn" | "down" | "idle"; onEdit?: () => void; linkValue?: boolean },
 ) {
-  const shape = `relative grid w-full lg:grid-cols-[140px_1fr] lg:items-baseline ${ROW_GAP} ${onEdit ? "min-h-[44px] lg:min-h-0" : ""}`;
+  const shape = `relative grid w-full sm:grid-cols-[140px_1fr] sm:items-baseline ${ROW_GAP} ${onEdit ? "min-h-[44px] lg:min-h-0" : ""}`;
   return (
     <div className={shape}>
       <span className={`text-xs font-semibold ${ROW_LH} text-muted`}>{label}</span>
@@ -226,7 +230,7 @@ export function TRow(
   { label: string; dot?: "up" | "warn" | "down" | null; children: React.ReactNode },
 ) {
   return (
-    <div className={`grid w-full py-1 lg:grid-cols-[140px_1fr] lg:items-baseline ${ROW_GAP} ${ROW_LH}`}>
+    <div className={`grid w-full py-1 sm:grid-cols-[140px_1fr] sm:items-baseline ${ROW_GAP} ${ROW_LH}`}>
       <span className={`font-semibold ${ROW_LH} text-muted`}>{label}</span>
       <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted">
         {dot && <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${TONE_DOT[dot]}`} />}

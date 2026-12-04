@@ -13,7 +13,9 @@ import { CaretDown } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { fmt1, fmt2, fmtDateTime, fmtTime, onuStatusKey, rxBucket, RX_BUCKETS, SignalSegments, statusLabel, validRxDbm } from "../../data";
+import { IconTile } from "../../ui/KpiCard";
 import { InfoTag, StatusBadge } from "../../ui/StatusBadge";
+import { TitleIcon } from "../icons";
 import type { OnuType } from "../../../lib/api";
 import type { OnuModalState } from "../modals/OnuActionModals";
 import { OnuHardwareRearPanel } from "./OnuHardwareCard";
@@ -133,9 +135,14 @@ export function OnuHeaderCard(
   const showCause = d.last_down_reason !== d.status && d.status !== "los"
     && cause !== statusText && cause !== statusText.split(" · ")[0];
   return (
-    <section id="perangkat" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 sm:p-6">
+    <section id="perangkat" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface px-5 py-4 sm:px-6 sm:py-5">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
               className="group flex min-h-11 w-full flex-wrap items-center gap-x-2.5 gap-y-2 text-left">
+        {/* Tile ikon yang sama dengan kepala Block lain (Informasi ONU,
+            Status dan Layanan): kepala Perangkat sebelumnya satu-satunya
+            judul blok tanpa ikon dan dengan bantalan vertikal kartu
+            penuh, sehingga baris tertutupnya terbaca kosong. */}
+        <IconTile icon={<TitleIcon title="Perangkat" />} size="sm" />
         <span className="text-lg font-semibold text-balance text-ink transition-colors duration-150 ease-out group-hover:text-brand motion-reduce:transition-none">Perangkat</span>
         <StatusBadge status={statusKey} reason={d.last_down_reason} withLabel />
         {/* ONU tidak online: terakhir online dan sebabnya tampil di kepala

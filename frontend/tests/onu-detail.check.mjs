@@ -285,18 +285,20 @@ check("deep-link rentang grafik: baca ?range / ?srange, tulis balik saat toggle 
 
 // ------------------------------------------- tata letak desain acuan (design/onu-detail-stitch)
 
-check("grid label/nilai: label tebal redup rata kiri, menumpuk satu kolom di bawah lg", () => {
+check("grid label/nilai: label tebal redup rata kiri, menumpuk satu kolom di bawah sm", () => {
   const fn = page.slice(page.indexOf("function DRow"), page.indexOf("const THEAD"));
-  // Ambang pindah dari `sm` ke `lg`: acuan menumpuk label di atas nilai sampai 1000px
-  // (`@media (min-width:1000px)` pada `.dl-horizontal`), dan `lg` (1024px) adalah
-  // breakpoint terdekat yang sudah ada di repo.
+  // Acuan menumpuk label di atas nilai sampai 1000px (`.dl-horizontal`);
+  // DRow menyimpang mulai `sm` (temuan audit putaran 15): di tablet
+  // 768-1023 kartu Detail ONU selebar layar, jadi label bertumpuk
+  // membuat kartu panjang dan berongga, sedangkan kolom nilai cukup
+  // lega untuk label 140px di kiri. Ponsel (<sm) tetap menumpuk.
   assert.ok(!fn.includes("lg:text-right"), "label rata kiri (mock)");
   assert.ok(fn.includes("font-semibold"), "label bold");
   assert.ok(fn.includes("text-muted"), "label redup (mock)");
   // Grid 12-kolom diganti kolom label berlebar tetap seperti `dl-horizontal` acuan
   // (label 160px @15px -> 140px pada basis 13px Nexfiber).
-  assert.ok(fn.includes("lg:grid-cols-[140px_1fr]"), "kolom label lebar tetap di lg+");
-  assert.ok(fn.includes("grid w-full"), "satu kolom (menumpuk) di bawah lg");
+  assert.ok(fn.includes("sm:grid-cols-[140px_1fr]"), "kolom label lebar tetap di sm+");
+  assert.ok(fn.includes("grid w-full"), "satu kolom (menumpuk) di bawah sm");
 });
 
 check("field yang dibuang pemilik tidak pernah dirender", () => {

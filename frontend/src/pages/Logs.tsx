@@ -327,8 +327,8 @@ export function Logs() {
           <Button variant="quiet" onClick={clearFilters}>Reset filter</Button>
         ) : undefined}
         columns={[{ label: "Waktu", className: "w-[13%] text-right" }, { label: "Pengguna", className: "w-[11%]" },
-          { label: "Target OLT", className: "hidden w-[11%] xl:table-cell" }, { label: "Target ONU", className: "w-[15%]" },
-          { label: "Kategori", className: "w-[10%]" }, { label: "Keterangan", className: "w-[29%]" },
+          { label: "Target OLT", className: "hidden w-[11%] xl:table-cell" }, { label: "Target ONU", className: "w-[12%]" },
+          { label: "Kategori", className: "w-[13%]" }, { label: "Keterangan", className: "w-[29%]" },
           { label: "Hasil", className: "w-[11%] text-center" }]}
         card={(l: LogRow) => (
           <LogCardView key={l.id} l={l} onOpen={openDetail} />

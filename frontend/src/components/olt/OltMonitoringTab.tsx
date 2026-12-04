@@ -2,7 +2,7 @@ import { ArrowClockwise } from "@phosphor-icons/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { JobTrace } from "../crud";
-import { Bar, Panel, fmt1, nf } from "../data";
+import { Bar, Panel, fmt1, fmtAgo, nf, statusDot } from "../data";
 import { StatusBadge } from "../ui/StatusBadge";
 import { Button } from "../ui/button";
 import { api, type OltDetail as Detail } from "../../lib/api";
@@ -61,6 +61,16 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
   // Pangsa per status dari jumlah baris status itu sendiri, supaya
   // persen selalu menjumlah ke total yang ditampilkan daftar ini.
   const statusTotal = statusRows.reduce((sum, [, count]) => sum + count, 0);
+  // Kesegaran metrik per sumber: cap CLI dan SNMP bisa berbeda umur,
+  // jadi kartu Sinkron metrik menyebut keduanya, bukan satu waktu
+  // gabungan yang menyembunyikan sumber yang tertinggal.
+  const healthTimes = [d.health_cli_at, d.health_snmp_at].filter((t): t is string => !!t);
+  const healthLatest = healthTimes.length > 0
+    ? healthTimes.reduce((a, b) => (new Date(a).getTime() >= new Date(b).getTime() ? a : b))
+    : d.last_sync_at;
+  const healthNote = d.health_cli_at || d.health_snmp_at
+    ? `CLI ${fmtAgo(d.health_cli_at ?? null)} · SNMP ${fmtAgo(d.health_snmp_at ?? null)}`
+    : healthLatest ? "sinkron terakhir perangkat" : "belum pernah tersinkron";
   // Tombol mati selama job perbarui berjalan, bukan hanya saat permintaan
   // terkirim: klik berulang tidak menumpuk job yang sama.
   const jobBusy = jobId !== null && !(job.data && DONE.has(job.data.status));
@@ -71,39 +81,46 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
           <ArrowClockwise size={14} aria-hidden /> Perbarui metrik
         </Button>
       ) : undefined} />
+      {/* Suhu tidak diulang di sini: kartu KPI Suhu di kepala halaman
+          sudah menampilkan nilai dan waktu sinkronnya di semua tab.
+          Kartu keempat Monitoring adalah kesegaran metrik per sumber,
+          info yang belum tampil di kepala. */}
       <div className="stagger mb-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Metric label="CPU" value={pct(d.cpu_pct)} fill={d.cpu_pct} />
         <Metric label="RAM" value={pct(d.ram_pct)} fill={d.ram_pct} />
-        <Metric
-          label="Suhu"
-          value={d.temperature_c === null ? "—" : `${Number(d.temperature_c).toFixed(0)}°C`}
-          note={d.temperature_c === null ? "belum terbaca pada sinkron terakhir" : "suhu perangkat saat sinkron terakhir"}
-        />
         <Metric label="Uptime" value={fmtUptime(d.uptime_seconds)} note={d.uptime_seconds === null ? "belum terbaca pada sinkron terakhir" : "tanpa restart perangkat"} mono={false} />
+        <Metric label="Sinkron metrik" value={healthLatest ? fmtAgo(healthLatest) : "—"} note={healthNote} mono={false} />
       </div>
       <Panel title="Status ONU" className="mb-4">
         {statusRows.length === 0 ? (
           <p className="text-sm text-muted">Belum ada ONU terdaftar di OLT ini.</p>
         ) : (
-          <ul className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
-            {statusRows.map(([status, count], i) => (
-              // Garis pemisah mengikuti baris grid, bukan item: satu kolom
-              // di mobile (semua kecuali terakhir), dua kolom mulai sm
-              // (seluruh baris yang masih punya baris di bawahnya bergaris,
-              // baris terakhir tidak). Aturan per item lama membuat garis
-              // hanya separuh lebar saat jumlah status ganjil: sel kanan
-              // baris pertama kehilangan garisnya. Item terakhir pada
-              // jumlah ganjil membentang dua kolom supaya hitungannya
-              // sejajar tepi kanan kartu, bukan berhenti di tengah.
-              <li key={status} className={`flex items-center justify-between gap-3 border-subtle py-2 ${i === statusRows.length - 1 ? "" : "border-b"} ${i < (Math.ceil(statusRows.length / 2) - 1) * 2 ? "sm:border-b" : "sm:border-b-0"} ${statusRows.length % 2 === 1 && i === statusRows.length - 1 ? "sm:col-span-2" : ""}`}>
-                <StatusBadge status={status} withLabel />
-                <span className="font-mono-num text-sm font-semibold whitespace-nowrap text-ink">
-                  {nf.format(count)}
-                  {statusTotal > 0 && <span className="font-normal text-muted"> · {fmt1((count / statusTotal) * 100)}%</span>}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <>
+            {/* Distribusi, bukan pengulangan KPI kepala: bar bertumpuk
+                menunjukkan pangsa tiap status, ubin di bawahnya
+                menyebut hitungan dan persennya. Warna segmen dari
+                nada status kanonik yang sama dengan badge-nya. */}
+            <div className="flex h-[14px] gap-[2px] overflow-hidden rounded-md bg-sunken" aria-hidden>
+              {statusRows.filter(([, count]) => count > 0).map(([status, count]) => (
+                <div key={status} className={`h-full ${statusDot(status)}`}
+                     style={{ width: `${statusTotal > 0 ? (count / statusTotal) * 100 : 0}%` }} />
+              ))}
+            </div>
+            {/* Ubin fleksibel: baris terakhir meregang memenuhi lebar,
+                jadi jumlah status berapa pun tidak menyisakan sel
+                grid kosong seperti daftar dua kolom sebelumnya. */}
+            <ul className="mt-4 flex flex-wrap gap-3">
+              {statusRows.map(([status, count]) => (
+                <li key={status} className="min-w-[180px] flex-1 rounded-xl bg-sunken px-4 py-3">
+                  <StatusBadge status={status} withLabel />
+                  <p className="mt-2 font-mono-num text-sm font-semibold whitespace-nowrap text-ink">
+                    {nf.format(count)}
+                    {statusTotal > 0 && <span className="font-normal text-muted"> · {fmt1((count / statusTotal) * 100)}%</span>}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </Panel>
       {refresh.isError && (
