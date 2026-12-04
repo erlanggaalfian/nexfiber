@@ -74,7 +74,7 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
     <>
       <PasswordField label="Kata sandi saat ini" value={oldPw} onChange={setOldPw} autoComplete="current-password" />
       <PasswordField label="Kata sandi baru" value={newPw} onChange={setNewPw} autoComplete="new-password"
-               hint={strengthHint}
+               hint={sameAsOld ? undefined : strengthHint}
                error={sameAsOld ? "Kata sandi baru tidak boleh sama dengan kata sandi lama." : undefined} />
       {newPw.length > 0 && (
         <div className="-mt-1 mb-3">
