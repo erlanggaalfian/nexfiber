@@ -464,3 +464,21 @@ pppoe_password_enc (manager saja) supaya modal terisi penuh. Bukti
 live 2026-12-04: ONU HWTC15FEC6B1 job 126514 sukses (enable,
 connection_type, username, password, nat terkirim; vlan terantre),
 ONU OMCI menjawab 501.
+
+## Mode ONU OMCI berfungsi, metode hanya cara kirim WAN (keputusan pemilik, 2026-12-04)
+
+Metode konfigurasi pada formulir Mode ONU hanya memilih cara
+mengirim konfigurasi WAN, bukan status TR-069 ONU: memilih OMCI
+pada ONU TR-069 tetap membiarkan profil TR-069 terpasang dan ACS
+tetap jalan, WAN-nya saja yang didorong lewat CLI OLT. Jalur OMCI
+memakai sintaks produksi driver SmartOLT di OLT yang sama
+(`pppoe 1 nat enable user ... password ...`, `ip-host 1 ip ...
+mask ... gateway ...`, DHCP `ip-host 1 dhcp-enable enable ...`),
+L2 memakai upsert service-port/flow/vlan-filter yang sudah
+terbukti, Bridging dan webpage melepas pppoe/ip-host 1 OMCI, dan
+seluruhnya berjalan sebagai job onu_mode (migrasi e2130a000014).
+Akses jarak jauh WAN "Dari mana saja" memetakan security-mgmt 1/2
+forward, "Mati" discard; pilihan Remote ACL ditolak 422 jujur
+karena belum ada sintaks ACL terbukti. Payload job onu_mode ikut
+disensor redact_job dan dibersihkan housekeeping seperti
+tr069_set_params. Bukti live menyusul pada laporan penerapan.
