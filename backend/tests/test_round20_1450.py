@@ -360,7 +360,8 @@ async def test_kunci_baris_olt_lepas_sebelum_handler(monkeypatch):
         _user, olt = await _seed_olt(db, tag)
         token = datetime.now(UTC)
         job = Job(job_type="sync_unconfigured", olt_id=olt.id, status="running",
-                  started_at=token, locked_at=token, attempts=1, max_attempts=3,
+                  started_at=token, locked_at=token, run_after=token,
+                  attempts=1, max_attempts=3,
                   payload={}, result=None, priority=100)
         db.add(job)
         await db.commit()
@@ -398,9 +399,11 @@ async def test_scrub_mengosongkan_result_sensitif_tua():
     async with SessionLocal() as db:
         _user, olt = await _seed_olt(db, tag)
         old = Job(job_type="read_onu_running_config", olt_id=olt.id, status="success",
+                  run_after=datetime.now(UTC),
                   finished_at=datetime.now(UTC) - timedelta(hours=2),
                   payload={}, result={"running_config": "rahasia", "view": "running"})
         fresh = Job(job_type="read_onu_running_config", olt_id=olt.id, status="success",
+                    run_after=datetime.now(UTC),
                     finished_at=datetime.now(UTC) - timedelta(minutes=10),
                     payload={}, result={"running_config": "segar"})
         db.add_all([old, fresh])
