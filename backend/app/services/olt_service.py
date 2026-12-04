@@ -56,6 +56,7 @@ from app.schemas.olt import (
     OltCreate,
     OltDetail,
     OltOut,
+    OltQuickSearchOut,
     OltRow,
     OltSyncStatus,
     OltTestRequest,
@@ -97,6 +98,12 @@ async def get_olt_for_action(db: AsyncSession, olt_id: int, user: User) -> Olt:
 
 async def list_olts(db: AsyncSession, user: User) -> list[Olt]:
     return await olt_repo.list_active(db, scope_olt_ids(user))
+
+async def quick_search(db: AsyncSession, user: User, q: str) -> list[OltQuickSearchOut]:
+    rows = await olt_repo.quick_search(db, scope_olt_ids(user), q)
+    return [OltQuickSearchOut(id=r[0], name=r[1], host=r[2], model=r[3],
+                              status=r[4]) for r in rows]
+
 
 async def list_rows(db: AsyncSession, user: User, search: str | None = None) -> list[OltRow]:
     rows = await olt_repo.list_rows(db, scope_olt_ids(user), search)

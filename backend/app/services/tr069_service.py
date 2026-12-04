@@ -13,7 +13,7 @@ import ipaddress
 import re
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import String, cast, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
@@ -215,10 +215,24 @@ async def _match_devices(db: AsyncSession, user: User,
     """
     scope = scope_olt_ids(user)
     serials = {}
+    ip_to_serial: dict[str, str] = {}
     for d in devices:
         serial = acs.tree_get(d, "InternetGatewayDevice.DeviceInfo.SerialNumber")
         if serial:
             serials[str(serial).upper()] = d
+            # Cadangan IP manajemen (keputusan 2026-12-05): serial
+            # pabrik sebagian ONT tidak berhubungan dengan serial
+            # GPON, jadi host ConnectionRequestURL yang persis IP
+            # manajemen ONU ikut menjadi bukti kecocokan.
+            for root in ("InternetGatewayDevice", "Device"):
+                url = acs.tree_get(
+                    d, f"{root}.ManagementServer.ConnectionRequestURL")
+                if url:
+                    host = (str(url).split("://", 1)[-1]
+                            .split("/")[0].split(":")[0])
+                    if host:
+                        ip_to_serial[host] = str(serial).upper()
+                    break
     matched: dict[str, Onu] = {}
     if serials:
         # Saring serial di SQL (termasuk bentuk alt hex/vendor),
@@ -230,18 +244,27 @@ async def _match_devices(db: AsyncSession, user: User,
             for variant in (acs.alt_serial(s), acs.vendor_serial(s)):
                 if variant:
                     candidates.add(variant)
-        stmt = select(Onu).where(
-            Onu.deleted_at.is_(None),
-            func.upper(Onu.serial_number).in_(candidates))
+        cond = func.upper(Onu.serial_number).in_(candidates)
+        if ip_to_serial:
+            cond = or_(cond, cast(Onu.ip_address, String).in_(
+                set(ip_to_serial)))
+        stmt = select(Onu).where(Onu.deleted_at.is_(None), cond)
         if scope is not None:
             stmt = stmt.where(Onu.olt_id.in_(scope))
         for onu in (await db.execute(stmt)).scalars().all():
             key = (onu.serial_number or "").upper()
             if key in serials:
                 matched[key] = onu
-            alt = acs.alt_serial(key)
-            if alt and alt in serials:
-                matched[alt] = onu
+            # Pemetaan hasil juga dua arah: ONU berserial hex harus
+            # menemukan device ACS berserial HWTC lewat vendor_serial,
+            # bukan hanya alt_serial (cacat putaran 40: arah ini
+            # hilang sehingga Admin kehilangan device-nya sendiri).
+            for variant in (acs.alt_serial(key), acs.vendor_serial(key)):
+                if variant and variant in serials:
+                    matched[variant] = onu
+            onu_ip = str(onu.ip_address) if onu.ip_address else ""
+            if onu_ip and onu_ip in ip_to_serial:
+                matched[ip_to_serial[onu_ip]] = onu
     return matched
 
 

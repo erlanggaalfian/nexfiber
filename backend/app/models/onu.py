@@ -62,7 +62,8 @@ class Onu(TimestampMixin, Base):
         # sebelumnya memindai tabel per baris master. Semua parsial
         # deleted_at IS NULL mengikuti predikat query daftar.
         Index("ix_onus_serial_olt_active", "serial_number", "olt_id",
-              postgresql_where=text("deleted_at IS NULL")),
+              postgresql_where=text("deleted_at IS NULL"),
+              postgresql_include=["id"]),
         # Anti-join pending (_pending_visible) dan fallback serial
         # berhuruf campuran membandingkan upper(serial_number): indeks
         # serial biasa tidak bisa seek untuk ekspresi itu, jadi tiap
@@ -77,9 +78,11 @@ class Onu(TimestampMixin, Base):
         Index("uq_onus_customer_id_active", "customer_id", unique=True,
               postgresql_where=text("deleted_at IS NULL AND customer_id IS NOT NULL")),
         Index("ix_onus_olt_status_rx_active", "olt_id", "status", "rx_power_dbm",
-              postgresql_where=text("deleted_at IS NULL")),
+              postgresql_where=text("deleted_at IS NULL"),
+              postgresql_include=["id"]),
         Index("ix_onus_rx_active", "rx_power_dbm",
-              postgresql_where=text("deleted_at IS NULL AND rx_power_dbm IS NOT NULL")),
+              postgresql_where=text("deleted_at IS NULL AND rx_power_dbm IS NOT NULL"),
+              postgresql_include=["id"]),
         Index("ix_onus_zone_active", "zone_id",
               postgresql_where=text("deleted_at IS NULL")),
         Index("ix_onus_type_active", "onu_type_id",
@@ -101,11 +104,14 @@ class Onu(TimestampMixin, Base):
         # string onu_type) dan indeks penutup untuk hitungan per PON
         # (list_pon_ports: count + online + avg rx per pon_port_id).
         Index("ix_onus_customer_name_active", "customer_name",
-              postgresql_where=text("deleted_at IS NULL")),
+              postgresql_where=text("deleted_at IS NULL"),
+              postgresql_include=["id"]),
         Index("ix_onus_olt_rx_active", "olt_rx_power_dbm",
-              postgresql_where=text("deleted_at IS NULL AND olt_rx_power_dbm IS NOT NULL")),
+              postgresql_where=text("deleted_at IS NULL AND olt_rx_power_dbm IS NOT NULL"),
+              postgresql_include=["id"]),
         Index("ix_onus_last_seen_active", "last_seen_at",
-              postgresql_where=text("deleted_at IS NULL")),
+              postgresql_where=text("deleted_at IS NULL"),
+              postgresql_include=["id"]),
         Index("ix_onus_onu_type_str_active", "onu_type",
               postgresql_where=text("deleted_at IS NULL")),
         Index("ix_onus_pon_status_rx_active", "pon_port_id", "status",
@@ -127,6 +133,13 @@ class Onu(TimestampMixin, Base):
               postgresql_using="gin",
               postgresql_ops={"serial_number": "gin_trgm_ops"},
               postgresql_where=text("deleted_at IS NULL")),
+        # Pencarian q Logs mencocokkan serial tanpa predikat
+        # deleted_at (baris soft-delete tetap ikut semantik log),
+        # jadi indeks trigram parsial di atas tidak sah untuknya;
+        # indeks non-parsial ini khusus jalur log (e2130a000015).
+        Index("ix_onus_serial_trgm_all", "serial_number",
+              postgresql_using="gin",
+              postgresql_ops={"serial_number": "gin_trgm_ops"}),
         Index("ix_onus_customer_name_trgm", "customer_name",
               postgresql_using="gin",
               postgresql_ops={"customer_name": "gin_trgm_ops"},

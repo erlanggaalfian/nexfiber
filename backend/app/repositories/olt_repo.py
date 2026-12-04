@@ -148,6 +148,24 @@ async def list_rows(db: AsyncSession, scope: Scope, search: str | None = None):
         )
     return [tuple(row) for row in await db.execute(scoped(stmt, Olt.id, scope))]
 
+async def quick_search(db: AsyncSession, scope: Scope, q: str, limit: int = 8):
+    """Pencarian cepat OLT untuk Quick Search: id, nama, host, model,
+    status saja, tanpa GROUP BY hitungan ONU yang dibayar list_rows
+    pada tiap jeda ketik (E-09 putaran 40). Scope sama dengan daftar
+    OLT lain; OLT di luar scope tidak pernah muncul."""
+    like = like_contains(q.strip())
+    stmt = (
+        select(Olt.id, Olt.name, Olt.host, Olt.model, Olt.status)
+        .where(Olt.deleted_at.is_(None),
+               or_(Olt.name.ilike(like, escape="\\"),
+                   cast(Olt.host, String).ilike(like, escape="\\"),
+                   Olt.model.ilike(like, escape="\\")))
+        .order_by(Olt.name)
+        .limit(limit)
+    )
+    return [tuple(row) for row in await db.execute(scoped(stmt, Olt.id, scope))]
+
+
 async def count_onus(db: AsyncSession, olt_id: int) -> int:
     # count() bukan count(id): PK non-null, hasil sama, index-only
     # lebih mudah (indeks (olt_id, ...) parsial tidak memuat id).

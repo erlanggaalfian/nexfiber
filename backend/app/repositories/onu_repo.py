@@ -10,7 +10,7 @@ from app.core.exceptions import ValidationAppError
 from app.core.like import like_contains
 from app.core.rbac import Scope, scoped
 from app.core.serial import normalize_serial
-from app.core.signal import RX_MIN_DBM, SIGNAL_WARN_DEFAULT_DBM, BUCKETS, bucket_filter
+from app.core.signal import RX_MIN_DBM, SIGNAL_WARN_DEFAULT_DBM, BUCKETS, bucket_filter, olt_signal_warn_dbm
 from app.models.activity_log import ActivityLog
 from app.models.olt import Olt, PonPort
 from app.models.onu import Onu, OnuSignalHistory
@@ -126,13 +126,26 @@ def _olt_warn_expr(olt_alias):
         else_=SIGNAL_WARN_DEFAULT_DBM)
 
 
+async def _rx_warn_thresholds(db: AsyncSession, scope: Scope) -> dict[int, float]:
+    """Ambang peringatan Rx per OLT dalam scope, dihitung sekali di
+    Python lewat definisi tunggal olt_signal_warn_dbm (settings rusak
+    atau di luar rentang jatuh ke default yang sama seperti ekspresi
+    SQL lama). Jumlah OLT kecil, jadi satu query ramping ini mengganti
+    ekstrak JSONB + regex + cast per baris ONU pada tiap muat
+    Configured berfilter rx_warn (E-10 putaran 40)."""
+    stmt = scoped(select(Olt.id, Olt.settings).where(Olt.deleted_at.is_(None)),
+                  Olt.id, scope)
+    rows = (await db.execute(stmt)).all()
+    return {int(r[0]): olt_signal_warn_dbm(r[1]) for r in rows}
+
+
 def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
                    download_speed_profile_id, upload_speed_profile_id,
                    rx_warn_dbm: float | None = None, signal=None, status=None, vlan_id=None, zone_id=None,
                    splitter_id=None, onu_type=None, olt_ids=None, vlan_ids=None,
                    zone_ids=None, splitter_ids=None, download_speed_profile_ids=None,
                    upload_speed_profile_ids=None, onu_types=None,
-                   rx_warn_olt=None) -> Select:
+                   rx_warn_olt=None, rx_warn_thresholds=None) -> Select:
     if q:
         like = like_contains(q)
         stmt = stmt.where(or_(
@@ -187,12 +200,27 @@ def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
         # (-40 <= dBm < 0) yang dihitung; bucket warna tetap konstanta
         # global core.signal. Parameter rx_warn_dbm lama diterima demi
         # kompatibilitas pemanggil lama dan tidak lagi dipakai.
+        # Ambang per OLT yang sudah dihitung di Python (jalur utama
+        # search/search_export): predikat konstanta per OLT, tanpa
+        # JSONB/regex/cast per baris dan tanpa join Olt tambahan.
+        # OLT di luar peta ambang (terhapus sesudah ambang dibaca)
+        # tidak cocok, sama seperti join lama yang gagal menemukan
+        # baris OLT-nya.
+        if rx_warn_thresholds is not None:
+            stmt = stmt.where(Onu.rx_power_dbm >= RX_MIN_DBM,
+                              Onu.rx_power_dbm < 0)
+            if rx_warn_thresholds:
+                stmt = stmt.where(or_(*(
+                    (Onu.olt_id == oid) & (Onu.rx_power_dbm < threshold)
+                    for oid, threshold in rx_warn_thresholds.items())))
+            else:
+                stmt = stmt.where(Onu.id.is_(None))
         # Query baris (_onu_rows) sudah men-join Olt utama per PK:
         # pakai join itu untuk ambang per OLT, bukan join alias kedua
         # ke tabel yang sama. Query hitungan cadangan (select_from
         # Onu tanpa join Olt) tidak memasok rx_warn_olt dan men-join
         # aliasnya sendiri seperti sebelumnya.
-        if rx_warn_olt is not None:
+        elif rx_warn_olt is not None:
             stmt = stmt.where(Onu.rx_power_dbm >= RX_MIN_DBM,
                               Onu.rx_power_dbm < 0,
                               Onu.rx_power_dbm < _olt_warn_expr(rx_warn_olt))
@@ -260,6 +288,9 @@ async def search_export(db: AsyncSession, scope: Scope, *, sort: str,
     mengalir per chunk_size lewat cursor server (db.stream), jadi
     puncak memori API sebesar satu partisi, bukan seluruh hasil.
     Hasil kosong menghasilkan satu partisi ([], 0)."""
+    if filters.get("state") == "rx_warn" and "rx_warn_thresholds" not in filters:
+        filters = {**filters,
+                   "rx_warn_thresholds": await _rx_warn_thresholds(db, scope)}
     result = await db.stream(_export_stmt(scope, filters, sort, limit, chunk_size))
     yielded = False
     try:
@@ -290,6 +321,8 @@ async def search(db: AsyncSession, scope: Scope, *, q, olt_id, pon_port_id, stat
                    splitter_ids=splitter_ids,
                    download_speed_profile_ids=download_speed_profile_ids,
                    upload_speed_profile_ids=upload_speed_profile_ids, onu_types=onu_types)
+    if state == "rx_warn":
+        filters["rx_warn_thresholds"] = await _rx_warn_thresholds(db, scope)
     # Halaman + totalnya dalam satu query (window count), pola yang
     # sama dengan list_jobs_with_total dan list_pending_with_total:
     # bentuk lama menembak count terfilter lalu query baris, jadi

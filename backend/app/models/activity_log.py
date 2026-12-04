@@ -20,18 +20,27 @@ class ActivityLog(Base):
         # Halaman Logs memfilter olt_id/user_id/action + created_at; tanpa index ini
         # query memburuk seiring tabel tumbuh (retensi 1 tahun). Index non-unique di
         # tabel terpartisi diizinkan Postgres dan menyebar ke tiap partisi.
-        Index("ix_activity_logs_olt_created", "olt_id", "created_at"),
-        Index("ix_activity_logs_user_created", "user_id", "created_at"),
-        Index("ix_activity_logs_action_created", "action", "created_at"),
+        # Indeks penutup (migrasi e2130a000015): subquery halaman Logs
+        # memilih id + created_at + total window dan menyaring scope
+        # lewat olt_id/user_id; tanpa id dan kolom scope di indeks,
+        # planner membayar heap fetch per baris terfilter.
+        Index("ix_activity_logs_olt_created", "olt_id", "created_at", "id",
+              postgresql_include=["action", "success"]),
+        Index("ix_activity_logs_user_created", "user_id", "created_at", "id",
+              postgresql_include=["action", "success"]),
+        Index("ix_activity_logs_action_created", "action", "created_at", "id",
+              postgresql_include=["success"]),
         # Riwayat per ONU di Detail ONU memfilter onu_id + urut created_at;
         # housekeeping memeriksa rujukan job_id. Tanpa index ini keduanya
         # memindai seluruh partisi seiring tabel tumbuh.
-        Index("ix_activity_logs_onu_created", "onu_id", "created_at"),
+        Index("ix_activity_logs_onu_created", "onu_id", "created_at", "id",
+              postgresql_include=["action", "success"]),
         Index("ix_activity_logs_job_id", "job_id"),
         # Log terbaru tanpa filter (dashboard + halaman Logs bawaan)
         # mengurutkan created_at saja; indeks komposit di atas tidak bisa
         # seek untuk urutan global itu.
-        Index("ix_activity_logs_created", "created_at"),
+        Index("ix_activity_logs_created", "created_at", "id",
+              postgresql_include=["olt_id", "user_id"]),
         # Pencarian q Logs ILIKE '%...%' pada action/entity_id
         # (migrasi d1820b000002); indeks GIN pada tabel terpartisi
         # menyebar ke tiap partisi.

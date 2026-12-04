@@ -299,6 +299,12 @@ class _SearchDb:
 
     async def execute(self, stmt):
         self.execute_stmts.append(stmt)
+        if "settings" in str(stmt):
+            # Query ambang rx_warn per OLT (putaran 40): satu baris
+            # OLT id 1 dengan ambang -27,5.
+            from types import SimpleNamespace
+            return SimpleNamespace(
+                all=lambda: [(1, {"signal_warn_dbm": -27.5})])
         return list(self._rows)
 
     async def scalar(self, stmt):
@@ -346,19 +352,17 @@ async def test_search_rx_warn_satu_join_olts():
 
     db = _SearchDb([tuple(range(13)) + (1,)])
     await onu_repo.search(db, None, **_search_kwargs(state="rx_warn"))
-    sql = str(db.execute_stmts[0].compile(
+    # Putaran 40 (E-10): ambang per OLT dihitung sekali di Python
+    # (statement pertama), jadi statement halaman tidak lagi memuat
+    # JSONB signal_warn_dbm maupun join alias ambang; join olts yang
+    # tersisa hanya join nama OLT probe PK untuk baris halaman.
+    sql = str(db.execute_stmts[1].compile(
         dialect=postgresql.dialect(),
         compile_kwargs={"literal_binds": True}))
-    # Putaran 27: halaman dipilih di subquery onus saja, jadi join
-    # olts tampil dua kali (join ambang rx_warn di subquery halaman
-    # + join nama OLT probe PK untuk baris halaman). Invariant yang
-    # dijaga tetap sama: ambang per-OLT dibaca lewat tepat satu
-    # join alias (bukan subquery skalar berkorelasi per baris atau
-    # join alias ganda); kunci JSONB signal_warn_dbm sendiri muncul
-    # beberapa kali di dalam ekspresi CASE ambang itu.
-    assert "signal_warn_dbm" in sql
-    assert sql.count("JOIN olts AS") == 1
-    assert sql.count("JOIN olts") == 2
+    assert "signal_warn_dbm" not in sql
+    assert "-27.5" in sql
+    assert sql.count("JOIN olts AS") == 0
+    assert sql.count("JOIN olts") == 1
 
 
 # --- Penjaga regresi 2026-12-02 ----------------------------------------------

@@ -120,6 +120,8 @@ class GenieAcsClient:
                 "InternetGatewayDevice.DeviceInfo.ProductClass,"
                 "InternetGatewayDevice.DeviceInfo.SerialNumber,"
                 "InternetGatewayDevice.DeviceInfo.SoftwareVersion,"
+                "InternetGatewayDevice.ManagementServer.ConnectionRequestURL,"
+                "Device.ManagementServer.ConnectionRequestURL,"
                 "VirtualParameters.OpticalPower,_lastInform,_registered")
         data = await self._request(
             "GET", f"/devices/?query={quote(json.dumps({}))}&projection={proj}")

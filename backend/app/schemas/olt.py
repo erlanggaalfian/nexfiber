@@ -116,6 +116,17 @@ class OltOut(BaseModel):
     def _mask_cli_username(cls, v):
         return "********" if v else ""
 
+class OltQuickSearchOut(BaseModel):
+    """Baris Quick Search OLT: identitas + status saja, tanpa hitungan
+    ONU (endpoint ringan per jeda ketik, E-09 putaran 40)."""
+
+    id: int
+    name: str
+    host: IPv4Address
+    model: str
+    status: str
+
+
 class OltRow(OltOut):
     """List row for OLT Management (PRD 3.4.8) + Dashboard baris 3 (PRD 3.4.2) — satu
     query/skema dipakai dua halaman, jangan buat baris OLT kedua yang terpisah."""

@@ -17,6 +17,7 @@ from app.schemas.olt import (
     OltCreate,
     OltDetail,
     OltOut,
+    OltQuickSearchOut,
     OltRow,
     OltSyncStatus,
     OltTestRequest,
@@ -41,6 +42,15 @@ superadmin = require_roles({SUPERADMIN})
 @router.get("", response_model=list[OltOut])
 async def list_olts(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     return await olt_service.list_olts(db, user)
+
+@router.get("/quick-search", response_model=list[OltQuickSearchOut])
+async def quick_search(q: str = Query(..., min_length=1, max_length=100),
+                       db: AsyncSession = Depends(get_db),
+                       user: User = Depends(get_current_user)):
+    # Navigasi Quick Search untuk semua peran terautentikasi; hasil
+    # tetap disaring scope OLT pengguna di repository.
+    return await olt_service.quick_search(db, user, q)
+
 
 @router.get("/rows", response_model=list[OltRow])
 async def list_rows(search: str | None = Query(None, max_length=100),

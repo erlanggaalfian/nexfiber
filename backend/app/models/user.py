@@ -48,6 +48,12 @@ class User(TimestampMixin, Base):
             postgresql_ops={"username": "gin_trgm_ops"},
             postgresql_where=text("deleted_at IS NULL"),
         ),
+        # Jalur q Logs tidak menyaring deleted_at pada subquery
+        # username; indeks non-parsial ini melayaninya (e2130a000015).
+        Index(
+            "ix_users_username_trgm_all", "username", postgresql_using="gin",
+            postgresql_ops={"username": "gin_trgm_ops"},
+        ),
     )
 
     username: Mapped[str] = mapped_column(String(64), nullable=False)
