@@ -527,3 +527,32 @@ def test_device_summary_kartu_lengkap():
     assert s["voice"][0]["sip_username"] == "123@x"
     assert s["wlan"][0]["associated"][0]["mac"] == "AA:BB:CC:DD:EE:FF"
     assert s["wlan"][0]["rf_band"] == "2.4GHz"
+
+
+async def test_derive_wan_modes_dari_acs(monkeypatch):
+    """Mode ONU/Setup WAN ONU TR-069 diturunkan dari pohon ACS."""
+    from app.services import tr069_service
+
+    def v(x):
+        return {"_value": x}
+
+    ppp = {
+        "Name": v("Internet_PPPoE"), "Username": v("user@x"),
+        "ConnectionStatus": v("Connected"), "ConnectionType": v("IP_Routed"),
+        "ExternalIPAddress": v("172.29.1.9"), "X_HW_VLAN": v(15),
+    }
+    device = {"_id": "d1", "InternetGatewayDevice": {"WANDevice": {"1": {
+        "WANConnectionDevice": {"1": {"WANPPPConnection": {"1": ppp}}},
+    }}}}
+    class FakeClient:
+        async def get_device(self, device_id):
+            return device
+
+    async def fake_resolve(db, onu):
+        return FakeClient(), "d1"
+
+    monkeypatch.setattr(tr069_service, "_resolve_device", fake_resolve)
+    out = await tr069_service.derive_wan_modes(None, object())
+    assert out == {"onu_mode": "routing", "wan_mode": "pppoe",
+                   "pppoe_username": "user@x",
+                   "wan_ip_address": "172.29.1.9", "wan_vlan": 15}

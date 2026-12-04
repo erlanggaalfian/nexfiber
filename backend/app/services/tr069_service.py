@@ -781,6 +781,59 @@ def _section_refresh_path(section: str, payload: dict) -> str | None:
     return paths.get(section)
 
 
+async def derive_wan_modes(db: AsyncSession, onu: Onu) -> dict | None:
+    """Mode ONU + Setup WAN dari pohon ACS untuk ONU TR-069 aplikasi.
+
+    Sumber kebenaran perangkat: koneksi PPP berarti PPPoE routing
+    (kecuali tipe bridged), koneksi IP berarti DHCP/statis mengikuti
+    AddressingType, IP_Bridged berarti bridging. Mengembalikan None
+    bila device tidak terbaca, pemanggil jatuh ke default jujur.
+    """
+    try:
+        client, device_id = await _resolve_device(db, onu)
+        device = await client.get_device(device_id)
+    except Exception:
+        return None
+    if not device:
+        return None
+    summary = acs.device_summary(device)
+    ppp_list = summary.get("ppp") or []
+    ip_list = summary.get("ip") or []
+    ppp = next((p for p in ppp_list if p.get("connection_status") == "Connected"),
+               ppp_list[0] if ppp_list else None)
+    if ppp:
+        bridged = "bridg" in str(ppp.get("connection_type") or "").lower()
+        return {
+            "onu_mode": "bridging" if bridged else "routing",
+            "wan_mode": "pppoe",
+            "pppoe_username": ppp.get("username"),
+            "wan_ip_address": ppp.get("external_ip"),
+            "wan_vlan": _as_vlan(ppp.get("vlan")),
+        }
+    ip = next((p for p in ip_list if p.get("connection_status") == "Connected"),
+              ip_list[0] if ip_list else None)
+    if ip:
+        bridged = "bridg" in str(ip.get("connection_type") or "").lower()
+        addressing = str(ip.get("addressing_type") or "").lower()
+        wan_mode = "static" if addressing == "static" else "dhcp"
+        return {
+            "onu_mode": "bridging" if bridged else "routing",
+            "wan_mode": "bridging" if bridged else wan_mode,
+            "pppoe_username": None,
+            "wan_ip_address": ip.get("external_ip"),
+            "wan_vlan": _as_vlan(ip.get("vlan")),
+        }
+    return None
+
+
+def _as_vlan(value) -> int | None:
+    try:
+        vlan = int(value)
+    except (TypeError, ValueError):
+        return None
+    return vlan if 1 <= vlan <= 4094 else None
+
+
 async def run_acs_action(db: AsyncSession, job: Job) -> dict:
     onu = await db.get(Onu, job.onu_id) if job.onu_id else None
     if onu is None or onu.deleted_at is not None:

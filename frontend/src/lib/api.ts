@@ -267,7 +267,7 @@ export type OnuDetail = OnuRow & {
   mgmt_vlan?: number | null;
   /** Asal nilai mode di atas: `cli` = terbaca running-config, `default` = tidak ada di
    *  CLI sehingga backend memakai default (`routing` / `webpage`). */
-  onu_mode_source?: "cli" | "default"; wan_mode_source?: "cli" | "default";
+  onu_mode_source?: "cli" | "default" | "tr069"; wan_mode_source?: "cli" | "default" | "tr069";
   pppoe_username: string | null; pppoe_password?: string | null; latitude: number | null; longitude: number | null;
   /** VLAN WAN nyata perangkat (`flow 1 ... vlan N`); null/undefined = tidak dilaporkan OLT. */
   wan_vlan?: number | null;

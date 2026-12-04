@@ -414,6 +414,33 @@ async def _detail_from_row(db: AsyncSession, row, user: User) -> OnuDetail:
     # olt_status/olt_last_sync_at datang dari join _onu_rows lewat
     # _row; tidak ada lagi db.get(Olt) entitas penuh di jalur ini.
     detail.mgmt_vlan = next((v.vlan_id for v in detail.service_vlans or [] if v.is_management), None)
+    # ONU TR-069 aplikasi: Mode ONU dan Setup WAN sinkron dari pohon
+    # ACS perangkat (keputusan pemilik 2026-12-04), bukan default.
+    # Nilai terbaca disimpan ke DB supaya daftar dan pencarian ikut
+    # sinkron; ACS tidak terbaca berarti jatuh ke default jujur.
+    if row[0].config_method == "tr069":
+        from app.services import tr069_service
+        derived = await tr069_service.derive_wan_modes(db, row[0])
+        if derived:
+            detail.onu_mode = derived["onu_mode"]
+            detail.onu_mode_source = "tr069"
+            detail.wan_mode = derived["wan_mode"]
+            detail.wan_mode_source = "tr069"
+            if derived.get("pppoe_username"):
+                detail.pppoe_username = derived["pppoe_username"]
+            if derived.get("wan_ip_address"):
+                detail.wan_ip_address = derived["wan_ip_address"]
+            if derived.get("wan_vlan"):
+                detail.wan_vlan = derived["wan_vlan"]
+            changed = False
+            for field in ("onu_mode", "wan_mode", "pppoe_username",
+                          "wan_ip_address", "wan_vlan"):
+                value = derived.get(field)
+                if value and getattr(row[0], field, None) != value:
+                    setattr(row[0], field, value)
+                    changed = True
+            if changed:
+                await db.commit()
     _apply_mode_defaults(detail)
     # Password PPPoE = kredensial pelanggan: sama seperti running-config, manager saja.
     if row[0].pppoe_password_enc and user.role in MANAGERS:

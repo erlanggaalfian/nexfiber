@@ -39,6 +39,8 @@ export function OnuServiceCard(
   /** Nilai bawaan backend (belum terbaca CLI) tidak boleh tampil sebagai fakta
    *  perangkat: ditandai "· bawaan" redup, nilainya tetap tampil (DECISIONS.md). */
   const defaultMark = <span className="text-faint" title="Belum terbaca dari perangkat, nilai bawaan">· bawaan</span>;
+  /** Nilai sinkron dari pohon ACS perangkat (ONU TR-069 aplikasi). */
+  const tr069Mark = <span className="text-faint" title="Sinkron dari perangkat via TR-069">· TR-069</span>;
   const isPppoe = (d.wan_mode ?? "").toLowerCase() === "pppoe";
   /** `webpage` = konfigurasi dilakukan di halaman web ONU, tidak ada IP WAN yang dibaca OLT. */
   const wanHasIp = wanMode !== null && (d.wan_mode ?? "").toLowerCase() !== "webpage";
@@ -122,7 +124,8 @@ export function OnuServiceCard(
             {/* Mode ONU: nilai efektif dari backend (CLI atau default `routing`), cukup
                 modenya saja — nomor VLAN sudah tampil di baris VLAN terpasang. */}
             <DRow label="Mode ONU" value={onuMode === null ? DASH : (
-                    <>{onuMode}{d.onu_mode_source === "default" && <> {defaultMark}</>}</>
+                    <>{onuMode}{d.onu_mode_source === "default" && <> {defaultMark}</>}
+                    {d.onu_mode_source === "tr069" && <> {tr069Mark}</>}</>
                   )}
                   onEdit={() => onAction({ kind: "onu-mode" })} linkValue />
             {/* Setup WAN: label mode dari WAN_MODE_LABEL (huruf kapital di teks, bukan
@@ -134,6 +137,7 @@ export function OnuServiceCard(
                 <>
                   <span>{wanMode}</span>
                   {d.wan_mode_source === "default" && defaultMark}
+                  {d.wan_mode_source === "tr069" && tr069Mark}
                   {wanHasIp && wanIpLive && (online
                     ? <IpLink ip={wanIpLive} title="Buka IP WAN modem di tab baru" />
                     : <IpStatic ip={wanIpLive} />)}

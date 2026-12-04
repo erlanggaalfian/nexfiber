@@ -44,6 +44,7 @@ export const WAN_MODE_LABEL: Record<string, string> = {
   dhcp: "DHCP",
   static: "IP statis",
   pppoe: "PPPoE",
+  bridging: "Bridging",
 };
 /** Mode yang menampilkan IP WAN + baris PPPoE. `webpage` sengaja tidak punya IP. */
 export const wanLabel = (mode: string | null) =>

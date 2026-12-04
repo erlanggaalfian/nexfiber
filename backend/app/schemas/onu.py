@@ -15,7 +15,7 @@ SignalBucket = Literal[BUCKETS]  # type: ignore[valid-type]
 OnuStatus = Literal["online", "offline", "los", "dying_gasp", "power_off", "unknown"]
 # Asal nilai mode ONU/WAN yang dikirim ke UI: "cli" = benar-benar terbaca dari
 # running-config OLT, "default" = tidak ada di CLI sehingga dipakai default pemilik.
-ModeSource = Literal["cli", "default"]
+ModeSource = Literal["cli", "default", "tr069"]
 # Default pemilik saat mode tidak terbaca di CLI (DECISIONS.md): Routing + webpage.
 # Hanya untuk tampilan/nilai awal modal; tidak pernah disimpan ke kolom `onus`.
 DEFAULT_ONU_MODE = "routing"
