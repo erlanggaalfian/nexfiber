@@ -550,14 +550,24 @@ def build_mgmt_ip_host(slot: int, port: int, onu_id: int, *, mode: str,
     if not profile:
         raise CommandValidationError("profil tcont manajemen wajib diisi")
     prof = validate_profile_name(profile)
+    # Infrastruktur lama dibongkar dulu (pola set_onu_vlan): ONU yang sudah
+    # terprovisi SmartOLT menolak `service-port 2 ...` ulang dengan
+    # %Code 66661 "The service is already existed" (terbukti live
+    # 2026-12-04). Perintah `no ...` ditoleransi pengirim bila targetnya
+    # memang belum ada, jadi urutan ini aman untuk ONU baru maupun lama,
+    # dan VLAN yang berbeda dari infrastruktur lama ikut terkoreksi.
     commands = [
         f"interface {iface}",
         f"tcont 2 profile {prof}",
         "gemport 2 tcont 2",
         f"gemport 2 traffic-limit downstream {prof}",
+        "no service-port 2",
         f"service-port 2 vport 2 user-vlan {v} vlan {v}",
         "exit",
         f"pon-onu-mng {iface}",
+        "no ip-host 2",
+        "no vlan-filter-mode iphost 2",
+        "no flow 2",
         "flow 2 switch switch_0/1",
         "flow mode 2 tag-filter vlan-filter untag-filter discard",
         f"flow 2 pri 2 vlan {v}",
