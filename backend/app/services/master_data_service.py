@@ -732,6 +732,11 @@ async def get_or_create_onu_type(db: AsyncSession, name: str) -> OnuType | None:
     name = (name or "").strip()[:100]
     if not name:
         return None
+    if name.endswith("-"):
+        # Fragmen wrap nama tipe (mis. "FIBERHOME-") bukan master yang
+        # sah: katalog tidak dibuat dari potongan nama perangkat.
+        # Nama utuh dari siklus berikutnya membuat barisnya saat itu.
+        return None
 
     async def _find() -> OnuType | None:
         return await db.scalar(

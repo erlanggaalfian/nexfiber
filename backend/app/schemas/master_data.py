@@ -36,6 +36,20 @@ def clean_name(value):
     return cleaned
 
 
+def clean_onu_type_name(value):
+    """Nama tipe ONU: clean_name plus tolak fragmen berakhir tanda hubung.
+
+    Nama tipe masuk perintah CLI `onu N type <nama>`; nama berakhir "-"
+    (mis. "FIBERHOME-") adalah potongan wrap keluaran perangkat, bukan
+    nama tipe utuh yang bisa dipakai perintah itu. Menolaknya di API
+    menjaga katalog dari master potongan, sama seperti penjaga sinkron
+    otomatis."""
+    cleaned = clean_name(value)
+    if cleaned is not None and cleaned.endswith("-"):
+        raise ValueError("nama tipe tidak boleh berakhir tanda hubung (nama terpotong)")
+    return cleaned
+
+
 def clean_optional_text(value):
     """Teks opsional master (kode, ID eksternal): strip, kosong menjadi
     None supaya "" dan tidak-ada tidak jadi dua nilai berbeda."""
@@ -97,7 +111,7 @@ class OnuTypeCreate(RequestModel):
     allow_custom_profiles: bool = False
     is_active: bool = True
 
-    _v_name = field_validator("name")(clean_name)
+    _v_name = field_validator("name")(clean_onu_type_name)
 
 
 class OnuTypeUpdate(PatchModel):
@@ -114,7 +128,7 @@ class OnuTypeUpdate(PatchModel):
     allow_custom_profiles: bool | None = None
     is_active: bool | None = None
 
-    _v_name = field_validator("name")(clean_name)
+    _v_name = field_validator("name")(clean_onu_type_name)
 
 
 class OnuTypeOut(BaseModel):

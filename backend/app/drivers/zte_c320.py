@@ -2534,6 +2534,14 @@ def _parse_onu_baseinfo(output: str) -> dict[tuple[int, int, int], tuple[str, st
             onu_type += cm.group(1)
         if not _BASEINFO_TYPE_RE.match(onu_type) or len(onu_type) > MAX_ONU_TYPE_LEN:
             onu_type = None
+        elif onu_type.endswith("-"):
+            # Nama tipe berakhir tanda hubung adalah fragmen wrap yang
+            # lanjutannya tidak terbaca (mis. "FIBERHOME-" dari tipe
+            # FiberHome yang terpotong kolom Type): bukan nama tipe
+            # utuh. Perlakukan sebagai tidak terbaca supaya katalog
+            # tidak dibuat dari potongan dan string lama tidak ditimpa
+            # fragmen; serial tetap ter-resolve.
+            onu_type = None
         # Serial perangkat bisa berhuruf campuran; bentuk kanonis
         # (huruf besar) adalah satu-satunya bentuk yang disimpan dan
         # dicari, jadi kanonikkan sejak parser.

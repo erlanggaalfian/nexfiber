@@ -415,6 +415,13 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
                 descriptions_adopted += 1
             onu.device_description = dev_desc
         dev_type = _clip(sample.onu_type, 50)
+        # Tipe berakhir tanda hubung adalah fragmen terpotong (mis.
+        # "FIBERHOME-" dari agen SNMP): tidak diadopsi dan tidak dibuatkan
+        # katalog, supaya string utuh dari inventaris CLI tidak ditimpa
+        # potongan tiap menit. Siklus berikutnya dengan nama utuh
+        # mengadopsinya saat itu.
+        if dev_type and dev_type.endswith("-"):
+            dev_type = None
         if dev_type and dev_type != onu.onu_type:
             onu.onu_type = dev_type
             key = dev_type.lower()
@@ -728,10 +735,14 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
         if mgmt:
             with_management += 1
         type_id: int | None = None
-        if snap.onu_type:
-            key = snap.onu_type.lower()
+        # Fragmen tipe berakhir tanda hubung (wrap tak terbaca) diperlakukan
+        # tidak terbaca di seluruh jalur inventaris: string dan tautan
+        # katalog lama tidak ditimpa potongan, katalog tidak dibuat darinya.
+        snap_type = snap.onu_type if snap.onu_type and not snap.onu_type.endswith("-") else None
+        if snap_type:
+            key = snap_type.lower()
             if key not in type_cache:
-                type_row = await master_data_service.get_or_create_onu_type(db, snap.onu_type)
+                type_row = await master_data_service.get_or_create_onu_type(db, snap_type)
                 type_cache[key] = type_row.id if type_row else None
             type_id = type_cache[key]
         onu = existing.get(serial)
@@ -780,7 +791,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 with_wan_vlan += 1
             stmt = insert(Onu).values(
                 olt_id=olt.id, pon_port_id=pon_port_id, onu_index=snap.onu_id,
-                serial_number=serial, auth_type="sn", onu_type=_clip(snap.onu_type, 50),
+                serial_number=serial, auth_type="sn", onu_type=_clip(snap_type, 50),
                 onu_type_id=type_id,
                 name=_clip(snap.name, 100), customer_name=_clip(snap.name, 100),
                 description=_clip_marked(snap.description, 512)[0],
@@ -826,13 +837,13 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             # bila tidak ada job aktif pemiliknya (active_onu_ids).
             onu.config_state = "success"
             config_healed += 1
-        if snap.onu_type:
+        if snap_type:
             # Tipe perangkat = sumber kebenaran: string disegarkan (memperbaiki
             # nama terpotong dari parser lama) dan tautan katalog mengikuti
             # tipe yang dilaporkan, termasuk re-type lewat CLI.
             if type_id is not None and onu.onu_type_id != type_id:
                 types_linked += 1
-            onu.onu_type = _clip(snap.onu_type, 50)
+            onu.onu_type = _clip(snap_type, 50)
             onu.onu_type_id = type_id
         # Auto-sinkron perubahan luar (keputusan pemilik 2026-12-03): nilai
         # perangkat diadopsi bila berbeda dari potret terakhir terlihat.
