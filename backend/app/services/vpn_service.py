@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import hashlib
 import hmac
 import ipaddress
@@ -40,6 +41,8 @@ from app.models.setting import Setting
 from app.models.user import User
 from app.models.vpn import VpnTunnel
 from app.repositories.activity_log_repo import log_activity
+
+logger = logging.getLogger(__name__)
 
 SETTING_KEY = "vpn"
 # server_host = host publik OpenVPN yang dihubungi MikroTik; operator
@@ -193,13 +196,24 @@ def parse_status_log(text: str) -> dict[str, dict]:
     return clients
 
 
-async def _run(args: list[str], *, stdin: str | None = None) -> None:
+async def _run(args: list[str], *, stdin: str | None = None,
+               timeout: float = 30.0) -> None:
     proc = await asyncio.create_subprocess_exec(
         *args,
         stdin=asyncio.subprocess.PIPE if stdin is not None else None,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-    _out, err = await proc.communicate(
-        stdin.encode() if stdin is not None else None)
+    try:
+        _out, err = await asyncio.wait_for(
+            proc.communicate(stdin.encode() if stdin is not None else None),
+            timeout=timeout)
+    except TimeoutError:
+        # Helper menggantung (mis. sudo menunggu kata sandi) tidak
+        # boleh menghentikan sinkron VPN berkala tanpa batas.
+        proc.kill()
+        await proc.wait()
+        raise DriverError(
+            f"Perintah VPN melewati batas {int(timeout)} detik: "
+            f"{args[1] if len(args) > 1 else args[0]}") from None
     if proc.returncode != 0:
         raise DriverError(
             f"Perintah VPN gagal ({args[1] if len(args) > 1 else args[0]}): "
@@ -278,6 +292,8 @@ async def sync_status(db: AsyncSession, *, apply_routes: bool = True) -> dict:
                 t.client_ip = None
                 t.tunnel_ip = None
         except Exception:
+            logger.warning("sinkron VPN gagal untuk tunnel %s",
+                           t.username, exc_info=True)
             route_failures.append(t.username)
     await db.commit()
     if apply_routes:
@@ -287,6 +303,7 @@ async def sync_status(db: AsyncSession, *, apply_routes: bool = True) -> dict:
         try:
             await _sync_chap_secrets(db)
         except Exception:
+            logger.warning("chap-sync VPN gagal", exc_info=True)
             route_failures.append("chap-sync")
     return {"total": len(tunnels), "connected": connected,
             "disconnected": len(tunnels) - connected,
@@ -373,7 +390,7 @@ async def list_tunnels(db: AsyncSession) -> dict:
 async def _ensure_cert(username: str) -> bool:
     if (CERT_DIR / f"{username}.crt").exists():
         return False
-    await _run(["sudo", CERT_SCRIPT, username])
+    await _run(["sudo", CERT_SCRIPT, username], timeout=120.0)
     return True
 
 

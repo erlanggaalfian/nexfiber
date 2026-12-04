@@ -319,6 +319,15 @@ def _require_igd_path(path: str) -> None:
 
 def _cast(value, cast: str):
     if cast == "int":
+        # Sama ketatnya dengan jalur bool: bool dan float pecahan
+        # adalah nilai rusak, bukan 1 dan 6 diam-diam (job lama di
+        # antrean tidak melewati validator enqueue).
+        if isinstance(value, bool):
+            raise ValueError(f"Nilai int tidak valid: {value!r}")
+        if isinstance(value, float):
+            if not value.is_integer():
+                raise ValueError(f"Nilai int tidak valid: {value!r}")
+            return int(value)
         return int(value)
     if cast == "bool":
         # Nilai tak dikenal harus gagal jujur per field, bukan
@@ -489,13 +498,28 @@ async def _send_per_field(client: GenieAcsClient, device_id: str,
     return {"sent": sent, "queued": queued, "failed": failed}
 
 
+_WAN_PPP_BASE = re.compile(
+    r"^InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+"
+    r"\.WANPPPConnection\.\d+$")
+_WAN_IP_BASE = re.compile(
+    r"^InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+"
+    r"\.WANIPConnection\.\d+$")
+
+
 async def edit_ppp_params(client: GenieAcsClient, device_id: str,
                           fields: dict, base: str | None = None) -> dict:
     base = base or ("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1"
                     ".WANPPPConnection.1")
+    if not _WAN_PPP_BASE.match(base):
+        # Pertahanan kedua sesudah validator enqueue (pola voice):
+        # base bebas menulis suffix PPP ke subtree lain, mis.
+        # ManagementServer.Enable.
+        raise AcsError(f"base_path PPP tidak valid: {base}")
     result = await _send_per_field(client, device_id, base, PPP_FIELDS, fields)
     # VLAN juga ke parameter standar: device non-Huawei (FiberHome) tidak
-    # membaca X_HW_VLAN, hanya VLANID/VLANEnable native.
+    # membaca X_HW_VLAN, hanya VLANID/VLANEnable native. Dua parameter
+    # itu alternatif untuk device yang berbeda, bukan pasangan yang
+    # sama-sama wajib: vlan gagal hanya bila keduanya gagal.
     if fields.get("vlan") not in (None, ""):
         try:
             vlan = int(fields["vlan"])
@@ -503,11 +527,17 @@ async def edit_ppp_params(client: GenieAcsClient, device_id: str,
                 device_id, {f"{base}.VLANID": (vlan, "xsd:unsignedInt")})
             queued = await client.set_params(
                 device_id, {f"{base}.VLANEnable": (True, "xsd:boolean")}) or queued
-            if queued and "vlan" in result["sent"]:
-                result["sent"].remove("vlan")
-                result["queued"].append("vlan")
+            if "vlan" in result["failed"]:
+                result["failed"].remove("vlan")
+            if queued:
+                if "vlan" in result["sent"]:
+                    result["sent"].remove("vlan")
+                if "vlan" not in result["queued"]:
+                    result["queued"].append("vlan")
+            elif "vlan" not in result["sent"]:
+                result["sent"].append("vlan")
         except (AcsError, TypeError, ValueError):
-            if "vlan" not in result["failed"]:
+            if "vlan" not in result["sent"] and "vlan" not in result["failed"]:
                 result["failed"].append("vlan")
     return result
 
@@ -520,6 +550,8 @@ async def edit_wlan_params(client: GenieAcsClient, device_id: str,
 
 async def edit_ip_params(client: GenieAcsClient, device_id: str,
                          fields: dict, base: str) -> dict:
+    if not base or not _WAN_IP_BASE.match(base):
+        raise AcsError(f"base_path IP tidak valid: {base}")
     return await _send_per_field(client, device_id, base, IP_FIELDS, fields)
 
 
@@ -553,7 +585,8 @@ async def edit_section_params(client: GenieAcsClient, device_id: str,
 async def add_port_mapping(client: GenieAcsClient, device_id: str,
                            wan_base: str, fields: dict) -> dict:
     """Tambah PortMapping: addObject lalu isi field instance baru."""
-    _require_igd_path(wan_base)
+    if not (_WAN_PPP_BASE.match(wan_base or "") or _WAN_IP_BASE.match(wan_base or "")):
+        raise AcsError(f"base_path WAN tidak valid: {wan_base}")
     before = await client.get_device(device_id)
     if before is None:
         raise AcsError("Device tidak ditemukan di ACS")
@@ -562,6 +595,14 @@ async def add_port_mapping(client: GenieAcsClient, device_id: str,
                  if e["path"] == wan_base), None)
     if node is None:
         raise AcsError("Koneksi WAN tidak ditemukan di pohon device")
+    # Retry job sesudah addObject sukses tetapi pengisian field gagal
+    # meninggalkan instance kosong: pakai ulang instance itu, jangan
+    # membuat PortMapping kedua (idempotensi terhadap retry).
+    for idx, pm_node in _instances(node.get("PortMapping")):
+        if _val(pm_node, "ExternalPort") in (None, 0, "", "0"):
+            return await _send_per_field(
+                client, device_id, f"{wan_base}.PortMapping.{idx}",
+                PORT_MAPPING_FIELDS, fields)
     before_idx = {i for i, _n in _instances(node.get("PortMapping"))}
     queued = await client.add_object(device_id, f"{wan_base}.PortMapping")
     if queued:
@@ -597,6 +638,11 @@ async def edit_generic_params(client: GenieAcsClient, device_id: str,
         path = str(item.get("path") or "")
         try:
             _require_igd_path(path)
+            if path.startswith("InternetGatewayDevice.ManagementServer"):
+                # Pertahanan kedua sesudah validator enqueue: jalur
+                # generik tidak pernah menyentuh ManagementServer
+                # (kendali ACS atas ONU).
+                raise AcsError(f"Path generik dilarang: {path}")
         except AcsError:
             failed.append(path or "(path kosong)")
             continue
@@ -714,6 +760,7 @@ def device_summary(device: dict) -> dict:
             "index": entry["index"],
             "path": entry["path"],
             "name": val(node, "Name"),
+            "enable": val(node, "Enable"),
             "username": val(node, "Username"),
             # Kata sandi PPPoE terbaca di Huawei; pemilik mengizinkan
             # tampil di panel TR-069 (2026-12-04). Endpoint manajer.
@@ -738,6 +785,7 @@ def device_summary(device: dict) -> dict:
             "index": entry["index"],
             "path": entry["path"],
             "name": val(node, "Name"),
+            "enable": val(node, "Enable"),
             "connection_type": val(node, "ConnectionType"),
             "addressing_type": val(node, "AddressingType"),
             "external_ip": val(node, "ExternalIPAddress"),

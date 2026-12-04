@@ -320,7 +320,7 @@ async def test_update_vpn_gagal_mencabut_route_baru(monkeypatch):
     calls = []
     state = {"ccd_failed": False}
 
-    async def fake_run(args, *, stdin=None):
+    async def fake_run(args, *, stdin=None, **_kw):
         calls.append(tuple(args))
         if args[2] == "ccd-write" and not state["ccd_failed"]:
             state["ccd_failed"] = True
@@ -372,7 +372,7 @@ async def test_create_vpn_skrip_sertifikat_gagal_dibersihkan(
         monkeypatch, tmp_path):
     monkeypatch.setattr(vpn, "CERT_DIR", tmp_path)
 
-    async def fake_run(args, *, stdin=None):
+    async def fake_run(args, *, stdin=None, **_kw):
         if args[1] == vpn.CERT_SCRIPT:
             # Skrip menulis crt lalu gagal sebelum key selesai.
             (tmp_path / "mikrotik-9.crt").write_text("crt")
@@ -402,7 +402,7 @@ async def test_create_vpn_sertifikat_warisan_tidak_dibersihkan(
     (tmp_path / "mikrotik-9.crt").write_text("warisan")
     (tmp_path / "mikrotik-9.key").write_text("warisan")
 
-    async def fake_run(args, *, stdin=None):
+    async def fake_run(args, *, stdin=None, **_kw):
         if args[2] == "ccd-write":
             raise DriverError("ccd gagal")
 

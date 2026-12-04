@@ -445,18 +445,39 @@ async def _detail_from_row(db: AsyncSession, row, user: User) -> OnuDetail:
                 if value and getattr(row[0], field, None) != value:
                     setattr(row[0], field, value)
                     changed = True
+            if derived["wan_mode"] != "pppoe":
+                # Perangkat sumber kebenaran: mode bukan PPPoE berarti
+                # kredensial PPPoE lama tidak berlaku lagi; tanpa ini
+                # username/kata sandi basi bertahan sesudah ganti DHCP.
+                if row[0].pppoe_username is not None:
+                    row[0].pppoe_username = None
+                    changed = True
+                if row[0].pppoe_password_enc is not None:
+                    row[0].pppoe_password_enc = None
+                    changed = True
             derived_pass = derived.get("pppoe_password")
-            if derived_pass and (
-                    not row[0].pppoe_password_enc
-                    or decrypt_secret(row[0].pppoe_password_enc) != derived_pass):
-                row[0].pppoe_password_enc = encrypt_secret(str(derived_pass))
-                changed = True
+            if derived_pass:
+                stored_pass = None
+                if row[0].pppoe_password_enc:
+                    try:
+                        stored_pass = decrypt_secret(row[0].pppoe_password_enc)
+                    except Exception:
+                        # Ciphertext korup tidak boleh membuat Detail
+                        # ONU 500 tiap dibuka; nilai perangkat yang sah
+                        # menimpanya di bawah.
+                        stored_pass = None
+                if stored_pass != derived_pass:
+                    row[0].pppoe_password_enc = encrypt_secret(str(derived_pass))
+                    changed = True
             if changed:
                 await db.commit()
     _apply_mode_defaults(detail)
     # Password PPPoE = kredensial pelanggan: sama seperti running-config, manager saja.
     if row[0].pppoe_password_enc and user.role in MANAGERS:
-        detail.pppoe_password = decrypt_secret(row[0].pppoe_password_enc)
+        try:
+            detail.pppoe_password = decrypt_secret(row[0].pppoe_password_enc)
+        except Exception:
+            detail.pppoe_password = None
     return detail
 
 def _signal_bucket_start(sampled_at: datetime, bucket: timedelta) -> datetime:

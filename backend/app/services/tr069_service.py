@@ -963,10 +963,24 @@ async def derive_wan_modes(db: AsyncSession, onu: Onu) -> dict | None:
     if not device:
         return None
     summary = acs.device_summary(device)
-    ppp_list = summary.get("ppp") or []
-    ip_list = summary.get("ip") or []
-    ppp = next((p for p in ppp_list if p.get("connection_status") == "Connected"),
-               ppp_list[0] if ppp_list else None)
+    # Koneksi manajemen (TR069/MGMT) tidak pernah sumber mode WAN
+    # internet: memilihnya menulis IP/VLAN manajemen ke kolom WAN
+    # (melanggar aturan wt7). Koneksi nonaktif juga bukan mode aktif:
+    # utamakan enabled+Connected, lalu enabled; hanya manajemen atau
+    # hanya nonaktif berarti mode tidak terbaca (None jujur).
+    def pick(entries):
+        cands = [e for e in entries if not _is_mgmt_wan(e.get("name"))]
+        # Enable belum terbaca (None) bukan nonaktif: pohon ACS yang
+        # belum di-refresh tidak memuat nilainya. Hanya nilai False
+        # eksplisit yang mengeluarkan koneksi dari pilihan.
+        enabled = [e for e in cands
+                   if e.get("enable") not in (False, 0, "0", "false", "False")]
+        if not enabled:
+            return None
+        return next((e for e in enabled
+                     if e.get("connection_status") == "Connected"), enabled[0])
+
+    ppp = pick(summary.get("ppp") or [])
     if ppp:
         bridged = "bridg" in str(ppp.get("connection_type") or "").lower()
         return {
@@ -977,8 +991,7 @@ async def derive_wan_modes(db: AsyncSession, onu: Onu) -> dict | None:
             "wan_ip_address": _as_wan_ip(ppp.get("external_ip")),
             "wan_vlan": _as_vlan(ppp.get("vlan")),
         }
-    ip = next((p for p in ip_list if p.get("connection_status") == "Connected"),
-              ip_list[0] if ip_list else None)
+    ip = pick(summary.get("ip") or [])
     if ip:
         bridged = "bridg" in str(ip.get("connection_type") or "").lower()
         addressing = str(ip.get("addressing_type") or "").lower()
@@ -1052,15 +1065,48 @@ async def _wan_instance(client, device_id: str, kind: str):
               + ("WANPPPConnection" if kind == "ppp" else "WANIPConnection"))
     queued = await client.add_object(device_id, parent)
     if queued:
-        raise acs.AcsError(
-            "Pembuatan koneksi WAN terantre di ACS; tunggu inform "
-            "berikutnya lalu ulangi")
+        # Terantre bukan kegagalan: melempar AcsError membuat worker
+        # mengulang job dan mengantrekan addObject kedua/ketiga,
+        # sehingga inform berikutnya membuat koneksi yatim ganda.
+        raise _WanQueued()
     device = await client.get_device(device_id)
     entries = acs.find_wan_instances(device or {})[kind]
     fresh = [e for e in entries if not _is_mgmt_wan(acs._val(e["node"], "Name"))]
     if not fresh:
         raise acs.AcsError("Koneksi WAN baru tidak terbaca dari perangkat")
     return fresh[-1]["path"], True
+
+
+class _WanQueued(Exception):
+    """addObject koneksi WAN terantre di ACS (202): job selesai
+    sebagai terantre, bukan gagal yang diulang worker."""
+
+
+async def _disable_other_wan(client, device_id: str, keep_kind: str) -> dict:
+    """Nonaktifkan koneksi internet tipe lain sesudah ganti mode.
+
+    Tanpa ini koneksi lama tetap enabled dan derive membaca mode
+    lama kembali, sehingga ganti PPPoE ke DHCP (atau sebaliknya)
+    tampak batal sendiri pada pembukaan Detail ONU berikutnya.
+    Koneksi manajemen tidak pernah disentuh.
+    """
+    device = await client.get_device(device_id)
+    wan = acs.find_wan_instances(device or {})
+    other = "ip" if keep_kind == "ppp" else "ppp"
+    sent: list[str] = []
+    failed: list[str] = []
+    queued: list[str] = []
+    for entry in wan[other]:
+        if _is_mgmt_wan(acs._val(entry["node"], "Name")):
+            continue
+        if acs._val(entry["node"], "Enable") not in (True, 1, "1", "true", "True"):
+            continue
+        edit_fn = acs.edit_ip_params if other == "ip" else acs.edit_ppp_params
+        res = await edit_fn(client, device_id, {"enable": False}, entry["path"])
+        sent.extend(res.get("sent") or [])
+        failed.extend(res.get("failed") or [])
+        queued.extend(res.get("queued") or [])
+    return {"sent": sent, "failed": failed, "queued": queued}
 
 
 async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
@@ -1090,80 +1136,101 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
         await db.commit()
         return {"sent": ["mode halaman web ONU"], "failed": [], "queued": []}
 
-    if onu_mode == "bridging":
-        device = await client.get_device(device_id)
-        wan = acs.find_wan_instances(device or {})
-        if wan["ppp"]:
-            base = wan["ppp"][0]["path"]
-            edit = {"connection_type": "PPPoE_Bridged", "enable": True}
+    # Keadaan DB hanya ditulis bila semua field benar-benar terkirim:
+    # field terantre (202) belum diterima perangkat dan bisa ditolak
+    # fault sesudah inform; derive menyinkronkan DB sesudah task
+    # diterapkan. Pola sama dengan reboot terantre yang tidak menulis
+    # status ONU.
+    try:
+        if onu_mode == "bridging":
+            device = await client.get_device(device_id)
+            wan = acs.find_wan_instances(device or {})
+            ppp_inet = [e for e in wan["ppp"]
+                        if not _is_mgmt_wan(acs._val(e["node"], "Name"))]
+            if ppp_inet:
+                base = ppp_inet[0]["path"]
+                edit = {"connection_type": "PPPoE_Bridged", "enable": True}
+                if vlan is not None:
+                    edit["vlan"] = int(vlan)
+                collect(await acs.edit_ppp_params(client, device_id, edit, base))
+                collect(await _disable_other_wan(client, device_id, "ppp"))
+            else:
+                base, _ = await _wan_instance(client, device_id, "ip")
+                edit = {"connection_type": "IP_Bridged", "enable": True}
+                if vlan is not None:
+                    edit["vlan"] = int(vlan)
+                collect(await acs.edit_ip_params(client, device_id, edit, base))
+                collect(await _disable_other_wan(client, device_id, "ip"))
+            if not failed and not queued:
+                onu.onu_mode = "bridging"
+                onu.wan_mode = "bridging"
+                onu.pppoe_username = None
+                onu.pppoe_password_enc = None
+                if vlan is not None:
+                    onu.wan_vlan = int(vlan)
+                await db.commit()
+            return {"sent": sent, "failed": failed, "queued": queued}
+
+        if wan_mode == "pppoe":
+            base, _ = await _wan_instance(client, device_id, "ppp")
+            edit = {
+                "enable": True,
+                "connection_type": "IP_Routed",
+                "username": fields.get("pppoe_username"),
+                "password": fields.get("pppoe_password"),
+            }
+            if "nat" in fields:
+                edit["nat"] = bool(fields["nat"])
             if vlan is not None:
                 edit["vlan"] = int(vlan)
             collect(await acs.edit_ppp_params(client, device_id, edit, base))
-        else:
-            base, _ = await _wan_instance(client, device_id, "ip")
-            edit = {"connection_type": "IP_Bridged", "enable": True}
-            if vlan is not None:
-                edit["vlan"] = int(vlan)
-            collect(await acs.edit_ip_params(client, device_id, edit, base))
-        if not failed:
-            onu.onu_mode = "bridging"
-            onu.wan_mode = "bridging"
-            if vlan is not None:
-                onu.wan_vlan = int(vlan)
-            await db.commit()
-        return {"sent": sent, "failed": failed, "queued": queued}
+            collect(await _disable_other_wan(client, device_id, "ppp"))
+            if not failed and not queued:
+                onu.onu_mode = "routing"
+                onu.wan_mode = "pppoe"
+                onu.pppoe_username = fields.get("pppoe_username")
+                if fields.get("pppoe_password"):
+                    from app.core.security import encrypt_secret
+                    onu.pppoe_password_enc = encrypt_secret(
+                        str(fields["pppoe_password"]))
+                if vlan is not None:
+                    onu.wan_vlan = int(vlan)
+                await db.commit()
+            return {"sent": sent, "failed": failed, "queued": queued}
 
-    if wan_mode == "pppoe":
-        base, _ = await _wan_instance(client, device_id, "ppp")
+        # dhcp / static pada koneksi IP internet.
+        base, _ = await _wan_instance(client, device_id, "ip")
         edit = {
             "enable": True,
             "connection_type": "IP_Routed",
-            "username": fields.get("pppoe_username"),
-            "password": fields.get("pppoe_password"),
-            "nat": bool(fields.get("nat", True)),
+            "addressing_type": "Static" if wan_mode == "static" else "DHCP",
         }
+        if "nat" in fields:
+            edit["nat"] = bool(fields["nat"])
         if vlan is not None:
             edit["vlan"] = int(vlan)
-        collect(await acs.edit_ppp_params(client, device_id, edit, base))
-        if not failed:
+        if wan_mode == "static":
+            edit["external_ip"] = fields.get("wan_ip")
+            edit["subnet_mask"] = fields.get("subnet_mask")
+            edit["gateway"] = fields.get("gateway")
+            if fields.get("dns"):
+                edit["dns"] = fields["dns"]
+        collect(await acs.edit_ip_params(client, device_id, edit, base))
+        collect(await _disable_other_wan(client, device_id, "ip"))
+        if not failed and not queued:
             onu.onu_mode = "routing"
-            onu.wan_mode = "pppoe"
-            onu.pppoe_username = fields.get("pppoe_username")
-            if fields.get("pppoe_password"):
-                from app.core.security import encrypt_secret
-                onu.pppoe_password_enc = encrypt_secret(
-                    str(fields["pppoe_password"]))
+            onu.wan_mode = wan_mode
+            onu.pppoe_username = None
+            onu.pppoe_password_enc = None
+            if wan_mode == "static":
+                onu.wan_ip_address = fields.get("wan_ip")
             if vlan is not None:
                 onu.wan_vlan = int(vlan)
             await db.commit()
         return {"sent": sent, "failed": failed, "queued": queued}
-
-    # dhcp / static pada koneksi IP internet.
-    base, _ = await _wan_instance(client, device_id, "ip")
-    edit = {
-        "enable": True,
-        "connection_type": "IP_Routed",
-        "addressing_type": "Static" if wan_mode == "static" else "DHCP",
-        "nat": bool(fields.get("nat", True)),
-    }
-    if vlan is not None:
-        edit["vlan"] = int(vlan)
-    if wan_mode == "static":
-        edit["external_ip"] = fields.get("wan_ip")
-        edit["subnet_mask"] = fields.get("subnet_mask")
-        edit["gateway"] = fields.get("gateway")
-        if fields.get("dns"):
-            edit["dns"] = fields["dns"]
-    collect(await acs.edit_ip_params(client, device_id, edit, base))
-    if not failed:
-        onu.onu_mode = "routing"
-        onu.wan_mode = wan_mode
-        if wan_mode == "static":
-            onu.wan_ip_address = fields.get("wan_ip")
-        if vlan is not None:
-            onu.wan_vlan = int(vlan)
-        await db.commit()
-    return {"sent": sent, "failed": failed, "queued": queued}
+    except _WanQueued:
+        return {"sent": sent, "failed": failed,
+                "queued": queued + ["pembuatan koneksi WAN"]}
 
 
 async def run_acs_action(db: AsyncSession, job: Job) -> dict:
@@ -1186,6 +1253,14 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
             return {"message": message, "queued": False}
     else:
         client, device_id = await _resolve_device(db, onu)
+    if kind in ("tr069_reboot", "tr069_factory_reset", "tr069_refresh",
+                "tr069_set_params") and onu.config_method != "tr069":
+        # Pemeriksaan ulang di worker: profil bisa dilepas sesudah
+        # job terantre; menerapkan aksi ACS ke ONU yang sudah kembali
+        # OMCI mengubah perangkat di luar kendali aplikasi.
+        # delete-device dikecualikan sebagai pembersihan.
+        raise ValidationAppError(
+            "ONU tidak lagi memakai TR-069 dari aplikasi; aksi ACS dibatalkan")
     queued = False
     try:
         if kind == "tr069_reboot":

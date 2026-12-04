@@ -398,5 +398,8 @@ async def sync_vpn_status() -> None:
                     log.warning(
                         "status log OpenVPN tidak terbaca: status tunnel "
                         "VPN dipertahankan dari keadaan terakhir")
+                if result.get("route_failures"):
+                    log.warning("sinkron VPN: kegagalan route/chap pada %s",
+                                ", ".join(result["route_failures"]))
         except Exception:
             log.warning("sinkron status VPN gagal", exc_info=True)
