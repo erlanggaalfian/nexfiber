@@ -252,9 +252,12 @@ export function Panel({ title, action, children, className = "" }: { title?: Rea
  *  aksi di kanan — satu baris header ringkas ala aplikasi, bukan tombol
  *  melayang sendirian di atas baris meta terpisah. */
 export function PageTitle({ title, icon, meta, actionsClassName = "", children }: { title: string; icon?: ReactNode; meta?: ReactNode; actionsClassName?: string; children?: ReactNode }) {
+  // Mobile bertumpuk: meta selebar penuh, aksi di bawahnya. Sebaris
+  // membuat meta panjang (host:port VPN) terjepit di samping tombol
+  // sampai tertimpa atau patah per huruf.
   return (
-    <div className="mb-5 flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-3 max-lg:min-h-0">
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+    <div className="mb-5 flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-3 max-lg:min-h-0 max-lg:flex-col max-lg:items-stretch">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5 max-lg:flex-none">
         {icon && <span className="max-lg:hidden"><IconTile icon={icon} size="sm" /></span>}
         <div className="min-w-0">
           <h1 className="text-xl font-bold text-balance max-lg:sr-only">{title}</h1>
@@ -263,7 +266,7 @@ export function PageTitle({ title, icon, meta, actionsClassName = "", children }
           {meta && <p className="text-sm leading-snug break-words text-muted">{meta}</p>}
         </div>
       </div>
-      {children && <div className={`flex shrink-0 flex-wrap items-center justify-end gap-2 ${actionsClassName}`}>{children}</div>}
+      {children && <div className={`flex shrink-0 flex-wrap items-center justify-end gap-2 max-lg:justify-start ${actionsClassName}`}>{children}</div>}
     </div>
   );
 }
