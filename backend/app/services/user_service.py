@@ -297,9 +297,10 @@ async def update_user(db: AsyncSession, user_id: int, body: UserUpdate, actor: U
                if getattr(user, field) != old}
     if not changed and not values.get("password"):
         # PATCH tanpa perubahan efektif: lepas kunci baris dan jawab
-        # keadaan sekarang tanpa log "user.update" palsu.
+        # keadaan sekarang tanpa log "user.update" palsu. Id dari
+        # parameter, bukan user.id: rollback mengedaluarsakan objek.
         await db.rollback()
-        return await get_user(db, user.id, actor)
+        return await get_user(db, user_id, actor)
     await _save(db)
     await log_activity(db, action="user.update", entity_type="user", entity_id=str(user.id),
                        success=True, user_id=actor.id,
