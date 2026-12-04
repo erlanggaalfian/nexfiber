@@ -435,3 +435,95 @@ def test_vendor_serial_kebalikan_alt_serial():
     assert vendor_serial("4857544323097EB1") == "HWTC23097EB1"
     assert vendor_serial("FHTTC19C1549") == ""
     assert vendor_serial("") == ""
+
+
+def test_device_summary_kartu_lengkap():
+    """Ringkasan device memuat kartu General, LAN Ports, Hosts,
+    Security, Voice, dan PortMapping dari pohon ACS."""
+    from app.services.genieacs_service import device_summary
+
+    def v(x):
+        return {"_value": x}
+
+    device = {
+        "_id": "dev-1", "_lastInform": "2026-12-04T15:00:00Z",
+        "InternetGatewayDevice": {
+            "DeviceInfo": {
+                "Manufacturer": v("Huawei"), "ModelName": v("HG8145V5"),
+                "SerialNumber": v("4857544300000001"),
+                "SoftwareVersion": v("V5"), "HardwareVersion": v("26AD.A"),
+                "ProvisioningCode": v("sOLT"), "UpTime": v(3600),
+                "X_HW_SerialNumber": v("HWTC00000001"),
+                "ProcessStatus": {"CPUUsage": v(2)},
+                "MemoryStatus": {"Total": v(262144), "Free": v(112640)},
+                "DeviceLog": v("log baris"),
+            },
+            "WANDevice": {"1": {"WANConnectionDevice": {"1": {
+                "WANPPPConnection": {"1": {
+                    "Name": v("Internet"), "Username": v("user@x"),
+                    "ConnectionStatus": v("Connected"),
+                    "ExternalIPAddress": v("172.29.1.2"),
+                    "PortMapping": {"1": {
+                        "PortMappingEnabled": v(True),
+                        "ExternalPort": v(8080), "InternalPort": v(80),
+                        "InternalClient": v("192.168.100.5"),
+                        "PortMappingProtocol": v("TCP"),
+                    }},
+                }},
+            }}}},
+            "LANDevice": {"1": {
+                "LANHostConfigManagement": {
+                    "DHCPServerEnable": v(True), "MinAddress": v("192.168.100.2"),
+                    "MaxAddress": v("192.168.100.254"), "DHCPLeaseTime": v(86400),
+                    "IPInterface": {"1": {
+                        "IPInterfaceIPAddress": v("192.168.100.1"),
+                        "IPInterfaceSubnetMask": v("255.255.255.0"),
+                    }},
+                },
+                "LANEthernetInterfaceConfig": {"1": {
+                    "Name": v("eth0:1"), "Enable": v(True), "Status": v("Up"),
+                    "X_HW_L3Enable": v(True), "X_HW_FlowCtrlEnable": v(False),
+                    "Stats": {"BytesSent": v(100), "BytesReceived": v(200)},
+                }},
+                "WLANConfiguration": {"1": {
+                    "SSID": v("Rumah"), "Enable": v(True), "Channel": v(6),
+                    "X_HW_RFBand": v("2.4GHz"), "TotalAssociations": v(1),
+                    "AssociatedDevice": {"1": {
+                        "AssociatedDeviceMACAddress": v("AA:BB:CC:DD:EE:FF"),
+                        "AssociatedDeviceIPAddress": v("192.168.100.9"),
+                    }},
+                }},
+                "Hosts": {"Host": {"1": {
+                    "MACAddress": v("AA:BB:CC:DD:EE:FF"),
+                    "IPAddress": v("192.168.100.9"), "InterfaceType": v("SSID1"),
+                }}},
+            }},
+            "UserInterface": {
+                "X_HW_CLISSHControl": {"Enable": v(True)},
+                "X_HW_CLITelnetAccess": {"Access": v(False), "TelnetPort": v(23)},
+                "X_HW_CLIUserInfo": {"1": {"Username": v("root")}},
+                "X_HW_WebUserInfo": {"1": {"Enable": v(True), "UserName": v("Admin")}},
+            },
+            "Services": {"VoiceService": {"1": {"VoiceProfile": {"1": {
+                "SIP": {"ProxyServer": v("sip.x")},
+                "Line": {"1": {"Status": v("Up"), "DirectoryNumber": v("123"),
+                               "SIP": {"AuthUserName": v("123@x")}}},
+            }}}}},
+        },
+    }
+    s = device_summary(device)
+    assert s["general"]["cpu_usage"] == 2
+    assert s["general"]["ram_total_kb"] == 262144
+    assert s["general"]["gpon_serial"] == "HWTC00000001"
+    assert s["general"]["device_log"] == "log baris"
+    assert s["ppp"][0]["port_mappings"][0]["external_port"] == 8080
+    assert s["lan"]["lease_time"] == 86400
+    assert s["lan_ports"][0]["l3_enable"] is True
+    assert s["lan_ports"][0]["counters"]["bytes_sent"] == 100
+    assert s["hosts"][0]["ip"] == "192.168.100.9"
+    assert s["security"]["ssh_enable"] is True
+    assert s["security"]["cli_username"] == "root"
+    assert s["security"]["web_users"][0]["username"] == "Admin"
+    assert s["voice"][0]["sip_username"] == "123@x"
+    assert s["wlan"][0]["associated"][0]["mac"] == "AA:BB:CC:DD:EE:FF"
+    assert s["wlan"][0]["rf_band"] == "2.4GHz"

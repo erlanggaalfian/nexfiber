@@ -23,6 +23,9 @@ const here = dirname(fileURLToPath(import.meta.url));
  *  `pageFile` = halaman induk saja (untuk cek komposisi). */
 const DETAIL_DIR = join(here, "..", "src", "components", "onu", "detail");
 const detailFiles = ["shared.tsx", "OnuHeaderCard.tsx", "OnuServiceCard.tsx", "OnuDiagnosticsPanel.tsx", "OnuOpticalCard.tsx", "OnuHardwareCard.tsx"];
+// Panel TR-069 dibaca terpisah: guard baris-terbuang Detail ONU
+// (Kanal/MAC/dll) tidak berlaku untuk isi kartu TR-069.
+const tr069Src = readFileSync(join(DETAIL_DIR, "OnuTr069Card.tsx"), "utf8");
 const page = detailFiles.map((f) => readFileSync(join(DETAIL_DIR, f), "utf8")).join("\n") +
   readFileSync(join(here, "..", "src", "pages", "OnuDetail.tsx"), "utf8");
 const pageFile = readFileSync(join(here, "..", "src", "pages", "OnuDetail.tsx"), "utf8");
@@ -236,8 +239,17 @@ check("tombol TR-069 aktif khusus manajer membuka panel TR-069 di kartu Status",
   // tertutup sesudah job dibuat (keputusan pemilik 2026-12-04).
   assert.ok(page.includes("berjalan di latar belakang"),
     "popup profil TR-069 tidak memberi tahu job latar belakang");
-  assert.ok(!page.includes("Job profil TR-069 #"),
+  assert.ok(!page.includes("title={`Job profil TR-069 #"),
     "popup profil TR-069 masih menahan pengguna di JobTrace modal");
+  // Panel TR-069 kartu akordeon buka tutup pola SmartOLT
+  // (keputusan pemilik 2026-12-04): kepala diklik, isi tampil.
+  assert.ok(tr069Src.includes("AccordionCard") && tr069Src.includes("aria-expanded")
+    && tr069Src.includes("gridTemplateRows"),
+    "kartu akordeon TR-069 hilang");
+  for (const t of ['title="Umum"', 'title="Port Forward"', 'title="LAN Ports"',
+                   'title="Security"', 'title="Device Log"', 'title="Hosts"']) {
+    assert.ok(tr069Src.includes(t), `kartu TR-069 ${t} hilang`);
+  }
   // Firmware tetap mati: backend belum mendukungnya.
   const f = page.search(/Firmware\s*<\/Button>/);
   assert.notEqual(f, -1, "tombol Firmware hilang");

@@ -408,6 +408,15 @@ _WAN_BASE_RE = {
         r"\.WANIPConnection\.\d+$"),
 }
 _SECTION_FIELDS = {"ppp": acs.PPP_FIELDS, "wlan": acs.WLAN_FIELDS,
+                   "security": acs.SECURITY_FIELDS,
+                   "lan_dhcp": acs.LAN_DHCP_FIELDS,
+                   "lan_port": acs.LAN_PORT_FIELDS,
+                   "voice": acs.VOICE_FIELDS,
+                   "general": acs.GENERAL_FIELDS,
+                   "port_forward": {**acs.PORT_MAPPING_FIELDS,
+                                    "action": ("", "xsd:string", "string"),
+                                    "path": ("", "xsd:string", "string"),
+                                    "wan_path": ("", "xsd:string", "string")},
                    "ip": acs.IP_FIELDS}
 
 
@@ -479,6 +488,17 @@ def _validate_set_params(payload: dict) -> None:
     fields = payload.get("fields") or {}
     if not isinstance(fields, dict):
         raise ValidationAppError("fields harus objek")
+    if section == "port_forward":
+        action = str(fields.get("action") or "add")
+        if action == "delete":
+            path = str(fields.get("path") or "")
+            if ".PortMapping." not in path or not path.startswith(
+                    "InternetGatewayDevice.WANDevice."):
+                raise ValidationAppError("path PortMapping tidak valid")
+        elif not base or not any(
+                _WAN_BASE_RE[s].match(str(base)) for s in ("ppp", "ip")):
+            raise ValidationAppError(
+                "base_path harus instance WAN PPP atau IP perangkat")
     field_map = _SECTION_FIELDS[section]
     unknown = sorted(set(fields) - set(field_map))
     if unknown:
@@ -580,11 +600,16 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
                 "ONU belum memakai TR-069 dari aplikasi; pasang profil TR-069 dulu")
         if kind == "set-params":
             section = str(body.get("section") or "")
-            if section not in ("ppp", "wlan", "ip", "generic"):
-                raise ValidationAppError("section harus ppp, wlan, ip, atau generic")
+            if section not in ("ppp", "wlan", "ip", "generic", "security",
+                               "lan_dhcp", "lan_port", "voice", "general",
+                               "port_forward"):
+                raise ValidationAppError(
+                    "section harus ppp, wlan, ip, generic, security, "
+                    "lan_dhcp, lan_port, voice, general, atau port_forward")
             payload = {"section": section, "fields": body.get("fields") or {},
                        "items": body.get("items") or [],
                        "wlan_index": body.get("wlan_index") or 1,
+                       "index": body.get("index") or 1,
                        "base_path": body.get("base_path")}
             _validate_set_params(payload)
             job = await enqueue(db, "tr069_set_params", olt_id=onu.olt_id,
@@ -595,8 +620,23 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
                     "factory-reset": "tr069_factory_reset",
                     "refresh": "tr069_refresh",
                     "delete-device": "tr069_delete_device"}[kind]
+        payload = {}
+        if kind == "refresh":
+            # Refresh per kartu: path subtree IGD yang dimuat ulang
+            # dari perangkat (kosong = refresh interfaces WAN).
+            paths = body.get("paths") or ([body["path"]] if body.get("path") else [])
+            if not isinstance(paths, list) or len(paths) > 8:
+                raise ValidationAppError("paths refresh harus daftar maks 8 path")
+            clean_paths = []
+            for p in paths:
+                p = str(p or "")
+                if not p.startswith("InternetGatewayDevice") or ".." in p \
+                        or any(c in p for c in " \t\n;"):
+                    raise ValidationAppError(f"path refresh tidak valid: {p}")
+                clean_paths.append(p)
+            payload = {"paths": clean_paths}
         job = await enqueue(db, job_type, olt_id=onu.olt_id, onu_id=onu.id,
-                            payload={}, created_by=user.id,
+                            payload=payload, created_by=user.id,
                             max_attempts=1 if kind in ("reboot", "factory-reset") else 3)
     else:
         raise ValidationAppError(f"Aksi TR-069 tidak dikenal: {kind}")
@@ -725,6 +765,22 @@ async def _record_acs(db: AsyncSession, job: Job, onu: Onu, action: str,
         olt_id=onu.olt_id, onu_id=onu.id, raw_output=message[:2000])
 
 
+def _section_refresh_path(section: str, payload: dict) -> str | None:
+    """Subtree yang dimuat ulang sesudah set-params satu kartu."""
+    paths = {
+        "ppp": payload.get("base_path"),
+        "ip": payload.get("base_path"),
+        "port_forward": payload.get("base_path"),
+        "wlan": f"InternetGatewayDevice.LANDevice.1.WLANConfiguration.{int(payload.get('wlan_index') or 1)}",
+        "security": "InternetGatewayDevice.UserInterface",
+        "lan_dhcp": "InternetGatewayDevice.LANDevice.1.LANHostConfigManagement",
+        "lan_port": "InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig",
+        "voice": "InternetGatewayDevice.Services.VoiceService.1",
+        "general": "InternetGatewayDevice.DeviceInfo",
+    }
+    return paths.get(section)
+
+
 async def run_acs_action(db: AsyncSession, job: Job) -> dict:
     onu = await db.get(Onu, job.onu_id) if job.onu_id else None
     if onu is None or onu.deleted_at is not None:
@@ -768,10 +824,20 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
                 onu.status = "offline"
                 onu.rx_power_dbm = None
         elif kind == "tr069_refresh":
-            queued = await client.refresh_interfaces(device_id)
-            message = ("Refresh interfaces terantre di ACS; menunggu "
-                       "inform berikutnya dari ONU." if queued
-                       else "Refresh interfaces terkirim via TR-069.")
+            paths = (job.payload or {}).get("paths") or []
+            if paths:
+                queued = False
+                for path in paths:
+                    queued = await client.refresh(device_id, path) or queued
+                label = ", ".join(p.rsplit(".", 1)[-1] for p in paths)
+                message = (f"Refresh {label} terantre di ACS; menunggu "
+                           "inform berikutnya dari ONU." if queued
+                           else f"Refresh {label} terkirim via TR-069.")
+            else:
+                queued = await client.refresh_interfaces(device_id)
+                message = ("Refresh interfaces terantre di ACS; menunggu "
+                           "inform berikutnya dari ONU." if queued
+                           else "Refresh interfaces terkirim via TR-069.")
         elif kind == "tr069_delete_device":
             await client.delete_device(device_id)
             onu.genieacs_device_id = None
@@ -794,8 +860,32 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
             elif section == "generic":
                 res = await acs.edit_generic_params(
                     client, device_id, payload.get("items") or [])
+            elif section in ("security", "lan_dhcp", "lan_port", "voice", "general"):
+                res = await acs.edit_section_params(
+                    client, device_id, section, fields,
+                    index=int(payload.get("index") or payload.get("wlan_index") or 1),
+                    base=payload.get("base_path"))
+            elif section == "port_forward":
+                action = str(fields.get("action") or "add")
+                if action == "delete":
+                    res = await acs.delete_port_mapping(
+                        client, device_id, str(fields.get("path") or ""))
+                else:
+                    wan_base = payload.get("base_path") or str(fields.get("wan_path") or "")
+                    if not wan_base:
+                        raise ValidationAppError("base_path WAN wajib diisi untuk port forward")
+                    res = await acs.add_port_mapping(
+                        client, device_id, wan_base, fields)
             else:
                 raise ValidationAppError(f"section tidak dikenal: {section}")
+            # Sesudah perubahan diterima ACS, muat ulang subtree kartu
+            # ini supaya panel menampilkan nilai perangkat terbaru.
+            refresh_path = _section_refresh_path(section, payload)
+            if refresh_path and (res["sent"] or res.get("queued")):
+                try:
+                    await client.refresh(device_id, refresh_path)
+                except acs.AcsError:
+                    pass
             sent, failed = res["sent"], res["failed"]
             queued_fields = res.get("queued") or []
             queued = bool(queued_fields)

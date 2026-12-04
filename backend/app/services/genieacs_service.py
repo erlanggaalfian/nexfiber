@@ -358,6 +358,67 @@ WLAN_FIELDS = {
     "mac_filter": ("MACAddressControlEnabled", "xsd:boolean", "bool"),
     "wmm": ("WMMEnable", "xsd:boolean", "bool"),
     "vlan": ("X_HW_VLAN", "xsd:string", "string"),
+    "radio_enabled": ("RadioEnabled", "xsd:boolean", "bool"),
+    "beacon_type": ("BeaconType", "xsd:string", "string"),
+    "standard": ("Standard", "xsd:string", "string"),
+}
+
+# Kartu Security (UserInterface X_HW_* Huawei; device lain yang tidak
+# punya path ini menjawab gagal per field, jujur per field).
+SECURITY_FIELDS = {
+    "ssh_enable": ("X_HW_CLISSHControl.Enable", "xsd:boolean", "bool"),
+    "telnet_access": ("X_HW_CLITelnetAccess.Access", "xsd:boolean", "bool"),
+    "telnet_port": ("X_HW_CLITelnetAccess.TelnetPort", "xsd:unsignedInt", "int"),
+    "telnet_wan_security": ("X_HW_CLITelnetAccess.X_HW_WanSecurityEnable", "xsd:boolean", "bool"),
+    "cli_username": ("X_HW_CLIUserInfo.1.Username", "xsd:string", "string"),
+    "cli_password": ("X_HW_CLIUserInfo.1.Userpassword", "xsd:string", "string"),
+    "web_user_enable": ("X_HW_WebUserInfo.1.Enable", "xsd:boolean", "bool"),
+    "web_user_name": ("X_HW_WebUserInfo.1.UserName", "xsd:string", "string"),
+    "web_user_password": ("X_HW_WebUserInfo.1.Password", "xsd:string", "string"),
+    "web_admin_enable": ("X_HW_WebUserInfo.2.Enable", "xsd:boolean", "bool"),
+    "web_admin_name": ("X_HW_WebUserInfo.2.UserName", "xsd:string", "string"),
+    "web_admin_password": ("X_HW_WebUserInfo.2.Password", "xsd:string", "string"),
+}
+
+LAN_DHCP_FIELDS = {
+    "dhcp_enable": ("DHCPServerEnable", "xsd:boolean", "bool"),
+    "dhcp_start": ("MinAddress", "xsd:string", "string"),
+    "dhcp_end": ("MaxAddress", "xsd:string", "string"),
+    "lease_time": ("DHCPLeaseTime", "xsd:int", "int"),
+    "dns_servers": ("DNSServers", "xsd:string", "string"),
+    "domain_name": ("DomainName", "xsd:string", "string"),
+    "lan_ip": ("IPInterface.1.IPInterfaceIPAddress", "xsd:string", "string"),
+    "lan_subnet": ("IPInterface.1.IPInterfaceSubnetMask", "xsd:string", "string"),
+}
+
+LAN_PORT_FIELDS = {
+    "enable": ("Enable", "xsd:boolean", "bool"),
+    "max_bit_rate": ("MaxBitRate", "xsd:string", "string"),
+    "duplex_mode": ("DuplexMode", "xsd:string", "string"),
+    "l3_enable": ("X_HW_L3Enable", "xsd:boolean", "bool"),
+    "flow_control": ("X_HW_FlowCtrlEnable", "xsd:boolean", "bool"),
+}
+
+VOICE_FIELDS = {
+    "enable": ("Enable", "xsd:boolean", "bool"),
+    "directory_number": ("DirectoryNumber", "xsd:string", "string"),
+    "sip_username": ("SIP.AuthUserName", "xsd:string", "string"),
+    "sip_password": ("SIP.AuthPassword", "xsd:string", "string"),
+}
+
+GENERAL_FIELDS = {
+    "provisioning_code": ("ProvisioningCode", "xsd:string", "string"),
+    "led_switch": ("X_HW_LedSwitch", "xsd:boolean", "bool"),
+}
+
+PORT_MAPPING_FIELDS = {
+    "enabled": ("PortMappingEnabled", "xsd:boolean", "bool"),
+    "description": ("PortMappingDescription", "xsd:string", "string"),
+    "external_port": ("ExternalPort", "xsd:unsignedInt", "int"),
+    "internal_port": ("InternalPort", "xsd:unsignedInt", "int"),
+    "internal_client": ("InternalClient", "xsd:string", "string"),
+    "protocol": ("PortMappingProtocol", "xsd:string", "string"),
+    "remote_host": ("RemoteHost", "xsd:string", "string"),
 }
 
 IP_FIELDS = {
@@ -435,6 +496,64 @@ async def edit_ip_params(client: GenieAcsClient, device_id: str,
     return await _send_per_field(client, device_id, base, IP_FIELDS, fields)
 
 
+async def edit_section_params(client: GenieAcsClient, device_id: str,
+                              section: str, fields: dict,
+                              index: int = 1, base: str | None = None) -> dict:
+    """Ubah field satu kartu panel TR-069 (security/lan_dhcp/dll)."""
+    maps = {
+        "security": ("InternetGatewayDevice.UserInterface", SECURITY_FIELDS),
+        "lan_dhcp": ("InternetGatewayDevice.LANDevice.1.LANHostConfigManagement",
+                     LAN_DHCP_FIELDS),
+        "lan_port": (f"InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.{index}",
+                     LAN_PORT_FIELDS),
+        "voice": (base or ("InternetGatewayDevice.Services.VoiceService.1"
+                           f".VoiceProfile.1.Line.{index}"), VOICE_FIELDS),
+        "general": ("InternetGatewayDevice.DeviceInfo", GENERAL_FIELDS),
+    }
+    if section not in maps:
+        raise AcsError(f"Section tidak dikenal: {section}")
+    section_base, field_map = maps[section]
+    return await _send_per_field(client, device_id, section_base, field_map, fields)
+
+
+async def add_port_mapping(client: GenieAcsClient, device_id: str,
+                           wan_base: str, fields: dict) -> dict:
+    """Tambah PortMapping: addObject lalu isi field instance baru."""
+    _require_igd_path(wan_base)
+    before = await client.get_device(device_id)
+    if before is None:
+        raise AcsError("Device tidak ditemukan di ACS")
+    wan = find_wan_instances(before)
+    node = next((e["node"] for e in wan["ppp"] + wan["ip"]
+                 if e["path"] == wan_base), None)
+    if node is None:
+        raise AcsError("Koneksi WAN tidak ditemukan di pohon device")
+    before_idx = {i for i, _n in _instances(node.get("PortMapping"))}
+    queued = await client.add_object(device_id, f"{wan_base}.PortMapping")
+    if queued:
+        return {"sent": [], "queued": ["port_mapping"], "failed": []}
+    after = await client.get_device(device_id)
+    wan_after = find_wan_instances(after or {})
+    node_after = next((e["node"] for e in wan_after["ppp"] + wan_after["ip"]
+                       if e["path"] == wan_base), None)
+    new_idx = [i for i, _n in _instances((node_after or {}).get("PortMapping"))
+               if i not in before_idx]
+    if not new_idx:
+        raise AcsError("Instance PortMapping baru tidak terbaca sesudah addObject")
+    base = f"{wan_base}.PortMapping.{new_idx[0]}"
+    return await _send_per_field(client, device_id, base, PORT_MAPPING_FIELDS, fields)
+
+
+async def delete_port_mapping(client: GenieAcsClient, device_id: str,
+                              path: str) -> dict:
+    _require_igd_path(path)
+    if ".PortMapping." not in path:
+        raise AcsError("Path bukan instance PortMapping")
+    queued = await client.delete_object(device_id, path)
+    return {"sent": [] if queued else ["port_mapping"],
+            "queued": ["port_mapping"] if queued else [], "failed": []}
+
+
 async def edit_generic_params(client: GenieAcsClient, device_id: str,
                               items: list[dict]) -> dict:
     """Satu task untuk semua field generik (path divalidasi whitelist)."""
@@ -491,14 +610,52 @@ def find_wan_instances(device: dict) -> dict:
     return {"ppp": ppp_list, "ip": ip_list}
 
 
+def _val(node, key):
+    item = (node or {}).get(key)
+    return item.get("_value") if isinstance(item, dict) else None
+
+
+def _sub(node, *keys):
+    for key in keys:
+        if not isinstance(node, dict):
+            return None
+        node = node.get(key)
+    return node
+
+
+def _port_mappings(node, base_path: str) -> list[dict]:
+    out = []
+    for idx, pm in _instances(node.get("PortMapping")):
+        out.append({
+            "index": int(idx) if idx.isdigit() else idx,
+            "path": f"{base_path}.PortMapping.{idx}",
+            "enabled": _val(pm, "PortMappingEnabled"),
+            "description": _val(pm, "PortMappingDescription"),
+            "external_port": _val(pm, "ExternalPort"),
+            "external_port_end": _val(pm, "ExternalPortEndRange"),
+            "internal_port": _val(pm, "InternalPort"),
+            "internal_client": _val(pm, "InternalClient"),
+            "protocol": _val(pm, "PortMappingProtocol"),
+            "remote_host": _val(pm, "RemoteHost"),
+            "lease_duration": _val(pm, "PortMappingLeaseDuration"),
+        })
+    return out
+
+
 def device_summary(device: dict) -> dict:
-    """Ringkasan device ACS untuk API (tanpa password WiFi/PPPoE)."""
+    """Ringkasan device ACS untuk API (tanpa password WiFi/PPPoE).
+
+    Bentuk mengikuti kartu-kartu halaman device SmartOLT: General,
+    PPP/IP Interface, Port Forward, LAN DHCP, LAN Ports + Counters,
+    Wireless LAN + Counters, Hosts, Security, Voice, Device Log.
+    Nilai yang belum pernah di-refresh di ACS tampil None (jujur),
+    frontend menawarkan refresh per kartu.
+    """
     igd = device.get("InternetGatewayDevice") or {}
     info = igd.get("DeviceInfo") or {}
 
     def val(node, key):
-        item = (node or {}).get(key)
-        return item.get("_value") if isinstance(item, dict) else None
+        return _val(node, key)
 
     wan = find_wan_instances(device)
     ppp_out = []
@@ -509,9 +666,13 @@ def device_summary(device: dict) -> dict:
             "name": val(node, "Name"),
             "username": val(node, "Username"),
             "connection_status": val(node, "ConnectionStatus"),
+            "connection_type": val(node, "ConnectionType"),
             "external_ip": val(node, "ExternalIPAddress"),
+            "mac": val(node, "MACAddress"),
             "vlan": val(node, "X_HW_VLAN") or val(node, "VLANID"),
             "nat": val(node, "NATEnabled"),
+            "uptime": val(node, "Uptime"),
+            "port_mappings": _port_mappings(node, entry["path"]),
         })
     ip_out = []
     for entry in wan["ip"]:
@@ -522,30 +683,157 @@ def device_summary(device: dict) -> dict:
             "connection_type": val(node, "ConnectionType"),
             "addressing_type": val(node, "AddressingType"),
             "external_ip": val(node, "ExternalIPAddress"),
+            "subnet_mask": val(node, "SubnetMask"),
+            "gateway": val(node, "DefaultGateway"),
+            "dns": val(node, "DNSServers"),
+            "mac": val(node, "MACAddress"),
             "connection_status": val(node, "ConnectionStatus"),
             "vlan": val(node, "X_HW_VLAN") or val(node, "VLANID"),
+            "nat": val(node, "NATEnabled"),
+            "port_mappings": _port_mappings(node, entry["path"]),
         })
-    wlan_out = []
+
     lan = igd.get("LANDevice", {}).get("1", {}) if isinstance(igd.get("LANDevice"), dict) else {}
+    wlan_out = []
     for idx, node in _instances(lan.get("WLANConfiguration")):
+        associated = []
+        for _ai, an in _instances(node.get("AssociatedDevice")):
+            associated.append({
+                "mac": val(an, "AssociatedDeviceMACAddress"),
+                "ip": val(an, "AssociatedDeviceIPAddress"),
+                "signal": val(an, "X_HW_RSSI") or val(an, "SignalStrength"),
+                "authenticated": val(an, "AssociatedDeviceAuthenticationState"),
+            })
         wlan_out.append({
             "index": int(idx) if idx.isdigit() else idx,
             "ssid": val(node, "SSID"),
+            "bssid": val(node, "BSSID"),
+            "status": val(node, "Status"),
             "enable": val(node, "Enable"),
+            "radio_enabled": val(node, "RadioEnabled"),
             "channel": val(node, "Channel"),
             "auto_channel": val(node, "AutoChannelEnable"),
             "standard": val(node, "Standard") or val(node, "X_HW_Standard"),
+            "rf_band": val(node, "X_HW_RFBand"),
+            "channel_width": val(node, "X_HW_CurrentOperatingChannelBandwidth"),
             "ssid_broadcast": val(node, "SSIDAdvertisementEnabled"),
+            "beacon_type": val(node, "BeaconType"),
+            "wpa_encryption": val(node, "IEEE11iEncryptionModes") or val(node, "WPAEncryptionModes"),
+            "regulatory_domain": val(node, "RegulatoryDomain"),
             "tx_power": val(node, "TransmitPower"),
+            "tx_power_supported": val(node, "TransmitPowerSupported"),
             "max_devices": val(node, "X_HW_AssociateNum"),
             "wmm": val(node, "WMMEnable"),
+            "total_associations": val(node, "TotalAssociations"),
+            "associated": associated,
+            "counters": {
+                "bytes_sent": val(node, "TotalBytesSent"),
+                "bytes_received": val(node, "TotalBytesReceived"),
+                "packets_sent": val(node, "TotalPacketsSent"),
+                "packets_received": val(node, "TotalPacketsReceived"),
+                "psk_failures": val(node, "TotalPSKFailures"),
+                "integrity_failures": val(node, "TotalIntegrityFailures"),
+            },
         })
+
     host_cfg = lan.get("LANHostConfigManagement") or {}
     ip_iface = {}
     for _idx, node in _instances(host_cfg.get("IPInterface")):
         ip_iface = {"ip": val(node, "IPInterfaceIPAddress"),
                     "subnet": val(node, "IPInterfaceSubnetMask")}
         break
+
+    lan_ports = []
+    for idx, node in _instances(lan.get("LANEthernetInterfaceConfig")):
+        stats = node.get("Stats") or {}
+        lan_ports.append({
+            "index": int(idx) if idx.isdigit() else idx,
+            "name": val(node, "Name"),
+            "enable": val(node, "Enable"),
+            "status": val(node, "Status"),
+            "mac": val(node, "MACAddress"),
+            "speed": val(node, "X_HW_Speed") or val(node, "MaxBitRate"),
+            "max_bit_rate": val(node, "MaxBitRate"),
+            "duplex": val(node, "X_HW_DuplexMode") or val(node, "DuplexMode"),
+            "duplex_mode": val(node, "DuplexMode"),
+            "l3_enable": val(node, "X_HW_L3Enable"),
+            "flow_control": val(node, "X_HW_FlowCtrlEnable"),
+            "counters": {
+                "bytes_sent": val(stats, "BytesSent"),
+                "bytes_received": val(stats, "BytesReceived"),
+                "packets_sent": val(stats, "PacketsSent"),
+                "packets_received": val(stats, "PacketsReceived"),
+                "errors_sent": val(stats, "ErrorsSent"),
+                "errors_received": val(stats, "ErrorsReceived"),
+                "discard_sent": val(stats, "DiscardPacketsSent"),
+                "discard_received": val(stats, "DiscardPacketsReceived"),
+            },
+        })
+
+    hosts = []
+    for _idx, node in _instances(_sub(lan, "Hosts", "Host")):
+        hosts.append({
+            "mac": val(node, "MACAddress"),
+            "ip": val(node, "IPAddress"),
+            "hostname": val(node, "HostName"),
+            "interface_type": val(node, "InterfaceType"),
+            "active": val(node, "Active"),
+            "address_source": val(node, "AddressSource"),
+        })
+
+    ui = igd.get("UserInterface") or {}
+    web_users = []
+    for idx, node in _instances(ui.get("X_HW_WebUserInfo")):
+        web_users.append({
+            "index": int(idx) if idx.isdigit() else idx,
+            "enable": val(node, "Enable"),
+            "username": val(node, "UserName"),
+        })
+    security = {
+        "ssh_enable": val(_sub(ui, "X_HW_CLISSHControl"), "Enable"),
+        "telnet_access": val(_sub(ui, "X_HW_CLITelnetAccess"), "Access"),
+        "telnet_port": val(_sub(ui, "X_HW_CLITelnetAccess"), "TelnetPort"),
+        "telnet_wan_security": val(_sub(ui, "X_HW_CLITelnetAccess"), "X_HW_WanSecurityEnable"),
+        "cli_username": val(_sub(ui, "X_HW_CLIUserInfo", "1"), "Username"),
+        "web_users": web_users,
+        # Filter MAC WiFi dibaca dari WLAN pertama yang terbaca.
+        "mac_filter": next(
+            (val(n, "MACAddressControlEnabled")
+             for _i, n in _instances(lan.get("WLANConfiguration"))), None),
+    }
+
+    voice = []
+    voice_svc = _sub(igd, "Services", "VoiceService", "1") or {}
+    for pidx, profile in _instances(voice_svc.get("VoiceProfile")):
+        for lidx, line in _instances(profile.get("Line")):
+            voice.append({
+                "profile_index": int(pidx) if pidx.isdigit() else pidx,
+                "line_index": int(lidx) if lidx.isdigit() else lidx,
+                "path": (f"InternetGatewayDevice.Services.VoiceService.1"
+                         f".VoiceProfile.{pidx}.Line.{lidx}"),
+                "status": val(line, "Status"),
+                "enable": val(line, "Enable"),
+                "directory_number": val(line, "DirectoryNumber"),
+                "sip_username": val(_sub(line, "SIP"), "AuthUserName"),
+                "sip_server": val(_sub(profile, "SIP"), "ProxyServer"),
+                "sip_port": val(_sub(profile, "SIP"), "ProxyServerPort"),
+                "registrar": val(_sub(profile, "SIP"), "RegistrarServer"),
+            })
+
+    survey = []
+    diag = _sub(lan, "WiFi", "NeighboringWiFiDiagnostic") or {}
+    for _idx, node in _instances(diag.get("Result")):
+        survey.append({
+            "ssid": val(node, "SSID"),
+            "bssid": val(node, "BSSID"),
+            "channel": val(node, "Channel"),
+            "signal": val(node, "SignalStrength"),
+            "security": val(node, "SecurityModeEnabled"),
+            "standard": val(node, "OperatingStandards"),
+        })
+
+    mem_total = val(_sub(info, "MemoryStatus"), "Total")
+    mem_free = val(_sub(info, "MemoryStatus"), "Free")
     mgmt = igd.get("ManagementServer") or {}
     return {
         "device_id": device.get("_id"),
@@ -560,6 +848,25 @@ def device_summary(device: dict) -> dict:
         "connection_request_url": val(mgmt, "ConnectionRequestURL"),
         "periodic_inform_interval": val(mgmt, "PeriodicInformInterval"),
         "optical_power": tree_get(device, "VirtualParameters.OpticalPower"),
+        "general": {
+            "manufacturer": val(info, "Manufacturer"),
+            "manufacturer_oui": val(info, "ManufacturerOUI"),
+            "model": val(info, "ModelName"),
+            "software_version": val(info, "SoftwareVersion"),
+            "hardware_version": val(info, "HardwareVersion"),
+            "provisioning_code": val(info, "ProvisioningCode"),
+            "serial_number": val(info, "SerialNumber"),
+            "gpon_serial": val(info, "X_HW_SerialNumber"),
+            "cpu_usage": val(_sub(info, "ProcessStatus"), "CPUUsage") or val(info, "X_HW_CpuUsed"),
+            "ram_total_kb": mem_total,
+            "ram_free_kb": mem_free,
+            "uptime": val(info, "UpTime"),
+            "data_model": "TR-098 (InternetGatewayDevice)",
+            "device_type": val(info, "DeviceType"),
+            "access_type": val(info, "AccessType"),
+            "led_switch": val(info, "X_HW_LedSwitch"),
+            "device_log": val(info, "DeviceLog"),
+        },
         "ppp": ppp_out,
         "ip": ip_out,
         "wlan": wlan_out,
@@ -569,5 +876,15 @@ def device_summary(device: dict) -> dict:
             "dhcp_enable": val(host_cfg, "DHCPServerEnable"),
             "dhcp_start": val(host_cfg, "MinAddress"),
             "dhcp_end": val(host_cfg, "MaxAddress"),
+            "lease_time": val(host_cfg, "DHCPLeaseTime"),
+            "dns_servers": val(host_cfg, "DNSServers"),
+            "ip_routers": val(host_cfg, "IPRouters"),
+            "domain_name": val(host_cfg, "DomainName"),
+            "dhcp_relay": val(host_cfg, "DHCPRelay"),
         },
+        "lan_ports": lan_ports,
+        "hosts": hosts,
+        "security": security,
+        "voice": voice,
+        "site_survey": survey,
     }

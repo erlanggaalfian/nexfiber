@@ -468,16 +468,72 @@ export type Tr069DeviceSummary = {
   periodic_inform_interval: number | null; optical_power: unknown;
   ppp: { path: string; name: string | null; username: string | null;
          connection_status: string | null; external_ip: string | null;
-         vlan: unknown; nat: boolean | null }[];
+         vlan: unknown; nat: boolean | null;
+         connection_type?: string | null; mac?: string | null;
+         uptime?: unknown; port_mappings?: Tr069PortMapping[] }[];
   ip: { path: string; name: string | null; connection_type: string | null;
         addressing_type: string | null; external_ip: string | null;
-        connection_status: string | null; vlan: unknown }[];
+        connection_status: string | null; vlan: unknown;
+        subnet_mask?: string | null; gateway?: string | null;
+        dns?: string | null; mac?: string | null; nat?: boolean | null;
+        port_mappings?: Tr069PortMapping[] }[];
   wlan: { index: number; ssid: string | null; enable: boolean | null;
           channel: unknown; auto_channel: boolean | null;
           standard: string | null; ssid_broadcast: boolean | null;
-          tx_power: unknown; max_devices: unknown; wmm: boolean | null }[];
+          tx_power: unknown; max_devices: unknown; wmm: boolean | null;
+          bssid?: string | null; status?: string | null;
+          radio_enabled?: boolean | null; rf_band?: string | null;
+          channel_width?: string | null; beacon_type?: string | null;
+          wpa_encryption?: string | null; regulatory_domain?: string | null;
+          tx_power_supported?: string | null;
+          total_associations?: unknown;
+          associated?: { mac: string | null; ip: string | null;
+                         signal: unknown; authenticated: unknown }[];
+          counters?: Record<string, unknown> }[];
   lan: { ip: string | null; subnet: string | null; dhcp_enable: boolean | null;
-         dhcp_start: string | null; dhcp_end: string | null };
+         dhcp_start: string | null; dhcp_end: string | null;
+         lease_time?: unknown; dns_servers?: string | null;
+         ip_routers?: string | null; domain_name?: string | null;
+         dhcp_relay?: boolean | null };
+  general?: {
+    manufacturer: string | null; manufacturer_oui: string | null;
+    model: string | null; software_version: string | null;
+    hardware_version: string | null; provisioning_code: string | null;
+    serial_number: string | null; gpon_serial: string | null;
+    cpu_usage: unknown; ram_total_kb: unknown; ram_free_kb: unknown;
+    uptime: unknown; data_model: string | null;
+    device_type: string | null; access_type: string | null;
+    led_switch: boolean | null; device_log: string | null;
+  };
+  lan_ports?: { index: number; name: string | null; enable: boolean | null;
+    status: string | null; mac: string | null; speed: unknown;
+    max_bit_rate: unknown; duplex: unknown; duplex_mode: unknown;
+    l3_enable: boolean | null; flow_control: boolean | null;
+    counters: Record<string, unknown> }[];
+  hosts?: { mac: string | null; ip: string | null; hostname: string | null;
+    interface_type: string | null; active: unknown;
+    address_source: string | null }[];
+  security?: {
+    ssh_enable: boolean | null; telnet_access: boolean | null;
+    telnet_port: unknown; telnet_wan_security: boolean | null;
+    cli_username: string | null; mac_filter: boolean | null;
+    web_users: { index: number; enable: boolean | null; username: string | null }[];
+  };
+  voice?: { profile_index: number; line_index: number; path: string;
+    status: string | null; enable: boolean | null;
+    directory_number: string | null; sip_username: string | null;
+    sip_server: string | null; sip_port: unknown; registrar: string | null }[];
+  site_survey?: { ssid: string | null; bssid: string | null;
+    channel: unknown; signal: unknown; security: string | null;
+    standard: string | null }[];
+};
+
+export type Tr069PortMapping = {
+  index: number; path: string; enabled: boolean | null;
+  description: string | null; external_port: unknown;
+  external_port_end: unknown; internal_port: unknown;
+  internal_client: string | null; protocol: string | null;
+  remote_host: string | null; lease_duration: unknown;
 };
 
 export type OnuTr069 = {
