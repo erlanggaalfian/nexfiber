@@ -408,9 +408,9 @@ function EBool({ value, onChange, disabled, onLabel = "Aktif", offLabel = "Nonak
   );
 }
 
-function ERadios({ name, value, onChange, disabled, onLabel = "Aktif", offLabel = "Nonaktif", labelId }: {
+function ERadios({ name, value, onChange, disabled, onLabel = "Aktif", offLabel = "Nonaktif", id, labelId }: {
   name: string; value: string; onChange: (v: string) => void; disabled: boolean;
-  onLabel?: string; offLabel?: string; labelId?: string;
+  onLabel?: string; offLabel?: string; id?: string; labelId?: string;
 }) {
   const opt = (v: string, label: string) => (
     <label key={v} className={`inline-flex items-center gap-1.5 text-sm ${disabled ? "text-faint" : "text-ink"}`}>
@@ -419,7 +419,7 @@ function ERadios({ name, value, onChange, disabled, onLabel = "Aktif", offLabel 
       {label}
     </label>
   );
-  return <div role="radiogroup" aria-labelledby={labelId} className="flex flex-wrap items-center gap-x-5 gap-y-1 py-1.5">{opt("true", onLabel)}{opt("false", offLabel)}</div>;
+  return <div id={id} role="radiogroup" aria-labelledby={labelId} className="flex flex-wrap items-center gap-x-5 gap-y-1 py-1.5">{opt("true", onLabel)}{opt("false", offLabel)}</div>;
 }
 
 function EPassword({ label, value, onChange, disabled, id }: {

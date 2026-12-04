@@ -66,15 +66,20 @@ def tree_get(device: dict, path: str):
 
 
 def _instances(node) -> list[tuple[str, dict]]:
-    """Instance numerik sebuah objek TR-069 (kunci '_' adalah metadata)."""
+    """Instance numerik sebuah objek TR-069 (kunci '_' adalah metadata).
+
+    Hanya kunci digit yang instance sungguhan: kunci lain (metadata
+    tanpa garis bawah, sisa pohon aneh dari ACS) bukan instance dan
+    tidak boleh menjadi indeks yang mengalir ke path/index ringkasan.
+    """
     if not isinstance(node, dict):
         return []
     out = []
     for key, value in node.items():
-        if key.startswith("_") or not isinstance(value, dict):
+        if not key.isdigit() or not isinstance(value, dict):
             continue
         out.append((key, value))
-    return sorted(out, key=lambda kv: (len(kv[0]), kv[0]))
+    return sorted(out, key=lambda kv: int(kv[0]))
 
 
 class GenieAcsClient:
