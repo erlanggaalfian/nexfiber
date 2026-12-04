@@ -652,6 +652,32 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # Cakupan dulu: ONU di luar scope menjawab 404 sebelum 501/403
     # membocorkan keberadaan kind untuk id di luar cakupan (R10-3).
     onu, pon = await _onu_and_pon(db, onu_id, user)
+    # Mode ONU/Setup WAN: OMCI tetap 501 (sintaks CLI belum terbukti),
+    # tetapi ONU TR-069 aplikasi mengubah WAN-nya lewat ACS sebagai
+    # job set-params section wan_mode (keputusan pemilik 2026-12-04).
+    if kind == "onu-mode" and onu.config_method == "tr069":
+        if user.role not in MANAGERS:
+            raise ForbiddenError("Aksi onu-mode butuh role manager")
+        ensure_confirmed(kind, body)
+        from app.services import tr069_service
+        fields = {
+            "onu_mode": body.get("onu_mode"),
+            "wan_mode": body.get("wan_mode"),
+            "wan_vlan": body.get("wan_vlan"),
+            "pppoe_username": body.get("pppoe_username"),
+            "pppoe_password": body.get("pppoe_password"),
+            "wan_ip": body.get("wan_ip"),
+            "subnet_mask": body.get("subnet_mask"),
+            "gateway": body.get("gateway"),
+            "dns": body.get("dns"),
+            "nat": body.get("nat", True),
+        }
+        job_id = await tr069_service.enqueue_action(
+            db, onu.id, "set-params",
+            {"section": "wan_mode", "fields": fields}, user)
+        return {"ok": True, "executed": False, "job_id": job_id,
+                "detail": f"job tr069_set_params #{job_id} dibuat",
+                "commands": []}
     if kind in za.UNSUPPORTED_KINDS:
         raise NotSupportedError(za.UNSUPPORTED_KINDS[kind])
     if kind not in za.SUPPORTED_KINDS:

@@ -439,6 +439,12 @@ async def _detail_from_row(db: AsyncSession, row, user: User) -> OnuDetail:
                 if value and getattr(row[0], field, None) != value:
                     setattr(row[0], field, value)
                     changed = True
+            derived_pass = derived.get("pppoe_password")
+            if derived_pass and (
+                    not row[0].pppoe_password_enc
+                    or decrypt_secret(row[0].pppoe_password_enc) != derived_pass):
+                row[0].pppoe_password_enc = encrypt_secret(str(derived_pass))
+                changed = True
             if changed:
                 await db.commit()
     _apply_mode_defaults(detail)

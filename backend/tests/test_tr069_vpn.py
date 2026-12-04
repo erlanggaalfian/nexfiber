@@ -555,5 +555,23 @@ async def test_derive_wan_modes_dari_acs(monkeypatch):
     monkeypatch.setattr(tr069_service, "_resolve_device", fake_resolve)
     out = await tr069_service.derive_wan_modes(None, object())
     assert out == {"onu_mode": "routing", "wan_mode": "pppoe",
-                   "pppoe_username": "user@x",
+                   "pppoe_username": "user@x", "pppoe_password": None,
                    "wan_ip_address": "172.29.1.9", "wan_vlan": 15}
+
+
+def test_validate_wan_mode_fields():
+    from app.services.tr069_service import _validate_wan_mode_fields
+    from app.services.tr069_service import ValidationAppError
+    import pytest
+    _validate_wan_mode_fields({"onu_mode": "bridging"})
+    _validate_wan_mode_fields({"onu_mode": "routing", "wan_mode": "pppoe",
+                               "pppoe_username": "u", "pppoe_password": "p"})
+    _validate_wan_mode_fields({"onu_mode": "routing", "wan_mode": "static",
+                               "wan_ip": "10.0.0.2", "subnet_mask": "255.255.255.0",
+                               "gateway": "10.0.0.1"})
+    with pytest.raises(ValidationAppError):
+        _validate_wan_mode_fields({"onu_mode": "routing", "wan_mode": "pppoe"})
+    with pytest.raises(ValidationAppError):
+        _validate_wan_mode_fields({"onu_mode": "routing", "wan_mode": "static",
+                                   "wan_ip": "999.0.0.2", "subnet_mask": "255.255.255.0",
+                                   "gateway": "10.0.0.1"})
