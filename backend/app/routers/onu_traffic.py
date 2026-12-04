@@ -10,23 +10,43 @@ Response `no-store`: angka live tidak boleh nyangkut di cache browser/proxy.
 
 from fastapi import APIRouter, Depends, Response
 from sqlalchemy.ext.asyncio import AsyncSession
-from typing import Literal
 
 from app.core.db import get_db
 from app.core.deps import get_current_user
 from app.models.user import User
 from app.schemas.base import SerialPath
-from app.schemas.onu_traffic import OnuLiveSample, OnuTrafficPoint, OnuTrafficSample
-from app.services import onu_traffic_service
+from app.schemas.onu_traffic import (
+    OnuLiveSample,
+    OnuTrafficHistoryBatchItem,
+    OnuTrafficHistoryBatchRequest,
+    OnuTrafficPoint,
+    OnuTrafficSample,
+    TrafficHistoryRange,
+)
 from app.services import onu_traffic_history_service as history_service
+from app.services import onu_traffic_service
 
 router = APIRouter(prefix="/api/onus", tags=["onus"])
+
+
+@router.post("/traffic/history/batch",
+             response_model=list[OnuTrafficHistoryBatchItem])
+async def onu_traffic_history_batch(
+    body: OnuTrafficHistoryBatchRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> list:
+    """Histori trafik banyak ONU dalam satu request (Graph Data memuat
+    12 grafik per halaman). Titik per serial identik dengan endpoint
+    satuan; serial yang tidak ter-resolusi dalam scope pemanggil
+    menjawab titik kosong, bukan 404 per item."""
+    return await history_service.history_batch(db, body.serials, body.range, user)
 
 
 @router.get("/{serial}/traffic/history", response_model=list[OnuTrafficPoint])
 async def onu_traffic_history(
     serial: SerialPath,
-    range: Literal["24h", "48h", "7d", "30d"] = "24h",
+    range: TrafficHistoryRange = "24h",
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> list:

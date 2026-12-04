@@ -23,9 +23,23 @@ modulus = 2**counter_bits. Kalau delta negatif -> wrap/reset, jangan gambar angk
 """
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
+
+from app.schemas.base import RequestModel
+
+# Rentang histori trafik: satu definisi dipakai endpoint satuan, batch,
+# dan service (kunci RANGES/HISTORY_BUCKETS di
+# onu_traffic_history_service harus sama persis dengan nilai ini).
+TrafficHistoryRange = Literal["24h", "48h", "7d", "30d"]
+
+# Serial pada badan batch: batas yang sama dengan SerialPath pada path
+# endpoint satuan (kolom String(50); lebih panjang tidak mungkin cocok
+# dan dijawab 422 di pintu masuk). min_length=1 menggantikan jaminan
+# segmen path yang tidak pernah kosong: string kosong di badan bukan
+# serial dan ditolak 422, bukan diteruskan jadi titik kosong.
+BatchSerial = Annotated[str, Field(min_length=1, max_length=50)]
 
 
 class OnuTrafficSample(BaseModel):
@@ -51,6 +65,35 @@ class OnuTrafficPoint(BaseModel):
     sampled_at: datetime
     in_bps: int | None = Field(description="bit/detik MASUK ke ONU = download pelanggan")
     out_bps: int | None = Field(description="bit/detik KELUAR dari ONU = upload pelanggan")
+
+
+class OnuTrafficHistoryBatchRequest(RequestModel):
+    """Badan `POST /api/onus/traffic/history/batch`: histori banyak ONU
+    dalam satu request (halaman Graph Data memuat 12 grafik per halaman;
+    tanpa batch halaman itu menembak 12 request histori satuan).
+
+    Batas 12 mengikuti ukuran halaman Graph Data, bukan batas teknis
+    query: resolusi dan histori batch berjumlah statement konstan
+    berapa pun serialnya, jadi batas ini menjaga respons tetap
+    sebanding satu halaman grafik."""
+
+    serials: list[BatchSerial] = Field(min_length=1, max_length=12)
+    range: TrafficHistoryRange = "24h"
+
+
+class OnuTrafficHistoryBatchItem(BaseModel):
+    """Histori satu serial pada respons batch.
+
+    `serial_number` adalah serial sebagaimana diminta (kemunculan
+    pertama bila berduplikat), supaya pemanggil bisa memetakan hasil
+    tanpa menebak bentuk kanonisnya. `points` kosong berarti serial
+    tidak ter-resolusi dalam scope pemanggil (tidak ditemukan, di luar
+    scope OLT, atau ambigu antar-OLT) atau ONU itu memang belum punya
+    sampel pada rentang ini: batch tidak membedakan ketiganya dan tidak
+    pernah 404 per item, supaya keberadaan ONU Admin lain tidak bocor."""
+
+    serial_number: str
+    points: list[OnuTrafficPoint]
 
 
 class OnuLiveSample(BaseModel):

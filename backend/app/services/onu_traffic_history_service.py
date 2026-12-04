@@ -20,7 +20,6 @@ import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Literal
 
 logger = logging.getLogger(__name__)
 
@@ -29,12 +28,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import scope_olt_ids
 from app.core.security import decrypt_secret
+from app.core.serial import normalize_serial
 from app.drivers.transport.snmp import SnmpTransport
 from app.drivers.zte_c320 import _oid_suffix_ints, decode_optical_ifindex
 from app.models.olt import Olt, PonPort
 from app.models.onu import Onu, OnuTrafficHistory
 from app.models.user import User
 from app.repositories import onu_repo
+from app.schemas.onu_traffic import (
+    OnuTrafficHistoryBatchItem,
+    OnuTrafficPoint,
+    TrafficHistoryRange,
+)
 from app.services.onu_traffic_service import (
     MAX_PLAUSIBLE_BPS,
     OID_OLT_RX_OCTETS,
@@ -227,49 +232,102 @@ async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
             "samples_with_rate": with_rate, "samples_partial_table": len(partial)}
 
 
-async def history(db: AsyncSession, serial: str, range_: Literal["24h", "48h", "7d", "30d"],
+async def _points_by_onu(db: AsyncSession, onu_ids: list[int],
+                         range_: TrafficHistoryRange) -> dict[int, list[OnuTrafficPoint]]:
+    """Titik grafik untuk banyak ONU dalam SATU query histori.
+
+    Satu-satunya tempat rumus titik histori ditulis: endpoint satuan
+    dan batch sama-sama lewat sini, jadi titik per serial pada batch
+    identik dengan endpoint satuan untuk data yang sama (jendela
+    `since` dan keranjang date_bin yang sama, bukan salinan rumus).
+
+    Rentang panjang diagregasi per keranjang waktu (rata-rata laju
+    sampel yang lajunya diketahui; keranjang tanpa sampel tidak
+    dibuat, keranjang yang semua sampelnya tanpa laju tetap null)
+    supaya jumlah titik sebanding resolusi grafik, bukan jumlah
+    sampel mentah. ONU tanpa baris pada rentang ini absen dari peta
+    (pemanggil membacanya sebagai daftar kosong)."""
+    if not onu_ids:
+        return {}
+    since = datetime.now(UTC) - RANGES[range_]
+    bucket = HISTORY_BUCKETS[range_]
+    points: dict[int, list[OnuTrafficPoint]] = {}
+    if bucket is None:
+        # Hanya kolom yang ditampilkan titik grafik (+ onu_id untuk
+        # pengelompokan): entitas penuh ikut menarik counter octet
+        # mentah per sampel tanpa dibaca.
+        stmt = (
+            select(OnuTrafficHistory.onu_id, OnuTrafficHistory.sampled_at,
+                   OnuTrafficHistory.in_bps, OnuTrafficHistory.out_bps)
+            .where(OnuTrafficHistory.onu_id.in_(onu_ids),
+                   OnuTrafficHistory.sampled_at >= since)
+            .order_by(OnuTrafficHistory.onu_id, OnuTrafficHistory.sampled_at)
+        )
+        for onu_id, at, in_bps, out_bps in await db.execute(stmt):
+            points.setdefault(onu_id, []).append(
+                OnuTrafficPoint(sampled_at=at, in_bps=in_bps, out_bps=out_bps))
+        return points
+    bin_ = func.date_bin(bucket, OnuTrafficHistory.sampled_at, EPOCH)
+    stmt = (
+        select(OnuTrafficHistory.onu_id, bin_.label("bucket"),
+               func.avg(OnuTrafficHistory.in_bps),
+               func.avg(OnuTrafficHistory.out_bps))
+        .where(OnuTrafficHistory.onu_id.in_(onu_ids),
+               OnuTrafficHistory.sampled_at >= since)
+        .group_by(OnuTrafficHistory.onu_id, bin_)
+        .order_by(OnuTrafficHistory.onu_id, bin_)
+    )
+    for onu_id, at, in_avg, out_avg in await db.execute(stmt):
+        points.setdefault(onu_id, []).append(OnuTrafficPoint(
+            sampled_at=at,
+            in_bps=None if in_avg is None else int(round(float(in_avg))),
+            out_bps=None if out_avg is None else int(round(float(out_avg)))))
+    return points
+
+
+async def history(db: AsyncSession, serial: str, range_: TrafficHistoryRange,
                   user: User) -> list:
     """Titik grafik untuk satu ONU. Scope OLT ditegakkan lewat repo yang sama dengan
-    endpoint ONU lain: ONU milik Admin lain -> 404.
-
-    Rentang panjang diagregasi per keranjang waktu (rata-rata laju sampel
-    yang lajunya diketahui; keranjang tanpa sampel tidak dibuat, keranjang
-    yang semua sampelnya tanpa laju tetap null) supaya jumlah titik
-    sebanding resolusi grafik, bukan jumlah sampel mentah."""
+    endpoint ONU lain: ONU milik Admin lain -> 404."""
     from app.core.exceptions import NotFoundError
-    from app.schemas.onu_traffic import OnuTrafficPoint
 
     # Hanya id yang dibutuhkan: resolusi ramping satu kolom, bukan
     # baris detail sembilan join (semantik serial sama).
     onu_id = await onu_repo.get_onu_id_by_serial(db, serial, scope_olt_ids(user))
     if onu_id is None:
         raise NotFoundError(f"ONU {serial} not found")
-    since = datetime.now(UTC) - RANGES[range_]
-    bucket = HISTORY_BUCKETS[range_]
-    if bucket is None:
-        # Hanya tiga kolom yang ditampilkan titik grafik: entitas penuh
-        # ikut menarik counter octet mentah per sampel tanpa dibaca.
-        stmt = (
-            select(OnuTrafficHistory.sampled_at, OnuTrafficHistory.in_bps,
-                   OnuTrafficHistory.out_bps)
-            .where(OnuTrafficHistory.onu_id == onu_id,
-                   OnuTrafficHistory.sampled_at >= since)
-            .order_by(OnuTrafficHistory.sampled_at)
-        )
-        return [OnuTrafficPoint(sampled_at=at, in_bps=in_bps, out_bps=out_bps)
-                for at, in_bps, out_bps in await db.execute(stmt)]
-    bin_ = func.date_bin(bucket, OnuTrafficHistory.sampled_at, EPOCH)
-    stmt = (
-        select(bin_.label("bucket"),
-               func.avg(OnuTrafficHistory.in_bps),
-               func.avg(OnuTrafficHistory.out_bps))
-        .where(OnuTrafficHistory.onu_id == onu_id,
-               OnuTrafficHistory.sampled_at >= since)
-        .group_by(bin_)
-        .order_by(bin_)
-    )
-    return [OnuTrafficPoint(
-                sampled_at=at,
-                in_bps=None if in_avg is None else int(round(float(in_avg))),
-                out_bps=None if out_avg is None else int(round(float(out_avg))))
-            for at, in_avg, out_avg in await db.execute(stmt)]
+    return (await _points_by_onu(db, [onu_id], range_)).get(onu_id, [])
+
+
+async def history_batch(db: AsyncSession, serials: list[str],
+                        range_: TrafficHistoryRange,
+                        user: User) -> list[OnuTrafficHistoryBatchItem]:
+    """Histori banyak ONU dalam maksimal dua statement: satu resolusi
+    multi-serial ter-scope (`get_onu_ids_by_serials`) dan satu query
+    histori untuk semua onu_id ter-resolusi (`_points_by_onu`),
+    berapa pun serialnya (1 sampai 12). Bila tidak ada serial yang
+    ter-resolusi, query histori dilewati dan statementnya satu.
+
+    Hasil berurutan mengikuti serial unik pertama-terlihat; duplikat
+    (termasuk varian huruf/spasi tepi yang kanonisnya sama, mengikuti
+    semantik serial satuan) hanya muncul sekali dengan ejaan
+    kemunculan pertamanya. Serial yang tidak ter-resolusi dalam scope
+    pemanggil (tidak ditemukan, milik Admin lain, atau ambigu
+    antar-OLT) menjawab titik kosong: batch tidak pernah gagal dan
+    tidak membocorkan keberadaan karena satu serial."""
+    ordered: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for serial in serials:
+        canonical = normalize_serial(serial)
+        if canonical in seen:
+            continue
+        seen.add(canonical)
+        ordered.append((serial, canonical))
+    resolved = await onu_repo.get_onu_ids_by_serials(
+        db, [canonical for _serial, canonical in ordered], scope_olt_ids(user))
+    points = await _points_by_onu(db, list(resolved.values()), range_)
+    return [OnuTrafficHistoryBatchItem(
+                serial_number=serial,
+                points=points.get(resolved[canonical], [])
+                if canonical in resolved else [])
+            for serial, canonical in ordered]

@@ -446,6 +446,45 @@ async def get_onu_id_by_serial(db: AsyncSession, serial: str,
     return int(rows[0][0]) if rows else None
 
 
+async def get_onu_ids_by_serials(db: AsyncSession, serials: list[str],
+                                 scope: Scope) -> dict[str, int]:
+    """Resolusi banyak serial dalam SATU query ter-scope (batch histori
+    trafik, putaran 45): memetakan serial kanonis -> onu_id hanya untuk
+    serial yang ter-resolusi tunggal dalam scope.
+
+    Semantik per serial sama persis dengan _resolve_serial_rows pada
+    jalur satuan: kecocokan eksak `serial_number == kanonis` didahulukan,
+    fallback `upper(serial_number) == kanonis` hanya bila eksak kosong,
+    dan lebih dari satu kandidat pada jalur yang berlaku berarti ambigu.
+    Bedanya hanya pada hasil ambigu/tidak ditemukan: jalur satuan
+    menolak/menjawab 404, di sini serial itu cukup absen dari peta
+    supaya batch menjawab titik kosong tanpa membocorkan keberadaan
+    dan tanpa gagal karena satu serial. Pengelompokan eksak/fallback
+    dilakukan di Python atas baris hasil satu query `IN` gabungan,
+    jadi jumlah statement tidak tumbuh mengikuti jumlah serial."""
+    canonicals = list(dict.fromkeys(normalize_serial(s) for s in serials))
+    if not canonicals:
+        return {}
+    stmt = scoped(
+        select(Onu.id, Onu.serial_number).where(
+            Onu.deleted_at.is_(None),
+            or_(Onu.serial_number.in_(canonicals),
+                func.upper(Onu.serial_number).in_(canonicals))),
+        Onu.olt_id, scope)
+    exact: dict[str, list[int]] = {}
+    folded: dict[str, list[int]] = {}
+    for onu_id, stored in await db.execute(stmt):
+        if stored in canonicals:
+            exact.setdefault(stored, []).append(int(onu_id))
+        folded.setdefault(stored.upper(), []).append(int(onu_id))
+    resolved: dict[str, int] = {}
+    for canonical in canonicals:
+        candidates = exact.get(canonical) or folded.get(canonical) or []
+        if len(candidates) == 1:
+            resolved[canonical] = candidates[0]
+    return resolved
+
+
 async def get_traffic_target(db: AsyncSession, serial: str, scope: Scope):
     """Target pembacaan trafik/LIVE satu ONU dalam satu query ramping.
 
