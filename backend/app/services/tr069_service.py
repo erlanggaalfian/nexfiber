@@ -338,7 +338,25 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
         job = await enqueue(db, "tr069_push", olt_id=onu.olt_id, onu_id=onu.id,
                             payload={"profile_id": profile_id},
                             created_by=user.id)
-    elif kind in ("reboot", "factory-reset", "refresh", "delete-device"):
+    elif kind in ("reboot", "factory-reset", "refresh", "delete-device", "set-params"):
+        # Aksi ACS hanya untuk ONU yang profil TR-069-nya dipasang dari
+        # aplikasi (config_method tr069); ONU OMCI harus memasang profil
+        # dulu lewat push-profile (keputusan pemilik 2026-12-04).
+        if onu.config_method != "tr069":
+            raise ValidationAppError(
+                "ONU belum memakai TR-069 dari aplikasi; pasang profil TR-069 dulu")
+        if kind == "set-params":
+            section = str(body.get("section") or "")
+            if section not in ("ppp", "wlan", "ip", "generic"):
+                raise ValidationAppError("section harus ppp, wlan, ip, atau generic")
+            payload = {"section": section, "fields": body.get("fields") or {},
+                       "items": body.get("items") or [],
+                       "wlan_index": body.get("wlan_index") or 1,
+                       "base_path": body.get("base_path")}
+            job = await enqueue(db, "tr069_set_params", olt_id=onu.olt_id,
+                                onu_id=onu.id, payload=payload, created_by=user.id)
+            await db.commit()
+            return job.id
         job_type = {"reboot": "tr069_reboot",
                     "factory-reset": "tr069_factory_reset",
                     "refresh": "tr069_refresh",
@@ -346,16 +364,6 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
         job = await enqueue(db, job_type, olt_id=onu.olt_id, onu_id=onu.id,
                             payload={}, created_by=user.id,
                             max_attempts=1 if kind in ("reboot", "factory-reset") else 3)
-    elif kind == "set-params":
-        section = str(body.get("section") or "")
-        if section not in ("ppp", "wlan", "ip", "generic"):
-            raise ValidationAppError("section harus ppp, wlan, ip, atau generic")
-        payload = {"section": section, "fields": body.get("fields") or {},
-                   "items": body.get("items") or [],
-                   "wlan_index": body.get("wlan_index") or 1,
-                   "base_path": body.get("base_path")}
-        job = await enqueue(db, "tr069_set_params", olt_id=onu.olt_id,
-                            onu_id=onu.id, payload=payload, created_by=user.id)
     else:
         raise ValidationAppError(f"Aksi TR-069 tidak dikenal: {kind}")
     await db.commit()

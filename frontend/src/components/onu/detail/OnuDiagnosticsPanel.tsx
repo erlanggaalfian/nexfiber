@@ -395,10 +395,17 @@ export function OnuDiagnosticsPanel(
                     title="Belum didukung backend Nexfiber">
               Firmware
             </Button>
+            {/* Tombol TR-069 hanya bisa diklik bila Profil TR-069 ONU ini
+                memakai TR-069 dari aplikasi (config_method tr069); ONU OMCI
+                memasang profil dulu lewat baris Profil TR-069. */}
             <Button className="min-h-11 max-sm:w-full lg:min-h-0" size="sm" variant={tr069Open ? "primary" : "secondary"}
-                    disabled={!isManager}
+                    disabled={!isManager || d.config_method !== "tr069"}
                     aria-pressed={tr069Open}
-                    title={isManager ? (tr069Open ? "Tutup panel TR-069" : "Buka panel TR-069") : "Panel TR-069 khusus manajer"}
+                    title={!isManager
+                      ? "Panel TR-069 khusus manajer"
+                      : d.config_method !== "tr069"
+                        ? "Profil TR-069 belum memakai TR-069 dari aplikasi; pasang lewat baris Profil TR-069"
+                        : tr069Open ? "Tutup panel TR-069" : "Buka panel TR-069"}
                     onClick={onToggleTr069}>
               TR-069
             </Button>

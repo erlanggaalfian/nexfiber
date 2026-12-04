@@ -225,7 +225,8 @@ check("tombol TR-069 aktif khusus manajer membuka panel TR-069 di kartu Status",
   const i = page.search(/TR-069\s*<\/Button>/);
   assert.notEqual(i, -1, "tombol TR-069 hilang");
   const btn = page.slice(i - 500, i);
-  assert.ok(btn.includes("disabled={!isManager}"), "tombol TR-069 tidak khusus manajer");
+  assert.ok(btn.includes('disabled={!isManager || d.config_method !== "tr069"}'),
+    "tombol TR-069 tidak digerbang config_method tr069");
   assert.ok(btn.includes("onClick={onToggleTr069}"), "tombol TR-069 tidak membuka panel");
   assert.ok(btn.includes("aria-pressed={tr069Open}"), "keadaan buka panel tidak terbaca");
   // Panel hanya tampil sesudah diklik, tertanam di kartu Status.

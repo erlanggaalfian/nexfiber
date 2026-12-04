@@ -199,3 +199,59 @@ def test_cert_path_whitelist():
         vpn.cert_path("../etc/passwd")
     with pytest.raises(NotFoundError):
         vpn.cert_path("mikrotik-1.exe")
+
+
+# ------------------------------------------------- gerbang aksi ACS per metode
+
+class _FakeOnu:
+    def __init__(self, config_method):
+        self.id = 7
+        self.olt_id = 3
+        self.config_method = config_method
+
+
+class _FakeDb:
+    async def commit(self):
+        pass
+
+
+class _FakeJob:
+    id = 99
+
+
+async def test_aksi_acs_ditolak_bila_onu_belum_tr069(monkeypatch):
+    """Aksi ACS hanya untuk ONU yang memakai TR-069 dari aplikasi;
+    push-profile tetap boleh karena itulah jalan memasangnya."""
+    from app.services import tr069_service as svc
+
+    async def fake_scoped(db, onu_id, user):
+        return _FakeOnu("omci")
+
+    async def fake_enqueue(db, job_type, **kw):
+        return _FakeJob()
+
+    monkeypatch.setattr(svc, "_scoped_onu", fake_scoped)
+    monkeypatch.setattr(svc, "enqueue", fake_enqueue)
+    user = type("U", (), {"id": 1})()
+    for kind, body in [("refresh", {}), ("reboot", {}),
+                       ("set-params", {"section": "ppp", "fields": {}})]:
+        with pytest.raises(ValidationAppError):
+            await svc.enqueue_action(_FakeDb(), 7, kind, body, user)
+    # Pasang profil (dan lepas) tetap diizinkan untuk ONU OMCI.
+    assert await svc.enqueue_action(_FakeDb(), 7, "push-profile",
+                                    {"profile_id": None}, user) == 99
+
+
+async def test_aksi_acs_boleh_bila_onu_tr069(monkeypatch):
+    from app.services import tr069_service as svc
+
+    async def fake_scoped(db, onu_id, user):
+        return _FakeOnu("tr069")
+
+    async def fake_enqueue(db, job_type, **kw):
+        return _FakeJob()
+
+    monkeypatch.setattr(svc, "_scoped_onu", fake_scoped)
+    monkeypatch.setattr(svc, "enqueue", fake_enqueue)
+    user = type("U", (), {"id": 1})()
+    assert await svc.enqueue_action(_FakeDb(), 7, "refresh", {}, user) == 99

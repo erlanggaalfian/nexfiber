@@ -85,7 +85,7 @@ def test_block_order_matches_reference_layout(page: str, src: str):
 
 def test_identity_grid_keeps_reference_field_order(src: str):
     """Urutan baris kolom kiri (OLT .. Lokasi) dipaku supaya tidak bergeser diam-diam."""
-    rows = re.findall(r'<DRow label="([^"]+)"', src)
+    rows = re.findall(r'<DRow\s+label="([^"]+)"', src)
     left = rows[: rows.index("Lokasi") + 1]
     # Shelf/Slot/Port/Kanal/Tx ONU + Board/GPON channel sengaja dibuang (permintaan user).
     assert left[:2] == ["OLT", "ONU"], left[:2]
@@ -127,17 +127,18 @@ def test_reference_app_branding_not_copied(src: str):
 
 def test_phase2_menus_are_labelled_not_fake_buttons(src: str):
     """Fitur yang backend-nya belum ada tidak boleh jadi tombol yang memanggil endpoint
-    karangan. TR-069 hadir sebagai tombol `disabled` di panel diagnostik dan baris
-    "Profil TR-069: Tidak aktif · Segera" — keduanya tidak menembak endpoint apa pun."""
+    karangan. TR-069 kini nyata (GenieACS, 2026-12-04): tombolnya di panel Status
+    hanya bisa diklik bila Profil TR-069 ONU memakai TR-069 dari aplikasi
+    (config_method tr069) dan panelnya tertanam bersyarat di kartu Status;
+    baris Profil TR-069 menampilkan keadaan nyata tanpa label Segera."""
     assert "Akses remote WAN" not in src
     tr = re.search(r"TR-069\s*</Button>", src)
     assert tr, "tombol TR-069 hilang"
-    window = src[tr.start() - 260 : tr.start()]
-    assert "disabled" in window
-    assert "onClick" not in window
-    # Komentar bebas menyebut apa pun; yang dijaga isi JSX/identitasnya.
-    nocomment = re.sub(r"/\*.*?\*/", "", src.lower(), flags=re.S)
-    assert "tr069" not in nocomment.replace("tr-069", "").replace("profil tr069", "")
+    window = src[tr.start() - 700 : tr.start()]
+    assert 'disabled={!isManager || d.config_method !== "tr069"}' in window
+    assert "onClick={onToggleTr069}" in window
+    assert "{tr069Open && isManager && <OnuTr069Card d={d} embedded />}" in src
+    assert "Tidak aktif <span" not in src  # label Segera lama sudah pergi
     # Kolom aksi port Ethernet memakai tautan konfigurasi ke modal yang ada,
     # bukan tombol ke endpoint karangan: tidak ada <Button di blok port.
     port_block = src[src.index('<Section label="Port Ethernet"') : src.index('<Section label="WiFi (WLAN)"')]
@@ -146,13 +147,12 @@ def test_phase2_menus_are_labelled_not_fake_buttons(src: str):
 
 def test_tr069_status_button_hidden_without_internal_acs(src: str):
     """Referensi hanya menampilkan tombol "TR069 Status" saat profil TR-069 ONU memakai
-    server ACS internal aplikasi. Nexfiber belum punya server ACS internal / katalog profil
-    TR-069, jadi penandanya tidak boleh dirender dalam bentuk apa pun (termasuk
-    placeholder "Segera") sampai prasyarat itu ada."""
+    server ACS internal aplikasi. Nexfiber kini punya ACS internal (GenieACS) dan
+    katalog profil, jadi penanda Segera tidak boleh muncul lagi; gerbangnya adalah
+    config_method dari backend, bukan field karangan."""
     assert "TR-069 status" not in src
     assert "TR-069 status · Segera" not in src
-    # Dan tidak boleh ada kondisi visibility berdasarkan field yang belum dikirim backend.
-    assert "tr069_profile" not in src
+    assert 'd.config_method !== "tr069"' in src
 
 
 def test_pppoe_password_never_rendered(src: str):

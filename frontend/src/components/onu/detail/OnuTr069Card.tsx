@@ -113,6 +113,12 @@ export function OnuTr069Card({ d, embedded }: { d: OnuDetail; embedded?: boolean
             {t?.profile && <span className="ml-2 text-muted">Profil {t.profile.name}</span>}
           </Row>
           {t?.acs_error && <p className="py-1 text-sm text-down">GenieACS: {t.acs_error}</p>}
+          {t && t.config_method !== "tr069" && (
+            <p className="py-1 text-sm text-muted">
+              ONU ini belum memakai TR-069 dari aplikasi. Data ACS di bawah hanya dibaca;
+              tombol aksi aktif sesudah profil TR-069 dipasang dari aplikasi.
+            </p>
+          )}
           {!dev && !t?.acs_error && (
             <p className="py-1 text-sm text-muted">
               ONU ini belum terdaftar di GenieACS. Pasang profil TR-069, lalu tunggu inform pertama dari ONU.
@@ -148,7 +154,9 @@ export function OnuTr069Card({ d, embedded }: { d: OnuDetail; embedded?: boolean
                       {p.connection_status ?? "Tidak diketahui"}
                     </TonePill>
                     <span className="ml-auto">
-                      <Button size="sm" onClick={() => setPppEdit({ path: p.path, username: p.username, vlan: p.vlan, nat: p.nat })}>
+                      <Button size="sm" disabled={t?.config_method !== "tr069"}
+                              title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
+                              onClick={() => setPppEdit({ path: p.path, username: p.username, vlan: p.vlan, nat: p.nat })}>
                         Ubah
                       </Button>
                     </span>
@@ -177,7 +185,9 @@ export function OnuTr069Card({ d, embedded }: { d: OnuDetail; embedded?: boolean
                     <span className="font-medium">WiFi {w.index} · {w.ssid ?? "—"}</span>
                     <TonePill tone={w.enable ? "up" : "idle"}>{w.enable ? "Aktif" : "Nonaktif"}</TonePill>
                     <span className="ml-auto">
-                      <Button size="sm" onClick={() => setWlanEdit(w)}>Ubah</Button>
+                      <Button size="sm" disabled={t?.config_method !== "tr069"}
+                              title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
+                              onClick={() => setWlanEdit(w)}>Ubah</Button>
                     </span>
                   </div>
                   <p className="font-mono-num mt-1 text-sm text-muted">
@@ -189,16 +199,24 @@ export function OnuTr069Card({ d, embedded }: { d: OnuDetail; embedded?: boolean
               ))}
 
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" busy={act.isPending} onClick={() => act.mutate({ kind: "refresh", body: {} })}>
+                <Button size="sm" busy={act.isPending} disabled={t?.config_method !== "tr069"}
+                        title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
+                        onClick={() => act.mutate({ kind: "refresh", body: {} })}>
                   Refresh interfaces
                 </Button>
-                <Button size="sm" busy={act.isPending} onClick={() => act.mutate({ kind: "reboot", body: {} })}>
+                <Button size="sm" busy={act.isPending} disabled={t?.config_method !== "tr069"}
+                        title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
+                        onClick={() => act.mutate({ kind: "reboot", body: {} })}>
                   Reboot via TR-069
                 </Button>
-                <Button size="sm" variant="danger" onClick={() => setConfirm("factory-reset")}>
+                <Button size="sm" variant="danger" disabled={t?.config_method !== "tr069"}
+                        title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
+                        onClick={() => setConfirm("factory-reset")}>
                   Reset pabrik
                 </Button>
-                <Button size="sm" variant="danger" onClick={() => setConfirm("delete-device")}>
+                <Button size="sm" variant="danger" disabled={t?.config_method !== "tr069"}
+                        title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
+                        onClick={() => setConfirm("delete-device")}>
                   Hapus dari ACS
                 </Button>
               </div>
