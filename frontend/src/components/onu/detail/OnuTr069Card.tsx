@@ -71,8 +71,9 @@ export function OnuTr069Card({ d, embedded }: { d: OnuDetail; embedded?: boolean
 
   const headerAction = (
     <div className="flex items-center gap-2">
+      <div className="w-44 shrink-0">
       <select
-        className={`${input} w-44 shrink-0`}
+        className={input}
         value={selectedProfile}
         onChange={(e) => setProfileId(e.target.value)}
         aria-label="Profil TR-069"
@@ -82,6 +83,7 @@ export function OnuTr069Card({ d, embedded }: { d: OnuDetail; embedded?: boolean
           <option key={p.id} value={p.id}>{p.name}{p.is_default ? " (bawaan)" : ""}</option>
         ))}
       </select>
+      </div>
       <Button
         size="sm" variant="primary"
         disabled={!selectedProfile || act.isPending}
