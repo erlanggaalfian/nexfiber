@@ -267,7 +267,10 @@ function AttentionCard({ d }: { d: Dash }) {
                 <span className="min-w-0 flex-1 basis-44">
                   {/* Nama pelanggan bisa bergaris bawah tanpa spasi:
                       break-words supaya tidak meluber di mobile. */}
-                  <Link to={x.to} className="block font-semibold break-words text-ink hover:text-fiber hover:underline">{x.title}</Link>
+                  {/* Target sentuh judul diperluas ke 36px lewat bantalan
+                      vertikal yang diimbangi margin negatif: tata letak
+                      baris tidak berubah, ketukan di tepi teks tetap kena. */}
+                  <Link to={x.to} className="-my-2 block py-2 font-semibold break-words text-ink hover:text-fiber hover:underline">{x.title}</Link>
                   <span className="mt-0.5 block text-sm break-words text-muted">{x.why}</span>
                 </span>
                 {/* Di mobile kapsul + tombol turun ke baris kedua sejajar

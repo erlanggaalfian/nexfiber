@@ -224,10 +224,10 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       {/* Pemilik utama hanya ditampilkan sebagai teks statis, bukan field yang
           bisa diedit. Akses OLT per user diatur Superadmin di
           Settings > User Management (checklist OLT), satu tempat untuk olt_access. */}
-      <div className="mb-3">
-        {/* Label mengikuti gaya label Field (12px medium muted), bukan
-            teks isi yang lebih besar dari label isian lain. */}
-        <p className="mb-1 text-xs font-medium text-muted">Pemilik utama</p>
+      <div className="mb-3.5">
+        {/* Label mengikuti gaya label Field (13px semibold tinta, jarak
+            6px ke nilai), sama dengan label isian lain di dialog ini. */}
+        <p className="mb-1.5 text-sm font-semibold text-ink">Pemilik utama</p>
         <p className="text-sm text-ink">{edit ? edit.owner_name : me.full_name}</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">

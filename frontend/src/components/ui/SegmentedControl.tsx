@@ -3,7 +3,8 @@ import { useArrowNav } from "../../lib/arrowNav";
 /** Kontrol segmented bersama untuk pilihan rentang/arah (prototipe
  *  putaran 13): semantik radiogroup, segmen aktif permukaan terang teks
  *  cobalt, panah kiri/kanan/Home/End berpindah sekaligus mengaktifkan,
- *  target sentuh 44px di mobile dan 38px di desktop. Dipakai pemilih
+ *  target sentuh 44px di mobile; di desktop segmen 32px di dalam wadah
+ *  42px sejajar isian filter. Dipakai pemilih
  *  rentang grafik Detail ONU dan Graph Data. */
 export function SegmentedControl<T extends string>({
   options, value, onChange, label, className = "",
