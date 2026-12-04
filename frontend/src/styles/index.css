@@ -368,7 +368,7 @@
   line-height: var(--text-xxs--line-height);
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.07em;
   color: var(--text-muted);
   padding: 0.8125rem 0.875rem;
   text-align: left;
@@ -390,8 +390,11 @@
 }
 /* Zebra sangat tipis supaya baris panjang mudah diikuti mata di tema
    terang; hover di bawah menimpanya. */
+:where(.tbl) > tbody > tr {
+  transition: background-color 120ms ease;
+}
 :where(.tbl) > tbody > tr:nth-child(even) {
-  background: color-mix(in srgb, var(--bg-subtle) 38%, var(--bg-surface));
+  background: color-mix(in srgb, var(--bg-subtle) 26%, var(--bg-surface));
 }
 /* Hover baris adalah BAGIAN dari .tbl itu sendiri: semua tabel yang memakai
    .tbl otomatis mendapat hover tanpa class per halaman/per baris.

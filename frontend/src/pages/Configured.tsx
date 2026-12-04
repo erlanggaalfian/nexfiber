@@ -196,6 +196,21 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
   );
 });
 
+/* Nama splitter berlabel lokasi ("WNG-01B0313-depan pasar ngadirojo"):
+   kode ODP tampil mono tegas, keterangan lokasinya muted sesudah
+   pemisah, supaya mata menangkap kode dulu. Teks utuh tetap tampil
+   dan membungkus (tidak dipotong), title memuat nama penuh. */
+function SplitterName({ name }: { name: string }) {
+  const m = /^([A-Za-z]{2,5}-?\d+[A-Za-z]?\d*)(?:-(.+))?$/.exec(name.trim());
+  if (!m) return <>{name}</>;
+  return (
+    <>
+      <span className="font-mono-num font-medium text-ink">{m[1]}</span>
+      {m[2] && <span className="text-muted"> · {m[2]}</span>}
+    </>
+  );
+}
+
 const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavigate }: ConfiguredRowProps) {
   return (
     <tr
@@ -212,8 +227,11 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
     >
       <td className="text-center" onClick={(e) => e.stopPropagation()}>
         {/* Seluruh sel adalah target klik, bukan hanya kotak 20px:
-            klik di bantalan sel ikut memilih baris. */}
-        <label className="flex min-h-11 cursor-pointer items-center justify-center">
+            label memenuhi bantalan sel lewat margin negatif sebesar
+            padding .tbl, jadi area klik menutup sel penuh tanpa
+            meninggikan baris (min-h-11 lama membuat baris 70px dan
+            header 71px, jauh di atas tabel lain yang 43px). */}
+        <label className="flex cursor-pointer items-center justify-center -my-[0.8125rem] -mx-[0.875rem] px-[0.875rem] py-[0.8125rem]">
           <input
             className="size-5 accent-brand"
             type="checkbox"
@@ -252,19 +270,21 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
           {o.serial_number}{o.onu_type ? ` · ${o.onu_type}` : ""}
         </span>
       </td>
-      <td className="font-mono-num text-left text-muted">
+      <td className="text-left">
         <span className="block max-w-44 break-words"
               title={`${o.olt_name} · ${ponLabel(o.slot, o.port, o.onu_index)}`}>
-          {o.olt_name} · {ponLabel(o.slot, o.port, o.onu_index)}
+          <span className="font-semibold text-ink">{o.olt_name}</span>
+          <span className="text-faint"> · </span>
+          <span className="font-mono-num text-muted">{ponLabel(o.slot, o.port, o.onu_index)}</span>
         </span>
       </td>
-      <td className="text-right font-mono-num">{o.vlan_number ?? "—"}</td>
+      <td className="text-right font-mono-num font-semibold text-ink">{o.vlan_number ?? "—"}</td>
       <td className="hidden text-left lg:table-cell">
         <span className="block break-words" title={o.splitter_name ?? undefined}>
-          {o.splitter_name ?? <span>None</span>}
+          {o.splitter_name ? <SplitterName name={o.splitter_name} /> : <span>None</span>}
         </span>
       </td>
-      <td className="hidden text-left lg:table-cell">
+      <td className="hidden text-left text-muted lg:table-cell">
         <span className="block break-words" title={o.zone_name ?? undefined}>
           {o.zone_name ?? "—"}
         </span>
@@ -541,7 +561,7 @@ export function Configured() {
           sudah jalan otomatis tiap 1 menit). Desktop tetap sebaris. */}
       <PageTitle title="Configured" icon={<ListBullets size={16} />} actionsClassName="max-md:basis-full">
         <div className="flex w-full flex-wrap items-center gap-2">
-          <span className="shrink-0 font-mono-num text-muted">{nf.format(total)} ONU</span>
+          <span className="inline-flex shrink-0 items-center rounded-full bg-subtle px-2.5 py-1 font-mono-num text-xs font-semibold text-muted">{nf.format(total)} ONU</span>
           <Button className="max-md:ml-auto" onClick={() => exportCsv.mutate()} disabled={exportCsv.isPending}>
             {exportCsv.isPending ? "Menyiapkan…" : "Ekspor CSV"}
           </Button>
@@ -598,7 +618,10 @@ export function Configured() {
         ) : undefined}
         columns={[
           { label: "", header: (
-            <label className="flex min-h-11 cursor-pointer items-center justify-center">
+            /* Label memenuhi bantalan sel (margin negatif sebesar
+               padding .tbl): seluruh sel header bisa diklik tanpa
+               meninggikan header di atas tabel lain. */
+            <label className="flex cursor-pointer items-center justify-center -my-[0.8125rem] -mx-[0.875rem] px-[0.875rem] py-[0.8125rem]">
               <input type="checkbox" className="size-5 accent-brand" aria-label="Pilih semua di halaman ini" checked={allPicked}
                      ref={(el) => { if (el) el.indeterminate = picked.length > 0 && !allPicked; }}
                      onChange={(e) => setPicked(e.target.checked ? rows.map((r) => r.serial_number) : [])} />
