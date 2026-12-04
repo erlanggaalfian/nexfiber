@@ -2781,9 +2781,14 @@ def _parse_onu_wan_remote(output: str) -> dict[tuple[int, int, int], bool]:
     diketahui, kolom DB tidak disentuh)."""
     rows: dict[tuple[int, int, int], bool] = {}
     for slot, port, onu_id, body in _mng_stanzas(output):
+        # Perangkat merender aturan WAN tanpa `ingress-type wan`
+        # (terbukti live 2026-12-04: "security-mgmt 1 state enable mode
+        # forward protocol web"), sedangkan aturan LAN selalu menulis
+        # ingress-type lan eksplisit di indeks 998/999. Indeks 1 tanpa
+        # ingress-type berarti aturan WAN.
         m = re.search(
-            r"security-mgmt\s+1\s+state\s+enable\s+mode\s+(forward|discard)\s+"
-            r"ingress-type\s+wan", body, re.I)
+            r"security-mgmt\s+1\s+state\s+enable\s+mode\s+(forward|discard)"
+            r"(?:\s+ingress-type\s+wan)?\s+protocol", body, re.I)
         if m:
             rows[(slot, port, onu_id)] = m.group(1).lower() == "forward"
     return rows
