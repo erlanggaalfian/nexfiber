@@ -280,12 +280,35 @@ async def create_tunnel(db: AsyncSession, body: dict, user: User) -> dict:
                   routes=routes, created_by=user.id)
     db.add(t)
     await db.flush()
-    issued = await _ensure_cert(username)
-    if issued:
-        t.cert_issued_at = datetime.now(UTC)
-    await _run(["sudo", HELPER, "ccd-write", username],
-               stdin=_ccd_content(routes))
-    await _sync_chap_secrets(db)
+    issued = False
+    try:
+        issued = await _ensure_cert(username)
+        if issued:
+            t.cert_issued_at = datetime.now(UTC)
+        await _run(["sudo", HELPER, "ccd-write", username],
+                   stdin=_ccd_content(routes))
+        await _sync_chap_secrets(db)
+    except Exception:
+        # Efek eksternal (cert/CCD/chap) tidak ikut rollback DB:
+        # bersihkan supaya tidak ada akses VPN yatim tanpa baris
+        # tunnel (putaran 25). Pembersihan best-effort, galat aslinya
+        # yang diteruskan.
+        await db.rollback()
+        try:
+            await _run(["sudo", HELPER, "ccd-delete", username])
+        except Exception:
+            pass
+        if issued:
+            for ext in ("crt", "key"):
+                try:
+                    (CERT_DIR / f"{username}.{ext}").unlink(missing_ok=True)
+                except OSError:
+                    pass
+        try:
+            await _sync_chap_secrets(db)
+        except Exception:
+            pass
+        raise
     await log_activity(db, action="vpn.tunnel_create", entity_type="vpn_tunnel",
                        entity_id=str(t.id), success=True, user_id=user.id)
     await db.commit()
@@ -395,12 +418,21 @@ async def mikrotik_script(db: AsyncSession, tunnel_id: int) -> tuple[str, str]:
     return rsc_name, "\n".join(lines) + "\n"
 
 
-def cert_path(filename: str) -> Path:
-    """Berkas sertifikat yang boleh diunduh token: CA + crt/key tunnel."""
+async def cert_path(db: AsyncSession, filename: str) -> Path:
+    """Berkas sertifikat yang boleh diunduh token: CA + crt/key tunnel.
+
+    crt/key hanya untuk tunnel yang barisnya masih hidup: berkas
+    tunnel yang sudah dihapus tidak boleh tetap bisa diunduh
+    pemegang token (putaran 25). CA dikecualikan."""
     if filename == CA_FILE:
         return CERT_DIR / CA_FILE
     m = re.match(r"^([A-Za-z0-9_-]{1,64})\.(crt|key)$", filename)
     if not m:
+        raise NotFoundError("Berkas sertifikat tidak ditemukan")
+    alive = await db.scalar(
+        select(VpnTunnel.id).where(
+            func.lower(VpnTunnel.username) == m.group(1).lower()))
+    if not alive:
         raise NotFoundError("Berkas sertifikat tidak ditemukan")
     path = CERT_DIR / filename
     if not path.is_file():

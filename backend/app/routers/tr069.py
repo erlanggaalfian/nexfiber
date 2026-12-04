@@ -1,6 +1,8 @@
 """Endpoint TR-069 (GenieACS): pengaturan, profil, device, faults,
-detail per ONU, dan aksi job. Semua khusus MANAGERS seperti menu
-Settings; aksi per ONU tetap menghormati scope OLT pengguna."""
+detail per ONU, dan aksi job. Baca khusus MANAGERS seperti menu
+Settings; tulis pengaturan dan profil adalah baris global tanpa
+owner, jadi hanya Superadmin seperti katalog global lain (PRD 3.7,
+putaran 25). Aksi per ONU tetap MANAGERS + scope OLT pengguna."""
 
 from typing import Literal
 
@@ -9,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
 from app.core.deps import get_current_user, require_roles
-from app.core.rbac import MANAGERS
+from app.core.exceptions import ValidationAppError
+from app.core.rbac import MANAGERS, SUPERADMIN
 from app.models.user import User
 from app.schemas.base import PathId
 from app.schemas.olt import JobAccepted
@@ -29,6 +32,7 @@ from app.services import tr069_service as svc
 router = APIRouter(prefix="/api/settings/tr069", tags=["tr069"])
 onu_router = APIRouter(prefix="/api/onus", tags=["tr069"])
 manager = require_roles(MANAGERS)
+superadmin = require_roles({SUPERADMIN})
 ACCEPTED = {"response_model": JobAccepted, "status_code": status.HTTP_202_ACCEPTED}
 
 
@@ -46,7 +50,7 @@ async def get_settings(db: AsyncSession = Depends(get_db),
 
 @router.put("/settings", response_model=Tr069SettingsOut)
 async def put_settings(body: Tr069SettingsUpdate, db: AsyncSession = Depends(get_db),
-                       user: User = Depends(manager)):
+                       user: User = Depends(superadmin)):
     return await svc.update_settings(db, body.model_dump(exclude_unset=True), user)
 
 
@@ -59,21 +63,21 @@ async def list_profiles(db: AsyncSession = Depends(get_db),
 @router.post("/profiles", response_model=Tr069ProfileOut,
              status_code=status.HTTP_201_CREATED)
 async def create_profile(body: Tr069ProfileCreate, db: AsyncSession = Depends(get_db),
-                         user: User = Depends(manager)):
+                         user: User = Depends(superadmin)):
     return await svc.create_profile(db, body.model_dump(), user)
 
 
 @router.patch("/profiles/{profile_id}", response_model=Tr069ProfileOut)
 async def update_profile(profile_id: PathId, body: Tr069ProfileUpdate,
                          db: AsyncSession = Depends(get_db),
-                         user: User = Depends(manager)):
+                         user: User = Depends(superadmin)):
     return await svc.update_profile(
         db, profile_id, body.model_dump(exclude_unset=True), user)
 
 
 @router.delete("/profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_profile(profile_id: PathId, db: AsyncSession = Depends(get_db),
-                         user: User = Depends(manager)) -> None:
+                         user: User = Depends(superadmin)) -> None:
     await svc.delete_profile(db, profile_id, user)
 
 
@@ -108,6 +112,12 @@ async def onu_tr069_action(onu_id: PathId, kind: ActionKind,
                            body: Tr069ActionBody,
                            db: AsyncSession = Depends(get_db),
                            user: User = Depends(manager)):
+    # push-profile wajib menyebut profile_id secara eksplisit
+    # (null = lepas TR-069): body {} tidak boleh diam-diam berarti
+    # melepas profil (putaran 25).
+    if kind == "push-profile" and "profile_id" not in body.model_fields_set:
+        raise ValidationAppError(
+            "profile_id wajib diisi untuk push-profile (null untuk melepas TR-069)")
     payload = body.model_dump()
     if payload.get("items"):
         payload["items"] = [dict(i) for i in payload["items"]]

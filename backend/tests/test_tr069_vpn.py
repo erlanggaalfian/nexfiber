@@ -232,13 +232,17 @@ def test_validate_routes_dan_ccd():
         vpn._validate_username("titik.saja")
 
 
-def test_cert_path_whitelist():
+async def test_cert_path_whitelist():
     from app.core.exceptions import NotFoundError
 
+    class _Db:
+        async def scalar(self, stmt):
+            return 1
+
     with pytest.raises(NotFoundError):
-        vpn.cert_path("../etc/passwd")
+        await vpn.cert_path(_Db(), "../etc/passwd")
     with pytest.raises(NotFoundError):
-        vpn.cert_path("mikrotik-1.exe")
+        await vpn.cert_path(_Db(), "mikrotik-1.exe")
 
 
 # ------------------------------------------------- gerbang aksi ACS per metode

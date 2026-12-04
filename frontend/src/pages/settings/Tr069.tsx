@@ -21,6 +21,7 @@ import { TonePill } from "../../components/ui/StatusBadge";
 import {
   api, type Tr069DeviceRow, type Tr069Fault, type Tr069Profile, type Tr069Status,
 } from "../../lib/api";
+import { useAuth } from "../../lib/auth";
 import { shouldAutoFocus } from "../../lib/desktopFocus";
 
 const schema = z.object({
@@ -155,6 +156,11 @@ function ProfileDrawer({ edit, defaultAcsUrl, onClose }: {
 }
 
 export function Tr069() {
+  const { me } = useAuth();
+  // Pengaturan dan profil adalah baris global: tulis hanya Superadmin
+  // (backend menolak Admin 403, putaran 25). Aksi per ONU di Detail
+  // ONU tetap untuk manager.
+  const canWrite = me.role === "superadmin";
   const qc = useQueryClient();
   const [drawer, setDrawer] = useState<{ edit: Tr069Profile | null } | null>(null);
   const [del, setDel] = useState<Tr069Profile | null>(null);
@@ -205,9 +211,11 @@ export function Tr069() {
     <div>
       <PageTitle title="TR-069" icon={<Broadcast size={16} aria-hidden />}
                  meta="GenieACS: profil, device terdaftar, dan faults">
-        <Button variant="primary" onClick={() => setDrawer({ edit: null })}>
-          <Plus size={14} /> Tambah profil
-        </Button>
+        {canWrite && (
+          <Button variant="primary" onClick={() => setDrawer({ edit: null })}>
+            <Plus size={14} /> Tambah profil
+          </Button>
+        )}
       </PageTitle>
 
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -229,22 +237,26 @@ export function Tr069() {
                 value={cwmpUrl ?? s?.cwmp_url ?? ""}
                 onChange={(e) => setCwmpUrl(e.target.value)}
                 placeholder="http://acs.example:7547"
+                disabled={!canWrite}
               />
             </Field>
           </div>
-          <Button
-            variant="primary"
-            className="w-full sm:w-auto"
-            disabled={cwmpUrl === null || cwmpUrl.trim() === "" || cwmpUrl === s?.cwmp_url}
-            busy={saveSettings.isPending}
-            onClick={() => cwmpUrl && saveSettings.mutate(cwmpUrl.trim())}
-          >
-            Simpan
-          </Button>
+          {canWrite && (
+            <Button
+              variant="primary"
+              className="w-full sm:w-auto"
+              disabled={cwmpUrl === null || cwmpUrl.trim() === "" || cwmpUrl === s?.cwmp_url}
+              busy={saveSettings.isPending}
+              onClick={() => cwmpUrl && saveSettings.mutate(cwmpUrl.trim())}
+            >
+              Simpan
+            </Button>
+          )}
         </div>
         {saveSettings.error && <p className="mt-2 text-sm text-down">{saveSettings.error.message}</p>}
         <p className="mt-2 text-sm text-muted">
           NBI hanya diakses server ({s?.nbi_url ?? "—"}); URL NBI tidak pernah dikirim ke browser.
+          {!canWrite && " Pengaturan dan profil TR-069 global hanya bisa diubah Superadmin."}
         </p>
       </section>
 
@@ -260,7 +272,7 @@ export function Tr069() {
           { label: "Aksi", className: "w-[12%] text-right" },
         ]}
         empty="Belum ada profil TR-069."
-        emptyAction={<Button variant="primary" onClick={() => setDrawer({ edit: null })}><Plus size={14} /> Tambah profil</Button>}
+        emptyAction={canWrite ? <Button variant="primary" onClick={() => setDrawer({ edit: null })}><Plus size={14} /> Tambah profil</Button> : undefined}
         loadingText="Memuat profil TR-069"
         row={(p: Tr069Profile) => (
           <tr key={p.id}>
@@ -270,10 +282,12 @@ export function Tr069() {
             <td>{p.vlan_mode === "management" ? "Manajemen" : "Internet"}</td>
             <td><TonePill tone={p.is_active ? "up" : "idle"}>{p.is_active ? "Aktif" : "Nonaktif"}</TonePill></td>
             <td>
-              <div className={rowActions}>
-                <Button size="sm" onClick={() => setDrawer({ edit: p })}><PencilSimple size={14} /> Ubah</Button>
-                <Button size="sm" variant="danger" onClick={() => setDel(p)}><Trash size={14} /> Hapus</Button>
-              </div>
+              {canWrite ? (
+                <div className={rowActions}>
+                  <Button size="sm" onClick={() => setDrawer({ edit: p })}><PencilSimple size={14} /> Ubah</Button>
+                  <Button size="sm" variant="danger" onClick={() => setDel(p)}><Trash size={14} /> Hapus</Button>
+                </div>
+              ) : "—"}
             </td>
           </tr>
         )}
@@ -288,10 +302,12 @@ export function Tr069() {
               VLAN {p.mgmt_vlan ?? "—"} · {p.vlan_mode === "management" ? "Manajemen" : "Internet"}
               {p.is_default ? " · Bawaan" : ""}
             </p>
-            <div className={cardActions}>
-              <Button size="sm" onClick={() => setDrawer({ edit: p })}><PencilSimple size={14} /> Ubah</Button>
-              <Button size="sm" variant="danger" onClick={() => setDel(p)}><Trash size={14} /> Hapus</Button>
-            </div>
+            {canWrite && (
+              <div className={cardActions}>
+                <Button size="sm" onClick={() => setDrawer({ edit: p })}><PencilSimple size={14} /> Ubah</Button>
+                <Button size="sm" variant="danger" onClick={() => setDel(p)}><Trash size={14} /> Hapus</Button>
+              </div>
+            )}
           </MobileCard>
         )}
       />

@@ -280,8 +280,10 @@ class GenieAcsClient:
                 devices = await self.list_devices()
             except AcsError:
                 nbi_ok = False
+        # devices disertakan supaya pemanggil (status) tidak
+        # mengunduh daftar device yang sama dua kali per permintaan.
         return {"services": services, "nbi_ok": nbi_ok,
-                "device_count": len(devices)}
+                "device_count": len(devices), "devices": devices}
 
 
 def _require_igd_path(path: str) -> None:

@@ -117,6 +117,10 @@ class Tr069GenericItem(RequestModel):
 
 class Tr069ActionBody(RequestModel):
     profile_id: IdInt | None = None
+    # Override mode VLAN untuk push ini (popup pemilih profil).
+    # Tanpa field ini RequestModel extra=forbid menolak setiap push
+    # dari UI dengan 422 (putaran 25).
+    vlan_mode: Literal["management", "internet"] | None = None
     section: Literal["ppp", "wlan", "ip", "generic"] | None = None
     fields: dict | None = None
     items: list[Tr069GenericItem] | None = None

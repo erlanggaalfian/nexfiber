@@ -85,10 +85,13 @@ class VlanUpdate(PatchModel):
 class VlanPorts(RequestModel):
     """{nama_port_uplink: "tagged"|"untagged"}; port yang hilang dari map = tidak disentuh."""
 
-    # Map kosong ditolak: driver tidak punya perintah cabut, jadi
-    # "kosongkan semua port" tidak bisa diterapkan; menerimanya berarti
-    # job sukses tanpa mengubah perangkat apa pun.
-    ports: dict[str, Literal["tagged", "untagged"]] = Field(min_length=1, max_length=64)
+    # Map kosong = cabut semua port uplink VLAN ini. Service
+    # menerimanya hanya bila memang ada port terpasang
+    # (allow_empty=bool(old)) dan driver punya perintah cabut
+    # (`no switchport vlan`); tanpa port terpasang service menjawab
+    # 422 jujur. min_length=1 lama membuat pencabutan port terakhir
+    # mustahil lewat API (putaran 25).
+    ports: dict[str, Literal["tagged", "untagged"]] = Field(min_length=0, max_length=64)
 
     @field_validator("ports", mode="after")
     @classmethod

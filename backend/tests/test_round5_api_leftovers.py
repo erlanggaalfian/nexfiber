@@ -90,8 +90,10 @@ async def _db_up() -> bool:
 # ---------------------------------------------------------------- unit
 
 def test_vlan_ports_empty_rejected():
-    with pytest.raises(ValidationError):
-        VlanPorts(ports={})
+    # Putaran 25 membalik kontrak lama: map kosong = cabut semua port
+    # (service + driver mendukungnya); penolakan "belum ada port
+    # terpasang" kini di service, bukan skema.
+    assert VlanPorts(ports={}).ports == {}
     assert VlanPorts(ports={"gei-1/5/1": "tagged"}).ports == {"gei-1/5/1": "tagged"}
 
 

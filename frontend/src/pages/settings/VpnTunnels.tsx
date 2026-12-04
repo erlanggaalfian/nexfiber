@@ -21,6 +21,7 @@ import { SectionHeader } from "../../components/ui/SectionHeader";
 import { StatCard } from "../../components/ui/StatCard";
 import { TonePill } from "../../components/ui/StatusBadge";
 import { api, download, getToken, type VpnList, type VpnTunnel } from "../../lib/api";
+import { useAuth } from "../../lib/auth";
 import { shouldAutoFocus } from "../../lib/desktopFocus";
 
 const schema = z.object({
@@ -168,6 +169,11 @@ function ScriptModal({ tunnel, onClose }: { tunnel: VpnTunnel; onClose: () => vo
 }
 
 export function VpnTunnels() {
+  const { me } = useAuth();
+  // Tunnel dan host adalah baris global yang menerapkan route di
+  // server: tulis hanya Superadmin (backend menolak Admin 403,
+  // putaran 25). Skrip tetap bisa dilihat manager.
+  const canWrite = me.role === "superadmin";
   const qc = useQueryClient();
   const [drawer, setDrawer] = useState<{ edit: VpnTunnel | null } | null>(null);
   const [del, setDel] = useState<VpnTunnel | null>(null);
@@ -214,12 +220,16 @@ export function VpnTunnels() {
     <div>
       <PageTitle title="VPN Tunnels" icon={<ShieldCheck size={16} aria-hidden />}
                  meta={`OpenVPN ${d ? `${d.server_host || "host belum diatur"}:${d.port}` : ""} · subnet ${d?.subnet ?? "—"}`}>
-        <Button busy={sync.isPending} onClick={() => sync.mutate()}>
-          <ArrowsClockwise size={14} /> Sinkronkan status
-        </Button>
-        <Button variant="primary" onClick={() => setDrawer({ edit: null })}>
-          <Plus size={14} /> Tambah tunnel
-        </Button>
+        {canWrite && (
+          <>
+            <Button busy={sync.isPending} onClick={() => sync.mutate()}>
+              <ArrowsClockwise size={14} /> Sinkronkan status
+            </Button>
+            <Button variant="primary" onClick={() => setDrawer({ edit: null })}>
+              <Plus size={14} /> Tambah tunnel
+            </Button>
+          </>
+        )}
       </PageTitle>
 
       {d && !d.status_log_readable && (
@@ -246,20 +256,24 @@ export function VpnTunnels() {
                 value={host ?? d?.server_host ?? ""}
                 onChange={(e) => setHost(e.target.value)}
                 placeholder="vpn.example.com"
+                disabled={!canWrite}
               />
             </Field>
           </div>
-          <Button
-            variant="primary"
-            className="w-full sm:w-auto"
-            disabled={host === null || host.trim() === "" || host === d?.server_host}
-            busy={saveHost.isPending}
-            onClick={() => host && saveHost.mutate(host.trim())}
-          >
-            Simpan
-          </Button>
+          {canWrite && (
+            <Button
+              variant="primary"
+              className="w-full sm:w-auto"
+              disabled={host === null || host.trim() === "" || host === d?.server_host}
+              busy={saveHost.isPending}
+              onClick={() => host && saveHost.mutate(host.trim())}
+            >
+              Simpan
+            </Button>
+          )}
         </div>
         {saveHost.error && <p className="mt-2 text-sm text-down">{saveHost.error.message}</p>}
+        {!canWrite && <p className="mt-2 text-sm text-muted">Tunnel dan host VPN global hanya bisa diubah Superadmin.</p>}
       </section>
 
       <TableCard
@@ -274,7 +288,7 @@ export function VpnTunnels() {
           { label: "Aksi", className: "w-[15%] text-right" },
         ]}
         empty="Belum ada tunnel VPN."
-        emptyAction={<Button variant="primary" onClick={() => setDrawer({ edit: null })}><Plus size={14} /> Tambah tunnel</Button>}
+        emptyAction={canWrite ? <Button variant="primary" onClick={() => setDrawer({ edit: null })}><Plus size={14} /> Tambah tunnel</Button> : undefined}
         loadingText="Memuat tunnel VPN"
         row={(t: VpnTunnel) => (
           <tr key={t.id}>
@@ -287,8 +301,12 @@ export function VpnTunnels() {
             <td>
               <div className={rowActions}>
                 <Button size="sm" onClick={() => setScriptFor(t)}><Terminal size={14} /> Skrip</Button>
-                <Button size="sm" onClick={() => setDrawer({ edit: t })}><PencilSimple size={14} /> Ubah</Button>
-                <Button size="sm" variant="danger" onClick={() => setDel(t)}><Trash size={14} /> Hapus</Button>
+                {canWrite && (
+                  <>
+                    <Button size="sm" onClick={() => setDrawer({ edit: t })}><PencilSimple size={14} /> Ubah</Button>
+                    <Button size="sm" variant="danger" onClick={() => setDel(t)}><Trash size={14} /> Hapus</Button>
+                  </>
+                )}
               </div>
             </td>
           </tr>
@@ -308,11 +326,15 @@ export function VpnTunnels() {
               {" · terakhir "}{fmtAgo(t.last_seen_at)}
             </p>
             <div className={cardActions}>
-              <Button size="sm" onClick={() => setScriptFor(t)}><Terminal size={14} /> Skrip</Button>
-              <Button size="sm" onClick={() => setDrawer({ edit: t })}><PencilSimple size={14} /> Ubah</Button>
-              {/* Tombol terakhir ganjil selebar kartu, pola
-                  OltManagement dan SpeedProfile. */}
-              <Button size="sm" variant="danger" className="col-span-2 w-full" onClick={() => setDel(t)}><Trash size={14} /> Hapus</Button>
+              <Button size="sm" className={canWrite ? undefined : "col-span-2 w-full"} onClick={() => setScriptFor(t)}><Terminal size={14} /> Skrip</Button>
+              {canWrite && (
+                <>
+                  <Button size="sm" onClick={() => setDrawer({ edit: t })}><PencilSimple size={14} /> Ubah</Button>
+                  {/* Tombol terakhir ganjil selebar kartu, pola
+                      OltManagement dan SpeedProfile. */}
+                  <Button size="sm" variant="danger" className="col-span-2 w-full" onClick={() => setDel(t)}><Trash size={14} /> Hapus</Button>
+                </>
+              )}
             </div>
           </MobileCard>
         )}

@@ -153,10 +153,14 @@ async def create_profile(db: AsyncSession, body: dict, user: User) -> dict:
     p = Tr069Profile()
     _apply_profile_fields(p, body, partial=False)
     p.is_default = bool(body.get("is_default"))
+    # Indeks unik parsial satu-default: default lama dibersihkan
+    # SEBELUM flush insert, kalau tidak INSERT kedua is_default=True
+    # melanggar indeks dan menjawab 409 generik (pola VoIP
+    # network_master_service, putaran 25).
+    if p.is_default:
+        await _clear_default(db, None)
     db.add(p)
     await db.flush()
-    if p.is_default:
-        await _clear_default(db, p.id)
     await log_activity(db, action="tr069.profile_create", entity_type="tr069_profile",
                        entity_id=str(p.id), success=True, user_id=user.id)
     await db.commit()
@@ -206,7 +210,7 @@ async def status(db: AsyncSession) -> dict:
     faults_count = 0
     if health["nbi_ok"]:
         try:
-            devices = await client.list_devices()
+            devices = health.get("devices") or []
             cutoff = datetime.now(UTC) - timedelta(hours=24)
             for d in devices:
                 last = d.get("_lastInform")
@@ -217,7 +221,10 @@ async def status(db: AsyncSession) -> dict:
                             online_24h += 1
                     except ValueError:
                         pass
-            faults_count = len(await client.faults(200))
+            # Plafon 200 lama membuat hitungan di atas 200 tampil
+            # tidak jujur; faults per device kecil, 5000 menutup
+            # armada saat ini dengan longgar (putaran 25).
+            faults_count = len(await client.faults(5000))
         except acs.AcsError:
             health["nbi_ok"] = False
     tr069_count = await db.scalar(
@@ -244,7 +251,16 @@ async def list_devices(db: AsyncSession, user: User) -> list[dict]:
             serials[str(serial).upper()] = d
     matched: dict[str, Onu] = {}
     if serials:
-        stmt = select(Onu).where(Onu.deleted_at.is_(None))
+        # Saring serial di SQL (termasuk bentuk alt hex/vendor),
+        # jangan muat semua entitas ONU ter-scope per permintaan.
+        candidates = set(serials)
+        for s in serials:
+            alt = acs.alt_serial(s)
+            if alt:
+                candidates.add(alt)
+        stmt = select(Onu).where(
+            Onu.deleted_at.is_(None),
+            func.upper(Onu.serial_number).in_(candidates))
         if scope is not None:
             stmt = stmt.where(Onu.olt_id.in_(scope))
         for onu in (await db.execute(stmt)).scalars().all():
@@ -337,6 +353,15 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
         vlan_mode = body.get("vlan_mode")
         if vlan_mode is not None and vlan_mode not in ("management", "internet"):
             raise ValidationAppError("vlan_mode harus management atau internet")
+        # Mode efektif management tanpa VLAN manajemen pada profil:
+        # tolak sekarang dengan 422, bukan job yang gagal di worker
+        # sesudah unlock terkirim (putaran 25).
+        if profile_id is not None:
+            effective_mode = vlan_mode or p.vlan_mode
+            if effective_mode == "management" and p.mgmt_vlan is None:
+                raise ValidationAppError(
+                    "Profil mode management butuh VLAN manajemen; "
+                    "isi mgmt_vlan pada profil atau pilih mode internet")
         job = await enqueue(db, "tr069_push", olt_id=onu.olt_id, onu_id=onu.id,
                             payload={"profile_id": profile_id,
                                      "vlan_mode": vlan_mode},
