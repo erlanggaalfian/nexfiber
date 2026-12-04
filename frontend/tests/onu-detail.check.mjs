@@ -446,6 +446,12 @@ check("baris spesifikasi koneksi memakai label hasil rename (tabel pemilik)", ()
     "tombol Pasang profil panel kembali");
   assert.ok(!tr069Src.includes('onClick={() => setConfirm("remove")}'),
     "tombol Lepas TR-069 panel kembali");
+  // Kartu Security pola halaman device ACS: akses per layanan
+  // WAN/LAN + ICMP + akun (pemilik, 2026-12-04).
+  for (const t of ["Akses FTP dari WAN", "Akses Samba dari LAN",
+                   "Balasan ICMP Echo WAN", "Layanan SSH", "Filter MAC WiFi"]) {
+    assert.ok(tr069Src.includes(t), `baris Security ${t} hilang`);
+  }
   assert.ok(page.includes("mgmtMode === null ? NONE"),
             "Mgmt IP kosong = None (konstanta NONE bersama, miring sama seperti blok identitas)");
   assert.ok(page.includes("wanMode === null ? DASH"), "Setup WAN kosong = — redup");

@@ -575,3 +575,11 @@ def test_validate_wan_mode_fields():
         _validate_wan_mode_fields({"onu_mode": "routing", "wan_mode": "static",
                                    "wan_ip": "999.0.0.2", "subnet_mask": "255.255.255.0",
                                    "gateway": "10.0.0.1"})
+
+
+def test_security_fields_acl_huawei():
+    from app.services import genieacs_service as acs
+    assert acs.SECURITY_FIELDS["ftp_wan"][0] == "X_HW_Security.AclServices.FTPWanEnable"
+    assert acs.SECURITY_FIELDS["samba_lan"][0] == "X_HW_Security.AclServices.SamBaLanEnable"
+    assert acs.SECURITY_FIELDS["icmp_echo"][0] == "X_HW_Security.Dosfilter.IcmpEchoReplyEn"
+    assert acs.SECURITY_FIELDS["ssh_enable"][0] == "UserInterface.X_HW_CLISSHControl.Enable"

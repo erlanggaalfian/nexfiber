@@ -517,6 +517,12 @@ export type Tr069DeviceSummary = {
     interface_type: string | null; active: unknown;
     address_source: string | null }[];
   security?: {
+    ftp_wan?: boolean | null; ftp_lan?: boolean | null;
+    http_wan?: boolean | null; http_lan?: boolean | null;
+    ssh_wan?: boolean | null; ssh_lan?: boolean | null;
+    samba_wan?: boolean | null; samba_lan?: boolean | null;
+    telnet_wan?: boolean | null; telnet_lan?: boolean | null;
+    icmp_echo?: boolean | null; firewall_level?: string | null;
     ssh_enable: boolean | null; telnet_access: boolean | null;
     telnet_port: unknown; telnet_wan_security: boolean | null;
     cli_username: string | null; mac_filter: boolean | null;

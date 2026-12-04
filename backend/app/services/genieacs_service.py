@@ -376,19 +376,34 @@ WLAN_FIELDS = {
 
 # Kartu Security (UserInterface X_HW_* Huawei; device lain yang tidak
 # punya path ini menjawab gagal per field, jujur per field).
+# Base security = InternetGatewayDevice: field UserInterface dan
+# X_HW_Security (ACL akses WAN/LAN per layanan, pola halaman device
+# ACS; terverifikasi di HG8145V5 2026-12-04).
 SECURITY_FIELDS = {
-    "ssh_enable": ("X_HW_CLISSHControl.Enable", "xsd:boolean", "bool"),
-    "telnet_access": ("X_HW_CLITelnetAccess.Access", "xsd:boolean", "bool"),
-    "telnet_port": ("X_HW_CLITelnetAccess.TelnetPort", "xsd:unsignedInt", "int"),
-    "telnet_wan_security": ("X_HW_CLITelnetAccess.X_HW_WanSecurityEnable", "xsd:boolean", "bool"),
-    "cli_username": ("X_HW_CLIUserInfo.1.Username", "xsd:string", "string"),
-    "cli_password": ("X_HW_CLIUserInfo.1.Userpassword", "xsd:string", "string"),
-    "web_user_enable": ("X_HW_WebUserInfo.1.Enable", "xsd:boolean", "bool"),
-    "web_user_name": ("X_HW_WebUserInfo.1.UserName", "xsd:string", "string"),
-    "web_user_password": ("X_HW_WebUserInfo.1.Password", "xsd:string", "string"),
-    "web_admin_enable": ("X_HW_WebUserInfo.2.Enable", "xsd:boolean", "bool"),
-    "web_admin_name": ("X_HW_WebUserInfo.2.UserName", "xsd:string", "string"),
-    "web_admin_password": ("X_HW_WebUserInfo.2.Password", "xsd:string", "string"),
+    "ftp_wan": ("X_HW_Security.AclServices.FTPWanEnable", "xsd:boolean", "bool"),
+    "ftp_lan": ("X_HW_Security.AclServices.FTPLanEnable", "xsd:boolean", "bool"),
+    "http_wan": ("X_HW_Security.AclServices.HTTPWanEnable", "xsd:boolean", "bool"),
+    "http_lan": ("X_HW_Security.AclServices.HTTPLanEnable", "xsd:boolean", "bool"),
+    "ssh_wan": ("X_HW_Security.AclServices.SSHWanEnable", "xsd:boolean", "bool"),
+    "ssh_lan": ("X_HW_Security.AclServices.SSHLanEnable", "xsd:boolean", "bool"),
+    "samba_wan": ("X_HW_Security.AclServices.SamBaWanEnable", "xsd:boolean", "bool"),
+    "samba_lan": ("X_HW_Security.AclServices.SamBaLanEnable", "xsd:boolean", "bool"),
+    "telnet_wan": ("X_HW_Security.AclServices.TELNETWanEnable", "xsd:boolean", "bool"),
+    "telnet_lan": ("X_HW_Security.AclServices.TELNETLanEnable", "xsd:boolean", "bool"),
+    "icmp_echo": ("X_HW_Security.Dosfilter.IcmpEchoReplyEn", "xsd:boolean", "bool"),
+    "firewall_level": ("X_HW_Security.X_HW_FirewallLevel", "xsd:string", "string"),
+    "ssh_enable": ("UserInterface.X_HW_CLISSHControl.Enable", "xsd:boolean", "bool"),
+    "telnet_access": ("UserInterface.X_HW_CLITelnetAccess.Access", "xsd:boolean", "bool"),
+    "telnet_port": ("UserInterface.X_HW_CLITelnetAccess.TelnetPort", "xsd:unsignedInt", "int"),
+    "telnet_wan_security": ("UserInterface.X_HW_CLITelnetAccess.X_HW_WanSecurityEnable", "xsd:boolean", "bool"),
+    "cli_username": ("UserInterface.X_HW_CLIUserInfo.1.Username", "xsd:string", "string"),
+    "cli_password": ("UserInterface.X_HW_CLIUserInfo.1.Userpassword", "xsd:string", "string"),
+    "web_user_enable": ("UserInterface.X_HW_WebUserInfo.1.Enable", "xsd:boolean", "bool"),
+    "web_user_name": ("UserInterface.X_HW_WebUserInfo.1.UserName", "xsd:string", "string"),
+    "web_user_password": ("UserInterface.X_HW_WebUserInfo.1.Password", "xsd:string", "string"),
+    "web_admin_enable": ("UserInterface.X_HW_WebUserInfo.2.Enable", "xsd:boolean", "bool"),
+    "web_admin_name": ("UserInterface.X_HW_WebUserInfo.2.UserName", "xsd:string", "string"),
+    "web_admin_password": ("UserInterface.X_HW_WebUserInfo.2.Password", "xsd:string", "string"),
 }
 
 LAN_DHCP_FIELDS = {
@@ -513,7 +528,7 @@ async def edit_section_params(client: GenieAcsClient, device_id: str,
                               index: int = 1, base: str | None = None) -> dict:
     """Ubah field satu kartu panel TR-069 (security/lan_dhcp/dll)."""
     maps = {
-        "security": ("InternetGatewayDevice.UserInterface", SECURITY_FIELDS),
+        "security": ("InternetGatewayDevice", SECURITY_FIELDS),
         "lan_dhcp": ("InternetGatewayDevice.LANDevice.1.LANHostConfigManagement",
                      LAN_DHCP_FIELDS),
         "lan_port": (f"InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.{index}",
@@ -837,7 +852,22 @@ def device_summary(device: dict) -> dict:
             "enable": val(node, "Enable"),
             "username": val(node, "UserName"),
         })
+    acl = _sub(igd, "X_HW_Security", "AclServices") or {}
     security = {
+        "ftp_wan": val(acl, "FTPWanEnable"),
+        "ftp_lan": val(acl, "FTPLanEnable"),
+        "http_wan": val(acl, "HTTPWanEnable"),
+        "http_lan": val(acl, "HTTPLanEnable"),
+        "ssh_wan": val(acl, "SSHWanEnable"),
+        "ssh_lan": val(acl, "SSHLanEnable"),
+        "samba_wan": val(acl, "SamBaWanEnable"),
+        "samba_lan": val(acl, "SamBaLanEnable"),
+        "telnet_wan": val(acl, "TELNETWanEnable"),
+        "telnet_lan": val(acl, "TELNETLanEnable"),
+        "icmp_echo": val(_sub(igd, "X_HW_Security", "Dosfilter"),
+                         "IcmpEchoReplyEn"),
+        "firewall_level": val(_sub(igd, "X_HW_Security"),
+                              "X_HW_FirewallLevel"),
         "ssh_enable": val(_sub(ui, "X_HW_CLISSHControl"), "Enable"),
         "telnet_access": val(_sub(ui, "X_HW_CLITelnetAccess"), "Access"),
         "telnet_port": val(_sub(ui, "X_HW_CLITelnetAccess"), "TelnetPort"),

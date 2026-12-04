@@ -171,6 +171,7 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
       "InternetGatewayDevice.LANDevice.1",
       "InternetGatewayDevice.WANDevice.1",
       "InternetGatewayDevice.UserInterface",
+      "InternetGatewayDevice.X_HW_Security",
       "InternetGatewayDevice.Services.VoiceService.1",
     ]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -403,6 +404,20 @@ function EBool({ value, onChange, disabled, onLabel = "Aktif", offLabel = "Nonak
     <ESelect value={value} onChange={onChange} disabled={disabled}
              options={[{ value: "true", label: onLabel }, { value: "false", label: offLabel }]} />
   );
+}
+
+function ERadios({ name, value, onChange, disabled, onLabel = "Aktif", offLabel = "Nonaktif" }: {
+  name: string; value: string; onChange: (v: string) => void; disabled: boolean;
+  onLabel?: string; offLabel?: string;
+}) {
+  const opt = (v: string, label: string) => (
+    <label key={v} className={`inline-flex items-center gap-1.5 text-sm ${disabled ? "text-faint" : "text-ink"}`}>
+      <input type="radio" name={name} value={v} checked={value === v} disabled={disabled}
+             onChange={() => onChange(v)} className="size-4 accent-[var(--brand)]" />
+      {label}
+    </label>
+  );
+  return <div className="flex flex-wrap items-center gap-x-5 gap-y-1 py-1.5">{opt("true", onLabel)}{opt("false", offLabel)}</div>;
 }
 
 function EPassword({ label, value, onChange, disabled }: {
@@ -787,11 +802,21 @@ function SecurityCard({ dev, managed, busy, onRefresh, onApply }: {
   const s: NonNullable<DevSummary["security"]> = dev.security ?? ({} as NonNullable<DevSummary["security"]>);
   const webUser = (s.web_users ?? []).find((u) => Number(u.index) === 1);
   const webAdmin = (s.web_users ?? []).find((u) => Number(u.index) === 2);
+  const wlan0 = (dev.wlan ?? [])[0];
   const form = useCardForm({
+    ftp_wan: boolStr(s.ftp_wan),
+    ftp_lan: boolStr(s.ftp_lan),
+    http_wan: boolStr(s.http_wan),
+    http_lan: boolStr(s.http_lan),
+    ssh_wan: boolStr(s.ssh_wan),
+    ssh_lan: boolStr(s.ssh_lan),
+    samba_wan: boolStr(s.samba_wan),
+    samba_lan: boolStr(s.samba_lan),
+    telnet_wan: boolStr(s.telnet_wan),
+    telnet_lan: boolStr(s.telnet_lan),
+    icmp_echo: boolStr(s.icmp_echo),
     ssh_enable: boolStr(s.ssh_enable),
     telnet_access: boolStr(s.telnet_access),
-    telnet_port: str(s.telnet_port),
-    telnet_wan_security: boolStr(s.telnet_wan_security),
     cli_username: str(s.cli_username),
     cli_password: "",
     web_user_enable: boolStr(webUser?.enable),
@@ -800,46 +825,66 @@ function SecurityCard({ dev, managed, busy, onRefresh, onApply }: {
     web_admin_enable: boolStr(webAdmin?.enable),
     web_admin_name: str(webAdmin?.username),
     web_admin_password: "",
+    mac_filter: boolStr(wlan0?.mac_filter ?? s.mac_filter),
   });
   const dis = !managed || busy;
+  const R = (label: string, key: string, onLabel?: string, offLabel?: string) => (
+    <ERow label={label}>
+      <ERadios name={`sec-${key}`} value={form.values[key]} disabled={dis}
+               onLabel={onLabel} offLabel={offLabel}
+               onChange={(v) => form.set(key, v)} />
+    </ERow>
+  );
   return (
     <AccordionCard icon={<ShieldCheck size={16} aria-hidden />} title="Security"
       summary={`SSH ${yesNo(s.ssh_enable)} · Telnet ${yesNo(s.telnet_access)}`}
       onRefresh={onRefresh} refreshBusy={busy}>
-      <ERow label="SSH"><EBool value={form.values.ssh_enable} disabled={dis} onLabel="Ya" offLabel="Tidak" onChange={(v) => form.set("ssh_enable", v)} /></ERow>
-      <ERow label="Telnet"><EBool value={form.values.telnet_access} disabled={dis} onLabel="Ya" offLabel="Tidak" onChange={(v) => form.set("telnet_access", v)} /></ERow>
-      <ERow label="Port Telnet"><EText mono type="number" value={form.values.telnet_port} disabled={dis} onChange={(v) => form.set("telnet_port", v)} /></ERow>
-      <ERow label="Telnet WAN aman"><EBool value={form.values.telnet_wan_security} disabled={dis} onLabel="Ya" offLabel="Tidak" onChange={(v) => form.set("telnet_wan_security", v)} /></ERow>
+      {R("Akses FTP dari WAN", "ftp_wan")}
+      {R("Akses FTP dari LAN", "ftp_lan")}
+      {R("Akses antarmuka web dari WAN", "http_wan")}
+      {R("Akses antarmuka web dari LAN", "http_lan")}
+      {R("Akses SSH dari WAN", "ssh_wan")}
+      {R("Akses SSH dari LAN", "ssh_lan")}
+      {R("Akses Samba dari WAN", "samba_wan")}
+      {R("Akses Samba dari LAN", "samba_lan")}
+      {R("Akses Telnet dari WAN", "telnet_wan")}
+      {R("Akses Telnet dari LAN", "telnet_lan")}
+      {R("Balasan ICMP Echo WAN", "icmp_echo", "Izinkan", "Blokir")}
+      {R("Layanan SSH", "ssh_enable")}
+      {R("Layanan Telnet", "telnet_access")}
       <ERow label="Pengguna CLI"><EText mono value={form.values.cli_username} disabled={dis} onChange={(v) => form.set("cli_username", v)} /></ERow>
       <ERow label="Kata sandi CLI">
         <EPassword label="Kata sandi CLI" value={form.values.cli_password} disabled={dis}
                    onChange={(v) => form.set("cli_password", v)} />
       </ERow>
-      <ERow label="Akun web pengguna"><EBool value={form.values.web_user_enable} disabled={dis} onLabel="Ya" offLabel="Tidak" onChange={(v) => form.set("web_user_enable", v)} /></ERow>
+      {R("Akun web pengguna", "web_user_enable")}
       <ERow label="Nama web pengguna"><EText value={form.values.web_user_name} disabled={dis} onChange={(v) => form.set("web_user_name", v)} /></ERow>
       <ERow label="Kata sandi web pengguna">
         <EPassword label="Kata sandi web pengguna" value={form.values.web_user_password} disabled={dis}
                    onChange={(v) => form.set("web_user_password", v)} />
       </ERow>
-      <ERow label="Akun web admin"><EBool value={form.values.web_admin_enable} disabled={dis} onLabel="Ya" offLabel="Tidak" onChange={(v) => form.set("web_admin_enable", v)} /></ERow>
+      {R("Akun web admin", "web_admin_enable")}
       <ERow label="Nama web admin"><EText value={form.values.web_admin_name} disabled={dis} onChange={(v) => form.set("web_admin_name", v)} /></ERow>
       <ERow label="Kata sandi web admin">
         <EPassword label="Kata sandi web admin" value={form.values.web_admin_password} disabled={dis}
                    onChange={(v) => form.set("web_admin_password", v)} />
       </ERow>
-      <Row label="Filter MAC WiFi">{yesNo(s.mac_filter)}</Row>
+      {R("Filter MAC WiFi", "mac_filter")}
       <p className="pt-1 text-xs text-faint">Kata sandi kosong berarti tidak diubah.</p>
       <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
           for (const [k, v] of Object.entries(c)) {
+            if (k === "mac_filter") continue;
             if (k.endsWith("_password")) { if (v) fields[k] = v; }
-            else if (["ssh_enable", "telnet_access", "telnet_wan_security", "web_user_enable", "web_admin_enable"].includes(k)) fields[k] = v === "true";
-            else if (k === "telnet_port") fields[k] = Number(v);
-            else fields[k] = v;
+            else if (k === "cli_username" || k.endsWith("_name")) fields[k] = v;
+            else fields[k] = v === "true";
           }
           if (Object.keys(fields).length) onApply("security", { fields });
+          if ("mac_filter" in c && wlan0) {
+            onApply("wlan", { wlan_index: wlan0.index, fields: { mac_filter: c.mac_filter === "true" } });
+          }
         }} />
     </AccordionCard>
   );
@@ -1063,7 +1108,7 @@ function Tr069Sections({ dev, managed, busy, onRefresh, onApply, onDeleteMapping
         ))}
       </AccordionCard>
       <SecurityCard dev={dev} managed={managed} busy={busy}
-                    onRefresh={() => onRefresh([PATHS.security])} onApply={onApply} />
+                    onRefresh={() => onRefresh([PATHS.security, `${IGD}.X_HW_Security`])} onApply={onApply} />
       <VoiceCard dev={dev} managed={managed} busy={busy}
                  onRefresh={() => onRefresh([PATHS.voice])} onApply={onApply} />
       <AccordionCard icon={<Info size={16} aria-hidden />} title="Device Log"
