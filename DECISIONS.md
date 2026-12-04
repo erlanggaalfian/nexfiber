@@ -378,3 +378,17 @@ Nexfiber. Keduanya keluar dari status Phase 2 "Segera":
   (berebut port 1194 dengan `openvpn-server@server` dan menimpa
   status log yang sama) dinonaktifkan 2026-12-04; satu-satunya
   server OpenVPN kini `openvpn-server@server`.
+
+## Mgmt IP dan Setup WAN upsert (keputusan pemilik, 2026-12-04)
+
+Setting Mgmt IP dan Setup WAN tidak pernah menambahkan ulang yang
+sudah ada: tambahkan jika belum ada, perbarui jika sudah ada dan
+berbeda, jangan sentuh yang sudah sama. Driver membaca keadaan
+perangkat dari dua perintah (`show running-config interface` untuk
+stanza interface, `show onu running config` untuk pon-onu-mng),
+lalu mengirim selisihnya saja. Berlaku untuk IP Manajemen
+(ip-host 2), Setup WAN (service-port 1, flow 1, vlan-filter
+iphost 1), penerapan authorize, dan modify profil. service-port
+hanya diganti bila VLAN-nya berbeda. Entri flow 1 selain VLAN WAN
+adalah VLAN terpasang dan tidak ikut terhapus. Keadaan tidak
+terbaca jatuh ke urutan penuh lama.
