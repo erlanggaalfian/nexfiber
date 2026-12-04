@@ -123,15 +123,13 @@ export type ModalOnu = {
 };
 
 export function OnuActionModals(
-  { state, onu, onClose, onDone, onOpenTr069 }:
+  { state, onu, onClose, onDone }:
   {
     state: OnuModalState | null;
     onu: ModalOnu;
     onClose: () => void;
     /** Dipanggil setelah aksi sukses — halaman memakai ini untuk pesan status. */
     onDone?: (kind: string, r: ActionResult | null) => void;
-    /** Buka popup profil TR-069 (jalur keluar dialog Mode ONU OMCI). */
-    onOpenTr069?: () => void;
   },
 ) {
   const { actions, options, run, location, support } = useOnuAction(onu.id);
@@ -229,42 +227,26 @@ export function OnuActionModals(
           onSubmit={(vlans) => act("attached-vlans", { vlans })} />
       );
     case "onu-mode":
-      // Mode ONU/Setup WAN: ONU TR-069 aplikasi mengubah WAN-nya
-      // lewat ACS (backend menerima kind ini khusus TR-069), jadi
-      // form penuh tampil. ONU OMCI tetap 501 karena sintaks CLI
-      // WAN belum terbukti: dialog menjelaskan itu dan menawarkan
-      // pasang profil TR-069 sebagai jalan keluar, bukan jalan buntu.
-      if (onu.config_method === "tr069") {
-        return (
-          <OnuModeModal {...common("onu-mode")} supported={true} note={null}
-            options={options.data} oltId={onu.olt_id}
-            current={{
-              wan_vlan: onu.wan_vlan ?? null,
-              attached_vlans: onu.attached_vlans,
-              onu_mode: onu.onu_mode,
-              wan_mode: onu.wan_mode,
-              onu_mode_source: onu.onu_mode_source,
-              wan_mode_source: onu.wan_mode_source,
-              pppoe_username: onu.pppoe_username,
-              pppoe_password: onu.pppoe_password ?? null,
-              config_method: "tr069",
-              wan_ip: onu.wan_ip_address ?? null,
-            }}
-            onSubmit={(body) => act("onu-mode", { ...body })} />
-        );
-      }
+      // Mode ONU/Setup WAN dua jalur: OMCI memakai sintaks produksi
+      // SmartOLT (pppoe 1, ip-host 1) sebagai job onu_mode, TR-069
+      // lewat ACS. Formulir penuh tampil untuk keduanya; metode
+      // awal mengikuti metode ONU sekarang.
       return (
-        <ModalShell title="Mode ONU" icon={ACTION_ICON["onu-mode"]} onClose={close}
-                    closeLabel="Tutup" action={onOpenTr069 ? "Pasang profil TR-069" : undefined}
-                    onSubmit={onOpenTr069 ? () => { close(); onOpenTr069(); } : undefined}>
-          <p className="text-sm text-muted">
-            ONU ini masih memakai OMCI. Perintah CLI untuk mengubah Mode ONU dan
-            Setup WAN (Routing, Bridging, DHCP, IP statis, PPPoE) belum terbukti
-            di perangkat uji, jadi Nexfiber tidak mengirim perintah yang belum
-            pasti. Pasang profil TR-069 dari aplikasi supaya Mode ONU dan Setup
-            WAN bisa diubah langsung dari sini.
-          </p>
-        </ModalShell>
+        <OnuModeModal {...common("onu-mode")} supported={true} note={null}
+          options={options.data} oltId={onu.olt_id}
+          current={{
+            wan_vlan: onu.wan_vlan ?? null,
+            attached_vlans: onu.attached_vlans,
+            onu_mode: onu.onu_mode,
+            wan_mode: onu.wan_mode,
+            onu_mode_source: onu.onu_mode_source,
+            wan_mode_source: onu.wan_mode_source,
+            pppoe_username: onu.pppoe_username,
+            pppoe_password: onu.pppoe_password,
+            config_method: onu.config_method === "tr069" ? "tr069" : "omci",
+            wan_ip: onu.wan_ip_address ?? null,
+          }}
+          onSubmit={(body) => act("onu-mode", { ...body })} />
       );
     case "location":
       return (

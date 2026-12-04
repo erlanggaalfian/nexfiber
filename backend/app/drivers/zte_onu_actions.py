@@ -76,6 +76,7 @@ SUPPORTED_KINDS: dict[str, tuple[bool, str | None]] = {
     "onu-type": (True, None),
     "speed-profile": (True, None),
     "mgmt-ip": (True, "IP Manajemen ip-host 2: VLAN bertipe management + profil tcont manajemen di OLT."),
+    "onu-mode": (True, "Mode ONU + Setup WAN: OMCI memakai sintaks produksi SmartOLT (pppoe 1, ip-host 1) sebagai job; TR-069 lewat ACS."),
     "voip-enable": (True, None),
     "voip-disable": (True, None),
     "reboot": (True, None),
@@ -93,11 +94,6 @@ UNSUPPORTED_KINDS: dict[str, str] = {
         "Sintaks restore factory belum terbukti di perangkat uji: "
         "perintahnya hanya disusun mengikuti pola pon-onu-mng tanpa "
         "transkrip CLI. Butuh bukti perintah dari perangkat uji."
-    ),
-    "onu-mode": (
-        "Routing dan Bridging serta WAN (DHCP, IP statis, PPPoE) belum terbukti di perangkat: "
-        "perintahnya hanya ada pada ONU mode TR-069 dan ditolak di ONU uji. "
-        "Butuh bukti perintah dari perangkat uji."
     ),
     "iptv": (
         "Perintah IPTV pada antarmuka ONU membutuhkan profil IPTV (kanal, paket, "
@@ -776,3 +772,126 @@ def build_wan_vlan_upsert(slot: int, port: int, onu_id: int, *, new_vlan: int,
     if mng_cmds:
         commands += [f"pon-onu-mng {iface}", *mng_cmds, "exit"]
     return commands
+
+
+def _onu_mode_l3_cmds(*, onu_mode: str, wan_mode: str,
+                      pppoe_username: str | None, pppoe_password: str | None,
+                      wan_ip: str | None, subnet_mask: str | None,
+                      gateway: str | None, dns: str | None,
+                      wan_remote: bool, mng_state: dict) -> list[str]:
+    """Selisih L3 Mode ONU OMCI terhadap keadaan perangkat.
+
+    Sintaks produksi driver SmartOLT di OLT yang sama: `pppoe 1 nat
+    enable user ... password ...`, `ip-host 1 ip ... mask ...
+    gateway ...`, DHCP `ip-host 1 dhcp-enable enable ...`. Bridging
+    dan webpage tidak memakai L3 OMCI: pppoe/ip-host 1 yang ada
+    dilepas, L2 tetap dari build_wan_vlan_upsert.
+    """
+    cmds: list[str] = []
+    pppoe1 = mng_state.get("pppoe", {}).get(1)
+    ip1 = mng_state.get("ip_host", {}).get(1)
+    routing = onu_mode == "routing"
+    if routing and wan_mode == "pppoe":
+        desired = {"nat": True, "user": pppoe_username,
+                   "password": pppoe_password}
+        if pppoe1 != desired:
+            if pppoe1 is not None:
+                cmds.append("no pppoe 1")
+            cmds.append(f"pppoe 1 nat enable user {pppoe_username} "
+                        f"password {pppoe_password}")
+        if ip1 is not None:
+            cmds.append("no ip-host 1")
+    elif routing and wan_mode == "dhcp":
+        if pppoe1 is not None:
+            cmds.append("no pppoe 1")
+        if not ip1 or ip1.get("mode") != "dhcp":
+            if ip1 is not None:
+                cmds.append("no ip-host 1")
+            cmds.append("ip-host 1 dhcp-enable enable ping-response "
+                        "enable traceroute-response enable")
+    elif routing and wan_mode == "static":
+        if pppoe1 is not None:
+            cmds.append("no pppoe 1")
+        desired = {"mode": "static", "ip": wan_ip, "mask": subnet_mask,
+                   "gateway": gateway, "dns": dns}
+        if ip1 != desired:
+            if ip1 is not None:
+                cmds.append("no ip-host 1")
+            cmd = (f"ip-host 1 ip {wan_ip} mask {subnet_mask} "
+                   f"gateway {gateway}")
+            if dns:
+                cmd += f" primary-dns {dns}"
+            cmds.append(cmd)
+    else:
+        # Bridging atau webpage: L3 tidak diatur OMCI.
+        if pppoe1 is not None:
+            cmds.append("no pppoe 1")
+        if ip1 is not None:
+            cmds.append("no ip-host 1")
+    security = mng_state.get("security_mgmt", {})
+    for idx, proto in ((1, "web"), (2, "telnet")):
+        want = "forward" if wan_remote else "discard"
+        if security.get(idx) != want:
+            cmds.append(f"security-mgmt {idx} state enable mode {want} "
+                        f"ingress-type wan protocol {proto}")
+    return cmds
+
+
+def build_onu_mode_omci_upsert(slot: int, port: int, onu_id: int, *,
+                               onu_mode: str, wan_mode: str,
+                               wan_vlan: int, old_vlan: int | None = None,
+                               pppoe_username: str | None = None,
+                               pppoe_password: str | None = None,
+                               wan_ip: str | None = None,
+                               subnet_mask: str | None = None,
+                               gateway: str | None = None,
+                               dns: str | None = None,
+                               wan_remote: bool = False,
+                               iface_state: dict, mng_state: dict) -> list[str]:
+    """Mode ONU + Setup WAN OMCI upsert: L2 dari build_wan_vlan_upsert
+    ditambah selisih L3. Kosong berarti perangkat sudah sesuai."""
+    commands = build_wan_vlan_upsert(
+        slot, port, onu_id, new_vlan=wan_vlan, old_vlan=old_vlan,
+        iface_state=iface_state, mng_state=mng_state)
+    l3 = _onu_mode_l3_cmds(
+        onu_mode=onu_mode, wan_mode=wan_mode,
+        pppoe_username=pppoe_username, pppoe_password=pppoe_password,
+        wan_ip=wan_ip, subnet_mask=subnet_mask, gateway=gateway, dns=dns,
+        wan_remote=wan_remote, mng_state=mng_state)
+    if l3:
+        iface = onu_iface(slot, port, onu_id)
+        commands += [f"pon-onu-mng {iface}", *l3, "exit"]
+    return commands
+
+
+def build_onu_mode_omci_full(slot: int, port: int, onu_id: int, *,
+                             onu_mode: str, wan_mode: str, wan_vlan: int,
+                             pppoe_username: str | None = None,
+                             pppoe_password: str | None = None,
+                             wan_ip: str | None = None,
+                             subnet_mask: str | None = None,
+                             gateway: str | None = None,
+                             dns: str | None = None,
+                             wan_remote: bool = False) -> list[str]:
+    """Urutan penuh Mode ONU OMCI untuk keadaan perangkat yang tidak
+    terbaca: bongkar dulu yang mungkin ada, lalu pasang tujuan."""
+    v = validate_vlan(wan_vlan)
+    iface = onu_iface(slot, port, onu_id)
+    empty_mng = {"pppoe": {1: {}}, "ip_host": {1: {"mode": "unknown"}},
+                 "security_mgmt": {}}
+    l3 = _onu_mode_l3_cmds(
+        onu_mode=onu_mode, wan_mode=wan_mode,
+        pppoe_username=pppoe_username, pppoe_password=pppoe_password,
+        wan_ip=wan_ip, subnet_mask=subnet_mask, gateway=gateway, dns=dns,
+        wan_remote=wan_remote, mng_state=empty_mng)
+    return [
+        f"interface {iface}",
+        "no service-port 1",
+        f"service-port 1 vport 1 user-vlan {v} vlan {v}",
+        "exit",
+        f"pon-onu-mng {iface}",
+        f"flow 1 pri 0 vlan {v}",
+        f"vlan-filter iphost 1 pri 0 vlan {v}",
+        *l3,
+        "exit",
+    ]

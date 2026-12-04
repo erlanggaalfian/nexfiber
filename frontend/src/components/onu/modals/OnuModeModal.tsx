@@ -9,7 +9,6 @@
  *  plaintext hanya dikirim backend ke role manager); keduanya tetap hanya di state lokal
  *  modal ini dan hilang saat modal ditutup.
  */
-import { Warning } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { api, type IpPool } from "../../../lib/api";
@@ -184,8 +183,7 @@ export function OnuModeModal(
 
   return (
     <ModalShell title="Perbarui mode ONU" icon={icon} subtitle={subtitle} action="Simpan" supported={supported} note={note}
-                busy={busy} error={error} onClose={onClose} dirty={dirty}
-                disabled={!dirty || !valid || (cfg === "omci" && current.config_method === "tr069")}
+                busy={busy} error={error} onClose={onClose} dirty={dirty} disabled={!dirty || !valid}
                 onSubmit={() => onSubmit({
                   wan_vlan: wanVlan === "" ? null : Number(wanVlan),
                   onu_mode: mode,
@@ -236,20 +234,13 @@ export function OnuModeModal(
                     }))} />
           </Row>
           <Row label="Metode konfigurasi" hint={current.config_method === "tr069"
-            ? "Profil TR-069 aktif dari aplikasi, jadi perubahan WAN dikirim lewat TR-069. OMCI untuk WAN belum terbukti di perangkat uji."
-            : "Pasang profil TR-069 dari aplikasi supaya metode TR-069 bisa dipilih."}>
+            ? "Hanya cara mengirim konfigurasi WAN: TR-069 lewat ACS, OMCI lewat perintah CLI ke OLT. Profil TR-069 tetap terpasang dan tetap jalan pada kedua pilihan."
+            : "Hanya cara mengirim konfigurasi WAN: OMCI lewat perintah CLI ke OLT. Pasang profil TR-069 dari aplikasi supaya metode TR-069 bisa dipilih."}>
             <Radios name="config-method" value={cfg} onChange={setCfg}
                     options={[
                       { value: "omci", label: "OMCI" },
                       { value: "tr069", label: "TR-069", disabled: current.config_method !== "tr069" },
                     ]} />
-            {cfg === "omci" && current.config_method === "tr069" && (
-              <p className="mt-1.5 flex items-start gap-1.5 text-xs text-warn" role="alert">
-                <Warning size={14} className="mt-0.5 shrink-0" aria-hidden />
-                Metode OMCI belum terbukti di perangkat uji, jadi perubahan tidak bisa
-                dikirim lewat OMCI. Pilih TR-069 supaya perubahan dikirim lewat ACS.
-              </p>
-            )}
           </Row>
           {isStatic && (
             <>

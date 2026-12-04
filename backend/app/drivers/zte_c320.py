@@ -2372,6 +2372,63 @@ class ZteC320Driver(OltDriver):
                 cli, commands, persist=True, absent_ok=absent,
                 tolerated_ok=tolerated)
 
+    async def set_onu_mode_omci(self, slot: int, port: int, onu_id: int, *,
+                                onu_mode: str, wan_mode: str,
+                                wan_vlan: int, old_vlan: int | None = None,
+                                pppoe_username: str | None = None,
+                                pppoe_password: str | None = None,
+                                wan_ip: str | None = None,
+                                subnet_mask: str | None = None,
+                                gateway: str | None = None,
+                                dns: str | None = None,
+                                wan_remote: bool = False) -> DriverResult:
+        """Mode ONU + Setup WAN lewat OMCI upsert.
+
+        Sintaks L3 produksi driver SmartOLT di OLT yang sama (pppoe 1,
+        ip-host 1), L2 memakai build_wan_vlan_upsert yang sudah
+        terbukti. Keadaan tidak terbaca jatuh ke urutan penuh.
+        """
+        iface = f"gpon-onu_1/{slot}/{port}:{onu_id}"
+        async with self._open_cli() as cli:
+            running = await self._read_onu_state(cli, iface)
+            iface_state, mng_state = parse_onu_running_state(running)
+            full = iface_state is None or mng_state is None
+            if full:
+                commands = za.build_onu_mode_omci_full(
+                    slot, port, onu_id, onu_mode=onu_mode,
+                    wan_mode=wan_mode, wan_vlan=wan_vlan,
+                    pppoe_username=pppoe_username,
+                    pppoe_password=pppoe_password, wan_ip=wan_ip,
+                    subnet_mask=subnet_mask, gateway=gateway, dns=dns,
+                    wan_remote=wan_remote)
+            else:
+                commands = za.build_onu_mode_omci_upsert(
+                    slot, port, onu_id, onu_mode=onu_mode,
+                    wan_mode=wan_mode, wan_vlan=wan_vlan,
+                    old_vlan=old_vlan, pppoe_username=pppoe_username,
+                    pppoe_password=pppoe_password, wan_ip=wan_ip,
+                    subnet_mask=subnet_mask, gateway=gateway, dns=dns,
+                    wan_remote=wan_remote, iface_state=iface_state,
+                    mng_state=mng_state)
+            if not commands:
+                return DriverResult(
+                    success=True, raw_command="",
+                    raw_output=redact_secrets(running),
+                    message="Mode ONU sudah sesuai di perangkat; "
+                            "tidak ada perintah dikirim")
+            tolerated = {c for c in commands
+                         if c.startswith("security-mgmt")}
+            if full:
+                # Urutan penuh tidak tahu entri yang sudah ada: duplikat
+                # flow/vlan-filter adalah keadaan tujuan, bukan gagal.
+                tolerated |= {c for c in commands
+                              if c.startswith(("flow 1 pri",
+                                               "vlan-filter iphost 1 pri"))}
+            absent = frozenset(c for c in commands if c.startswith("no "))
+            return await self._send_config(
+                cli, commands, persist=True, absent_ok=absent,
+                tolerated_ok=frozenset(tolerated))
+
     async def run_onu_commands(self, commands: list[str], *,
                                tolerated: frozenset[str] = frozenset()) -> DriverResult:
         """Blok perintah aksi ONU dari `zte_onu_actions` — satu sesi CLI, satu result.
@@ -3102,11 +3159,13 @@ def parse_onu_running_state(output: str) -> tuple[dict | None, dict | None]:
                     continue
                 rest = rest.strip()
                 static = re.match(
-                    r"ip\s+(\S+)\s+mask\s+(\S+)\s+gateway\s+(\S+)", rest)
+                    r"ip\s+(\S+)\s+mask\s+(\S+)\s+gateway\s+(\S+)"
+                    r"(?:\s+primary-dns\s+(\S+))?", rest)
                 if static:
                     ip_host[host_no] = {"mode": "static", "ip": static.group(1),
                                        "mask": static.group(2),
-                                       "gateway": static.group(3)}
+                                       "gateway": static.group(3),
+                                       "dns": static.group(4)}
                 elif "dhcp-enable enable" in rest:
                     ip_host[host_no] = {"mode": "dhcp"}
                 else:
@@ -3157,6 +3216,12 @@ def parse_onu_running_state(output: str) -> tuple[dict | None, dict | None]:
                     if (n := _safe_int(i)) is not None},
                 "vlan_filter": vlan_filter,
                 "ip_host": ip_host,
+                "pppoe": {n: {"nat": nat.lower() == "enable",
+                              "user": user, "password": password}
+                          for i, nat, user, password in re.findall(
+                              r"^\s*pppoe\s+(\d+)\s+nat\s+(\w+)\s+user\s+(\S+)"
+                              r"(?:\s+password\s+(\S+))?", body, re.M)
+                          if (n := _safe_int(i)) is not None},
                 "security_mgmt": security,
                 "tr069_present": bool(re.search(r"^\s*tr069-mgmt\s+", body, re.M)),
                 "tr069_locked": bool(re.search(

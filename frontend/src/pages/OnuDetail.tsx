@@ -624,7 +624,6 @@ export function OnuDetail() {
       {/* Semua modal aksi ONU dirender satu kali di sini; isinya dipilih oleh `modal`. */}
       <Suspense fallback={null}>
         <OnuActionModals state={modal} onu={modalOnu} onClose={() => setModal(null)}
-                         onOpenTr069={() => setTr069ProfileOpen(true)}
                          onDone={(kind, r) => {
                            // Setelah Hapus sukses, ONU tidak ada lagi: refetch detail hanya
                            // akan jadi ErrorState 404, jadi pergi ke daftar Configured.

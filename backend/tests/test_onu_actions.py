@@ -199,7 +199,7 @@ def test_confirm_tidak_wajib_untuk_aksi_db():
 
 
 def test_kind_belum_terbukti_tidak_punya_pembangun():
-    assert set(za.UNSUPPORTED_KINDS) == {"onu-mode", "iptv", "restore-factory"}
+    assert set(za.UNSUPPORTED_KINDS) == {"iptv", "restore-factory"}
     assert not set(za.UNSUPPORTED_KINDS) & set(za.SUPPORTED_KINDS)
 
 
@@ -454,3 +454,58 @@ def test_wan_vlan_upsert_sudah_sesuai_dan_ganti():
         "vlan-filter iphost 1 pri 0 vlan 19",
         "exit",
     ]
+
+
+def test_onu_mode_omci_upsert_pppoe_dan_bridging():
+    from app.drivers import zte_onu_actions as za
+    from app.drivers.zte_c320 import parse_onu_running_state
+    iface_state, mng_state = parse_onu_running_state(_RUNNING_633)
+    # PPPoE baru: L2 sudah sesuai, L3 menambah pppoe 1 saja.
+    cmds = za.build_onu_mode_omci_upsert(
+        2, 3, 46, onu_mode="routing", wan_mode="pppoe", wan_vlan=15,
+        old_vlan=15, pppoe_username="user@mamura.net",
+        pppoe_password="sandi", wan_remote=True,
+        iface_state=iface_state, mng_state=mng_state)
+    assert "pppoe 1 nat enable user user@mamura.net password sandi" in cmds
+    assert not any(c.startswith("service-port") for c in cmds)
+    # Keadaan yang sama lagi: tidak ada perintah.
+    mng2 = {**mng_state, "pppoe": {1: {"nat": True, "user": "user@mamura.net",
+                                        "password": "sandi"}},
+            "security_mgmt": {1: "forward", 2: "forward"},
+            "flow_pri_vlan": {1: [(0, 15)]}, "vlan_filter": {1: [(0, 15)]}}
+    assert za.build_onu_mode_omci_upsert(
+        2, 3, 46, onu_mode="routing", wan_mode="pppoe", wan_vlan=15,
+        old_vlan=15, pppoe_username="user@mamura.net",
+        pppoe_password="sandi", wan_remote=True,
+        iface_state=iface_state, mng_state=mng2) == []
+    # Bridging melepas pppoe 1, L2 tetap.
+    cmds = za.build_onu_mode_omci_upsert(
+        2, 3, 46, onu_mode="bridging", wan_mode="webpage", wan_vlan=15,
+        old_vlan=15, wan_remote=True,
+        iface_state=iface_state, mng_state=mng2)
+    assert cmds == ["pon-onu-mng gpon-onu_1/2/3:46", "no pppoe 1", "exit"]
+
+
+def test_prepare_onu_mode_validasi():
+    from types import SimpleNamespace
+
+    from app.core.exceptions import ValidationAppError
+    from app.services.onu_action_service import _prepare_onu_mode
+    onu = SimpleNamespace(wan_vlan=15)
+    ok = _prepare_onu_mode(onu, {"onu_mode": "routing", "wan_mode": "pppoe",
+                                 "wan_vlan": 15, "pppoe_username": "u@x.net",
+                                 "pppoe_password": "p", "wan_remote_access": "any"})
+    assert ok["wan_remote"] is True and ok["_old_wan_vlan"] == 15
+    for bad in ({"onu_mode": "routing", "wan_mode": "pppoe", "wan_vlan": 15,
+                 "pppoe_username": "u x", "pppoe_password": "p"},
+                {"onu_mode": "routing", "wan_mode": "static", "wan_vlan": 15,
+                 "wan_ip": "bukan-ip", "subnet_mask": "255.255.255.0",
+                 "gateway": "10.0.0.1"},
+                {"onu_mode": "routing", "wan_mode": "dhcp", "wan_vlan": 15,
+                 "wan_remote_access": "acl"}):
+        try:
+            _prepare_onu_mode(onu, bad)
+        except ValidationAppError:
+            pass
+        else:
+            raise AssertionError(f"payload buruk lolos: {bad}")

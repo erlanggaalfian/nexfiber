@@ -185,7 +185,7 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
     while True:
         rows = list((await db.execute(
             select(Job).where(
-                Job.job_type == "tr069_set_params",
+                Job.job_type.in_(("tr069_set_params", "onu_mode")),
                 Job.status.in_(("success", "failed", "cancelled")),
                 Job.finished_at.is_not(None), Job.finished_at < cutoff,
                 Job.payload.is_not(None),

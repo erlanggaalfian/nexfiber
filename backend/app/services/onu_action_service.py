@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import logging
 import math
+import re
 import time
 
 from sqlalchemy import delete, func, or_, select, text
@@ -39,6 +40,7 @@ from app.core.exceptions import ValidationAppError as ValidationError
 from app.core.exceptions import format_validation_errors
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, owner_scope_id, scope_olt_ids
+from app.core.security import encrypt_secret
 from app.core.serial import is_valid_serial, normalize_serial
 from app.schemas.base import BIGINT_MAX
 from app.drivers import zte_onu_actions as za
@@ -81,6 +83,9 @@ JOB_KINDS: dict[str, str] = {
     # (perintah pemilik 2026-12-04). Eksekusinya tetap run_action
     # yang sama lewat handler worker (via_job).
     "mgmt-ip": "onu_mgmt_ip",
+    # Mode ONU OMCI belasan detik di CLI: antre sebagai job seperti
+    # IP Manajemen. Metode TR-069 tetap job tr069_set_params.
+    "onu-mode": "onu_mode",
 }
 #: kind yang butuh role manager (sama dengan endpoint tulis yang sudah ada).
 #: replace-sn TIDAK di sini: PRD 3.7 memberi replace ke User (kerja
@@ -461,6 +466,20 @@ def _build_commands(kind: str, onu: Onu, pon: PonPort, body: dict,
             gateway=_opt_str_field(body, "gateway"),
             profile=body.get("_mgmt_profile"),
             wan_remote=body.get("wan_remote") is True)
+    if kind == "onu-mode":
+        # Catatan niat: urutan penuh keadaan tujuan. Eksekusi memakai
+        # upsert driver terhadap keadaan perangkat.
+        return za.build_onu_mode_omci_full(
+            slot, port, idx, onu_mode=_str_field(body, "onu_mode"),
+            wan_mode=_opt_str_field(body, "wan_mode") or "webpage",
+            wan_vlan=body.get("wan_vlan"),
+            pppoe_username=_opt_str_field(body, "pppoe_username"),
+            pppoe_password=_opt_str_field(body, "pppoe_password"),
+            wan_ip=_opt_str_field(body, "wan_ip"),
+            subnet_mask=_opt_str_field(body, "subnet_mask"),
+            gateway=_opt_str_field(body, "gateway"),
+            dns=_opt_str_field(body, "dns"),
+            wan_remote=body.get("wan_remote") is True)
     if kind in ("voip-enable", "voip-disable"):
         # Nomor/sandi SIP TIDAK punya sintaks OLT-CLI yang terbukti (hanya
         # `voip protocol sip|none`). Modal lama mengirim keduanya dan backend
@@ -618,6 +637,89 @@ async def _prepare_mgmt_ip(db: AsyncSession, onu, body: dict) -> dict:
     return body
 
 
+_PPPOE_USER_RE = re.compile(r"^[A-Za-z0-9@._\-]{1,64}$")
+_PPPOE_PASS_RE = re.compile(r"^[^\s;]{1,64}$")
+
+
+def _prepare_onu_mode(onu, body: dict) -> dict:
+    """Validasi Mode ONU OMCI di pintu masuk (422 cepat di popup).
+
+    Mengembalikan payload teresolusi untuk job onu_mode: wan_vlan
+    terisi dari body atau nilai ONU sekarang, old_vlan untuk upsert
+    L2, wan_remote boolean dari pilihan akses jarak jauh formulir.
+    """
+    import ipaddress
+
+    onu_mode = str(body.get("onu_mode") or "").lower()
+    if onu_mode not in ("routing", "bridging"):
+        raise ValidationError("onu_mode harus routing atau bridging")
+    wan_vlan = body.get("wan_vlan") or onu.wan_vlan
+    if not isinstance(wan_vlan, int) or isinstance(wan_vlan, bool) \
+            or not 1 <= wan_vlan <= 4094:
+        raise ValidationError("WAN VLAN wajib dipilih (1-4094)")
+    remote = str(body.get("wan_remote_access")
+                 or ("any" if body.get("wan_remote") is True else "disabled")
+                 ).lower()
+    if remote == "acl":
+        raise ValidationError(
+            "Akses jarak jauh hanya dari IP di Remote ACL belum "
+            "didukung; pilih Mati atau Dari mana saja")
+    if remote not in ("disabled", "any"):
+        raise ValidationError("wan_remote_access tidak dikenal")
+    payload = {
+        "onu_mode": onu_mode, "wan_vlan": wan_vlan,
+        "_old_wan_vlan": onu.wan_vlan,
+        "wan_remote": remote == "any",
+    }
+    if onu_mode == "bridging":
+        return payload
+    wan_mode = str(body.get("wan_mode") or "").lower()
+    if wan_mode not in ("webpage", "dhcp", "static", "pppoe"):
+        raise ValidationError(
+            "wan_mode harus webpage, dhcp, static, atau pppoe")
+    payload["wan_mode"] = wan_mode
+    if wan_mode == "pppoe":
+        user = body.get("pppoe_username")
+        password = body.get("pppoe_password")
+        if not isinstance(user, str) or not _PPPOE_USER_RE.match(user):
+            raise ValidationError("Nama pengguna PPPoE tidak valid")
+        if not isinstance(password, str) or not _PPPOE_PASS_RE.match(password):
+            raise ValidationError("Kata sandi PPPoE tidak valid")
+        payload["pppoe_username"] = user
+        payload["pppoe_password"] = password
+    if wan_mode == "static":
+        for key in ("wan_ip", "subnet_mask", "gateway"):
+            value = body.get(key)
+            try:
+                ipaddress.IPv4Address(str(value))
+            except (ValueError, TypeError):
+                raise ValidationError(f"{key} harus alamat IPv4 valid") from None
+            payload[key] = str(value)
+        dns = body.get("dns")
+        if dns:
+            try:
+                ipaddress.IPv4Address(str(dns))
+            except (ValueError, TypeError):
+                raise ValidationError("dns harus alamat IPv4 valid") from None
+            payload["dns"] = str(dns)
+    return payload
+
+
+async def run_onu_mode_job(db: AsyncSession, job, driver) -> dict:
+    """Handler worker job onu_mode: eksekusi run_action yang sama."""
+    user = await db.get(User, job.created_by) if job.created_by else None
+    if user is None:
+        raise DriverError("Aktor job Mode ONU tidak ditemukan")
+    payload = dict(job.payload or {})
+    payload["confirm"] = True
+    result = await run_action(db, job.onu_id, "onu-mode", payload, user,
+                              via_job=True)
+    if not result.get("ok"):
+        raise CommandRejectedError(
+            result.get("detail") or "Mode ONU gagal")
+    return {"ok": True, "detail": result.get("detail", "")}
+
+
 async def run_mgmt_ip_job(db: AsyncSession, job, driver) -> dict:
     """Handler worker job onu_mgmt_ip: eksekusi run_action yang sama.
 
@@ -652,15 +754,10 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # Cakupan dulu: ONU di luar scope menjawab 404 sebelum 501/403
     # membocorkan keberadaan kind untuk id di luar cakupan (R10-3).
     onu, pon = await _onu_and_pon(db, onu_id, user)
-    # Mode ONU/Setup WAN: OMCI tetap 501 (sintaks CLI belum terbukti),
-    # tetapi ONU TR-069 aplikasi mengubah WAN-nya lewat ACS sebagai
-    # job set-params section wan_mode (keputusan pemilik 2026-12-04).
-    if kind == "onu-mode" and onu.config_method == "tr069" \
-            and str(body.get("config_method") or "tr069").lower() != "tr069":
-        raise NotSupportedError(
-            "Metode OMCI dipilih: perintah CLI untuk mengubah Mode ONU dan "
-            "Setup WAN belum terbukti di perangkat uji. Pilih metode TR-069 "
-            "pada formulir supaya perubahan dikirim lewat ACS.")
+    # Mode ONU/Setup WAN dua jalur (keputusan pemilik 2026-12-04):
+    # metode TR-069 mengubah WAN lewat ACS sebagai job set-params
+    # section wan_mode; metode OMCI memakai sintaks produksi SmartOLT
+    # (pppoe 1, ip-host 1) sebagai job onu_mode di bawah.
     if kind == "onu-mode" and onu.config_method == "tr069" \
             and str(body.get("config_method") or "tr069").lower() == "tr069":
         if user.role not in MANAGERS:
@@ -751,6 +848,8 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
             # Validasi penuh di pintu masuk (422 cepat di popup), lalu
             # payload teresolusi yang sama dieksekusi worker.
             payload = await _prepare_mgmt_ip(db, onu, body)
+        elif kind == "onu-mode":
+            payload = _prepare_onu_mode(onu, body)
         job_id = await onu_service.enqueue_onu_job(
             db, onu.serial_number, JOB_KINDS[kind], user, payload)
         return {"ok": True, "executed": False, "job_id": job_id,
@@ -915,6 +1014,8 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         body = {**body, "onu_type_name": onu_type.name}
     if kind == "mgmt-ip":
         body = await _prepare_mgmt_ip(db, onu, body)
+    if kind == "onu-mode":
+        body = _prepare_onu_mode(onu, body)
     # Pre-check bentrok SEBELUM perintah dikirim ke perangkat: kalau dicek sesudah,
     # perangkat sudah berubah tapi commit DB gagal (unique index) dan keduanya menyimpang.
     if kind == "replace-sn":
@@ -1071,6 +1172,19 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                     gateway=body.get("gateway"),
                     profile=body.get("_mgmt_profile"),
                     wan_remote=body.get("wan_remote") is True)
+            elif kind == "onu-mode":
+                result = await driver.set_onu_mode_omci(
+                    pon.slot, pon.port, onu.onu_index,
+                    onu_mode=body.get("onu_mode"),
+                    wan_mode=body.get("wan_mode") or "webpage",
+                    wan_vlan=body.get("wan_vlan"),
+                    old_vlan=body.get("_old_wan_vlan"),
+                    pppoe_username=body.get("pppoe_username"),
+                    pppoe_password=body.get("pppoe_password"),
+                    wan_ip=body.get("wan_ip"),
+                    subnet_mask=body.get("subnet_mask"),
+                    gateway=body.get("gateway"), dns=body.get("dns"),
+                    wan_remote=body.get("wan_remote") is True)
             else:
                 result = await driver.run_onu_commands(commands)
         except Exception as exc:
@@ -1206,6 +1320,20 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         if mode in ("dhcp", "static"):
             onu.wan_remote_access = body.get("wan_remote") is True
         onu.service_vlan_ids = svc_vlans
+    if result.success and kind == "onu-mode":
+        onu.onu_mode = body.get("onu_mode")
+        onu.wan_vlan = body.get("wan_vlan")
+        onu.wan_remote_access = body.get("wan_remote") is True
+        if body.get("onu_mode") == "bridging":
+            onu.wan_mode = "bridging"
+        else:
+            onu.wan_mode = body.get("wan_mode")
+            if body.get("wan_mode") == "pppoe":
+                onu.pppoe_username = body.get("pppoe_username")
+                onu.pppoe_password_enc = encrypt_secret(
+                    body.get("pppoe_password"))
+            if body.get("wan_mode") == "static":
+                onu.wan_ip_address = body.get("wan_ip")
     await log_activity(
         db, action=f"onu.action.{kind}", entity_type="onu", entity_id=str(onu.id),
         success=result.success, user_id=user.id, olt_id=onu.olt_id, onu_id=onu.id,

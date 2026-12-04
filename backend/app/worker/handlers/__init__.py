@@ -156,6 +156,10 @@ async def onu_mgmt_ip(db, job, olt, driver):
     return await onu_action_service.run_mgmt_ip_job(db, job, driver)
 
 
+async def onu_mode(db, job, olt, driver):
+    return await onu_action_service.run_onu_mode_job(db, job, driver)
+
+
 async def tr069_acs(db, job, olt, driver):
     """Aksi ACS lewat NBI GenieACS (bukan CLI OLT; driver tidak dipakai)."""
     return await tr069_service.run_acs_action(db, job)
@@ -197,4 +201,5 @@ HANDLERS: dict[str, Handler] = {
     "tr069_set_params": tr069_acs,
     "tr069_delete_device": tr069_acs,
     "onu_mgmt_ip": onu_mgmt_ip,
+    "onu_mode": onu_mode,
 }

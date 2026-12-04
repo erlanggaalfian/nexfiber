@@ -70,6 +70,9 @@ def scrub_payload_secrets(payload: dict | None) -> dict | None:
     if not payload:
         return payload
     out = dict(payload)
+    for key in list(out):
+        if any(part in key.lower() for part in _SECRET_KEY_PARTS):
+            out[key] = None
     fields = out.get("fields")
     if isinstance(fields, dict):
         out["fields"] = {
@@ -106,7 +109,7 @@ def redact_job(job: Job, viewer: User | None) -> JobOut:
         if job.job_type == "read_onu_running_config":
             result["output"] = None
         updates["result"] = result
-    if job.job_type == "tr069_set_params" and out.payload:
+    if job.job_type in ("tr069_set_params", "onu_mode") and out.payload:
         updates["payload"] = scrub_payload_secrets(out.payload)
     if updates:
         out = out.model_copy(update=updates)

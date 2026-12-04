@@ -106,6 +106,24 @@ class OltDriver(ABC):
         raise NotSupportedError(
             "IP Manajemen belum didukung driver vendor ini")
 
+    async def set_onu_mode_omci(self, slot: int, port: int, onu_id: int, *,
+                                onu_mode: str, wan_mode: str,
+                                wan_vlan: int, old_vlan: int | None = None,
+                                pppoe_username: str | None = None,
+                                pppoe_password: str | None = None,
+                                wan_ip: str | None = None,
+                                subnet_mask: str | None = None,
+                                gateway: str | None = None,
+                                dns: str | None = None,
+                                wan_remote: bool = False) -> DriverResult:
+        """Mode ONU + Setup WAN lewat OMCI upsert.
+
+        Bawaan: tidak didukung vendor ini (501 jujur). Implementasi ZTE
+        memakai sintaks produksi SmartOLT (pppoe 1, ip-host 1).
+        """
+        raise NotSupportedError(
+            "Mode ONU OMCI belum didukung driver vendor ini")
+
     @abstractmethod
     async def fetch_inventory(self) -> OltInventory: ...
 
