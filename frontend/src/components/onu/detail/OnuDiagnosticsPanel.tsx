@@ -128,7 +128,7 @@ function LiveChart({ points, exportRef, serial }: {
     <div className="flex gap-2">
       {/* Label sumbu Y di luar SVG: SVG-nya non-uniform scale, teks di dalamnya ikut melar.
           Satuan di atas tick seperti dummy. */}
-      <div className="flex h-40 w-12 shrink-0 flex-col py-0.5 text-right font-mono-num text-[11px] text-faint">
+      <div className="flex h-40 w-12 shrink-0 flex-col py-0.5 text-right font-mono-num text-[11px] text-muted">
         <span className="mb-1 font-sans font-bold text-muted">{gbps ? "Gbps" : "Mbps"}</span>
         <span className="flex flex-1 flex-col justify-between">
           {[...yLabels].reverse().map((label, i) => <span key={i}>{label}</span>)}
@@ -176,7 +176,7 @@ function LiveChart({ points, exportRef, serial }: {
           </>
         )}
         </div>
-        <p className="mt-1 flex justify-between px-1 font-mono-num text-[11px] text-faint" aria-hidden>
+        <p className="mt-1 flex justify-between px-1 font-mono-num text-[11px] text-muted" aria-hidden>
           {xLabels.map((l, i) => (
             <span key={i} className={l.label === "sekarang" ? "ml-auto" : undefined}>{l.label}</span>
           ))}

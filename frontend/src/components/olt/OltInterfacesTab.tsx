@@ -117,6 +117,10 @@ export function OltInterfacesTab({ oltId }: { oltId: number }) {
     queryKey: ["olts", oltId, "interfaces"],
     queryFn: () => api<OltInterface[]>(`/api/olts/${oltId}/interfaces`),
     staleTime: 30_000,
+    // Baca live memakai sesi CLI: refocus jendela tidak boleh memicu
+    // baca ulang sendiri (global true di main.tsx). Tombol Baca ulang
+    // tetap bekerja lewat q.refetch() eksplisit.
+    refetchOnWindowFocus: false,
     retry: (count, err) =>
       err instanceof ApiError && err.status === 409 ? count < 6 : count < 2,
     retryDelay: (_count, err) =>

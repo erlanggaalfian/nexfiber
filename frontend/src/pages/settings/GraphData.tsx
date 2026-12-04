@@ -141,7 +141,7 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
   return (
     <div>
       <div className="flex gap-2.5">
-        <div className={`flex ${height} w-11 shrink-0 flex-col justify-between py-1 text-right font-mono-num text-[11px] text-faint`}>
+        <div className={`flex ${height} w-11 shrink-0 flex-col justify-between py-1 text-right font-mono-num text-[11px] text-muted`}>
           {(fmtY === axisTick ? axisTickLabels(ticks) : ticks.map((t) => fmtY(t))).map((label, i) => <span key={i}>{label}</span>)}
         </div>
         <div className="min-w-0 grow">
@@ -195,7 +195,7 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
           {/* Satuan saja: rentang waktu sudah terbaca dari tick sumbu di
               bawahnya (tick pertama dan terakhir bertanggal), baris rentang
               terpisah membuat area sumbu padat dan bertumpuk. */}
-          <p className="mt-1.5 px-1 font-mono-num text-[11px] text-faint">{unit}</p>
+          <p className="mt-1.5 px-1 font-mono-num text-[11px] text-muted">{unit}</p>
           <TimeAxis tStart={tStart} tEnd={tEnd} />
         </div>
       </div>

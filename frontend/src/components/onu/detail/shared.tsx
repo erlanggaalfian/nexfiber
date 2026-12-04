@@ -558,7 +558,7 @@ export function TimeAxis({ tStart, tEnd, className = "" }: { tStart: number; tEn
   const ticks = timeTicks(tStart, tEnd);
   if (ticks.length === 0) return null;
   return (
-    <p className={`flex justify-between px-1 font-mono-num text-[10px] text-faint ${className}`} aria-hidden>
+    <p className={`flex justify-between px-1 font-mono-num text-[10px] text-muted ${className}`} aria-hidden>
       {ticks.map((t, i) => (
         <span key={i} className={`whitespace-nowrap ${i % 2 === 1 && i !== ticks.length - 1 ? "max-sm:hidden" : ""}`}>{t}</span>
       ))}
@@ -693,7 +693,7 @@ export function DummyXAxis({ tStart, tEnd, range }: { tStart: number; tEnd: numb
   const labels = dummyXLabels(tStart, tEnd, range);
   if (labels.length === 0) return null;
   return (
-    <p className="mt-1 flex justify-between px-1 font-mono-num text-[11px] text-faint" aria-hidden>
+    <p className="mt-1 flex justify-between px-1 font-mono-num text-[11px] text-muted" aria-hidden>
       {labels.map((l, i) => <span key={i}>{l.label}</span>)}
     </p>
   );

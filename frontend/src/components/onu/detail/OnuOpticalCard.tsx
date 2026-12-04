@@ -240,7 +240,7 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
     <div className="my-2 flex gap-2.5">
       {/* Label sumbu Y di luar SVG: SVG non-uniform scale, teks di dalamnya ikut melar.
           Satuan di atas tick seperti dummy. */}
-      <div className={`flex ${chartH} w-10 shrink-0 flex-col py-1 text-right font-mono-num text-[11px] text-faint`}>
+      <div className={`flex ${chartH} w-10 shrink-0 flex-col py-1 text-right font-mono-num text-[11px] text-muted`}>
         <span className="mb-1 font-sans font-bold text-muted">dBm</span>
         <span className="flex flex-1 flex-col justify-between">
           {axisTickLabels(ticks).map((label, i) => <span key={i}>{label}</span>)}
@@ -615,7 +615,7 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
     <div className="my-2 flex gap-2.5">
       {/* Label sumbu Y di luar SVG: SVG-nya non-uniform scale, teks di dalamnya ikut melar.
           Satuan di atas tick seperti dummy. */}
-      <div className={`flex ${chartH} w-10 shrink-0 flex-col py-1 text-right font-mono-num text-[11px] text-faint`}>
+      <div className={`flex ${chartH} w-10 shrink-0 flex-col py-1 text-right font-mono-num text-[11px] text-muted`}>
         <span className="mb-1 font-sans font-bold text-muted">{gbps ? "Gbps" : "Mbps"}</span>
         <span className="flex flex-1 flex-col justify-between">
           {[...yLabels].reverse().map((label, i) => <span key={i}>{label}</span>)}
