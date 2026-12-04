@@ -67,7 +67,7 @@ import type { ModalOnu, OnuModalState } from "../components/onu/modals/OnuAction
  *  mount, dan saat pengguna membuka modal pertama kodenya sudah ada. */
 const OnuActionModals = lazy(() =>
   import("../components/onu/modals/OnuActionModals").then((m) => ({ default: m.OnuActionModals })));
-import { BackLink, ErrorState, NotFoundPage, Skeleton, StaleBanner, fmtDateTime, validRxDbm } from "../components/data";
+import { BackLink, ErrorPage, NotFoundPage, Skeleton, StaleBanner, fmtDateTime, validRxDbm } from "../components/data";
 
 /** Sampel sah terakhir dari riwayat sinyal yang sudah dimuat halaman:
  *  subteks kotak Rx saat nilai kini kosong (strip tetap nilai utama). */
@@ -451,7 +451,7 @@ export function OnuDetail() {
     if (onu.error instanceof ApiError && onu.error.status === 404) {
       return <NotFoundPage title="ONU tidak ditemukan" detail="ONU yang dicari tidak ada atau sudah dihapus." />;
     }
-    return <ErrorState message={onu.error?.message ?? "Gagal memuat ONU"} onRetry={() => onu.refetch()} />;
+    return <ErrorPage title="Detail ONU" message={onu.error?.message ?? "Gagal memuat ONU"} onRetry={() => onu.refetch()} />;
   }
   const d = onu.data;
   const ipLive = liveIp ?? d.ip_address;

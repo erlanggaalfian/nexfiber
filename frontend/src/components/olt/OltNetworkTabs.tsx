@@ -428,8 +428,10 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
     mutationFn: () => api(`/api/olts/${oltId}/save-config`, { method: "POST" }),
     onSuccess: () => toast.success("Job simpan konfigurasi diantrekan"),
   });
-  if (q.isPending) return <Skeleton rows={4} text="Memuat pengaturan lanjutan…" />;
-  if (q.isError) return <ErrorState message={`Gagal memuat: ${errText(q.error)}`} onRetry={() => q.refetch()} />;
+  // Keadaan muat dan gagal tetap di dalam cangkang tab yang sama dengan
+  // keadaan berhasil, supaya judul dan kartu tab tidak hilang sesaat.
+  if (q.isPending) return <TabShell title="Lanjutan" form><Skeleton rows={4} text="Memuat pengaturan lanjutan…" /></TabShell>;
+  if (q.isError) return <TabShell title="Lanjutan" form><ErrorState message={`Gagal memuat: ${errText(q.error)}`} onRetry={() => q.refetch()} /></TabShell>;
   const v = form ?? q.data;
   // Isian dikosongkan disimpan sebagai 0 dan ditampilkan kosong (bukan
   // angka 0 yang menyesatkan); Simpan mati sampai semua interval valid.

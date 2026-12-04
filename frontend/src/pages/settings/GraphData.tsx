@@ -840,7 +840,7 @@ export function GraphData() {
         olts.isPending ? (
           <Skeleton text="Memuat data grafik…" rows={6} />
         ) : olts.isError && !olts.data ? (
-          <ErrorState message={olts.error.message} onRetry={() => olts.refetch()} />
+          <ErrorState page message={olts.error.message} onRetry={() => olts.refetch()} />
         ) : (
           <>
             {olts.isError && <StaleBanner onRetry={() => olts.refetch()} />}
@@ -850,7 +850,7 @@ export function GraphData() {
       ) : stats.isPending || retention.isPending || olts.isPending ? (
         <Skeleton text="Memuat data grafik…" rows={6} />
       ) : failedWithoutData || !retention.data || !stats.data ? (
-        <ErrorState message={failed?.message ?? "Gagal memuat"} onRetry={() => {
+        <ErrorState page message={failed?.message ?? "Gagal memuat"} onRetry={() => {
           stats.refetch(); retention.refetch(); olts.refetch();
         }} />
       ) : (

@@ -16,7 +16,7 @@ import { ArrowClockwise, Broadcast, Globe, LinkBreak, Thermometer } from "@phosp
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useParams, useSearchParams } from "react-router";
 import {
-  BackLink, ErrorState, NotFoundPage, PageTitle, Skeleton, StaleBanner, StatusBadge, fmt1, fmtDateTime, nf, vendorLabel,
+  BackLink, ErrorPage, NotFoundPage, PageTitle, Skeleton, StaleBanner, StatusBadge, fmt1, fmtDateTime, nf, vendorLabel,
 } from "../components/data";
 import { OltSyncProgress } from "../components/OltSyncProgress";
 import { Button } from "../components/ui/button";
@@ -116,7 +116,7 @@ export function OltDetail() {
     if (q.error instanceof ApiError && q.error.status === 404) {
       return <NotFoundPage title="OLT tidak ditemukan" detail="OLT yang dicari tidak ada atau sudah dihapus." />;
     }
-    return <ErrorState message={`Gagal memuat Detail OLT: ${q.error?.message ?? ""}`} onRetry={() => q.refetch()} />;
+    return <ErrorPage title="Detail OLT" message={`Gagal memuat Detail OLT: ${q.error?.message ?? ""}`} onRetry={() => q.refetch()} />;
   }
   const d = q.data;
   const online = d.onu_by_status.online ?? 0;

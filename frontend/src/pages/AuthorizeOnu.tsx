@@ -7,6 +7,7 @@
  *  Speed profile dipisah jadi 2 dropdown (download/upload, Opsi A) — tiap arah pilih
  *  baris speed_profiles sendiri, bebas dikombinasikan.
  */
+import { Warning } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -16,7 +17,7 @@ import * as z from "zod";
 import { decimalInRange, parseDecimal } from "../lib/decimal";
 import { masterName } from "../lib/formSchemas";
 import { Field, input } from "../components/crud";
-import { BackLink, ErrorState, NotFoundPage, PageTitle, Skeleton, profileLabel } from "../components/data";
+import { BackLink, EmptyPageCard, ErrorPage, NotFoundPage, PageTitle, Skeleton, profileLabel } from "../components/data";
 import { Card } from "../components/ui/Card";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { shouldAutoFocus } from "../lib/desktopFocus";
@@ -302,12 +303,16 @@ export function AuthorizeOnu() {
   }
   if (pending.isPending) return <Skeleton text="Memuat ONU…" rows={4} />;
   if (pending.isError) {
-    return <ErrorState message={pending.error.message} onRetry={() => pending.refetch()} retryBusy={pending.isFetching} />;
+    return <ErrorPage title="Otorisasi ONU" message={pending.error.message} onRetry={() => pending.refetch()} retryBusy={pending.isFetching} />;
   }
   if (!onu) {
     return (
-      <ErrorState message={`${serial} tidak ada di daftar unconfigured OLT ini (mungkin sudah diotorisasi).`}
-                  action={<Link to="/unconfigured" className={buttonClass("secondary", "md")}>Kembali ke Unconfigured</Link>} />
+      <>
+        <PageTitle title="Otorisasi ONU" />
+        <EmptyPageCard icon={<Warning size={24} />} title="ONU tidak ada di daftar unconfigured"
+          detail={`${serial} tidak ada di daftar unconfigured OLT ini (mungkin sudah diotorisasi).`}
+          action={<Link to="/unconfigured" className={`${buttonClass("primary", "md")} mt-6`}>Kembali ke Unconfigured</Link>} />
+      </>
     );
   }
 

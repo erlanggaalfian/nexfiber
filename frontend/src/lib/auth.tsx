@@ -36,7 +36,10 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
       api<void>("/api/auth/change-password", { method: "POST", json: body }),
   });
   const mismatch = confirm.length > 0 && newPw !== confirm;
-  const canSave = oldPw.length > 0 && newPw.length >= 12 && newPw === confirm;
+  // Backend menolak kata sandi baru yang sama dengan yang lama (422);
+  // peringatkan di isian sebelum kirim supaya tidak berakhir galat server.
+  const sameAsOld = newPw.length > 0 && newPw === oldPw;
+  const canSave = oldPw.length > 0 && newPw.length >= 12 && newPw === confirm && !sameAsOld;
   // Meter kekuatan password (prototipe putaran 13): 3 segmen dari panjang
   // dan ragam karakter, petunjuk dinamis sisa karakter.
   const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(newPw)).length;
@@ -46,7 +49,9 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
     : newPw.length >= 8 ? 1 : 0;
   const strengthLabel = ["", "Cukup", "Kuat", "Sangat kuat"][strength];
   const strengthTone = ["", "bg-warn", "bg-brand", "bg-up"][strength];
-  const strengthHint = newPw.length < 12
+  const strengthHint = sameAsOld
+    ? "Kata sandi baru harus berbeda dari kata sandi lama."
+    : newPw.length < 12
     ? `Minimal 12 karakter${newPw.length > 0 ? `, kurang ${12 - newPw.length} lagi` : ""}. Gunakan campuran huruf, angka, dan simbol.`
     : newPw === confirm && confirm.length > 0
       ? "Kata sandi baru sama dan memenuhi syarat."
@@ -69,7 +74,8 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
     <>
       <PasswordField label="Kata sandi saat ini" value={oldPw} onChange={setOldPw} autoComplete="current-password" />
       <PasswordField label="Kata sandi baru" value={newPw} onChange={setNewPw} autoComplete="new-password"
-               hint={strengthHint} />
+               hint={strengthHint}
+               error={sameAsOld ? "Kata sandi baru tidak boleh sama dengan kata sandi lama." : undefined} />
       {newPw.length > 0 && (
         <div className="-mt-1 mb-3">
           <div className="flex gap-1" aria-hidden>

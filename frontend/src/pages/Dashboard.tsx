@@ -728,7 +728,7 @@ export function Dashboard() {
       {q.isPending ? (
         <DashboardSkeleton />
       ) : !q.data ? (
-        <ErrorState message={`Gagal memuat Dashboard: ${q.error?.message ?? ""}`} onRetry={() => q.refetch()} />
+        <ErrorState page message={`Gagal memuat Dashboard: ${q.error?.message ?? ""}`} onRetry={() => q.refetch()} />
       ) : (
         <div className="flex flex-col gap-5">
           {q.isError && <StaleBanner onRetry={() => q.refetch()} />}

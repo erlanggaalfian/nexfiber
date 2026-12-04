@@ -302,16 +302,45 @@ export function ChartSkeleton() {
   );
 }
 
-export function ErrorState({ message, cause, onRetry, retryBusy, action }: {
-  message: string; cause?: string; onRetry?: () => void; retryBusy?: boolean; action?: ReactNode;
+/** Keadaan gagal satu bentuk dengan EmptyState: ikon peringatan, pesan,
+ *  sebab opsional, lalu satu aksi, rata tengah dengan ruang napas lega.
+ *  Bentuk lama (teks merah rata kiri sebaris tombol) membuat keadaan
+ *  gagal halaman penuh terbaca sebagai teks lepas tanpa bingkai dan
+ *  tidak sekeluarga dengan keadaan kosong. `page` membungkusnya dalam
+ *  kartu untuk keadaan yang menjadi seluruh isi halaman; tanpa `page`
+ *  ia duduk di dalam kartu atau panel pemanggil. */
+export function ErrorState({ message, cause, onRetry, retryBusy, action, page = false }: {
+  message: string; cause?: string; onRetry?: () => void; retryBusy?: boolean; action?: ReactNode; page?: boolean;
+}) {
+  const body = (
+    <div className="flex flex-col items-center gap-3 px-6 py-10 text-center" role="alert">
+      <span aria-hidden className="flex h-12 w-12 items-center justify-center rounded-full bg-down/10 text-down">
+        <Warning size={24} />
+      </span>
+      <p className="max-w-md text-sm font-medium text-ink">{message}</p>
+      {cause && <p className="max-w-md text-xs text-muted">{cause}</p>}
+      {(onRetry || action) && (
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+          {onRetry && <Button variant="fiber" onClick={onRetry} busy={retryBusy}>Coba lagi</Button>}
+          {action}
+        </div>
+      )}
+    </div>
+  );
+  return page ? <Card className="mx-auto mt-10 max-w-xl">{body}</Card> : body;
+}
+
+/** Keadaan gagal halaman penuh: judul halaman lalu kartu ErrorState,
+ *  sekeluarga NotFoundPage supaya halaman detail yang gagal dimuat
+ *  tidak tampil sebagai teks lepas tanpa judul. */
+export function ErrorPage({ title, message, cause, onRetry, retryBusy, action }: {
+  title: string; message: string; cause?: string; onRetry?: () => void; retryBusy?: boolean; action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-3 p-4" role="alert">
-      <p className="text-down">{message}</p>
-      {onRetry && <Button onClick={onRetry} busy={retryBusy}>Coba lagi</Button>}
-      {action}
-      {cause && <p className="w-full text-xs text-muted">{cause}</p>}
-    </div>
+    <>
+      <PageTitle title={title} />
+      <ErrorState page message={message} cause={cause} onRetry={onRetry} retryBusy={retryBusy} action={action} />
+    </>
   );
 }
 
@@ -369,7 +398,7 @@ export function BackLink({ to, label, className = "inline-flex" }: { to: string;
  *  halaman belum dibangun, dan gerbang peran supaya tiga layar itu
  *  seragam. Tombol memakai buttonClass (radius-md + hover), bukan pill:
  *  pill hanya untuk badge status (DESIGN §6). */
-export function EmptyPageCard({ icon, title, detail }: { icon: ReactNode; title: string; detail: string }) {
+export function EmptyPageCard({ icon, title, detail, action }: { icon: ReactNode; title: string; detail: string; action?: ReactNode }) {
   return (
     <Card className="mx-auto mt-10 flex max-w-xl flex-col items-center px-6 py-14 text-center">
       <span aria-hidden className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-subtle text-muted">
@@ -377,9 +406,11 @@ export function EmptyPageCard({ icon, title, detail }: { icon: ReactNode; title:
       </span>
       <h2 className="text-lg font-semibold text-ink">{title}</h2>
       <p className="mt-1.5 max-w-sm text-sm text-muted">{detail}</p>
-      <Link to="/" className={`${buttonClass("primary", "md")} mt-6`}>
-        Kembali ke Dashboard
-      </Link>
+      {action ?? (
+        <Link to="/" className={`${buttonClass("primary", "md")} mt-6`}>
+          Kembali ke Dashboard
+        </Link>
+      )}
     </Card>
   );
 }
