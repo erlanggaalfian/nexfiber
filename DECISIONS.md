@@ -446,3 +446,21 @@ field-nya kosong berarti tidak diubah. Bukti live 2026-12-04: SSID
 Nisa Comel disunting di kartu Wireless LAN 1 ONU HWTC15FEC6B1,
 Terapkan/Batal muncul, Batal memulihkan nilai, job set-params wmm
 126492 sukses.
+
+## Mode ONU dan Setup WAN berfungsi via TR-069 (keputusan pemilik, 2026-12-04)
+
+Dialog "Mode ONU (Segera)" dihapus. ONU TR-069 aplikasi mengubah
+Mode ONU dan Setup WAN lewat ACS sebagai job set-params section
+wan_mode: PPPoE pada WANPPPConnection internet, DHCP dan IP statis
+pada WANIPConnection internet (koneksi manajemen TR069/MGMT tidak
+pernah dipilih, dibuat baru bila belum ada), Bridging lewat
+ConnectionType PPPoE_Bridged atau IP_Bridged. IP statis mewajibkan
+subnet mask dan gateway (dari pool CIDR dan gateway pool, atau
+isian manual), DNS opsional. ONU OMCI tetap 501 karena sintaks CLI
+WAN belum terbukti di perangkat uji, tetapi dialognya kini
+menjelaskan itu dan menawarkan tombol Pasang profil TR-069.
+Sinkron TR-069 juga menyimpan kata sandi PPPoE terbaca perangkat ke
+pppoe_password_enc (manager saja) supaya modal terisi penuh. Bukti
+live 2026-12-04: ONU HWTC15FEC6B1 job 126514 sukses (enable,
+connection_type, username, password, nat terkirim; vlan terantre),
+ONU OMCI menjawab 501.
