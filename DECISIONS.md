@@ -481,4 +481,11 @@ Akses jarak jauh WAN "Dari mana saja" memetakan security-mgmt 1/2
 forward, "Mati" discard; pilihan Remote ACL ditolak 422 jujur
 karena belum ada sintaks ACL terbukti. Payload job onu_mode ikut
 disensor redact_job dan dibersihkan housekeeping seperti
-tr069_set_params. Bukti live menyusul pada laporan penerapan.
+tr069_set_params. Bukti live 2026-12-05: job onu_mode 126655 (Bridging) dan 126656
+(PPPoE) sukses pada F609 ZTEGCC574F39, perintah `pppoe 1 nat
+enable` diterima OLT dan IP WAN kembali. Pengecualian perangkat:
+Huawei HG8145V5 menolak `pppoe 1` dengan 63993 unknown ME (ONT
+tidak punya ME PPPoE OMCI; SmartOLT menelan kode ini sebagai
+benign), jadi Nexfiber melaporkannya jujur dan PPPoE Huawei tetap
+lewat TR-069, sedangkan DHCP/IP statis/Bridging/VLAN OMCI memakai
+ME IP host yang didukung.
