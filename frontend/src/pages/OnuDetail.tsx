@@ -94,6 +94,7 @@ import {
 } from "../components/onu/detail/shared";
 import { OnuHeaderCard, OnuIdentityCard } from "../components/onu/detail/OnuHeaderCard";
 import { OnuServiceCard, OnuSpeedProfileCard } from "../components/onu/detail/OnuServiceCard";
+import { Tr069ProfileModal } from "../components/onu/detail/OnuTr069Card";
 import {
   DIAG_LABEL, OnuActionsCard, OnuDiagnosticsPanel, type DiagView,
 } from "../components/onu/detail/OnuDiagnosticsPanel";
@@ -283,6 +284,8 @@ export function OnuDetail() {
   // Panel TR-069 tinggal di kartu Status, tampil hanya sesudah tombolnya
   // diklik (perintah pemilik 2026-12-04).
   const [tr069Open, setTr069Open] = useState(false);
+  // Baris Profil TR-069 membuka popup pemilih profil (perintah pemilik 2026-12-04).
+  const [tr069ProfileOpen, setTr069ProfileOpen] = useState(false);
   const [vlanPrimerOpen, setVlanPrimerOpen] = useState(false);
   const [note, setNote] = useState("");
   /** Panel output diagnostik: satu panel, isi = hasil job view yang terakhir diminta. */
@@ -573,10 +576,7 @@ export function OnuDetail() {
         <OnuServiceCard
           d={d} ipLive={ipLive} wanIpLive={wanIpLive} isManager={isManager}
           onAction={setModal} onVlanPrimer={() => setVlanPrimerOpen(true)}
-          onOpenTr069={() => {
-            setTr069Open(true);
-            requestAnimationFrame(() => document.getElementById("tr069")?.scrollIntoView({ behavior: "smooth" }));
-          }}
+          onOpenTr069={() => setTr069ProfileOpen(true)}
           lastRxSample={lastSignalSample(signal.data, "rx_power_dbm")}
           lastOltRxSample={lastSignalSample(signal.data, "olt_rx_power_dbm")}
         />
@@ -633,6 +633,16 @@ export function OnuDetail() {
         <PrimaryVlanModal serial={onu.data.serial_number} oltId={onu.data.olt_id}
                           currentVlanId={onu.data.vlan_id}
                           onClose={() => setVlanPrimerOpen(false)} onDone={setNote} />
+      )}
+      {tr069ProfileOpen && onu.data && (
+        <Tr069ProfileModal
+          d={onu.data}
+          onClose={() => setTr069ProfileOpen(false)}
+          onDone={() => {
+            setTr069Open(true);
+            requestAnimationFrame(() => document.getElementById("tr069")?.scrollIntoView({ behavior: "smooth" }));
+          }}
+        />
       )}
     </div>
   );

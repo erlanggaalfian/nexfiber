@@ -5,7 +5,9 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { Broadcast } from "@phosphor-icons/react";
 import { Confirm, Drawer, Field, JobTrace, input } from "../../crud";
+import { Help, ModalShell, Row as ModalRow, Select } from "../modals/ModalShell";
 import { fmtAgo } from "../../data";
 import { Button } from "../../ui/button";
 import { TonePill } from "../../ui/StatusBadge";
@@ -390,5 +392,100 @@ function WlanDrawer({ edit, onClose, onSubmit }: {
         </select>
       </Field>
     </Drawer>
+  );
+}
+
+/** Popup pemilih profil TR-069 (dibuka dari baris Profil TR-069):
+ *  pasang atau ganti profil ACS lewat job CLI OLT, atau lepas TR-069.
+ *  Sesudah job sukses, panel TR-069 di kartu Status dibuka. */
+export function Tr069ProfileModal({ d, onClose, onDone }: {
+  d: OnuDetail; onClose: () => void; onDone: () => void;
+}) {
+  const qc = useQueryClient();
+  const [selected, setSelected] = useState<string>("");
+  const [jobId, setJobId] = useState<number | null>(null);
+  const tr069 = useQuery({
+    queryKey: ["onu-tr069", d.id],
+    queryFn: () => api<OnuTr069>(`/api/onus/${d.id}/tr069`),
+  });
+  const profiles = useQuery({
+    queryKey: ["tr069-profiles"],
+    queryFn: () => api<Tr069Profile[]>("/api/settings/tr069/profiles"),
+  });
+  const act = useMutation({
+    mutationFn: (profileId: number | null) =>
+      api<{ job_id: number }>(`/api/onus/${d.id}/tr069/actions/push-profile`, {
+        method: "POST", json: { profile_id: profileId },
+      }),
+    onSuccess: (r) => setJobId(r.job_id),
+  });
+  const job = useJob(jobId);
+  const jobDone = job.data && ["success", "failed", "cancelled"].includes(job.data.status);
+  useEffect(() => {
+    if (jobDone) {
+      qc.invalidateQueries({ queryKey: ["onu-tr069", d.id] });
+      qc.invalidateQueries({ queryKey: ["onus", d.serial_number] });
+      qc.invalidateQueries({ queryKey: ["onu", d.id] });
+    }
+  }, [jobDone, qc, d.id, d.serial_number]);
+
+  const t = tr069.data;
+  const activeProfiles = (profiles.data ?? []).filter((p) => p.is_active);
+  const currentId = t?.profile ? String(t.profile.id) : "";
+  const value = selected || currentId
+    || String(activeProfiles.find((p) => p.is_default)?.id ?? "");
+  const managed = t?.config_method === "tr069";
+
+  if (jobId !== null) {
+    return (
+      <ModalShell title={`Job profil TR-069 #${jobId}`} icon={<Broadcast size={16} aria-hidden />}
+                  onClose={() => { onDone(); onClose(); }} closeLabel="Tutup">
+        <JobTrace jobId={jobId} />
+      </ModalShell>
+    );
+  }
+  return (
+    <ModalShell
+      title="Profil TR-069" icon={<Broadcast size={16} aria-hidden />}
+      onClose={onClose} action={managed ? "Ganti profil" : "Pasang profil"}
+      busy={act.isPending} error={act.error?.message ?? null}
+      disabled={!value || profiles.isPending || tr069.isPending}
+      onSubmit={() => act.mutate(Number(value))}
+      extra={managed ? (
+        <Button size="sm" variant="danger" busy={act.isPending}
+                onClick={() => act.mutate(null)}>
+          Lepas TR-069
+        </Button>
+      ) : undefined}
+    >
+      <ModalRow label="Keadaan sekarang">
+        <span className="text-sm text-muted">
+          {tr069.isPending ? "Memuat…" : managed
+            ? `TR-069 aktif${t?.profile ? ` · profil ${t.profile.name}` : ""}`
+            : "Tidak aktif, ONU dikelola OMCI"}
+        </span>
+      </ModalRow>
+      <ModalRow label="Profil ACS">
+        {profiles.isPending ? (
+          <p className="text-sm text-muted" role="status">Memuat daftar profil…</p>
+        ) : activeProfiles.length === 0 ? (
+          <p className="text-sm text-muted">
+            Belum ada profil TR-069 aktif. Buat dulu di Settings, lalu TR-069.
+          </p>
+        ) : (
+          <Select value={value} onChange={setSelected} label="Profil ACS" placeholder="Pilih profil…" autoFocus>
+            {activeProfiles.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}{p.is_default ? " (bawaan)" : ""}</option>
+            ))}
+          </Select>
+        )}
+      </ModalRow>
+      <Help>
+        Profil didorong ke ONU lewat OLT sebagai job. Sesudah terpasang, tombol
+        TR-069 di kartu Status aktif dan WAN ONU dikelola lewat GenieACS.
+      </Help>
+      {profiles.error && <p className="mt-2 text-xs text-down">{profiles.error.message}</p>}
+      {tr069.error && <p className="mt-2 text-xs text-down">{tr069.error.message}</p>}
+    </ModalShell>
   );
 }

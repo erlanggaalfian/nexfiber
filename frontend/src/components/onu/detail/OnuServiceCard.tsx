@@ -91,6 +91,7 @@ export function OnuServiceCard(
               value={d.config_method === "tr069" ? "Aktif" : "Tidak aktif"}
               dot={d.config_method === "tr069" ? "up" : "idle"}
               onEdit={isManager ? onOpenTr069 : undefined}
+              linkValue
             />
             <DRow label="Autentikasi" value={d.auth_type === "loid" ? `LOID · ${dash(d.loid)}` : d.auth_type === "sn" ? "Nomor seri" : d.auth_type === "password" ? "Kata sandi" : d.auth_type.toUpperCase()} />
             <DRow label="VLAN terpasang" value={
