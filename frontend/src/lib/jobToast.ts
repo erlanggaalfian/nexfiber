@@ -59,6 +59,7 @@ const JOB_TYPE_LABEL: Record<string, string> = {
   tr069_refresh: "Refresh interfaces TR-069",
   tr069_set_params: "Ubah parameter TR-069",
   tr069_delete_device: "Hapus device dari ACS",
+  onu_mgmt_ip: "Perbarui IP Manajemen",
 };
 
 export function jobTypeLabel(job: Pick<Job, "job_type" | "payload">): string {

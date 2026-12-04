@@ -43,6 +43,7 @@ JobType = Enum(
     "tr069_refresh",
     "tr069_set_params",
     "tr069_delete_device",
+    "onu_mgmt_ip",
     "test_connection",
     "refresh_onu_detail",
     "resync_onu",

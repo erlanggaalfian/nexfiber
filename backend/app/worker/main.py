@@ -282,7 +282,7 @@ WRITE_CLI_JOBS = frozenset({
     "apply_speed_profile", "resync_onu", "set_onu_vlan", "replace_onu", "move_onu",
     "restore_factory", "create_vlan", "delete_vlan", "push_speed_profile",
     "set_vlan_ports", "set_port_config",
-    "save_olt_config", "tr069_push",
+    "save_olt_config", "tr069_push", "onu_mgmt_ip",
 })
 
 # Semua tipe job CLI (bukan SNMP-only): kelas progres untuk tenggat

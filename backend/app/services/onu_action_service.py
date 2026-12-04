@@ -15,6 +15,7 @@ Kontrak API ada di `routers/onu_actions.py`. Aturan tetap di sini:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import math
 import time
@@ -74,6 +75,11 @@ JOB_KINDS: dict[str, str] = {
     # ini kini job urutan penuh hapus lalu otorisasi.
     "replace-sn": "replace_onu",
     "move": "move_onu",
+    # IP Manajemen berjalan belasan detik di CLI (24 perintah + write):
+    # antre sebagai job supaya popup tidak menahan operator selama itu
+    # (perintah pemilik 2026-12-04). Eksekusinya tetap run_action
+    # yang sama lewat handler worker (via_job).
+    "mgmt-ip": "onu_mgmt_ip",
 }
 #: kind yang butuh role manager (sama dengan endpoint tulis yang sudah ada).
 #: replace-sn TIDAK di sini: PRD 3.7 memberi replace ke User (kerja
@@ -543,9 +549,89 @@ def _assert_built_identity(onu, built_identity) -> None:
             "ONU berpindah posisi atau berganti nomor seri; muat ulang lalu coba lagi")
 
 
+async def _prepare_mgmt_ip(db: AsyncSession, onu, body: dict) -> dict:
+    """Validasi + resolusi IP Manajemen (popup SmartOLT).
+
+    VLAN wajib bertipe management di master OLT ini, profil tcont
+    manajemen dicari dari katalog profil OLT, subnet boleh prefix atau
+    netmask titik. Dipakai pintu enqueue (422 cepat) dan jalur eksekusi
+    worker; hasil resolusi (_mgmt_vlan_number, _mgmt_profile) ikut di
+    payload job supaya worker tidak menebak ulang.
+    """
+    mode = body.get("mode")
+    if mode not in ("inactive", "dhcp", "static"):
+        raise ValidationError("mode harus inactive, dhcp, atau static")
+    raw_mask = body.get("netmask")
+    if raw_mask is not None:
+        if isinstance(raw_mask, int) and not isinstance(raw_mask, bool):
+            prefix = raw_mask
+        elif isinstance(raw_mask, str) and raw_mask.strip().isdigit():
+            prefix = int(raw_mask.strip())
+        else:
+            prefix = None
+        if prefix is not None:
+            if not 0 <= prefix <= 32:
+                raise ValidationError("prefix subnet harus 0 sampai 32")
+            mask_int = (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF if prefix else 0
+            body = {**body, "netmask": ".".join(
+                str((mask_int >> s) & 0xFF) for s in (24, 16, 8, 0))}
+    if mode != "inactive":
+        vlan_master_id = _id_field(body, "vlan_id")
+        vlan_row = await db.get(Vlan, vlan_master_id) if vlan_master_id else None
+        if vlan_row is None or vlan_row.olt_id not in (None, onu.olt_id):
+            raise ValidationError("VLAN manajemen tidak dikenal di OLT ini")
+        if vlan_row.type != "management":
+            raise ValidationError(
+                f"VLAN {vlan_row.vlan_id} belum ditandai management; "
+                "tandai dulu di halaman OLT VLAN")
+        profile_name = None
+        for pattern in ("%voipmng%", "%mgmt%", "%mng%"):
+            profile_name = await db.scalar(
+                select(SpeedProfile.name).where(
+                    SpeedProfile.name.ilike(pattern),
+                    (SpeedProfile.olt_id == onu.olt_id)
+                    | SpeedProfile.olt_id.is_(None)).limit(1))
+            if profile_name:
+                break
+        if not profile_name and onu.download_speed_profile_id:
+            profile_name = await db.scalar(
+                select(SpeedProfile.name).where(
+                    SpeedProfile.id == onu.download_speed_profile_id))
+        if not profile_name:
+            raise ValidationError(
+                "Profil tcont manajemen tidak ditemukan di katalog OLT ini")
+        body = {**body, "_mgmt_vlan_number": vlan_row.vlan_id,
+                "_mgmt_profile": profile_name}
+    return body
+
+
+async def run_mgmt_ip_job(db: AsyncSession, job, driver) -> dict:
+    """Handler worker job onu_mgmt_ip: eksekusi run_action yang sama.
+
+    Aktor dari created_by job (operator yang menekan Simpan) supaya
+    log aktivitas dan cek cakupan tetap atas nama operator itu.
+    Kegagalan aksi menjadi kegagalan job dengan sebab yang sama.
+    """
+    user = await db.get(User, job.created_by) if job.created_by else None
+    if user is None:
+        raise DriverError("Aktor job IP Manajemen tidak ditemukan")
+    payload = dict(job.payload or {})
+    payload["confirm"] = True
+    result = await run_action(db, job.onu_id, "mgmt-ip", payload, user,
+                              via_job=True)
+    if not result.get("ok"):
+        raise DriverError(result.get("detail") or "IP Manajemen gagal")
+    return {"ok": True, "detail": result.get("detail", "")}
+
+
 async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
-                     user: User) -> dict:
-    """Satu pintu POST /api/onus/{id}/actions/{kind}."""
+                     user: User, *, via_job: bool = False) -> dict:
+    """Satu pintu POST /api/onus/{id}/actions/{kind}.
+
+    via_job=True hanya dari handler worker job onu_mgmt_ip: kind yang
+    biasanya diantrekan dieksekusi langsung di sini, dan kunci tulis
+    OLT tidak diambil ulang karena worker sudah memegangnya.
+    """
     # Cakupan dulu: ONU di luar scope menjawab 404 sebelum 501/403
     # membocorkan keberadaan kind untuk id di luar cakupan (R10-3).
     onu, pon = await _onu_and_pon(db, onu_id, user)
@@ -572,7 +658,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                 "commands": []}
 
     # Kind yang sudah punya job: pakai ulang, jangan duplikasi alur.
-    if kind in JOB_KINDS:
+    if kind in JOB_KINDS and not via_job:
         payload: dict | None = None
         if kind in ("disable", "enable"):
             payload = {"enabled": kind == "enable"}
@@ -607,6 +693,10 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
             if details is not None and not isinstance(details, str):
                 raise ValidationError("details harus teks")
             payload = {"reason": reason, "details": details}
+        elif kind == "mgmt-ip":
+            # Validasi penuh di pintu masuk (422 cepat di popup), lalu
+            # payload teresolusi yang sama dieksekusi worker.
+            payload = await _prepare_mgmt_ip(db, onu, body)
         job_id = await onu_service.enqueue_onu_job(
             db, onu.serial_number, JOB_KINDS[kind], user, payload)
         return {"ok": True, "executed": False, "job_id": job_id,
@@ -770,53 +860,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
             raise ValidationError("Tipe ONU nonaktif tidak bisa diterapkan")
         body = {**body, "onu_type_name": onu_type.name}
     if kind == "mgmt-ip":
-        # IP Manajemen ip-host 2 (popup SmartOLT): VLAN wajib VLAN bertipe
-        # management di master OLT ini, profil tcont manajemen dicari dari
-        # katalog profil OLT, subnet boleh prefix atau netmask titik.
-        mode = body.get("mode")
-        if mode not in ("inactive", "dhcp", "static"):
-            raise ValidationError("mode harus inactive, dhcp, atau static")
-        raw_mask = body.get("netmask")
-        if raw_mask is not None:
-            if isinstance(raw_mask, int) and not isinstance(raw_mask, bool):
-                prefix = raw_mask
-            elif isinstance(raw_mask, str) and raw_mask.strip().isdigit():
-                prefix = int(raw_mask.strip())
-            else:
-                prefix = None
-            if prefix is not None:
-                if not 0 <= prefix <= 32:
-                    raise ValidationError("prefix subnet harus 0 sampai 32")
-                mask_int = (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF if prefix else 0
-                body = {**body, "netmask": ".".join(
-                    str((mask_int >> s) & 0xFF) for s in (24, 16, 8, 0))}
-        if mode != "inactive":
-            vlan_master_id = _id_field(body, "vlan_id")
-            vlan_row = await db.get(Vlan, vlan_master_id) if vlan_master_id else None
-            if vlan_row is None or vlan_row.olt_id not in (None, onu.olt_id):
-                raise ValidationError("VLAN manajemen tidak dikenal di OLT ini")
-            if vlan_row.type != "management":
-                raise ValidationError(
-                    f"VLAN {vlan_row.vlan_id} belum ditandai management; "
-                    "tandai dulu di halaman OLT VLAN")
-            profile_name = None
-            for pattern in ("%voipmng%", "%mgmt%", "%mng%"):
-                profile_name = await db.scalar(
-                    select(SpeedProfile.name).where(
-                        SpeedProfile.name.ilike(pattern),
-                        (SpeedProfile.olt_id == onu.olt_id)
-                        | SpeedProfile.olt_id.is_(None)).limit(1))
-                if profile_name:
-                    break
-            if not profile_name and onu.download_speed_profile_id:
-                profile_name = await db.scalar(
-                    select(SpeedProfile.name).where(
-                        SpeedProfile.id == onu.download_speed_profile_id))
-            if not profile_name:
-                raise ValidationError(
-                    "Profil tcont manajemen tidak ditemukan di katalog OLT ini")
-            body = {**body, "_mgmt_vlan_number": vlan_row.vlan_id,
-                    "_mgmt_profile": profile_name}
+        body = await _prepare_mgmt_ip(db, onu, body)
     # Pre-check bentrok SEBELUM perintah dikirim ke perangkat: kalau dicek sesudah,
     # perangkat sudah berubah tapi commit DB gagal (unique index) dan keduanya menyimpang.
     if kind == "replace-sn":
@@ -935,7 +979,11 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # kunci sesi tulis yang sama dengan job tulis worker (DECISIONS.md:
     # tulis serial satu sesi config). Tanpa kunci, sesi config dari proses
     # API bisa menyisip di tengah sesi config worker ke OLT yang sama.
-    async with olt_cli_lock(olt.id) as acquired:
+    # via_job: worker sudah memegang kunci tulis yang sama selama
+    # handler berjalan; mengambil try-lock lagi di sini pasti gagal.
+    lock_ctx = (contextlib.nullcontext(True) if via_job
+                else olt_cli_lock(olt.id))
+    async with lock_ctx as acquired:
         if not acquired:
             raise ConflictError(
                 "OLT sedang dipakai sesi tulis lain; coba lagi sesaat lagi")

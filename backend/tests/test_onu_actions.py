@@ -306,3 +306,18 @@ def test_parse_wan_remote_dari_running_config():
     assert rows[(1, 1, 6)] is False
     assert (1, 1, 7) not in rows
     assert rows[(1, 1, 8)] is True
+
+
+
+def test_mgmt_ip_kind_berbasis_job():
+    """IP Manajemen diantrekan sebagai job onu_mgmt_ip (perintah pemilik
+    2026-12-04): popup tidak menahan operator selama CLI berjalan."""
+    from app.models.job import JobType
+    from app.services.onu_action_service import JOB_KINDS
+    from app.worker.handlers import HANDLERS
+    from app.worker.main import WRITE_CLI_JOBS
+
+    assert JOB_KINDS["mgmt-ip"] == "onu_mgmt_ip"
+    assert "onu_mgmt_ip" in JobType.enums
+    assert "onu_mgmt_ip" in HANDLERS
+    assert "onu_mgmt_ip" in WRITE_CLI_JOBS
