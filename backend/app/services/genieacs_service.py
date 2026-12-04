@@ -675,6 +675,7 @@ def device_summary(device: dict) -> dict:
     for entry in wan["ppp"]:
         node = entry["node"]
         ppp_out.append({
+            "index": entry["index"],
             "path": entry["path"],
             "name": val(node, "Name"),
             "username": val(node, "Username"),
@@ -698,6 +699,7 @@ def device_summary(device: dict) -> dict:
     for entry in wan["ip"]:
         node = entry["node"]
         ip_out.append({
+            "index": entry["index"],
             "path": entry["path"],
             "name": val(node, "Name"),
             "connection_type": val(node, "ConnectionType"),
