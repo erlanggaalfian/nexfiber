@@ -163,17 +163,27 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
   // sesudah refreshObject), jadi tanpa ini kartu tampil setengah
   // kosong. Job selesai memicu muat ulang data panel.
   const autoRefreshed = useRef(false);
+  const autoRefresh = useMutation({
+    mutationFn: (paths: string[]) =>
+      api<{ job_id: number }>(`/api/onus/${d.id}/tr069/actions/refresh`, {
+        method: "POST", json: { paths },
+      }),
+    onSuccess: (r) => setJobId(r.job_id),
+    // Job refresh lain masih berjalan (409) bukan galat untuk
+    // ditampilkan: data tetap dimuat job yang sedang berjalan itu.
+    onError: () => {},
+  });
   useEffect(() => {
     const dev = tr069.data?.device;
     if (autoRefreshed.current || !dev || tr069.data?.config_method !== "tr069") return;
     autoRefreshed.current = true;
-    act.mutate({ kind: "refresh", body: { paths: [
+    autoRefresh.mutate([
       "InternetGatewayDevice.DeviceInfo",
       "InternetGatewayDevice.LANDevice.1",
       "InternetGatewayDevice.WANDevice.1",
       "InternetGatewayDevice.UserInterface",
       "InternetGatewayDevice.Services.VoiceService.1",
-    ] } });
+    ]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tr069.data]);
 
