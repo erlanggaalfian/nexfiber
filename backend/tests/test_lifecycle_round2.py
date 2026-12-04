@@ -60,7 +60,14 @@ def test_error_patterns_cover_repo_error_texts():
 
 
 async def test_send_config_stops_on_first_error():
+    # Upsert Setup WAN: keadaan perangkat menunjukkan service-port 1
+    # VLAN 10, jadi penggantian ke 100 mengirim no service-port dulu;
+    # error pada perintah itu menghentikan sisa urutan.
     cli = FakeCli({
+        "show onu running config gpon-onu_1/1/1:1": (
+            "interface gpon-onu_1/1/1:1\n"
+            "  service-port 1 vport 1 user-vlan 10 vlan 10\n"
+            "!\n"),
         "interface gpon-onu_1/1/1:1": "",
         "no service-port 1": "%Error 20206: Unrecognized command",
         "service-port 1 vport 1 user-vlan 100 vlan 100": "",
@@ -79,7 +86,9 @@ async def test_send_config_success_sends_all_and_exits():
     driver = _driver(cli)
     result = await driver.set_onu_vlan(1, 1, 1, None, 100)
     assert result.success is True
-    assert cli.sent[0] == "configure terminal"
+    # Upsert membaca keadaan perangkat dulu, baru masuk mode config.
+    assert cli.sent[0] == "show onu running config gpon-onu_1/1/1:1"
+    assert "configure terminal" in cli.sent
     # Tulis konfigurasi kini di-persist: `write` adalah perintah terakhir,
     # setelah keluar dari mode config (bukan lagi `exit` penutup).
     assert cli.sent[-1] == "write"

@@ -1316,8 +1316,31 @@ class ZteC320Driver(OltDriver):
                         raw_output=redact_secrets("\n".join(outputs)),
                         message=f"ONU ID {req.onu_id} sudah dipakai serial lain "
                                 "di perangkat")
+            # Penerapan sebagai upsert: baca keadaan interface saat ini,
+            # kirim hanya yang belum ada atau berbeda (konsep pemilik
+            # 2026-12-04). Entry yang baru dibuat tetap wajib write
+            # walau selisihnya kosong, supaya entry-nya tersimpan.
+            running = await self._read(
+                cli, f"show onu running config gpon-onu_1/{req.slot}/{req.port}:{req.onu_id}")
+            outputs.append(running)
+            iface_state, _mng_state = parse_onu_running_state(running)
+            if iface_state is None:
+                apply_cmds = build_authorize_apply_commands(req)
+            else:
+                apply_cmds = build_authorize_apply_upsert(req, iface_state)
+            if not apply_cmds and not created.success:
+                # Entry lama dan perangkat sudah persis seperti diminta.
+                return DriverResult(
+                    success=True,
+                    raw_command=" ; ".join(part for part in sent if part),
+                    raw_output=redact_secrets("\n".join(outputs)),
+                    message="Konfigurasi sudah sesuai di perangkat; "
+                            "tidak ada perintah dikirim")
+            if not apply_cmds:
+                apply_cmds = [f"interface gpon-onu_1/{req.slot}/{req.port}:{req.onu_id}",
+                              "exit"]
             applied = await self._send_config(
-                cli, build_authorize_apply_commands(req), persist=True,
+                cli, apply_cmds, persist=True,
                 absent_ok=frozenset({"no service-port 1"}))
             outputs.append(applied.raw_output)
             sent.append(applied.raw_command)
@@ -1336,18 +1359,58 @@ class ZteC320Driver(OltDriver):
         # Pemetaan arah sama persis dengan authorize: upload -> tcont 1, download ->
         # gemport traffic-limit. Tcont adalah arah upload saja; download tidak pernah
         # dikirim sebagai tcont.
-        onu_iface = f"gpon-onu_1/{req.slot}/{req.port}:{req.onu_id}"
-        commands = [f"interface {onu_iface}"]
+        # Validasi token sebelum sesi CLI dibuka: nama/profil tidak sah
+        # harus gagal di builder, bukan sesudah koneksi ke OLT.
         if req.name:
-            commands.append(f"name {za.validate_cli_text(req.name, 'Nama ONU')}")
+            za.validate_cli_text(req.name, "Nama ONU")
         if req.upload_profile:
-            commands.append(f"tcont 1 profile {za.validate_profile_name(req.upload_profile)}")
-            commands.append("gemport 1 tcont 1")
+            za.validate_profile_name(req.upload_profile)
         if req.download_profile:
-            commands.append(
-                f"gemport 1 traffic-limit downstream {za.validate_profile_name(req.download_profile)}")
-        commands.append("exit")
+            za.validate_profile_name(req.download_profile)
+        onu_iface = f"gpon-onu_1/{req.slot}/{req.port}:{req.onu_id}"
         async with self._open_cli() as cli:
+            # Upsert: baca keadaan interface, kirim hanya selisihnya.
+            running = await self._read(
+                cli, f"show onu running config {onu_iface}")
+            iface_state, _mng_state = parse_onu_running_state(running)
+            if iface_state is None:
+                commands = [f"interface {onu_iface}"]
+                if req.name:
+                    commands.append(
+                        f"name {za.validate_cli_text(req.name, 'Nama ONU')}")
+                if req.upload_profile:
+                    commands.append(
+                        f"tcont 1 profile {za.validate_profile_name(req.upload_profile)}")
+                    commands.append("gemport 1 tcont 1")
+                if req.download_profile:
+                    commands.append(
+                        f"gemport 1 traffic-limit downstream "
+                        f"{za.validate_profile_name(req.download_profile)}")
+                commands.append("exit")
+            else:
+                commands = []
+                if req.name and iface_state.get("name") != \
+                        za.validate_cli_text(req.name, "Nama ONU"):
+                    commands.append(
+                        f"name {za.validate_cli_text(req.name, 'Nama ONU')}")
+                if req.upload_profile:
+                    prof = za.validate_profile_name(req.upload_profile)
+                    if iface_state.get("tcont", {}).get(1) != prof:
+                        commands.append(f"tcont 1 profile {prof}")
+                    if iface_state.get("gemport_tcont", {}).get(1) != 1:
+                        commands.append("gemport 1 tcont 1")
+                if req.download_profile:
+                    prof = za.validate_profile_name(req.download_profile)
+                    if iface_state.get("gemport_downstream", {}).get(1) != prof:
+                        commands.append(
+                            f"gemport 1 traffic-limit downstream {prof}")
+                if not commands:
+                    return DriverResult(
+                        success=True, raw_command="",
+                        raw_output=redact_secrets(running),
+                        message="Konfigurasi sudah sesuai di perangkat; "
+                                "tidak ada perintah dikirim")
+                commands = [f"interface {onu_iface}", *commands, "exit"]
             return await self._send_config(cli, commands, persist=True)
 
     async def delete(self, slot: int, port: int, onu_id: int) -> DriverResult:
@@ -2200,29 +2263,90 @@ class ZteC320Driver(OltDriver):
         if old_vlan is not None:
             za.validate_vlan(old_vlan)
         onu_iface = f"gpon-onu_1/{slot}/{port}:{onu_id}"
-        removals = ["no service-port 1"]
-        commands = [
-            f"interface {onu_iface}",
-            "no service-port 1",
-            f"service-port 1 vport 1 user-vlan {new_vlan} vlan {new_vlan}",
-            "exit",
-        ]
-        if old_vlan != new_vlan:
-            commands.append(f"pon-onu-mng {onu_iface}")
-            if old_vlan is not None:
-                removals += [f"no flow 1 pri 0 vlan {old_vlan}",
-                             f"no vlan-filter iphost 1 pri 0 vlan {old_vlan}"]
-                # Urutan referensi: no flow, flow, no vlan-filter,
-                # vlan-filter (D12).
-                commands += [f"no flow 1 pri 0 vlan {old_vlan}",
-                             f"flow 1 pri 0 vlan {new_vlan}",
-                             f"no vlan-filter iphost 1 pri 0 vlan {old_vlan}"]
-            else:
-                commands.append(f"flow 1 pri 0 vlan {new_vlan}")
-            commands += [f"vlan-filter iphost 1 pri 0 vlan {new_vlan}", "exit"]
         async with self._open_cli() as cli:
+            # Upsert Setup WAN: keadaan perangkat yang menentukan.
+            # Bagian yang sudah menunjuk VLAN tujuan tidak disentuh;
+            # catatan DB (old_vlan) hanya cadangan bila keadaan
+            # perangkat tidak terbaca.
+            running = await self._read(
+                cli, f"show onu running config {onu_iface}")
+            iface_state, mng_state = parse_onu_running_state(running)
+            if iface_state is None or mng_state is None:
+                removals = ["no service-port 1"]
+                commands = [
+                    f"interface {onu_iface}",
+                    "no service-port 1",
+                    f"service-port 1 vport 1 user-vlan {new_vlan} vlan {new_vlan}",
+                    "exit",
+                ]
+                if old_vlan != new_vlan:
+                    commands.append(f"pon-onu-mng {onu_iface}")
+                    if old_vlan is not None:
+                        removals += [f"no flow 1 pri 0 vlan {old_vlan}",
+                                     f"no vlan-filter iphost 1 pri 0 vlan {old_vlan}"]
+                        commands += [f"no flow 1 pri 0 vlan {old_vlan}",
+                                     f"flow 1 pri 0 vlan {new_vlan}",
+                                     f"no vlan-filter iphost 1 pri 0 vlan {old_vlan}"]
+                    else:
+                        commands.append(f"flow 1 pri 0 vlan {new_vlan}")
+                    commands += [f"vlan-filter iphost 1 pri 0 vlan {new_vlan}", "exit"]
+                return await self._send_config(cli, commands, persist=True,
+                                               absent_ok=frozenset(removals))
+            commands = za.build_wan_vlan_upsert(
+                slot, port, onu_id, new_vlan=new_vlan,
+                iface_state=iface_state, mng_state=mng_state)
+            if not commands:
+                return DriverResult(
+                    success=True, raw_command="",
+                    raw_output=redact_secrets(running),
+                    message="Setup WAN sudah sesuai di perangkat; "
+                            "tidak ada perintah dikirim")
+            removals = frozenset(c for c in commands if c.startswith("no "))
             return await self._send_config(cli, commands, persist=True,
-                                           absent_ok=frozenset(removals))
+                                           absent_ok=removals)
+
+    async def set_mgmt_ip_host(self, slot: int, port: int, onu_id: int, *,
+                               mode: str, vlan: int | None = None,
+                               ip: str | None = None,
+                               netmask: str | None = None,
+                               gateway: str | None = None,
+                               profile: str | None = None,
+                               wan_remote: bool = False) -> DriverResult:
+        """IP Manajemen upsert: baca keadaan perangkat, kirim selisihnya.
+
+        Tambahkan yang belum ada, perbarui yang berbeda, jangan sentuh
+        yang sudah sama (konsep pemilik 2026-12-04). Keadaan tidak
+        terbaca (stanza terpotong) jatuh ke urutan penuh lama yang
+        membongkar dulu, bukan menebak dari bacaan sebagian.
+        """
+        iface = f"gpon-onu_1/{slot}/{port}:{onu_id}"
+        async with self._open_cli() as cli:
+            running = await self._read(
+                cli, f"show onu running config {iface}")
+            iface_state, mng_state = parse_onu_running_state(running)
+            if iface_state is None or mng_state is None:
+                commands = za.build_mgmt_ip_host(
+                    slot, port, onu_id, mode=mode, vlan=vlan, ip=ip,
+                    netmask=netmask, gateway=gateway, profile=profile,
+                    wan_remote=wan_remote)
+            else:
+                commands = za.build_mgmt_ip_host_upsert(
+                    slot, port, onu_id, mode=mode, vlan=vlan, ip=ip,
+                    netmask=netmask, gateway=gateway, profile=profile,
+                    wan_remote=wan_remote, iface_state=iface_state,
+                    mng_state=mng_state)
+            if not commands:
+                return DriverResult(
+                    success=True, raw_command="",
+                    raw_output=redact_secrets(running),
+                    message="IP Manajemen sudah sesuai di perangkat; "
+                            "tidak ada perintah dikirim")
+            tolerated = frozenset(
+                c for c in commands if c.startswith("security-mgmt"))
+            absent = frozenset(c for c in commands if c.startswith("no "))
+            return await self._send_config(
+                cli, commands, persist=True, absent_ok=absent,
+                tolerated_ok=tolerated)
 
     async def run_onu_commands(self, commands: list[str], *,
                                tolerated: frozenset[str] = frozenset()) -> DriverResult:
@@ -2378,6 +2502,49 @@ def build_authorize_apply_commands(req: AuthorizeRequest) -> list[str]:
         )
     commands.append("exit")
     return commands
+
+
+def build_authorize_apply_upsert(req: AuthorizeRequest, iface_state: dict) -> list[str]:
+    """Blok penerapan authorize sebagai upsert terhadap keadaan interface.
+
+    Tambahkan yang belum ada, perbarui yang berbeda, jangan sentuh
+    yang sudah sama (konsep pemilik 2026-12-04). service-port hanya
+    diganti bila VLAN-nya berbeda. Daftar kosong berarti perangkat
+    sudah persis seperti diminta.
+    """
+    onu_iface = f"gpon-onu_1/{req.slot}/{req.port}:{req.onu_id}"
+    commands: list[str] = []
+    if req.name:
+        name = za.validate_cli_text(req.name, "Nama ONU")
+        if iface_state.get("name") != name:
+            commands.append(f"name {name}")
+    if req.description:
+        descr = za.validate_cli_text(req.description, "Deskripsi ONU")
+        if iface_state.get("description") != descr:
+            commands.append(f"description {descr}")
+    if req.upload_profile:
+        prof = za.validate_profile_name(req.upload_profile)
+        if iface_state.get("tcont", {}).get(1) != prof:
+            commands.append(f"tcont 1 profile {prof}")
+        if iface_state.get("gemport_tcont", {}).get(1) != 1:
+            commands.append("gemport 1 tcont 1")
+    if req.download_profile:
+        prof = za.validate_profile_name(req.download_profile)
+        if iface_state.get("gemport_downstream", {}).get(1) != prof:
+            commands.append(f"gemport 1 traffic-limit downstream {prof}")
+    if req.vlan_id:
+        za.validate_vlan(req.vlan_id)
+        sp = iface_state.get("service_port", {}).get(1)
+        if sp is None:
+            commands.append(
+                f"service-port 1 vport 1 user-vlan {req.vlan_id} vlan {req.vlan_id}")
+        elif sp != {"vport": 1, "user_vlan": req.vlan_id, "vlan": req.vlan_id}:
+            commands.append("no service-port 1")
+            commands.append(
+                f"service-port 1 vport 1 user-vlan {req.vlan_id} vlan {req.vlan_id}")
+    if not commands:
+        return []
+    return [f"interface {onu_iface}", *commands, "exit"]
 
 
 def build_authorize_commands(req: AuthorizeRequest) -> list[str]:
@@ -2844,6 +3011,98 @@ def _parse_onu_management_ips(
         elif not _IPHOST_RE.search(body) and not _GEM_FLOW_RE.search(body):
             rows[(slot, port, onu_id)] = []
     return rows
+
+
+def parse_onu_running_state(output: str) -> tuple[dict | None, dict | None]:
+    """Keadaan terpasang satu ONU dari `show onu running config`.
+
+    Mengembalikan (iface_state, mng_state) untuk stanza pertama yang
+    terbaca utuh; stanza yang tidak ada berarti keadaan kosong ({})
+    karena ONU belum punya konfigurasi itu, sedangkan stanza yang
+    terpotong/wrap berarti tidak diketahui (None) supaya pemanggil
+    jatuh ke urutan penuh lama, bukan menebak dari bacaan sebagian.
+    Dipakai builder upsert: tambahkan yang belum ada, perbarui yang
+    berbeda, jangan sentuh yang sudah sama.
+    """
+    iface: dict | None = {}
+    m = _ONU_IFACE_STANZA_RE.search(output)
+    if m:
+        if not _stanza_complete(output, m.end()) or _stanza_body_wrap_suspect(
+                m.group(5), _IFACE_STANZA_STARTERS):
+            iface = None
+        else:
+            body = m.group(5)
+            name_m = _ONU_CFG_NAME_RE.search(body)
+            descr_m = _ONU_CFG_DESCR_RE.search(body)
+            iface = {
+                "name": name_m.group(1).strip() if name_m else None,
+                "description": descr_m.group(1).strip() if descr_m else None,
+                "tcont": {int(i): p for i, p in re.findall(
+                    r"^\s*tcont\s+(\d+)\s+profile\s+(\S+)", body, re.M)},
+                "gemport_tcont": {int(i): int(t) for i, t in re.findall(
+                    r"^\s*gemport\s+(\d+)\s+tcont\s+(\d+)\s*$", body, re.M)},
+                "gemport_downstream": {int(i): p for i, p in re.findall(
+                    r"^\s*gemport\s+(\d+)\s+traffic-limit\s+downstream\s+(\S+)",
+                    body, re.M)},
+                "service_port": {
+                    int(i): {"vport": int(vp), "user_vlan": int(uv),
+                             "vlan": int(v)}
+                    for i, vp, uv, v in re.findall(
+                        r"^\s*service-port\s+(\d+)\s+vport\s+(\d+)\s+"
+                        r"user-vlan\s+(\d+)\s+vlan\s+(\d+)", body, re.M)},
+            }
+    mng: dict | None = {}
+    m = _ONU_MNG_STANZA_RE.search(output)
+    if m:
+        if not _stanza_complete(output, m.end()) or _stanza_body_wrap_suspect(
+                m.group(5), onu_report.MNG_STANZA_STARTERS):
+            mng = None
+        else:
+            body = m.group(5)
+            ip_host: dict[int, dict] = {}
+            for i, rest in re.findall(r"^\s*ip-host\s+(\d+)\s+(.*)$", body, re.M):
+                rest = rest.strip()
+                static = re.match(
+                    r"ip\s+(\S+)\s+mask\s+(\S+)\s+gateway\s+(\S+)", rest)
+                if static:
+                    ip_host[int(i)] = {"mode": "static", "ip": static.group(1),
+                                       "mask": static.group(2),
+                                       "gateway": static.group(3)}
+                elif "dhcp-enable enable" in rest:
+                    ip_host[int(i)] = {"mode": "dhcp"}
+                else:
+                    ip_host[int(i)] = {"mode": "unknown"}
+            security: dict[int, str] = {}
+            for i, mode in re.findall(
+                    r"security-mgmt\s+(\d+)\s+state\s+enable"
+                    r"(?:\s+mode\s+(forward|discard))?"
+                    r"(?:\s+ingress-type\s+wan)?\s+protocol", body, re.I):
+                security[int(i)] = (mode or "forward").lower()
+            mng = {
+                "flow_switch": {int(i): s for i, s in re.findall(
+                    r"^\s*flow\s+(\d+)\s+switch\s+(\S+)", body, re.M)},
+                "flow_mode": {int(i): mode.strip() for i, mode in re.findall(
+                    r"^\s*flow\s+mode\s+(\d+)\s+(.*)$", body, re.M)},
+                "flow_pri_vlan": {int(i): (int(p), int(v)) for i, p, v in re.findall(
+                    r"^\s*flow\s+(\d+)\s+pri\s+(\d+)\s+vlan\s+(\d+)", body, re.M)},
+                "gemport_flow": {int(i): int(f) for i, f in re.findall(
+                    r"^\s*gemport\s+(\d+)\s+flow\s+(\d+)", body, re.M)},
+                "switchport_bind_iphost": {int(i): s for s, i in re.findall(
+                    r"^\s*switchport-bind\s+(\S+)\s+iphost\s+(\d+)", body, re.M)},
+                "vlan_filter_mode": {int(i): mode.strip() for i, mode in re.findall(
+                    r"^\s*vlan-filter-mode\s+iphost\s+(\d+)\s+(.*)$", body, re.M)},
+                "vlan_filter": {int(i): (int(p), int(v)) for i, p, v in re.findall(
+                    r"^\s*vlan-filter\s+iphost\s+(\d+)\s+pri\s+(\d+)\s+vlan\s+(\d+)",
+                    body, re.M)},
+                "ip_host": ip_host,
+                "security_mgmt": security,
+                "tr069_present": bool(re.search(r"^\s*tr069-mgmt\s+", body, re.M)),
+                "tr069_locked": bool(re.search(
+                    r"tr069-mgmt\s+1\s+state\s+lock", body)),
+                "tr069_acs_present": bool(re.search(
+                    r"tr069-mgmt\s+1\s+acs\s+", body)),
+            }
+    return iface, mng
 
 
 def _parse_onu_wan_remote(output: str) -> dict[tuple[int, int, int], bool]:

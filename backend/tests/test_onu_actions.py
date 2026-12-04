@@ -321,3 +321,133 @@ def test_mgmt_ip_kind_berbasis_job():
     assert "onu_mgmt_ip" in JobType.enums
     assert "onu_mgmt_ip" in HANDLERS
     assert "onu_mgmt_ip" in WRITE_CLI_JOBS
+
+
+
+_RUNNING_633 = """show onu running config gpon-onu_1/2/3:46
+interface gpon-onu_1/2/3:46
+  name Sdr_Yomas_Panji
+  tcont 1 profile 50M
+  tcont 2 profile SMARTOLT-VOIPMNG-10M
+  gemport 1 tcont 1
+  gemport 2 tcont 2
+  gemport 2 traffic-limit downstream SMARTOLT-VOIPMNG-10M
+  service-port 1 vport 1 user-vlan 15 vlan 15
+  service-port 2 vport 2 user-vlan 100 vlan 100
+!
+pon-onu-mng gpon-onu_1/2/3:46
+  flow 2 switch switch_0/1
+  flow mode 2 tag-filter vlan-filter untag-filter discard
+  flow 2 pri 2 vlan 100
+  gemport 2 flow 2
+  switchport-bind switch_0/1 iphost 2
+  ip-host 2 dhcp-enable enable ping-response enable traceroute-response enable
+  vlan-filter-mode iphost 2 tag-filter vlan-filter untag-filter discard
+  vlan-filter iphost 2 pri 2 vlan 100
+  security-mgmt 1 state enable protocol web
+  security-mgmt 998 state enable mode forward ingress-type lan protocol web https
+!
+"""
+
+
+def test_parse_onu_running_state_bentuk_nyata():
+    from app.drivers.zte_c320 import parse_onu_running_state
+
+    iface, mng = parse_onu_running_state(_RUNNING_633)
+    assert iface["tcont"][2] == "SMARTOLT-VOIPMNG-10M"
+    assert iface["service_port"][2] == {"vport": 2, "user_vlan": 100, "vlan": 100}
+    assert iface["service_port"][1]["vlan"] == 15
+    assert mng["ip_host"][2] == {"mode": "dhcp"}
+    assert mng["security_mgmt"][1] == "forward"
+    assert mng["vlan_filter"][2] == (2, 100)
+
+
+def test_mgmt_ip_upsert_sudah_sesuai_tanpa_perintah():
+    from app.drivers.zte_c320 import parse_onu_running_state
+    from app.drivers.zte_onu_actions import build_mgmt_ip_host_upsert
+
+    iface, mng = parse_onu_running_state(_RUNNING_633)
+    cmds = build_mgmt_ip_host_upsert(
+        2, 3, 46, mode="dhcp", vlan=100, profile="SMARTOLT-VOIPMNG-10M",
+        wan_remote=True, iface_state=iface, mng_state=mng)
+    # Telnet belum ada di perangkat: hanya baris itu yang dikirim.
+    assert cmds == [
+        "pon-onu-mng gpon-onu_1/2/3:46",
+        "security-mgmt 2 state enable mode forward ingress-type wan protocol telnet",
+        "exit",
+    ]
+
+
+def test_mgmt_ip_upsert_ganti_vlan_hanya_bagian_berbeda():
+    from app.drivers.zte_c320 import parse_onu_running_state
+    from app.drivers.zte_onu_actions import build_mgmt_ip_host_upsert
+
+    iface, mng = parse_onu_running_state(_RUNNING_633)
+    cmds = build_mgmt_ip_host_upsert(
+        2, 3, 46, mode="static", vlan=200, ip="192.168.200.10",
+        netmask="255.255.255.0", gateway="192.168.200.1",
+        profile="SMARTOLT-VOIPMNG-10M", wan_remote=False,
+        iface_state=iface, mng_state=mng)
+    assert "no service-port 2" in cmds
+    assert "service-port 2 vport 2 user-vlan 200 vlan 200" in cmds
+    assert "flow 2 pri 2 vlan 200" in cmds
+    assert "vlan-filter iphost 2 pri 2 vlan 200" in cmds
+    assert "ip-host 2 ip 192.168.200.10 mask 255.255.255.0 gateway 192.168.200.1" in cmds
+    assert "security-mgmt 1 state enable mode discard ingress-type wan protocol web" in cmds
+    # Bagian yang sudah sama tidak disentuh.
+    assert not any(c.startswith("tcont 2") for c in cmds)
+    assert not any(c.startswith("gemport 2 tcont") for c in cmds)
+    assert not any(c.startswith("flow 2 switch") for c in cmds)
+
+
+def test_mgmt_ip_upsert_baru_semua_ditambahkan():
+    from app.drivers.zte_onu_actions import build_mgmt_ip_host_upsert
+
+    cmds = build_mgmt_ip_host_upsert(
+        1, 1, 5, mode="dhcp", vlan=100, profile="SMARTOLT-VOIPMNG-10M",
+        wan_remote=True, iface_state={}, mng_state={})
+    assert "tcont 2 profile SMARTOLT-VOIPMNG-10M" in cmds
+    assert "service-port 2 vport 2 user-vlan 100 vlan 100" in cmds
+    assert "no service-port 2" not in cmds
+    assert "ip-host 2 dhcp-enable enable ping-response enable traceroute-response enable" in cmds
+
+
+def test_mgmt_ip_upsert_inactive_hanya_yang_ada():
+    from app.drivers.zte_c320 import parse_onu_running_state
+    from app.drivers.zte_onu_actions import build_mgmt_ip_host_upsert
+
+    iface, mng = parse_onu_running_state(_RUNNING_633)
+    cmds = build_mgmt_ip_host_upsert(
+        2, 3, 46, mode="inactive", iface_state=iface, mng_state=mng)
+    assert cmds == [
+        "interface gpon-onu_1/2/3:46",
+        "no service-port 2", "no gemport 2", "no tcont 2", "exit",
+        "pon-onu-mng gpon-onu_1/2/3:46",
+        "no ip-host 2", "no vlan-filter-mode iphost 2", "no flow 2", "exit",
+    ]
+    assert build_mgmt_ip_host_upsert(
+        1, 1, 5, mode="inactive", iface_state={}, mng_state={}) == []
+
+
+def test_wan_vlan_upsert_sudah_sesuai_dan_ganti():
+    from app.drivers.zte_c320 import parse_onu_running_state
+    from app.drivers.zte_onu_actions import build_wan_vlan_upsert
+
+    iface, mng = parse_onu_running_state(_RUNNING_633)
+    mng = {**mng, "flow_pri_vlan": {1: (0, 15)}, "vlan_filter": {1: (0, 15)}}
+    assert build_wan_vlan_upsert(
+        2, 3, 46, new_vlan=15, iface_state=iface, mng_state=mng) == []
+    cmds = build_wan_vlan_upsert(
+        2, 3, 46, new_vlan=19, iface_state=iface, mng_state=mng)
+    assert cmds == [
+        "interface gpon-onu_1/2/3:46",
+        "no service-port 1",
+        "service-port 1 vport 1 user-vlan 19 vlan 19",
+        "exit",
+        "pon-onu-mng gpon-onu_1/2/3:46",
+        "no flow 1 pri 0 vlan 15",
+        "flow 1 pri 0 vlan 19",
+        "no vlan-filter iphost 1 pri 0 vlan 15",
+        "vlan-filter iphost 1 pri 0 vlan 19",
+        "exit",
+    ]

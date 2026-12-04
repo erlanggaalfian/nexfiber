@@ -611,3 +611,160 @@ def build_mgmt_ip_host(slot: int, port: int, onu_id: int, *, mode: str,
         f"security-mgmt 2 state enable mode {ingress} ingress-type wan protocol telnet")
     commands.append("exit")
     return commands
+
+
+def build_mgmt_ip_host_upsert(slot: int, port: int, onu_id: int, *, mode: str,
+                              vlan: int | None = None, ip: str | None = None,
+                              netmask: str | None = None,
+                              gateway: str | None = None,
+                              profile: str | None = None,
+                              wan_remote: bool = False,
+                              iface_state: dict, mng_state: dict) -> list[str]:
+    """IP Manajemen sebagai upsert terhadap keadaan perangkat saat ini.
+
+    Konsep pemilik (2026-12-04): tambahkan yang belum ada, perbarui
+    yang berbeda, jangan sentuh yang sudah sama. Tidak ada bongkar
+    pasang ulang: service-port hanya diganti bila VLAN-nya berbeda
+    (perangkat menolak service-port yang sama dengan 66661), baris
+    lain diperbarui di tempat dengan mengirim baris barunya saja.
+    Daftar kosong berarti perangkat sudah persis seperti yang diminta.
+    """
+    iface = onu_iface(slot, port, onu_id)
+    if mode == "inactive":
+        iface_cmds: list[str] = []
+        if 2 in iface_state.get("service_port", {}):
+            iface_cmds.append("no service-port 2")
+        if 2 in iface_state.get("gemport_tcont", {}):
+            iface_cmds.append("no gemport 2")
+        if 2 in iface_state.get("tcont", {}):
+            iface_cmds.append("no tcont 2")
+        mng_cmds: list[str] = []
+        if mng_state.get("tr069_present") and not mng_state.get("tr069_locked"):
+            mng_cmds.append("tr069-mgmt 1 state lock")
+        if mng_state.get("tr069_acs_present"):
+            mng_cmds.append("no tr069-mgmt 1 acs")
+        if 2 in mng_state.get("ip_host", {}):
+            mng_cmds.append("no ip-host 2")
+        if 2 in mng_state.get("vlan_filter_mode", {}):
+            mng_cmds.append("no vlan-filter-mode iphost 2")
+        if 2 in mng_state.get("flow_switch", {}) \
+                or 2 in mng_state.get("flow_pri_vlan", {}):
+            mng_cmds.append("no flow 2")
+        commands: list[str] = []
+        if iface_cmds:
+            commands += [f"interface {iface}", *iface_cmds, "exit"]
+        if mng_cmds:
+            commands += [f"pon-onu-mng {iface}", *mng_cmds, "exit"]
+        return commands
+    if mode not in ("dhcp", "static"):
+        raise CommandValidationError("mode harus inactive, dhcp, atau static")
+    if vlan is None:
+        raise CommandValidationError("mode dhcp/static butuh VLAN manajemen")
+    v = validate_vlan(vlan)
+    if not profile:
+        raise CommandValidationError("profil tcont manajemen wajib diisi")
+    prof = validate_profile_name(profile)
+
+    iface_cmds = []
+    if iface_state.get("tcont", {}).get(2) != prof:
+        iface_cmds.append(f"tcont 2 profile {prof}")
+    if iface_state.get("gemport_tcont", {}).get(2) != 2:
+        iface_cmds.append("gemport 2 tcont 2")
+    if iface_state.get("gemport_downstream", {}).get(2) != prof:
+        iface_cmds.append(f"gemport 2 traffic-limit downstream {prof}")
+    sp = iface_state.get("service_port", {}).get(2)
+    if sp is None:
+        iface_cmds.append(f"service-port 2 vport 2 user-vlan {v} vlan {v}")
+    elif sp != {"vport": 2, "user_vlan": v, "vlan": v}:
+        iface_cmds.append("no service-port 2")
+        iface_cmds.append(f"service-port 2 vport 2 user-vlan {v} vlan {v}")
+
+    mng_cmds = []
+    if mng_state.get("flow_switch", {}).get(2) != "switch_0/1":
+        mng_cmds.append("flow 2 switch switch_0/1")
+    if mng_state.get("flow_mode", {}).get(2) != \
+            "tag-filter vlan-filter untag-filter discard":
+        mng_cmds.append("flow mode 2 tag-filter vlan-filter untag-filter discard")
+    if mng_state.get("flow_pri_vlan", {}).get(2) != (2, v):
+        mng_cmds.append(f"flow 2 pri 2 vlan {v}")
+    if mng_state.get("gemport_flow", {}).get(2) != 2:
+        mng_cmds.append("gemport 2 flow 2")
+    if mng_state.get("switchport_bind_iphost", {}).get(2) != "switch_0/1":
+        mng_cmds.append("switchport-bind switch_0/1 iphost 2")
+    if mng_state.get("vlan_filter_mode", {}).get(2) != \
+            "tag-filter vlan-filter untag-filter discard":
+        mng_cmds.append(
+            "vlan-filter-mode iphost 2 tag-filter vlan-filter untag-filter discard")
+    if mng_state.get("vlan_filter", {}).get(2) != (2, v):
+        mng_cmds.append(f"vlan-filter iphost 2 pri 2 vlan {v}")
+    current_ip = mng_state.get("ip_host", {}).get(2)
+    if mode == "dhcp":
+        if current_ip != {"mode": "dhcp"}:
+            mng_cmds.append(
+                "ip-host 2 dhcp-enable enable ping-response enable "
+                "traceroute-response enable")
+    else:
+        if not ip:
+            raise CommandValidationError("mode static butuh ip")
+        desired_ip = {"mode": "static", "ip": validate_ip(ip),
+                      "mask": validate_netmask(netmask or "255.255.255.0"),
+                      "gateway": validate_ip(gateway or "0.0.0.0")}
+        if current_ip != desired_ip:
+            mng_cmds.append(
+                f"ip-host 2 ip {desired_ip['ip']} mask {desired_ip['mask']} "
+                f"gateway {desired_ip['gateway']}")
+    ingress = "forward" if wan_remote else "discard"
+    security = mng_state.get("security_mgmt", {})
+    if security.get(1) != ingress:
+        mng_cmds.append(
+            f"security-mgmt 1 state enable mode {ingress} "
+            "ingress-type wan protocol web")
+    if security.get(2) != ingress:
+        mng_cmds.append(
+            f"security-mgmt 2 state enable mode {ingress} "
+            "ingress-type wan protocol telnet")
+
+    commands = []
+    if iface_cmds:
+        commands += [f"interface {iface}", *iface_cmds, "exit"]
+    if mng_cmds:
+        commands += [f"pon-onu-mng {iface}", *mng_cmds, "exit"]
+    return commands
+
+
+def build_wan_vlan_upsert(slot: int, port: int, onu_id: int, *, new_vlan: int,
+                          iface_state: dict, mng_state: dict) -> list[str]:
+    """Setup WAN (service-port 1 + flow 1 + vlan-filter iphost 1) upsert.
+
+    Keadaan perangkat yang menentukan, bukan catatan DB: bagian yang
+    sudah menunjuk VLAN tujuan tidak disentuh, yang berbeda diganti
+    entri pri/vlan-nya saja, yang belum ada ditambahkan.
+    """
+    v = validate_vlan(new_vlan)
+    iface = onu_iface(slot, port, onu_id)
+    iface_cmds: list[str] = []
+    sp = iface_state.get("service_port", {}).get(1)
+    if sp is None:
+        iface_cmds.append(f"service-port 1 vport 1 user-vlan {v} vlan {v}")
+    elif sp != {"vport": 1, "user_vlan": v, "vlan": v}:
+        iface_cmds.append("no service-port 1")
+        iface_cmds.append(f"service-port 1 vport 1 user-vlan {v} vlan {v}")
+    mng_cmds: list[str] = []
+    flow = mng_state.get("flow_pri_vlan", {}).get(1)
+    if flow is None:
+        mng_cmds.append(f"flow 1 pri 0 vlan {v}")
+    elif flow != (0, v):
+        mng_cmds.append(f"no flow 1 pri {flow[0]} vlan {flow[1]}")
+        mng_cmds.append(f"flow 1 pri 0 vlan {v}")
+    vf = mng_state.get("vlan_filter", {}).get(1)
+    if vf is None:
+        mng_cmds.append(f"vlan-filter iphost 1 pri 0 vlan {v}")
+    elif vf != (0, v):
+        mng_cmds.append(f"no vlan-filter iphost 1 pri {vf[0]} vlan {vf[1]}")
+        mng_cmds.append(f"vlan-filter iphost 1 pri 0 vlan {v}")
+    commands: list[str] = []
+    if iface_cmds:
+        commands += [f"interface {iface}", *iface_cmds, "exit"]
+    if mng_cmds:
+        commands += [f"pon-onu-mng {iface}", *mng_cmds, "exit"]
+    return commands

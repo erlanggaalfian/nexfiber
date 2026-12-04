@@ -49,50 +49,72 @@ def _driver(cli: FakeCli) -> ZteC320Driver:
 # --- idempotensi set_onu_vlan -------------------------------------------
 
 
+_RUNNING_VLAN_100 = (
+    "interface gpon-onu_1/1/1:1\n"
+    "  service-port 1 vport 1 user-vlan 100 vlan 100\n"
+    "!\n"
+    "pon-onu-mng gpon-onu_1/1/1:1\n"
+    "  flow 1 pri 0 vlan 100\n"
+    "  vlan-filter iphost 1 pri 0 vlan 100\n"
+    "!\n"
+)
+_RUNNING_VLAN_10 = _RUNNING_VLAN_100.replace("100", "10")
+
+
 async def test_set_onu_vlan_second_run_same_vlan_skips_flow_churn():
-    """Jalan kedua (old == new sesudah sukses pertama): blok pon-onu-mng
-    dilewati utuh supaya flow yang sudah benar tidak dihapus lalu
-    ditulis ulang (penulisan ulang bisa dijawab 63953). Blok
-    service-port tetap dikirim ulang (pola terbukti idempoten)."""
-    cli = FakeCli({})
+    """Upsert Setup WAN: perangkat sudah persis di VLAN tujuan, jadi
+    tidak ada perintah config yang dikirim sama sekali, bukan
+    bongkar-pasang ulang service-port/flow yang sudah benar."""
+    cli = FakeCli({"show onu running config gpon-onu_1/1/1:1": _RUNNING_VLAN_100})
     result = await _driver(cli).set_onu_vlan(1, 1, 1, 100, 100)
     assert result.success is True
-    assert "service-port 1 vport 1 user-vlan 100 vlan 100" in cli.sent
+    assert "sudah sesuai" in result.message
+    assert not any("service-port" in c for c in cli.sent), cli.sent
     assert not any("flow" in c for c in cli.sent), cli.sent
     assert not any(c.startswith("pon-onu-mng") for c in cli.sent)
 
 
 async def test_set_onu_vlan_retry_after_partial_failure_progresses():
-    """Kegagalan parsial percobaan pertama meninggalkan flow lama sudah
-    terhapus: retry tidak boleh berhenti pada `no flow` yang targetnya
-    sudah tidak ada, melainkan lanjut sampai penulisan flow baru."""
+    """Kegagalan parsial percobaan pertama meninggalkan service-port
+    sudah di VLAN baru tetapi flow/vlan-filter terhapus: upsert retry
+    hanya menambahkan yang hilang, tanpa penghapusan apa pun."""
     cli = FakeCli({
-        "no flow 1 pri 0 vlan 10": "%Code 63953-GPONRM : Flow does not exist.",
-        "no vlan-filter iphost 1 pri 0 vlan 10":
-            "%Code 62310-GPONSRV : No related information to show",
+        "show onu running config gpon-onu_1/1/1:1": (
+            "interface gpon-onu_1/1/1:1\n"
+            "  service-port 1 vport 1 user-vlan 100 vlan 100\n"
+            "!\n"
+            "pon-onu-mng gpon-onu_1/1/1:1\n"
+            "  flow 1 switch switch_0/1\n"
+            "!\n"),
     })
     result = await _driver(cli).set_onu_vlan(1, 1, 1, 10, 100)
     assert result.success is True
     assert "flow 1 pri 0 vlan 100" in cli.sent
     assert "vlan-filter iphost 1 pri 0 vlan 100" in cli.sent
+    assert not any(c.startswith("no ") for c in cli.sent), cli.sent
 
 
 async def test_set_onu_vlan_absent_service_port_tolerated():
-    """service-port 1 belum ada (percobaan pertama gagal sesudah
-    menghapusnya): `no service-port 1` yang menjawab target tidak ada
-    tidak menggagalkan urutan."""
+    """service-port 1 belum ada di perangkat: upsert langsung
+    menambahkannya tanpa penghapusan pendahuluan."""
     cli = FakeCli({
-        "no service-port 1": "%Error 20202: There is no service-port 1",
+        "show onu running config gpon-onu_1/1/1:1": (
+            "pon-onu-mng gpon-onu_1/1/1:1\n"
+            "  flow 1 pri 0 vlan 100\n"
+            "  vlan-filter iphost 1 pri 0 vlan 100\n"
+            "!\n"),
     })
     result = await _driver(cli).set_onu_vlan(1, 1, 1, 10, 100)
     assert result.success is True
     assert "service-port 1 vport 1 user-vlan 100 vlan 100" in cli.sent
+    assert "no service-port 1" not in cli.sent
 
 
 async def test_set_onu_vlan_real_rejection_on_removal_still_fails():
     """Toleransi hanya untuk ketiadaan target: penolakan sungguhan pada
     perintah penghapusan tetap menghentikan urutan."""
     cli = FakeCli({
+        "show onu running config gpon-onu_1/1/1:1": _RUNNING_VLAN_10,
         "no flow 1 pri 0 vlan 10": "%Error 20206: Unrecognized command",
     })
     result = await _driver(cli).set_onu_vlan(1, 1, 1, 10, 100)

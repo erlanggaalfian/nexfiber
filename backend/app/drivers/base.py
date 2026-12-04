@@ -91,6 +91,21 @@ class OltDriver(ABC):
         raise NotSupportedError(
             "Profil TR-069 belum didukung driver vendor ini")
 
+    async def set_mgmt_ip_host(self, slot: int, port: int, onu_id: int, *,
+                               mode: str, vlan: int | None = None,
+                               ip: str | None = None,
+                               netmask: str | None = None,
+                               gateway: str | None = None,
+                               profile: str | None = None,
+                               wan_remote: bool = False) -> DriverResult:
+        """IP Manajemen upsert terhadap keadaan perangkat.
+
+        Bawaan: tidak didukung vendor ini (501 jujur). Implementasi ZTE
+        membaca running-config ONU lalu mengirim selisihnya saja.
+        """
+        raise NotSupportedError(
+            "IP Manajemen belum didukung driver vendor ini")
+
     @abstractmethod
     async def fetch_inventory(self) -> OltInventory: ...
 

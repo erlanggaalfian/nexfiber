@@ -1004,10 +1004,21 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
             # security-mgmt (Akses Remote WAN) tidak didukung sebagian ONT:
             # kegagalannya dilewati dengan catatan, inti IP Manajemen tetap
             # dinilai dari perintah ip-host/infrastruktur.
-            tolerated = (frozenset(c for c in commands
-                                   if c.startswith("security-mgmt"))
-                         if kind == "mgmt-ip" else frozenset())
-            result = await driver.run_onu_commands(commands, tolerated=tolerated)
+            if kind == "mgmt-ip":
+                # Upsert terhadap keadaan perangkat: driver membaca
+                # running-config ONU dan mengirim selisihnya saja.
+                # commands di atas tetap jadi catatan niat (keadaan
+                # tujuan penuh) di log intent.
+                result = await driver.set_mgmt_ip_host(
+                    pon.slot, pon.port, onu.onu_index,
+                    mode=body.get("mode"),
+                    vlan=body.get("_mgmt_vlan_number"),
+                    ip=body.get("ip"), netmask=body.get("netmask"),
+                    gateway=body.get("gateway"),
+                    profile=body.get("_mgmt_profile"),
+                    wan_remote=body.get("wan_remote") is True)
+            else:
+                result = await driver.run_onu_commands(commands)
         except Exception as exc:
             if is_session_refusal(exc):
                 raise ConflictError(
