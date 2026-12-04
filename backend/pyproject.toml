@@ -8,3 +8,5 @@ select = ["E", "F", "I", "UP"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# pytest polos (tanpa python -m) harus bisa mengimpor app dari root backend.
+pythonpath = ["."]

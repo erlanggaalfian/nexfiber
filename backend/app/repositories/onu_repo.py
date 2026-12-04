@@ -108,10 +108,16 @@ def _olt_warn_expr(olt_alias):
     # (tersimpan dari jalur lama/edit manual) jatuh ke default, bukan
     # membuat semua ONU masuk perhatian (ambang >= 0) atau tidak ada
     # sama sekali (ambang < -40).
+    # CASE bersarang: cast hanya dievaluasi di cabang yang regex-nya
+    # lolos. Bentuk lama menaruh cast di operand AND bersama regex;
+    # Postgres tidak menjamin urutan evaluasi operand AND, jadi settings
+    # non-numerik bisa melempar galat cast (500) sebelum regex sempat
+    # menolaknya. CASE mengevaluasi cabangnya berurutan dan malas.
+    parsed = case(
+        (raw.op("~")(r"^-?[0-9]+(\.[0-9]+)?$"), cast(raw, Float)),
+        else_=None)
     return case(
-        (raw.op("~")(r"^-?[0-9]+(\.[0-9]+)?$")
-         & (cast(raw, Float) >= RX_MIN_DBM) & (cast(raw, Float) < 0),
-         cast(raw, Float)),
+        ((parsed >= RX_MIN_DBM) & (parsed < 0), parsed),
         else_=SIGNAL_WARN_DEFAULT_DBM)
 
 

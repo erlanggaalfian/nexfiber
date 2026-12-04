@@ -193,7 +193,7 @@ def encode_pon_ifindex(slot: int, port: int) -> int:
 def phase_state_to_status(value: object) -> str:
     try:
         return PHASE_STATE_TO_STATUS.get(int(value), "unknown")
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return "unknown"
 
 def _decode_onu_serial(value: object) -> str | None:
@@ -215,7 +215,7 @@ def _decode_onu_serial(value: object) -> str | None:
     if raw is None:
         try:
             raw = bytes(value)  # bytes/bytearray langsung
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             text = str(value).strip()
             if text.lower().startswith("0x"):
                 try:
@@ -254,7 +254,7 @@ def _decode_onu_rx_dbm(value: object) -> float | None:
     """
     try:
         raw = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     # 2147483647 = sentinel SNMP umum, 65535 = "tidak ada sinyal" ONU ZTE, 0 = belum diukur.
     if raw in {2147483647, 65535, 0}:
@@ -279,7 +279,7 @@ def _decode_olt_rx_dbm(value: object) -> float | None:
     """
     try:
         raw = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if raw in {2147483647, -80000, 0}:
         return None
@@ -294,7 +294,7 @@ def decode_service_port_vlan(raw: object) -> int | None:
     """
     try:
         value = int(raw) & VLAN_ID_MASK
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return value if 1 <= value <= 4094 else None
 
@@ -342,6 +342,19 @@ def _valid_position(slot: int, port: int, onu_id: int | None = None) -> bool:
     if not (1 <= slot <= MAX_SLOT and 1 <= port <= MAX_PORT):
         return False
     return onu_id is None or 1 <= onu_id <= MAX_ONU_ID
+
+
+def _position_key(slot: str, port: str, onu_id: str) -> tuple[int, int, int] | None:
+    """Token posisi mentah regex -> kunci posisi sah, atau None.
+
+    Satu jalur untuk semua parser posisi: token digit raksasa atau
+    non-ASCII dari keluaran perangkat rusak menjadi None (baris
+    dilewati), bukan ValueError yang menggagalkan job sinkron yang
+    sama setiap siklus (R6-1)."""
+    s, p, o = _safe_int(slot), _safe_int(port), _safe_int(onu_id)
+    if s is None or p is None or o is None or not _valid_position(s, p, o):
+        return None
+    return (s, p, o)
 
 
 # Batas kewajaran nilai ukur perangkat. Nilai di luar batas adalah
@@ -897,7 +910,9 @@ class ZteC320Driver(OltDriver):
             rows = await self._snmp.bulkwalk(oid)
         except Exception:
             return None
-        value = _snmp_text(rows[0][1]) if rows else ""
+        # Potong ke lebar kolom sys_name/sys_location (255) di sumber:
+        # teks agen rusak yang lebih panjang menggagalkan commit health.
+        value = _snmp_text(rows[0][1])[:255] if rows else ""
         return value or None
 
     async def _snmp_first_float(self, oid: str) -> float | None:
@@ -921,7 +936,10 @@ class ZteC320Driver(OltDriver):
 
     async def _snmp_uptime_seconds(self) -> int | None:
         ticks = await self._snmp_first_float(OID_SYS_UPTIME)
-        if ticks is None or ticks < 0:
+        # TimeTicks SNMP adalah uint32: nilai di atas 2^32-1 berasal
+        # dari agen rusak, bukan uptime sah; tanpa batas ini float
+        # raksasa meledakkan kolom BigInteger saat commit health.
+        if ticks is None or ticks < 0 or ticks > 4_294_967_295:
             return None
         return int(ticks // 100)  # TimeTicks = 1/100 detik
 
@@ -1650,7 +1668,7 @@ class ZteC320Driver(OltDriver):
                 # mengukur), bukan jarak fisik 0 meter: jujur None
                 # supaya jarak terukur terakhir tidak tertimpa 0.
                 entry.distance_m = _bounded_int(int(value), 1, MAX_DISTANCE_M)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 entry.distance_m = None
 
         return OltProvisioning(profiles=up_names[1] + dn_names[1], onus=list(onus.values()),
@@ -1671,9 +1689,13 @@ class ZteC320Driver(OltDriver):
             suffix = _oid_suffix_ints(oid, name_oid, 1)
             if suffix is None:
                 continue  # baris bukan entri katalog (suffix aneh/skalar)
-            name = _snmp_text(value)
-            if name:
-                names[str(suffix[0])] = name
+            # Nama katalog SNMP melewati saringan yang sama seperti
+            # parser CLI: nama yang tidak sah tidak masuk master.
+            try:
+                name = za.validate_profile_name(_snmp_text(value))
+            except CommandValidationError:
+                continue
+            names[str(suffix[0])] = name
         kbps: dict[str, int | None] = {}
         for oid, value in kbps_raw:
             suffix = _oid_suffix_ints(oid, kbps_oid, 1)
@@ -1687,7 +1709,7 @@ class ZteC320Driver(OltDriver):
                 # 0 kbps bukan profil sah, melainkan tidak terbaca.
                 kbps[str(suffix[0])] = _bounded_int(
                     int(value), 64, MAX_PROFILE_KBPS)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 kbps[str(suffix[0])] = None
         return names, [
             TrafficProfile(name=name, direction=direction, kbps=kbps.get(index))
@@ -1784,8 +1806,8 @@ class ZteC320Driver(OltDriver):
             m = _PON_IF_NAME_RE.match(_snmp_text(value).lower())
             if not m:
                 continue
-            slot, port = int(m.group(1)), int(m.group(2))
-            if not _valid_position(slot, port):
+            slot, port = _safe_int(m.group(1)), _safe_int(m.group(2))
+            if slot is None or port is None or not _valid_position(slot, port):
                 continue
             ports.append(PonPortInfo(slot=slot, port=port, ifindex=_ifindex_of(oid)))
         if ports:
@@ -2107,7 +2129,7 @@ def _parse_port_status(output: str) -> list[InterfaceStatus]:
     sebagai VLAN karangan."""
     rows: list[InterfaceStatus] = []
     for m in PORT_STATUS_RE.finditer(output):
-        pvid = _bounded_int(int(m.group(3)), 1, 4094)
+        pvid = _bounded_int(_safe_int(m.group(3)), 1, 4094)
         if pvid is None:
             continue
         rows.append(InterfaceStatus(
@@ -2230,13 +2252,16 @@ def _parse_slot_port(iface: str) -> tuple[int, int]:
     m = _SLOT_PORT_RE.match((iface or "").strip())
     if m is None:
         raise ValueError(f"Nama interface PON tidak dikenal: {iface!r}")
-    return int(m.group(1)), int(m.group(2))
+    slot, port = _safe_int(m.group(1)), _safe_int(m.group(2))
+    if slot is None or port is None:
+        raise ValueError(f"Nama interface PON tidak dikenal: {iface!r}")
+    return slot, port
 
 
 def _ifindex_of(oid: str) -> int | None:
     try:
-        return int(str(oid).rstrip(".").rsplit(".", 1)[1])
-    except (ValueError, IndexError):
+        return _safe_int(str(oid).rstrip(".").rsplit(".", 1)[1])
+    except IndexError:
         return None
 
 
@@ -2259,8 +2284,8 @@ def _parse_pon_oper_states(name_rows, oper_rows) -> dict[tuple[int, int], str]:
         if not m:
             continue
         idx = _ifindex_of(oid)
-        slot, port = int(m.group(1)), int(m.group(2))
-        if idx is not None and _valid_position(slot, port):
+        slot, port = _safe_int(m.group(1)), _safe_int(m.group(2))
+        if idx is not None and slot is not None and port is not None and _valid_position(slot, port):
             pon_by_ifindex[idx] = (slot, port)
     out: dict[tuple[int, int], str] = {}
     for oid, value in oper_rows:
@@ -2388,14 +2413,15 @@ def _parse_onu_state(output: str) -> list[OnuSnapshot]:
     snapshots: list[OnuSnapshot] = []
     for m in _ONU_STATE_ROW_RE.finditer(output):
         _rack, slot, port, onu_id, admin, phase = m.groups()
-        if not _valid_position(int(slot), int(port), int(onu_id)):
+        key = _position_key(slot, port, onu_id)
+        if key is None:
             # Baris berbentuk state tetapi posisinya mustahil (slot/port/id
             # di luar jangkauan perangkat): bukan baris ONU sungguhan.
             # Tanpa saringan ini fallback list_pon_ports membuat baris
             # PonPort karangan dan inventaris mengejar baseinfo PON palsu.
             continue
         snapshots.append(OnuSnapshot(
-            slot=int(slot), port=int(port), onu_id=int(onu_id), serial_number="",
+            slot=key[0], port=key[1], onu_id=key[2], serial_number="",
             status=PHASE_TEXT_TO_STATUS.get(phase.lower(), "unknown"),
             # Token admin selain enable/disable = tidak terbaca (None):
             # menebaknya "disabled" akan menonaktifkan ONU sehat di DB
@@ -2425,7 +2451,8 @@ def _parse_onu_baseinfo(output: str) -> dict[tuple[int, int, int], tuple[str, st
         if not m:
             continue
         _rack, slot, port, onu_id, onu_type, serial = m.groups()
-        if not _valid_position(int(slot), int(port), int(onu_id)):
+        key = _position_key(slot, port, onu_id)
+        if key is None:
             continue
         for cont in lines[i + 1:]:
             cm = _BASEINFO_CONT_RE.match(cont)
@@ -2443,7 +2470,6 @@ def _parse_onu_baseinfo(output: str) -> dict[tuple[int, int, int], tuple[str, st
         # teradopsi lalu meng-auto-hapus baris asli.
         if not _GPON_SERIAL_RE.match(serial):
             serial = None
-        key = (int(slot), int(port), int(onu_id))
         if key in rows and rows[key][0] != serial:
             # Posisi sama dua serial berbeda: tidak bisa diputuskan
             # mana yang benar, tandai tidak ter-resolve.
@@ -2476,9 +2502,12 @@ def _parse_onu_metadata(output: str) -> dict[tuple[int, int, int], tuple[str | N
         if not _stanza_complete(output, m.end()):
             continue  # stanza terpotong = tidak terbaca, bukan kosong
         _rack, slot, port, onu_id, body = m.groups()
+        key = _position_key(slot, port, onu_id)
+        if key is None:
+            continue
         name = _ONU_CFG_NAME_RE.search(body)
         desc = _ONU_CFG_DESCR_RE.search(body)
-        rows[(int(slot), int(port), int(onu_id))] = (
+        rows[key] = (
             name.group(1).strip() if name else "",
             desc.group(1).strip() if desc else "",
         )
@@ -2504,8 +2533,12 @@ def _parse_onu_service_port_indices(output: str) -> dict[tuple[int, int, int], l
         if not _stanza_complete(output, m.end()):
             continue
         _rack, slot, port, onu_id, body = m.groups()
-        rows[(int(slot), int(port), int(onu_id))] = [
-            int(sp) for sp in _SP_LINE_RE.findall(body)
+        key = _position_key(slot, port, onu_id)
+        if key is None:
+            continue
+        rows[key] = [
+            v for sp in _SP_LINE_RE.findall(body)
+            if (v := _bounded_int(_safe_int(sp), 1, 9999)) is not None
         ]
     return rows
 
@@ -2516,7 +2549,10 @@ def _mng_stanzas(output: str):
         if not _stanza_complete(output, m.end()):
             continue
         _rack, slot, port, onu_id, body = m.groups()
-        yield int(slot), int(port), int(onu_id), body
+        key = _position_key(slot, port, onu_id)
+        if key is None:
+            continue
+        yield key[0], key[1], key[2], body
 
 def _parse_onu_pppoe(output: str) -> dict[tuple[int, int, int], tuple[str, str | None]]:
     """`show running-config` -> {(slot, port, onu_id): (user, password)} dari stanza
@@ -2610,13 +2646,21 @@ def _parse_onu_iface(iface: str) -> tuple[int, int, int]:
     m = re.fullmatch(r"gpon-onu_\d+/(\d+)/(\d+):(\d+)", (iface or "").strip())
     if m is None:
         raise ValueError(f"Nama interface ONU tidak dikenal: {iface!r}")
-    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+    key = _position_key(m.group(1), m.group(2), m.group(3))
+    if key is None:
+        raise ValueError(f"Nama interface ONU tidak dikenal: {iface!r}")
+    return key
 
 def _kbps_after(parts: list[str], keyword: str) -> int | None:
     # "... maximum 100000" / "... pir 100000"; absent or non-numeric -> unknown, not 0.
-    if keyword not in parts:
+    # Kata kunci dicari sesudah token "profile <jenis> <nama>" (indeks 3):
+    # profil bernama persis "maximum"/"pir" tidak boleh membayangi kata
+    # kunci sungguhan di belakangnya. Daftar token pendek (panggilan
+    # langsung tanpa awalan profil) dicari utuh.
+    rest = parts[3:] if len(parts) > 3 and parts[0] == "profile" else parts
+    if keyword not in rest:
         return None
-    value = parts[parts.index(keyword) + 1 :]
+    value = rest[rest.index(keyword) + 1 :]
     if not value:
         return None
     # Di bawah 64 kbps bukan profil sah (skema API minimum 64): nilai 0
@@ -2633,10 +2677,18 @@ def _parse_traffic_profiles(output: str) -> list[TrafficProfile]:
         parts = line.split()
         if len(parts) < 3 or parts[0] != "profile":
             continue
+        # Nama profil adalah token yang kelak dikirim balik ke CLI dan
+        # disimpan ke kolom sempit: nama yang tidak lolos
+        # validate_profile_name (terlalu panjang/karakter asing dari
+        # keluaran rusak) dilewati, bukan menggagalkan sinkron profil.
+        try:
+            name = za.validate_profile_name(parts[2])
+        except CommandValidationError:
+            continue
         if parts[1] == "tcont":
-            profiles.append(TrafficProfile(parts[2], "upload", _kbps_after(parts, "maximum")))
+            profiles.append(TrafficProfile(name, "upload", _kbps_after(parts, "maximum")))
         elif parts[1] == "traffic":
-            profiles.append(TrafficProfile(parts[2], "download", _kbps_after(parts, "pir")))
+            profiles.append(TrafficProfile(name, "download", _kbps_after(parts, "pir")))
     return profiles
 
 # --- Kesehatan OLT -----------------------------------------------------------------
@@ -2667,6 +2719,7 @@ _CARD_ROW_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*\S)\s*$")
 def _parse_cards(output: str) -> list[OltCard]:
     """`show card`, kolom: Rack Shelf Slot CfgType [RealType] Port [HardVer] [SoftVer] Status."""
     cards: list[OltCard] = []
+    seen_slots: set[int] = set()
     for line in output.splitlines():
         m = _CARD_ROW_RE.match(line)
         if not m:
@@ -2675,18 +2728,27 @@ def _parse_cards(output: str) -> list[OltCard]:
         slot_i = _safe_int(slot)
         if _safe_int(rack) is None or _safe_int(shelf) is None or slot_i is None:
             continue
+        # Slot yang sama dua kali (keluaran rusak/ganda): baris pertama
+        # yang sah menang, duplikatnya dilewati supaya JSONB tidak
+        # memuat dua kartu untuk satu slot fisik.
+        if slot_i in seen_slots:
+            continue
         tokens = rest.split()
         if len(tokens) < 2:
             continue
         status = tokens[-1]
         mid = tokens[:-1]
         cfg_type = mid[0]
+        # Token teks dibatasi panjangnya sebelum masuk JSONB: token
+        # raksasa dari keluaran rusak bukan tipe/status kartu sah.
+        if len(cfg_type) > 32 or len(status) > 32:
+            continue
         port_idx = next(
             (i for i, t in enumerate(mid[1:], start=1) if _safe_int(t) is not None),
             None)
         if port_idx is None:
             continue
-        real_type = mid[1] if port_idx == 2 else None
+        real_type = mid[1][:32] if port_idx == 2 else None
         port_count = _safe_int(mid[port_idx])
         if port_count is None or not (0 <= slot_i <= MAX_SLOT and port_count <= MAX_CARD_PORTS):
             # Slot/jumlah port mustahil: baris rusak (slot 0 sah: kartu
@@ -2698,8 +2760,9 @@ def _parse_cards(output: str) -> list[OltCard]:
         # Satu token versi tidak bisa dibedakan hardware atau software
         # secara posisional (HardVer dan SoftVer bisa kosong sendiri):
         # hanya tetapkan bila dua token hadir, selain itu kosong jujur.
-        hardware_version = versions[0] if len(versions) >= 2 else None
-        software_version = versions[1] if len(versions) >= 2 else None
+        hardware_version = versions[0][:50] if len(versions) >= 2 else None
+        software_version = versions[1][:50] if len(versions) >= 2 else None
+        seen_slots.add(slot_i)
         cards.append(OltCard(
             slot=slot_i, cfg_type=cfg_type, real_type=real_type,
             port_count=port_count, hardware_version=hardware_version,
@@ -2845,13 +2908,18 @@ def _duration_seconds(value: str) -> int | None:
     rest = value or ""
     m = _DURATION_DAYS_RE.match(rest)
     if m:
-        days = int(m.group(1))
+        parsed_days = _safe_int(m.group(1))
+        if parsed_days is None:
+            return None
+        days = parsed_days
         rest = m.group(2)
     parts = rest.strip().split(":")
-    if len(parts) != 3 or not all(
-            p.strip().isascii() and p.strip().isdigit() for p in parts):
+    if len(parts) != 3:
         return None
-    h, mnt, s = (int(p) for p in parts)
+    hms = [_safe_int(p.strip()) for p in parts]
+    if any(v is None for v in hms):
+        return None
+    h, mnt, s = hms
     if mnt >= 60 or s >= 60 or days > 36_500:
         return None  # bukan jam:menit:detik yang sah; jangan karang durasi
     total = days * 86400 + h * 3600 + mnt * 60 + s
@@ -3000,20 +3068,16 @@ def parse_uplink_config(config_text: str) -> dict[str, dict]:
             if stripped.startswith("description "):
                 entry["description"] = stripped[len("description "):].strip() or None
             elif stripped.startswith("mtu "):
-                try:
-                    entry["mtu"] = _bounded_int(int(stripped.split()[1]), 1, 16384)
-                except (IndexError, ValueError):
-                    pass
+                parts = stripped.split()
+                if len(parts) >= 2:
+                    entry["mtu"] = _bounded_int(_safe_int(parts[1]), 1, 16384)
             elif stripped.startswith("switchport mode "):
                 entry["mode"] = stripped[len("switchport mode "):].strip() or None
             elif stripped.startswith("switchport default vlan "):
                 # PVID hanya dari baris default vlan; daftar untag bukan
                 # PVID (port hybrid bisa punya beberapa VLAN untagged).
-                try:
-                    entry["pvid"] = _bounded_int(
-                        int(stripped.split()[-1]), 1, 4094)
-                except ValueError:
-                    pass
+                entry["pvid"] = _bounded_int(
+                    _safe_int(stripped.split()[-1]), 1, 4094)
             elif stripped.startswith("switchport vlan "):
                 rest = stripped[len("switchport vlan "):].strip()
                 parts = rest.split()
@@ -3023,9 +3087,8 @@ def parse_uplink_config(config_text: str) -> dict[str, dict]:
                         token = token.strip()
                         if "-" in token:
                             lo, _, hi = token.partition("-")
-                            try:
-                                lo_i, hi_i = int(lo), int(hi)
-                            except ValueError:
+                            lo_i, hi_i = _safe_int(lo), _safe_int(hi)
+                            if lo_i is None or hi_i is None:
                                 continue
                             if 1 <= lo_i <= hi_i <= 4094 and hi_i - lo_i <= 4094:
                                 target.extend(range(lo_i, hi_i + 1))

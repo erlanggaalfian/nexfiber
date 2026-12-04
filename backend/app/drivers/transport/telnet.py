@@ -10,6 +10,7 @@ import asyncio
 from netmiko import ConnectHandler
 
 from app.core.exceptions import wrap_command_error, wrap_connect_error
+from app.drivers.transport.output import cap_output as _cap_output
 
 # Batas keras satu operasi CLI, sama seperti transport SSH (lihat ssh.py):
 # pembacaan timing netmiko tanpa batas total bisa menggantung job selamanya.
@@ -17,23 +18,8 @@ CONNECT_TIMEOUT_S = 45.0
 COMMAND_TIMEOUT_S = 120.0
 DISCONNECT_TIMEOUT_S = 10.0
 
-# Batas ukuran keluaran satu perintah (D14): perangkat rusak yang
-# meneteskan keluaran tanpa henti tidak boleh menumpuk memori dan
-# baris log tak terbatas. Keluaran sah terbesar (running-config OLT
-# penuh) berorde beberapa MB; 8 juta karakter margin besar di atasnya.
-# Pemotongan ditandai eksplisit supaya parser dan operator tahu
-# keluarannya tidak utuh, bukan mengira perangkat menjawab segitu.
-MAX_OUTPUT_CHARS = 8_000_000
-
-
-def _cap_output(output: str) -> str:
-    # CRLF dinormalisasi ke LF: parser stanza berbasis \n gagal total
-    # pada keluaran CRLF (R6).
-    if output is not None:
-        output = output.replace("\r\n", "\n")
-    if output is None or len(output) <= MAX_OUTPUT_CHARS:
-        return output
-    return output[:MAX_OUTPUT_CHARS] + "\n[keluaran dipotong: melebihi batas ukuran]"
+# Normalisasi dan batas ukuran keluaran: app.drivers.transport.output
+# (satu definisi untuk SSH dan Telnet).
 
 
 class TelnetTransport:

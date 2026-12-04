@@ -960,6 +960,9 @@ async def _validate_job_payload(db: AsyncSession, onu: Onu, job_type: str,
 
 async def enqueue_onu_job(db: AsyncSession, serial: str, job_type: str, user: User,
                           payload: dict | None = None) -> int:
+    # Cakupan dulu: serial di luar scope menjawab 404, bukan 501 yang
+    # membocorkan keberadaan job_type (R10-3).
+    onu = (await _get_row(db, serial, user))[0]
     if job_type == "restore_factory":
         # Sintaks belum terbukti: 501 sebelum job dibuat, bukan sesudah
         # antre (D10). Driver tetap menolak sebagai penjaga terakhir.
@@ -967,7 +970,6 @@ async def enqueue_onu_job(db: AsyncSession, serial: str, job_type: str, user: Us
             "Restore factory belum terbukti di perangkat uji; "
             "butuh bukti perintah dari perangkat uji")
     ensure_writes_allowed()
-    onu = (await _get_row(db, serial, user))[0]
     await _require_olt_active(db, onu.olt_id)
     # Resync adalah perbaikan untuk config yang gagal/hilang, jadi ia justru harus
     # boleh jalan saat config_state == "failed" — termasuk kasus PON penuh, di mana

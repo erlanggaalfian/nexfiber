@@ -561,6 +561,13 @@ def merge_profiles(existing: list[SpeedProfile], device: list) -> list[tuple[str
         key = (clean_profile_name(name), item.direction)
         if key in known or item.kbps is None:
             continue
+        # Nama yang tidak muat kolomnya (name String(100),
+        # device_profile_id String(50) termasuk suffix arah) dilewati:
+        # memotong device_profile_id akan mengarang nama CLI yang
+        # salah, dan satu nama panjang tidak boleh menggagalkan
+        # seluruh job sinkron profil.
+        if not key[0] or len(key[0]) > 100 or len(name) + len(suffix) > 50:
+            continue
         rows.append((name, item.direction, item.kbps))
         # Nama bersih yang sama dari dua nama perangkat (mis.
         # SMARTOLT-5M dan 5M) adalah satu profil: tanpa ini baris

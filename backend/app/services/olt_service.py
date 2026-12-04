@@ -2,11 +2,15 @@
 except the pre-save connection check, which has no saved credentials to hand the worker.
 """
 
+import logging
 from dataclasses import asdict
 from datetime import UTC, datetime
 
+from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
 
 from app.core.config import settings
 from app.core.exceptions import (
@@ -959,6 +963,25 @@ async def create_lag(db: AsyncSession, olt_id: int, user: User) -> None:
     raise NotSupportedError(
         "Pembuatan LAG uplink belum terverifikasi perintah CLI-nya di perangkat nyata")
 
+def _cards_out(olt_id: int, cards: object) -> list[OltCardOut]:
+    """Validasi kartu JSONB satu-satu; kartu rusak dilewati, bukan 500."""
+    if not isinstance(cards, list):
+        if cards:
+            logger.warning("Daftar kartu OLT %s tidak berbentuk list, diabaikan", olt_id)
+        return []
+    out: list[OltCardOut] = []
+    for card in cards:
+        try:
+            out.append(OltCardOut.model_validate(card))
+        except PydanticValidationError as exc:
+            logger.warning(
+                "Kartu OLT %s tidak valid, dilewati: %s",
+                olt_id,
+                [(err["loc"], err["type"]) for err in exc.errors()],
+            )
+    return out
+
+
 async def get_detail(db: AsyncSession, olt_id: int, user: User) -> OltDetail:
     """Semua yang dibutuhkan halaman Detail OLT dalam satu query set (PRD 3.4.7).
 
@@ -983,7 +1006,7 @@ async def get_detail(db: AsyncSession, olt_id: int, user: User) -> OltDetail:
         software_version=olt.software_version,
         sys_name=olt.sys_name,
         sys_location=olt.sys_location,
-        cards=[OltCardOut(**card) for card in (olt.cards or [])],
+        cards=_cards_out(olt.id, olt.cards),
         pon_ports=_pon_ports(olt, await olt_repo.list_pon_ports(db, olt_id)),
         uplink_ports=list(olt.uplink_ports or []),
     )

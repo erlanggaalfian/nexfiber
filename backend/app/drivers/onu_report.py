@@ -28,6 +28,16 @@ from app.drivers.errors import ZTE_ERROR_PATTERNS, is_error_output
 
 NOT_REPORTED = "tidak dilaporkan perangkat"
 
+
+def _small_int(token: str | None, lo: int, hi: int) -> int | None:
+    """int() yang tidak pernah meledak pada token perangkat aneh:
+    token non-ASCII, bukan digit, atau di luar rentang sah menjadi
+    None dan barisnya dilewati (R6-1)."""
+    if token is None or not token.isascii() or not token.isdigit() or len(token) > 10:
+        return None
+    value = int(token)
+    return value if lo <= value <= hi else None
+
 # Judul + urutan blok = kontrak output tombol (dipaku di test).
 STATUS_BLOCKS = (
     "Optical status",
@@ -205,6 +215,9 @@ def history_block(detail_info: str) -> str:
     """
     rows: list[str] = []
     for num, authpass, rest in _HISTORY_ROW_RE.findall(clean_output(detail_info)):
+        n = _small_int(num, 1, 9999)
+        if n is None:
+            continue
         rest = rest.strip()
         off = _HISTORY_OFFLINE_RE.match(rest)
         if off and off.group(1) != "0000-00-00 00:00:00":
@@ -212,9 +225,9 @@ def history_block(detail_info: str) -> str:
             # Sebab kosong dari perangkat = ONU berhenti merespons tanpa
             # sebab optik/dying-gasp yang dilaporkan (prototipe putaran 17).
             cause = _HISTORY_CAUSES.get(cause_raw, cause_raw or "Tidak merespons")
-            rows.append(f"{int(num):>2}   {authpass}    {off.group(1):<24}{cause}".rstrip())
+            rows.append(f"{n:>2}   {authpass}    {off.group(1):<24}{cause}".rstrip())
         elif off or rest.startswith("ONU is currently online"):
-            rows.append(f"{int(num):>2}   {authpass}    ONU is currently online")
+            rows.append(f"{n:>2}   {authpass}    ONU is currently online")
     if not rows:
         return NOT_REPORTED
     header = "     Authpass Time          OfflineTime             Cause"
@@ -243,7 +256,9 @@ def wan_block(ip_host: str, running: str = "") -> str:
     lines: list[str] = []
     active: dict[int, bool] = {}
     for block in blocks:
-        host_id = int(block.group(1))
+        host_id = _small_int(block.group(1), 1, 64)
+        if host_id is None:
+            continue
         body = block.group(2)
         ip = _host_field(body, "Current IP address")
         is_active = _valid_host_ip(ip) is not None
@@ -263,13 +278,13 @@ def wan_block(ip_host: str, running: str = "") -> str:
     pppoe = parse_pppoe(running)
     if pppoe:
         nat = _PPPOE_NAT_RE.search(running or "")
-        wan_id = int(nat.group(1)) if nat else 1
+        wan_id = _small_int(nat.group(1), 1, 64) if nat else 1
         lines.append("")
-        lines.append(f"{'PPPoE WAN:':<18}{wan_id}")
+        lines.append(f"{'PPPoE WAN:':<18}{wan_id if wan_id is not None else nat.group(1)}")
         if nat:
             lines.append(f"{'NAT:':<18}{nat.group(2)}")
         lines.append(f"{'Username:':<18}{pppoe[0] or 'tidak terbaca'}")
-        lines.append(f"{'Status:':<18}{'connected' if active.get(wan_id) else 'disconnected'}")
+        lines.append(f"{'Status:':<18}{'connected' if wan_id is not None and active.get(wan_id) else 'disconnected'}")
     return "\n".join(lines)
 
 
@@ -363,11 +378,7 @@ _VLANFILTER_RE = re.compile(r"^\s*vlan-filter\s+iphost\s+(\d+)\s+.*?\s+vlan\s+(\
 
 def _valid_vlan(text: str) -> int | None:
     """Nomor VLAN 1..4094 dari teks perangkat; di luar itu bukan VLAN."""
-    try:
-        vlan = int(text)
-    except ValueError:
-        return None
-    return vlan if 1 <= vlan <= 4094 else None
+    return _small_int(text, 1, 4094)
 
 
 def _host_vlan_map(running: str) -> dict[int, int]:
@@ -376,17 +387,21 @@ def _host_vlan_map(running: str) -> dict[int, int]:
     laporan produksi), fallback pasangan lama `ip-host N` ↔ `gemport N flow F`
     ↔ `flow F ... vlan V` (aturan DECISIONS.md). Host tanpa pasangan dilewati."""
     text = running or ""
-    out = {int(n): v for n, raw in _VLANFILTER_RE.findall(text)
-           if (v := _valid_vlan(raw)) is not None}
-    flows = {int(f): v for f, raw in _FLOW_RE.findall(text)
-             if (v := _valid_vlan(raw)) is not None}
-    gems = {int(g): int(f) for g, f in _GEM_FLOW_RE.findall(text)}
+    out = {n_int: v for n, raw in _VLANFILTER_RE.findall(text)
+           if (v := _valid_vlan(raw)) is not None
+           and (n_int := _small_int(n, 1, 64)) is not None}
+    flows = {f_int: v for f, raw in _FLOW_RE.findall(text)
+             if (v := _valid_vlan(raw)) is not None
+             and (f_int := _small_int(f, 1, 64)) is not None}
+    gems = {g_int: f_int for g, f in _GEM_FLOW_RE.findall(text)
+            if (g_int := _small_int(g, 1, 64)) is not None
+            and (f_int := _small_int(f, 1, 64)) is not None}
     for n, _ in _IPHOST_RE.findall(text):
         # BUG lama: `n` dari regex adalah str, sedangkan kunci `out` int — `n not in
         # out` selalu True, jadi fallback bisa MENIMPA pasangan vlan-filter yang sudah
         # benar dengan pasangan flow lama. Bandingkan dalam bentuk int.
-        n_int = int(n)
-        if n_int not in out and n_int in gems and gems[n_int] in flows:
+        n_int = _small_int(n, 1, 64)
+        if n_int is not None and n_int not in out and n_int in gems and gems[n_int] in flows:
             out[n_int] = flows[gems[n_int]]
     return out
 
@@ -438,7 +453,8 @@ def _parse_host_ip(report: str, running: str, management_vlans: set[int],
     vlans = _host_vlan_map(running)
     for block in _HOST_BLOCK_RE.finditer(report or ""):
         ip = re.search(r"Current IP address:\s*(\d+\.\d+\.\d+\.\d+)", block.group(2), re.I)
-        vlan = vlans.get(int(block.group(1)))
+        host_id = _small_int(block.group(1), 1, 64)
+        vlan = vlans.get(host_id) if host_id is not None else None
         valid = _valid_host_ip(ip.group(1)) if ip else None
         if not (valid and vlan is not None
                 and (vlan in management_vlans) == want_management):
@@ -479,13 +495,17 @@ def wan_block_offline(ip_host: str, running: str = "") -> str:
         return block_text(ip_host)
     lines: list[str] = []
     for block in blocks:
-        lines.append(f"{'WAN ID:':<18}{int(block.group(1))}")
+        host_id = _small_int(block.group(1), 1, 64)
+        if host_id is None:
+            continue
+        lines.append(f"{'WAN ID:':<18}{host_id}")
         lines.append(f"{'IPv4 address:':<18}N/A")
     pppoe = parse_pppoe(running)
     if pppoe:
         nat = _PPPOE_NAT_RE.search(running or "")
+        wan_id = _small_int(nat.group(1), 1, 64) if nat else 1
         lines.append("")
-        lines.append(f"{'PPPoE WAN:':<18}{int(nat.group(1)) if nat else 1}")
+        lines.append(f"{'PPPoE WAN:':<18}{wan_id if wan_id is not None else nat.group(1)}")
         if nat:
             lines.append(f"{'NAT:':<18}{nat.group(2)}")
         lines.append(f"{'Username:':<18}{pppoe[0] or 'tidak terbaca'}")
@@ -618,10 +638,14 @@ def parse_management_ip(running: str) -> list[tuple[int, str, str | None]] | Non
     hilang, kolom IP management kosong walau host lain valid).
     """
     text = running or ""
-    flows = {int(flow): v for flow, raw in _FLOW_RE.findall(text)
-             if (v := _valid_vlan(raw)) is not None}
-    gems = {int(gem): int(flow) for gem, flow in _GEM_FLOW_RE.findall(text)}
-    hosts = {int(n): value.strip() for n, value in _IPHOST_RE.findall(text)}
+    flows = {f_int: v for flow, raw in _FLOW_RE.findall(text)
+             if (v := _valid_vlan(raw)) is not None
+             and (f_int := _small_int(flow, 1, 64)) is not None}
+    gems = {g_int: f_int for gem, flow in _GEM_FLOW_RE.findall(text)
+            if (g_int := _small_int(gem, 1, 64)) is not None
+            and (f_int := _small_int(flow, 1, 64)) is not None}
+    hosts = {n_int: value.strip() for n, value in _IPHOST_RE.findall(text)
+             if (n_int := _small_int(n, 1, 64)) is not None}
     out: list[tuple[int, str, str | None]] = []
     for gem, flow in sorted(gems.items()):
         if flow not in flows:

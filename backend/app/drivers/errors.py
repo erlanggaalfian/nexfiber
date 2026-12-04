@@ -45,9 +45,11 @@ class CommandValidationError(ValueError):
 # Nilai terkuotasi ("password \"frasa rahasia\"") diredaksi utuh, bukan
 # hanya kata pertamanya; awalan tipe satu digit ("secret 5 <hash>") ikut
 # dilewati supaya hash sesudahnya yang diredaksi, bukan angkanya saja.
+# Bentuk JSON ("\"password\": \"x\"") ikut tertangkap: kutip penutup kata
+# kunci sebelum titik dua adalah pemisah yang sah.
 _SECRET_RE = re.compile(
     r"\b(key|password|passwd|pass|secret|community)"
-    r"(?:\s*[:=]\s*|\s+)(?!default\b)(?:\d+\s+)?(?:\"[^\"]*\"|'[^']*'|\S+)",
+    r"(?:\"?\s*[:=]\s*|\s+)(?!default\b)(?:\d+\s+)?(?:\"[^\"]*\"|'[^']*'|\S+)",
     re.I)
 
 

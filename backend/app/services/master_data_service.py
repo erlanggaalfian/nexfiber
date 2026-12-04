@@ -724,7 +724,12 @@ async def get_or_create_onu_type(db: AsyncSession, name: str) -> OnuType | None:
     (4 eth, 4 ssid, bridging+routing, sama seperti baris ALL-ONT) dan
     operator memperhalusnya di Settings > Tipe ONU.
     """
-    name = (name or "").strip()
+    # Potong sekali di batas layanan ke lebar kolom (String(100)) dan
+    # cari dengan bentuk yang sama seperti yang disimpan. Bentuk lama
+    # mencari nama penuh tetapi menyimpan name[:100]: nama perangkat di
+    # atas 100 karakter tidak pernah ditemukan lagi, insert berikutnya
+    # menabrak indeks unik, dan sinkron gagal berulang tiap siklus.
+    name = (name or "").strip()[:100]
     if not name:
         return None
 
@@ -736,12 +741,23 @@ async def get_or_create_onu_type(db: AsyncSession, name: str) -> OnuType | None:
     if existing is not None:
         return existing
     layout = _ONU_TYPE_LAYOUT_RE.search(name)
+
+    def _layout_count(raw: str | None, default: int) -> int:
+        # Digit tanpa batas dari token perangkat tidak boleh meledak
+        # (batas digit int Python) atau menyimpan ribuan port: rentang
+        # sah katalog sama dengan rentang API 0..32, di luar itu pakai
+        # bawaan bentuk umum.
+        if raw is None or len(raw) > 2:
+            return default
+        value = int(raw)
+        return value if 0 <= value <= 32 else default
+
     onu_type = OnuType(
-        name=name[:100],
-        eth_ports=int(layout.group(1)) if layout else 4,
+        name=name,
+        eth_ports=_layout_count(layout.group(1), 4) if layout else 4,
         wifi_ssids=4,
-        voip_ports=int(layout.group(2)) if layout else 0,
-        catv=bool(int(layout.group(3))) if layout else False,
+        voip_ports=_layout_count(layout.group(2), 0) if layout else 0,
+        catv=bool(_layout_count(layout.group(3), 0)) if layout else False,
         capability="bridging_routing",
     )
     try:

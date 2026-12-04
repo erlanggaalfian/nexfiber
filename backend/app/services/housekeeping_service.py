@@ -133,11 +133,14 @@ async def purge_backups(db: AsyncSession, now: datetime | None = None) -> int:
 
 SENSITIVE_JOB_TYPES = ("refresh_onu_detail", "read_onu_running_config")
 SENSITIVE_RESULT_KEYS = ("running_config", "output")
-SENSITIVE_SCRUB_AFTER_HOURS = 24
+# UI hanya membutuhkan isi sensitif hitungan menit sesudah job selesai
+# (JobTrace sesi yang sama); 1 jam memberi margin besar tanpa membiarkan
+# kredensial PPPoE/WiFi berhari-hari di DB dan backup (R9-3).
+SENSITIVE_SCRUB_AFTER_HOURS = 1
 
 
 async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = None) -> int:
-    """Kosongkan isi sensitif jobs.result sesudah 24 jam (K9).
+    """Kosongkan isi sensitif jobs.result sesudah 1 jam (K9).
 
     Running-config memuat kredensial PPPoE pelanggan; UI hanya
     membutuhkannya hitungan menit sesudah job selesai, tetapi baris
@@ -147,12 +150,17 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
     cutoff = now - timedelta(hours=SENSITIVE_SCRUB_AFTER_HOURS)
     total = 0
     while True:
+        # Saring di SQL hanya baris yang masih memuat kunci sensitif:
+        # tanpa saringan ini batch pertama berisi baris yang sudah
+        # di-scrub, changed == 0 menghentikan loop, dan job yang lebih
+        # baru dari satu batch tidak pernah di-scrub (R9-2).
         rows = list((await db.execute(
             select(Job).where(
                 Job.job_type.in_(SENSITIVE_JOB_TYPES),
                 Job.status.in_(("success", "failed", "cancelled")),
                 Job.finished_at.is_not(None), Job.finished_at < cutoff,
                 Job.result.is_not(None),
+                or_(*(Job.result.has_key(k) for k in SENSITIVE_RESULT_KEYS)),
             ).order_by(Job.id).limit(BATCH)
         )).scalars())
         changed = 0

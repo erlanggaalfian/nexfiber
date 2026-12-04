@@ -129,10 +129,18 @@ async def test_action_501_keeps_action_result_shape(client, monkeypatch):
 
     from app.core.db import get_db
     from app.core.deps import get_current_user
+    from app.services import onu_action_service
+
+    async def _fake_onu_and_pon(db, onu_id, user):
+        # ONU dalam cakupan: 501 kind tak didukung baru dijawab sesudah
+        # cakupan lolos (R10-3); di luar cakupan jawabannya 404.
+        return (SimpleNamespace(id=5, olt_id=31, onu_index=7),
+                SimpleNamespace(slot=6, port=1))
 
     async def _fake_db():
         yield SimpleNamespace()
 
+    monkeypatch.setattr(onu_action_service, "_onu_and_pon", _fake_onu_and_pon)
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
         id=1, role="admin")
     app.dependency_overrides[get_db] = _fake_db

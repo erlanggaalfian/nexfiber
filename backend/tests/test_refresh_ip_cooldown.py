@@ -165,9 +165,15 @@ async def test_non_zte_vendor_is_501_domain_error(monkeypatch):
     assert caught.value.status_code == 501
 
 
-async def test_unsupported_action_kind_is_501_domain_error():
+async def test_unsupported_action_kind_is_501_domain_error(monkeypatch):
     """Kind tanpa sintaks terbukti: galat domain 501, bukan
-    NotImplementedError bawaan yang juga bisa berarti bug."""
+    NotImplementedError bawaan yang juga bisa berarti bug. Cakupan
+    dicek lebih dulu (R10-3), jadi stub ONU dalam cakupan."""
+    async def _fake_onu_and_pon(db, onu_id, user):
+        return (SimpleNamespace(id=5, olt_id=31, onu_index=7),
+                SimpleNamespace(slot=6, port=1))
+
+    monkeypatch.setattr(onu_action_service, "_onu_and_pon", _fake_onu_and_pon)
     with pytest.raises(NotSupportedError) as caught:
         await onu_action_service.run_action(
             None, 5, "iptv", {}, SimpleNamespace(id=1, role="admin"))

@@ -374,14 +374,16 @@ async def preview_delete(db: AsyncSession, body, user: User) -> GraphDeleteResul
     start, end = _window(body.date_from, body.date_to)
     onu_ids = await _onu_ids(db, user, body.olt_id, getattr(body, "onu_serial", None),
                              include_deleted=True)
-    counts: dict[str, int] = {}
-    for kind in dict.fromkeys(body.kinds):
-        model = MODELS[kind]
-        counts[kind] = await db.scalar(
-            select(func.count()).where(*_range_filter(model, start, end, onu_ids))
-        ) or 0
-    return GraphDeleteResult(deleted=counts, total=sum(counts.values()),
-                             by_olt=await _by_olt(db, body.kinds, start, end, onu_ids))
+    # Hitungan total diturunkan dari rincian per OLT: FK onu_id
+    # menjamin tiap baris histori bergabung ke tepat satu ONU, jadi
+    # jumlah per OLT identik dengan hitungan total tanpa memindai
+    # rentang yang sama dua kali per jenis (E5).
+    by_olt = await _by_olt(db, body.kinds, start, end, onu_ids)
+    counts: dict[str, int] = {kind: 0 for kind in dict.fromkeys(body.kinds)}
+    for row in by_olt:
+        for kind, n in row.deleted.items():
+            counts[kind] = counts.get(kind, 0) + n
+    return GraphDeleteResult(deleted=counts, total=sum(counts.values()), by_olt=by_olt)
 
 
 async def delete_range(db: AsyncSession, body, user: User) -> GraphDeleteResult:

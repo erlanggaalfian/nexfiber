@@ -470,6 +470,9 @@ async def _identity_conflict(db: AsyncSession, kind: str, onu: Onu, body: dict,
 async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                      user: User) -> dict:
     """Satu pintu POST /api/onus/{id}/actions/{kind}."""
+    # Cakupan dulu: ONU di luar scope menjawab 404 sebelum 501/403
+    # membocorkan keberadaan kind untuk id di luar cakupan (R10-3).
+    onu, pon = await _onu_and_pon(db, onu_id, user)
     if kind in za.UNSUPPORTED_KINDS:
         raise NotSupportedError(za.UNSUPPORTED_KINDS[kind])
     if kind not in za.SUPPORTED_KINDS:
@@ -477,7 +480,6 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     if kind in MANAGER_KINDS and user.role not in MANAGERS:
         raise ForbiddenError(f"Aksi {kind} butuh role manager")
     ensure_confirmed(kind, body)
-    onu, pon = await _onu_and_pon(db, onu_id, user)
 
     # external-id: kolom DB saja, tidak menyentuh perangkat.
     if kind == "external-id":

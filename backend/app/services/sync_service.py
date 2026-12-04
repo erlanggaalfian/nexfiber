@@ -1181,13 +1181,16 @@ async def sync_unconfigured(db: AsyncSession, olt: Olt, driver: OltDriver) -> di
         # masukan ke huruf besar, jadi pending berhuruf campuran tidak
         # akan pernah ditemukan authorize.
         serial = normalize_serial(item.serial_number)
+        # onu_type kolom String(50): tipe perangkat yang lebih panjang
+        # dipotong di titik simpan, bukan menggagalkan scan unconfigured.
+        onu_type = item.onu_type[:50] if item.onu_type else item.onu_type
         stmt = insert(UnconfiguredOnu).values(
             olt_id=olt.id, pon_port_id=pon_port_id, serial_number=serial,
-            onu_type=item.onu_type, first_seen_at=now, last_seen_at=now,
+            onu_type=onu_type, first_seen_at=now, last_seen_at=now,
         )
         await db.execute(stmt.on_conflict_do_update(
             constraint="uq_unconfigured_olt_serial",
-            set_={"pon_port_id": pon_port_id, "onu_type": item.onu_type, "last_seen_at": now},
+            set_={"pon_port_id": pon_port_id, "onu_type": onu_type, "last_seen_at": now},
         ))
         seen.append(serial)
     await db.execute(

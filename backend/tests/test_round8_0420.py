@@ -193,7 +193,8 @@ def test_k10_concurrency_clamped_to_8(monkeypatch):
 def test_k9_scrub_constants():
     from app.services import housekeeping_service
 
-    assert housekeeping_service.SENSITIVE_SCRUB_AFTER_HOURS == 24
+    # Putaran 12 (R9-3): 24 jam -> 1 jam; UI hanya butuh hitungan menit.
+    assert housekeeping_service.SENSITIVE_SCRUB_AFTER_HOURS == 1
     assert "running_config" in housekeeping_service.SENSITIVE_RESULT_KEYS
 
 
@@ -277,10 +278,16 @@ def test_d9_apply_block_removes_service_port_first():
         i for i, c in enumerate(commands) if c.startswith("service-port 1"))
 
 
-def test_d10_restore_factory_501_before_job():
+def test_d10_restore_factory_501_before_job(monkeypatch):
     class Db(_FakeDb):
         pass
 
+    async def _fake_get_row(db, serial, user):
+        # Serial dalam cakupan: 501 restore-factory dijawab sesudah
+        # cakupan lolos (R10-3), tetap sebelum job dibuat (D10).
+        return (SimpleNamespace(id=5, olt_id=31), None)
+
+    monkeypatch.setattr(onu_service, "_get_row", _fake_get_row)
     with pytest.raises(NotSupportedError):
         asyncio.run(onu_service.enqueue_onu_job(
             Db(), "ZTEGC0D9104F", "restore_factory",
