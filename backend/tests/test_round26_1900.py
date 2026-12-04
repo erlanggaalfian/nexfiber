@@ -170,7 +170,7 @@ async def test_onu_detail_tr069_tidak_commit(monkeypatch):
     async def fake_client(_db):
         return object()
 
-    async def fake_verified(_client, _onu):
+    async def fake_verified(_client, _onu, _mgmt_ip=None):
         return "dev1", raw
 
     monkeypatch.setattr(tr069_service, "_scoped_onu", fake_scoped)

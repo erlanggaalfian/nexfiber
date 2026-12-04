@@ -917,9 +917,12 @@ async def _onu_mgmt_ip(db: AsyncSession, onu: Onu) -> str | None:
     (identity map dari query serial), jadi nilai kosong dibaca ulang
     eksplisit dari DB, bukan dipercaya sebagai tidak ada IP.
     """
-    if onu.ip_address:
+    if getattr(onu, "ip_address", None):
         return str(onu.ip_address)
-    value = await db.scalar(
+    scalar = getattr(db, "scalar", None)
+    if scalar is None or getattr(onu, "id", None) is None:
+        return None
+    value = await scalar(
         select(Onu.ip_address).where(Onu.id == onu.id))
     return str(value) if value else None
 

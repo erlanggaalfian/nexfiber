@@ -90,7 +90,7 @@ async def test_verified_device_menolak_id_lama_sesudah_replace():
     async def get_device(device_id):
         return devices.get(device_id)
 
-    async def find_device_id(serial):
+    async def find_device_id(serial, mgmt_ip=None):
         assert serial == "FHTTC19C67EA"
         return "dev-baru"
 
@@ -111,7 +111,7 @@ async def test_verified_device_id_cocok_dipakai():
     async def get_device(device_id):
         return raw if device_id == "dev-1" else None
 
-    async def find_device_id(serial):  # tidak boleh dipanggil
+    async def find_device_id(serial, mgmt_ip=None):  # tidak boleh dipanggil
         raise AssertionError("find tidak boleh jalan bila id cocok")
 
     client.get_device = get_device
