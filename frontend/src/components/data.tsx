@@ -500,7 +500,9 @@ export function formatBytes(value: unknown): string {
   let scaled = n / 1024;
   let unit = units[0];
   for (let i = 1; i < units.length && scaled >= 1024; i += 1) { scaled /= 1024; unit = units[i]; }
-  return `${scaled.toFixed(scaled >= 10 ? 0 : 1).replace(".", ",")} ${unit}`;
+  /* Satu desimal sampai 100 supaya trafik 24,4 MB tidak kehilangan
+     presisi; di atas itu bilangan bulat cukup. */
+  return `${scaled.toFixed(scaled >= 100 ? 0 : 1).replace(".", ",")} ${unit}`;
 }
 
 /** Jam saja bila hari ini (Asia/Jakarta), bertanggal bila bukan: waktu
