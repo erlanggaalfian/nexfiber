@@ -1,8 +1,8 @@
-/** Settings -> TR-069 (GenieACS): status ACS, profil, device, faults.
+/** Settings -> TR-069 (GenieACS): status ACS, profil, perangkat, kesalahan.
  *  Aksi per ONU (dorong profil, reboot, ubah parameter) ada di panel
  *  TR-069 Detail ONU sebagai job.
  */
-import { Broadcast, PencilSimple, Plus, Trash } from "@phosphor-icons/react";
+import { Broadcast, Plus } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -12,7 +12,7 @@ import * as z from "zod";
 import {
   Confirm, Drawer, Field, MobileCard, TableCard, cardActions, input, rowActions,
 } from "../../components/crud";
-import { PageTitle, fmtAgo, nf } from "../../components/data";
+import { PageTitle, fmtAgo, fmtDateTime, nf } from "../../components/data";
 import { PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
 import { SectionHeader } from "../../components/ui/SectionHeader";
@@ -111,14 +111,14 @@ function ProfileDrawer({ edit, defaultAcsUrl, onClose }: {
       <Field label="URL ACS (CWMP)" required error={formState.errors.acs_url?.message}>
         <input className={input} autoComplete="off" placeholder="http://acs.example:7547" {...register("acs_url")} />
       </Field>
-      <Field label="Username ACS" error={formState.errors.username?.message}>
+      <Field label="Nama pengguna ACS" error={formState.errors.username?.message}>
         <input className={input} autoComplete="off" {...register("username")} />
       </Field>
       {/* PasswordInput bersama (tombol mata) seperti drawer settings
           lain; shouldDirty wajib supaya Simpan dan guard buang
           perubahan menyala saat kata sandi baru diketik. */}
-      <Field label={edit?.has_password ? "Password ACS (kosongkan bila tetap)" : "Password ACS"} error={formState.errors.password?.message}>
-        <PasswordInput label="Password ACS" value={watch("password") ?? ""}
+      <Field label={edit?.has_password ? "Kata sandi ACS (kosongkan bila tetap)" : "Kata sandi ACS"} error={formState.errors.password?.message}>
+        <PasswordInput label="Kata sandi ACS" value={watch("password") ?? ""}
                        onChange={(v) => setValue("password", v, { shouldValidate: true, shouldDirty: true })} />
       </Field>
       <Field label="Interval inform berkala (detik)" required error={formState.errors.periodic_inform_interval?.message}>
@@ -210,7 +210,7 @@ export function Tr069() {
   return (
     <div>
       <PageTitle title="TR-069" icon={<Broadcast size={16} aria-hidden />}
-                 meta="GenieACS: profil, device terdaftar, dan faults">
+                 meta="GenieACS: profil, perangkat terdaftar, dan kesalahan">
         {canWrite && (
           <Button variant="primary" onClick={() => setDrawer({ edit: null })}>
             <Plus size={14} /> Tambah profil
@@ -221,14 +221,22 @@ export function Tr069() {
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="CWMP · 7547" value={s ? (s.services.cwmp?.status === "running" ? "Aktif" : "Mati") : "—"} tone={svcTone("cwmp")} />
         <StatCard label="NBI · 7559" value={s ? (s.nbi_ok ? "Aktif" : "Mati") : "—"} tone={svcTone("nbi")} />
-        <StatCard label="Device ACS" value={s ? nf.format(s.device_count) : "—"}
+        <StatCard label="Perangkat ACS" value={s ? nf.format(s.device_count) : "—"}
                   context={s ? `${nf.format(s.online_24h)} aktif 24 jam` : undefined} />
         <StatCard label="ONU TR-069" value={s ? nf.format(s.tr069_onu_count) : "—"}
-                  context={s ? `${nf.format(s.faults_count)} faults tercatat` : undefined} />
+                  context={s ? `${nf.format(s.faults_count)} kesalahan tercatat` : undefined} />
       </div>
 
       <section className="mb-5 rounded-xl border border-subtle bg-surface p-5 shadow-card max-lg:border-0 max-lg:shadow-none sm:p-6">
         <SectionHeader title="Pengaturan ACS" className="mb-3" />
+        {/* Status ACS gagal dimuat tidak boleh terbaca sebagai ACS kosong:
+            isian mati sampai status terbaca dan galatnya dinyatakan. */}
+        {status.isError && !s && (
+          <p className="mb-3 flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
+            Status ACS gagal dimuat: {status.error.message}
+            <Button size="sm" variant="quiet" onClick={() => status.refetch()}>Coba lagi</Button>
+          </p>
+        )}
         <div className="flex flex-wrap items-end gap-3">
           <div className="min-w-64 flex-1">
             <Field label="URL CWMP untuk ONU">
@@ -237,7 +245,7 @@ export function Tr069() {
                 value={cwmpUrl ?? s?.cwmp_url ?? ""}
                 onChange={(e) => setCwmpUrl(e.target.value)}
                 placeholder="http://acs.example:7547"
-                disabled={!canWrite}
+                disabled={!canWrite || !s}
               />
             </Field>
           </div>
@@ -245,7 +253,7 @@ export function Tr069() {
             <Button
               variant="primary"
               className="w-full sm:w-auto"
-              disabled={cwmpUrl === null || cwmpUrl.trim() === "" || cwmpUrl === s?.cwmp_url}
+              disabled={!s || cwmpUrl === null || cwmpUrl.trim() === "" || cwmpUrl === s?.cwmp_url}
               busy={saveSettings.isPending}
               onClick={() => cwmpUrl && saveSettings.mutate(cwmpUrl.trim())}
             >
@@ -284,8 +292,8 @@ export function Tr069() {
             <td>
               {canWrite ? (
                 <div className={rowActions}>
-                  <Button size="sm" onClick={() => setDrawer({ edit: p })}><PencilSimple size={14} /> Ubah</Button>
-                  <Button size="sm" variant="danger" onClick={() => setDel(p)}><Trash size={14} /> Hapus</Button>
+                  <Button size="sm" variant="quiet" aria-label={`Ubah ${p.name}`} onClick={() => setDrawer({ edit: p })}>Ubah</Button>
+                  <Button size="sm" variant="dangerQuiet" aria-label={`Hapus ${p.name}`} onClick={() => setDel(p)}>Hapus</Button>
                 </div>
               ) : "—"}
             </td>
@@ -304,15 +312,15 @@ export function Tr069() {
             </p>
             {canWrite && (
               <div className={cardActions}>
-                <Button size="sm" onClick={() => setDrawer({ edit: p })}><PencilSimple size={14} /> Ubah</Button>
-                <Button size="sm" variant="danger" onClick={() => setDel(p)}><Trash size={14} /> Hapus</Button>
+                <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ${p.name}`} onClick={() => setDrawer({ edit: p })}>Ubah</Button>
+                <Button size="sm" variant="danger" className="w-full" aria-label={`Hapus ${p.name}`} onClick={() => setDel(p)}>Hapus</Button>
               </div>
             )}
           </MobileCard>
         )}
       />
 
-      <SectionHeader title="Device di GenieACS" className="mt-6 mb-3" />
+      <SectionHeader title="Perangkat di GenieACS" className="mt-6 mb-3" />
       <TableCard
         query={devices}
         columns={[
@@ -322,13 +330,13 @@ export function Tr069() {
           { label: "ONU Nexfiber", className: "w-[26%]" },
           { label: "Metode", className: "w-[18%]" },
         ]}
-        empty="Tidak ada device di GenieACS."
-        loadingText="Memuat device GenieACS"
+        empty="Tidak ada perangkat di GenieACS."
+        loadingText="Memuat perangkat GenieACS"
         row={(d: Tr069DeviceRow) => (
           <tr key={d.device_id}>
             <td className="font-mono-num break-all">{d.serial_number ?? d.device_id}</td>
             <td>{d.model ?? d.manufacturer ?? "—"}</td>
-            <td>{fmtAgo(d.last_inform)}</td>
+            <td><span title={fmtDateTime(d.last_inform)}>{fmtAgo(d.last_inform)}</span></td>
             <td>
               {d.onu_id ? (
                 <Link className="text-brand hover:underline" to={`/onu/${d.onu_id}`}>
@@ -345,7 +353,7 @@ export function Tr069() {
               <span className="font-mono-num font-medium break-all">{d.serial_number ?? d.device_id}</span>
               {d.config_method && <TonePill tone={d.config_method === "tr069" ? "brand" : "idle"}>{d.config_method === "tr069" ? "TR-069" : "OMCI"}</TonePill>}
             </div>
-            <p className="mt-1 text-sm text-muted">{d.model ?? d.manufacturer ?? "—"} · inform {fmtAgo(d.last_inform)}</p>
+            <p className="mt-1 text-sm text-muted">{d.model ?? d.manufacturer ?? "—"} · inform <span title={fmtDateTime(d.last_inform)}>{fmtAgo(d.last_inform)}</span></p>
             {d.onu_id && (
               /* Target sentuh 44px seperti tautan nama kartu Graph
                  Data, bukan baris teks 20px (probe 1810). */
@@ -357,30 +365,32 @@ export function Tr069() {
         )}
       />
 
-      <SectionHeader title="Faults terakhir" className="mt-6 mb-3" />
+      <SectionHeader title="Kesalahan terakhir" className="mt-6 mb-3" />
       <TableCard
         query={faults}
         columns={[
           { label: "Kode", className: "w-[14%]" },
           { label: "Pesan", className: "w-[38%]" },
-          { label: "Device", className: "w-[28%]" },
-          { label: "Waktu", className: "w-[20%]" },
+          { label: "Perangkat", className: "w-[28%]" },
+          { label: "Waktu", className: "w-[20%] text-right" },
         ]}
-        empty="Tidak ada faults."
-        loadingText="Memuat faults"
+        empty="Tidak ada kesalahan."
+        loadingText="Memuat kesalahan"
         row={(f: Tr069Fault) => (
           <tr key={f.id ?? `${f.device_id}-${f.timestamp}`}>
             <td className="font-mono-num">{f.code ?? "—"}</td>
             <td className="break-words">{f.message ?? "—"}</td>
             <td className="font-mono-num text-sm break-all">{f.device_id ?? "—"}</td>
-            <td>{fmtAgo(f.timestamp)}</td>
+            {/* Waktu persis untuk penelusuran kesalahan, relatifnya di
+                title: "3 hari" saja menghilangkan jam kejadiannya. */}
+            <td className="font-mono-num whitespace-nowrap text-right"><span title={fmtAgo(f.timestamp)}>{fmtDateTime(f.timestamp)}</span></td>
           </tr>
         )}
         card={(f: Tr069Fault) => (
           <MobileCard key={f.id ?? `${f.device_id}-${f.timestamp}`}>
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono-num font-medium">{f.code ?? "—"}</span>
-              <span className="text-sm text-muted">{fmtAgo(f.timestamp)}</span>
+              <span className="font-mono-num text-sm text-muted" title={fmtAgo(f.timestamp)}>{fmtDateTime(f.timestamp)}</span>
             </div>
             <p className="mt-1 text-sm break-words">{f.message ?? "—"}</p>
             <p className="font-mono-num mt-1 text-sm break-all text-muted">{f.device_id ?? "—"}</p>

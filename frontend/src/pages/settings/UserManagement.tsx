@@ -342,7 +342,7 @@ export function UserManagement() {
              (10% lama membungkusnya dua baris, tangkapan 1840);
              ruangnya dari Nama dan Peran. */
           { label: "Nama pengguna", className: "w-[12%] whitespace-nowrap 2xl:w-[11%]" }, { label: "Nama", className: "w-[10%] 2xl:w-[10%]" },
-          { label: "Peran", className: "w-[11%] 2xl:w-[9%]" }, { label: "Admin induk", className: "hidden w-[10%] xl:table-cell 2xl:w-[8%]" },
+          { label: "Peran", className: "w-[11%] 2xl:w-[9%]" }, { label: "Admin induk", className: "hidden w-[10%] whitespace-nowrap xl:table-cell 2xl:w-[10%]" },
           { label: "OLT", className: "w-[5%] text-right" }, { label: "Aktif", className: "w-[10%] text-center 2xl:w-[9%]" },
           // Dua kolom tanggal dilebarkan dari kolom nama: pada lebar lama
           // "08.35" dan "24/10/26" nyaris menyatu dan terbaca satu rentang.
@@ -350,10 +350,12 @@ export function UserManagement() {
           // 1024-1279 ruangnya dipakai pill Peran/Aktif dan grid Aksi
           // yang tidak boleh meluber; kedua nilai tetap ada di kartu
           // di bawah lg dan di drawer Ubah. Mulai 2xl Aksi melebar ke
-          // 28% supaya empat aksi muat sebaris seperti tabel lain;
+          // 25% supaya empat aksi muat sebaris seperti tabel lain;
           // ruangnya diambil dari kolom nama, peran, dan tanggal.
+          // Admin induk tetap 10% di 2xl: 8% membungkus kepalanya
+          // dua baris (tangkapan 2150).
           { label: "Login terakhir", className: "w-[12%] text-right 2xl:w-[11%]" }, { label: "Dibuat", className: "hidden w-[10%] text-right 2xl:table-cell" },
-          { label: "Aksi", className: "w-[19%] text-right 2xl:w-[27%]" },
+          { label: "Aksi", className: "w-[19%] text-right 2xl:w-[25%]" },
         ]}
         card={(u) => (
           <MobileCard key={u.id}>

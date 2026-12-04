@@ -3,8 +3,7 @@
  *  halaman ini juga menyinkronkan saat dibuka.
  */
 import {
-  ArrowsClockwise, Copy, DownloadSimple, PencilSimple, Plus, ShieldCheck,
-  Terminal, Trash,
+  ArrowsClockwise, Copy, DownloadSimple, Plus, ShieldCheck,
 } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -14,7 +13,7 @@ import * as z from "zod";
 import {
   Confirm, Drawer, Field, MobileCard, TableCard, cardActions, input, rowActions,
 } from "../../components/crud";
-import { PageTitle, fmtAgo, nf } from "../../components/data";
+import { PageTitle, fmtAgo, fmtDateTime, nf } from "../../components/data";
 import { PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
 import { SectionHeader } from "../../components/ui/SectionHeader";
@@ -56,7 +55,7 @@ function TunnelDrawer({ edit, onClose }: { edit: VpnTunnel | null; onClose: () =
       const v = schema.parse(f);
       const routes = v.routes.split("\n").map((r) => r.trim()).filter(Boolean);
       if (!edit && v.password.length < 6) {
-        throw new Error("Password minimal 6 karakter");
+        throw new Error("Kata sandi minimal 6 karakter");
       }
       if (edit) {
         return api<VpnTunnel>(`/api/settings/vpn-tunnels/${edit.id}`, {
@@ -85,7 +84,7 @@ function TunnelDrawer({ edit, onClose }: { edit: VpnTunnel | null; onClose: () =
       busy={save.isPending}
       error={save.error?.message}
     >
-      <Field label="Username (CN sertifikat)" required error={formState.errors.username?.message}>
+      <Field label="Nama pengguna (CN sertifikat)" required error={formState.errors.username?.message}>
         <input
           className={input}
           autoFocus={shouldAutoFocus()}
@@ -98,11 +97,11 @@ function TunnelDrawer({ edit, onClose }: { edit: VpnTunnel | null; onClose: () =
       {/* PasswordInput bersama (tombol mata) seperti drawer settings
           lain; shouldDirty wajib supaya Simpan dan guard buang
           perubahan menyala saat kata sandi baru diketik. */}
-      <Field label={edit ? "Password baru (kosongkan bila tetap)" : "Password"} required={!edit} error={formState.errors.password?.message}>
-        <PasswordInput label="Password" value={watch("password") ?? ""}
+      <Field label={edit ? "Kata sandi baru (kosongkan bila tetap)" : "Kata sandi"} required={!edit} error={formState.errors.password?.message}>
+        <PasswordInput label="Kata sandi" value={watch("password") ?? ""}
                        onChange={(v) => setValue("password", v, { shouldValidate: true, shouldDirty: true })} />
       </Field>
-      <Field label="Routes (satu CIDR per baris)" error={formState.errors.routes?.message}>
+      <Field label="Rute (satu CIDR per baris)" error={formState.errors.routes?.message}>
         <textarea
           className={input}
           rows={4}
@@ -256,7 +255,7 @@ export function VpnTunnels() {
                 value={host ?? d?.server_host ?? ""}
                 onChange={(e) => setHost(e.target.value)}
                 placeholder="vpn.example.com"
-                disabled={!canWrite}
+                disabled={!canWrite || !d}
               />
             </Field>
           </div>
@@ -264,7 +263,7 @@ export function VpnTunnels() {
             <Button
               variant="primary"
               className="w-full sm:w-auto"
-              disabled={host === null || host.trim() === "" || host === d?.server_host}
+              disabled={!d || host === null || host.trim() === "" || host === d?.server_host}
               busy={saveHost.isPending}
               onClick={() => host && saveHost.mutate(host.trim())}
             >
@@ -280,10 +279,10 @@ export function VpnTunnels() {
         query={tableQuery}
         columns={[
           { label: "Status", className: "w-[13%]" },
-          { label: "Username", className: "w-[15%]" },
+          { label: "Nama pengguna", className: "w-[15%]" },
           { label: "IP klien", className: "w-[14%]" },
           { label: "IP tunnel", className: "w-[13%]" },
-          { label: "Routes", className: "w-[13%]" },
+          { label: "Rute", className: "w-[13%]" },
           { label: "Trafik", className: "w-[17%]" },
           { label: "Aksi", className: "w-[15%] text-right" },
         ]}
@@ -300,11 +299,11 @@ export function VpnTunnels() {
             <td className="font-mono-num text-sm">{fmtBytes(t.bytes_in)} / {fmtBytes(t.bytes_out)}</td>
             <td>
               <div className={rowActions}>
-                <Button size="sm" onClick={() => setScriptFor(t)}><Terminal size={14} /> Skrip</Button>
+                <Button size="sm" variant="quiet" aria-label={`Skrip ${t.username}`} onClick={() => setScriptFor(t)}>Skrip</Button>
                 {canWrite && (
                   <>
-                    <Button size="sm" onClick={() => setDrawer({ edit: t })}><PencilSimple size={14} /> Ubah</Button>
-                    <Button size="sm" variant="danger" onClick={() => setDel(t)}><Trash size={14} /> Hapus</Button>
+                    <Button size="sm" variant="quiet" aria-label={`Ubah ${t.username}`} onClick={() => setDrawer({ edit: t })}>Ubah</Button>
+                    <Button size="sm" variant="dangerQuiet" aria-label={`Hapus ${t.username}`} onClick={() => setDel(t)}>Hapus</Button>
                   </>
                 )}
               </div>
@@ -321,18 +320,18 @@ export function VpnTunnels() {
               {t.client_ip ?? "—"} · tunnel {t.tunnel_ip ?? "—"}
             </p>
             <p className="mt-1 text-sm break-words text-muted">
-              {t.routes.length ? <span className="font-mono-num">{t.routes.join(", ")}</span> : "Tanpa route"}
+              {t.routes.length ? <span className="font-mono-num">{t.routes.join(", ")}</span> : "Tanpa rute"}
               {" · "}<span className="font-mono-num">{fmtBytes(t.bytes_in)} / {fmtBytes(t.bytes_out)}</span>
-              {" · terakhir "}{fmtAgo(t.last_seen_at)}
+              {" · terakhir "}<span title={fmtDateTime(t.last_seen_at)}>{fmtAgo(t.last_seen_at)}</span>
             </p>
             <div className={cardActions}>
-              <Button size="sm" className={canWrite ? undefined : "col-span-2 w-full"} onClick={() => setScriptFor(t)}><Terminal size={14} /> Skrip</Button>
+              <Button size="sm" variant="secondary" className={canWrite ? "w-full" : "col-span-2 w-full"} aria-label={`Skrip ${t.username}`} onClick={() => setScriptFor(t)}>Skrip</Button>
               {canWrite && (
                 <>
-                  <Button size="sm" onClick={() => setDrawer({ edit: t })}><PencilSimple size={14} /> Ubah</Button>
+                  <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ${t.username}`} onClick={() => setDrawer({ edit: t })}>Ubah</Button>
                   {/* Tombol terakhir ganjil selebar kartu, pola
                       OltManagement dan SpeedProfile. */}
-                  <Button size="sm" variant="danger" className="col-span-2 w-full" onClick={() => setDel(t)}><Trash size={14} /> Hapus</Button>
+                  <Button size="sm" variant="danger" className="col-span-2 w-full" aria-label={`Hapus ${t.username}`} onClick={() => setDel(t)}>Hapus</Button>
                 </>
               )}
             </div>
@@ -345,7 +344,7 @@ export function VpnTunnels() {
       {del && (
         <Confirm
           title={`Hapus tunnel ${del.username}?`}
-          body="Sertifikat tetap ada di server, tetapi tunnel tidak bisa lagi dipakai dan routes-nya dicabut."
+          body="Sertifikat tetap ada di server, tetapi tunnel tidak bisa lagi dipakai dan rutenya dicabut."
           action="Hapus tunnel"
           onConfirm={() => delMut.mutate(del.id)}
           onClose={() => setDel(null)}
