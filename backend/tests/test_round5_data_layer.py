@@ -174,6 +174,12 @@ async def test_signal_series_fleet_denominator_counts_down_onu():
     try:
         now = datetime.now(UTC)
         async with SessionLocal() as db:
+            # Baris ONU ada sebelum sampelnya (seperti produksi: sampel
+            # tidak pernah mendahului barisnya); armada per bucket
+            # dihitung dari created_at, jadi fixture menua barisnya.
+            for seeded in onus:
+                row = await db.get(Onu, seeded.id)
+                row.created_at = now - timedelta(days=1)
             # ONU ketiga down sepanjang rentang: tidak ada baris histori.
             down = await db.get(Onu, onus[2].id)
             down.status = "offline"

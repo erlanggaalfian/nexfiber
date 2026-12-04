@@ -879,12 +879,19 @@ async def _fleet_by_bucket(db: AsyncSession, onu_ids, rows: list) -> dict:
     if onu_ids is not None:
         stmt = stmt.where(Onu.id.in_(onu_ids))
     spans = (await db.execute(stmt)).all()
+    # Lebar bucket dari jarak antar awal bucket (baris terurut waktu);
+    # ONU yang dibuat di tengah bucket ikut armada bucket itu.
+    starts = [r[0] for r in rows if r[0] is not None]
+    width = timedelta(hours=1)
+    diffs = [b - a for a, b in zip(starts, starts[1:]) if b > a]
+    if diffs:
+        width = min(diffs)
     out = {}
     for row in rows:
         ts = row[0]
         out[ts] = sum(
             1 for created, deleted in spans
-            if (created is None or created <= ts)
+            if (created is None or created < ts + width)
             and (deleted is None or deleted > ts))
     return out
 

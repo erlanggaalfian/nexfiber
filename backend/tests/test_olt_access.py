@@ -97,7 +97,10 @@ async def test_shared_olt_access() -> None:
         assert after_ub.status_code == 200
         assert olt.id in [o["id"] for o in rows_b.json()]
         assert olt.id not in [o["id"] for o in rows_c.json()]
-        assert detail_b.json()["access_user_ids"] == [admin_b.id]
+        # Daftar akses adalah data pengelolaan: hanya Superadmin dan
+        # pemilik OLT yang melihatnya; penerima akses bersama (B)
+        # menerima daftar kosong di detail.
+        assert detail_b.json()["access_user_ids"] == []
         assert job_b.status_code == 202
         assert job_c.status_code == 404
         assert revoked_b.status_code == 404

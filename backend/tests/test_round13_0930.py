@@ -562,3 +562,54 @@ async def test_registered_at_preserved_on_resync_path():
             assert row.registered_by == ids.root.id
     finally:
         await _cleanup(ids)
+
+
+@pytest.mark.asyncio
+async def test_replace_success_clears_config_and_keeps_registration():
+    if not await _db_up():
+        pytest.skip("Postgres unreachable")
+    tag = uuid.uuid4().hex[:8]
+    ids = await _seed(tag)
+    try:
+        async with SessionLocal() as db:
+            registered = datetime.now(UTC) - timedelta(days=30)
+            onu = await _mk_onu(
+                db, ids, registered_at=registered,
+                registered_by=ids.root.id, wan_mode="pppoe",
+                pppoe_username="pelanggan", service_vlan_ids=[200])
+            await db.commit()
+            from app.drivers.types import DriverResult
+
+            class _Driver:
+                async def delete(self, slot, port, onu_index):
+                    return DriverResult(success=True, raw_command="no onu",
+                                        raw_output="ok")
+
+                async def authorize(self, req):
+                    return DriverResult(success=True, raw_command="onu",
+                                        raw_output="ok")
+
+            job = Job(job_type="replace_onu", olt_id=ids.olt.id,
+                      onu_id=onu.id,
+                      payload={"serial_number": "ZTEGNEW00001"},
+                      created_by=ids.admin.id, run_after=datetime.now(UTC))
+            db.add(job)
+            await db.flush()
+            # Jalur ini dulu TypeError di log_activity(detail=...)
+            # sesudah perangkat berubah.
+            await onu_service.replace_onu(db, job, _Driver())
+            row = await db.get(Onu, onu.id)
+            assert row.serial_number == "ZTEGNEW00001"
+            assert row.config_state == "success"
+            assert row.wan_mode is None and row.pppoe_username is None
+            assert row.service_vlan_ids is None
+            # Registrasi pelanggan tidak berubah oleh ganti perangkat.
+            assert row.registered_at == registered
+            assert row.registered_by == ids.root.id
+            log = await db.scalar(select(ActivityLog).where(
+                ActivityLog.onu_id == onu.id,
+                ActivityLog.action == "onu.replace.config_cleared"))
+            assert log is not None
+            assert "Konfigurasi perangkat lama" in log.after["detail"]
+    finally:
+        await _cleanup(ids)

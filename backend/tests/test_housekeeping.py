@@ -92,7 +92,8 @@ async def test_purge_all_only_expired_unreferenced_non_latest() -> None:
     try:
         async with SessionLocal() as db:
             purged = await hk.purge_all(db, now)
-            assert purged == {"activity_logs": 1, "jobs": 1, "backups": 1}
+            assert purged == {"activity_logs": 1, "jobs": 1, "backups": 1,
+                          "sensitive_results_scrubbed": 0}
             remaining_logs = (await db.execute(select(ActivityLog.id).where(
                 ActivityLog.id.in_(ids["logs"])))).scalars().all()
             assert remaining_logs == [ids["logs"][1]]  # hanya log recent

@@ -109,7 +109,8 @@ async def test_user_management_scope() -> None:
         assert {u["role"] for u in r_filter.json()} == {"admin"}
         assert r_new.status_code == 201 and r_new.json()["admin_id"] == admin_a_id
         assert r_new_admin.status_code == 201 and r_new_admin.json()["role"] == "admin"
-        assert r_new_super_by_admin.status_code == 422
+        # Membuat Superadmin sebagai Admin adalah kegagalan otorisasi: 403.
+        assert r_new_super_by_admin.status_code == 403
         assert r_role.status_code == 422
         assert r_block.status_code == 422
         assert r_block_children.status_code == 422

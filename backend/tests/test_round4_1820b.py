@@ -791,43 +791,51 @@ async def test_s10_signal_history_sql_matches_python_reference():
 
 # ---------------------------------------------------------------- T8
 
-async def test_t8_replace_sn_conflict_after_cli_answers_device_changed(monkeypatch):
+async def test_t8_replace_sn_conflict_after_cli_answers_device_changed():
+    # replace-sn kini job (JOB_KINDS): bentrok sesudah CLI dijaga
+    # worker replace_onu. Authorize bersamaan yang mendaftarkan serial
+    # baru yang sama selama delete berjalan membuat authorize worker
+    # menolak ConflictError; serial lama dipulihkan dan baris ditandai
+    # failed (bukan mengklaim serial baru), log delete tetap tercatat.
     if not await _db_up():
         pytest.skip("Postgres unreachable")
     tag = uuid.uuid4().hex[:6]
     ids = await _seed(tag)
     new_sn = f"NEW{tag}99"
     try:
-        from app.drivers import factory as driver_factory
-        from app.services import onu_action_service
+        from app.drivers.types import DriverResult
 
         class _RacingDriver:
-            async def run_onu_commands(self, commands):
-                # Selama CLI berjalan, authorize bersamaan mendaftarkan
-                # serial baru yang sama sebagai baris ONU lain.
+            async def delete(self, slot, port, onu_index):
                 async with SessionLocal() as other:
                     other.add(Onu(
                         olt_id=ids.olt_id, pon_port_id=ids.pon_id, onu_index=7,
                         serial_number=new_sn, status="online",
                         config_state="success"))
                     await other.commit()
-                return DriverResult(success=True, raw_command="onu replace",
+                return DriverResult(success=True, raw_command="no onu",
                                     raw_output="ok")
 
-        monkeypatch.setattr(driver_factory, "build_driver",
-                            lambda olt: _RacingDriver())
+            async def authorize(self, req):
+                return DriverResult(success=True, raw_command="onu",
+                                    raw_output="ok")
+
         async with SessionLocal() as db:
-            admin = await db.get(User, ids.admin_id)
-            with pytest.raises(ConflictError) as excinfo:
-                await onu_action_service.run_action(
-                    db, ids.onu_id, "replace-sn",
-                    {"new_sn": new_sn, "confirm": True}, admin)
-            assert "Perangkat sudah berubah" in str(excinfo.value)
+            job = Job(job_type="replace_onu", olt_id=ids.olt_id,
+                      onu_id=ids.onu_id,
+                      payload={"serial_number": new_sn},
+                      created_by=ids.admin_id,
+                      run_after=datetime.now(UTC))
+            db.add(job)
+            await db.flush()
+            with pytest.raises(ConflictError):
+                await onu_service.replace_onu(db, job, _RacingDriver())
             onu = await db.get(Onu, ids.onu_id)
             assert onu.serial_number == ids.serial
+            assert onu.config_state == "failed"
             n = await db.scalar(select(func.count(ActivityLog.id)).where(
                 ActivityLog.onu_id == ids.onu_id,
-                ActivityLog.action == "onu.action.replace-sn"))
+                ActivityLog.action == "onu.replace.delete"))
             assert n == 1
     finally:
         await _cleanup(tag, ids)
