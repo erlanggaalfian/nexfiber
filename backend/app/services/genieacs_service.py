@@ -221,7 +221,9 @@ class GenieAcsClient:
         try:
             all_devs = await self._request("GET", "/devices/?projection=_id")
         except AcsError:
-            return None
+            # Kegagalan jalur suffix tidak boleh menutup cadangan IP
+            # manajemen di bawah.
+            all_devs = None
         if isinstance(all_devs, list):
             for dev in all_devs:
                 candidate = str(dev.get("_id", ""))
