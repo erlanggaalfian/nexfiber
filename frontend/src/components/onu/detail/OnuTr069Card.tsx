@@ -46,9 +46,20 @@ const yesNo = (v: boolean | null | undefined) => (v == null ? "—" : v ? "Ya" :
 /* Ukuran byte memakai formatBytes bersama di components/data. */
 const fmtUptime = (v: unknown) => {
   const n = typeof v === "number" ? v : Number(v);
-  if (!Number.isFinite(n) || n < 0) return "—";
+  if (!Number.isFinite(n) || n <= 0) return "—";
   const d = Math.floor(n / 86400), h = Math.floor((n % 86400) / 3600), m = Math.floor((n % 3600) / 60);
   return [d ? `${d} hari` : "", h ? `${h} jam` : "", `${m} mnt`].filter(Boolean).join(" ");
+};
+const fmtSpeed = (v: unknown) => {
+  const s = dash(v);
+  const m = s.match(/^(?:Auto_)?(\d+)$/);
+  return m ? `${m[1]} Mbps${s.startsWith("Auto") ? " (auto)" : ""}` : s;
+};
+const fmtDuplex = (v: unknown) => {
+  const s = dash(v);
+  if (s === "Auto_Half") return "Half (auto)";
+  if (s === "Auto_Full") return "Full (auto)";
+  return s;
 };
 const fmtRam = (kb: unknown) => {
   const n = typeof kb === "number" ? kb : Number(kb);
@@ -147,13 +158,14 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
     onSuccess: (r) => setJobId(r.job_id),
   });
 
-  // Pohon ACS belum lengkap (kartu kosong): muat subtree utama sekali
-  // saat panel dibuka supaya kartu terisi data perangkat nyata.
+  // Setiap panel dibuka, muat ulang semua subtree utama dari
+  // perangkat sekali: pohon ACS bersifat malas (parameter baru ada
+  // sesudah refreshObject), jadi tanpa ini kartu tampil setengah
+  // kosong. Job selesai memicu muat ulang data panel.
   const autoRefreshed = useRef(false);
   useEffect(() => {
     const dev = tr069.data?.device;
     if (autoRefreshed.current || !dev || tr069.data?.config_method !== "tr069") return;
-    if (dev.general?.cpu_usage != null && (dev.lan_ports?.length ?? 0) > 0) return;
     autoRefreshed.current = true;
     act.mutate({ kind: "refresh", body: { paths: [
       "InternetGatewayDevice.DeviceInfo",
@@ -413,11 +425,16 @@ function Tr069Sections({ dev, managed, busy, onRefresh, onEditPpp, onEditWlan, o
           onRefresh={() => onRefresh([p.path])} refreshBusy={busy}
           onEdit={() => onEditPpp(p)} editDisabled={!managed} editTitle={editTitle}>
           <Row label="Status"><TonePill tone={p.connection_status === "Connected" ? "up" : "idle"}>{p.connection_status ?? "Tidak diketahui"}</TonePill></Row>
+          <Row label="Nama koneksi">{dash(p.name)}</Row>
+          <Row label="Tipe koneksi">{dash(p.connection_type)}</Row>
           <Row label="Nama pengguna"><span className="font-mono-num">{dash(p.username)}</span></Row>
+          <Row label="Nama layanan PPPoE"><span className="font-mono-num">{dash(p.service_name)}</span></Row>
           <Row label="IP eksternal"><span className="font-mono-num">{dash(p.external_ip)}</span></Row>
           <Row label="MAC"><span className="font-mono-num">{dash(p.mac)}</span></Row>
           <Row label="VLAN">{dash(p.vlan)}</Row>
           <Row label="NAT">{yesNo(p.nat)}</Row>
+          <Row label="MRU">{dash(p.mru)}{p.max_mru != null ? ` (maks ${String(p.max_mru)})` : ""}</Row>
+          <Row label="Pemicu koneksi">{dash(p.trigger)}</Row>
           <Row label="Uptime koneksi">{fmtUptime(p.uptime)}</Row>
         </AccordionCard>
       ))}
@@ -492,7 +509,7 @@ function Tr069Sections({ dev, managed, busy, onRefresh, onEditPpp, onEditWlan, o
             <span className="font-mono-num text-sm font-medium">{dash(p.name)}</span>
             <TonePill tone={p.status === "Up" ? "up" : "idle"}>{p.status ?? "—"}</TonePill>
             <span className="font-mono-num text-xs text-muted">
-              {dash(p.speed)} · {dash(p.duplex)} · L3 {yesNo(p.l3_enable)} · Flow {yesNo(p.flow_control)}
+              {fmtSpeed(p.speed)} · {fmtDuplex(p.duplex)} · L3 {yesNo(p.l3_enable)} · Flow {yesNo(p.flow_control)}
             </span>
             <span className="ml-auto">
               <Button size="sm" variant="quiet" disabled={!managed} title={editTitle}

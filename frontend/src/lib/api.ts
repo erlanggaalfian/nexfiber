@@ -470,7 +470,9 @@ export type Tr069DeviceSummary = {
          connection_status: string | null; external_ip: string | null;
          vlan: unknown; nat: boolean | null;
          connection_type?: string | null; mac?: string | null;
-         uptime?: unknown; port_mappings?: Tr069PortMapping[] }[];
+         uptime?: unknown; service_name?: string | null;
+         trigger?: string | null; mru?: unknown; max_mru?: unknown;
+         port_mappings?: Tr069PortMapping[] }[];
   ip: { path: string; name: string | null; connection_type: string | null;
         addressing_type: string | null; external_ip: string | null;
         connection_status: string | null; vlan: unknown;

@@ -672,6 +672,10 @@ def device_summary(device: dict) -> dict:
             "vlan": val(node, "X_HW_VLAN") or val(node, "VLANID"),
             "nat": val(node, "NATEnabled"),
             "uptime": val(node, "Uptime"),
+            "service_name": val(node, "PPPoEServiceName"),
+            "trigger": val(node, "ConnectionTrigger"),
+            "mru": val(node, "CurrentMRUSize") or val(node, "MaxMRUSize"),
+            "max_mru": val(node, "MaxMRUSize"),
             "port_mappings": _port_mappings(node, entry["path"]),
         })
     ip_out = []
