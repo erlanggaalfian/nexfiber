@@ -124,8 +124,8 @@ export function OnuServiceCard(
             {/* Mode ONU: nilai efektif dari backend (CLI atau default `routing`), cukup
                 modenya saja — nomor VLAN sudah tampil di baris VLAN terpasang. */}
             <DRow label="Mode ONU" value={onuMode === null ? DASH : (
-                    <>{onuMode}{d.onu_mode_source === "default" && <> {defaultMark}</>}
-                    {d.onu_mode_source === "tr069" && <> {tr069Mark}</>}</>
+                    <>{onuMode}{d.onu_mode_source === "default" && <>{" "}{defaultMark}</>}
+                    {d.onu_mode_source === "tr069" && <>{" "}{tr069Mark}</>}</>
                   )}
                   onEdit={() => onAction({ kind: "onu-mode" })} linkValue />
             {/* Setup WAN: label mode dari WAN_MODE_LABEL (huruf kapital di teks, bukan
