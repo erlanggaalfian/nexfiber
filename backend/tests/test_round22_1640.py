@@ -321,10 +321,10 @@ async def test_filter_id_nol_ditolak(monkeypatch):
                    {"splitter_ids": ["0"]}, {"download_speed_profile_ids": ["0"]}):
         with pytest.raises(ValidationAppError):
             await onu_service.search_onus(
-                None, user, q=None, sort="name", page=1, size=10, **kwargs)
+                None, user, q=None, sort="serial", page=1, size=10, **kwargs)
     # "007" tetap sah sebagai 7, "none" tetap sah.
     rows, total = await onu_service.search_onus(
-        None, user, q=None, sort="name", page=1, size=10,
+        None, user, q=None, sort="serial", page=1, size=10,
         vlan_ids=["007"], splitter_ids=["none"])
     assert (rows, total) == ([], 0)
 
@@ -372,14 +372,15 @@ async def test_pending_push_ids_dan_cek_nama():
         splitter = Splitter(zone_id=zone.id, name=f"ODP {tag} A", type="odp")
         profile = SpeedProfile(name=f"SMARTOLT-{tag}-10M", direction="download",
                                speed_kbps=10000)
+        now = datetime.now(UTC)
         jobs = [
-            Job(job_type="create_vlan", status="pending",
+            Job(job_type="create_vlan", status="pending", run_after=now,
                 payload={"vlan_db_id": vlan_a}),
-            Job(job_type="create_vlan", status="running",
+            Job(job_type="create_vlan", status="running", run_after=now,
                 payload={"vlan_db_id": str(vlan_b)}),
-            Job(job_type="create_vlan", status="success",
+            Job(job_type="create_vlan", status="success", run_after=now,
                 payload={"vlan_db_id": vlan_a}),
-            Job(job_type="create_vlan", status="pending", payload={}),
+            Job(job_type="create_vlan", status="pending", run_after=now, payload={}),
         ]
         db.add_all([splitter, profile, *jobs])
         await db.commit()
