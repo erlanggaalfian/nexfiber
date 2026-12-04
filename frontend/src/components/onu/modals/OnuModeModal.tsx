@@ -233,11 +233,13 @@ export function OnuModeModal(
                       disabled: allowed.length > 0 && !allowed.includes(m.value),
                     }))} />
           </Row>
-          <Row label="Metode konfigurasi" hint="Ganti metode lewat panel TR-069 di halaman ini (pasang atau lepas profil ACS).">
+          <Row label="Metode konfigurasi" hint={current.config_method === "tr069"
+            ? "Profil TR-069 aktif dari aplikasi, jadi perubahan WAN dikirim lewat TR-069. OMCI untuk WAN belum terbukti di perangkat uji."
+            : "Pasang profil TR-069 dari aplikasi supaya metode TR-069 bisa dipilih."}>
             <Radios name="config-method" value={cfg} onChange={setCfg}
                     options={[
                       { value: "omci", label: "OMCI" },
-                      { value: "tr069", label: "TR-069", disabled: true },
+                      { value: "tr069", label: "TR-069", disabled: current.config_method !== "tr069" },
                     ]} />
           </Row>
           {isStatic && (

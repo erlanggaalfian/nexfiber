@@ -655,7 +655,8 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # Mode ONU/Setup WAN: OMCI tetap 501 (sintaks CLI belum terbukti),
     # tetapi ONU TR-069 aplikasi mengubah WAN-nya lewat ACS sebagai
     # job set-params section wan_mode (keputusan pemilik 2026-12-04).
-    if kind == "onu-mode" and onu.config_method == "tr069":
+    if kind == "onu-mode" and onu.config_method == "tr069" \
+            and str(body.get("config_method") or "tr069").lower() == "tr069":
         if user.role not in MANAGERS:
             raise ForbiddenError("Aksi onu-mode butuh role manager")
         ensure_confirmed(kind, body)
