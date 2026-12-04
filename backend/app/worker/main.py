@@ -130,16 +130,25 @@ async def _defer_expired(db, job, job_types) -> bool:
     base = created
     olt_id = getattr(job, "olt_id", None)
     if olt_id is not None and job_types:
-        last = await db.scalar(
-            select(func.max(Job.finished_at)).where(
-                Job.olt_id == olt_id,
-                Job.job_type.in_(job_types),
-                Job.job_type.notin_(PERIODIC_SYNC_JOBS),
-                Job.status == "success",
-                Job.finished_at.is_not(None),
-                Job.id != job.id,
+        try:
+            last = await db.scalar(
+                select(func.max(Job.finished_at)).where(
+                    Job.olt_id == olt_id,
+                    Job.job_type.in_(job_types),
+                    Job.job_type.notin_(PERIODIC_SYNC_JOBS),
+                    Job.status == "success",
+                    Job.finished_at.is_not(None),
+                    Job.id != job.id,
+                )
             )
-        )
+        except Exception:
+            # Probe tenggat gagal (DB bermasalah) bukan bukti tenggat
+            # lewat dan tidak boleh meledakkan jalur galat pemanggil:
+            # jawab belum kedaluwarsa, _fail/_fail_fallback yang
+            # menentukan hasil akhir job.
+            log.warning("probe tenggat penundaan job %s gagal; "
+                        "dianggap belum kedaluwarsa", getattr(job, "id", "?"))
+            return False
         if last is not None:
             if last.tzinfo is None:
                 last = last.replace(tzinfo=UTC)
@@ -304,28 +313,33 @@ PERIODIC_SYNC_JOBS = frozenset({
 })
 
 _cli_sessions: dict[int, int] = {}
-_cli_sessions_guard = asyncio.Lock()
 
 def _is_session_refusal(exc: Exception) -> bool:
-    """Alias definisi bersama di core.exceptions (dipakai juga endpoint baca live)."""
+    """Alias definisi bersama di core.exceptions (dipakai juga endpoint baca
+    live)."""
     return is_session_refusal(exc)
 
 
-async def _acquire_cli_slot(olt_id: int) -> None:
+def _acquire_cli_slot(olt_id: int) -> None:
     """Catat satu sesi CLI aktif. Tidak ada batas per OLT: sesi dibuka
     sebanyak job paralel yang berjalan, perangkat yang menentukan batasnya
-    lewat penolakan sesi."""
-    async with _cli_sessions_guard:
-        _cli_sessions[olt_id] = _cli_sessions.get(olt_id, 0) + 1
+    lewat penolakan sesi.
+
+    Sinkron tanpa kunci: badan fungsi tidak punya titik await, jadi
+    tambah/kurang hitungan atomik terhadap event loop. Bentuk async
+    berkunci sebelumnya bisa bocor satu hitungan permanen bila task
+    dibatalkan (shutdown) selagi menunggu kunci di finally, dan
+    hitungan bocor itu membuat _other_cli_activity menjawab True
+    selamanya untuk OLT tersebut."""
+    _cli_sessions[olt_id] = _cli_sessions.get(olt_id, 0) + 1
 
 
-async def _release_cli_slot(olt_id: int) -> None:
-    async with _cli_sessions_guard:
-        remaining = _cli_sessions.get(olt_id, 1) - 1
-        if remaining > 0:
-            _cli_sessions[olt_id] = remaining
-        else:
-            _cli_sessions.pop(olt_id, None)
+def _release_cli_slot(olt_id: int) -> None:
+    remaining = _cli_sessions.get(olt_id, 1) - 1
+    if remaining > 0:
+        _cli_sessions[olt_id] = remaining
+    else:
+        _cli_sessions.pop(olt_id, None)
 
 
 def _active_cli_sessions(olt_id: int | None) -> int:
@@ -400,10 +414,19 @@ async def run_job(job_id: int, olt_id: int | None,
     """
     async with _slots, SessionLocal() as db:
         job = None
+        # Nilai polos untuk jalur galat/finally: sesudah flush handler
+        # gagal atau task dibatalkan di tengah flush, sesi berada dalam
+        # keadaan "transaction rolled back" dan membaca atribut ORM
+        # kedaluwarsa (job.job_type, olt.id) meledakkan
+        # PendingRollbackError yang menggantikan galat aslinya dan
+        # melewati pencatatan kegagalan (terbukti di journal worker
+        # 2026-12-04 22:14). Jalur galat hanya memakai tangkapan ini.
+        job_type: str | None = None
         try:
             job = await db.get(Job, job_id)
             if job is None:
                 return
+            job_type = job.job_type
             if claim_token is _TOKEN_UNSET:
                 claim_token = job.started_at
             # Recheck status saat eksekusi dimulai: job yang sudah dibatalkan
@@ -497,7 +520,7 @@ async def run_job(job_id: int, olt_id: int | None,
                 # untuk OLT yang sama dalam satu proses worker: kunci per OLT di
                 # memori (antar proses sudah dicegah index partial unique sync_*).
                 # Bila sedang berjalan, antre ulang tanpa dihitung gagal.
-                lock = snmp_lock_for(olt.id)
+                lock = snmp_lock_for(olt_id)
                 if lock.locked():
                     if await _defer_expired(db, job, SNMP_ONLY_JOBS):
                         await _fail(db, job_id, DriverError(
@@ -514,10 +537,10 @@ async def run_job(job_id: int, olt_id: int | None,
             # Job CLI: baca berjalan paralel tanpa batas sesi per OLT (perangkat
             # yang menentukan batasnya lewat penolakan sesi); tulis diserialkan
             # kunci advisory lintas proses (satu sesi config aktif).
-            await _acquire_cli_slot(olt.id)
+            _acquire_cli_slot(olt_id)
             try:
                 if job.job_type in WRITE_CLI_JOBS:
-                    async with olt_cli_lock(olt.id) as acquired:
+                    async with olt_cli_lock(olt_id) as acquired:
                         if not acquired:
                             if await _defer_expired(db, job, WRITE_CLI_JOBS):
                                 await _fail(db, job_id, DriverError(
@@ -525,7 +548,7 @@ async def run_job(job_id: int, olt_id: int | None,
                                     claim_token)
                                 return
                             log.info("OLT %s sedang dipakai sesi tulis CLI lain; job %s diantre ulang",
-                                     olt.id, job_id)
+                                     olt_id, job_id)
                             await job_repo.requeue_unpenalized(
                                 db, job, busy_retry_delay(), "Menunggu sesi CLI OLT yang sedang dipakai",
                                 started_at=claim_token
@@ -535,22 +558,32 @@ async def run_job(job_id: int, olt_id: int | None,
                 else:
                     await _execute_with_heartbeat(db, job, olt, claim_token)
             finally:
-                await _release_cli_slot(olt.id)
+                # Sinkron dan memakai olt_id tangkapan parameter:
+                # pelepasan tidak boleh bergantung pada atribut ORM
+                # atau titik await, keduanya bisa gagal tepat pada
+                # jalur pembatalan/flush-gagal yang paling membutuhkan
+                # pelepasan ini.
+                _release_cli_slot(olt_id)
         except Exception as exc:
+            # Rollback DULU tanpa syarat, sebelum membaca atribut atau
+            # menjalankan query apa pun: sesudah flush handler gagal,
+            # sesi menolak query dan muat atribut kedaluwarsa dengan
+            # PendingRollbackError, dan galat kedua itu sebelumnya
+            # bisa menggantikan galat asli serta melewati _fail.
+            # Rollback juga membuang tulisan parsial handler supaya
+            # tidak ikut commit oleh requeue/_fail. Best-effort: bila
+            # rollback sendiri gagal (DB putus), _fail mencoba lagi
+            # dan _fail_fallback memakai sesi segar.
+            try:
+                await db.rollback()
+            except Exception:
+                pass
             # OLT menolak sesi baru selagi sesi lain aktif: tunda sampai ada
             # yang selesai, bukan gagal (keputusan pemilik 2026-12-02).
-            # Rollback dulu supaya tulisan parsial handler tidak ikut commit
-            # oleh requeue; tanpa sesi lain aktif, kegagalan yang sama adalah
+            # Tanpa sesi lain aktif, kegagalan yang sama adalah
             # kegagalan sungguhan dan jatuh ke _fail seperti biasa.
-            # Rollback sebelum query tenggat/aktivitas: sesi bisa dalam
-            # keadaan gagal sesudah exception handler, dan query di atas
-            # sesi gagal meledak PendingRollbackError.
-            if (job is not None and job.job_type not in SNMP_ONLY_JOBS
-                    and job.job_type not in ACS_JOBS
-                    and _is_session_refusal(exc)):
-                await db.rollback()
-            if (job is not None and job.job_type not in SNMP_ONLY_JOBS
-                    and job.job_type not in ACS_JOBS
+            if (job is not None and job_type not in SNMP_ONLY_JOBS
+                    and job_type not in ACS_JOBS
                     and _is_session_refusal(exc)
                     and not await _defer_expired(db, job, CLI_JOB_TYPES)
                     and await _other_cli_activity(db, olt_id, job_id)):
@@ -564,7 +597,7 @@ async def run_job(job_id: int, olt_id: int | None,
                         started_at=claim_token)
                     return
             log.warning("job %s (%s) failed: %s", job_id,
-                        job.job_type if job is not None else "?", exc)
+                        job_type if job_type is not None else "?", exc)
             try:
                 await _fail(db, job_id, exc, claim_token)
             except Exception:
