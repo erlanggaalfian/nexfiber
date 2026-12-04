@@ -2,7 +2,7 @@ import { Broadcast } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, type PonPort, type Zone } from "../../lib/api";
-import { Confirm, Drawer, Field, FilterStateNote, MobileCard, TableCard, UsageBar, input } from "../crud";
+import { Confirm, Drawer, Field, FilterStateNote, MobileCard, TableCard, UsageBar, cardActions, input, rowActions } from "../crud";
 import { StatusBadge, fmt1, fmtAgo, fmtDateTime, ponLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { TabHead } from "./TabHead";
@@ -53,22 +53,32 @@ export function OltPonTable({ ports, oltId, isManager }: {
   const hasTx = ports.some((p) => p.tx_power_dbm !== null);
   const hasTemp = ports.some((p) => p.temperature_c !== null);
   // Lebar kolom berjumlah 100% saat Aksi tampil: Aksi mengambil sisa
-  // supaya tiga tombolnya sebaris, kolom lain menyusut saat Tx/Suhu
-  // ikut tampil. Kelas ditulis literal (Tailwind tidak memindai
-  // interpolasi dinamis).
-  const aksiClass = hasTx && hasTemp ? "w-[23%] text-right"
-    : hasTx ? "w-[30%] text-right"
-    : hasTemp ? "w-[32%] text-right"
-    : "w-[25%] text-right";
-  const actions = (p: PonPort) => isManager ? (
-    <div className="flex flex-wrap gap-2 lg:justify-end">
-      <Button size="sm" onClick={() => { setConfigure(p); setMaxOnus(p.max_onus ? String(p.max_onus) : ""); }}>Atur</Button>
-      <Button size="sm" onClick={() => { setZoneFor(p); setZoneId(""); }}>Ubah zona</Button>
+  // supaya tiga tombolnya sebaris (sekitar 275px termasuk bantalan
+  // sel), kolom lain menyusut saat Tx/Suhu ikut tampil. Kelas ditulis
+  // literal (Tailwind tidak memindai interpolasi dinamis).
+  const aksiClass = hasTx && hasTemp ? "w-[30%] text-right"
+    : hasTx ? "w-[29%] text-right"
+    : hasTemp ? "w-[31%] text-right"
+    : "w-[30%] text-right";
+  const onuClass = hasTx && hasTemp ? "w-[13%] text-right" : hasTx || hasTemp ? "w-[16%] text-right" : "w-[18%] text-right";
+  const rxClass = hasTx && hasTemp ? "w-[10%] text-right" : hasTx || hasTemp ? "w-[13%] text-right" : "w-[14%] text-right";
+  const syncClass = hasTx && hasTemp ? "w-[11%] text-right" : hasTx || hasTemp ? "w-[13%] text-right" : "w-[14%] text-right";
+  /* Satu daftar aksi, dua rupa: baris tabel memakai teks tenang
+     (quiet/dangerQuiet) sebaris seperti tabel settings, kartu mobile
+     memakai tombol berbingkai dalam grid dua kolom (Reboot ONU
+     melebar penuh di baris kedua). */
+  const actions = (p: PonPort, inCard: boolean) => isManager ? (
+    <div className={inCard ? cardActions : rowActions}>
+      <Button size="sm" variant={inCard ? "secondary" : "quiet"} className={inCard ? "w-full" : ""}
+              onClick={() => { setConfigure(p); setMaxOnus(p.max_onus ? String(p.max_onus) : ""); }}>Atur</Button>
+      <Button size="sm" variant={inCard ? "secondary" : "quiet"} className={inCard ? "w-full" : ""}
+              onClick={() => { setZoneFor(p); setZoneId(""); }}>Ubah zona</Button>
       {/* Reboot satu port memutus semua pelanggan di port itu: garis
           rose, terbedakan dari Atur dan Ubah zona yang rutin. Port
           tanpa ONU online tidak punya yang di-reboot: tombol mati
           dengan alasan, bukan job kosong yang hasilnya 0 diantrekan. */}
-      <Button size="sm" variant="danger" disabled={p.online_count === 0}
+      <Button size="sm" variant={inCard ? "danger" : "dangerQuiet"} className={inCard ? "col-span-2 w-full" : ""}
+              disabled={p.online_count === 0}
               title={p.online_count === 0 ? "Tidak ada ONU online di port ini" : undefined}
               onClick={() => setRebootFor(p)}>Reboot ONU</Button>
     </div>
@@ -81,11 +91,11 @@ export function OltPonTable({ ports, oltId, isManager }: {
           columns={[
                     { label: "PON", className: hasTx || hasTemp ? "w-[9%]" : "w-[11%]" },
                     { label: "Status", className: hasTx || hasTemp ? "w-[11%]" : "w-[13%]" },
-                    { label: "ONU online · terpasang", className: hasTx || hasTemp ? "w-[16%] text-right" : "w-[20%] text-right" },
-                    { label: "Rata-rata sinyal", className: hasTx || hasTemp ? "w-[12%] text-right" : "w-[16%] text-right" },
+                    { label: "ONU online · terpasang", className: onuClass },
+                    { label: "Rata-rata sinyal", className: rxClass },
                     ...(hasTx ? [{ label: "Tx", className: "w-[9%] text-right" }] : []),
                     ...(hasTemp ? [{ label: "Suhu", className: "w-[7%] text-right" }] : []),
-                    { label: "Sinkron terakhir", className: hasTx || hasTemp ? "w-[13%] text-right" : "w-[15%] text-right" },
+                    { label: "Sinkron terakhir", className: syncClass },
                     ...(isManager ? [{ label: "Aksi", className: aksiClass }] : [])]}
           card={(p) => (
             <MobileCard key={p.id}>
@@ -110,7 +120,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
                 </>)}
               </p>
               <p className="mt-0.5 font-mono-num text-xs text-faint">{p.last_sync_at ? `sinkron terakhir ${fmtDateTime(p.last_sync_at)}` : "belum pernah tersinkron"}</p>
-              {actions(p) && <div className="mt-3">{actions(p)}</div>}
+              {actions(p, true)}
             </MobileCard>
           )}
           empty="Belum ada port PON tersinkron. Jalankan Sinkronkan untuk memindai OLT."
@@ -137,7 +147,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
                 <span className="block font-mono-num whitespace-nowrap">{fmtDateTime(p.last_sync_at)}</span>
                 <span className="block font-mono-num text-xs whitespace-nowrap text-muted">{fmtAgo(p.last_sync_at)}</span>
               </td>
-              {isManager && <td className="text-right">{actions(p)}</td>}
+              {isManager && <td className="text-right">{actions(p, false)}</td>}
             </tr>
           )}
       />

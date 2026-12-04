@@ -1,5 +1,5 @@
 import { PlugsConnected } from "@phosphor-icons/react";
-import { MobileCard, TableCard } from "../crud";
+import { MobileCard, TableCard, cardActions } from "../crud";
 import { Button } from "../ui/button";
 import { TonePill } from "../ui/StatusBadge";
 import type { OltInterface } from "../../lib/api";
@@ -64,14 +64,16 @@ export function OltUplinkTable({ query, onEdit }: {
          (prototipe putaran 12): kolom Aksi muat utuh, lebar kolom tetap. */
       columns={[
         { label: "Port", className: "w-[16%]" },
-        { label: "Deskripsi", className: "w-[13%]" },
+        { label: "Deskripsi", className: "w-[11%]" },
         { label: "PVID", className: "w-[8%] text-right" },
         { label: "Mode dan VLAN", className: "w-[13%]" },
         { label: "MTU", className: "w-[8%] text-right" },
-        { label: "Negosiasi otomatis", className: "w-[13%]" },
+        { label: "Negosiasi otomatis", className: "w-[12%]" },
         { label: "Kecepatan", className: "w-[12%] text-right" },
         { label: "Link", className: "w-[10%]" },
-        { label: "Aksi", className: "w-[7%] text-right" },
+        /* Aksi 10%: tombol Ubah butuh sekitar 60px; 7% lama meluber
+           ke kolom Link pada lebar lg. */
+        { label: "Aksi", className: "w-[10%] text-right" },
       ]}
       card={(p) => (
         <MobileCard key={p.name}>
@@ -97,7 +99,9 @@ export function OltUplinkTable({ query, onEdit }: {
           {p.link === "down" && (
             <p className="mt-2 text-xs text-muted">Belum ada tautan pada port ini.</p>
           )}
-          <Button size="sm" variant="quiet" className="mt-2" onClick={() => onEdit(p)}>Ubah</Button>
+          <div className={cardActions}>
+            <Button size="sm" variant="secondary" className="col-span-2 w-full" onClick={() => onEdit(p)}>Ubah</Button>
+          </div>
         </MobileCard>
       )}
       empty="Tidak ada port uplink terbaca di OLT ini."

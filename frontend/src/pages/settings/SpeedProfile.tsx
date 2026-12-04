@@ -11,7 +11,7 @@ import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
 import { cliTokenName } from "../../lib/formSchemas";
-import { Confirm, Drawer, Field, FilterStateNote, JobTrace, MobileCard, TableCard, filterInput, input } from "../../components/crud";
+import { Confirm, Drawer, Field, FilterStateNote, JobTrace, MobileCard, TableCard, cardActions, filterInput, input, rowActions } from "../../components/crud";
 import { PageTitle, nf, profileMbps, profileSpeedParts } from "../../components/data";
 
 /** Nilai kecepatan profil: angka mono dengan satuan redup lebih kecil,
@@ -291,13 +291,14 @@ export function SpeedProfile() {
           ? <Button size="sm" onClick={() => setQ("")}>Hapus pencarian</Button>
           : addButton ?? undefined}
         columns={[
-          /* Aksi 22%: tiga aksi (Ubah, Simpan ke OLT, Hapus) butuh
-             ~250px; 14% lama membuat Ubah menempel ke kolom Status.
-             Di bawah 1280 wadahnya membungkus, bukan meluber. */
-          { label: "Nama", className: "w-[26%]" }, { label: "Kecepatan", className: "w-[14%] text-right" },
-          { label: "OLT", className: "w-[12%]" }, { label: "VLAN", className: "w-[7%] text-right" },
-          { label: "ONU", className: "w-[7%] text-right" }, { label: "Status", className: "w-[12%] text-center" },
-          { label: "Aksi", className: "w-[22%] text-right" },
+          /* Aksi 29%: tiga aksi sebaris (Ubah, Simpan ke OLT, Hapus)
+             butuh sekitar 270px termasuk bantalan sel; 22% lama masih
+             membungkus Hapus ke baris kedua di lebar lg. Ruang diambil
+             dari Nama, Kecepatan, OLT, dan Status. */
+          { label: "Nama", className: "w-[24%]" }, { label: "Kecepatan", className: "w-[12%] text-right" },
+          { label: "OLT", className: "w-[10%]" }, { label: "VLAN", className: "w-[7%] text-right" },
+          { label: "ONU", className: "w-[7%] text-right" }, { label: "Status", className: "w-[11%] text-center" },
+          { label: "Aksi", className: "w-[29%] text-right" },
         ]}
         card={(p: SpeedProfileRow) => (
           <MobileCard key={p.id}>
@@ -309,15 +310,17 @@ export function SpeedProfile() {
               <SpeedValue kbps={p.speed_kbps} /> · {p.olt_name ?? "Semua OLT"}{p.vlan_id !== null ? <> · VLAN {p.vlan_id}</> : null} · ONU {p.onu_count}
             </p>
             {canWrite && (
-              <div className="mt-2 flex flex-wrap gap-2">
-                <Button size="sm" variant="secondary" aria-label={`Ubah ${p.name}`} onClick={() => setDrawer({ edit: p })}>Ubah</Button>
+              <div className={cardActions}>
+                <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ${p.name}`} onClick={() => setDrawer({ edit: p })}>Ubah</Button>
                 {/* Profil Semua OLT: klik membuka Ubah supaya OLT-nya bisa dipilih
                     (tombol disabled + tooltip tidak menjelaskan apa pun di sentuh). */}
-                <Button size="sm" variant="secondary" disabled={push.isPending} className={!p.olt_id ? "opacity-50" : ""}
+                <Button size="sm" variant="secondary" disabled={push.isPending} className={`w-full ${!p.olt_id ? "opacity-50" : ""}`}
                         title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Klik untuk mengubah profil dan memilih OLT-nya." : undefined}
                         aria-label={!p.olt_id ? `Simpan ${p.name} ke OLT (profil Semua OLT, klik untuk memilih OLT)` : `Simpan ${p.name} ke OLT`}
                         onClick={() => { if (!p.olt_id) { setDrawer({ edit: p }); return; } setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
-                <Button size="sm" variant="danger" className={p.onu_count > 0 ? "opacity-50" : ""}
+                {/* Tiga aksi dalam grid dua kolom: Hapus melebar penuh di
+                    baris kedua supaya tidak jadi tombol yatim setengah lebar. */}
+                <Button size="sm" variant="danger" className={`col-span-2 w-full ${p.onu_count > 0 ? "opacity-50" : ""}`}
                         title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
                         aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${p.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${p.name}`}
                         onClick={() => setDel(p)}>Hapus</Button>
@@ -337,7 +340,7 @@ export function SpeedProfile() {
             </td>
             <td className="text-right">
               {canWrite ? (
-                <div className="flex flex-wrap justify-end gap-2">
+                <div className={rowActions}>
                   <Button size="sm" variant="quiet" aria-label={`Ubah ${p.name}`} onClick={() => setDrawer({ edit: p })}>Ubah</Button>
                   <Button size="sm" variant="quiet" disabled={push.isPending} className={!p.olt_id ? "opacity-50" : ""}
                           title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Klik untuk mengubah profil dan memilih OLT-nya." : undefined}

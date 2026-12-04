@@ -303,14 +303,15 @@ function AttentionCard({ d }: { d: Dash }) {
  *  murni visual; statistik per bucket adalah tautan ke Configured
  *  terfilter. */
 const SIGNAL_ORDER = [
-  { key: "good", label: RX_BUCKETS.good.label, range: "-8 s/d -25", color: RX_BUCKETS.good.color, text: "text-up", tick: "-25", tickOptional: false },
-  // Cukup dan Lemah satu warna amber, jadi batas -27 tidak punya garis
-  // warna di bar. Penandanya opsional: tampil hanya bila jaraknya ke
-  // penanda -25 dan -28 cukup lega (lihat aturan dua tahap di bawah),
-  // pemisah segmen bar tetap menunjukkan batasnya walau label sembunyi.
-  { key: "fair", label: RX_BUCKETS.fair.label, range: "-25 s/d -27", color: RX_BUCKETS.fair.color, text: "text-warn", tick: "-27", tickOptional: true },
-  { key: "weak", label: RX_BUCKETS.weak.label, range: "-27 s/d -28", color: RX_BUCKETS.weak.color, text: "text-warn", tick: "-28 dBm", tickOptional: false },
-  { key: "critical", label: RX_BUCKETS.critical.label, range: "≤ -28 atau > -8", color: RX_BUCKETS.critical.color, text: "text-down", tick: null, tickOptional: false },
+  { key: "good", label: RX_BUCKETS.good.label, range: "-8 s/d -25", color: RX_BUCKETS.good.color, text: RX_BUCKETS.good.text, tick: "-25", tickOptional: false },
+  // Cukup amber dan Lemah oranye (putaran 17): batas -27 punya garis
+  // warna sendiri di bar. Label penandanya tetap opsional: tampil hanya
+  // bila jaraknya ke penanda -25 dan -28 cukup lega (lihat aturan dua
+  // tahap di bawah), garis warna dan legenda rentang tetap menunjukkan
+  // batasnya walau label sembunyi.
+  { key: "fair", label: RX_BUCKETS.fair.label, range: "-25 s/d -27", color: RX_BUCKETS.fair.color, text: RX_BUCKETS.fair.text, tick: "-27", tickOptional: true },
+  { key: "weak", label: RX_BUCKETS.weak.label, range: "-27 s/d -28", color: RX_BUCKETS.weak.color, text: RX_BUCKETS.weak.text, tick: "-28 dBm", tickOptional: false },
+  { key: "critical", label: RX_BUCKETS.critical.label, range: "≤ -28 atau > -8", color: RX_BUCKETS.critical.color, text: RX_BUCKETS.critical.text, tick: null, tickOptional: false },
   // Bucket kunci "los" dari backend menghitung ONU tanpa bacaan Rx
   // (belum terukur + tidak online), bukan hanya serat putus. Labelnya
   // "Tanpa bacaan" supaya tidak bertabrakan dengan KPI LOS (serat putus
@@ -345,29 +346,39 @@ function SignalCard({ d, changed, hovered, onHover }: {
   // luar); pada statistik ring luar biasa.
   const dim = (key: string, inset: boolean) =>
     hovered === key ? `ring-2 ${inset ? "ring-inset" : ""} ring-fiber` : hovered ? "opacity-45" : "";
-  // Posisi penanda ambang: kumulatif persen sampai bucket berpenanda.
-  // Dua tahap: penanda batas warna (-25, -28) wajib dan hanya gugur
-  // bila menempel penanda wajib sebelumnya (<6%); penanda opsional
-  // (-27, batas tanpa garis warna) tampil hanya bila berjarak minimal
-  // 10% dari kedua penanda wajib, supaya label tidak bertabrakan di
-  // bar sempit tetapi batas -27 tetap terlabel saat Lemah membesar.
+  // Segmen dan penanda ambang berbagi satu hitungan kumulatif yang sama:
+  // tepi kanan segmen bucket berpenanda adalah posisi penandanya persis,
+  // tanpa penjepitan persen yang menggeser label dari tepinya. Segmen
+  // digambar absolut (left/width persen kumulatif) supaya celah pemisah
+  // tidak menggeser tepi seperti flex gap.
   let acc = 0;
-  const cum = buckets.map((b) => {
+  const segments = buckets.map((b) => {
+    const left = measured > 0 ? (acc / measured) * 100 : 0;
     acc += b.value;
-    return { ...b, rawPct: measured > 0 ? (acc / measured) * 100 : 0 };
-  });
-  const tickable = cum.filter((b) => b.tick && measured > 0 && b.value > 0);
+    const right = measured > 0 ? (acc / measured) * 100 : 0;
+    return { ...b, left, width: right - left, right };
+  }).filter((b) => b.value > 0);
+  // Penanda batas hanya bermakna bila ada data di kedua sisinya.
+  // Dua tahap: penanda batas warna (-25, -28) wajib dan hanya gugur
+  // bila menempel penanda wajib sebelumnya (<7%); penanda opsional
+  // (-27) tampil hanya bila berjarak minimal 9% dari penanda wajib,
+  // supaya label tidak bertabrakan di bar sempit tetapi batas -27
+  // tetap terlabel saat Lemah membesar.
+  const boundaries = segments.filter((b) => b.tick && b.right > 0 && b.right < 100);
   let lastTickPct = -100;
-  const mandatory = tickable.filter((b) => !b.tickOptional).flatMap((b) => {
-    const pct = Math.min(96, Math.max(4, b.rawPct));
-    if (pct - lastTickPct < 6) return [];
-    lastTickPct = pct;
-    return [{ key: b.key, label: b.tick as string, pct, rawPct: b.rawPct }];
+  const mandatory = boundaries.filter((b) => !b.tickOptional).flatMap((b) => {
+    if (b.right - lastTickPct < 7) return [];
+    lastTickPct = b.right;
+    return [{ key: b.key, label: b.tick as string, pct: b.right }];
   });
-  const optional = tickable.filter((b) => b.tickOptional
-    && mandatory.every((m) => Math.abs(m.rawPct - b.rawPct) >= 10))
-    .map((b) => ({ key: b.key, label: b.tick as string, pct: Math.min(96, Math.max(4, b.rawPct)), rawPct: b.rawPct }));
+  const optional = boundaries.filter((b) => b.tickOptional
+    && mandatory.every((m) => Math.abs(m.pct - b.right) >= 9))
+    .map((b) => ({ key: b.key, label: b.tick as string, pct: b.right }));
   const ticks = [...mandatory, ...optional].sort((a, b) => a.pct - b.pct);
+  // Label penanda rata tengah pada tepinya; di dekat ujung bar label
+  // diratakan ke dalam supaya tidak meluber, garis penandanya tetap
+  // persis di tepi segmen.
+  const tickAlign = (pct: number) => pct < 7 ? "translate-x-0" : pct > 93 ? "-translate-x-full" : "-translate-x-1/2";
   return (
     <Card>
       <SectionHead icon={<Pulse size={16} />} title="Distribusi sinyal Rx"
@@ -380,24 +391,24 @@ function SignalCard({ d, changed, hovered, onHover }: {
           ubin bucket di bawahnya sudah menjadi tautan yang sama dengan
           label yang sama, jadi segmen tidak interaktif (hover mouse
           tetap menyorot silang lewat hoverProps). */}
-      {/* Pemisah 2px antar segmen: latar sunken menunjukkan semua batas
-          bucket, termasuk -27 antara Cukup dan Lemah yang satu warna. */}
-      <div className="mt-5 flex h-[26px] gap-[2px] overflow-hidden rounded-md bg-sunken" aria-hidden>
-        {buckets.filter((b) => b.value > 0).map((b) => {
-          const pct = measured > 0 ? Math.min(b.value / measured, 1) * 100 : 0;
-          return (
-            <div key={b.key}
-              onMouseEnter={() => onHover(b.key)}
-              onMouseLeave={() => onHover(null)}
-              className={`h-full transition-[width,opacity] duration-300 ease-out motion-reduce:transition-none ${b.color} ${dim(b.key, true)}`}
-              style={{ width: `${pct}%` }} />
-          );
-        })}
+      {/* Pemisah 2px antar segmen berupa garis kiri warna permukaan di
+          dalam lebar segmen (border-box): semua batas bucket terlihat,
+          termasuk -27 antara Cukup dan Lemah, tanpa menggeser tepi
+          segmen dari posisi kumulatif penandanya. */}
+      <div className="relative mt-5 h-[26px] overflow-hidden rounded-md bg-sunken" aria-hidden>
+        {segments.map((b, i) => (
+          <div key={b.key}
+            onMouseEnter={() => onHover(b.key)}
+            onMouseLeave={() => onHover(null)}
+            className={`absolute inset-y-0 transition-[left,width,opacity] duration-300 ease-out motion-reduce:transition-none ${i > 0 ? "border-l-2 border-surface" : ""} ${b.color} ${dim(b.key, true)}`}
+            style={{ left: `${b.left}%`, width: `${b.width}%` }} />
+        ))}
       </div>
-      <div className="relative mt-1.5 h-[18px] font-mono-num text-[11px] text-muted" aria-hidden>
+      <div className="relative mt-1 h-[22px] font-mono-num text-[11px] text-muted" aria-hidden>
         {ticks.map((t) => (
-          <span key={t.key} className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${t.pct}%` }}>
-            {t.label}
+          <span key={t.key} className="absolute top-0" style={{ left: `${t.pct}%` }}>
+            <span className="block h-[6px] w-px -translate-x-1/2 bg-line-strong" />
+            <span className={`mt-0.5 block whitespace-nowrap ${tickAlign(t.pct)}`}>{t.label}</span>
           </span>
         ))}
       </div>
@@ -409,7 +420,12 @@ function SignalCard({ d, changed, hovered, onHover }: {
             <span className="block font-mono-num text-[22px] leading-none font-bold tracking-display">
               <CountUp value={b.value} />
             </span>
-            <span className={`mt-1.5 block text-sm font-semibold ${b.text}`}>{b.label}</span>
+            {/* Titik warna segmen di samping label: legenda terbaca sebagai
+                peta bar di atasnya, bukan hanya teks berwarna. */}
+            <span className={`mt-1.5 flex items-center gap-1.5 text-sm font-semibold ${b.text}`}>
+              <span aria-hidden className={`size-2 shrink-0 rounded-full ${b.color}`} />
+              {b.label}
+            </span>
             <span className="block font-mono-num text-xs text-muted">{b.range}</span>
           </Link>
         ))}

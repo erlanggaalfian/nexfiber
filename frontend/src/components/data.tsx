@@ -149,13 +149,17 @@ export function rxBucket(dbm: number | null): RxBucket | null {
   return "good";
 }
 
-/** Label bucket Indonesia satu sumber: dipakai kapsul Rx, filter Configured,
- *  distribusi Dashboard, dan legenda grafik sinyal. */
-export const RX_BUCKETS: Record<RxBucket, { label: string; color: string }> = {
-  critical: { label: "Kritis", color: "bg-signal-critical" },
-  weak: { label: "Lemah", color: "bg-signal-weak" },
-  fair: { label: "Cukup", color: "bg-signal-fair" },
-  good: { label: "Baik", color: "bg-signal-good" },
+/** Label dan warna bucket Indonesia satu sumber: dipakai kapsul Rx,
+ *  filter Configured, distribusi Dashboard, signal bar, dan legenda
+ *  grafik sinyal. `color` adalah fill (dot/bar/segmen), `text` adalah
+ *  warna teks label/angka bucket yang lolos AA. Fair amber dan Weak
+ *  oranye dibedakan sejak putaran 17 supaya batas -27 terbaca; jangan
+ *  menulis ulang pasangan warna ini di komponen mana pun. */
+export const RX_BUCKETS: Record<RxBucket, { label: string; color: string; text: string }> = {
+  critical: { label: "Kritis", color: "bg-signal-critical", text: "text-down" },
+  weak: { label: "Lemah", color: "bg-signal-weak", text: "text-signal-weak-text" },
+  fair: { label: "Cukup", color: "bg-signal-fair", text: "text-warn" },
+  good: { label: "Baik", color: "bg-signal-good", text: "text-up" },
 };
 
 /** Signal bar 3 segmen (DESIGN §1): motif level sinyal di bawah angka Rx.

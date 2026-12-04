@@ -7,7 +7,7 @@
 import { MagnifyingGlass, SlidersHorizontal } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
-import { MobileCard, TableCard, filterInput } from "../../crud";
+import { MobileCard, TableCard, cardActions, filterInput, rowActions } from "../../crud";
 import { profileMbps, profileSpeedRedundant } from "../../data";
 import { onuLabel, wanLabel } from "../../onu/detail/shared";
 import { PageFooter, Pagination } from "../../ui/Pagination";
@@ -79,10 +79,11 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
           ? <Button size="sm" onClick={() => onQChange("")}>Hapus pencarian</Button>
           : emptyAction}
         columns={[
-          { label: "Nama", className: "w-[18%]" }, { label: "Tipe ONU", className: "w-[16%]" },
-          { label: "VLAN", className: "w-[8%] text-right" }, { label: "Unduh", className: "w-[17%]" },
-          { label: "Unggah", className: "w-[17%]" }, { label: "Mode", className: "hidden w-[12%] lg:table-cell" },
-          { label: "Aksi", className: "w-[12%] text-right" },
+          { label: "Nama", className: "w-[16%]" }, { label: "Tipe ONU", className: "w-[14%]" },
+          { label: "VLAN", className: "w-[7%] text-right" }, { label: "Unduh", className: "w-[16%]" },
+          { label: "Unggah", className: "w-[16%]" }, { label: "Mode", className: "hidden w-[13%] lg:table-cell" },
+          /* Aksi 18% seperti tab Splitter: Ubah + Hapus sebaris. */
+          { label: "Aksi", className: "w-[18%] text-right" },
         ]}
         card={(p) => (
           <MobileCard key={p.id}>
@@ -97,9 +98,9 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
               {profileText(p.download_profile, "download")} / {profileText(p.upload_profile, "upload")} · {modeText(p)}
             </p>
             {isManager && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" variant="secondary" onClick={() => onEdit(p)}>Ubah</Button>
-                <Button size="sm" variant="danger" className={p.onu_count > 0 ? "opacity-50" : ""}
+              <div className={cardActions}>
+                <Button size="sm" variant="secondary" className="w-full" onClick={() => onEdit(p)}>Ubah</Button>
+                <Button size="sm" variant="danger" className={`w-full ${p.onu_count > 0 ? "opacity-50" : ""}`}
                         title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
                         aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${p.onu_count} ONU, tidak bisa dihapus)` : undefined}
                         onClick={() => onDelete(p)}>Hapus</Button>
@@ -122,7 +123,7 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
             <td className="hidden break-words lg:table-cell">{modeText(p)}</td>
             <td className="text-right">
               {isManager ? (
-                <div className="flex flex-wrap justify-end gap-2">
+                <div className={rowActions}>
                   <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Ubah</Button>
                   <Button size="sm" variant="dangerQuiet" className={p.onu_count > 0 ? "opacity-50" : ""}
                           title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}

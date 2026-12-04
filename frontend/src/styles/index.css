@@ -79,6 +79,7 @@
   --color-signal-good: var(--signal-good);
   --color-signal-fair: var(--signal-fair);
   --color-signal-weak: var(--signal-weak);
+  --color-signal-weak-text: var(--signal-weak-text);
   --color-signal-critical: var(--signal-critical);
   --color-signal-los: var(--signal-los);
   --color-destructive: var(--destructive);
@@ -164,16 +165,17 @@
   --brand-hover: #1e40af;
   --brand-soft: #e3edfd;
   --brand-text: #1d4ed8;
-  /* Token sinyal (§15.8): Fair dan Weak kini SATU warna amber, Critical
-     dan LOS kini SATU warna rose (dokumen §3.B; threshold TIDAK berubah,
-     lihat backend/app/core/signal.py). Good sama di kedua tema. HANYA
-     tokennya yang disediakan di sini; RX_BUCKETS di data.tsx TIDAK
-     diubah (itu tugas agen §3). Sebagai TEKS di tema terang, warna sinyal
-     tetap gagal AA (seperti §15.4) — teks angka sinyal tetap memakai
-     token status (text-up/text-warn/text-down). */
+  /* Token sinyal: empat bucket berurutan hijau, amber, oranye, merah
+     (threshold TIDAK berubah, lihat backend/app/core/signal.py).
+     Putaran 17 membedakan Fair (amber) dan Weak (oranye) yang sebelumnya
+     satu warna: batas -27 pada bar distribusi tidak terbaca bila kedua
+     segmen sewarna. Pasangan teks Weak memakai oranye tua supaya lolos
+     AA di tema terang; teks Fair tetap --st-warn. RX_BUCKETS di data.tsx
+     adalah satu-satunya pemetaan bucket ke token ini. */
   --signal-good: #10b981;
   --signal-fair: #f59e0b;
-  --signal-weak: #f59e0b;
+  --signal-weak: #ea580c;
+  --signal-weak-text: #c2410c;
   --signal-critical: #dc2626;
   /* Tanpa bacaan: abu netral, bukan merah — bucket ini menghitung ONU
      belum terukur dan tidak online, bukan hanya serat putus. */
@@ -256,7 +258,8 @@
   --brand-text: #a9c2ff;
   --signal-good: #10b981;
   --signal-fair: #fbbf24;
-  --signal-weak: #fbbf24;
+  --signal-weak: #f97316;
+  --signal-weak-text: #fb923c;
   --signal-critical: #f87171;
   --signal-los: #737373;
   --destructive: #dc2626;

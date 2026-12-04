@@ -7,7 +7,7 @@ import { Navigate } from "react-router";
 import * as z from "zod";
 import { masterName } from "../../lib/formSchemas";
 import { PageTitle, ROLE_LABEL, fmtDateTime } from "../../components/data";
-import { Field, FieldGroup, FilterStateNote, MobileCard, TableCard, filterInput, input } from "../../components/crud";
+import { Field, FieldGroup, FilterStateNote, MobileCard, TableCard, cardActions, filterInput, input } from "../../components/crud";
 import { ConfirmShell, DrawerShell, ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
 import { TonePill } from "../../components/ui/StatusBadge";
@@ -365,19 +365,22 @@ export function UserManagement() {
             </p>
             {/* Kartu sentuh: aksi berbingkai (secondary/danger) supaya
                 area sentuh 44px terlihat sebagai tombol, bukan teks
-                tautan; baris tabel desktop tetap quiet. */}
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" variant="secondary" aria-label={`Ubah ${u.username}`} onClick={() => setDrawer({ edit: u })}>Ubah</Button>
+                tautan; baris tabel desktop tetap quiet. Grid dua kolom
+                (cardActions bersama): empat aksi tersusun 2x2, bukan
+                flex-wrap yang menyisakan Hapus yatim di baris kedua.
+                Kartu diri sendiri hanya punya Ubah, melebar penuh. */}
+            <div className={cardActions}>
+              <Button size="sm" variant="secondary" className={`w-full ${u.id === me.id ? "col-span-2" : ""}`} aria-label={`Ubah ${u.username}`} onClick={() => setDrawer({ edit: u })}>Ubah</Button>
               {u.id !== me.id && (
-                <Button size="sm" variant="secondary" aria-label={`Atur ulang kata sandi ${u.username}`} onClick={() => setReset(u)}>Atur ulang</Button>
+                <Button size="sm" variant="secondary" className="w-full" aria-label={`Atur ulang kata sandi ${u.username}`} onClick={() => setReset(u)}>Atur ulang</Button>
               )}
               {u.id !== me.id && (u.is_active ? (
-                <Button size="sm" variant="secondary" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Nonaktifkan ${u.username} (${oltBlock(u)})` : `Nonaktifkan ${u.username}`} onClick={() => setOff(u)}>Nonaktifkan</Button>
+                <Button size="sm" variant="secondary" className={`w-full ${oltBlock(u) ? "opacity-50" : ""}`} title={oltBlock(u)} aria-label={oltBlock(u) ? `Nonaktifkan ${u.username} (${oltBlock(u)})` : `Nonaktifkan ${u.username}`} onClick={() => setOff(u)}>Nonaktifkan</Button>
               ) : (
-                <Button size="sm" variant="secondary" aria-label={`Aktifkan ${u.username}`} disabled={setActive.isPending} onClick={() => setActive.mutate({ u, is_active: true })}>Aktifkan</Button>
+                <Button size="sm" variant="secondary" className="w-full" aria-label={`Aktifkan ${u.username}`} disabled={setActive.isPending} onClick={() => setActive.mutate({ u, is_active: true })}>Aktifkan</Button>
               ))}
               {u.id !== me.id && (
-                <Button size="sm" variant="danger" className={oltBlock(u) ? "opacity-50" : ""} title={oltBlock(u)} aria-label={oltBlock(u) ? `Hapus ${u.username} (${oltBlock(u)})` : `Hapus ${u.username}`} onClick={() => setDel(u)}>Hapus</Button>
+                <Button size="sm" variant="danger" className={`w-full ${oltBlock(u) ? "opacity-50" : ""}`} title={oltBlock(u)} aria-label={oltBlock(u) ? `Hapus ${u.username} (${oltBlock(u)})` : `Hapus ${u.username}`} onClick={() => setDel(u)}>Hapus</Button>
               )}
             </div>
           </MobileCard>

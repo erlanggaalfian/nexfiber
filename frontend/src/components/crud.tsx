@@ -16,12 +16,29 @@ import { Button } from "./ui/button";
    memakai nilai yang sama persis, 42px di desktop dan 44px di bawah lg
    (target sentuh mengikuti navigasi bawah <1024px, DESIGN S9). min-w-0 mencegah input
    meluber di grid sempit (mis. lat/long AuthorizeOnu). */
+/* Padding kanan 36px (pr-9) di kedua token: chevron select bawaan
+   peramban, ikon kalender isian tanggal, dan tombol hapus isian cari
+   semuanya tinggal di tepi kanan; padding 14px lama membuat teks
+   panjang ("Semua pengguna") tertutup chevron. Isian teks biasa ikut
+   mendapat ruang kanan yang sama, tidak ada yang tertutup. */
 export const input =
-  "h-[42px] w-full min-w-0 rounded-md border border-strong bg-surface px-3.5 text-sm text-primary max-lg:h-11";
+  "h-[42px] w-full min-w-0 rounded-md border border-strong bg-surface pl-3.5 pr-9 text-sm text-primary max-lg:h-11";
 /* Dipertahankan untuk halaman yang masih memakainya; TableCard sendiri tidak
    lagi memakai token ini — padding selnya diatur .tbl di index.css. */
 export const filterInput =
-  "h-[42px] min-w-0 rounded-md border border-strong bg-surface px-3.5 text-sm text-primary placeholder:text-faint max-lg:h-11";
+  "h-[42px] min-w-0 rounded-md border border-strong bg-surface pl-3.5 pr-9 text-sm text-primary placeholder:text-faint max-lg:h-11";
+
+/** Aksi baris tabel satu pola: sebaris rata kanan, tidak pernah
+ *  bertumpuk. Kolom Aksi halaman wajib cukup lebar untuk isinya
+ *  (putaran 17: kolom 11% membuat Ubah/Hapus bertumpuk dan baris
+ *  setinggi 110px untuk isi satu baris). */
+export const rowActions = "flex flex-nowrap items-center justify-end gap-1";
+
+/** Aksi kartu mobile satu pola: grid dua kolom, tombol selebar selnya
+ *  (target sentuh 44px dari size sm di bawah lg). Flex-wrap lama
+ *  menyisakan tombol yatim di baris kedua (Hapus pada kartu pengguna).
+ *  Tombol terakhir ganjil diberi col-span-2 oleh pemanggil. */
+export const cardActions = "mt-3 grid grid-cols-2 gap-2";
 
 export function Field({ label, error, required, children }: { label: string; error?: string; required?: boolean; children: ReactNode }) {
   /* Label terikat lewat htmlFor + id suntikan ke kontrol pertama,

@@ -19,8 +19,10 @@ import { IconTile } from "../../ui/KpiCard";
  *  bawah lg mengikuti target sentuh DESIGN S9). Nilai ini SAMA PERSIS dengan
  *  crud.input (`bg-subtle border-subtle text-primary`, diselaraskan Tahap 5)
  *  — penyelarasan yang dulu ditunda ke agen §3 sudah mendarat. */
+/* Padding kanan 36px sama dengan crud.input: chevron select tidak
+   menutup teks pilihan panjang. */
 export const field =
-  "h-[42px] w-full min-w-0 rounded-md border border-strong bg-surface px-3.5 text-sm text-primary max-lg:h-11";
+  "h-[42px] w-full min-w-0 rounded-md border border-strong bg-surface pl-3.5 pr-9 text-sm text-primary max-lg:h-11";
 export const selectCls = field;
 
 /** Kotak catatan acuan (`.help-block` di dalam panel): kartu `surface` di atas badan `sunken`. */

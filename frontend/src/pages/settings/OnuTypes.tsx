@@ -7,7 +7,7 @@ import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
 import { cliTokenName } from "../../lib/formSchemas";
-import { CheckField, Confirm, Drawer, Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
+import { CheckField, Confirm, Drawer, Field, MobileCard, TableCard, cardActions, filterInput, input, rowActions } from "../../components/crud";
 import { PageTitle } from "../../components/data";
 import { Button } from "../../components/ui/button";
 import { TonePill } from "../../components/ui/StatusBadge";
@@ -179,11 +179,13 @@ export function OnuTypes() {
           ? <Button size="sm" onClick={() => { setQ(""); setPon(""); }}>Hapus filter</Button>
           : addButton ?? undefined}
         columns={[
-          { label: "Tipe PON", className: "w-[9%]" }, { label: "Tipe ONU", className: "w-[19%]" },
+          { label: "Tipe PON", className: "w-[9%]" }, { label: "Tipe ONU", className: "w-[16%]" },
           { label: "ONU", className: "w-[7%] text-right" }, { label: "Ethernet", className: "w-[9%] text-right" },
           { label: "WiFi", className: "w-[7%] text-right" }, { label: "VoIP", className: "w-[7%] text-right" },
-          { label: "CATV", className: "hidden w-[8%] text-center xl:table-cell" }, { label: "Kemampuan", className: "w-[12%]" },
-          { label: "Status", className: "w-[10%] text-center" }, { label: "Aksi", className: "w-[12%] text-right" },
+          { label: "CATV", className: "hidden w-[8%] text-center xl:table-cell" }, { label: "Kemampuan", className: "w-[10%]" },
+          { label: "Status", className: "w-[10%] text-center" },
+          /* Aksi 17%: Ubah + Hapus sebaris seperti tabel settings lain. */
+          { label: "Aksi", className: "w-[17%] text-right" },
         ]}
         card={(t: OnuType) => (
           <MobileCard key={t.id}>
@@ -199,12 +201,12 @@ export function OnuTypes() {
             </p>
             <p className="mt-0.5 text-xs text-muted">{label(CAPABILITIES, t.capability)}</p>
             {canWrite && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" variant="secondary" aria-label={`Ubah ${t.name}`} onClick={() => setDrawer({ edit: t })}>Ubah</Button>
+              <div className={cardActions}>
+                <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ${t.name}`} onClick={() => setDrawer({ edit: t })}>Ubah</Button>
                 {/* Hapus yang terhalang tetap bisa diklik: dialognya menjelaskan
                     sebabnya (tooltip pada tombol disabled tidak pernah tampil,
                     apalagi di sentuh). Redup = isyarat visual saja. */}
-                <Button size="sm" variant="danger" className={t.onu_count > 0 ? "opacity-50" : ""}
+                <Button size="sm" variant="danger" className={`w-full ${t.onu_count > 0 ? "opacity-50" : ""}`}
                         title={t.onu_count > 0 ? `Dipakai ${t.onu_count} ONU, tidak bisa dihapus` : undefined}
                         aria-label={t.onu_count > 0 ? `Hapus ${t.name} (dipakai ${t.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${t.name}`}
                         onClick={() => setDel(t)}>Hapus</Button>
@@ -231,7 +233,7 @@ export function OnuTypes() {
             </td>
             <td className="text-right">
               {canWrite ? (
-                <div className="flex flex-wrap justify-end gap-2">
+                <div className={rowActions}>
                   <Button size="sm" variant="quiet" aria-label={`Ubah ${t.name}`} onClick={() => setDrawer({ edit: t })}>Ubah</Button>
                   <Button size="sm" variant="dangerQuiet" className={t.onu_count > 0 ? "opacity-50" : ""}
                           title={t.onu_count > 0 ? `Dipakai ${t.onu_count} ONU, tidak bisa dihapus` : undefined}

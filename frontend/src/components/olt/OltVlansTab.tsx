@@ -6,7 +6,7 @@ import { useForm } from "react-hook-form";
 import * as z from "zod";
 import { masterName } from "../../lib/formSchemas";
 import {
-  Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, filterInput, input,
+  Confirm, Drawer, Field, JobTrace, MobileCard, TableCard, cardActions, filterInput, input, rowActions,
 } from "../crud";
 import { ModalShell } from "../onu/modals/ModalShell";
 import { Button } from "../ui/button";
@@ -415,9 +415,12 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
         /* "Nama" dilebur ke kolom VLAN (Tahap 3): nama di atas, nomor VLAN
            mono-num di bawah dalam sel yang sama. */
         columns={[
-          { label: "VLAN", className: "w-[20%]" }, { label: "Tipe", className: "w-[16%]" },
-          { label: "Tag", className: "w-[10%]" }, { label: "Port uplink", className: "w-[26%]" },
-          { label: "Cakupan", className: "w-[14%]" }, { label: "Aksi", className: "w-[14%] text-right" },
+          { label: "VLAN", className: "w-[18%]" }, { label: "Tipe", className: "w-[13%]" },
+          { label: "Tag", className: "w-[9%]" }, { label: "Port uplink", className: "w-[26%]" },
+          { label: "Cakupan", className: "w-[12%]" },
+          /* Aksi 22%: Port + Ubah + Hapus sebaris; Push ulang (hanya saat
+             push gagal) membungkus ke baris kedua di bawahnya. */
+          { label: "Aksi", className: "w-[22%] text-right" },
         ]}
         card={(v) => (
           <MobileCard key={v.id}>
@@ -439,15 +442,16 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
                 {v.last_push_error && <span className="text-xs text-down">{v.last_push_error}</span>}
               </p>
             )}
-            <div className="mt-3 flex flex-wrap gap-2">
+            <div className={cardActions}>
               {pushFailed(v) && (
-                <Button size="sm" variant="fiber" disabled={pushBusyFor(v)} onClick={() => pushAgain.mutate(v)}>
+                <Button size="sm" variant="fiber" className="w-full" disabled={pushBusyFor(v)} onClick={() => pushAgain.mutate(v)}>
                   {pushBusyFor(v) ? "Mengantre push…" : "Push ulang"}
                 </Button>
               )}
-              <Button size="sm" variant="secondary" disabled={v.olt_id === null || pushFailed(v) || pushPending(v)} onClick={() => setPorts(v)}>Port</Button>
-              <Button size="sm" variant="secondary" onClick={() => setEdit(v)}>Ubah</Button>
-              <Button size="sm" variant="danger" onClick={() => setRemove(v)}>Hapus</Button>
+              <Button size="sm" variant="secondary" className="w-full" disabled={v.olt_id === null || pushFailed(v) || pushPending(v)} onClick={() => setPorts(v)}>Port</Button>
+              <Button size="sm" variant="secondary" className="w-full" onClick={() => setEdit(v)}>Ubah</Button>
+              {/* Tanpa Push ulang ada tiga aksi: Hapus melebar penuh. */}
+              <Button size="sm" variant="danger" className={`w-full ${pushFailed(v) ? "" : "col-span-2"}`} onClick={() => setRemove(v)}>Hapus</Button>
             </div>
           </MobileCard>
         )}
@@ -488,7 +492,10 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
             </td>
             <td>{v.olt_id === null ? "Global" : "OLT"}</td>
             <td className="text-right">
-              <div className="flex flex-wrap justify-end gap-2">
+              {/* Push ulang hanya tampil saat push gagal; baris itu sudah
+                  bertambah tinggi oleh pill status push, jadi aksinya
+                  boleh membungkus. Baris normal: tiga aksi sebaris. */}
+              <div className={pushFailed(v) ? "flex flex-wrap items-center justify-end gap-1" : rowActions}>
                 {pushFailed(v) && (
                   <Button size="sm" variant="fiber" disabled={pushBusyFor(v)} onClick={() => pushAgain.mutate(v)}>
                     {pushBusyFor(v) ? "Mengantre push…" : "Push ulang"}

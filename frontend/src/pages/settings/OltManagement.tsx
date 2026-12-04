@@ -7,7 +7,7 @@ import { Link, Navigate, useNavigate } from "react-router";
 import * as z from "zod";
 import { masterName } from "../../lib/formSchemas";
 import { Bar, PageTitle, StatusBadge, fmtDateTime, vendorLabel } from "../../components/data";
-import { CheckField, Drawer, Field, MobileCard, TableCard, filterInput, input } from "../../components/crud";
+import { CheckField, Drawer, Field, MobileCard, TableCard, cardActions, filterInput, input, rowActions } from "../../components/crud";
 import { ConfirmShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { OltSyncProgressRow } from "../../components/OltSyncProgress";
 import { Button } from "../../components/ui/button";
@@ -321,23 +321,23 @@ export function OltManagement() {
   // auto membuat kolom renggang mengikuti isi terpanjang. Pemilik hanya
   // untuk superadmin, jadi lebar Nama OLT menyesuaikan.
   const columns = [
-    { label: "Nama OLT", className: isSuper ? "w-[9%]" : "w-[12%]" },
+    { label: "Nama OLT", className: isSuper ? "w-[7%]" : "w-[9%]" },
     { label: "Alamat IP", className: isSuper ? "w-[11%] text-right" : "w-[12%] text-right" },
     { label: "Tipe", className: isSuper ? "hidden w-[9%] xl:table-cell" : "hidden w-[10%] xl:table-cell" },
-    ...(isSuper ? [{ label: "Pemilik", className: "w-[10%]" }] : []),
-    { label: "Status koneksi", className: isSuper ? "w-[11%] text-center" : "w-[12%] text-center" },
+    ...(isSuper ? [{ label: "Pemilik", className: "w-[9%]" }] : []),
+    { label: "Status koneksi", className: isSuper ? "w-[10%] text-center" : "w-[11%] text-center" },
     /* ONU online 13/15%: bar + "226/248" + "1 LOS" nowrap butuh ±175px;
        11% membuat isinya meluber menempel nilai Suhu (terbukti probe
-       tangkapan 0100). Ruang diambil dari Aksi 22% ke 20%. */
+       tangkapan 0100). Lebarnya dipertahankan; ruang Aksi diambil dari
+       Nama, Pemilik, Status, dan Sinkron. */
     { label: "ONU online", className: isSuper ? "w-[13%] text-right" : "w-[15%] text-right" },
     { label: "Suhu", className: isSuper ? "hidden w-[6%] text-right xl:table-cell" : "hidden w-[7%] text-right xl:table-cell" },
-    { label: "Sinkron terakhir", className: isSuper ? "w-[11%] text-right" : "w-[12%] text-right" },
-    // Aksi menampung tiga tombol teks (Ubah, Cek koneksi, Hapus) dalam
-    // wadah flex-wrap: pada lebar sempit tombol turun baris, bukan
-    // meluber menimpa kolom Sinkron terakhir. Tipe dan Suhu tampil
+    { label: "Sinkron terakhir", className: isSuper ? "w-[10%] text-right" : "w-[11%] text-right" },
+    // Aksi 25% menampung tiga tombol teks sebaris (Ubah, Cek koneksi,
+    // Hapus, sekitar 260px termasuk bantalan sel). Tipe dan Suhu tampil
     // mulai xl; di bawah itu ruangnya untuk bar ONU online dan Aksi,
     // nilainya tetap ada di kartu di bawah lg dan di Detail OLT.
-    { label: "Aksi", className: isSuper ? "w-[20%] text-right" : "w-[20%] text-right" },
+    { label: "Aksi", className: "w-[25%] text-right" },
   ];
   const connected = (olts.data ?? []).filter((o) => o.status === "online").length;
 
@@ -399,10 +399,10 @@ export function OltManagement() {
                 : <><span className="whitespace-nowrap">{o.onu_online}/{o.onu_count} online</span>{o.onu_los > 0 ? <> · <span className="whitespace-nowrap">{o.onu_los} LOS</span></> : null}{o.temperature_c !== null ? <> · <span className="whitespace-nowrap">{Number(o.temperature_c).toFixed(0)}°C</span></> : null} · <span className="whitespace-nowrap">{fmtDateTime(o.last_sync_at)}</span></>}
             </p>
             {o.last_error && <p className="mt-1 text-xs break-words text-muted">{o.last_error}</p>}
-            <div className="mt-3 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
-              <Button size="sm" variant="secondary" aria-label={`Ubah ${o.name}`} onClick={() => setDrawer({ edit: o })}>Ubah</Button>
-              <Button size="sm" variant="secondary" aria-label={`Cek koneksi ${o.name}`} onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>{recheckLabel(o)}</Button>
-              <Button size="sm" variant="danger" aria-label={`Hapus ${o.name}`} onClick={() => setRemove(o)}>Hapus</Button>
+            <div className={cardActions} onClick={(e) => e.stopPropagation()}>
+              <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ${o.name}`} onClick={() => setDrawer({ edit: o })}>Ubah</Button>
+              <Button size="sm" variant="secondary" className="w-full" aria-label={`Cek koneksi ${o.name}`} onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>{recheckLabel(o)}</Button>
+              <Button size="sm" variant="danger" className="col-span-2 w-full" aria-label={`Hapus ${o.name}`} onClick={() => setRemove(o)}>Hapus</Button>
             </div>
           </MobileCard>
         )}
@@ -442,7 +442,7 @@ export function OltManagement() {
             <td className="text-right">
               {/* Tanpa tautan "Detail OLT" terpisah: nama OLT dan klik
                   baris sudah membuka detail yang sama. */}
-              <div className="flex flex-wrap justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+              <div className={rowActions} onClick={(e) => e.stopPropagation()}>
                 <Button size="sm" variant="quiet" aria-label={`Ubah ${o.name}`} onClick={() => setDrawer({ edit: o })}>Ubah</Button>
                 <Button size="sm" variant="quiet" aria-label={`Cek koneksi ${o.name}`} onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>
                   {recheckLabel(o)}

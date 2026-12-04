@@ -4,7 +4,7 @@
  *  (pola DESIGN §9 / Configured), dan kartu mobile memuat semua data. */
 import { MagnifyingGlass, ShareNetwork } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
-import { MobileCard, TableCard, UsageBar, filterInput } from "../../crud";
+import { MobileCard, TableCard, UsageBar, cardActions, filterInput, rowActions } from "../../crud";
 import { fmt1 } from "../../data";
 import { PageFooter, Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
@@ -63,15 +63,17 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
           ? <Button size="sm" onClick={() => { onQChange(""); onZoneIdChange(""); }}>Hapus filter</Button>
           : emptyAction}
         columns={[
-          { label: "Nama", className: "w-[26%]" },
-          { label: "ID eksternal", className: "hidden w-[11%] xl:table-cell" },
-          { label: "Tipe", className: "w-[8%]" },
+          { label: "Nama", className: "w-[21%]" },
+          { label: "ID eksternal", className: "hidden w-[10%] xl:table-cell" },
+          { label: "Tipe", className: "w-[7%]" },
           { label: "Induk", className: "hidden w-[7%] xl:table-cell" },
           /* Koordinat lima desimal butuh ruang lebih dari 7 persen
              supaya pasangan lintang/bujur tidak pecah tiga baris. */
           { label: "Koordinat", className: "hidden w-[11%] text-right lg:table-cell" },
           { label: "Penggunaan", className: "w-[15%]" }, { label: "Zona", className: "w-[11%]" },
-          { label: "Aksi", className: "w-[11%] text-right" },
+          /* Aksi 18%: Ubah + Hapus sebaris butuh sekitar 155px; 11% lama
+             membuat keduanya bertumpuk dan baris setinggi 110px. */
+          { label: "Aksi", className: "w-[18%] text-right" },
         ]}
         card={(s: Splitter) => (
           <MobileCard key={s.id}>
@@ -104,9 +106,9 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
               </p>
             )}
             {isManager && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" variant="secondary" onClick={() => onEdit(s)}>Ubah</Button>
-                <Button size="sm" variant="danger" className={s.onu_count > 0 ? "opacity-50" : ""}
+              <div className={cardActions}>
+                <Button size="sm" variant="secondary" className="w-full" onClick={() => onEdit(s)}>Ubah</Button>
+                <Button size="sm" variant="danger" className={`w-full ${s.onu_count > 0 ? "opacity-50" : ""}`}
                         title={s.onu_count > 0 ? `Dipakai ${s.onu_count} ONU, tidak bisa dihapus` : undefined}
                         aria-label={s.onu_count > 0 ? `Hapus ${s.name} (dipakai ${s.onu_count} ONU, tidak bisa dihapus)` : undefined}
                         onClick={() => onDelete(s)}>Hapus</Button>
@@ -134,7 +136,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
             <td className="break-words">{s.zone_name ?? "—"}</td>
             <td className="text-right">
               {isManager ? (
-                <div className="flex flex-wrap justify-end gap-2">
+                <div className={rowActions}>
                   <Button size="sm" variant="quiet" onClick={() => onEdit(s)}>Ubah</Button>
                   <Button size="sm" variant="dangerQuiet" className={s.onu_count > 0 ? "opacity-50" : ""}
                           title={s.onu_count > 0 ? `Dipakai ${s.onu_count} ONU, tidak bisa dihapus` : undefined}

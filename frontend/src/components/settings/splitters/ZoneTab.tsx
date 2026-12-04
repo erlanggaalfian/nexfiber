@@ -4,7 +4,7 @@
  *  dan kartu mobile memuat koordinat sebagai baris ke-3. */
 import { MagnifyingGlass, MapPin } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
-import { MobileCard, TableCard, filterInput } from "../../crud";
+import { MobileCard, TableCard, cardActions, filterInput, rowActions } from "../../crud";
 import { PageFooter, Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
 import type { Zone } from "../../../lib/api";
@@ -47,10 +47,11 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
           ? <Button size="sm" onClick={() => onQChange("")}>Hapus pencarian</Button>
           : emptyAction}
         columns={[
-          { label: "Nama", className: "w-[32%]" }, { label: "ID eksternal", className: "w-[16%]" },
-          { label: "Splitter", className: "w-[12%] text-right" }, { label: "ONU", className: "w-[12%] text-right" },
-          { label: "Koordinat", className: "hidden w-[14%] text-right lg:table-cell" },
-          { label: "Aksi", className: "w-[14%] text-right" },
+          { label: "Nama", className: "w-[32%]" }, { label: "ID eksternal", className: "w-[17%]" },
+          { label: "Splitter", className: "w-[10%] text-right" }, { label: "ONU", className: "w-[10%] text-right" },
+          { label: "Koordinat", className: "hidden w-[13%] text-right lg:table-cell" },
+          /* Aksi 18% seperti tab Splitter: Ubah + Hapus sebaris. */
+          { label: "Aksi", className: "w-[18%] text-right" },
         ]}
         card={(zn: Zone) => (
           <MobileCard key={zn.id}>
@@ -65,9 +66,9 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
               </p>
             )}
             {isManager && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" variant="secondary" onClick={() => onEdit(zn)}>Ubah</Button>
-                <Button size="sm" variant="danger" className={zn.splitter_count + zn.onu_count > 0 ? "opacity-50" : ""}
+              <div className={cardActions}>
+                <Button size="sm" variant="secondary" className="w-full" onClick={() => onEdit(zn)}>Ubah</Button>
+                <Button size="sm" variant="danger" className={`w-full ${zn.splitter_count + zn.onu_count > 0 ? "opacity-50" : ""}`}
                         title={zn.splitter_count + zn.onu_count > 0 ? `Dipakai ${zn.splitter_count} splitter dan ${zn.onu_count} ONU, tidak bisa dihapus` : undefined}
                         aria-label={zn.splitter_count + zn.onu_count > 0 ? `Hapus ${zn.name} (dipakai ${zn.splitter_count} splitter dan ${zn.onu_count} ONU, tidak bisa dihapus)` : undefined}
                         onClick={() => onDelete(zn)}>Hapus</Button>
@@ -86,7 +87,7 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
             </td>
             <td className="text-right">
               {isManager ? (
-                <div className="flex flex-wrap justify-end gap-2">
+                <div className={rowActions}>
                   <Button size="sm" variant="quiet" onClick={() => onEdit(zn)}>Ubah</Button>
                   <Button size="sm" variant="dangerQuiet" className={zn.splitter_count + zn.onu_count > 0 ? "opacity-50" : ""}
                           title={zn.splitter_count + zn.onu_count > 0 ? `Dipakai ${zn.splitter_count} splitter dan ${zn.onu_count} ONU, tidak bisa dihapus` : undefined}

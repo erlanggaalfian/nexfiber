@@ -45,9 +45,9 @@ export function RxBox({ title, value, status, lastSample, neutral }: {
   // rentang): LOS hanya untuk serat putus (status los); ONU mati lain
   // tampil "—" (keputusan pemilik 2026-12-02), bukan angka karangan.
   const noReading = validRxDbm(value) ? null : (status === "los" ? "LOS" : "—");
-  // Nilai kritis ditonjolkan merah kuat supaya terbaca sekilas.
-  const strong = b === "critical";
-  const tone = b === "good" ? "text-up" : b ? "text-warn" : "text-muted";
+  // Warna teks bucket dari RX_BUCKETS bersama: Kritis merah, Lemah
+  // oranye, Cukup amber, Baik hijau; tanpa bacaan redup.
+  const tone = meta ? meta.text : "text-muted";
   // De-nesting: tanpa border sendiri, latar subtle di dalam Block — sebelumnya
   // kotak berborder di dalam kartu berborder (bingkai ganda). Kini kartu metrik
   // rounded-xl bg-subtle berborder sendiri (§5C): kontras di Dark Mode karena
@@ -59,7 +59,7 @@ export function RxBox({ title, value, status, lastSample, neutral }: {
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
         <span className="text-xs font-medium leading-tight text-muted" title={title}>{title}</span>
         {(!neutral || !validRxDbm(value)) && (
-          <span className={`shrink-0 rounded-sm border border-subtle bg-surface px-1.5 py-0.5 text-[10px] font-semibold ${strong ? "text-down" : tone}`}>
+          <span className={`shrink-0 rounded-sm border border-subtle bg-surface px-1.5 py-0.5 text-[10px] font-semibold ${tone}`}>
             {meta ? meta.label : noReading === "LOS" ? "LOS" : "Tanpa bacaan"}
           </span>
         )}
@@ -68,7 +68,7 @@ export function RxBox({ title, value, status, lastSample, neutral }: {
         {/* text-metric, bukan text-2xl: text-2xl tidak ada di tema (index.css mereset
             --text-*: initial dan hanya mendefinisikan xs/sm/base/lg/xl/metric), jadi
             nilai lama dirender 13px, bukan ~24px. dBm 1 desimal di semua permukaan. */}
-        <span className={`font-mono-num text-metric font-bold tracking-display ${strong ? "text-down" : neutral && validRxDbm(value) ? "text-ink" : tone}`}>
+        <span className={`font-mono-num text-metric font-bold tracking-display ${neutral && validRxDbm(value) ? "text-ink" : tone}`}>
           {validRxDbm(value) ? fmt1(value) : noReading}
         </span>
         {validRxDbm(value) && <span className="font-mono-num text-xs text-faint">dBm</span>}

@@ -1,16 +1,9 @@
-import { RX_BUCKETS, fmt1, rxBucket, validRxDbm, type RxBucket } from "../data";
+import { RX_BUCKETS, fmt1, rxBucket, validRxDbm } from "../data";
 
-/** Warna TEKS angka sinyal memakai token status (DESIGN.md §15.4):
- *  warna bucket sinyal (`--signal-*`) sebagai teks gagal AA di tema
- *  terang, jadi teks memakai `--st-*`. Fair dan Weak sama-sama
- *  "mendekati ambang" (`--st-warn`); Critical dan LOS memakai
- *  `--st-down`. Warna bucket hanya untuk dot/bar (fill), bukan teks. */
-const BUCKET_TEXT: Record<RxBucket, string> = {
-  good: "text-up",
-  fair: "text-warn",
-  weak: "text-warn",
-  critical: "text-down",
-};
+/** Warna teks angka sinyal datang dari `RX_BUCKETS.text` bersama
+ *  (data.tsx): fill bucket sebagai teks gagal AA di tema terang, jadi
+ *  tiap bucket membawa pasangan teksnya sendiri. Fair amber dan Weak
+ *  oranye dibedakan supaya batas -27 terbaca juga di kapsul. */
 
 /** Kapsul tint lembut dari warna fill bucket kanonik (RX_BUCKETS):
  *  bg 10% / border 20%. Diturunkan dari `meta.color` (`bg-signal-*`),
@@ -103,7 +96,7 @@ export function OpticalBadge({
   const bucket = rxBucket(dbm);
   const meta = bucket ? RX_BUCKETS[bucket] : null;
   const label = meta ? meta.label : "LOS";
-  const textCls = bucket ? BUCKET_TEXT[bucket] : "text-down";
+  const textCls = meta ? meta.text : "text-down";
   const dotCls = meta ? meta.color : "bg-signal-los";
   const pill = pillFor(dotCls);
   const value = fmt1(dbm);
