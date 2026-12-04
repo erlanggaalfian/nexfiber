@@ -295,3 +295,28 @@ async def test_aksi_acs_boleh_bila_onu_tr069(monkeypatch):
     monkeypatch.setattr(svc, "enqueue", fake_enqueue)
     user = type("U", (), {"id": 1})()
     assert await svc.enqueue_action(_FakeDb(), 7, "refresh", {}, user) == 99
+
+
+
+async def test_push_profile_vlan_mode_popup(monkeypatch):
+    """Popup pemilih profil boleh menimpa mode VLAN; nilai lain ditolak."""
+    from app.services import tr069_service as svc
+
+    async def fake_scoped(db, onu_id, user):
+        return _FakeOnu("omci")
+
+    seen = {}
+
+    async def fake_enqueue(db, job_type, **kw):
+        seen.update(kw)
+        return _FakeJob()
+
+    monkeypatch.setattr(svc, "_scoped_onu", fake_scoped)
+    monkeypatch.setattr(svc, "enqueue", fake_enqueue)
+    user = type("U", (), {"id": 1})()
+    with pytest.raises(ValidationAppError):
+        await svc.enqueue_action(_FakeDb(), 7, "push-profile",
+                                 {"profile_id": None, "vlan_mode": "aneh"}, user)
+    await svc.enqueue_action(_FakeDb(), 7, "push-profile",
+                             {"profile_id": None, "vlan_mode": "internet"}, user)
+    assert seen["payload"]["vlan_mode"] == "internet"

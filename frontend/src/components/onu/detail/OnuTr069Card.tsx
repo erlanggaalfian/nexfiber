@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Broadcast } from "@phosphor-icons/react";
 import { Confirm, Drawer, Field, JobTrace, input } from "../../crud";
-import { Help, ModalShell, Row as ModalRow, Select } from "../modals/ModalShell";
+import { Help, ModalShell, Radios, Row as ModalRow, Select } from "../modals/ModalShell";
 import { fmtAgo } from "../../data";
 import { Button } from "../../ui/button";
 import { TonePill } from "../../ui/StatusBadge";
@@ -395,14 +395,17 @@ function WlanDrawer({ edit, onClose, onSubmit }: {
   );
 }
 
-/** Popup pemilih profil TR-069 (dibuka dari baris Profil TR-069):
- *  pasang atau ganti profil ACS lewat job CLI OLT, atau lepas TR-069.
- *  Sesudah job sukses, panel TR-069 di kartu Status dibuka. */
+/** Popup pemilih profil TR-069 (dibuka dari baris Profil TR-069),
+ *  mengikuti bentuk popup SmartOLT: Profil (Nonaktif atau profil ACS),
+ *  VLAN Manajemen atau Ikut Internet (PPPoE), kotak info ACS URL dan
+ *  Username profil terpilih, lalu Simpan mendorong konfigurasi ke ONU
+ *  lewat CLI OLT sebagai job. */
 export function Tr069ProfileModal({ d, onClose, onDone }: {
   d: OnuDetail; onClose: () => void; onDone: () => void;
 }) {
   const qc = useQueryClient();
-  const [selected, setSelected] = useState<string>("");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [vlanMode, setVlanMode] = useState<"management" | "internet" | null>(null);
   const [jobId, setJobId] = useState<number | null>(null);
   const tr069 = useQuery({
     queryKey: ["onu-tr069", d.id],
@@ -413,9 +416,9 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
     queryFn: () => api<Tr069Profile[]>("/api/settings/tr069/profiles"),
   });
   const act = useMutation({
-    mutationFn: (profileId: number | null) =>
+    mutationFn: (body: { profile_id: number | null; vlan_mode?: string }) =>
       api<{ job_id: number }>(`/api/onus/${d.id}/tr069/actions/push-profile`, {
-        method: "POST", json: { profile_id: profileId },
+        method: "POST", json: body,
       }),
     onSuccess: (r) => setJobId(r.job_id),
   });
@@ -430,11 +433,14 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
   }, [jobDone, qc, d.id, d.serial_number]);
 
   const t = tr069.data;
-  const activeProfiles = (profiles.data ?? []).filter((p) => p.is_active);
-  const currentId = t?.profile ? String(t.profile.id) : "";
-  const value = selected || currentId
-    || String(activeProfiles.find((p) => p.is_default)?.id ?? "");
   const managed = t?.config_method === "tr069";
+  const activeProfiles = (profiles.data ?? []).filter((p) => p.is_active);
+  const currentValue = managed && t?.profile ? String(t.profile.id) : "disable";
+  const value = selected ?? currentValue;
+  const chosen = activeProfiles.find((p) => String(p.id) === value) ?? null;
+  const mode = vlanMode ?? (chosen?.vlan_mode === "internet" ? "internet" : "management");
+  const dirty = value !== currentValue
+    || (value !== "disable" && mode !== (t?.profile?.vlan_mode === "internet" ? "internet" : "management"));
 
   if (jobId !== null) {
     return (
@@ -447,42 +453,41 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
   return (
     <ModalShell
       title="Profil TR-069" icon={<Broadcast size={16} aria-hidden />}
-      onClose={onClose} action={managed ? "Ganti profil" : "Pasang profil"}
-      busy={act.isPending} error={act.error?.message ?? null}
-      disabled={!value || profiles.isPending || tr069.isPending}
-      onSubmit={() => act.mutate(Number(value))}
-      extra={managed ? (
-        <Button size="sm" variant="danger" busy={act.isPending}
-                onClick={() => act.mutate(null)}>
-          Lepas TR-069
-        </Button>
-      ) : undefined}
+      onClose={onClose} action="Simpan"
+      busy={act.isPending} error={act.error?.message ?? null} dirty={dirty}
+      disabled={!dirty || profiles.isPending || tr069.isPending}
+      onSubmit={() => act.mutate(value === "disable"
+        ? { profile_id: null }
+        : { profile_id: Number(value), vlan_mode: mode })}
     >
-      <ModalRow label="Keadaan sekarang">
-        <span className="text-sm text-muted">
-          {tr069.isPending ? "Memuat…" : managed
-            ? `TR-069 aktif${t?.profile ? ` · profil ${t.profile.name}` : ""}`
-            : "Tidak aktif, ONU dikelola OMCI"}
-        </span>
-      </ModalRow>
-      <ModalRow label="Profil ACS">
-        {profiles.isPending ? (
-          <p className="text-sm text-muted" role="status">Memuat daftar profil…</p>
-        ) : activeProfiles.length === 0 ? (
-          <p className="text-sm text-muted">
-            Belum ada profil TR-069 aktif. Buat dulu di Settings, lalu TR-069.
-          </p>
+      <ModalRow label="Profil">
+        {profiles.isPending || tr069.isPending ? (
+          <p className="text-sm text-muted" role="status">Memuat…</p>
         ) : (
-          <Select value={value} onChange={setSelected} label="Profil ACS" placeholder="Pilih profil…" autoFocus>
+          <Select value={value} onChange={setSelected} label="Profil" autoFocus>
+            <option value="disable">Nonaktif</option>
             {activeProfiles.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}{p.is_default ? " (bawaan)" : ""}</option>
+              <option key={p.id} value={p.id}>{p.name}</option>
             ))}
           </Select>
         )}
       </ModalRow>
+      <ModalRow label="VLAN">
+        <Radios name="tr069-vlan" value={mode} onChange={setVlanMode}
+                options={[
+                  { value: "management", label: "Manajemen", disabled: value === "disable" },
+                  { value: "internet", label: "Ikut Internet (PPPoE)", disabled: value === "disable" },
+                ]} />
+      </ModalRow>
+      <div className="rounded-sm border border-line bg-sunken px-3 py-2.5">
+        <p className="text-sm"><span className="font-semibold text-ink">ACS URL:</span>{" "}
+          <span className="font-mono-num text-muted">{chosen?.acs_url ?? "-"}</span></p>
+        <p className="text-sm"><span className="font-semibold text-ink">Username:</span>{" "}
+          <span className="font-mono-num text-muted">{chosen?.username ?? "-"}</span></p>
+      </div>
       <Help>
-        Profil didorong ke ONU lewat OLT sebagai job. Sesudah terpasang, tombol
-        TR-069 di kartu Status aktif dan WAN ONU dikelola lewat GenieACS.
+        Pilih profil, lalu Simpan untuk mendorong konfigurasi TR-069 ke ONU
+        lewat CLI OLT. Ubah profil di Settings, TR-069.
       </Help>
       {profiles.error && <p className="mt-2 text-xs text-down">{profiles.error.message}</p>}
       {tr069.error && <p className="mt-2 text-xs text-down">{tr069.error.message}</p>}

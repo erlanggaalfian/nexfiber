@@ -332,8 +332,14 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
             p = await db.get(Tr069Profile, int(profile_id))
             if p is None or not p.is_active:
                 raise NotFoundError("Profil TR-069 tidak ditemukan atau nonaktif")
+        # Popup pemilih profil boleh menimpa mode VLAN profil untuk push ini
+        # (Manajemen atau Ikut Internet), seperti popup SmartOLT.
+        vlan_mode = body.get("vlan_mode")
+        if vlan_mode is not None and vlan_mode not in ("management", "internet"):
+            raise ValidationAppError("vlan_mode harus management atau internet")
         job = await enqueue(db, "tr069_push", olt_id=onu.olt_id, onu_id=onu.id,
-                            payload={"profile_id": profile_id},
+                            payload={"profile_id": profile_id,
+                                     "vlan_mode": vlan_mode},
                             created_by=user.id)
     elif kind in ("reboot", "factory-reset", "refresh", "delete-device", "set-params"):
         # Aksi ACS hanya untuk ONU yang profil TR-069-nya dipasang dari
@@ -409,8 +415,10 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         raise NotFoundError(f"Profil TR-069 {profile_id} tidak ditemukan")
     password = (decrypt_secret(profile.password_enc)
                 if profile.password_enc else None)
+    # Mode VLAN push ini: pilihan popup menang atas bawaan profil.
+    vlan_mode = (job.payload or {}).get("vlan_mode") or profile.vlan_mode
     internet_vlan = None
-    if profile.vlan_mode == "internet" and onu.vlan_id:
+    if vlan_mode == "internet" and onu.vlan_id:
         from app.models.vlan import Vlan
         vlan_row = await db.get(Vlan, onu.vlan_id)
         internet_vlan = vlan_row.vlan_id if vlan_row else None
@@ -418,7 +426,7 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         pon.slot, pon.port, onu.onu_index, acs_url=profile.acs_url,
         username=profile.username, password=password,
         mgmt_vlan=profile.mgmt_vlan, mgmt_priority=profile.mgmt_priority,
-        vlan_mode=profile.vlan_mode, internet_vlan=internet_vlan)
+        vlan_mode=vlan_mode, internet_vlan=internet_vlan)
     await log_activity(
         db, action="onu.tr069_push", entity_type="onu",
         entity_id=str(onu.id), success=result.success,
