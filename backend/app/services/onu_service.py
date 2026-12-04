@@ -1272,10 +1272,12 @@ async def authorize_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     if onu.onu_index is not None and capacity and onu.onu_index > capacity:
         # Index eksplisit bisa menjadi tidak sah antara antre dan
         # eksekusi (kapasitas PON diturunkan sesudah enqueue): gagalkan
-        # sebelum CLI, tandai failed seperti PON penuh supaya resync
-        # bisa jalan sesudah kapasitas diperbaiki.
-        onu.config_state = "failed"
-        await db.commit()
+        # sebelum CLI. Hanya otorisasi awal yang menandai failed;
+        # resync ONU yang sudah jalan di perangkat tidak boleh
+        # meracuni config_state-nya (aturan yang sama dengan _record).
+        if job.job_type == "authorize_onu":
+            onu.config_state = "failed"
+            await db.commit()
         raise CommandRejectedError(
             f"ONU ID {onu.onu_index} melebihi kapasitas PON {pon.slot}/{pon.port} ({capacity})")
     if onu.onu_index is None:
@@ -1539,16 +1541,45 @@ async def refresh_onu_detail(db: AsyncSession, job: Job, driver: OltDriver) -> d
     # mati, sama seperti DEFINITE_DOWN_STATUSES di sync_service.
     offline = phase in ("los", "dyinggasp", "dying_gasp", "offline",
                         "poweroff", "power_off")
-    for field in ("rx_power_dbm", "tx_power_dbm", "olt_rx_power_dbm", "temperature_c",
-                  "voltage_v", "bias_current_ma"):
-        value = getattr(detail, field, None)
+    # Batas di titik tulis (pertahanan lapis kedua sesudah parser):
+    # nilai di luar rentang fisik/kolom adalah artefak tidak
+    # terbaca, bukan pengukuran; satu driver yang melanggar
+    # kontrak batas tidak boleh meledakkan commit job ini.
+    def _bounded(value, lo, hi):
+        if value is None:
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if lo <= number <= hi else None
+
+    def _field(name):
+        return getattr(detail, name, None)
+
+    bounded = {
+        "rx_power_dbm": valid_rx_dbm(
+            float(_field("rx_power_dbm"))
+            if _field("rx_power_dbm") is not None else None),
+        "tx_power_dbm": _bounded(_field("tx_power_dbm"), -10.0, 15.0),
+        "olt_rx_power_dbm": valid_rx_dbm(
+            float(_field("olt_rx_power_dbm"))
+            if _field("olt_rx_power_dbm") is not None else None),
+        "temperature_c": _bounded(_field("temperature_c"), -40.0, 125.0),
+        "voltage_v": _bounded(_field("voltage_v"), 0.0, 30.0),
+        "bias_current_ma": _bounded(_field("bias_current_ma"), 0.0, 200.0),
+    }
+    for field, value in bounded.items():
         if value is not None or offline:
             setattr(onu, field, value)
-    for field in ("distance_m", "software_version", "hardware_version"):
+    distance = _bounded(_field("distance_m"), 1, 100_000)
+    if distance is not None:
+        onu.distance_m = int(distance)
+    for field in ("software_version", "hardware_version"):
         value = getattr(detail, field)
         if value is not None:
             setattr(onu, field, value)
-    if detail.rx_power_dbm is not None:
+    if bounded["rx_power_dbm"] is not None:
         onu.last_sync_at = datetime.now(UTC)
     await log_activity(
         db, action="onu.refresh_detail", entity_type="onu", entity_id=str(onu.id), success=True,

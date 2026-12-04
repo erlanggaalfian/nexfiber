@@ -52,7 +52,7 @@ async def list_onus(
     zone_id: list[str] | None = Query(None, max_length=200),
     splitter_id: list[str] | None = Query(None, max_length=200),
     onu_type: list[str] | None = Query(None, max_length=200),
-    sort: str = "serial",
+    sort: str = Query("serial", max_length=32),
     page: int = Query(1, ge=1, le=10000),
     size: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
@@ -83,7 +83,7 @@ async def export_csv(
     zone_id: list[str] | None = Query(None, max_length=200),
     splitter_id: list[str] | None = Query(None, max_length=200),
     onu_type: list[str] | None = Query(None, max_length=200),
-    sort: str = "serial",
+    sort: str = Query("serial", max_length=32),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):

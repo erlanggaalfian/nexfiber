@@ -370,9 +370,9 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, provisioning,
                 filled[direction] += 1
             # Nama profile di device dipakai lagi saat push/modify; simpan apa adanya.
             if direction == "download":
-                onu.line_profile_id = device_name[:50] if device_name else None
+                onu.line_profile_id = device_name[:64] if device_name else None
             if direction == "upload":
-                onu.srv_profile_id = device_name[:50] if device_name else None
+                onu.srv_profile_id = device_name[:64] if device_name else None
 
         # VLAN layanan: SELURUH daftar dari perangkat disimpan apa adanya (sumber centang
         # modal "Update attached VLANs"). Ini telemetri perangkat, bukan isian operator,

@@ -908,7 +908,12 @@ class ZteC320Driver(OltDriver):
             # ditandai tidak terbaca dan pembacaan SNMP tetap jalan,
             # bukan membatalkan seluruh kesehatan.
             cli_ok = False
-        cards = _merge_card_load(_parse_cards(cards_out), _parse_processor(processor_out))
+        parsed_cards = _parse_cards(cards_out)
+        # show card gagal/kosong: kartu kerangka dari show processor
+        # saja tidak boleh menimpa data kartu baik di DB. Beban
+        # CPU/RAM kartu kontrol tetap diambil dari processor.
+        cards = _merge_card_load(parsed_cards, _parse_processor(processor_out)) \
+            if parsed_cards else []
         software_version = _parse_software_version(version_out)
         cli_read = cli_ok and bool(cards) and software_version is not None
         # CPU kartu kontrol: SENGAJA tidak diubah ke "kartu kontrol" berdasarkan tebakan
@@ -917,14 +922,21 @@ class ZteC320Driver(OltDriver):
         # bisa menampilkan CPU kartu yang salah. "Kartu pertama ber-CPU" tetap dipakai
         # sampai ada transkrip yang membuktikan penandanya.
         main = next((c for c in cards if c.cpu_pct is not None), None)
+        if main is None:
+            load = _parse_processor(processor_out)
+            main_cpu, main_ram = next(
+                ((cpu, ram) for _slot, (cpu, ram) in sorted(load.items())
+                 if cpu is not None), (None, None))
+        else:
+            main_cpu, main_ram = main.cpu_pct, main.ram_pct
         temperature_c = await self._snmp_temperature_c()
         uptime_seconds = await self._snmp_uptime_seconds()
         uplink_ports = await self._list_uplink_ports()
         sys_name = await self._snmp_first_str(OID_SYS_NAME)
         sys_location = await self._snmp_first_str(OID_SYS_LOCATION)
         return OltHealth(
-            cpu_pct=main.cpu_pct if main else None,
-            ram_pct=main.ram_pct if main else None,
+            cpu_pct=main_cpu,
+            ram_pct=main_ram,
             temperature_c=temperature_c,
             uptime_seconds=uptime_seconds,
             software_version=software_version,
@@ -2602,9 +2614,14 @@ def _parse_slot_port(iface: str) -> tuple[int, int]:
 
 def _ifindex_of(oid: str) -> int | None:
     try:
-        return _safe_int(str(oid).rstrip(".").rsplit(".", 1)[1])
+        value = _safe_int(str(oid).rstrip(".").rsplit(".", 1)[1])
     except IndexError:
         return None
+    # ifIndex SNMP adalah int32 positif; subidentifier di atas
+    # 2^31-1 dari agen rusak meledakkan kolom Integer pon_ports.
+    if value is None or not 1 <= value <= 2_147_483_647:
+        return None
+    return value
 
 
 _PON_IF_NAME_RE = re.compile(r"^gpon(?:-olt)?_\d+/(\d+)/(\d+)$")
@@ -3049,19 +3066,26 @@ def parse_onu_running_state(output: str) -> tuple[dict | None, dict | None]:
             iface = {
                 "name": name_m.group(1).strip() if name_m else None,
                 "description": descr_m.group(1).strip() if descr_m else None,
-                "tcont": {int(i): p for i, p in re.findall(
-                    r"^\s*tcont\s+(\d+)\s+profile\s+(\S+)", body, re.M)},
-                "gemport_tcont": {int(i): int(t) for i, t in re.findall(
-                    r"^\s*gemport\s+(\d+)\s+tcont\s+(\d+)\s*$", body, re.M)},
-                "gemport_downstream": {int(i): p for i, p in re.findall(
+                "tcont": {n: p for i, p in re.findall(
+                    r"^\s*tcont\s+(\d+)\s+profile\s+(\S+)", body, re.M)
+                    if (n := _safe_int(i)) is not None},
+                "gemport_tcont": {n: m for i, t in re.findall(
+                    r"^\s*gemport\s+(\d+)\s+tcont\s+(\d+)\s*$", body, re.M)
+                    if (n := _safe_int(i)) is not None
+                    and (m := _safe_int(t)) is not None},
+                "gemport_downstream": {n: p for i, p in re.findall(
                     r"^\s*gemport\s+(\d+)\s+traffic-limit\s+downstream\s+(\S+)",
-                    body, re.M)},
+                    body, re.M)
+                    if (n := _safe_int(i)) is not None},
                 "service_port": {
-                    int(i): {"vport": int(vp), "user_vlan": int(uv),
-                             "vlan": int(v)}
+                    n: {"vport": vp_n, "user_vlan": uv_n, "vlan": v_n}
                     for i, vp, uv, v in re.findall(
                         r"^\s*service-port\s+(\d+)\s+vport\s+(\d+)\s+"
-                        r"user-vlan\s+(\d+)\s+vlan\s+(\d+)", body, re.M)},
+                        r"user-vlan\s+(\d+)\s+vlan\s+(\d+)", body, re.M)
+                    if (n := _safe_int(i)) is not None
+                    and (vp_n := _safe_int(vp)) is not None
+                    and (uv_n := _safe_int(uv)) is not None
+                    and (v_n := _safe_int(v)) is not None},
             }
     mng: dict | None = {}
     m = _ONU_MNG_STANZA_RE.search(output)
@@ -3073,47 +3097,64 @@ def parse_onu_running_state(output: str) -> tuple[dict | None, dict | None]:
             body = m.group(5)
             ip_host: dict[int, dict] = {}
             for i, rest in re.findall(r"^\s*ip-host\s+(\d+)\s+(.*)$", body, re.M):
+                host_no = _safe_int(i)
+                if host_no is None:
+                    continue
                 rest = rest.strip()
                 static = re.match(
                     r"ip\s+(\S+)\s+mask\s+(\S+)\s+gateway\s+(\S+)", rest)
                 if static:
-                    ip_host[int(i)] = {"mode": "static", "ip": static.group(1),
+                    ip_host[host_no] = {"mode": "static", "ip": static.group(1),
                                        "mask": static.group(2),
                                        "gateway": static.group(3)}
                 elif "dhcp-enable enable" in rest:
-                    ip_host[int(i)] = {"mode": "dhcp"}
+                    ip_host[host_no] = {"mode": "dhcp"}
                 else:
-                    ip_host[int(i)] = {"mode": "unknown"}
+                    ip_host[host_no] = {"mode": "unknown"}
             security: dict[int, str] = {}
             for i, mode in re.findall(
                     r"security-mgmt\s+(\d+)\s+state\s+enable"
                     r"(?:\s+mode\s+(forward|discard))?"
                     r"(?:\s+ingress-type\s+wan)?\s+protocol", body, re.I):
-                security[int(i)] = (mode or "forward").lower()
+                sec_no = _safe_int(i)
+                if sec_no is not None:
+                    security[sec_no] = (mode or "forward").lower()
             # flow/vlan-filter bisa memuat beberapa entri pri/vlan
             # (flow 1 WAN + VLAN terpasang): simpan daftar, bukan satu
             # nilai yang tertimpa entri terakhir.
             flow_pri_vlan: dict[int, list[tuple[int, int]]] = {}
             for i, p, v in re.findall(
                     r"^\s*flow\s+(\d+)\s+pri\s+(\d+)\s+vlan\s+(\d+)", body, re.M):
-                flow_pri_vlan.setdefault(int(i), []).append((int(p), int(v)))
+                flow_no, pri_no, vlan_no = _safe_int(i), _safe_int(p), _safe_int(v)
+                if flow_no is None or pri_no is None or vlan_no is None:
+                    continue
+                flow_pri_vlan.setdefault(flow_no, []).append((pri_no, vlan_no))
             vlan_filter: dict[int, list[tuple[int, int]]] = {}
             for i, p, v in re.findall(
                     r"^\s*vlan-filter\s+iphost\s+(\d+)\s+pri\s+(\d+)\s+vlan\s+(\d+)",
                     body, re.M):
-                vlan_filter.setdefault(int(i), []).append((int(p), int(v)))
+                host_no, pri_no, vlan_no = _safe_int(i), _safe_int(p), _safe_int(v)
+                if host_no is None or pri_no is None or vlan_no is None:
+                    continue
+                vlan_filter.setdefault(host_no, []).append((pri_no, vlan_no))
             mng = {
-                "flow_switch": {int(i): s for i, s in re.findall(
-                    r"^\s*flow\s+(\d+)\s+switch\s+(\S+)", body, re.M)},
-                "flow_mode": {int(i): mode.strip() for i, mode in re.findall(
-                    r"^\s*flow\s+mode\s+(\d+)\s+(.*)$", body, re.M)},
+                "flow_switch": {n: s for i, s in re.findall(
+                    r"^\s*flow\s+(\d+)\s+switch\s+(\S+)", body, re.M)
+                    if (n := _safe_int(i)) is not None},
+                "flow_mode": {n: mode.strip() for i, mode in re.findall(
+                    r"^\s*flow\s+mode\s+(\d+)\s+(.*)$", body, re.M)
+                    if (n := _safe_int(i)) is not None},
                 "flow_pri_vlan": flow_pri_vlan,
-                "gemport_flow": {int(i): int(f) for i, f in re.findall(
-                    r"^\s*gemport\s+(\d+)\s+flow\s+(\d+)", body, re.M)},
-                "switchport_bind_iphost": {int(i): s for s, i in re.findall(
-                    r"^\s*switchport-bind\s+(\S+)\s+iphost\s+(\d+)", body, re.M)},
-                "vlan_filter_mode": {int(i): mode.strip() for i, mode in re.findall(
-                    r"^\s*vlan-filter-mode\s+iphost\s+(\d+)\s+(.*)$", body, re.M)},
+                "gemport_flow": {n: m for i, f in re.findall(
+                    r"^\s*gemport\s+(\d+)\s+flow\s+(\d+)", body, re.M)
+                    if (n := _safe_int(i)) is not None
+                    and (m := _safe_int(f)) is not None},
+                "switchport_bind_iphost": {n: s for s, i in re.findall(
+                    r"^\s*switchport-bind\s+(\S+)\s+iphost\s+(\d+)", body, re.M)
+                    if (n := _safe_int(i)) is not None},
+                "vlan_filter_mode": {n: mode.strip() for i, mode in re.findall(
+                    r"^\s*vlan-filter-mode\s+iphost\s+(\d+)\s+(.*)$", body, re.M)
+                    if (n := _safe_int(i)) is not None},
                 "vlan_filter": vlan_filter,
                 "ip_host": ip_host,
                 "security_mgmt": security,

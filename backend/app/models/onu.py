@@ -244,8 +244,9 @@ class Onu(TimestampMixin, Base):
         BigInteger, ForeignKey("speed_profiles.id"), nullable=True
     )
     splitter_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("splitters.id"), nullable=True)
-    line_profile_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    srv_profile_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # Selebar device_profile_id (64): nama profil 61 + suffix arah.
+    line_profile_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    srv_profile_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # Metode konfigurasi WAN: omci (CLI OLT sumber kebenaran) atau tr069
     # (GenieACS sumber kebenaran WAN; sinkron CLI tidak menimpa WAN).
     config_method: Mapped[str] = mapped_column(

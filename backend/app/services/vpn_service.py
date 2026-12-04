@@ -65,6 +65,40 @@ async def get_settings(db: AsyncSession) -> dict:
     return value
 
 
+_HOSTNAME_RE = re.compile(
+    r"^(?=.{1,253}$)([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)"
+    r"(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$")
+
+
+def validate_settings(value: dict) -> dict:
+    """Validasi pengaturan VPN sebelum disimpan.
+
+    server_host mengalir apa adanya ke skrip .rsc MikroTik
+    (connect-to= dan URL unduh sertifikat): spasi, tanda kutip,
+    atau skema URL di dalamnya merusak skrip atau menyisipkan
+    perintah. Subnet harus CIDR IPv4 sah dan disimpan ternormalisasi.
+    Host kosong sah (belum diatur; endpoint skrip menolak jujur).
+    """
+    out = dict(value)
+    host = str(out.get("server_host") or "").strip()
+    if host:
+        try:
+            ipaddress.IPv4Address(host)
+        except ValueError:
+            if not _HOSTNAME_RE.match(host):
+                raise ValidationAppError(
+                    "Host publik VPN harus nama host atau alamat IPv4 "
+                    "tanpa skema, spasi, atau tanda kutip")
+    out["server_host"] = host
+    subnet = str(out.get("subnet") or "").strip()
+    try:
+        out["subnet"] = str(ipaddress.IPv4Network(subnet, strict=False))
+    except ValueError:
+        raise ValidationAppError(
+            f"Subnet VPN tidak valid (butuh CIDR IPv4): {subnet}")
+    return out
+
+
 async def save_settings(db: AsyncSession, value: dict, user_id: int | None) -> None:
     row = await db.get(Setting, SETTING_KEY)
     if row is None:
@@ -216,29 +250,48 @@ async def sync_status(db: AsyncSession, *, apply_routes: bool = True) -> dict:
     live = parse_status_log(text)
     now = datetime.now(UTC)
     connected = 0
+    route_failures: list[str] = []
     for t in tunnels:
         info = live.get(t.username)
-        if info:
-            changed = (t.status != "connected" or t.tunnel_ip != info["tunnel_ip"])
-            t.status = "connected"
-            t.client_ip = info["client_ip"]
-            t.tunnel_ip = info["tunnel_ip"]
-            t.last_seen_at = now
-            connected += 1
-            if apply_routes and changed:
-                await _apply_routes(t)
-                await _run(["sudo", HELPER, "ccd-write", t.username],
-                           stdin=_ccd_content(list(t.routes or [])))
-        elif t.status == "connected":
-            if apply_routes:
-                await _apply_routes(t, remove=True)
-            t.status = "disconnected"
-            t.client_ip = None
-            t.tunnel_ip = None
+        # Isolasi per tunnel: kegagalan helper satu tunnel tidak
+        # boleh menghentikan sinkron tunnel lain pada siklus ini.
+        try:
+            if info:
+                t.status = "connected"
+                t.client_ip = info["client_ip"]
+                t.tunnel_ip = info["tunnel_ip"]
+                t.last_seen_at = now
+                connected += 1
+                if apply_routes:
+                    # Rekonsiliasi tiap siklus, bukan hanya saat
+                    # status/IP berubah: divergensi route/CCD akibat
+                    # kegagalan helper di tengah update/delete sembuh
+                    # sendiri di siklus berikutnya. route replace dan
+                    # ccd-write idempoten.
+                    await _apply_routes(t)
+                    await _run(["sudo", HELPER, "ccd-write", t.username],
+                               stdin=_ccd_content(list(t.routes or [])))
+            elif t.status == "connected":
+                if apply_routes:
+                    await _apply_routes(t, remove=True)
+                t.status = "disconnected"
+                t.client_ip = None
+                t.tunnel_ip = None
+        except Exception:
+            route_failures.append(t.username)
     await db.commit()
+    if apply_routes:
+        # chap-secrets ikut direkonsiliasi dari DB tiap siklus:
+        # kegagalan chap-sync di tengah update/delete tidak lagi
+        # meninggalkan password basi tanpa batas waktu.
+        try:
+            await _sync_chap_secrets(db)
+        except Exception:
+            route_failures.append("chap-sync")
     return {"total": len(tunnels), "connected": connected,
             "disconnected": len(tunnels) - connected,
-            "status_log_readable": True}
+            "status_log_readable": True,
+            "route_failures": route_failures}
 
 
 def _validate_username(username: str) -> str:
@@ -389,14 +442,32 @@ async def update_tunnel(db: AsyncSession, tunnel_id: int, body: dict,
     if "routes" in body:
         t.routes = _validate_routes(body.get("routes"))
     await db.flush()
-    if t.status == "connected" and t.tunnel_ip:
-        for rt in old_routes:
-            if rt not in (t.routes or []):
-                await _run(["sudo", HELPER, "route", "del", rt, t.tunnel_ip])
-        await _apply_routes(t)
-    await _run(["sudo", HELPER, "ccd-write", t.username],
-               stdin=_ccd_content(list(t.routes or [])))
-    await _sync_chap_secrets(db)
+    try:
+        if t.status == "connected" and t.tunnel_ip:
+            for rt in old_routes:
+                if rt not in (t.routes or []):
+                    await _run(["sudo", HELPER, "route", "del", rt, t.tunnel_ip])
+            await _apply_routes(t)
+        await _run(["sudo", HELPER, "ccd-write", t.username],
+                   stdin=_ccd_content(list(t.routes or [])))
+        await _sync_chap_secrets(db)
+    except Exception:
+        # Efek eksternal tidak ikut rollback DB: kembalikan route,
+        # CCD, dan chap ke keadaan DB lama supaya kernel tidak
+        # menyimpang dari baris tunnel. Rekonsiliasi sync_status
+        # semenit adalah jaring pengaman terakhirnya.
+        await db.rollback()
+        t = await db.get(VpnTunnel, tunnel_id)
+        if t is not None:
+            try:
+                if t.status == "connected" and t.tunnel_ip:
+                    await _apply_routes(t)
+                await _run(["sudo", HELPER, "ccd-write", t.username],
+                           stdin=_ccd_content(list(t.routes or [])))
+                await _sync_chap_secrets(db)
+            except Exception:
+                pass
+        raise
     await log_activity(db, action="vpn.tunnel_update", entity_type="vpn_tunnel",
                        entity_id=str(t.id), success=True, user_id=user.id)
     await db.commit()
@@ -407,15 +478,41 @@ async def delete_tunnel(db: AsyncSession, tunnel_id: int, user: User) -> None:
     t = await db.get(VpnTunnel, tunnel_id)
     if t is None:
         raise NotFoundError(f"Tunnel VPN {tunnel_id} tidak ditemukan")
-    if t.status == "connected" and t.tunnel_ip:
-        await _apply_routes(t, remove=True)
-    await _run(["sudo", HELPER, "ccd-delete", t.username])
-    await db.delete(t)
-    await db.flush()
-    await _sync_chap_secrets(db)
+    username = t.username
+    try:
+        if t.status == "connected" and t.tunnel_ip:
+            await _apply_routes(t, remove=True)
+        await _run(["sudo", HELPER, "ccd-delete", username])
+        await db.delete(t)
+        await db.flush()
+        await _sync_chap_secrets(db)
+    except Exception:
+        # Baris tunnel hidup lagi sesudah rollback: pasang kembali
+        # route dan CCD-nya supaya DB dan kernel tidak menyimpang.
+        await db.rollback()
+        t = await db.get(VpnTunnel, tunnel_id)
+        if t is not None:
+            try:
+                if t.status == "connected" and t.tunnel_ip:
+                    await _apply_routes(t)
+                await _run(["sudo", HELPER, "ccd-write", username],
+                           stdin=_ccd_content(list(t.routes or [])))
+                await _sync_chap_secrets(db)
+            except Exception:
+                pass
+        raise
     await log_activity(db, action="vpn.tunnel_delete", entity_type="vpn_tunnel",
                        entity_id=str(tunnel_id), success=True, user_id=user.id)
     await db.commit()
+    # Sertifikat ikut dihapus sesudah commit: username yang dibuat
+    # ulang harus menerima pasangan kunci baru, bukan kunci privat
+    # lama yang mungkin sudah tersalin ke MikroTik pelanggan.
+    # Pencabutan CRL tetap butuh verb helper tersendiri.
+    for ext in ("crt", "key"):
+        try:
+            (CERT_DIR / f"{username}.{ext}").unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 async def mikrotik_script(db: AsyncSession, tunnel_id: int) -> tuple[str, str]:

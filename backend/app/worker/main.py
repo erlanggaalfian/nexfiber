@@ -638,12 +638,22 @@ async def _execute_with_heartbeat(db, job: Job, olt: Olt, claim_token=None) -> N
     hb = asyncio.create_task(_heartbeat_loop(job.id, stop, claim_token))
     try:
         await asyncio.wait_for(_execute(db, job, olt, claim_token), timeout=JOB_TIMEOUT_S)
+    except TimeoutError:
+        # Batas keras worker: sebabnya batas waktu job, bukan bug
+        # internal. Pesan eksplisit ini yang disimpan _fail;
+        # error_code tetap TimeoutError.
+        raise TimeoutError(
+            f"Job dihentikan batas waktu {int(JOB_TIMEOUT_S // 60)} menit")
     finally:
         stop.set()
         await hb
 
 async def _execute(db, job: Job, olt: Olt, claim_token=None) -> None:
-    result = await HANDLERS[job.job_type](db, job, olt, build_driver(olt))
+    # Job ACS tidak menyentuh OLT: membangun driver mendekripsi
+    # kredensial OLT dan menggagalkan job ACS sehat bila ciphertext
+    # rusak atau vendor tanpa driver. Driver hanya untuk job CLI/SNMP.
+    driver = None if job.job_type in ACS_JOBS else build_driver(olt)
+    result = await HANDLERS[job.job_type](db, job, olt, driver)
     if not await job_repo.mark_success(db, job, result, started_at=claim_token):
         # Klaim sudah berpindah (stale-release + klaim ulang) selagi handler
         # berjalan: hasil eksekusi ini dibuang, klaim baru yang menentukan
@@ -770,6 +780,10 @@ async def _apply_failure_outcome(db, job: Job, exc: Exception) -> str:
     # cukup di log server; yang disimpan pesan generik + nama tipe.
     if unique_conflict_message is not None:
         message = unique_conflict_message
+    elif isinstance(exc, TimeoutError) and str(exc):
+        # TimeoutError berbunyi dari batas keras worker: sebabnya
+        # batas waktu, bukan bug internal generik.
+        message = str(exc)
     elif isinstance(exc, (AppError, CommandValidationError)):
         message = str(exc) or type(exc).__name__
     else:

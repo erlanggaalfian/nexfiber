@@ -8,6 +8,7 @@ pernah keluar di respons/log, dan kegagalan ACS dilaporkan jujur.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, update
@@ -396,10 +397,123 @@ async def onu_detail(db: AsyncSession, onu_id: int, user: User) -> dict:
     }
 
 
+_WAN_BASE_RE = {
+    "ppp": re.compile(
+        r"^InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+"
+        r"\.WANPPPConnection\.\d+$"),
+    "ip": re.compile(
+        r"^InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+"
+        r"\.WANIPConnection\.\d+$"),
+}
+_SECTION_FIELDS = {"ppp": acs.PPP_FIELDS, "wlan": acs.WLAN_FIELDS,
+                   "ip": acs.IP_FIELDS}
+
+
+def _strict_int(value) -> int | None:
+    """Int ketat: bool dan float ditolak (int(True)=1 dan int(6.9)=6
+    adalah jebakan konversi diam-diam), string angka bulat diterima."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and re.fullmatch(r"[+-]?\d+", value.strip()):
+        return int(value)
+    return None
+
+
+def _validate_set_params(payload: dict) -> None:
+    """Validasi set-params saat enqueue, bukan sesudah job antre.
+
+    Tanpa ini kunci field salah ketik diam-diam diabaikan worker,
+    VLAN di luar 1-4094 dan int negatif baru gagal sebagai task
+    perangkat, base_path bebas bisa menunjuk keluar seksi WAN, dan
+    payload kosong menjadi job yang pasti gagal. Semuanya kini 422
+    di pintu masuk.
+    """
+    section = payload["section"]
+    if section == "generic":
+        items = payload.get("items") or []
+        if not items:
+            raise ValidationAppError("Tidak ada field untuk diubah")
+        seen_paths: set[str] = set()
+        for item in items:
+            item = item or {}
+            path = str(item.get("path") or "")
+            if not path.startswith("InternetGatewayDevice.") \
+                    or path.rsplit(".", 1)[-1].isdigit():
+                raise ValidationAppError(f"Path TR-069 tidak valid: {path}")
+            # ManagementServer adalah kendali ACS atas CPE: menulis
+            # URL-nya lewat jalur generik mengalihkan ONU dari ACS
+            # terkelola. Ubah ACS hanya lewat profil TR-069.
+            if path.startswith("InternetGatewayDevice.ManagementServer"):
+                raise ValidationAppError(
+                    "Path ManagementServer tidak boleh diubah lewat "
+                    "set-params generik; gunakan profil TR-069")
+            if path in seen_paths:
+                raise ValidationAppError(f"Path duplikat: {path}")
+            seen_paths.add(path)
+            typ = str(item.get("type") or "xsd:string")
+            if typ in ("xsd:unsignedInt", "xsd:int"):
+                number = _strict_int(item.get("value", ""))
+                if number is None:
+                    raise ValidationAppError(f"Nilai {path} harus angka bulat")
+                if typ == "xsd:unsignedInt" and number < 0:
+                    raise ValidationAppError(
+                        f"Nilai {path} tidak boleh negatif")
+        return
+    base = payload.get("base_path")
+    if section in _WAN_BASE_RE:
+        # PPP juga wajib base_path eksplisit: bawaan worker
+        # WANPPPConnection.1 bisa jadi koneksi manajemen/VoIP,
+        # bukan koneksi internet ONU ini.
+        if not base:
+            raise ValidationAppError(
+                "base_path WAN "
+                f"{'PPP' if section == 'ppp' else 'IP'} wajib diisi")
+        if base and not _WAN_BASE_RE[section].match(str(base)):
+            raise ValidationAppError(
+                "base_path harus instance WAN "
+                f"{'PPP' if section == 'ppp' else 'IP'} perangkat")
+    fields = payload.get("fields") or {}
+    if not isinstance(fields, dict):
+        raise ValidationAppError("fields harus objek")
+    field_map = _SECTION_FIELDS[section]
+    unknown = sorted(set(fields) - set(field_map))
+    if unknown:
+        raise ValidationAppError(
+            f"Field tidak dikenal untuk section {section}: "
+            + ", ".join(unknown))
+    effective = {k: v for k, v in fields.items() if v not in (None, "")}
+    if not effective:
+        raise ValidationAppError("Tidak ada field untuk diubah")
+    for key, value in effective.items():
+        _, _, cast = field_map[key]
+        if key == "vlan":
+            vlan = _strict_int(value)
+            if vlan is None or not 1 <= vlan <= 4094:
+                raise ValidationAppError("VLAN harus angka 1-4094")
+        elif cast == "int":
+            number = _strict_int(value)
+            if number is None:
+                raise ValidationAppError(f"Field {key} harus angka bulat")
+            if number < 0:
+                raise ValidationAppError(f"Field {key} tidak boleh negatif")
+        elif cast == "bool" and not isinstance(value, bool) \
+                and value not in (0, 1, "0", "1", "true", "false",
+                                  "True", "False"):
+            raise ValidationAppError(f"Field {key} harus boolean")
+
+
 async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
                          body: dict, user: User) -> int:
     onu = await _scoped_onu(db, onu_id, user)
     if kind == "push-profile":
+        # Push menulis ke OLT lewat CLI: sakelar tulis dicek di pintu
+        # masuk, bukan sesudah job antre dan pasti gagal di worker.
+        if not app_settings.allow_write_commands:
+            raise ForbiddenError(
+                "ALLOW_WRITE_COMMANDS=false: perintah tulis ke OLT "
+                "dinonaktifkan")
         profile_id = body.get("profile_id")
         if profile_id is not None:
             p = await db.get(Tr069Profile, int(profile_id))
@@ -438,6 +552,7 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
                        "items": body.get("items") or [],
                        "wlan_index": body.get("wlan_index") or 1,
                        "base_path": body.get("base_path")}
+            _validate_set_params(payload)
             job = await enqueue(db, "tr069_set_params", olt_id=onu.olt_id,
                                 onu_id=onu.id, payload=payload, created_by=user.id)
             await db.commit()
@@ -495,6 +610,11 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     profile = await db.get(Tr069Profile, int(profile_id))
     if profile is None:
         raise NotFoundError(f"Profil TR-069 {profile_id} tidak ditemukan")
+    if not profile.is_active:
+        # Profil dinonaktifkan sesudah job antre: jangan dorong
+        # profil yang sudah ditarik operator ke perangkat.
+        raise CommandRejectedError(
+            f"Profil TR-069 {profile.name} sudah nonaktif")
     password = (decrypt_secret(profile.password_enc)
                 if profile.password_enc else None)
     # Mode VLAN push ini: pilihan popup menang atas bawaan profil.
@@ -572,7 +692,21 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
     if onu is None or onu.deleted_at is not None:
         raise NotFoundError(f"ONU {job.onu_id} tidak ditemukan")
     kind = job.job_type
-    client, device_id = await _resolve_device(db, onu)
+    if kind == "tr069_delete_device":
+        # Idempoten: tujuan job adalah device tidak ada di ACS.
+        # Worker yang mati sesudah DELETE berhasil tetapi sebelum
+        # commit membuat retry menemukan device sudah hilang;
+        # itu sukses, bukan kegagalan permanen.
+        client = await _client(db)
+        device_id, _raw = await _verified_device(client, onu)
+        if not device_id:
+            onu.genieacs_device_id = None
+            message = "Device sudah tidak ada di GenieACS."
+            await _record_acs(db, job, onu, "onu.tr069_delete_device",
+                              True, message)
+            return {"message": message, "queued": False}
+    else:
+        client, device_id = await _resolve_device(db, onu)
     queued = False
     try:
         if kind == "tr069_reboot":

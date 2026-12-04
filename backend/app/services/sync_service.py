@@ -694,6 +694,19 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
     pending/running untuk ONU itu. Setiap penghapusan dicatat ke activity log
     (aksi `onu.delete`, aktor sistem) dan dihitung di hasil job.
     """
+    # Potret pra-fetch: fetch inventaris CLI memakan waktu lama
+    # (state, running-config, baseinfo berurutan), dan job SNMP
+    # semenit menulis status serta baseline nama/deskripsi yang
+    # lebih segar di tengah jendela itu. Baris yang berubah selama
+    # fetch tidak boleh ditimpa snapshot yang lebih tua.
+    pre_fetch = {
+        normalize_serial(row.serial_number): (
+            row.status, getattr(row, "device_name", None),
+            getattr(row, "device_description", None))
+        for row in (await db.execute(
+            select(Onu).where(
+                Onu.olt_id == olt.id, Onu.deleted_at.is_(None)))).scalars()
+    }
     inv = await driver.fetch_inventory()
     await _upsert_pon_ports(db, olt.id, {(s.slot, s.port): None for s in inv.onus}, now)
     pon_ports = await _pon_ports_by_position(db, olt.id)
@@ -902,6 +915,14 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             # supaya lookup berkunci serial (yang menormalisasi masukan
             # ke huruf besar) menemukannya lagi, bukan 404.
             onu.serial_number = serial
+        # Baris berubah selama fetch (job SNMP semenit menulis
+        # status/baseline lebih segar): status dan adopsi
+        # nama/deskripsi siklus ini dilewati, posisi tetap dari
+        # inventaris karena hanya CLI yang membuktikan posisi.
+        changed_during_fetch = pre_fetch.get(serial) is not None and \
+            pre_fetch[serial] != (onu.status,
+                                  getattr(onu, "device_name", None),
+                                  getattr(onu, "device_description", None))
         if getattr(onu, "id", None) in active_onu_ids:
             # Job tulis aktif adalah pemilik posisi dan status baris
             # ini: snapshot inventaris tidak atomik (state,
@@ -913,7 +934,9 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             onu.last_sync_at = now
         else:
             onu.pon_port_id, onu.onu_index = pon_port_id, snap.onu_id
-            onu.status, onu.last_sync_at = snap.status, now
+            if not changed_during_fetch:
+                onu.status = snap.status
+            onu.last_sync_at = now
         if getattr(onu, "config_state", None) in ("failed", "initial", "configuring") \
                 and getattr(onu, "id", None) not in active_onu_ids:
             # Snapshot membuktikan ONU ini terdaftar di perangkat pada
@@ -937,7 +960,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
         # perangkat diadopsi bila berbeda dari potret terakhir terlihat.
         # Perangkat tidak berubah -> edit kolom DB lewat aplikasi bertahan.
         # snap None = stanza tidak terbaca, kolom tidak disentuh.
-        if snap.name is not None:
+        if snap.name is not None and not changed_during_fetch:
             device_name = _clip(snap.name, 100)
             if device_name != getattr(onu, "device_name", None):
                 onu.name = device_name
@@ -946,7 +969,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 onu.customer_name = device_name
                 names_adopted += 1
             onu.device_name = device_name
-        if snap.description is not None:
+        if snap.description is not None and not changed_during_fetch:
             device_description, desc_truncated = _clip_marked(snap.description, 512)
             if device_description != getattr(onu, "device_description", None):
                 onu.description = device_description
@@ -1221,13 +1244,17 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
         # Jangan timpa data baik dengan None/[] saat SNMP gagal sesaat: fetch_health
         # mengembalikan None/[] bila walk gagal, dan nilai lama lebih berguna daripada
         # kosong. Hanya nilai yang benar-benar ada yang ditulis.
-        if health.cpu_pct is not None:
+        # Batas di titik tulis: persen 0-100 dan suhu fisik; nilai
+        # mustahil dari driver mana pun tidak meledakkan Numeric(5,2).
+        if health.cpu_pct is not None and 0 <= health.cpu_pct <= 100:
             olt.cpu_pct = health.cpu_pct
-        if health.ram_pct is not None:
+        if health.ram_pct is not None and 0 <= health.ram_pct <= 100:
             olt.ram_pct = health.ram_pct
-        if health.temperature_c is not None:
+        if health.temperature_c is not None \
+                and -40 <= health.temperature_c <= 125:
             olt.temperature_c = health.temperature_c
-        if health.uptime_seconds is not None:
+        if health.uptime_seconds is not None \
+                and 0 <= health.uptime_seconds <= 4_294_967_295:
             olt.uptime_seconds = health.uptime_seconds
         if health.software_version is not None:
             olt.software_version = health.software_version

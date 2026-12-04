@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import olt_cli_lock
 from app.core.exceptions import (
+    CommandRejectedError,
     ConflictError,
     DriverError,
     ForbiddenError,
@@ -620,7 +621,11 @@ async def run_mgmt_ip_job(db: AsyncSession, job, driver) -> dict:
     result = await run_action(db, job.onu_id, "mgmt-ip", payload, user,
                               via_job=True)
     if not result.get("ok"):
-        raise DriverError(result.get("detail") or "IP Manajemen gagal")
+        # result.success False berarti perangkat menolak perintah
+        # secara deterministik: permanen, bukan DriverError transien
+        # yang di-retry percuma tiga kali.
+        raise CommandRejectedError(
+            result.get("detail") or "IP Manajemen gagal")
     return {"ok": True, "detail": result.get("detail", "")}
 
 
@@ -1021,6 +1026,12 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                 result = await driver.run_onu_commands(commands)
         except Exception as exc:
             if is_session_refusal(exc):
+                if via_job:
+                    # Jalur job: biarkan SessionRefusedError naik apa
+                    # adanya supaya worker menunda job sampai sesi
+                    # lain selesai (keputusan pemilik 2026-12-02).
+                    # ConflictError adalah galat permanen di worker.
+                    raise
                 raise ConflictError(
                     "OLT menolak sesi tulis baru; coba lagi sesaat lagi") from exc
             if isinstance(exc, (TimeoutError, OSError, EOFError)) \

@@ -256,6 +256,6 @@ def test_indeks_tr069_profile_ada_di_model_dan_satu_head():
             revisions.add(rev.group(1))
         if down:
             downs.add(down.group(1))
-    # Head bergerak tiap migrasi sah berikutnya (e2130a000012:
-    # job onu_mgmt_ip); invariantnya satu head, bukan nomornya.
-    assert revisions - downs == {"e2130a000012"}
+    # Head bergerak tiap migrasi sah berikutnya (e2130a000013:
+    # lebar rujukan profil onus); invariantnya satu head, bukan nomornya.
+    assert revisions - downs == {"e2130a000013"}

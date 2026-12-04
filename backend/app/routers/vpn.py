@@ -72,6 +72,7 @@ async def put_settings(body: VpnSettingsUpdate, db: AsyncSession = Depends(get_d
     for key, value in body.model_dump(exclude_unset=True).items():
         if value is not None:
             cfg[key] = value
+    cfg = svc.validate_settings(cfg)
     await svc.save_settings(db, cfg, user.id)
     await db.commit()
     return await svc.list_tunnels(db)

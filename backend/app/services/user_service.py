@@ -5,7 +5,7 @@ never a row removal, so Logs and `olts.owner_id` keep pointing at a real row.
 import secrets
 from datetime import UTC, datetime
 
-from sqlalchemy import text
+from sqlalchemy import delete, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +20,7 @@ from app.core.exceptions import (
 )
 from app.core.rbac import ADMIN, SUPERADMIN, USER
 from app.core.security import hash_password
+from app.models.olt import OltAccess
 from app.models.user import User
 from app.repositories import user_repo
 from app.repositories.activity_log_repo import log_activity
@@ -282,6 +283,14 @@ async def update_user(db: AsyncSession, user_id: int, body: UserUpdate, actor: U
         if "role" in values:
             user.role = role
         user.admin_id = new_admin_id
+        if role == USER and before["role"] != USER:
+            # Demote ke User: baris olt_access atas nama pengguna ini
+            # adalah pemberian akses tingkat Admin. Scope User memang
+            # mengabaikannya (yang dipakai Admin induknya), tetapi
+            # baris basi itu hidup lagi diam-diam bila pengguna
+            # dipromosikan kembali jadi Admin. Hapus sekarang.
+            await db.execute(
+                delete(OltAccess).where(OltAccess.user_id == user.id))
     if values.get("password"):
         user.password_hash = hash_password(values["password"])
         # Password yang diset orang lain (manager) wajib diganti pemilik
