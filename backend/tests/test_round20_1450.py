@@ -343,7 +343,8 @@ async def _seed_olt(db, tag: str) -> tuple[User, Olt]:
     olt = Olt(name=f"OLT-{tag}", host="10.0.0.9", vendor="zte", model="C320",
               owner_id=user.id, cli_username="u",
               cli_password_enc=encrypt_secret("p"),
-              snmp_community_enc=encrypt_secret("public"))
+              snmp_community_enc=encrypt_secret("public"),
+              pon_port_count=16, max_onu_per_port=128)
     db.add(olt)
     await db.commit()
     await db.refresh(olt)
