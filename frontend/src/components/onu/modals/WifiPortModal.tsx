@@ -16,8 +16,11 @@ export type WifiPortBody = {
 };
 
 const MODES = ETH_MODE_OPTIONS.filter((m) => m.value !== "transparent");
+// Tanpa opsi Terbuka: firmware tidak bisa menghapus auth WPA lama
+// (backend menolak open), jadi opsi itu hanya akan mengklaim keadaan
+// yang tidak pernah terjadi di perangkat.
 const AUTH = [
-  { value: "wpa2", label: "WPA2" }, { value: "auto", label: "Otomatis" }, { value: "open", label: "Terbuka" },
+  { value: "wpa2", label: "WPA2" }, { value: "auto", label: "Otomatis" },
 ];
 
 /** Lihat EthPortCurrent: backend saat ini tidak mengirim konfigurasi port,
@@ -52,7 +55,10 @@ export function WifiPortModal(
     vlan: current?.vlan_id != null ? String(current.vlan_id) : "",
     allowed: [...(current?.allowed_vlans ?? [])].sort((a, b) => a - b),
     ssid: current?.ssid ?? "",
-    auth: current?.auth_mode ?? "wpa2",
+    // Catatan lama "open" tidak pernah nyata di perangkat (auth WPA
+    // lama tidak terhapus): mulai dari WPA2 supaya operator menulis
+    // kata sandi baru yang benar-benar terpasang.
+    auth: current?.auth_mode === "open" ? "wpa2" : (current?.auth_mode ?? "wpa2"),
   };
   const [enabled, setEnabled] = useState<"on" | "off">(init.enabled ? "on" : "off");
   const [mode, setMode] = useState(init.mode);
@@ -78,14 +84,14 @@ export function WifiPortModal(
   // mengirim perintah SSID bila ada), bukan dihapus — jadi jangan diklaim berubah.
   const vlanRequired = mode === "lan" || mode === "access" || mode === "hybrid";
   const ssidBad = ssid !== "" && (ssid.length > 32 || /["?]/.test(ssid) || /\s/.test(ssid.replace(/ /g, "")));
-  const passBad = auth !== "open" && pass !== ""
+  const passBad = pass !== ""
     && (pass.length < 8 || pass.length > 63 || /\s/.test(pass) || pass.includes("?"));
   const changed = (enabled === "on") !== init.enabled || mode !== init.mode || vlan !== init.vlan
     || allowed.join(",") !== init.allowed.join(",") || ssid !== init.ssid || auth !== init.auth
     || pass !== "";
   const disabled = !changed || ssidBad || passBad
     || (vlanRequired && vlan === "") || (showAllowed && allowed.length === 0)
-    || (auth !== "open" && pass.trim() === "");
+    || pass.trim() === "";
   const modeLabel = ethModeLabel(init.mode);
   const curModeLabel = ethModeLabel(mode);
   // Alasan Simpan mati tampil di bawah isian penyebabnya (pola Field
@@ -117,7 +123,7 @@ export function WifiPortModal(
                   vlan_id: vlanRequired && vlan !== "" ? Number(vlan) : null,
                   allowed_vlans: showAllowed ? allowed : [],
                   ssid: text(ssid), auth_mode: auth,
-                  password: auth === "open" ? null : text(pass),
+                  password: text(pass),
                 })}>
       <div className="mb-3.5">
         {current ? (
@@ -156,19 +162,17 @@ export function WifiPortModal(
         </div>
       )}
       <Row label="Mode autentikasi"
-           hint={<Help>{auth === "open"
-             ? "Kemampuan autentikasi belum dilaporkan oleh ONU."
-             : "Enkripsi AES. Kemampuan autentikasi belum dilaporkan oleh ONU."}</Help>}>
+           hint={<Help>Enkripsi AES. Kemampuan autentikasi belum dilaporkan oleh ONU.</Help>}>
         <Select value={auth} onChange={setAuth} label="Mode autentikasi">
           {AUTH.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
         </Select>
       </Row>
-      {auth === "open" && (
+      {current?.auth_mode === "open" && (
         <div className="mb-3.5">
-          <Help warn>Auth lama di perangkat tidak bisa dihapus (batas firmware); memilih Terbuka tidak menghapus kunci WPA lama.</Help>
+          <Help warn>Catatan lama Terbuka tidak nyata: auth WPA lama di perangkat tidak pernah terhapus. Simpan dengan WPA2 atau Otomatis dan kata sandi baru.</Help>
         </div>
       )}
-      {auth !== "open" && (
+      {(
         <Row label="Kata sandi baru" hint="Wajib diisi untuk WPA2/Otomatis, 8 sampai 63 karakter." error={passError}>
           <PasswordInput label="Kata sandi WiFi" value={pass} onChange={setPass} />
         </Row>
