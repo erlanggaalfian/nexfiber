@@ -7,12 +7,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowClockwise, Broadcast, CaretDown, ChartLine, Globe, Info,
-  MagnifyingGlass, Pencil, PhoneCall, PlugsConnected, Plus, ShareNetwork,
-  ShieldCheck, Trash, Users,
+  MagnifyingGlass, PhoneCall, PlugsConnected, ShareNetwork,
+  ShieldCheck, Users,
 } from "@phosphor-icons/react";
-import { Confirm, Drawer, Field, JobTrace, input } from "../../crud";
+import { Confirm, JobTrace, input } from "../../crud";
 import { Help, ModalShell, PasswordInput, Radios, Row as ModalRow, Select } from "../modals/ModalShell";
-import { fmtAgo, formatBytes } from "../../data";
+import { fmtAgo } from "../../data";
 import { Button } from "../../ui/button";
 import { TonePill } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
@@ -21,16 +21,6 @@ import {
 } from "../../../lib/api";
 import { useJob } from "../../../lib/jobs";
 import { Section } from "./shared";
-
-type PppEdit = { path: string; username: string | null; vlan: unknown; nat: boolean | null };
-type WlanEdit = {
-  index: number; ssid: string | null; channel: unknown;
-  auto_channel: boolean | null; ssid_broadcast: boolean | null; enable: boolean | null;
-  radio_enabled?: boolean | null; beacon_type?: string | null;
-  wpa_encryption?: string | null; tx_power?: unknown;
-  tx_power_supported?: string | null; max_devices?: unknown;
-  regulatory_domain?: string | null; standard?: string | null;
-};
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -69,11 +59,10 @@ const fmtRam = (kb: unknown) => {
 /** Kartu akordeon panel TR-069: kepala bisa diklik untuk buka tutup,
  *  isi tampil dengan animasi tinggi halus. Ikon + judul + ringkasan
  *  satu baris di kepala; tombol muat ulang subtree dan Ubah di kanan. */
-function AccordionCard({ icon, title, summary, defaultOpen, onRefresh, refreshBusy, onEdit, editDisabled, editTitle, children }: {
+function AccordionCard({ icon, title, summary, defaultOpen, onRefresh, refreshBusy, children }: {
   icon: React.ReactNode; title: string; summary?: string;
   defaultOpen?: boolean;
   onRefresh?: () => void; refreshBusy?: boolean;
-  onEdit?: () => void; editDisabled?: boolean; editTitle?: string;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(!!defaultOpen);
@@ -92,12 +81,6 @@ function AccordionCard({ icon, title, summary, defaultOpen, onRefresh, refreshBu
           <CaretDown size={16} aria-hidden
                      className={`ml-auto shrink-0 text-muted transition-transform duration-300 ${open ? "rotate-180" : ""}`} />
         </button>
-        {onEdit && (
-          <Button size="sm" variant="quiet" disabled={editDisabled} title={editTitle}
-                  onClick={onEdit}>
-            <Pencil size={14} aria-hidden /> Ubah
-          </Button>
-        )}
         {onRefresh && (
           <Button size="sm" variant="quiet" busy={refreshBusy} title="Muat ulang dari perangkat"
                   onClick={onRefresh} aria-label={`Muat ulang ${title}`}>
@@ -128,8 +111,6 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
   }, [watchJobId]);
   const [profileId, setProfileId] = useState<string>("");
   const [confirm, setConfirm] = useState<"factory-reset" | "delete-device" | "remove" | null>(null);
-  const [pppEdit, setPppEdit] = useState<PppEdit | null>(null);
-  const [wlanEdit, setWlanEdit] = useState<WlanEdit | null>(null);
   const [mappingDelete, setMappingDelete] = useState<string | null>(null);
 
   const tr069 = useQuery({
@@ -254,9 +235,7 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
               managed={t?.config_method === "tr069"}
               busy={act.isPending}
               onRefresh={(paths) => act.mutate({ kind: "refresh", body: { paths } })}
-              onEditPpp={(p) => setPppEdit({ path: p.path, username: p.username, vlan: p.vlan, nat: p.nat })}
-              onEditWlan={(w) => setWlanEdit(w)}
-              onEdit={(section, payload) => act.mutate({ kind: "set-params", body: { section, ...payload } })}
+              onApply={(section, payload) => act.mutate({ kind: "set-params", body: { section, ...payload } })}
               onDeleteMapping={(path) => setMappingDelete(path)}
             />
             <div className="mt-3 flex flex-wrap gap-2">
@@ -327,26 +306,6 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
           onClose={() => setMappingDelete(null)}
         />
       )}
-      {pppEdit && (
-        <PppDrawer
-          edit={pppEdit}
-          onClose={() => setPppEdit(null)}
-          onSubmit={(fields) => {
-            act.mutate({ kind: "set-params", body: { section: "ppp", fields, base_path: pppEdit.path } });
-            setPppEdit(null);
-          }}
-        />
-      )}
-      {wlanEdit && (
-        <WlanDrawer
-          edit={wlanEdit}
-          onClose={() => setWlanEdit(null)}
-          onSubmit={(fields) => {
-            act.mutate({ kind: "set-params", body: { section: "wlan", fields, wlan_index: wlanEdit.index } });
-            setWlanEdit(null);
-          }}
-        />
-      )}
     </>
   );
 
@@ -371,660 +330,785 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
 }
 
 type DevSummary = NonNullable<OnuTr069["device"]>;
-type EditFn = (section: string, payload: Record<string, unknown>) => void;
+type ApplyFn = (section: string, body: Record<string, unknown>) => void;
 
 const IGD = "InternetGatewayDevice";
+const PATHS = {
+  general: `${IGD}.DeviceInfo`,
+  wan: `${IGD}.WANDevice.1`,
+  lan: `${IGD}.LANDevice.1`,
+  lanPorts: `${IGD}.LANDevice.1.LANEthernetInterfaceConfig`,
+  lanDhcp: `${IGD}.LANDevice.1.LANHostConfigManagement`,
+  wlan: (i: number) => `${IGD}.LANDevice.1.WLANConfiguration.${i}`,
+  security: `${IGD}.UserInterface`,
+  voice: `${IGD}.Services.VoiceService.1`,
+  log: `${IGD}.DeviceInfo.DeviceLog`,
+};
 
-/** Kartu-kartu akordeon isi device ACS (pola halaman device ACS,
- *  desain Nexfiber): Umum, PPP/IP Interface, Port Forward, LAN DHCP,
- *  LAN Ports + Counters, Wireless LAN + Counters, Survei WiFi, Hosts,
- *  Security, Voice, Device Log. */
-function Tr069Sections({ dev, managed, busy, onRefresh, onEditPpp, onEditWlan, onEdit, onDeleteMapping }: {
-  dev: DevSummary; managed: boolean; busy: boolean;
-  onRefresh: (paths: string[]) => void;
-  onEditPpp: (p: DevSummary["ppp"][number]) => void;
-  onEditWlan: (w: DevSummary["wlan"][number]) => void;
-  onEdit: EditFn;
-  onDeleteMapping: (path: string) => void;
+const fmtBytes = (v: unknown) => {
+  const n = typeof v === "number" ? v : Number(v);
+  if (!Number.isFinite(n)) return "—";
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2).replace(".", ",")} GB`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(2).replace(".", ",")} MB`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1).replace(".", ",")} KB`;
+  return `${n} B`;
+};
+const boolStr = (v: boolean | null | undefined) => (v ? "true" : "false");
+const str = (v: unknown) => (v == null ? "" : String(v));
+
+/** Form inline per kartu: nilai awal dari data perangkat, berubah
+ *  berarti kotor dan tombol Terapkan/Batal muncul (keputusan pemilik
+ *  2026-12-04: tanpa popup ubah, langsung sunting di kartu). */
+function useCardForm(initial: Record<string, string>) {
+  const signature = JSON.stringify(initial);
+  const [values, setValues] = useState(initial);
+  const [base, setBase] = useState(initial);
+  useEffect(() => {
+    const parsed = JSON.parse(signature) as Record<string, string>;
+    setValues(parsed);
+    setBase(parsed);
+  }, [signature]);
+  const dirty = Object.keys(base).some((k) => values[k] !== base[k]);
+  const changed = () =>
+    Object.fromEntries(Object.entries(values).filter(([k, v]) => v !== base[k]));
+  return {
+    values, dirty, changed,
+    set: (k: string, v: string) => setValues((s) => ({ ...s, [k]: v })),
+    reset: () => setValues(base),
+  };
+}
+
+function ApplyBar({ dirty, busy, disabled, onApply, onCancel }: {
+  dirty: boolean; busy: boolean; disabled: boolean;
+  onApply: () => void; onCancel: () => void;
 }) {
-  const [drawer, setDrawer] = useState<string | null>(null);
-  const [portEdit, setPortEdit] = useState<NonNullable<DevSummary["lan_ports"]>[number] | null>(null);
-  const [voiceEdit, setVoiceEdit] = useState<NonNullable<DevSummary["voice"]>[number] | null>(null);
-  const [pfWan, setPfWan] = useState<string | null>(null);
-  const g = dev.general;
-  const editTitle = managed ? undefined : "Pasang profil TR-069 dari aplikasi dulu";
-  const allMappings = [
-    ...dev.ppp.flatMap((p) => (p.port_mappings ?? []).map((m) => ({ ...m, wan: p.name ?? "PPPoE" }))),
-    ...dev.ip.flatMap((p) => (p.port_mappings ?? []).map((m) => ({ ...m, wan: p.name ?? "IP" }))),
-  ];
-  const wanBases = [
-    ...dev.ppp.map((p) => ({ path: p.path, label: `PPPoE${p.name ? ` · ${p.name}` : ""}` })),
-    ...dev.ip.map((p) => ({ path: p.path, label: `IP${p.name ? ` · ${p.name}` : ""}` })),
-  ];
-
+  if (!dirty) return null;
   return (
-    <div className="mt-2 flex flex-col gap-2">
-      <AccordionCard icon={<Info size={16} aria-hidden />} title="Umum"
-        summary={[dev.manufacturer, dev.model].filter(Boolean).join(" ") || dev.device_id}
-        defaultOpen
-        onRefresh={() => onRefresh([`${IGD}.DeviceInfo`])} refreshBusy={busy}
-        onEdit={() => setDrawer("general")} editDisabled={!managed} editTitle={editTitle}>
-        <Row label="Produsen">{dash(g?.manufacturer)}{g?.manufacturer_oui ? ` (OUI: ${g.manufacturer_oui})` : ""}</Row>
-        <Row label="Model">{dash(g?.model ?? dev.model)}</Row>
-        <Row label="Versi perangkat lunak"><span className="font-mono-num">{dash(g?.software_version ?? dev.software_version)}</span></Row>
-        <Row label="Versi perangkat keras"><span className="font-mono-num">{dash(g?.hardware_version ?? dev.hardware_version)}</span></Row>
-        <Row label="Kode provisioning"><span className="font-mono-num">{dash(g?.provisioning_code)}</span></Row>
-        <Row label="Model data">{dash(g?.data_model)}</Row>
-        <Row label="Nomor seri GPON"><span className="font-mono-num">{dash(g?.gpon_serial)}</span></Row>
-        <Row label="Nomor seri TR-069"><span className="font-mono-num">{dash(g?.serial_number ?? dev.serial_number)}</span></Row>
-        <Row label="Device ACS"><span className="font-mono-num">{dev.device_id}</span></Row>
-        <Row label="Penggunaan CPU">{g?.cpu_usage != null ? `${String(g.cpu_usage)} %` : "—"}</Row>
-        <Row label="RAM total">{fmtRam(g?.ram_total_kb)}</Row>
-        <Row label="RAM bebas">{fmtRam(g?.ram_free_kb)}</Row>
-        <Row label="Uptime">{fmtUptime(g?.uptime)}</Row>
-        <Row label="Inform terakhir">{fmtAgo(dev.last_inform)}</Row>
-        {dev.optical_power != null && (
-          <Row label="Daya optik ACS"><span className="font-mono-num">{String(dev.optical_power)} dBm</span></Row>
-        )}
-      </AccordionCard>
-
-      {dev.ppp.map((p, i) => (
-        <AccordionCard key={p.path} icon={<Globe size={16} aria-hidden />}
-          title={`PPP Interface ${i + 1}.1${p.name ? ` · ${p.name}` : ""}`}
-          summary={`${p.connection_status ?? "Tidak diketahui"} · ${p.external_ip ?? "—"}`}
-          onRefresh={() => onRefresh([p.path])} refreshBusy={busy}
-          onEdit={() => onEditPpp(p)} editDisabled={!managed} editTitle={editTitle}>
-          <Row label="Status"><TonePill tone={p.connection_status === "Connected" ? "up" : "idle"}>{p.connection_status ?? "Tidak diketahui"}</TonePill></Row>
-          <Row label="Nama koneksi">{dash(p.name)}</Row>
-          <Row label="Tipe koneksi">{dash(p.connection_type)}</Row>
-          <Row label="Nama pengguna"><span className="font-mono-num">{dash(p.username)}</span></Row>
-          <Row label="Nama layanan PPPoE"><span className="font-mono-num">{dash(p.service_name)}</span></Row>
-          <Row label="IP eksternal"><span className="font-mono-num">{dash(p.external_ip)}</span></Row>
-          <Row label="MAC"><span className="font-mono-num">{dash(p.mac)}</span></Row>
-          <Row label="VLAN">{dash(p.vlan)}</Row>
-          <Row label="NAT">{yesNo(p.nat)}</Row>
-          <Row label="MRU">{dash(p.mru)}{p.max_mru != null ? ` (maks ${String(p.max_mru)})` : ""}</Row>
-          <Row label="Pemicu koneksi">{dash(p.trigger)}</Row>
-          <Row label="Uptime koneksi">{fmtUptime(p.uptime)}</Row>
-        </AccordionCard>
-      ))}
-
-      <AccordionCard icon={<ShareNetwork size={16} aria-hidden />} title="Port Forward"
-        summary={`${allMappings.length} aturan`}
-        onRefresh={() => onRefresh(wanBases.map((w) => w.path))} refreshBusy={busy}>
-        {allMappings.length === 0 ? (
-          <p className="py-1 text-sm text-muted">Belum ada aturan port forward.</p>
-        ) : allMappings.map((m) => (
-          <div key={m.path} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-subtle py-1.5 last:border-0">
-            <span className="font-mono-num text-sm">
-              {dash(m.protocol)} {dash(m.external_port)} → {dash(m.internal_client)}:{dash(m.internal_port)}
-            </span>
-            <TonePill tone={m.enabled ? "up" : "idle"}>{m.enabled ? "Aktif" : "Nonaktif"}</TonePill>
-            <span className="text-xs text-muted">{m.wan}{m.description ? ` · ${m.description}` : ""}</span>
-            <span className="ml-auto">
-              <Button size="sm" variant="quiet" disabled={!managed} title={editTitle}
-                      onClick={() => onDeleteMapping(m.path)}>
-                <Trash size={14} aria-hidden /> Hapus
-              </Button>
-            </span>
-          </div>
-        ))}
-        <div className="pt-2">
-          <Button size="sm" disabled={!managed || wanBases.length === 0} title={editTitle}
-                  onClick={() => setPfWan(wanBases[0]?.path ?? "")}>
-            <Plus size={14} aria-hidden /> Tambah port forward
-          </Button>
-        </div>
-      </AccordionCard>
-
-      {dev.ip.map((p, i) => (
-        <AccordionCard key={p.path} icon={<Globe size={16} aria-hidden />}
-          title={`IP Interface ${i + 2}.1${p.name ? ` · ${p.name}` : ""}`}
-          summary={`${p.connection_status ?? "Tidak diketahui"} · ${p.external_ip ?? "—"}`}
-          onRefresh={() => onRefresh([p.path])} refreshBusy={busy}>
-          <Row label="Status"><TonePill tone={p.connection_status === "Connected" ? "up" : "idle"}>{p.connection_status ?? "Tidak diketahui"}</TonePill></Row>
-          <Row label="Tipe koneksi">{dash(p.connection_type)}</Row>
-          <Row label="Pengalamatan">{dash(p.addressing_type)}</Row>
-          <Row label="IP eksternal"><span className="font-mono-num">{dash(p.external_ip)}</span></Row>
-          <Row label="Subnet"><span className="font-mono-num">{dash(p.subnet_mask)}</span></Row>
-          <Row label="Gateway"><span className="font-mono-num">{dash(p.gateway)}</span></Row>
-          <Row label="DNS"><span className="font-mono-num">{dash(p.dns)}</span></Row>
-          <Row label="MAC"><span className="font-mono-num">{dash(p.mac)}</span></Row>
-          <Row label="VLAN">{dash(p.vlan)}</Row>
-          <Row label="NAT">{yesNo(p.nat)}</Row>
-        </AccordionCard>
-      ))}
-
-      <AccordionCard icon={<PlugsConnected size={16} aria-hidden />} title="LAN DHCP Server"
-        summary={dev.lan.dhcp_enable ? `Aktif · ${dev.lan.ip ?? "—"}` : "Nonaktif"}
-        onRefresh={() => onRefresh([`${IGD}.LANDevice.1.LANHostConfigManagement`])} refreshBusy={busy}
-        onEdit={() => setDrawer("lan_dhcp")} editDisabled={!managed} editTitle={editTitle}>
-        <Row label="IP LAN"><span className="font-mono-num">{dash(dev.lan.ip)}</span></Row>
-        <Row label="Subnet"><span className="font-mono-num">{dash(dev.lan.subnet)}</span></Row>
-        <Row label="Server DHCP">{yesNo(dev.lan.dhcp_enable)}</Row>
-        <Row label="Rentang DHCP"><span className="font-mono-num">{dash(dev.lan.dhcp_start)} – {dash(dev.lan.dhcp_end)}</span></Row>
-        <Row label="Masa sewa">{dev.lan.lease_time != null ? `${String(dev.lan.lease_time)} detik` : "—"}</Row>
-        <Row label="DNS"><span className="font-mono-num">{dash(dev.lan.dns_servers)}</span></Row>
-        <Row label="Gateway"><span className="font-mono-num">{dash(dev.lan.ip_routers)}</span></Row>
-        <Row label="Nama domain">{dash(dev.lan.domain_name)}</Row>
-      </AccordionCard>
-
-      <AccordionCard icon={<PlugsConnected size={16} aria-hidden />} title="LAN Ports"
-        summary={`${(dev.lan_ports ?? []).filter((p) => p.status === "Up").length} dari ${(dev.lan_ports ?? []).length} port terhubung`}
-        onRefresh={() => onRefresh([`${IGD}.LANDevice.1.LANEthernetInterfaceConfig`])} refreshBusy={busy}>
-        {(dev.lan_ports ?? []).length === 0 ? (
-          <p className="py-1 text-sm text-muted">Data port LAN belum termuat. Muat ulang kartu ini.</p>
-        ) : (dev.lan_ports ?? []).map((p) => (
-          <div key={p.index} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-subtle py-1.5 last:border-0">
-            <span className="font-mono-num text-sm font-medium">{dash(p.name)}</span>
-            <TonePill tone={p.status === "Up" ? "up" : "idle"}>{p.status ?? "—"}</TonePill>
-            <span className="font-mono-num text-xs text-muted">
-              {fmtSpeed(p.speed)} · {fmtDuplex(p.duplex)} · L3 {yesNo(p.l3_enable)} · Flow {yesNo(p.flow_control)}
-            </span>
-            <span className="ml-auto">
-              <Button size="sm" variant="quiet" disabled={!managed} title={editTitle}
-                      onClick={() => setPortEdit(p)}>
-                <Pencil size={14} aria-hidden /> Ubah
-              </Button>
-            </span>
-          </div>
-        ))}
-      </AccordionCard>
-
-      <AccordionCard icon={<ChartLine size={16} aria-hidden />} title="LAN Counters"
-        summary="Trafik per port LAN"
-        onRefresh={() => onRefresh([`${IGD}.LANDevice.1.LANEthernetInterfaceConfig`])} refreshBusy={busy}>
-        {(dev.lan_ports ?? []).map((p) => (
-          <Row key={p.index} label={dash(p.name)}>
-            <span className="font-mono-num text-xs">
-              ↓ {formatBytes(p.counters.bytes_received)} · ↑ {formatBytes(p.counters.bytes_sent)}
-              {" "}· paket ↓ {dash(p.counters.packets_received)} ↑ {dash(p.counters.packets_sent)}
-              {" "}· galat ↓ {dash(p.counters.errors_received)} ↑ {dash(p.counters.errors_sent)}
-            </span>
-          </Row>
-        ))}
-        {(dev.lan_ports ?? []).length === 0 && <p className="py-1 text-sm text-muted">Belum ada data counter.</p>}
-      </AccordionCard>
-
-      {dev.wlan.map((w) => (
-        <AccordionCard key={w.index} icon={<Broadcast size={16} aria-hidden />}
-          title={`Wireless LAN ${w.index}${w.rf_band ? ` · ${w.rf_band}` : ""}`}
-          summary={`${w.ssid ?? "—"} · ${w.enable ? "Aktif" : "Nonaktif"}`}
-          onRefresh={() => onRefresh([`${IGD}.LANDevice.1.WLANConfiguration.${w.index}`])} refreshBusy={busy}
-          onEdit={() => onEditWlan(w)} editDisabled={!managed} editTitle={editTitle}>
-          <Row label="SSID"><span className="font-medium">{dash(w.ssid)}</span></Row>
-          <Row label="Status"><TonePill tone={w.status === "Up" ? "up" : "idle"}>{w.status ?? "—"}</TonePill></Row>
-          <Row label="Aktif">{yesNo(w.enable)}</Row>
-          <Row label="Radio">{yesNo(w.radio_enabled)}</Row>
-          <Row label="BSSID"><span className="font-mono-num">{dash(w.bssid)}</span></Row>
-          <Row label="Standar">{dash(w.standard)}</Row>
-          <Row label="Mode keamanan">{dash(w.beacon_type)}</Row>
-          <Row label="Enkripsi">{dash(w.wpa_encryption)}</Row>
-          <Row label="Lebar kanal">{dash(w.channel_width)}</Row>
-          <Row label="Kanal">{w.auto_channel ? `otomatis (${dash(w.channel)})` : dash(w.channel)}</Row>
-          <Row label="Negara">{dash(w.regulatory_domain)}</Row>
-          <Row label="Daya pancar">{w.tx_power != null ? `${String(w.tx_power)} %` : "—"}</Row>
-          <Row label="SSID disiarkan">{yesNo(w.ssid_broadcast)}</Row>
-          <Row label="Perangkat terhubung">{dash(w.total_associations)}{w.max_devices != null ? ` dari maks ${String(w.max_devices)}` : ""}</Row>
-          {(w.associated ?? []).map((a, i) => (
-            <Row key={i} label={`Perangkat ${i + 1}`}>
-              <span className="font-mono-num text-xs">{dash(a.mac)} · {dash(a.ip)}{a.signal != null ? ` · sinyal ${String(a.signal)}` : ""}</span>
-            </Row>
-          ))}
-        </AccordionCard>
-      ))}
-
-      <AccordionCard icon={<ChartLine size={16} aria-hidden />} title="WLAN Counters"
-        summary="Trafik per SSID"
-        onRefresh={() => onRefresh([`${IGD}.LANDevice.1.WLANConfiguration`])} refreshBusy={busy}>
-        {dev.wlan.map((w) => (
-          <Row key={w.index} label={w.ssid ?? `WiFi ${w.index}`}>
-            <span className="font-mono-num text-xs">
-              ↓ {formatBytes(w.counters?.bytes_received)} · ↑ {formatBytes(w.counters?.bytes_sent)}
-              {" "}· gagal PSK {dash(w.counters?.psk_failures)}
-            </span>
-          </Row>
-        ))}
-      </AccordionCard>
-
-      <AccordionCard icon={<MagnifyingGlass size={16} aria-hidden />} title="Survei WiFi sekitar"
-        summary={`${(dev.site_survey ?? []).length} jaringan terlihat`}
-        onRefresh={() => onRefresh([`${IGD}.LANDevice.1.WiFi`])} refreshBusy={busy}>
-        {(dev.site_survey ?? []).length === 0 ? (
-          <p className="py-1 text-sm text-muted">Tidak ada hasil survei terbaca dari perangkat.</p>
-        ) : (dev.site_survey ?? []).map((s, i) => (
-          <Row key={i} label={dash(s.ssid)}>
-            <span className="font-mono-num text-xs">kanal {dash(s.channel)} · sinyal {dash(s.signal)} · {dash(s.security)}</span>
-          </Row>
-        ))}
-      </AccordionCard>
-
-      <AccordionCard icon={<Users size={16} aria-hidden />} title="Hosts"
-        summary={`${(dev.hosts ?? []).length} perangkat di LAN`}
-        onRefresh={() => onRefresh([`${IGD}.LANDevice.1.Hosts`])} refreshBusy={busy}>
-        {(dev.hosts ?? []).length === 0 ? (
-          <p className="py-1 text-sm text-muted">Belum ada host terbaca.</p>
-        ) : (dev.hosts ?? []).map((h, i) => (
-          <Row key={i} label={h.hostname || dash(h.ip)}>
-            <span className="font-mono-num text-xs">{dash(h.mac)} · {dash(h.ip)} · {dash(h.interface_type)}</span>
-          </Row>
-        ))}
-      </AccordionCard>
-
-      <AccordionCard icon={<ShieldCheck size={16} aria-hidden />} title="Security"
-        summary={`SSH ${yesNo(dev.security?.ssh_enable)} · Telnet ${yesNo(dev.security?.telnet_access)}`}
-        onRefresh={() => onRefresh([`${IGD}.UserInterface`])} refreshBusy={busy}
-        onEdit={() => setDrawer("security")} editDisabled={!managed} editTitle={editTitle}>
-        <Row label="SSH">{yesNo(dev.security?.ssh_enable)}</Row>
-        <Row label="Telnet">{yesNo(dev.security?.telnet_access)}</Row>
-        <Row label="Port Telnet">{dash(dev.security?.telnet_port)}</Row>
-        <Row label="Telnet WAN aman">{yesNo(dev.security?.telnet_wan_security)}</Row>
-        <Row label="Pengguna CLI"><span className="font-mono-num">{dash(dev.security?.cli_username)}</span></Row>
-        {(dev.security?.web_users ?? []).map((u) => (
-          <Row key={u.index} label={u.index === 1 ? "Akun web pengguna" : "Akun web admin"}>
-            {yesNo(u.enable)} · <span className="font-mono-num">{dash(u.username)}</span>
-          </Row>
-        ))}
-        <Row label="Filter MAC WiFi">{yesNo(dev.security?.mac_filter)}</Row>
-      </AccordionCard>
-
-      <AccordionCard icon={<PhoneCall size={16} aria-hidden />} title="Voice Lines"
-        summary={`${(dev.voice ?? []).length} saluran`}
-        onRefresh={() => onRefresh([`${IGD}.Services.VoiceService.1`])} refreshBusy={busy}>
-        {(dev.voice ?? []).length === 0 ? (
-          <p className="py-1 text-sm text-muted">Tidak ada layanan suara terbaca.</p>
-        ) : (dev.voice ?? []).map((v) => (
-          <div key={v.path} className="border-b border-subtle py-1.5 last:border-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-medium">Saluran {v.line_index}</span>
-              <TonePill tone={v.status === "Up" ? "up" : "idle"}>{v.status ?? "—"}</TonePill>
-              <span className="ml-auto">
-                <Button size="sm" variant="quiet" disabled={!managed} title={editTitle}
-                        onClick={() => setVoiceEdit(v)}>
-                  <Pencil size={14} aria-hidden /> Ubah
-                </Button>
-              </span>
-            </div>
-            <Row label="Nomor direktori"><span className="font-mono-num">{dash(v.directory_number)}</span></Row>
-            <Row label="Pengguna SIP"><span className="font-mono-num">{dash(v.sip_username)}</span></Row>
-            <Row label="Server SIP"><span className="font-mono-num">{dash(v.sip_server)}{v.sip_port != null ? `:${String(v.sip_port)}` : ""}</span></Row>
-          </div>
-        ))}
-      </AccordionCard>
-
-      <AccordionCard icon={<Info size={16} aria-hidden />} title="Device Log"
-        summary="Catatan perangkat"
-        onRefresh={() => onRefresh([`${IGD}.DeviceInfo`])} refreshBusy={busy}>
-        {g?.device_log ? (
-          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-sunken p-3 font-mono-num text-xs">{g.device_log}</pre>
-        ) : (
-          <p className="py-1 text-sm text-muted">Log perangkat kosong atau belum termuat.</p>
-        )}
-      </AccordionCard>
-
-      {drawer === "general" && (
-        <GeneralDrawer dev={dev} onClose={() => setDrawer(null)}
-          onSubmit={(fields) => { onEdit("general", { fields }); setDrawer(null); }} />
-      )}
-      {drawer === "lan_dhcp" && (
-        <LanDhcpDrawer dev={dev} onClose={() => setDrawer(null)}
-          onSubmit={(fields) => { onEdit("lan_dhcp", { fields }); setDrawer(null); }} />
-      )}
-      {drawer === "security" && (
-        <SecurityDrawer dev={dev} onClose={() => setDrawer(null)}
-          onSubmit={(fields) => { onEdit("security", { fields }); setDrawer(null); }} />
-      )}
-      {portEdit && (
-        <LanPortDrawer port={portEdit} onClose={() => setPortEdit(null)}
-          onSubmit={(fields) => { onEdit("lan_port", { fields, index: portEdit.index }); setPortEdit(null); }} />
-      )}
-      {voiceEdit && (
-        <VoiceDrawer voice={voiceEdit} onClose={() => setVoiceEdit(null)}
-          onSubmit={(fields) => { onEdit("voice", { fields, base_path: voiceEdit.path }); setVoiceEdit(null); }} />
-      )}
-      {pfWan !== null && (
-        <PortForwardDrawer wanBases={wanBases} initialWan={pfWan} onClose={() => setPfWan(null)}
-          onSubmit={(wanPath, fields) => { onEdit("port_forward", { fields, base_path: wanPath }); setPfWan(null); }} />
-      )}
+    <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-subtle pt-3">
+      <span className="mr-auto text-xs font-medium text-warn">Ada perubahan belum diterapkan</span>
+      <Button size="sm" variant="secondary" disabled={busy} onClick={onCancel}>Batal</Button>
+      <Button size="sm" variant="primary" busy={busy} disabled={disabled} onClick={onApply}>
+        Terapkan
+      </Button>
     </div>
   );
 }
 
-function BoolField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+function ERow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <Field label={label}>
-      <select className={input} value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="true">Aktif</option>
-        <option value="false">Nonaktif</option>
-      </select>
-    </Field>
+    <div className="flex items-center gap-3 py-1">
+      <span className="w-40 shrink-0 text-sm text-muted">{label}</span>
+      <span className="min-w-0 flex-1">{children}</span>
+    </div>
   );
 }
-const boolStr = (v: boolean | null | undefined) => (v ? "true" : "false");
 
-function GeneralDrawer({ dev, onClose, onSubmit }: {
-  dev: DevSummary; onClose: () => void; onSubmit: (f: Record<string, unknown>) => void;
+function EText({ value, onChange, disabled, mono, type }: {
+  value: string; onChange: (v: string) => void; disabled: boolean;
+  mono?: boolean; type?: string;
 }) {
-  const [code, setCode] = useState(dev.general?.provisioning_code ?? "");
-  const [led, setLed] = useState(boolStr(dev.general?.led_switch));
   return (
-    <Drawer title="Ubah Umum via TR-069" onClose={onClose}
-      onSubmit={() => {
-        const fields: Record<string, unknown> = { led_switch: led === "true" };
-        if (code.trim()) fields.provisioning_code = code.trim();
-        onSubmit(fields);
-      }}>
-      <Field label="Kode provisioning">
-        <input className={input} autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} />
-      </Field>
-      <BoolField label="Lampu LED" value={led} onChange={setLed} />
-    </Drawer>
+    <input className={`${input} max-w-md ${mono ? "font-mono-num" : ""}`} autoComplete="off"
+           type={type ?? "text"} value={value} disabled={disabled}
+           onChange={(e) => onChange(e.target.value)} />
   );
 }
 
-function LanDhcpDrawer({ dev, onClose, onSubmit }: {
-  dev: DevSummary; onClose: () => void; onSubmit: (f: Record<string, unknown>) => void;
+function ESelect({ value, onChange, disabled, options }: {
+  value: string; onChange: (v: string) => void; disabled: boolean;
+  options: { value: string; label: string }[];
 }) {
-  const [enable, setEnable] = useState(boolStr(dev.lan.dhcp_enable));
-  const [ip, setIp] = useState(dev.lan.ip ?? "");
-  const [subnet, setSubnet] = useState(dev.lan.subnet ?? "");
-  const [start, setStart] = useState(dev.lan.dhcp_start ?? "");
-  const [end, setEnd] = useState(dev.lan.dhcp_end ?? "");
-  const [lease, setLease] = useState(dev.lan.lease_time != null ? String(dev.lan.lease_time) : "");
-  const [dns, setDns] = useState(dev.lan.dns_servers ?? "");
   return (
-    <Drawer title="Ubah LAN DHCP Server via TR-069" onClose={onClose}
-      onSubmit={() => {
-        const fields: Record<string, unknown> = { dhcp_enable: enable === "true" };
-        if (ip.trim()) fields.lan_ip = ip.trim();
-        if (subnet.trim()) fields.lan_subnet = subnet.trim();
-        if (start.trim()) fields.dhcp_start = start.trim();
-        if (end.trim()) fields.dhcp_end = end.trim();
-        if (lease.trim()) fields.lease_time = Number(lease);
-        if (dns.trim()) fields.dns_servers = dns.trim();
-        onSubmit(fields);
-      }}>
-      <BoolField label="Server DHCP" value={enable} onChange={setEnable} />
-      <Field label="IP LAN"><input className={input} autoComplete="off" value={ip} onChange={(e) => setIp(e.target.value)} /></Field>
-      <Field label="Subnet"><input className={input} autoComplete="off" value={subnet} onChange={(e) => setSubnet(e.target.value)} /></Field>
-      <Field label="Awal rentang DHCP"><input className={input} autoComplete="off" value={start} onChange={(e) => setStart(e.target.value)} /></Field>
-      <Field label="Akhir rentang DHCP"><input className={input} autoComplete="off" value={end} onChange={(e) => setEnd(e.target.value)} /></Field>
-      <Field label="Masa sewa (detik)"><input className={input} inputMode="numeric" value={lease} onChange={(e) => setLease(e.target.value)} /></Field>
-      <Field label="DNS"><input className={input} autoComplete="off" value={dns} onChange={(e) => setDns(e.target.value)} /></Field>
-    </Drawer>
+    <select className={`${input} max-w-md`} value={value} disabled={disabled}
+            onChange={(e) => onChange(e.target.value)}>
+      {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+    </select>
   );
 }
 
-function SecurityDrawer({ dev, onClose, onSubmit }: {
-  dev: DevSummary; onClose: () => void; onSubmit: (f: Record<string, unknown>) => void;
+function EBool({ value, onChange, disabled, onLabel = "Aktif", offLabel = "Nonaktif" }: {
+  value: string; onChange: (v: string) => void; disabled: boolean;
+  onLabel?: string; offLabel?: string;
 }) {
-  const s = dev.security;
-  const [ssh, setSsh] = useState(boolStr(s?.ssh_enable));
-  const [telnet, setTelnet] = useState(boolStr(s?.telnet_access));
-  const [telnetWan, setTelnetWan] = useState(boolStr(s?.telnet_wan_security));
-  const [cliUser, setCliUser] = useState(s?.cli_username ?? "");
-  const [cliPass, setCliPass] = useState("");
-  const [webUserName, setWebUserName] = useState(s?.web_users?.[0]?.username ?? "");
-  const [webUserPass, setWebUserPass] = useState("");
-  const [webAdminName, setWebAdminName] = useState(s?.web_users?.[1]?.username ?? "");
-  const [webAdminPass, setWebAdminPass] = useState("");
   return (
-    <Drawer title="Ubah Security via TR-069" onClose={onClose}
-      onSubmit={() => {
-        const fields: Record<string, unknown> = {
-          ssh_enable: ssh === "true", telnet_access: telnet === "true",
-          telnet_wan_security: telnetWan === "true",
-        };
-        if (cliUser.trim()) fields.cli_username = cliUser.trim();
-        if (cliPass) fields.cli_password = cliPass;
-        if (webUserName.trim()) fields.web_user_name = webUserName.trim();
-        if (webUserPass) fields.web_user_password = webUserPass;
-        if (webAdminName.trim()) fields.web_admin_name = webAdminName.trim();
-        if (webAdminPass) fields.web_admin_password = webAdminPass;
-        onSubmit(fields);
-      }}>
-      <BoolField label="SSH" value={ssh} onChange={setSsh} />
-      <BoolField label="Telnet" value={telnet} onChange={setTelnet} />
-      <BoolField label="Telnet WAN aman" value={telnetWan} onChange={setTelnetWan} />
-      <Field label="Pengguna CLI"><input className={input} autoComplete="off" value={cliUser} onChange={(e) => setCliUser(e.target.value)} /></Field>
-      <Field label="Kata sandi CLI (kosongkan bila tetap)"><PasswordInput label="Kata sandi CLI" value={cliPass} onChange={setCliPass} /></Field>
-      <Field label="Pengguna web"><input className={input} autoComplete="off" value={webUserName} onChange={(e) => setWebUserName(e.target.value)} /></Field>
-      <Field label="Kata sandi web pengguna (kosongkan bila tetap)"><PasswordInput label="Kata sandi web pengguna" value={webUserPass} onChange={setWebUserPass} /></Field>
-      <Field label="Admin web"><input className={input} autoComplete="off" value={webAdminName} onChange={(e) => setWebAdminName(e.target.value)} /></Field>
-      <Field label="Kata sandi admin web (kosongkan bila tetap)"><PasswordInput label="Kata sandi admin web" value={webAdminPass} onChange={setWebAdminPass} /></Field>
-    </Drawer>
+    <ESelect value={value} onChange={onChange} disabled={disabled}
+             options={[{ value: "true", label: onLabel }, { value: "false", label: offLabel }]} />
   );
 }
 
-function LanPortDrawer({ port, onClose, onSubmit }: {
-  port: NonNullable<DevSummary["lan_ports"]>[number]; onClose: () => void;
-  onSubmit: (f: Record<string, unknown>) => void;
+function EPassword({ label, value, onChange, disabled }: {
+  label: string; value: string; onChange: (v: string) => void; disabled: boolean;
 }) {
-  const [enable, setEnable] = useState(boolStr(port.enable));
-  const [rate, setRate] = useState(String(port.max_bit_rate ?? "Auto"));
-  const [duplex, setDuplex] = useState(String(port.duplex_mode ?? "Auto"));
-  const [l3, setL3] = useState(boolStr(port.l3_enable));
-  const [flow, setFlow] = useState(boolStr(port.flow_control));
   return (
-    <Drawer title={`Ubah port ${port.name ?? port.index} via TR-069`} onClose={onClose}
-      onSubmit={() => onSubmit({
-        enable: enable === "true", max_bit_rate: rate, duplex_mode: duplex,
-        l3_enable: l3 === "true", flow_control: flow === "true",
-      })}>
-      <BoolField label="Port aktif" value={enable} onChange={setEnable} />
-      <Field label="Mode kecepatan">
-        <select className={input} value={rate} onChange={(e) => setRate(e.target.value)}>
-          {["Auto", "10", "100", "1000"].map((o) => <option key={o} value={o}>{o}</option>)}
-        </select>
-      </Field>
-      <Field label="Mode duplex">
-        <select className={input} value={duplex} onChange={(e) => setDuplex(e.target.value)}>
-          {["Auto", "Full", "Half"].map((o) => <option key={o} value={o}>{o}</option>)}
-        </select>
-      </Field>
-      <BoolField label="L3 aktif" value={l3} onChange={setL3} />
-      <BoolField label="Flow control" value={flow} onChange={setFlow} />
-    </Drawer>
+    <span className="block max-w-md">
+      <PasswordInput label={label} value={value} onChange={onChange} disabled={disabled} />
+    </span>
   );
 }
 
-function VoiceDrawer({ voice, onClose, onSubmit }: {
-  voice: NonNullable<DevSummary["voice"]>[number]; onClose: () => void;
-  onSubmit: (f: Record<string, unknown>) => void;
+function GeneralCard({ dev, managed, busy, onRefresh, onApply }: {
+  dev: DevSummary; managed: boolean; busy: boolean;
+  onRefresh: () => void; onApply: ApplyFn;
 }) {
-  const [enable, setEnable] = useState(boolStr(voice.enable));
-  const [number, setNumber] = useState(voice.directory_number ?? "");
-  const [user, setUser] = useState(voice.sip_username ?? "");
-  const [pass, setPass] = useState("");
+  const g: NonNullable<DevSummary["general"]> = dev.general ?? ({} as NonNullable<DevSummary["general"]>);
+  const form = useCardForm({
+    provisioning_code: str(g.provisioning_code),
+    led_switch: boolStr(g.led_switch),
+  });
+  const dis = !managed || busy;
   return (
-    <Drawer title={`Ubah saluran suara ${voice.line_index} via TR-069`} onClose={onClose}
-      onSubmit={() => {
-        const fields: Record<string, unknown> = { enable: enable === "true" };
-        if (number.trim()) fields.directory_number = number.trim();
-        if (user.trim()) fields.sip_username = user.trim();
-        if (pass) fields.sip_password = pass;
-        onSubmit(fields);
-      }}>
-      <BoolField label="Saluran aktif" value={enable} onChange={setEnable} />
-      <Field label="Nomor direktori"><input className={input} autoComplete="off" value={number} onChange={(e) => setNumber(e.target.value)} /></Field>
-      <Field label="Pengguna SIP"><input className={input} autoComplete="off" value={user} onChange={(e) => setUser(e.target.value)} /></Field>
-      <Field label="Kata sandi SIP (kosongkan bila tetap)"><PasswordInput label="Kata sandi SIP" value={pass} onChange={setPass} /></Field>
-    </Drawer>
+    <AccordionCard icon={<Info size={16} aria-hidden />} title="Umum" defaultOpen
+      summary={`${dev.manufacturer ?? ""} ${dev.model ?? ""}`.trim()}
+      onRefresh={onRefresh} refreshBusy={busy}>
+      <Row label="Produsen">{dash(g.manufacturer)}{g.manufacturer_oui ? ` (OUI: ${String(g.manufacturer_oui)})` : ""}</Row>
+      <Row label="Model">{dash(dev.model)}</Row>
+      <Row label="Versi perangkat lunak"><span className="font-mono-num">{dash(dev.software_version)}</span></Row>
+      <Row label="Versi perangkat keras"><span className="font-mono-num">{dash(g.hardware_version)}</span></Row>
+      <ERow label="Kode provisioning">
+        <EText value={form.values.provisioning_code} disabled={dis}
+               onChange={(v) => form.set("provisioning_code", v)} />
+      </ERow>
+      <Row label="Model data">{dash(g.data_model)}</Row>
+      <Row label="Nomor seri GPON"><span className="font-mono-num">{dash(g.gpon_serial)}</span></Row>
+      <Row label="Nomor seri TR-069"><span className="font-mono-num">{dash(dev.serial_number)}</span></Row>
+      <Row label="Device ACS"><span className="font-mono-num">{dash(dev.device_id)}</span></Row>
+      <Row label="Penggunaan CPU">{g.cpu_usage == null ? "—" : `${String(g.cpu_usage)} %`}</Row>
+      <Row label="RAM total">{fmtRam(g.ram_total_kb)}</Row>
+      <Row label="RAM bebas">{fmtRam(g.ram_free_kb)}</Row>
+      <Row label="Uptime">{fmtUptime(g.uptime)}</Row>
+      <ERow label="Lampu LED">
+        <EBool value={form.values.led_switch} disabled={dis} onLabel="Nyala" offLabel="Mati"
+               onChange={(v) => form.set("led_switch", v)} />
+      </ERow>
+      <Row label="Inform terakhir">{dev.last_inform ? fmtAgo(dev.last_inform) : "—"}</Row>
+      <Row label="Daya optik ACS">{dev.optical_power == null ? "—" : `${String(dev.optical_power)} dBm`}</Row>
+      <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
+        onApply={() => {
+          const c = form.changed();
+          const fields: Record<string, unknown> = {};
+          if ("provisioning_code" in c && c.provisioning_code.trim()) fields.provisioning_code = c.provisioning_code.trim();
+          if ("led_switch" in c) fields.led_switch = c.led_switch === "true";
+          if (Object.keys(fields).length) onApply("general", { fields });
+        }} />
+    </AccordionCard>
   );
 }
 
-function PortForwardDrawer({ wanBases, initialWan, onClose, onSubmit }: {
-  wanBases: { path: string; label: string }[]; initialWan: string;
-  onClose: () => void; onSubmit: (wanPath: string, f: Record<string, unknown>) => void;
+function PppCard({ ppp, managed, busy, onRefresh, onApply }: {
+  ppp: NonNullable<DevSummary["ppp"]>[number]; managed: boolean; busy: boolean;
+  onRefresh: () => void; onApply: ApplyFn;
 }) {
-  const [wan, setWan] = useState(initialWan || wanBases[0]?.path || "");
-  const [desc, setDesc] = useState("");
-  const [ext, setExt] = useState("");
-  const [intPort, setIntPort] = useState("");
-  const [client, setClient] = useState("");
-  const [proto, setProto] = useState("TCP");
+  const form = useCardForm({
+    username: str(ppp.username),
+    password: str(ppp.password),
+    service_name: str(ppp.service_name),
+    vlan: str(ppp.vlan),
+    nat: boolStr(ppp.nat),
+  });
+  const dis = !managed || busy;
   return (
-    <Drawer title="Tambah port forward via TR-069" onClose={onClose}
-      onSubmit={() => onSubmit(wan, {
-        action: "add", enabled: true, description: desc.trim(),
-        external_port: Number(ext), internal_port: Number(intPort),
-        internal_client: client.trim(), protocol: proto,
-      })}>
-      <Field label="Koneksi WAN">
-        <select className={input} value={wan} onChange={(e) => setWan(e.target.value)}>
-          {wanBases.map((w) => <option key={w.path} value={w.path}>{w.label}</option>)}
-        </select>
-      </Field>
-      <Field label="Keterangan"><input className={input} autoComplete="off" value={desc} onChange={(e) => setDesc(e.target.value)} /></Field>
-      <Field label="Port eksternal"><input className={input} inputMode="numeric" value={ext} onChange={(e) => setExt(e.target.value)} /></Field>
-      <Field label="IP internal"><input className={input} autoComplete="off" placeholder="192.168.100.5" value={client} onChange={(e) => setClient(e.target.value)} /></Field>
-      <Field label="Port internal"><input className={input} inputMode="numeric" value={intPort} onChange={(e) => setIntPort(e.target.value)} /></Field>
-      <Field label="Protokol">
-        <select className={input} value={proto} onChange={(e) => setProto(e.target.value)}>
-          {["TCP", "UDP", "TCP/UDP"].map((o) => <option key={o} value={o}>{o}</option>)}
-        </select>
-      </Field>
-    </Drawer>
+    <AccordionCard icon={<Globe size={16} aria-hidden />}
+      title={`PPP Interface ${ppp.index}.1 · ${ppp.name ?? "PPPoE"}`}
+      summary={`${ppp.connection_status ?? "-"} · ${ppp.external_ip ?? "-"}`}
+      onRefresh={onRefresh} refreshBusy={busy}>
+      <Row label="Status"><TonePill tone={ppp.connection_status === "Connected" ? "up" : "idle"}>{ppp.connection_status ?? "Tidak diketahui"}</TonePill></Row>
+      <Row label="Nama koneksi">{dash(ppp.name)}</Row>
+      <Row label="Tipe koneksi">{dash(ppp.connection_type)}</Row>
+      <ERow label="Nama pengguna">
+        <EText mono value={form.values.username} disabled={dis}
+               onChange={(v) => form.set("username", v)} />
+      </ERow>
+      <ERow label="Kata sandi">
+        <EPassword label="Kata sandi PPPoE" value={form.values.password} disabled={dis}
+                   onChange={(v) => form.set("password", v)} />
+      </ERow>
+      <ERow label="Nama layanan PPPoE">
+        <EText mono value={form.values.service_name} disabled={dis}
+               onChange={(v) => form.set("service_name", v)} />
+      </ERow>
+      <Row label="IP eksternal"><span className="font-mono-num">{dash(ppp.external_ip)}</span></Row>
+      <Row label="MAC"><span className="font-mono-num">{dash(ppp.mac)}</span></Row>
+      <ERow label="VLAN">
+        <EText mono type="number" value={form.values.vlan} disabled={dis}
+               onChange={(v) => form.set("vlan", v)} />
+      </ERow>
+      <ERow label="NAT">
+        <EBool value={form.values.nat} disabled={dis} onChange={(v) => form.set("nat", v)} />
+      </ERow>
+      <Row label="MRU">{dash(ppp.mru)}{ppp.max_mru != null ? ` (maks ${String(ppp.max_mru)})` : ""}</Row>
+      <Row label="Pemicu koneksi">{dash(ppp.trigger)}</Row>
+      <Row label="Uptime koneksi">{fmtUptime(ppp.uptime)}</Row>
+      <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
+        onApply={() => {
+          const c = form.changed();
+          const fields: Record<string, unknown> = {};
+          if ("username" in c) fields.username = c.username;
+          if ("password" in c && c.password) fields.password = c.password;
+          if ("service_name" in c) fields.svc_name = c.service_name;
+          if ("vlan" in c) fields.vlan = Number(c.vlan);
+          if ("nat" in c) fields.nat = c.nat === "true";
+          if (Object.keys(fields).length) onApply("ppp", { fields, base_path: ppp.path });
+        }} />
+    </AccordionCard>
   );
 }
 
-function PppDrawer({ edit, onClose, onSubmit }: {
-  edit: PppEdit; onClose: () => void; onSubmit: (fields: Record<string, unknown>) => void;
+function IpCard({ ip, managed, busy, onRefresh, onApply }: {
+  ip: NonNullable<DevSummary["ip"]>[number]; managed: boolean; busy: boolean;
+  onRefresh: () => void; onApply: ApplyFn;
 }) {
-  const [username, setUsername] = useState(edit.username ?? "");
-  const [password, setPassword] = useState("");
-  const [vlan, setVlan] = useState(edit.vlan != null ? String(edit.vlan) : "");
-  const [nat, setNat] = useState(edit.nat ? "true" : "false");
+  const form = useCardForm({
+    addressing_type: str(ip.addressing_type) || "DHCP",
+    external_ip: str(ip.external_ip),
+    subnet_mask: str(ip.subnet_mask),
+    gateway: str(ip.gateway),
+    dns: str(ip.dns),
+    vlan: str(ip.vlan),
+    nat: boolStr(ip.nat),
+  });
+  const dis = !managed || busy;
+  const isStatic = form.values.addressing_type === "Static";
   return (
-    <Drawer
-      title="Ubah WAN PPPoE via TR-069"
-      onClose={onClose}
-      onSubmit={() => {
-        const fields: Record<string, unknown> = {};
-        if (username.trim()) fields.username = username.trim();
-        if (password) fields.password = password;
-        if (vlan.trim()) fields.vlan = Number(vlan);
-        fields.nat = nat === "true";
-        onSubmit(fields);
-      }}
-    >
-      <Field label="Nama pengguna PPPoE">
-        <input className={input} autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} />
-      </Field>
-      <Field label="Kata sandi PPPoE (kosongkan bila tetap)">
-        <PasswordInput label="Kata sandi PPPoE" value={password} onChange={setPassword} />
-      </Field>
-      <Field label="VLAN">
-        <input className={input} inputMode="numeric" value={vlan} onChange={(e) => setVlan(e.target.value)} />
-      </Field>
-      <Field label="NAT">
-        <select className={input} value={nat} onChange={(e) => setNat(e.target.value)}>
-          <option value="true">Aktif</option>
-          <option value="false">Nonaktif</option>
-        </select>
-      </Field>
-    </Drawer>
+    <AccordionCard icon={<Globe size={16} aria-hidden />}
+      title={`IP Interface ${Number(ip.index) + 1}.1 · ${ip.name ?? "WAN IP"}`}
+      summary={`${ip.connection_status ?? "-"} · ${ip.external_ip ?? "-"}`}
+      onRefresh={onRefresh} refreshBusy={busy}>
+      <Row label="Status"><TonePill tone={ip.connection_status === "Connected" ? "up" : "idle"}>{ip.connection_status ?? "Tidak diketahui"}</TonePill></Row>
+      <Row label="Tipe koneksi">{dash(ip.connection_type)}</Row>
+      <ERow label="Pengalamatan">
+        <ESelect value={form.values.addressing_type} disabled={dis}
+                 onChange={(v) => form.set("addressing_type", v)}
+                 options={[{ value: "DHCP", label: "DHCP" }, { value: "Static", label: "Statis" }]} />
+      </ERow>
+      <ERow label="IP eksternal">
+        <EText mono value={form.values.external_ip} disabled={dis || !isStatic}
+               onChange={(v) => form.set("external_ip", v)} />
+      </ERow>
+      <ERow label="Subnet mask">
+        <EText mono value={form.values.subnet_mask} disabled={dis || !isStatic}
+               onChange={(v) => form.set("subnet_mask", v)} />
+      </ERow>
+      <ERow label="Gateway">
+        <EText mono value={form.values.gateway} disabled={dis || !isStatic}
+               onChange={(v) => form.set("gateway", v)} />
+      </ERow>
+      <ERow label="DNS">
+        <EText mono value={form.values.dns} disabled={dis}
+               onChange={(v) => form.set("dns", v)} />
+      </ERow>
+      <Row label="MAC"><span className="font-mono-num">{dash(ip.mac)}</span></Row>
+      <ERow label="VLAN">
+        <EText mono type="number" value={form.values.vlan} disabled={dis}
+               onChange={(v) => form.set("vlan", v)} />
+      </ERow>
+      <ERow label="NAT">
+        <EBool value={form.values.nat} disabled={dis} onChange={(v) => form.set("nat", v)} />
+      </ERow>
+      <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
+        onApply={() => {
+          const c = form.changed();
+          const fields: Record<string, unknown> = {};
+          if ("addressing_type" in c) fields.addressing_type = c.addressing_type;
+          if (isStatic) {
+            if ("external_ip" in c) fields.external_ip = c.external_ip;
+            if ("subnet_mask" in c) fields.subnet_mask = c.subnet_mask;
+            if ("gateway" in c) fields.gateway = c.gateway;
+          }
+          if ("dns" in c) fields.dns = c.dns;
+          if ("vlan" in c) fields.vlan = Number(c.vlan);
+          if ("nat" in c) fields.nat = c.nat === "true";
+          if (Object.keys(fields).length) onApply("ip", { fields, base_path: ip.path });
+        }} />
+    </AccordionCard>
   );
 }
 
-function WlanDrawer({ edit, onClose, onSubmit }: {
-  edit: WlanEdit; onClose: () => void; onSubmit: (fields: Record<string, unknown>) => void;
+function LanDhcpCard({ dev, managed, busy, onRefresh, onApply }: {
+  dev: DevSummary; managed: boolean; busy: boolean;
+  onRefresh: () => void; onApply: ApplyFn;
 }) {
-  const [ssid, setSsid] = useState(edit.ssid ?? "");
-  const [password, setPassword] = useState("");
-  const [autoChannel, setAutoChannel] = useState(edit.auto_channel ? "true" : "false");
-  const [channel, setChannel] = useState(edit.channel != null ? String(edit.channel) : "");
-  const [broadcast, setBroadcast] = useState(edit.ssid_broadcast === false ? "false" : "true");
-  const [enable, setEnable] = useState(edit.enable ? "true" : "false");
-  const [radio, setRadio] = useState(edit.radio_enabled === false ? "false" : "true");
-  const [beacon, setBeacon] = useState(edit.beacon_type ?? "WPAand11i");
-  const [txPower, setTxPower] = useState(edit.tx_power != null ? String(edit.tx_power) : "100");
-  const [maxDevices, setMaxDevices] = useState(edit.max_devices != null ? String(edit.max_devices) : "");
-  const [country, setCountry] = useState(edit.regulatory_domain ?? "ID");
-  const txOptions = (edit.tx_power_supported ?? "20,40,60,80,100").split(",").map((s) => s.trim()).filter(Boolean);
+  const lan = dev.lan ?? {};
+  const form = useCardForm({
+    dhcp_enable: boolStr(lan.dhcp_enable),
+    lan_ip: str(lan.ip),
+    lan_subnet: str(lan.subnet),
+    dhcp_start: str(lan.dhcp_start),
+    dhcp_end: str(lan.dhcp_end),
+    lease_time: str(lan.lease_time),
+    dns_servers: str(lan.dns_servers),
+    domain_name: str(lan.domain_name),
+  });
+  const dis = !managed || busy;
   return (
-    <Drawer
-      title={`Ubah WiFi ${edit.index} via TR-069`}
-      onClose={onClose}
-      onSubmit={() => {
-        const fields: Record<string, unknown> = {};
-        if (ssid.trim()) fields.ssid = ssid.trim();
-        if (password) fields.password = password;
-        fields.auto_channel = autoChannel === "true";
-        if (autoChannel !== "true" && channel.trim()) fields.channel = Number(channel);
-        fields.ssid_broadcast = broadcast === "true";
-        fields.enable = enable === "true";
-        fields.radio_enabled = radio === "true";
-        fields.beacon_type = beacon;
-        if (txPower.trim()) fields.tx_power = Number(txPower);
-        if (maxDevices.trim()) fields.max_devices = Number(maxDevices);
-        if (country.trim()) fields.regulatory_domain = country.trim();
-        onSubmit(fields);
-      }}
-    >
-      <Field label="SSID">
-        <input className={input} autoComplete="off" value={ssid} onChange={(e) => setSsid(e.target.value)} />
-      </Field>
-      <Field label="Kata sandi WiFi (kosongkan bila tetap)">
-        <PasswordInput label="Kata sandi WiFi" value={password} onChange={setPassword} />
-      </Field>
-      <Field label="Kanal otomatis">
-        <select className={input} value={autoChannel} onChange={(e) => setAutoChannel(e.target.value)}>
-          <option value="true">Ya</option>
-          <option value="false">Tidak</option>
-        </select>
-      </Field>
-      {autoChannel !== "true" && (
-        <Field label="Kanal">
-          <input className={input} inputMode="numeric" value={channel} onChange={(e) => setChannel(e.target.value)} />
-        </Field>
-      )}
-      <Field label="SSID disiarkan">
-        <select className={input} value={broadcast} onChange={(e) => setBroadcast(e.target.value)}>
-          <option value="true">Ya</option>
-          <option value="false">Tidak</option>
-        </select>
-      </Field>
-      <Field label="WiFi aktif">
-        <select className={input} value={enable} onChange={(e) => setEnable(e.target.value)}>
-          <option value="true">Ya</option>
-          <option value="false">Tidak</option>
-        </select>
-      </Field>
-      <Field label="Radio aktif">
-        <select className={input} value={radio} onChange={(e) => setRadio(e.target.value)}>
-          <option value="true">Ya</option>
-          <option value="false">Tidak</option>
-        </select>
-      </Field>
-      <Field label="Mode keamanan">
-        <select className={input} value={beacon} onChange={(e) => setBeacon(e.target.value)}>
-          <option value="WPAand11i">WPA2/WPA (WPAand11i)</option>
-          <option value="11i">WPA2 (11i)</option>
-          <option value="WPA">WPA</option>
-          <option value="None">Terbuka (None)</option>
-        </select>
-      </Field>
-      <Field label="Daya pancar (%)">
-        <select className={input} value={txPower} onChange={(e) => setTxPower(e.target.value)}>
-          {txOptions.map((o) => <option key={o} value={o}>{o}</option>)}
-        </select>
-      </Field>
-      <Field label="Maks perangkat">
-        <input className={input} inputMode="numeric" value={maxDevices} onChange={(e) => setMaxDevices(e.target.value)} />
-      </Field>
-      <Field label="Negara (kode)">
-        <input className={input} autoComplete="off" value={country} onChange={(e) => setCountry(e.target.value)} />
-      </Field>
-    </Drawer>
+    <AccordionCard icon={<PlugsConnected size={16} aria-hidden />} title="LAN DHCP Server"
+      summary={`${lan.dhcp_enable ? "Aktif" : "Nonaktif"} · ${lan.ip ?? "-"}`}
+      onRefresh={onRefresh} refreshBusy={busy}>
+      <ERow label="Server DHCP">
+        <EBool value={form.values.dhcp_enable} disabled={dis} onChange={(v) => form.set("dhcp_enable", v)} />
+      </ERow>
+      <ERow label="IP LAN"><EText mono value={form.values.lan_ip} disabled={dis} onChange={(v) => form.set("lan_ip", v)} /></ERow>
+      <ERow label="Subnet LAN"><EText mono value={form.values.lan_subnet} disabled={dis} onChange={(v) => form.set("lan_subnet", v)} /></ERow>
+      <ERow label="Awal rentang"><EText mono value={form.values.dhcp_start} disabled={dis} onChange={(v) => form.set("dhcp_start", v)} /></ERow>
+      <ERow label="Akhir rentang"><EText mono value={form.values.dhcp_end} disabled={dis} onChange={(v) => form.set("dhcp_end", v)} /></ERow>
+      <ERow label="Masa sewa (detik)"><EText mono type="number" value={form.values.lease_time} disabled={dis} onChange={(v) => form.set("lease_time", v)} /></ERow>
+      <ERow label="Server DNS"><EText mono value={form.values.dns_servers} disabled={dis} onChange={(v) => form.set("dns_servers", v)} /></ERow>
+      <ERow label="Nama domain"><EText value={form.values.domain_name} disabled={dis} onChange={(v) => form.set("domain_name", v)} /></ERow>
+      <Row label="Gateway LAN"><span className="font-mono-num">{dash(lan.ip_routers)}</span></Row>
+      <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
+        onApply={() => {
+          const c = form.changed();
+          const fields: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(c)) {
+            fields[k] = k === "dhcp_enable" ? v === "true" : k === "lease_time" ? Number(v) : v;
+          }
+          if (Object.keys(fields).length) onApply("lan_dhcp", { fields });
+        }} />
+    </AccordionCard>
   );
 }
 
-/** Popup pemilih profil TR-069 (dibuka dari baris Profil TR-069),
- *  mengikuti bentuk popup ACS lama: Profil (Nonaktif atau profil ACS),
- *  VLAN Manajemen atau Ikut Internet (PPPoE), kotak info ACS URL dan
- *  Username profil terpilih, lalu Simpan mendorong konfigurasi ke ONU
- *  lewat CLI OLT sebagai job. */
+function LanPortRow({ port, managed, busy, onApply }: {
+  port: NonNullable<DevSummary["lan_ports"]>[number];
+  managed: boolean; busy: boolean; onApply: ApplyFn;
+}) {
+  const form = useCardForm({
+    enable: boolStr(port.enable),
+    max_bit_rate: str(port.max_bit_rate) || "Auto",
+    duplex_mode: str(port.duplex_mode) || "Auto",
+    l3_enable: boolStr(port.l3_enable),
+    flow_control: boolStr(port.flow_control),
+  });
+  const dis = !managed || busy;
+  return (
+    <div className="border-b border-subtle py-2 last:border-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-mono-num text-sm font-semibold text-ink">{dash(port.name)}</span>
+        <TonePill tone={port.status === "Up" ? "up" : "idle"}>{dash(port.status)}</TonePill>
+        <span className="font-mono-num text-xs text-muted">
+          {fmtSpeed(port.speed)} · {fmtDuplex(port.duplex)} · MAC {dash(port.mac)}
+        </span>
+      </div>
+      <div className="mt-1.5 grid gap-x-4 sm:grid-cols-2">
+        <ERow label="Port aktif"><EBool value={form.values.enable} disabled={dis} onChange={(v) => form.set("enable", v)} /></ERow>
+        <ERow label="Kecepatan maks">
+          <ESelect value={form.values.max_bit_rate} disabled={dis} onChange={(v) => form.set("max_bit_rate", v)}
+                   options={["Auto", "10", "100", "1000"].map((v) => ({ value: v, label: v === "Auto" ? "Otomatis" : `${v} Mbps` }))} />
+        </ERow>
+        <ERow label="Mode duplex">
+          <ESelect value={form.values.duplex_mode} disabled={dis} onChange={(v) => form.set("duplex_mode", v)}
+                   options={["Auto", "Full", "Half"].map((v) => ({ value: v, label: v === "Auto" ? "Otomatis" : v }))} />
+        </ERow>
+        <ERow label="L3"><EBool value={form.values.l3_enable} disabled={dis} onChange={(v) => form.set("l3_enable", v)} /></ERow>
+        <ERow label="Flow control"><EBool value={form.values.flow_control} disabled={dis} onChange={(v) => form.set("flow_control", v)} /></ERow>
+      </div>
+      <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
+        onApply={() => {
+          const c = form.changed();
+          const fields: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(c)) {
+            fields[k] = ["enable", "l3_enable", "flow_control"].includes(k) ? v === "true" : v;
+          }
+          if (Object.keys(fields).length) onApply("lan_port", { fields, index: Number(port.index) });
+        }} />
+    </div>
+  );
+}
+
+function WlanCard({ wlan, managed, busy, onRefresh, onApply }: {
+  wlan: NonNullable<DevSummary["wlan"]>[number]; managed: boolean; busy: boolean;
+  onRefresh: () => void; onApply: ApplyFn;
+}) {
+  const txOptions = str(wlan.tx_power_supported).split(",").map((s) => s.trim()).filter(Boolean);
+  const form = useCardForm({
+    ssid: str(wlan.ssid),
+    password: str(wlan.password),
+    enable: boolStr(wlan.enable),
+    radio_enabled: boolStr(wlan.radio_enabled),
+    beacon_type: str(wlan.beacon_type) || "WPAand11i",
+    security: str(wlan.wpa_encryption) || "TKIPandAESEncryption",
+    auto_channel: boolStr(wlan.auto_channel),
+    channel: str(wlan.channel),
+    regulatory_domain: str(wlan.regulatory_domain),
+    tx_power: str(wlan.tx_power) || "100",
+    ssid_broadcast: boolStr(wlan.ssid_broadcast),
+    max_devices: str(wlan.max_devices),
+    mac_filter: boolStr(wlan.mac_filter),
+    wmm: boolStr(wlan.wmm),
+  });
+  const dis = !managed || busy;
+  const autoCh = form.values.auto_channel === "true";
+  return (
+    <AccordionCard icon={<Broadcast size={16} aria-hidden />}
+      title={`Wireless LAN ${wlan.index}${wlan.rf_band ? ` · ${String(wlan.rf_band)}` : ""}`}
+      summary={`${wlan.ssid ?? "-"} · ${wlan.enable ? "Aktif" : "Nonaktif"}`}
+      onRefresh={onRefresh} refreshBusy={busy}>
+      <ERow label="SSID"><EText value={form.values.ssid} disabled={dis} onChange={(v) => form.set("ssid", v)} /></ERow>
+      <ERow label="Kata sandi WiFi">
+        <EPassword label="Kata sandi WiFi" value={form.values.password} disabled={dis}
+                   onChange={(v) => form.set("password", v)} />
+      </ERow>
+      <Row label="Status"><TonePill tone={wlan.status === "Up" ? "up" : "idle"}>{dash(wlan.status)}</TonePill></Row>
+      <ERow label="Aktif"><EBool value={form.values.enable} disabled={dis} onChange={(v) => form.set("enable", v)} /></ERow>
+      <ERow label="Radio"><EBool value={form.values.radio_enabled} disabled={dis} onChange={(v) => form.set("radio_enabled", v)} /></ERow>
+      <Row label="BSSID"><span className="font-mono-num">{dash(wlan.bssid)}</span></Row>
+      <Row label="Standar">{dash(wlan.standard)}</Row>
+      <ERow label="Mode keamanan">
+        <ESelect value={form.values.beacon_type} disabled={dis} onChange={(v) => form.set("beacon_type", v)}
+                 options={[
+                   { value: "WPAand11i", label: "WPA/WPA2" },
+                   { value: "11i", label: "WPA2" },
+                   { value: "WPA", label: "WPA" },
+                   { value: "Basic", label: "WEP" },
+                   { value: "None", label: "Terbuka" },
+                 ]} />
+      </ERow>
+      <ERow label="Enkripsi">
+        <ESelect value={form.values.security} disabled={dis} onChange={(v) => form.set("security", v)}
+                 options={[
+                   { value: "TKIPandAESEncryption", label: "TKIP + AES" },
+                   { value: "AESEncryption", label: "AES" },
+                   { value: "TKIPEncryption", label: "TKIP" },
+                 ]} />
+      </ERow>
+      <Row label="Lebar kanal">{dash(wlan.channel_width)}</Row>
+      <ERow label="Kanal otomatis"><EBool value={form.values.auto_channel} disabled={dis} onChange={(v) => form.set("auto_channel", v)} /></ERow>
+      <ERow label="Kanal">
+        <EText mono type="number" value={form.values.channel} disabled={dis || autoCh}
+               onChange={(v) => form.set("channel", v)} />
+      </ERow>
+      <ERow label="Negara"><EText mono value={form.values.regulatory_domain} disabled={dis} onChange={(v) => form.set("regulatory_domain", v)} /></ERow>
+      <ERow label="Daya pancar">
+        <ESelect value={form.values.tx_power} disabled={dis} onChange={(v) => form.set("tx_power", v)}
+                 options={(txOptions.length ? txOptions : ["100"]).map((v) => ({ value: v, label: `${v} %` }))} />
+      </ERow>
+      <ERow label="SSID disiarkan"><EBool value={form.values.ssid_broadcast} disabled={dis} onLabel="Ya" offLabel="Tidak" onChange={(v) => form.set("ssid_broadcast", v)} /></ERow>
+      <ERow label="Maks perangkat"><EText mono type="number" value={form.values.max_devices} disabled={dis} onChange={(v) => form.set("max_devices", v)} /></ERow>
+      <ERow label="Filter MAC"><EBool value={form.values.mac_filter} disabled={dis} onChange={(v) => form.set("mac_filter", v)} /></ERow>
+      <ERow label="WMM"><EBool value={form.values.wmm} disabled={dis} onChange={(v) => form.set("wmm", v)} /></ERow>
+      <Row label="Perangkat terhubung">
+        {`${String(wlan.total_associations ?? (wlan.associated?.length ?? 0))} dari maks ${dash(wlan.max_devices)}`}
+      </Row>
+      {(wlan.associated ?? []).map((a, i) => (
+        <Row key={i} label={`Perangkat ${i + 1}`}>
+          <span className="font-mono-num">{dash(a.mac)} · {dash(a.ip)}{a.signal != null ? ` · sinyal ${String(a.signal)}` : ""}</span>
+        </Row>
+      ))}
+      <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
+        onApply={() => {
+          const c = form.changed();
+          const fields: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(c)) {
+            if (["enable", "radio_enabled", "auto_channel", "ssid_broadcast", "mac_filter", "wmm"].includes(k)) fields[k] = v === "true";
+            else if (["channel", "tx_power", "max_devices"].includes(k)) fields[k] = Number(v);
+            else if (k === "password") { if (v) fields.password = v; }
+            else fields[k] = v;
+          }
+          if (Object.keys(fields).length) onApply("wlan", { fields, wlan_index: Number(wlan.index) });
+        }} />
+    </AccordionCard>
+  );
+}
+
+function SecurityCard({ dev, managed, busy, onRefresh, onApply }: {
+  dev: DevSummary; managed: boolean; busy: boolean;
+  onRefresh: () => void; onApply: ApplyFn;
+}) {
+  const s: NonNullable<DevSummary["security"]> = dev.security ?? ({} as NonNullable<DevSummary["security"]>);
+  const webUser = (s.web_users ?? []).find((u) => Number(u.index) === 1);
+  const webAdmin = (s.web_users ?? []).find((u) => Number(u.index) === 2);
+  const form = useCardForm({
+    ssh_enable: boolStr(s.ssh_enable),
+    telnet_access: boolStr(s.telnet_access),
+    telnet_port: str(s.telnet_port),
+    telnet_wan_security: boolStr(s.telnet_wan_security),
+    cli_username: str(s.cli_username),
+    cli_password: "",
+    web_user_enable: boolStr(webUser?.enable),
+    web_user_name: str(webUser?.username),
+    web_user_password: "",
+    web_admin_enable: boolStr(webAdmin?.enable),
+    web_admin_name: str(webAdmin?.username),
+    web_admin_password: "",
+  });
+  const dis = !managed || busy;
+  return (
+    <AccordionCard icon={<ShieldCheck size={16} aria-hidden />} title="Security"
+      summary={`SSH ${yesNo(s.ssh_enable)} · Telnet ${yesNo(s.telnet_access)}`}
+      onRefresh={onRefresh} refreshBusy={busy}>
+      <ERow label="SSH"><EBool value={form.values.ssh_enable} disabled={dis} onLabel="Ya" offLabel="Tidak" onChange={(v) => form.set("ssh_enable", v)} /></ERow>
+      <ERow label="Telnet"><EBool value={form.values.telnet_access} disabled={dis} onLabel="Ya" offLabel="Tidak" onChange={(v) => form.set("telnet_access", v)} /></ERow>
+      <ERow label="Port Telnet"><EText mono type="number" value={form.values.telnet_port} disabled={dis} onChange={(v) => form.set("telnet_port", v)} /></ERow>
+      <ERow label="Telnet WAN aman"><EBool value={form.values.telnet_wan_security} disabled={dis} onLabel="Ya" offLabel="Tidak" onChange={(v) => form.set("telnet_wan_security", v)} /></ERow>
+      <ERow label="Pengguna CLI"><EText mono value={form.values.cli_username} disabled={dis} onChange={(v) => form.set("cli_username", v)} /></ERow>
+      <ERow label="Kata sandi CLI">
+        <EPassword label="Kata sandi CLI" value={form.values.cli_password} disabled={dis}
+                   onChange={(v) => form.set("cli_password", v)} />
+      </ERow>
+      <ERow label="Akun web pengguna"><EBool value={form.values.web_user_enable} disabled={dis} onLabel="Ya" offLabel="Tidak" onChange={(v) => form.set("web_user_enable", v)} /></ERow>
+      <ERow label="Nama web pengguna"><EText value={form.values.web_user_name} disabled={dis} onChange={(v) => form.set("web_user_name", v)} /></ERow>
+      <ERow label="Kata sandi web pengguna">
+        <EPassword label="Kata sandi web pengguna" value={form.values.web_user_password} disabled={dis}
+                   onChange={(v) => form.set("web_user_password", v)} />
+      </ERow>
+      <ERow label="Akun web admin"><EBool value={form.values.web_admin_enable} disabled={dis} onLabel="Ya" offLabel="Tidak" onChange={(v) => form.set("web_admin_enable", v)} /></ERow>
+      <ERow label="Nama web admin"><EText value={form.values.web_admin_name} disabled={dis} onChange={(v) => form.set("web_admin_name", v)} /></ERow>
+      <ERow label="Kata sandi web admin">
+        <EPassword label="Kata sandi web admin" value={form.values.web_admin_password} disabled={dis}
+                   onChange={(v) => form.set("web_admin_password", v)} />
+      </ERow>
+      <Row label="Filter MAC WiFi">{yesNo(s.mac_filter)}</Row>
+      <p className="pt-1 text-xs text-faint">Kata sandi kosong berarti tidak diubah.</p>
+      <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
+        onApply={() => {
+          const c = form.changed();
+          const fields: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(c)) {
+            if (k.endsWith("_password")) { if (v) fields[k] = v; }
+            else if (["ssh_enable", "telnet_access", "telnet_wan_security", "web_user_enable", "web_admin_enable"].includes(k)) fields[k] = v === "true";
+            else if (k === "telnet_port") fields[k] = Number(v);
+            else fields[k] = v;
+          }
+          if (Object.keys(fields).length) onApply("security", { fields });
+        }} />
+    </AccordionCard>
+  );
+}
+
+function VoiceCard({ dev, managed, busy, onRefresh, onApply }: {
+  dev: DevSummary; managed: boolean; busy: boolean;
+  onRefresh: () => void; onApply: ApplyFn;
+}) {
+  const lines = dev.voice ?? [];
+  return (
+    <AccordionCard icon={<PhoneCall size={16} aria-hidden />} title="Voice Lines"
+      summary={`${lines.length} saluran`} onRefresh={onRefresh} refreshBusy={busy}>
+      {lines.length === 0 && <p className="text-sm text-muted">Tidak ada saluran suara terbaca dari perangkat.</p>}
+      {lines.map((v, i) => (
+        <VoiceLine key={i} voice={v} managed={managed} busy={busy} onApply={onApply} />
+      ))}
+    </AccordionCard>
+  );
+}
+
+function VoiceLine({ voice, managed, busy, onApply }: {
+  voice: NonNullable<DevSummary["voice"]>[number];
+  managed: boolean; busy: boolean; onApply: ApplyFn;
+}) {
+  const form = useCardForm({
+    enable: boolStr(voice.enable),
+    directory_number: str(voice.directory_number),
+    sip_username: str(voice.sip_username),
+    sip_password: "",
+  });
+  const dis = !managed || busy;
+  return (
+    <div className="border-b border-subtle py-2 last:border-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="text-sm font-semibold text-ink">Saluran {String(voice.line_index ?? "")}</span>
+        <TonePill tone={voice.status === "Up" || voice.status === "Registered" ? "up" : "idle"}>{dash(voice.status)}</TonePill>
+        <span className="text-xs text-muted">
+          Server SIP {dash(voice.sip_server)}{voice.sip_port != null ? `:${String(voice.sip_port)}` : ""}
+        </span>
+      </div>
+      <ERow label="Saluran aktif"><EBool value={form.values.enable} disabled={dis} onChange={(v) => form.set("enable", v)} /></ERow>
+      <ERow label="Nomor direktori"><EText mono value={form.values.directory_number} disabled={dis} onChange={(v) => form.set("directory_number", v)} /></ERow>
+      <ERow label="Pengguna SIP"><EText mono value={form.values.sip_username} disabled={dis} onChange={(v) => form.set("sip_username", v)} /></ERow>
+      <ERow label="Kata sandi SIP">
+        <EPassword label="Kata sandi SIP" value={form.values.sip_password} disabled={dis}
+                   onChange={(v) => form.set("sip_password", v)} />
+      </ERow>
+      <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
+        onApply={() => {
+          const c = form.changed();
+          const fields: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(c)) {
+            if (k === "sip_password") { if (v) fields[k] = v; }
+            else if (k === "enable") fields[k] = v === "true";
+            else fields[k] = v;
+          }
+          if (Object.keys(fields).length) {
+            onApply("voice", { fields, index: Number(voice.line_index ?? 1) });
+          }
+        }} />
+    </div>
+  );
+}
+
+function PortForwardCard({ dev, managed, busy, onRefresh, onApply, onDeleteMapping }: {
+  dev: DevSummary; managed: boolean; busy: boolean;
+  onRefresh: () => void; onApply: ApplyFn; onDeleteMapping: (path: string) => void;
+}) {
+  const wanBases = [
+    ...(dev.ppp ?? []).map((p) => ({ path: p.path, label: `PPP ${p.index}.1 · ${p.name ?? "PPPoE"}` })),
+    ...(dev.ip ?? []).map((p) => ({ path: p.path, label: `IP ${Number(p.index) + 1}.1 · ${p.name ?? "WAN IP"}` })),
+  ];
+  const mappings = [
+    ...(dev.ppp ?? []).flatMap((p) => (p.port_mappings ?? []).map((m) => ({ ...m, wan: p.name ?? "PPPoE" }))),
+    ...(dev.ip ?? []).flatMap((p) => (p.port_mappings ?? []).map((m) => ({ ...m, wan: p.name ?? "WAN IP" }))),
+  ];
+  const [form, setForm] = useState({
+    wan_path: "", description: "", external_port: "", internal_client: "",
+    internal_port: "", protocol: "TCP",
+  });
+  const dis = !managed || busy;
+  const wanPath = form.wan_path || wanBases[0]?.path || "";
+  const addReady = !!wanPath && !!form.external_port && !!form.internal_client && !!form.internal_port;
+  return (
+    <AccordionCard icon={<ShareNetwork size={16} aria-hidden />} title="Port Forward"
+      summary={`${mappings.length} aturan`} onRefresh={onRefresh} refreshBusy={busy}>
+      {mappings.length === 0 && <p className="text-sm text-muted">Belum ada aturan port forward di perangkat.</p>}
+      {mappings.map((m) => (
+        <div key={m.path} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-subtle py-2 last:border-0">
+          <span className="font-mono-num text-sm font-semibold text-ink">
+            {dash(m.protocol)} {dash(m.external_port)} → {dash(m.internal_client)}:{dash(m.internal_port)}
+          </span>
+          <TonePill tone={m.enabled ? "up" : "idle"}>{m.enabled ? "Aktif" : "Nonaktif"}</TonePill>
+          <span className="text-xs text-muted">{m.wan}{m.description ? ` · ${String(m.description)}` : ""}</span>
+          <span className="ml-auto">
+            <Button size="sm" variant="quiet" disabled={dis} onClick={() => onDeleteMapping(m.path)}>
+              Hapus
+            </Button>
+          </span>
+        </div>
+      ))}
+      <div className="mt-3 border-t border-subtle pt-3">
+        <p className="mb-1 text-xs font-semibold text-muted">Tambah aturan</p>
+        <ERow label="Koneksi WAN">
+          <ESelect value={wanPath} disabled={dis}
+                   onChange={(v) => setForm((s) => ({ ...s, wan_path: v }))}
+                   options={wanBases.map((w) => ({ value: w.path, label: w.label }))} />
+        </ERow>
+        <ERow label="Keterangan"><EText value={form.description} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, description: v }))} /></ERow>
+        <ERow label="Port eksternal"><EText mono type="number" value={form.external_port} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, external_port: v }))} /></ERow>
+        <ERow label="IP internal"><EText mono value={form.internal_client} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, internal_client: v }))} /></ERow>
+        <ERow label="Port internal"><EText mono type="number" value={form.internal_port} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, internal_port: v }))} /></ERow>
+        <ERow label="Protokol">
+          <ESelect value={form.protocol} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, protocol: v }))}
+                   options={["TCP", "UDP", "TCP/UDP"].map((v) => ({ value: v, label: v }))} />
+        </ERow>
+        <div className="mt-2 flex justify-end">
+          <Button size="sm" variant="primary" busy={busy} disabled={dis || !addReady}
+                  onClick={() => onApply("port_forward", {
+                    fields: {
+                      action: "add", wan_path: wanPath,
+                      description: form.description,
+                      external_port: Number(form.external_port),
+                      internal_client: form.internal_client,
+                      internal_port: Number(form.internal_port),
+                      protocol: form.protocol,
+                    },
+                  })}>
+            Tambah port forward
+          </Button>
+        </div>
+      </div>
+    </AccordionCard>
+  );
+}
+
+function Tr069Sections({ dev, managed, busy, onRefresh, onApply, onDeleteMapping }: {
+  dev: DevSummary; managed: boolean; busy: boolean;
+  onRefresh: (paths: string[]) => void;
+  onApply: ApplyFn;
+  onDeleteMapping: (path: string) => void;
+}) {
+  const g: NonNullable<DevSummary["general"]> = dev.general ?? ({} as NonNullable<DevSummary["general"]>);
+  const ports = dev.lan_ports ?? [];
+  const connectedPorts = ports.filter((p) => p.status === "Up").length;
+  const hosts = dev.hosts ?? [];
+  const survey = dev.site_survey ?? [];
+  return (
+    <div className="mt-3 flex flex-col gap-2.5">
+      <GeneralCard dev={dev} managed={managed} busy={busy}
+                   onRefresh={() => onRefresh([PATHS.general])} onApply={onApply} />
+      {(dev.ppp ?? []).map((p) => (
+        <PppCard key={p.path} ppp={p} managed={managed} busy={busy}
+                 onRefresh={() => onRefresh([PATHS.wan])} onApply={onApply} />
+      ))}
+      <PortForwardCard dev={dev} managed={managed} busy={busy}
+                       onRefresh={() => onRefresh([PATHS.wan])} onApply={onApply}
+                       onDeleteMapping={onDeleteMapping} />
+      {(dev.ip ?? []).map((p) => (
+        <IpCard key={p.path} ip={p} managed={managed} busy={busy}
+                onRefresh={() => onRefresh([PATHS.wan])} onApply={onApply} />
+      ))}
+      <LanDhcpCard dev={dev} managed={managed} busy={busy}
+                   onRefresh={() => onRefresh([PATHS.lanDhcp])} onApply={onApply} />
+      <AccordionCard icon={<PlugsConnected size={16} aria-hidden />} title="LAN Ports"
+        summary={`${connectedPorts} dari ${ports.length} port terhubung`}
+        onRefresh={() => onRefresh([PATHS.lanPorts])} refreshBusy={busy}>
+        {ports.length === 0 && <p className="text-sm text-muted">Port LAN belum terbaca dari perangkat.</p>}
+        {ports.map((p) => (
+          <LanPortRow key={String(p.index)} port={p} managed={managed} busy={busy} onApply={onApply} />
+        ))}
+      </AccordionCard>
+      <AccordionCard icon={<ChartLine size={16} aria-hidden />} title="LAN Counters"
+        summary="Trafik per port LAN" onRefresh={() => onRefresh([PATHS.lanPorts])} refreshBusy={busy}>
+        {ports.length === 0 && <p className="text-sm text-muted">Belum ada counter terbaca.</p>}
+        {ports.map((p) => (
+          <Row key={String(p.index)} label={dash(p.name)}>
+            <span className="font-mono-num">
+              ↓ {fmtBytes(p.counters?.bytes_received)} · ↑ {fmtBytes(p.counters?.bytes_sent)}
+              {` · paket ${dash(p.counters?.packets_received)}/${dash(p.counters?.packets_sent)}`}
+              {` · galat ${dash(p.counters?.errors_received)}/${dash(p.counters?.errors_sent)}`}
+            </span>
+          </Row>
+        ))}
+      </AccordionCard>
+      {(dev.wlan ?? []).map((w) => (
+        <WlanCard key={String(w.index)} wlan={w} managed={managed} busy={busy}
+                  onRefresh={() => onRefresh([PATHS.wlan(Number(w.index))])} onApply={onApply} />
+      ))}
+      <AccordionCard icon={<ChartLine size={16} aria-hidden />} title="WLAN Counters"
+        summary="Trafik per SSID" onRefresh={() => onRefresh([PATHS.lan])} refreshBusy={busy}>
+        {(dev.wlan ?? []).length === 0 && <p className="text-sm text-muted">Belum ada counter terbaca.</p>}
+        {(dev.wlan ?? []).map((w) => (
+          <Row key={String(w.index)} label={`SSID ${String(w.index)} · ${dash(w.ssid)}`}>
+            <span className="font-mono-num">
+              ↓ {fmtBytes(w.counters?.bytes_received)} · ↑ {fmtBytes(w.counters?.bytes_sent)}
+              {` · gagal PSK ${dash(w.counters?.psk_failures)}`}
+            </span>
+          </Row>
+        ))}
+      </AccordionCard>
+      <AccordionCard icon={<MagnifyingGlass size={16} aria-hidden />} title="Survei WiFi sekitar"
+        summary={`${survey.length} jaringan terlihat`} onRefresh={() => onRefresh([PATHS.lan])} refreshBusy={busy}>
+        {survey.length === 0 && <p className="text-sm text-muted">Tidak ada hasil survei terbaca dari perangkat.</p>}
+        {survey.map((s, i) => (
+          <Row key={i} label={dash(s.ssid)}>
+            <span className="font-mono-num">
+              kanal {dash(s.channel)} · sinyal {dash(s.signal)} · {dash(s.security)} · {dash(s.bssid)}
+            </span>
+          </Row>
+        ))}
+      </AccordionCard>
+      <AccordionCard icon={<Users size={16} aria-hidden />} title="Hosts"
+        summary={`${hosts.length} perangkat di LAN`} onRefresh={() => onRefresh([PATHS.lan])} refreshBusy={busy}>
+        {hosts.length === 0 && <p className="text-sm text-muted">Belum ada host terbaca dari perangkat.</p>}
+        {hosts.map((h, i) => (
+          <Row key={i} label={dash(h.hostname) !== "—" ? dash(h.hostname) : dash(h.ip)}>
+            <span className="font-mono-num">{dash(h.mac)} · {dash(h.ip)} · {dash(h.interface_type)}</span>
+          </Row>
+        ))}
+      </AccordionCard>
+      <SecurityCard dev={dev} managed={managed} busy={busy}
+                    onRefresh={() => onRefresh([PATHS.security])} onApply={onApply} />
+      <VoiceCard dev={dev} managed={managed} busy={busy}
+                 onRefresh={() => onRefresh([PATHS.voice])} onApply={onApply} />
+      <AccordionCard icon={<Info size={16} aria-hidden />} title="Device Log"
+        summary="Catatan perangkat" onRefresh={() => onRefresh([PATHS.log])} refreshBusy={busy}>
+        {g.device_log ? (
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-sunken p-3 font-mono-num text-xs text-ink">
+            {String(g.device_log)}
+          </pre>
+        ) : (
+          <p className="text-sm text-muted">Log perangkat kosong atau belum terbaca.</p>
+        )}
+      </AccordionCard>
+    </div>
+  );
+}
+
 export function Tr069ProfileModal({ d, onClose, onDone }: {
   d: OnuDetail; onClose: () => void; onDone: (jobId: number) => void;
 }) {

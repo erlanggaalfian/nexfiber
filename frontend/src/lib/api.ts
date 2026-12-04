@@ -466,14 +466,14 @@ export type Tr069DeviceSummary = {
   last_inform: string | null; registered: string | null;
   connection_request_url: string | null;
   periodic_inform_interval: number | null; optical_power: unknown;
-  ppp: { path: string; name: string | null; username: string | null;
+  ppp: { index: number; path: string; name: string | null; username: string | null;
          connection_status: string | null; external_ip: string | null;
          vlan: unknown; nat: boolean | null;
          connection_type?: string | null; mac?: string | null;
-         uptime?: unknown; service_name?: string | null;
+         uptime?: unknown; service_name?: string | null; password?: string | null;
          trigger?: string | null; mru?: unknown; max_mru?: unknown;
          port_mappings?: Tr069PortMapping[] }[];
-  ip: { path: string; name: string | null; connection_type: string | null;
+  ip: { index: number; path: string; name: string | null; connection_type: string | null;
         addressing_type: string | null; external_ip: string | null;
         connection_status: string | null; vlan: unknown;
         subnet_mask?: string | null; gateway?: string | null;
@@ -488,6 +488,7 @@ export type Tr069DeviceSummary = {
           channel_width?: string | null; beacon_type?: string | null;
           wpa_encryption?: string | null; regulatory_domain?: string | null;
           tx_power_supported?: string | null;
+          password?: string | null; mac_filter?: boolean | null;
           total_associations?: unknown;
           associated?: { mac: string | null; ip: string | null;
                          signal: unknown; authenticated: unknown }[];

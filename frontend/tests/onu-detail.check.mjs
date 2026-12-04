@@ -250,6 +250,13 @@ check("tombol TR-069 aktif khusus manajer membuka panel TR-069 di kartu Status",
                    'title="Security"', 'title="Device Log"', 'title="Hosts"']) {
     assert.ok(tr069Src.includes(t), `kartu TR-069 ${t} hilang`);
   }
+  // Sunting langsung di kartu tanpa popup (keputusan pemilik
+  // 2026-12-04): perubahan memunculkan Terapkan/Batal, drawer ubah
+  // TR-069 tidak boleh kembali.
+  assert.ok(tr069Src.includes("ApplyBar") && tr069Src.includes("Terapkan")
+    && tr069Src.includes("Ada perubahan belum diterapkan"),
+    "sunting inline TR-069 hilang");
+  assert.ok(!tr069Src.includes("Drawer"), "drawer ubah TR-069 kembali");
   // Firmware tetap mati: backend belum mendukungnya.
   const f = page.search(/Firmware\s*<\/Button>/);
   assert.notEqual(f, -1, "tombol Firmware hilang");

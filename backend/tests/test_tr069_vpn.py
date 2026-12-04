@@ -169,7 +169,7 @@ async def test_edit_generic_menolak_path_di_luar_igd():
               "type": "xsd:string"}])
 
 
-def test_device_summary_tanpa_password():
+def test_device_summary_password_perangkat_tampil():
     device = {
         "_id": "00259E-HG8145V5-48575443AB12",
         "_lastInform": "2026-12-04T10:00:00Z",
@@ -197,9 +197,10 @@ def test_device_summary_tanpa_password():
     assert summary["ppp"][0]["username"] == "pelanggan1"
     assert summary["ppp"][0]["external_ip"] == "100.64.1.2"
     assert summary["wlan"][0]["ssid"] == "RumahKu"
-    blob = str(summary)
-    assert "rahasia" not in blob
-    assert "wifirahasia" not in blob
+    # Keputusan pemilik 2026-12-04: kata sandi yang terbaca dari
+    # perangkat (PPPoE, WiFi) boleh tampil di panel manajer.
+    assert summary["ppp"][0]["password"] == "rahasia"
+    assert summary["wlan"][0]["password"] == "wifirahasia"
 
 
 # --------------------------------------------------------------- VPN

@@ -623,6 +623,19 @@ def _sub(node, *keys):
     return node
 
 
+def _wlan_password(node: dict):
+    def _v(parent, key):
+        child = parent.get(key) if isinstance(parent, dict) else None
+        return child.get("_value") if isinstance(child, dict) else None
+    psk = ((node.get("PreSharedKey") or {}).get("1") or {})
+    value = _v(psk, "KeyPassphrase") or _v(node, "KeyPassphrase")
+    if not isinstance(value, str) or not value:
+        return None
+    if len(value) == 64 and all(c in "0123456789abcdefABCDEF" for c in value):
+        return None
+    return value
+
+
 def _port_mappings(node, base_path: str) -> list[dict]:
     out = []
     for idx, pm in _instances(node.get("PortMapping")):
@@ -665,6 +678,9 @@ def device_summary(device: dict) -> dict:
             "path": entry["path"],
             "name": val(node, "Name"),
             "username": val(node, "Username"),
+            # Kata sandi PPPoE terbaca di Huawei; pemilik mengizinkan
+            # tampil di panel TR-069 (2026-12-04). Endpoint manajer.
+            "password": val(node, "Password") or None,
             "connection_status": val(node, "ConnectionStatus"),
             "connection_type": val(node, "ConnectionType"),
             "external_ip": val(node, "ExternalIPAddress"),
@@ -728,6 +744,11 @@ def device_summary(device: dict) -> dict:
             "tx_power_supported": val(node, "TransmitPowerSupported"),
             "max_devices": val(node, "X_HW_AssociateNum"),
             "wmm": val(node, "WMMEnable"),
+            "mac_filter": val(node, "MACAddressControlEnabled"),
+            # Kata sandi WiFi terbaca di Huawei (keputusan pemilik
+            # 2026-12-04: boleh ditampilkan di panel). Nilai 64 hex
+            # adalah PSK turunan, bukan kata sandi: jangan tampilkan.
+            "password": _wlan_password(node),
             "total_associations": val(node, "TotalAssociations"),
             "associated": associated,
             "counters": {
