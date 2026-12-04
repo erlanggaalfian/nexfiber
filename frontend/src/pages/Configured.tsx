@@ -86,9 +86,8 @@ const metaValue = "mt-0.5 break-words text-[13px] leading-snug font-medium text-
 const metaMono = "mt-0.5 break-words font-mono-num text-[13px] leading-snug font-medium text-ink";
 
 /** Rx ONU lewat OpticalBadge bersama: nilai terukur menjadi kapsul
- *  bucket, tanpa bacaan tampil strip, dan status LOS mendapat pill
- *  LOS. Cabang null di sini dulu melewati OpticalBadge sehingga ONU
- *  serat putus terbaca sama dengan ONU tanpa bacaan biasa. */
+ *  bucket, tanpa bacaan tampil strip untuk semua status termasuk LOS
+ *  (keputusan pemilik 2026-12-04). */
 function RxValue({ o }: { o: OnuRow }) {
   return <OpticalBadge dbm={o.rx_power_dbm} status={onuStatusKey(o)} />;
 }

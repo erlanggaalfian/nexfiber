@@ -392,3 +392,11 @@ iphost 1), penerapan authorize, dan modify profil. service-port
 hanya diganti bila VLAN-nya berbeda. Entri flow 1 selain VLAN WAN
 adalah VLAN terpasang dan tidak ikut terhapus. Keadaan tidak
 terbaca jatuh ke urutan penuh lama.
+
+## Rx tanpa bacaan: strip untuk semua status termasuk LOS (keputusan pemilik, 2026-12-04)
+
+Tulisan LOS tidak lagi ditampilkan di kolom atau kartu Rx. ONU
+tanpa bacaan Rx tampil strip yang sama seperti status down lain,
+termasuk status los. Status LOS tetap terbaca dari ikon status,
+tooltip, dan filter status=los. Menggantikan kapsul LOS
+2026-12-02.

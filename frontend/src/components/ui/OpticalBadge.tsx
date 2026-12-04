@@ -46,9 +46,9 @@ export function OpticalBadge({
   kind?: "rx" | "tx" | "neutral";
   /** Tooltip varian netral/tx; bawaan menyebut nilai dBm-nya. */
   title?: string;
-  /** Status ONU (statusKey). Tanpa bacaan Rx pada ONU yang mati (status
-   *  selain `los`) tampil "-" polos, bukan kapsul LOS: LOS hanya untuk
-   *  serat putus (keputusan pemilik 2026-12-02). */
+  /** Status ONU (statusKey). Tanpa bacaan Rx tampil strip polos untuk
+   *  semua status termasuk LOS (keputusan pemilik 2026-12-04); status
+   *  hanya membedakan tooltip. */
   status?: string;
   /** Tampilkan label bucket ("Good", "Fair", ...) di samping angka. */
   withLabel?: boolean;
@@ -78,22 +78,15 @@ export function OpticalBadge({
   }
 
   // Nilai di luar rentang sah (validRxDbm bersama: -40 s/d di bawah 0)
-  // adalah artefak tanpa bacaan, bukan angka yang boleh dicetak:
-  // pill LOS hanya untuk status los, keadaan lain tampil strip.
+  // adalah artefak tanpa bacaan, bukan angka yang boleh dicetak.
+  // Semua status tanpa bacaan tampil strip yang sama, termasuk LOS
+  // (keputusan pemilik 2026-12-04: tulisan LOS tidak ditampilkan di
+  // kolom Rx; status LOS tetap terbaca dari ikon status dan tooltip).
   if (!validRxDbm(dbm)) {
-    if (status !== "los") {
-      // Sama persis dengan tampilan Rx OLT tanpa bacaan: "—" polos mewarisi
-      // ukuran dan warna teks selnya, bukan hyphen kecil abu-abu.
-      return (
-        <span className={`font-mono-num ${className}`} title="Rx: tanpa bacaan">
-          —
-        </span>
-      );
-    }
     return (
-      <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono-num text-xs font-medium ${pillFor("bg-signal-los")} text-down ${className}`} title="Rx: LOS">
-        <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-signal-los" />
-        <span>LOS</span>
+      <span className={`font-mono-num ${className}`}
+            title={status === "los" ? "Rx: LOS" : "Rx: tanpa bacaan"}>
+        —
       </span>
     );
   }

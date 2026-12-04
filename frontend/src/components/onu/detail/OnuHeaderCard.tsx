@@ -42,9 +42,9 @@ export function RxBox({ title, value, status, lastSample, neutral }: {
   const b = neutral ? null : rxBucket(value);
   const meta = b ? RX_BUCKETS[b] : null;
   // Tanpa bacaan sah (validRxDbm bersama, termasuk artefak di luar
-  // rentang): LOS hanya untuk serat putus (status los); ONU mati lain
-  // tampil "—" (keputusan pemilik 2026-12-02), bukan angka karangan.
-  const noReading = validRxDbm(value) ? null : (status === "los" ? "LOS" : "—");
+  // rentang): strip untuk semua status termasuk LOS (keputusan
+  // pemilik 2026-12-04), bukan angka karangan dan bukan tulisan LOS.
+  const noReading = validRxDbm(value) ? null : "—";
   // Warna teks bucket dari RX_BUCKETS bersama: Kritis merah, Lemah
   // oranye, Cukup amber, Baik hijau; tanpa bacaan redup.
   const tone = meta ? meta.text : "text-muted";
@@ -60,7 +60,7 @@ export function RxBox({ title, value, status, lastSample, neutral }: {
         <span className="text-xs font-medium leading-tight text-muted" title={title}>{title}</span>
         {(!neutral || !validRxDbm(value)) && (
           <span className={`shrink-0 rounded-sm border border-subtle bg-surface px-1.5 py-0.5 text-[10px] font-semibold ${tone}`}>
-            {meta ? meta.label : noReading === "LOS" ? "LOS" : "Tanpa bacaan"}
+            {meta ? meta.label : "Tanpa bacaan"}
           </span>
         )}
       </div>

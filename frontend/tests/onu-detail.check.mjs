@@ -475,13 +475,14 @@ check("kartu Traffic history menggambar sampel tersimpan, bukan angka karangan",
   assert.ok(!/in_bps\s*\?\?\s*0\s*\)\s*\/\s*1e6/.test(chart), "laju null diganti nol");
 });
 
-check("Rx tanpa bacaan: LOS hanya serat putus, ONU mati lain tampil —, bukan angka karangan", () => {
+check("Rx tanpa bacaan: strip untuk semua status termasuk LOS, bukan angka karangan", () => {
   // Irisan dibatasi ke fungsi RxBox saja: berkas gabungan kini memuat
   // grafik LIVE di antara RxBox dan RxChart, dan fallback angka di sana
   // bukan fallback Rx.
   const start = page.indexOf("function RxBox");
   const fn = page.slice(start, page.indexOf("\nfunction ", start));
-  assert.ok(fn.includes('status === "los" ? "LOS" : "—"'), "null hanya LOS untuk status los");
+  assert.ok(fn.includes('validRxDbm(value) ? null : "—"'), "tanpa bacaan selalu strip, termasuk LOS");
+  assert.ok(!fn.includes('"LOS"'), "tulisan LOS tidak ditampilkan di kartu Rx");
   assert.ok(fn.includes("validRxDbm"), "RxBox harus memakai validRxDbm bersama (G10)");
   // Tidak ada nilai cadangan yang mengganti bacaan kosong dengan angka.
   assert.ok(!/\?\?\s*-?\d/.test(fn), "nilai Rx punya fallback angka");
