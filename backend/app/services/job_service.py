@@ -209,7 +209,9 @@ async def enqueue(
         # menyerialkannya dengan nonaktifkan/hapus OLT yang memegang
         # kunci yang sama, jadi tidak ada 202 palsu untuk job yang
         # OLT-nya baru saja dimatikan.
-        olt = await olt_repo.lock_olt(db, olt_id)
+        # Batas tunggu kunci: enqueue operator tidak boleh menggantung
+        # selama transaksi sinkron berkala memegang baris OLT.
+        olt = await olt_repo.lock_olt(db, olt_id, timeout_ms=1000)
         if olt is None or getattr(olt, "deleted_at", None) is not None \
                 or not getattr(olt, "is_active", True):
             raise ConflictError(f"OLT {olt_id} nonaktif; aktifkan dulu sebelum antre job")

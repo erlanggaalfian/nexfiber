@@ -286,6 +286,9 @@ export function OnuDetail() {
   const [tr069Open, setTr069Open] = useState(false);
   // Baris Profil TR-069 membuka popup pemilih profil (perintah pemilik 2026-12-04).
   const [tr069ProfileOpen, setTr069ProfileOpen] = useState(false);
+  // Job profil TR-069 dari popup berjalan di latar belakang; panel
+  // menontonnya (perintah pemilik 2026-12-04).
+  const [tr069JobId, setTr069JobId] = useState<number | null>(null);
   const [vlanPrimerOpen, setVlanPrimerOpen] = useState(false);
   const [note, setNote] = useState("");
   /** Panel output diagnostik: satu panel, isi = hasil job view yang terakhir diminta. */
@@ -591,7 +594,7 @@ export function OnuDetail() {
         diagStatus={diagStatus} diagSecs={diagSecs} diagMsg={diagMsg} diagQueueMsg={diagQueueMsg}
         diagRunning={diagRunning} diagText={diagText()} diagOutput={diagOutput} diagCommand={diagCommand}
         isManager={isManager} onRunDiag={runDiag}
-        tr069Open={tr069Open} onToggleTr069={() => setTr069Open(!tr069Open)}
+        tr069Open={tr069Open} onToggleTr069={() => setTr069Open(!tr069Open)} tr069JobId={tr069JobId}
         trafficPoints={traffic.points} trafficError={traffic.error}
         latest={latest} liveMax={liveMax}
       />
@@ -639,7 +642,8 @@ export function OnuDetail() {
         <Tr069ProfileModal
           d={onu.data}
           onClose={() => setTr069ProfileOpen(false)}
-          onDone={() => {
+          onDone={(jobId) => {
+            setTr069JobId(jobId);
             setTr069Open(true);
             requestAnimationFrame(() => document.getElementById("tr069")?.scrollIntoView({ behavior: "smooth" }));
           }}

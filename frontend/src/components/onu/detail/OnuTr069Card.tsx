@@ -11,6 +11,7 @@ import { Help, ModalShell, PasswordInput, Radios, Row as ModalRow, Select } from
 import { fmtAgo } from "../../data";
 import { Button } from "../../ui/button";
 import { TonePill } from "../../ui/StatusBadge";
+import { useToast } from "../../ui/Toast";
 import {
   api, type OnuDetail, type OnuTr069, type Tr069Profile,
 } from "../../../lib/api";
@@ -32,9 +33,17 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-export function OnuTr069Card({ d, embedded }: { d: OnuDetail; embedded?: boolean }) {
+export function OnuTr069Card({ d, embedded, watchJobId }: {
+  d: OnuDetail; embedded?: boolean;
+  /** Job dari popup profil: panel menontonnya di latar belakang
+   *  (popup langsung tertutup sesudah job dibuat). */
+  watchJobId?: number | null;
+}) {
   const qc = useQueryClient();
   const [jobId, setJobId] = useState<number | null>(null);
+  useEffect(() => {
+    if (watchJobId != null) setJobId(watchJobId);
+  }, [watchJobId]);
   const [profileId, setProfileId] = useState<string>("");
   const [confirm, setConfirm] = useState<"factory-reset" | "delete-device" | "remove" | null>(null);
   const [pppEdit, setPppEdit] = useState<PppEdit | null>(null);
@@ -401,12 +410,11 @@ function WlanDrawer({ edit, onClose, onSubmit }: {
  *  Username profil terpilih, lalu Simpan mendorong konfigurasi ke ONU
  *  lewat CLI OLT sebagai job. */
 export function Tr069ProfileModal({ d, onClose, onDone }: {
-  d: OnuDetail; onClose: () => void; onDone: () => void;
+  d: OnuDetail; onClose: () => void; onDone: (jobId: number) => void;
 }) {
-  const qc = useQueryClient();
+  const toast = useToast();
   const [selected, setSelected] = useState<string | null>(null);
   const [vlanMode, setVlanMode] = useState<"management" | "internet" | null>(null);
-  const [jobId, setJobId] = useState<number | null>(null);
   const tr069 = useQuery({
     queryKey: ["onu-tr069", d.id],
     queryFn: () => api<OnuTr069>(`/api/onus/${d.id}/tr069`),
@@ -420,17 +428,15 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
       api<{ job_id: number }>(`/api/onus/${d.id}/tr069/actions/push-profile`, {
         method: "POST", json: body,
       }),
-    onSuccess: (r) => setJobId(r.job_id),
+    // Job berjalan di latar belakang (keputusan pemilik 2026-12-04):
+    // popup langsung tertutup sesudah job dibuat, panel TR-069
+    // menonton hasilnya, dan toast memberi tahu bila pengguna pergi.
+    onSuccess: (r) => {
+      toast.info(`Job profil TR-069 #${r.job_id} berjalan di latar belakang`);
+      onDone(r.job_id);
+      onClose();
+    },
   });
-  const job = useJob(jobId);
-  const jobDone = job.data && ["success", "failed", "cancelled"].includes(job.data.status);
-  useEffect(() => {
-    if (jobDone) {
-      qc.invalidateQueries({ queryKey: ["onu-tr069", d.id] });
-      qc.invalidateQueries({ queryKey: ["onus", d.serial_number] });
-      qc.invalidateQueries({ queryKey: ["onu", d.id] });
-    }
-  }, [jobDone, qc, d.id, d.serial_number]);
 
   const t = tr069.data;
   const managed = t?.config_method === "tr069";
@@ -442,14 +448,6 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
   const dirty = value !== currentValue
     || (value !== "disable" && mode !== (t?.profile?.vlan_mode === "internet" ? "internet" : "management"));
 
-  if (jobId !== null) {
-    return (
-      <ModalShell title={`Job profil TR-069 #${jobId}`} icon={<Broadcast size={16} aria-hidden />}
-                  onClose={() => { onDone(); onClose(); }} closeLabel="Tutup">
-        <JobTrace jobId={jobId} />
-      </ModalShell>
-    );
-  }
   return (
     <ModalShell
       title="Profil TR-069" icon={<Broadcast size={16} aria-hidden />}

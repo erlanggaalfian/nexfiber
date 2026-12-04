@@ -230,8 +230,14 @@ check("tombol TR-069 aktif khusus manajer membuka panel TR-069 di kartu Status",
   assert.ok(btn.includes("onClick={onToggleTr069}"), "tombol TR-069 tidak membuka panel");
   assert.ok(btn.includes("aria-pressed={tr069Open}"), "keadaan buka panel tidak terbaca");
   // Panel hanya tampil sesudah diklik, tertanam di kartu Status.
-  assert.ok(page.includes("{tr069Open && isManager && <OnuTr069Card d={d} embedded />}"),
+  assert.ok(page.includes("{tr069Open && isManager && <OnuTr069Card d={d} embedded watchJobId={tr069JobId} />}"),
     "panel TR-069 tidak tertanam bersyarat di kartu Status");
+  // Popup profil: job berjalan di latar belakang, popup langsung
+  // tertutup sesudah job dibuat (keputusan pemilik 2026-12-04).
+  assert.ok(page.includes("berjalan di latar belakang"),
+    "popup profil TR-069 tidak memberi tahu job latar belakang");
+  assert.ok(!page.includes("Job profil TR-069 #"),
+    "popup profil TR-069 masih menahan pengguna di JobTrace modal");
   // Firmware tetap mati: backend belum mendukungnya.
   const f = page.search(/Firmware\s*<\/Button>/);
   assert.notEqual(f, -1, "tombol Firmware hilang");

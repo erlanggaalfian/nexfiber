@@ -286,7 +286,7 @@ function LiveRow(
 export function OnuDiagnosticsPanel(
   { d, live, onToggleLive, livePaused, onTogglePause, diagView, diagRunView, diagJobId, diagStatus, diagSecs,
     diagMsg, diagQueueMsg, diagRunning, diagText, diagOutput, diagCommand, isManager, onRunDiag,
-    tr069Open, onToggleTr069,
+    tr069Open, onToggleTr069, tr069JobId,
     trafficPoints, trafficError, latest, liveMax }:
   {
     d: DetailWithVlans;
@@ -296,7 +296,7 @@ export function OnuDiagnosticsPanel(
     diagStatus: string | null; diagSecs: number; diagMsg: string; diagQueueMsg: string;
     diagRunning: boolean; diagText: string; diagOutput: string; diagCommand: string;
     isManager: boolean; onRunDiag: (view: DiagView) => void;
-    tr069Open: boolean; onToggleTr069: () => void;
+    tr069Open: boolean; onToggleTr069: () => void; tr069JobId?: number | null;
     trafficPoints: TrafficPoint[]; trafficError: string | null;
     latest: TrafficPoint | null; liveMax: { out: number; in: number } | null;
   },
@@ -435,7 +435,7 @@ export function OnuDiagnosticsPanel(
         </p>
         {/* Panel TR-069 tinggal di bagian Status ini dan hanya tampil
             sesudah tombol TR-069 diklik (perintah pemilik 2026-12-04). */}
-        {tr069Open && isManager && <OnuTr069Card d={d} embedded />}
+        {tr069Open && isManager && <OnuTr069Card d={d} embedded watchJobId={tr069JobId} />}
         {oltDown && (
           <p className="mt-2 text-sm text-muted">
             OLT {d.olt_name} tidak terjangkau, job baca dan LIVE belum dapat dijalankan.{" "}

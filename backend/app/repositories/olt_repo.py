@@ -23,19 +23,61 @@ def _is_postgres(db: AsyncSession) -> bool:
     return getattr(dialect, "name", None) == "postgresql"
 
 
-async def lock_olt(db: AsyncSession, olt_id: int) -> Olt | None:
+async def _lock_olt_id(db: AsyncSession, olt_id: int,
+                       timeout_ms: int | None) -> int | None:
+    """SELECT id FOR UPDATE; dengan timeout_ms, percobaan dibatasi
+    lock_timeout dan diulang, lalu jatuh ke baca tanpa kunci."""
+    stmt = select(Olt.id).where(Olt.id == olt_id)
+    if timeout_ms is None:
+        return await db.scalar(stmt.with_for_update())
+    import asyncio
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+
+    await db.execute(text(f"SET LOCAL lock_timeout = '{int(timeout_ms)}ms'"))
+    try:
+        for attempt in range(4):
+            try:
+                async with db.begin_nested():
+                    return await db.scalar(stmt.with_for_update())
+            except DBAPIError as exc:
+                if getattr(exc.orig, "sqlstate", None) != "55P03":
+                    raise
+                if attempt < 3:
+                    await asyncio.sleep(0.25)
+        # Kunci tetap sibuk: baca tanpa kunci (recheck worker menjaga
+        # kejujuran eksekusi untuk OLT yang baru dinonaktifkan).
+        return await db.scalar(stmt)
+    finally:
+        # lock_timeout hanya untuk percobaan kunci ini; pernyataan
+        # berikutnya dalam transaksi pemanggil (mis. INSERT job yang
+        # menunggu indeks unik) tidak boleh ikut dibatasi.
+        await db.execute(text("SET LOCAL lock_timeout = '0'"))
+
+
+async def lock_olt(db: AsyncSession, olt_id: int,
+                   timeout_ms: int | None = None) -> Olt | None:
     """Kunci baris OLT FOR UPDATE sampai transaksi pemanggil commit.
 
     Serialisasi enqueue vs nonaktifkan/hapus OLT (K2): tanpa kunci ini
     enqueue bisa membaca is_active=True, nonaktifkan commit lebih dulu
     (cancel_pending tidak melihat job belum commit), lalu job pending
     ter-commit untuk OLT nonaktif. Sesi non-Postgres (fake tes unit)
-    melewati FOR UPDATE karena tidak ada transaksi bersamaan."""
+    melewati FOR UPDATE karena tidak ada transaksi bersamaan.
+
+    `timeout_ms` (jalur enqueue operator): kunci dicoba dengan batas
+    waktu per percobaan dan diulang singkat, supaya enqueue tidak
+    menggantung selama transaksi sinkron berkala memegang baris OLT
+    (terukur 7,6 detik pada push TR-069 2026-12-04). Bila kunci tetap
+    sibuk sesudah percobaan habis, baris dibaca tanpa kunci: job
+    untuk OLT yang baru dinonaktifkan tetap dibatalkan jujur oleh
+    recheck worker sebelum handler jalan, jadi tidak ada eksekusi
+    palsu, hanya antrean yang dibatalkan."""
     scalar = getattr(db, "scalar", None)
     get = getattr(db, "get", None)
     if _is_postgres(db) and scalar is not None:
-        locked_id = await scalar(
-            select(Olt.id).where(Olt.id == olt_id).with_for_update())
+        locked_id = await _lock_olt_id(db, olt_id, timeout_ms)
         if locked_id is None:
             return None
         if get is not None:

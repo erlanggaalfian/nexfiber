@@ -355,3 +355,74 @@ async def test_resolve_mgmt_vlan_jatuh_ke_vlan_manajemen_onu():
     # service_vlan_ids kosong: None tanpa query.
     onu.service_vlan_ids = None
     assert await _resolve_mgmt_vlan(FakeDb([(100,)]), onu, profile) is None
+
+
+@pytest.mark.asyncio
+async def test_lock_olt_timeout_jatuh_ke_baca_tanpa_kunci():
+    """Kunci baris OLT sibuk (55P03): percobaan dibatasi lalu baca
+    tanpa kunci, enqueue tidak menggantung."""
+    from contextlib import asynccontextmanager
+
+    from sqlalchemy.exc import DBAPIError
+
+    from app.repositories.olt_repo import _lock_olt_id
+
+    class Orig(Exception):
+        sqlstate = "55P03"
+
+    class FakeDb:
+        def __init__(self):
+            self.calls = 0
+            self.timeouts = []
+
+        async def execute(self, stmt):
+            self.timeouts.append(str(stmt))
+
+        @asynccontextmanager
+        async def begin_nested(self):
+            yield
+
+        async def scalar(self, stmt):
+            self.calls += 1
+            if self.calls <= 4:
+                raise DBAPIError("lock", {}, Orig())
+            return 158
+
+    db = FakeDb()
+    assert await _lock_olt_id(db, 158, 1000) == 158
+    assert db.calls == 5  # 4 percobaan kunci + 1 baca tanpa kunci
+    assert any("1000ms" in t for t in db.timeouts)
+    assert any("'0'" in t for t in db.timeouts)  # timeout direset
+
+
+@pytest.mark.asyncio
+async def test_lock_olt_timeout_berhasil_pada_percobaan_kedua():
+    from contextlib import asynccontextmanager
+
+    from sqlalchemy.exc import DBAPIError
+
+    from app.repositories.olt_repo import _lock_olt_id
+
+    class Orig(Exception):
+        sqlstate = "55P03"
+
+    class FakeDb:
+        def __init__(self):
+            self.calls = 0
+
+        async def execute(self, stmt):
+            pass
+
+        @asynccontextmanager
+        async def begin_nested(self):
+            yield
+
+        async def scalar(self, stmt):
+            self.calls += 1
+            if self.calls == 1:
+                raise DBAPIError("lock", {}, Orig())
+            return 158
+
+    db = FakeDb()
+    assert await _lock_olt_id(db, 158, 1000) == 158
+    assert db.calls == 2
