@@ -372,14 +372,18 @@ async def test_fleet_by_bucket_sql_matches_span_semantics():
         rows = [(base + timedelta(hours=h), 1.0, 2.0, 1, 1) for h in range(4)]
         async with SessionLocal() as db:
             onu_ids = select(Onu.id).where(Onu.olt_id == olt.id)
-            fleet = await svc._fleet_by_bucket(db, onu_ids, rows)
+            fleet, total = await svc._fleet_by_bucket(db, onu_ids, rows)
         assert fleet == {
             base: 2,
             base + timedelta(hours=1): 3,
             base + timedelta(hours=2): 3,
             base + timedelta(hours=3): 2,
         }
-        assert await svc._fleet_by_bucket(db, onu_ids, []) == {}
+        # Putaran 37: total aktif dari pemindaian yang sama (satu
+        # span terhapus dari empat).
+        assert total == 3
+        async with SessionLocal() as db:
+            assert await svc._fleet_by_bucket(db, onu_ids, []) == ({}, 3)
     finally:
         async with SessionLocal() as db:
             await db.execute(delete(Onu).where(Onu.olt_id == olt.id))

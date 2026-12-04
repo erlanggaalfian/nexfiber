@@ -44,8 +44,10 @@ async def _seed(tag: str):
                      password_hash="x", role="admin", is_active=True)
         db.add(admin)
         await db.flush()
-        olt = Olt(name=f"OLT-{tag}", host="192.0.2.1", owner_id=admin.id,
-                  is_active=True)
+        olt = Olt(name=f"OLT-{tag}", host="192.0.2.1", vendor="zte",
+                  model="C320", cli_username="x", cli_password_enc=b"x",
+                  snmp_community_enc=b"x", owner_id=admin.id,
+                  pon_port_count=16, is_active=True)
         db.add(olt)
         await db.flush()
         pon = PonPort(olt_id=olt.id, slot=1, port=1)

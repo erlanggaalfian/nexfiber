@@ -296,12 +296,14 @@ async def test_fleet_by_bucket_explicit_width_with_clamped_first_bucket():
         rows = [(ts, 1.0, 2.0, 1, 1) for ts in starts]
         async with SessionLocal() as db:
             onu_ids = select(Onu.id).where(Onu.olt_id == olt.id)
-            fleet = await svc._fleet_by_bucket(db, onu_ids, rows, timedelta(hours=1))
+            fleet, total = await svc._fleet_by_bucket(
+                db, onu_ids, rows, timedelta(hours=1))
         assert fleet == {
             starts[0]: 1,   # ONU kedua belum lahir sebelum akhir bucket pertama
             starts[1]: 2,   # lahir 1j50m: ekor bucket kedua tetap terhitung
             starts[2]: 2,
         }
+        assert total == 2  # putaran 37: total dari pemindaian yang sama
     finally:
         async with SessionLocal() as db:
             await db.execute(delete(Onu).where(Onu.olt_id == olt.id))

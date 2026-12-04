@@ -15,7 +15,20 @@ import time
 import uuid
 from datetime import UTC, date, datetime, timedelta, timezone
 
-from sqlalchemy import Float, and_, case, cast, delete, func, literal, or_, select, text
+from sqlalchemy import (
+    Float,
+    and_,
+    case,
+    cast,
+    delete,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    text,
+    true,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -145,8 +158,8 @@ async def _stats_count(db: AsyncSession, kind: str, model, scope_ids) -> int:
     return rows
 
 
-async def _stats_edge(db: AsyncSession, model, scope_ids, *, newest: bool):
-    """Sampel tertua/terbaru lewat ujung indeks, bukan pindai agregat.
+async def _stats_edges(db: AsyncSession, model, scope_ids) -> tuple:
+    """Pasangan (tertua, terbaru) lewat ujung indeks, bukan pindai agregat.
 
     min()+max() dalam satu agregat memaksa pemindaian seluruh tabel
     bersama count. Tanpa cakupan, ORDER BY ... LIMIT 1 dijawab ujung
@@ -154,18 +167,27 @@ async def _stats_edge(db: AsyncSession, model, scope_ids, *, newest: bool):
     berbahaya: pemindaian mundur indeks yang sama menyapu ratusan
     ribu baris mencari kecocokan cakupan sempit (terukur 508 ms
     produksi untuk cakupan tanpa sampel), jadi ujung per ONU dibaca
-    lewat indeks (onu_id, sampled_at) lalu diambil min/max-nya
-    (terukur 4-84 ms untuk seluruh armada). Semantik sama persis
-    dengan min/max lama, termasuk None saat cakupan kosong dan
-    histori ONU terhapus yang tetap ikut terhitung."""
+    lewat indeks (onu_id, sampled_at). Satu sweep lateral per jenis
+    mengambil min dan max per ONU sekaligus (putaran 37 mengganti dua
+    sweep korelasi terpisah per jenis), lalu min/max luar merangkumnya.
+    Semantik sama persis dengan min/max lama, termasuk None saat
+    cakupan kosong dan histori ONU terhapus yang tetap ikut terhitung.
+    Ujung tidak di-cache: kontrak kesegarannya (ujung terbaru bergerak
+    saat hitungan tertahan cache) dikunci tes stats yang ada."""
     if scope_ids is None:
-        order = model.sampled_at.desc() if newest else model.sampled_at.asc()
-        return await db.scalar(select(model.sampled_at).order_by(order).limit(1))
-    agg = func.max if newest else func.min
-    per_onu = (select(agg(model.sampled_at))
-               .where(model.onu_id == Onu.id).correlate(Onu).scalar_subquery())
-    return await db.scalar(
-        select(agg(per_onu)).select_from(Onu).where(Onu.olt_id.in_(scope_ids)))
+        oldest = await db.scalar(
+            select(model.sampled_at).order_by(model.sampled_at.asc()).limit(1))
+        newest = await db.scalar(
+            select(model.sampled_at).order_by(model.sampled_at.desc()).limit(1))
+        return oldest, newest
+    edge = (select(func.min(model.sampled_at).label("lo"),
+                   func.max(model.sampled_at).label("hi"))
+            .where(model.onu_id == Onu.id).correlate(Onu).lateral("edge"))
+    row = (await db.execute(
+        select(func.min(edge.c.lo), func.max(edge.c.hi))
+        .select_from(Onu).join(edge, true())
+        .where(Onu.olt_id.in_(scope_ids)))).one()
+    return row[0], row[1]
 
 
 async def stats(db: AsyncSession, user: User) -> list[GraphStat]:
@@ -185,8 +207,7 @@ async def stats(db: AsyncSession, user: User) -> list[GraphStat]:
             rows, oldest, newest = 0, None, None
         else:
             rows = await _stats_count(db, kind, model, scope_ids)
-            oldest = await _stats_edge(db, model, scope_ids, newest=False)
-            newest = await _stats_edge(db, model, scope_ids, newest=True)
+            oldest, newest = await _stats_edges(db, model, scope_ids)
         # Ukuran tabel global hanya untuk Superadmin: untuk scope terbatas
         # angka itu membocorkan volume tenant lain dan berpasangan
         # menyesatkan dengan hitungan baris ter-scope di sampingnya.
@@ -641,6 +662,11 @@ async def purge_expired(db: AsyncSession, now: datetime | None = None) -> dict[s
             log.exception("purge %s gagal di batch hapus; penanda %s ditinggalkan",
                           kind, marker_key)
             continue
+        # Batch jenis ini sudah ter-commit: hitungan stats tersimpan
+        # tidak lagi menggambarkan tabel (sama seperti delete_range).
+        # Invalidasi di titik ini, bukan sesudah recompute rollup,
+        # supaya kegagalan recompute tidak menyisakan hitungan basi.
+        _invalidate_stats_counts()
         await _mark_dirty_ready(db, marker_key)
         try:
             # Rollup mengikuti retensi yang sama: jam yang sepenuhnya sebelum
@@ -903,43 +929,37 @@ async def _rollup_ready(db: AsyncSession, kind: str, start: datetime, end: datet
     # rata-rata sampai refresh berikutnya. Ada ONU ber-sampel mentah
     # tanpa cakupan rollup pada rentang = tidak siap.
     #
-    # Ceknya dibalik dari bentuk EXCEPT lama (distinct onu_id atas
-    # seluruh sampel mentah rentang EXCEPT distinct rollup): bentuk
-    # lama memindai 2,1 jt baris mentah 30 hari pada TIAP panggilan
-    # seri (terukur 492-654 ms, lebih mahal dari agregasi rollup-nya
-    # sendiri 347 ms). Kandidat yang mungkin hilang hanyalah ONU
-    # cakupan TANPA baris rollup pada rentang (biasanya nol: seluruh
-    # armada tercakup), jadi himpunan tercakup dibaca dari indeks
-    # rollup (kind, hour_start, onu_id) lalu hanya kandidat yang
-    # diprobe ke sampel mentah lewat indeks (onu_id, sampled_at).
-    # Semantik sama: ONU ber-sampel mentah pada rentang tanpa baris
-    # rollup pada rentang = tidak siap; setiap onu_id histori ada di
-    # tabel onus (FK, soft-delete saja) sehingga kandidat dari onus
-    # setara kandidat dari histori.
+    # Satu EXISTS anti-join di SQL (putaran 37): ada ONU cakupan yang
+    # punya sampel mentah pada rentang tetapi tidak punya baris
+    # rollup pada rentang. Bentuk sebelumnya membaca himpunan
+    # tercakup distinct dari indeks (kind, hour_start, onu_id) —
+    # entri indeks sebesar jam x armada — lalu mematerialisasi id
+    # cakupan ke Python dan menghitung selisih himpunan di sana.
+    # Anti-join ini memprobe indeks unik (onu_id, kind, hour_start)
+    # dan (onu_id, sampled_at) per ONU cakupan dan berhenti pada
+    # baris pertama yang cocok: O(armada) probe, hasil satu boolean,
+    # tanpa transfer daftar id. Semantik sama persis: ONU
+    # ber-sampel mentah pada rentang tanpa baris rollup pada rentang
+    # = tidak siap; setiap onu_id histori ada di tabel onus (FK,
+    # soft-delete saja) sehingga kandidat dari onus setara kandidat
+    # dari histori.
+    if isinstance(onu_ids, (list, tuple, set)) and not onu_ids:
+        return True  # cakupan kosong: tidak ada ONU yang bisa hilang
     model = MODELS[kind]
-    rollup_onus = select(OnuGraphRollup.onu_id).distinct().where(
+    has_raw = exists(select(1).select_from(model).where(
+        model.onu_id == Onu.id,
+        model.sampled_at >= start, model.sampled_at < end))
+    has_rollup = exists(select(1).select_from(OnuGraphRollup).where(
+        OnuGraphRollup.onu_id == Onu.id,
         OnuGraphRollup.kind == kind,
         OnuGraphRollup.hour_start >= _ceil_hour(start),
-        OnuGraphRollup.hour_start < end)
+        OnuGraphRollup.hour_start < end))
+    uncovered = select(1).select_from(Onu).where(has_raw, ~has_rollup)
     if onu_ids is not None:
-        rollup_onus = rollup_onus.where(OnuGraphRollup.onu_id.in_(onu_ids))
-    covered = {int(i) for i in (await db.execute(rollup_onus)).scalars()}
-    if onu_ids is None:
-        scope_ids = select(Onu.id)
-    elif isinstance(onu_ids, (list, tuple, set)):
-        scope_ids = select(Onu.id).where(Onu.id.in_(list(onu_ids)))
-    else:
-        scope_ids = onu_ids
-    candidates = [int(i) for i in (await db.execute(scope_ids)).scalars()
-                  if int(i) not in covered]
-    if not candidates:
-        return True
-    missing = await db.scalar(
-        select(func.count()).select_from(
-            select(model.onu_id).distinct().where(
-                model.onu_id.in_(candidates),
-                model.sampled_at >= start, model.sampled_at < end).subquery()))
-    return not missing
+        uncovered = uncovered.where(
+            Onu.id.in_(list(onu_ids) if isinstance(onu_ids, (list, tuple, set))
+                       else onu_ids))
+    return not await db.scalar(select(exists(uncovered)))
 
 
 def _covered_buckets(rows: list, fleet_total: int | None = None,
@@ -950,7 +970,7 @@ def _covered_buckets(rows: list, fleet_total: int | None = None,
     baru berisi bacaan sesaat satu ONU (mis. Get Status menulis sampel sinyal
     satu ONU sebelum sinkron massal berikutnya mendarat) tampil sebagai
     lonjakan rata-rata OLT. Lantai cakupannya separuh ARMADA aktif dalam
-    cakupan seri (fleet_total dari _fleet_total), bukan separuh cakupan
+    cakupan seri (total dari _fleet_by_bucket), bukan separuh cakupan
     terbesar seri: lantai berbasis puncak menyembunyikan gangguan massal,
     karena saat separuh armada down tanpa baris histori, puncak seri ikut
     turun dan bucket sisa segelintir ONU lolos seolah cakupan penuh.
@@ -977,11 +997,78 @@ def _covered_buckets(rows: list, fleet_total: int | None = None,
     return [r for r in rows if r[3] >= floor_of(r) and r[3] > 0]
 
 
+# Larik peristiwa armada (created_at/deleted_at terurut + total
+# aktif) di-cache per cakupan termaterialisasi selama 30 detik, pola
+# yang sama dengan cache probe rollup: halaman Graph Data menembak
+# seri trafik dan sinyal sekaligus, dan tanpa cache tiap panggilan
+# mengulang pemindaian cakupan + sortir yang sama persis. Penyebut
+# basi maksimal 30 detik aman: _points menjaga total tidak pernah di
+# bawah terukur (max(fleet_at, measured)), dan armada hanya berubah
+# saat ONU dibuat/dihapus. Kunci = tuple id cakupan termaterialisasi
+# (None = seluruh armada) sehingga perubahan cakupan tidak pernah
+# menyajikan larik cakupan lain. Penanda kotor rollup sengaja tidak
+# ikut pola ini: ia dibaca segar tiap panggilan _rollup_ready.
+# Hanya sesi Postgres nyata yang memakai cache; sesi fake tes selalu
+# memindai langsung (pola cache hitungan stats).
+_FLEET_CACHE_TTL_S = 30.0
+_fleet_cache: dict[tuple | None, tuple[float, tuple]] = {}
+
+
+async def _fleet_scope_key(db: AsyncSession, onu_ids):
+    """Cakupan seri -> kunci cache termaterialisasi (None = semua ONU)."""
+    if onu_ids is None:
+        return None
+    if isinstance(onu_ids, (list, tuple, set)):
+        return tuple(sorted(int(i) for i in onu_ids))
+    return tuple(sorted(int(i) for i in (await db.execute(onu_ids)).scalars()))
+
+
+async def _fleet_arrays(db: AsyncSession, onu_ids) -> tuple:
+    """(created_none, created_sorted, deleted_sorted, total_aktif)
+    dari satu pemindaian (created_at, deleted_at) cakupan seri.
+
+    Total aktif diturunkan dari baris yang sama (deleted_at NULL),
+    menggantikan COUNT terpisah _fleet_total lama yang memindai
+    himpunan yang sama untuk kedua kalinya per panggilan seri."""
+    key = await _fleet_scope_key(db, onu_ids)
+    if key == ():
+        return 0, [], [], 0
+    if _is_postgres(db):
+        hit = _fleet_cache.get(key)
+        if hit is not None and time.monotonic() - hit[0] < _FLEET_CACHE_TTL_S:
+            return hit[1]
+    stmt = select(Onu.created_at, Onu.deleted_at)
+    if key is not None:
+        stmt = stmt.where(Onu.id.in_(list(key)))
+    created_none = 0
+    created_sorted: list = []
+    deleted_sorted: list = []
+    total = 0
+    for created_at, deleted_at in await db.execute(stmt):
+        if deleted_at is None:
+            total += 1
+        else:
+            deleted_sorted.append(deleted_at)
+        if created_at is None:
+            created_none += 1
+        else:
+            created_sorted.append(created_at)
+    created_sorted.sort()
+    deleted_sorted.sort()
+    arrays = (created_none, created_sorted, deleted_sorted, total)
+    if _is_postgres(db):
+        _fleet_cache[key] = (time.monotonic(), arrays)
+    return arrays
+
+
 async def _fleet_by_bucket(db: AsyncSession, onu_ids, rows: list,
-                           width: timedelta | None = None) -> dict:
-    """Armada aktif pada awal tiap bucket baris, dari created_at dan
-    deleted_at ONU dalam cakupan seri. Bucket historis dinilai
-    terhadap armada masanya, bukan armada hari ini.
+                           width: timedelta | None = None) -> tuple[dict, int]:
+    """(peta armada per bucket, total armada aktif) dari satu
+    pemindaian cakupan seri. Bucket historis dinilai terhadap
+    armada masanya, bukan armada hari ini; total aktif adalah
+    penyebut onu_total semua titik (ONU down yang tidak menulis
+    baris histori pada bucket itu tetap terhitung, jadi "rata-rata
+    dari X dari Y ONU" jujur saat gangguan massal).
 
     Peristiwa lahir/hapus armada dibaca satu query ramping lalu
     disapu per bucket dengan bisect (putaran 27 menggantikan satu
@@ -993,11 +1080,13 @@ async def _fleet_by_bucket(db: AsyncSession, onu_ids, rows: list,
     sebelum akhir bucket (dibuat di tengah bucket ikut) dan belum
     terhapus pada awal bucket.
     """
+    created_none, created_sorted, deleted_sorted, total = await _fleet_arrays(
+        db, onu_ids)
     if not rows:
-        return {}
+        return {}, total
     starts = sorted({r[0] for r in rows if r[0] is not None})
     if not starts:
-        return {}
+        return {}, total
     # Lebar bucket eksplisit dari pemanggil (RANGES): menebaknya dari
     # selisih antar awal bucket teracuni bucket pertama yang labelnya
     # dijepit ke start oleh _clamp_first_bucket, selisih pertamanya
@@ -1020,44 +1109,17 @@ async def _fleet_by_bucket(db: AsyncSession, onu_ids, rows: list,
     # mengompilasi ulang puluhan ekspresi agregat pada tiap
     # panggilan seri (terukur 83 ms untuk 61 bucket x 303 ONU,
     # didominasi kompilasi statement). Sapuan ini O(armada log
-    # armada + bucket) dengan satu query ramping (created_at,
-    # deleted_at). Semantik sama persis dengan FILTER lama: ONU
-    # ikut bucket bila created_at NULL atau < akhir bucket, dan
-    # deleted_at NULL atau > awal bucket.
-    stmt = select(Onu.created_at, Onu.deleted_at)
-    if onu_ids is not None:
-        stmt = stmt.where(Onu.id.in_(onu_ids))
-    created_none = 0
-    created_sorted: list = []
-    deleted_sorted: list = []
-    for created_at, deleted_at in await db.execute(stmt):
-        if created_at is None:
-            created_none += 1
-        else:
-            created_sorted.append(created_at)
-        if deleted_at is not None:
-            deleted_sorted.append(deleted_at)
-    created_sorted.sort()
-    deleted_sorted.sort()
+    # armada + bucket) di atas larik _fleet_arrays. Semantik sama
+    # persis dengan FILTER lama: ONU ikut bucket bila created_at
+    # NULL atau < akhir bucket, dan deleted_at NULL atau > awal
+    # bucket.
     from bisect import bisect_left, bisect_right
 
     return {
         ts: created_none + bisect_left(created_sorted, end)
         - bisect_right(deleted_sorted, ts)
         for ts, end in zip(starts, ends, strict=True)
-    }
-
-
-async def _fleet_total(db: AsyncSession, onu_ids) -> int:
-    """Jumlah ONU aktif (belum soft-delete) dalam cakupan seri, dihitung
-    sekali per panggilan seri. Inilah penyebut onu_total semua titik:
-    ONU down yang tidak menulis baris histori pada bucket itu tetap
-    terhitung di penyebut, jadi "rata-rata dari X dari Y ONU" jujur
-    saat gangguan massal. onu_ids None = seluruh armada aktif."""
-    stmt = select(func.count()).select_from(Onu).where(Onu.deleted_at.is_(None))
-    if onu_ids is not None:
-        stmt = stmt.where(Onu.id.in_(onu_ids))
-    return int(await db.scalar(stmt) or 0)
+    }, total
 
 
 def _clamp_first_bucket(rows: list, start: datetime) -> list:
@@ -1126,7 +1188,7 @@ async def _series_rows_raw(db: AsyncSession, kind: str, start: datetime, end: da
     # bacaan nyata lolos saringan cakupan dan tampil sebagai lonjakan.
     # Total per bucket (kolom terakhir) dipertahankan untuk kesetaraan
     # mentah/rollup; penyebut yang tampil ke UI adalah armada aktif
-    # (_fleet_total lewat _points), bukan hitungan per bucket ini.
+    # (_fleet_by_bucket lewat _points), bukan hitungan per bucket ini.
     # Rata-rata luar: avg(sum/n) per ONU; cast Float supaya pembagian
     # trafik (bigint) tidak terpotong integer per ONU. Baris n=0
     # menghasilkan NULL dan dilewati avg.
@@ -1169,7 +1231,7 @@ async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end:
     # Total dari baris rollup apa pun di bucket: rollup menyimpan baris
     # n=0 per jam untuk jam yang semua nilainya NULL, jadi keberadaan
     # baris tingkat dalam sama artinya dengan jalur mentah. Penyebut UI
-    # tetap armada aktif (_fleet_total lewat _points).
+    # tetap armada aktif (_fleet_by_bucket lewat _points).
     measured = func.count(case((or_(inner.c.n_a > 0, inner.c.n_b > 0), 1)))
     stmt = (select(inner.c.bucket,
                    func.avg(cast(inner.c.sum_a, Float)
@@ -1241,8 +1303,8 @@ async def series(db: AsyncSession, user: User, kind: str, range_key: str,
     start = end - timedelta(hours=hours)
     onu_ids = await _onu_ids(db, user, olt_id, onu_serial)
     rows = await _series_rows(db, kind, start, end, onu_ids, bucket_min)
-    fleet = await _fleet_total(db, onu_ids)
-    by_bucket = await _fleet_by_bucket(db, onu_ids, rows, timedelta(minutes=bucket_min))
+    by_bucket, fleet = await _fleet_by_bucket(
+        db, onu_ids, rows, timedelta(minutes=bucket_min))
     return GraphSeries(kind=kind, range=range_key,
                        points=_points(kind, rows, fleet, by_bucket))
 
@@ -1268,7 +1330,7 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
     # mentah dua tingkat), dibatasi ONU-ONU pada port PON ini.
     onu_ids = select(Onu.id).where(Onu.pon_port_id == pon.id)
     rows = await _series_rows(db, "traffic", start, end, onu_ids, bucket_min)
-    fleet = await _fleet_total(db, onu_ids)
-    by_bucket = await _fleet_by_bucket(db, onu_ids, rows, timedelta(minutes=bucket_min))
+    by_bucket, fleet = await _fleet_by_bucket(
+        db, onu_ids, rows, timedelta(minutes=bucket_min))
     return GraphSeries(kind="traffic", range=range_key,
                        points=_points("traffic", rows, fleet, by_bucket))

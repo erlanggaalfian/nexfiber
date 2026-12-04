@@ -179,13 +179,16 @@ async def test_fleet_by_bucket_sapuan_batas_persis():
         (base + timedelta(minutes=30), base + timedelta(hours=1, minutes=30)),
     ]
     rows = [(base + timedelta(hours=h), 1.0, 2.0, 1, 1) for h in range(3)]
-    fleet = await graph_data_service._fleet_by_bucket(
+    fleet, total = await graph_data_service._fleet_by_bucket(
         _FleetDb(spans), None, rows, timedelta(hours=1))
     assert fleet == {
         base: 3,
         base + timedelta(hours=1): 3,
         base + timedelta(hours=2): 2,
     }
+    # Putaran 37: total aktif dari pemindaian yang sama (dua span
+    # ber-deleted_at dari empat).
+    assert total == 2
 
 
 # --- Perilaku DB nyata --------------------------------------------------------
