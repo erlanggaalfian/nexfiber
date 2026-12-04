@@ -2425,9 +2425,20 @@ class ZteC320Driver(OltDriver):
                               if c.startswith(("flow 1 pri",
                                                "vlan-filter iphost 1 pri"))}
             absent = frozenset(c for c in commands if c.startswith("no "))
-            return await self._send_config(
+            result = await self._send_config(
                 cli, commands, persist=True, absent_ok=absent,
                 tolerated_ok=frozenset(tolerated))
+            if not result.success and "63993" in (result.raw_output or "") \
+                    and any(c.startswith("pppoe 1") for c in commands):
+                # 63993 unknown ME: ONT (mis. Huawei HG8145V5) tidak
+                # punya ME PPPoE OMCI. SmartOLT menelan kode ini
+                # sebagai benign sehingga kegagalannya senyap; di
+                # sini kegagalan dilaporkan apa adanya.
+                result.message = (
+                    "ONT ini tidak mendukung PPPoE lewat OMCI "
+                    "(OLT: 63993 unknown ME). Gunakan metode TR-069 "
+                    "atau atur PPPoE dari halaman web ONU.")
+            return result
 
     async def run_onu_commands(self, commands: list[str], *,
                                tolerated: frozenset[str] = frozenset()) -> DriverResult:
