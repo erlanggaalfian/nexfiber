@@ -681,16 +681,16 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
       {/* Input tanggal native sempit di 2 kolom mobile: tumpuk 1 kolom di
           bawah sm, berdampingan mulai sm. */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field label="Dari tanggal">
+        <Field label="Dari tanggal" required>
           <input aria-label={`Dari tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" lang="id-ID" max={todayWib()}
                  value={form.date_from} onChange={(e) => change("date_from", e.target.value)} />
         </Field>
-        <Field label="Sampai tanggal">
+        <Field label="Sampai tanggal" required>
           <input aria-label={`Sampai tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" lang="id-ID" max={todayWib()}
                  value={form.date_to} onChange={(e) => change("date_to", e.target.value)} />
         </Field>
         <div className="sm:col-span-2">
-          <Field label="OLT (opsional)">
+          <Field label="OLT">
             <select aria-label={`OLT ${meta.title}`} className={input} value={form.olt_id}
                     onChange={(e) => change("olt_id", e.target.value)}>
               <option value="">Semua OLT dalam cakupan</option>
@@ -699,7 +699,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
           </Field>
         </div>
         <div className="sm:col-span-2">
-          <Field label="Nomor seri ONU (opsional, hanya ONU ini)">
+          <Field label="Nomor seri ONU (hanya ONU ini)">
             <input aria-label={`Nomor seri ONU ${meta.title}`} className={`${input} font-mono-num`}
                    placeholder="Contoh: ZTEGCF02AD72" autoComplete="off"
                    value={form.onu_serial} onChange={(e) => change("onu_serial", e.target.value)} />
@@ -707,7 +707,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
         </div>
         {isSuperadmin && (
           <div className="sm:col-span-2">
-            <Field label="ID OLT terhapus (opsional)">
+            <Field label="ID OLT terhapus">
               <input aria-label={`ID OLT terhapus ${meta.title}`} className={`${input} font-mono-num`} inputMode="numeric"
                      value={form.deleted_olt_id}
                      onChange={(e) => change("deleted_olt_id", e.target.value.replace(/\D/g, ""))} />

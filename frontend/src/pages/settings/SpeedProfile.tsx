@@ -103,10 +103,10 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
       busy={save.isPending}
       error={save.error?.message}
     >
-      <Field label="Nama profil" error={formState.errors.name?.message}>
+      <Field label="Nama profil" required error={formState.errors.name?.message}>
         <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" placeholder={direction === "download" ? "Contoh: 50M-DOWN" : "Contoh: 50M-UP"} {...register("name")} />
       </Field>
-      <Field label="Kecepatan (kbps)" error={formState.errors.speed_kbps?.message}>
+      <Field label="Kecepatan (kbps)" required error={formState.errors.speed_kbps?.message}>
         <input className={`${input} font-mono-num`} type="number" min={64} {...register("speed_kbps")} />
         {/* Padanan Mbps yang sama dengan tabel profil, supaya 20000 kbps
             tidak perlu dihitung manual (pola petunjuk interval Lanjutan).

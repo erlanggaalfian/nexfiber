@@ -144,10 +144,10 @@ function VlanDrawer({ oltId, edit, onClose }: { oltId: number; edit: Vlan | null
       disabled={edit ? !formState.isDirty : false}
       error={save.error?.message}
     >
-      <Field label="Nomor VLAN (1 sampai 4094)" error={formState.errors.vlan_id?.message}>
+      <Field label="Nomor VLAN (1 sampai 4094)" required error={formState.errors.vlan_id?.message}>
         <input className={`${input} font-mono-num`} {...register("vlan_id")} disabled={!!edit} inputMode="numeric" />
       </Field>
-      <Field label="Nama" error={formState.errors.name?.message}>
+      <Field label="Nama" required error={formState.errors.name?.message}>
         <input className={input} {...register("name")} />
       </Field>
       <Field label="Tipe">
@@ -160,10 +160,10 @@ function VlanDrawer({ oltId, edit, onClose }: { oltId: number; edit: Vlan | null
           {TAG_ACTIONS.map((t) => <option key={t} value={t}>{tagLabel(t)}</option>)}
         </select>
       </Field>
-      <Field label="GEM port (opsional)" error={formState.errors.gemport?.message}>
+      <Field label="GEM port" error={formState.errors.gemport?.message}>
         <input className={`${input} font-mono-num`} {...register("gemport")} inputMode="numeric" />
       </Field>
-      <Field label="User VLAN (opsional)" error={formState.errors.user_vlan?.message}>
+      <Field label="User VLAN" error={formState.errors.user_vlan?.message}>
         <input className={`${input} font-mono-num`} {...register("user_vlan")} inputMode="numeric" />
       </Field>
       <Field label="Deskripsi" error={formState.errors.description?.message}>

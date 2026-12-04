@@ -87,13 +87,13 @@ function OnuTypeDrawer({ edit, onClose }: { edit: OnuType | null; onClose: () =>
           {PON_TYPES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
         </select>
       </Field>
-      <Field label="Nama tipe ONU (sama dengan nama di OLT)" error={formState.errors.name?.message}>
+      <Field label="Nama tipe ONU (sama dengan nama di OLT)" required error={formState.errors.name?.message}>
         <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" placeholder="Contoh: F609" {...register("name")} />
       </Field>
       <div className="grid grid-cols-3 gap-3 max-md:grid-cols-1">
-        <Field label="Port Ethernet" error={formState.errors.eth_ports?.message}><input className={`${input} font-mono-num`} type="number" min={0} max={32} {...register("eth_ports")} /></Field>
-        <Field label="SSID WiFi" error={formState.errors.wifi_ssids?.message}><input className={`${input} font-mono-num`} type="number" min={0} max={32} {...register("wifi_ssids")} /></Field>
-        <Field label="Port VoIP" error={formState.errors.voip_ports?.message}><input className={`${input} font-mono-num`} type="number" min={0} max={32} {...register("voip_ports")} /></Field>
+        <Field label="Port Ethernet" required error={formState.errors.eth_ports?.message}><input className={`${input} font-mono-num`} type="number" min={0} max={32} {...register("eth_ports")} /></Field>
+        <Field label="SSID WiFi" required error={formState.errors.wifi_ssids?.message}><input className={`${input} font-mono-num`} type="number" min={0} max={32} {...register("wifi_ssids")} /></Field>
+        <Field label="Port VoIP" required error={formState.errors.voip_ports?.message}><input className={`${input} font-mono-num`} type="number" min={0} max={32} {...register("voip_ports")} /></Field>
       </div>
       <Field label="Kemampuan">
         <select className={input} {...register("capability")}>

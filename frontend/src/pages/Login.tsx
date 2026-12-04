@@ -38,10 +38,14 @@ export function Field({ label, hint, id, ...rest }: { label: string; hint?: stri
   const autoId = useId();
   const fieldId = id ?? autoId;
   const hintId = hint ? `${fieldId}-hint` : undefined;
+  const required = rest.required !== false;
   return (
     <div className="mb-3.5">
-      <label htmlFor={fieldId} className="mb-1.5 block text-sm font-semibold text-ink">{label}</label>
-      <input required className={input} id={fieldId} aria-describedby={hintId} {...rest} />
+      <label htmlFor={fieldId} className="mb-1.5 block text-sm font-semibold text-ink">
+        {label}
+        {required && <span aria-hidden className="text-down"> *</span>}
+      </label>
+      <input required={required} aria-required={required || undefined} className={input} id={fieldId} aria-describedby={hintId} {...rest} />
       {hint && <span id={hintId} className="mt-1.5 block text-xs text-muted">{hint}</span>}
     </div>
   );
@@ -49,9 +53,9 @@ export function Field({ label, hint, id, ...rest }: { label: string; hint?: stri
 
 /** Isian kata sandi auth: tombol mata dari PasswordInput bersama,
  *  petunjuk persisten di bawahnya. Nilai dipegang state pemanggil. */
-export function PasswordField({ label, hint, error, value, onChange, autoComplete, placeholder, minLength }: {
+export function PasswordField({ label, hint, error, value, onChange, autoComplete, placeholder, minLength, required = true }: {
   label: string; hint?: string; error?: string; value: string; onChange: (v: string) => void;
-  autoComplete: string; placeholder?: string; minLength?: number;
+  autoComplete: string; placeholder?: string; minLength?: number; required?: boolean;
 }) {
   const id = useId();
   const hintId = hint ? `${id}-hint` : undefined;
@@ -59,10 +63,14 @@ export function PasswordField({ label, hint, error, value, onChange, autoComplet
   const describedBy = [hintId, errorId].filter(Boolean).join(" ") || undefined;
   return (
     <div className="mb-3.5">
-      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">{label}</label>
+      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">
+        {label}
+        {required && <span aria-hidden className="text-down"> *</span>}
+      </label>
       <PasswordInput id={id} label={label} value={value} onChange={onChange}
                      autoComplete={autoComplete} placeholder={placeholder}
-                     ariaInvalid={Boolean(error)} ariaDescribedBy={describedBy} />
+                     ariaInvalid={Boolean(error)} ariaDescribedBy={describedBy}
+                     ariaRequired={required} />
       {hint && <span id={hintId} className="mt-1.5 block text-xs text-muted">{hint}</span>}
       {error && <span id={errorId} className="mt-1.5 block text-xs text-down" role="alert">{error}</span>}
       {minLength !== undefined && value.length > 0 && value.length < minLength && (

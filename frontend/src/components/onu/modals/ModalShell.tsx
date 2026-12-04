@@ -50,20 +50,34 @@ export function HelpPanel({ children }: { children: ReactNode }) {
  *  menerima prop `id` dan meneruskannya ke kontrol pertamanya; elemen DOM
  *  (input/select) menerima id langsung. Anak non-elemen (teks statis) dibiarkan
  *  apa adanya. htmlFor yang menggantung tidak berefek, label tetap terbaca. */
-export function Row({ label, children, hint, error }: { label: string; children: ReactNode; hint?: ReactNode; error?: string }) {
+export function Row({ label, children, hint, error, required }: { label: string; children: ReactNode; hint?: ReactNode; error?: string; required?: boolean }) {
   const id = useId();
   const errorId = useId();
+  /* Anak DOM menerima atribut aria-* langsung; anak komponen
+     (Select/Radios/VlanMulti/PasswordInput) menerima prop aria* yang
+     diteruskannya ke kontrol/grupnya. Wajib ditandai `*` visual saja
+     (DESIGN §16), aria-required yang berbicara ke pembaca layar. */
   const control = isValidElement(children)
-    ? cloneElement(children as ReactElement<{ id?: string; "aria-invalid"?: boolean; "aria-describedby"?: string }>, {
+    ? cloneElement(children as ReactElement<Record<string, unknown>>, {
         id,
-        ...(error && typeof children.type === "string"
-          ? { "aria-invalid": true, "aria-describedby": errorId }
-          : {}),
-      })
+        ...(typeof children.type === "string"
+          ? {
+              ...(error ? { "aria-invalid": true, "aria-describedby": errorId } : {}),
+              ...(required ? { "aria-required": true } : {}),
+            }
+          : {
+              ...(error ? { ariaInvalid: true, ariaDescribedBy: errorId } : {}),
+              ...(required ? { ariaRequired: true } : {}),
+              ariaLabel: label,
+            }),
+      } as Record<string, unknown>)
     : children;
   return (
     <div className="mb-3.5" data-field-invalid={error ? "true" : undefined}>
-      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">{label}</label>
+      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">
+        {label}
+        {required && <span aria-hidden className="text-down"> *</span>}
+      </label>
       <div className="min-w-0">
         {control}
         {/* Galat isian tampil di bawah kontrolnya, pola yang sama dengan
@@ -84,11 +98,13 @@ export function Row({ label, children, hint, error }: { label: string; children:
  *  label panjang ("Melalui halaman web ONU"). Input radio tetap terlihat
  *  dan bisa difokus keyboard (ring pada pill lewat has-[:focus-visible]). */
 export function Radios<T extends string>(
-  { name, value, options, onChange, autoFocus, id }:
-  { name: string; value: T; options: { value: T; label: string; disabled?: boolean }[]; onChange: (v: T) => void; autoFocus?: boolean; id?: string },
+  { name, value, options, onChange, autoFocus, id, ariaLabel, ariaRequired, ariaInvalid, ariaDescribedBy }:
+  { name: string; value: T; options: { value: T; label: string; disabled?: boolean }[]; onChange: (v: T) => void; autoFocus?: boolean; id?: string; ariaLabel?: string; ariaRequired?: boolean; ariaInvalid?: boolean; ariaDescribedBy?: string },
 ) {
   return (
-    <div className="flex flex-wrap gap-2 py-0.5">
+    <div role="radiogroup" aria-label={ariaLabel} aria-required={ariaRequired || undefined}
+         aria-invalid={ariaInvalid || undefined} aria-describedby={ariaDescribedBy}
+         className="flex flex-wrap gap-2 py-0.5">
       {options.map((o, i) => (
         <label key={o.value}
                className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-md border px-3.5 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none lg:min-h-[42px] has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-fiber ${
@@ -111,8 +127,8 @@ export function Radios<T extends string>(
 /** Kata sandi: hanya di state lokal pemanggil, tombol mata untuk melihat sementara.
  *  Tidak pernah ditulis ke URL/console — komponen ini tidak menyimpan apa pun sendiri. */
 export function PasswordInput(
-  { value, onChange, placeholder, label, id, autoComplete = "new-password", name, ariaInvalid, ariaDescribedBy }:
-  { value: string; onChange: (v: string) => void; placeholder?: string; label: string; id?: string; autoComplete?: string; name?: string; ariaInvalid?: boolean; ariaDescribedBy?: string },
+  { value, onChange, placeholder, label, id, autoComplete = "new-password", name, ariaInvalid, ariaDescribedBy, ariaRequired, disabled }:
+  { value: string; onChange: (v: string) => void; placeholder?: string; label: string; id?: string; autoComplete?: string; name?: string; ariaInvalid?: boolean; ariaDescribedBy?: string; ariaRequired?: boolean; disabled?: boolean },
 ) {
   const [shown, setShown] = useState(false);
   return (
@@ -120,6 +136,7 @@ export function PasswordInput(
       <input className={`${field} pr-11`} type={shown ? "text" : "password"} value={value}
              autoComplete={autoComplete} placeholder={placeholder} aria-label={label} id={id} name={name}
              aria-invalid={ariaInvalid || undefined} aria-describedby={ariaDescribedBy}
+             aria-required={ariaRequired || undefined} disabled={disabled}
              onChange={(e) => onChange(e.target.value)} />
       {/* Target sentuh 44px (DESIGN §9): tombol 44×44 terpusat di dalam input,
           jadi di desktop (input 32px) ia sedikit meluber vertikal, tapi tetap
@@ -138,7 +155,7 @@ export function PasswordInput(
  *  tampil sekali (bukan "15 - VLAN15"); VLAN management sudah disaring
  *  di `serviceVlanOptions`. */
 export function VlanMulti(
-  { options, value, onChange, label, autoFocus, id }:
+  { options, value, onChange, label, autoFocus, id, ariaRequired, ariaInvalid, ariaDescribedBy }:
   {
     options: { number: number; name: string }[];
     value: number[];
@@ -146,6 +163,9 @@ export function VlanMulti(
     label: string;
     autoFocus?: boolean;
     id?: string;
+    ariaRequired?: boolean;
+    ariaInvalid?: boolean;
+    ariaDescribedBy?: string;
   },
 ) {
   const [q, setQ] = useState("");
@@ -160,7 +180,9 @@ export function VlanMulti(
     /* De-boxing §6 (Tahap 2): tanpa border sendiri di dalam modal berborder.
        Pemisah lewat latar sunken tipis saja; garis `border-b`/`border-t` di
        dalam (kepala cari, ringkasan) dipertahankan sebagai satu-satunya garis. */
-    <div className="rounded-md bg-sunken/20">
+    <div role="group" aria-label={label} aria-required={ariaRequired || undefined}
+         aria-invalid={ariaInvalid || undefined} aria-describedby={ariaDescribedBy}
+         className="rounded-md bg-sunken/20">
       <div className="flex items-center gap-2 border-b p-2">
         <input className={field} placeholder="Cari VLAN…" value={q} aria-label={`Cari ${label}`} id={id}
                autoFocus={autoFocus && shouldAutoFocus()} onChange={(e) => setQ(e.target.value)} />
@@ -195,14 +217,16 @@ export function VlanMulti(
  *  `mono` = nilai yang ditampilkan bersifat teknis (VLAN ID, PON, nomor port):
  *  memakai `.font-mono-num` (audit §4.2). */
 export function Select(
-  { value, onChange, placeholder, children, label, autoFocus, id, mono }:
-  { value: string; onChange: (v: string) => void; placeholder?: string; children: ReactNode; label?: string; autoFocus?: boolean; id?: string; mono?: boolean },
+  { value, onChange, placeholder, children, label, autoFocus, id, mono, ariaRequired, ariaInvalid, ariaDescribedBy }:
+  { value: string; onChange: (v: string) => void; placeholder?: string; children: ReactNode; label?: string; autoFocus?: boolean; id?: string; mono?: boolean; ariaRequired?: boolean; ariaInvalid?: boolean; ariaDescribedBy?: string },
 ) {
   /* Chevron digambar aturan select terpusat di index.css, sama dengan
      select native di settings dan filter; tidak ada ikon sendiri di
      sini supaya dua gaya chevron tidak hidup berdampingan lagi. */
   return (
     <select className={`${selectCls} ${mono && value ? "font-mono-num" : ""}`} value={value} aria-label={label} id={id}
+            aria-required={ariaRequired || undefined} aria-invalid={ariaInvalid || undefined}
+            aria-describedby={ariaDescribedBy}
             autoFocus={autoFocus && shouldAutoFocus()} onChange={(e) => onChange(e.target.value)}>
       {placeholder !== undefined && <option value="">{placeholder}</option>}
       {children}

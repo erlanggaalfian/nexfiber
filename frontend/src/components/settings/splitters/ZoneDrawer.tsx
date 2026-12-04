@@ -53,7 +53,7 @@ export function ZoneDrawer({ edit, onClose }: { edit: Zone | null; onClose: () =
       busy={save.isPending}
       error={save.error?.message}
     >
-      <Field label="Nama" error={formState.errors.name?.message}>
+      <Field label="Nama" required error={formState.errors.name?.message}>
         <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" placeholder="Contoh: Wonogiri" {...register("name")} />
       </Field>
       <Field label="ID eksternal" error={formState.errors.external_id?.message}><input className={input} autoComplete="off" placeholder="Contoh: WNG" {...register("external_id")} /></Field>

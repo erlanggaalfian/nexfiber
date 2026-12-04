@@ -143,11 +143,11 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
       error={save.isError ? save.error.message : undefined}
     >
               {!edit && (
-                <Field label="Nama pengguna" error={formState.errors.username?.message}>
+                <Field label="Nama pengguna" required error={formState.errors.username?.message}>
                   <input className={`${input} font-mono-num`} autoFocus={shouldAutoFocus()} autoComplete="off" spellCheck={false} placeholder="Contoh: operator1" {...register("username")} />
                 </Field>
               )}
-              <Field label="Nama" error={formState.errors.full_name?.message}>
+              <Field label="Nama" required error={formState.errors.full_name?.message}>
                 <input className={input} autoComplete="off" placeholder="Contoh: Operator Satu" {...register("full_name")} />
               </Field>
               {isSelf ? (
@@ -157,6 +157,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
               ) : (
                 <Field
                   label={edit ? "Kata sandi baru (kosong = tidak diubah)" : "Kata sandi"}
+                  required={!edit}
                   error={formState.errors.password?.message}
                 >
                   <PasswordInput label="Kata sandi" value={watch("password") ?? ""}
@@ -173,7 +174,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
                 </Field>
               )}
               {isSuper && role === "user" && (
-                <Field label="Admin induk" error={formState.errors.admin_id?.message}>
+                <Field label="Admin induk" required error={formState.errors.admin_id?.message}>
                   {admins.isError ? (
                     <FilterStateNote error="Daftar Admin gagal dimuat." onRetry={() => admins.refetch()} />
                   ) : admins.isPending ? (

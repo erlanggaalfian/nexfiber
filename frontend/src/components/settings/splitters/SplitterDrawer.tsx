@@ -104,7 +104,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
       error={save.error?.message}
       wide
     >
-      <Field label="Nama" error={formState.errors.name?.message}>
+      <Field label="Nama" required error={formState.errors.name?.message}>
         <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" placeholder="Contoh: WNG-01B0102-Depan SMP" {...register("name")} />
       </Field>
       <Field label="ID eksternal" error={formState.errors.code?.message}><input className={input} autoComplete="off" placeholder="Contoh: WNG-01B0102" {...register("code")} /></Field>
@@ -122,7 +122,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
           </select>
         </Field>
       </div>
-      <Field label="Zona" error={formState.errors.zone_id?.message}>
+      <Field label="Zona" required error={formState.errors.zone_id?.message}>
         <select className={input} {...register("zone_id")}>
           <option value="">Pilih zona…</option>
           {/* Zona tersimpan yang belum ada di daftar (daftar masih
@@ -148,7 +148,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
         <Field label="Bujur" error={formState.errors.longitude?.message}><input className={`${input} font-mono-num`} inputMode="decimal" placeholder="106.816660" {...register("longitude")} /></Field>
       </div>
       <div className="grid grid-cols-1 gap-x-2 sm:grid-cols-2">
-        <Field label="Redaman sisipan (dB, opsional)" error={formState.errors.insertion_loss_db?.message}><input className={`${input} font-mono-num`} inputMode="decimal" placeholder="Contoh: 3,5" {...register("insertion_loss_db")} /></Field>
+        <Field label="Redaman sisipan (dB)" error={formState.errors.insertion_loss_db?.message}><input className={`${input} font-mono-num`} inputMode="decimal" placeholder="Contoh: 3,5" {...register("insertion_loss_db")} /></Field>
         <Field label="Catatan" error={formState.errors.notes?.message}><input className={input} {...register("notes")} /></Field>
       </div>
 

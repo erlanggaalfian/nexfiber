@@ -23,8 +23,8 @@ export const input =
 export const filterInput =
   "h-[42px] min-w-0 rounded-md border border-strong bg-surface px-3.5 text-sm text-primary placeholder:text-faint max-lg:h-11";
 
-export function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
-  /* Label terikat lewat htmlFor + id suntikan ke kontrol DOM pertama,
+export function Field({ label, error, required, children }: { label: string; error?: string; required?: boolean; children: ReactNode }) {
+  /* Label terikat lewat htmlFor + id suntikan ke kontrol pertama,
      pola yang sama dengan Row modal. Anak Field sering ganda (select
      plus PresetTag, atau fragmen cabang Port splitter di Authorize):
      suntikan lama yang hanya bekerja pada anak tunggal membuat
@@ -32,7 +32,11 @@ export function Field({ label, error, children }: { label: string; error?: strin
      tombol Coba lagi) ikut masuk nama aksesibel label. Kini label
      hanya membungkus teksnya, galat terhubung lewat aria-describedby,
      dan kontrol pertama tetap menerima id + aria-invalid walau
-     anaknya larik atau fragmen. */
+     anaknya larik atau fragmen. Anak komponen (PasswordInput, Select,
+     Radios, VlanMulti) menerima prop aria* yang sama lewat suntikan
+     komponen, bukan hanya anak DOM. Wajib ditandai `*` visual saja
+     (DESIGN §16: konvensi kanonik), aria-required pada kontrol yang
+     menyampaikan kewajiban ke pembaca layar. */
   const id = useId();
   const errorId = useId();
   let injected = false;
@@ -44,13 +48,25 @@ export function Field({ label, error, children }: { label: string; error?: strin
     }
     if (typeof node.type === "string" && ["input", "select", "textarea"].includes(node.type)) {
       injected = true;
-      const el = node as ReactElement<{ id?: string; "aria-invalid"?: boolean; "aria-describedby"?: string }>;
+      const el = node as ReactElement<{ id?: string; "aria-invalid"?: boolean; "aria-describedby"?: string; "aria-required"?: boolean }>;
       const describedBy = [el.props["aria-describedby"], error ? errorId : undefined].filter(Boolean).join(" ") || undefined;
       return cloneElement(el, {
         id: el.props.id ?? id,
         ...(error ? { "aria-invalid": true } : {}),
+        ...(required ? { "aria-required": true } : {}),
         ...(describedBy ? { "aria-describedby": describedBy } : {}),
       });
+    }
+    if (typeof node.type === "function") {
+      injected = true;
+      const el = node as ReactElement<Record<string, unknown>>;
+      const describedBy = [(el.props.ariaDescribedBy as string | undefined), error ? errorId : undefined].filter(Boolean).join(" ") || undefined;
+      return cloneElement(el, {
+        id: (el.props.id as string | undefined) ?? id,
+        ...(error ? { ariaInvalid: true } : {}),
+        ...(required ? { ariaRequired: true } : {}),
+        ...(describedBy ? { ariaDescribedBy: describedBy } : {}),
+      } as Record<string, unknown>);
     }
     return node;
   };
@@ -62,10 +78,34 @@ export function Field({ label, error, children }: { label: string; error?: strin
           isian 6px, jarak antar isian 14px (DESIGN §16.4). Label kecil
           muted lama membuat drawer settings terasa beda keluarga dari
           popup ONU padahal kerangka dialognya sama. */}
-      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">{label}</label>
+      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-ink">
+        {label}
+        {required && <span aria-hidden className="text-down"> *</span>}
+      </label>
       {control}
       {error && <span id={errorId} className="mt-1.5 block text-xs text-down">{error}</span>}
     </div>
+  );
+}
+
+/** Grup checkbox/radio settings sebagai fieldset berlegend: label grup
+ *  tidak bisa menunjuk satu kontrol, jadi nama grup datang dari legend
+ *  dan kewajiban/galat terhubung ke fieldset. Mengganti Field yang
+ *  membungkus div checkbox (htmlFor menggantung, grup tak bernama). */
+export function FieldGroup({ label, error, required, children }: { label: string; error?: string; required?: boolean; children: ReactNode }) {
+  const errorId = useId();
+  return (
+    <fieldset className="mb-3.5" data-field-invalid={error ? "true" : undefined}
+              aria-required={required || undefined}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? errorId : undefined}>
+      <legend className="mb-1.5 block text-sm font-semibold text-ink">
+        {label}
+        {required && <span aria-hidden className="text-down"> *</span>}
+      </legend>
+      {children}
+      {error && <span id={errorId} className="mt-1.5 block text-xs text-down">{error}</span>}
+    </fieldset>
   );
 }
 

@@ -142,10 +142,10 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
       busy={save.isPending}
       error={save.error?.message}
     >
-      <Field label="Nama" error={formState.errors.name?.message}>
+      <Field label="Nama" required error={formState.errors.name?.message}>
         <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("name")} />
       </Field>
-      <Field label="Tipe ONU" error={formState.errors.onu_type_id?.message}>
+      <Field label="Tipe ONU" required error={formState.errors.onu_type_id?.message}>
         <select className={input} {...register("onu_type_id")}>
           <option value="">Pilih tipe…</option>
           {/* Tipe tersimpan yang belum ada di daftar (daftar masih
@@ -156,7 +156,7 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
           {types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </select>
       </Field>
-      <Field label="VLAN (opsional)" error={formState.errors.vlan?.message}>
+      <Field label="VLAN" error={formState.errors.vlan?.message}>
         {/* Terkendali seperti pilihan profil: opsi tiba async, select tak
             terkendali kehilangan nilai tersimpan saat opsi diganti. */}
         <select className={`${input} font-mono-num`} {...register("vlan")} value={vlanValue ?? ""}>
@@ -173,7 +173,7 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
         {vlans.isPending && <span className="mt-1 block text-xs text-muted">Memuat daftar VLAN…</span>}
         {vlans.isError && <span className="mt-1 block text-xs text-down" role="alert">Daftar VLAN gagal dimuat, pilihan di atas belum lengkap.</span>}
       </Field>
-      <Field label="Profil unduh (opsional)" error={formState.errors.download_profile?.message}>
+      <Field label="Profil unduh" error={formState.errors.download_profile?.message}>
         {/* Terkendali oleh nilai formulir: pilihan tiba async, select
             tak terkendali kehilangan nilai tersimpan saat opsi diganti. */}
         <select className={input} {...register("download_profile")} value={downloadProfile ?? ""}>
@@ -182,7 +182,7 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
         {profiles.isPending && <span className="mt-1 block text-xs text-muted">Memuat profil kecepatan…</span>}
         {profiles.isError && <span className="mt-1 block text-xs text-down" role="alert">Daftar profil gagal dimuat, pilihan di atas belum lengkap.</span>}
       </Field>
-      <Field label="Profil unggah (opsional)" error={formState.errors.upload_profile?.message}>
+      <Field label="Profil unggah" error={formState.errors.upload_profile?.message}>
         <select className={input} {...register("upload_profile")} value={uploadProfile ?? ""}>
           {profileOptions("upload", uploadProfile)}
         </select>
@@ -210,7 +210,7 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
             </select>
           </Field>
         )}
-        <Field label="Zona (opsional)">
+        <Field label="Zona">
           <select className={input} {...register("zone_id")}>
             <option value="">Tanpa zona</option>
             {edit?.zone_id != null && !zones.some((zn) => zn.id === edit.zone_id) && (
@@ -219,7 +219,7 @@ export function PresetDrawer({ edit, zones, splitters, types, onClose }: {
             {zones.map((zn) => <option key={zn.id} value={zn.id}>{zn.name}</option>)}
           </select>
         </Field>
-        <Field label="Splitter (opsional)">
+        <Field label="Splitter">
           <select className={input} {...register("splitter_id")}>
             <option value="">Tanpa splitter</option>
             {splitterOptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}

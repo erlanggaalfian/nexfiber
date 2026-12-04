@@ -444,7 +444,7 @@ export function AuthorizeOnu() {
               <SectionHeader title="Perangkat" description="Identitas dan profil ONU" />
               <div className="mt-4 grid gap-x-4 sm:grid-cols-2">
                 <StaticValue label="Nomor seri" value={onu.serial_number} mono strong />
-                <Field label="Tipe ONU *" error={formState.errors.onu_type_id?.message}>
+                <Field label="Tipe ONU" required error={formState.errors.onu_type_id?.message}>
                   <select className={input} {...register("onu_type_id")}>
                     <option value="">Pilih tipe ONU…</option>
                     {(onuTypes.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
@@ -463,8 +463,8 @@ export function AuthorizeOnu() {
               <SectionHeader title="Layanan" description="Mode, VLAN, zona, dan kecepatan" />
               <div className="mt-4 grid gap-x-4 sm:grid-cols-2">
                 <fieldset className="mb-3.5 min-w-0">
-                  <legend className="mb-1.5 block text-sm font-semibold text-ink">Mode ONU *</legend>
-                  <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Mode ONU">
+                  <legend className="mb-1.5 block text-sm font-semibold text-ink">Mode ONU<span aria-hidden className="text-down"> *</span></legend>
+                  <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Mode ONU" aria-required>
                     {(["routing", "bridging"] as const).map((m) => (
                       <label key={m}
                              className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-md border px-3.5 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none lg:h-[42px] lg:min-h-0 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-fiber ${
@@ -479,7 +479,7 @@ export function AuthorizeOnu() {
                   <PresetTag show={isFromPreset("onu_mode")} />
                 </fieldset>
                 {onuMode === "routing" && (
-                  <Field label="Mode WAN *">
+                  <Field label="Mode WAN" required>
                     <select className={input} {...register("wan_mode")}>
                       <option value="webpage">Melalui halaman web ONU</option>
                       <option value="dhcp">DHCP</option>
@@ -491,7 +491,7 @@ export function AuthorizeOnu() {
                 )}
                 {onuMode === "routing" && wanMode === "pppoe" && (
                   <>
-                    <Field label="Nama pengguna PPPoE *" error={formState.errors.pppoe_username?.message}>
+                    <Field label="Nama pengguna PPPoE" required error={formState.errors.pppoe_username?.message}>
                       <input className={input} autoComplete="off" {...register("pppoe_username")} />
                     </Field>
                     <Field label="Kata sandi PPPoE" error={formState.errors.pppoe_password?.message}>
@@ -500,7 +500,7 @@ export function AuthorizeOnu() {
                     </Field>
                   </>
                 )}
-                <Field label="VLAN *" error={formState.errors.vlan_id?.message}>
+                <Field label="VLAN" required error={formState.errors.vlan_id?.message}>
                   <select className={input} {...register("vlan_id")}>
                     <option value="">Pilih VLAN…</option>
                     {activeVlans.map((v) => <option key={v.id} value={v.id}>{v.vlan_id} · {v.name}</option>)}
@@ -576,7 +576,7 @@ export function AuthorizeOnu() {
                     </>
                   )}
                 </Field>
-                <Field label="Kecepatan unduh *" error={formState.errors.download_speed_profile_id?.message}>
+                <Field label="Kecepatan unduh" required error={formState.errors.download_speed_profile_id?.message}>
                   <select className={input} {...register("download_speed_profile_id")}>
                     <option value="">Pilih profil unduh…</option>
                     {(profiles.data ?? []).filter((sp) => sp.direction === "download").map((sp) => (
@@ -585,7 +585,7 @@ export function AuthorizeOnu() {
                   </select>
                   <PresetTag show={isFromPreset("download_speed_profile_id")} />
                 </Field>
-                <Field label="Kecepatan unggah *" error={formState.errors.upload_speed_profile_id?.message}>
+                <Field label="Kecepatan unggah" required error={formState.errors.upload_speed_profile_id?.message}>
                   <select className={input} {...register("upload_speed_profile_id")}>
                     <option value="">Pilih profil unggah…</option>
                     {(profiles.data ?? []).filter((sp) => sp.direction === "upload").map((sp) => (
@@ -600,10 +600,10 @@ export function AuthorizeOnu() {
             <Card>
               <SectionHeader title="Pelanggan" description="Nama dan kepemilikan ONU" />
               <div className="mt-4 grid gap-x-4 sm:grid-cols-2">
-                <Field label="Nama pelanggan *" error={formState.errors.customer_name?.message}>
+                <Field label="Nama pelanggan" required error={formState.errors.customer_name?.message}>
                   <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("customer_name")} />
                 </Field>
-                <Field label="ID pelanggan *" error={formState.errors.customer_id?.message}>
+                <Field label="ID pelanggan" required error={formState.errors.customer_id?.message}>
                   <input className={input} autoComplete="off" {...register("customer_id")} />
                 </Field>
                 <Field label="Kontak (HP/WA)" error={formState.errors.contact?.message}><input className={input} autoComplete="off" {...register("contact")} /></Field>

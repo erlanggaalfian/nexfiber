@@ -168,15 +168,15 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
         <Drawer title={edit ? "Ubah pool IP" : "Tambah pool IP"} onClose={() => { setEdit(null); setAdding(false); }}
                 onSubmit={submit} busy={save.isPending} dirty={dirty} disabled={edit ? !dirty : false}
                 error={save.isError ? errText(save.error) : undefined}>
-          <Field label="Nama pool" error={tried ? errors.name || undefined : undefined}><input className={input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-          <Field label="Rentang CIDR" error={tried ? errors.cidr || undefined : undefined}><input className={`${input} font-mono-num`} placeholder="172.29.64.0/22" value={form.cidr} onChange={(e) => setForm({ ...form, cidr: e.target.value })} /></Field>
+          <Field label="Nama pool" required error={tried ? errors.name || undefined : undefined}><input className={input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+          <Field label="Rentang CIDR" required error={tried ? errors.cidr || undefined : undefined}><input className={`${input} font-mono-num`} placeholder="172.29.64.0/22" value={form.cidr} onChange={(e) => setForm({ ...form, cidr: e.target.value })} /></Field>
           <Field label="Jenis">
             <select className={input} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as PoolForm["kind"] })}>
               <option value="wan">WAN</option><option value="management">Manajemen</option>
             </select>
           </Field>
-          <Field label="Gateway (opsional)" error={tried ? errors.gateway || undefined : undefined}><input className={`${input} font-mono-num`} value={form.gateway} onChange={(e) => setForm({ ...form, gateway: e.target.value })} /></Field>
-          <Field label="Catatan (opsional)"><input className={input} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></Field>
+          <Field label="Gateway" error={tried ? errors.gateway || undefined : undefined}><input className={`${input} font-mono-num`} value={form.gateway} onChange={(e) => setForm({ ...form, gateway: e.target.value })} /></Field>
+          <Field label="Catatan"><input className={input} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></Field>
         </Drawer>
       )}
       {del && (
@@ -268,8 +268,8 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
         <Drawer title={edit ? "Ubah ACL" : "Tambah ACL"} onClose={() => { setEdit(null); setAdding(false); }}
                 onSubmit={submit} busy={save.isPending} dirty={dirty} disabled={edit ? !dirty : false}
                 error={save.isError ? errText(save.error) : undefined}>
-          <Field label="Nama ACL" error={tried ? errors.name || undefined : undefined}><input className={input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-          <Field label="Jaringan CIDR" error={tried ? errors.cidr || undefined : undefined}><input className={`${input} font-mono-num`} placeholder="172.16.152.0/24" value={form.cidr} onChange={(e) => setForm({ ...form, cidr: e.target.value })} /></Field>
+          <Field label="Nama ACL" required error={tried ? errors.name || undefined : undefined}><input className={input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+          <Field label="Jaringan CIDR" required error={tried ? errors.cidr || undefined : undefined}><input className={`${input} font-mono-num`} placeholder="172.16.152.0/24" value={form.cidr} onChange={(e) => setForm({ ...form, cidr: e.target.value })} /></Field>
           <Field label="Untuk">
             <select className={input} value={form.purpose} onChange={(e) => setForm({ ...form, purpose: e.target.value as AclForm["purpose"] })}>
               <option value="wan">Akses remote WAN</option><option value="management">Manajemen</option>
@@ -377,9 +377,9 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
         <Drawer title={edit ? "Ubah profil VoIP" : "Tambah profil VoIP"} onClose={() => { setEdit(null); setAdding(false); }}
                 onSubmit={submit} busy={save.isPending} dirty={dirty} disabled={edit ? !dirty : false}
                 error={save.isError ? errText(save.error) : undefined}>
-          <Field label="Nama profil" error={tried ? errors.name || undefined : undefined}><input className={input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-          <Field label="Server SIP" error={tried ? errors.sip_server || undefined : undefined}><input className={`${input} font-mono-num`} value={form.sip_server} onChange={(e) => setForm({ ...form, sip_server: e.target.value })} /></Field>
-          <Field label="Port SIP" error={tried ? errors.sip_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" min={1} max={65535} value={form.sip_port} onChange={(e) => setForm({ ...form, sip_port: Number(e.target.value) })} /></Field>
+          <Field label="Nama profil" required error={tried ? errors.name || undefined : undefined}><input className={input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+          <Field label="Server SIP" required error={tried ? errors.sip_server || undefined : undefined}><input className={`${input} font-mono-num`} value={form.sip_server} onChange={(e) => setForm({ ...form, sip_server: e.target.value })} /></Field>
+          <Field label="Port SIP" required error={tried ? errors.sip_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" min={1} max={65535} value={form.sip_port} onChange={(e) => setForm({ ...form, sip_port: Number(e.target.value) })} /></Field>
           <Field label="Codec" error={tried ? errors.codecs || undefined : undefined}>
             <div className="flex flex-wrap gap-4 py-1">
               {CODECS.map((c) => (
@@ -468,11 +468,11 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
           baca-saja (bukan tombol Simpan yang pasti ditolak 403). */}
       <fieldset disabled={!isSuperadmin} className="min-w-0">
       <div className="grid gap-x-4 sm:grid-cols-2">
-        <Field label="Interval sinkron status ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_status_seconds)} onChange={num("polling_status_seconds")} />{humanSecs(v.polling_status_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_status_seconds)}</span>}</Field>
-        <Field label="Interval sinkron metadata ONU (detik)"><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_metadata_seconds)} onChange={num("polling_metadata_seconds")} />{humanSecs(v.polling_metadata_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_metadata_seconds)}</span>}</Field>
-        <Field label="Interval sinkron optik dan metrik (detik)"><input className={`${input} font-mono-num`} type="number" min={60} max={86400} value={numVal(v.polling_optical_seconds)} onChange={num("polling_optical_seconds")} />{humanSecs(v.polling_optical_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_optical_seconds)}</span>}</Field>
-        <Field label="Interval pindai unconfigured (detik)"><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_unconfigured_seconds)} onChange={num("polling_unconfigured_seconds")} />{humanSecs(v.polling_unconfigured_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_unconfigured_seconds)}</span>}</Field>
-        <Field label="Interval sampel trafik (menit)"><input className={`${input} font-mono-num`} type="number" min={1} max={60} value={numVal(v.traffic_sample_minutes)} onChange={num("traffic_sample_minutes")} />{humanMins(v.traffic_sample_minutes) && <span className="mt-1.5 block text-xs text-muted">{humanMins(v.traffic_sample_minutes)}</span>}</Field>
+        <Field label="Interval sinkron status ONU (detik)" required><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_status_seconds)} onChange={num("polling_status_seconds")} />{humanSecs(v.polling_status_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_status_seconds)}</span>}</Field>
+        <Field label="Interval sinkron metadata ONU (detik)" required><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_metadata_seconds)} onChange={num("polling_metadata_seconds")} />{humanSecs(v.polling_metadata_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_metadata_seconds)}</span>}</Field>
+        <Field label="Interval sinkron optik dan metrik (detik)" required><input className={`${input} font-mono-num`} type="number" min={60} max={86400} value={numVal(v.polling_optical_seconds)} onChange={num("polling_optical_seconds")} />{humanSecs(v.polling_optical_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_optical_seconds)}</span>}</Field>
+        <Field label="Interval pindai unconfigured (detik)" required><input className={`${input} font-mono-num`} type="number" min={30} max={3600} value={numVal(v.polling_unconfigured_seconds)} onChange={num("polling_unconfigured_seconds")} />{humanSecs(v.polling_unconfigured_seconds) && <span className="mt-1.5 block text-xs text-muted">{humanSecs(v.polling_unconfigured_seconds)}</span>}</Field>
+        <Field label="Interval sampel trafik (menit)" required><input className={`${input} font-mono-num`} type="number" min={1} max={60} value={numVal(v.traffic_sample_minutes)} onChange={num("traffic_sample_minutes")} />{humanMins(v.traffic_sample_minutes) && <span className="mt-1.5 block text-xs text-muted">{humanMins(v.traffic_sample_minutes)}</span>}</Field>
       </div>
       {/* Tanpa items-start: dua kartu sakelar sama tinggi satu baris. */}
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -482,7 +482,7 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
             Simpan konfigurasi OLT otomatis
           </label>
           <div className="mt-3">
-            <Field label="Interval simpan otomatis (menit)"><input className={`${input} font-mono-num disabled:opacity-50`} type="number" min={5} max={1440} disabled={!v.auto_save_config_enabled} value={numVal(v.auto_save_config_minutes)} onChange={num("auto_save_config_minutes")} />{v.auto_save_config_enabled && humanMins(v.auto_save_config_minutes) && <span className="mt-1.5 block text-xs text-muted">{humanMins(v.auto_save_config_minutes)}</span>}</Field>
+            <Field label="Interval simpan otomatis (menit)" required={v.auto_save_config_enabled}><input className={`${input} font-mono-num disabled:opacity-50`} type="number" min={5} max={1440} disabled={!v.auto_save_config_enabled} value={numVal(v.auto_save_config_minutes)} onChange={num("auto_save_config_minutes")} />{v.auto_save_config_enabled && humanMins(v.auto_save_config_minutes) && <span className="mt-1.5 block text-xs text-muted">{humanMins(v.auto_save_config_minutes)}</span>}</Field>
           </div>
         </div>
         <div className="rounded-xl border border-subtle bg-subtle p-5">
@@ -634,24 +634,24 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
     <Drawer title="Ubah pengaturan OLT" onClose={onClose} onSubmit={submit}
             busy={save.isPending} dirty={dirty} disabled={!dirty}
             error={save.isError ? errText(save.error) : undefined}>
-      <Field label="Nama OLT" error={tried ? errors.name || undefined : undefined}><input className={input} value={val("name", d.name)} onChange={set("name")} /></Field>
-      <Field label="Alamat manajemen" error={tried ? errors.host || undefined : undefined}><input className={`${input} font-mono-num`} value={val("host", d.host)} onChange={set("host")} /></Field>
+      <Field label="Nama OLT" required error={tried ? errors.name || undefined : undefined}><input className={input} value={val("name", d.name)} onChange={set("name")} /></Field>
+      <Field label="Alamat manajemen" required error={tried ? errors.host || undefined : undefined}><input className={`${input} font-mono-num`} value={val("host", d.host)} onChange={set("host")} /></Field>
       <div className="grid gap-x-4 sm:grid-cols-2">
-        <Field label="Port CLI" error={tried ? errors.cli_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" value={val("cli_port", String(d.cli_port))} onChange={set("cli_port")} /></Field>
-        <Field label="Port SNMP" error={tried ? errors.snmp_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" value={val("snmp_port", String(d.snmp_port))} onChange={set("snmp_port")} /></Field>
+        <Field label="Port CLI" required error={tried ? errors.cli_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" value={val("cli_port", String(d.cli_port))} onChange={set("cli_port")} /></Field>
+        <Field label="Port SNMP" required error={tried ? errors.snmp_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" value={val("snmp_port", String(d.snmp_port))} onChange={set("snmp_port")} /></Field>
       </div>
       <Field label="Nama pengguna CLI baru (kosongkan bila tidak berubah)"><input className={input} autoComplete="off" value={val("cli_username", "")} onChange={set("cli_username")} placeholder="Tersimpan, tidak ditampilkan" /></Field>
       <Field label="Kata sandi CLI baru (kosongkan bila tidak berubah)"><input className={input} type="password" autoComplete="new-password" value={val("cli_password", "")} onChange={set("cli_password")} placeholder="Tersimpan terenkripsi" /></Field>
       <Field label="Community SNMP baru (kosongkan bila tidak berubah)"><input className={input} type="password" autoComplete="new-password" value={val("snmp_community", "")} onChange={set("snmp_community")} placeholder="Tersimpan terenkripsi" /></Field>
       <Field label="Catatan koneksi"><input className={input} value={val("connection_note", d.connection_note ?? "")} onChange={set("connection_note")} placeholder="VPN tunnel, route, dan sebagainya" /></Field>
       <div className="grid gap-x-4 sm:grid-cols-2">
-        <Field label="Ambang sinyal peringatan (dBm)" error={tried ? errors.signal_warn_dbm || undefined : undefined}><input className={`${input} font-mono-num`} type="number" step="0.1" value={val("signal_warn_dbm", String(d.signal_warn_dbm))} onChange={set("signal_warn_dbm")} /></Field>
-        <Field label="Ambang sinyal kritis (dBm)" error={tried ? errors.signal_critical_dbm || undefined : undefined}><input className={`${input} font-mono-num`} type="number" step="0.1" value={val("signal_critical_dbm", String(d.signal_critical_dbm))} onChange={set("signal_critical_dbm")} /></Field>
+        <Field label="Ambang sinyal peringatan (dBm)" required error={tried ? errors.signal_warn_dbm || undefined : undefined}><input className={`${input} font-mono-num`} type="number" step="0.1" value={val("signal_warn_dbm", String(d.signal_warn_dbm))} onChange={set("signal_warn_dbm")} /></Field>
+        <Field label="Ambang sinyal kritis (dBm)" required error={tried ? errors.signal_critical_dbm || undefined : undefined}><input className={`${input} font-mono-num`} type="number" step="0.1" value={val("signal_critical_dbm", String(d.signal_critical_dbm))} onChange={set("signal_critical_dbm")} /></Field>
         <Field label="Peringatan bila Rx di bawah (dBm)" error={tried ? errors.reject_below_dbm || undefined : undefined}>
           <input className={`${input} font-mono-num`} type="number" step="0.1" placeholder="Kosong = tanpa peringatan" value={val("reject_below_dbm", d.reject_below_dbm === null ? "" : String(d.reject_below_dbm))} onChange={set("reject_below_dbm")} />
           <p className="mt-1 text-xs text-muted">Otorisasi tidak ditolak otomatis. Peringatan tercatat sesudah bacaan optik pertama.</p>
         </Field>
-        <Field label="Maks ONU per port" error={tried ? errors.max_onu_per_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" min={1} max={256} value={val("max_onu_per_port", String(d.max_onu_per_port))} onChange={set("max_onu_per_port")} /></Field>
+        <Field label="Maks ONU per port" required error={tried ? errors.max_onu_per_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" min={1} max={256} value={val("max_onu_per_port", String(d.max_onu_per_port))} onChange={set("max_onu_per_port")} /></Field>
       </div>
       <Field label="Server NTP (pisah koma)" error={tried ? errors.ntp_servers || undefined : undefined}><input className={`${input} font-mono-num`} placeholder="Contoh: 192.168.1.1, 192.168.1.2" value={val("ntp_servers", d.ntp_servers.join(", "))} onChange={set("ntp_servers")} /></Field>
       <CheckField label="Modul IPTV aktif">

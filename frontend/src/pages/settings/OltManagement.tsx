@@ -154,7 +154,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       busy={save.isPending}
       error={save.error?.message}
     >
-      <Field label="Nama" error={formState.errors.name?.message}>
+      <Field label="Nama" required error={formState.errors.name?.message}>
         <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" placeholder="Contoh: WNG" {...register("name")} />
       </Field>
       <Field label="Lokasi" error={formState.errors.location?.message}>
@@ -165,19 +165,19 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
           <input type="checkbox" className="size-4 shrink-0 accent-brand" {...register("is_active")} />
         </CheckField>
       )}
-      <Field label="Alamat IP" error={formState.errors.host?.message}>
+      <Field label="Alamat IP" required error={formState.errors.host?.message}>
         <input className={`${input} font-mono-num`} autoComplete="off" placeholder="Contoh: 192.168.1.2" {...register("host")} />
       </Field>
       {/* Enam isian berpasangan dua kolom: Port CLI tidak lagi sendirian
           separuh lebar dengan sel kosong di sebelahnya. */}
       <div className="grid grid-cols-1 gap-x-3 sm:grid-cols-2">
-        <Field label="Tipe OLT" error={formState.errors.model?.message}>
+        <Field label="Tipe OLT" required error={formState.errors.model?.message}>
           <input className={input} autoComplete="off" {...register("model")} />
         </Field>
-        <Field label="Jumlah port PON" error={formState.errors.pon_port_count?.message}>
+        <Field label="Jumlah port PON" required error={formState.errors.pon_port_count?.message}>
           <input className={`${input} font-mono-num`} type="number" min={1} max={128} {...register("pon_port_count")} />
         </Field>
-        <Field label="Maks ONU per port" error={formState.errors.max_onu_per_port?.message}>
+        <Field label="Maks ONU per port" required error={formState.errors.max_onu_per_port?.message}>
           <input className={`${input} font-mono-num`} type="number" min={1} max={256} {...register("max_onu_per_port")} />
         </Field>
         <Field label="Protokol CLI">
@@ -186,10 +186,10 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
             <option value="telnet">Telnet</option>
           </select>
         </Field>
-        <Field label="Port CLI" error={formState.errors.cli_port?.message}>
+        <Field label="Port CLI" required error={formState.errors.cli_port?.message}>
           <input className={`${input} font-mono-num`} type="number" min={1} max={65535} {...register("cli_port")} />
         </Field>
-        <Field label="Port SNMP" error={formState.errors.snmp_port?.message}>
+        <Field label="Port SNMP" required error={formState.errors.snmp_port?.message}>
           <input className={`${input} font-mono-num`} type="number" min={1} max={65535} {...register("snmp_port")} />
         </Field>
       </div>
@@ -200,19 +200,19 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
           di jaringan lokal tepercaya; bila memungkinkan, pakai SSH.</span>
         </p>
       )}
-      <Field label={edit ? "Nama pengguna CLI (kosong = tidak diubah)" : "Nama pengguna CLI"} error={formState.errors.cli_username?.message}>
+      <Field label={edit ? "Nama pengguna CLI (kosong = tidak diubah)" : "Nama pengguna CLI"} required={!edit} error={formState.errors.cli_username?.message}>
         <input className={input} autoComplete="off" placeholder={edit ? "Tersimpan, tidak ditampilkan" : "Contoh: admin"} {...register("cli_username")} />
       </Field>
       {/* shouldDirty wajib pada setValue kata sandi: tanpa itu RHF tidak
           menandai form kotor, Simpan tetap mati dan guard buang perubahan
           tidak menyala walau kata sandi baru sudah diketik. */}
       <Field label={edit ? "Kata sandi CLI (kosong = tidak diubah)" : "Kata sandi CLI"}
-             error={formState.errors.cli_password?.message}>
+             required={!edit} error={formState.errors.cli_password?.message}>
         <PasswordInput label="Kata sandi CLI" value={watch("cli_password") ?? ""}
                        onChange={(v) => setValue("cli_password", v, { shouldValidate: true, shouldDirty: true })} />
       </Field>
       <Field label={edit ? "Community SNMP (baca) (kosong = tetap)" : "Community SNMP (baca)"}
-             error={formState.errors.snmp_community?.message}>
+             required={!edit} error={formState.errors.snmp_community?.message}>
         <PasswordInput label="Community SNMP (baca)" value={watch("snmp_community") ?? ""}
                        onChange={(v) => setValue("snmp_community", v, { shouldValidate: true, shouldDirty: true })} />
       </Field>
@@ -276,7 +276,7 @@ function DeleteDialog({ olt, onClose }: { olt: OltRow; onClose: () => void }) {
     >
       {needsName && (
         <div className="mt-3">
-          <Field label="Ketik nama OLT">
+          <Field label="Ketik nama OLT" required>
             <input
               className={`${input} font-mono-num`}
               autoFocus={shouldAutoFocus()}

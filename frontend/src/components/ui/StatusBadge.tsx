@@ -33,17 +33,39 @@ const PILL: Record<string, string> = {
 
 /** Kapsul nada bersama untuk status non-enum (kartu OLT, tautan uplink,
  *  hasil log, port ONU, aktif/nonaktif settings): satu bentuk kapsul
- *  StatusBadge, nada dari peta PILL yang sama. */
-export function TonePill({ tone, title, className = "", children }: {
-  tone: "up" | "down" | "warn" | "idle";
+ *  StatusBadge, nada dari peta PILL yang sama. `brand` untuk penanda
+ *  bawaan/default; `dot={false}` untuk label kategori yang bukan
+ *  keadaan hidup (peran, bawaan) supaya titik tidak mengklaim status. */
+export function TonePill({ tone, title, className = "", dot = true, children }: {
+  tone: "up" | "down" | "warn" | "idle" | "brand";
   title?: string;
+  className?: string;
+  dot?: boolean;
+  children: React.ReactNode;
+}) {
+  const pill = tone === "brand"
+    ? "border-brand-soft bg-brand-soft text-brand"
+    : PILL[`text-${tone}`] ?? PILL["text-idle"];
+  return (
+    <span title={title} className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${pill} ${className}`}>
+      {dot && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />}
+      {children}
+    </span>
+  );
+}
+
+/** Tag informasi netral (bukan status): nama OLT, kategori log, VLAN
+ *  terpasang, nomor seri, hitungan. DESIGN §6/§8: kapsul hanya untuk
+ *  badge status, chip kecil memakai radius sm. Satu bentuk untuk semua
+ *  tag netral supaya radius dan bantalan tidak terbelah antar halaman. */
+export function InfoTag({ title, mono = false, className = "", children }: {
+  title?: string;
+  mono?: boolean;
   className?: string;
   children: React.ReactNode;
 }) {
-  const pill = PILL[`text-${tone}`] ?? PILL["text-idle"];
   return (
-    <span title={title} className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${pill} ${className}`}>
-      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
+    <span title={title} className={`inline-flex max-w-full shrink-0 items-center gap-1 rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs text-muted ${mono ? "font-mono-num" : ""} ${className}`}>
       {children}
     </span>
   );
