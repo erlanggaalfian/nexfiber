@@ -183,7 +183,7 @@ async def test_log_search_counts_by_default():
     assert (rows, total) == ([], 0)
     assert db.scalar_calls == 0
     sql = str(db.statements[0].compile(dialect=postgresql.dialect())).lower()
-    assert "count() over" in sql
+    assert "count(*) over" in sql
 
 
 # --- bentuk query agregasi OLT/PON ---------------------------------------
