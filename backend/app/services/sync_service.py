@@ -440,7 +440,8 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
             "serial_unverified_skipped": serial_unverified,
             "unmatched": unmatched,
             "relinked_zone": derived.get("relinked_zone", 0),
-            "relinked_splitter": derived.get("relinked_splitter", 0)}
+            "relinked_splitter": derived.get("relinked_splitter", 0),
+            "provisioning_failed": bool(derived.get("provisioning_failed"))}
 
 
 async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict:
@@ -568,12 +569,17 @@ def _clip_marked(value: str | None, limit: int) -> tuple[str | None, bool]:
     Deskripsi yang terpotong di tengah token (mis. odb_WNG-01B0) tidak
     boleh dipakai membuat master atau relink: token terakhirnya belum
     tentu utuh. Pemanggil mengadopsi teksnya untuk tampilan, tetapi
-    menahan turunan token saat penanda ini menyala.
+    menahan turunan token saat penanda ini menyala. Penanda ikut
+    tersimpan sebagai elipsis di ujung teks supaya jalur turunan
+    berikutnya (fill-empty metadata, insert) tetap tahu teks ini
+    terpotong tanpa perlu penanda terpisah di DB.
     """
     if value is None:
         return None, False
     stripped = value.strip()
-    return (stripped[:limit] or None), len(stripped) > limit
+    if len(stripped) > limit:
+        return stripped[:limit - 1] + "…", True
+    return (stripped or None), False
 
 async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: datetime) -> dict:
     """Adopsi isi NYATA OLT ke DB dari pembacaan read-only (PRD 3.1 poin 7: ONU existing
@@ -777,9 +783,9 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 serial_number=serial, auth_type="sn", onu_type=_clip(snap.onu_type, 50),
                 onu_type_id=type_id,
                 name=_clip(snap.name, 100), customer_name=_clip(snap.name, 100),
-                description=_clip(snap.description, 512),
+                description=_clip_marked(snap.description, 512)[0],
                 device_name=_clip(snap.name, 100),
-                device_description=_clip(snap.description, 512),
+                device_description=_clip_marked(snap.description, 512)[0],
                 status=snap.status, config_state="success",
                 admin_state=snap.admin_state,
                 mgmt_ip_mode=mgmt[1] if mgmt else None,
@@ -874,8 +880,10 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             # Perangkat = sumber kebenaran WAN: PPPoE di running-config menimpa kolom DB.
             onu.wan_mode, onu.onu_mode = "pppoe", "routing"
             onu.pppoe_username = snap.pppoe_username
-            if snap.pppoe_password:
-                onu.pppoe_password_enc = encrypt_secret(snap.pppoe_password)
+            # Sama seperti jalur running-config: username tanpa token
+            # password tidak dicampur password lama.
+            onu.pppoe_password_enc = (
+                encrypt_secret(snap.pppoe_password) if snap.pppoe_password else None)
             with_pppoe += 1
         elif snap.mng_read:
             if onu.pppoe_username or onu.pppoe_password_enc:
@@ -1027,19 +1035,35 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
     (DECISIONS "Job & scheduling": gabung ke job optical, jangan bikin job terpisah) —
     satu siklus koneksi ke OLT tiap 15 menit.
     """
-    inventory = await _adopt_inventory(db, olt, driver, datetime.now(UTC))
-    # Commit tahap inventaris CLI tersendiri (K5): adopsi yang sudah
-    # terbukti dari perangkat tidak boleh ikut rollback hanya karena
-    # bulkwalk optik SNMP sesudahnya gagal sesaat. Kegagalan optik
-    # menjadi hasil parsial jujur (optical_failed), bukan kegagalan
-    # seluruh siklus.
-    await db.commit()
+    try:
+        inventory = await _adopt_inventory(db, olt, driver, datetime.now(UTC))
+    except DriverError as exc:
+        # Inventaris CLI gagal (mis. timeout satu perintah): fase
+        # SNMP sesudahnya (optik, metadata, health) tetap jalan.
+        # Adopsi tidak terjadi siklus ini dan auto-hapus tidak
+        # berjalan karena snapshot tidak terbukti utuh.
+        await db.rollback()
+        inventory = {"inventory_failed": True,
+                     "inventory_error": str(exc)[:300],
+                     "description_changed_onu_ids": []}
+    else:
+        # Commit tahap inventaris CLI tersendiri (K5): adopsi yang sudah
+        # terbukti dari perangkat tidak boleh ikut rollback hanya karena
+        # bulkwalk optik SNMP sesudahnya gagal sesaat. Kegagalan optik
+        # menjadi hasil parsial jujur (optical_failed), bukan kegagalan
+        # seluruh siklus.
+        await db.commit()
     try:
         optical = await sync_onu_optical(db, olt, driver)
     except DriverError as exc:
         await db.rollback()
         optical = {"optical_failed": True, "optical_error": str(exc)[:300],
                    "olt_marked_ok": False}
+    else:
+        # Fase optik yang berhasil di-commit sendiri: rollback fase
+        # metadata sesudahnya tidak boleh membuang sampel optik dan
+        # histori sinyal yang sudah terbukti terbaca.
+        await db.commit()
     # Provisioning per-ONU (VLAN layanan, profil kecepatan, jarak) — SNMP, 7 bulkwalk untuk
     # seluruh OLT. Tanpa langkah ini `onus.service_vlan_ids` tidak pernah terisi dan modal
     # "Update attached VLANs" selalu terbuka tanpa centang: `sync_onu_metadata` sudah ada
@@ -1095,6 +1119,10 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
         olt.health_cli_at = now
     if health.snmp_read:
         olt.health_snmp_at = now
+    # Commit fase health sebelum refresh PON: rollback refresh PON
+    # hanya membuang tulisan PON fase itu, bukan cap waktu dan nilai
+    # health yang sudah berhasil dibaca.
+    await db.commit()
     try:
         await _upsert_pon_ports(
             db, olt.id, {(p.slot, p.port): p.ifindex for p in await driver.list_pon_ports()}, now

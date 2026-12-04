@@ -35,7 +35,7 @@ from app.core.security import decrypt_secret, encrypt_secret
 from app.core.signal import BUCKETS, rx_bucket, valid_rx_dbm
 from app.drivers.base import OltDriver
 from app.drivers.errors import is_absence_output, result_error
-from app.drivers.onu_report import parse_management_ip, parse_pppoe, parse_wan_vlan, wan_vlan_not_management
+from app.drivers.onu_report import PPPOE_UNREADABLE, parse_management_ip, parse_pppoe, parse_wan_vlan, wan_vlan_not_management
 from app.drivers.zte_onu_actions import validate_cli_text
 from app.drivers.types import AuthorizeRequest, DriverResult, ModifyRequest
 from app.models.job import Job
@@ -654,6 +654,44 @@ async def customer_id_taken(db: AsyncSession, customer_id: str,
         return await onu_repo.exists_customer_id(db, customer_id)
     return await onu_repo.exists_customer_id_scoped(db, customer_id, scope_olt_ids(user))
 
+async def require_vlan_egress(db: AsyncSession, vlan: Vlan, olt_id: int,
+                              exclude_onu_id: int | None = None) -> None:
+    """Tolak pemakaian VLAN milik OLT yang belum punya jalan keluar.
+
+    VLAN yang baru dibuat lewat Nexfiber hanya dibuat di perangkat
+    (`create_vlan` tidak memasang switchport uplink). Mengotorisasi
+    ONU ke VLAN itu sebelum port uplink diatur menghasilkan
+    config_state sukses tetapi trafik pelanggan ter-blackhole.
+    Gerbang ini meniru gerbang speed profile belum ter-push.
+
+    Pengecualian jujur: VLAN global (egress-nya tidak dicatat per
+    OLT di Nexfiber) dan VLAN yang sudah terbukti dipakai ONU lain
+    di OLT ini (VLAN hasil adopsi perangkat yang tagging uplink-nya
+    belum pernah dicatat Nexfiber, tetapi layanannya sudah berjalan)
+    tidak ditolak.
+    """
+    if vlan.olt_id is None or getattr(vlan, "uplink_ports", None):
+        return
+    stmt = select(Onu.id).where(
+        Onu.olt_id == olt_id, Onu.vlan_id == vlan.id,
+        Onu.deleted_at.is_(None)).limit(1)
+    if exclude_onu_id is not None:
+        stmt = stmt.where(Onu.id != exclude_onu_id)
+    if await db.scalar(stmt) is not None:
+        return
+    rows = (await db.execute(select(Onu.id, Onu.service_vlan_ids).where(
+        Onu.olt_id == olt_id, Onu.deleted_at.is_(None),
+        Onu.service_vlan_ids.is_not(None)))).all()
+    for onu_id, numbers in rows:
+        if exclude_onu_id is not None and onu_id == exclude_onu_id:
+            continue
+        if isinstance(numbers, list) and vlan.vlan_id in numbers:
+            return
+    raise ValidationAppError(
+        f"VLAN {vlan.vlan_id} belum punya port uplink di OLT ini; "
+        "atur port uplink VLAN dulu di tab VLAN Detail OLT")
+
+
 async def _check_authorize(db: AsyncSession, body: AuthorizeBody, user: User) -> UnconfiguredOnu:
     # Kanonisasi SEBELUM semua cek, supaya cek duplikat dan baris yang disimpan
     # memakai bentuk yang sama dengan yang dipakai sync perangkat (uppercase).
@@ -755,6 +793,7 @@ async def _check_authorize(db: AsyncSession, body: AuthorizeBody, user: User) ->
         if vlan is None or vlan.is_active is False \
                 or (vlan.olt_id is not None and vlan.olt_id != body.olt_id):
             raise NotFoundError(f"VLAN {body.vlan_id} not found for this OLT")
+        await require_vlan_egress(db, vlan, body.olt_id)
     for pid, direction in ((body.download_speed_profile_id, "download"),
                            (body.upload_speed_profile_id, "upload")):
         if not pid:
@@ -893,6 +932,7 @@ async def _validate_job_payload(db: AsyncSession, onu: Onu, job_type: str,
             raise NotFoundError(f"VLAN {payload['vlan_id']} not found for this OLT")
         if vlan.id == onu.vlan_id:
             raise ConflictError("VLAN ONU sudah sama dengan yang dipilih")
+        await require_vlan_egress(db, vlan, onu.olt_id, exclude_onu_id=onu.id)
     elif job_type == "replace_onu":
         # Kanonisasi di sini supaya validasi dan worker memakai bentuk yang sama;
         # payload asli tidak diubah (worker menormalisasi ulang sebelum menyimpan).
@@ -1209,6 +1249,10 @@ async def authorize_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     if vlan is not None and (vlan.is_active is False
                              or (vlan.olt_id is not None and vlan.olt_id != onu.olt_id)):
         raise NotFoundError(f"VLAN {vlan.id} tidak valid untuk OLT ini")
+    if vlan is not None:
+        # Gerbang egress dicek ulang di worker: port uplink bisa
+        # dicabut antara enqueue dan eksekusi.
+        await require_vlan_egress(db, vlan, onu.olt_id, exclude_onu_id=onu.id)
     dn_profile = await db.get(SpeedProfile, onu.download_speed_profile_id) \
         if onu.download_speed_profile_id else None
     up_profile = await db.get(SpeedProfile, onu.upload_speed_profile_id) \
@@ -1450,6 +1494,7 @@ async def set_onu_vlan(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     if vlan is None or vlan.is_active is False \
             or (vlan.olt_id is not None and vlan.olt_id != onu.olt_id):
         raise NotFoundError(f"VLAN {job.payload['vlan_id']} not found for this OLT")
+    await require_vlan_egress(db, vlan, onu.olt_id, exclude_onu_id=onu.id)
     old = await db.get(Vlan, onu.vlan_id) if onu.vlan_id else None
     result = await driver.set_onu_vlan(pon.slot, pon.port, onu.onu_index,
                                        old.vlan_id if old else None, vlan.vlan_id)
@@ -1830,12 +1875,16 @@ def _sync_wan_from_running(onu: Onu, output: str, management: set[int]) -> None:
     vlan = wan_vlan_not_management(parse_wan_vlan(output), parse_management_ip(output), management)
     if vlan is not None:
         onu.wan_vlan = vlan
-    if found is None:
+    if found is None or found == PPPOE_UNREADABLE:
+        # Baris PPPoE ada tetapi pasangan tidak terbaca utuh: kolom
+        # PPPoE lama dipertahankan utuh. Sentinel tidak boleh menulis
+        # username kosong atau memaksa mode PPPoE.
         return
     user, password = found
     onu.wan_mode, onu.onu_mode, onu.pppoe_username = "pppoe", "routing", user[:100]
-    if password:
-        onu.pppoe_password_enc = encrypt_secret(password)
+    # Username perangkat tanpa token password berarti pasangan lama
+    # tidak dipertahankan: username baru tidak dicampur password lama.
+    onu.pppoe_password_enc = encrypt_secret(password) if password else None
 
 
 async def read_onu_status(db: AsyncSession, job: Job, driver: OltDriver) -> dict:

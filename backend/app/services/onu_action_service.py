@@ -607,6 +607,17 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         if new_management:
             raise ValidationError(
                 f"VLAN management tidak boleh ditambahkan ke ONU: {new_management}")
+        # VLAN BARU yang ditambahkan wajib punya jalan keluar uplink
+        # (gerbang yang sama dengan authorize): VLAN yang sudah
+        # terpasang dipertahankan tanpa gerbang.
+        master_by_number = {v.vlan_id: v for v in vlans}
+        for n in vlan_numbers:
+            if n in existing:
+                continue
+            master = master_by_number.get(n)
+            if master is not None:
+                await onu_service.require_vlan_egress(
+                    db, master, onu.olt_id, exclude_onu_id=onu.id)
         previous_vlan_count = len(existing)
         # Indeks service-port nyata dari sinkron inventaris. Pengurangan
         # tanpa indeks nyata bisa meninggalkan service-port tidak
@@ -637,6 +648,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                     raise ValidationError(f"VLAN {value} tidak terdaftar di OLT ini")
                 if row.type == "management":
                     raise ValidationError(f"VLAN {value} adalah VLAN management")
+                await onu_service.require_vlan_egress(db, row, onu.olt_id)
         allowed = body.get("allowed_vlans")
         if allowed is not None:
             if not isinstance(allowed, list):
@@ -649,6 +661,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                     raise ValidationError(f"VLAN {n} tidak terdaftar di OLT ini")
                 if row.type == "management":
                     raise ValidationError(f"VLAN {n} adalah VLAN management")
+                await onu_service.require_vlan_egress(db, row, onu.olt_id)
             # Trunk/hybrid dengan allowed kosong tidak punya perintah hapus yang
             # terbukti, jadi kirimannya hanya akan diam-diam mempertahankan daftar
             # lama — tolak di sini daripada menyesatkan.

@@ -145,6 +145,36 @@ def is_session_refusal(exc: Exception) -> bool:
         or type(exc).__name__ in SESSION_REFUSAL_EXCEPTION_NAMES
 
 
+# Nama exception timeout pembacaan netmiko di tengah perintah.
+COMMAND_TIMEOUT_EXCEPTION_NAMES = frozenset({
+    "ReadTimeout", "NetmikoTimeoutException", "NetmikoTimeoutError",
+})
+
+
+def wrap_command_error(exc: Exception) -> Exception:
+    """Bungkus kegagalan di TENGAH perintah menjadi DriverError.
+
+    Timeout pembacaan (asyncio wait_for -> TimeoutError, netmiko
+    ReadTimeout) dan koneksi putus di tengah perintah (OSError/EOFError)
+    adalah kegagalan perangkat yang harus tercatat sebagai DriverError
+    supaya isolasi fase job (except DriverError) benar-benar menahan
+    kegagalan satu fase tanpa membatalkan fase lain. Pembatalan job
+    (CancelledError dari batas keras worker) diteruskan apa adanya:
+    itu bukan kegagalan perangkat dan tidak boleh disamarkan.
+    DriverError yang sudah benar (termasuk SessionRefusedError dari
+    fase connect) diteruskan apa adanya. Pesan dibuat generik tanpa
+    str(exc) supaya tidak ada kredensial/host yang ikut terbawa.
+    """
+    if isinstance(exc, DriverError):
+        return exc
+    if isinstance(exc, TimeoutError) \
+            or type(exc).__name__ in COMMAND_TIMEOUT_EXCEPTION_NAMES:
+        return DriverError("Timeout membaca keluaran OLT")
+    if isinstance(exc, (OSError, EOFError)):
+        return DriverError("Koneksi CLI ke OLT terputus di tengah perintah")
+    return exc
+
+
 def wrap_connect_error(exc: Exception) -> Exception:
     """Bungkus kegagalan fase connect menjadi SessionRefusedError.
 

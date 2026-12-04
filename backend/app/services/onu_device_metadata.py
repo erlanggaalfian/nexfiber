@@ -37,9 +37,14 @@ _DELIMS = ("zone", "descr", "odb", "authd", "contact", "name", "extid")
 _NEXT = r"(?=_(?:" + "|".join(_DELIMS) + r")_|$)"
 
 
-def _field(desc: str, key: str) -> str | None:
+def _field(desc: str, key: str, *, drop_tail: bool = False) -> str | None:
     m = re.search(rf"(?:^|_){key}_(.*?){_NEXT}", desc, re.I | re.S)
     if not m:
+        return None
+    if drop_tail and m.end(1) >= len(desc):
+        # Nilai field ini mencapai ujung teks terpotong: tokennya
+        # belum tentu utuh (mis. odb_WNG-01B0 dari WNG-01B0102), jadi
+        # tidak boleh dipakai membuat master atau relink.
         return None
     value = m.group(1).strip().strip("_").strip()
     return value or None
@@ -69,11 +74,15 @@ class DeviceMetadata:
     structured: bool = False
 
 
-def parse_device_description(description: str | None) -> DeviceMetadata:
+def parse_device_description(description: str | None,
+                             *, truncated: bool = False) -> DeviceMetadata:
     """`description` ONU -> metadata terstruktur.
 
     Toleran: description boleh (a) terstruktur penuh, (b) campuran (hanya `zone_` atau
     hanya `_authd_`), atau (c) teks bebas. Bentuk (c) TIDAK dipaksa jadi zone/ODP.
+    `truncated=True` (teks terpotong batas kolom): field terakhir yang
+    nilainya mencapai ujung teks dibuang karena tokennya belum tentu
+    utuh; field yang diakhiri delimiter berikutnya tetap sah.
     """
     if not description:
         return DeviceMetadata()
@@ -85,11 +94,11 @@ def parse_device_description(description: str | None) -> DeviceMetadata:
         meta.free_text = _clean(desc)
         return meta
 
-    meta.zone = _clean(_field(desc, "zone"))
-    meta.address = _clean(_field(desc, "descr"))
-    meta.contact = _clean(_field(desc, "contact"))
-    meta.external_id = _clean(_field(desc, "extid"))
-    splitter = _clean(_field(desc, "odb"))
+    meta.zone = _clean(_field(desc, "zone", drop_tail=truncated))
+    meta.address = _clean(_field(desc, "descr", drop_tail=truncated))
+    meta.contact = _clean(_field(desc, "contact", drop_tail=truncated))
+    meta.external_id = _clean(_field(desc, "extid", drop_tail=truncated))
+    splitter = _clean(_field(desc, "odb", drop_tail=truncated))
     if splitter:
         splitter = re.sub(r"^ODP\s+", "", splitter, flags=re.I)
         # Referensi kadang menempelkan koordinat ke nama ODP; buang jejaknya.
@@ -146,11 +155,21 @@ class ServicePort:
 
 
 def parse_service_ports(config_text: str) -> list[ServicePort]:
-    """Semua baris `service-port` satu stanza `interface gpon-onu_...` (urutan perangkat)."""
-    return [
-        ServicePort(int(m["sp"]), int(m["vport"]), int(m["user_vlan"]), int(m["vlan"]))
-        for m in _SERVICE_PORT_RE.finditer(config_text or "")
-    ]
+    """Semua baris `service-port` satu stanza `interface gpon-onu_...` (urutan perangkat).
+
+    Token angka ribuan digit atau VLAN di luar 1..4094 adalah baris
+    rusak: dilewati, bukan meledakkan parser dengan ValueError int().
+    """
+    ports: list[ServicePort] = []
+    for m in _SERVICE_PORT_RE.finditer(config_text or ""):
+        tokens = (m["sp"], m["vport"], m["user_vlan"], m["vlan"])
+        if any(len(t) > 10 or not t.isascii() for t in tokens):
+            continue
+        sp, vport, user_vlan, vlan = (int(t) for t in tokens)
+        if not (1 <= user_vlan <= 4094 and 1 <= vlan <= 4094):
+            continue
+        ports.append(ServicePort(sp, vport, user_vlan, vlan))
+    return ports
 
 
 def service_vlan_ids(config_text: str) -> list[int]:

@@ -325,6 +325,19 @@ class FakeDb:
         self.commits += 1
 
     async def execute(self, _stmt):
+        class _Result:
+            def all(self):
+                return []
+
+            def scalars(self):
+                return iter(())
+
+            def scalar(self):
+                return None
+
+        return _Result()
+
+    async def scalar(self, _stmt):
         return None
 
 
@@ -396,7 +409,7 @@ async def test_set_onu_vlan_passes_old_vlan_and_updates_row(patched):
 
     onu, _ = patched
     onu.vlan_id = 7
-    db = FakeDb({("Vlan", 9): Vlan(id=9, olt_id=8, vlan_id=200, name="NEW"),
+    db = FakeDb({("Vlan", 9): Vlan(id=9, olt_id=8, vlan_id=200, name="NEW", uplink_ports={"gei_1/3/1": "tagged"}),
                  ("Vlan", 7): Vlan(id=7, olt_id=8, vlan_id=100, name="OLD")})
     driver = FakeDriver()
     await onu_service.set_onu_vlan(db, FakeJob({"vlan_id": 9}), driver)
@@ -409,7 +422,7 @@ async def test_set_onu_vlan_rejected_keeps_old_vlan(patched):
 
     onu, _ = patched
     onu.vlan_id = 7
-    db = FakeDb({("Vlan", 9): Vlan(id=9, olt_id=8, vlan_id=200, name="NEW"),
+    db = FakeDb({("Vlan", 9): Vlan(id=9, olt_id=8, vlan_id=200, name="NEW", uplink_ports={"gei_1/3/1": "tagged"}),
                  ("Vlan", 7): Vlan(id=7, olt_id=8, vlan_id=100, name="OLD")})
     with pytest.raises(CommandRejectedError):
         await onu_service.set_onu_vlan(db, FakeJob({"vlan_id": 9}), FakeDriver(success=False))

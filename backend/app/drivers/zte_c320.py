@@ -21,7 +21,7 @@ import math
 import re
 import time
 
-from app.core.exceptions import DriverError, NotSupportedError
+from app.core.exceptions import DriverError, NotSupportedError, wrap_command_error
 from app.core.serial import is_valid_serial, normalize_serial
 from app.drivers import onu_report
 from app.drivers import zte_onu_actions as za
@@ -316,7 +316,7 @@ def pick_profile(by_index: dict[str, str | None]) -> str | None:
     """
     if not by_index:
         return None
-    smallest = min(by_index, key=lambda k: int(k) if k.isascii() and k.isdigit() else 1 << 30)
+    smallest = min(by_index, key=lambda k: _safe_int(k) if _safe_int(k) is not None else 1 << 30)
     return by_index[smallest] or None
 
 
@@ -370,6 +370,20 @@ def _bounded_int(value: int | None, lo: int, hi: int) -> int | None:
     return value
 
 
+def _safe_int(token: str | None) -> int | None:
+    """int() yang tidak pernah meledak pada token perangkat aneh.
+
+    str.isdigit() menerima digit Unicode non-desimal ('²') yang
+    ditolak int(), dan token ribuan digit melewati batas konversi
+    int Python. Token di luar ASCII atau lebih dari 10 digit bukan
+    angka perangkat yang sah: None, baris dilewati parser.
+    """
+    if token is None or not token.isascii() or not token.isdigit() \
+            or len(token) > 10:
+        return None
+    return int(token)
+
+
 def _snmp_text(value: object) -> str:
     """Teks SNMP -> str yang aman disimpan dan dikirim balik ke CLI.
 
@@ -416,9 +430,10 @@ def _oid_suffix_ints(oid: str, base_oid: str, count: int) -> tuple[int, ...] | N
     # (mis. "²") yang ditolak int() dengan ValueError — satu suffix
     # aneh lalu menjatuhkan seluruh job, persis yang fungsi ini ada
     # untuk mencegahnya.
-    if len(parts) != count or not all(p.isascii() and p.isdigit() for p in parts):
+    values = tuple(_safe_int(p) for p in parts)
+    if len(parts) != count or any(v is None for v in values):
         return None
-    return tuple(int(p) for p in parts)
+    return values
 
 
 # Cache nama port uplink hasil probe `show card` per OLT (kunci host:port
@@ -496,13 +511,19 @@ class ZteC320Driver(OltDriver):
         mengubah data. Transport/fake tanpa show jatuh ke send_command.
         """
         show = getattr(cli, "show", None)
-        if show is None:
-            return await cli.send_command(command)
-        params = inspect.signature(show).parameters
-        if "read_timeout" in params or any(
-                p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
-            return await show(command, read_timeout=read_timeout)
-        return await show(command)
+        try:
+            if show is None:
+                return await cli.send_command(command)
+            params = inspect.signature(show).parameters
+            if "read_timeout" in params or any(
+                    p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                return await show(command, read_timeout=read_timeout)
+            return await show(command)
+        except Exception as exc:
+            # Timeout/putus di tengah baca menjadi DriverError di titik
+            # ini juga (transport/fake yang belum membungkusnya), supaya
+            # isolasi fase except DriverError benar-benar bekerja.
+            raise wrap_command_error(exc) from exc
 
     def _result(self, command: str, output: str) -> DriverResult:
         # raw_command/raw_output masuk activity_logs dan job.result: nilai
@@ -668,13 +689,19 @@ class ZteC320Driver(OltDriver):
             outputs.append(out)
             return out
 
-        first = await cli.send_command("configure terminal")
+        async def _send(cmd: str) -> str:
+            try:
+                return await cli.send_command(cmd)
+            except Exception as exc:
+                raise wrap_command_error(exc) from exc
+
+        first = await _send("configure terminal")
         outputs.append(first)
         if is_error_output(first, ZTE_ERROR_PATTERNS):
             sent.append("configure terminal")
             return _done(False, "OLT menolak masuk mode konfigurasi")
         for cmd in commands:
-            out = await cli.send_command(cmd)
+            out = await _send(cmd)
             outputs.append(out)
             sent.append(cmd)
             if has_confirmation_prompt(out):
@@ -788,14 +815,30 @@ class ZteC320Driver(OltDriver):
         NEXFIBER-CLI-REFERENCE), suhu dan uptime lewat SNMP. Satu koneksi CLI untuk ketiga
         perintah — ini yang dibagi dengan optical di job sync_olt_metrics.
         """
+        # Tiga perintah CLI diisolasi per perintah: satu perintah yang
+        # gagal tidak boleh membatalkan dua perintah lain dan seluruh
+        # pembacaan SNMP sesudahnya. cli_read hanya True bila ketiganya
+        # terbaca DAN ter-parse menghasilkan nilai, supaya cap
+        # health_cli_at tidak maju untuk kelompok field yang basi.
+        cards_out = processor_out = version_out = ""
+        cli_ok = True
         async with self._open_cli() as cli:
-            cards_out = await self._read(cli, "show card")
-            _raise_on_cli_error("show card", cards_out)
-            processor_out = await self._read(cli, "show processor")
-            _raise_on_cli_error("show processor", processor_out)
-            version_out = await self._read(cli, "show version-running")
-            _raise_on_cli_error("show version-running", version_out)
+            for command in ("show card", "show processor", "show version-running"):
+                try:
+                    out = await self._read(cli, command)
+                    _raise_on_cli_error(command, out)
+                except DriverError:
+                    cli_ok = False
+                    continue
+                if command == "show card":
+                    cards_out = out
+                elif command == "show processor":
+                    processor_out = out
+                else:
+                    version_out = out
         cards = _merge_card_load(_parse_cards(cards_out), _parse_processor(processor_out))
+        software_version = _parse_software_version(version_out)
+        cli_read = cli_ok and bool(cards) and software_version is not None
         # CPU kartu kontrol: SENGAJA tidak diubah ke "kartu kontrol" berdasarkan tebakan
         # nama tipe (SCXN/dll) — tidak ada transkrip `show card` terverifikasi yang
         # membedakan kartu kontrol dari kartu layanan di repo ini, jadi menebak tipe
@@ -812,18 +855,18 @@ class ZteC320Driver(OltDriver):
             ram_pct=main.ram_pct if main else None,
             temperature_c=temperature_c,
             uptime_seconds=uptime_seconds,
-            software_version=_parse_software_version(version_out),
+            software_version=software_version,
             cards=cards,
             uplink_ports=uplink_ports,
             sys_name=sys_name,
             sys_location=sys_location,
-            # Blok CLI di atas menaikkan galat bila gagal, jadi sampai di
-            # sini berarti CLI terbaca. SNMP terbaca bila minimal satu
-            # nilai SNMP benar-benar kembali.
-            cli_read=True,
-            snmp_read=any(v is not None for v in (
-                temperature_c, uptime_seconds, sys_name, sys_location))
-            or bool(uplink_ports),
+            # Cap per sumber hanya maju bila kelompok field sumber itu
+            # benar-benar terbaca: CLI menuntut ketiga perintah ter-parse,
+            # SNMP menuntut dua metrik numeriknya (suhu dan uptime).
+            # sysName/sysLocation/uplink tetap ditulis bila kembali,
+            # tetapi tidak memajukan cap SNMP sendirian.
+            cli_read=cli_read,
+            snmp_read=temperature_c is not None and uptime_seconds is not None,
         )
 
     async def _list_uplink_ports(self) -> list[str]:
@@ -1135,6 +1178,22 @@ class ZteC320Driver(OltDriver):
             raise DriverError(
                 f"show gpon onu uncfg ditolak perangkat: "
                 f"{redact_secrets(output.strip()[:200])}")
+        # Keluaran substantif tanpa satu pun baris terparse bukan
+        # bukti daftar kosong: format firmware bisa bergeser, dan
+        # mengembalikan [] akan menghapus seluruh pending. Gagal
+        # jujur; pemanggil tidak me-wipe apa pun saat driver melempar.
+        substantive = [
+            line.strip() for line in output.splitlines()
+            if line.strip() and line.strip() != command
+            and not line.strip().endswith(("#", ">"))
+        ]
+        if substantive:
+            from app.core.exceptions import DriverError
+
+            raise DriverError(
+                "show gpon onu uncfg: keluaran perangkat tidak terparse "
+                f"({len(substantive)} baris tanpa baris ONU sah); "
+                "daftar pending tidak diubah")
         return rows
 
     async def authorize(self, req: AuthorizeRequest) -> DriverResult:
@@ -1305,7 +1364,11 @@ class ZteC320Driver(OltDriver):
                         f"show gpon onu baseinfo gpon-olt_1/{slot}/{port}",
                         read_timeout=min(120, int(remaining)),
                     )
-                except DriverError:
+                except (DriverError, TimeoutError):
+                    # Timeout satu PON (transport membungkusnya menjadi
+                    # DriverError; TimeoutError ditangkap juga untuk
+                    # transport/fake yang belum) hanya membuat PON itu
+                    # tidak ter-resolve, bukan membatalkan inventaris.
                     continue
                 # Baseinfo %Error per PON bukan kegagalan total:
                 # serial PON itu tidak ter-resolve dan snapshot
@@ -1619,9 +1682,11 @@ class ZteC320Driver(OltDriver):
             try:
                 # Sentinel agen (mis. 2147483647) bukan kapasitas profil:
                 # tanpa batas ini master profil dibuat dengan kbps raksasa
-                # dan tampil sebagai kecepatan karangan.
+                # dan tampil sebagai kecepatan karangan. Batas bawah 64
+                # sama dengan jalur CLI (_kbps_after) dan skema API:
+                # 0 kbps bukan profil sah, melainkan tidak terbaca.
                 kbps[str(suffix[0])] = _bounded_int(
-                    int(value), 0, MAX_PROFILE_KBPS)
+                    int(value), 64, MAX_PROFILE_KBPS)
             except (TypeError, ValueError):
                 kbps[str(suffix[0])] = None
         return names, [
@@ -2275,11 +2340,20 @@ _STANZA_TERMINATOR_RE = re.compile(
 
 
 def _stanza_complete(output: str, match_end: int) -> bool:
-    rest = output[match_end:]
-    if not rest.strip():
-        return False  # keluaran berhenti di stanza ini: terpotong
-    first = next((ln for ln in rest.splitlines() if ln.strip()), "")
-    return bool(_STANZA_TERMINATOR_RE.match(first.strip()))
+    # Pindai maju baris demi baris dari match_end tanpa menyalin sisa
+    # keluaran: menyalin output[match_end:] untuk tiap stanza membuat
+    # parsing running-config kuadratik (ribuan stanza x sisa MB).
+    pos = match_end
+    end = len(output)
+    while pos < end:
+        nl = output.find("\n", pos)
+        line = output[pos:] if nl == -1 else output[pos:nl]
+        if line.strip():
+            return bool(_STANZA_TERMINATOR_RE.match(line.strip()))
+        if nl == -1:
+            break
+        pos = nl + 1
+    return False  # keluaran berhenti di stanza ini: terpotong
 _ONU_CFG_NAME_RE = re.compile(r"^[ \t]+name[ \t]+(\S.*)$", re.M)
 _ONU_CFG_DESCR_RE = re.compile(r"^[ \t]+description[ \t]+(\S.*)$", re.M)
 
@@ -2507,24 +2581,26 @@ def _parse_vlan_summary(output: str) -> list[int]:
                 continue
             if "-" in token:
                 lo, _, hi = token.partition("-")
-                if lo.isdigit() and hi.isdigit():
+                lo_v, hi_v = _safe_int(lo), _safe_int(hi)
+                if lo_v is not None and hi_v is not None:
                     # Clamp SEBELUM ekspansi rentang: keluaran perangkat
                     # rusak seperti "1-99999999" tidak boleh membuat
                     # worker membangun set raksasa dan menggantung job.
-                    lo_i, hi_i = max(1, int(lo)), min(4094, int(hi))
+                    lo_i, hi_i = max(1, lo_v), min(4094, hi_v)
                     if lo_i <= hi_i:
                         vlans.update(range(lo_i, hi_i + 1))
-            elif token.isdigit():
-                vlans.add(int(token))
+            else:
+                value = _safe_int(token)
+                if value is not None:
+                    vlans.add(value)
     return sorted(v for v in vlans if 1 <= v <= 4094)
 
 def _parse_onu_ids(output: str) -> list[int]:
     ids: list[int] = []
     for line in output.splitlines():
         parts = line.split()
-        if len(parts) >= 3 and parts[0] == "onu" and parts[1].isascii() \
-                and parts[1].isdigit() and parts[2] == "type":
-            onu_id = _bounded_int(int(parts[1]), 1, MAX_ONU_ID)
+        if len(parts) >= 3 and parts[0] == "onu" and parts[2] == "type":
+            onu_id = _bounded_int(_safe_int(parts[1]), 1, MAX_ONU_ID)
             if onu_id is not None:
                 ids.append(onu_id)
     return ids
@@ -2541,11 +2617,11 @@ def _kbps_after(parts: list[str], keyword: str) -> int | None:
     if keyword not in parts:
         return None
     value = parts[parts.index(keyword) + 1 :]
-    if not value or not (value[0].isascii() and value[0].isdigit()):
+    if not value:
         return None
     # Di bawah 64 kbps bukan profil sah (skema API minimum 64): nilai 0
     # dari baris perangkat berarti tidak terbaca, bukan kecepatan 0.
-    return _bounded_int(int(value[0]), 64, MAX_PROFILE_KBPS)
+    return _bounded_int(_safe_int(value[0]), 64, MAX_PROFILE_KBPS)
 
 def _parse_traffic_profiles(output: str) -> list[TrafficProfile]:
     """Lines of `show running-config | include profile tcont|traffic`:
@@ -2596,7 +2672,8 @@ def _parse_cards(output: str) -> list[OltCard]:
         if not m:
             continue
         rack, shelf, slot, rest = m.groups()
-        if not (rack.isdigit() and shelf.isdigit() and slot.isdigit()):
+        slot_i = _safe_int(slot)
+        if _safe_int(rack) is None or _safe_int(shelf) is None or slot_i is None:
             continue
         tokens = rest.split()
         if len(tokens) < 2:
@@ -2604,12 +2681,14 @@ def _parse_cards(output: str) -> list[OltCard]:
         status = tokens[-1]
         mid = tokens[:-1]
         cfg_type = mid[0]
-        port_idx = next((i for i, t in enumerate(mid[1:], start=1) if t.isdigit()), None)
+        port_idx = next(
+            (i for i, t in enumerate(mid[1:], start=1) if _safe_int(t) is not None),
+            None)
         if port_idx is None:
             continue
         real_type = mid[1] if port_idx == 2 else None
-        port_count = int(mid[port_idx])
-        if not (0 <= int(slot) <= MAX_SLOT and port_count <= MAX_CARD_PORTS):
+        port_count = _safe_int(mid[port_idx])
+        if port_count is None or not (0 <= slot_i <= MAX_SLOT and port_count <= MAX_CARD_PORTS):
             # Slot/jumlah port mustahil: baris rusak (slot 0 sah: kartu
             # kontrol). Jumlah port tanpa
             # batas membuat probe uplink mengirim satu perintah CLI per
@@ -2622,7 +2701,7 @@ def _parse_cards(output: str) -> list[OltCard]:
         hardware_version = versions[0] if len(versions) >= 2 else None
         software_version = versions[1] if len(versions) >= 2 else None
         cards.append(OltCard(
-            slot=int(slot), cfg_type=cfg_type, real_type=real_type,
+            slot=slot_i, cfg_type=cfg_type, real_type=real_type,
             port_count=port_count, hardware_version=hardware_version,
             software_version=software_version, status=status.lower(),
         ))
@@ -2641,8 +2720,8 @@ def _parse_processor(output: str) -> dict[int, tuple[float | None, float | None]
         m = _PROCESSOR_ROW_RE.match(line)
         if not m:
             continue
-        slot = int(m.group(3))
-        if not 0 <= slot <= MAX_SLOT:
+        slot = _safe_int(m.group(3))
+        if slot is None or not 0 <= slot <= MAX_SLOT:
             continue  # slot karangan akan menjadi kartu hantu di tab Kartu OLT
         load[slot] = (_pct(m.group(4)), _pct(m.group(8)))
     return load
@@ -2950,8 +3029,8 @@ def parse_uplink_config(config_text: str) -> dict[str, dict]:
                                 continue
                             if 1 <= lo_i <= hi_i <= 4094 and hi_i - lo_i <= 4094:
                                 target.extend(range(lo_i, hi_i + 1))
-                        elif token.isdigit():
-                            value = _bounded_int(int(token), 1, 4094)
+                        else:
+                            value = _bounded_int(_safe_int(token), 1, 4094)
                             if value is not None:
                                 target.append(value)
             elif stripped == "exit" or stripped == "!":

@@ -268,7 +268,7 @@ def wan_block(ip_host: str, running: str = "") -> str:
         lines.append(f"{'PPPoE WAN:':<18}{wan_id}")
         if nat:
             lines.append(f"{'NAT:':<18}{nat.group(2)}")
-        lines.append(f"{'Username:':<18}{pppoe[0]}")
+        lines.append(f"{'Username:':<18}{pppoe[0] or 'tidak terbaca'}")
         lines.append(f"{'Status:':<18}{'connected' if active.get(wan_id) else 'disconnected'}")
     return "\n".join(lines)
 
@@ -488,7 +488,7 @@ def wan_block_offline(ip_host: str, running: str = "") -> str:
         lines.append(f"{'PPPoE WAN:':<18}{int(nat.group(1)) if nat else 1}")
         if nat:
             lines.append(f"{'NAT:':<18}{nat.group(2)}")
-        lines.append(f"{'Username:':<18}{pppoe[0]}")
+        lines.append(f"{'Username:':<18}{pppoe[0] or 'tidak terbaca'}")
         lines.append(f"{'Status:':<18}disconnected")
     return "\n".join(lines)
 
@@ -550,7 +550,10 @@ def running_config_report(*, detail_info: str, onu_iface_config: str,
     return "\n!\n".join(blocks) + "\n!"
 
 
-_PPPOE_RE = re.compile(r"^\s*pppoe\s+\d+\b.*?\buser\s+(\S+)(?:.*?\bpassword\s+(\S+))?", re.I | re.M)
+# [ \t] bukan \s di sekitar user/password: \s menyeberang baris, jadi
+# baris terpotong "... password" di ujung baris akan menangkap token
+# pertama baris berikutnya sebagai password karangan.
+_PPPOE_RE = re.compile(r"^\s*pppoe\s+\d+\b.*?\buser[ \t]+(\S+)(?:.*?\bpassword[ \t]+(\S+))?", re.I | re.M)
 _PPPOE_LINE_RE = re.compile(r"^\s*pppoe\s+\d+\b.*$", re.I | re.M)
 
 # Pasangan PPPoE ada tetapi tidak terbaca utuh (baris terpotong sesudah

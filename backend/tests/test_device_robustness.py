@@ -256,7 +256,9 @@ class _HangingConn:
 async def test_ssh_send_command_times_out_instead_of_hanging():
     transport = SshTransport(host="192.0.2.1", username="u", password="x")
     transport._conn = _HangingConn()
-    with pytest.raises(TimeoutError):
+    # Timeout tengah perintah dinormalisasi menjadi DriverError supaya
+    # isolasi fase job (except DriverError) benar-benar menahannya.
+    with pytest.raises(DriverError):
         await transport.send_command("show version-running", timeout_s=0.2)
 
 

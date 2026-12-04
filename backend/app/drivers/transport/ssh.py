@@ -11,7 +11,7 @@ import asyncio
 
 from netmiko import ConnectHandler
 
-from app.core.exceptions import wrap_connect_error
+from app.core.exceptions import wrap_command_error, wrap_connect_error
 
 # Confirmation prompts ZTE CLI issues for destructive commands (e.g. "no onu <id>").
 # Lihat app.drivers.errors.CONFIRMATION_PROMPTS — satu definisi yang dipakai driver.
@@ -130,16 +130,19 @@ class SshTransport:
         """
         if self._conn is None:
             raise RuntimeError("SshTransport.connect() must be called first")
-        return _cap_output(await asyncio.wait_for(
-            asyncio.to_thread(
-                self._conn.send_command_timing,
-                command,
-                strip_prompt=False,
-                strip_command=False,
-                delay_factor=expect_prompt_delay,
-            ),
-            timeout=timeout_s,
-        ))
+        try:
+            return _cap_output(await asyncio.wait_for(
+                asyncio.to_thread(
+                    self._conn.send_command_timing,
+                    command,
+                    strip_prompt=False,
+                    strip_command=False,
+                    delay_factor=expect_prompt_delay,
+                ),
+                timeout=timeout_s,
+            ))
+        except Exception as exc:
+            raise wrap_command_error(exc) from exc
 
     async def show(self, command: str, read_timeout: float = 60) -> str:
         """Perintah baca-saja: menunggu prompt OLT (cepat), bukan jeda tetap.
@@ -148,21 +151,27 @@ class SshTransport:
         """
         if self._conn is None:
             raise RuntimeError("connect() must be called first")
-        return _cap_output(await asyncio.wait_for(
-            asyncio.to_thread(
-                self._conn.send_command, command,
-                strip_prompt=False, strip_command=False, read_timeout=read_timeout,
-            ),
-            timeout=read_timeout + 30,
-        ))
+        try:
+            return _cap_output(await asyncio.wait_for(
+                asyncio.to_thread(
+                    self._conn.send_command, command,
+                    strip_prompt=False, strip_command=False, read_timeout=read_timeout,
+                ),
+                timeout=read_timeout + 30,
+            ))
+        except Exception as exc:
+            raise wrap_command_error(exc) from exc
 
     async def send_config_set(self, commands: list[str]) -> str:
         if self._conn is None:
             raise RuntimeError("SshTransport.connect() must be called first")
-        return _cap_output(await asyncio.wait_for(
-            asyncio.to_thread(self._conn.send_config_set, commands),
-            timeout=COMMAND_TIMEOUT_S,
-        ))
+        try:
+            return _cap_output(await asyncio.wait_for(
+                asyncio.to_thread(self._conn.send_config_set, commands),
+                timeout=COMMAND_TIMEOUT_S,
+            ))
+        except Exception as exc:
+            raise wrap_command_error(exc) from exc
 
     async def __aenter__(self) -> "SshTransport":
         await self.connect()

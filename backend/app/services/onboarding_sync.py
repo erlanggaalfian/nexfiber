@@ -32,6 +32,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import DriverError
 from app.drivers.base import OltDriver
 from app.models.olt import Olt, PonPort
 from app.models.onu import Onu
@@ -72,13 +73,30 @@ async def sync_onu_metadata(db: AsyncSession, olt: Olt, driver: OltDriver,
             Onu.srv_profile_id, Onu.service_vlan_ids, Onu.vlan_id,
             Onu.download_speed_profile_id, Onu.upload_speed_profile_id))
     )).scalars())
+    # Provisioning diambil DULU sebagai penanda gagal: kegagalan SNMP
+    # sesudah turunan deskripsi menulis akan me-rollback relink
+    # zone/splitter, padahal baseline deskripsi sudah ter-commit fase
+    # inventaris sehingga siklus berikutnya tidak melihat perubahan
+    # lagi dan relink hilang permanen. Dengan urutan ini turunan
+    # deskripsi selalu jalan dan ter-commit pemanggil; provisioning
+    # yang gagal menjadi hasil parsial jujur.
+    provisioning = None
+    provisioning_error = None
+    try:
+        provisioning = await driver.fetch_provisioning()
+    except DriverError as exc:
+        provisioning_error = str(exc)[:300]
     stats = await _metadata_from_description(
         db, olt, onus, create_master=create_master,
         description_changed_ids=description_changed_ids or set(),
     )
-    stats.update(await _provisioning_from_snmp(
-        db, olt, driver, onus, now,
-        exclude_positions=provisioning_exclude_positions or set()))
+    if provisioning is None:
+        stats.update({"provisioning_failed": True,
+                      "provisioning_error": provisioning_error})
+    else:
+        stats.update(await _provisioning_from_snmp(
+            db, olt, provisioning, onus, now,
+            exclude_positions=provisioning_exclude_positions or set()))
     stats["onus"] = len(onus)
     return stats
 
@@ -104,7 +122,13 @@ async def _metadata_from_description(db: AsyncSession, olt: Olt, onus: list[Onu]
     splitters: dict[tuple, int | None] = {}
 
     for onu in onus:
-        meta = parse_device_description(onu.description)
+        # Elipsis di ujung = penanda deskripsi terpotong batas kolom
+        # (sync_service._clip_marked): token ekornya dibuang parser.
+        raw_desc = onu.description or ""
+        truncated = raw_desc.endswith("…")
+        meta = parse_device_description(
+            raw_desc[:-1] if truncated else onu.description,
+            truncated=truncated)
         if not onu.description:
             empty += 1
         elif meta.structured:
@@ -186,7 +210,7 @@ async def _metadata_from_description(db: AsyncSession, olt: Olt, onus: list[Onu]
             **{f"relinked_{k}": v for k, v in relinked.items()}}
 
 
-async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
+async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, provisioning,
                                   onus: list[Onu], now: datetime,
                                   *, exclude_positions: set[tuple[int, int, int]] | None = None) -> dict:
     """Profil kecepatan per arah, VLAN layanan, dan jarak — semuanya dari SNMP.
@@ -198,7 +222,9 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
     Jalur metrik (sesudah inventaris CLI merekonsiliasi posisi) tidak
     mengirim pengecualian.
     """
-    provisioning = await driver.fetch_provisioning()
+    if hasattr(provisioning, "fetch_provisioning"):
+        # Kompatibilitas pemanggil lama yang mengirim driver.
+        provisioning = await provisioning.fetch_provisioning()
     by_position = await _onus_by_position(db, olt.id, onus)
     kbps = {(p.name, p.direction): p.kbps for p in provisioning.profiles}
     vlan_rows = {v.vlan_id: v for v in (await db.execute(
