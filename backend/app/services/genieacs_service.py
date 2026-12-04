@@ -597,12 +597,14 @@ def find_wan_instances(device: dict) -> dict:
         for wcd_key, wcd in _instances(wd.get("WANConnectionDevice")):
             for idx, conn in _instances(wcd.get("WANPPPConnection")):
                 ppp_list.append({
+                    "index": int(wcd_key) if str(wcd_key).isdigit() else wcd_key,
                     "path": (f"InternetGatewayDevice.WANDevice.{wd_key}"
                              f".WANConnectionDevice.{wcd_key}.WANPPPConnection.{idx}"),
                     "node": conn,
                 })
             for idx, conn in _instances(wcd.get("WANIPConnection")):
                 ip_list.append({
+                    "index": int(wcd_key) if str(wcd_key).isdigit() else wcd_key,
                     "path": (f"InternetGatewayDevice.WANDevice.{wd_key}"
                              f".WANConnectionDevice.{wcd_key}.WANIPConnection.{idx}"),
                     "node": conn,
