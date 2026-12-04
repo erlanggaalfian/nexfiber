@@ -760,7 +760,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             continue
         onu = existing.get(normalize_serial(snap.serial_number))
         pon_port_id = pon_ports.get((snap.slot, snap.port))
-        if onu is not None and pon_port_id is not None and (
+        if onu is not None and getattr(onu, "id", None) not in active_onu_ids and pon_port_id is not None and (
                 onu.pon_port_id != pon_port_id or onu.onu_index != snap.onu_id):
             onu.onu_index = None
             moved = True
@@ -902,8 +902,18 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             # supaya lookup berkunci serial (yang menormalisasi masukan
             # ke huruf besar) menemukannya lagi, bukan 404.
             onu.serial_number = serial
-        onu.pon_port_id, onu.onu_index = pon_port_id, snap.onu_id
-        onu.status, onu.last_sync_at = snap.status, now
+        if getattr(onu, "id", None) in active_onu_ids:
+            # Job tulis aktif adalah pemilik posisi dan status baris
+            # ini: snapshot inventaris tidak atomik (state,
+            # running-config, baseinfo dibaca berurutan) dan bisa
+            # menangkap keadaan sebelum move/replace commit, jadi
+            # tulis posisi dan status dibekukan siklus ini seperti
+            # mutasi WAN di bawah. last_sync_at tetap maju karena
+            # snapshot memang melihat serial ini di perangkat.
+            onu.last_sync_at = now
+        else:
+            onu.pon_port_id, onu.onu_index = pon_port_id, snap.onu_id
+            onu.status, onu.last_sync_at = snap.status, now
         if getattr(onu, "config_state", None) in ("failed", "initial", "configuring") \
                 and getattr(onu, "id", None) not in active_onu_ids:
             # Snapshot membuktikan ONU ini terdaftar di perangkat pada

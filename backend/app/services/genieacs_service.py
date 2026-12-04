@@ -77,6 +77,12 @@ class GenieAcsClient:
 
     async def _request(self, method: str, path: str, body=None,
                        timeout: float = 10.0):
+        _status, payload = await self._request_status(
+            method, path, body, timeout=timeout)
+        return payload
+
+    async def _request_status(self, method: str, path: str, body=None,
+                              timeout: float = 10.0):
         try:
             async with httpx.AsyncClient(
                     base_url=self._base, timeout=timeout,
@@ -89,11 +95,11 @@ class GenieAcsClient:
             raise AcsError(
                 f"GenieACS NBI menjawab HTTP {resp.status_code} untuk {method} {path}")
         if not resp.content:
-            return ""
+            return resp.status_code, ""
         try:
-            return resp.json()
+            return resp.status_code, resp.json()
         except ValueError:
-            return resp.text
+            return resp.status_code, resp.text
 
     async def list_devices(self) -> list[dict]:
         proj = ("InternetGatewayDevice.DeviceInfo.Manufacturer,"
@@ -192,11 +198,20 @@ class GenieAcsClient:
                         return candidate
         return None
 
-    async def _task(self, device_id: str, task: dict, timeout: float = 15.0):
-        return await self._request(
+    async def _task(self, device_id: str, task: dict, timeout: float = 15.0) -> bool:
+        """Kirim task; kembalikan True bila task hanya TERANTRE.
+
+        NBI GenieACS menjawab 202 bila connection request tidak
+        menghasilkan sesi (perangkat tidak menjawab) dan task baru
+        menunggu inform berikutnya; 200 berarti task tereksekusi
+        dalam sesi itu. Keduanya bukan kegagalan, tetapi hanya 200
+        yang boleh dilaporkan sebagai perintah terkirim.
+        """
+        status, _payload = await self._request_status(
             "POST",
             f"/devices/{quote(device_id, safe='')}/tasks?connection_request",
             task, timeout=timeout)
+        return status == 202
 
     async def set_params(self, device_id: str, param_values: dict,
                          timeout: float = 15.0):
@@ -352,8 +367,13 @@ IP_FIELDS = {
 
 async def _send_per_field(client: GenieAcsClient, device_id: str,
                           base: str, field_map: dict, fields: dict) -> dict:
-    """Kirim tiap field sebagai task terpisah; kumpulkan yang terkirim/gagal."""
+    """Kirim tiap field sebagai task terpisah; kumpulkan yang terkirim/gagal.
+
+    Field yang task-nya hanya terantre di ACS (HTTP 202) masuk
+    daftar queued, bukan sent: perangkat belum menerimanya.
+    """
     sent: list[str] = []
+    queued: list[str] = []
     failed: list[str] = []
     for key, (suffix, typ, cast) in field_map.items():
         if key not in fields or fields[key] in (None, ""):
@@ -364,11 +384,13 @@ async def _send_per_field(client: GenieAcsClient, device_id: str,
             failed.append(key)
             continue
         try:
-            await client.set_params(device_id, {f"{base}.{suffix}": (value, typ)})
-            sent.append(key)
+            if await client.set_params(device_id, {f"{base}.{suffix}": (value, typ)}):
+                queued.append(key)
+            else:
+                sent.append(key)
         except AcsError:
             failed.append(key)
-    return {"sent": sent, "failed": failed}
+    return {"sent": sent, "queued": queued, "failed": failed}
 
 
 async def edit_ppp_params(client: GenieAcsClient, device_id: str,
@@ -381,10 +403,13 @@ async def edit_ppp_params(client: GenieAcsClient, device_id: str,
     if fields.get("vlan") not in (None, ""):
         try:
             vlan = int(fields["vlan"])
-            await client.set_params(
+            queued = await client.set_params(
                 device_id, {f"{base}.VLANID": (vlan, "xsd:unsignedInt")})
-            await client.set_params(
-                device_id, {f"{base}.VLANEnable": (True, "xsd:boolean")})
+            queued = await client.set_params(
+                device_id, {f"{base}.VLANEnable": (True, "xsd:boolean")}) or queued
+            if queued and "vlan" in result["sent"]:
+                result["sent"].remove("vlan")
+                result["queued"].append("vlan")
         except (AcsError, TypeError, ValueError):
             if "vlan" not in result["failed"]:
                 result["failed"].append("vlan")
@@ -431,8 +456,10 @@ async def edit_generic_params(client: GenieAcsClient, device_id: str,
         raise AcsError("Path tidak valid: " + ", ".join(failed))
     if not param_values:
         raise AcsError("Tidak ada field untuk diubah.")
-    await client.set_params(device_id, param_values, timeout=25.0)
-    return {"sent": sorted(param_values), "failed": []}
+    queued = await client.set_params(device_id, param_values, timeout=25.0)
+    if queued:
+        return {"sent": [], "queued": sorted(param_values), "failed": []}
+    return {"sent": sorted(param_values), "queued": [], "failed": []}
 
 
 def find_wan_instances(device: dict) -> dict:

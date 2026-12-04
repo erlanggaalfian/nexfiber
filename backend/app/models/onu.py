@@ -92,6 +92,8 @@ class Onu(TimestampMixin, Base):
               postgresql_where=text("deleted_at IS NULL")),
         Index("ix_onus_ul_profile_active", "upload_speed_profile_id",
               postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_onus_tr069_profile_active", "tr069_profile_id",
+              postgresql_where=text("deleted_at IS NULL")),
         # Putaran kinerja kedua (2026-12-03): kolom sortir/filter
         # Configured yang belum terindeks (customer_name, olt_rx,
         # last_seen, onu_type string — indeks tipe lama menutupi FK

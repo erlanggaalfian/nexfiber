@@ -326,10 +326,10 @@ async def onu_detail(db: AsyncSession, onu_id: int, user: User) -> dict:
         client = await _client(db)
         device_id, raw = await _verified_device(client, onu)
         if device_id and raw:
+            # GET murni baca: id hasil resolusi dipakai lokal untuk
+            # ringkasan ini saja. Penyimpanan cache id adalah tugas
+            # jalur job (_resolve_device_id), bukan jalur baca.
             device = acs.device_summary(raw)
-            if onu.genieacs_device_id != device_id:
-                onu.genieacs_device_id = device_id
-                await db.commit()
     except (acs.AcsError, ForbiddenError) as exc:
         acs_error = exc.message if hasattr(exc, "message") else str(exc)
     return {
@@ -516,20 +516,33 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
         raise NotFoundError(f"ONU {job.onu_id} tidak ditemukan")
     kind = job.job_type
     client, device_id = await _resolve_device(db, onu)
+    queued = False
     try:
         if kind == "tr069_reboot":
-            await client.reboot(device_id)
-            message = "Perintah reboot terkirim via TR-069."
-            onu.status = "offline"
-            onu.rx_power_dbm = None
+            queued = await client.reboot(device_id)
+            if queued:
+                # Task baru terantre di ACS (HTTP 202): perangkat
+                # belum menerima perintah, status ONU tidak ditulis.
+                message = ("Perintah reboot terantre di ACS; menunggu "
+                           "inform berikutnya dari ONU.")
+            else:
+                message = "Perintah reboot terkirim via TR-069."
+                onu.status = "offline"
+                onu.rx_power_dbm = None
         elif kind == "tr069_factory_reset":
-            await client.factory_reset(device_id)
-            message = "Perintah reset pabrik terkirim via TR-069."
-            onu.status = "offline"
-            onu.rx_power_dbm = None
+            queued = await client.factory_reset(device_id)
+            if queued:
+                message = ("Perintah reset pabrik terantre di ACS; menunggu "
+                           "inform berikutnya dari ONU.")
+            else:
+                message = "Perintah reset pabrik terkirim via TR-069."
+                onu.status = "offline"
+                onu.rx_power_dbm = None
         elif kind == "tr069_refresh":
-            await client.refresh_interfaces(device_id)
-            message = "Refresh interfaces terkirim via TR-069."
+            queued = await client.refresh_interfaces(device_id)
+            message = ("Refresh interfaces terantre di ACS; menunggu "
+                       "inform berikutnya dari ONU." if queued
+                       else "Refresh interfaces terkirim via TR-069.")
         elif kind == "tr069_delete_device":
             await client.delete_device(device_id)
             onu.genieacs_device_id = None
@@ -555,15 +568,24 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
             else:
                 raise ValidationAppError(f"section tidak dikenal: {section}")
             sent, failed = res["sent"], res["failed"]
-            if not sent and not failed:
+            queued_fields = res.get("queued") or []
+            queued = bool(queued_fields)
+            if not sent and not queued_fields and not failed:
                 raise ValidationAppError("Tidak ada field untuk diubah")
             if failed:
+                accepted = sent + queued_fields
                 message = (f"Sebagian gagal terkirim: {', '.join(failed)}"
-                           + (f" (berhasil: {', '.join(sent)})" if sent else ""))
+                           + (f" (diterima ACS: {', '.join(accepted)})" if accepted else ""))
                 await _record_acs(db, job, onu, "onu.tr069_set_params", False, message)
                 await db.commit()
                 raise CommandRejectedError(message)
-            message = f"Perubahan TR-069 terkirim ({', '.join(sent)})."
+            parts = []
+            if sent:
+                parts.append(f"terkirim ({', '.join(sent)})")
+            if queued_fields:
+                parts.append(f"terantre di ACS menunggu inform berikutnya "
+                             f"({', '.join(queued_fields)})")
+            message = "Perubahan TR-069 " + "; ".join(parts) + "."
         else:
             raise ValidationAppError(f"Tipe job ACS tidak dikenal: {kind}")
     except acs.AcsError as exc:
@@ -571,4 +593,4 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
         await db.commit()
         raise
     await _record_acs(db, job, onu, f"onu.{kind}", True, message)
-    return {"message": message, "device_id": device_id}
+    return {"message": message, "device_id": device_id, "queued": queued}

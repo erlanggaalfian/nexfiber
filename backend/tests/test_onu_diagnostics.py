@@ -648,6 +648,14 @@ class FakeDb:
                 return iter(())
         return _R()
 
+    async def scalar(self, stmt):
+        # Baca ulang identitas posisi sesudah CLI (putaran 26).
+        if "onus" in str(stmt):
+            from types import SimpleNamespace
+            return SimpleNamespace(pon_port_id=3, onu_index=11,
+                                   serial_number="TESTSN000011")
+        return None
+
     async def commit(self):
         self.commits += 1
 
@@ -936,6 +944,12 @@ class _RefreshDb:
                 return iter(vlans)
         return _R()
 
+    _onu_ref = None
+
+    async def scalar(self, stmt):
+        # Baca ulang identitas posisi sesudah CLI (putaran 26).
+        return self._onu_ref
+
     def add(self, obj):
         pass
 
@@ -958,6 +972,7 @@ def _stub_refresh(monkeypatch, onu, report, running=""):
 
     monkeypatch.setattr(onu_action_service, "_onu_and_pon", _fake_onu_and_pon)
     monkeypatch.setattr("app.drivers.factory.build_driver", lambda olt: _Driver())
+    _RefreshDb._onu_ref = onu
     # Cooldown refresh-ip per ONU (keadaan modul) tidak boleh bocor
     # antar-tes yang memakai onu_id yang sama.
     onu_action_service._refresh_ip_state.clear()

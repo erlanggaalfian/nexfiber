@@ -224,12 +224,22 @@ def _validate_routes(routes) -> list[str]:
     return sorted(set(out))
 
 
-def _out(t: VpnTunnel, live: dict | None = None) -> dict:
+def _out(t: VpnTunnel, live: dict | None = None, *, log_readable: bool = False) -> dict:
     info = (live or {}).get(t.username)
+    # Overlay baca dari status log: daftar menampilkan keadaan live
+    # tanpa menulis apa pun. Log tidak terbaca bukan bukti nol
+    # klien, jadi keadaan DB ditampilkan apa adanya. Pemanggil
+    # tanpa bacaan log (hasil create/update) memakai keadaan DB.
+    if log_readable:
+        status = "connected" if info else "disconnected"
+        client_ip = info.get("client_ip") if info else None
+        tunnel_ip = info.get("tunnel_ip") if info else None
+    else:
+        status, client_ip, tunnel_ip = t.status, t.client_ip, t.tunnel_ip
     return {
         "id": t.id, "username": t.username, "routes": list(t.routes or []),
-        "status": t.status, "client_ip": t.client_ip,
-        "tunnel_ip": t.tunnel_ip, "last_seen_at": t.last_seen_at,
+        "status": status, "client_ip": client_ip,
+        "tunnel_ip": tunnel_ip, "last_seen_at": t.last_seen_at,
         "cert_issued_at": t.cert_issued_at,
         "bytes_in": info.get("bytes_in") if info else None,
         "bytes_out": info.get("bytes_out") if info else None,
@@ -238,22 +248,31 @@ def _out(t: VpnTunnel, live: dict | None = None) -> dict:
 
 
 async def list_tunnels(db: AsyncSession) -> dict:
-    sync = await sync_status(db)
+    """Daftar tunnel murni baca.
+
+    Penulis status dan route satu-satunya adalah scheduler semenit
+    dan endpoint sinkron eksplisit; GET ini hanya meng-overlay
+    status log yang dibacanya sendiri, tanpa commit dan tanpa
+    helper sudo.
+    """
     cfg = await get_settings(db)
     try:
         live = parse_status_log(STATUS_LOG.read_text(errors="replace"))
+        log_readable = True
     except OSError:
         live = {}
+        log_readable = False
     tunnels = (await db.execute(
         select(VpnTunnel).order_by(VpnTunnel.username))).scalars().all()
-    connected = sum(1 for t in tunnels if t.status == "connected")
+    outs = [_out(t, live, log_readable=log_readable) for t in tunnels]
+    connected = sum(1 for o in outs if o["status"] == "connected")
     return {
         "subnet": cfg["subnet"], "server_host": cfg["server_host"],
         "port": cfg["port"], "enabled": cfg["enabled"],
         "total": len(tunnels), "connected": connected,
         "disconnected": len(tunnels) - connected,
-        "status_log_readable": sync.get("status_log_readable", True),
-        "tunnels": [_out(t, live) for t in tunnels],
+        "status_log_readable": log_readable,
+        "tunnels": outs,
     }
 
 

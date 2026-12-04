@@ -106,7 +106,17 @@ JOB_HEARTBEAT_INTERVAL_S = 60
 # job sekelas terakhir pada OLT yang sama: selama antrean bergerak,
 # tenggat ikut bergerak; kunci macet tanpa progres apa pun tetap
 # kedaluwarsa 30 menit sesudah progres terakhir.
+#
+# Progres hanya dihitung dari job CLI non-berkala yang SUKSES
+# (putaran 26): job berkala menulis finished_at segar tiap menit
+# (gagal terminal) atau tiap 15 menit (metrik sukses parsial walau
+# CLI mati), dan selesainya job berkala bukan bukti sesi CLI pernah
+# bebas. Tanpa saringan ini skenario kredensial salah sesudah
+# rotasi tidak pernah kedaluwarsa dan job tulis berputar tanpa
+# batas. Batas absolut 2 jam dari created_at adalah jaring
+# terakhir untuk antrean non-berkala yang bergerak tanpa henti.
 DEFER_MAX_AGE = timedelta(minutes=30)
+DEFER_ABSOLUTE_MAX_AGE = timedelta(hours=2)
 
 
 async def _defer_expired(db, job, job_types) -> bool:
@@ -115,6 +125,8 @@ async def _defer_expired(db, job, job_types) -> bool:
         return False
     if created.tzinfo is None:
         created = created.replace(tzinfo=UTC)
+    if datetime.now(UTC) - created > DEFER_ABSOLUTE_MAX_AGE:
+        return True
     base = created
     olt_id = getattr(job, "olt_id", None)
     if olt_id is not None and job_types:
@@ -122,6 +134,8 @@ async def _defer_expired(db, job, job_types) -> bool:
             select(func.max(Job.finished_at)).where(
                 Job.olt_id == olt_id,
                 Job.job_type.in_(job_types),
+                Job.job_type.notin_(PERIODIC_SYNC_JOBS),
+                Job.status == "success",
                 Job.finished_at.is_not(None),
                 Job.id != job.id,
             )

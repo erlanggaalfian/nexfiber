@@ -877,20 +877,27 @@ class ZteC320Driver(OltDriver):
         # health_cli_at tidak maju untuk kelompok field yang basi.
         cards_out = processor_out = version_out = ""
         cli_ok = True
-        async with self._open_cli() as cli:
-            for command in ("show card", "show processor", "show version-running"):
-                try:
-                    out = await self._read(cli, command)
-                    _raise_on_cli_error(command, out)
-                except DriverError:
-                    cli_ok = False
-                    continue
-                if command == "show card":
-                    cards_out = out
-                elif command == "show processor":
-                    processor_out = out
-                else:
-                    version_out = out
+        try:
+            async with self._open_cli() as cli:
+                for command in ("show card", "show processor", "show version-running"):
+                    try:
+                        out = await self._read(cli, command)
+                        _raise_on_cli_error(command, out)
+                    except DriverError:
+                        cli_ok = False
+                        continue
+                    if command == "show card":
+                        cards_out = out
+                    elif command == "show processor":
+                        processor_out = out
+                    else:
+                        version_out = out
+        except DriverError:
+            # Kegagalan membuka sesi (connect ditolak, login gagal) sama
+            # perlakuannya dengan satu perintah gagal: kelompok CLI
+            # ditandai tidak terbaca dan pembacaan SNMP tetap jalan,
+            # bukan membatalkan seluruh kesehatan.
+            cli_ok = False
         cards = _merge_card_load(_parse_cards(cards_out), _parse_processor(processor_out))
         software_version = _parse_software_version(version_out)
         cli_read = cli_ok and bool(cards) and software_version is not None

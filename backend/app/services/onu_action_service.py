@@ -291,6 +291,8 @@ async def _refresh_ip_from_device(db: AsyncSession, onu: Onu, pon: PonPort,
     from app.drivers.factory import build_driver
 
     iface = f"gpon-onu_1/{pon.slot}/{pon.port}:{onu.onu_index}"
+    identity = (getattr(onu, "pon_port_id", None), onu.onu_index,
+                getattr(onu, "serial_number", None))
     try:
         raw = await build_driver(olt).fetch_onu_ip_host(
             pon.slot, pon.port, onu.onu_index)
@@ -313,11 +315,21 @@ async def _refresh_ip_from_device(db: AsyncSession, onu: Onu, pon: PonPort,
     management_vlans = {v.vlan_id for v in (await db.execute(select(Vlan).where(
         Vlan.type == "management", or_(Vlan.olt_id == onu.olt_id, Vlan.olt_id.is_(None))
     ))).scalars()}
+    # Baris bisa berpindah posisi/serial di tengah CLI (job move atau
+    # replace bersamaan): IP posisi lama tidak ditulis ke baris baru.
+    fresh = await db.scalar(select(Onu).where(
+        Onu.id == onu.id, Onu.deleted_at.is_(None))
+        .execution_options(populate_existing=True))
+    if fresh is not None:
+        onu = fresh
+    identity_unchanged = fresh is not None and (
+        (getattr(onu, "pon_port_id", None), onu.onu_index,
+         getattr(onu, "serial_number", None)) == identity)
     ip = parse_current_ip(report, mng_cfg, management_vlans)
-    if ip:
+    if ip and identity_unchanged:
         onu.ip_address = ip
     wan_ip = parse_wan_ip(report, mng_cfg, management_vlans)
-    if wan_ip:
+    if wan_ip and identity_unchanged:
         onu.wan_ip_address = wan_ip
     # Dibaca sebelum commit: atribut expire setelah commit.
     saved, saved_wan = onu.ip_address, onu.wan_ip_address

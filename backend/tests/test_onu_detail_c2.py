@@ -340,7 +340,13 @@ class FakeDb:
 
         return _Result()
 
-    async def scalar(self, _stmt):
+    async def scalar(self, stmt):
+        # Baca ulang identitas posisi sesudah CLI (putaran 26):
+        # baris yang sama, identitas tidak berubah.
+        if "onus" in str(stmt):
+            from types import SimpleNamespace
+            return SimpleNamespace(pon_port_id=3, onu_index=11,
+                                   serial_number="ZTEGC1234567")
         return None
 
 

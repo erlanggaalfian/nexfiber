@@ -50,6 +50,12 @@ class _Db:
                 return iter(vlans)
         return _R()
 
+    _onu_ref = None
+
+    async def scalar(self, stmt):
+        # Baca ulang identitas posisi sesudah CLI (putaran 26).
+        return self._onu_ref
+
     def add(self, obj):
         pass
 
@@ -69,6 +75,7 @@ def _stub(monkeypatch, onu, driver):
 
     monkeypatch.setattr(onu_action_service, "_onu_and_pon", _fake_onu_and_pon)
     monkeypatch.setattr("app.drivers.factory.build_driver", lambda olt: driver)
+    _Db._onu_ref = onu
     onu_action_service._refresh_ip_state.clear()
     onu_action_service._refresh_ip_locks.clear()
 

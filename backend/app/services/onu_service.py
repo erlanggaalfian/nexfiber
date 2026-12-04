@@ -1214,6 +1214,28 @@ async def _load_positioned(db: AsyncSession, job: Job) -> tuple[Onu, PonPort]:
             f"ONU {onu.serial_number} belum punya ONU ID di perangkat")
     return onu, pon
 
+
+def _position_identity(onu: Onu) -> tuple:
+    """Identitas posisi yang dibaca jalur baca berbasis posisi."""
+    return (onu.pon_port_id, onu.onu_index, onu.serial_number)
+
+
+async def _identity_unchanged(db: AsyncSession, onu: Onu, identity: tuple) -> bool:
+    """Baca ulang baris sesudah CLI: identitas posisi masih sama?
+
+    Job baca dan job move/replace untuk ONU yang sama boleh berjalan
+    bersamaan (indeks anti-numpuk hanya per job_type). Hasil baca di
+    posisi lama tidak boleh ditulis ke baris yang sudah berpindah
+    posisi atau berganti serial di tengah CLI; laporan bacaannya
+    tetap dikembalikan pemanggil, hanya tulis DB yang dilewati.
+    """
+    fresh = await db.scalar(select(Onu).where(
+        Onu.id == onu.id, Onu.deleted_at.is_(None))
+        .execution_options(populate_existing=True))
+    if fresh is None:
+        return False
+    return _position_identity(fresh) == identity
+
 async def _record(db: AsyncSession, job: Job, onu: Onu, action: str, result: DriverResult) -> None:
     """Log the raw exchange and commit it before raising, so a rejected command is still
     in activity_logs after the worker rolls back.
@@ -1481,7 +1503,31 @@ async def refresh_onu_detail(db: AsyncSession, job: Job, driver: OltDriver) -> d
     field sensitifnya sesudah 24 jam (K9).
     """
     onu, pon = await _load_positioned(db, job)
+    identity = _position_identity(onu)
     detail = await driver.fetch_onu_detail(pon.slot, pon.port, onu.onu_index)
+    if not await _identity_unchanged(db, onu, identity):
+        # Baris berpindah posisi/serial di tengah CLI (move/replace
+        # bersamaan): nilai perangkat lama tidak ditulis ke baris
+        # baru. Laporan tetap dikembalikan apa adanya.
+        await log_activity(
+            db, action="onu.refresh_detail", entity_type="onu", entity_id=str(onu.id),
+            success=True, user_id=job.created_by, job_id=job.id,
+            olt_id=onu.olt_id, onu_id=onu.id, raw_command=detail.raw_command)
+        return {
+            "raw_command": detail.raw_command,
+            "running_config": detail.running_config,
+            "phase_state": detail.phase_state,
+            "online_duration_s": detail.online_duration_s,
+            "software_version": detail.software_version,
+            "software_version_standby": detail.software_version_standby,
+            "hardware_version": detail.hardware_version,
+            "rx_power_dbm": detail.rx_power_dbm,
+            "tx_power_dbm": detail.tx_power_dbm,
+            "olt_rx_power_dbm": detail.olt_rx_power_dbm,
+            "temperature_c": detail.temperature_c,
+            "voltage_v": detail.voltage_v,
+            "distance_m": detail.distance_m,
+        }
     # ONU tidak online tidak punya nilai optik: kolomnya DIKOSONGKAN apa adanya (termasuk
     # None), jangan biarkan angka lama hidup di baris ONU — itu yang membuat UI menampilkan
     # "Rx -30 dBm" palsu untuk ONU dying-gasp/LOS. Angka terakhir tetap ada di
@@ -1970,6 +2016,7 @@ async def enqueue_diagnostic(db: AsyncSession, serial: str, view: str, user: Use
 
 async def _run_diagnostic(db: AsyncSession, job: Job, driver: OltDriver, view: str) -> dict:
     onu, pon = await _load_positioned(db, job)
+    identity = _position_identity(onu)
     fetch = {
         "status": driver.fetch_onu_status_report,
         "running": driver.fetch_onu_running_config,
@@ -1984,7 +2031,7 @@ async def _run_diagnostic(db: AsyncSession, job: Job, driver: OltDriver, view: s
         raw_command=report.raw_command,
         after={"lines": report.output.count("\n") + 1 if report.output else 0},
     )
-    if view == "running":
+    if view == "running" and await _identity_unchanged(db, onu, identity):
         management = set((await db.execute(select(Vlan.vlan_id).where(
             Vlan.type == "management", or_(Vlan.olt_id == onu.olt_id, Vlan.olt_id.is_(None))
         ))).scalars())
