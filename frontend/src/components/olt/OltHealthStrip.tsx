@@ -122,8 +122,11 @@ function collectItems(d: Detail): Item[] {
     .map((k) => ({ label: ONU_DOWN_LABELS[k], n: d.onu_by_status[k] }));
   const onuDownTotal = onuDown.reduce((s, e) => s + e.n, 0);
   if (onuDownTotal > 0) {
-    warn.push({
-      severity: "warn",
+    // LOS berarti serat putus: severitas down (titik merah), sejajar
+    // banner LOS di Dashboard. Tanpa LOS cukup peringatan.
+    const hasLos = (d.onu_by_status.los ?? 0) > 0;
+    (hasLos ? down : warn).push({
+      severity: hasLos ? "down" : "warn",
       title: `${nf.format(onuDownTotal)} ONU bermasalah`,
       detail: onuDown.map((e) => `${e.label} ${nf.format(e.n)}`).join(" · "),
     });
