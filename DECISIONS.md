@@ -410,3 +410,24 @@ bila terisi. 422 hanya bila profil dan ONU sama-sama tanpa VLAN
 manajemen. Terbukti live pada ONU HWTC23097EB1 (DHCP VLAN 100,
 10.111.199.172): job 126246 sukses, config_method menjadi tr069,
 ONU inform ke ACS.
+
+## Panel TR-069 kartu akordeon pola halaman device ACS (keputusan pemilik, 2026-12-04)
+
+Panel TR-069 Detail ONU kini kartu-kartu akordeon buka tutup seperti
+halaman device SmartOLT, desain disesuaikan Nexfiber: Umum, PPP/IP
+Interface, Port Forward, LAN DHCP Server, LAN Ports, LAN Counters,
+Wireless LAN per SSID, WLAN Counters, Survei WiFi, Hosts, Security,
+Voice Lines, Device Log. Kepala kartu diklik untuk membuka isi,
+animasi tinggi halus, ringkasan satu baris di kepala. Setiap kartu
+punya tombol muat ulang subtree (refreshObject per path) dan Ubah
+untuk kartu yang bisa diubah (Umum, PPP, WiFi, LAN DHCP, LAN Port,
+Security, Voice, Port Forward tambah/hapus). Panel memuat subtree
+utama sekali saat dibuka bila pohon ACS belum lengkap. Sesudah
+set-params diterima, subtree kartu dimuat ulang supaya nilai yang
+tampil adalah nilai perangkat. Backend: device_summary diperluas
+(general, lan_ports + counters, hosts, security, voice, port
+mappings, associated devices, device log), section set-params baru
+security/lan_dhcp/lan_port/voice/general/port_forward, refresh
+menerima daftar paths. Bukti live ONU 652 (HWTC23097EB1): 16 kartu
+terbaca data nyata (CPU, RAM, uptime, 4 port LAN, 3 WLAN, 12 hosts),
+uji ubah Security telnet_port job 126388 sukses.
