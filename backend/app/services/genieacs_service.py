@@ -161,7 +161,27 @@ class GenieAcsClient:
         device_id = str(raw.get("_id") or "").upper()
         return any(w and w in device_id for w in want)
 
-    async def find_device_id(self, serial: str) -> str | None:
+    def ip_matches(self, mgmt_ip: str | None, raw: dict | None) -> bool:
+        """Device ACS ini berada di IP manajemen ONU tersebut?
+
+        Cadangan identitas untuk ONT yang serial pabriknya tidak
+        berhubungan dengan serial GPON di OLT (terbukti live
+        2026-12-05: F660 serial ZTENQCPG2G19054 untuk OLT serial
+        ZTEGC18DB646). Host ConnectionRequestURL harus persis IP
+        manajemen ONU dari sinkron OLT; IP manajemen unik per ONU
+        di VLAN manajemen, jadi kecocokan host adalah bukti kuat.
+        """
+        if not mgmt_ip or not raw:
+            return False
+        for root in ("InternetGatewayDevice", "Device"):
+            url = tree_get(raw, f"{root}.ManagementServer.ConnectionRequestURL")
+            if url:
+                host = str(url).split("://", 1)[-1].split("/")[0].split(":")[0]
+                return host == mgmt_ip
+        return False
+
+    async def find_device_id(self, serial: str,
+                             mgmt_ip: str | None = None) -> str | None:
         serial = _clean_serial(serial)
         if not serial:
             return None
@@ -209,6 +229,28 @@ class GenieAcsClient:
                     raw = await self.get_device(candidate)
                     if self.serial_matches(serial, raw):
                         return candidate
+        # Cadangan IP manajemen: serial pabrik sebagian ONT (ZTE
+        # F660) tidak berhubungan dengan serial GPON, jadi pencarian
+        # serial tidak akan pernah menemukan device-nya. Host
+        # ConnectionRequestURL device harus persis IP manajemen ONU.
+        if mgmt_ip:
+            for root in ("InternetGatewayDevice", "Device"):
+                q = quote(json.dumps({
+                    f"{root}.ManagementServer.ConnectionRequestURL._value":
+                        {"$regex": f"://{mgmt_ip}[:/]"}}))
+                try:
+                    arr = await self._request(
+                        "GET", f"/devices/?query={q}&projection=_id")
+                except AcsError:
+                    arr = None
+                if isinstance(arr, list):
+                    for dev in arr:
+                        candidate = str(dev.get("_id") or "")
+                        if not candidate:
+                            continue
+                        raw = await self.get_device(candidate)
+                        if self.ip_matches(mgmt_ip, raw):
+                            return candidate
         return None
 
     async def _task(self, device_id: str, task: dict, timeout: float = 15.0) -> bool:

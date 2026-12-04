@@ -136,6 +136,32 @@ async def test_find_device_id_suffix_serial_beda_ditolak():
 
 
 @pytest.mark.asyncio
+async def test_find_device_id_cadangan_ip_manajemen():
+    """Serial pabrik F660 tidak berhubungan dengan serial GPON:
+    device ditemukan lewat host ConnectionRequestURL = IP
+    manajemen ONU, dan IP lain ditolak."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "ConnectionRequestURL" in url:
+            return httpx.Response(200, json=[{"_id": "D476EA-F660-ZTENQCPG2G19054"}])
+        if "D476EA" in url:
+            return httpx.Response(200, json=[{
+                "_id": "D476EA-F660-ZTENQCPG2G19054",
+                "InternetGatewayDevice": {
+                    "DeviceInfo": {"SerialNumber": {"_value": "ZTENQCPG2G19054"}},
+                    "ManagementServer": {"ConnectionRequestURL": {
+                        "_value": "http://10.111.193.110:58000"}},
+                },
+            }])
+        return httpx.Response(200, json=[])
+
+    client = _client(handler)
+    found = await client.find_device_id("ZTEGC18DB646", "10.111.193.110")
+    assert found == "D476EA-F660-ZTENQCPG2G19054"
+    assert await client.find_device_id("ZTEGC18DB646", "10.111.193.111") is None
+
+
+@pytest.mark.asyncio
 async def test_edit_ppp_per_field_gagal_parsial():
     sent_paths = []
 

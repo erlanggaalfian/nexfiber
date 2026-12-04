@@ -8,6 +8,7 @@ pernah keluar di respons/log, dan kegagalan ACS dilaporkan jujur.
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import re
 from datetime import UTC, datetime, timedelta
@@ -840,6 +841,7 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
             raise CommandRejectedError(result.message or "OLT menolak pelepasan TR-069")
         onu.config_method = "omci"
         onu.tr069_profile_id = None
+        onu.genieacs_device_id = None
         return {"raw_command": result.raw_command,
                 "message": "TR-069 dinonaktifkan, konfigurasi kembali OMCI."}
     profile = await db.get(Tr069Profile, int(profile_id))
@@ -879,8 +881,31 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         raise CommandRejectedError(result.message or "OLT menolak profil TR-069")
     onu.config_method = "tr069"
     onu.tr069_profile_id = profile.id
+    # Tunggu inform pertama di dalam job (maks 90 detik, cek tiap 5
+    # detik) supaya panel TR-069 langsung menemukan device-nya
+    # begitu job selesai, bukan menjawab "belum terdaftar" sampai
+    # pencarian berikutnya. Pencocokan memakai serial dan IP
+    # manajemen (serial pabrik F660 tidak berhubungan dengan serial
+    # GPON). Tidak terdaftar dalam 90 detik bukan kegagalan job:
+    # profil sudah terpasang, inform berkala menyusul.
+    registered = False
+    try:
+        client = await _client(db)
+        for _ in range(18):
+            device_id = await client.find_device_id(
+                onu.serial_number, onu.ip_address)
+            if device_id:
+                if len(device_id) <= 100:
+                    onu.genieacs_device_id = device_id
+                registered = True
+                break
+            await asyncio.sleep(5)
+    except Exception:  # noqa: BLE001 - penantian inform tidak menggagalkan push
+        registered = False
     return {"raw_command": result.raw_command,
-            "message": f"Profil TR-069 {profile.name} terpasang; ONU akan inform ke ACS."}
+            "message": f"Profil TR-069 {profile.name} terpasang"
+                       + ("; ONU sudah terdaftar di GenieACS." if registered
+                          else "; ONU akan inform ke ACS.")}
 
 
 async def _verified_device(
