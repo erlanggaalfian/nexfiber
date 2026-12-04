@@ -670,6 +670,9 @@ def _prepare_onu_mode(onu, body: dict) -> dict:
         "onu_mode": onu_mode, "wan_vlan": wan_vlan,
         "_old_wan_vlan": onu.wan_vlan,
         "wan_remote": remote == "any",
+        # Metode eksplisit: tanpa ini run_action via_job menebak
+        # metode ONU dan job OMCI berbelok ke ACS.
+        "config_method": "omci",
     }
     if onu_mode == "bridging":
         return payload
@@ -759,7 +762,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # section wan_mode; metode OMCI memakai sintaks produksi SmartOLT
     # (pppoe 1, ip-host 1) sebagai job onu_mode di bawah.
     if kind == "onu-mode" and onu.config_method == "tr069" \
-            and str(body.get("config_method") or "tr069").lower() == "tr069":
+            and str(body.get("config_method") or onu.config_method).lower() == "tr069":
         if user.role not in MANAGERS:
             raise ForbiddenError("Aksi onu-mode butuh role manager")
         ensure_confirmed(kind, body)
