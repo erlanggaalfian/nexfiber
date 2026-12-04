@@ -161,18 +161,19 @@ async def test_noop_patches_write_no_update_log() -> None:
             assert await _log_count("splitter.update", sid) == base + 1
             assert await _last_after("splitter.update", sid) == {"ratio": "1:16"}
 
-            # Pool IP: CIDR sama (objek network vs string) bukan perubahan.
-            rp = await c.post("/api/ip-pools", headers=_auth(adm), json={
+            # Pool IP: CIDR sama (objek network vs string) bukan perubahan
+            # (pool global tanpa OLT hanya bisa ditulis Superadmin).
+            rp = await c.post("/api/ip-pools", headers=_auth(sup), json={
                 "name": f"POOL-{tag}", "cidr": "172.29.99.0/24", "kind": "wan",
                 "gateway": "172.29.99.1"})
             assert rp.status_code == 201, rp.text
             pid = rp.json()["id"]
             base = await _log_count("ip_pool.update", pid)
-            r = await c.patch(f"/api/ip-pools/{pid}", headers=_auth(adm), json={
+            r = await c.patch(f"/api/ip-pools/{pid}", headers=_auth(sup), json={
                 "cidr": "172.29.99.0/24", "gateway": "172.29.99.1"})
             assert r.status_code == 200, r.text
             assert await _log_count("ip_pool.update", pid) == base
-            r = await c.patch(f"/api/ip-pools/{pid}", headers=_auth(adm),
+            r = await c.patch(f"/api/ip-pools/{pid}", headers=_auth(sup),
                               json={"note": "catatan"})
             assert r.status_code == 200, r.text
             assert await _log_count("ip_pool.update", pid) == base + 1
