@@ -155,7 +155,12 @@ export function DRow(
   { label, value, dot, onEdit, linkValue }:
   { label: string; value: React.ReactNode; dot?: "up" | "warn" | "down" | "idle"; onEdit?: () => void; linkValue?: boolean },
 ) {
-  const shape = `relative grid w-full sm:grid-cols-[140px_1fr] sm:items-baseline ${ROW_GAP} ${onEdit ? "min-h-[44px] lg:min-h-9" : ""}`;
+  /* Tinggi baris seragam untuk semua baris, berpencil atau tidak: baris
+     tanpa pencil yang hanya setinggi satu baris teks membuat ritme kartu
+     timpang (rapat di atas, renggang di baris edit). Isi diratakan tengah
+     vertikal supaya sejajar dengan tombol pencil yang menempati penuh
+     tinggi baris. */
+  const shape = `relative grid w-full min-h-[44px] sm:grid-cols-[140px_1fr] sm:items-center lg:min-h-9 ${ROW_GAP}`;
   return (
     <div className={shape}>
       <span className={`text-xs font-semibold ${ROW_LH} text-muted`}>{label}</span>

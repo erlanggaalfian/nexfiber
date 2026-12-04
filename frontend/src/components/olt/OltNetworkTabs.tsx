@@ -486,7 +486,7 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
             Simpan konfigurasi OLT otomatis
           </label>
           <div className="mt-3">
-            <Field label="Interval simpan otomatis (menit)" required={v.auto_save_config_enabled}><input className={`${input} font-mono-num disabled:opacity-50`} type="number" min={5} max={1440} disabled={!v.auto_save_config_enabled} value={numVal(v.auto_save_config_minutes)} onChange={num("auto_save_config_minutes")} />{v.auto_save_config_enabled && humanMins(v.auto_save_config_minutes) && <span className="mt-1.5 block text-xs text-muted">{humanMins(v.auto_save_config_minutes)}</span>}</Field>
+            <Field label="Interval simpan otomatis (menit)" required={v.auto_save_config_enabled}><input className={`${input} font-mono-num`} type="number" min={5} max={1440} disabled={!v.auto_save_config_enabled} value={numVal(v.auto_save_config_minutes)} onChange={num("auto_save_config_minutes")} />{v.auto_save_config_enabled && humanMins(v.auto_save_config_minutes) && <span className="mt-1.5 block text-xs text-muted">{humanMins(v.auto_save_config_minutes)}</span>}</Field>
           </div>
         </div>
         <div className="rounded-xl border border-subtle bg-subtle p-5">

@@ -22,7 +22,7 @@ import { IconTile } from "../../ui/KpiCard";
 /* Padding kanan 36px sama dengan crud.input: chevron select tidak
    menutup teks pilihan panjang. */
 export const field =
-  "h-[42px] w-full min-w-0 rounded-md border border-strong bg-surface pl-3.5 pr-9 text-sm text-primary max-lg:h-11";
+  "h-[42px] w-full min-w-0 rounded-md border border-strong bg-surface pl-3.5 pr-9 text-sm text-primary max-lg:h-11 disabled:cursor-not-allowed disabled:border-line disabled:bg-sunken disabled:text-muted";
 export const selectCls = field;
 
 /** Kotak catatan acuan (`.help-block` di dalam panel): kartu `surface` di atas badan `sunken`. */
@@ -110,10 +110,12 @@ export function Radios<T extends string>(
       {options.map((o, i) => (
         <label key={o.value}
                className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-md border px-3.5 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none lg:min-h-[42px] has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-fiber ${
-                 value === o.value
-                   ? "border-brand bg-brand-soft font-semibold text-brand"
-                   : "border-strong bg-surface text-ink hover:bg-sunken"
-               } ${o.disabled ? "cursor-not-allowed opacity-50" : ""}`}>
+                 o.disabled
+                   ? "cursor-not-allowed border-line bg-sunken text-muted"
+                   : value === o.value
+                     ? "border-brand bg-brand-soft font-semibold text-brand"
+                     : "border-strong bg-surface text-ink hover:bg-sunken"
+               }`}>
           <input type="radio" name={name} value={o.value} checked={value === o.value}
                  className="size-4 shrink-0 accent-brand"
                  disabled={o.disabled} autoFocus={autoFocus && value === o.value && shouldAutoFocus()}
@@ -149,7 +151,7 @@ export function PasswordInput(
           jadi di desktop (input 32px) ia sedikit meluber vertikal, tapi tetap
           di dalam baris form dan tidak menggeser field lain. */}
       <button type="button" onClick={() => setShown(!shown)} aria-pressed={shown} disabled={disabled}
-              className="absolute right-0.5 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center text-fiber hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40">
+              className="absolute right-0.5 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center text-fiber hover:opacity-80 disabled:cursor-not-allowed disabled:text-muted disabled:hover:opacity-100">
         {shown ? <EyeSlash size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
         <span className="sr-only">{shown ? `Sembunyikan ${name_}` : `Tampilkan ${name_}`}</span>
       </button>
@@ -378,7 +380,7 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
             )}
             <Dialog.Close
               disabled={busy}
-              className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-sm text-muted hover:bg-subtle hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
+              className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-sm text-muted hover:bg-subtle hover:text-primary disabled:cursor-not-allowed disabled:text-faint disabled:hover:bg-transparent disabled:hover:text-faint"
               aria-label="Tutup"
             >
               <X size={16} aria-hidden />

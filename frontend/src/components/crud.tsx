@@ -21,12 +21,15 @@ import { Button } from "./ui/button";
    semuanya tinggal di tepi kanan; padding 14px lama membuat teks
    panjang ("Semua pengguna") tertutup chevron. Isian teks biasa ikut
    mendapat ruang kanan yang sama, tidak ada yang tertutup. */
+/* Keadaan nonaktif isian satu pola dengan tombol nonaktif (putaran 26):
+   permukaan sunken dan teks muted berkontras penuh, bukan opacity yang
+   memudarkan nilai sampai sulit dibaca dan bukan gaya bawaan peramban. */
 export const input =
-  "h-[42px] w-full min-w-0 rounded-md border border-strong bg-surface pl-3.5 pr-9 text-sm text-primary max-lg:h-11";
+  "h-[42px] w-full min-w-0 rounded-md border border-strong bg-surface pl-3.5 pr-9 text-sm text-primary max-lg:h-11 disabled:cursor-not-allowed disabled:border-line disabled:bg-sunken disabled:text-muted";
 /* Dipertahankan untuk halaman yang masih memakainya; TableCard sendiri tidak
    lagi memakai token ini — padding selnya diatur .tbl di index.css. */
 export const filterInput =
-  "h-[42px] min-w-0 rounded-md border border-strong bg-surface pl-3.5 pr-9 text-sm text-primary placeholder:text-faint max-lg:h-11";
+  "h-[42px] min-w-0 rounded-md border border-strong bg-surface pl-3.5 pr-9 text-sm text-primary placeholder:text-faint max-lg:h-11 disabled:cursor-not-allowed disabled:border-line disabled:bg-sunken disabled:text-muted";
 
 /** Aksi baris tabel satu pola: sebaris rata kanan, tidak pernah
  *  bertumpuk. Kolom Aksi halaman wajib cukup lebar untuk isinya

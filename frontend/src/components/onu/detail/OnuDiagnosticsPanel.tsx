@@ -233,7 +233,7 @@ function CliModal(
             {command || (running ? "Menunggu perintah dari job…" : DIAG_LABEL[view])}
           </span>
           <button type="button" onClick={copy} disabled={!output}
-                  className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md border border-[#404040] px-2.5 py-1 text-xs font-medium text-[#e5e5e5] transition-colors hover:bg-[#262626] disabled:opacity-40 lg:min-h-8">
+                  className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md border border-[#404040] px-2.5 py-1 text-xs font-medium text-[#e5e5e5] transition-colors hover:bg-[#262626] disabled:cursor-not-allowed disabled:border-[#333333] disabled:text-[#a3a3a3] disabled:hover:bg-transparent lg:min-h-8">
             {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
             {copied ? "Tersalin" : "Salin"}
           </button>
