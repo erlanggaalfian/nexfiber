@@ -41,10 +41,10 @@ export function Pagination({
       className={`flex flex-wrap items-center justify-center gap-x-2 gap-y-2 sm:justify-start ${className}`}
     >
       <div className="flex items-center gap-2">
-        <Button size="sm" className="min-h-11 min-w-11" disabled={page <= 1} onClick={() => onPage(1)} aria-label="Halaman pertama">
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page <= 1} onClick={() => onPage(1)} aria-label="Halaman pertama">
           <CaretDoubleLeft size={16} aria-hidden />
         </Button>
-        <Button size="sm" className="min-h-11 min-w-11" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Halaman sebelumnya">
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Halaman sebelumnya">
           <CaretLeft size={16} aria-hidden />
         </Button>
       </div>
@@ -54,7 +54,7 @@ export function Pagination({
             key={n}
             size="sm"
             variant={n === page ? "primary" : "quiet"}
-            className="min-h-11 min-w-11 font-mono-num"
+            className="min-h-11 min-w-11 font-mono-num lg:min-h-[42px] lg:min-w-[42px]"
             aria-label={`Halaman ${n}`}
             aria-current={n === page ? "page" : undefined}
             onClick={() => onPage(n)}
@@ -64,10 +64,10 @@ export function Pagination({
         ))}
       </div>
       <div className="flex items-center gap-2">
-        <Button size="sm" className="min-h-11 min-w-11" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Halaman berikutnya">
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Halaman berikutnya">
           <CaretRight size={16} aria-hidden />
         </Button>
-        <Button size="sm" className="min-h-11 min-w-11" disabled={page >= pages} onClick={() => onPage(pages)} aria-label="Halaman terakhir">
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page >= pages} onClick={() => onPage(pages)} aria-label="Halaman terakhir">
           <CaretDoubleRight size={16} aria-hidden />
         </Button>
       </div>

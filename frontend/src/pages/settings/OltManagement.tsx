@@ -33,6 +33,7 @@ const schema = z.object({
   cli_username: z.string().trim().max(100, "Maksimal 100 karakter"),
   cli_password: z.string().max(128, "Maksimal 128 karakter"),
   snmp_port: inRange(1, 65535),
+  snmp_version: z.enum(["1", "2c"]),
   snmp_community: z.string().max(128, "Maksimal 128 karakter"),
   snmp_community_rw: z.string().max(128, "Maksimal 128 karakter"),
   pon_port_count: inRange(1, 128),
@@ -52,6 +53,7 @@ const defaults = (edit: OltRow | null): Form => ({
   cli_username: "",
   cli_password: "",
   snmp_port: String(edit?.snmp_port ?? 161),
+  snmp_version: (edit?.snmp_version === "1" ? "1" : "2c") as "1" | "2c",
   snmp_community: "",
   snmp_community_rw: "",
   pon_port_count: String(edit?.pon_port_count ?? 16),
@@ -90,7 +92,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
   const body = (f: Form) => {
     const out: Record<string, unknown> = {
       name: f.name, host: f.host, cli_protocol: f.cli_protocol,
-      cli_port: Number(f.cli_port), snmp_port: Number(f.snmp_port),
+      cli_port: Number(f.cli_port), snmp_port: Number(f.snmp_port), snmp_version: f.snmp_version,
       pon_port_count: Number(f.pon_port_count), max_onu_per_port: Number(f.max_onu_per_port),
       location: f.location || null,
     };
@@ -126,7 +128,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       const f = getValues();
       return api<{ success: boolean; message: string }>("/api/olts/test", {
         method: "POST",
-        json: { host: f.host, snmp_community: f.snmp_community, snmp_port: Number(f.snmp_port) },
+        json: { host: f.host, snmp_community: f.snmp_community, snmp_port: Number(f.snmp_port), snmp_version: f.snmp_version },
       });
     },
   });
@@ -191,6 +193,12 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         </Field>
         <Field label="Port SNMP" required error={formState.errors.snmp_port?.message}>
           <input className={`${input} font-mono-num`} type="number" min={1} max={65535} {...register("snmp_port")} />
+        </Field>
+        <Field label="Versi SNMP">
+          <select className={input} {...register("snmp_version")}>
+            <option value="2c">v2c</option>
+            <option value="1">v1</option>
+          </select>
         </Field>
       </div>
       {watch("cli_protocol") === "telnet" && (

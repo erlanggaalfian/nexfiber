@@ -147,7 +147,12 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
       <td>
         {/* Keterangan bahasa operator di atas, kode aksi mentah kecil di
             bawahnya untuk penelusuran, bukan kode mentah sebagai judul. */}
-        <span className="block max-w-64 truncate font-semibold" title={actionTitle(l.action, l.success)}>{actionTitle(l.action, l.success)}</span>
+        {/* Judul aksi adalah informasi utama baris: membungkus utuh,
+            tidak memaksa hover untuk dibaca (putaran 20; kartu mobile
+            halaman ini sudah membungkus dengan alasan yang sama).
+            Kode aksi mentah tetap terpotong dengan title karena ia
+            pelengkap penelusuran, bukan judul. */}
+        <span className="block max-w-64 font-semibold break-words">{actionTitle(l.action, l.success)}</span>
         <span className="block max-w-64 truncate font-mono-num text-xs text-muted" title={l.action}>{l.action}</span>
       </td>
       <td className="text-center">
@@ -280,12 +285,14 @@ export function Logs() {
         </select>
         <FilterStateNote loading={users.isPending} error={users.error?.message ?? null} onRetry={() => users.refetch()} />
       </span>
-      <label className="flex items-center gap-2 text-sm text-muted">
+      {/* Label tanggal di atas isian di mobile (patokan label di atas
+          isian, putaran 20); desktop tetap sebaris ringkas. */}
+      <label className="flex flex-col items-start gap-1 text-sm text-muted lg:flex-row lg:items-center lg:gap-2">
         Dari
         <input type="date" lang="id-ID" value={since} onChange={(e) => patch({ since: e.target.value })}
                aria-label="Dari tanggal" className={filterInput} />
       </label>
-      <label className="flex items-center gap-2 text-sm text-muted">
+      <label className="flex flex-col items-start gap-1 text-sm text-muted lg:flex-row lg:items-center lg:gap-2">
         Sampai
         <input type="date" lang="id-ID" value={until} onChange={(e) => patch({ until: e.target.value })}
                aria-label="Sampai tanggal" className={filterInput} />

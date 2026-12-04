@@ -370,13 +370,19 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
       : `${fmtDateTime(chunk[0].sampled_at)} sampai ${fmtDateTime(chunk[chunk.length - 1].sampled_at)} · ${nf.format(on)} dari ${nf.format(chunk.length)} bacaan online`;
     blocks.push({ title, tone: worst });
   }
-  // Durasi dari selisih cap waktu antar sampel berurutan: legenda menyebut
-  // berapa lama online dan tidak online dalam rentang ini.
-  let onlineMs = 0, downMs = 0;
+  // Durasi dari selisih cap waktu antar sampel berurutan, dipecah sama
+  // seperti nada blok pita: online, putus (los/dying_gasp), dan tidak
+  // merespons (status lain). Legenda menyebut ketiganya supaya blok
+  // kuning tidak tampil tanpa keterangan dan durasi merah tidak
+  // mencampur status yang berbeda sebabnya.
+  let onlineMs = 0, downMs = 0, warnMs = 0;
   for (let i = 1; i < points.length; i++) {
     const dt = Date.parse(points[i].sampled_at) - Date.parse(points[i - 1].sampled_at);
     if (!Number.isFinite(dt) || dt <= 0) continue;
-    if (points[i - 1].status === "online") onlineMs += dt; else downMs += dt;
+    const s = points[i - 1].status;
+    if (s === "online") onlineMs += dt;
+    else if (s === "los" || s === "dying_gasp") downMs += dt;
+    else warnMs += dt;
   }
   const dur = (ms: number) => {
     const h = ms / 3600_000;
@@ -397,7 +403,15 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
       )}
       <p className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
         <span className="flex items-center gap-1"><span aria-hidden className="inline-block size-2 rounded-full bg-fiber" />Online {dur(onlineMs)}</span>
-        <span className="flex items-center gap-1"><span aria-hidden className="inline-block size-2 rounded-full bg-down" />Tidak online {dur(downMs)}</span>
+        {points.some((p) => p.status === "los" || p.status === "dying_gasp") && (
+          <span className="flex items-center gap-1"><span aria-hidden className="inline-block size-2 rounded-full bg-down" />Putus {dur(downMs)}</span>
+        )}
+        {points.some((p) => p.status !== "online" && p.status !== "los" && p.status !== "dying_gasp") && (
+          <span className="flex items-center gap-1"><span aria-hidden className="inline-block size-2 rounded-full bg-warn" />Tidak merespons {dur(warnMs)}</span>
+        )}
+        {downs === 0 && (
+          <span className="flex items-center gap-1"><span aria-hidden className="inline-block size-2 rounded-full bg-down" />Tidak online {dur(0)}</span>
+        )}
       </p>
       <div className="flex h-2 w-full overflow-hidden rounded-sm bg-line-strong" role="img"
            aria-label={`Riwayat status ONU: ${nf.format(points.length)} bacaan, ${nf.format(downs)} tidak online`}>
@@ -716,10 +730,12 @@ function ChartCard(
               <ArrowsOut size={13} aria-hidden /> Perbesar
             </Button>
             {/* Ekspor mati dengan alasan terlihat saat belum ada data:
-                klik diam-diam tanpa hasil membingungkan. */}
-            <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" disabled={!canExport}
+                klik diam-diam tanpa hasil membingungkan. Bobot quiet
+                (putaran 20): Perbesar adalah aksi utama kartu, ekspor
+                pelengkapnya, kepala kartu mobile tidak ramai sebobot. */}
+            <Button size="sm" variant="quiet" className="min-h-11 lg:min-h-10" disabled={!canExport}
                     title={canExport ? undefined : "Belum ada data grafik untuk diekspor"} onClick={() => exportRef.current?.png()}>PNG</Button>
-            <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" disabled={!canExport}
+            <Button size="sm" variant="quiet" className="min-h-11 lg:min-h-10" disabled={!canExport}
                     title={canExport ? undefined : "Belum ada data grafik untuk diekspor"} onClick={() => exportRef.current?.csv()}>CSV</Button>
           </span>
         </div>

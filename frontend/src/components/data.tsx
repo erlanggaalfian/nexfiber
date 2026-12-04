@@ -105,27 +105,50 @@ export function reasonLabel(reason: string | null | undefined): string | null {
  *  cukup di tooltip. Saat status putus pasti, sebab ikut label hanya
  *  bila menambah informasi di luar label statusnya (status dying_gasp
  *  + sebab dying_gasp tidak didobelkan). */
-export function StatusBadge(
-  { status, reason, withLabel = true }:
-  { status: string; reason?: string | null; withLabel?: boolean },
-) {
-  const [label, Ikon] = ONU_STATUS[status] ?? ["Belum diketahui", Question, "text-idle"];
-  const color = statusTone(status);
+/** Pecahan label status untuk tampilan kapsul: `short` masuk kapsul,
+ *  `detail` (sebab pada label seperti "Dying Gasp · listrik pelanggan
+ *  mati" dan sebab putus perangkat) tampil sebagai teks redup di luar
+ *  kapsul supaya kapsul radius penuh tidak tumbuh jadi balok dua baris
+ *  (putaran 20). `full` adalah teks lengkap untuk tooltip/pembaca
+ *  layar. Aturan sebab sama seperti sebelumnya: sebab riwayat (online/
+ *  unknown) hanya di tooltip, sebab yang mendobel label tidak diulang. */
+export function statusParts(status: string, reason?: string | null): { short: string; detail: string | null; full: string } {
+  const [label] = ONU_STATUS[status] ?? ["Belum diketahui", Question, "text-idle"];
   const sebab = reasonLabel(reason);
   const sebabRiwayat = status === "online" || status === "unknown" || !(status in ONU_STATUS);
   const showSebab = sebab !== null && !sebabRiwayat
     && (reason ?? "").trim() !== status && !label.includes(sebab);
-  // Sebab berkurung sendiri ("Kabel fiber putus (LOS)") tidak dibungkus
-  // kurung lagi supaya tidak terbaca kurung ganda.
-  const visible = showSebab ? (sebab.includes("(") ? `${label} · ${sebab}` : `${label} (${sebab})`) : label;
+  const [short, ...rest] = label.split(" · ");
+  const detailParts = [...rest, ...(showSebab && sebab ? [sebab] : [])];
+  const detail = detailParts.length > 0 ? detailParts.join(" · ") : null;
+  const visible = detail ? `${short} · ${detail}` : short;
   const full = sebab && sebabRiwayat ? `${label} · putus terakhir: ${sebab}` : visible;
+  return { short, detail, full };
+}
+
+/** Ikon status saja dari peta ONU_STATUS yang sama (kapsul ui). */
+export function StatusGlyph({ status, size = 18 }: { status: string; size?: number }) {
+  const [, Ikon] = ONU_STATUS[status] ?? ["Belum diketahui", Question, "text-idle"];
+  return <Ikon size={size} aria-hidden className="shrink-0" />;
+}
+
+export function StatusBadge(
+  { status, reason, withLabel = true }:
+  { status: string; reason?: string | null; withLabel?: boolean },
+) {
+  const color = statusTone(status);
+  const { short, detail, full } = statusParts(status, reason);
+  const visible = detail ? `${short} · ${detail}` : short;
   return (
     <span className={`inline-flex max-w-full min-w-0 items-center gap-1.5 ${color}`} title={full}>
-      <Ikon size={18} aria-hidden className="shrink-0" />
+      <StatusGlyph status={status} />
       {/* Label membungkus, tidak terpotong elipsis: "Dying Gasp ·
           listrik pelanggan mati" di kolom Status Daftar ONU dulu
-          tampil "listrik pelanggan m..." (putaran 18). */}
-      <span className={withLabel ? "leading-snug" : "sr-only"}>{visible}</span>
+          tampil "listrik pelanggan m..." (putaran 18). Sebab tampil
+          redup sesudah label pendeknya (putaran 20). */}
+      <span className={withLabel ? "leading-snug" : "sr-only"}>
+        {withLabel ? <>{short}{detail && <span className="font-normal opacity-80"> · {detail}</span>}</> : visible}
+      </span>
     </span>
   );
 }

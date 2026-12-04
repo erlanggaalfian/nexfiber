@@ -154,7 +154,7 @@ export type Olt = {
   /** Nama pengguna CLI dari daftar dan detail kini termasker backend.
    *  Jangan jadikan nilai ini isian awal form edit. */
   cli_username: string;
-  snmp_port: number; pon_port_count: number; max_onu_per_port: number; location: string | null;
+  snmp_port: number; snmp_version: string; pon_port_count: number; max_onu_per_port: number; location: string | null;
   status: string; last_sync_at: string | null; health_cli_at?: string | null;
   health_snmp_at?: string | null; last_error: string | null; is_active: boolean;
 };

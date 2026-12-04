@@ -607,9 +607,11 @@ export function Configured() {
           { label: "Status", className: "w-[7%] text-center" },
           /* "Serial number ↑" dilebur ke kolom Nama pelanggan (Tahap 3);
              sortir server tetap sort=serial di query. Lebar tetap 100%
-             (4+7+26+12+7+19+11+8+6). */
-          { label: "Nama pelanggan", className: "w-[26%]" },
-          { label: "OLT · PON", className: "w-[12%]" },
+             (4+7+24+11+7+17+11+10+9). Rx dilebarkan putaran 20:
+             kapsul bersatuan dBm (putaran 18) membungkus satuannya ke
+             baris kedua di lebar 8%/6%. */
+          { label: "Nama pelanggan", className: "w-[24%]" },
+          { label: "OLT · PON", className: "w-[11%]" },
           { label: "VLAN", className: "w-[7%] text-right" },
           /* Splitter 19% dan Zona 11%: Zona 7% memecah kata satu kata
              seperti Wuryantoro menjadi dua baris di tengah kata
@@ -619,10 +621,10 @@ export function Configured() {
              lebar berapa pun yang wajar. Teks tetap membungkus utuh
              (permintaan user 2026-10-28), hanya kata zona yang umum
              kini muat satu baris di semua lebar tabel. */
-          { label: "Splitter", className: "hidden w-[19%] lg:table-cell" },
+          { label: "Splitter", className: "hidden w-[17%] lg:table-cell" },
           { label: "Zona", className: "hidden w-[11%] lg:table-cell" },
-          { label: "Rx ONU", className: "w-[8%] text-right" },
-          { label: "Rx OLT", className: "hidden w-[6%] text-right lg:table-cell" }]}
+          { label: "Rx ONU", className: "w-[10%] text-right" },
+          { label: "Rx OLT", className: "hidden w-[9%] text-right lg:table-cell" }]}
         card={(o: OnuRow) => (
           <ConfiguredCard key={o.id} o={o} checked={pickedSet.has(o.serial_number)}
                           onToggle={togglePick} onNavigate={goOnu} />

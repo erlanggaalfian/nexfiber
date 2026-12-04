@@ -1,4 +1,4 @@
-import { StatusBadge as DataStatusBadge, statusTone } from "../data";
+import { StatusBadge as DataStatusBadge, StatusGlyph, statusParts, statusTone } from "../data";
 
 /** Kapsul status ramping (Precision Utility 2026-12-01): `text-xs
  *  font-medium px-2 py-0.5 rounded-full` + dot 6px + latar tint lembut
@@ -99,10 +99,20 @@ export function StatusBadge({
       </span>
     );
   }
+  /* Kapsul hanya memuat label pendek status; sebabnya ("listrik
+     pelanggan mati", sebab putus perangkat) tampil sebagai teks redup
+     di samping kapsul dan membungkus sebagai prosa, supaya kapsul
+     radius penuh tidak tumbuh jadi balok dua baris (putaran 20).
+     Teks lengkap tetap di tooltip lewat statusParts().full. */
+  const { short, detail, full } = statusParts(status, reason);
   return (
-    <span className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${pill} ${className}`}>
-      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
-      <DataStatusBadge status={status} reason={reason} withLabel={withLabel} />
+    <span title={full} className={`inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 ${className}`}>
+      <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${pill}`}>
+        <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
+        <StatusGlyph status={status} size={14} />
+        <span>{short}</span>
+      </span>
+      {detail && <span className="min-w-0 text-xs leading-snug text-muted">{detail}</span>}
     </span>
   );
 }

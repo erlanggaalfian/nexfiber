@@ -80,10 +80,11 @@ export function KpiCard({
   const body = (
     <>
       <div className="flex items-start justify-between gap-3">
-        {/* min-h dua baris di bawah lg: label panjang ("TIDAK ONLINE")
-            membungkus dua baris di kartu 2 kolom mobile; tanpa ruang
-            cadangan ini angka kartu sebelahnya tidak sejajar. */}
-        <p className="min-h-[2.75em] pt-1 text-xxs leading-snug font-semibold uppercase tracking-wider text-muted lg:min-h-0">{label}</p>
+        {/* min-h dua baris di semua ukuran: label panjang ("TIDAK
+            ONLINE") membungkus dua baris di kartu 2 kolom mobile dan
+            bisa juga di grid 4 kolom desktop; tanpa ruang cadangan
+            ini angka kartu sebelahnya tidak sejajar (putaran 20). */}
+        <p className="min-h-[2.75em] pt-1 text-xxs leading-snug font-semibold uppercase tracking-wider text-muted">{label}</p>
         <IconTile icon={icon} tint={tint} size="md" />
       </div>
       {/* text-xl, bukan text-2xl: tema mereset skala teks dan hanya

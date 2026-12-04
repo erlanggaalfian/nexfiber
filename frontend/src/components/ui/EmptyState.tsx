@@ -30,7 +30,9 @@ export function EmptyState({
 }) {
   return (
     <Empty>
-      <div className={`flex w-full flex-col items-center gap-2 py-4 text-center ${className}`}>
+      {/* Ruang napas lega (putaran 20): keadaan kosong seukuran kartu
+          tidak rapat di tengah kartu besar. */}
+      <div className={`flex w-full flex-col items-center gap-3 py-8 text-center ${className}`}>
         {icon && (
           <span aria-hidden className="text-muted">
             {icon}

@@ -374,7 +374,7 @@ export function PppoePassword({ password }: { password: string | null }) {
       <button type="button" onClick={() => setShown(!shown)}
               aria-pressed={shown}
               aria-label={shown ? "Sembunyikan kata sandi PPPoE" : "Tampilkan kata sandi PPPoE"}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-sm text-fiber hover:bg-sunken lg:min-h-0 lg:min-w-0"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-sm text-fiber hover:bg-sunken lg:min-h-8 lg:min-w-8"
               title={shown ? "Sembunyikan" : "Tampilkan"}>
         {shown ? <EyeSlash size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
       </button>
@@ -388,9 +388,11 @@ export function PppoePassword({ password }: { password: string | null }) {
  *  text-fiber` untuk kedua baris (mock). */
 export function IpLink({ ip, title }: { ip: string; title?: string }) {
   return (
-    // Area sentuh mobile diperluas lewat pseudo-element sampai 44px
-    // tanpa mengubah ukuran visual chip; desktop kembali ke chip saja.
-    <a className="relative inline-flex items-center gap-1 rounded-sm border border-subtle bg-sunken px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-fiber hover:bg-surface after:absolute after:left-1/2 after:top-1/2 after:h-11 after:min-w-11 after:w-full after:-translate-x-1/2 after:-translate-y-1/2 after:content-[''] lg:after:hidden"
+    // Target sentuh mobile 44px adalah chipnya sendiri (min-h-11),
+    // bukan pseudo-element: pseudo 44px meluber melewati celah antar
+    // baris DRow dan bisa menelan ketukan baris tetangga (putaran 20).
+    // Desktop kembali ke chip ramping.
+    <a className="inline-flex min-h-11 items-center gap-1 rounded-sm border border-subtle bg-sunken px-2 py-0.5 font-mono-num text-[11px] font-semibold text-fiber hover:bg-surface lg:min-h-0 lg:px-1.5"
        href={`http://${ip}`}
        target="_blank" rel="noopener noreferrer" title={title}>
       {ip}

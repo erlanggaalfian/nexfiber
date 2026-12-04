@@ -44,7 +44,9 @@ const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: Unco
     <MobileCard>
       <div className="flex items-center gap-2.5">
         <p className="min-w-0 flex-1 truncate font-mono-num text-[15px] font-semibold text-ink" title={p.serial_number}>{p.serial_number}</p>
-        <InfoTag className="max-w-32" title={p.olt_name}><span className="truncate">{p.olt_name}</span></InfoTag>
+        {/* Nama OLT membungkus di kartu mobile, tidak terpotong
+            elipsis: title hover tidak terjangkau sentuhan (putaran 20). */}
+        <InfoTag title={p.olt_name}><span className="break-words">{p.olt_name}</span></InfoTag>
       </div>
       <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
         <div>

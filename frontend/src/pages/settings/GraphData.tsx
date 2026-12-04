@@ -495,7 +495,10 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                               44px, bukan baris teks 18px (probe tangkapan 0100). */}
                           <Link to={`/onu/${o.id}`} title={o.customer_name || o.name || o.serial_number}
                                 className="flex min-h-11 min-w-0 items-center text-sm font-semibold text-brand hover:underline">
-                            <span className="truncate">{o.customer_name || o.name || o.serial_number}</span>
+                            {/* Nama membungkus dua baris, tidak terpotong
+                                elipsis: title tidak terjangkau sentuhan
+                                (putaran 20, pola kartu Configured). */}
+                            <span className="line-clamp-2 break-words">{o.customer_name || o.name || o.serial_number}</span>
                           </Link>
                           <p className="truncate font-mono-num text-xs text-muted" title={`${o.serial_number} · ${ponLabel(o.slot, o.port, o.onu_index)}`}>{o.serial_number} · {ponLabel(o.slot, o.port, o.onu_index)}</p>
                         </div>
@@ -535,9 +538,12 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                           ? `${dropLabel(o.status)} ${dropWhen(o.last_down_at as string)} · trafik kini 0 Mbps`
                           : ""}
                       </p>
-                      <p className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted">
+                      {/* Satu jalan ke Detail ONU: tautan nama di kepala
+                          kartu. Tautan kaki "Buka Detail ONU" dibuang
+                          putaran 20 supaya kartu tidak punya dua target
+                          untuk aksi yang sama. */}
+                      <p className="mt-1.5 flex items-center gap-2 text-xs text-muted">
                         <span className="flex items-center gap-1.5">Rx <OpticalBadge dbm={o.rx_power_dbm} status={onuStatusKey(o)} /></span>
-                        <Link to={`/onu/${o.id}`} className={`${buttonClass("quiet", "sm")} min-h-11`}>Buka Detail ONU</Link>
                       </p>
                     </article>
                   );

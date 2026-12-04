@@ -142,7 +142,11 @@ export function OnuHardwareCard(
                 );
               })}
             </div>
-            <span className="inline-block rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs text-muted">
+            {/* Chip asal data: "Terakhir ditulis Nexfiber" tampil di
+                semua ukuran; "Belum dibaca dari OLT" hanya di kartu
+                mobile, karena tabel desktop sudah menyebutnya di
+                setiap baris port (putaran 20: tidak diulang dua kali). */}
+            <span className={`inline-block rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs text-muted ${d.port_configs?.eth && Object.keys(d.port_configs.eth).length > 0 ? "" : "md:hidden"}`}>
               {d.port_configs?.eth && Object.keys(d.port_configs.eth).length > 0 ? "Terakhir ditulis Nexfiber" : "Belum dibaca dari OLT"}
             </span>
           </>
