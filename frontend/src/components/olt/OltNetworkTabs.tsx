@@ -555,6 +555,9 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
   const fallbacks: Record<string, string> = {
     name: d.name, host: d.host, cli_port: String(d.cli_port), snmp_port: String(d.snmp_port),
     cli_username: "", cli_password: "", snmp_community: "",
+    cli_enable_password: "", snmp_community_rw: "",
+    clear_cli_enable_password: "0", clear_snmp_community_rw: "0",
+    max_igmp_channels: d.max_igmp_channels === null ? "" : String(d.max_igmp_channels),
     connection_note: d.connection_note ?? "",
     signal_warn_dbm: String(d.signal_warn_dbm), signal_critical_dbm: String(d.signal_critical_dbm),
     reject_below_dbm: d.reject_below_dbm === null ? "" : String(d.reject_below_dbm),
@@ -562,7 +565,7 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
     ntp_servers: d.ntp_servers.join(", "),
     iptv_enabled: d.iptv_enabled ? "1" : "0", snmp_traps_enabled: d.snmp_traps_enabled ? "1" : "0",
   };
-  const numKeysSet = new Set(["cli_port", "snmp_port", "max_onu_per_port", "signal_warn_dbm", "signal_critical_dbm", "reject_below_dbm"]);
+  const numKeysSet = new Set(["cli_port", "snmp_port", "max_onu_per_port", "signal_warn_dbm", "signal_critical_dbm", "reject_below_dbm", "max_igmp_channels"]);
   const dirty = Object.entries(form).some(([k, v]) => {
     const fb = fallbacks[k];
     if (fb === undefined) return v !== "";
@@ -599,6 +602,9 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
         ? "Ambang kritis harus di bawah ambang peringatan" : ""),
     reject_below_dbm: val("reject_below_dbm", d.reject_below_dbm === null ? "" : String(d.reject_below_dbm)).trim() === ""
       ? "" : dbmError(val("reject_below_dbm", "")),
+    max_igmp_channels: val("max_igmp_channels", d.max_igmp_channels === null ? "" : String(d.max_igmp_channels)).trim() === ""
+      ? "" : (!/^\d+$/.test(val("max_igmp_channels", "")) || Number(val("max_igmp_channels", "")) < 1 || Number(val("max_igmp_channels", "")) > 1024
+        ? "Harus 1 sampai 1024" : ""),
     max_onu_per_port: !/^\d+$/.test(val("max_onu_per_port", String(d.max_onu_per_port)))
       || Number(val("max_onu_per_port", String(d.max_onu_per_port))) < 1
       || Number(val("max_onu_per_port", String(d.max_onu_per_port))) > 256 ? "Harus 1 sampai 256" : "",
@@ -615,6 +621,17 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
     const body: Record<string, unknown> = {};
     const textKeys = ["name", "host", "cli_username", "cli_password", "snmp_community"];
     for (const k of textKeys) if (form[k]) body[k] = form[k];
+    // Kredensial opsional: nilai baru menang atas flag hapus bila
+    // keduanya terisi; flag hapus hanya dikirim bila tidak ada nilai baru.
+    if (form.cli_enable_password) body.cli_enable_password = form.cli_enable_password;
+    else if (form.clear_cli_enable_password === "1") body.clear_cli_enable_password = true;
+    if (form.snmp_community_rw) body.snmp_community_rw = form.snmp_community_rw;
+    else if (form.clear_snmp_community_rw === "1") body.clear_snmp_community_rw = true;
+    if (form.max_igmp_channels !== undefined) {
+      if (form.max_igmp_channels === "") {
+        if (d.max_igmp_channels !== null) body.clear_max_igmp_channels = true;
+      } else body.max_igmp_channels = Number(form.max_igmp_channels);
+    }
     // Catatan koneksi boleh dikosongkan: kirim "" supaya tersimpan kosong,
     // bukan tertinggal nilai lama.
     if (form.connection_note !== undefined) body.connection_note = form.connection_note;
@@ -644,6 +661,20 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
       <Field label="Nama pengguna CLI baru (kosongkan bila tidak berubah)"><input className={input} autoComplete="off" value={val("cli_username", "")} onChange={set("cli_username")} placeholder="Tersimpan, tidak ditampilkan" /></Field>
       <Field label="Kata sandi CLI baru (kosongkan bila tidak berubah)"><input className={input} type="password" autoComplete="new-password" value={val("cli_password", "")} onChange={set("cli_password")} placeholder="Tersimpan terenkripsi" /></Field>
       <Field label="Community SNMP baru (kosongkan bila tidak berubah)"><input className={input} type="password" autoComplete="new-password" value={val("snmp_community", "")} onChange={set("snmp_community")} placeholder="Tersimpan terenkripsi" /></Field>
+      <Field label="Kata sandi enable CLI baru (kosongkan bila tidak berubah)"><input className={input} type="password" autoComplete="new-password" value={val("cli_enable_password", "")} onChange={set("cli_enable_password")} placeholder={d.has_cli_enable_password ? "Tersimpan terenkripsi" : "Belum tersimpan"} /></Field>
+      {d.has_cli_enable_password && (
+        <CheckField label="Hapus kata sandi enable CLI tersimpan">
+          <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={val("clear_cli_enable_password", "0") === "1"}
+                 onChange={(e) => setForm({ ...form, clear_cli_enable_password: e.target.checked ? "1" : "0" })} />
+        </CheckField>
+      )}
+      <Field label="Community SNMP tulis baru (kosongkan bila tidak berubah)"><input className={input} type="password" autoComplete="new-password" value={val("snmp_community_rw", "")} onChange={set("snmp_community_rw")} placeholder={d.has_snmp_community_rw ? "Tersimpan terenkripsi" : "Belum tersimpan"} /></Field>
+      {d.has_snmp_community_rw && (
+        <CheckField label="Hapus community SNMP tulis tersimpan">
+          <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={val("clear_snmp_community_rw", "0") === "1"}
+                 onChange={(e) => setForm({ ...form, clear_snmp_community_rw: e.target.checked ? "1" : "0" })} />
+        </CheckField>
+      )}
       <Field label="Catatan koneksi"><input className={input} value={val("connection_note", d.connection_note ?? "")} onChange={set("connection_note")} placeholder="VPN tunnel, route, dan sebagainya" /></Field>
       <div className="grid gap-x-4 sm:grid-cols-2">
         <Field label="Ambang sinyal peringatan (dBm)" required error={tried ? errors.signal_warn_dbm || undefined : undefined}><input className={`${input} font-mono-num`} type="number" step="0.1" value={val("signal_warn_dbm", String(d.signal_warn_dbm))} onChange={set("signal_warn_dbm")} /></Field>
@@ -655,6 +686,9 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
         <Field label="Maks ONU per port" required error={tried ? errors.max_onu_per_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" min={1} max={256} value={val("max_onu_per_port", String(d.max_onu_per_port))} onChange={set("max_onu_per_port")} /></Field>
       </div>
       <Field label="Server NTP (pisah koma)" error={tried ? errors.ntp_servers || undefined : undefined}><input className={`${input} font-mono-num`} placeholder="Contoh: 192.168.1.1, 192.168.1.2" value={val("ntp_servers", d.ntp_servers.join(", "))} onChange={set("ntp_servers")} /></Field>
+      <Field label="Maks kanal IGMP" error={tried ? errors.max_igmp_channels || undefined : undefined}>
+        <input className={`${input} font-mono-num`} type="number" min={1} max={1024} placeholder="Kosong = tanpa batas" value={val("max_igmp_channels", d.max_igmp_channels === null ? "" : String(d.max_igmp_channels))} onChange={set("max_igmp_channels")} />
+      </Field>
       <CheckField label="Modul IPTV aktif">
         <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={val("iptv_enabled", d.iptv_enabled ? "1" : "0") === "1"}
                onChange={(e) => setForm({ ...form, iptv_enabled: e.target.checked ? "1" : "0" })} />

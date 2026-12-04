@@ -187,7 +187,7 @@ export type OltSettings = {
   id: number; name: string; host: string; model: string; cli_port: number; snmp_port: number;
   /** Nama pengguna CLI termasker dari endpoint settings. Nilai mentah
    *  tidak pernah dikirim ke frontend. */
-  cli_username_masked?: string; has_cli_password: boolean; has_snmp_community: boolean;
+  cli_username_masked?: string; has_cli_password: boolean; has_cli_enable_password: boolean; has_snmp_community: boolean;
   has_snmp_community_rw: boolean; max_onu_per_port: number; signal_warn_dbm: number;
   signal_critical_dbm: number; reject_below_dbm: number | null; ntp_servers: string[];
   iptv_enabled: boolean; max_igmp_channels: number | null; snmp_traps_enabled: boolean;
