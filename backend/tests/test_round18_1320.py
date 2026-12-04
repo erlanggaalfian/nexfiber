@@ -349,8 +349,16 @@ async def test_search_rx_warn_satu_join_olts():
     sql = str(db.execute_stmts[0].compile(
         dialect=postgresql.dialect(),
         compile_kwargs={"literal_binds": True}))
-    assert sql.count("JOIN olts") == 1
+    # Putaran 27: halaman dipilih di subquery onus saja, jadi join
+    # olts tampil dua kali (join ambang rx_warn di subquery halaman
+    # + join nama OLT probe PK untuk baris halaman). Invariant yang
+    # dijaga tetap sama: ambang per-OLT dibaca lewat tepat satu
+    # join alias (bukan subquery skalar berkorelasi per baris atau
+    # join alias ganda); kunci JSONB signal_warn_dbm sendiri muncul
+    # beberapa kali di dalam ekspresi CASE ambang itu.
     assert "signal_warn_dbm" in sql
+    assert sql.count("JOIN olts AS") == 1
+    assert sql.count("JOIN olts") == 2
 
 
 # --- Penjaga regresi 2026-12-02 ----------------------------------------------

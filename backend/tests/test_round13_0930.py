@@ -447,7 +447,8 @@ async def test_egress_via_service_vlan_ids_and_allowed_bound():
                 return await real_egress(*a, **kw)
 
             class _FakeDriver:
-                async def run_onu_commands(self, commands):
+                async def run_onu_commands(self, commands, *,
+                                           tolerated=frozenset()):
                     return DriverResult(success=True, raw_command="x",
                                         raw_output="ok", message="ok")
 

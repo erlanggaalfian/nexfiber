@@ -258,7 +258,7 @@ class _FakeDriver:
     def __init__(self):
         self.called = False
 
-    async def run_onu_commands(self, commands):
+    async def run_onu_commands(self, commands, *, tolerated=frozenset()):
         self.called = True
         return DriverResult(success=True, raw_command=";".join(commands), raw_output="")
 

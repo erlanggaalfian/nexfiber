@@ -303,7 +303,7 @@ JOB_STATUSES = ("pending", "running", "success", "failed", "cancelled")
 
 
 def _jobs_stmt(scope: Scope, *, status: str | None, olt_id: int | None,
-               onu_id: int | None, count: bool = False):
+               onu_id: int | None, count: bool = False, id_only: bool = False):
     """Filter daftar job, dipakai bersama baris dan hitungan total (DRY)
     supaya total selalu memakai filter yang sama dengan barisnya."""
     if status is not None and status not in JOB_STATUSES:
@@ -314,7 +314,12 @@ def _jobs_stmt(scope: Scope, *, status: str | None, olt_id: int | None,
     # count() bukan count(id): PK non-null, hasil sama, index-only
     # lebih mudah (indeks status/olt tidak memuat id). select_from
     # eksplisit: tanpa filter apa pun count() tidak menunjuk tabel.
-    base = select(func.count()).select_from(Job) if count else select(Job)
+    if count:
+        base = select(func.count()).select_from(Job)
+    elif id_only:
+        base = select(Job.id)
+    else:
+        base = select(Job)
     stmt = scoped(base, Job.olt_id, scope)
     if status:
         stmt = stmt.where(Job.status == status)
@@ -367,12 +372,25 @@ async def list_jobs_with_total(
     daftar. count() OVER() menghitung total atas himpunan terfilter
     yang sama di query daftar itu sendiri. Halaman kosong di
     offset > 0 tidak membawa baris window, jadi totalnya jatuh
-    kembali ke count_jobs (kasus langka di ekor paginasi)."""
+    kembali ke count_jobs (kasus langka di ekor paginasi).
+
+    Window count dihitung di subquery id saja, entitas Job penuh
+    (payload/result JSONB) hanya diambil untuk baris halaman:
+    bentuk lama menaruh WindowAgg di atas entitas penuh sehingga
+    Postgres membaca tuple utuh SELURUH himpunan terfilter sebelum
+    LIMIT bisa berhenti (terukur produksi 2026-12-04: 357 ms untuk
+    halaman 50 dari 122 ribu job; bentuk subquery ini 56 ms, sisa
+    biayanya hitungan index-only atas himpunan yang sama)."""
     from sqlalchemy import func
 
-    stmt = (_jobs_stmt(scope, status=status, olt_id=olt_id, onu_id=onu_id)
+    page = (_jobs_stmt(scope, status=status, olt_id=olt_id, onu_id=onu_id,
+                       id_only=True)
             .add_columns(func.count().over().label("total"))
-            .order_by(Job.id.desc()).limit(limit).offset(offset))
+            .order_by(Job.id.desc()).limit(limit).offset(offset)
+            .subquery())
+    stmt = (select(Job, page.c.total)
+            .join(page, Job.id == page.c.id)
+            .order_by(Job.id.desc()))
     rows = list(await db.execute(stmt))
     if rows:
         return [row[0] for row in rows], int(rows[0][1])

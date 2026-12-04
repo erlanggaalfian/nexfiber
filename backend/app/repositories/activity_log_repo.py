@@ -107,10 +107,24 @@ def _category_condition(category: str):
 def _apply_filters(stmt, *, q, olt_id, user_id, actions, category, since, until, success=None):
     if q:
         like = like_contains(q)
-        stmt = stmt.where(or_(ActivityLog.action.ilike(like, escape="\\"),
-                               ActivityLog.entity_id.ilike(like, escape="\\"),
-                               User.username.ilike(like, escape="\\"),
-                               Onu.serial_number.ilike(like, escape="\\")))
+        # Cabang username/serial sebagai subquery IN atas kolom FK
+        # activity_logs sendiri, bukan ILIKE atas tabel hasil join:
+        # bentuk join memaksa join users/onus ke SETIAP baris log
+        # sebelum filter bisa menilai, sedangkan subquery IN dinilai
+        # Postgres sebagai hashed SubPlan sekali lalu diprobe lewat
+        # indeks (user_id/onu_id, created_at), dan cabang
+        # action/entity_id tetap bisa memakai indeks trigram.
+        # Semantik sama persis dengan join lama: user_id/onu_id NULL
+        # menghasilkan NULL (bukan cocok), dan baris ONU ter-soft-delete
+        # tetap ikut (join lama juga tidak menyaring deleted_at).
+        stmt = stmt.where(or_(
+            ActivityLog.action.ilike(like, escape="\\"),
+            ActivityLog.entity_id.ilike(like, escape="\\"),
+            ActivityLog.user_id.in_(
+                select(User.id).where(User.username.ilike(like, escape="\\"))),
+            ActivityLog.onu_id.in_(
+                select(Onu.id).where(Onu.serial_number.ilike(like, escape="\\"))),
+        ))
     if olt_id:
         stmt = stmt.where(ActivityLog.olt_id == olt_id)
     if user_id:
@@ -181,23 +195,39 @@ async def search(db: AsyncSession, scope: Scope, *, q: str | None, olt_id: int |
                  count_total: bool = True) -> tuple[list, int]:
     filters = dict(q=q, olt_id=olt_id, user_id=user_id, actions=actions, category=category,
                    since=since, until=until, success=success)
+    # Halaman dipilih dulu sebagai subquery atas activity_logs saja
+    # (id + created_at + window count), baru baris halaman itu
+    # di-join ke users/olts/onus untuk nama tampilannya. Bentuk lama
+    # men-join ketiga tabel tampilan ke SELURUH himpunan terfilter
+    # lalu WindowAgg menghalangi LIMIT berhenti lebih awal: terukur
+    # produksi 2026-12-04, halaman Logs bawaan men-join 1468 baris
+    # untuk menampilkan 50 (15,8 ms), dan biayanya tumbuh linier
+    # dengan retensi 365 hari. Subquery halaman hanya membaca kolom
+    # indeks activity_logs (index-only untuk urutan created_at),
+    # join tampilan hanya menyentuh <= size baris lewat PK. Total
+    # tetap count() OVER() dari snapshot pernyataan yang sama.
     # count_total=False: pemanggil hanya butuh baris halaman ini
-    # (dashboard: 10 aktivitas terbaru). Hitungan total memindai
-    # seluruh activity_logs ter-scope pada tiap muat dashboard padahal
-    # angkanya dibuang; tabelnya beretensi 365 hari dan hanya tumbuh.
-    # Total yang dikembalikan 0 berarti "tidak dihitung" — pemanggil
-    # yang menampilkan total wajib membiarkan count_total=True.
-    stmt = (_scoped_logs(_apply_filters(_base(), **filters), scope, viewer_id)
-            .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())
-            .offset((page - 1) * size).limit(size))
+    # (dashboard: 10 aktivitas terbaru), jadi window count dilewati
+    # dan subquery halaman berhenti tepat di LIMIT. Total yang
+    # dikembalikan 0 berarti "tidak dihitung" — pemanggil yang
+    # menampilkan total wajib membiarkan count_total=True.
+    page_cols = [ActivityLog.id, ActivityLog.created_at]
+    if count_total:
+        page_cols.append(func.count().over().label("total"))
+    page_stmt = (_scoped_logs(_apply_filters(
+        select(*page_cols).select_from(ActivityLog), **filters), scope, viewer_id)
+        .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())
+        .offset((page - 1) * size).limit(size))
+    page_sub = page_stmt.subquery()
+    stmt = (_base()
+            .join(page_sub, and_(ActivityLog.id == page_sub.c.id,
+                                 ActivityLog.created_at == page_sub.c.created_at))
+            .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc()))
+    if count_total:
+        stmt = stmt.add_columns(page_sub.c.total)
+    rows = list(await db.execute(stmt))
     if not count_total:
-        return list(await db.execute(stmt)), 0
-    # Window count: total berasal dari snapshot yang sama dengan
-    # barisnya (pola daftar job dan ONU). Count terpisah sebelumnya
-    # bisa drift dari isi halaman saat log baru masuk di antara dua
-    # pernyataan, dan mengevaluasi filter yang sama dua kali.
-    rows = list(await db.execute(
-        stmt.add_columns(func.count().over().label("total"))))
+        return [tuple(r[:4]) for r in rows], 0
     if rows:
         # Kolom total dipotong: pemanggil mengurai baris 4 kolom
         # (log, username, nama OLT, nomor seri).
@@ -206,13 +236,8 @@ async def search(db: AsyncSession, scope: Scope, *, q: str | None, olt_id: int |
         return [], 0
     # Halaman kosong di offset > 0 tidak membawa baris window; total
     # jatuh kembali ke count terpisah (kasus langka di ekor paginasi).
-    # Join User+Onu hanya dibutuhkan filter q (ilike username/serial).
-    count_stmt = select(func.count()).select_from(ActivityLog)
-    if q:
-        count_stmt = (count_stmt
-                      .outerjoin(User, User.id == ActivityLog.user_id)
-                      .outerjoin(Onu, Onu.id == ActivityLog.onu_id))
+    # Filter q kini subquery IN, jadi count tidak butuh join tampilan.
     total = await db.scalar(_scoped_logs(_apply_filters(
-        count_stmt, **filters,
+        select(func.count()).select_from(ActivityLog), **filters,
     ), scope, viewer_id))
     return [], total or 0

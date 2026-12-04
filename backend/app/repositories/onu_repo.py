@@ -230,13 +230,34 @@ async def search(db: AsyncSession, scope: Scope, *, q, olt_id, pon_port_id, stat
     # hasil join sama dengan hitungan ONU terfilter. Halaman kosong
     # di offset > 0 tidak membawa baris window, jadi totalnya jatuh
     # kembali ke query count (kasus langka di ekor paginasi).
-    stmt = (scoped(_apply_filters(_onu_rows(list_only=True), rx_warn_olt=Olt,
-                                  **filters), Onu.olt_id, scope)
-            .add_columns(func.count().over().label("total"))
-            .order_by(order, Onu.id))
+    #
+    # Window count + sortir + LIMIT dihitung di subquery atas onus
+    # saja (id + kunci sortir + total), join tampilan _onu_rows
+    # hanya menyentuh baris halaman lewat PK: bentuk sebelumnya
+    # men-join sembilan tabel tampilan ke seluruh himpunan terfilter
+    # dan WindowAgg menghalangi LIMIT berhenti lebih awal, jadi
+    # tiap muat Configured membayar join untuk semua ONU terfilter
+    # padahal yang tampil <= 200 (ekspor CSV tetap sama: halamannya
+    # memang seluruh hasil sampai CSV_MAX). Filter tidak berubah:
+    # semua predikat _apply_filters menunjuk kolom Onu, dan rx_warn
+    # men-join alias Olt-nya sendiri di subquery (ambang per OLT
+    # dievaluasi sekali per ONU terfilter, sama seperti sebelumnya;
+    # join Olt tampilan di luar hanya probe PK per baris halaman).
+    page_stmt = scoped(_apply_filters(
+        select(Onu.id, column.label("sort_key"),
+               func.count().over().label("total"))
+        .select_from(Onu).where(Onu.deleted_at.is_(None)),
+        **filters), Onu.olt_id, scope).order_by(order, Onu.id)
     offset = (page - 1) * size if size is not None else 0
     if size is not None:
-        stmt = stmt.offset(offset).limit(size)
+        page_stmt = page_stmt.offset(offset).limit(size)
+    page_sub = page_stmt.subquery()
+    page_order = (page_sub.c.sort_key.desc().nulls_last()
+                  if sort.startswith("-") else page_sub.c.sort_key.asc().nulls_last())
+    stmt = (_onu_rows(list_only=True)
+            .join(page_sub, Onu.id == page_sub.c.id)
+            .add_columns(page_sub.c.total)
+            .order_by(page_order, Onu.id))
     rows = list(await db.execute(stmt))
     if rows:
         return [row[:-1] for row in rows], int(rows[0][-1])

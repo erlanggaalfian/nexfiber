@@ -834,18 +834,43 @@ async def _rollup_ready(db: AsyncSession, kind: str, start: datetime, end: datet
     # tidak cukup: seri agregat akan menghilangkan ONU itu dari
     # rata-rata sampai refresh berikutnya. Ada ONU ber-sampel mentah
     # tanpa cakupan rollup pada rentang = tidak siap.
+    #
+    # Ceknya dibalik dari bentuk EXCEPT lama (distinct onu_id atas
+    # seluruh sampel mentah rentang EXCEPT distinct rollup): bentuk
+    # lama memindai 2,1 jt baris mentah 30 hari pada TIAP panggilan
+    # seri (terukur 492-654 ms, lebih mahal dari agregasi rollup-nya
+    # sendiri 347 ms). Kandidat yang mungkin hilang hanyalah ONU
+    # cakupan TANPA baris rollup pada rentang (biasanya nol: seluruh
+    # armada tercakup), jadi himpunan tercakup dibaca dari indeks
+    # rollup (kind, hour_start, onu_id) lalu hanya kandidat yang
+    # diprobe ke sampel mentah lewat indeks (onu_id, sampled_at).
+    # Semantik sama: ONU ber-sampel mentah pada rentang tanpa baris
+    # rollup pada rentang = tidak siap; setiap onu_id histori ada di
+    # tabel onus (FK, soft-delete saja) sehingga kandidat dari onus
+    # setara kandidat dari histori.
     model = MODELS[kind]
-    raw_onus = select(model.onu_id).distinct().where(
-        model.sampled_at >= start, model.sampled_at < end)
     rollup_onus = select(OnuGraphRollup.onu_id).distinct().where(
         OnuGraphRollup.kind == kind,
         OnuGraphRollup.hour_start >= _ceil_hour(start),
         OnuGraphRollup.hour_start < end)
     if onu_ids is not None:
-        raw_onus = raw_onus.where(model.onu_id.in_(onu_ids))
         rollup_onus = rollup_onus.where(OnuGraphRollup.onu_id.in_(onu_ids))
+    covered = {int(i) for i in (await db.execute(rollup_onus)).scalars()}
+    if onu_ids is None:
+        scope_ids = select(Onu.id)
+    elif isinstance(onu_ids, (list, tuple, set)):
+        scope_ids = select(Onu.id).where(Onu.id.in_(list(onu_ids)))
+    else:
+        scope_ids = onu_ids
+    candidates = [int(i) for i in (await db.execute(scope_ids)).scalars()
+                  if int(i) not in covered]
+    if not candidates:
+        return True
     missing = await db.scalar(
-        select(func.count()).select_from(raw_onus.except_(rollup_onus).subquery()))
+        select(func.count()).select_from(
+            select(model.onu_id).distinct().where(
+                model.onu_id.in_(candidates),
+                model.sampled_at >= start, model.sampled_at < end).subquery()))
     return not missing
 
 
@@ -890,9 +915,11 @@ async def _fleet_by_bucket(db: AsyncSession, onu_ids, rows: list,
     deleted_at ONU dalam cakupan seri. Bucket historis dinilai
     terhadap armada masanya, bukan armada hari ini.
 
-    Satu query SQL (count FILTER per bucket dalam satu pindaian onus)
-    menggantikan agregasi Python O(bucket x armada) per panggilan seri
-    (E putaran 15): halaman Graph Data menembak banyak seri sekaligus,
+    Peristiwa lahir/hapus armada dibaca satu query ramping lalu
+    disapu per bucket dengan bisect (putaran 27 menggantikan satu
+    count FILTER per bucket yang kompilasi statement-nya mendominasi
+    biaya panggilan; bentuk Python O(bucket x armada) lama juga tidak
+    dipakai). Halaman Graph Data menembak banyak seri sekaligus,
     jadi kerja per panggilan tidak boleh tumbuh kuadratik terhadap
     armada. Semantik sama persis: ONU ikut armada bucket bila dibuat
     sebelum akhir bucket (dibuat di tengah bucket ikut) dan belum
@@ -919,18 +946,38 @@ async def _fleet_by_bucket(db: AsyncSession, onu_ids, rows: list,
             width = min(diffs)
     ends = [min(ts + width, starts[i + 1]) if i + 1 < len(starts) else ts + width
             for i, ts in enumerate(starts)]
-    exprs = [
-        func.count().filter(and_(
-            or_(Onu.created_at.is_(None), Onu.created_at < end),
-            or_(Onu.deleted_at.is_(None), Onu.deleted_at > ts),
-        ))
-        for ts, end in zip(starts, ends, strict=True)
-    ]
-    stmt = select(*exprs).select_from(Onu)
+    # Armada per bucket dari peristiwa lahir/hapus yang diurutkan
+    # sekali lalu disapu per bucket (bisect), bukan satu
+    # count FILTER per bucket: bentuk FILTER membangun dan
+    # mengompilasi ulang puluhan ekspresi agregat pada tiap
+    # panggilan seri (terukur 83 ms untuk 61 bucket x 303 ONU,
+    # didominasi kompilasi statement). Sapuan ini O(armada log
+    # armada + bucket) dengan satu query ramping (created_at,
+    # deleted_at). Semantik sama persis dengan FILTER lama: ONU
+    # ikut bucket bila created_at NULL atau < akhir bucket, dan
+    # deleted_at NULL atau > awal bucket.
+    stmt = select(Onu.created_at, Onu.deleted_at)
     if onu_ids is not None:
         stmt = stmt.where(Onu.id.in_(onu_ids))
-    counts = (await db.execute(stmt)).one()
-    return {ts: int(n) for ts, n in zip(starts, counts, strict=True)}
+    created_none = 0
+    created_sorted: list = []
+    deleted_sorted: list = []
+    for created_at, deleted_at in await db.execute(stmt):
+        if created_at is None:
+            created_none += 1
+        else:
+            created_sorted.append(created_at)
+        if deleted_at is not None:
+            deleted_sorted.append(deleted_at)
+    created_sorted.sort()
+    deleted_sorted.sort()
+    from bisect import bisect_left, bisect_right
+
+    return {
+        ts: created_none + bisect_left(created_sorted, end)
+        - bisect_right(deleted_sorted, ts)
+        for ts, end in zip(starts, ends, strict=True)
+    }
 
 
 async def _fleet_total(db: AsyncSession, onu_ids) -> int:
@@ -959,6 +1006,29 @@ def _clamp_first_bucket(rows: list, start: datetime) -> list:
     if first[0] is not None and first[0] < start:
         return [(start, *tuple(first)[1:]), *rows[1:]]
     return rows
+
+
+def _is_postgres(db: AsyncSession) -> bool:
+    bind = getattr(db, "bind", None)
+    dialect = getattr(bind, "dialect", None)
+    return getattr(dialect, "name", None) == "postgresql"
+
+
+async def _set_series_work_mem(db: AsyncSession) -> None:
+    """work_mem lokal transaksi untuk agregasi seri.
+
+    Agregasi dua tingkat seri mentah 1m mengurutkan/grouping 2,1 jt
+    baris: dengan work_mem bawaan (4 MB) planner memilih
+    GroupAggregate + sort eksternal yang menumpahkan ~143 MB temp
+    ke disk per panggilan (terukur produksi 2026-12-04). 64 MB
+    membuat planner memilih HashAggregate dalam memori (hash aktual
+    ~14 MB pada armada saat ini) dan memangkas waktu hangat
+    1550 -> 1350 ms tanpa tumpahan disk; hash yang tumbuh melewati
+    batas tetap tumpah berbatch secara aman. set_config(..., true)
+    = SET LOCAL: hanya transaksi permintaan ini, sesi lain tidak
+    terpengaruh. Sesi non-Postgres (fake tes) melewatinya."""
+    if _is_postgres(db):
+        await db.execute(text("SELECT set_config('work_mem', '64MB', true)"))
 
 
 async def _series_rows_raw(db: AsyncSession, kind: str, start: datetime, end: datetime,
@@ -1000,6 +1070,7 @@ async def _series_rows_raw(db: AsyncSession, kind: str, start: datetime, end: da
                             / func.nullif(inner.c.n_b, 0)),
                    measured, func.count())
             .group_by(inner.c.bucket).order_by(inner.c.bucket))
+    await _set_series_work_mem(db)
     return _clamp_first_bucket(list(await db.execute(stmt)), start)
 
 
@@ -1039,6 +1110,7 @@ async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end:
                             / func.nullif(inner.c.n_b, 0)),
                    measured, func.count())
             .group_by(inner.c.bucket).order_by(inner.c.bucket))
+    await _set_series_work_mem(db)
     return _clamp_first_bucket(list(await db.execute(stmt)), start)
 
 

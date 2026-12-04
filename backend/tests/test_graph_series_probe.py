@@ -36,12 +36,18 @@ class _ProbeDb:
 
             def all(self_inner):
                 return []  # tidak ada penanda jendela kotor
+
+            def scalars(self_inner):
+                # Cek cakupan bentuk kandidat (putaran 27): himpunan
+                # tercakup rollup dan himpunan cakupan sama, jadi
+                # tidak ada kandidat yang perlu diprobe.
+                return iter([1, 2, 3])
         return _R()
 
     async def scalar(self, stmt, *args, **kwargs):
         self.scalar_calls += 1
-        # Probe raw_min memakai min(sampled_at); cek cakupan per ONU
-        # memakai count() atas except: tidak ada ONU yang hilang.
+        # Probe raw_min memakai min(sampled_at); probe kandidat
+        # cakupan memakai count() dan hanya jalan bila ada kandidat.
         return self.raw_min if "min(" in str(stmt) else 0
 
     async def scalars(self, stmt, *args, **kwargs):
@@ -71,11 +77,14 @@ async def test_rollup_probe_cached_across_series_calls():
     # seri; cek penanda jendela kotor tetap jalan tiap panggilan
     # (satu query settings murah, tidak di-cache supaya seri tidak
     # membaca rollup basi sesudah hapus manual gagal recompute).
-    # Cek cakupan per ONU (sampel mentah tanpa baris rollup) juga
-    # jalan tiap panggilan: satu scalar per panggilan, tidak di-cache
-    # supaya ONU baru tidak hilang dari seri agregat.
-    assert db.execute_calls == 3
-    assert db.scalar_calls == 3
+    # Cek cakupan per ONU bentuk kandidat (putaran 27) juga jalan
+    # tiap panggilan: dua execute per panggilan (himpunan tercakup
+    # rollup + himpunan cakupan), dan scalar probe kandidat hanya
+    # bila ada ONU tanpa baris rollup (di fake ini tidak ada).
+    # Execute: panggilan 1 = penanda + probe + tercakup + cakupan,
+    # panggilan 2 = penanda + tercakup + cakupan (probe ter-cache).
+    assert db.execute_calls == 7
+    assert db.scalar_calls == 1
 
 
 async def test_rollup_not_ready_when_backfill_short():
