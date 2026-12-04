@@ -400,3 +400,13 @@ tanpa bacaan Rx tampil strip yang sama seperti status down lain,
 termasuk status los. Status LOS tetap terbaca dari ikon status,
 tooltip, dan filter status=los. Menggantikan kapsul LOS
 2026-12-02.
+
+## Push TR-069 mode management memakai VLAN manajemen ONU (2026-12-04)
+
+Profil TR-069 mode management tanpa mgmt_vlan tidak lagi ditolak
+bila ONU sudah punya VLAN manajemen dari IP Manajemen: push
+memakai VLAN itu (mis. VLAN 100). mgmt_vlan profil tetap menang
+bila terisi. 422 hanya bila profil dan ONU sama-sama tanpa VLAN
+manajemen. Terbukti live pada ONU HWTC23097EB1 (DHCP VLAN 100,
+10.111.199.172): job 126246 sukses, config_method menjadi tr069,
+ONU inform ke ACS.
