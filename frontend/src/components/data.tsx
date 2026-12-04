@@ -443,7 +443,12 @@ export const APP_TIME_ZONE = "Asia/Jakarta";
 
 // en-GB gives HH:MM with a colon; id-ID would print 19.15.
 const timeFmt = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: APP_TIME_ZONE });
-const dateTimeFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "short", timeStyle: "short", timeZone: APP_TIME_ZONE });
+const timeSecFmt = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: APP_TIME_ZONE });
+// Tanggal pendek id-ID ("04/12/26") dipasangkan manual dengan jam
+// en-GB bertitik dua: formatter gabungan id-ID menulis jam bertitik
+// ("21.03"), sehingga halaman yang sama menampilkan dua gaya jam
+// (sumbu grafik dan Dashboard "21:33", Log dan sinkron "21.03").
+const dateFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "short", timeZone: APP_TIME_ZONE });
 const dayKeyFmt = new Intl.DateTimeFormat("en-CA", {
   timeZone: APP_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit",
 });
@@ -470,15 +475,14 @@ export const fmtTime = (iso: string | null) => {
 };
 export const fmtDateTime = (iso: string | null) => {
   const d = parseIso(iso);
-  return d ? dateTimeFmt.format(d) : "—";
+  return d ? `${dateFmt.format(d)}, ${timeFmt.format(d)}` : "—";
 };
 /** Sama seperti fmtDateTime plus detik, untuk detail yang butuh ketelitian
  *  detik (detail Log): gaya tanggalnya tetap satu, bukan toLocaleString
  *  bawaan yang menulis tahun empat digit tanpa nol di depan. */
-const dateTimeSecFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "short", timeStyle: "medium", timeZone: APP_TIME_ZONE });
 export const fmtDateTimeSec = (iso: string | null) => {
   const d = parseIso(iso);
-  return d ? dateTimeSecFmt.format(d) : "—";
+  return d ? `${dateFmt.format(d)}, ${timeSecFmt.format(d)}` : "—";
 };
 
 /** Jam saja bila hari ini (Asia/Jakarta), bertanggal bila bukan: waktu
@@ -488,7 +492,7 @@ export function fmtTimeDay(iso: string | null): string {
   if (!d) return "—";
   return jakartaDayKey(d.getTime()) === jakartaDayKey(Date.now())
     ? timeFmt.format(d)
-    : dateTimeFmt.format(d);
+    : `${dateFmt.format(d)}, ${timeFmt.format(d)}`;
 }
 
 /** Label PON format penuh rak/slot/port[:indeks] (rak ZTE selalu 1),
