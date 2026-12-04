@@ -10,6 +10,7 @@ import asyncio
 from netmiko import ConnectHandler
 
 from app.core.exceptions import DriverError, wrap_command_error, wrap_connect_error
+from app.drivers.errors import PROMPT_OR_CONFIRM_RE
 from app.drivers.transport.output import cap_output as _cap_output
 
 # Batas keras satu operasi CLI, sama seperti transport SSH (lihat ssh.py):
@@ -157,6 +158,32 @@ class TelnetTransport:
                 asyncio.to_thread(
                     self._conn.send_command, command,
                     strip_prompt=False, strip_command=False, read_timeout=read_timeout,
+                ),
+                timeout=read_timeout + 30,
+            ))
+        except BaseException as exc:
+            if isinstance(exc, (asyncio.TimeoutError, asyncio.CancelledError)):
+                self._poison()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            raise wrap_command_error(exc) from exc
+
+    async def send_command_prompt(self, command: str,
+                                  read_timeout: float = 30) -> str:
+        """Perintah config: kembali begitu prompt perangkat terlihat.
+
+        Pasangan jalur SSH: menunggu prompt ZTE atau prompt konfirmasi
+        (y/n) sebagai penanda selesai, bukan jeda sunyi tetap per
+        perintah. Prompt konfirmasi tidak dijawab di sini.
+        """
+        self._require_conn()
+        try:
+            return _cap_output(await asyncio.wait_for(
+                asyncio.to_thread(
+                    self._conn.send_command, command,
+                    expect_string=PROMPT_OR_CONFIRM_RE,
+                    strip_prompt=False, strip_command=False,
+                    read_timeout=read_timeout,
                 ),
                 timeout=read_timeout + 30,
             ))

@@ -87,6 +87,15 @@ ZTE_ERROR_PATTERNS = [
 # and reported as a failure — never as a silent success.
 CONFIRMATION_PROMPTS = ["(y/n)", "[y/n]", "continue?"]
 
+# Penanda selesai satu perintah config untuk jalur prompt-based:
+# prompt ZTE di akhir keluaran (exec "OLT#" maupun config
+# "OLT(gpon-onu-mng 1/2/3:46)#") atau prompt konfirmasi yang menutup
+# baris. Dipakai transport send_command_prompt supaya perintah kembali
+# begitu perangkat selesai menjawab, bukan menunggu jeda sunyi tetap.
+PROMPT_OR_CONFIRM_RE = (
+    r"(?i)[\w.\-]+(?:\([^)]*\))?#\s*$"
+    r"|\(y/n\)\s*$|\[y/n\]\s*$|continue\?\s*$")
+
 
 def _phrase_on_error_line(lines: list[str], phrase: str) -> bool:
     """Frasa galat hanya dihitung pada baris berbentuk galat perangkat:

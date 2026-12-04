@@ -715,9 +715,17 @@ class ZteC320Driver(OltDriver):
                 raw_output=redact_secrets("\n".join(outputs)),
                 message=message, transient=transient)
 
+        # Jalur prompt-based bila transport mendukungnya: perintah
+        # kembali begitu prompt perangkat terlihat, bukan menunggu jeda
+        # sunyi tetap sekitar 2 detik per perintah (urutan IP Manajemen
+        # 24 perintah memakan lebih dari semenit sebelum ini). Transport
+        # palsu di tes tanpa metode ini jatuh ke send_command timing.
+        _send_prompt = getattr(cli, "send_command_prompt", None)
+
         async def _leave_config() -> str:
             try:
-                out = await cli.send_command("exit")
+                out = await (_send_prompt("exit") if _send_prompt
+                             else cli.send_command("exit"))
             except Exception:
                 return ""
             outputs.append(out)
@@ -725,6 +733,8 @@ class ZteC320Driver(OltDriver):
 
         async def _send(cmd: str) -> str:
             try:
+                if _send_prompt:
+                    return await _send_prompt(cmd)
                 return await cli.send_command(cmd)
             except Exception as exc:
                 raise wrap_command_error(exc) from exc

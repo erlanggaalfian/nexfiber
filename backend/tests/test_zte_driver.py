@@ -704,3 +704,36 @@ async def test_send_config_tolerated_error_mendarat_di_exit():
     assert result.success is True
     assert "security-mgmt 2" in result.message
     assert "write" in result.raw_command
+
+
+
+async def test_send_config_memakai_jalur_prompt_bila_tersedia():
+    """_send_config memakai send_command_prompt transport bila ada,
+    bukan jeda timing per perintah."""
+    driver = _driver()
+
+    class PromptCli:
+        def __init__(self):
+            self.prompt_sent: list[str] = []
+            self.timing_sent: list[str] = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def send_command_prompt(self, cmd: str) -> str:
+            self.prompt_sent.append(cmd)
+            return "OLT#"
+
+        async def send_command(self, cmd: str) -> str:
+            self.timing_sent.append(cmd)
+            return "OLT#"
+
+    cli = PromptCli()
+    result = await driver._send_config(
+        cli, ["pon-onu-mng gpon-onu_1/2/3:46", "exit"])
+    assert result.success is True
+    assert cli.timing_sent == []
+    assert "pon-onu-mng gpon-onu_1/2/3:46" in cli.prompt_sent

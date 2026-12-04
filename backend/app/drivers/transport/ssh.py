@@ -12,6 +12,7 @@ import asyncio
 from netmiko import ConnectHandler
 
 from app.core.exceptions import DriverError, wrap_command_error, wrap_connect_error
+from app.drivers.errors import PROMPT_OR_CONFIRM_RE
 from app.drivers.transport.output import cap_output as _cap_output
 
 # Confirmation prompts ZTE CLI issues for destructive commands (e.g. "no onu <id>").
@@ -185,6 +186,37 @@ class SshTransport:
                 asyncio.to_thread(
                     self._conn.send_command, command,
                     strip_prompt=False, strip_command=False, read_timeout=read_timeout,
+                ),
+                timeout=read_timeout + 30,
+            ))
+        except BaseException as exc:
+            if isinstance(exc, (asyncio.TimeoutError, asyncio.CancelledError)):
+                self._poison()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            raise wrap_command_error(exc) from exc
+
+    async def send_command_prompt(self, command: str,
+                                  read_timeout: float = 30) -> str:
+        """Perintah config: kembali begitu prompt perangkat terlihat.
+
+        send_command_timing menunggu jeda sunyi sekitar 2 detik per
+        perintah, sehingga urutan 24 perintah IP Manajemen memakan
+        lebih dari semenit (keluhan pengguna 2026-12-04). Jalur ini
+        menunggu prompt ZTE (termasuk prompt config dalam kurung) atau
+        prompt konfirmasi (y/n) sebagai penanda selesai, jadi perintah
+        yang dijawab perangkat dalam sepersekian detik kembali secepat
+        itu juga. Prompt konfirmasi tidak dijawab di sini; driver yang
+        menanganinya dari keluaran yang kembali.
+        """
+        self._require_conn()
+        try:
+            return _cap_output(await asyncio.wait_for(
+                asyncio.to_thread(
+                    self._conn.send_command, command,
+                    expect_string=PROMPT_OR_CONFIRM_RE,
+                    strip_prompt=False, strip_command=False,
+                    read_timeout=read_timeout,
                 ),
                 timeout=read_timeout + 30,
             ))
