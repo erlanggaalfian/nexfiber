@@ -40,6 +40,7 @@ export const ACTION_TITLES: Record<string, string> = {
   "onu.apply_speed_profile": "Terapkan profil kecepatan",
   "onu.replace.delete": "Hapus ONU lama saat ganti nomor seri",
   "onu.delete_reason": "Catat alasan hapus ONU",
+  "onu.move.delete": "Hapus ONU lama saat pindah PON",
   "onu.move.config_cleared": "Bersihkan konfigurasi lama sesudah pindah PON",
   "onu.replace.config_cleared": "Bersihkan konfigurasi lama sesudah ganti nomor seri",
   "onu.replace.conflict": "Bentrok saat ganti nomor seri",

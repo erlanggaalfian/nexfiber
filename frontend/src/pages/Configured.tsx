@@ -122,7 +122,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
             44px dan sejajar tengah, bukan checkbox menempel atas dengan
             chevron melayang di bawahnya. */}
         <div className="flex shrink-0 items-center">
-          <label className="flex size-11 cursor-pointer items-center justify-center" onClick={(e) => e.stopPropagation()}>
+          <label className="flex size-11 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-subtle active:bg-subtle has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-fiber" onClick={(e) => e.stopPropagation()}>
             <input
               className="size-5 shrink-0 accent-brand"
               type="checkbox"

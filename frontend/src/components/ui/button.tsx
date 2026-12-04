@@ -92,11 +92,21 @@ const DISABLED_VARIANTS: Record<keyof typeof VARIANTS, string> = {
 export const buttonClass = (variant: keyof typeof VARIANTS = "secondary", size: keyof typeof SIZES = "md", blocked = false) =>
   `inline-flex items-center justify-center gap-1.5 rounded-md text-sm whitespace-nowrap transition duration-150 ease-out motion-reduce:transition-none active:scale-[0.98] disabled:cursor-not-allowed disabled:active:scale-100 ${blocked ? BLOCKED_VARIANTS[variant] : VARIANTS[variant]} ${DISABLED_VARIANTS[variant]} ${SIZES[size]}`;
 
+/* Sibuk dibedakan dari nonaktif murni: tombol sibuk keluarga isi tetap
+   terisi penuh (spinner dan labelnya yang menandai keadaan), gaya
+   muted hanya untuk nonaktif yang benar-benar inert. */
+const BUSY_VARIANTS: Partial<Record<keyof typeof VARIANTS, string>> = {
+  fiber: "disabled:border-brand disabled:bg-brand disabled:text-on-fiber",
+  primary: "disabled:border-brand disabled:bg-brand disabled:text-on-fiber",
+  dangerSolid: "disabled:border-destructive disabled:bg-destructive disabled:text-on-destructive",
+  destructive: "disabled:border-destructive disabled:bg-destructive disabled:text-on-destructive",
+};
+
 export function Button({ variant = "secondary", size = "md", busy, blocked, disabled, className = "", type = "button", children, ...rest }: Props) {
   // busy menyiratkan disabled: tombol sibuk tidak boleh bisa diklik
   // lagi hanya karena pemanggil lupa memasang disabled sendiri.
   return (
-    <button type={type} aria-busy={busy || undefined} disabled={disabled || busy} className={`${buttonClass(variant, size, blocked)} ${className}`} {...rest}>
+    <button type={type} aria-busy={busy || undefined} disabled={disabled || busy} className={`${buttonClass(variant, size, blocked)} ${busy ? (BUSY_VARIANTS[variant] ?? "") : ""} ${className}`} {...rest}>
       {busy && <CircleNotch size={14} aria-hidden className="animate-spin motion-reduce:animate-none" />}
       {children}
     </button>
