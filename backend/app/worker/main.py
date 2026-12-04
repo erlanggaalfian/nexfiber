@@ -408,6 +408,24 @@ async def run_job(job_id: int, olt_id: int | None,
                         "Dibatalkan: pembuat job tidak lagi berwenang atas OLT ini",
                         started_at=claim_token)
                     return
+            # Pasangan (onu_id, olt_id) diperiksa ulang di worker:
+            # enqueue pusat menolak pasangan yang tidak cocok, tetapi
+            # job lama yang antre sebelum cek itu ada (atau baris job
+            # yang ditulis jalur lain) tetap tidak boleh dieksekusi —
+            # driver dibangun dari olt job ini sedangkan handler
+            # membaca posisi dari baris ONU, jadi pasangan keliru
+            # mengirim perintah CLI ke OLT fisik yang salah.
+            # ValidationAppError permanen: retry tidak mengubah
+            # kepemilikan ONU.
+            job_onu_id = getattr(job, "onu_id", None)
+            if job_onu_id is not None:
+                onu = await db.get(Onu, job_onu_id)
+                if onu is None:
+                    raise NotFoundError(f"ONU {job_onu_id} tidak ditemukan")
+                if onu.olt_id != olt.id:
+                    raise ValidationAppError(
+                        f"ONU {job_onu_id} milik OLT {onu.olt_id}, "
+                        f"bukan OLT {olt.id}")
             if job.job_type in SNMP_ONLY_JOBS:
                 # SNMP-only tidak pakai kunci CLI, tapi tetap tidak boleh double-run
                 # untuk OLT yang sama dalam satu proses worker: kunci per OLT di
@@ -494,10 +512,19 @@ async def _fail_fallback(job_id: int, exc: Exception, claim_token=None) -> None:
 
     Fencing yang sama seperti _fail: hanya klaim yang masih running pada
     token ini yang ditandai; klaim yang sudah berpindah atau sudah
-    tercatat (status bukan running) dilewati. Penanda status OLT tidak
-    ditulis di jalur cadangan ini: sesi segar tidak tahu apakah _fail
-    sempat menulisnya, dan mark_failed yang bersyarat token adalah
-    penentu tunggal hasil akhir job."""
+    tercatat (status bukan running) dilewati. Hasil kegagalannya
+    dihitung _apply_failure_outcome yang sama dengan _fail (permanen
+    vs retry, pesan per constraint, penanda replace/OLT): cabang
+    status-masih-running di sini membuktikan transaksi _fail tidak
+    commit (mark_failed meng-commit penanda dan baris job atomik, jadi
+    commit yang berhasil mengubah status keluar dari running), sehingga
+    menulis penanda yang sama di sesi segar tidak menggandakan apa pun.
+    Bentuk lama yang menyalin sebagian aturan _fail membuat
+    test_connection yang ditolak perangkat menjadi permanen pada
+    percobaan pertama, IntegrityError di-retry mengulang operasi
+    perangkat, dan pesan operator CommandValidationError berubah
+    menjadi pesan internal generik — persis pada jalur yang hanya
+    jalan saat DB sedang bermasalah."""
     try:
         async with SessionLocal() as db:
             job = await db.get(Job, job_id, populate_existing=True)
@@ -505,12 +532,9 @@ async def _fail_fallback(job_id: int, exc: Exception, claim_token=None) -> None:
                 return
             if claim_token is not None and job.started_at != claim_token:
                 return
-            if job.job_type in PERIODIC_SYNC_JOBS or isinstance(exc, PERMANENT_ERRORS):
-                job.attempts = job.max_attempts
-            message = str(exc) if isinstance(exc, AppError) else (
-                "Kesalahan internal saat menjalankan job")
+            message = await _apply_failure_outcome(db, job, exc)
             await job_repo.mark_failed(
-                db, job, message or type(exc).__name__,
+                db, job, message,
                 type(exc).__name__[:50], started_at=claim_token)
     except Exception:
         log.exception("job %s: pencatatan kegagalan cadangan juga gagal; "
@@ -570,6 +594,20 @@ async def _fail(db, job_id: int, exc: Exception, claim_token=None) -> None:
         # hanya menyembunyikan galat aslinya.
         log.warning("job %s tidak ditemukan saat mencatat kegagalan: %s", job_id, exc)
         return
+    message = await _apply_failure_outcome(db, job, exc)
+    await job_repo.mark_failed(db, job, message, type(exc).__name__[:50],
+                               started_at=claim_token)
+
+
+async def _apply_failure_outcome(db, job: Job, exc: Exception) -> str:
+    """Terapkan hasil kegagalan job dan kembalikan pesan yang disimpan.
+
+    Satu-satunya tempat aturan permanen-vs-retry, pesan per constraint,
+    penanda replace yang konflik unik, dan penanda status OLT dihitung:
+    dipakai _fail dan _fail_fallback supaya jalur cadangan tidak
+    menyimpang dari jalur utama (DRY). Penanda ditulis ke sesi
+    pemanggil dan ikut commit/rollback bersama mark_failed sesudahnya,
+    jadi pemanggil wajib memanggil mark_failed tepat sesudah ini."""
     # Job sinkron berkala tidak retry: tick scheduler berikutnya adalah
     # retry-nya, dan anti-tumpuk menahan tick baru selagi retry pending.
     # Hanya PERIODIC_SYNC_JOBS yang begitu; sync_speed_profiles (manual +
@@ -663,10 +701,9 @@ async def _fail(db, job_id: int, exc: Exception, claim_token=None) -> None:
         message = str(exc) or type(exc).__name__
     else:
         log.exception("job %s (%s) gagal karena galat tak terduga",
-                      job_id, job.job_type)
+                      job.id, job.job_type)
         message = "Kesalahan internal saat menjalankan job"
-    await job_repo.mark_failed(db, job, message, type(exc).__name__[:50],
-                               started_at=claim_token)
+    return message
 
 async def release_stale() -> None:
     async with SessionLocal() as db:

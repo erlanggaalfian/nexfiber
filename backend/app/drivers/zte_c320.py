@@ -1894,6 +1894,36 @@ class ZteC320Driver(OltDriver):
             raise DriverError(
                 f"{command} ditolak perangkat: "
                 f"{redact_secrets(output.strip()[:200])}")
+        # Keluaran yang tidak terparse bukan PON kosong. Bentuk sah
+        # perintah ini (transkrip asli + fixture diagnostik) selalu
+        # memuat baris header interface-nya sendiri, lalu nol atau
+        # lebih baris "onu <id> type ...". Header hilang berarti
+        # keluaran bukan jawaban perintah ini (echo prompt saja,
+        # jawaban perintah lain, bentuk firmware berubah), dan baris
+        # "onu ..." yang tidak terparse berarti daftarnya terpotong
+        # atau bentuknya berubah: keduanya gagal-baca eksplisit,
+        # karena menjawab daftar kosong/parsial membuat authorize
+        # memilih index yang mungkin sudah dipakai ONU hasil CLI
+        # yang belum terinventaris.
+        lines = [line.strip() for line in output.splitlines()]
+        if f"interface gpon-olt_1/{slot}/{port}" not in lines:
+            from app.core.exceptions import DriverError
+            raise DriverError(
+                f"{command} keluarannya tidak terparse: header "
+                f"interface gpon-olt_1/{slot}/{port} tidak ditemukan")
+        for line in lines:
+            if not line.startswith("onu "):
+                continue
+            parts = line.split()
+            # Baris sah minimal "onu <id> type <tipe> ...": baris
+            # yang berhenti tepat sesudah kata "type" terpotong di
+            # tengah, bukan entry utuh.
+            if len(parts) < 4 or parts[2] != "type" \
+                    or _bounded_int(_safe_int(parts[1]), 1, MAX_ONU_ID) is None:
+                from app.core.exceptions import DriverError
+                raise DriverError(
+                    f"{command} keluarannya tidak terparse: baris "
+                    f"{redact_secrets(line[:120])!r}")
         return _parse_onu_ids(output)
 
     # --- Detail ONU (PRD 3.4.6) ---------------------------------------------------

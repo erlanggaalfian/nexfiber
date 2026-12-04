@@ -155,6 +155,29 @@ async def enqueue(
         if olt is None or getattr(olt, "deleted_at", None) is not None \
                 or not getattr(olt, "is_active", True):
             raise ConflictError(f"OLT {olt_id} nonaktif; aktifkan dulu sebelum antre job")
+    if onu_id is not None:
+        # Pasangan (onu_id, olt_id) wajib konsisten di titik pusat:
+        # worker membangun driver dari job.olt_id tetapi handler
+        # membaca posisi (PON/index) dari baris ONU, jadi pasangan
+        # yang tidak cocok mengirim perintah CLI ke OLT fisik yang
+        # salah. Semua pemanggil saat ini meneruskan onu.olt_id,
+        # tetapi tanpa cek pusat satu pemanggil baru yang keliru
+        # cukup untuk menggerakkan perangkat pelanggan lain. Sesi
+        # palsu unit tanpa get tidak bisa membuktikan pasangan ini
+        # (pola toleransi yang sama dengan olt_repo.lock_olt); sesi
+        # nyata selalu punya get. Baris ter-soft-delete tidak
+        # ditolak di sini: gerbang config_state pemanggil yang
+        # menentukan job untuk baris semacam itu sah atau tidak.
+        get = getattr(db, "get", None)
+        if get is not None:
+            from app.models.onu import Onu
+
+            onu = await get(Onu, onu_id)
+            if onu is None:
+                raise ValidationAppError(f"ONU {onu_id} tidak ditemukan")
+            if onu.olt_id != olt_id:
+                raise ValidationAppError(
+                    f"ONU {onu_id} milik OLT {onu.olt_id}, bukan OLT {olt_id}")
     if job_type in OLT_LEVEL_SINGLE_ACTIVE and olt_id is not None:
         # Cek eksplisit sebelum INSERT: index partial hanya menutupi sync_* dan
         # job per ONU, sedangkan tipe-tipe ini sebelumnya bisa menumpuk tanpa batas.

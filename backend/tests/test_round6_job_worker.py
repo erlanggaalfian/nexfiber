@@ -626,8 +626,12 @@ async def test_run_job_pencatatan_gagal_jatuh_ke_cadangan(monkeypatch):
 
 
 async def test_fail_fallback_melewati_klaim_berpindah(monkeypatch):
+    # Atribut olt_id/onu_id/created_by ikut dimodelkan seperti baris
+    # Job nyata: jalur cadangan kini menghitung hasil kegagalan lewat
+    # _apply_failure_outcome yang sama dengan _fail (putaran 18).
     job = SimpleNamespace(id=9, job_type="sync_onu_status", status="running",
-                          started_at=OTHER_TOKEN, attempts=1, max_attempts=3)
+                          started_at=OTHER_TOKEN, attempts=1, max_attempts=3,
+                          olt_id=1, onu_id=None, created_by=None)
     marked = []
 
     async def fake_mark_failed(_db, _job, *_a, **_kw):

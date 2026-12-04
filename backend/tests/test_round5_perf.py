@@ -512,12 +512,21 @@ async def test_count_queries_use_count_star():
     await job_service.count_jobs(db, None, status="success")
     assert "count(*)" in _sql(db.stmt)
 
-    db2 = _ScalarDb()
+    # search kini membawa totalnya sebagai count(*) OVER() di query
+    # baris itu sendiri (putaran 18): tidak ada query count terpisah
+    # pada halaman pertama, dan bentuknya tetap count(*) bukan
+    # count(id).
+    class _RowsDb(_ScalarDb):
+        async def execute(self, stmt):
+            self.stmt = stmt
+            return iter([])
+
+    db2 = _RowsDb()
     await onu_repo.search(db2, None, q=None, olt_id=None, pon_port_id=None,
                           state=None, download_speed_profile_id=None,
                           upload_speed_profile_id=None, sort="serial",
                           page=1, size=10)
-    assert "count(*)" in _sql(db2.stmt)
+    assert "count(*) over" in _sql(db2.stmt)
 
 
 async def test_upper_serial_index_exists():

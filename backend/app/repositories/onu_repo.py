@@ -126,7 +126,8 @@ def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
                    rx_warn_dbm: float | None = None, signal=None, status=None, vlan_id=None, zone_id=None,
                    splitter_id=None, onu_type=None, olt_ids=None, vlan_ids=None,
                    zone_ids=None, splitter_ids=None, download_speed_profile_ids=None,
-                   upload_speed_profile_ids=None, onu_types=None) -> Select:
+                   upload_speed_profile_ids=None, onu_types=None,
+                   rx_warn_olt=None) -> Select:
     if q:
         like = like_contains(q)
         stmt = stmt.where(or_(
@@ -181,11 +182,21 @@ def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
         # (-40 <= dBm < 0) yang dihitung; bucket warna tetap konstanta
         # global core.signal. Parameter rx_warn_dbm lama diterima demi
         # kompatibilitas pemanggil lama dan tidak lagi dipakai.
-        warn_olt = aliased(Olt)
-        stmt = (stmt.join(warn_olt, warn_olt.id == Onu.olt_id)
-                .where(Onu.rx_power_dbm >= RX_MIN_DBM,
-                       Onu.rx_power_dbm < 0,
-                       Onu.rx_power_dbm < _olt_warn_expr(warn_olt)))
+        # Query baris (_onu_rows) sudah men-join Olt utama per PK:
+        # pakai join itu untuk ambang per OLT, bukan join alias kedua
+        # ke tabel yang sama. Query hitungan cadangan (select_from
+        # Onu tanpa join Olt) tidak memasok rx_warn_olt dan men-join
+        # aliasnya sendiri seperti sebelumnya.
+        if rx_warn_olt is not None:
+            stmt = stmt.where(Onu.rx_power_dbm >= RX_MIN_DBM,
+                              Onu.rx_power_dbm < 0,
+                              Onu.rx_power_dbm < _olt_warn_expr(rx_warn_olt))
+        else:
+            warn_olt = aliased(Olt)
+            stmt = (stmt.join(warn_olt, warn_olt.id == Onu.olt_id)
+                    .where(Onu.rx_power_dbm >= RX_MIN_DBM,
+                           Onu.rx_power_dbm < 0,
+                           Onu.rx_power_dbm < _olt_warn_expr(warn_olt)))
     elif state == "not_configured":
         stmt = stmt.where(Onu.config_state != "success")
     return stmt
@@ -206,6 +217,31 @@ async def search(db: AsyncSession, scope: Scope, *, q, olt_id, pon_port_id, stat
                    splitter_ids=splitter_ids,
                    download_speed_profile_ids=download_speed_profile_ids,
                    upload_speed_profile_ids=upload_speed_profile_ids, onu_types=onu_types)
+    column = SORT_COLUMNS[sort.lstrip("-")]
+    order = column.desc().nulls_last() if sort.startswith("-") else column.asc().nulls_last()
+    # Halaman + totalnya dalam satu query (window count), pola yang
+    # sama dengan list_jobs_with_total dan list_pending_with_total:
+    # bentuk lama menembak count terfilter lalu query baris, jadi
+    # seluruh filter (ILIKE trigram delapan kolom, join rx_warn,
+    # predikat bucket) dievaluasi dua kali per muat Configured dan
+    # per ekspor CSV. count() OVER() menghitung total atas himpunan
+    # terfilter yang sama di query baris itu sendiri; join-join
+    # _onu_rows semuanya PK/outerjoin unik sehingga hitungan baris
+    # hasil join sama dengan hitungan ONU terfilter. Halaman kosong
+    # di offset > 0 tidak membawa baris window, jadi totalnya jatuh
+    # kembali ke query count (kasus langka di ekor paginasi).
+    stmt = (scoped(_apply_filters(_onu_rows(list_only=True), rx_warn_olt=Olt,
+                                  **filters), Onu.olt_id, scope)
+            .add_columns(func.count().over().label("total"))
+            .order_by(order, Onu.id))
+    offset = (page - 1) * size if size is not None else 0
+    if size is not None:
+        stmt = stmt.offset(offset).limit(size)
+    rows = list(await db.execute(stmt))
+    if rows:
+        return [row[:-1] for row in rows], int(rows[0][-1])
+    if offset == 0:
+        return [], 0
     # count() bukan count(id): id PK non-null, hasil sama, tetapi
     # count(id) memaksa Postgres mengambil nilai id dari heap per baris
     # (indeks filter parsial tidak memuat id), count() bisa dijawab
@@ -217,13 +253,7 @@ async def search(db: AsyncSession, scope: Scope, *, q, olt_id, pon_port_id, stat
         select(func.count()).select_from(Onu).where(Onu.deleted_at.is_(None)),
         **filters
     ), Onu.olt_id, scope))
-    column = SORT_COLUMNS[sort.lstrip("-")]
-    order = column.desc().nulls_last() if sort.startswith("-") else column.asc().nulls_last()
-    stmt = (scoped(_apply_filters(_onu_rows(list_only=True), **filters), Onu.olt_id, scope)
-            .order_by(order, Onu.id))
-    if size is not None:
-        stmt = stmt.offset((page - 1) * size).limit(size)
-    return list(await db.execute(stmt)), total or 0
+    return [], total or 0
 
 async def get_row_by_serial(db: AsyncSession, serial: str, scope: Scope):
     # Normalisasi di repository (satu tempat): pemanggil yang lupa
