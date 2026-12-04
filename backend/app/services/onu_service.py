@@ -593,10 +593,12 @@ async def _update_info_onu(db: AsyncSession, onu: Onu, body: OnuInfoBody,
             raise ConflictError(f"Port splitter {eff_port} sudah dipakai ONU lain")
     changed = effective_changes(onu, values)
     if not changed:
-        # Id ditangkap sebelum rollback: rollback mengedaluarsakan
-        # objek onu dan membaca atributnya memicu lazy-load sinkron.
+        # Id ditangkap sebelum rollback dan pengguna disegarkan:
+        # rollback mengedaluarsakan semua objek sesi, membaca
+        # atributnya sesudah itu memicu lazy-load sinkron.
         onu_id = onu.id
         await db.rollback()
+        await db.refresh(user)
         return await get_onu_by_id(db, onu_id, user)
     for field, value in changed.items():
         setattr(onu, field, value)
