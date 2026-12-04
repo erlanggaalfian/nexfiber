@@ -115,7 +115,7 @@ export function Section(
         <h2 className="flex items-center gap-2 text-lg font-semibold text-balance text-ink">
           <TitleIcon title={label} />{label}
         </h2>
-        {note && <p className="font-mono-num text-xs text-faint">{note}</p>}
+        {note && <p className="font-mono-num text-xs text-muted">{note}</p>}
       </div>
       <div className="min-w-0 grow">{children}</div>
     </section>
@@ -135,7 +135,7 @@ export function Block(
     <section id={id} className={`entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 sm:p-6 ${className}`}>
       <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line pb-2.5">
         <SectionHeader icon={<TitleIcon title={title} />} title={title} />
-        {sub && <span className="text-xs text-faint">{sub}</span>}
+        {sub && <span className="text-xs text-muted">{sub}</span>}
         {/* min-w-0: badge status beralasan panjang (mis. "Offline
             (position_reused_by_new_serial)") menyusut + truncate di mobile,
             bukan mendesak judul/aksi keluar baris. */}
@@ -361,7 +361,7 @@ export function CardHead({ title, note, action }: { title: string; note?: string
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2.5">
       <h3 className="text-sm font-semibold">{title}</h3>
-      {note && <span className="text-xs text-faint">{note}</span>}
+      {note && <span className="text-xs text-muted">{note}</span>}
       {action && <span className="ml-auto">{action}</span>}
     </div>
   );
@@ -373,7 +373,7 @@ export function CardHead({ title, note, action }: { title: string; note?: string
  *  keterangan jujur `Hanya untuk manager`, tanpa tombol mata — tidak diganti contoh. */
 export function PppoePassword({ password }: { password: string | null }) {
   const [shown, setShown] = useState(false);
-  if (!password) return <span className="text-faint">Hanya untuk pengelola</span>;
+  if (!password) return <span className="text-muted">Hanya untuk pengelola</span>;
   return (
     <>
       <span className={`font-mono-num text-ink ${shown ? "" : "tracking-wider"}`}>

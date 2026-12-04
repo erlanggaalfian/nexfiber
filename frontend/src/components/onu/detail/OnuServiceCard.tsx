@@ -38,9 +38,9 @@ export function OnuServiceCard(
   const wanMode = wanLabel(d.wan_mode);
   /** Nilai bawaan backend (belum terbaca CLI) tidak boleh tampil sebagai fakta
    *  perangkat: ditandai "· bawaan" redup, nilainya tetap tampil (DECISIONS.md). */
-  const defaultMark = <span className="ml-1.5 text-faint" title="Belum terbaca dari perangkat, nilai bawaan">· bawaan</span>;
+  const defaultMark = <span className="ml-1.5 text-muted" title="Belum terbaca dari perangkat, nilai bawaan">· bawaan</span>;
   /** Nilai sinkron dari pohon ACS perangkat (ONU TR-069 aplikasi). */
-  const tr069Mark = <span className="ml-1.5 text-faint" title="Sinkron dari perangkat via TR-069">· TR-069</span>;
+  const tr069Mark = <span className="ml-1.5 text-muted" title="Sinkron dari perangkat via TR-069">· TR-069</span>;
   const isPppoe = (d.wan_mode ?? "").toLowerCase() === "pppoe";
   /** `webpage` = konfigurasi dilakukan di halaman web ONU, tidak ada IP WAN yang dibaca OLT. */
   const wanHasIp = wanMode !== null && (d.wan_mode ?? "").toLowerCase() !== "webpage";
@@ -60,7 +60,7 @@ export function OnuServiceCard(
             <div className="mb-2">
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-muted">Level sinyal Rx</span>
-                <span className="font-mono-num text-[11px] text-faint">Baik −8 s/d −25 dBm</span>
+                <span className="font-mono-num text-[11px] text-muted">Baik −8 s/d −25 dBm</span>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <RxBox title="ONU Rx 1490nm" value={d.rx_power_dbm} status={onuStatusKey(d)} lastSample={lastRxSample} />
@@ -102,7 +102,7 @@ export function OnuServiceCard(
               vlanList === null ? (
                 <>
                   <span>{dash(d.vlan_number)}</span>
-                  <span className="text-faint">daftar lengkap belum dikirim backend</span>
+                  <span className="text-muted">daftar lengkap belum dikirim backend</span>
                 </>
               ) : vlanList.length === 0 ? (
                 DASH
@@ -116,7 +116,7 @@ export function OnuServiceCard(
                     </span>
                   ))}
                   {vlanList.some((v) => v.in_master === false) && (
-                    <span className="text-faint">* belum terdaftar di master VLAN</span>
+                    <span className="text-muted">* belum terdaftar di master VLAN</span>
                   )}
                 </>
               )
@@ -201,14 +201,14 @@ export function OnuSpeedProfileCard(
                   <span className="block truncate" title={dnDev !== dnName ? `${dnName} (${dnDev})` : dnName}>
                   <span className="font-semibold text-ink">{dnName}</span>
                   {d.download_profile_kbps && !profileSpeedRedundant(dnName, d.download_profile_kbps) ? <span className="ml-2 text-xs text-muted">· {profileMbps(d.download_profile_kbps)}</span> : null}
-                  {dnDev !== dnName && <span className="ml-2 text-xs text-faint">({dnDev})</span>}
+                  {dnDev !== dnName && <span className="ml-2 text-xs text-muted">({dnDev})</span>}
                   </span>
                 </td>
                 <td className="text-left align-middle font-mono-num">
                   <span className="block truncate" title={upDev !== upName ? `${upName} (${upDev})` : upName}>
                   <span className="font-semibold text-ink">{upName}</span>
                   {d.upload_profile_kbps && !profileSpeedRedundant(upName, d.upload_profile_kbps) ? <span className="ml-2 text-xs text-muted">· {profileMbps(d.upload_profile_kbps)}</span> : null}
-                  {upDev !== upName && <span className="ml-2 text-xs text-faint">({upDev})</span>}
+                  {upDev !== upName && <span className="ml-2 text-xs text-muted">({upDev})</span>}
                   </span>
                 </td>
                 <td className="text-right">
@@ -227,13 +227,13 @@ export function OnuSpeedProfileCard(
             <p className="text-xs text-muted">Unduh</p>
             <p className="break-words font-mono-num font-medium text-ink" title={dnName}>{dnName}</p>
             {d.download_profile_kbps && !profileSpeedRedundant(dnName, d.download_profile_kbps) ? <p className="truncate font-mono-num text-xs text-muted">{profileMbps(d.download_profile_kbps)}</p> : null}
-            {dnDev !== dnName && <p className="break-words font-mono-num text-xs text-faint" title={dnDev}>({dnDev})</p>}
+            {dnDev !== dnName && <p className="break-words font-mono-num text-xs text-muted" title={dnDev}>({dnDev})</p>}
           </div>
           <div className="min-w-0 border-l pl-3">
             <p className="text-xs text-muted">Unggah</p>
             <p className="break-words font-mono-num font-medium text-ink" title={upName}>{upName}</p>
             {d.upload_profile_kbps && !profileSpeedRedundant(upName, d.upload_profile_kbps) ? <p className="truncate font-mono-num text-xs text-muted">{profileMbps(d.upload_profile_kbps)}</p> : null}
-            {upDev !== upName && <p className="break-words font-mono-num text-xs text-faint" title={upDev}>({upDev})</p>}
+            {upDev !== upName && <p className="break-words font-mono-num text-xs text-muted" title={upDev}>({upDev})</p>}
           </div>
           <div className="col-span-2 mt-1 flex items-center justify-between">
             <span className="font-mono-num text-xs text-muted">VLAN {vlanText ?? "—"}</span>

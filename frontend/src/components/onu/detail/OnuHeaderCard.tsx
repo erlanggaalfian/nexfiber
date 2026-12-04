@@ -71,11 +71,11 @@ export function RxBox({ title, value, status, lastSample, neutral }: {
         <span className={`font-mono-num text-metric font-bold tracking-display ${neutral && validRxDbm(value) ? "text-ink" : tone}`}>
           {validRxDbm(value) ? fmt1(value) : noReading}
         </span>
-        {validRxDbm(value) && <span className="font-mono-num text-xs text-faint">dBm</span>}
+        {validRxDbm(value) && <span className="font-mono-num text-xs text-muted">dBm</span>}
       </div>
       {!neutral && <SignalSegments value={value} />}
       {!validRxDbm(value) && status !== "los" && lastSample && (
-        <p className="mt-1 font-mono-num text-[11px] text-faint">
+        <p className="mt-1 font-mono-num text-[11px] text-muted">
           Sampel terakhir {fmt1(lastSample.value)} dBm · {fmtTime(lastSample.at)}
         </p>
       )}
@@ -96,7 +96,7 @@ function OpticMetric({ title, value, unit, className = "" }: { title: string; va
         <span className={`font-mono-num text-metric font-bold tracking-display ${value === null ? "text-muted" : "text-ink"}`}>
           {value ?? "—"}
         </span>
-        {value !== null && unit && <span className="font-mono-num text-xs text-faint">{unit}</span>}
+        {value !== null && unit && <span className="font-mono-num text-xs text-muted">{unit}</span>}
       </div>
     </div>
   );
@@ -213,7 +213,7 @@ export function OnuIdentityCard(
   const meta = d.device_metadata ?? null;
   return (
         <Block title="Informasi ONU" sub="Koneksi dan pelanggan" id="identitas" className="h-full lg:col-span-6"
-               action={<span className="font-mono-num text-xs text-faint">ID: {d.id}</span>}>
+               action={<span className="font-mono-num text-xs text-muted">ID: {d.id}</span>}>
           <div className="flex flex-col gap-1">
             {/* Tautan nilai memakai pola tombol DRow (-my-2 py-2): area
                 klik desktop sekitar 35px tanpa meninggikan baris,

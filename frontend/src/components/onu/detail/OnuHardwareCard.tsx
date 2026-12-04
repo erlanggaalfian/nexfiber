@@ -95,7 +95,7 @@ export function OnuHardwareCard(
                     <tr key={i}>
                       <td>
                         <span className="block font-semibold text-ink">LAN {i + 1}</span>
-                        <span className="block font-mono-num text-xs text-faint">eth_0/{i + 1}</span>
+                        <span className="block font-mono-num text-xs text-muted">eth_0/{i + 1}</span>
                       </td>
                       {cfg ? (<>
                         <td><PortStatus enabled={cfg.enabled} /></td>
@@ -190,7 +190,7 @@ export function OnuHardwareCard(
                     <tr key={i}>
                       <td>
                         <span className="block font-semibold text-ink">SSID {i + 1}</span>
-                        <span className="block font-mono-num text-xs text-faint">wifi_0/{i + 1}</span>
+                        <span className="block font-mono-num text-xs text-muted">wifi_0/{i + 1}</span>
                       </td>
                       {cfg ? (<>
                         <td><PortStatus enabled={cfg.enabled} /></td>
@@ -269,15 +269,15 @@ export function OnuExtraServicesCard(
             specs?.catv
               ? <span className="text-up">Didukung</span>
               : specs
-                ? <span className="text-faint italic">Tidak didukung tipe ONU</span>
-                : <span className="text-faint">Tipe ONU belum terdaftar</span>
+                ? <span className="text-muted italic">Tidak didukung tipe ONU</span>
+                : <span className="text-muted">Tipe ONU belum terdaftar</span>
           } />
           <DRow label="Layanan VoIP" value={
             specs
               ? (specs.voip_ports > 0
                   ? `${specs.voip_ports} port`
-                  : <span className="text-faint italic">Tidak didukung tipe ONU</span>)
-              : <span className="text-faint">Tipe ONU belum terdaftar</span>
+                  : <span className="text-muted italic">Tidak didukung tipe ONU</span>)
+              : <span className="text-muted">Tipe ONU belum terdaftar</span>
           } onEdit={specs && specs.voip_ports > 0
             ? () => onAction({ kind: "voip-enable", port: 1, ports: specs.voip_ports })
             : undefined} linkValue />

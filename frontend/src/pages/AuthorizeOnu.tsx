@@ -429,7 +429,7 @@ export function AuthorizeOnu() {
                          placeholder="Nama preset baru" className={input} />
                 </Field>
               </div>
-              <p className="-mt-1 mb-3 text-xs text-faint">
+              <p className="-mt-1 mb-3 text-xs text-muted">
                 Preset mengisi tipe, VLAN, kecepatan, dan mode secara otomatis.
               </p>
               <Button disabled={presetName.trim() === "" || savePreset.isPending} onClick={() => savePreset.mutate()}
@@ -464,7 +464,7 @@ export function AuthorizeOnu() {
                 </Field>
               </div>
               {onu.onu_type && (
-                <p className="-mt-1 text-xs text-faint">
+                <p className="-mt-1 text-xs text-muted">
                   Tipe terdeteksi perangkat: <span className="font-mono-num">{onu.onu_type}</span>
                 </p>
               )}
@@ -541,7 +541,7 @@ export function AuthorizeOnu() {
                       <select className={input} disabled aria-label="Port splitter">
                         <option>Memuat port splitter…</option>
                       </select>
-                      <span className="mt-1 block text-xs text-faint" role="status">
+                      <span className="mt-1 block text-xs text-muted" role="status">
                         Memuat daftar port yang sudah dipakai…
                       </span>
                     </>
@@ -561,7 +561,7 @@ export function AuthorizeOnu() {
                         <select className={input} disabled aria-label="Port splitter">
                           <option>Semua port terpakai</option>
                         </select>
-                        <span className="mt-1 block text-xs text-faint">
+                        <span className="mt-1 block text-xs text-muted">
                           Semua {splitter.capacity} port splitter ini sudah dipakai ONU lain. Pilih splitter lain, atau kosongkan port dari Detail ONU.
                         </span>
                       </>
@@ -580,7 +580,7 @@ export function AuthorizeOnu() {
                              placeholder={splitterId ? "Nomor port" : "Pilih splitter dulu…"}
                              disabled={!splitterId} {...register("splitter_port")} />
                       {splitterId && (
-                        <span className="mt-1 block text-xs text-faint">
+                        <span className="mt-1 block text-xs text-muted">
                           Kapasitas splitter ini belum diisi, isi nomor port manual.
                         </span>
                       )}
@@ -677,7 +677,7 @@ export function AuthorizeOnu() {
               </Button>
             )}
             <Button className="mt-2 w-full max-lg:hidden" onClick={() => navigate("/unconfigured")}>Batal</Button>
-            <p className="mt-3 text-xs text-faint">
+            <p className="mt-3 text-xs text-muted">
               Setelah disimpan, ONU berpindah ke daftar Configured dan konfigurasi dikirim ke OLT sebagai job.
             </p>
           </Card>

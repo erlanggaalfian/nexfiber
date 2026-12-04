@@ -249,7 +249,7 @@ export function JobTrace({ jobId }: { jobId: number | null }) {
           </pre>
         </details>
       ) : (
-        done && <p className="mt-1 text-faint">Tidak ada jejak CLI untuk job ini.</p>
+        done && <p className="mt-1 text-muted">Tidak ada jejak CLI untuk job ini.</p>
       )}
     </div>
   );

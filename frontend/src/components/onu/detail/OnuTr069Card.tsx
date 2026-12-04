@@ -865,7 +865,7 @@ function SecurityCard({ dev, managed, busy, onRefresh, onApply }: {
                    onChange={(v) => form.set("web_admin_password", v)} />
       </ERow>
       {R("Filter MAC WiFi", "mac_filter")}
-      <p className="pt-1 text-xs text-faint">Kata sandi kosong berarti tidak diubah.</p>
+      <p className="pt-1 text-xs text-muted">Kata sandi kosong berarti tidak diubah.</p>
       <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
         onApply={() => {
           const c = form.changed();

@@ -264,7 +264,7 @@ function LiveRow(
   const Arrow = dir === "up" ? ArrowUp : ArrowDown;
   const cell = (k: string, v: string) => (
     <span className="flex items-baseline gap-1">
-      <span className="text-faint">{k}</span>
+      <span className="text-muted">{k}</span>
       <span className="text-ink">{v}</span>
     </span>
   );
@@ -360,7 +360,7 @@ export function OnuDiagnosticsPanel(
       <section id="diagnostik" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface p-5 sm:p-6">
         <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-line pb-2.5">
           <h2 className="flex items-center gap-1.5 text-lg font-semibold text-ink"><TitleIcon title="Status" />Status</h2>
-          <p className="text-xs text-faint">Operasi baca dan pantau realtime</p>
+          <p className="text-xs text-muted">Operasi baca dan pantau realtime</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {/* Mobile: grid dua kolom selebar kartu supaya tombol seragam dan
@@ -429,7 +429,7 @@ export function OnuDiagnosticsPanel(
             </Button>
           </div>
         </div>
-        <p className="mt-2.5 text-xs text-faint">
+        <p className="mt-2.5 text-xs text-muted">
           Job baca ke OLT · running-config khusus pengelola dan tercatat · LIVE memeriksa trafik tiap {LIVE_POLL_MS / 1000} detik
         </p>
         {/* Panel TR-069 tinggal di bagian Status ini dan hanya tampil
@@ -498,7 +498,7 @@ export function OnuDiagnosticsPanel(
               {trafficError && (
                 <p className="mt-2 text-xs text-down" role="alert">{trafficError}</p>
               )}
-              <p className="mt-2 text-xs text-faint">
+              <p className="mt-2 text-xs text-muted">
                 Pps dan ukuran rata-rata belum tersedia dari counter OLT.
               </p>
             </div>
@@ -572,7 +572,7 @@ export function OnuActionsCard(
             )}
           </span>
         </div>
-        <p className="mt-3 text-xs text-faint">
+        <p className="mt-3 text-xs text-muted">
           Semua aksi membuat job ke OLT dan menunggu hasilnya. Hapus meminta ketik nomor seri sebagai konfirmasi. Setelan pabrik belum dibuka karena sintaks restore belum terbukti di perangkat uji.
         </p>
         {deviceBlocked && (

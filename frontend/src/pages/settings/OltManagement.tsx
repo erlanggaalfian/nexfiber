@@ -408,11 +408,14 @@ export function OltManagement() {
             <p className="mt-1.5 font-mono-num text-xs break-all text-muted">{o.host} · {vendorLabel(o.vendor)} {o.model}</p>
             {/* Pemisah "·" di dalam segmen nowrap berikutnya: bungkus
                 baris tidak pernah meninggalkan titik menggantung di
-                ujung baris (tangkapan mobile 1840). */}
+                ujung baris (tangkapan mobile 1840). Spasi {" "} antar
+                segmen memberi titik patah baris: tanpa itu segmen
+                nowrap berurutan tidak bisa membungkus dan meta meluber
+                keluar kartu saat nilainya panjang (probe putaran 43). */}
             <p className="mt-1 font-mono-num text-xs text-muted">
               {o.status !== "online"
-                ? <><span className="whitespace-nowrap">—/{o.onu_count}</span><span className="whitespace-nowrap"> · status belum diketahui</span><span className="whitespace-nowrap"> · {fmtDateTime(o.last_sync_at)}</span></>
-                : <><span className="whitespace-nowrap">{o.onu_online}/{o.onu_count} online</span>{o.onu_los > 0 ? <span className="whitespace-nowrap"> · {o.onu_los} LOS</span> : null}{o.temperature_c !== null ? <span className="whitespace-nowrap"> · {fmtTemp(o.temperature_c)}</span> : null}<span className="whitespace-nowrap"> · {fmtDateTime(o.last_sync_at)}</span></>}
+                ? <><span className="whitespace-nowrap">—/{o.onu_count}</span>{" "}<span className="whitespace-nowrap">· status belum diketahui</span>{" "}<span className="whitespace-nowrap">· {fmtDateTime(o.last_sync_at)}</span></>
+                : <><span className="whitespace-nowrap">{o.onu_online}/{o.onu_count} online</span>{o.onu_los > 0 ? <>{" "}<span className="whitespace-nowrap">· {o.onu_los} LOS</span></> : null}{o.temperature_c !== null ? <>{" "}<span className="whitespace-nowrap">· {fmtTemp(o.temperature_c)}</span></> : null}{" "}<span className="whitespace-nowrap">· {fmtDateTime(o.last_sync_at)}</span></>}
             </p>
             {o.last_error && <p className="mt-1 text-xs break-words text-muted">{o.last_error}</p>}
             <div className={cardActions} onClick={(e) => e.stopPropagation()}>
