@@ -388,6 +388,27 @@ export function PppoePassword({ password }: { password: string | null }) {
   );
 }
 
+/** Nama pengguna PPPoE: bisa disembunyikan dan ditampilkan dengan tombol
+ *  mata, pola yang sama dengan kata sandi PPPoE (pemilik, 2026-12-04). */
+export function PppoeUsername({ username }: { username: string | null }) {
+  const [shown, setShown] = useState(false);
+  if (!username) return <>—</>;
+  return (
+    <>
+      <span className={`font-mono-num text-ink ${shown ? "" : "tracking-wider"}`}>
+        {shown ? username : "**********"}
+      </span>
+      <button type="button" onClick={() => setShown(!shown)}
+              aria-pressed={shown}
+              aria-label={shown ? "Sembunyikan nama pengguna PPPoE" : "Tampilkan nama pengguna PPPoE"}
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-sm text-fiber hover:bg-sunken lg:min-h-8 lg:min-w-8"
+              title={shown ? "Sembunyikan" : "Tampilkan"}>
+        {shown ? <EyeSlash size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
+      </button>
+    </>
+  );
+}
+
 /** Tautan ke alamat IP perangkat: tab baru + ikon keluar seperti acuan. Dipakai untuk
  *  IP WAN dan IP manajemen; `http://` karena yang dituju halaman web ONU di LAN.
  *  `title` = tooltip judul tautan (mock). Chip seragam `bg-sunken border border-line

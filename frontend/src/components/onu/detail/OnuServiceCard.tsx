@@ -10,7 +10,7 @@ import type { OnuModalState } from "../modals/OnuActionModals";
 import { cleanProfileName } from "../../../lib/profileName";
 import {
   Block, ConfigureLink, DASH, dash, DRow, IpLink, IpStatic, MGMT_MODE_LABEL, NONE, onuLabel, onuOnline,
-  PppoePassword, Section, serviceVlans, wanLabel,
+  PppoePassword, PppoeUsername, Section, serviceVlans, wanLabel,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
 import { onuStatusKey, profileMbps, profileSpeedRedundant } from "../../data";
@@ -153,8 +153,8 @@ export function OnuServiceCard(
             {isPppoe && (
               <>
                 <DRow label="Nama pengguna PPPoE" value={
-                  d.pppoe_username ? <span className="font-mono-num">{d.pppoe_username}</span> : DASH
-                } onEdit={() => onAction({ kind: "onu-mode" })} linkValue />
+                  <PppoeUsername key={d.serial_number} username={d.pppoe_username ?? null} />
+                } onEdit={() => onAction({ kind: "onu-mode" })} />
                 <DRow label="Kata sandi PPPoE" value={<PppoePassword key={d.serial_number} password={d.pppoe_password ?? null} />}
                       onEdit={() => onAction({ kind: "onu-mode" })} />
               </>
