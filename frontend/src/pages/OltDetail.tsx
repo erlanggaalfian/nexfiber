@@ -151,7 +151,10 @@ export function OltDetail() {
                     title={unreachable ? "OLT tidak terjangkau, konfigurasi belum dapat disimpan ke perangkat" : undefined}>
               {saveConfig.isPending ? "Mengantre…" : "Simpan konfigurasi"}
             </Button>
-            <Button size="sm" variant="fiber" onClick={() => syncAll.mutate()} disabled={syncAll.isPending}>
+            {/* Satu tombol solid per layar: tab Pool IP/ACL Remote/Profil
+                VoIP punya tombol Tambah solid sendiri, jadi Sinkronkan
+                turun menjadi sekunder di tab itu. */}
+            <Button size="sm" variant={["Pool IP", "ACL Remote", "Profil VoIP"].includes(tab) ? "secondary" : "fiber"} onClick={() => syncAll.mutate()} disabled={syncAll.isPending}>
               <ArrowClockwise size={14} aria-hidden /> {syncAll.isPending ? "Mengantre…" : unreachable ? "Coba sinkronkan" : "Sinkronkan"}
             </Button>
           </span>

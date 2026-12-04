@@ -61,7 +61,7 @@ export function OnuServiceCard(
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <RxBox title="ONU Rx 1490nm" value={d.rx_power_dbm} status={onuStatusKey(d)} lastSample={lastRxSample} />
-                <RxBox title="OLT Rx 1310nm" value={d.olt_rx_power_dbm} status={onuStatusKey(d)} lastSample={lastOltRxSample} />
+                <RxBox title="OLT Rx 1310nm" value={d.olt_rx_power_dbm} status={onuStatusKey(d)} lastSample={lastOltRxSample} neutral />
               </div>
             </div>
             {/* Mgmt IP: "<Static|DHCP> · VLAN N" + chip IP hijau menuju

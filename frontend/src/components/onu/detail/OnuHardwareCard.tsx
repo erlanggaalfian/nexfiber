@@ -97,9 +97,13 @@ export function OnuHardwareCard(
                         <span className="block font-semibold text-ink">LAN {i + 1}</span>
                         <span className="block font-mono-num text-xs text-faint">eth_0/{i + 1}</span>
                       </td>
-                      <td><PortStatus enabled={cfg ? cfg.enabled : null} /></td>
-                      <td className="text-muted">{cfg?.mode ? ethModeLabel(cfg.mode) : "—"}</td>
-                      <td className="text-muted">{cfg?.dhcp ? cfg.dhcp : "—"}</td>
+                      {cfg ? (<>
+                        <td><PortStatus enabled={cfg.enabled} /></td>
+                        <td className="text-muted">{cfg.mode ? ethModeLabel(cfg.mode) : "—"}</td>
+                        <td className="text-muted">{cfg.dhcp ? cfg.dhcp : "—"}</td>
+                      </>) : (
+                        <td colSpan={3} className="text-muted">Belum dibaca dari OLT</td>
+                      )}
                       <td className="text-right">
                         <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi eth_0/${i + 1}`}
                                        onClick={() => onAction({ kind: "eth-port", port: i + 1 })} />
@@ -171,9 +175,13 @@ export function OnuHardwareCard(
                         <span className="block font-semibold text-ink">SSID {i + 1}</span>
                         <span className="block font-mono-num text-xs text-faint">wifi_0/{i + 1}</span>
                       </td>
-                      <td><PortStatus enabled={cfg ? cfg.enabled : null} /></td>
-                      <td className="text-muted">{cfg?.mode ? ethModeLabel(cfg.mode) : "—"}</td>
-                      <td className="font-mono-num text-muted"><span className="block truncate" title={cfg?.ssid ?? undefined}>{cfg?.ssid ? cfg.ssid : "—"}</span></td>
+                      {cfg ? (<>
+                        <td><PortStatus enabled={cfg.enabled} /></td>
+                        <td className="text-muted">{cfg.mode ? ethModeLabel(cfg.mode) : "—"}</td>
+                        <td className="font-mono-num text-muted"><span className="block truncate" title={cfg.ssid ?? undefined}>{cfg.ssid ? cfg.ssid : "—"}</span></td>
+                      </>) : (
+                        <td colSpan={3} className="text-muted">Belum dibaca dari OLT</td>
+                      )}
                       <td className="text-right">
                         <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi wifi_0/${i + 1}`}
                                        onClick={() => onAction({ kind: "wifi-port", port: i + 1 })} />

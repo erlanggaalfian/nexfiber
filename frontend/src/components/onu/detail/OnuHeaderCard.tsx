@@ -12,7 +12,7 @@
 import { CaretDown } from "@phosphor-icons/react";
 import { useState } from "react";
 import { Link } from "react-router";
-import { fmt1, fmt2, fmtDateTime, fmtTime, onuStatusKey, rxBucket, RX_BUCKETS, statusLabel, validRxDbm } from "../../data";
+import { fmt1, fmt2, fmtDateTime, fmtTime, onuStatusKey, rxBucket, RX_BUCKETS, SignalSegments, statusLabel, validRxDbm } from "../../data";
 import { InfoTag, StatusBadge } from "../../ui/StatusBadge";
 import type { OnuType } from "../../../lib/api";
 import type { OnuModalState } from "../modals/OnuActionModals";
@@ -26,14 +26,18 @@ import type { DetailWithVlans } from "./shared";
 /** Satu kartu sinyal Rx (mock `.so-meter` versi baru): nama arah + badge bucket di atas,
  *  nilai mono besar di bawah. Lebar mengikuti grid dua kolom induknya. Bucket & warna
  *  tetap dari RX_BUCKETS bersama (tidak pernah dihitung ulang di halaman ini). */
-export function RxBox({ title, value, status, lastSample }: {
+export function RxBox({ title, value, status, lastSample, neutral }: {
   title: string; value: number | null; status: string;
+  /** Rx arah upstream (OLT Rx 1310nm): ambang bucket adalah ambang Rx
+   *  ONU, jadi nilai ini tampil netral tanpa label bucket dan tanpa
+   *  signal bar, sama seperti Rx OLT di Configured. */
+  neutral?: boolean;
   /** Sampel sah terakhir dari riwayat sinyal: ditampilkan sebagai subteks
    *  saat nilai kini kosong, supaya strip tidak bertabrakan dengan grafik
    *  di halaman yang sama. Nilai utama tetap strip (patokan pemilik). */
   lastSample?: { value: number; at: string } | null;
 }) {
-  const b = rxBucket(value);
+  const b = neutral ? null : rxBucket(value);
   const meta = b ? RX_BUCKETS[b] : null;
   // Tanpa bacaan sah (validRxDbm bersama, termasuk artefak di luar
   // rentang): LOS hanya untuk serat putus (status los); ONU mati lain
@@ -52,19 +56,22 @@ export function RxBox({ title, value, status, lastSample }: {
       {/* flex-wrap: di 390px badge bisa turun baris — label tak pernah dipotong (mock). */}
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
         <span className="text-xs font-medium leading-tight text-muted" title={title}>{title}</span>
-        <span className={`shrink-0 rounded-sm border border-subtle bg-surface px-1.5 py-0.5 text-[10px] font-semibold ${strong ? "text-down" : tone}`}>
-          {meta ? meta.label : noReading === "LOS" ? "LOS" : "Tanpa bacaan"}
-        </span>
+        {(!neutral || !validRxDbm(value)) && (
+          <span className={`shrink-0 rounded-sm border border-subtle bg-surface px-1.5 py-0.5 text-[10px] font-semibold ${strong ? "text-down" : tone}`}>
+            {meta ? meta.label : noReading === "LOS" ? "LOS" : "Tanpa bacaan"}
+          </span>
+        )}
       </div>
       <div className="flex items-baseline gap-1.5">
         {/* text-metric, bukan text-2xl: text-2xl tidak ada di tema (index.css mereset
             --text-*: initial dan hanya mendefinisikan xs/sm/base/lg/xl/metric), jadi
             nilai lama dirender 13px, bukan ~24px. dBm 1 desimal di semua permukaan. */}
-        <span className={`font-mono-num text-metric font-bold tracking-display ${strong ? "text-down" : tone}`}>
+        <span className={`font-mono-num text-metric font-bold tracking-display ${strong ? "text-down" : neutral && validRxDbm(value) ? "text-ink" : tone}`}>
           {validRxDbm(value) ? fmt1(value) : noReading}
         </span>
         {validRxDbm(value) && <span className="font-mono-num text-xs text-faint">dBm</span>}
       </div>
+      {!neutral && <SignalSegments value={value} />}
       {!validRxDbm(value) && status !== "los" && lastSample && (
         <p className="mt-1 font-mono-num text-[11px] text-faint">
           Sampel terakhir {fmt1(lastSample.value)} dBm · {fmtTime(lastSample.at)}

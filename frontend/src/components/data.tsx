@@ -158,6 +158,23 @@ export const RX_BUCKETS: Record<RxBucket, { label: string; color: string }> = {
   good: { label: "Baik", color: "bg-signal-good" },
 };
 
+/** Signal bar 3 segmen (DESIGN §1): motif level sinyal di bawah angka Rx.
+ *  Bucket tetap dari rxBucket bersama; segmen menyala mengikuti bucket:
+ *  Baik 3, Cukup 2, Lemah 1, Kritis 1 merah. Tanpa bacaan = semua redup. */
+export function SignalSegments({ value }: { value: number | null }) {
+  const b = rxBucket(value);
+  const lit = b === "good" ? 3 : b === "fair" ? 2 : b ? 1 : 0;
+  const tone = b ? RX_BUCKETS[b].color : "bg-signal-critical";
+  return (
+    <span className="mt-2 flex gap-1" aria-hidden>
+      {[0, 1, 2].map((i) => (
+        <span key={i}
+          className={`h-[5px] flex-1 rounded-full ${i < lit ? tone : "bg-[color-mix(in_srgb,var(--text-muted)_22%,transparent)]"}`} />
+      ))}
+    </span>
+  );
+}
+
 /** SATU bar bersama (DRY): dipakai UsageBar (crud.tsx) dan OltSyncProgress.
  *  `pct` = persen 0–100 (dipotong di sini), `tone` = kelas warna isi, `className`
  *  = lebar track (w-12 untuk UsageBar, w-24 untuk sinkron). Transisi lebar 300ms

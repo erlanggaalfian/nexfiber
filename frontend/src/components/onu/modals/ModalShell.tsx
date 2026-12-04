@@ -511,8 +511,9 @@ export function ModalShell({
               order-3 extra destruktif). Desktop tidak berubah: extra tetap
               di kiri lewat mr-auto. */}
           {extra && <span className="mr-auto max-md:order-3 max-md:w-full max-md:[&_button]:w-full">{extra}</span>}
-          {/* Tanpa tombol aksi, tombol tutup yang jadi aksi utama. */}
-          {!onSubmit && <Button size="md" variant="fiber" onClick={requestClose} disabled={busy} className="max-md:order-2">{closeLabel}</Button>}
+          {/* Dialog baca-saja: menutup bukan CTA, jadi tombol tutup
+              sekunder dan tidak ada tombol solid yang bersaing. */}
+          {!onSubmit && <Button size="md" variant="secondary" onClick={requestClose} disabled={busy} className="max-md:order-2">{closeLabel}</Button>}
           {onSubmit && (
             <>
               {/* Batal selalu terlihat (bukan hanya silang/Esc): satu tombol

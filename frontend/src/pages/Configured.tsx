@@ -15,7 +15,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import {
   Confirm, FilterChip, MobileCard, MultiFilter, TableCard, filterInput,
 } from "../components/crud";
-import { PageTitle, RX_BUCKETS, fmt1, nf, onuStatusKey, ponLabel, profileLabel, reasonLabel, statusAccent } from "../components/data";
+import { fmtAgo, fmtDateTime, PageTitle, RX_BUCKETS, fmt1, nf, onuStatusKey, ponLabel, profileLabel, reasonLabel, statusAccent } from "../components/data";
 import { OpticalBadge } from "../components/ui/OpticalBadge";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { Button } from "../components/ui/button";
@@ -155,6 +155,10 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
       {open && (
         <div className="mt-4 animate-[entrance-rise_150ms_ease-out] border-t border-subtle pt-3.5 motion-reduce:animate-none">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
+            <div>
+              <dt className={metaLabel}>Terlihat</dt>
+              <dd className={metaValue} title={o.last_seen_at ? fmtDateTime(o.last_seen_at) : undefined}>{fmtAgo(o.last_seen_at)}</dd>
+            </div>
             <div>
               <dt className={metaLabel}>Tipe ONU</dt>
               <dd className={metaValue}>{o.onu_type ?? "—"}</dd>

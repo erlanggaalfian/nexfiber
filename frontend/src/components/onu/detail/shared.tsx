@@ -178,9 +178,9 @@ export function DRow(
           type="button"
           onClick={onEdit}
           aria-label={`Ubah ${label}`}
-          className="absolute right-0 top-0 bottom-0 flex w-11 items-center justify-center rounded-sm text-faint opacity-60 transition-opacity duration-150 ease-out hover:bg-sunken hover:text-fiber hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-fiber"
+          className="absolute right-0 top-0 bottom-0 flex w-11 items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-fiber focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-fiber"
         >
-          <Pencil size={12} aria-hidden />
+          <Pencil size={14} aria-hidden />
         </button>
       )}
     </div>

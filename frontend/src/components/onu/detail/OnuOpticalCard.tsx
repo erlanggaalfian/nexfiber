@@ -108,10 +108,13 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
   }));
   const all = series.flatMap((s) => s.values);
   if (all.length === 0) {
+    const lastStatus = points[points.length - 1]?.status;
     return (
       <>
         <p className="py-6 text-center text-muted">
-          Belum ada sampel Rx. Tunggu sinkron berikutnya.
+          {lastStatus && lastStatus !== "online"
+            ? "ONU tidak online, belum ada sampel Rx pada rentang ini."
+            : "Belum ada sampel Rx. Tunggu sinkron berikutnya."}
         </p>
         <StatusStrip points={points} />
       </>
