@@ -131,7 +131,7 @@ async def test_update_pon_port_scope_check_before_501(monkeypatch):
     monkeypatch.setattr(olt_svc, "_get_pon", missing_pon)
     with pytest.raises(NotFoundError):
         await olt_svc.update_pon_port(
-            None, 1, 2, 3, PonPortUpdate(admin_state="disable"), None)
+            None, 1, 2, 3, PonPortUpdate(admin_state="disabled"), None)
 
     async def found_pon(db, olt_id, slot, port, user):
         return SimpleNamespace(id=5, slot=slot, port=port, max_onus=None)
@@ -139,7 +139,7 @@ async def test_update_pon_port_scope_check_before_501(monkeypatch):
     monkeypatch.setattr(olt_svc, "_get_pon", found_pon)
     with pytest.raises(NotSupportedError):
         await olt_svc.update_pon_port(
-            None, 1, 2, 3, PonPortUpdate(admin_state="disable"), None)
+            None, 1, 2, 3, PonPortUpdate(admin_state="disabled"), None)
 
 
 # ---------------------------------------------------------------- unit: 5+9 actions

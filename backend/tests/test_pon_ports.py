@@ -45,7 +45,7 @@ async def test_update_pon_port_device_fields_are_501(monkeypatch):
 
     monkeypatch.setattr(svc, "_get_pon", found_pon)
     with pytest.raises(NotSupportedError):
-        await svc.update_pon_port(None, 1, 2, 3, PonPortUpdate(admin_state="disable"), None)
+        await svc.update_pon_port(None, 1, 2, 3, PonPortUpdate(admin_state="disabled"), None)
     with pytest.raises(NotSupportedError):
         await svc.update_pon_port(None, 1, 2, 3, PonPortUpdate(rogue_detect=True), None)
 

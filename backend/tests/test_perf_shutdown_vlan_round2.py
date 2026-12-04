@@ -154,12 +154,14 @@ class _FakeDb:
 
     def __init__(self):
         self.scalar_calls = 0
+        self.statements = []
 
     async def scalar(self, stmt):
         self.scalar_calls += 1
         return 0
 
     async def execute(self, stmt):
+        self.statements.append(stmt)
         return _FakeResult()
 
 
@@ -173,9 +175,15 @@ async def test_log_search_skips_count_when_not_needed():
 
 
 async def test_log_search_counts_by_default():
+    # Putaran 22: total dihitung window count pada query baris itu
+    # sendiri (snapshot yang sama), bukan scalar count terpisah.
+    # Halaman pertama kosong berarti total 0 tanpa scalar cadangan.
     db = _FakeDb()
-    await activity_log_repo.search(db, None, q=None, olt_id=None, user_id=None)
-    assert db.scalar_calls == 1
+    rows, total = await activity_log_repo.search(db, None, q=None, olt_id=None, user_id=None)
+    assert (rows, total) == ([], 0)
+    assert db.scalar_calls == 0
+    sql = str(db.statements[0].compile(dialect=postgresql.dialect())).lower()
+    assert "count() over" in sql
 
 
 # --- bentuk query agregasi OLT/PON ---------------------------------------
