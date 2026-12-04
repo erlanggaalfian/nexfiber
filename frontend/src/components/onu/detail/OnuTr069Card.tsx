@@ -70,9 +70,9 @@ export function OnuTr069Card({ d }: { d: OnuDetail }) {
   const selectedProfile = profileId || (t?.profile ? String(t.profile.id) : "");
 
   const headerAction = (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex items-center gap-2">
       <select
-        className={`${input} w-48`}
+        className={`${input} w-44 shrink-0`}
         value={selectedProfile}
         onChange={(e) => setProfileId(e.target.value)}
         aria-label="Profil TR-069"
@@ -127,7 +127,7 @@ export function OnuTr069Card({ d }: { d: OnuDetail }) {
               </Row>
               <Row label="Inform terakhir">{fmtAgo(dev.last_inform)}</Row>
               {dev.optical_power != null && (
-                <Row label="Daya optik ACS"><span className="font-mono-num">{String(dev.optical_power)}</span></Row>
+                <Row label="Daya optik ACS"><span className="font-mono-num">{String(dev.optical_power)} dBm</span></Row>
               )}
               <Row label="LAN">
                 <span className="font-mono-num">{dev.lan.ip ?? "—"}</span>

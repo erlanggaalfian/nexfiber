@@ -352,3 +352,29 @@ Aturan baru: perangkat adalah sumber kebenaran untuk semua field yang memang ada
 - Tipe ONU: string dan tautan katalog mengikuti tipe yang dilaporkan perangkat, termasuk re-type lewat CLI.
 
 Yang tidak berubah: master VLAN perangkat tetap tambah-saja (baris master operator tidak dihapus sinkron), PON port tidak pernah dihapus sinkron, `registered_at` hanya ditulis dari token `_authd_` perangkat, dan edit aplikasi pada field yang tidak ada di perangkat (koordinat, telepon, catatan) tidak disentuh sinkron.
+
+## TR-069 dan VPN Tunnels diterapkan dari SmartOLT (keputusan pemilik, 2026-12-04)
+
+Pemilik memerintahkan fitur TR-069 dan VPN SmartOLT diterapkan di
+Nexfiber. Keduanya keluar dari status Phase 2 "Segera":
+
+- TR-069 memakai GenieACS yang sudah berjalan di server yang sama
+  (CWMP 7547, NBI 7559, FS 7567). NBI hanya diakses server-side.
+  Profil ACS didorong ke ONU sebagai job CLI `tr069_push`
+  (sintaks `tr069-mgmt` produksi SmartOLT C320); aksi ACS
+  (reboot, reset pabrik, refresh, ubah parameter, hapus device)
+  adalah job NBI terpisah tanpa slot CLI. `onus.config_method`
+  membedakan OMCI dan TR-069; untuk ONU TR-069, ACS adalah sumber
+  kebenaran WAN. Password WiFi/PPPoE ACS tidak pernah keluar di
+  respons ringkasan device.
+- VPN Tunnels adalah OpenVPN TCP 1194 yang sama: satu sertifikat
+  per tunnel (CN = username), routes sebagai iroute CCD + ip route
+  server lewat helper sudo bervalidasi, skrip .rsc MikroTik dengan
+  token unduh, status disinkronkan per CN dari status log tiap
+  menit. Password tunnel terenkripsi Fernet. Tunnel dan profil
+  SmartOLT yang sudah ada diimpor ke DB Nexfiber; SmartOLT tetap
+  berjalan berdampingan.
+- Service duplikat `openvpn@server-tcp` yang crash-loop 704.951 kali
+  (berebut port 1194 dengan `openvpn-server@server` dan menimpa
+  status log yang sama) dinonaktifkan 2026-12-04; satu-satunya
+  server OpenVPN kini `openvpn-server@server`.
