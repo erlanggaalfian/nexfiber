@@ -595,6 +595,10 @@ def parse_pppoe(running: str) -> tuple[str, str | None] | None:
     if m:
         if len(m.group(1)) > 100:
             return PPPOE_UNREADABLE
+        if m.group(2) is not None and len(m.group(2)) > 128:
+            # Token raksasa dari baris rusak/tergabung bukan kredensial
+            # sah; asimetris dengan username yang sudah dibatasi.
+            return PPPOE_UNREADABLE
         if m.group(2) is None:
             line = _PPPOE_LINE_RE.search(running or "")
             if line and re.search(r"\bpassword\s*$", line.group(0), re.I):

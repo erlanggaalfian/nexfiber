@@ -11,7 +11,7 @@ import asyncio
 
 from netmiko import ConnectHandler
 
-from app.core.exceptions import wrap_command_error, wrap_connect_error
+from app.core.exceptions import DriverError, wrap_command_error, wrap_connect_error
 from app.drivers.transport.output import cap_output as _cap_output
 
 # Confirmation prompts ZTE CLI issues for destructive commands (e.g. "no onu <id>").
@@ -60,6 +60,7 @@ class SshTransport:
             "fast_cli": False,
         }
         self._conn = None
+        self._broken = False
 
     async def connect(self) -> None:
         # shield: wait_for yang timeout tidak membatalkan thread connect.
@@ -71,6 +72,7 @@ class SshTransport:
         try:
             self._conn = await asyncio.wait_for(
                 asyncio.shield(task), timeout=CONNECT_TIMEOUT_S)
+            self._broken = False
         except BaseException as exc:
             # BaseException, bukan Exception: pembatalan (CancelledError
             # dari batas keras job) juga harus mendaftarkan penutup
@@ -106,6 +108,33 @@ class SshTransport:
             except Exception:
                 pass
 
+
+    def _poison(self) -> None:
+        """Tandai sesi rusak sesudah timeout perintah.
+
+        wait_for membatalkan await, bukan thread netmiko: thread itu
+        masih hidup di koneksi yang sama. Perintah berikutnya pada
+        koneksi yang sama berjalan konkuren dan keluarannya tercampur,
+        parser bisa membaca campuran dua perintah sebagai fakta satu
+        perintah. Sesi ditutup di latar dan tidak pernah dipakai lagi;
+        pemanggil membuka sesi baru atau job gagal jujur.
+        """
+        conn, self._conn = self._conn, None
+        self._broken = True
+        if conn is not None:
+            try:
+                asyncio.get_running_loop().create_task(
+                    asyncio.to_thread(conn.disconnect))
+            except Exception:
+                pass
+
+    def _require_conn(self) -> None:
+        if getattr(self, "_broken", False):
+            raise DriverError(
+                "Sesi CLI tidak bisa dipakai lagi sesudah timeout perintah sebelumnya")
+        if self._conn is None:
+            raise RuntimeError("connect() must be called first")
+
     async def send_command(self, command: str, expect_prompt_delay: float = 1.0,
                            timeout_s: float = COMMAND_TIMEOUT_S) -> str:
         """Send one command and return raw output.
@@ -114,8 +143,7 @@ class SshTransport:
         menanganinya (lihat docstring modul). Melebihi timeout_s ->
         TimeoutError, bukan gantung selamanya.
         """
-        if self._conn is None:
-            raise RuntimeError("SshTransport.connect() must be called first")
+        self._require_conn()
         try:
             return _cap_output(await asyncio.wait_for(
                 asyncio.to_thread(
@@ -127,7 +155,11 @@ class SshTransport:
                 ),
                 timeout=timeout_s,
             ))
-        except Exception as exc:
+        except BaseException as exc:
+            if isinstance(exc, (asyncio.TimeoutError, asyncio.CancelledError)):
+                self._poison()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             raise wrap_command_error(exc) from exc
 
     async def show(self, command: str, read_timeout: float = 60) -> str:
@@ -135,8 +167,7 @@ class SshTransport:
 
         Tidak menjawab (y/n) otomatis; jangan dipakai untuk perintah yang mengubah config.
         """
-        if self._conn is None:
-            raise RuntimeError("connect() must be called first")
+        self._require_conn()
         try:
             return _cap_output(await asyncio.wait_for(
                 asyncio.to_thread(
@@ -145,18 +176,25 @@ class SshTransport:
                 ),
                 timeout=read_timeout + 30,
             ))
-        except Exception as exc:
+        except BaseException as exc:
+            if isinstance(exc, (asyncio.TimeoutError, asyncio.CancelledError)):
+                self._poison()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             raise wrap_command_error(exc) from exc
 
     async def send_config_set(self, commands: list[str]) -> str:
-        if self._conn is None:
-            raise RuntimeError("SshTransport.connect() must be called first")
+        self._require_conn()
         try:
             return _cap_output(await asyncio.wait_for(
                 asyncio.to_thread(self._conn.send_config_set, commands),
                 timeout=COMMAND_TIMEOUT_S,
             ))
-        except Exception as exc:
+        except BaseException as exc:
+            if isinstance(exc, (asyncio.TimeoutError, asyncio.CancelledError)):
+                self._poison()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             raise wrap_command_error(exc) from exc
 
     async def __aenter__(self) -> "SshTransport":

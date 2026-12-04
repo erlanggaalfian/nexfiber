@@ -18,6 +18,7 @@ from app.core.db import SessionLocal, engine, olt_cli_lock, olt_write_lock_held
 from app.core.exceptions import (
     AppError,
     CommandRejectedError,
+    ConflictError,
     DriverError,
     ForbiddenError,
     NotFoundError,
@@ -48,8 +49,11 @@ log = logging.getLogger("nexfiber.worker")
 POLL_INTERVAL_S = 1
 STALE_CHECK_INTERVAL_S = 60
 HEARTBEAT_INTERVAL_S = 30
-# Must exceed the longest job incl. time spent waiting on its OLT lock behind other jobs.
-STALE_AFTER = timedelta(minutes=15)
+# Lima kali heartbeat job (60 detik): worker yang restart (deploy) memulihkan
+# job running yatim dalam sekitar 5 menit, bukan 15. Job hidup tidak pernah
+# ter-requeue keliru karena locked_at-nya disegarkan tiap 60 detik, dan bila
+# pun ter-requeue, fencing token started_at membuang hasil zombie.
+STALE_AFTER = timedelta(minutes=5)
 WORKER_NAME = f"{socket.gethostname()}:worker"
 
 # Deterministic failures: retrying can't help and, for writes, could double-apply.
@@ -58,7 +62,7 @@ WORKER_NAME = f"{socket.gethostname()}:worker"
 # membuatnya lolos, hanya mengulang kegagalan yang sama.
 PERMANENT_ERRORS = (
     CommandRejectedError, ForbiddenError, NotFoundError, NotImplementedPhase2, KeyError,
-    NotSupportedError, ValidationAppError, CommandValidationError,
+    NotSupportedError, ValidationAppError, CommandValidationError, ConflictError,
 )
 
 # Job baca-saja diagnostik: kegagalannya bersifat lokal pada probe itu (satu ONU /
@@ -80,10 +84,31 @@ CONNECTION_ERRORS = (TimeoutError, ConnectionError, OSError, SessionRefusedError
 STATUS_OWNER_JOBS = frozenset({"sync_onu_status", "sync_olt_metrics", "test_connection"})
 NO_STATUS_MARK_JOBS = DIAGNOSTIC_JOBS | {"sample_onu_traffic", "sync_onu_optical"}
 
-# Heartbeat job berjalan: refresh locked_at tiap 5 menit, jauh di bawah STALE_AFTER
-# 15 menit, supaya stale-release tidak me-requeue job yang masih hidup. STALE_AFTER
-# sengaja TIDAK diperpanjang: worker yang benar-benar mati tetap pulih dalam 15 menit.
-JOB_HEARTBEAT_INTERVAL_S = 300
+# Heartbeat job berjalan: refresh locked_at tiap 60 detik, jauh di bawah
+# STALE_AFTER 5 menit, supaya stale-release tidak me-requeue job yang masih
+# hidup tetapi worker yang benar-benar mati pulih dalam sekitar 5 menit.
+JOB_HEARTBEAT_INTERVAL_S = 60
+
+# Batas umur penundaan tanpa penalti (kunci SNMP sibuk, kunci tulis CLI
+# sibuk, penolakan sesi). Tanpa batas, job bisa pending selamanya:
+# requeue_unpenalized selalu mengembalikan attempts dan stale-release
+# hanya menyentuh job running. Skenario nyata: kredensial CLI salah
+# sesudah rotasi terbaca penolakan sesi, dan selama ada job CLI lain
+# running pada momen gagal, job tulis operator berputar berjam-jam
+# mengunci baris ONU di configuring. 30 menit jauh di atas durasi sesi
+# CLI sah mana pun (metrics terpanjang sekitar 150 detik); melewati
+# batas, kegagalan jatuh ke _fail biasa supaya attempts terhitung dan
+# job berakhir gagal jujur.
+DEFER_MAX_AGE = timedelta(minutes=30)
+
+
+def _defer_expired(job) -> bool:
+    created = getattr(job, "created_at", None)
+    if created is None:
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    return datetime.now(UTC) - created > DEFER_MAX_AGE
 
 # Batas keras satu eksekusi job. Heartbeat membuat job yang menggantung
 # (handler macet di luar transport, mis. loop parser atau query DB yang
@@ -390,6 +415,11 @@ async def run_job(job_id: int, olt_id: int | None,
                 # Bila sedang berjalan, antre ulang tanpa dihitung gagal.
                 lock = _snmp_locks.setdefault(olt.id, asyncio.Lock())
                 if lock.locked():
+                    if _defer_expired(job):
+                        await _fail(db, job_id, DriverError(
+                            "Penundaan job melewati batas 30 menit; sinkron SNMP OLT ini tidak pernah bebas"),
+                            claim_token)
+                        return
                     await job_repo.requeue_unpenalized(
                         db, job, busy_retry_delay(), "Sinkron SNMP OLT ini sedang berjalan",
                         started_at=claim_token)
@@ -405,6 +435,11 @@ async def run_job(job_id: int, olt_id: int | None,
                 if job.job_type in WRITE_CLI_JOBS:
                     async with olt_cli_lock(olt.id) as acquired:
                         if not acquired:
+                            if _defer_expired(job):
+                                await _fail(db, job_id, DriverError(
+                                    "Penundaan job melewati batas 30 menit; sesi tulis CLI OLT ini tidak pernah bebas"),
+                                    claim_token)
+                                return
                             log.info("OLT %s sedang dipakai sesi tulis CLI lain; job %s diantre ulang",
                                      olt.id, job_id)
                             await job_repo.requeue_unpenalized(
@@ -425,6 +460,7 @@ async def run_job(job_id: int, olt_id: int | None,
             # kegagalan sungguhan dan jatuh ke _fail seperti biasa.
             if (job is not None and job.job_type not in SNMP_ONLY_JOBS
                     and _is_session_refusal(exc)
+                    and not _defer_expired(job)
                     and await _other_cli_activity(db, olt_id, job_id)):
                 await db.rollback()
                 job = await db.get(Job, job_id, populate_existing=True)
@@ -553,8 +589,12 @@ async def _fail(db, job_id: int, exc: Exception, claim_token=None) -> None:
     # last_sync_at dikosongkan supaya auto-hapus sinkron tidak
     # membuang baris pelanggan sebelum operator memutuskan.
     unique_conflict_message = None
-    if isinstance(exc, IntegrityError) and is_unique_violation(exc):
+    if isinstance(exc, IntegrityError):
+        # Semua IntegrityError deterministik (unik, FK, CHECK): retry
+        # hanya mengulang operasi perangkat untuk konflik DB yang tidak
+        # berubah. Pesan per constraint hanya untuk pelanggaran unik.
         job.attempts = job.max_attempts
+    if isinstance(exc, IntegrityError) and is_unique_violation(exc):
         constraint = integrity_constraint(exc) or ""
         unique_conflict_message = {
             "uq_onu_olt_serial": "Nomor seri sudah dipakai ONU lain di OLT ini",

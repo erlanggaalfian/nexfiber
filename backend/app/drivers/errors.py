@@ -88,18 +88,35 @@ ZTE_ERROR_PATTERNS = [
 CONFIRMATION_PROMPTS = ["(y/n)", "[y/n]", "continue?"]
 
 
+def _phrase_on_error_line(lines: list[str], phrase: str) -> bool:
+    """Frasa galat hanya dihitung pada baris berbentuk galat perangkat:
+    baris diawali % (bentuk %Error/%Code/% Invalid...) yang memuat
+    frasa, atau baris yang diawali frasa itu sendiri (baris mandiri
+    "Unknown command"). Frasa di tengah teks bebas (deskripsi
+    pelanggan "operation failed kemarin", echo perintah "description
+    already exist cafe") bukan penolakan perangkat: substring polos
+    menggagalkan inventaris setiap siklus sampai deskripsi diganti."""
+    for line in lines:
+        stripped = line.lstrip()
+        if stripped.startswith(phrase):
+            return True
+        if stripped.startswith("%") and phrase in stripped:
+            return True
+    return False
+
+
 def is_error_output(output: str, patterns: list[str]) -> bool:
     """Pola berawalan % (%Error/%Code) hanya dihitung di awal baris:
     echo perintah yang memuat teks "%error" di tengah baris (nama
     pelanggan, deskripsi) bukan penolakan perangkat (D18). Pola frasa
-    lain tetap substring karena bentuk perangkatnya memang frasa."""
+    dijangkarkan ke baris galat dengan aturan yang sama."""
     lowered = (output or "").lower()
     lines = lowered.splitlines()
     for pattern in patterns:
         if pattern.startswith("%"):
             if any(line.lstrip().startswith(pattern) for line in lines):
                 return True
-        elif pattern in lowered:
+        elif _phrase_on_error_line(lines, pattern):
             return True
     return False
 
@@ -123,9 +140,11 @@ ABSENCE_MARKERS = (
 
 
 def is_absence_output(output: str) -> bool:
-    """Keluaran perangkat menyatakan target perintah tidak ada."""
-    lowered = (output or "").lower()
-    return any(p in lowered for p in ABSENCE_MARKERS)
+    """Keluaran perangkat menyatakan target perintah tidak ada.
+    Penanda dijangkarkan ke baris galat seperti frasa galat: teks
+    bebas yang memuat "not found" bukan pernyataan ketiadaan."""
+    lines = (output or "").lower().splitlines()
+    return any(_phrase_on_error_line(lines, p) for p in ABSENCE_MARKERS)
 
 
 def has_confirmation_prompt(output: str) -> bool:

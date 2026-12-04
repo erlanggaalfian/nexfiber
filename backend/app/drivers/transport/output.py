@@ -7,6 +7,7 @@
 # Pemotongan ditandai eksplisit supaya parser dan operator tahu
 # keluarannya tidak utuh, bukan mengira perangkat menjawab segitu.
 MAX_OUTPUT_CHARS = 8_000_000
+TRUNCATION_MARKER = "[keluaran dipotong: melebihi batas ukuran]"
 
 
 def cap_output(output: str | None) -> str:
@@ -19,4 +20,4 @@ def cap_output(output: str | None) -> str:
     output = output.replace("\r\n", "\n")
     if len(output) <= MAX_OUTPUT_CHARS:
         return output
-    return output[:MAX_OUTPUT_CHARS] + "\n[keluaran dipotong: melebihi batas ukuran]"
+    return output[:MAX_OUTPUT_CHARS] + "\n" + TRUNCATION_MARKER

@@ -34,6 +34,7 @@ from app.drivers.errors import (
     is_error_output,
     redact_secrets,
 )
+from app.drivers.transport.output import TRUNCATION_MARKER
 from app.drivers.transport.snmp import SnmpTransport
 from app.drivers.transport.ssh import SshTransport
 from app.drivers.transport.telnet import TelnetTransport
@@ -236,7 +237,9 @@ def _decode_onu_serial(value: object) -> str | None:
         vendor = raw[:4].decode("ascii")
     except UnicodeDecodeError:
         return None
-    if not vendor.isalnum():
+    if not vendor.isalpha():
+        # Vendor GPON empat huruf; vendor digit tidak akan pernah cocok
+        # dengan serial inventaris CLI dan sampelnya terlewat diam-diam.
         return None
     return vendor.upper() + raw[4:].hex().upper()
 
@@ -526,12 +529,18 @@ class ZteC320Driver(OltDriver):
         show = getattr(cli, "show", None)
         try:
             if show is None:
-                return await cli.send_command(command)
-            params = inspect.signature(show).parameters
-            if "read_timeout" in params or any(
-                    p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
-                return await show(command, read_timeout=read_timeout)
-            return await show(command)
+                result = await cli.send_command(command)
+            else:
+                params = inspect.signature(show).parameters
+                if "read_timeout" in params or any(
+                        p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                    result = await show(command, read_timeout=read_timeout)
+                else:
+                    result = await show(command)
+            if TRUNCATION_MARKER in (result or ""):
+                raise DriverError(
+                    f"{command} keluarannya terpotong melebihi batas ukuran")
+            return result
         except Exception as exc:
             # Timeout/putus di tengah baca menjadi DriverError di titik
             # ini juga (transport/fake yang belum membungkusnya), supaya
@@ -2405,6 +2414,11 @@ def _raise_on_cli_error(command: str, output: str) -> None:
     """Keluaran %Error pada perintah baca adalah kegagalan jujur (D2),
     bukan hasil kosong yang sukses: snapshot parsial ber-%Error yang
     diparse sebagai utuh meng-auto-hapus ONU nyata."""
+    if TRUNCATION_MARKER in (output or ""):
+        # Keluaran terpotong cap transport tidak pernah snapshot utuh:
+        # tanpa cek ini state terpotong terhitung unresolved=0 dan
+        # auto-hapus ONU nyata terbuka.
+        raise DriverError(f"{command} keluarannya terpotong melebihi batas ukuran")
     if is_error_output(output or "", ZTE_ERROR_PATTERNS):
         raise DriverError(
             f"{command} ditolak perangkat: "
@@ -2416,6 +2430,8 @@ def _parse_onu_state(output: str) -> list[OnuSnapshot]:
     serial_number diisi belakangan dari baseinfo; command ini tidak memuat SN.
     """
     snapshots: list[OnuSnapshot] = []
+    seen: dict[tuple[int, int, int], tuple[str, str | None]] = {}
+    conflicted: set[tuple[int, int, int]] = set()
     for m in _ONU_STATE_ROW_RE.finditer(output):
         _rack, slot, port, onu_id, admin, phase = m.groups()
         key = _position_key(slot, port, onu_id)
@@ -2425,15 +2441,29 @@ def _parse_onu_state(output: str) -> list[OnuSnapshot]:
             # Tanpa saringan ini fallback list_pon_ports membuat baris
             # PonPort karangan dan inventaris mengejar baseinfo PON palsu.
             continue
+        status = PHASE_TEXT_TO_STATUS.get(phase.lower(), "unknown")
+        admin_state = {"enable": "enabled", "disable": "disabled"}.get(admin.lower())
+        previous = seen.get(key)
+        if previous is not None:
+            # Posisi sama dua kali: nilai sama = satu sampel; nilai
+            # bertentangan = tidak ter-resolve (dikeluarkan, selisih
+            # baris perangkat membuatnya unresolved) bukan last-wins.
+            if previous != (status, admin_state):
+                conflicted.add(key)
+            continue
+        seen[key] = (status, admin_state)
         snapshots.append(OnuSnapshot(
             slot=key[0], port=key[1], onu_id=key[2], serial_number="",
-            status=PHASE_TEXT_TO_STATUS.get(phase.lower(), "unknown"),
+            status=status,
             # Token admin selain enable/disable = tidak terbaca (None):
             # menebaknya "disabled" akan menonaktifkan ONU sehat di DB
             # hanya karena kolom perangkat berubah bentuk. Sinkron
             # mempertahankan nilai lama bila None.
-            admin_state={"enable": "enabled", "disable": "disabled"}.get(admin.lower()),
+            admin_state=admin_state,
         ))
+    if conflicted:
+        snapshots = [s for s in snapshots
+                     if (s.slot, s.port, s.onu_id) not in conflicted]
     return snapshots
 
 # Baris lanjutan kolom Type baseinfo yang terpotong lebar kolom perangkat:
@@ -2888,6 +2918,10 @@ def _meters(value: str) -> int | None:
     except ValueError:
         return None
     if not math.isfinite(number):
+        return None
+    # Token km raksasa (1e307) membuat number*1000 inf dan int(inf)
+    # OverflowError: batasi sebelum konversi, bukan sesudahnya.
+    if number > MAX_DISTANCE_M:
         return None
     meters = int(number * 1000) if "km" in value.lower() else int(number)
     # 0 m = belum terukur, bukan jarak fisik (sama seperti jalur SNMP).

@@ -123,6 +123,11 @@ async def enqueue(
     # job-nya antre. Tolak sejak enqueue dengan 422 yang jelas. Batas
     # priority mengikuti SmallInteger kolomnya; max_attempts dibatasi
     # supaya retry tidak bisa disetel tak berujung oleh pemanggil.
+    if olt_id is None:
+        # Semua tipe job saat ini per-OLT; job tanpa OLT baru gagal di
+        # worker sebagai NotFound permanen sesudah operator mengira job
+        # antre. Tolak di pintu masuk.
+        raise ValidationAppError("Job wajib menyebut OLT tujuan")
     if job_type == "reboot_onu":
         # Retry reboot bisa me-reboot ONU dua kali (R5): satu
         # percobaan, kegagalan dilaporkan apa adanya.
