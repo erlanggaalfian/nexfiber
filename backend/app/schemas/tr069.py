@@ -121,8 +121,13 @@ class Tr069ActionBody(RequestModel):
     # Tanpa field ini RequestModel extra=forbid menolak setiap push
     # dari UI dengan 422 (putaran 25).
     vlan_mode: Literal["management", "internet"] | None = None
-    section: Literal["ppp", "wlan", "ip", "generic"] | None = None
+    section: Literal["ppp", "wlan", "ip", "generic", "security",
+                     "lan_dhcp", "lan_port", "voice", "general",
+                     "port_forward"] | None = None
+    index: int | None = None
+    paths: list[str] | None = None
+    path: str | None = None
     fields: dict | None = None
     items: list[Tr069GenericItem] | None = None
-    wlan_index: int = Field(1, ge=1, le=8)
+    wlan_index: int = Field(1, ge=1, le=32)
     base_path: str | None = Field(None, max_length=300)
