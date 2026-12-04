@@ -258,10 +258,12 @@ export function PageTitle({ title, icon, meta, actionsClassName = "", children }
         {icon && <span className="max-lg:hidden"><IconTile icon={icon} size="sm" /></span>}
         <div className="min-w-0">
           <h1 className="text-xl font-bold text-balance max-lg:sr-only">{title}</h1>
-          {meta && <p className="text-sm leading-snug text-muted">{meta}</p>}
+          {/* break-words: token panjang tanpa spasi (host:port di meta VPN)
+              meluber menimpa tombol aksi di mobile bila tidak bisa patah. */}
+          {meta && <p className="text-sm leading-snug break-words text-muted">{meta}</p>}
         </div>
       </div>
-      {children && <div className={`flex min-w-0 flex-wrap items-center justify-end gap-2 ${actionsClassName}`}>{children}</div>}
+      {children && <div className={`flex shrink-0 flex-wrap items-center justify-end gap-2 ${actionsClassName}`}>{children}</div>}
     </div>
   );
 }
