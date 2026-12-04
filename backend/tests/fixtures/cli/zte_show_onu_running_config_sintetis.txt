@@ -1,0 +1,21 @@
+show onu running config gpon-onu_1/2/5:11
+pon-onu-mng gpon-onu_1/2/5:11
+  flow mode 1 tag-filter vlan-filter untag-filter discard
+  flow mode 2 tag-filter vlan-filter untag-filter discard
+  flow 1 pri 0 vlan 15
+  flow 2 pri 2 vlan 100
+  gemport 1 flow 1
+  gemport 2 flow 2
+  switchport-bind switch_0/1 iphost 1
+  switchport-bind switch_0/1 iphost 2
+  ip-host 2 dhcp-enable enable ping-response enable traceroute-response enable
+  vlan-filter iphost 1 pri 0 vlan 15
+  vlan-filter iphost 2 pri 2 vlan 100
+  pppoe 1 nat enable user fixture@example.invalid password SECRET-NOT-REAL
+!
+pon-onu-mng gpon-onu_1/2/5:12
+  flow 1 pri 0 vlan 15
+  gemport 1 flow 1
+!
+end
+OLT#

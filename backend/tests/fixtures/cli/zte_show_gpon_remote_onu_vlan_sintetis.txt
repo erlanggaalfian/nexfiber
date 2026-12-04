@@ -1,0 +1,5 @@
+show gpon remote-onu vlan gpon-onu_1/4/1:11
+Interface     Mode        VLAN-ID    Def-Prio    Vlan-list
+eth_0/1       tag         100        0           100,200
+eth_0/2       tag         99999      0           100,99999
+OLT#

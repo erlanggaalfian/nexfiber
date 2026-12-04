@@ -1,0 +1,15 @@
+show gpon remote-onu interface eth gpon-onu_1/4/1:11
+Interface      : eth_0/1
+Speed status   : auto
+Admin status   : unlock
+Speed config   : auto
+Max frame      : 1632
+Status changes : 3
+
+Interface      : eth_0/2
+Speed status   : 100
+Admin status   : lock
+Speed config   : 100
+Max frame      : 1518
+Status changes : 1
+OLT#

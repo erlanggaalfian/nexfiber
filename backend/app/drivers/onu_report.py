@@ -21,7 +21,9 @@ adanya. Durasi sesi PPPoE tidak ditulis karena tidak ada perintah terverifikasi
 yang melaporkannya.
 """
 
+import math
 import re
+from dataclasses import dataclass
 from ipaddress import ip_address
 
 from app.drivers.errors import ZTE_ERROR_PATTERNS, is_error_output
@@ -112,53 +114,203 @@ def _kv_map(text: str) -> dict[str, str]:
     return out
 
 
-_ATT_UP_RE = re.compile(
-    r"^\s*up\s+Rx\s*:\s*(-?[\d.]+)\(dbm\)\s+Tx\s*:\s*(-?[\d.]+)\(dbm\)\s+(-?[\d.]+)\(dB\)",
-    re.I | re.M)
-_ATT_DOWN_RE = re.compile(
-    r"^\s*down\s+Tx\s*:\s*(-?[\d.]+)\(dbm\)\s+Rx\s*:\s*(-?[\d.]+)\(dbm\)\s+(-?[\d.]+)\(dB\)",
-    re.I | re.M)
-_ATT_1310_RE = re.compile(
-    r"^\s*1310nm\s+Rx\s*:\s*(-?[\d.]+)\(dbm\)\s+Tx\s*:\s*(-?[\d.]+)\(dbm\)\s+(-?[\d.]+)\(dB\)",
-    re.I | re.M)
-_ATT_1490_RE = re.compile(
-    r"^\s*1490nm\s+Tx\s*:\s*(-?[\d.]+)\(dbm\)\s+Rx\s*:\s*(-?[\d.]+)\(dbm\)\s+(-?[\d.]+)\(dB\)",
-    re.I | re.M)
+# --- Atenuasi optik: satu parser bersama laporan Status + refresh detail ---
+# Batas daya satu sumber untuk semua jalur teks CLI (D14-8/9): Rx GPON
+# nyata selalu negatif (0.00 dari CLI = belum terukur), Tx laser berorde
+# 0..+5 dBm dengan batas longgar penolak sentinel. Atenuasi serat GPON
+# berorde puluhan dB; di luar 0..60 bukan pengukuran.
+RX_DBM_MIN, RX_DBM_MAX = -40.0, -0.01
+TX_DBM_MIN, TX_DBM_MAX = -10.0, 15.0
+ATTENUATION_DB_MIN, ATTENUATION_DB_MAX = 0.0, 60.0
+
+_DBM_NUMBER_RE = re.compile(r"^\s*([-+]?\d+(?:\.\d+)?)")
+
+
+def dbm_float(raw: str | None, kind: str) -> float | None:
+    """Token daya CLI ("-22.11dBm", "-22.106(dbm)", "-22.11") -> dBm sah.
+
+    kind "rx" memakai batas Rx, "tx" batas Tx. Nilai non-finite, di luar
+    batas, atau tanpa angka di awal = None (tidak terbaca), sama seperti
+    decoder refresh detail yang mendelegasikan ke sini.
+    """
+    if not raw:
+        return None
+    m = _DBM_NUMBER_RE.match(raw)
+    if not m:
+        return None
+    try:
+        value = float(m.group(1))
+    except ValueError:
+        return None
+    if not math.isfinite(value):
+        return None
+    value = round(value, 2)
+    lo, hi = (RX_DBM_MIN, RX_DBM_MAX) if kind == "rx" else (TX_DBM_MIN, TX_DBM_MAX)
+    return value if lo <= value <= hi else None
+
+
+def _attenuation_float(raw: str | None) -> float | None:
+    if not raw:
+        return None
+    m = _DBM_NUMBER_RE.match(raw)
+    if not m:
+        return None
+    try:
+        value = float(m.group(1))
+    except ValueError:
+        return None
+    if not math.isfinite(value):
+        return None
+    value = round(value, 2)
+    return value if ATTENUATION_DB_MIN <= value <= ATTENUATION_DB_MAX else None
+
+
+@dataclass(frozen=True)
+class AttenuationReading:
+    """Hasil parse `show pon power attenuation` untuk kedua konsumen.
+
+    rx/tx/olt_rx/olt_tx adalah nilai tervalidasi; raw_* token perangkat
+    pemenangnya untuk render tabel apa adanya. parsed = keempat sel daya
+    punya token (tabel bisa dirender, sel tak sah tampil N/A).
+    """
+
+    rx: float | None
+    tx: float | None
+    olt_rx: float | None
+    olt_tx: float | None
+    att_up: float | None
+    att_down: float | None
+    raw_rx: str | None
+    raw_tx: str | None
+    raw_olt_rx: str | None
+    raw_olt_tx: str | None
+    raw_att_up: str | None
+    raw_att_down: str | None
+    parsed: bool
+
+
+_ATT_RX_TOKEN_RE = re.compile(r"\bRx\s*:\s*([-+]?\d+(?:\.\d+)?)", re.I)
+_ATT_TX_TOKEN_RE = re.compile(r"\bTx\s*:\s*([-+]?\d+(?:\.\d+)?)", re.I)
+_ATT_DB_TOKEN_RE = re.compile(r"([-+]?\d+(?:\.\d+)?)\s*\(dB\)", re.I)
+
+
+def _resolve_dbm(candidates: list[str], kind: str) -> tuple[float | None, str | None]:
+    """Kandidat token satu sel -> (nilai, token pemenang).
+
+    Token tak sah (0.00, sentinel) dilewati supaya format cadangan bisa
+    mengisi; dua nilai sah yang berbeda = konflik, sel tidak ter-resolve
+    (None), bukan first/last-wins diam-diam (pola D14-4).
+    """
+    valids = [(v, t) for t in candidates if (v := dbm_float(t, kind)) is not None]
+    if not valids:
+        return None, None
+    first_value, first_token = valids[0]
+    if any(v != first_value for v, _ in valids[1:]):
+        return None, None
+    return first_value, first_token
+
+
+def _resolve_attenuation(candidates: list[str]) -> tuple[float | None, str | None]:
+    valids = [(v, t) for t in candidates if (v := _attenuation_float(t)) is not None]
+    if not valids:
+        return None, None
+    first_value, first_token = valids[0]
+    if any(v != first_value for v, _ in valids[1:]):
+        return None, None
+    return first_value, first_token
+
+
+def parse_attenuation(output: str) -> AttenuationReading:
+    """Parse keluaran `show pon power attenuation` sekali untuk semua jalur.
+
+    Bentuk yang diterima: baris arah `up`/`down` dan `1310nm`/`1490nm`
+    dengan pasangan Rx/Tx urutan bebas (up Rx = Rx OLT, up Tx = Tx ONU;
+    down Tx = Tx OLT, down Rx = Rx ONU; Tx OLT tidak pernah menjadi Tx
+    ONU), plus label key:value `OltRxOnuTx`/`OnuRxOltTx` sebagai pengisi
+    sel yang belum terbaca. Atenuasi (dB) per arah ikut terbaca.
+    """
+    cells: dict[str, list[str]] = {"rx": [], "tx": [], "olt_rx": [], "olt_tx": []}
+    atts: dict[str, list[str]] = {"up": [], "down": []}
+    for line in clean_output(output).splitlines():
+        low = line.strip().lower()
+        direction = None
+        if re.match(r"up\b", low) or low.startswith("1310nm"):
+            direction = "up"
+        elif re.match(r"down\b", low) or low.startswith("1490nm"):
+            direction = "down"
+        if direction is not None:
+            rx_m = _ATT_RX_TOKEN_RE.search(line)
+            tx_m = _ATT_TX_TOKEN_RE.search(line)
+            att_m = _ATT_DB_TOKEN_RE.search(line)
+            if direction == "up":
+                if rx_m:
+                    cells["olt_rx"].append(rx_m.group(1))
+                if tx_m:
+                    cells["tx"].append(tx_m.group(1))
+            else:
+                if tx_m:
+                    cells["olt_tx"].append(tx_m.group(1))
+                if rx_m:
+                    cells["rx"].append(rx_m.group(1))
+            if att_m:
+                atts[direction].append(att_m.group(1))
+            continue
+        if ":" not in line:
+            continue
+        label, _, value = line.partition(":")
+        norm = re.sub(r"[\s\-_]", "", label.strip().lower())
+        token_m = _DBM_NUMBER_RE.match(value.strip())
+        if not token_m:
+            continue
+        token = token_m.group(1)
+        # Urutan cek penting: "OltRxOnuTx" memuat oltrx dan onutx,
+        # nilainya Rx OLT; "OnuRxOltTx" nilainya Rx ONU.
+        if "oltrx" in norm:
+            cells["olt_rx"].append(token)
+        elif "onurx" in norm:
+            cells["rx"].append(token)
+        elif "onutx" in norm:
+            cells["tx"].append(token)
+        elif "olttx" in norm:
+            cells["olt_tx"].append(token)
+    rx, raw_rx = _resolve_dbm(cells["rx"], "rx")
+    tx, raw_tx = _resolve_dbm(cells["tx"], "tx")
+    olt_rx, raw_olt_rx = _resolve_dbm(cells["olt_rx"], "rx")
+    olt_tx, raw_olt_tx = _resolve_dbm(cells["olt_tx"], "tx")
+    att_up, raw_att_up = _resolve_attenuation(atts["up"])
+    att_down, raw_att_down = _resolve_attenuation(atts["down"])
+    return AttenuationReading(
+        rx=rx, tx=tx, olt_rx=olt_rx, olt_tx=olt_tx,
+        att_up=att_up, att_down=att_down,
+        raw_rx=raw_rx, raw_tx=raw_tx, raw_olt_rx=raw_olt_rx, raw_olt_tx=raw_olt_tx,
+        raw_att_up=raw_att_up, raw_att_down=raw_att_down,
+        parsed=all(cells[cell] for cell in ("rx", "tx", "olt_rx", "olt_tx")),
+    )
 
 
 def optical_block(attenuation: str, olt_rx_dbm: float | None) -> str:
     """Blok 1: tabel gelombang 1310/1490 dari `show pon power attenuation`.
 
-    Perangkat melaporkan baris `up` (1310nm: Rx OLT, Tx ONU) dan `down`
-    (1490nm: Tx OLT, Rx ONU) beserta atenuasinya; nilai diteruskan apa
-    adanya. Bila tabel tidak ter-parse, jatuh ke teks perangkat + baris Rx
-    OLT SNMP bila ada (jalur lama).
+    Nilai dari parser bersama parse_attenuation, diteruskan apa adanya
+    (token perangkat); sel tak sah/konflik tampil N/A. Bila tabel tidak
+    ter-parse, jatuh ke teks perangkat + baris Rx OLT SNMP bila ada.
     """
-    text = clean_output(attenuation)
-    up = _ATT_UP_RE.search(text) or _ATT_1310_RE.search(text)
-    down = _ATT_DOWN_RE.search(text) or _ATT_1490_RE.search(text)
-    if up and down:
-        def _cell(raw: str, kind: str) -> str:
-            try:
-                value = float(raw)
-            except ValueError:
-                return "N/A"
-            # 0.00 dari CLI = belum terukur, bukan bacaan (D17):
-            # Rx sah -40..0, Tx sah -10..+15 (sama decoder refresh).
-            if kind == "rx" and not -40.0 <= value < 0:
-                return "N/A"
-            if kind == "tx" and not -10.0 <= value <= 15.0:
-                return "N/A"
-            return f"{raw}(dbm)"
+    reading = parse_attenuation(attenuation)
+    if reading.parsed:
+        def _cell(value: float | None, raw: str | None) -> str:
+            return f"{raw}(dbm)" if value is not None and raw else "N/A"
 
-        up_rx = "Rx :" + _cell(up.group(1), "rx")
-        up_tx = "Tx:" + _cell(up.group(2), "tx")
-        down_tx = "Tx :" + _cell(down.group(1), "tx")
-        down_rx = "Rx:" + _cell(down.group(2), "rx")
+        def _att_cell(value: float | None, raw: str | None) -> str:
+            return f"{raw}(dB)" if value is not None and raw else "N/A"
+
+        up_rx = "Rx :" + _cell(reading.olt_rx, reading.raw_olt_rx)
+        up_tx = "Tx:" + _cell(reading.tx, reading.raw_tx)
+        down_tx = "Tx :" + _cell(reading.olt_tx, reading.raw_olt_tx)
+        down_rx = "Rx:" + _cell(reading.rx, reading.raw_rx)
         rows = [
             f"{'Wavelength':<12}{'OLT':<22}{'ONU':<21}Attenuation",
-            f"{'1310nm':<12}{up_rx:<22}{up_tx:<21}{up.group(3)}(dB)",
-            f"{'1490nm':<12}{down_tx:<22}{down_rx:<21}{down.group(3)}(dB)",
+            f"{'1310nm':<12}{up_rx:<22}{up_tx:<21}{_att_cell(reading.att_up, reading.raw_att_up)}",
+            f"{'1490nm':<12}{down_tx:<22}{down_rx:<21}{_att_cell(reading.att_down, reading.raw_att_down)}",
         ]
         return "\n".join(rows)
     body = block_text(attenuation)
@@ -267,7 +419,7 @@ def wan_block(ip_host: str, running: str = "") -> str:
         if not is_active:
             continue
         for label, value in (
-            ("MAC address", _host_field(body, "MAC address")),
+            ("MAC address", _valid_mac(_host_field(body, "MAC address"))),
             ("IPv4 address", ip),
             ("Subnet mask", _host_field(body, "Current mask")),
             ("Default gateway", _host_field(body, "Current gateway")),
@@ -324,19 +476,45 @@ def lan_block(eth: str) -> str:
 _VLAN_ROW_RE = re.compile(r"^(eth_\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s*$", re.M)
 
 
+def _vlan_id_cell(token: str) -> str:
+    """Token VLAN-ID laporan: angka di luar 1..4094 bukan VLAN ("--")."""
+    if token.isdigit() and _valid_vlan(token) is None:
+        return "--"
+    return token
+
+
+def _vlan_list_cell(token: str) -> str:
+    """Daftar VLAN laporan: tiap id/rentang divalidasi 1..4094."""
+    out: list[str] = []
+    for part in token.split(","):
+        if part.isdigit():
+            out.append(part if _valid_vlan(part) is not None else "--")
+        elif re.fullmatch(r"\d+-\d+", part):
+            lo, _, hi = part.partition("-")
+            lo_v, hi_v = _valid_vlan(lo), _valid_vlan(hi)
+            out.append(part if lo_v is not None and hi_v is not None and lo_v <= hi_v else "--")
+        else:
+            out.append(part)
+    return ",".join(out)
+
+
 def vlan_block(vlan: str, eth: str = "") -> str:
     """Blok 6: tabel VLAN realtime per port eth.
 
     Firmware ini menolak `remote-onu vlan` (%Error 20202): port eth dikenal
     dari keluaran interface eth, dan mode/VLAN per port memang tidak
     dilaporkan perangkat, jadi barisnya N/A / -- (bukan VLAN karangan).
-    Bila perintah suatu saat menjawab tabel, barisnya dirender apa adanya.
+    Bila perintah suatu saat menjawab tabel, barisnya dirender dengan
+    VLAN-ID dan Vlan-list tervalidasi 1..4094 (D14-14).
     """
     text = clean_output(vlan)
     parsed = [tuple(row) for row in _VLAN_ROW_RE.findall(text)]
     if parsed:
         rows = [f"{'Interface':<14}{'Mode':<12}{'VLAN-ID':<11}{'Def-Prio':<12}Vlan-list"]
-        rows += [f"{i:<14}{m:<12}{v:<11}{d:<12}{lst}".rstrip() for i, m, v, d, lst in parsed]
+        rows += [
+            f"{i:<14}{m:<12}{_vlan_id_cell(v):<11}{d:<12}{_vlan_list_cell(lst)}".rstrip()
+            for i, m, v, d, lst in parsed
+        ]
         return "\n".join(rows)
     ports = [p for p, *_ in _eth_ports(eth)]
     if not ports:
@@ -346,8 +524,11 @@ def vlan_block(vlan: str, eth: str = "") -> str:
     return "\n".join(rows)
 
 
+_MAC_TOKEN_RE = re.compile(
+    r"(?:[0-9a-fA-F]{4}\.){2}[0-9a-fA-F]{4}|(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")
 _MAC_ROW_RE = re.compile(
-    r"^([0-9a-fA-F]{4}\.[0-9a-fA-F]{4}\.[0-9a-fA-F]{4}|[0-9a-fA-F:]{17})"
+    r"^([0-9a-fA-F]{4}\.[0-9a-fA-F]{4}\.[0-9a-fA-F]{4}"
+    r"|(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2})"
     r"\s+(\d+)\s+(\S+)\s+(\S+)\s+vport\s+(\d+)", re.M)
 
 
@@ -358,14 +539,31 @@ def _mac_colon(mac: str) -> str:
     return ":".join(digits[i:i + 2] for i in range(0, 12, 2))
 
 
+def _valid_mac(text: str) -> str:
+    """MAC laporan apa adanya bila bentuknya sah; bentuk lain = kosong.
+
+    Alternatif kolon lama menerima 17 karakter hex/titik-dua apa pun
+    (mis. ":::::::::::::::::"); hanya pasangan hex ber-titik-dua atau
+    bentuk titik ZTE yang sah (D14-14). Format perangkat dipertahankan
+    (wan_block meneruskan nilai perangkat; mac_block yang mengonversi
+    ke kolon sesuai kontrak bloknya).
+    """
+    token = (text or "").strip()
+    return token if _MAC_TOKEN_RE.fullmatch(token) else ""
+
+
 def mac_block(macs: str) -> str:
-    """Blok 7: tabel MAC dari `show mac gpon onu`, MAC ditulis format kolon."""
+    """Blok 7: tabel MAC dari `show mac gpon onu`, MAC ditulis format kolon.
+
+    VLAN baris divalidasi 1..4094; di luar itu tampil "--", bukan angka
+    mustahil yang diklaim ter-parse (D14-14).
+    """
     parsed = _MAC_ROW_RE.findall(clean_output(macs))
     if not parsed:
         return block_text(macs)
     rows = [f"{'Mac address':<20}{'Vlan':<6}{'Type':<10}{'Port':<25}Vc"]
     rows += [
-        f"{_mac_colon(mac):<20}{vlan:<6}{typ:<10}{port:<25}vport {vc}"
+        f"{_mac_colon(mac):<20}{_vlan_id_cell(vlan):<6}{typ:<10}{port:<25}vport {vc}"
         for mac, vlan, typ, port, vc in parsed
     ]
     return "\n".join(rows)
@@ -583,6 +781,50 @@ _PPPOE_LINE_RE = re.compile(r"^\s*pppoe\s+\d+\b.*$", re.I | re.M)
 PPPOE_UNREADABLE: tuple[str, None] = ("", None)
 
 
+# Kata kunci awal baris stanza pon-onu-mng yang dikenal (builder
+# zte_onu_actions, fixture transkrip, NEXFIBER-CLI-REFERENCE). Baris
+# berindentasi sesudah baris pppoe yang token pertamanya bukan kata
+# kunci ini adalah lanjutan wrap baris pppoe itu (D14-7).
+MNG_STANZA_STARTERS = frozenset({
+    "flow", "gemport", "ip-host", "pppoe", "switchport-bind",
+    "vlan-filter", "vlan-filter-mode", "ssid", "wifi-ssid", "dhcp-ip",
+    "dhcp", "voip", "security-mgmt", "tr069-mgmt", "veip", "switchport",
+    "eth", "eth-port", "igmp", "multicast", "pots", "sip", "traffic",
+    "qos", "arp",
+})
+
+_STANZA_END_STARTERS = frozenset({"pon-onu-mng", "interface", "end", "exit"})
+
+
+def _pppoe_wrap_suspect(running: str) -> bool:
+    """Baris pppoe terbelah wrap terminal (D14-7).
+
+    Wrap sebelum kata user, di tengah username, atau di tengah
+    password membuat pasangan terbaca sebagian: username terpotong
+    diadopsi dan password dikosongkan, atau password salah tersimpan.
+    Lanjutan wrap dikenali dari baris berikutnya yang token pertamanya
+    bukan kata kunci stanza mng dan bukan penutup stanza, atau baris
+    yang diawali token user/password.
+    """
+    lines = (running or "").splitlines()
+    pppoe_idx = next(
+        (i for i, line in enumerate(lines) if _PPPOE_LINE_RE.match(line)), None)
+    if pppoe_idx is None:
+        return False
+    for line in lines[pppoe_idx + 1:]:
+        if re.match(r"\s*(user|password)\b", line, re.I):
+            return True
+    for line in lines[pppoe_idx + 1:]:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        first = stripped.split(None, 1)[0].lower()
+        if stripped.startswith("!") or first in _STANZA_END_STARTERS:
+            return False
+        return first not in MNG_STANZA_STARTERS
+    return False
+
+
 def parse_pppoe(running: str) -> tuple[str, str | None] | None:
     """(username, password) dari baris `pppoe N ... user U password P` di pon-onu-mng.
 
@@ -591,6 +833,8 @@ def parse_pppoe(running: str) -> tuple[str, str | None] | None:
     perangkat; mode lain (DHCP/static/bridging) sengaja tidak ditebak
     dari teks ini.
     """
+    if _pppoe_wrap_suspect(running):
+        return PPPOE_UNREADABLE
     m = _PPPOE_RE.search(running or "")
     if m:
         if len(m.group(1)) > 100:

@@ -1924,7 +1924,7 @@ class ZteC320Driver(OltDriver):
             power_out, detail.rx_power_dbm, detail.tx_power_dbm, detail.olt_rx_power_dbm
         )
         detail.software_version, detail.software_version_standby, detail.hardware_version = (
-            _parse_equip(equip_out, detail.hardware_version)
+            _parse_equip(equip_out, detail.hardware_version, detail.software_version)
         )
         detail.running_config = config_out.strip()
         detail.raw_command = " ; ".join(commands)
@@ -2396,6 +2396,34 @@ def _stanza_complete(output: str, match_end: int) -> bool:
 _ONU_CFG_NAME_RE = re.compile(r"^[ \t]+name[ \t]+(\S.*)$", re.M)
 _ONU_CFG_DESCR_RE = re.compile(r"^[ \t]+description[ \t]+(\S.*)$", re.M)
 
+# Kata kunci awal baris stanza interface gpon-onu yang dikenal
+# (fixture transkrip + builder). Baris body yang token pertamanya
+# bukan kata kunci ini adalah lanjutan wrap baris sebelumnya (D14-7).
+_IFACE_STANZA_STARTERS = frozenset({
+    "name", "description", "tcont", "gemport", "service-port", "flow",
+    "switchport", "veip", "traffic", "qos", "igmp", "multicast", "no",
+    "shutdown",
+})
+
+
+def _stanza_body_wrap_suspect(body: str, starters: frozenset[str]) -> bool:
+    """Body stanza memuat lanjutan wrap (D14-7).
+
+    Terminal yang membungkus baris panjang menyisakan lanjutan
+    berindentasi yang token pertamanya bukan kata kunci konfigurasi:
+    nilai baris sebelumnya (nama/deskripsi/flow/pppoe) terpotong.
+    Stanza seperti itu tidak terbaca (gagal-aman basi, pola yang sama
+    dengan _stanza_complete) daripada mengadopsi nilai terpotong lalu
+    menghitung ulang turunan deskripsi dari teks rusak.
+    """
+    for line in body.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.split(None, 1)[0].lower() not in starters:
+            return True
+    return False
+
 _STATE_POSITION_LINE_RE = re.compile(r"^\s*\d+/\d+/\d+:\d+\b", re.M)
 
 
@@ -2466,9 +2494,14 @@ def _parse_onu_state(output: str) -> list[OnuSnapshot]:
                      if (s.slot, s.port, s.onu_id) not in conflicted]
     return snapshots
 
-# Baris lanjutan kolom Type baseinfo yang terpotong lebar kolom perangkat:
-# hanya fragmen nama tipe, berindentasi sejajar kolom Type, tanpa isi lain.
-_BASEINFO_CONT_RE = re.compile(r"^\s{10,}(\S+)\s*$")
+# Fragmen nama tipe baseinfo: charset nama tipe nyata (ALL-ONT,
+# HG8145V5, ONU-type-eth-4-pots-2-catv-0, ZTE-F660V5.0). Fragmen di
+# luar charset itu bukan lanjutan tipe (D14-13).
+_BASEINFO_TYPE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+# Batas panjang tipe hasil gabungan: lebar kolom onus.onu_type dan
+# batas skema katalog. Melebihi itu tipe tidak terbaca (None), serial
+# tetap ter-resolve; katalog tidak dibuat dari potongan sampah.
+MAX_ONU_TYPE_LEN = 50
 
 
 def _parse_onu_baseinfo(output: str) -> dict[tuple[int, int, int], tuple[str, str | None]]:
@@ -2478,8 +2511,11 @@ def _parse_onu_baseinfo(output: str) -> dict[tuple[int, int, int], tuple[str, st
     baris lanjutan berindentasi di bawah baris ONU-nya (transkrip nyata OLT
     WNG 2026-12-02: `ONU-type-et` + `h-4-pots-2-` + `catv-0`). Fragmen itu
     digabung kembali supaya nama tipe tersimpan utuh, bukan terpotong.
+    Lanjutan yang sah sejajar persis kolom Type baris induknya dan
+    bercharset nama tipe (D14-13): baris satu token berindentasi lain
+    bukan fragmen tipe dan memutus penggabungan.
     """
-    rows: dict[tuple[int, int, int], tuple[str, str | None]] = {}
+    rows: dict[tuple[int, int, int], tuple[str | None, str | None]] = {}
     lines = output.splitlines()
     for i, line in enumerate(lines):
         m = _ONU_BASEINFO_ROW_RE.match(line)
@@ -2489,11 +2525,15 @@ def _parse_onu_baseinfo(output: str) -> dict[tuple[int, int, int], tuple[str, st
         key = _position_key(slot, port, onu_id)
         if key is None:
             continue
+        type_col = m.start(5)
+        cont_re = re.compile(rf"^ {{{type_col}}}([A-Za-z0-9._-]+)\s*$")
         for cont in lines[i + 1:]:
-            cm = _BASEINFO_CONT_RE.match(cont)
+            cm = cont_re.match(cont)
             if not cm:
                 break
             onu_type += cm.group(1)
+        if not _BASEINFO_TYPE_RE.match(onu_type) or len(onu_type) > MAX_ONU_TYPE_LEN:
+            onu_type = None
         # Serial perangkat bisa berhuruf campuran; bentuk kanonis
         # (huruf besar) adalah satu-satunya bentuk yang disimpan dan
         # dicari, jadi kanonikkan sejak parser.
@@ -2509,6 +2549,10 @@ def _parse_onu_baseinfo(output: str) -> dict[tuple[int, int, int], tuple[str, st
             # Posisi sama dua serial berbeda: tidak bisa diputuskan
             # mana yang benar, tandai tidak ter-resolve.
             rows[key] = (None, rows[key][1])
+        elif key in rows and rows[key][1] != onu_type:
+            # Serial sama, tipe berbeda: tipe konflik tidak ter-resolve
+            # (pola parser state), serial tetap sah.
+            rows[key] = (serial, None)
         elif key not in rows:
             rows[key] = (serial, onu_type)
     return rows
@@ -2540,6 +2584,8 @@ def _parse_onu_metadata(output: str) -> dict[tuple[int, int, int], tuple[str | N
         key = _position_key(slot, port, onu_id)
         if key is None:
             continue
+        if _stanza_body_wrap_suspect(body, _IFACE_STANZA_STARTERS):
+            continue  # lanjutan wrap: nama/deskripsi terpotong, tidak terbaca
         name = _ONU_CFG_NAME_RE.search(body)
         desc = _ONU_CFG_DESCR_RE.search(body)
         rows[key] = (
@@ -2579,13 +2625,20 @@ def _parse_onu_service_port_indices(output: str) -> dict[tuple[int, int, int], l
 
 
 def _mng_stanzas(output: str):
-    """(slot, port, onu_id, isi) tiap stanza `pon-onu-mng` di `show running-config`."""
+    """(slot, port, onu_id, isi) tiap stanza `pon-onu-mng` di `show running-config`.
+
+    Stanza berlalu wrap (lanjutan berindentasi bukan kata kunci mng)
+    dilewati sebagai tidak terbaca (D14-7): nilai flow/pppoe/ip-host
+    yang terpotong tidak boleh diadopsi atau dianggap dicabut.
+    """
     for m in _ONU_MNG_STANZA_RE.finditer(output):
         if not _stanza_complete(output, m.end()):
             continue
         _rack, slot, port, onu_id, body = m.groups()
         key = _position_key(slot, port, onu_id)
         if key is None:
+            continue
+        if _stanza_body_wrap_suspect(body, onu_report.MNG_STANZA_STARTERS):
             continue
         yield key[0], key[1], key[2], body
 
@@ -2771,12 +2824,27 @@ def _parse_cards(output: str) -> list[OltCard]:
         tokens = rest.split()
         if len(tokens) < 2:
             continue
-        status = tokens[-1]
-        mid = tokens[:-1]
+        # Status kartu berbentuk kata (INSERVICE/OFFLINE/online):
+        # token terakhir berdigit adalah versi, bukan status (D14-6).
+        # Baris terpotong tanpa kolom Status tidak boleh memfabrikasi
+        # SoftVer menjadi status; token itu kembali ke ekor versi dan
+        # status kosong jujur. Status alfabet tak dikenal tetap
+        # diteruskan apa adanya demi format perangkat baru.
+        if re.fullmatch(r"[A-Za-z][A-Za-z_-]*", tokens[-1]):
+            status = tokens[-1]
+            mid = tokens[:-1]
+        else:
+            status = None
+            mid = tokens
+        if not mid:
+            continue
         cfg_type = mid[0]
         # Token teks dibatasi panjangnya sebelum masuk JSONB: token
         # raksasa dari keluaran rusak bukan tipe/status kartu sah.
-        if len(cfg_type) > 32 or len(status) > 32:
+        # CfgType numerik = kolom bergeser, bukan nama tipe.
+        if len(cfg_type) > 32 or _safe_int(cfg_type) is not None:
+            continue
+        if status is not None and len(status) > 32:
             continue
         port_idx = next(
             (i for i, t in enumerate(mid[1:], start=1) if _safe_int(t) is not None),
@@ -2792,16 +2860,18 @@ def _parse_cards(output: str) -> list[OltCard]:
             # port karangan dan menggantung tab Uplink berjam-jam.
             continue
         versions = mid[port_idx + 1:]
-        # Satu token versi tidak bisa dibedakan hardware atau software
-        # secara posisional (HardVer dan SoftVer bisa kosong sendiri):
-        # hanya tetapkan bila dua token hadir, selain itu kosong jujur.
-        hardware_version = versions[0][:50] if len(versions) >= 2 else None
-        software_version = versions[1][:50] if len(versions) >= 2 else None
+        # HardVer/SoftVer hanya bisa ditetapkan posisional bila tepat
+        # dua token hadir: satu token tidak bisa dibedakan hardware
+        # atau software, tiga token atau lebih bentuknya tidak dikenal.
+        # Selain tepat dua, keduanya kosong jujur.
+        hardware_version = versions[0][:50] if len(versions) == 2 else None
+        software_version = versions[1][:50] if len(versions) == 2 else None
         seen_slots.add(slot_i)
         cards.append(OltCard(
             slot=slot_i, cfg_type=cfg_type, real_type=real_type,
             port_count=port_count, hardware_version=hardware_version,
-            software_version=software_version, status=status.lower(),
+            software_version=software_version,
+            status=status.lower() if status is not None else None,
         ))
     return cards
 
@@ -2903,13 +2973,14 @@ def _rx_dbm(value: str) -> float | None:
     "belum terukur" (sama seperti decoder SNMP), jadi None. Batas bawah
     -40 sama dengan decoder SNMP: di bawah itu sentinel, dan nilai
     seperti -12345 meledakkan kolom Numeric(6,2) saat disimpan. Tx
-    tidak lewat sini karena daya kirim memang positif."""
-    return _bounded_float(_dbm(value), -40.0, -0.01)
+    tidak lewat sini karena daya kirim memang positif. Batas satu
+    sumber di onu_report.dbm_float (D14-8/9)."""
+    return onu_report.dbm_float(value, "rx")
 
 def _tx_dbm(value: str) -> float | None:
     """Tx dari teks CLI: daya kirim laser GPON berorde 0..+5 dBm.
     Batas longgar -10..+15 menolak sentinel tanpa menolak laser sah."""
-    return _bounded_float(_dbm(value), -10.0, 15.0)
+    return onu_report.dbm_float(value, "tx")
 
 def _meters(value: str) -> int | None:
     # "1832 m" / "1.83(km)"
@@ -2965,8 +3036,33 @@ def _duration_seconds(value: str) -> int | None:
     return total if total <= 100 * 365 * 86400 else None
 
 def _parse_onu_detail_info(output: str) -> OnuLiveDetail:
-    """`show gpon onu detail-info gpon-onu_<pon>:<id>`."""
+    """`show gpon onu detail-info gpon-onu_<pon>:<id>`.
+
+    Label duplikat (D14-12): nilai sah pertama per field menang, tetapi
+    nilai sah kedua yang BERBEDA membuat field tidak ter-resolve (None),
+    pola yang sama dengan duplikat state inventaris (D14-4) — konflik
+    tidak diselesaikan diam-diam first/last-wins, dan duplikat rusak
+    tidak pernah menimpa nilai sah dengan None atau sampah.
+    """
     detail = OnuLiveDetail()
+    seen: dict[str, object] = {}
+    conflicted: set[str] = set()
+
+    def offer(field: str, value: object) -> None:
+        if value is None or field in conflicted:
+            return
+        if field in seen and seen[field] != value:
+            conflicted.add(field)
+            seen.pop(field, None)
+            return
+        seen[field] = value
+
+    # phase_state: label "phase state" adalah sumber utama; "onu state"
+    # dan "run state" hanya cadangan bila label utama absen (kosakata
+    # ketiganya bisa berbeda, jadi konflik dinilai per label, bukan
+    # lintas label).
+    phase_by_label: dict[str, str] = {}
+    phase_conflicted: set[str] = set()
     for line in output.splitlines():
         pair = _kv(line)
         if pair is None:
@@ -2975,114 +3071,105 @@ def _parse_onu_detail_info(output: str) -> OnuLiveDetail:
         if any(word in label for word in ("threshold", "alarm", "limit")):
             continue  # baris ambang bukan nilai ukur
         if label in ("phase state", "onu state", "run state"):
-            # phase_state = apa adanya dari OLT; status dipetakan terpisah oleh service.
-            detail.phase_state = detail.phase_state or value
+            if label in phase_by_label and phase_by_label[label] != value:
+                phase_conflicted.add(label)
+                phase_by_label.pop(label, None)
+            elif label not in phase_conflicted:
+                phase_by_label[label] = value
         elif "online duration" in label or label == "uptime":
-            detail.online_duration_s = _duration_seconds(value)
+            offer("online_duration_s", _duration_seconds(value))
         elif "olt rx" in label:
             # Dicek sebelum pola Rx umum: label "OLT Rx optical power"
             # memuat "rx optical power" tetapi nilainya daya terima OLT,
-            # bukan Rx ONU. Nilai ukur pertama yang sah menang; baris
-            # berikutnya tidak menimpanya.
-            if detail.olt_rx_power_dbm is None:
-                detail.olt_rx_power_dbm = _rx_dbm(value)
+            # bukan Rx ONU.
+            offer("olt_rx_power_dbm", _rx_dbm(value))
         elif "rx optical power" in label or label == "onu rx power":
-            if detail.rx_power_dbm is None:
-                detail.rx_power_dbm = _rx_dbm(value)
+            offer("rx_power_dbm", _rx_dbm(value))
         elif "tx optical power" in label or label == "onu tx power":
-            if detail.tx_power_dbm is None:
-                detail.tx_power_dbm = _tx_dbm(value)
+            offer("tx_power_dbm", _tx_dbm(value))
         elif "temperature" in label:
-            if detail.temperature_c is None:
-                detail.temperature_c = _bounded_float(
-                    _dbm(value), MIN_TEMPERATURE_C, MAX_TEMPERATURE_C)
-        elif "voltage" in label or "supply voltage" in label:
-            if detail.voltage_v is None:
-                detail.voltage_v = _bounded_float(_dbm(value), 0.0, MAX_VOLTAGE_V)
+            offer("temperature_c", _bounded_float(
+                _dbm(value), MIN_TEMPERATURE_C, MAX_TEMPERATURE_C))
+        elif "voltage" in label:
+            offer("voltage_v", _bounded_float(_dbm(value), 0.0, MAX_VOLTAGE_V))
         elif label in ("onu distance", "distance", "fiber length"):
-            if detail.distance_m is None:
-                detail.distance_m = _meters(value)
+            offer("distance_m", _meters(value))
         elif "hardware version" in label:
-            detail.hardware_version = value[:50]
-        elif "software version" in label and detail.software_version is None:
-            detail.software_version = value[:50]
+            offer("hardware_version", value[:50])
+        elif "software version" in label:
+            offer("software_version", value[:50])
+    for label in ("phase state", "onu state", "run state"):
+        if label in phase_by_label:
+            detail.phase_state = phase_by_label[label]
+            break
+    for field, value in seen.items():
+        setattr(detail, field, value)
     return detail
 
 def _parse_attenuation(output: str, rx: float | None, tx: float | None,
                        olt_rx: float | None) -> tuple[float | None, float | None, float | None]:
     """`show pon power attenuation`: isi hanya yang masih kosong dari detail-info.
 
-    Label ZTE: `OltRxOnuTx` = daya yang diterima OLT (olt_rx), `OnuRxOltTx` = daya yang
-    diterima ONU (rx). Nilai dari detail-info selalu menang. Format baris alternatif
-    (verifikasi live, driver SmartOLT): "1490nm Tx: <tx> Rx: <rx>" (arah ONU) dan
-    "1310nm Rx: <olt_rx>" (arah OLT) — dicoba sebagai fallback kedua.
+    Parsing satu sumber di onu_report.parse_attenuation (D14-8/9), sama
+    dengan tabel laporan Status: baris up/down dan 1310nm/1490nm urutan
+    Rx/Tx bebas, label `OltRxOnuTx`/`OnuRxOltTx` pengisi cadangan, Tx
+    OLT tidak pernah menjadi Tx ONU. Nilai dari detail-info selalu
+    menang atas atenuasi.
     """
-    # Bentuk up/down eksplisit lebih dulu (D14): up Rx = Rx OLT,
-    # up Tx = Tx ONU, down Rx = Rx ONU; down Tx adalah Tx OLT dan
-    # tidak pernah menjadi Tx ONU.
-    # Pasangan label dan nilai diparse independen per baris arah, jadi
-    # urutan Tx/Rx terbalik tetap terbaca.
-    for line in output.splitlines():
-        stripped = line.strip().lower()
-        rx_m = re.search(r"rx\s*:\s*(\S+)", line, re.I)
-        tx_m = re.search(r"tx\s*:\s*(\S+)", line, re.I)
-        if stripped.startswith("up"):
-            if rx_m:
-                olt_rx = olt_rx if olt_rx is not None else _rx_dbm(rx_m.group(1))
-            if tx_m:
-                tx = tx if tx is not None else _tx_dbm(tx_m.group(1))
-        elif stripped.startswith("down"):
-            if rx_m:
-                rx = rx if rx is not None else _rx_dbm(rx_m.group(1))
-    for line in output.splitlines():
-        pair = _kv(line)
-        if pair is None:
-            continue
-        label, value = pair
-        label = label.replace(" ", "").replace("-", "").replace("_", "")
-        if "oltrx" in label:
-            olt_rx = olt_rx if olt_rx is not None else _rx_dbm(value)
-        elif "onurx" in label:
-            rx = rx if rx is not None else _rx_dbm(value)
-        elif "onutx" in label:
-            tx = tx if tx is not None else _tx_dbm(value)
-    if rx is None or tx is None:
-        m = re.search(r"1490nm\s+Tx\s*:\s*(\S+)\s+Rx\s*:\s*([-]?\d+\.?\d*)", output, re.I)
-        if m:
-            tx = tx if tx is not None else _tx_dbm(m.group(1))
-            rx = rx if rx is not None else _rx_dbm(m.group(2))
-    if olt_rx is None:
-        m = re.search(r"1310nm\s+Rx\s*:\s*([-]?\d+\.?\d*)", output, re.I)
-        if m:
-            olt_rx = _rx_dbm(m.group(1))
-    return rx, tx, olt_rx
+    reading = onu_report.parse_attenuation(output)
+    return (
+        rx if rx is not None else reading.rx,
+        tx if tx is not None else reading.tx,
+        olt_rx if olt_rx is not None else reading.olt_rx,
+    )
 
-def _parse_equip(output: str,
-                 hardware: str | None) -> tuple[str | None, str | None, str | None]:
+def _parse_equip(output: str, hardware: str | None,
+                 software: str | None = None) -> tuple[str | None, str | None, str | None]:
     """`show gpon remote-onu equip`: versi SW aktif + versi HW.
 
     Transkrip nyata OLT SBI (C300, 2026-10-24) tidak punya label "software version"/
     "standby version" sama sekali — field yang ada: "Version" (firmware aktif ONU) dan
     "Model"/"Equipment ID" (tipe hardware). OLT ini tidak melaporkan versi standby lewat
     command ini, jadi standby selalu None.
+
+    Label duplikat (D14-12): nilai pertama per kelompok menang, nilai
+    berbeda kedua membuat kelompok itu tidak ter-resolve (None). Label
+    aktif spesifik (active/running) mengalahkan label generik
+    (software version/version) tanpa peduli urutan. Equip tanpa label
+    versi tidak menghapus versi dari detail-info (parameter software),
+    sama seperti hardware yang sudah dilindungi.
     """
-    active = standby = None
+    buckets: dict[str, str] = {}
+    conflicted: set[str] = set()
+
+    def offer(bucket: str, value: str) -> None:
+        value = value[:50]
+        if bucket in conflicted:
+            return
+        if bucket in buckets and buckets[bucket] != value:
+            conflicted.add(bucket)
+            buckets.pop(bucket, None)
+            return
+        buckets[bucket] = value
+
     for line in output.splitlines():
         pair = _kv(line)
         if pair is None:
             continue
         label, value = pair
         if "standby" in label and "version" in label:
-            standby = value[:50]
+            offer("standby", value)
         elif ("active" in label or "running" in label) and "version" in label:
-            active = value[:50]
-        elif label in ("software version", "sw version", "version") and active is None:
-            active = value[:50]
+            offer("active_specific", value)
+        elif label in ("software version", "sw version", "version"):
+            offer("active_generic", value)
         elif "hardware version" in label or label == "hw version":
-            hardware = hardware or value[:50]
-        elif label == "model" and hardware is None:
-            hardware = value[:50]
-    return active, standby, hardware
+            offer("hardware_label", value)
+        elif label == "model":
+            offer("model", value)
+    active = buckets.get("active_specific") or buckets.get("active_generic") or software
+    resolved_hardware = hardware or buckets.get("hardware_label") or buckets.get("model")
+    return active, buckets.get("standby"), resolved_hardware
 
 
 _INTERFACE_STANZA_RE = re.compile(r"^interface\s+(x?gei[_-]\d+/\d+/\d+)\s*$", re.M | re.I)
@@ -3102,8 +3189,18 @@ def parse_uplink_config(config_text: str) -> dict[str, dict]:
                        "tagged_vlans": None, "untagged_vlans": None, "pvid": None}
         tagged: list[int] = []
         untagged: list[int] = []
+        vlan_unknown = False
+        prev_was_description = False
         for line in block.splitlines():
             stripped = line.strip()
+            if prev_was_description and stripped:
+                # Lanjutan wrap deskripsi (token pertama bukan kata
+                # kunci uplink): deskripsi terpotong, kosong jujur.
+                first = stripped.split(None, 1)[0].lower()
+                if first not in ("description", "mtu", "switchport", "speed",
+                                 "duplex", "shutdown", "no", "negotiation"):
+                    entry["description"] = None
+            prev_was_description = stripped.startswith("description ")
             if stripped.startswith("description "):
                 entry["description"] = stripped[len("description "):].strip() or None
             elif stripped.startswith("mtu "):
@@ -3120,6 +3217,12 @@ def parse_uplink_config(config_text: str) -> dict[str, dict]:
             elif stripped.startswith("switchport vlan "):
                 rest = stripped[len("switchport vlan "):].strip()
                 parts = rest.split()
+                if not (len(parts) >= 2 and parts[-1] in ("tag", "untag")):
+                    # Baris switchport vlan tanpa tag/untag penutup
+                    # (terbungkus terminal): arah daftar ini tidak
+                    # diketahui, jadi kedua daftar tidak terbaca
+                    # (None), bukan daftar sebagian yang diklaim utuh.
+                    vlan_unknown = True
                 if len(parts) >= 2 and parts[-1] in ("tag", "untag"):
                     target = tagged if parts[-1] == "tag" else untagged
                     for token in " ".join(parts[:-1]).split(","):
@@ -3137,9 +3240,9 @@ def parse_uplink_config(config_text: str) -> dict[str, dict]:
                                 target.append(value)
             elif stripped == "exit" or stripped == "!":
                 break
-        if tagged:
+        if tagged and not vlan_unknown:
             entry["tagged_vlans"] = ",".join(str(v) for v in sorted(set(tagged)))
-        if untagged:
+        if untagged and not vlan_unknown:
             entry["untagged_vlans"] = ",".join(str(v) for v in sorted(set(untagged)))
         out[name] = entry
     return out

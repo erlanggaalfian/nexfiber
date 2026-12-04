@@ -1,0 +1,6 @@
+show gpon onu uncfg
+gpon-onu_1/2/1:1      ZTEGCC929729      unknown
+gpon-onu_1/2/3:5      ZTEGAABBCCDD
+gpon-onu_1/99/1:1     ZTEG11112222      unknown
+gpon-onu_1/2/1:2      ZTEG12            unknown
+OLT#

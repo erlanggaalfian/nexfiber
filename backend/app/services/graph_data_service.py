@@ -15,7 +15,7 @@ import time
 import uuid
 from datetime import UTC, date, datetime, timedelta, timezone
 
-from sqlalchemy import Float, case, cast, delete, func, literal, or_, select, text
+from sqlalchemy import Float, and_, case, cast, delete, func, literal, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -872,28 +872,38 @@ def _covered_buckets(rows: list, fleet_total: int | None = None,
 async def _fleet_by_bucket(db: AsyncSession, onu_ids, rows: list) -> dict:
     """Armada aktif pada awal tiap bucket baris, dari created_at dan
     deleted_at ONU dalam cakupan seri. Bucket historis dinilai
-    terhadap armada masanya, bukan armada hari ini."""
+    terhadap armada masanya, bukan armada hari ini.
+
+    Satu query SQL (count FILTER per bucket dalam satu pindaian onus)
+    menggantikan agregasi Python O(bucket x armada) per panggilan seri
+    (E putaran 15): halaman Graph Data menembak banyak seri sekaligus,
+    jadi kerja per panggilan tidak boleh tumbuh kuadratik terhadap
+    armada. Semantik sama persis: ONU ikut armada bucket bila dibuat
+    sebelum akhir bucket (dibuat di tengah bucket ikut) dan belum
+    terhapus pada awal bucket.
+    """
     if not rows:
         return {}
-    stmt = select(Onu.created_at, Onu.deleted_at)
-    if onu_ids is not None:
-        stmt = stmt.where(Onu.id.in_(onu_ids))
-    spans = (await db.execute(stmt)).all()
-    # Lebar bucket dari jarak antar awal bucket (baris terurut waktu);
-    # ONU yang dibuat di tengah bucket ikut armada bucket itu.
-    starts = [r[0] for r in rows if r[0] is not None]
+    starts = sorted({r[0] for r in rows if r[0] is not None})
+    if not starts:
+        return {}
+    # Lebar bucket dari jarak antar awal bucket (baris terurut waktu).
     width = timedelta(hours=1)
     diffs = [b - a for a, b in zip(starts, starts[1:]) if b > a]
     if diffs:
         width = min(diffs)
-    out = {}
-    for row in rows:
-        ts = row[0]
-        out[ts] = sum(
-            1 for created, deleted in spans
-            if (created is None or created < ts + width)
-            and (deleted is None or deleted > ts))
-    return out
+    exprs = [
+        func.count().filter(and_(
+            or_(Onu.created_at.is_(None), Onu.created_at < ts + width),
+            or_(Onu.deleted_at.is_(None), Onu.deleted_at > ts),
+        ))
+        for ts in starts
+    ]
+    stmt = select(*exprs).select_from(Onu)
+    if onu_ids is not None:
+        stmt = stmt.where(Onu.id.in_(onu_ids))
+    counts = (await db.execute(stmt)).one()
+    return {ts: int(n) for ts, n in zip(starts, counts, strict=True)}
 
 
 async def _fleet_total(db: AsyncSession, onu_ids) -> int:

@@ -65,14 +65,17 @@ async def list_rows(db: AsyncSession, scope: Scope, search: str | None = None):
     sama dengan seluruh query ONU lain), bukan join PonPort: satu
     definisi kepemilikan OLT di semua hitungan. Predikat deleted_at di
     klausa ON join supaya OLT tanpa ONU aktif tetap muncul dengan
-    hitungan 0 (count(Onu.id) atas baris NULL hasil outer join).
+    hitungan 0. count() dengan filter id IS NOT NULL, bukan
+    count(Onu.id): indeks parsial (olt_id, status, rx) tidak memuat id
+    sehingga count(id) tidak bisa dijawab index-only (konvensi sama
+    dengan count_onus di bawah, E putaran 15).
     """
     owner = aliased(User)
     stmt = (
         select(Olt, owner.full_name,
-               func.count(Onu.id),
-               func.count(Onu.id).filter(Onu.status == "online"),
-               func.count(Onu.id).filter(Onu.status == "los"))
+               func.count().filter(Onu.id.isnot(None)),
+               func.count().filter(Onu.status == "online"),
+               func.count().filter(Onu.status == "los"))
         # Hanya kolom yang dibaca OltRow (OltOut + cpu/ram/suhu):
         # entitas penuh ikut menarik bytes kredensial terenkripsi dan
         # JSONB cards/uplink/settings per OLT pada tiap muat Dashboard
@@ -137,8 +140,8 @@ async def list_pon_ports(db: AsyncSession, olt_id: int) -> list[tuple[PonPort, i
     """
     stmt = (
         select(PonPort,
-               func.count(Onu.id),
-               func.count(Onu.id).filter(Onu.status == "online"),
+               func.count().filter(Onu.id.isnot(None)),
+               func.count().filter(Onu.status == "online"),
                # Rata-rata hanya dari bacaan sah (-40..0): artefak lama
                # >= 0 atau di bawah lantai sentinel tidak boleh menarik
                # rata-rata PON (satu definisi core.signal.valid_rx_dbm).

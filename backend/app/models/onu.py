@@ -108,6 +108,14 @@ class Onu(TimestampMixin, Base):
         Index("ix_onus_pon_status_rx_active", "pon_port_id", "status",
               postgresql_where=text("deleted_at IS NULL"),
               postgresql_include=["rx_power_dbm"]),
+        # Filter Configured state=not_configured (config_state <>
+        # 'success' dalam cakupan OLT) adalah satu-satunya kolom
+        # filter daftar tanpa indeks (E putaran 15, migrasi
+        # e2130a000006). Parsial pada baris belum-success saja:
+        # himpunan itu kecil dan indeksnya tetap mungil.
+        Index("ix_onus_olt_config_state_active", "olt_id", "config_state",
+              postgresql_where=text(
+                  "deleted_at IS NULL AND config_state <> 'success'")),
         # Pencarian q daftar ONU adalah ILIKE '%...%' di delapan kolom
         # teks (onu_repo.search): indeks trigram GIN supaya pola
         # berawalan wildcard tidak memindai tabel penuh (migrasi

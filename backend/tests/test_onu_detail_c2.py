@@ -212,11 +212,12 @@ def test_parse_attenuation_only_fills_missing():
 
 
 def test_parse_attenuation_zero_rx_is_no_reading():
-    # CLI mencetak 0.00 saat tidak ada bacaan: Rx >= 0 bukan pengukuran,
-    # Tx positif tetap sah.
+    # CLI mencetak 0.00 saat tidak ada bacaan: Rx >= 0 bukan pengukuran.
+    # Tx pada baris 1490nm adalah Tx OLT (downstream), bukan Tx ONU,
+    # jadi tx ONU tetap None (D14-8/9: Tx OLT tidak pernah menjadi Tx ONU).
     output = "1490nm Tx: 2.50 Rx: 0.00\n1310nm Rx: 0.00\n"
     rx, tx, olt_rx = _parse_attenuation(output, None, None, None)
-    assert (rx, tx, olt_rx) == (None, 2.50, None)
+    assert (rx, tx, olt_rx) == (None, None, None)
     d = _parse_onu_detail_info("Rx Optical Power: 0.00(dbm)\nTx Optical Power: 2.10(dbm)\n")
     assert d.rx_power_dbm is None
     assert d.tx_power_dbm == 2.10
@@ -224,9 +225,11 @@ def test_parse_attenuation_zero_rx_is_no_reading():
 
 def test_parse_attenuation_falls_back_to_nm_format():
     # Format alternatif (verifikasi live di OLT nyata) saat label key:value absen.
-    output = "1490nm Tx: 2.50 Rx: -21.30\n1310nm Rx: -16.80\n"
+    # 1490nm = downstream: Tx-nya Tx OLT, Rx-nya Rx ONU. 1310nm = upstream:
+    # Rx-nya Rx OLT, Tx-nya Tx ONU (D14-8/9, satu parser bersama laporan).
+    output = "1490nm Tx: 2.50 Rx: -21.30\n1310nm Rx: -16.80 Tx: 1.90\n"
     rx, tx, olt_rx = _parse_attenuation(output, None, None, None)
-    assert (rx, tx, olt_rx) == (-21.30, 2.50, -16.80)
+    assert (rx, tx, olt_rx) == (-21.30, 1.90, -16.80)
 
 
 def test_parse_equip_versions():

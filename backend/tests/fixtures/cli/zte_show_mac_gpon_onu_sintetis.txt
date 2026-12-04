@@ -1,0 +1,8 @@
+show mac gpon onu gpon-onu_1/4/1:11
+Total mac address : 2
+
+Mac address      Vlan  Type      Port	                  Vc
+-------------------------------------------------------------------------------
+0011.2233.4455   100   Dynamic   gpon-onu_1/4/1:11        vport 1
+0011.2233.4466   200   Dynamic   gpon-onu_1/4/1:11        vport 2
+OLT#
