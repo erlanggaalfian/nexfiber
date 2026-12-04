@@ -28,6 +28,7 @@ import {
 } from "../lib/api";
 import { DONE, useJob } from "../lib/jobs";
 import { onuLabel, wanLabel } from "../components/onu/detail/shared";
+import { PasswordInput } from "../components/onu/modals/ModalShell";
 
 const ALL = "";
 const nullable = (v: string) => (v === "" ? null : v);
@@ -504,8 +505,8 @@ export function AuthorizeOnu() {
                       <input className={input} autoComplete="off" {...register("pppoe_username")} />
                     </Field>
                     <Field label="Kata sandi PPPoE" error={formState.errors.pppoe_password?.message}>
-                      <input className={input} type="password" autoComplete="new-password"
-                             {...register("pppoe_password")} />
+                      <PasswordInput label="Kata sandi PPPoE" value={watch("pppoe_password") ?? ""}
+                                     onChange={(v) => setValue("pppoe_password", v, { shouldValidate: true, shouldDirty: true })} />
                     </Field>
                   </>
                 )}

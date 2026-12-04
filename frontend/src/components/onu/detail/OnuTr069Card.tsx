@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Broadcast } from "@phosphor-icons/react";
 import { Confirm, Drawer, Field, JobTrace, input } from "../../crud";
-import { Help, ModalShell, Radios, Row as ModalRow, Select } from "../modals/ModalShell";
+import { Help, ModalShell, PasswordInput, Radios, Row as ModalRow, Select } from "../modals/ModalShell";
 import { fmtAgo } from "../../data";
 import { Button } from "../../ui/button";
 import { TonePill } from "../../ui/StatusBadge";
@@ -323,7 +323,7 @@ function PppDrawer({ edit, onClose, onSubmit }: {
         <input className={input} autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} />
       </Field>
       <Field label="Kata sandi PPPoE (kosongkan bila tetap)">
-        <input className={input} type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <PasswordInput label="Kata sandi PPPoE" value={password} onChange={setPassword} />
       </Field>
       <Field label="VLAN">
         <input className={input} inputMode="numeric" value={vlan} onChange={(e) => setVlan(e.target.value)} />
@@ -366,7 +366,7 @@ function WlanDrawer({ edit, onClose, onSubmit }: {
         <input className={input} autoComplete="off" value={ssid} onChange={(e) => setSsid(e.target.value)} />
       </Field>
       <Field label="Kata sandi WiFi (kosongkan bila tetap)">
-        <input className={input} type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <PasswordInput label="Kata sandi WiFi" value={password} onChange={setPassword} />
       </Field>
       <Field label="Kanal otomatis">
         <select className={input} value={autoChannel} onChange={(e) => setAutoChannel(e.target.value)}>

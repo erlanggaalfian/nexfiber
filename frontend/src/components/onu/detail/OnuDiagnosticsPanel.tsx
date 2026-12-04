@@ -574,12 +574,12 @@ export function OnuActionsCard(
           </span>
         </div>
         <p className="mt-3 text-xs text-faint">
-          Semua aksi membuat job ke OLT dan menunggu hasilnya. Setelan pabrik dan Hapus meminta ketik nomor seri sebagai konfirmasi.
+          Semua aksi membuat job ke OLT dan menunggu hasilnya. Hapus meminta ketik nomor seri sebagai konfirmasi. Setelan pabrik belum dibuka karena sintaks restore belum terbukti di perangkat uji.
         </p>
         {deviceBlocked && (
           <p className="mt-2 text-sm text-muted">
             {oltUnreachable(d)
-              ? `OLT ${d.olt_name} tidak terjangkau: Reboot, Sinkron ulang, Setelan pabrik, dan ${d.admin_state === "disabled" ? "Aktifkan" : "Nonaktifkan"} belum dapat dijalankan. Pindah PON, Ganti ONU, dan Hapus tetap tersedia.`
+              ? `OLT ${d.olt_name} tidak terjangkau: Reboot, Sinkron ulang, dan ${d.admin_state === "disabled" ? "Aktifkan" : "Nonaktifkan"} belum dapat dijalankan. Pindah PON, Ganti ONU, dan Hapus tetap tersedia.`
               : "Status ONU belum diketahui: aksi perangkat belum dapat dijalankan sampai status terbaca. Pindah PON, Ganti ONU, dan Hapus tetap tersedia."}
           </p>
         )}

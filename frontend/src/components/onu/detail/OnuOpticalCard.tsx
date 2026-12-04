@@ -111,7 +111,7 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
     const lastStatus = points[points.length - 1]?.status;
     return (
       <>
-        <p className="py-6 text-center text-muted">
+        <p className="flex h-44 items-center justify-center px-2 text-center text-muted">
           {lastStatus && lastStatus !== "online"
             ? "ONU tidak online, belum ada sampel Rx pada rentang ini."
             : "Belum ada sampel Rx. Tunggu sinkron berikutnya."}
@@ -518,7 +518,7 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
   const rated = points.filter((p) => p.in_bps !== null || p.out_bps !== null);
   if (rated.length < 2) {
     return (
-      <p className="py-10 text-center text-muted">
+      <p className="flex h-44 items-center justify-center px-2 text-center text-muted">
         {points.length === 0
           ? "Belum ada sampel trafik. Tunggu sinkron berikutnya."
           : "Sampel trafik belum cukup. Tunggu sinkron berikutnya."}

@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { TonePill } from "../ui/StatusBadge";
 import { Card } from "../ui/Card";
 import { TabHead } from "./TabHead";
+import { PasswordInput } from "../onu/modals/ModalShell";
 import { useToast } from "../ui/Toast";
 import { useAuth } from "../../lib/auth";
 
@@ -551,6 +552,7 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
   const d = q.data;
   const val = (key: string, fallback: string) => form[key] ?? fallback;
   const set = (key: string) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: e.target.value });
+  const setVal = (key: string) => (v: string) => setForm({ ...form, [key]: v });
   // Kotor bila ada isian yang benar-benar beda dari nilai tersimpan: angka
   // dibandingkan sebagai angka ("-30.0" sama dengan -30), NTP sebagai daftar,
   // kredensial kosong berarti tidak berubah.
@@ -661,16 +663,16 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
         <Field label="Port SNMP" required error={tried ? errors.snmp_port || undefined : undefined}><input className={`${input} font-mono-num`} type="number" value={val("snmp_port", String(d.snmp_port))} onChange={set("snmp_port")} /></Field>
       </div>
       <Field label="Nama pengguna CLI baru (kosongkan bila tidak berubah)"><input className={input} autoComplete="off" value={val("cli_username", "")} onChange={set("cli_username")} placeholder="Tersimpan, tidak ditampilkan" /></Field>
-      <Field label="Kata sandi CLI baru (kosongkan bila tidak berubah)"><input className={input} type="password" autoComplete="new-password" value={val("cli_password", "")} onChange={set("cli_password")} placeholder="Tersimpan terenkripsi" /></Field>
-      <Field label="Community SNMP baru (kosongkan bila tidak berubah)"><input className={input} type="password" autoComplete="new-password" value={val("snmp_community", "")} onChange={set("snmp_community")} placeholder="Tersimpan terenkripsi" /></Field>
-      <Field label="Kata sandi enable CLI baru (kosongkan bila tidak berubah)"><input className={input} type="password" autoComplete="new-password" value={val("cli_enable_password", "")} onChange={set("cli_enable_password")} placeholder={d.has_cli_enable_password ? "Tersimpan terenkripsi" : "Belum tersimpan"} /></Field>
+      <Field label="Kata sandi CLI baru (kosongkan bila tidak berubah)"><PasswordInput label="Kata sandi CLI baru" value={val("cli_password", "")} onChange={setVal("cli_password")} placeholder="Tersimpan terenkripsi" /></Field>
+      <Field label="Community SNMP baru (kosongkan bila tidak berubah)"><PasswordInput label="Community SNMP baru" value={val("snmp_community", "")} onChange={setVal("snmp_community")} placeholder="Tersimpan terenkripsi" /></Field>
+      <Field label="Kata sandi enable CLI baru (kosongkan bila tidak berubah)"><PasswordInput label="Kata sandi enable CLI baru" value={val("cli_enable_password", "")} onChange={setVal("cli_enable_password")} placeholder={d.has_cli_enable_password ? "Tersimpan terenkripsi" : "Belum tersimpan"} /></Field>
       {d.has_cli_enable_password && (
         <CheckField label="Hapus kata sandi enable CLI tersimpan">
           <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={val("clear_cli_enable_password", "0") === "1"}
                  onChange={(e) => setForm({ ...form, clear_cli_enable_password: e.target.checked ? "1" : "0" })} />
         </CheckField>
       )}
-      <Field label="Community SNMP tulis baru (kosongkan bila tidak berubah)"><input className={input} type="password" autoComplete="new-password" value={val("snmp_community_rw", "")} onChange={set("snmp_community_rw")} placeholder={d.has_snmp_community_rw ? "Tersimpan terenkripsi" : "Belum tersimpan"} /></Field>
+      <Field label="Community SNMP tulis baru (kosongkan bila tidak berubah)"><PasswordInput label="Community SNMP tulis baru" value={val("snmp_community_rw", "")} onChange={setVal("snmp_community_rw")} placeholder={d.has_snmp_community_rw ? "Tersimpan terenkripsi" : "Belum tersimpan"} /></Field>
       {d.has_snmp_community_rw && (
         <CheckField label="Hapus community SNMP tulis tersimpan">
           <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={val("clear_snmp_community_rw", "0") === "1"}
