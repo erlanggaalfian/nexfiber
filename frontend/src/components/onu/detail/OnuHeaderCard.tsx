@@ -112,9 +112,12 @@ export function OnuHeaderCard(
   // di kepala: admin_state disabled menang atas status perangkat.
   const [open, setOpen] = useState(false);
   const statusKey = onuStatusKey(d);
+  // Tanpa bacaan Rx tampil sama untuk semua status termasuk LOS
+  // (keputusan pemilik 2026-12-04): status LOS terbaca dari pill
+  // status di sebelahnya, bukan dari teks Rx.
   const rxText = validRxDbm(d.rx_power_dbm)
     ? `Rx ${fmt1(d.rx_power_dbm)} dBm`
-    : (statusKey === "los" ? "Rx LOS" : "Rx tanpa bacaan");
+    : "Rx tanpa bacaan";
   // Segmen angka+satuan (Rx, jarak) tidak boleh patah di tengah saat
   // ringkasan membungkus di mobile: "603 m" pernah menyisakan "m"
   // sendirian di baris kedua.

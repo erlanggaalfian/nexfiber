@@ -618,12 +618,16 @@ export function Configured() {
         columns={[
           { label: "", header: (
             /* Label memenuhi bantalan sel (margin negatif sebesar
-               padding .tbl): seluruh sel header bisa diklik tanpa
-               meninggikan header di atas tabel lain. */
+               padding .tbl): seluruh sel header bisa diklik. Kotak
+               16px menyamai tinggi baris teks kepala (text-xxs) supaya
+               checkbox 20px tidak meninggikan header menjadi 47px di
+               atas 43px tabel lain; checkbox tetap 20px dan terpusat. */
             <label className="flex cursor-pointer items-center justify-center -my-[0.8125rem] -mx-[0.875rem] px-[0.875rem] py-[0.8125rem]">
-              <input type="checkbox" className="size-5 accent-brand" aria-label="Pilih semua di halaman ini" checked={allPicked}
+              <span className="flex h-4 items-center justify-center">
+              <input type="checkbox" className="size-5 shrink-0 accent-brand" aria-label="Pilih semua di halaman ini" checked={allPicked}
                      ref={(el) => { if (el) el.indeterminate = picked.length > 0 && !allPicked; }}
                      onChange={(e) => setPicked(e.target.checked ? rows.map((r) => r.serial_number) : [])} />
+              </span>
             </label>
           ), className: "w-[4%] text-center" },
           { label: "Status", className: "w-[7%] text-center" },
