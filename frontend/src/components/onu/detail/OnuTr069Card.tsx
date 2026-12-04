@@ -4,7 +4,7 @@
  *  JobTrace dan data dimuat ulang sesudah job selesai.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { Children, cloneElement, isValidElement, useEffect, useId, useRef, useState } from "react";
 import {
   ArrowClockwise, Broadcast, CaretDown, ChartLine, Globe, Info,
   MagnifyingGlass, PhoneCall, PlugsConnected, ShareNetwork,
@@ -12,7 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import { Confirm, JobTrace, input } from "../../crud";
 import { Help, ModalShell, PasswordInput, Radios, Row as ModalRow, Select } from "../modals/ModalShell";
-import { fmtAgo } from "../../data";
+import { fmtAgo, formatBytes } from "../../data";
 import { Button } from "../../ui/button";
 import { TonePill } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
@@ -313,14 +313,6 @@ const PATHS = {
   log: `${IGD}.DeviceInfo.DeviceLog`,
 };
 
-const fmtBytes = (v: unknown) => {
-  const n = typeof v === "number" ? v : Number(v);
-  if (!Number.isFinite(n)) return "—";
-  if (n >= 1e9) return `${(n / 1e9).toFixed(2).replace(".", ",")} GB`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(2).replace(".", ",")} MB`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(1).replace(".", ",")} KB`;
-  return `${n} B`;
-};
 const boolStr = (v: boolean | null | undefined) => (v ? "true" : "false");
 const str = (v: unknown) => (v == null ? "" : String(v));
 
@@ -364,51 +356,61 @@ function ApplyBar({ dirty, busy, disabled, onApply, onCancel }: {
 
 function ERow({ label, children }: { label: string; children: React.ReactNode }) {
   /* Mobile: label di atas isian supaya isian selebar kartu dan tidak
-     terpotong; desktop label dan isian sebaris seperti baris baca. */
+     terpotong; desktop label dan isian sebaris seperti baris baca.
+     Label terikat ke kontrol lewat htmlFor/id (pola Field/Row):
+     klik label memfokuskan isian dan pembaca layar menyebut nama
+     isian dari label yang terlihat. Grup radio memakai labelId
+     sebagai aria-labelledby. */
+  const id = useId();
+  const labelId = `${id}-label`;
+  const kids = Children.map(children, (c) =>
+    isValidElement(c)
+      ? cloneElement(c as React.ReactElement<{ id?: string; labelId?: string }>, { id, labelId })
+      : c);
   return (
     <div className="flex flex-col gap-1 py-1 sm:flex-row sm:items-center sm:gap-3">
-      <span className="text-sm text-muted sm:w-40 sm:shrink-0">{label}</span>
-      <span className="min-w-0 flex-1">{children}</span>
+      <label id={labelId} htmlFor={id} className="text-sm text-muted sm:w-40 sm:shrink-0">{label}</label>
+      <span className="min-w-0 flex-1">{kids}</span>
     </div>
   );
 }
 
-function EText({ value, onChange, disabled, mono, type }: {
+function EText({ value, onChange, disabled, mono, type, id }: {
   value: string; onChange: (v: string) => void; disabled: boolean;
-  mono?: boolean; type?: string;
+  mono?: boolean; type?: string; id?: string;
 }) {
   return (
-    <input className={`${input} max-w-md ${mono ? "font-mono-num" : ""}`} autoComplete="off"
+    <input id={id} className={`${input} max-w-md ${mono ? "font-mono-num" : ""}`} autoComplete="off"
            type={type ?? "text"} value={value} disabled={disabled}
            onChange={(e) => onChange(e.target.value)} />
   );
 }
 
-function ESelect({ value, onChange, disabled, options }: {
+function ESelect({ value, onChange, disabled, options, id }: {
   value: string; onChange: (v: string) => void; disabled: boolean;
-  options: { value: string; label: string }[];
+  options: { value: string; label: string }[]; id?: string;
 }) {
   return (
-    <select className={`${input} max-w-md`} value={value} disabled={disabled}
+    <select id={id} className={`${input} max-w-md`} value={value} disabled={disabled}
             onChange={(e) => onChange(e.target.value)}>
       {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
     </select>
   );
 }
 
-function EBool({ value, onChange, disabled, onLabel = "Aktif", offLabel = "Nonaktif" }: {
+function EBool({ value, onChange, disabled, onLabel = "Aktif", offLabel = "Nonaktif", id }: {
   value: string; onChange: (v: string) => void; disabled: boolean;
-  onLabel?: string; offLabel?: string;
+  onLabel?: string; offLabel?: string; id?: string;
 }) {
   return (
-    <ESelect value={value} onChange={onChange} disabled={disabled}
+    <ESelect id={id} value={value} onChange={onChange} disabled={disabled}
              options={[{ value: "true", label: onLabel }, { value: "false", label: offLabel }]} />
   );
 }
 
-function ERadios({ name, value, onChange, disabled, onLabel = "Aktif", offLabel = "Nonaktif" }: {
+function ERadios({ name, value, onChange, disabled, onLabel = "Aktif", offLabel = "Nonaktif", labelId }: {
   name: string; value: string; onChange: (v: string) => void; disabled: boolean;
-  onLabel?: string; offLabel?: string;
+  onLabel?: string; offLabel?: string; labelId?: string;
 }) {
   const opt = (v: string, label: string) => (
     <label key={v} className={`inline-flex items-center gap-1.5 text-sm ${disabled ? "text-faint" : "text-ink"}`}>
@@ -417,15 +419,15 @@ function ERadios({ name, value, onChange, disabled, onLabel = "Aktif", offLabel 
       {label}
     </label>
   );
-  return <div className="flex flex-wrap items-center gap-x-5 gap-y-1 py-1.5">{opt("true", onLabel)}{opt("false", offLabel)}</div>;
+  return <div role="radiogroup" aria-labelledby={labelId} className="flex flex-wrap items-center gap-x-5 gap-y-1 py-1.5">{opt("true", onLabel)}{opt("false", offLabel)}</div>;
 }
 
-function EPassword({ label, value, onChange, disabled }: {
-  label: string; value: string; onChange: (v: string) => void; disabled: boolean;
+function EPassword({ label, value, onChange, disabled, id }: {
+  label: string; value: string; onChange: (v: string) => void; disabled: boolean; id?: string;
 }) {
   return (
     <span className="block max-w-md">
-      <PasswordInput label={label} value={value} onChange={onChange} disabled={disabled} />
+      <PasswordInput id={id} label={label} value={value} onChange={onChange} disabled={disabled} />
     </span>
   );
 }
@@ -955,8 +957,14 @@ function PortForwardCard({ dev, managed, busy, onRefresh, onApply, onDeleteMappi
   onRefresh: () => void; onApply: ApplyFn; onDeleteMapping: (path: string) => void;
 }) {
   const wanBases = [
-    ...(dev.ppp ?? []).map((p) => ({ path: p.path, label: `PPP ${p.index}.1 · ${p.name ?? "PPPoE"}` })),
-    ...(dev.ip ?? []).map((p) => ({ path: p.path, label: `IP ${Number(p.index) + 1}.1 · ${p.name ?? "WAN IP"}` })),
+    ...(dev.ppp ?? []).map((p) => {
+      const lbl = wanIndexLabel(p.path, p.index);
+      return { path: p.path, label: `PPP${lbl ? ` ${lbl}` : ""} · ${p.name ?? "PPPoE"}` };
+    }),
+    ...(dev.ip ?? []).map((p) => {
+      const lbl = wanIndexLabel(p.path, p.index);
+      return { path: p.path, label: `IP${lbl ? ` ${lbl}` : ""} · ${p.name ?? "WAN IP"}` };
+    }),
   ];
   const mappings = [
     ...(dev.ppp ?? []).flatMap((p) => (p.port_mappings ?? []).map((m) => ({ ...m, wan: p.name ?? "PPPoE" }))),
@@ -1064,7 +1072,7 @@ function Tr069Sections({ dev, managed, busy, onRefresh, onApply, onDeleteMapping
         {ports.map((p) => (
           <Row key={String(p.index)} label={dash(p.name)}>
             <span className="font-mono-num">
-              ↓ {fmtBytes(p.counters?.bytes_received)} · ↑ {fmtBytes(p.counters?.bytes_sent)}
+              ↓ {formatBytes(p.counters?.bytes_received)} · ↑ {formatBytes(p.counters?.bytes_sent)}
               {` · paket ${dash(p.counters?.packets_received)}/${dash(p.counters?.packets_sent)}`}
               {` · galat ${dash(p.counters?.errors_received)}/${dash(p.counters?.errors_sent)}`}
             </span>
@@ -1081,7 +1089,7 @@ function Tr069Sections({ dev, managed, busy, onRefresh, onApply, onDeleteMapping
         {(dev.wlan ?? []).map((w) => (
           <Row key={String(w.index)} label={`SSID ${String(w.index)} · ${dash(w.ssid)}`}>
             <span className="font-mono-num">
-              ↓ {fmtBytes(w.counters?.bytes_received)} · ↑ {fmtBytes(w.counters?.bytes_sent)}
+              ↓ {formatBytes(w.counters?.bytes_received)} · ↑ {formatBytes(w.counters?.bytes_sent)}
               {` · gagal PSK ${dash(w.counters?.psk_failures)}`}
             </span>
           </Row>

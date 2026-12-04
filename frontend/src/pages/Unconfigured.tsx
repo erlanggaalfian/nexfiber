@@ -201,10 +201,11 @@ export function Unconfigured() {
           selebar baris di bawahnya. Desktop tetap sebaris. */}
       <PageTitle title="Unconfigured" icon={<PlusCircle size={16} />} actionsClassName="max-md:basis-full">
         <div className="flex w-full flex-wrap items-center gap-2">
-          <span className="shrink-0 text-muted">{nf.format(filtered.length)} ONU{selectedOltName ? ` di ${selectedOltName}` : ""}{needle !== "" ? " cocok dengan pencarian" : ""}</span>
-          {/* Waktu pindai hanya diketahui dari baris antrean; antrean kosong
-              tidak berarti belum pernah dipindai, jadi jangan tampilkan strip. */}
-          <span className="ml-auto whitespace-nowrap text-muted">{lastSeen ? `Pindai terakhir ${fmtDateTime(lastSeen)}` : "Antrean kosong"}</span>
+          <span className="shrink-0 text-muted">{pending.data ? `${nf.format(filtered.length)} ONU${selectedOltName ? ` di ${selectedOltName}` : ""}${needle !== "" ? " cocok dengan pencarian" : ""}` : "— ONU"}</span>
+          {/* Waktu pindai hanya diketahui dari baris antrean; "Antrean
+              kosong" hanya sesudah data tiba, selama memuat strip supaya
+              tidak terbaca antrean benar-benar kosong. */}
+          <span className="ml-auto whitespace-nowrap text-muted">{lastSeen ? `Pindai terakhir ${fmtDateTime(lastSeen)}` : pending.isSuccess ? "Antrean kosong" : "—"}</span>
           {!isEmpty && scanButton}
         </div>
       </PageTitle>

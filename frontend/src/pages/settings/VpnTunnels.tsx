@@ -14,7 +14,7 @@ import {
   Confirm, Drawer, Field, MobileCard, TableCard, cardActions, input, rowActions,
 } from "../../components/crud";
 import { PageTitle, fmtAgo, fmtDateTime, formatBytes, nf } from "../../components/data";
-import { PasswordInput } from "../../components/onu/modals/ModalShell";
+import { ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
 import { SectionHeader } from "../../components/ui/SectionHeader";
 import { StatCard } from "../../components/ui/StatCard";
@@ -128,8 +128,11 @@ function ScriptModal({ tunnel, onClose }: { tunnel: VpnTunnel; onClose: () => vo
       `/api/settings/vpn-tunnels/${tunnel.id}/mikrotik-script`,
       `setup-VPN-Nexfiber-${tunnel.username}.rsc`),
   });
+  // Baca-saja: tanpa onSubmit kaki hanya "Tutup", "Salin skrip"
+  // satu-satunya tombol utama (Drawer lama memberi tombol Simpan
+  // yang sebenarnya menutup).
   return (
-    <Drawer title={`Skrip MikroTik ${tunnel.username}`} onClose={onClose} onSubmit={onClose}>
+    <ModalShell title={`Skrip MikroTik ${tunnel.username}`} onClose={onClose} closeLabel="Tutup">
       <p className="mb-3 text-sm text-muted">
         Jalankan skrip ini di MikroTik (System, Scripts, atau tempel di terminal).
         Skrip mengunduh sertifikat, mengimpornya, lalu membuat klien OpenVPN.
@@ -161,7 +164,7 @@ function ScriptModal({ tunnel, onClose }: { tunnel: VpnTunnel; onClose: () => vo
         </Button>
       </div>
       {dl.error && <p className="mt-2 text-sm text-down">{dl.error.message}</p>}
-    </Drawer>
+    </ModalShell>
   );
 }
 

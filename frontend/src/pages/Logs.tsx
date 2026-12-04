@@ -303,7 +303,7 @@ export function Logs() {
   return (
     <>
       <PageTitle title="Log" icon={<ClockCounterClockwise size={16} />}>
-        <span className="text-muted">{nf.format(total)} log</span>
+        <span className="text-muted">{logs.data ? `${nf.format(total)} log` : "— log"}</span>
       </PageTitle>
 
       <div className="mb-5 flex flex-wrap items-center gap-3">
@@ -345,6 +345,9 @@ export function Logs() {
         )}
       />
 
+      {/* Footer hanya sesudah data tiba: selama memuat total 0 terbaca
+          sebagai log kosong (pola tab Daftar ONU Detail OLT). */}
+      {logs.data && (
       <PageFooter from={(page - 1) * size + 1} to={Math.min(page * size, total)} total={total} unit="log">
         <div className="flex flex-col items-center gap-3 sm:flex-row">
           <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p })} />
@@ -357,6 +360,7 @@ export function Logs() {
           </label>
         </div>
       </PageFooter>
+      )}
 
       {detail && <Detail log={detail} onClose={() => setDetail(null)} />}
     </>

@@ -563,7 +563,7 @@ export function Configured() {
           sudah jalan otomatis tiap 1 menit). Desktop tetap sebaris. */}
       <PageTitle title="Configured" icon={<ListBullets size={16} />} actionsClassName="max-md:basis-full">
         <div className="flex w-full flex-wrap items-center gap-2">
-          <span className="inline-flex shrink-0 items-center rounded-full bg-subtle px-2.5 py-1 font-mono-num text-xs font-semibold text-muted">{nf.format(total)} ONU</span>
+          <span className="inline-flex shrink-0 items-center rounded-full bg-subtle px-2.5 py-1 font-mono-num text-xs font-semibold text-muted">{onus.data ? `${nf.format(total)} ONU` : "— ONU"}</span>
           <Button className="max-md:ml-auto" onClick={() => exportCsv.mutate()} disabled={exportCsv.isPending}>
             {exportCsv.isPending ? "Menyiapkan…" : "Ekspor CSV"}
           </Button>
@@ -664,6 +664,9 @@ export function Configured() {
         )}
       />
 
+      {/* Footer hanya sesudah data tiba: selama memuat total 0 terbaca
+          sebagai armada kosong (pola tab Daftar ONU Detail OLT). */}
+      {onus.data && (
       <PageFooter from={(page - 1) * size + 1} to={Math.min(page * size, total)} total={total} unit="ONU">
         <div className="flex flex-col items-center gap-3 sm:flex-row">
           <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p }, false)} />
@@ -676,6 +679,7 @@ export function Configured() {
           </label>
         </div>
       </PageFooter>
+      )}
 
       {picked.length > 0 && (
         <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 mt-4 flex flex-wrap items-center gap-2.5 rounded-xl border border-subtle bg-surface p-3 shadow-overlay lg:bottom-0">
