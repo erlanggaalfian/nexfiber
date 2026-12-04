@@ -23,10 +23,11 @@ _CATEGORY_BY_ACTION: dict[str, LogCategory] = {
 def category_of(action: str) -> LogCategory:
     if action in _CATEGORY_BY_ACTION:
         return _CATEGORY_BY_ACTION[action]
-    # Konsisten dengan kondisi SQL di activity_log_repo: semua penghapusan
-    # (apa pun prefix-nya) adalah kategori "delete", dan user.login adalah
-    # "login", bukan "user". Sebelumnya keduanya jatuh ke kategori prefix
-    # sehingga filter Hapus menyembunyikan sebagian besar penghapusan.
+    # Konsisten dengan kolom generated category (CATEGORY_CASE_SQL di
+    # models/activity_log): semua penghapusan (apa pun prefix-nya)
+    # adalah kategori "delete", dan user.login adalah "login", bukan
+    # "user". Sebelumnya keduanya jatuh ke kategori prefix sehingga
+    # filter Hapus menyembunyikan sebagian besar penghapusan.
     if action.endswith(".delete") or action == "onu.restore_factory":
         return "delete"  # type: ignore[return-value]
     if action == "user.login":
@@ -53,9 +54,10 @@ _KNOWN_ACTIONS = [
 
 
 def actions_for_category(category: LogCategory) -> list[str]:
-    # LEGACY, hanya untuk test: filter DB sekarang memakai kondisi SQL di
-    # activity_log_repo._category_condition supaya aksi baru tidak pernah hilang
-    # dari filter hanya karena belum ditambahkan ke daftar ini.
+    # LEGACY, hanya untuk test: filter DB sekarang memakai kolom
+    # generated category (dihitung dari action), supaya aksi baru
+    # tidak pernah hilang dari filter hanya karena belum ditambahkan
+    # ke daftar ini.
     return [a for a in _KNOWN_ACTIONS if category_of(a) == category]
 
 

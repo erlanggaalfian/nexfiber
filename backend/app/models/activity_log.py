@@ -1,10 +1,32 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Identity, Index, String
+from sqlalchemy import (
+    BigInteger, Boolean, Computed, DateTime, ForeignKey, Identity, Index, String,
+)
 from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
+
+#: Ekspresi kategori log (putaran 43): cermin SQL persis dari
+#: `category_of` di schemas/activity_log.py. Urutan cabang penting:
+#: aksi spesifik dulu, lalu semua *.delete, lalu user.login, lalu
+#: prefix olt/user (termasuk aksi tanpa titik persis "olt"/"user",
+#: sama seperti split(".", 1)[0] di Python), sisanya service.
+#: Dipakai kolom generated `category` di bawah dan migrasi
+#: e2130a000016 (migrasi membawa salinan bekunya sendiri). LIKE di
+#: sini hanya memakai wildcard %; titik adalah literal, dan nilai
+#: action berasal dari konstanta kode (tanpa %).
+CATEGORY_CASE_SQL = (
+    "CASE "
+    "WHEN action = 'onu.authorize' THEN 'authorize' "
+    "WHEN action = 'onu.reboot' THEN 'reboot' "
+    "WHEN action LIKE '%.delete' OR action = 'onu.restore_factory' THEN 'delete' "
+    "WHEN action = 'user.login' THEN 'login' "
+    "WHEN action = 'olt' OR action LIKE 'olt.%' THEN 'olt' "
+    "WHEN action = 'user' OR action LIKE 'user.%' THEN 'user' "
+    "ELSE 'service' END"
+)
 
 
 class ActivityLog(Base):
@@ -30,6 +52,15 @@ class ActivityLog(Base):
               postgresql_include=["action", "success"]),
         Index("ix_activity_logs_action_created", "action", "created_at", "id",
               postgresql_include=["success"]),
+        # Filter kategori Logs (migrasi e2130a000016): kategori adalah
+        # kolom generated dari action, jadi halaman berkategori bisa
+        # seek + urut dari indeks ini alih-alih LIKE '%.delete' yang
+        # memindai tiap partisi lalu mengurutkan (terukur produksi
+        # 2026-12-05: seq scan per partisi + sort). INCLUDE kolom
+        # saringan subquery halaman (scope olt/user, success) supaya
+        # halaman berkategori index-only.
+        Index("ix_activity_logs_category_created", "category", "created_at", "id",
+              postgresql_include=["olt_id", "user_id", "success"]),
         # Riwayat per ONU di Detail ONU memfilter onu_id + urut created_at;
         # housekeeping memeriksa rujukan job_id. Tanpa index ini keduanya
         # memindai seluruh partisi seiring tabel tumbuh.
@@ -61,6 +92,13 @@ class ActivityLog(Base):
     olt_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("olts.id"), nullable=True)
     onu_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("onus.id"), nullable=True)
     action: Mapped[str] = mapped_column(String(100), nullable=False)
+    # Kategori filter Logs, dihitung Postgres dari action (generated
+    # STORED, migrasi e2130a000016): satu definisi SQL yang tidak bisa
+    # menyimpang dari action-nya, menggantikan kondisi LIKE berulang
+    # di repo. Python category_of tetap cerminnya untuk baris yang
+    # belum ter-flush (tes) dan dikunci tes paritas putaran 43.
+    category: Mapped[str] = mapped_column(
+        String(20), Computed(CATEGORY_CASE_SQL, persisted=True), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(50), nullable=False)
     entity_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
     before: Mapped[dict | None] = mapped_column(JSONB, nullable=True)

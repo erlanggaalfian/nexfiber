@@ -96,11 +96,33 @@ class GenieAcsClient:
 
     async def _request_status(self, method: str, path: str, body=None,
                               timeout: float = 10.0):
+        # Port di luar rentang lolos parse httpx tetapi meledak
+        # OverflowError saat connect (bukan HTTPError/InvalidURL):
+        # tolak di sini sebagai keadaan ACS tidak diketahui.
         try:
+            port = httpx.URL(self._base).port
+        except httpx.InvalidURL as exc:
+            raise AcsError(
+                "URL GenieACS NBI tidak valid; periksa pengaturan TR-069") from exc
+        if port is not None and not (1 <= port <= 65535):
+            raise AcsError(
+                "URL GenieACS NBI tidak valid; periksa pengaturan TR-069")
+        try:
+            # trust_env=False: NBI adalah layanan internal server-side;
+            # proxy env proses (HTTP_PROXY/NO_PROXY) tidak boleh
+            # merutekan atau mematahkan panggilan ini. httpx membaca
+            # NO_PROXY saat konstruksi klien dan entri IPv6 berkurung
+            # di env membuat konstruksinya melempar InvalidURL sebelum
+            # permintaan apa pun (terbukti di lingkungan tes putaran 43).
             async with httpx.AsyncClient(
                     base_url=self._base, timeout=timeout,
-                    transport=self._transport) as client:
+                    transport=self._transport, trust_env=False) as client:
                 resp = await client.request(method, path, json=body)
+        except (httpx.InvalidURL, OverflowError) as exc:
+            # URL NBI tersimpan rusak (port di luar rentang dsb.):
+            # keadaan ACS tidak diketahui secara jujur, bukan 500.
+            raise AcsError(
+                "URL GenieACS NBI tidak valid; periksa pengaturan TR-069") from exc
         except httpx.HTTPError as exc:
             raise AcsError(
                 f"GenieACS NBI tidak terjangkau: {type(exc).__name__}") from exc
@@ -360,7 +382,12 @@ class GenieAcsClient:
         parsed = urlparse(self._base)
         scheme = parsed.scheme or "http"
         host = parsed.hostname or "127.0.0.1"
-        nbi_port = parsed.port or 7559
+        try:
+            nbi_port = parsed.port or 7559
+        except ValueError:
+            # Port tersimpan di luar rentang: laporkan NBI down,
+            # bukan meledakkan endpoint status.
+            nbi_port = 7559
         services = {}
         for key, name, port in (("cwmp", "CWMP", 7547),
                                 ("nbi", "NBI API", nbi_port),
@@ -368,10 +395,11 @@ class GenieAcsClient:
             code = 0
             try:
                 async with httpx.AsyncClient(
-                        timeout=3.0, transport=self._transport) as client:
+                        timeout=3.0, transport=self._transport,
+                        trust_env=False) as client:
                     resp = await client.head(f"{scheme}://{host}:{port}/")
                     code = resp.status_code
-            except httpx.HTTPError:
+            except (httpx.HTTPError, httpx.InvalidURL):
                 code = 0
             services[key] = {"name": name, "port": port,
                              "status": "running" if code > 0 else "down",

@@ -62,7 +62,11 @@ def _row(log, username, olt_name, onu_serial, cmd_head=None, out_head=None,
         truncated = False
     return LogRow(
         id=log.id, created_at=log.created_at, username=username, action=log.action,
-        category=category_of(log.action), olt_id=log.olt_id, olt_name=olt_name,
+        # Kategori dari kolom generated DB (satu sumber dengan filter
+        # Logs); category_of hanya cadangan untuk baris yang belum
+        # ter-flush (objek tes), nilainya cermin persis kolom itu.
+        category=getattr(log, "category", None) or category_of(log.action),
+        olt_id=log.olt_id, olt_name=olt_name,
         onu_id=log.onu_id, onu_serial=onu_serial, entity_type=log.entity_type,
         entity_id=log.entity_id, success=log.success,
         raw_command=raw_command, raw_output=raw_output,

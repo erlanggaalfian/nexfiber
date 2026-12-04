@@ -5,7 +5,7 @@ place that enforces that at the code level.
 
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, func, literal, not_, or_, select
+from sqlalchemy import and_, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
@@ -61,47 +61,21 @@ async def log_activity(
     await db.flush()
 
 
-#: Aksi yang dipetakan ke kategori spesifik di `category_of` (schemas/activity_log).
-#: "delete" sengaja luas: semua aksi *.delete (olt/user/vlan/speed_profile/zone/
-#: splitter/onu_type/preset) masuk kategori Hapus, bukan tersembunyi di kategori
-#: prefix-nya seperti sebelumnya. "login" hanya user.login.
-_SPECIAL_ACTIONS = {
-    "authorize": ["onu.authorize"],
-    "reboot": ["onu.reboot"],
-    "delete": ["onu.delete", "onu.restore_factory"],
-}
-
-
 def _category_condition(category: str):
-    """Filter SQL yang persis mencerminkan `category_of`, tanpa daftar aksi statis.
+    """Filter kategori: equality pada kolom generated `category`.
 
-    Daftar aksi statis selalu ketinggalan (mis. `onu.action.*` tidak pernah masuk
-    daftar, jadi filter kategori menyembunyikan log itu). Dengan kondisi prefix/inilah,
-    aksi baru otomatis masuk kategori yang benar: olt.* -> olt, user.* -> user,
-    sisanya yang tidak dipetakan spesifik -> service.
-    """
-    if category in _SPECIAL_ACTIONS and category != "delete":
-        return ActivityLog.action.in_(_SPECIAL_ACTIONS[category])
-    if category == "delete":
-        return or_(ActivityLog.action.like("%.delete"),
-                   ActivityLog.action == "onu.restore_factory")
-    if category == "login":
-        return ActivityLog.action == "user.login"
-    if category == "olt":
-        return and_(ActivityLog.action.like("olt.%"),
-                    not_(ActivityLog.action.like("%.delete")))
-    if category == "user":
-        return and_(ActivityLog.action.like("user.%"),
-                    ActivityLog.action != "user.login",
-                    not_(ActivityLog.action.like("%.delete")))
-    if category == "service":
-        special = [a for actions in _SPECIAL_ACTIONS.values() for a in actions]
-        return and_(not_(ActivityLog.action.in_(special)),
-                    ActivityLog.action != "user.login",
-                    not_(ActivityLog.action.like("%.delete")),
-                    not_(ActivityLog.action.like("olt.%")),
-                    not_(ActivityLog.action.like("user.%")))
-    raise ValueError(f"Kategori log tidak dikenal: {category}")
+    Kategori dihitung Postgres dari action (CATEGORY_CASE_SQL di
+    models/activity_log, migrasi e2130a000016), cermin persis
+    `category_of`, jadi aksi baru otomatis masuk kategori yang
+    benar tanpa daftar statis, dan filter bisa seek indeks
+    (category, created_at, id). Bentuk sebelumnya (kondisi LIKE
+    '%.delete'/'olt.%' di sini) memindai tiap partisi lalu
+    mengurutkan, dan menyimpang dari category_of untuk aksi tanpa
+    titik persis "olt"/"user". Nilai kategori tidak dikenal tidak
+    sampai ke sini: router membatasinya ke Literal LogCategory
+    (422), dan equality atas nilai asing jujur menghasilkan nol
+    baris alih-alih melempar ValueError 500."""
+    return ActivityLog.category == category
 
 
 def _apply_filters(stmt, *, q, olt_id, user_id, actions, category, since, until, success=None):
@@ -183,8 +157,8 @@ def _base(raw_limit: int = RAW_LIST_LIMIT):
         # raw_command/raw_output TIDAK di-load_only: nilainya datang
         # sebagai kolom substr di atas, entitasnya tetap ramping.
         .options(load_only(
-            ActivityLog.created_at, ActivityLog.action, ActivityLog.olt_id,
-            ActivityLog.onu_id, ActivityLog.entity_type,
+            ActivityLog.created_at, ActivityLog.action, ActivityLog.category,
+            ActivityLog.olt_id, ActivityLog.onu_id, ActivityLog.entity_type,
             ActivityLog.entity_id, ActivityLog.success))
         .outerjoin(User, User.id == ActivityLog.user_id)
         .outerjoin(Olt, Olt.id == ActivityLog.olt_id)

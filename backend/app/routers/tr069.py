@@ -6,7 +6,7 @@ putaran 25). Aksi per ONU tetap MANAGERS + scope OLT pengguna."""
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
@@ -88,9 +88,14 @@ async def list_devices(db: AsyncSession = Depends(get_db),
 
 
 @router.get("/faults", response_model=list[Tr069FaultRow])
-async def list_faults(limit: int = 50, db: AsyncSession = Depends(get_db),
+async def list_faults(limit: int = Query(50, ge=1, le=200),
+                      db: AsyncSession = Depends(get_db),
                       user: User = Depends(manager)):
-    return await svc.list_faults(db, user, max(1, min(limit, 200)))
+    # Batas Query seperti endpoint daftar lain (422 jujur), bukan
+    # clamp diam-diam: limit=0/negatif/raksasa adalah kesalahan
+    # klien, bukan permintaan 1/200 baris (putaran 43). Frontend
+    # mengirim limit=50.
+    return await svc.list_faults(db, user, limit)
 
 
 @onu_router.get("/{onu_id}/tr069")

@@ -108,6 +108,9 @@ def test_category_delete_and_login():
     assert category_of("vlan.delete") == "delete"
     assert category_of("user.login") == "login"
     assert category_of("olt.create") == "olt"
-    # Kondisi SQL-nya tidak boleh melempar ValueError untuk "login" lagi.
+    # Filter kategori adalah equality kolom generated: tidak melempar
+    # untuk kategori sah mana pun, dan nilai asing pun jujur menjadi
+    # equality (nol baris), bukan ValueError 500 (putaran 43).
     assert _category_condition("login") is not None
     assert _category_condition("delete") is not None
+    assert "activity_logs.category" in str(_category_condition("asing"))

@@ -43,6 +43,34 @@ DEFAULTS = {"enabled": True, "nbi_url": acs.DEFAULT_NBI_URL,
             "cwmp_url": acs.DEFAULT_CWMP_URL}
 
 
+def _validate_service_url(value: object, label: str) -> None:
+    """URL layanan TR-069 wajib bisa dipakai klien HTTP sungguhan.
+
+    Pemeriksaan awalan skema saja meloloskan port di luar rentang
+    (mis. :99999) dan host kosong: nilai itu tersimpan lalu setiap
+    panggilan NBI meledak InvalidURL. Tolak di pintu simpan (422):
+    skema http/https, host terisi, port sah bila ditulis, tanpa
+    kredensial tertanam (URL ini tampil di respons pengaturan)."""
+    from urllib.parse import urlsplit
+
+    url = str(value or "")
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port  # ValueError bila port di luar 0..65535
+    except ValueError:
+        raise ValidationAppError(
+            f"URL {label} tidak valid: port di luar rentang") from None
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValidationAppError(
+            f"URL {label} harus http:// atau https:// dengan host terisi")
+    if parsed.username or parsed.password:
+        raise ValidationAppError(
+            f"URL {label} tidak boleh memuat kredensial tertanam")
+    if port is not None and not (1 <= port <= 65535):
+        raise ValidationAppError(
+            f"URL {label} tidak valid: port di luar rentang")
+
+
 async def get_settings(db: AsyncSession) -> dict:
     row = await db.get(Setting, SETTING_KEY)
     value = dict(DEFAULTS)
@@ -56,10 +84,8 @@ async def update_settings(db: AsyncSession, body: dict, user: User) -> dict:
     for key in ("enabled", "nbi_url", "cwmp_url"):
         if key in body and body[key] is not None:
             current[key] = body[key]
-    if not str(current["nbi_url"]).startswith(("http://", "https://")):
-        raise ValidationAppError("URL NBI harus http:// atau https://")
-    if not str(current["cwmp_url"]).startswith(("http://", "https://")):
-        raise ValidationAppError("URL CWMP harus http:// atau https://")
+    _validate_service_url(current["nbi_url"], "NBI")
+    _validate_service_url(current["cwmp_url"], "CWMP")
     row = await db.get(Setting, SETTING_KEY)
     if row is None:
         db.add(Setting(key=SETTING_KEY, value=current,

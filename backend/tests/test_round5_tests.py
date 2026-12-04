@@ -68,8 +68,8 @@ def test_count_pending_statements_have_explicit_from():
     """
     admin = User(id=7, username="r5t", full_name="t", password_hash="x", role="admin")
     for scope in (None, scope_olt_ids(admin)):
-        for stmt in (onu_repo._pending_stmt(None, scope, count=True),
-                     onu_repo._pending_stmt(3, scope, count=True)):
+        for stmt in (onu_repo._pending_count_stmt(None, scope),
+                     onu_repo._pending_count_stmt(3, scope)):
             # _from_obj hanya terisi oleh select_from eksplisit; tanpa itu
             # kosong dan join bergantung inferensi implisit.
             assert UnconfiguredOnu.__table__ in stmt._from_obj

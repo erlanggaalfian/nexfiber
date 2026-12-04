@@ -541,7 +541,7 @@ def _pending_visible():
     (resync/hapus), bukan dari Unconfigured.
 
     Invariant angka: predikat ini dipakai daftar Unconfigured DAN
-    hitungan dashboard, dan kedua pemanggilnya (_pending_stmt,
+    hitungan dashboard, dan kedua pemanggilnya (_pending_count_stmt,
     count_pending) sama-sama menyaring OLT aktif yang belum
     soft-delete. Dashboard menghitung dengan _active_scope (OLT
     aktif saja); halaman memakai scope penuh pengguna — saringan
@@ -559,23 +559,19 @@ def _pending_visible():
     return ~registered
 
 
-def _pending_stmt(olt_id: int | None, scope: Scope, count: bool = False):
-    # count() bukan count(id): id PK non-null, hasil sama, index-only
-    # lebih mudah (alasan sama dengan search di atas). select_from
-    # eksplisit: count() tanpa kolom tidak memberi tahu SQLAlchemy
-    # tabel asal untuk join di bawah.
-    cols = (func.count(),) if count else (
-        UnconfiguredOnu, Olt.name, PonPort.slot, PonPort.port)
+def _pending_count_stmt(olt_id: int | None, scope: Scope):
+    """Statement count pending (badge, dashboard, fallback total daftar).
+
+    count() bukan count(id): id PK non-null, hasil sama, index-only
+    lebih mudah (alasan sama dengan search di atas). select_from
+    eksplisit: count() tanpa kolom tidak memberi tahu SQLAlchemy
+    tabel asal untuk join di bawah. Tanpa join PonPort: jalur count
+    tidak membaca slot/port, dan join itu memaksa probe PON per
+    baris pending pada tiap polling badge. Jalur daftar memakai
+    _pending_page_subquery + _pending_rows_stmt (putaran 43)."""
     stmt = (
-        select(*cols).select_from(UnconfiguredOnu)
-        .join(Olt, Olt.id == UnconfiguredOnu.olt_id))
-    if not count:
-        # Join PonPort hanya untuk slot/port tampilan daftar; jalur
-        # count (badge, dashboard) tidak membacanya, dan join itu
-        # memaksa probe PON per baris pending pada tiap polling badge.
-        stmt = stmt.join(PonPort, PonPort.id == UnconfiguredOnu.pon_port_id)
-    stmt = (
-        stmt
+        select(func.count()).select_from(UnconfiguredOnu)
+        .join(Olt, Olt.id == UnconfiguredOnu.olt_id)
         # OLT nonaktif disembunyikan seperti di agregat dashboard
         # (_active_scope): pending-nya tidak bisa diauthorize dan
         # statusnya membeku karena tidak dipoll lagi. Tanpa saringan
@@ -584,22 +580,67 @@ def _pending_stmt(olt_id: int | None, scope: Scope, count: bool = False):
         .where(_pending_visible(), Olt.deleted_at.is_(None),
                Olt.is_active.is_(True))
     )
-    if not count:
-        # Tiebreaker id: baris hasil satu scan berbagi first_seen_at
-        # yang sama, dan tanpa penentu seri halaman limit/offset bisa
-        # menampilkan baris yang sama dua kali atau melewatkannya.
-        stmt = stmt.order_by(UnconfiguredOnu.first_seen_at, UnconfiguredOnu.id)
     if olt_id:
         stmt = stmt.where(UnconfiguredOnu.olt_id == olt_id)
     return scoped(stmt, UnconfiguredOnu.olt_id, scope)
 
 
-async def list_pending(db: AsyncSession, olt_id: int | None, scope: Scope,
-                       limit: int | None = None, offset: int = 0) -> list:
-    stmt = _pending_stmt(olt_id, scope)
+def _pending_page_subquery(olt_id: int | None, scope: Scope,
+                           limit: int | None, offset: int,
+                           with_total: bool):
+    """Subquery halaman pending: id + kunci urut + total window saja.
+
+    Pola yang sama dengan _search_page_subquery (Configured) dan
+    subquery halaman Logs: saringan (anti-join _pending_visible,
+    OLT aktif belum soft-delete, scope, olt_id) dan urutan
+    first_seen_at/id dinilai atas kolom indeks unconfigured_onus
+    saja, lalu join tampilan (nama OLT, slot/port PON) hanya
+    menyentuh baris halaman lewat PK. Bentuk sebelumnya men-join
+    PonPort dan mematerialisasi entitas UnconfiguredOnu untuk
+    seluruh himpunan terfilter sebelum LIMIT, dan WindowAgg
+    menghalangi LIMIT berhenti lebih awal: sesudah OLT restart
+    massal pending bisa ribuan baris padahal halaman yang tampil
+    dibatasi limit. Join Olt tetap di subquery karena saringan
+    is_active/deleted_at membacanya; yang ditunda ke luar hanya
+    kolom tampilannya."""
+    cols = [UnconfiguredOnu.id, UnconfiguredOnu.first_seen_at]
+    if with_total:
+        cols.append(func.count().over().label("total"))
+    stmt = (
+        select(*cols).select_from(UnconfiguredOnu)
+        .join(Olt, Olt.id == UnconfiguredOnu.olt_id)
+        .where(_pending_visible(), Olt.deleted_at.is_(None),
+               Olt.is_active.is_(True))
+        # Tiebreaker id: baris hasil satu scan berbagi first_seen_at
+        # yang sama, dan tanpa penentu seri halaman limit/offset bisa
+        # menampilkan baris yang sama dua kali atau melewatkannya.
+        .order_by(UnconfiguredOnu.first_seen_at, UnconfiguredOnu.id))
+    if olt_id:
+        stmt = stmt.where(UnconfiguredOnu.olt_id == olt_id)
+    stmt = scoped(stmt, UnconfiguredOnu.olt_id, scope)
     if limit is not None:
         stmt = stmt.limit(limit).offset(offset)
-    return list(await db.execute(stmt))
+    return stmt.subquery()
+
+
+def _pending_rows_stmt(page_sub, with_total: bool):
+    """Baris tampilan pending untuk id di subquery halaman, urutan sama."""
+    stmt = (
+        select(UnconfiguredOnu, Olt.name, PonPort.slot, PonPort.port)
+        .join(page_sub, UnconfiguredOnu.id == page_sub.c.id)
+        .join(Olt, Olt.id == UnconfiguredOnu.olt_id)
+        .join(PonPort, PonPort.id == UnconfiguredOnu.pon_port_id)
+        .order_by(page_sub.c.first_seen_at, UnconfiguredOnu.id))
+    if with_total:
+        stmt = stmt.add_columns(page_sub.c.total)
+    return stmt
+
+
+async def list_pending(db: AsyncSession, olt_id: int | None, scope: Scope,
+                       limit: int | None = None, offset: int = 0) -> list:
+    page_sub = _pending_page_subquery(olt_id, scope, limit, offset,
+                                      with_total=False)
+    return list(await db.execute(_pending_rows_stmt(page_sub, False)))
 
 
 async def list_pending_with_total(db: AsyncSession, olt_id: int | None,
@@ -614,10 +655,9 @@ async def list_pending_with_total(db: AsyncSession, olt_id: int | None,
     daftar itu sendiri. Halaman kosong di offset > 0 tidak membawa
     baris window, jadi totalnya jatuh kembali ke query count (kasus
     langka: operator membuka halaman sesudah pending terakhir hilang)."""
-    stmt = (_pending_stmt(olt_id, scope)
-            .add_columns(func.count().over().label("total"))
-            .limit(limit).offset(offset))
-    rows = list(await db.execute(stmt))
+    page_sub = _pending_page_subquery(olt_id, scope, limit, offset,
+                                      with_total=True)
+    rows = list(await db.execute(_pending_rows_stmt(page_sub, True)))
     if rows:
         return [row[:4] for row in rows], int(rows[0][4])
     if offset == 0:
@@ -627,7 +667,7 @@ async def list_pending_with_total(db: AsyncSession, olt_id: int | None,
 
 async def count_pending_filtered(db: AsyncSession, olt_id: int | None,
                                  scope: Scope) -> int:
-    return int(await db.scalar(_pending_stmt(olt_id, scope, count=True)) or 0)
+    return int(await db.scalar(_pending_count_stmt(olt_id, scope)) or 0)
 
 async def get_pending(db: AsyncSession, olt_id: int, serial: str) -> UnconfiguredOnu | None:
     stmt = select(UnconfiguredOnu).where(
@@ -648,10 +688,10 @@ async def count_pending(db: AsyncSession, scope: Scope) -> int:
     # menghitung semua baris unconfigured termasuk serial yang sudah
     # terdaftar sukses dan pending milik OLT ter-soft-delete, sehingga
     # angka dashboard lebih besar dari isi halaman Unconfigured.
-    # Saringan is_active yang sama dengan _pending_stmt: dashboard
+    # Saringan is_active yang sama dengan _pending_count_stmt: dashboard
     # memanggil ini dengan _active_scope, halaman dengan scope penuh,
     # dan keduanya harus menghasilkan angka yang sama. Satu definisi
-    # statement count (_pending_stmt count=True) untuk dashboard,
+    # statement count (_pending_count_stmt) untuk dashboard,
     # badge, dan fallback total daftar: salinan query terpisah di sini
     # sebelumnya bisa menyimpang diam-diam dari daftar.
     return await count_pending_filtered(db, None, scope)

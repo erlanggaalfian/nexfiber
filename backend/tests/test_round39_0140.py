@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.responses import StreamingResponse
+from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 
 from app.core.exceptions import NotFoundError, ValidationAppError
@@ -443,11 +444,18 @@ def test_redact_job_keeps_manager_running_output_but_redacts_command():
 # -------------------------------------------------------------- E-07 badge
 
 def test_pending_count_stmt_has_no_pon_join_but_list_does():
-    count_sql = _sql(onu_repo._pending_stmt(None, None, count=True))
-    list_sql = _sql(onu_repo._pending_stmt(None, None, count=False))
+    # Putaran 43: daftar pending memilih halaman sebagai subquery
+    # id-saja; join PonPort hanya di statement baris halaman, bukan
+    # di subquery halaman maupun statement count.
+    count_sql = _sql(onu_repo._pending_count_stmt(None, None))
+    page_sub = onu_repo._pending_page_subquery(None, None, 10, 0,
+                                               with_total=True)
+    page_sql = _sql(select(page_sub))
+    list_sql = _sql(onu_repo._pending_rows_stmt(page_sub, True))
     assert "pon_ports" not in count_sql
+    assert "pon_ports" not in page_sql
     assert "pon_ports" in list_sql
-    for sql in (count_sql, list_sql):
+    for sql in (count_sql, page_sql):
         assert "exists" in sql  # anti-join serial terdaftar tetap ada
         assert "is_active" in sql
 
@@ -475,7 +483,7 @@ async def test_count_pending_filtered_uses_pending_stmt():
 
     db = _Db()
     assert await onu_repo.count_pending_filtered(db, None, None) == 150
-    assert _sql(db.stmt) == _sql(onu_repo._pending_stmt(None, None, count=True))
+    assert _sql(db.stmt) == _sql(onu_repo._pending_count_stmt(None, None))
 
 
 async def test_pending_count_service_passes_scope_and_olt(monkeypatch):

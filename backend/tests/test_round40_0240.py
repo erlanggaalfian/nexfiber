@@ -186,6 +186,8 @@ def test_alembic_satu_head():
     # hitungan head dari regex tidak persis; yang dikunci di sini:
     # revisi baru adalah head dan berantai di atas head sebelumnya.
     # Satu head sesungguhnya diverifikasi `alembic heads` saat deploy.
-    assert "e2130a000015" in heads
+    assert "e2130a000016" in heads
+    text016 = (versions / revisions["e2130a000016"]).read_text()
+    assert 'down_revision = "e2130a000015"' in text016
     text015 = (versions / revisions["e2130a000015"]).read_text()
     assert 'down_revision = "e2130a000014"' in text015
