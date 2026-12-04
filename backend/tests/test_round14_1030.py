@@ -24,13 +24,23 @@ from app.worker import main as worker_main
 
 class _Job:
     def __init__(self, age_minutes: float):
+        self.id = 1
+        self.olt_id = 8
         self.created_at = datetime.now(UTC) - timedelta(minutes=age_minutes)
 
 
-def test_defer_expired_melewati_batas_30_menit():
-    assert worker_main._defer_expired(_Job(31)) is True
-    assert worker_main._defer_expired(_Job(5)) is False
-    assert worker_main._defer_expired(_Job(0)) is False
+class _NoProgressDb:
+    async def scalar(self, _stmt):
+        return None
+
+
+async def test_defer_expired_melewati_batas_30_menit():
+    # Putaran 20: tenggat berbasis progres antrean; tanpa job sekelas
+    # yang selesai, umur job tetap menentukan seperti putaran 14.
+    db = _NoProgressDb()
+    assert await worker_main._defer_expired(db, _Job(31), worker_main.WRITE_CLI_JOBS) is True
+    assert await worker_main._defer_expired(db, _Job(5), worker_main.WRITE_CLI_JOBS) is False
+    assert await worker_main._defer_expired(db, _Job(0), worker_main.WRITE_CLI_JOBS) is False
 
 
 def test_conflict_error_permanen():

@@ -337,7 +337,7 @@ async def get_traffic_target(db: AsyncSession, serial: str, scope: Scope):
 
     Mengembalikan tuple (onu_id, serial_number, onu_index, olt_id, slot,
     port, host, snmp_port, snmp_community_enc, olt_is_active,
-    olt_deleted_at) atau None. Jalur LIVE memolling tiap 1 detik per
+    olt_deleted_at, snmp_version) atau None. Jalur LIVE memolling tiap 1 detik per
     popup terbuka; bentuk lama (get_row_by_serial sembilan join +
     db.get(Olt) entitas penuh berisi JSONB cards/settings dan semua
     kredensial terenkripsi) membayar dua query berat untuk tujuh nilai
@@ -346,7 +346,8 @@ async def get_traffic_target(db: AsyncSession, serial: str, scope: Scope):
     stmt = scoped(
         select(Onu.id, Onu.serial_number, Onu.onu_index, Onu.olt_id,
                PonPort.slot, PonPort.port, Olt.host, Olt.snmp_port,
-               Olt.snmp_community_enc, Olt.is_active, Olt.deleted_at)
+               Olt.snmp_community_enc, Olt.is_active, Olt.deleted_at,
+               Olt.snmp_version)
         .join(PonPort, PonPort.id == Onu.pon_port_id)
         .join(Olt, Olt.id == Onu.olt_id)
         .where(Onu.deleted_at.is_(None)),

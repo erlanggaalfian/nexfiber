@@ -237,7 +237,7 @@ async def test_bulkwalk_non_advancing_agent_fails_honestly(monkeypatch):
     base = "1.3.6.1.2.1.31.1.1.1.1"
     fake = _FakeBulkCmd([[(f"{base}.1", "a")]])  # halaman sama selamanya
     monkeypatch.setattr(snmp_transport, "bulkCmd", fake)
-    with pytest.raises(DriverError, match="tidak maju"):
+    with pytest.raises(DriverError, match="tidak naik tegas"):
         await SnmpTransport("192.0.2.1", "c").bulkwalk(base)
     assert fake.calls <= 3  # berhenti cepat, bukan loop selamanya
 

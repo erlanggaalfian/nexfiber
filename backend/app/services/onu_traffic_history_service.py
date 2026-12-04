@@ -154,7 +154,7 @@ async def _previous(db: AsyncSession, onu_ids: list[int]) -> dict[int, object]:
 async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
     """Satu siklus sampler untuk satu OLT. Dipanggil handler job `sample_onu_traffic`."""
     now = datetime.now(UTC)
-    snmp = SnmpTransport(str(olt.host), decrypt_secret(olt.snmp_community_enc), olt.snmp_port)
+    snmp = SnmpTransport(str(olt.host), decrypt_secret(olt.snmp_community_enc), olt.snmp_port, olt.snmp_version)
     upload = await _walk_table(snmp, OID_OLT_RX_OCTETS)   # OLT terima <- ONU = upload
     download = await _walk_table(snmp, OID_OLT_TX_OCTETS)  # OLT kirim -> ONU = download
 

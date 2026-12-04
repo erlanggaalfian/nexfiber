@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.dialects.postgresql import insert
 
-from app.core.db import SessionLocal, engine, olt_cli_lock, olt_write_lock_held
+from app.core.db import SessionLocal, engine, olt_cli_lock, olt_write_lock_held, snmp_lock_for
 from app.core.exceptions import (
     AppError,
     CommandRejectedError,
@@ -27,7 +27,7 @@ from app.core.exceptions import (
     ValidationAppError,
     is_session_refusal,
 )
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.exceptions import integrity_constraint, is_unique_violation
@@ -89,26 +89,49 @@ NO_STATUS_MARK_JOBS = DIAGNOSTIC_JOBS | {"sample_onu_traffic", "sync_onu_optical
 # hidup tetapi worker yang benar-benar mati pulih dalam sekitar 5 menit.
 JOB_HEARTBEAT_INTERVAL_S = 60
 
-# Batas umur penundaan tanpa penalti (kunci SNMP sibuk, kunci tulis CLI
+# Batas penundaan tanpa penalti (kunci SNMP sibuk, kunci tulis CLI
 # sibuk, penolakan sesi). Tanpa batas, job bisa pending selamanya:
 # requeue_unpenalized selalu mengembalikan attempts dan stale-release
 # hanya menyentuh job running. Skenario nyata: kredensial CLI salah
 # sesudah rotasi terbaca penolakan sesi, dan selama ada job CLI lain
 # running pada momen gagal, job tulis operator berputar berjam-jam
-# mengunci baris ONU di configuring. 30 menit jauh di atas durasi sesi
-# CLI sah mana pun (metrics terpanjang sekitar 150 detik); melewati
-# batas, kegagalan jatuh ke _fail biasa supaya attempts terhitung dan
-# job berakhir gagal jujur.
+# mengunci baris ONU di configuring. Melewati batas, kegagalan jatuh
+# ke _fail biasa supaya attempts terhitung dan job berakhir gagal
+# jujur.
+#
+# Batas diukur dari PROGRES antrean, bukan umur job (putaran 20):
+# bulk reboot 200 ONU satu OLT adalah antrean tulis sah yang
+# kumulatifnya melewati 30 menit, dan job ekornya tidak boleh gagal
+# permanen hanya karena dibuat lebih awal. Tenggat adalah 30 menit
+# sesudah yang paling akhir dari created_at job ini dan finished_at
+# job sekelas terakhir pada OLT yang sama: selama antrean bergerak,
+# tenggat ikut bergerak; kunci macet tanpa progres apa pun tetap
+# kedaluwarsa 30 menit sesudah progres terakhir.
 DEFER_MAX_AGE = timedelta(minutes=30)
 
 
-def _defer_expired(job) -> bool:
+async def _defer_expired(db, job, job_types) -> bool:
     created = getattr(job, "created_at", None)
     if created is None:
         return False
     if created.tzinfo is None:
         created = created.replace(tzinfo=UTC)
-    return datetime.now(UTC) - created > DEFER_MAX_AGE
+    base = created
+    olt_id = getattr(job, "olt_id", None)
+    if olt_id is not None and job_types:
+        last = await db.scalar(
+            select(func.max(Job.finished_at)).where(
+                Job.olt_id == olt_id,
+                Job.job_type.in_(job_types),
+                Job.finished_at.is_not(None),
+                Job.id != job.id,
+            )
+        )
+        if last is not None:
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=UTC)
+            base = max(base, last)
+    return datetime.now(UTC) - base > DEFER_MAX_AGE
 
 # Batas keras satu eksekusi job. Heartbeat membuat job yang menggantung
 # (handler macet di luar transport, mis. loop parser atau query DB yang
@@ -236,6 +259,11 @@ WRITE_CLI_JOBS = frozenset({
     "save_olt_config", "tr069_push",
 })
 
+# Semua tipe job CLI (bukan SNMP-only): kelas progres untuk tenggat
+# penundaan jalur penolakan sesi — selesainya job CLI mana pun pada
+# OLT yang sama membuktikan antrean sesi bergerak.
+CLI_JOB_TYPES = frozenset(set(HANDLERS) - SNMP_ONLY_JOBS)
+
 # Job sinkron berkala yang tick scheduler-nya adalah retry-nya: kegagalan
 # job ini tidak di-retry antrean (tick berikutnya mengantrekan job segar).
 # Daftar eksplisit, BUKAN awalan "sync_": sync_speed_profiles tidak punya
@@ -322,8 +350,6 @@ def _concurrency() -> int:
 
 MAX_PARALLEL_JOBS = _concurrency()
 _slots = asyncio.Semaphore(MAX_PARALLEL_JOBS)
-
-_snmp_locks: dict[int, asyncio.Lock] = {}
 
 async def claim_one() -> tuple[int, int | None, datetime | None] | None:
     async with SessionLocal() as db:
@@ -426,14 +452,24 @@ async def run_job(job_id: int, olt_id: int | None,
                     raise ValidationAppError(
                         f"ONU {job_onu_id} milik OLT {onu.olt_id}, "
                         f"bukan OLT {olt.id}")
+            # Kunci baris OLT dari recheck dilepas SEKARANG (putaran 20):
+            # sebelumnya kunci FOR UPDATE baru lepas pada commit pertama
+            # handler, jadi handler panjang (backup sampai 240 detik)
+            # menahan enqueue operator dan job baca paralel kedua di
+            # recheck. Sesudah titik ini status job sudah running sejak
+            # klaim, dan nonaktifkan/hapus menghitung job running
+            # sesudah mengambil kunci yang sama, jadi handler tidak
+            # pernah mulai sesudah nonaktifkan commit. Objek tetap
+            # valid (expire_on_commit=False).
+            await db.commit()
             if job.job_type in SNMP_ONLY_JOBS:
                 # SNMP-only tidak pakai kunci CLI, tapi tetap tidak boleh double-run
                 # untuk OLT yang sama dalam satu proses worker: kunci per OLT di
                 # memori (antar proses sudah dicegah index partial unique sync_*).
                 # Bila sedang berjalan, antre ulang tanpa dihitung gagal.
-                lock = _snmp_locks.setdefault(olt.id, asyncio.Lock())
+                lock = snmp_lock_for(olt.id)
                 if lock.locked():
-                    if _defer_expired(job):
+                    if await _defer_expired(db, job, SNMP_ONLY_JOBS):
                         await _fail(db, job_id, DriverError(
                             "Penundaan job melewati batas 30 menit; sinkron SNMP OLT ini tidak pernah bebas"),
                             claim_token)
@@ -453,7 +489,7 @@ async def run_job(job_id: int, olt_id: int | None,
                 if job.job_type in WRITE_CLI_JOBS:
                     async with olt_cli_lock(olt.id) as acquired:
                         if not acquired:
-                            if _defer_expired(job):
+                            if await _defer_expired(db, job, WRITE_CLI_JOBS):
                                 await _fail(db, job_id, DriverError(
                                     "Penundaan job melewati batas 30 menit; sesi tulis CLI OLT ini tidak pernah bebas"),
                                     claim_token)
@@ -476,11 +512,16 @@ async def run_job(job_id: int, olt_id: int | None,
             # Rollback dulu supaya tulisan parsial handler tidak ikut commit
             # oleh requeue; tanpa sesi lain aktif, kegagalan yang sama adalah
             # kegagalan sungguhan dan jatuh ke _fail seperti biasa.
+            # Rollback sebelum query tenggat/aktivitas: sesi bisa dalam
+            # keadaan gagal sesudah exception handler, dan query di atas
+            # sesi gagal meledak PendingRollbackError.
+            if (job is not None and job.job_type not in SNMP_ONLY_JOBS
+                    and _is_session_refusal(exc)):
+                await db.rollback()
             if (job is not None and job.job_type not in SNMP_ONLY_JOBS
                     and _is_session_refusal(exc)
-                    and not _defer_expired(job)
+                    and not await _defer_expired(db, job, CLI_JOB_TYPES)
                     and await _other_cli_activity(db, olt_id, job_id)):
-                await db.rollback()
                 job = await db.get(Job, job_id, populate_existing=True)
                 if job is not None and job.status == "running":
                     log.info("OLT %s menolak sesi CLI job %s; ditunda sampai sesi lain selesai",

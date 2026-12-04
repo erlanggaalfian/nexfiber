@@ -130,6 +130,19 @@ async def purge_housekeeping() -> None:
         purged = await housekeeping_service.purge_all(db)
     log.info("purge housekeeping: %s", purged)
 
+
+async def scrub_sensitive_results() -> None:
+    """Kosongkan isi sensitif jobs.result yang berumur lebih dari 1 jam.
+
+    Terpisah dari purge harian 03:30 (putaran 20): scrub yang hanya
+    berjalan di purge harian membiarkan running-config berkredensial
+    bertahan sampai sekitar 23,5 jam, bukan 1 jam seperti dinyatakan
+    SENSITIVE_SCRUB_AFTER_HOURS."""
+    async with SessionLocal() as db:
+        scrubbed = await housekeeping_service.scrub_sensitive_job_results(db)
+    if scrubbed:
+        log.info("scrub hasil job sensitif: %s baris", scrubbed)
+
 def _next_month_first(d: date) -> date:
     return date(d.year + 1, 1, 1) if d.month == 12 else date(d.year, d.month + 1, 1)
 
@@ -268,12 +281,29 @@ def start_scheduler(advanced: dict | None = None) -> AsyncIOScheduler:
     # menggagalkan start worker.
     adv = advanced or {}
     scheduler = AsyncIOScheduler(timezone=SCHEDULER_TZ)
+    boot = datetime.now(UTC)
+    # Jalan pertama job interval berjenjang sesudah boot (putaran 20):
+    # tanpa next_run_time, APScheduler menjalankan interval pertama
+    # sesudah satu interval penuh, jadi tiap restart worker (sering
+    # saat deploy) status/metadata basi 60 detik, metrik 15 menit, dan
+    # save config sampai 60 menit. Jenjangnya menghindari semua job
+    # menembak OLT pada detik yang sama.
+    first_run_delay_s = {
+        "sync_onu_status": 10,
+        "sync_onu_metadata": 15,
+        "sync_unconfigured": 20,
+        "sample_onu_traffic": 30,
+        "sync_olt_metrics": 45,
+        "save_olt_config": 120,
+    }
     def add(job_type: str, trigger: str, **when: int) -> None:
         # misfire_grace_time 1 jam untuk cron: loop yang sesaat terblokir
         # tepat pada jam cron tidak membuang jadwal harian itu; jadwal
         # yang terlewat karena worker MATI ditutup job catch-up di bawah
         # (jobstore memori tidak memutar ulang cron masa lalu).
         extra = {"misfire_grace_time": 3600} if trigger == "cron" else {}
+        if trigger == "interval" and job_type in first_run_delay_s:
+            extra["next_run_time"] = boot + timedelta(seconds=first_run_delay_s[job_type])
         scheduler.add_job(enqueue_for_active_olts, trigger, args=[job_type],
                           max_instances=1, coalesce=True, **extra, **when)
 
@@ -317,6 +347,13 @@ def start_scheduler(advanced: dict | None = None) -> AsyncIOScheduler:
     # Purge retensi log/jobs/backup: 03:30, setelah purge graph selesai.
     scheduler.add_job(purge_housekeeping, "cron", hour=3, minute=30,
                       max_instances=1, coalesce=True, misfire_grace_time=3600)
+    # Scrub isi sensitif jobs.result tiap jam (putaran 20): janji
+    # scrub sesudah 1 jam tidak boleh menunggu purge harian 03:30.
+    # Jalan pertama 90 detik sesudah boot menutup result yang menua
+    # selagi worker mati.
+    scheduler.add_job(scrub_sensitive_results, "interval", minutes=60,
+                      max_instances=1, coalesce=True,
+                      next_run_time=boot + timedelta(seconds=90))
     # Partisi activity_logs bulan berikutnya dibuat tanggal 25 tiap bulan,
     # sebelum bulan itu dimulai — tidak memindahkan data DEFAULT (lihat fungsi).
     scheduler.add_job(create_next_activity_log_partition, "cron", day=25, hour=4,
@@ -327,7 +364,6 @@ def start_scheduler(advanced: dict | None = None) -> AsyncIOScheduler:
     # "sudah jalan hari ini" sebelum bekerja, jadi restart di jam berapa
     # pun tidak menggandakan pekerjaan. Dijadwalkan berjenjang supaya
     # tidak berebut koneksi dengan klaim job pertama.
-    boot = datetime.now(UTC)
     scheduler.add_job(ensure_activity_log_partitions, "date",
                       run_date=boot + timedelta(seconds=15),
                       max_instances=1, coalesce=True)

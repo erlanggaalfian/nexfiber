@@ -154,6 +154,10 @@ async def test_live_prev_evicted_at_cap(monkeypatch):
 
     monkeypatch.setattr(
         "app.drivers.transport.snmp.SnmpTransport.bulkwalk", fake_walk)
+    async def _get_none(_self, _oid):
+        return None
+
+    monkeypatch.setattr("app.drivers.transport.snmp.SnmpTransport.get", _get_none)
     svc._live_cache.clear()
     svc._live_locks.clear()
     svc._live_prev.clear()

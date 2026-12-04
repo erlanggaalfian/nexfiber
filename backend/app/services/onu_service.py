@@ -1923,6 +1923,11 @@ async def enqueue_diagnostic(db: AsyncSession, serial: str, view: str, user: Use
     if onu.onu_index is None:
         raise ConflictError(f"ONU {serial} is not provisioned yet")
     job_type = DIAGNOSTIC_JOBS[view]
+    # Debounce per ONU dibuat atomik (putaran 20): kunci advisory
+    # transaksi per onu_id menahan permintaan bersamaan sampai yang
+    # pertama commit, jadi cek aktif di bawah tidak bisa dilewati dua
+    # transaksi sekaligus untuk view berbeda.
+    await job_service.diagnostic_xact_lock(db, onu.id)
     active = await job_repo.active_for_onu(db, onu.id, tuple(DIAGNOSTIC_JOBS.values()))
     if active is not None:
         active_id, active_type = active
@@ -1933,6 +1938,7 @@ async def enqueue_diagnostic(db: AsyncSession, serial: str, view: str, user: Use
             # manual job sinkron di olt_service. Tanpa ini operator menerima
             # 409 berulang tanpa jalan melihat hasil bacaan yang sedang jalan
             # (terukur produksi 2026-12-03: 8 kali POST 409 dalam 2 menit).
+            await db.rollback()
             return active_id
         raise ConflictError("Permintaan diagnostik untuk ONU ini masih diproses")
     # max_attempts=1: pembacaan ini dipicu manual dan read-only, jadi retry otomatis tidak
@@ -1940,9 +1946,18 @@ async def enqueue_diagnostic(db: AsyncSession, serial: str, view: str, user: Use
     # (backoff 30s + 60s) satu klik yang gagal menahan tombol ~90 detik dan sepanjang itu
     # klik berikutnya dijawab 409 "Pembacaan untuk ONU ini masih berjalan" (terukur: job
     # 6082/6085, 91 detik antre, 3 percobaan). Kegagalan nyata lebih baik tampil langsung.
-    job = await job_service.enqueue(db, job_type, olt_id=onu.olt_id, onu_id=onu.id,
-                                    payload={"view": view}, created_by=user.id,
-                                    max_attempts=1)
+    try:
+        job = await job_service.enqueue(db, job_type, olt_id=onu.olt_id, onu_id=onu.id,
+                                        payload={"view": view}, created_by=user.id,
+                                        max_attempts=1)
+    except ConflictError:
+        # Kalah balapan indeks unik (jalur tanpa kunci advisory):
+        # kembalikan job aktif view yang sama untuk ditonton, bukan 409.
+        await db.rollback()
+        active = await job_repo.active_for_onu(db, onu.id, tuple(DIAGNOSTIC_JOBS.values()))
+        if active is not None and active[1] == job_type:
+            return active[0]
+        raise ConflictError("Permintaan diagnostik untuk ONU ini masih diproses") from None
     await db.commit()
     return job.id
 

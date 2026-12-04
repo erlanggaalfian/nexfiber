@@ -119,12 +119,22 @@ def _counter_value(oid: str, value: object) -> tuple[int, Literal[32, 64]]:
 
 async def _walk_octets(snmp: SnmpTransport, base_oid: str, ifindex: int,
                        onu_index: int) -> tuple[int, Literal[32, 64]]:
-    """Satu bulkwalk di `base_oid.ifindex` (semua ONU satu PON), ambil baris ONU ini.
+    """Counter satu ONU: GET daun persis dulu, bulkwalk PON sebagai cadangan.
 
-    Walk per-PON, bukan per-ONU: GETBULK pada OID daun persis akan mengembalikan OID
-    SESUDAHNYA, jadi `bulkwalk` daun selalu kosong. Satu PON = maksimum 128 baris, jadi
-    tetap satu round-trip-ish dan tidak menyentuh PON lain.
+    OID daun `{base}.{ifindex}.{onu_index}` diketahui persis, jadi GET
+    satu round-trip cukup (putaran 20: walk subtree PON penuh per baca
+    LIVE membebani agen bila banyak popup terbuka). GET yang menjawab
+    exception varbind (instance tidak ada di agen ini) atau gagal
+    transport jatuh ke bulkwalk per-PON lama, yang tetap menjadi jalur
+    penentu "OLT tidak melaporkan counter" secara jujur.
     """
+    leaf = f"{base_oid}.{ifindex}.{onu_index}"
+    try:
+        value = await snmp.get(leaf)
+    except DriverError:
+        value = None
+    if value is not None:
+        return _counter_value(leaf, value)
     prefix = f"{base_oid}.{ifindex}"
     for oid, value in await snmp.bulkwalk(prefix):
         # Transport sudah menyaring subtree, tetapi suffix hanya boleh
@@ -154,7 +164,8 @@ class _Target:
         (self.id, self.serial_number, self.onu_index, self.olt_id,
          self.slot, self.port, self.host, self.snmp_port,
          self.snmp_community_enc, self.is_active,
-         self.olt_deleted_at) = row
+         self.olt_deleted_at, *rest) = row
+        self.snmp_version = rest[0] if rest else "2c"
 
 
 async def _resolve(db: AsyncSession, serial: str, user: User):
@@ -189,7 +200,7 @@ async def read_sample(db: AsyncSession, serial: str, user: User) -> OnuTrafficSa
         cached = _fresh(_sample_cache, onu.id, MIN_INTERVAL_S)
         if cached is not None:
             return cached
-        snmp = SnmpTransport(str(olt.host), decrypt_secret(olt.snmp_community_enc), olt.snmp_port)
+        snmp = SnmpTransport(str(olt.host), decrypt_secret(olt.snmp_community_enc), olt.snmp_port, olt.snmp_version)
         ifindex = encode_perf_ifindex(slot, port)
         # Dua walk sejajar: engine SNMP dibuat per walk, jadi aman dan
         # latensinya separuh; jumlah paket ke OLT sama.
@@ -253,7 +264,7 @@ async def read_live(db: AsyncSession, serial: str, user: User) -> OnuLiveSample:
         cached = _fresh(_live_cache, onu.id, LIVE_MIN_INTERVAL_S)
         if cached is not None:
             return cached
-        snmp = SnmpTransport(str(olt.host), decrypt_secret(olt.snmp_community_enc), olt.snmp_port)
+        snmp = SnmpTransport(str(olt.host), decrypt_secret(olt.snmp_community_enc), olt.snmp_port, olt.snmp_version)
         ifindex = encode_perf_ifindex(slot, port)
 
         async def read_counters():

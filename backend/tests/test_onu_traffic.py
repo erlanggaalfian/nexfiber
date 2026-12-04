@@ -111,7 +111,8 @@ def _patch(monkeypatch, *, row, rows=None, olt=_FakeOlt()):
         onu, _name, slot, port = row
         return (onu.id, onu.serial_number, onu.onu_index, onu.olt_id,
                 slot, port, olt.host, olt.snmp_port, olt.snmp_community_enc,
-                getattr(olt, "is_active", True), olt.deleted_at)
+                getattr(olt, "is_active", True), olt.deleted_at,
+                getattr(olt, "snmp_version", "2c"))
 
     monkeypatch.setattr("app.repositories.onu_repo.get_traffic_target",
                         get_traffic_target)
@@ -119,6 +120,12 @@ def _patch(monkeypatch, *, row, rows=None, olt=_FakeOlt()):
     monkeypatch.setattr(
         "app.drivers.transport.snmp.SnmpTransport.bulkwalk", _fake_walk(rows or {})
     )
+    # GET daun (putaran 20) menjawab None di fake ini supaya jalur
+    # bulkwalk yang dipaku tes-tes ini tetap yang berjalan.
+    async def _get_none(_self, _oid):
+        return None
+
+    monkeypatch.setattr("app.drivers.transport.snmp.SnmpTransport.get", _get_none)
     svc._sample_cache.clear()
     svc._sample_locks.clear()
     svc._live_cache.clear()

@@ -86,7 +86,7 @@ async def list_rows(db: AsyncSession, scope: Scope, search: str | None = None):
         # health_cli_at/health_snmp_at 2026-12-04).
         .options(load_only(
             Olt.name, Olt.host, Olt.vendor, Olt.model, Olt.firmware_version,
-            Olt.cli_protocol, Olt.cli_port, Olt.cli_username, Olt.snmp_port,
+            Olt.cli_protocol, Olt.cli_port, Olt.cli_username, Olt.snmp_port, Olt.snmp_version,
             Olt.pon_port_count, Olt.max_onu_per_port, Olt.location,
             Olt.status, Olt.last_sync_at, Olt.health_cli_at,
             Olt.health_snmp_at, Olt.last_error, Olt.is_active,

@@ -68,6 +68,10 @@ async def test_bulkwalk_tidak_membocorkan_socket(monkeypatch):
     assert len(closed) == 3, "socket walk sukses harus ditutup"
 
     monkeypatch.setattr("app.drivers.transport.snmp.bulkCmd", boom_bulk_cmd)
-    with pytest.raises(OSError):
+    # Putaran 20: exception pysnmp mentah dibungkus DriverError supaya
+    # isolasi fase pemanggil tidak tertembus; socket tetap wajib tutup.
+    from app.core.exceptions import DriverError
+
+    with pytest.raises(DriverError):
         await t.bulkwalk("1.3.6.1.2.1.1.1")
     assert len(closed) == 4, "socket walk GAGAL juga harus ditutup"

@@ -19,6 +19,7 @@ def build_driver(olt: Olt) -> OltDriver:
         cli_port=olt.cli_port,
         snmp_community=decrypt_secret(olt.snmp_community_enc),
         snmp_port=olt.snmp_port,
+        snmp_version=olt.snmp_version,
         cli_enable_password=decrypt_secret(olt.cli_enable_password_enc)
         if olt.cli_enable_password_enc
         else None,

@@ -180,7 +180,7 @@ async def test_scheduler_registers_locked_intervals():
             "refresh_graph_rollup", "purge_graph_data", "purge_housekeeping",
             "create_next_activity_log_partition", "advance_active_chains",
             "ensure_activity_log_partitions", "enqueue_missed_daily_backup",
-            "catch_up_purges",
+            "catch_up_purges", "scrub_sensitive_results",
         }
         assert by_name["refresh_graph_rollup"].trigger.interval == timedelta(minutes=15)
         assert by_name["advance_active_chains"].trigger.interval == timedelta(seconds=5)

@@ -23,6 +23,7 @@ class OltCreate(RequestModel):
     snmp_community: str = Field(min_length=1, max_length=255)
     snmp_community_rw: str | None = Field(None, max_length=255)
     snmp_port: int = Field(161, ge=1, le=65535)
+    snmp_version: str = Field("2c", pattern="^(1|2c)$")
     pon_port_count: int = Field(16, ge=1, le=128)
     max_onu_per_port: int = Field(128, ge=1, le=256)
     location: str | None = Field(None, max_length=255)
@@ -54,6 +55,7 @@ class OltUpdate(PatchModel):
     snmp_community: str | None = Field(None, max_length=255)
     snmp_community_rw: str | None = Field(None, max_length=255)
     snmp_port: int | None = Field(None, ge=1, le=65535)
+    snmp_version: str | None = Field(None, pattern="^(1|2c)$")
     pon_port_count: int | None = Field(None, ge=1, le=128)
     max_onu_per_port: int | None = Field(None, ge=1, le=256)
     location: str | None = Field(None, max_length=255)
@@ -69,6 +71,7 @@ class OltTestRequest(RequestModel):
     host: IPv4Address
     snmp_community: str = Field(min_length=1, max_length=255)
     snmp_port: int = Field(161, ge=1, le=65535)
+    snmp_version: str = Field("2c", pattern="^(1|2c)$")
 
 class OltTestResult(BaseModel):
     success: bool
@@ -93,6 +96,7 @@ class OltOut(BaseModel):
     cli_port: int
     cli_username: str
     snmp_port: int
+    snmp_version: str = "2c"
     pon_port_count: int
     max_onu_per_port: int
     location: str | None

@@ -488,6 +488,7 @@ class ZteC320Driver(OltDriver):
         cli_port: int,
         snmp_community: str,
         snmp_port: int,
+        snmp_version: str = "2c",
         cli_enable_password: str | None = None,
     ) -> None:
         self._host = host
@@ -496,7 +497,7 @@ class ZteC320Driver(OltDriver):
         self._cli_protocol = cli_protocol
         self._cli_port = cli_port
         self._cli_enable_password = cli_enable_password
-        self._snmp = SnmpTransport(host, snmp_community, snmp_port)
+        self._snmp = SnmpTransport(host, snmp_community, snmp_port, snmp_version)
 
     def _open_cli(self) -> SshTransport | TelnetTransport:
         # BUG NYATA (ketemu read-only via OLT SBI, 2026-10-24): device_type default

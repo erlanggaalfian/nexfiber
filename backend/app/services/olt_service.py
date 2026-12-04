@@ -547,7 +547,7 @@ async def test_connection(db: AsyncSession, body: OltTestRequest, user: User) ->
     Yang diperbaiki: walk KOSONG tidak lagi dilaporkan sukses — sysDescr kosong
     berarti SNMP tidak benar-benar menjawab, bukan "SNMP menjawab".
     """
-    snmp = SnmpTransport(str(body.host), body.snmp_community, body.snmp_port)
+    snmp = SnmpTransport(str(body.host), body.snmp_community, body.snmp_port, body.snmp_version)
     try:
         rows = await snmp.bulkwalk(OID_SYS_DESCR)
     except AppError as exc:

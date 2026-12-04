@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -14,6 +15,18 @@ SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 # Namespace tetap advisory lock per OLT; harus sama di semua proses.
 CLI_LOCK_NAMESPACE = 0x6E78  # 'nx'
+
+# Kunci SNMP per OLT dalam satu proses worker: job SNMP mandiri dan fase
+# SNMP sync_olt_metrics tidak boleh berjalan bersamaan untuk OLT yang
+# sama (histori sinyal ganda, beban agen berlipat; putaran 20). Antar
+# proses sudah dicegah index partial unique job sync_*; kunci ini
+# menutup celah antar tipe job di proses yang sama (metrik vs optik
+# mandiri adalah tipe berbeda sehingga partial unique mengizinkan).
+_snmp_locks: dict[int, asyncio.Lock] = {}
+
+
+def snmp_lock_for(olt_id: int) -> asyncio.Lock:
+    return _snmp_locks.setdefault(olt_id, asyncio.Lock())
 
 
 @asynccontextmanager

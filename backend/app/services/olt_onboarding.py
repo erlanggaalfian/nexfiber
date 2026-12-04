@@ -49,7 +49,7 @@ CHAIN_TIMEOUT = timedelta(hours=2)
 # Field yang kalau berubah membuat data lama tidak bisa dipercaya lagi -> sinkron ulang.
 RECONNECT_FIELDS = frozenset({
     "host", "cli_port", "cli_protocol", "cli_username", "cli_password",
-    "cli_enable_password", "snmp_port", "snmp_community", "snmp_community_rw",
+    "cli_enable_password", "snmp_port", "snmp_version", "snmp_community", "snmp_community_rw",
 })
 
 # (key, label, job_type) — job_type None = tahap yang dihitung dari DB, bukan job.

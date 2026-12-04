@@ -96,6 +96,25 @@ async def _single_active_xact_lock(db: AsyncSession, olt_id: int, job_type: str,
     )
 
 
+async def diagnostic_xact_lock(db: AsyncSession, onu_id: int) -> None:
+    """Serialkan debounce diagnostik per ONU antartransaksi (putaran 20).
+
+    Debounce diagnostik berlaku per ONU lintas view, tetapi indeks unik
+    hanya per (job_type, onu_id): dua permintaan bersamaan view berbeda
+    sama-sama lolos cek aktif dan berjalan bersamaan. Kunci advisory
+    transaksi per onu_id membuat cek-lalu-enqueue atomik; kunci lepas
+    pada commit/rollback pemanggil. Sesi non-Postgres (fake tes)
+    melewatinya seperti _single_active_xact_lock."""
+    bind = getattr(db, "bind", None)
+    dialect = getattr(bind, "dialect", None)
+    if getattr(dialect, "name", None) != "postgresql":
+        return
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+        {"key": f"nexfiber:diagnostic:{onu_id}"},
+    )
+
+
 async def enqueue(
     db: AsyncSession,
     job_type: str,
