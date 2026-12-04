@@ -319,13 +319,14 @@ export function AuthorizeOnu() {
 
   const jobBusy = authorize.isPending || (job.data != null && !DONE.has(job.data.status));
   const jobFailed = job.data?.status === "failed";
-  // Dropdown splitter difilter menurut OLT + zone yang dipilih (backend juga
-  // menolak splitter OLT/PON/zone lain, jadi dropdown yang menampilkan semuanya
-  // hanya menghasilkan submit yang pasti ditolak). Splitter yang sedang
-  // terpilih dipertahankan sebagai opsi fallback supaya nilai dari preset
-  // tidak hilang diam-diam saat filter berubah.
+  // Dropdown splitter difilter menurut OLT + PON ONU ini + zone yang dipilih
+  // (backend juga menolak splitter OLT/PON/zone lain, jadi dropdown yang
+  // menampilkan semuanya hanya menghasilkan submit yang pasti ditolak).
+  // Splitter yang sedang terpilih dipertahankan sebagai opsi fallback supaya
+  // nilai dari preset tidak hilang diam-diam saat filter berubah.
   const filteredSplitters = (splitters.data ?? []).filter((s) =>
     (s.olt_id == null || s.olt_id === Number(oltId)) &&
+    (s.pon_port_id == null || onu == null || s.pon_port_id === onu.pon_port_id) &&
     (zoneId === "" || s.zone_id == null || s.zone_id === Number(zoneId)));
   const selectedSplitter = (splitters.data ?? []).find((s) => String(s.id) === splitterId);
   const splitterOptions = selectedSplitter &&
