@@ -250,8 +250,13 @@ def test_merge_profiles_skips_names_that_do_not_fit_columns():
 
     device = [
         SimpleNamespace(name="5M_UP", direction="upload", kbps=5120),
-        SimpleNamespace(name="X" * 60 + "_UP", direction="upload", kbps=5120),
+        # 62 + suffix 3 = 65 > device_profile_id String(64): dilewati.
+        SimpleNamespace(name="X" * 62 + "_UP", direction="upload", kbps=5120),
+        # 60 + suffix 3 = 63 <= 64: kini muat sesudah kolom dilebarkan
+        # dari 50 (putaran 16 A6), jadi ikut masuk.
+        SimpleNamespace(name="Y" * 60 + "_UP", direction="upload", kbps=5120),
         SimpleNamespace(name="SMARTOLT-10M_DN", direction="download", kbps=10240),
     ]
     rows = merge_profiles([], device)
-    assert rows == [("5M", "upload", 5120), ("SMARTOLT-10M", "download", 10240)]
+    assert rows == [("5M", "upload", 5120), ("Y" * 60, "upload", 5120),
+                    ("SMARTOLT-10M", "download", 10240)]

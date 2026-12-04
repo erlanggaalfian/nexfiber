@@ -238,8 +238,8 @@ class OnuPresetCreate(RequestModel):
     name: str = Field(min_length=1, max_length=100)
     onu_type_id: IdInt
     vlan: int | None = Field(None, ge=1, le=4094)
-    download_profile: str | None = Field(None, max_length=50)
-    upload_profile: str | None = Field(None, max_length=50)
+    download_profile: str | None = Field(None, max_length=100)
+    upload_profile: str | None = Field(None, max_length=100)
     onu_mode: str = Field("routing", pattern="^(routing|bridging)$")
     wan_mode: str = Field("dhcp", pattern="^(webpage|dhcp|static|pppoe)$")
     zone_id: IdInt | None = None
@@ -260,8 +260,8 @@ class OnuPresetPatch(PatchModel):
     name: str | None = Field(None, min_length=1, max_length=100)
     onu_type_id: IdInt | None = None
     vlan: int | None = Field(None, ge=1, le=4094)
-    download_profile: str | None = Field(None, max_length=50)
-    upload_profile: str | None = Field(None, max_length=50)
+    download_profile: str | None = Field(None, max_length=100)
+    upload_profile: str | None = Field(None, max_length=100)
     onu_mode: str | None = Field(None, pattern="^(routing|bridging)$")
     wan_mode: str | None = Field(None, pattern="^(webpage|dhcp|static|pppoe)$")
     zone_id: IdInt | None = None

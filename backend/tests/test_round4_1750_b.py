@@ -194,7 +194,11 @@ EXTRA_CASES = [
     (OltSettingsUpdate, {}),
     (AdvancedSettingsUpdate, {}),
     (ChangePasswordRequest, {"old_password": "a", "new_password": "b" * 12}),
-    (LocationBody, {}),
+    # LocationBody kini PUT penuh: semua field wajib ada (boleh null),
+    # jadi payload sahnya membawa kedelapan field.
+    (LocationBody, {"zone_id": None, "splitter_id": None, "splitter_port": None,
+                    "customer_name": None, "address": None, "contact": None,
+                    "latitude": None, "longitude": None}),
 ]
 
 

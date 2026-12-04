@@ -85,9 +85,17 @@ async def list_profiles(db: AsyncSession, olt_id: int | None, user: User,
     # nonaktif/gagal push.
     if include_inactive and user.role not in MANAGERS:
         include_inactive = False
+    if olt_id is not None:
+        # olt_id eksplisit di luar scope / terhapus / tidak ada = 404,
+        # bukan 200 berisi baris global saja.
+        if await olt_repo.get_active(db, olt_id, scope_olt_ids(user)) is None:
+            raise NotFoundError("OLT tidak ditemukan")
     if include_inactive:
         scope = scope_olt_ids(user)
-        stmt_ids = select(SpeedProfile.id)
+        # Baris zombie OLT terhapus disaring sama seperti jalur repo.
+        stmt_ids = select(SpeedProfile.id).outerjoin(
+            Olt, SpeedProfile.olt_id == Olt.id).where(
+            or_(SpeedProfile.olt_id.is_(None), Olt.deleted_at.is_(None)))
         if olt_id:
             stmt_ids = stmt_ids.where(or_(SpeedProfile.olt_id == olt_id,
                                           SpeedProfile.olt_id.is_(None)))
@@ -172,11 +180,23 @@ def _require_global_write(olt_id: int | None, user: User) -> None:
         raise ForbiddenError("Speed profile global hanya bisa diubah Superadmin")
 
 
-async def _get(db: AsyncSession, profile_id: int, user: User) -> SpeedProfile:
+async def _get(db: AsyncSession, profile_id: int, user: User,
+               *, allow_deleted_olt: bool = False) -> SpeedProfile:
     profile = await db.get(SpeedProfile, profile_id)
     if profile is None:
         raise NotFoundError(f"Speed profile {profile_id} not found")
     if profile.olt_id is not None:
+        if allow_deleted_olt:
+            # Jalur hapus cleanup: baris zombie OLT terhapus boleh
+            # dijangkau pemilik scope-nya; tenant lain tetap 404.
+            olt = await db.get(Olt, profile.olt_id)
+            if olt is not None and olt.deleted_at is not None:
+                scope = scope_olt_ids(user)
+                if scope is not None and await db.scalar(
+                        select(Olt.id).where(Olt.id == profile.olt_id,
+                                             Olt.id.in_(scope))) is None:
+                    raise NotFoundError(f"Speed profile {profile_id} not found")
+                return profile
         await _check_refs(db, profile.olt_id, None, user)
     return profile
 
@@ -369,7 +389,7 @@ async def get_or_create_from_device(db: AsyncSession, olt_id: int, device_name: 
     profile = SpeedProfile(
         name=clean_profile_name(strip_device_suffix(device_name, direction))[:100],
         direction=direction,
-        speed_kbps=kbps, olt_id=olt_id, device_profile_id=device_name[:50],
+        speed_kbps=kbps, olt_id=olt_id, device_profile_id=device_name[:64],
     )
     try:
         # Savepoint: dua sinkron bersamaan dapat sama-sama lolos cek
@@ -414,7 +434,7 @@ async def list_one(db: AsyncSession, profile_id: int, user: User) -> SpeedProfil
 
 
 async def delete_profile(db: AsyncSession, profile_id: int, user: User) -> None:
-    profile = await _get(db, profile_id, user)
+    profile = await _get(db, profile_id, user, allow_deleted_olt=True)
     _require_global_write(profile.olt_id, user)
     col = Onu.download_speed_profile_id if profile.direction == "download" \
         else Onu.upload_speed_profile_id
@@ -569,11 +589,11 @@ def merge_profiles(existing: list[SpeedProfile], device: list) -> list[tuple[str
         if key in known or item.kbps is None:
             continue
         # Nama yang tidak muat kolomnya (name String(100),
-        # device_profile_id String(50) termasuk suffix arah) dilewati:
+        # device_profile_id String(64) termasuk suffix arah) dilewati:
         # memotong device_profile_id akan mengarang nama CLI yang
         # salah, dan satu nama panjang tidak boleh menggagalkan
         # seluruh job sinkron profil.
-        if not key[0] or len(key[0]) > 100 or len(name) + len(suffix) > 50:
+        if not key[0] or len(key[0]) > 100 or len(name) + len(suffix) > 64:
             continue
         rows.append((name, item.direction, item.kbps))
         # Nama bersih yang sama dari dua nama perangkat (mis.

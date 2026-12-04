@@ -75,9 +75,20 @@ async def _check_master_write(db: AsyncSession, olt_id: int | None, user: User,
     if allow_deleted_cleanup and olt_id is not None:
         olt = await db.get(Olt, olt_id)
         if olt is not None and olt.deleted_at is not None:
-            if user.role == SUPERADMIN or user.role == "admin":
-                return
-            raise ForbiddenError("Hanya manager yang bisa menghapus master OLT terhapus")
+            if user.role not in (SUPERADMIN, "admin"):
+                raise ForbiddenError("Hanya manager yang bisa menghapus master OLT terhapus")
+            # Bersih-bersih zombie tetap dibatasi scope pemiliknya:
+            # Admin tenant lain tidak boleh menghapus master OLT
+            # terhapus tenant lain (di luar cakupan = 404). scope_olt_ids
+            # tidak memfilter deleted_at, jadi keanggotaan OLT terhapus
+            # milik sendiri tetap terbaca di sini.
+            scope = scope_olt_ids(user)
+            if scope is not None:
+                in_scope = await db.scalar(
+                    select(Olt.id).where(Olt.id == olt_id, Olt.id.in_(scope)))
+                if in_scope is None:
+                    raise NotFoundError("OLT tidak ditemukan")
+            return
     await _check_olt_scope(db, olt_id, user)
 
 

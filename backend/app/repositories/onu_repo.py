@@ -764,7 +764,15 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8,
 
 
 def _global_or_scoped(stmt: Select, col, olt_id: int | None, scope: Scope) -> Select:
-    """Rows with olt_id NULL are global; per-OLT rows follow the OLT scope."""
+    """Rows with olt_id NULL are global; per-OLT rows follow the OLT scope.
+
+    Baris zombie (OLT pemilik sudah soft-delete) tidak pernah tampil:
+    scope_olt_ids tidak memfilter deleted_at, jadi tanpa saringan ini
+    daftar VLAN/speed profile memuat baris OLT terhapus yang tidak bisa
+    diubah lewat jalur aktif. Pembersihannya lewat jalur hapus cleanup
+    di service masing-masing."""
+    stmt = stmt.outerjoin(Olt, col == Olt.id).where(
+        or_(col.is_(None), Olt.deleted_at.is_(None)))
     if olt_id:
         stmt = stmt.where(or_(col == olt_id, col.is_(None)))
     if scope is not None:

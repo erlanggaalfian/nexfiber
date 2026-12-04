@@ -145,9 +145,14 @@ def validate_ip(value: str) -> str:
 
 def validate_netmask(value: str) -> str:
     ip = validate_ip(value)
-    if ipaddress.IPv4Network(f"0.0.0.0/{ip}", strict=False).prefixlen is None:  # pragma: no cover
-        raise CommandValidationError("Netmask tidak valid")
-    return ip
+    try:
+        network = ipaddress.IPv4Network(f"0.0.0.0/{ip}", strict=False)
+    except ValueError as exc:
+        # Netmask tidak kontigu (255.255.0.255) melempar NetmaskValueError
+        # dari konstruksi IPv4Network: itu galat masukan klien (422),
+        # bukan bug server (500).
+        raise CommandValidationError("Netmask tidak valid") from exc
+    return str(network.netmask)
 
 
 _UNI_RE = re.compile(r"^(eth|wifi|veip)_\d+/\d+$")

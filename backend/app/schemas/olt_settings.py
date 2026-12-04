@@ -99,6 +99,12 @@ class OltSettingsUpdate(PatchModel):
     signal_critical_dbm: float | None = Field(None, ge=-40, lt=0)
     reject_below_dbm: float | None = Field(None, ge=-40, lt=0)
     clear_reject_below: bool = False
+    # Pengosongan field nullable mengikuti pola clear_reject_below:
+    # tanpa flag ini max_igmp_channels dan kredensial opsional tidak
+    # pernah bisa dikembalikan ke kosong dari UI.
+    clear_max_igmp_channels: bool = False
+    clear_cli_enable_password: bool = False
+    clear_snmp_community_rw: bool = False
     ntp_servers: list[str] | None = Field(None, max_length=8)
     iptv_enabled: bool | None = None
     max_igmp_channels: int | None = Field(None, ge=1, le=1024)

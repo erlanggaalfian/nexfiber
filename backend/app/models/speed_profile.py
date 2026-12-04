@@ -60,7 +60,11 @@ class SpeedProfile(TimestampMixin, Base):
     dba_type: Mapped[str | None] = mapped_column(String(10), nullable=True)  # type1-4
     # Nama profile di device (mis. <name>_UP untuk upload, <name>_DN untuk download) — diisi
     # saat push_to_olt. Satu baris = satu arah, jadi cukup satu field (dulu line/srv terpisah).
-    device_profile_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # 64 = batas nama profil CLI perangkat (validate_profile_name):
+    # nama aplikasi maks 61 + suffix arah 3 karakter harus muat utuh,
+    # kalau tidak push profil nama 48-61 gagal commit sesudah profil
+    # terbuat di perangkat.
+    device_profile_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     tcont_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
     description: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

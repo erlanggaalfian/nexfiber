@@ -41,14 +41,18 @@ class LocationBody(RequestModel):
     dan field itu sebelumnya diterima lalu dibuang diam-diam oleh service.
     """
 
-    zone_id: IdInt | None = None
-    splitter_id: IdInt | None = None
-    splitter_port: SplitterPort | None = None
-    customer_name: str | None = Field(None, max_length=255)
-    address: str | None = Field(None, max_length=500)
-    contact: str | None = Field(None, max_length=100)
-    latitude: float | None = Field(None, ge=-90, le=90)
-    longitude: float | None = Field(None, ge=-180, le=180)
+    # Semua field WAJIB ada (boleh null eksplisit untuk mengosongkan):
+    # PUT parsial sebelumnya mengosongkan field yang tidak dikirim
+    # diam-diam karena default None terbaca sebagai ter-set sesudah
+    # diteruskan ke OnuInfoBody. Field hilang kini 422.
+    zone_id: IdInt | None
+    splitter_id: IdInt | None
+    splitter_port: SplitterPort | None
+    customer_name: str | None = Field(max_length=255)
+    address: str | None = Field(max_length=500)
+    contact: str | None = Field(max_length=100)
+    latitude: float | None = Field(ge=-90, le=90)
+    longitude: float | None = Field(ge=-180, le=180)
 
     @model_validator(mode="after")
     def _coords_paired(self):
@@ -91,9 +95,10 @@ async def refresh_ip(onu_id: PathId, db: AsyncSession = Depends(get_db),
 
 
 @router.put("/{onu_id}/location", response_model=OnuDetail)
-async def update_location(onu_id: PathId, body: LocationBody,
+async def update_location(onu_id: PathId, body: LocationBody, response: Response,
                           db: AsyncSession = Depends(get_db),
                           user: User = Depends(get_current_user)) -> OnuDetail:
+    response.headers["Cache-Control"] = "no-store"
     return await onu_action_service.update_location(
         db, onu_id, body.model_dump(), user)
 

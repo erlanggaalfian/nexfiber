@@ -34,7 +34,7 @@ class GraphDeleteRequest(RequestModel):
     olt_id: IdInt | None = None
     # Cakupan per ONU (prototipe 2026-12-02): serial ONU; bila diisi, hapus
     # hanya histori ONU itu (tetap dibatasi scope OLT pengguna).
-    onu_serial: str | None = None
+    onu_serial: str | None = Field(None, max_length=32)
     # Penjaga server untuk hapus sungguhan: POST /delete menolak tanpa
     # confirm=true, jadi panggilan API langsung yang tidak melewati dialog
     # konfirmasi UI tidak menghapus histori diam-diam. Pratinjau

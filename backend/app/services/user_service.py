@@ -53,9 +53,16 @@ async def get_user(db: AsyncSession, user_id: int, viewer: User) -> UserOut:
     return _out(await _get(db, user_id, viewer))
 
 
-async def _parent_id(db: AsyncSession, role: str, admin_id: int | None, actor: User) -> int | None:
+async def _parent_id(db: AsyncSession, role: str, admin_id: int | None, actor: User,
+                     target_id: int | None = None,
+                     admin_id_explicit: bool = False) -> int | None:
     """Admin only ever creates Users under itself; Superadmin must name the parent Admin."""
     if role != USER:
+        if admin_id_explicit and admin_id is not None:
+            # admin_id terisi pada peran admin/superadmin sebelumnya
+            # dibuang diam-diam dan API menjawab sukses seolah diterima.
+            raise ValidationAppError(
+                "Admin induk hanya untuk peran User; kosongkan admin_id")
         return None
     if actor.role != SUPERADMIN:
         parent_id = actor.id
@@ -63,6 +70,13 @@ async def _parent_id(db: AsyncSession, role: str, admin_id: int | None, actor: U
         raise ValidationAppError("User wajib punya Admin induk")
     else:
         parent_id = admin_id
+    if target_id is not None and parent_id == target_id:
+        # Demote Admin ke user dengan admin_id dirinya sendiri: baris
+        # target masih Admin aktif saat dibaca, jadi cek induk biasa
+        # lolos, lalu scope peran user (owner = admin_id) mempertahankan
+        # akses masa Admin dan count_children menghitung dirinya anak.
+        raise ValidationAppError(
+            "User tidak bisa menjadi Admin induk dirinya sendiri")
     # Kunci baris induk sebelum menilai aktifnya: tanpa kunci, Admin
     # induk bisa dinonaktifkan permintaan bersamaan sesudah cek ini
     # tetapi sebelum commit, meninggalkan anak aktif di bawah Admin
@@ -146,7 +160,8 @@ async def create_user(db: AsyncSession, body: UserCreate, actor: User) -> UserOu
         username=body.username.strip().lower(),
         full_name=body.full_name, role=body.role,
         password_hash=hash_password(body.password),
-        admin_id=await _parent_id(db, body.role, body.admin_id, actor),
+        admin_id=await _parent_id(db, body.role, body.admin_id, actor,
+                                  admin_id_explicit=body.admin_id is not None),
     )
     db.add(user)
     await _save(db)
@@ -260,7 +275,8 @@ async def update_user(db: AsyncSession, user_id: int, body: UserUpdate, actor: U
         # constraint ck_users_admin_id (role user wajib admin_id terisi)
         # selagi admin_id lama masih kosong.
         new_admin_id = await _parent_id(
-            db, role, values.get("admin_id", user.admin_id), actor)
+            db, role, values.get("admin_id", user.admin_id), actor,
+            target_id=user.id, admin_id_explicit="admin_id" in values)
         if "role" in values:
             user.role = role
         user.admin_id = new_admin_id

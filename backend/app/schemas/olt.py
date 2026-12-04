@@ -155,12 +155,19 @@ class PonPortUpdate(RequestModel):
 
 
 class PonZoneChange(RequestModel):
-    zone_id: IdInt
+    # null = lepas zone (Tanpa zona di UI): semua ONU aktif PON ini
+    # menjadi tanpa zone, kecuali yang splitter-nya ber-zone (409).
+    zone_id: IdInt | None
 
 
 class PonBulkResult(BaseModel):
     affected: int
     job_ids: list[int] = []
+    # Kontrak toast frontend: reboot membaca queued/skipped, pindah
+    # zone membaca updated_onus. affected dipertahankan untuk klien lama.
+    queued: int = 0
+    skipped: int = 0
+    updated_onus: int = 0
 
 class OltCardOut(BaseModel):
     """Satu baris olts.cards (JSONB). Bentuknya mengikuti drivers.types.OltCard."""

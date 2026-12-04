@@ -830,7 +830,10 @@ async def update_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int,
         raise NotSupportedError(
             "Konfigurasi perangkat port PON (admin state, range, rogue ONU detect) "
             "belum terverifikasi perintah CLI-nya di perangkat nyata")
-    if body.max_onus is not None:
+    if "max_onus" in body.model_fields_set:
+        # null eksplisit = kembali ke kapasitas default OLT; field
+        # tidak dikirim = tidak berubah. Keduanya dulu sama-sama
+        # diam-diam mempertahankan nilai lama.
         olt = await get_olt(db, olt_id, user)
         # Kunci baris PON selama cek lantai + tulis: worker authorize
         # mengunci baris yang sama saat pick index, jadi penurunan
@@ -843,7 +846,11 @@ async def update_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int,
             _PonPort.id == pon.id).with_for_update())
         if locked is not None:
             pon = locked
-        await _check_pon_capacity_floor(db, olt, pon=pon, new_max_onus=body.max_onus)
+        # Mengosongkan override berarti kapasitas efektif menjadi
+        # default OLT: lantai dicek terhadap nilai efektif itu, bukan
+        # dilewati, supaya PON tidak diam-diam over-capacity.
+        effective = body.max_onus if body.max_onus is not None else olt.max_onu_per_port
+        await _check_pon_capacity_floor(db, olt, pon=pon, new_max_onus=effective)
         pon.max_onus = body.max_onus
         await log_activity(db, action="olt.pon_max_onus", entity_type="olt",
                            entity_id=str(olt_id), success=True, user_id=user.id,
@@ -884,19 +891,23 @@ async def pon_change_zone(db: AsyncSession, olt_id: int, slot: int, port: int,
     # meledak AttributeError sehingga endpoint ini selalu 500. Scope
     # pemilik sama dengan master_data_service._zone_for_write: Admin hanya
     # boleh memindahkan ONU ke zone miliknya, di luar scope = 404.
-    zone = await db.get(Zone, body.zone_id)
-    owner = owner_scope_id(user)
-    if zone is None or (owner is not None and zone.owner_id != owner):
-        raise NotFoundError("Zone tidak ditemukan")
+    if body.zone_id is not None:
+        zone = await db.get(Zone, body.zone_id)
+        owner = owner_scope_id(user)
+        if zone is None or (owner is not None and zone.owner_id != owner):
+            raise NotFoundError("Zone tidak ditemukan")
     # ONU yang splitter-nya ber-zone lain tidak boleh ikut berpindah:
     # sesudah pindah, zone ONU dan zone splitter-nya menyimpang
     # (invariant yang sama dijaga update_splitter dari arah sebaliknya).
+    # Melepas zone (null) sama: splitter ber-zone apa pun menghalangi.
     from app.models.splitter import Splitter
 
+    mismatch_cond = (Splitter.zone_id.is_not(None) if body.zone_id is None
+                     else Splitter.zone_id != body.zone_id)
     mismatched = await db.scalar(
         select(func.count(Onu.id)).join(Splitter, Onu.splitter_id == Splitter.id)
         .where(Onu.pon_port_id == pon.id, Onu.deleted_at.is_(None),
-               Splitter.zone_id.is_not(None), Splitter.zone_id != body.zone_id))
+               Splitter.zone_id.is_not(None), mismatch_cond))
     if mismatched:
         raise ConflictError(
             f"{mismatched} ONU di PON ini memakai splitter ber-zone lain; "
@@ -910,7 +921,8 @@ async def pon_change_zone(db: AsyncSession, olt_id: int, slot: int, port: int,
                                              "zone_id": body.zone_id,
                                              "affected": result.rowcount or 0})
     await db.commit()
-    return PonBulkResult(affected=result.rowcount or 0)
+    return PonBulkResult(affected=result.rowcount or 0,
+                         updated_onus=result.rowcount or 0)
 
 
 async def _reboot_onus(db: AsyncSession, olt_id: int, user: User,
@@ -952,7 +964,9 @@ async def _reboot_onus(db: AsyncSession, olt_id: int, user: User,
                        olt_id=olt_id, after={"slot": slot, "port": port,
                                              "jobs": len(job_ids)})
     await db.commit()
-    return PonBulkResult(affected=len(job_ids), job_ids=job_ids)
+    return PonBulkResult(affected=len(job_ids), job_ids=job_ids,
+                         queued=len(job_ids),
+                         skipped=len(onus) - len(job_ids))
 
 
 async def pon_reboot_onus(db: AsyncSession, olt_id: int, slot: int, port: int,
@@ -1128,6 +1142,20 @@ async def update_olt_settings(db: AsyncSession, olt_id: int, body: OltSettingsUp
     if data.get("clear_reject_below"):
         settings["reject_below_dbm"] = None
         changed.append("reject_below_dbm")
+    if data.get("clear_max_igmp_channels"):
+        settings["max_igmp_channels"] = None
+        changed.append("max_igmp_channels")
+    # Mengosongkan kredensial opsional adalah perubahan koneksi:
+    # job pending lama dibangun dengan kredensial itu, jadi rantai
+    # sinkron dimulai ulang sama seperti mengganti kredensial.
+    cleared_secret = False
+    for flag, field in (("clear_cli_enable_password", "cli_enable_password"),
+                        ("clear_snmp_community_rw", "snmp_community_rw")):
+        if data.get(flag) and getattr(olt, SECRET_FIELDS[field]) is not None:
+            setattr(olt, SECRET_FIELDS[field], None)
+            changed.append(field)
+            cleared_secret = True
+    reconnected = reconnected or cleared_secret
     # Urutan ambang terhadap keadaan AKHIR (lama + patch): kritis harus
     # lebih negatif dari peringatan. Pasangan terbalik (mis. warn -32,
     # critical -30) membuat label kritis tidak pernah lebih parah dari

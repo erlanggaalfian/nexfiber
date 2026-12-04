@@ -157,6 +157,16 @@ def _window(date_from: date, date_to: date) -> tuple[datetime, datetime]:
 
 async def _onu_ids(db: AsyncSession, user: User, olt_id: int | None,
                    onu_serial: str | None = None, *, include_deleted: bool = False):
+    if onu_serial is not None:
+        # Serial terisi tetapi kosong sesudah strip bukan "semua scope":
+        # klien yang bermaksud per ONU tidak boleh melebar diam-diam
+        # menjadi hapus/seri seluruh scope. Tanpa serial sama sekali
+        # (None) tetap berarti semua scope secara eksplisit.
+        onu_serial = onu_serial.strip()
+        if not onu_serial:
+            raise ValidationAppError(
+                "Nomor seri tidak boleh kosong; kosongkan field-nya "
+                "untuk cakupan semua ONU")
     if onu_serial:
         scope = scope_olt_ids(user)
         # Serial bisa dipakai ulang sesudah soft-delete: baris aktif

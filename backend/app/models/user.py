@@ -13,6 +13,11 @@ class User(TimestampMixin, Base):
     __tablename__ = "users"
     __table_args__ = (
         CheckConstraint("(role = 'user') = (admin_id IS NOT NULL)", name="ck_users_admin_id"),
+        # User tidak boleh menjadi Admin induk dirinya sendiri: scope
+        # peran user memakai admin_id sebagai owner, jadi admin_id = id
+        # mempertahankan akses masa Admin dan menghitung dirinya anak.
+        CheckConstraint("admin_id IS NULL OR admin_id <> id",
+                        name="ck_users_admin_not_self"),
         # Partial unique case-insensitive: username user ter-soft-delete
         # bisa dipakai lagi, dan "Budi" tidak bisa hidup berdampingan
         # dengan "budi".

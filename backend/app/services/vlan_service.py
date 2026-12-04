@@ -41,6 +41,11 @@ async def list_vlans(db: AsyncSession, olt_id: int | None, user: User,
     # sama seperti pola speed profile.
     if include_inactive and user.role not in MANAGERS:
         include_inactive = False
+    if olt_id is not None:
+        # olt_id eksplisit di luar scope / terhapus / tidak ada = 404,
+        # bukan 200 berisi baris global saja.
+        if await olt_repo.get_active(db, olt_id, scope_olt_ids(user)) is None:
+            raise NotFoundError("OLT tidak ditemukan")
     rows = await onu_repo.list_vlans(db, olt_id, scope_olt_ids(user),
                                      include_inactive=include_inactive)
     pending_ids = await _pending_push_ids(db, [v.id for v in rows if not v.is_active])
@@ -107,11 +112,24 @@ async def push_vlan(db: AsyncSession, vlan_db_id: int, user: User) -> int:
     return job.id
 
 
-async def _get_scoped(db: AsyncSession, vlan_db_id: int, user: User) -> Vlan:
+async def _get_scoped(db: AsyncSession, vlan_db_id: int, user: User,
+                      *, allow_deleted_olt: bool = False) -> Vlan:
     vlan = await db.get(Vlan, vlan_db_id)
     if vlan is None:
         raise NotFoundError(f"VLAN {vlan_db_id} not found")
     if vlan.olt_id is not None:
+        if allow_deleted_olt:
+            # Jalur hapus cleanup: baris zombie OLT terhapus boleh
+            # dijangkau pemilik scope-nya supaya bisa dibersihkan;
+            # tenant lain tetap 404.
+            olt = await db.get(Olt, vlan.olt_id)
+            if olt is not None and olt.deleted_at is not None:
+                scope = scope_olt_ids(user)
+                if scope is not None and await db.scalar(
+                        select(Olt.id).where(Olt.id == vlan.olt_id,
+                                             Olt.id.in_(scope))) is None:
+                    raise NotFoundError(f"VLAN {vlan_db_id} not found")
+                return vlan
         # Di luar cakupan OLT = 404, sama seperti endpoint lain (PRD 3.7).
         await _get_olt(db, vlan.olt_id, user)
     return vlan
@@ -292,10 +310,16 @@ async def set_ports(db: AsyncSession, vlan_db_id: int, ports: dict[str, str],
 async def delete_vlan(db: AsyncSession, vlan_db_id: int, user: User) -> int | None:
     """Global VLAN: hapus baris langsung. VLAN milik OLT: job hapus di device dulu,
     baris dihapus oleh worker setelah OLT menerima command."""
-    vlan = await _get_scoped(db, vlan_db_id, user)
+    vlan = await _get_scoped(db, vlan_db_id, user, allow_deleted_olt=True)
     _require_global_write(vlan, user)
     await _ensure_unused(db, vlan)
-    if vlan.olt_id is None:
+    olt_deleted = False
+    if vlan.olt_id is not None:
+        olt = await db.get(Olt, vlan.olt_id)
+        olt_deleted = olt is not None and olt.deleted_at is not None
+    if vlan.olt_id is None or olt_deleted:
+        # Zombie OLT terhapus: tidak ada perangkat untuk menerima job
+        # hapus, baris dibersihkan langsung seperti VLAN global.
         # _ensure_unused hanya menghitung ONU aktif; FK dari baris ONU
         # ter-soft-delete menabrak delete keras selamanya. Kosongkan
         # rujukan baris terhapus dalam transaksi yang sama.
