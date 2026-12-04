@@ -75,7 +75,7 @@ SUPPORTED_KINDS: dict[str, tuple[bool, str | None]] = {
     "external-id": (False, "Hanya kolom DB Nexfiber."),
     "onu-type": (True, None),
     "speed-profile": (True, None),
-    "mgmt-ip": (True, "auto-assign butuh IP pool di OLT."),
+    "mgmt-ip": (True, "IP Manajemen ip-host 2: VLAN bertipe management + profil tcont manajemen di OLT."),
     "voip-enable": (True, None),
     "voip-disable": (True, None),
     "reboot": (True, None),
@@ -510,3 +510,77 @@ def build_replace_sn(slot: int, port: int, onu_id: int, *, onu_type: str,
         raise CommandValidationError(f"Serial number tidak valid: {new_sn!r}")
     return [f"interface {olt_iface(slot, port)}",
             f"onu {onu_id} type {validate_profile_name(onu_type)} sn {sn}", "exit"]
+
+
+def build_mgmt_ip_host(slot: int, port: int, onu_id: int, *, mode: str,
+                       vlan: int | None = None, ip: str | None = None,
+                       netmask: str | None = None, gateway: str | None = None,
+                       profile: str | None = None,
+                       wan_remote: bool = False) -> list[str]:
+    """IP Manajemen ip-host 2 (bentuk popup SmartOLT, sintaks produksi C320).
+
+    mode: inactive | dhcp | static. DHCP/Static membangun infrastruktur
+    VLAN manajemen penuh (tcont 2, gemport 2, service-port 2, flow 2,
+    vlan-filter iphost 2) lalu mengisi ip-host 2. Inactive membongkar
+    infrastruktur itu dan mengunci TR-069 yang menumpang iphost 2.
+    Akses Remote WAN memakai security-mgmt ingress-type wan (web dan
+    telnet); sebagian ONT tidak mendukungnya, pengirim menoleransinya.
+    """
+    iface = onu_iface(slot, port, onu_id)
+    if mode == "inactive":
+        return [
+            f"interface {iface}",
+            "no service-port 2",
+            "no gemport 2",
+            "no tcont 2",
+            "exit",
+            f"pon-onu-mng {iface}",
+            "tr069-mgmt 1 state lock",
+            "no tr069-mgmt 1 acs",
+            "no ip-host 2",
+            "no vlan-filter-mode iphost 2",
+            "no flow 2",
+            "exit",
+        ]
+    if mode not in ("dhcp", "static"):
+        raise CommandValidationError("mode harus inactive, dhcp, atau static")
+    if vlan is None:
+        raise CommandValidationError("mode dhcp/static butuh VLAN manajemen")
+    v = validate_vlan(vlan)
+    if not profile:
+        raise CommandValidationError("profil tcont manajemen wajib diisi")
+    prof = validate_profile_name(profile)
+    commands = [
+        f"interface {iface}",
+        f"tcont 2 profile {prof}",
+        "gemport 2 tcont 2",
+        f"gemport 2 traffic-limit downstream {prof}",
+        f"service-port 2 vport 2 user-vlan {v} vlan {v}",
+        "exit",
+        f"pon-onu-mng {iface}",
+        "flow 2 switch switch_0/1",
+        "flow mode 2 tag-filter vlan-filter untag-filter discard",
+        f"flow 2 pri 2 vlan {v}",
+        "gemport 2 flow 2",
+        "switchport-bind switch_0/1 iphost 2",
+        "vlan-filter-mode iphost 2 tag-filter vlan-filter untag-filter discard",
+        f"vlan-filter iphost 2 pri 2 vlan {v}",
+    ]
+    if mode == "dhcp":
+        commands.append(
+            "ip-host 2 dhcp-enable enable ping-response enable "
+            "traceroute-response enable")
+    else:
+        if not ip:
+            raise CommandValidationError("mode static butuh ip")
+        commands.append(
+            f"ip-host 2 ip {validate_ip(ip)} "
+            f"mask {validate_netmask(netmask or '255.255.255.0')} "
+            f"gateway {validate_ip(gateway or '0.0.0.0')}")
+    ingress = "forward" if wan_remote else "discard"
+    commands.append(
+        f"security-mgmt 1 state enable mode {ingress} ingress-type wan protocol web")
+    commands.append(
+        f"security-mgmt 2 state enable mode {ingress} ingress-type wan protocol telnet")
+    commands.append("exit")
+    return commands

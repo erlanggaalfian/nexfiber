@@ -226,6 +226,10 @@ class OnuSnapshot:
     # None = stanza tidak terbaca (kolom DB tidak disentuh); [] = stanza
     # terbaca dan memang tidak ada service-port.
     service_port_indices: list[int] | None = None
+    # Akses Remote WAN dari `security-mgmt 1 ... ingress-type wan` stanza
+    # pon-onu-mng: True = forward (terbuka), False = discard, None = tidak
+    # ada barisnya (kolom DB tidak disentuh).
+    wan_remote_access: bool | None = None
 
 
 @dataclass

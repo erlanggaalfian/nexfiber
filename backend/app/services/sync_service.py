@@ -1023,6 +1023,8 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 and snap.management_ips is not None:
             onu.mgmt_ip_mode = None
             onu.ip_address = None
+        if snap.wan_remote_access is not None:
+            onu.wan_remote_access = snap.wan_remote_access
         if wan_frozen:
             pass
         elif wan_ip:

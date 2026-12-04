@@ -98,6 +98,8 @@ export type ModalOnu = {
   /** Hanya dikirim backend untuk role manager; undefined/null = tidak boleh/tidak ada. */
   pppoe_password?: string | null;
   mgmt_ip_mode: string | null;
+  mgmt_vlan?: number | null;
+  wan_remote_access?: boolean;
   ip_address: string | null;
   download_profile_name: string | null;
   upload_profile_name: string | null;
@@ -303,7 +305,9 @@ export function OnuActionModals(
     case "mgmt-ip":
       return (
         <MgmtIpModal {...common("mgmt-ip")} oltId={onu.olt_id}
-          current={{ mode: onu.mgmt_ip_mode, ip: onu.ip_address }}
+          current={{ mode: onu.mgmt_ip_mode, ip: onu.ip_address,
+                     mgmtVlan: onu.mgmt_vlan ?? null,
+                     wanRemote: onu.wan_remote_access ?? false }}
           onSubmit={(body) => act("mgmt-ip", { ...body })} />
       );
     case "voip-enable":

@@ -2,6 +2,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     DateTime,
     Enum,
     ForeignKey,
@@ -268,6 +269,10 @@ class Onu(TimestampMixin, Base):
     pppoe_username: Mapped[str | None] = mapped_column(String(100), nullable=True)
     pppoe_password_enc: Mapped[bytes | None] = mapped_column(nullable=True)
     mgmt_ip_mode: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Akses Remote WAN (security-mgmt ingress-type wan): True = web/telnet
+    # ONU terbuka dari internet luar. Diadopsi dari perangkat saat sinkron.
+    wan_remote_access: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false")
     latitude: Mapped[float | None] = mapped_column(Numeric(9, 6), nullable=True)
     longitude: Mapped[float | None] = mapped_column(Numeric(9, 6), nullable=True)
 

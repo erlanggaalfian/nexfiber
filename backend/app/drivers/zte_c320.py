@@ -632,6 +632,7 @@ class ZteC320Driver(OltDriver):
 
     async def _send_config(self, cli, commands: list[str], *, persist: bool = False,
                            absent_ok: frozenset[str] = frozenset(),
+                           tolerated_ok: frozenset[str] = frozenset(),
                            ) -> DriverResult:
         """Kirim perintah config SATU PER SATU, berhenti pada error pertama.
 
@@ -691,6 +692,13 @@ class ZteC320Driver(OltDriver):
                         "tidak dikirim ke OLT")
         outputs: list[str] = []
         sent: list[str] = []
+        skipped: list[str] = []
+
+        def _skipped_note(sk: list[str]) -> str:
+            if not sk:
+                return ""
+            return ("Catatan: perintah opsional dilewati karena tidak "
+                    f"didukung ONT ini: {'; '.join(sk)}")
 
         def _done(success: bool, message: str = "", transient: bool = False) -> DriverResult:
             # Satu pintu hasil _send_config: perintah dan keluaran yang
@@ -746,6 +754,12 @@ class ZteC320Driver(OltDriver):
                     # berikutnya): keadaan tujuan tercapai, lanjutkan
                     # urutan alih-alih menggagalkan retry selamanya.
                     continue
+                if cmd in tolerated_ok:
+                    # Perintah opsional yang tidak didukung sebagian ONT
+                    # (mis. security-mgmt ingress-type wan): lewati dan
+                    # catat, inti operasi tetap dinilai dari perintah lain.
+                    skipped.append(cmd)
+                    continue
                 await _leave_config()
                 return _done(
                     False,
@@ -758,7 +772,9 @@ class ZteC320Driver(OltDriver):
         # melaporkan sukses palsu untuk perintah yang ditolak perangkat.
         if is_error_output(exit_out, ZTE_ERROR_PATTERNS):
             last_cmd = commands[-1] if commands else "configure terminal"
-            if not (last_cmd in absent_ok and is_absence_output(exit_out)):
+            if last_cmd in tolerated_ok:
+                skipped.append(last_cmd)
+            elif not (last_cmd in absent_ok and is_absence_output(exit_out)):
                 return _done(
                     False,
                     f"OLT menolak perintah '{redact_secrets(last_cmd)}' "
@@ -769,7 +785,7 @@ class ZteC320Driver(OltDriver):
                 "Keluaran exit menunggu konfirmasi; dibatalkan, "
                 "tidak dilaporkan sukses")
         if not persist:
-            return _done(True)
+            return _done(True, _skipped_note(skipped))
         # Di luar mode config (privileged) — `write` di dalam mode config akan
         # ditolak perangkat. _run_write menunggu tanda selesai [OK]; prompt
         # konfirmasi TIDAK pernah dijawab "y" diam-diam (kebijakan yang sama
@@ -792,7 +808,7 @@ class ZteC320Driver(OltDriver):
                 # sesaat: job idempoten layak diulang supaya write
                 # dicoba lagi, bukan ditutup permanen.
                 transient=write_fail == "tidak_selesai")
-        return _done(True)
+        return _done(True, _skipped_note(skipped))
 
     async def test_connection(self) -> ConnectionCheck:
         """CLI dan SNMP diuji sendiri-sendiri, dua boolean dari dua percobaan nyata.
@@ -1432,6 +1448,7 @@ class ZteC320Driver(OltDriver):
         pppoe = _parse_onu_pppoe(config_out)
         wan_vlans = _parse_onu_wan_vlan(config_out)
         management_ips = _parse_onu_management_ips(config_out)
+        wan_remote = _parse_onu_wan_remote(config_out)
         mng_positions = {(slot, port, onu_id)
                          for slot, port, onu_id, _body in _mng_stanzas(config_out)}
         onus = []
@@ -1460,6 +1477,7 @@ class ZteC320Driver(OltDriver):
                 snap.pppoe_unreadable = True
             snap.wan_vlan = wan_vlans.get((snap.slot, snap.port, snap.onu_id))
             snap.management_ips = management_ips.get((snap.slot, snap.port, snap.onu_id))
+            snap.wan_remote_access = wan_remote.get((snap.slot, snap.port, snap.onu_id))
             snap.mng_read = (snap.slot, snap.port, snap.onu_id) in mng_positions
             snap.service_port_indices = sp_indices.get(
                 (snap.slot, snap.port, snap.onu_id))
@@ -2134,7 +2152,8 @@ class ZteC320Driver(OltDriver):
             return await self._send_config(cli, commands, persist=True,
                                            absent_ok=frozenset(removals))
 
-    async def run_onu_commands(self, commands: list[str]) -> DriverResult:
+    async def run_onu_commands(self, commands: list[str], *,
+                               tolerated: frozenset[str] = frozenset()) -> DriverResult:
         """Blok perintah aksi ONU dari `zte_onu_actions` — satu sesi CLI, satu result.
 
         Terbukti di OLT TGR (ONU uji gpon-onu_1/4/1:11, 2026-10-25): `send_config_set`
@@ -2159,7 +2178,8 @@ class ZteC320Driver(OltDriver):
         absent_ok = frozenset(c for c in commands if c.startswith("no "))
         async with self._open_cli() as cli:
             return await self._send_config(cli, commands, persist=True,
-                                           absent_ok=absent_ok)
+                                           absent_ok=absent_ok,
+                                           tolerated_ok=tolerated)
 
     async def restore_factory(self, slot: int, port: int, onu_id: int) -> DriverResult:
         """Restore factory dijawab 501: sintaksnya belum terbukti di perangkat.
@@ -2751,6 +2771,21 @@ def _parse_onu_management_ips(
             rows[(slot, port, onu_id)] = found
         elif not _IPHOST_RE.search(body) and not _GEM_FLOW_RE.search(body):
             rows[(slot, port, onu_id)] = []
+    return rows
+
+
+def _parse_onu_wan_remote(output: str) -> dict[tuple[int, int, int], bool]:
+    """Akses Remote WAN per ONU dari `security-mgmt 1` stanza pon-onu-mng:
+    mode forward ingress-type wan = terbuka (True), discard = tertutup
+    (False). ONU tanpa baris security-mgmt tidak masuk hasil (tidak
+    diketahui, kolom DB tidak disentuh)."""
+    rows: dict[tuple[int, int, int], bool] = {}
+    for slot, port, onu_id, body in _mng_stanzas(output):
+        m = re.search(
+            r"security-mgmt\s+1\s+state\s+enable\s+mode\s+(forward|discard)\s+"
+            r"ingress-type\s+wan", body, re.I)
+        if m:
+            rows[(slot, port, onu_id)] = m.group(1).lower() == "forward"
     return rows
 
 

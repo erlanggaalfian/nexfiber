@@ -261,7 +261,7 @@ export type OnuDetail = OnuRow & {
   download_speed_profile_id: number | null; upload_speed_profile_id: number | null;
   line_profile_id: string | null; srv_profile_id: string | null;
   /** Metode konfigurasi WAN: omci (CLI) atau tr069 (GenieACS). */
-  config_method?: string; tr069_profile_id?: number | null;
+  config_method?: string; tr069_profile_id?: number | null; wan_remote_access?: boolean;
   software_version: string | null; hardware_version: string | null;
   onu_mode: string | null; wan_mode: string | null; mgmt_ip_mode: string | null;
   mgmt_vlan?: number | null;

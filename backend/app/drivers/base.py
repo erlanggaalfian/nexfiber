@@ -180,7 +180,8 @@ class OltDriver(ABC):
     async def restore_factory(self, slot: int, port: int, onu_id: int) -> DriverResult:
         """Reset ONU ke setelan pabrik (aksi destruktif, selalu lewat job + konfirmasi UI)."""
 
-    async def run_onu_commands(self, commands: list[str]) -> DriverResult:
+    async def run_onu_commands(self, commands: list[str], *,
+                               tolerated: frozenset[str] = frozenset()) -> DriverResult:
         """Kirim satu blok perintah config ONU yang sudah dibangun pemanggil.
 
         Dipakai aksi/konfigurasi ONU (modal SmartOLT) supaya setiap kind tidak perlu

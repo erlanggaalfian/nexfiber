@@ -228,3 +228,74 @@ def test_port_config_entry_eth_dan_wifi_tanpa_sandi():
                                   "allowed_vlans": [], "ssid": "Rumah", "auth_mode": "wpa2"})
     assert "password" not in wifi[2]
     assert port_config_entry("mgmt-ip", {"mode": "pool"}) is None
+
+
+
+# ------------------------------------------------- IP Manajemen ip-host 2
+
+def test_mgmt_ip_host_dhcp_membangun_infrastruktur():
+    from app.drivers.zte_onu_actions import build_mgmt_ip_host
+
+    cmds = build_mgmt_ip_host(1, 1, 5, mode="dhcp", vlan=100,
+                              profile="SMARTOLT-VOIPMNG-10M")
+    assert "tcont 2 profile SMARTOLT-VOIPMNG-10M" in cmds
+    assert "service-port 2 vport 2 user-vlan 100 vlan 100" in cmds
+    assert "flow 2 pri 2 vlan 100" in cmds
+    assert any(c.startswith("ip-host 2 dhcp-enable enable") for c in cmds)
+    assert any("security-mgmt 1" in c and "mode discard" in c for c in cmds)
+
+
+def test_mgmt_ip_host_static_ip_subnet_gateway():
+    from app.drivers.zte_onu_actions import build_mgmt_ip_host
+
+    cmds = build_mgmt_ip_host(1, 1, 5, mode="static", vlan=100,
+                              ip="192.168.1.100", netmask="255.255.255.0",
+                              gateway="192.168.1.1",
+                              profile="SMARTOLT-VOIPMNG-10M", wan_remote=True)
+    assert ("ip-host 2 ip 192.168.1.100 mask 255.255.255.0 "
+            "gateway 192.168.1.1") in cmds
+    assert any("security-mgmt 1" in c and "mode forward" in c for c in cmds)
+    assert any("security-mgmt 2" in c and "protocol telnet" in c for c in cmds)
+
+
+def test_mgmt_ip_host_inactive_membongkar():
+    from app.drivers.zte_onu_actions import build_mgmt_ip_host
+
+    cmds = build_mgmt_ip_host(1, 1, 5, mode="inactive")
+    for expected in ("no service-port 2", "no gemport 2", "no tcont 2",
+                     "no ip-host 2", "no flow 2", "tr069-mgmt 1 state lock"):
+        assert expected in cmds
+
+
+def test_mgmt_ip_host_menolak_input_tidak_sah():
+    from app.drivers.errors import CommandValidationError
+    from app.drivers.zte_onu_actions import build_mgmt_ip_host
+
+    with pytest.raises(CommandValidationError):
+        build_mgmt_ip_host(1, 1, 5, mode="static", vlan=100,
+                           profile="X-10M")  # tanpa ip
+    with pytest.raises(CommandValidationError):
+        build_mgmt_ip_host(1, 1, 5, mode="dhcp", profile="X-10M")  # tanpa vlan
+    with pytest.raises(CommandValidationError):
+        build_mgmt_ip_host(1, 1, 5, mode="pool", vlan=100, profile="X-10M")
+
+
+def test_parse_wan_remote_dari_running_config():
+    from app.drivers.zte_c320 import _parse_onu_wan_remote
+
+    out = (
+        "pon-onu-mng gpon-onu_1/1/1:5\n"
+        "  security-mgmt 1 state enable mode forward ingress-type wan protocol web\n"
+        "  security-mgmt 2 state enable mode forward ingress-type wan protocol telnet\n"
+        "!\n"
+        "pon-onu-mng gpon-onu_1/1/1:6\n"
+        "  security-mgmt 1 state enable mode discard ingress-type wan protocol web\n"
+        "!\n"
+        "pon-onu-mng gpon-onu_1/1/1:7\n"
+        "  flow 1 switch switch_0/1\n"
+        "!\n"
+    )
+    rows = _parse_onu_wan_remote(out)
+    assert rows[(1, 1, 5)] is True
+    assert rows[(1, 1, 6)] is False
+    assert (1, 1, 7) not in rows

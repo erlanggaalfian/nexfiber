@@ -422,9 +422,14 @@ def _build_commands(kind: str, onu: Onu, pon: PonPort, body: dict,
         return za.build_onu_type(slot, port, idx,
                                  onu_type=_str_field(body, "onu_type_name"))
     if kind == "mgmt-ip":
-        return za.build_mgmt_ip(slot, port, idx, mode=_str_field(body, "mode"),
-                                ip=_opt_str_field(body, "ip"),
-                                netmask=_opt_str_field(body, "netmask"))
+        return za.build_mgmt_ip_host(
+            slot, port, idx, mode=_str_field(body, "mode"),
+            vlan=body.get("_mgmt_vlan_number"),
+            ip=_opt_str_field(body, "ip"),
+            netmask=_opt_str_field(body, "netmask"),
+            gateway=_opt_str_field(body, "gateway"),
+            profile=body.get("_mgmt_profile"),
+            wan_remote=body.get("wan_remote") is True)
     if kind in ("voip-enable", "voip-disable"):
         # Nomor/sandi SIP TIDAK punya sintaks OLT-CLI yang terbukti (hanya
         # `voip protocol sip|none`). Modal lama mengirim keduanya dan backend
@@ -727,6 +732,54 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         if onu_type.is_active is False:
             raise ValidationError("Tipe ONU nonaktif tidak bisa diterapkan")
         body = {**body, "onu_type_name": onu_type.name}
+    if kind == "mgmt-ip":
+        # IP Manajemen ip-host 2 (popup SmartOLT): VLAN wajib VLAN bertipe
+        # management di master OLT ini, profil tcont manajemen dicari dari
+        # katalog profil OLT, subnet boleh prefix atau netmask titik.
+        mode = body.get("mode")
+        if mode not in ("inactive", "dhcp", "static"):
+            raise ValidationError("mode harus inactive, dhcp, atau static")
+        raw_mask = body.get("netmask")
+        if raw_mask is not None:
+            if isinstance(raw_mask, int) and not isinstance(raw_mask, bool):
+                prefix = raw_mask
+            elif isinstance(raw_mask, str) and raw_mask.strip().isdigit():
+                prefix = int(raw_mask.strip())
+            else:
+                prefix = None
+            if prefix is not None:
+                if not 0 <= prefix <= 32:
+                    raise ValidationError("prefix subnet harus 0 sampai 32")
+                mask_int = (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF if prefix else 0
+                body = {**body, "netmask": ".".join(
+                    str((mask_int >> s) & 0xFF) for s in (24, 16, 8, 0))}
+        if mode != "inactive":
+            vlan_master_id = _id_field(body, "vlan_id")
+            vlan_row = await db.get(Vlan, vlan_master_id) if vlan_master_id else None
+            if vlan_row is None or vlan_row.olt_id not in (None, onu.olt_id):
+                raise ValidationError("VLAN manajemen tidak dikenal di OLT ini")
+            if vlan_row.type != "management":
+                raise ValidationError(
+                    f"VLAN {vlan_row.vlan_id} belum ditandai management; "
+                    "tandai dulu di halaman OLT VLAN")
+            profile_name = None
+            for pattern in ("%voipmng%", "%mgmt%", "%mng%"):
+                profile_name = await db.scalar(
+                    select(SpeedProfile.name).where(
+                        SpeedProfile.name.ilike(pattern),
+                        (SpeedProfile.olt_id == onu.olt_id)
+                        | SpeedProfile.olt_id.is_(None)).limit(1))
+                if profile_name:
+                    break
+            if not profile_name and onu.download_speed_profile_id:
+                profile_name = await db.scalar(
+                    select(SpeedProfile.name).where(
+                        SpeedProfile.id == onu.download_speed_profile_id))
+            if not profile_name:
+                raise ValidationError(
+                    "Profil tcont manajemen tidak ditemukan di katalog OLT ini")
+            body = {**body, "_mgmt_vlan_number": vlan_row.vlan_id,
+                    "_mgmt_profile": profile_name}
     # Pre-check bentrok SEBELUM perintah dikirim ke perangkat: kalau dicek sesudah,
     # perangkat sudah berubah tapi commit DB gagal (unique index) dan keduanya menyimpang.
     if kind == "replace-sn":
@@ -865,7 +918,13 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         _assert_built_identity(fresh, built_identity)
         onu = fresh
         try:
-            result = await driver.run_onu_commands(commands)
+            # security-mgmt (Akses Remote WAN) tidak didukung sebagian ONT:
+            # kegagalannya dilewati dengan catatan, inti IP Manajemen tetap
+            # dinilai dari perintah ip-host/infrastruktur.
+            tolerated = (frozenset(c for c in commands
+                                   if c.startswith("security-mgmt"))
+                         if kind == "mgmt-ip" else frozenset())
+            result = await driver.run_onu_commands(commands, tolerated=tolerated)
         except Exception as exc:
             if is_session_refusal(exc):
                 raise ConflictError(
@@ -964,20 +1023,39 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         stored["wifi"] = section
         onu.port_configs = stored
     # Mgmt-IP sukses wajib ditulis balik: tanpa ini modal dibuka ulang menampilkan
-    # mode/IP lama sampai sync berikutnya. Mode perintah dipetakan kembali ke mode
-    # perangkat: manual -> static, release -> inactive. Pool (auto-assign) tidak
-    # menimpa IP lama karena IP barunya belum diketahui sampai sync berikutnya.
+    # mode/IP lama sampai sync berikutnya. DHCP tidak menimpa IP lama karena IP
+    # barunya belum diketahui sampai sync berikutnya. Inactive membongkar
+    # infrastruktur iphost 2, jadi TR-069 yang menumpang di sana ikut lepas.
     if result.success and kind == "mgmt-ip":
         mode = body.get("mode")
-        if mode == "manual":
+        # Nomor VLAN management tampil dari service_vlan_ids (is_management),
+        # jadi daftar itu ikut ditulis supaya modal dibuka ulang benar.
+        svc_vlans = list(onu.service_vlan_ids or [])
+        if mode == "static":
             onu.mgmt_ip_mode = "static"
             if body.get("ip"):
                 onu.ip_address = str(body["ip"]).strip()
-        elif mode == "release":
+            if body.get("_mgmt_vlan_number") not in svc_vlans:
+                svc_vlans.append(body["_mgmt_vlan_number"])
+        elif mode == "inactive":
             onu.mgmt_ip_mode = "inactive"
             onu.ip_address = None
-        elif mode == "pool":
+            mgmt_numbers = set((await db.execute(
+                select(Vlan.vlan_id).where(
+                    Vlan.type == "management",
+                    (Vlan.olt_id == onu.olt_id) | Vlan.olt_id.is_(None))
+            )).scalars().all())
+            svc_vlans = [n for n in svc_vlans if n not in mgmt_numbers]
+            if onu.config_method == "tr069":
+                onu.config_method = "omci"
+                onu.tr069_profile_id = None
+        elif mode == "dhcp":
             onu.mgmt_ip_mode = "dhcp"
+            if body.get("_mgmt_vlan_number") not in svc_vlans:
+                svc_vlans.append(body["_mgmt_vlan_number"])
+        if mode in ("dhcp", "static"):
+            onu.wan_remote_access = body.get("wan_remote") is True
+        onu.service_vlan_ids = svc_vlans
     await log_activity(
         db, action=f"onu.action.{kind}", entity_type="onu", entity_id=str(onu.id),
         success=result.success, user_id=user.id, olt_id=onu.olt_id, onu_id=onu.id,
