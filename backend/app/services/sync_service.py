@@ -1308,9 +1308,22 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
         or bool(inventory.get("onus_added")) or bool(inventory.get("onus_updated")) \
         or not inventory.get("inventory_failed") \
         or (not metadata.get("metadata_failed")
-            and not metadata.get("provisioning_failed"))
+            and not metadata.get("provisioning_failed")) \
+        or not metadata.get("pon_refresh_failed")
     if has_data:
         _mark_olt_ok(olt, now)
+    else:
+        # Semua fase gagal: job harus failed, bukan success kosong
+        # yang membuat OLT tak terjangkau tampak tersinkron. Fase
+        # parsial sudah tercommit per fase di atas; kegagalan
+        # dicatat sebagai sebab job (putaran 44 C-P4).
+        reasons = [str(v) for v in (
+            inventory.get("inventory_error"), optical.get("optical_error"),
+            metadata.get("metadata_error"), metadata.get("health_error"),
+            metadata.get("pon_refresh_error")) if v]
+        raise DriverError(
+            "Sinkron metrik OLT gagal di semua fase"
+            + (f": {'; '.join(reasons)}" if reasons else ""))
     return {**optical, **inventory, **metadata,
             "cards": len(health.cards), "uplink_ports": health.uplink_ports,
             "pon_oper_written": pon_oper_written, "olt_marked_ok": has_data}
@@ -1402,6 +1415,17 @@ async def backup_olt_config(
     now = datetime.now(UTC)
     config = await driver.backup_config()
     data = config.encode()
+    checksum = hashlib.sha256(data).hexdigest()
+    # Konfigurasi tidak berubah sejak backup terakhir: kembalikan
+    # backup lama tanpa baris duplikat baru (putaran 44 C-P7).
+    latest = (await db.execute(
+        select(OltConfigBackup).where(OltConfigBackup.olt_id == olt.id)
+        .order_by(OltConfigBackup.taken_at.desc(), OltConfigBackup.id.desc())
+        .limit(1))).scalar_one_or_none()
+    if latest is not None and latest.checksum == checksum:
+        _mark_olt_ok(olt, now)
+        return {"backup_id": latest.id, "size_bytes": latest.size_bytes,
+                "unchanged": True}
     # Backup config OLT memuat kredensial perangkat (PPPoE/SNMP/ACS di dalam
     # running-config), jadi tidak boleh lagi tersimpan plaintext di DB:
     # enkripsi dengan kunci yang sama dengan kredensial OLT. checksum dan
@@ -1409,7 +1433,7 @@ async def backup_olt_config(
     # verifikasi integritas saat restore: sha256(decrypt) harus sama).
     backup = OltConfigBackup(
         olt_id=olt.id, config_text="enc:" + encrypt_secret(config).decode(),
-        checksum=hashlib.sha256(data).hexdigest(),
+        checksum=checksum,
         size_bytes=len(data), taken_at=now, triggered_by=triggered_by,
     )
     db.add(backup)

@@ -96,8 +96,19 @@ async def test_set_onu_vlan_retry_after_partial_failure_progresses():
 
 async def test_set_onu_vlan_absent_service_port_tolerated():
     """service-port 1 belum ada di perangkat: upsert langsung
-    menambahkannya tanpa penghapusan pendahuluan."""
+    menambahkannya tanpa penghapusan pendahuluan.
+
+    Fixture memuat stanza interface tanpa service-port (ONU
+    terdaftar selalu punya stanza interface): sejak putaran 44
+    D-P1 header interface absen berarti keadaan tidak terbaca dan
+    pemanggil jatuh ke urutan penuh, jadi fixture mng-saja tidak
+    lagi mewakili keadaan terbaca."""
     cli = FakeCli({
+        "show running-config interface gpon-onu_1/1/1:1": (
+            "interface gpon-onu_1/1/1:1\n"
+            "  tcont 1 profile 50M\n"
+            "  gemport 1 tcont 1\n"
+            "!\n"),
         "show onu running config gpon-onu_1/1/1:1": (
             "pon-onu-mng gpon-onu_1/1/1:1\n"
             "  flow 1 pri 0 vlan 100\n"

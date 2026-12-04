@@ -638,7 +638,9 @@ async def _prepare_mgmt_ip(db: AsyncSession, onu, body: dict) -> dict:
 
 
 _PPPOE_USER_RE = re.compile(r"^[A-Za-z0-9@._\-]{1,64}$")
-_PPPOE_PASS_RE = re.compile(r"^[^\s;]{1,64}$")
+# '?' dilarang: di CLI ZTE '?' membuka bantuan interaktif dan
+# memotong perintah pppoe di tengah jalan (putaran 44 D-P2).
+_PPPOE_PASS_RE = re.compile(r"^[^\s;?]{1,64}$")
 
 
 def _prepare_onu_mode(onu, body: dict) -> dict:
@@ -708,6 +710,21 @@ def _prepare_onu_mode(onu, body: dict) -> dict:
     return payload
 
 
+def _raise_for_failed_result(result: dict, fallback: str) -> None:
+    """Kegagalan run_action menjadi galat job dengan sebab yang benar.
+
+    result.transient (kegagalan sesaat driver, mis. write timeout)
+    adalah DriverError supaya worker me-retry job idempoten ini
+    dengan backoff; hanya penolakan deterministik perangkat yang
+    permanen (CommandRejectedError). Pola sama dengan result_error
+    di drivers/errors.py untuk DriverResult (putaran 44 C-P1).
+    """
+    detail = result.get("detail") or fallback
+    if result.get("transient"):
+        raise DriverError(detail)
+    raise CommandRejectedError(detail)
+
+
 async def run_onu_mode_job(db: AsyncSession, job, driver) -> dict:
     """Handler worker job onu_mode: eksekusi run_action yang sama."""
     user = await db.get(User, job.created_by) if job.created_by else None
@@ -718,8 +735,7 @@ async def run_onu_mode_job(db: AsyncSession, job, driver) -> dict:
     result = await run_action(db, job.onu_id, "onu-mode", payload, user,
                               via_job=True)
     if not result.get("ok"):
-        raise CommandRejectedError(
-            result.get("detail") or "Mode ONU gagal")
+        _raise_for_failed_result(result, "Mode ONU gagal")
     return {"ok": True, "detail": result.get("detail", "")}
 
 
@@ -738,11 +754,11 @@ async def run_mgmt_ip_job(db: AsyncSession, job, driver) -> dict:
     result = await run_action(db, job.onu_id, "mgmt-ip", payload, user,
                               via_job=True)
     if not result.get("ok"):
-        # result.success False berarti perangkat menolak perintah
-        # secara deterministik: permanen, bukan DriverError transien
-        # yang di-retry percuma tiga kali.
-        raise CommandRejectedError(
-            result.get("detail") or "IP Manajemen gagal")
+        # success False tidak selalu penolakan deterministik: hasil
+        # driver bertanda transient (write timeout, sesi putus di
+        # tengah) adalah kegagalan sesaat yang layak di-retry worker;
+        # _raise_for_failed_result membedakan keduanya (C-P1).
+        _raise_for_failed_result(result, "IP Manajemen gagal")
     return {"ok": True, "detail": result.get("detail", "")}
 
 
@@ -757,6 +773,14 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # Cakupan dulu: ONU di luar scope menjawab 404 sebelum 501/403
     # membocorkan keberadaan kind untuk id di luar cakupan (R10-3).
     onu, pon = await _onu_and_pon(db, onu_id, user)
+
+    def _conflict(message: str) -> Exception:
+        # Bentrok sesaat (kunci baris sibuk, identitas berpindah di
+        # tengah aksi): jalur job menerjemahkannya menjadi
+        # DriverError supaya worker me-retry dengan backoff, bukan
+        # menutup job permanen; jalur HTTP langsung tetap 409
+        # ConflictError untuk operator (putaran 44 C-P2).
+        return DriverError(message) if via_job else ConflictError(message)
     # Mode ONU/Setup WAN dua jalur (keputusan pemilik 2026-12-04):
     # metode TR-069 mengubah WAN lewat ACS sebagai job set-params
     # section wan_mode; metode OMCI memakai sintaks produksi SmartOLT
@@ -1101,16 +1125,16 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # bersamaan yang sungguhan tetap berakhir 409 sesudah percobaan habis.
     locked = await _lock_onu_row(db, onu.id, attempts=4)
     if locked is _LOCK_BUSY:
-        raise ConflictError(
+        raise _conflict(
             "ONU sedang diubah aksi lain; coba lagi sesaat lagi")
     if locked is None:
-        raise ConflictError("ONU sudah berubah atau terhapus; muat ulang lalu coba lagi")
+        raise _conflict("ONU sudah berubah atau terhapus; muat ulang lalu coba lagi")
     onu = locked
     try:
         _assert_built_identity(onu, built_identity)
-    except ConflictError:
+    except ConflictError as exc:
         await db.rollback()
-        raise
+        raise _conflict(str(exc)) from exc
     if target_pon_id is not None:
         await db.scalar(select(PonPort.id).where(
             PonPort.id == target_pon_id).with_for_update())
@@ -1154,9 +1178,12 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
             Onu.id == onu.id, Onu.deleted_at.is_(None))
             .execution_options(populate_existing=True))
         if fresh is None:
-            raise ConflictError(
+            raise _conflict(
                 "ONU berpindah posisi atau berganti nomor seri; muat ulang lalu coba lagi")
-        _assert_built_identity(fresh, built_identity)
+        try:
+            _assert_built_identity(fresh, built_identity)
+        except ConflictError as exc:
+            raise _conflict(str(exc)) from exc
         onu = fresh
         try:
             # security-mgmt (Akses Remote WAN) tidak didukung sebagian ONT:
@@ -1210,11 +1237,13 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # bentrok jujur 409, bukan tulis balik ke baris yang sudah tidak ada.
     relocked = await _lock_onu_row(db, onu.id, attempts=6)
     if relocked is _LOCK_BUSY:
-        raise ConflictError(
+        # Perangkat sudah berubah: retry job menjalankan upsert yang
+        # idempoten (selisih kosong) lalu tulis balik menyusul.
+        raise _conflict(
             "Perangkat sudah berubah, tetapi ONU sedang diubah aksi lain; "
             "sinkronkan OLT lalu periksa ONU ini")
     if relocked is None:
-        raise ConflictError(
+        raise _conflict(
             "Perangkat sudah berubah, tetapi ONU sudah terhapus; "
             "sinkronkan OLT lalu periksa ONU ini")
     onu = relocked
@@ -1236,7 +1265,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                 after={"device_changed": True, "needs_sync": True,
                        "conflict": conflict})
             await db.commit()
-            raise ConflictError(
+            raise _conflict(
                 "Perangkat sudah berubah, tetapi data berubah bersamaan "
                 f"({conflict}). Sinkronkan OLT lalu periksa ONU ini")
     # Perintah "Update attached VLANs" SUKSES = daftar service-port ONU sekarang persis
@@ -1360,16 +1389,20 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                 after={"device_changed": True, "needs_sync": True,
                        "conflict": "commit akhir bentrok"})
             await db.commit()
-            raise ConflictError(
+            raise _conflict(
                 "Perangkat sudah berubah, tetapi data berubah bersamaan. "
                 "Sinkronkan OLT lalu periksa ONU ini") from exc
-        raise ConflictError(
+        raise _conflict(
             "Data bertentangan dengan data yang sudah ada") from exc
     # Hanya perintah yang benar-benar terkirim (D23): daftar builder
     # memuat perintah sesudah titik gagal yang tidak pernah jalan.
     sent = [c for c in result.raw_command.split(" ; ") if c]
     return {"ok": result.success, "executed": True,
             "detail": result.message or ("OK" if result.success else "OLT menolak perintah"),
+            # transient diteruskan supaya handler job membedakan
+            # kegagalan sesaat (retry) dari penolakan deterministik
+            # (permanen); jalur HTTP mengabaikan field ini (C-P1).
+            "transient": bool(getattr(result, "transient", False)),
             "commands": sent}
 
 

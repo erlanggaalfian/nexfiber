@@ -111,9 +111,12 @@ class _AllFailDriver:
 
 
 async def test_metrics_semua_fase_gagal_tidak_menandai_online():
+    # Kontrak putaran 44 C-P4: semua fase gagal berarti job failed
+    # (DriverError), bukan success kosong; OLT tetap tidak ditandai
+    # online dan penanda lama tidak ditimpa.
     olt = _MetricsOlt()
-    out = await sync_service.sync_olt_metrics(_MetricsDb(), olt, _AllFailDriver())
-    assert out["olt_marked_ok"] is False
+    with pytest.raises(DriverError):
+        await sync_service.sync_olt_metrics(_MetricsDb(), olt, _AllFailDriver())
     assert olt.status == "unreachable"
     assert olt.last_error == "galat lama"
     assert olt.last_sync_at is None

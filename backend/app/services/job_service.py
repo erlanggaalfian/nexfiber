@@ -62,7 +62,20 @@ _SECRET_KEY_PARTS = ("password", "keypassphrase", "presharedkey",
 
 def _is_secret_name(name: object) -> bool:
     text = str(name or "").lower()
-    return any(part in text for part in _SECRET_KEY_PARTS)
+    if any(part in text for part in _SECRET_KEY_PARTS):
+        return True
+    # Segmen path TR-069 berakhiran Key adalah materi kunci
+    # (EncryptionKey, PrivateKey, WEPKey): daftar substring di atas
+    # tidak menangkapnya karena "key" polos terlalu umum untuk
+    # substring. Batas CamelCase/underscore menjaga nama sah
+    # berujung "key" tanpa batas kata (mis. "monkey") tidak ikut
+    # tersensor; tidak ada field resmi non-rahasia berakhiran Key
+    # di peta field ACS (putaran 44 D-P8).
+    for segment in str(name or "").split("."):
+        if segment == "Key" or segment.endswith("Key") \
+                or segment.lower().endswith("_key"):
+            return True
+    return False
 
 
 def _scrub_value(value: object) -> object:

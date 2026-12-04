@@ -41,6 +41,10 @@ def _patch(monkeypatch, driver):
     async def fake_get_olt(_db, olt_id, _user):
         return SimpleNamespace(id=olt_id, name="OLT-TEST")
 
+    # Cache koalesensi putaran 44 adalah state modul: bersihkan
+    # supaya tiap tes melihat bacaan live-nya sendiri.
+    olt_service._interfaces_cache.clear()
+    olt_service._interfaces_locks.clear()
     monkeypatch.setattr(olt_service, "get_olt", fake_get_olt)
     monkeypatch.setattr(olt_service, "build_driver", lambda _olt: driver)
 

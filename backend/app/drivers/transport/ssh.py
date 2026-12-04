@@ -11,7 +11,12 @@ import asyncio
 
 from netmiko import ConnectHandler
 
-from app.core.exceptions import DriverError, wrap_command_error, wrap_connect_error
+from app.core.exceptions import (
+    DriverError,
+    is_session_breaking_error,
+    wrap_command_error,
+    wrap_connect_error,
+)
 from app.drivers.errors import PROMPT_OR_CONFIRM_RE
 from app.drivers.transport.output import cap_output as _cap_output
 
@@ -169,7 +174,12 @@ class SshTransport:
                 timeout=timeout_s,
             ))
         except BaseException as exc:
-            if isinstance(exc, (asyncio.TimeoutError, asyncio.CancelledError)):
+            # Racuni juga untuk exception dari dalam thread netmiko
+            # (ReadTimeout, koneksi putus), bukan hanya timeout
+            # wait_for luar: sesi yang setengah membaca tidak boleh
+            # dipakai perintah berikutnya (D-P4).
+            if isinstance(exc, asyncio.CancelledError) \
+                    or is_session_breaking_error(exc):
                 self._poison()
             if isinstance(exc, asyncio.CancelledError):
                 raise
@@ -190,7 +200,12 @@ class SshTransport:
                 timeout=read_timeout + 30,
             ))
         except BaseException as exc:
-            if isinstance(exc, (asyncio.TimeoutError, asyncio.CancelledError)):
+            # Racuni juga untuk exception dari dalam thread netmiko
+            # (ReadTimeout, koneksi putus), bukan hanya timeout
+            # wait_for luar: sesi yang setengah membaca tidak boleh
+            # dipakai perintah berikutnya (D-P4).
+            if isinstance(exc, asyncio.CancelledError) \
+                    or is_session_breaking_error(exc):
                 self._poison()
             if isinstance(exc, asyncio.CancelledError):
                 raise
@@ -221,7 +236,12 @@ class SshTransport:
                 timeout=read_timeout + 30,
             ))
         except BaseException as exc:
-            if isinstance(exc, (asyncio.TimeoutError, asyncio.CancelledError)):
+            # Racuni juga untuk exception dari dalam thread netmiko
+            # (ReadTimeout, koneksi putus), bukan hanya timeout
+            # wait_for luar: sesi yang setengah membaca tidak boleh
+            # dipakai perintah berikutnya (D-P4).
+            if isinstance(exc, asyncio.CancelledError) \
+                    or is_session_breaking_error(exc):
                 self._poison()
             if isinstance(exc, asyncio.CancelledError):
                 raise
@@ -235,7 +255,12 @@ class SshTransport:
                 timeout=COMMAND_TIMEOUT_S,
             ))
         except BaseException as exc:
-            if isinstance(exc, (asyncio.TimeoutError, asyncio.CancelledError)):
+            # Racuni juga untuk exception dari dalam thread netmiko
+            # (ReadTimeout, koneksi putus), bukan hanya timeout
+            # wait_for luar: sesi yang setengah membaca tidak boleh
+            # dipakai perintah berikutnya (D-P4).
+            if isinstance(exc, asyncio.CancelledError) \
+                    or is_session_breaking_error(exc):
                 self._poison()
             if isinstance(exc, asyncio.CancelledError):
                 raise

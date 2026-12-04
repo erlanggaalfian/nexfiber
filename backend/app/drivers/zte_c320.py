@@ -1201,7 +1201,11 @@ class ZteC320Driver(OltDriver):
         gei/xgei-nya ditolak perangkat.
         """
         rows: list[InterfaceStatus] = []
-        cards = _parse_cards(await self._read(cli, "show card"))
+        card_out = await self._read(cli, "show card")
+        # %Error bukan "tidak ada kartu": tanpa cek ini probe
+        # mengembalikan daftar kosong yang sukses palsu (D-P5).
+        _raise_on_cli_error("show card", card_out)
+        cards = _parse_cards(card_out)
         for card in cards:
             if not card.port_count:
                 continue
@@ -2017,6 +2021,10 @@ class ZteC320Driver(OltDriver):
         # CLI: posisi PON dari `show gpon onu state`, ifindex dihitung (encode_pon_ifindex).
         async with self._open_cli() as cli:
             state_out = await self._read(cli, "show gpon onu state", read_timeout=120)
+        # %Error pada fallback bukan "tidak ada PON": daftar kosong
+        # yang sukses palsu membuat PON tidak pernah terisi tanpa
+        # sebab tercatat (D-P5).
+        _raise_on_cli_error("show gpon onu state", state_out)
         return [
             PonPortInfo(slot=slot, port=port, ifindex=encode_pon_ifindex(slot, port))
             for slot, port in sorted({(s.slot, s.port) for s in _parse_onu_state(state_out)})
@@ -2325,9 +2333,16 @@ class ZteC320Driver(OltDriver):
         interface dikira belum ada dan penambahan ulang ditolak
         perangkat (66661, terbukti live 2026-12-04).
         """
-        iface_cfg = await self._read(
-            cli, f"show running-config interface {iface}")
-        mng_cfg = await self._read(cli, f"show onu running config {iface}")
+        iface_cmd = f"show running-config interface {iface}"
+        iface_cfg = await self._read(cli, iface_cmd)
+        # %Error pada bacaan keadaan adalah kegagalan jujur, bukan
+        # keadaan kosong: tanpa cek ini upsert mengira tidak ada yang
+        # terpasang dan mode inactive sukses tanpa mengirim apa pun
+        # (sukses palsu, putaran 44 D-P1).
+        _raise_on_cli_error(iface_cmd, iface_cfg)
+        mng_cmd = f"show onu running config {iface}"
+        mng_cfg = await self._read(cli, mng_cmd)
+        _raise_on_cli_error(mng_cmd, mng_cfg)
         return iface_cfg + "\n" + mng_cfg
 
     async def set_mgmt_ip_host(self, slot: int, port: int, onu_id: int, *,
@@ -2545,6 +2560,13 @@ def build_authorize_create_commands(req: AuthorizeRequest) -> list[str]:
     """Blok pembuatan entry ONU. Perangkat menolak blok ini dengan
     `%Code 62391 ... The entry is existed` bila ONU sudah terdaftar —
     penolakan itu idempoten, bukan kegagalan (lihat `authorize`)."""
+    # Hanya autentikasi SN yang punya sintaks terbukti di perangkat
+    # uji; loid/password belum terbukti dan menjawab 501 jujur,
+    # bukan diam-diam dikirim sebagai SN (putaran 44 D-P9).
+    if (req.auth_type or "sn").lower() != "sn":
+        raise NotSupportedError(
+            f"Autentikasi ONU '{req.auth_type}' belum didukung; "
+            "hanya SN yang terbukti di perangkat")
     # Tipe dan nomor seri adalah token tunggal pada perintah ini: spasi di
     # dalamnya menggeser argumen, newline menambah perintah. Serial
     # divalidasi bentuk GPON ketat yang sama dengan builder replace-sn,
@@ -3114,14 +3136,18 @@ def parse_onu_running_state(output: str) -> tuple[dict | None, dict | None]:
     """Keadaan terpasang satu ONU dari `show onu running config`.
 
     Mengembalikan (iface_state, mng_state) untuk stanza pertama yang
-    terbaca utuh; stanza yang tidak ada berarti keadaan kosong ({})
-    karena ONU belum punya konfigurasi itu, sedangkan stanza yang
-    terpotong/wrap berarti tidak diketahui (None) supaya pemanggil
-    jatuh ke urutan penuh lama, bukan menebak dari bacaan sebagian.
-    Dipakai builder upsert: tambahkan yang belum ada, perbarui yang
-    berbeda, jangan sentuh yang sudah sama.
+    terbaca utuh. Header interface gpon-onu yang absen berarti
+    keadaan tidak terbaca (None): ONU terdaftar selalu punya stanza
+    interface, jadi ketiadaannya menandakan bacaan gagal/sebagian,
+    bukan keadaan kosong; pemanggil jatuh ke urutan penuh lama
+    (kontrak DECISIONS.md Mgmt IP upsert). Stanza pon-onu-mng yang
+    absen dengan interface terbaca berarti memang belum ada
+    konfigurasi mng ({}). Stanza terpotong/wrap berarti tidak
+    diketahui (None) supaya pemanggil tidak menebak dari bacaan
+    sebagian. Dipakai builder upsert: tambahkan yang belum ada,
+    perbarui yang berbeda, jangan sentuh yang sudah sama.
     """
-    iface: dict | None = {}
+    iface: dict | None = None
     m = _ONU_IFACE_STANZA_RE.search(output)
     if m:
         if not _stanza_complete(output, m.end()) or _stanza_body_wrap_suspect(

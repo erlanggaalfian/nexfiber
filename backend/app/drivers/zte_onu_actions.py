@@ -473,15 +473,25 @@ def build_state(slot: int, port: int, onu_id: int, *, enabled: bool) -> list[str
             "enable" if enabled else "disable", "exit"]
 
 
-def _validate_acs_token(value: str, label: str) -> str:
-    """Token tunggal perintah tr069-mgmt: tanpa spasi/kontrol/'?'."""
+def _validate_cli_token(value: str, label: str, suffix: str = "") -> str:
+    """Token tunggal perintah CLI: tanpa spasi/kontrol/'?'.
+
+    '?' di CLI ZTE membuka bantuan interaktif dan memotong perintah
+    di tengah jalan, jadi token yang mengandungnya tidak pernah
+    boleh sampai ke perangkat (putaran 44 D-P2).
+    """
     if not isinstance(value, str):
         raise CommandValidationError(f"{label} tidak valid: {value!r}")
     value = value.strip()
     if not value or len(value) > 255 or any(
             c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value) or "?" in value:
-        raise CommandValidationError(f"{label} TR-069 tidak valid")
+        raise CommandValidationError(f"{label}{suffix} tidak valid")
     return value
+
+
+def _validate_acs_token(value: str, label: str) -> str:
+    """Token tunggal perintah tr069-mgmt: tanpa spasi/kontrol/'?'."""
+    return _validate_cli_token(value, label, " TR-069")
 
 
 def build_tr069(slot: int, port: int, onu_id: int, *, acs_url: str | None,
@@ -815,6 +825,13 @@ def _onu_mode_l3_cmds(*, onu_mode: str, wan_mode: str,
     ip1 = mng_state.get("ip_host", {}).get(1)
     routing = onu_mode == "routing"
     if routing and wan_mode == "pppoe":
+        # Token diinterpolasi mentah ke CLI: validasi di builder juga,
+        # bukan hanya di service, supaya jalur pemanggil lain tidak
+        # bisa menyelundupkan '?' atau spasi ke perangkat (D-P2).
+        pppoe_username = _validate_cli_token(
+            pppoe_username, "Nama pengguna PPPoE")
+        pppoe_password = _validate_cli_token(
+            pppoe_password, "Kata sandi PPPoE")
         desired = {"nat": True, "user": pppoe_username,
                    "password": pppoe_password}
         if pppoe1 != desired:
@@ -835,6 +852,10 @@ def _onu_mode_l3_cmds(*, onu_mode: str, wan_mode: str,
     elif routing and wan_mode == "static":
         if pppoe1 is not None:
             cmds.append("no pppoe 1")
+        wan_ip = validate_ip(wan_ip)
+        subnet_mask = validate_netmask(subnet_mask)
+        gateway = validate_ip(gateway)
+        dns = validate_ip(dns) if dns else None
         desired = {"mode": "static", "ip": wan_ip, "mask": subnet_mask,
                    "gateway": gateway, "dns": dns}
         if ip1 != desired:

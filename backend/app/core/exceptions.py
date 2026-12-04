@@ -161,6 +161,18 @@ COMMAND_TIMEOUT_EXCEPTION_NAMES = frozenset({
 })
 
 
+def is_session_breaking_error(exc: BaseException) -> bool:
+    """True bila kegagalan di tengah perintah membuat sesi CLI tidak
+    bisa dipercaya lagi: timeout wait_for luar, timeout pembacaan
+    netmiko dari dalam thread (ReadTimeout dsb.), atau koneksi
+    putus (OSError/EOFError). Sesi seperti itu wajib diracuni
+    transport: thread lama bisa masih membaca/menulis di koneksi
+    yang sama dan keluaran perintah berikutnya tercampur
+    (putaran 44 D-P4)."""
+    return isinstance(exc, (TimeoutError, OSError, EOFError)) \
+        or type(exc).__name__ in COMMAND_TIMEOUT_EXCEPTION_NAMES
+
+
 def wrap_command_error(exc: Exception) -> Exception:
     """Bungkus kegagalan di TENGAH perintah menjadi DriverError.
 

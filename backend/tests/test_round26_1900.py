@@ -150,19 +150,30 @@ async def test_edit_ppp_202_masuk_queued_bukan_sent():
 # --- 5. GET murni baca --------------------------------------------------------
 
 class _NoCommitDb:
+    """Db baca-saja: commit hanya mengakhiri transaksi baca (E-15),
+    tidak ada tulisan yang boleh terjadi pada jalur GET ini."""
+
+    def __init__(self):
+        self.commits = 0
+
     async def commit(self):
-        raise AssertionError("GET tidak boleh commit")
+        self.commits += 1
 
     async def get(self, _model, _pk):
         return None
 
 
 async def test_onu_detail_tr069_tidak_commit(monkeypatch):
+    # Kontrak putaran 44 E-15: transaksi baca diakhiri (commit
+    # tanpa tulisan) sebelum HTTP NBI supaya koneksi pool tidak
+    # ditahan ACS lambat; yang tetap dilarang adalah MENULIS
+    # (cache id tidak disimpan jalur baca).
     onu = SimpleNamespace(id=5, serial_number="BDCMB1E3C820",
                           config_method="omci", tr069_profile_id=None,
                           genieacs_device_id=None)
     raw = {"_id": "dev1", "InternetGatewayDevice": {
         "DeviceInfo": {"SerialNumber": {"_value": "BDCMB1E3C820"}}}}
+    order: list[str] = []
 
     async def fake_scoped(_db, _onu_id, _user):
         return onu
@@ -171,14 +182,24 @@ async def test_onu_detail_tr069_tidak_commit(monkeypatch):
         return object()
 
     async def fake_verified(_client, _onu, _mgmt_ip=None):
+        order.append("http")
         return "dev1", raw
 
     monkeypatch.setattr(tr069_service, "_scoped_onu", fake_scoped)
     monkeypatch.setattr(tr069_service, "_client", fake_client)
     monkeypatch.setattr(tr069_service, "_verified_device", fake_verified)
-    out = await tr069_service.onu_detail(_NoCommitDb(), 5, object())
+    db = _NoCommitDb()
+    orig_commit = db.commit
+
+    async def recording_commit():
+        order.append("commit")
+        await orig_commit()
+
+    db.commit = recording_commit
+    out = await tr069_service.onu_detail(db, 5, object())
     assert out["device"] is not None
     assert out["acs_error"] is None
+    assert order.index("commit") < order.index("http")
     # Cache id tidak ditulis jalur baca.
     assert onu.genieacs_device_id is None
 

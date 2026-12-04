@@ -1,5 +1,21 @@
 """One handler per job_type (PRD 4.2). Signature: (db, job, olt, driver) -> result dict.
-Handlers don't commit; the worker commits on success and rolls back on exception.
+
+Kontrak commit (sebenarnya, diperbarui putaran 44 C-P8): worker
+meng-commit pada sukses dan me-rollback pada exception, TETAPI
+handler boleh meng-commit fase yang sudah terbukti dari perangkat
+di tengah jalan (mis. fase inventaris/optik sync_olt_metrics,
+log kegagalan save_olt_config sebelum raise) supaya kegagalan
+fase berikutnya tidak membuang bukti yang sudah sah. Commit
+dini wajib hanya untuk tulisan yang sudah terbukti, tidak pernah
+untuk klaim yang belum terverifikasi perangkat.
+
+Konsekuensinya handler WAJIB idempoten: worker me-retry job yang
+gagal sesaat (DriverError) dengan backoff, dan percobaan ulang
+menemukan keadaan perangkat/DB hasil percobaan sebelumnya —
+handler harus membaca keadaan saat ini dan menerapkan selisihnya
+(upsert), bukan mengasumsikan percobaan pertama. Penolakan
+deterministik perangkat dilempar sebagai CommandRejectedError
+(permanen, tanpa retry).
 """
 
 from collections.abc import Awaitable, Callable

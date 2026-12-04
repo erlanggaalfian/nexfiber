@@ -176,7 +176,10 @@ async def test_edit_ppp_per_field_gagal_parsial():
         _client(handler), "dev1",
         {"username": "user1", "password": "secret", "max_mru": 1492})
     assert result["sent"] == ["username", "password"]
-    assert result["failed"] == ["max_mru"]
+    # Kontrak putaran 44 C-P3: HTTP 500 NBI adalah kegagalan sesaat
+    # (failed_transient, job di-retry), bukan penolakan permanen.
+    assert result["failed"] == []
+    assert result["failed_transient"] == ["max_mru"]
 
 
 @pytest.mark.asyncio

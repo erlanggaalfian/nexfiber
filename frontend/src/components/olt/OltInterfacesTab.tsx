@@ -1,6 +1,6 @@
 import { ArrowClockwise } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Drawer, Field, JobTrace, input } from "../crud";
 import { Button } from "../ui/button";
 import { api, ApiError, type OltInterface } from "../../lib/api";
@@ -109,13 +109,20 @@ function PortConfigDrawer({ oltId, port, onClose }: {
 /** Tab Interfaces Detail OLT: tabel port uplink dibaca live dari OLT. */
 export function OltInterfacesTab({ oltId }: { oltId: number }) {
   const [edit, setEdit] = useState<OltInterface | null>(null);
+  // Backend mengoalesensi baca interfaces per OLT (cache 12 detik): Baca ulang
+  // eksplisit mengirim force=1 supaya selalu membaca perangkat sungguhan.
+  const forceRef = useRef(false);
   // Dibaca live tiap tab dibuka (bukan dari DB): butuh satu sesi CLI ke OLT, jadi
   // sengaja tidak auto-refetch. 409 berarti perangkat menolak sesi baca baru
   // karena sesi lain sedang aktif: coba lagi beberapa kali dengan jeda
   // supaya tab tidak berhenti di keadaan galat untuk kesibukan sesaat.
   const q = useQuery({
     queryKey: ["olts", oltId, "interfaces"],
-    queryFn: () => api<OltInterface[]>(`/api/olts/${oltId}/interfaces`),
+    queryFn: () => {
+      const force = forceRef.current;
+      forceRef.current = false;
+      return api<OltInterface[]>(`/api/olts/${oltId}/interfaces${force ? "?force=1" : ""}`);
+    },
     staleTime: 30_000,
     // Baca live memakai sesi CLI: refocus jendela tidak boleh memicu
     // baca ulang sendiri (global true di main.tsx). Tombol Baca ulang
@@ -130,7 +137,7 @@ export function OltInterfacesTab({ oltId }: { oltId: number }) {
   return (
     <>
       <TabHead title="Uplink" action={
-        <Button className="shrink-0" onClick={() => q.refetch()} disabled={q.isFetching}>
+        <Button className="shrink-0" onClick={() => { forceRef.current = true; q.refetch(); }} disabled={q.isFetching}>
           <ArrowClockwise size={14} className={q.isFetching ? "animate-spin" : undefined} /> Baca ulang
         </Button>
       } />

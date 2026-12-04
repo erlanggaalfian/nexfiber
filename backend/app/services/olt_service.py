@@ -2,7 +2,9 @@
 except the pre-save connection check, which has no saved credentials to hand the worker.
 """
 
+import asyncio
 import logging
+import time
 from dataclasses import asdict
 from datetime import UTC, datetime
 
@@ -603,15 +605,63 @@ async def test_connection(db: AsyncSession, body: OltTestRequest, user: User) ->
     await db.commit()
     return OltTestResult(success=False, message=message[:200])
 
-async def list_interfaces(db: AsyncSession, olt_id: int, user: User) -> list[InterfaceOut]:
+# Koalesensi tab Interfaces (putaran 44 E-14, pola read_live
+# onu_traffic_service): panggilan bersamaan untuk OLT yang sama
+# berbagi satu sesi CLI, dan hasil segar dipakai ulang selama TTL
+# pendek supaya beberapa tab/operator tidak membuka sesi CLI
+# beruntun ke perangkat yang sama. force=True (query force=1)
+# melewati cache untuk Baca ulang eksplisit; frontend saat ini
+# belum mengirimnya, refetch-nya berbagi cache TTL ini.
+INTERFACES_CACHE_TTL_S = 12.0
+_interfaces_cache: dict[int, tuple[float, list[InterfaceOut]]] = {}
+_interfaces_locks: dict[int, asyncio.Lock] = {}
+# Parse konfigurasi uplink dari backup config tidak berubah selama
+# backup-nya sama: simpan per id backup, bukan parse ulang tiap
+# panggilan (config_text bisa ratusan KB).
+_uplink_parse_cache: dict[int, dict] = {}
+
+
+def _interfaces_lock(olt_id: int) -> asyncio.Lock:
+    lock = _interfaces_locks.get(olt_id)
+    if lock is None:
+        lock = _interfaces_locks[olt_id] = asyncio.Lock()
+    return lock
+
+
+def _fresh_interfaces(olt_id: int) -> list[InterfaceOut] | None:
+    entry = _interfaces_cache.get(olt_id)
+    if entry is None or time.monotonic() - entry[0] > INTERFACES_CACHE_TTL_S:
+        return None
+    return [row.model_copy() for row in entry[1]]
+
+
+async def list_interfaces(db: AsyncSession, olt_id: int, user: User,
+                          force: bool = False) -> list[InterfaceOut]:
     """Status port uplink dibaca LIVE tiap kali tab Interfaces dibuka (PRD 3.4.7).
 
     Baca-saja, jadi dipanggil langsung dari endpoint — sama alasannya dengan cek koneksi
     pra-simpan: tidak ada state yang diubah, dan nilainya tidak berguna kalau basi.
+    Panggilan bersamaan dikoalesensi per OLT dan hasil segar (< TTL)
+    dipakai ulang; force melewati cache. Scope selalu diperiksa
+    sebelum cache dibaca.
     """
     # Baca live menyentuh perangkat: OLT nonaktif tidak disentuh sama
     # sekali (pola yang sama dengan job baca manual), dijawab 409.
     olt = await get_olt_for_action(db, olt_id, user)
+    if not force:
+        cached = _fresh_interfaces(olt.id)
+        if cached is not None:
+            return cached
+    async with _interfaces_lock(olt.id):
+        if not force:
+            cached = _fresh_interfaces(olt.id)
+            if cached is not None:
+                return cached
+        return await _list_interfaces_live(db, olt)
+
+
+async def _list_interfaces_live(db: AsyncSession, olt: Olt) -> list[InterfaceOut]:
+    """Satu bacaan live Interfaces; pemanggil memegang kunci per OLT."""
     # E-02: semua kebutuhan DB diambil sebelum CLI berjalan. Backup
     # konfigurasi terbaru (config_text) dulu hanya dibaca sesudah
     # sesi CLI selesai, sehingga transaksi resolusi menahan satu
@@ -622,10 +672,13 @@ async def list_interfaces(db: AsyncSession, olt_id: int, user: User) -> list[Int
 
     from app.models.olt import OltConfigBackup
 
-    latest = (await db.execute(
-        select(OltConfigBackup.config_text)
+    latest_backup = (await db.execute(
+        select(OltConfigBackup)
         .where(OltConfigBackup.olt_id == olt.id)
-        .order_by(OltConfigBackup.taken_at.desc()).limit(1))).scalar_one_or_none()
+        .order_by(OltConfigBackup.taken_at.desc(),
+                  OltConfigBackup.id.desc()).limit(1))).scalar_one_or_none()
+    latest_id = latest_backup.id if latest_backup else None
+    latest = latest_backup.config_text if latest_backup else None
     driver = build_driver(olt)
     await db.commit()
     # Baca live ini job baca: berjalan paralel tanpa kunci sesi tulis
@@ -646,11 +699,19 @@ async def list_interfaces(db: AsyncSession, olt_id: int, user: User) -> list[Int
     # mentah dan semua field uplink tampak tidak dilaporkan (D21).
     from app.services.sync_service import decrypt_backup_config
 
-    try:
-        config = parse_uplink_config(
-            decrypt_backup_config(latest) if latest else "")
-    except Exception:
-        config = {}
+    config = _uplink_parse_cache.get(latest_id) if latest_id else None
+    if config is None:
+        try:
+            config = parse_uplink_config(
+                decrypt_backup_config(latest) if latest else "")
+        except Exception:
+            config = {}
+        if latest_id:
+            # Satu backup terbaru per OLT yang relevan; jaga cache
+            # parse tidak tumbuh tanpa batas.
+            if len(_uplink_parse_cache) > 16:
+                _uplink_parse_cache.clear()
+            _uplink_parse_cache[latest_id] = config
     out = []
     for row in rows:
         data = asdict(row)
@@ -661,7 +722,8 @@ async def list_interfaces(db: AsyncSession, olt_id: int, user: User) -> list[Int
         if data.get("pvid") is None and extra.get("pvid") is not None:
             data["pvid"] = extra["pvid"]
         out.append(InterfaceOut(**data))
-    return out
+    _interfaces_cache[olt.id] = (time.monotonic(), out)
+    return [row.model_copy() for row in out]
 
 
 async def set_port_config(db: AsyncSession, olt_id: int, port: str, body: PortConfigRequest,

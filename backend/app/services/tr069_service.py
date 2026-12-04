@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import (
     CommandRejectedError,
     ConflictError,
+    DriverError,
     ForbiddenError,
     NotFoundError,
     ValidationAppError,
@@ -27,6 +28,7 @@ from app.core.rbac import scope_olt_ids
 from app.core.security import decrypt_secret, encrypt_secret
 from app.core.config import settings as app_settings
 from app.drivers.base import OltDriver
+from app.drivers.errors import result_error
 from app.models.job import Job
 from app.models.olt import PonPort
 from app.models.onu import Onu
@@ -435,8 +437,14 @@ async def onu_detail(db: AsyncSession, onu_id: int, user: User) -> dict:
     acs_error = None
     try:
         client = await _client(db)
-        device_id, raw = await _verified_device(
-            client, onu, await _onu_mgmt_ip(db, onu))
+        mgmt_ip = await _onu_mgmt_ip(db, onu)
+        # E-02/E-15: transaksi baca diakhiri sebelum HTTP NBI
+        # supaya sesi tidak menahan koneksi pool selama ACS lambat
+        # atau mati (pola release_db_before_http jalur derive).
+        # expire_on_commit=False: atribut onu tetap terbaca sesudah
+        # commit untuk pencocokan serial di _verified_device.
+        await db.commit()
+        device_id, raw = await _verified_device(client, onu, mgmt_ip)
         if device_id and raw:
             # GET murni baca: id hasil resolusi dipakai lokal untuk
             # ringkasan ini saja. Penyimpanan cache id adalah tugas
@@ -888,7 +896,9 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
             raw_output=result.raw_output)
         if not result.success:
             await db.commit()
-            raise CommandRejectedError(result.message or "OLT menolak pelepasan TR-069")
+            # transient (write timeout dsb.) di-retry worker, bukan
+            # ditutup permanen (putaran 44 C-P1).
+            raise result_error(result, "OLT menolak pelepasan TR-069")
         onu.config_method = "omci"
         onu.tr069_profile_id = None
         onu.genieacs_device_id = None
@@ -928,7 +938,7 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         raw_output=result.raw_output)
     if not result.success:
         await db.commit()
-        raise CommandRejectedError(result.message or "OLT menolak profil TR-069")
+        raise result_error(result, "OLT menolak profil TR-069")
     onu.config_method = "tr069"
     onu.tr069_profile_id = profile.id
     # Tunggu inform pertama di dalam job (maks 90 detik, cek tiap 5
@@ -1249,6 +1259,7 @@ async def _disable_other_wan(client, device_id: str, keep_kind: str) -> dict:
     other = "ip" if keep_kind == "ppp" else "ppp"
     sent: list[str] = []
     failed: list[str] = []
+    failed_transient: list[str] = []
     queued: list[str] = []
     for entry in wan[other]:
         if _wan_node_is_non_internet(entry["node"]):
@@ -1259,8 +1270,10 @@ async def _disable_other_wan(client, device_id: str, keep_kind: str) -> dict:
         res = await edit_fn(client, device_id, {"enable": False}, entry["path"])
         sent.extend(res.get("sent") or [])
         failed.extend(res.get("failed") or [])
+        failed_transient.extend(res.get("failed_transient") or [])
         queued.extend(res.get("queued") or [])
-    return {"sent": sent, "failed": failed, "queued": queued}
+    return {"sent": sent, "failed": failed,
+            "failed_transient": failed_transient, "queued": queued}
 
 
 async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
@@ -1277,11 +1290,13 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
     vlan = fields.get("wan_vlan")
     sent: list[str] = []
     failed: list[str] = []
+    failed_transient: list[str] = []
     queued: list[str] = []
 
     def collect(res: dict) -> None:
         sent.extend(res.get("sent") or [])
         failed.extend(res.get("failed") or [])
+        failed_transient.extend(res.get("failed_transient") or [])
         queued.extend(res.get("queued") or [])
 
     if onu_mode == "routing" and wan_mode == "webpage":
@@ -1315,7 +1330,7 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
                     edit["vlan"] = int(vlan)
                 collect(await acs.edit_ip_params(client, device_id, edit, base))
                 collect(await _disable_other_wan(client, device_id, "ip"))
-            if not failed and not queued:
+            if not failed and not failed_transient and not queued:
                 onu.onu_mode = "bridging"
                 onu.wan_mode = "bridging"
                 onu.pppoe_username = None
@@ -1323,7 +1338,8 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
                 if vlan is not None:
                     onu.wan_vlan = int(vlan)
                 await db.commit()
-            return {"sent": sent, "failed": failed, "queued": queued}
+            return {"sent": sent, "failed": failed,
+                    "failed_transient": failed_transient, "queued": queued}
 
         if wan_mode == "pppoe":
             base, _ = await _wan_instance(client, device_id, "ppp")
@@ -1339,7 +1355,7 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
                 edit["vlan"] = int(vlan)
             collect(await acs.edit_ppp_params(client, device_id, edit, base))
             collect(await _disable_other_wan(client, device_id, "ppp"))
-            if not failed and not queued:
+            if not failed and not failed_transient and not queued:
                 onu.onu_mode = "routing"
                 onu.wan_mode = "pppoe"
                 onu.pppoe_username = fields.get("pppoe_username")
@@ -1350,7 +1366,8 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
                 if vlan is not None:
                     onu.wan_vlan = int(vlan)
                 await db.commit()
-            return {"sent": sent, "failed": failed, "queued": queued}
+            return {"sent": sent, "failed": failed,
+                    "failed_transient": failed_transient, "queued": queued}
 
         # dhcp / static pada koneksi IP internet.
         base, _ = await _wan_instance(client, device_id, "ip")
@@ -1371,7 +1388,7 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
                 edit["dns"] = fields["dns"]
         collect(await acs.edit_ip_params(client, device_id, edit, base))
         collect(await _disable_other_wan(client, device_id, "ip"))
-        if not failed and not queued:
+        if not failed and not failed_transient and not queued:
             onu.onu_mode = "routing"
             onu.wan_mode = wan_mode
             onu.pppoe_username = None
@@ -1381,9 +1398,11 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
             if vlan is not None:
                 onu.wan_vlan = int(vlan)
             await db.commit()
-        return {"sent": sent, "failed": failed, "queued": queued}
+        return {"sent": sent, "failed": failed,
+                    "failed_transient": failed_transient, "queued": queued}
     except _WanQueued:
         return {"sent": sent, "failed": failed,
+                "failed_transient": failed_transient,
                 "queued": queued + ["pembuatan koneksi WAN"]}
 
 
@@ -1503,10 +1522,23 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
                 except acs.AcsError:
                     pass
             sent, failed = res["sent"], res["failed"]
+            failed_transient = res.get("failed_transient") or []
             queued_fields = res.get("queued") or []
             queued = bool(queued_fields)
-            if not sent and not queued_fields and not failed:
+            if not sent and not queued_fields and not failed \
+                    and not failed_transient:
                 raise ValidationAppError("Tidak ada field untuk diubah")
+            if failed_transient:
+                # Kegagalan sesaat (transport/timeout/5xx NBI): job
+                # di-retry worker; field yang sudah terkirim aman
+                # dikirim ulang karena set-params idempoten (C-P3).
+                message = (
+                    f"Gagal sesaat terkirim: {', '.join(failed_transient)}"
+                    + (f"; ditolak permanen: {', '.join(failed)}" if failed else "")
+                    + "; job akan dicoba lagi")
+                await _record_acs(db, job, onu, "onu.tr069_set_params", False, message)
+                await db.commit()
+                raise DriverError(message)
             if failed:
                 accepted = sent + queued_fields
                 message = (f"Sebagian gagal terkirim: {', '.join(failed)}"
@@ -1526,6 +1558,11 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
     except acs.AcsError as exc:
         await _record_acs(db, job, onu, f"onu.{kind}", False, exc.message)
         await db.commit()
+        if not getattr(exc, "transient", False):
+            # Penolakan deterministik ACS (4xx, path/nilai tidak
+            # sah) permanen; yang sesaat tetap DriverError untuk
+            # retry worker (C-P3).
+            raise CommandRejectedError(exc.message) from exc
         raise
     await _record_acs(db, job, onu, f"onu.{kind}", True, message)
     return {"message": message, "device_id": device_id, "queued": queued}

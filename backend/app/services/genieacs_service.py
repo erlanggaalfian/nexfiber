@@ -14,8 +14,10 @@ Pola kirim parameter mengikuti pengalaman SmartOLT di perangkat nyata:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import time
 from urllib.parse import quote, urlparse
 
 import httpx
@@ -31,7 +33,18 @@ _SERIAL_RE = re.compile(r"[^A-Za-z0-9_-]")
 
 
 class AcsError(DriverError):
-    """GenieACS tidak terjangkau atau menolak permintaan NBI."""
+    """GenieACS tidak terjangkau atau menolak permintaan NBI.
+
+    transient=True untuk kegagalan sesaat (transport/timeout/5xx
+    NBI) yang layak di-retry worker; penolakan deterministik
+    (4xx, path/nilai tidak sah) tetap permanen. Tanpa pembedaan
+    ini kegagalan per-field sesaat menutup job set-params permanen
+    padahal percobaan berikutnya bisa berhasil (putaran 44 C-P3).
+    """
+
+    def __init__(self, message: str, *, transient: bool = False):
+        super().__init__(message)
+        self.transient = transient
 
 
 def _clean_serial(serial: str) -> str:
@@ -82,6 +95,18 @@ def _instances(node) -> list[tuple[str, dict]]:
     return sorted(out, key=lambda kv: int(kv[0]))
 
 
+DEVICES_CACHE_TTL_S = 20.0
+_devices_cache: dict[tuple, tuple[float, list[dict]]] = {}
+_devices_locks: dict[tuple, asyncio.Lock] = {}
+
+
+def _devices_lock(key: tuple) -> asyncio.Lock:
+    lock = _devices_locks.get(key)
+    if lock is None:
+        lock = _devices_locks[key] = asyncio.Lock()
+    return lock
+
+
 class GenieAcsClient:
     def __init__(self, base_url: str = DEFAULT_NBI_URL,
                  transport: httpx.AsyncBaseTransport | None = None) -> None:
@@ -125,10 +150,12 @@ class GenieAcsClient:
                 "URL GenieACS NBI tidak valid; periksa pengaturan TR-069") from exc
         except httpx.HTTPError as exc:
             raise AcsError(
-                f"GenieACS NBI tidak terjangkau: {type(exc).__name__}") from exc
+                f"GenieACS NBI tidak terjangkau: {type(exc).__name__}",
+                transient=True) from exc
         if resp.status_code >= 400:
             raise AcsError(
-                f"GenieACS NBI menjawab HTTP {resp.status_code} untuk {method} {path}")
+                f"GenieACS NBI menjawab HTTP {resp.status_code} untuk {method} {path}",
+                transient=resp.status_code >= 500)
         if not resp.content:
             return resp.status_code, ""
         try:
@@ -137,17 +164,33 @@ class GenieAcsClient:
             return resp.status_code, resp.text
 
     async def list_devices(self) -> list[dict]:
-        proj = ("InternetGatewayDevice.DeviceInfo.Manufacturer,"
-                "InternetGatewayDevice.DeviceInfo.ModelName,"
-                "InternetGatewayDevice.DeviceInfo.ProductClass,"
-                "InternetGatewayDevice.DeviceInfo.SerialNumber,"
-                "InternetGatewayDevice.DeviceInfo.SoftwareVersion,"
-                "InternetGatewayDevice.ManagementServer.ConnectionRequestURL,"
-                "Device.ManagementServer.ConnectionRequestURL,"
-                "VirtualParameters.OpticalPower,_lastInform,_registered")
-        data = await self._request(
-            "GET", f"/devices/?query={quote(json.dumps({}))}&projection={proj}")
-        return data if isinstance(data, list) else []
+        # Cache bersama status/list_devices/list_faults (putaran 44
+        # E-15): daftar device penuh diunduh sekali per TTL, bukan
+        # per endpoint per permintaan. Kunci memuat identitas
+        # transport supaya klien tes bertransport berbeda tidak
+        # berbagi cache; produksi (transport None) berbagi per URL.
+        key = (self._base, id(self._transport) if self._transport else None)
+        entry = _devices_cache.get(key)
+        if entry is not None and time.monotonic() - entry[0] <= DEVICES_CACHE_TTL_S:
+            return entry[1]
+        async with _devices_lock(key):
+            entry = _devices_cache.get(key)
+            if entry is not None \
+                    and time.monotonic() - entry[0] <= DEVICES_CACHE_TTL_S:
+                return entry[1]
+            proj = ("InternetGatewayDevice.DeviceInfo.Manufacturer,"
+                    "InternetGatewayDevice.DeviceInfo.ModelName,"
+                    "InternetGatewayDevice.DeviceInfo.ProductClass,"
+                    "InternetGatewayDevice.DeviceInfo.SerialNumber,"
+                    "InternetGatewayDevice.DeviceInfo.SoftwareVersion,"
+                    "InternetGatewayDevice.ManagementServer.ConnectionRequestURL,"
+                    "Device.ManagementServer.ConnectionRequestURL,"
+                    "VirtualParameters.OpticalPower,_lastInform,_registered")
+            data = await self._request(
+                "GET", f"/devices/?query={quote(json.dumps({}))}&projection={proj}")
+            devices = data if isinstance(data, list) else []
+            _devices_cache[key] = (time.monotonic(), devices)
+            return devices
 
     async def get_device(self, device_id: str) -> dict | None:
         q = quote(json.dumps({"_id": device_id}))
@@ -388,10 +431,9 @@ class GenieAcsClient:
             # Port tersimpan di luar rentang: laporkan NBI down,
             # bukan meledakkan endpoint status.
             nbi_port = 7559
-        services = {}
-        for key, name, port in (("cwmp", "CWMP", 7547),
-                                ("nbi", "NBI API", nbi_port),
-                                ("fs", "File Server", 7567)):
+        # Tiga probe berjalan paralel (E-15): berurutan, layanan
+        # yang mati menahan status sampai 3x timeout 3 detik.
+        async def _probe(key: str, name: str, port: int) -> tuple[str, dict]:
             code = 0
             try:
                 async with httpx.AsyncClient(
@@ -401,9 +443,14 @@ class GenieAcsClient:
                     code = resp.status_code
             except (httpx.HTTPError, httpx.InvalidURL):
                 code = 0
-            services[key] = {"name": name, "port": port,
-                             "status": "running" if code > 0 else "down",
-                             "http_code": code}
+            return key, {"name": name, "port": port,
+                         "status": "running" if code > 0 else "down",
+                         "http_code": code}
+
+        services = dict(await asyncio.gather(
+            _probe("cwmp", "CWMP", 7547),
+            _probe("nbi", "NBI API", nbi_port),
+            _probe("fs", "File Server", 7567)))
         devices: list[dict] = []
         nbi_ok = services["nbi"]["status"] == "running"
         if nbi_ok:
@@ -423,6 +470,23 @@ def _require_igd_path(path: str) -> None:
     last = path.rsplit(".", 1)[-1]
     if last.isdigit():
         raise AcsError(f"Path TR-069 tidak lengkap (kurang nama field): {path}")
+
+
+_XSD_INT_RANGES = {
+    "xsd:unsignedInt": (0, 4294967295),
+    "xsd:int": (-2147483648, 2147483647),
+}
+
+
+def _validate_xsd_int(value: int, typ: str) -> int:
+    """Rentang tipe integer XSD: nilai di luar rentang ditolak ACS
+    atau perangkat sebagai fault; gagal jujur per field di sini
+    lebih baik daripada task yang pasti ditolak (putaran 44 F7)."""
+    bounds = _XSD_INT_RANGES.get(typ)
+    if bounds is not None and not bounds[0] <= value <= bounds[1]:
+        raise ValueError(
+            f"Nilai {typ} di luar rentang {bounds[0]}..{bounds[1]}: {value}")
+    return value
 
 
 def _cast(value, cast: str):
@@ -588,11 +652,14 @@ async def _send_per_field(client: GenieAcsClient, device_id: str,
     sent: list[str] = []
     queued: list[str] = []
     failed: list[str] = []
+    failed_transient: list[str] = []
     for key, (suffix, typ, cast) in field_map.items():
         if key not in fields or fields[key] in (None, ""):
             continue
         try:
             value = _cast(fields[key], cast)
+            if cast == "int":
+                value = _validate_xsd_int(value, typ)
         except (TypeError, ValueError):
             failed.append(key)
             continue
@@ -601,9 +668,16 @@ async def _send_per_field(client: GenieAcsClient, device_id: str,
                 queued.append(key)
             else:
                 sent.append(key)
-        except AcsError:
-            failed.append(key)
-    return {"sent": sent, "queued": queued, "failed": failed}
+        except AcsError as exc:
+            # Sebab sesaat (transport/timeout/5xx) dipisah dari
+            # penolakan deterministik: pemanggil me-retry yang
+            # sesaat, bukan menutup job permanen (C-P3).
+            if getattr(exc, "transient", False):
+                failed_transient.append(key)
+            else:
+                failed.append(key)
+    return {"sent": sent, "queued": queued, "failed": failed,
+            "failed_transient": failed_transient}
 
 
 _WAN_PPP_BASE = re.compile(
@@ -637,6 +711,8 @@ async def edit_ppp_params(client: GenieAcsClient, device_id: str,
                 device_id, {f"{base}.VLANEnable": (True, "xsd:boolean")}) or queued
             if "vlan" in result["failed"]:
                 result["failed"].remove("vlan")
+            if "vlan" in result["failed_transient"]:
+                result["failed_transient"].remove("vlan")
             if queued:
                 if "vlan" in result["sent"]:
                     result["sent"].remove("vlan")
@@ -644,9 +720,14 @@ async def edit_ppp_params(client: GenieAcsClient, device_id: str,
                     result["queued"].append("vlan")
             elif "vlan" not in result["sent"]:
                 result["sent"].append("vlan")
-        except (AcsError, TypeError, ValueError):
-            if "vlan" not in result["sent"] and "vlan" not in result["failed"]:
-                result["failed"].append("vlan")
+        except (AcsError, TypeError, ValueError) as exc:
+            if "vlan" not in result["sent"] \
+                    and "vlan" not in result["failed"] \
+                    and "vlan" not in result["failed_transient"]:
+                if getattr(exc, "transient", False):
+                    result["failed_transient"].append("vlan")
+                else:
+                    result["failed"].append("vlan")
     return result
 
 
@@ -704,17 +785,35 @@ async def add_port_mapping(client: GenieAcsClient, device_id: str,
     if node is None:
         raise AcsError("Koneksi WAN tidak ditemukan di pohon device")
     # Retry job sesudah addObject sukses tetapi pengisian field gagal
-    # meninggalkan instance kosong: pakai ulang instance itu, jangan
-    # membuat PortMapping kedua (idempotensi terhadap retry).
+    # meninggalkan instance kosong atau terisi sebagian: pakai ulang
+    # instance itu, jangan membuat PortMapping kedua (idempotensi
+    # terhadap retry). Instance cocok bila ExternalPort-nya sama
+    # dengan yang diminta, atau pasangan InternalClient/InternalPort
+    # sama; instance kosong (ExternalPort belum terisi) juga cocok
+    # karena itulah sisa addObject yang pengisiannya gagal (F7).
+    def _same_port(actual, wanted) -> bool:
+        try:
+            return wanted is not None and int(actual) == int(wanted)
+        except (TypeError, ValueError):
+            return False
+
     for idx, pm_node in _instances(node.get("PortMapping")):
-        if _val(pm_node, "ExternalPort") in (None, 0, "", "0"):
+        ext = _val(pm_node, "ExternalPort")
+        if ext in (None, 0, "", "0") \
+                or _same_port(ext, fields.get("external_port")) \
+                or (str(_val(pm_node, "InternalClient") or "")
+                    == str(fields.get("internal_client") or "")
+                    and fields.get("internal_client")
+                    and _same_port(_val(pm_node, "InternalPort"),
+                                   fields.get("internal_port"))):
             return await _send_per_field(
                 client, device_id, f"{wan_base}.PortMapping.{idx}",
                 PORT_MAPPING_FIELDS, fields)
     before_idx = {i for i, _n in _instances(node.get("PortMapping"))}
     queued = await client.add_object(device_id, f"{wan_base}.PortMapping")
     if queued:
-        return {"sent": [], "queued": ["port_mapping"], "failed": []}
+        return {"sent": [], "queued": ["port_mapping"], "failed": [],
+                "failed_transient": []}
     after = await client.get_device(device_id)
     wan_after = find_wan_instances(after or {})
     node_after = next((e["node"] for e in wan_after["ppp"] + wan_after["ip"]
@@ -727,14 +826,22 @@ async def add_port_mapping(client: GenieAcsClient, device_id: str,
     return await _send_per_field(client, device_id, base, PORT_MAPPING_FIELDS, fields)
 
 
+_PORT_MAPPING_PATH_RE = re.compile(
+    r"^InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+"
+    r"\.(?:WANPPPConnection|WANIPConnection)\.\d+\.PortMapping\.\d+$")
+
+
 async def delete_port_mapping(client: GenieAcsClient, device_id: str,
                               path: str) -> dict:
-    _require_igd_path(path)
-    if ".PortMapping." not in path:
+    # Path harus instance PortMapping WAN yang persis: cek substring
+    # ".PortMapping." saja meloloskan path karangan seperti
+    # ManagementServer.PortMapping.1 ke deleteObject (F7).
+    if not _PORT_MAPPING_PATH_RE.match(path or ""):
         raise AcsError("Path bukan instance PortMapping")
     queued = await client.delete_object(device_id, path)
     return {"sent": [] if queued else ["port_mapping"],
-            "queued": ["port_mapping"] if queued else [], "failed": []}
+            "queued": ["port_mapping"] if queued else [], "failed": [],
+            "failed_transient": []}
 
 
 async def edit_generic_params(client: GenieAcsClient, device_id: str,
@@ -758,7 +865,11 @@ async def edit_generic_params(client: GenieAcsClient, device_id: str,
         raw = item.get("value", "")
         try:
             if typ in ("xsd:unsignedInt", "xsd:int"):
-                value = int(raw)
+                # int() polos menerima bool (True -> 1) dan memotong
+                # float pecahan (1.5 -> 1) diam-diam, dan tidak
+                # memeriksa rentang unsignedInt: pakai _cast ketat
+                # yang sama dengan jalur per-field (F7).
+                value = _validate_xsd_int(_cast(raw, "int"), typ)
             elif typ == "xsd:boolean":
                 value = _cast(raw, "bool")
             else:
@@ -773,8 +884,10 @@ async def edit_generic_params(client: GenieAcsClient, device_id: str,
         raise AcsError("Tidak ada field untuk diubah.")
     queued = await client.set_params(device_id, param_values, timeout=25.0)
     if queued:
-        return {"sent": [], "queued": sorted(param_values), "failed": []}
-    return {"sent": sorted(param_values), "queued": [], "failed": []}
+        return {"sent": [], "queued": sorted(param_values), "failed": [],
+                "failed_transient": []}
+    return {"sent": sorted(param_values), "queued": [], "failed": [],
+            "failed_transient": []}
 
 
 def find_wan_instances(device: dict) -> dict:

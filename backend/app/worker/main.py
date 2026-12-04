@@ -366,8 +366,11 @@ async def _other_cli_activity(db, olt_id: int | None, job_id: int) -> bool:
     if _active_cli_sessions(olt_id) > 0:
         return True
     try:
+        # Job ACS tidak memakai sesi CLI OLT: mengecualikannya
+        # mencegah job ACS yang sedang jalan membuat penolakan sesi
+        # CLI tampak disebabkan sesi lain (putaran 44 C-P6).
         if await job_repo.exists_other_running_job(
-                db, olt_id, job_id, tuple(SNMP_ONLY_JOBS)):
+                db, olt_id, job_id, tuple(SNMP_ONLY_JOBS | ACS_JOBS)):
             return True
         return await olt_write_lock_held(db, olt_id)
     except Exception:

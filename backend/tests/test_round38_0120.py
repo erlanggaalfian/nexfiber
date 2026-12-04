@@ -129,6 +129,10 @@ async def test_read_sample_melepas_db_sebelum_snmp(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_list_interfaces_backup_dan_commit_sebelum_cli(monkeypatch):
+    # Cache koalesensi putaran 44: bersihkan supaya tes ini benar
+    # mengukur bacaan live, bukan hasil cache tes sebelumnya.
+    olt_service._interfaces_cache.clear()
+    olt_service._interfaces_locks.clear()
     db = _TxnDb()
     seen: list[bool] = []
 

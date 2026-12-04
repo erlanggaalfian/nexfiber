@@ -169,10 +169,15 @@ async def create_lag(olt_id: PathId,
 
 
 @router.get("/{olt_id}/interfaces", response_model=list[InterfaceOut])
-async def list_interfaces(olt_id: PathId, db: AsyncSession = Depends(get_db),
+async def list_interfaces(olt_id: PathId, force: bool = False,
+                          db: AsyncSession = Depends(get_db),
                           user: User = Depends(admin)):
-    """Tab Interfaces (PRD 3.4.7): status port uplink dibaca live dari perangkat."""
-    return await olt_service.list_interfaces(db, olt_id, user)
+    """Tab Interfaces (PRD 3.4.7): status port uplink dibaca live dari perangkat.
+
+    force=1 melewati cache koalesensi backend untuk Baca ulang
+    eksplisit (frontend belum mengirimnya).
+    """
+    return await olt_service.list_interfaces(db, olt_id, user, force=force)
 
 @router.post("/{olt_id}/interfaces/{port}/config", response_model=JobAccepted,
              status_code=status.HTTP_202_ACCEPTED)
