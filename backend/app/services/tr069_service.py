@@ -8,6 +8,7 @@ pernah keluar di respons/log, dan kegagalan ACS dilaporkan jujur.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from datetime import UTC, datetime, timedelta
 
@@ -407,7 +408,21 @@ _WAN_BASE_RE = {
         r"^InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+"
         r"\.WANIPConnection\.\d+$"),
 }
+WAN_MODE_FIELDS = {
+    "onu_mode": ("", "xsd:string", "string"),
+    "wan_mode": ("", "xsd:string", "string"),
+    "wan_vlan": ("", "xsd:unsignedInt", "int"),
+    "pppoe_username": ("", "xsd:string", "string"),
+    "pppoe_password": ("", "xsd:string", "string"),
+    "wan_ip": ("", "xsd:string", "string"),
+    "subnet_mask": ("", "xsd:string", "string"),
+    "gateway": ("", "xsd:string", "string"),
+    "dns": ("", "xsd:string", "string"),
+    "nat": ("", "xsd:boolean", "bool"),
+}
+
 _SECTION_FIELDS = {"ppp": acs.PPP_FIELDS, "wlan": acs.WLAN_FIELDS,
+                   "wan_mode": WAN_MODE_FIELDS,
                    "security": acs.SECURITY_FIELDS,
                    "lan_dhcp": acs.LAN_DHCP_FIELDS,
                    "lan_port": acs.LAN_PORT_FIELDS,
@@ -430,6 +445,45 @@ def _strict_int(value) -> int | None:
     if isinstance(value, str) and re.fullmatch(r"[+-]?\d+", value.strip()):
         return int(value)
     return None
+
+
+_BOOL_VALUES = {"0": False, "1": True, "true": True, "false": False,
+                "True": True, "False": False}
+
+
+def _strict_bool(value) -> bool | None:
+    """Bool ketat: float 1.0 menyamar 1 lewat `in (0, 1)` Python,
+    jadi tipe dicek eksplisit sebelum nilai."""
+    if isinstance(value, bool):
+        return value
+    if type(value) is int and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        return _BOOL_VALUES.get(value)
+    return None
+
+
+# Rentang field int yang lebih sempit dari xsd:unsignedInt: port di
+# atas 65535 tidak pernah sah di perangkat mana pun.
+_PORT_FIELDS = {"external_port": (0, 65535), "internal_port": (1, 65535),
+                "telnet_port": (1, 65535)}
+_UINT_MAX = 4_294_967_295
+_VOICE_BASE_RE = re.compile(
+    r"^InternetGatewayDevice\.Services\.VoiceService\.\d+"
+    r"\.VoiceProfile\.\d+\.Line\.\d+$")
+_PORT_MAPPING_PATH_RE = re.compile(
+    r"^InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+"
+    r"\.WAN(?:PPP|IP)Connection\.\d+\.PortMapping\.\d+$")
+_GENERIC_TYPES = {"xsd:string", "xsd:boolean", "xsd:unsignedInt",
+                  "xsd:int", "xsd:dateTime"}
+
+
+def _valid_datetime(value: str) -> bool:
+    try:
+        datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
 
 
 def _validate_set_params(payload: dict) -> None:
@@ -464,13 +518,31 @@ def _validate_set_params(payload: dict) -> None:
                 raise ValidationAppError(f"Path duplikat: {path}")
             seen_paths.add(path)
             typ = str(item.get("type") or "xsd:string")
+            if typ not in _GENERIC_TYPES:
+                raise ValidationAppError(
+                    f"Tipe TR-069 tidak dikenal untuk {path}: {typ}")
+            value = item.get("value", "")
             if typ in ("xsd:unsignedInt", "xsd:int"):
-                number = _strict_int(item.get("value", ""))
+                number = _strict_int(value)
                 if number is None:
                     raise ValidationAppError(f"Nilai {path} harus angka bulat")
-                if typ == "xsd:unsignedInt" and number < 0:
+                if typ == "xsd:unsignedInt" and not 0 <= number <= _UINT_MAX:
                     raise ValidationAppError(
-                        f"Nilai {path} tidak boleh negatif")
+                        f"Nilai {path} di luar rentang xsd:unsignedInt")
+                if typ == "xsd:int" and not -2_147_483_648 <= number <= 2_147_483_647:
+                    raise ValidationAppError(
+                        f"Nilai {path} di luar rentang xsd:int")
+            elif typ == "xsd:boolean":
+                # Tanpa ini "banana" diterjemahkan worker jadi False
+                # diam-diam dan terkirim ke perangkat.
+                if _strict_bool(value) is None:
+                    raise ValidationAppError(f"Nilai {path} harus boolean")
+            elif typ == "xsd:dateTime":
+                if not isinstance(value, str) or not _valid_datetime(value):
+                    raise ValidationAppError(
+                        f"Nilai {path} harus tanggal-waktu ISO 8601")
+            elif not isinstance(value, str) or isinstance(value, bool):
+                raise ValidationAppError(f"Nilai {path} harus teks")
         return
     base = payload.get("base_path")
     if section in _WAN_BASE_RE:
@@ -485,6 +557,25 @@ def _validate_set_params(payload: dict) -> None:
             raise ValidationAppError(
                 "base_path harus instance WAN "
                 f"{'PPP' if section == 'ppp' else 'IP'} perangkat")
+    if section == "voice" and base and not _VOICE_BASE_RE.match(str(base)):
+        # Worker memakai base_path voice apa adanya sebagai awalan
+        # path: base bebas (mis. ManagementServer) menulis suffix
+        # voice seperti Enable ke subtree lain dan menembus larangan
+        # ManagementServer jalur generik.
+        raise ValidationAppError(
+            "base_path voice harus instance Line VoiceService perangkat")
+    if section in ("lan_port", "voice"):
+        # None/absen berarti bawaan 1 (enqueue selalu mengisinya);
+        # 0 tetap ditolak, bukan diam-diam jadi 1.
+        raw_index = payload.get("index")
+        index = 1 if raw_index is None else _strict_int(raw_index)
+        if index is None or not 1 <= index <= 64:
+            raise ValidationAppError("index harus angka 1-64")
+    if section == "wlan":
+        raw_wlan = payload.get("wlan_index")
+        wlan_index = 1 if raw_wlan is None else _strict_int(raw_wlan)
+        if wlan_index is None or not 1 <= wlan_index <= 32:
+            raise ValidationAppError("wlan_index harus angka 1-32")
     fields = payload.get("fields") or {}
     if not isinstance(fields, dict):
         raise ValidationAppError("fields harus objek")
@@ -492,13 +583,19 @@ def _validate_set_params(payload: dict) -> None:
         action = str(fields.get("action") or "add")
         if action == "delete":
             path = str(fields.get("path") or "")
-            if ".PortMapping." not in path or not path.startswith(
-                    "InternetGatewayDevice.WANDevice."):
+            if not _PORT_MAPPING_PATH_RE.match(path):
                 raise ValidationAppError("path PortMapping tidak valid")
-        elif not base or not any(
-                _WAN_BASE_RE[s].match(str(base)) for s in ("ppp", "ip")):
-            raise ValidationAppError(
-                "base_path harus instance WAN PPP atau IP perangkat")
+        else:
+            # UI mengirim WAN terpilih sebagai fields.wan_path,
+            # worker menerimanya sebagai cadangan base_path:
+            # validator harus menilai base efektif yang sama,
+            # bukan menolak setiap tambah port forward dari UI.
+            effective_base = base or fields.get("wan_path")
+            if not effective_base or not any(
+                    _WAN_BASE_RE[s].match(str(effective_base))
+                    for s in ("ppp", "ip")):
+                raise ValidationAppError(
+                    "base_path harus instance WAN PPP atau IP perangkat")
     field_map = _SECTION_FIELDS[section]
     unknown = sorted(set(fields) - set(field_map))
     if unknown:
@@ -518,12 +615,65 @@ def _validate_set_params(payload: dict) -> None:
             number = _strict_int(value)
             if number is None:
                 raise ValidationAppError(f"Field {key} harus angka bulat")
-            if number < 0:
-                raise ValidationAppError(f"Field {key} tidak boleh negatif")
-        elif cast == "bool" and not isinstance(value, bool) \
-                and value not in (0, 1, "0", "1", "true", "false",
-                                  "True", "False"):
+            if key in _PORT_FIELDS:
+                lo, hi = _PORT_FIELDS[key]
+                if not lo <= number <= hi:
+                    raise ValidationAppError(
+                        f"Field {key} harus angka {lo}-{hi}")
+            elif key == "lease_time":
+                # xsd:int TR-098: -1 berarti lease tak terbatas.
+                if not -1 <= number <= 2_147_483_647:
+                    raise ValidationAppError(
+                        "Field lease_time harus angka -1 sampai 2147483647")
+            elif not 0 <= number <= _UINT_MAX:
+                raise ValidationAppError(
+                    f"Field {key} di luar rentang xsd:unsignedInt")
+        elif cast == "bool" and _strict_bool(value) is None:
             raise ValidationAppError(f"Field {key} harus boolean")
+        elif cast == "string" and not isinstance(value, str):
+            # Objek/angka untuk field teks lolos sampai worker lalu
+            # gagal sebagai task perangkat; tolak di pintu masuk.
+            raise ValidationAppError(f"Field {key} harus teks")
+    if section == "wan_mode":
+        _validate_wan_mode_fields(effective)
+
+
+def _valid_ipv4(value) -> bool:
+    if not isinstance(value, str):
+        return False
+    parts = value.strip().split(".")
+    return len(parts) == 4 and all(
+        p.isdigit() and 0 <= int(p) <= 255 for p in parts)
+
+
+def _validate_wan_mode_fields(fields: dict) -> None:
+    """Mode ONU/Setup WAN via TR-069: enum dan isian wajib per mode."""
+    onu_mode = fields.get("onu_mode")
+    if onu_mode not in ("routing", "bridging"):
+        raise ValidationAppError("onu_mode harus routing atau bridging")
+    if "wan_vlan" in fields:
+        vlan = _strict_int(fields["wan_vlan"])
+        if vlan is None or not 1 <= vlan <= 4094:
+            raise ValidationAppError("wan_vlan harus angka 1-4094")
+    if onu_mode == "bridging":
+        return
+    wan_mode = fields.get("wan_mode")
+    if wan_mode not in ("webpage", "dhcp", "static", "pppoe"):
+        raise ValidationAppError(
+            "wan_mode harus webpage, dhcp, static, atau pppoe")
+    if wan_mode == "pppoe":
+        if not str(fields.get("pppoe_username") or "").strip():
+            raise ValidationAppError("Nama pengguna PPPoE wajib diisi")
+        if not fields.get("pppoe_password"):
+            raise ValidationAppError("Kata sandi PPPoE wajib diisi")
+    if wan_mode == "static":
+        for key, label in (("wan_ip", "Alamat IP WAN"),
+                           ("subnet_mask", "Subnet mask"),
+                           ("gateway", "Gateway")):
+            if not _valid_ipv4(fields.get(key)):
+                raise ValidationAppError(f"{label} harus alamat IPv4 sah")
+        if fields.get("dns") and not _valid_ipv4(fields["dns"]):
+            raise ValidationAppError("DNS harus alamat IPv4 sah")
 
 
 async def _resolve_mgmt_vlan(db: AsyncSession, onu: Onu,
@@ -602,15 +752,25 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
             section = str(body.get("section") or "")
             if section not in ("ppp", "wlan", "ip", "generic", "security",
                                "lan_dhcp", "lan_port", "voice", "general",
-                               "port_forward"):
+                               "port_forward", "wan_mode"):
                 raise ValidationAppError(
                     "section harus ppp, wlan, ip, generic, security, "
-                    "lan_dhcp, lan_port, voice, general, atau port_forward")
+                    "lan_dhcp, lan_port, voice, general, port_forward, "
+                    "atau wan_mode")
+            # `or 1` mengubah index 0 menjadi 1 diam-diam (salah
+            # sasaran port LAN); hanya None yang berarti bawaan.
             payload = {"section": section, "fields": body.get("fields") or {},
                        "items": body.get("items") or [],
-                       "wlan_index": body.get("wlan_index") or 1,
-                       "index": body.get("index") or 1,
+                       "wlan_index": body.get("wlan_index")
+                       if body.get("wlan_index") is not None else 1,
+                       "index": body.get("index")
+                       if body.get("index") is not None else 1,
                        "base_path": body.get("base_path")}
+            if section == "port_forward" and not payload["base_path"]:
+                # Samakan base efektif dengan yang dipakai worker
+                # supaya refresh sesudah set-params ikut jalan.
+                payload["base_path"] = (
+                    (payload["fields"] or {}).get("wan_path") or None)
             _validate_set_params(payload)
             job = await enqueue(db, "tr069_set_params", olt_id=onu.olt_id,
                                 onu_id=onu.id, payload=payload, created_by=user.id)
@@ -630,8 +790,9 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
             clean_paths = []
             for p in paths:
                 p = str(p or "")
-                if not p.startswith("InternetGatewayDevice") or ".." in p \
-                        or any(c in p for c in " \t\n;"):
+                if (p != "InternetGatewayDevice"
+                        and not p.startswith("InternetGatewayDevice.")) \
+                        or ".." in p or any(c in p for c in " \t\n;"):
                     raise ValidationAppError(f"path refresh tidak valid: {p}")
                 clean_paths.append(p)
             payload = {"paths": clean_paths}
@@ -753,7 +914,11 @@ async def _resolve_device(db: AsyncSession, onu: Onu) -> tuple[acs.GenieAcsClien
         raise CommandRejectedError(
             f"ONU {onu.serial_number} belum terdaftar di GenieACS; "
             "pasang profil TR-069 dan tunggu inform pertama")
-    onu.genieacs_device_id = device_id
+    # ID ACS melebihi lebar kolom (100) tidak disimpan: menulisnya
+    # meledakkan flush dan menggagalkan aksi yang sebenarnya sah;
+    # pencarian berikutnya tetap menemukan device lewat serial.
+    if len(device_id) <= 100:
+        onu.genieacs_device_id = device_id
     return client, device_id
 
 
@@ -777,6 +942,7 @@ def _section_refresh_path(section: str, payload: dict) -> str | None:
         "lan_port": "InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig",
         "voice": "InternetGatewayDevice.Services.VoiceService.1",
         "general": "InternetGatewayDevice.DeviceInfo",
+        "wan_mode": "InternetGatewayDevice.WANDevice.1",
     }
     return paths.get(section)
 
@@ -806,8 +972,9 @@ async def derive_wan_modes(db: AsyncSession, onu: Onu) -> dict | None:
         return {
             "onu_mode": "bridging" if bridged else "routing",
             "wan_mode": "pppoe",
-            "pppoe_username": ppp.get("username"),
-            "wan_ip_address": ppp.get("external_ip"),
+            "pppoe_username": _as_pppoe_username(ppp.get("username")),
+            "pppoe_password": ppp.get("password") or None,
+            "wan_ip_address": _as_wan_ip(ppp.get("external_ip")),
             "wan_vlan": _as_vlan(ppp.get("vlan")),
         }
     ip = next((p for p in ip_list if p.get("connection_status") == "Connected"),
@@ -820,10 +987,39 @@ async def derive_wan_modes(db: AsyncSession, onu: Onu) -> dict | None:
             "onu_mode": "bridging" if bridged else "routing",
             "wan_mode": "bridging" if bridged else wan_mode,
             "pppoe_username": None,
-            "wan_ip_address": ip.get("external_ip"),
+            "wan_ip_address": _as_wan_ip(ip.get("external_ip")),
             "wan_vlan": _as_vlan(ip.get("vlan")),
         }
     return None
+
+
+def _as_pppoe_username(value) -> str | None:
+    """Username PPPoE dari pohon ACS dibatasi lebar kolom (100).
+
+    Nilai lebih panjang tidak bisa disimpan utuh dan memotongnya
+    menyimpan kredensial salah (pola jalur inventaris CLI):
+    perlakukan tidak terbaca, kolom lama bertahan. Tanpa batas ini
+    commit Detail ONU meledak StringDataRightTruncation dan halaman
+    menjawab 500 tiap dibuka."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value if 1 <= len(value) <= 100 else None
+
+
+def _as_wan_ip(value) -> str | None:
+    """IP WAN dari pohon ACS harus IP sah yang terpasang.
+
+    Nilai mentah perangkat bisa 0.0.0.0 (belum terpasang) atau teks
+    bukan IP; menyimpannya membuat tautan http://<ip> Detail ONU
+    menunjuk alamat mustahil."""
+    if not isinstance(value, str):
+        return None
+    try:
+        ip = ipaddress.ip_address(value.strip())
+    except ValueError:
+        return None
+    return str(ip) if not ip.is_unspecified else None
 
 
 def _as_vlan(value) -> int | None:
@@ -832,6 +1028,142 @@ def _as_vlan(value) -> int | None:
     except (TypeError, ValueError):
         return None
     return vlan if 1 <= vlan <= 4094 else None
+
+
+def _is_mgmt_wan(name) -> bool:
+    text = str(name or "").upper()
+    return "TR069" in text or "MGMT" in text or "MANAGEMENT" in text
+
+
+async def _wan_instance(client, device_id: str, kind: str):
+    """Instance WAN internet perangkat; buat baru bila belum ada.
+
+    Koneksi manajemen (TR069/MGMT) tidak pernah dipilih: mengubahnya
+    memutus kendali ACS atas ONU ini.
+    """
+    device = await client.get_device(device_id)
+    wan = acs.find_wan_instances(device or {})
+    entries = wan[kind]
+    for entry in entries:
+        name = acs._val(entry["node"], "Name")
+        if not _is_mgmt_wan(name):
+            return entry["path"], False
+    parent = ("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1."
+              + ("WANPPPConnection" if kind == "ppp" else "WANIPConnection"))
+    queued = await client.add_object(device_id, parent)
+    if queued:
+        raise acs.AcsError(
+            "Pembuatan koneksi WAN terantre di ACS; tunggu inform "
+            "berikutnya lalu ulangi")
+    device = await client.get_device(device_id)
+    entries = acs.find_wan_instances(device or {})[kind]
+    fresh = [e for e in entries if not _is_mgmt_wan(acs._val(e["node"], "Name"))]
+    if not fresh:
+        raise acs.AcsError("Koneksi WAN baru tidak terbaca dari perangkat")
+    return fresh[-1]["path"], True
+
+
+async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
+                        device_id: str, fields: dict) -> dict:
+    """Mode ONU/Setup WAN via TR-069 (keputusan pemilik 2026-12-04).
+
+    OMCI tetap 501 (sintaks belum terbukti); ONU TR-069 aplikasi
+    mengubah koneksi WAN-nya lewat ACS: PPPoE pada WANPPPConnection,
+    DHCP/statis pada WANIPConnection internet, bridging lewat
+    ConnectionType bridged pada koneksi utama.
+    """
+    onu_mode = fields.get("onu_mode")
+    wan_mode = fields.get("wan_mode")
+    vlan = fields.get("wan_vlan")
+    sent: list[str] = []
+    failed: list[str] = []
+    queued: list[str] = []
+
+    def collect(res: dict) -> None:
+        sent.extend(res.get("sent") or [])
+        failed.extend(res.get("failed") or [])
+        queued.extend(res.get("queued") or [])
+
+    if onu_mode == "routing" and wan_mode == "webpage":
+        onu.onu_mode = "routing"
+        onu.wan_mode = "webpage"
+        await db.commit()
+        return {"sent": ["mode halaman web ONU"], "failed": [], "queued": []}
+
+    if onu_mode == "bridging":
+        device = await client.get_device(device_id)
+        wan = acs.find_wan_instances(device or {})
+        if wan["ppp"]:
+            base = wan["ppp"][0]["path"]
+            edit = {"connection_type": "PPPoE_Bridged", "enable": True}
+            if vlan is not None:
+                edit["vlan"] = int(vlan)
+            collect(await acs.edit_ppp_params(client, device_id, edit, base))
+        else:
+            base, _ = await _wan_instance(client, device_id, "ip")
+            edit = {"connection_type": "IP_Bridged", "enable": True}
+            if vlan is not None:
+                edit["vlan"] = int(vlan)
+            collect(await acs.edit_ip_params(client, device_id, edit, base))
+        if not failed:
+            onu.onu_mode = "bridging"
+            onu.wan_mode = "bridging"
+            if vlan is not None:
+                onu.wan_vlan = int(vlan)
+            await db.commit()
+        return {"sent": sent, "failed": failed, "queued": queued}
+
+    if wan_mode == "pppoe":
+        base, _ = await _wan_instance(client, device_id, "ppp")
+        edit = {
+            "enable": True,
+            "connection_type": "IP_Routed",
+            "username": fields.get("pppoe_username"),
+            "password": fields.get("pppoe_password"),
+            "nat": bool(fields.get("nat", True)),
+        }
+        if vlan is not None:
+            edit["vlan"] = int(vlan)
+        collect(await acs.edit_ppp_params(client, device_id, edit, base))
+        if not failed:
+            onu.onu_mode = "routing"
+            onu.wan_mode = "pppoe"
+            onu.pppoe_username = fields.get("pppoe_username")
+            if fields.get("pppoe_password"):
+                from app.core.security import encrypt_secret
+                onu.pppoe_password_enc = encrypt_secret(
+                    str(fields["pppoe_password"]))
+            if vlan is not None:
+                onu.wan_vlan = int(vlan)
+            await db.commit()
+        return {"sent": sent, "failed": failed, "queued": queued}
+
+    # dhcp / static pada koneksi IP internet.
+    base, _ = await _wan_instance(client, device_id, "ip")
+    edit = {
+        "enable": True,
+        "connection_type": "IP_Routed",
+        "addressing_type": "Static" if wan_mode == "static" else "DHCP",
+        "nat": bool(fields.get("nat", True)),
+    }
+    if vlan is not None:
+        edit["vlan"] = int(vlan)
+    if wan_mode == "static":
+        edit["external_ip"] = fields.get("wan_ip")
+        edit["subnet_mask"] = fields.get("subnet_mask")
+        edit["gateway"] = fields.get("gateway")
+        if fields.get("dns"):
+            edit["dns"] = fields["dns"]
+    collect(await acs.edit_ip_params(client, device_id, edit, base))
+    if not failed:
+        onu.onu_mode = "routing"
+        onu.wan_mode = wan_mode
+        if wan_mode == "static":
+            onu.wan_ip_address = fields.get("wan_ip")
+        if vlan is not None:
+            onu.wan_vlan = int(vlan)
+        await db.commit()
+    return {"sent": sent, "failed": failed, "queued": queued}
 
 
 async def run_acs_action(db: AsyncSession, job: Job) -> dict:
@@ -918,6 +1250,8 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
                     client, device_id, section, fields,
                     index=int(payload.get("index") or payload.get("wlan_index") or 1),
                     base=payload.get("base_path"))
+            elif section == "wan_mode":
+                res = await _run_wan_mode(db, onu, client, device_id, fields)
             elif section == "port_forward":
                 action = str(fields.get("action") or "add")
                 if action == "delete":

@@ -257,6 +257,13 @@ check("tombol TR-069 aktif khusus manajer membuka panel TR-069 di kartu Status",
     && tr069Src.includes("Ada perubahan belum diterapkan"),
     "sunting inline TR-069 hilang");
   assert.ok(!tr069Src.includes("Drawer"), "drawer ubah TR-069 kembali");
+  // Mode ONU TR-069 berfungsi lewat ACS; OMCI diarahkan pasang
+  // profil, bukan dialog Segera jalan buntu (2026-12-04).
+  const modalsSrc = readFileSync(new URL("../src/components/onu/modals/OnuActionModals.tsx", import.meta.url), "utf8");
+  assert.ok(modalsSrc.includes('onu.config_method === "tr069"')
+    && modalsSrc.includes("Pasang profil TR-069")
+    && !modalsSrc.includes("Mode ONU (Segera)"),
+    "jalur Mode ONU TR-069 hilang");
   // Firmware tetap mati: backend belum mendukungnya.
   const f = page.search(/Firmware\s*<\/Button>/);
   assert.notEqual(f, -1, "tombol Firmware hilang");

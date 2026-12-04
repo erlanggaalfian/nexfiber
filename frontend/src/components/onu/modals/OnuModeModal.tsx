@@ -24,6 +24,9 @@ export type OnuModeBody = {
   config_method: "omci" | "tr069";
   wan_ip_source: "pool" | "manual" | null;
   wan_ip: string | null;
+  subnet_mask: string | null;
+  gateway: string | null;
+  dns: string | null;
   pppoe_username: string | null;
   pppoe_password: string | null;
   wan_remote_access: string;
@@ -41,6 +44,13 @@ const REMOTE = [
   { value: "acl", label: "Hanya dari IP di Remote ACL" },
   { value: "any", label: "Dari mana saja di internet" },
 ];
+
+const cidrMask = (cidr?: string | null): string | null => {
+  const prefix = Number((cidr ?? "").split("/")[1]);
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) return null;
+  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  return [24, 16, 8, 0].map((s) => (mask >>> s) & 255).join(".");
+};
 
 export function OnuModeModal(
   { options, current, oltId, supported, note, busy, error, onClose, onSubmit, icon, subtitle }:
@@ -101,6 +111,9 @@ export function OnuModeModal(
   const [cfg, setCfg] = useState<"omci" | "tr069">(init.cfg);
   const [ipSource, setIpSource] = useState<"pool" | "manual">(init.ipSource);
   const [ip, setIp] = useState(init.ip);
+  const [subnet, setSubnet] = useState("");
+  const [gateway, setGateway] = useState("");
+  const [dns, setDns] = useState("");
   const [user, setUser] = useState(init.user);
   const [pass, setPass] = useState(init.pass);
   const [remote, setRemote] = useState(init.remote);
@@ -127,7 +140,8 @@ export function OnuModeModal(
   // poolId ikut dihitung: tanpa ini Simpan tetap mati sesudah pool dipilih.
   const dirty = wanVlan !== init.wanVlan || mode !== init.mode || wanMode !== init.wanMode
     || cfg !== init.cfg || ipSource !== init.ipSource || ip !== init.ip || user !== init.user
-    || pass !== init.pass || remote !== init.remote || poolId !== "";
+    || pass !== init.pass || remote !== init.remote || poolId !== ""
+    || subnet !== "" || gateway !== "" || dns !== "";
   // Isian wajib per mode divalidasi di klien: tanpa ini PPPoE kosong atau IP
   // statis tanpa alamat tetap bisa disimpan dan terkirim sebagai null.
   const ipv4Ok = (v: string) => {
@@ -150,9 +164,22 @@ export function OnuModeModal(
     : ip.trim() === "" ? "Alamat IP WAN wajib diisi."
       : !ipv4Ok(ip) ? "Format alamat IP tidak sah, contoh 10.0.0.2."
         : undefined;
+  const subnetError = !isStatic ? undefined
+    : ipSource === "pool" ? undefined
+      : subnet.trim() === "" ? "Subnet mask wajib diisi."
+        : !ipv4Ok(subnet) ? "Format subnet mask tidak sah, contoh 255.255.255.0."
+          : undefined;
+  const gatewayError = !isStatic ? undefined
+    : ipSource === "pool" ? (pickedPool && !pickedPool.gateway ? "Pool ini tidak punya gateway." : undefined)
+      : gateway.trim() === "" ? "Gateway wajib diisi."
+        : !ipv4Ok(gateway) ? "Format gateway tidak sah, contoh 10.0.0.1."
+          : undefined;
+  const dnsError = isStatic && dns.trim() !== "" && !ipv4Ok(dns)
+    ? "Format DNS tidak sah, contoh 8.8.8.8." : undefined;
   const userError = isPppoe && user.trim() === "" ? "Nama pengguna PPPoE wajib diisi." : undefined;
   const passError = isPppoe && pass === "" ? "Kata sandi PPPoE wajib diisi." : undefined;
-  const valid = !poolError && !poolLoading && !ipError && !userError && !passError;
+  const valid = !poolError && !poolLoading && !ipError && !subnetError
+    && !gatewayError && !dnsError && !userError && !passError;
 
   return (
     <ModalShell title="Perbarui mode ONU" icon={icon} subtitle={subtitle} action="Simpan" supported={supported} note={note}
@@ -166,6 +193,13 @@ export function OnuModeModal(
                   wan_ip: isStatic
                     ? (ipSource === "manual" ? text(ip) : pickedPool?.next_free_ip ?? null)
                     : null,
+                  subnet_mask: isStatic
+                    ? (ipSource === "manual" ? text(subnet) : cidrMask(pickedPool?.cidr))
+                    : null,
+                  gateway: isStatic
+                    ? (ipSource === "manual" ? text(gateway) : pickedPool?.gateway ?? null)
+                    : null,
+                  dns: isStatic ? text(dns) : null,
                   pppoe_username: isPppoe ? text(user) : null,
                   pppoe_password: isPppoe ? text(pass) : null,
                   wan_remote_access: remote,
@@ -235,12 +269,29 @@ export function OnuModeModal(
                 </Row>
               )}
               {ipSource === "manual" && (
+                <>
                 <Row label="Alamat IP WAN" error={ipError}>
                   <input className={`${field} font-mono-num`} value={ip} inputMode="numeric" autoComplete="off"
                          aria-label="Alamat IP WAN" placeholder="10.0.0.2"
                          onChange={(e) => setIp(e.target.value.trim())} />
                 </Row>
+                <Row label="Subnet mask" error={subnetError}>
+                  <input className={`${field} font-mono-num`} value={subnet} inputMode="numeric" autoComplete="off"
+                         aria-label="Subnet mask" placeholder="255.255.255.0"
+                         onChange={(e) => setSubnet(e.target.value.trim())} />
+                </Row>
+                <Row label="Gateway" error={gatewayError}>
+                  <input className={`${field} font-mono-num`} value={gateway} inputMode="numeric" autoComplete="off"
+                         aria-label="Gateway" placeholder="10.0.0.1"
+                         onChange={(e) => setGateway(e.target.value.trim())} />
+                </Row>
+                </>
               )}
+              <Row label="DNS (opsional)" error={dnsError}>
+                <input className={`${field} font-mono-num`} value={dns} inputMode="numeric" autoComplete="off"
+                       aria-label="DNS" placeholder="8.8.8.8"
+                       onChange={(e) => setDns(e.target.value.trim())} />
+              </Row>
             </>
           )}
           {isPppoe && (
@@ -254,11 +305,13 @@ export function OnuModeModal(
               </Row>
             </>
           )}
+          {cfg !== "tr069" && (
           <Row label="Akses jarak jauh WAN">
             <Select value={remote} onChange={setRemote} label="Akses jarak jauh WAN">
               {REMOTE.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
             </Select>
           </Row>
+          )}
         </>
       )}
     </ModalShell>

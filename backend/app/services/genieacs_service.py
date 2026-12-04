@@ -321,13 +321,24 @@ def _cast(value, cast: str):
     if cast == "int":
         return int(value)
     if cast == "bool":
-        return value in (True, 1, "1", "true", "True")
+        # Nilai tak dikenal harus gagal jujur per field, bukan
+        # diterjemahkan False diam-diam lalu terkirim ke perangkat
+        # (job lama di antrean tidak melewati validator enqueue).
+        if value in (True, 1, "1", "true", "True") \
+                and not isinstance(value, float):
+            return True
+        if value in (False, 0, "0", "false", "False") \
+                and not isinstance(value, float):
+            return False
+        raise ValueError(f"Nilai boolean tidak dikenal: {value!r}")
     return value
 
 
 # Peta field PPP/WLAN dari SmartOLT: kunci UI -> (path, tipe XSD, cast).
 # Urutan dict = urutan task (auto_channel sebelum channel, dsb).
 PPP_FIELDS = {
+    "enable": ("Enable", "xsd:boolean", "bool"),
+    "connection_type": ("ConnectionType", "xsd:string", "string"),
     "conn_name": ("Name", "xsd:string", "string"),
     "vlan": ("X_HW_VLAN", "xsd:unsignedInt", "int"),
     "max_mru": ("MaxMRUSize", "xsd:unsignedInt", "int"),
@@ -422,6 +433,7 @@ PORT_MAPPING_FIELDS = {
 }
 
 IP_FIELDS = {
+    "enable": ("Enable", "xsd:boolean", "bool"),
     "conn_name": ("Name", "xsd:string", "string"),
     "connection_type": ("ConnectionType", "xsd:string", "string"),
     "addressing_type": ("AddressingType", "xsd:string", "string"),
@@ -512,6 +524,13 @@ async def edit_section_params(client: GenieAcsClient, device_id: str,
     }
     if section not in maps:
         raise AcsError(f"Section tidak dikenal: {section}")
+    if section == "voice" and base and not re.match(
+            r"^InternetGatewayDevice\.Services\.VoiceService\.\d+"
+            r"\.VoiceProfile\.\d+\.Line\.\d+$", base):
+        # Pertahanan kedua sesudah validator enqueue: base voice
+        # bebas menulis suffix voice ke subtree lain (mis.
+        # ManagementServer.Enable).
+        raise AcsError(f"base_path voice tidak valid: {base}")
     section_base, field_map = maps[section]
     return await _send_per_field(client, device_id, section_base, field_map, fields)
 

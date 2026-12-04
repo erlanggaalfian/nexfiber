@@ -519,6 +519,7 @@ export function OnuDetail() {
     external_id: d.external_id, olt_id: d.olt_id, olt_name: d.olt_name,
     slot: d.slot, port: d.port, onu_mode: d.onu_mode, wan_mode: d.wan_mode, pppoe_username: d.pppoe_username,
     wan_vlan: d.wan_vlan ?? null, pppoe_password: d.pppoe_password ?? null,
+    config_method: d.config_method ?? "omci", wan_ip_address: d.wan_ip_address ?? null,
     mgmt_ip_mode: d.mgmt_ip_mode, mgmt_vlan: d.mgmt_vlan ?? null,
     wan_remote_access: d.wan_remote_access ?? false, ip_address: ipLive,
     download_profile_name: d.download_profile_name, upload_profile_name: d.upload_profile_name,
@@ -623,6 +624,7 @@ export function OnuDetail() {
       {/* Semua modal aksi ONU dirender satu kali di sini; isinya dipilih oleh `modal`. */}
       <Suspense fallback={null}>
         <OnuActionModals state={modal} onu={modalOnu} onClose={() => setModal(null)}
+                         onOpenTr069={() => setTr069ProfileOpen(true)}
                          onDone={(kind, r) => {
                            // Setelah Hapus sukses, ONU tidak ada lagi: refetch detail hanya
                            // akan jadi ErrorState 404, jadi pergi ke daftar Configured.
