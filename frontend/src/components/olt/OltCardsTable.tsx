@@ -47,7 +47,10 @@ function PctCell({ value }: { value: number | null }) {
   return (
     <span className="flex flex-col items-end gap-1.5">
       <span className="font-mono-num">{pct(value)}</span>
-      <Bar pct={value} tone={tone} className="w-24" />
+      {/* Bar lebih lebar (w-24 menjadi w-36, putaran 18): kolom CPU
+          dan RAM lebar, bar 96px menyisakan ruang kosong besar dan
+          beban antar kartu sulit dibandingkan sekilas. */}
+      <Bar pct={value} tone={tone} className="w-36" />
     </span>
   );
 }

@@ -122,7 +122,10 @@ export function StatusBadge(
   return (
     <span className={`inline-flex max-w-full min-w-0 items-center gap-1.5 ${color}`} title={full}>
       <Ikon size={18} aria-hidden className="shrink-0" />
-      <span className={withLabel ? "truncate" : "sr-only"}>{visible}</span>
+      {/* Label membungkus, tidak terpotong elipsis: "Dying Gasp ·
+          listrik pelanggan mati" di kolom Status Daftar ONU dulu
+          tampil "listrik pelanggan m..." (putaran 18). */}
+      <span className={withLabel ? "leading-snug" : "sr-only"}>{visible}</span>
     </span>
   );
 }

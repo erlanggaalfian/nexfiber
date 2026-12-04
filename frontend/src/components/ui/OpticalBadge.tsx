@@ -67,7 +67,10 @@ export function OpticalBadge({
         className={`inline-flex items-center gap-1.5 rounded-full border border-line bg-subtle px-2 py-0.5 font-mono-num text-xs font-medium text-ink ${className}`}
         title={titleProp ?? `${fmt1(dbm)} dBm`}
       >
-        {fmt1(dbm)}
+        {/* Satuan kecil redup seperti satuan kecepatan Speed Profile
+            (putaran 18): angka kapsul tidak lagi berdiri tanpa satuan
+            di kolom Rx dan rata-rata sinyal PON. */}
+        <span>{fmt1(dbm)} <span className="text-[10px] font-normal opacity-75">dBm</span></span>
       </span>
     );
   }
@@ -105,7 +108,7 @@ export function OpticalBadge({
   return (
     <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono-num text-xs font-medium ${pill} ${textCls} ${className}`} title={title}>
       <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${dotCls}`} />
-      <span>{value}</span>
+      <span>{value} <span className="text-[10px] font-normal opacity-75">dBm</span></span>
       {withLabel && <span>{label}</span>}
     </span>
   );

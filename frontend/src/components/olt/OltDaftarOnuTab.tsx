@@ -57,7 +57,10 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
             {showReason && (
               <div className="col-span-2">
                 <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Sebab</dt>
-                <dd className="mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink" title={reasonLabel(o.last_down_reason) ?? undefined}>{reasonLabel(o.last_down_reason)}</dd>
+                {/* Sebab adalah prosa, bukan angka mono: membungkus
+                    seperti Tipe ONU, tidak terpotong elipsis yang di
+                    sentuhan tidak punya tooltip (putaran 18). */}
+                <dd className="mt-0.5 text-[13px] font-medium break-words text-ink">{reasonLabel(o.last_down_reason)}</dd>
               </div>
             )}
           </dl>
