@@ -17,7 +17,7 @@ import * as z from "zod";
 import { decimalInRange, parseDecimal } from "../lib/decimal";
 import { masterName } from "../lib/formSchemas";
 import { Field, input } from "../components/crud";
-import { BackLink, EmptyPageCard, ErrorPage, NotFoundPage, PageTitle, Skeleton, profileLabel } from "../components/data";
+import { BackLink, EmptyPageCard, ErrorPage, NotFoundPage, PageTitle, Skeleton, ponLabel, profileLabel } from "../components/data";
 import { Card } from "../components/ui/Card";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { shouldAutoFocus } from "../lib/desktopFocus";
@@ -655,7 +655,7 @@ export function AuthorizeOnu() {
             <SectionHeader title="Ringkasan" />
             <dl className="mt-4 grid gap-2">
               {sumRow("Nomor seri", <span className="font-mono-num font-semibold">{onu.serial_number}</span>)}
-              {sumRow("OLT / PON", <span className="font-mono-num">{onu.olt_name} · {onu.slot}/{onu.port}</span>)}
+              {sumRow("OLT / PON", <span className="font-mono-num">{onu.olt_name} · {ponLabel(onu.slot, onu.port)}</span>)}
               {sumRow("Tipe ONU", typeName)}
               {sumRow("VLAN", <span className="font-mono-num">{vlanText}</span>)}
               {sumRow("Kecepatan", `Unduh ${speedText("download")} / Unggah ${speedText("upload")}`)}

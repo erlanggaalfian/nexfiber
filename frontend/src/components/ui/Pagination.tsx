@@ -93,7 +93,7 @@ export function PageFooter({ from, to, total, unit, children }: {
           <>Menampilkan 0 dari 0 {unit}.</>
         ) : (
           <>
-            Menampilkan <span className="font-mono-num">{from} sampai {to}</span> dari{" "}
+            Menampilkan <span className="font-mono-num">{nf.format(from)} sampai {nf.format(to)}</span> dari{" "}
             <span className="font-mono-num">{nf.format(total)}</span> {unit}.
           </>
         )}

@@ -486,7 +486,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                   const dropped = o.status !== "online" && o.last_down_at;
                   const dropT = dropped ? Date.parse(o.last_down_at as string) : null;
                   return (
-                    <article key={o.id} className="rounded-card border border-subtle bg-surface p-5 shadow-card">
+                    <article key={o.id} className="rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
                       <div className="mb-3 flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           {/* Nama adalah jalan utama ke Detail ONU: target sentuh

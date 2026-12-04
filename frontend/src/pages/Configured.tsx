@@ -434,11 +434,14 @@ export function Configured() {
 
   const labelFor = (key: MultiKey, value: string) => {
     if (value === "none") return "None";
-    const find = <T extends { id: number }>(list: T[] | undefined, name: (t: T) => string) =>
-      name(list?.find((x) => String(x.id) === value) ?? ({} as T)) || value;
+    const find = <T extends { id: number }>(list: T[] | undefined, name: (t: T) => string) => {
+      if (list === undefined) return "Memuat…";
+      const hit = list.find((x) => String(x.id) === value);
+      return hit ? name(hit) : "Tidak ditemukan";
+    };
     switch (key) {
-      case "status": return STATUS_OPTIONS.find((o) => o.value === value)?.label ?? value;
-      case "signal": return SIGNAL_OPTIONS.find((o) => o.value === value)?.label ?? value;
+      case "status": return STATUS_OPTIONS.find((o) => o.value === value)?.label ?? "Tidak ditemukan";
+      case "signal": return SIGNAL_OPTIONS.find((o) => o.value === value)?.label ?? "Tidak ditemukan";
       case "olt_id": return find(olts.data, (o) => o.name);
       case "vlan_id": return find(vlans.data, (v) => `VLAN ${v.vlan_id}`);
       case "zone_id": return find(zones.data, (z) => z.name);

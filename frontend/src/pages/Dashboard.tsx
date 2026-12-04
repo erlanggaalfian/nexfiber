@@ -100,7 +100,7 @@ function KpiGrid({ d, changed }: { d: Dash; changed: ReadonlySet<string> }) {
   const down = onu.offline ?? 0;
   const unknown = onu.unknown ?? 0;
   const onlinePct = total > 0 ? (online / total) * 100 : 0;
-  const pctLabel = onlinePct.toLocaleString("id-ID", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const pctLabel = fmt1(onlinePct);
   const oltOnline = d.olts.filter((o) => o.status === "online").length;
   return (
     <div className="stagger grid grid-cols-2 gap-4 tracking-display lg:grid-cols-4">
@@ -267,10 +267,10 @@ function AttentionCard({ d }: { d: Dash }) {
                 <span className="min-w-0 flex-1 basis-44">
                   {/* Nama pelanggan bisa bergaris bawah tanpa spasi:
                       break-words supaya tidak meluber di mobile. */}
-                  {/* Target sentuh judul diperluas ke 36px lewat bantalan
+                  {/* Target sentuh judul diperluas ke 40px lewat bantalan
                       vertikal yang diimbangi margin negatif: tata letak
                       baris tidak berubah, ketukan di tepi teks tetap kena. */}
-                  <Link to={x.to} className="-my-2 block py-2 font-semibold break-words text-ink hover:text-fiber hover:underline">{x.title}</Link>
+                  <Link to={x.to} className="-my-2.5 block py-2.5 font-semibold break-words text-ink hover:text-fiber hover:underline">{x.title}</Link>
                   <span className="mt-0.5 block text-sm break-words text-muted">{x.why}</span>
                 </span>
                 {/* Di mobile kapsul + tombol turun ke baris kedua sejajar
@@ -469,7 +469,7 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
                 className="block rounded-lg px-2 py-3.5 transition-colors duration-[var(--motion-hover)] hover:bg-sunken focus-visible:bg-sunken active:bg-subtle motion-reduce:transition-none">
                 <span className="flex items-center gap-2.5">
                   <span className="min-w-0 truncate font-semibold text-ink" title={o.name}>{o.name}</span>
-                  <span className="truncate text-sm text-muted" title={`${vendorLabel(o.vendor)} ${o.model ?? ""}`.trim()}>{vendorLabel(o.vendor)} {o.model}</span>
+                  <span className="min-w-0 truncate text-sm text-muted" title={`${vendorLabel(o.vendor)} ${o.model ?? ""}`.trim()}>{vendorLabel(o.vendor)} {o.model}</span>
                   <span className="ml-auto shrink-0"><StatusBadge status={o.status} withLabel /></span>
                 </span>
                 <span className="mt-2.5 block h-1.5 overflow-hidden rounded-full bg-sunken" aria-hidden>

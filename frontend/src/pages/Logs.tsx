@@ -152,8 +152,8 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
             halaman ini sudah membungkus dengan alasan yang sama).
             Kode aksi mentah tetap terpotong dengan title karena ia
             pelengkap penelusuran, bukan judul. */}
-        <span className="block max-w-64 font-semibold break-words">{actionTitle(l.action, l.success)}</span>
-        <span className="block max-w-64 truncate font-mono-num text-xs text-muted" title={l.action}>{l.action}</span>
+        <span className="block font-semibold break-words">{actionTitle(l.action, l.success)}</span>
+        <span className="block truncate font-mono-num text-xs text-muted" title={l.action}>{l.action}</span>
       </td>
       <td className="text-center">
         <ResultPill success={l.success} />
