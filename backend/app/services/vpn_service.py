@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import hmac
 import ipaddress
 import re
@@ -90,10 +91,50 @@ async def api_token(db: AsyncSession) -> str:
     return token
 
 
-async def token_ok(db: AsyncSession, given: str | None) -> bool:
+def _derive_token(master: str, scope: str) -> str:
+    return hmac.new(master.encode(), f"vpn-download:{scope}".encode(),
+                    hashlib.sha256).hexdigest()[:48]
+
+
+async def tunnel_token(db: AsyncSession, username: str) -> str:
+    """Token unduh terikat satu tunnel (putaran 28).
+
+    Token global lama membuka berkas semua tunnel: satu skrip .rsc
+    yang bocor memberi .key dan skrip berisi password tunnel lain.
+    Token kini turunan HMAC dari token induk tersimpan, diikat ke
+    username tunnel; token induk sendiri tidak pernah keluar.
+    """
+    return _derive_token(await api_token(db), username.lower())
+
+
+async def ca_token(db: AsyncSession) -> str:
+    """Token unduh CA: berkas publik, tetapi endpoint tetap bertoken."""
+    return _derive_token(await api_token(db), "ca")
+
+
+async def token_ok_tunnel(db: AsyncSession, tunnel_id: int,
+                          given: str | None) -> bool:
     if not given:
         return False
-    return hmac.compare_digest(given, await api_token(db))
+    t = await db.get(VpnTunnel, tunnel_id)
+    if t is None:
+        return False
+    return hmac.compare_digest(given, await tunnel_token(db, t.username))
+
+
+async def token_ok_cert(db: AsyncSession, filename: str,
+                        given: str | None) -> bool:
+    """Token cocok dengan berkas yang diminta: CA memakai token CA,
+    crt/key memakai token tunnel pemilik berkas itu."""
+    if not given:
+        return False
+    if filename == CA_FILE:
+        return hmac.compare_digest(given, await ca_token(db))
+    m = re.match(r"^([A-Za-z0-9_-]{1,64})\.(crt|key)$", filename)
+    if not m:
+        return False
+    return hmac.compare_digest(
+        given, await tunnel_token(db, m.group(1)))
 
 
 def parse_status_log(text: str) -> dict[str, dict]:
@@ -387,7 +428,8 @@ async def mikrotik_script(db: AsyncSession, tunnel_id: int) -> tuple[str, str]:
     if not server:
         raise ValidationAppError(
             "Host publik VPN belum diatur; isi di pengaturan VPN dulu")
-    token = await api_token(db)
+    token = await tunnel_token(db, t.username)
+    ca_tok = await ca_token(db)
     port = int(cfg["port"])
     password = decrypt_secret(t.password_enc)
     cert_base = f"https://{server}/api/vpn-cert"
@@ -397,7 +439,7 @@ async def mikrotik_script(db: AsyncSession, tunnel_id: int) -> tuple[str, str]:
         f"# === VPN Nexfiber Setup - {t.username} ===",
         "",
         "# 1. Unduh sertifikat",
-        f'/tool fetch url="{cert_base}/{CA_FILE}/{token}" dst-path={CA_FILE}',
+        f'/tool fetch url="{cert_base}/{CA_FILE}/{ca_tok}" dst-path={CA_FILE}',
         ":delay 2s",
         f'/tool fetch url="{cert_base}/{t.username}.crt/{token}" dst-path={t.username}.crt',
         ":delay 2s",

@@ -39,7 +39,7 @@ ACCEPTED = {"response_model": JobAccepted, "status_code": status.HTTP_202_ACCEPT
 @router.get("/status", response_model=Tr069StatusOut)
 async def tr069_status(db: AsyncSession = Depends(get_db),
                        user: User = Depends(manager)):
-    return await svc.status(db)
+    return await svc.status(db, user)
 
 
 @router.get("/settings", response_model=Tr069SettingsOut)
@@ -90,7 +90,7 @@ async def list_devices(db: AsyncSession = Depends(get_db),
 @router.get("/faults", response_model=list[Tr069FaultRow])
 async def list_faults(limit: int = 50, db: AsyncSession = Depends(get_db),
                       user: User = Depends(manager)):
-    return await svc.list_faults(db, max(1, min(limit, 200)))
+    return await svc.list_faults(db, user, max(1, min(limit, 200)))
 
 
 @onu_router.get("/{onu_id}/tr069")

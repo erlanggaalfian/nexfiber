@@ -202,48 +202,15 @@ async def delete_profile(db: AsyncSession, profile_id: int, user: User) -> None:
 
 # ---------------------------------------------------------------- status
 
-async def status(db: AsyncSession) -> dict:
-    cfg = await get_settings(db)
-    client = acs.GenieAcsClient(str(cfg["nbi_url"]))
-    health = await client.health()
-    online_24h = 0
-    faults_count = 0
-    if health["nbi_ok"]:
-        try:
-            devices = health.get("devices") or []
-            cutoff = datetime.now(UTC) - timedelta(hours=24)
-            for d in devices:
-                last = d.get("_lastInform")
-                if last:
-                    try:
-                        ts = datetime.fromisoformat(str(last).replace("Z", "+00:00"))
-                        if ts > cutoff:
-                            online_24h += 1
-                    except ValueError:
-                        pass
-            # Plafon 200 lama membuat hitungan di atas 200 tampil
-            # tidak jujur; faults per device kecil, 5000 menutup
-            # armada saat ini dengan longgar (putaran 25).
-            faults_count = len(await client.faults(5000))
-        except acs.AcsError:
-            health["nbi_ok"] = False
-    tr069_count = await db.scalar(
-        select(func.count(Onu.id)).where(Onu.config_method == "tr069",
-                                         Onu.deleted_at.is_(None)))
-    return {
-        "enabled": cfg["enabled"], "cwmp_url": cfg["cwmp_url"],
-        "nbi_url": cfg["nbi_url"], "services": health["services"],
-        "nbi_ok": health["nbi_ok"], "device_count": health["device_count"],
-        "online_24h": online_24h, "faults_count": faults_count,
-        "tr069_onu_count": tr069_count or 0,
-    }
+async def _match_devices(db: AsyncSession, user: User,
+                         devices: list[dict]) -> dict[str, Onu]:
+    """Cocokkan nomor seri ACS ke ONU dalam scope pengguna.
 
-
-async def list_devices(db: AsyncSession, user: User) -> list[dict]:
-    client = await _client(db)
-    devices = await client.list_devices()
+    Mengembalikan peta serial-terbaca (huruf besar, termasuk bentuk
+    alt) ke ONU. Device ACS yang ONU-nya di luar scope tidak masuk
+    peta, jadi pemanggil non-Superadmin tidak pernah melihatnya.
+    """
     scope = scope_olt_ids(user)
-    # Cocokkan nomor seri ACS ke ONU dalam scope pengguna.
     serials = {}
     for d in devices:
         serial = acs.tree_get(d, "InternetGatewayDevice.DeviceInfo.SerialNumber")
@@ -270,11 +237,91 @@ async def list_devices(db: AsyncSession, user: User) -> list[dict]:
             alt = acs.alt_serial(key)
             if alt and alt in serials:
                 matched[alt] = onu
+    return matched
+
+
+async def _scoped_device_ids(db: AsyncSession, user: User,
+                             devices: list[dict]) -> set[str] | None:
+    """ID device ACS yang boleh dilihat pengguna; None = tanpa batas
+    (Superadmin). Non-Superadmin hanya device yang cocok ke ONU
+    dalam scope-nya; device tak dikenal tetap wilayah Superadmin."""
+    if scope_olt_ids(user) is None:
+        return None
+    matched = await _match_devices(db, user, devices)
+    ids = set()
+    for d in devices:
+        summary = acs.device_summary(d)
+        serial = str(summary.get("serial_number") or "").upper()
+        if serial in matched and summary.get("device_id"):
+            ids.add(str(summary["device_id"]))
+    return ids
+
+
+async def status(db: AsyncSession, user: User) -> dict:
+    cfg = await get_settings(db)
+    client = acs.GenieAcsClient(str(cfg["nbi_url"]))
+    health = await client.health()
+    online_24h = 0
+    faults_count = 0
+    device_count = health["device_count"]
+    if health["nbi_ok"]:
+        try:
+            devices = health.get("devices") or []
+            allowed = await _scoped_device_ids(db, user, devices)
+            if allowed is not None:
+                devices = [d for d in devices
+                           if str(d.get("_id") or "") in allowed]
+                device_count = len(devices)
+            cutoff = datetime.now(UTC) - timedelta(hours=24)
+            for d in devices:
+                last = d.get("_lastInform")
+                if last:
+                    try:
+                        ts = datetime.fromisoformat(str(last).replace("Z", "+00:00"))
+                        if ts > cutoff:
+                            online_24h += 1
+                    except ValueError:
+                        pass
+            # Plafon 200 lama membuat hitungan di atas 200 tampil
+            # tidak jujur; faults per device kecil, 5000 menutup
+            # armada saat ini dengan longgar (putaran 25).
+            faults = await client.faults(5000)
+            if allowed is not None:
+                faults = [f for f in faults
+                          if str(f.get("device") or "") in allowed]
+            faults_count = len(faults)
+        except acs.AcsError:
+            health["nbi_ok"] = False
+    count_stmt = select(func.count(Onu.id)).where(
+        Onu.config_method == "tr069", Onu.deleted_at.is_(None))
+    scope = scope_olt_ids(user)
+    if scope is not None:
+        count_stmt = count_stmt.where(Onu.olt_id.in_(scope))
+    tr069_count = await db.scalar(count_stmt)
+    return {
+        "enabled": cfg["enabled"], "cwmp_url": cfg["cwmp_url"],
+        "nbi_url": cfg["nbi_url"], "services": health["services"],
+        "nbi_ok": health["nbi_ok"], "device_count": device_count,
+        "online_24h": online_24h, "faults_count": faults_count,
+        "tr069_onu_count": tr069_count or 0,
+    }
+
+
+async def list_devices(db: AsyncSession, user: User) -> list[dict]:
+    client = await _client(db)
+    devices = await client.list_devices()
+    matched = await _match_devices(db, user, devices)
+    # Non-Superadmin hanya melihat device yang cocok ke ONU dalam
+    # scope-nya (putaran 28): device tenant lain dan device tak
+    # dikenal tidak bocor nomor seri dan device id-nya.
+    scoped = scope_olt_ids(user) is not None
     out = []
     for d in devices:
         summary = acs.device_summary(d)
         serial = str(summary.get("serial_number") or "").upper()
         onu = matched.get(serial)
+        if scoped and onu is None:
+            continue
         out.append({
             "device_id": summary["device_id"],
             "serial_number": summary["serial_number"],
@@ -291,9 +338,19 @@ async def list_devices(db: AsyncSession, user: User) -> list[dict]:
     return out
 
 
-async def list_faults(db: AsyncSession, limit: int = 50) -> list[dict]:
+async def list_faults(db: AsyncSession, user: User,
+                      limit: int = 50) -> list[dict]:
     client = await _client(db)
-    faults = await client.faults(limit)
+    if scope_olt_ids(user) is None:
+        faults = await client.faults(limit)
+    else:
+        # Saring ke device dalam scope sesudah ambil lebih banyak,
+        # supaya halaman tidak kosong hanya karena fault teratas
+        # milik tenant lain.
+        devices = await client.list_devices()
+        allowed = await _scoped_device_ids(db, user, devices) or set()
+        faults = [f for f in await client.faults(1000)
+                  if str(f.get("device") or "") in allowed][:limit]
     return [{
         "id": f.get("_id"), "device_id": f.get("device"),
         "code": f.get("code"), "message": f.get("message"),

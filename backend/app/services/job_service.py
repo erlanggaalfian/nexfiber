@@ -54,7 +54,8 @@ PAYLOAD_SINGLE_ACTIVE = {
 # melihat status job dan field lain, tapi bukan isi sensitifnya.
 _SENSITIVE_JOB_TYPES = {"refresh_onu_detail", "read_onu_running_config"}
 
-_SECRET_KEY_PARTS = ("password", "keypassphrase", "psk", "secret")
+_SECRET_KEY_PARTS = ("password", "keypassphrase", "presharedkey",
+                     "passphrase", "psk", "secret")
 
 
 def scrub_payload_secrets(payload: dict | None) -> dict | None:

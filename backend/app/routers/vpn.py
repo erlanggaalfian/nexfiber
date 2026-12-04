@@ -84,7 +84,7 @@ async def mikrotik_script(tunnel_id: PathId, response: Response,
                           user: User | None = Depends(get_optional_user)):
     # Sesi MANAGERS ATAU token unduh MikroTik.
     is_manager = user is not None and user.role in MANAGERS
-    if not is_manager and not await svc.token_ok(db, token):
+    if not is_manager and not await svc.token_ok_tunnel(db, tunnel_id, token):
         raise ForbiddenError("Akses ditolak")
     name, content = await svc.mikrotik_script(db, tunnel_id)
     response.headers["Cache-Control"] = "no-store"
@@ -95,7 +95,7 @@ async def mikrotik_script(tunnel_id: PathId, response: Response,
 @cert_router.get("/{filename}/{token}")
 async def download_cert(filename: str, token: str,
                         db: AsyncSession = Depends(get_db)):
-    if not await svc.token_ok(db, token):
+    if not await svc.token_ok_cert(db, filename, token):
         raise ForbiddenError("Akses ditolak")
     path = await svc.cert_path(db, filename)
     return FileResponse(path, filename=filename,

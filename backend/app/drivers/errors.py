@@ -48,7 +48,7 @@ class CommandValidationError(ValueError):
 # Bentuk JSON ("\"password\": \"x\"") ikut tertangkap: kutip penutup kata
 # kunci sebelum titik dua adalah pemisah yang sah.
 _SECRET_RE = re.compile(
-    r"\b(key|password|passwd|pass|secret|community)"
+    r"\b(keypassphrase|presharedkey|passphrase|key|password|passwd|pass|secret|community)"
     r"(?:\"?\s*[:=]\s*|\s+)(?!default\b)(?:\d+\s+)?(?:\"[^\"]*\"|'[^']*'|\S+)",
     re.I)
 
