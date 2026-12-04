@@ -247,7 +247,7 @@ async def _cleanup(ids) -> None:
 async def _mk_onu(db, ids, serial="ZTEG1234ABCD", onu_index=1, **kw):
     onu = Onu(olt_id=ids.olt.id, pon_port_id=ids.pon.id, onu_index=onu_index,
               serial_number=serial, config_state="success",
-              customer_id="C-1", customer_name="Pelanggan", **kw)
+              customer_id=f"C-{serial}", customer_name="Pelanggan", **kw)
     db.add(onu)
     await db.flush()
     return onu
@@ -336,10 +336,12 @@ async def test_management_vlan_never_primary():
                 await onu_service.enqueue_onu_job(
                     db, onu.serial_number, "set_onu_vlan", ids.admin,
                     {"vlan_id": mgmt.id})
-            results = await onu_service.enqueue_bulk(
-                db, [onu.serial_number], "set_onu_vlan", ids.admin,
-                {"vlan_id": mgmt.id})
-            assert results[0]["job_id"] is None and results[0]["error"]
+            # Cek cepat bulk menolak seluruh permintaan sebelum job
+            # apa pun antre (422, bukan hasil per-serial).
+            with pytest.raises(ValidationAppError):
+                await onu_service.enqueue_bulk(
+                    db, [onu.serial_number], "set_onu_vlan", ids.admin,
+                    {"vlan_id": mgmt.id})
 
             # Job lama di worker: tipe berubah jadi management sesudah
             # antre, worker gagal sebelum perintah dikirim.
@@ -489,7 +491,7 @@ async def test_delete_profile_and_global_vlan_detach_soft_deleted_refs():
             # Hanya dirujuk ONU ter-soft-delete: hapus berhasil.
             await speed_profile_service.delete_profile(
                 db, profile.id, ids.admin)
-            await vlan_service.delete_vlan(db, gvlan.id, ids.admin)
+            await vlan_service.delete_vlan(db, gvlan.id, ids.root)
             row = await db.get(Onu, dead.id)
             assert row.download_speed_profile_id is None
             assert row.vlan_id is None
