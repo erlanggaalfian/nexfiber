@@ -6,9 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import get_db
 from app.core.deps import get_current_user
 from app.models.user import User
-from app.schemas.activity_log import LogCategory, LogPage
+from app.schemas.activity_log import LogCategory, LogPage, LogRow
 from app.services import activity_log_service
-from app.schemas.base import IdInt
+from app.schemas.base import IdInt, PathId
 
 router = APIRouter(prefix="/api/logs", tags=["logs"])
 
@@ -31,3 +31,13 @@ async def list_logs(
         db, user, q=q, olt_id=olt_id, user_id=user_id, category=category,
         since=since, until=until, page=page, size=size, success=success,
     )
+
+
+@router.get("/{log_id}", response_model=LogRow)
+async def get_log(log_id: PathId, db: AsyncSession = Depends(get_db),
+                  user: User = Depends(get_current_user)):
+    """Detail satu log: raw_command/raw_output utuh untuk dialog Logs.
+
+    Daftar hanya membawa kepala raw terbatas; endpoint ini mengambil
+    teks penuhnya per id dengan scope yang sama (luar cakupan = 404)."""
+    return await activity_log_service.get_log(db, user, log_id)

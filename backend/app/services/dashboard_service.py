@@ -49,6 +49,9 @@ async def summary(db: AsyncSession, user: User) -> dict:
     recent = await activity_log_service.search_logs(
         db, viewer, q=None, olt_id=None, user_id=None, category=None,
         since=None, until=None, page=1, size=10, need_total=False,
+        # ActivityFeed tidak pernah menampilkan raw: jangan angkut
+        # transkrip CLI 10 baris pada tiap polling dashboard.
+        include_raw=False,
     )
     # Jenis perhatian diturunkan dari scan (status, bucket) yang sama
     # dengan hitungan status/sinyal; attention_onus tinggal mengambil

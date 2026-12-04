@@ -196,7 +196,13 @@ async def test_load_only_log_dan_olt_tidak_menarik_kolom_berat():
             log = rows[0][0]
             assert "before" not in log.__dict__
             assert "after" not in log.__dict__
-            assert log.action == "onu.reboot" and log.raw_output == "ok"
+            assert log.action == "onu.reboot"
+            # Putaran 39 (E-06): daftar log tidak lagi memuat raw utuh
+            # pada entitas; kepala raw datang sebagai kolom substr
+            # (baris[4]=raw_command, baris[5]=raw_output, baris[6]=has_raw).
+            assert "raw_output" not in log.__dict__
+            assert rows[0][4] == "reboot" and rows[0][5] == "ok"
+            assert rows[0][6] is True
             olt_rows = await olt_repo.list_rows(db, scope_olt_ids(admin))
             mine = [r for r in olt_rows if r[0].id == ids.olt_id]
             assert len(mine) == 1

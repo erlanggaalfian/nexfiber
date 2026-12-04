@@ -374,13 +374,22 @@ async def test_get_onu_detail_sends_no_store(monkeypatch):
 
 async def test_export_csv_sends_no_store(monkeypatch):
     from app.routers import onus as onus_router
+    from app.services.onu_service import CsvExport
 
-    async def fake_search(_db, _user, **_kwargs):
-        return [], 0
+    async def fake_open(_db, _user, **_kwargs):
+        async def _chunks():
+            yield b"a,b\n"
 
-    monkeypatch.setattr(onus_router.onu_service, "search_onus", fake_search)
-    monkeypatch.setattr(onus_router.onu_service, "csv_bytes", lambda _items: b"a,b\n")
+        return CsvExport(total=0, chunks=_chunks())
+
+    monkeypatch.setattr(onus_router.onu_service, "open_csv_export", fake_open)
     response = await onus_router.export_csv(db=None, user=_FakeUser())
     assert response.headers["Cache-Control"] == "no-store"
     assert response.headers["X-Total-Count"] == "0"
     assert response.headers["X-Truncated"] == "false"
+    # Putaran 39 (E-05): ekspor di-stream, bukan satu Response utuh.
+    from fastapi.responses import StreamingResponse
+
+    assert isinstance(response, StreamingResponse)
+    body = b"".join([chunk async for chunk in response.body_iterator])
+    assert body == b"a,b\n"

@@ -237,7 +237,10 @@ async def test_activity_total_dari_snapshot_yang_sama():
                 actions=[action], page=1, size=2)
             assert total == 5
             assert len(rows) == 2
-            assert all(len(r) == 4 for r in rows)
+            # Putaran 39 (E-06): baris repo 7 kolom (log, username, OLT,
+            # serial, kepala raw_command, kepala raw_output, has_raw);
+            # kolom total window tetap dipotong dari baris.
+            assert all(len(r) == 7 for r in rows)
             rows3, total3 = await activity_log_repo.search(
                 db, None, q=None, olt_id=None, user_id=None,
                 actions=[action], page=3, size=2)

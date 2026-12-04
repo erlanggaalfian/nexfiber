@@ -384,8 +384,19 @@ class OnuLog(BaseModel):
     action: str
     success: bool
     job_id: int | None
+    # Daftar log per ONU ramping: raw_* selalu None, has_raw menandai
+    # ada transkrip perangkat; teks utuh diambil per id lewat
+    # GET /api/logs/{id} (id yang sama).
     raw_command: str | None
     raw_output: str | None
+    has_raw: bool = False
+    raw_truncated: bool = False
+
+
+class PendingCount(BaseModel):
+    """Hitungan pending untuk badge: satu angka tanpa daftar baris."""
+
+    count: int
 
 
 class VlanOut(BaseModel):

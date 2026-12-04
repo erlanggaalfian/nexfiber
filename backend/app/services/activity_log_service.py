@@ -4,8 +4,9 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ValidationAppError
+from app.core.exceptions import NotFoundError, ValidationAppError
 from app.core.rbac import scope_olt_ids
+from app.drivers.errors import redact_secrets
 from app.models.user import User
 from app.repositories import activity_log_repo
 from app.schemas.activity_log import LogCategory, LogPage, LogRow, category_of
@@ -27,13 +28,46 @@ def normalize_log_datetime(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=_WIB)
 
 
-def _row(log, username, olt_name, onu_serial) -> LogRow:
+_TRUNCATED_MARKER = "\n…[terpotong: teks utuh tersedia di detail log]"
+
+
+def _bounded_raw(head: str | None, limit: int) -> tuple[str | None, bool]:
+    """Kepala raw dari repo -> teks respons yang terbatas dan tersensor.
+
+    Redaksi dijalankan lagi di jalur baca (pertahanan berlapis):
+    baris lama yang tersimpan sebelum redaksi titik-simpan, atau jalur
+    tulis mana pun yang lolos, tidak boleh mengembalikan kredensial ke
+    respons. Redaksi mendahului pemotongan: nilai rahasia yang
+    terpotong di batas kepala tetap tertangkap regex sebagai token
+    parsial. Pemotongan tidak diam-diam: penanda ditambahkan ke teks
+    dan flag raw_truncated diisi pemanggil."""
+    if head is None:
+        return None, False
+    truncated = len(head) > limit
+    text = redact_secrets(head)
+    if truncated:
+        text = text[:limit] + _TRUNCATED_MARKER
+    return text, truncated
+
+
+def _row(log, username, olt_name, onu_serial, cmd_head=None, out_head=None,
+         has_raw=False, *, raw_limit: int = activity_log_repo.RAW_LIST_LIMIT,
+         include_raw: bool = True) -> LogRow:
+    if include_raw:
+        raw_command, cmd_truncated = _bounded_raw(cmd_head, raw_limit)
+        raw_output, out_truncated = _bounded_raw(out_head, raw_limit)
+        truncated = cmd_truncated or out_truncated
+    else:
+        raw_command = raw_output = None
+        truncated = False
     return LogRow(
         id=log.id, created_at=log.created_at, username=username, action=log.action,
         category=category_of(log.action), olt_id=log.olt_id, olt_name=olt_name,
         onu_id=log.onu_id, onu_serial=onu_serial, entity_type=log.entity_type,
         entity_id=log.entity_id, success=log.success,
-        raw_command=log.raw_command, raw_output=log.raw_output,
+        raw_command=raw_command, raw_output=raw_output,
+        has_raw=bool(has_raw) or bool(cmd_head) or bool(out_head),
+        raw_truncated=truncated,
     )
 
 
@@ -41,7 +75,8 @@ async def search_logs(db: AsyncSession, user: User, *, q: str | None, olt_id: in
                       user_id: int | None, category: LogCategory | None,
                       since: datetime | None, until: datetime | None,
                       page: int, size: int, success: bool | None = None,
-                      need_total: bool = True) -> LogPage:
+                      need_total: bool = True,
+                      include_raw: bool = True) -> LogPage:
     since = normalize_log_datetime(since)
     until = normalize_log_datetime(until)
     # Rentang terbalik sebelumnya menjawab daftar kosong diam-diam:
@@ -54,5 +89,19 @@ async def search_logs(db: AsyncSession, user: User, *, q: str | None, olt_id: in
         success=success,
         viewer_id=user.id,
         count_total=need_total,
+        include_raw=include_raw,
     )
-    return LogPage(items=[_row(*r) for r in rows], total=total, page=page, size=size)
+    return LogPage(items=[_row(*r, include_raw=include_raw) for r in rows],
+                   total=total, page=page, size=size)
+
+
+async def get_log(db: AsyncSession, user: User, log_id: int) -> LogRow:
+    """Detail satu log dengan raw utuh (sebatasi RAW_DETAIL_LIMIT).
+
+    Scope sama dengan daftar: log OLT lain atau log non-OLT milik
+    aktor lain menjawab 404, bukan membocorkan keberadaannya."""
+    row = await activity_log_repo.get_by_id(
+        db, scope_olt_ids(user), log_id, viewer_id=user.id)
+    if row is None:
+        raise NotFoundError(f"Log {log_id} tidak ditemukan")
+    return _row(*row, raw_limit=activity_log_repo.RAW_DETAIL_LIMIT)

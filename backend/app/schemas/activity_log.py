@@ -72,8 +72,14 @@ class LogRow(BaseModel):
     entity_type: str
     entity_id: str | None
     success: bool
+    # Daftar log membawa raw sebatas RAW_LIST_LIMIT karakter per field
+    # (raw_truncated=True bila dipotong, teks utuh di GET /api/logs/{id});
+    # aktivitas terbaru Dashboard tidak membawa raw sama sekali
+    # (raw_* None) tetapi has_raw tetap memberi tahu ada transkripnya.
     raw_command: str | None
     raw_output: str | None
+    has_raw: bool = False
+    raw_truncated: bool = False
 
 
 class LogPage(BaseModel):

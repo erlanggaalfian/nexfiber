@@ -23,6 +23,7 @@ from app.core.exceptions import (
 )
 from app.core.rbac import MANAGERS, Scope, scope_olt_ids, scoped
 from app.core.security import decode_sse_token, password_token_claim
+from app.drivers.errors import redact_secrets
 from app.models.job import Job, JobType
 from app.models.user import User
 from app.repositories import job_repo, olt_repo
@@ -100,6 +101,19 @@ def redact_job(job: Job, viewer: User | None) -> JobOut:
     cukup menebak job_id job manager untuk membaca running-config.
     """
     out = JobOut.model_validate(job)
+    # raw_command pada result disensor untuk SEMUA pembaca, termasuk
+    # manager: perintah tulis bisa memuat nilai rahasia (password PPPoE
+    # pada `pppoe 1 nat enable ... password ...`) dan kredensial tidak
+    # pernah dikembalikan ke frontend (AGENTS.md). Driver sudah
+    # meredaksi di titik pembuatan, ini pertahanan berlapis di jalur
+    # baca untuk hasil lama/jalur yang lolos. Output running-config
+    # manager sengaja tidak disentuh: view=running memang menampilkan
+    # config utuh untuk manager (keputusan pemilik).
+    if out.result and isinstance(out.result.get("raw_command"), str):
+        redacted = redact_secrets(out.result["raw_command"])
+        if redacted != out.result["raw_command"]:
+            out = out.model_copy(update={
+                "result": {**out.result, "raw_command": redacted}})
     if viewer is not None and viewer.role in MANAGERS:
         return out
     updates: dict = {}

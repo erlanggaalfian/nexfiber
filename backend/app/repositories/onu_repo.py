@@ -206,6 +206,74 @@ def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
         stmt = stmt.where(Onu.config_state != "success")
     return stmt
 
+def _search_page_subquery(scope: Scope, filters: dict, sort: str,
+                          offset: int, limit: int | None):
+    """Subquery halaman pencarian ONU: id + kunci sortir + total window.
+
+    Satu definisi untuk search() (halaman Configured) dan search_export()
+    (ekspor CSV streaming): filter, sortir, dan hitungan total tidak
+    boleh menyimpang antara daftar dan berkas ekspornya."""
+    column = SORT_COLUMNS[sort.lstrip("-")]
+    order = column.desc().nulls_last() if sort.startswith("-") else column.asc().nulls_last()
+    # _apply_filters mewajibkan enam kunci pertama; pemanggil ekspor
+    # boleh memberi dict parsial, sisanya berarti "tanpa filter".
+    full_filters = dict(q=None, olt_id=None, pon_port_id=None, state=None,
+                        download_speed_profile_id=None,
+                        upload_speed_profile_id=None)
+    full_filters.update(filters)
+    page_stmt = scoped(_apply_filters(
+        select(Onu.id, column.label("sort_key"),
+               func.count().over().label("total"))
+        .select_from(Onu).where(Onu.deleted_at.is_(None)),
+        **full_filters), Onu.olt_id, scope).order_by(order, Onu.id)
+    if limit is not None:
+        page_stmt = page_stmt.offset(offset).limit(limit)
+    return page_stmt.subquery()
+
+
+def _search_rows_stmt(page_sub, sort: str):
+    """Baris tampilan untuk id di subquery halaman, urutan yang sama."""
+    page_order = (page_sub.c.sort_key.desc().nulls_last()
+                  if sort.startswith("-") else page_sub.c.sort_key.asc().nulls_last())
+    return (_onu_rows(list_only=True)
+            .join(page_sub, Onu.id == page_sub.c.id)
+            .add_columns(page_sub.c.total)
+            .order_by(page_order, Onu.id))
+
+
+def _export_stmt(scope: Scope, filters: dict, sort: str, limit: int,
+                 chunk_size: int):
+    """Statement ekspor CSV: subquery halaman yang sama dengan search(),
+    dibatasi limit baris, di-stream per chunk_size baris (yield_per)
+    supaya 50.000 baris tidak pernah dimaterialisasi sekaligus."""
+    page_sub = _search_page_subquery(scope, filters, sort, 0, limit)
+    return _search_rows_stmt(page_sub, sort).execution_options(
+        yield_per=chunk_size)
+
+
+async def search_export(db: AsyncSession, scope: Scope, *, sort: str,
+                        limit: int, chunk_size: int, filters: dict):
+    """Ekspor CSV sebagai aliran partisi (baris, total).
+
+    Satu statement dengan window count yang sama seperti search():
+    total hasil filter terbaca dari partisi pertama, baris berikutnya
+    mengalir per chunk_size lewat cursor server (db.stream), jadi
+    puncak memori API sebesar satu partisi, bukan seluruh hasil.
+    Hasil kosong menghasilkan satu partisi ([], 0)."""
+    result = await db.stream(_export_stmt(scope, filters, sort, limit, chunk_size))
+    yielded = False
+    try:
+        async for partition in result.partitions(chunk_size):
+            if not partition:
+                continue
+            yielded = True
+            yield [row[:-1] for row in partition], int(partition[0][-1])
+    finally:
+        await result.close()
+    if not yielded:
+        yield [], 0
+
+
 async def search(db: AsyncSession, scope: Scope, *, q, olt_id, pon_port_id, state,
                  download_speed_profile_id, upload_speed_profile_id,
                  rx_warn_dbm: float | None = None, sort: str, page: int, size: int, signal=None, status=None,
@@ -222,8 +290,6 @@ async def search(db: AsyncSession, scope: Scope, *, q, olt_id, pon_port_id, stat
                    splitter_ids=splitter_ids,
                    download_speed_profile_ids=download_speed_profile_ids,
                    upload_speed_profile_ids=upload_speed_profile_ids, onu_types=onu_types)
-    column = SORT_COLUMNS[sort.lstrip("-")]
-    order = column.desc().nulls_last() if sort.startswith("-") else column.asc().nulls_last()
     # Halaman + totalnya dalam satu query (window count), pola yang
     # sama dengan list_jobs_with_total dan list_pending_with_total:
     # bentuk lama menembak count terfilter lalu query baris, jadi
@@ -242,27 +308,16 @@ async def search(db: AsyncSession, scope: Scope, *, q, olt_id, pon_port_id, stat
     # men-join sembilan tabel tampilan ke seluruh himpunan terfilter
     # dan WindowAgg menghalangi LIMIT berhenti lebih awal, jadi
     # tiap muat Configured membayar join untuk semua ONU terfilter
-    # padahal yang tampil <= 200 (ekspor CSV tetap sama: halamannya
-    # memang seluruh hasil sampai CSV_MAX). Filter tidak berubah:
+    # padahal yang tampil <= 200 (ekspor CSV memakai subquery yang
+    # sama dengan limit CSV_MAX lalu di-stream per partisi, lihat
+    # search_export). Filter tidak berubah:
     # semua predikat _apply_filters menunjuk kolom Onu, dan rx_warn
     # men-join alias Olt-nya sendiri di subquery (ambang per OLT
     # dievaluasi sekali per ONU terfilter, sama seperti sebelumnya;
     # join Olt tampilan di luar hanya probe PK per baris halaman).
-    page_stmt = scoped(_apply_filters(
-        select(Onu.id, column.label("sort_key"),
-               func.count().over().label("total"))
-        .select_from(Onu).where(Onu.deleted_at.is_(None)),
-        **filters), Onu.olt_id, scope).order_by(order, Onu.id)
     offset = (page - 1) * size if size is not None else 0
-    if size is not None:
-        page_stmt = page_stmt.offset(offset).limit(size)
-    page_sub = page_stmt.subquery()
-    page_order = (page_sub.c.sort_key.desc().nulls_last()
-                  if sort.startswith("-") else page_sub.c.sort_key.asc().nulls_last())
-    stmt = (_onu_rows(list_only=True)
-            .join(page_sub, Onu.id == page_sub.c.id)
-            .add_columns(page_sub.c.total)
-            .order_by(page_order, Onu.id))
+    page_sub = _search_page_subquery(scope, filters, sort, offset, size)
+    stmt = _search_rows_stmt(page_sub, sort)
     rows = list(await db.execute(stmt))
     if rows:
         return [row[:-1] for row in rows], int(rows[0][-1])
@@ -480,8 +535,14 @@ def _pending_stmt(olt_id: int | None, scope: Scope, count: bool = False):
         UnconfiguredOnu, Olt.name, PonPort.slot, PonPort.port)
     stmt = (
         select(*cols).select_from(UnconfiguredOnu)
-        .join(Olt, Olt.id == UnconfiguredOnu.olt_id)
-        .join(PonPort, PonPort.id == UnconfiguredOnu.pon_port_id)
+        .join(Olt, Olt.id == UnconfiguredOnu.olt_id))
+    if not count:
+        # Join PonPort hanya untuk slot/port tampilan daftar; jalur
+        # count (badge, dashboard) tidak membacanya, dan join itu
+        # memaksa probe PON per baris pending pada tiap polling badge.
+        stmt = stmt.join(PonPort, PonPort.id == UnconfiguredOnu.pon_port_id)
+    stmt = (
+        stmt
         # OLT nonaktif disembunyikan seperti di agregat dashboard
         # (_active_scope): pending-nya tidak bisa diauthorize dan
         # statusnya membeku karena tidak dipoll lagi. Tanpa saringan
@@ -556,14 +617,11 @@ async def count_pending(db: AsyncSession, scope: Scope) -> int:
     # angka dashboard lebih besar dari isi halaman Unconfigured.
     # Saringan is_active yang sama dengan _pending_stmt: dashboard
     # memanggil ini dengan _active_scope, halaman dengan scope penuh,
-    # dan keduanya harus menghasilkan angka yang sama.
-    stmt = (
-        select(func.count()).select_from(UnconfiguredOnu)
-        .join(Olt, Olt.id == UnconfiguredOnu.olt_id)
-        .where(_pending_visible(), Olt.deleted_at.is_(None),
-               Olt.is_active.is_(True))
-    )
-    return await db.scalar(scoped(stmt, UnconfiguredOnu.olt_id, scope)) or 0
+    # dan keduanya harus menghasilkan angka yang sama. Satu definisi
+    # statement count (_pending_stmt count=True) untuk dashboard,
+    # badge, dan fallback total daftar: salinan query terpisah di sini
+    # sebelumnya bisa menyimpang diam-diam dari daftar.
+    return await count_pending_filtered(db, None, scope)
 
 _SIGNAL_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # Peringkat keburukan status bucket, sama seperti
@@ -641,15 +699,23 @@ async def signal_history(db: AsyncSession, onu_id: int, since: datetime) -> list
     return list(await db.execute(stmt))
 
 async def logs(db: AsyncSession, onu_id: int, limit: int) -> list:
+    # Daftar log per ONU tidak membawa raw_command/raw_output: panel
+    # "Log aksi terakhir" hanya membaca aksi/waktu/hasil dan menautkan
+    # ke halaman Logs, jadi transkrip CLI utuh per baris (sampai 500
+    # baris) hanya membebani payload. Teks utuh diambil per id lewat
+    # GET /api/logs/{id}; baris daftar cukup membawa penanda has_raw.
+    has_raw = or_(
+        func.coalesce(func.length(ActivityLog.raw_command), 0) > 0,
+        func.coalesce(func.length(ActivityLog.raw_output), 0) > 0,
+    ).label("has_raw")
     stmt = (
-        select(ActivityLog, User.username)
+        select(ActivityLog, User.username, has_raw)
         # Hanya kolom OnuLog: JSONB before/after dan ip/user_agent
         # tidak dibaca baris log per-ONU (alasan sama dengan _base
         # activity_log_repo).
         .options(load_only(
             ActivityLog.created_at, ActivityLog.action, ActivityLog.success,
-            ActivityLog.job_id, ActivityLog.raw_command,
-            ActivityLog.raw_output))
+            ActivityLog.job_id))
         .outerjoin(User, User.id == ActivityLog.user_id)
         .where(ActivityLog.onu_id == onu_id)
         .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())

@@ -73,12 +73,15 @@ class _FakeDb:
 
 
 async def test_logs_halaman_subquery_sebelum_join_tampilan():
-    rows = [("log1", "admin", "OLT-A", "SN1", 7), ("log2", "admin", "OLT-A", "SN2", 7)]
+    # Putaran 39 (E-06): baris repo kini 7 kolom (log, username, OLT,
+    # serial, kepala raw_command, kepala raw_output, has_raw) + total.
+    rows = [("log1", "admin", "OLT-A", "SN1", "cmd", "out", True, 7),
+            ("log2", "admin", "OLT-A", "SN2", None, None, False, 7)]
     db = _FakeDb(rows)
     found, total = await activity_log_repo.search(
         db, None, q="cari", olt_id=None, user_id=None, page=1, size=2)
     assert total == 7
-    assert found == [tuple(r[:4]) for r in rows]
+    assert found == [tuple(r[:7]) for r in rows]
     assert len(db.execute_stmts) == 1
     sql = _norm(str(db.execute_stmts[0]))
     assert "count(*) OVER" in sql

@@ -5,7 +5,7 @@ place that enforces that at the code level.
 
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, func, not_, or_, select
+from sqlalchemy import and_, func, literal, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
@@ -142,18 +142,50 @@ def _apply_filters(stmt, *, q, olt_id, user_id, actions, category, since, until,
     return stmt
 
 
-def _base():
+#: Batas karakter raw per field pada daftar log (halaman Logs): daftar
+#: hanya menampilkan raw pada dialog satu log terpilih, jadi membawa
+#: transkrip utuh (TEXT tanpa batas, bisa berukuran KB sampai MB per
+#: baris) untuk 200 baris adalah payload mubazir. Daftar membawa
+#: kepala teks sebatas ini (+1 untuk mendeteksi pemotongan); teks
+#: utuh diambil per id lewat get_by_id.
+RAW_LIST_LIMIT = 4000
+#: Batas karakter raw per field pada detail satu log: cukup untuk
+#: transkrip running-config interface terpanjang yang tercatat,
+#: tetap terbatas supaya satu baris rusak tidak membanjiri respons.
+RAW_DETAIL_LIMIT = 100_000
+
+
+def _base(raw_limit: int = RAW_LIST_LIMIT):
+    # raw_limit <= 0 = mode ramping (dashboard): kolom raw tidak
+    # disentuh sama sekali selain penanda has_raw, karena ActivityFeed
+    # tidak pernah menampilkan raw. Mode daftar/detail mengambil
+    # substr sebatas raw_limit+1 di SQL, bukan teks utuh lalu dipotong
+    # di Python, supaya transfer DB->API ikut terbatas.
+    if raw_limit and raw_limit > 0:
+        cmd_head = func.substr(
+            ActivityLog.raw_command, 1, raw_limit + 1).label("raw_command_head")
+        out_head = func.substr(
+            ActivityLog.raw_output, 1, raw_limit + 1).label("raw_output_head")
+    else:
+        cmd_head = literal(None).label("raw_command_head")
+        out_head = literal(None).label("raw_output_head")
+    has_raw = or_(
+        func.coalesce(func.length(ActivityLog.raw_command), 0) > 0,
+        func.coalesce(func.length(ActivityLog.raw_output), 0) > 0,
+    ).label("has_raw")
     return (
-        select(ActivityLog, User.username, Olt.name, Onu.serial_number)
+        select(ActivityLog, User.username, Olt.name, Onu.serial_number,
+               cmd_head, out_head, has_raw)
         # Hanya kolom yang dibaca _row (LogRow): entitas penuh ikut
         # menarik JSONB before/after (potret perubahan, bisa besar)
         # serta ip_address/user_agent per baris pada tiap halaman Logs
         # dan aktivitas terbaru Dashboard, tanpa satu pun dibaca.
+        # raw_command/raw_output TIDAK di-load_only: nilainya datang
+        # sebagai kolom substr di atas, entitasnya tetap ramping.
         .options(load_only(
             ActivityLog.created_at, ActivityLog.action, ActivityLog.olt_id,
             ActivityLog.onu_id, ActivityLog.entity_type,
-            ActivityLog.entity_id, ActivityLog.success,
-            ActivityLog.raw_command, ActivityLog.raw_output))
+            ActivityLog.entity_id, ActivityLog.success))
         .outerjoin(User, User.id == ActivityLog.user_id)
         .outerjoin(Olt, Olt.id == ActivityLog.olt_id)
         .outerjoin(Onu, Onu.id == ActivityLog.onu_id)
@@ -192,7 +224,8 @@ async def search(db: AsyncSession, scope: Scope, *, q: str | None, olt_id: int |
                  category: str | None = None, since: datetime | None = None,
                  until: datetime | None = None, page: int = 1, size: int = 50,
                  viewer_id: int | None = None, success: bool | None = None,
-                 count_total: bool = True) -> tuple[list, int]:
+                 count_total: bool = True,
+                 include_raw: bool = True) -> tuple[list, int]:
     filters = dict(q=q, olt_id=olt_id, user_id=user_id, actions=actions, category=category,
                    since=since, until=until, success=success)
     # Halaman dipilih dulu sebagai subquery atas activity_logs saja
@@ -219,7 +252,7 @@ async def search(db: AsyncSession, scope: Scope, *, q: str | None, olt_id: int |
         .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())
         .offset((page - 1) * size).limit(size))
     page_sub = page_stmt.subquery()
-    stmt = (_base()
+    stmt = (_base(RAW_LIST_LIMIT if include_raw else 0)
             .join(page_sub, and_(ActivityLog.id == page_sub.c.id,
                                  ActivityLog.created_at == page_sub.c.created_at))
             .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc()))
@@ -227,11 +260,12 @@ async def search(db: AsyncSession, scope: Scope, *, q: str | None, olt_id: int |
         stmt = stmt.add_columns(page_sub.c.total)
     rows = list(await db.execute(stmt))
     if not count_total:
-        return [tuple(r[:4]) for r in rows], 0
+        return [tuple(r[:7]) for r in rows], 0
     if rows:
-        # Kolom total dipotong: pemanggil mengurai baris 4 kolom
-        # (log, username, nama OLT, nomor seri).
-        return [tuple(r[:4]) for r in rows], int(rows[0][4])
+        # Kolom total dipotong: pemanggil mengurai baris 7 kolom
+        # (log, username, nama OLT, nomor seri, kepala raw_command,
+        # kepala raw_output, has_raw).
+        return [tuple(r[:7]) for r in rows], int(rows[0][7])
     if page <= 1:
         return [], 0
     # Halaman kosong di offset > 0 tidak membawa baris window; total
@@ -241,3 +275,16 @@ async def search(db: AsyncSession, scope: Scope, *, q: str | None, olt_id: int |
         select(func.count()).select_from(ActivityLog), **filters,
     ), scope, viewer_id))
     return [], total or 0
+
+
+async def get_by_id(db: AsyncSession, scope: Scope, log_id: int,
+                    viewer_id: int | None = None):
+    """Satu log dengan raw utuh (sebatasi RAW_DETAIL_LIMIT) untuk dialog
+    detail. Scope sama persis dengan daftar (_scoped_logs): log di luar
+    cakupan OLT/aktor pemanggil tidak ditemukan, bukan bocor. Bentuk
+    baris sama dengan search(): 7 kolom."""
+    stmt = _scoped_logs(
+        _base(RAW_DETAIL_LIMIT).where(ActivityLog.id == log_id),
+        scope, viewer_id)
+    row = (await db.execute(stmt)).first()
+    return tuple(row[:7]) if row is not None else None

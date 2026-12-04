@@ -2,6 +2,7 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
@@ -20,6 +21,7 @@ from app.schemas.onu import (
     OnuLog,
     OnuPage,
     OnuStatus,
+    PendingCount,
     PendingOnu,
     ReplaceOnuBody,
     SignalBucket,
@@ -69,7 +71,7 @@ async def list_onus(
     )
     return OnuPage(items=items, total=total, page=page, size=size)
 
-@router.get("/export.csv", response_class=Response)
+@router.get("/export.csv", response_class=StreamingResponse)
 async def export_csv(
     q: str | None = Query(None, max_length=200),
     olt_id: list[IdInt] | None = Query(None, max_length=200),
@@ -89,11 +91,13 @@ async def export_csv(
 ):
     """Export CSV mengikuti filter aktif (PRD 3.4.5). Parameternya sama persis dengan
     GET /api/onus kecuali paginasi — seluruh hasil filter diexport, dibatasi CSV_MAX.
+    Respons di-stream per partisi baris: berkas mulai mengalir sebelum
+    seluruh hasil selesai dibaca, dan memori API tidak menampung
+    50.000 baris sekaligus.
     """
-    items, total = await onu_service.search_onus(
+    export = await onu_service.open_csv_export(
         db, user, q=q, pon_port_id=pon_port_id, state=state,
-        sort=sort, page=1, size=onu_service.CSV_MAX,
-        signal=signal, status=onu_status,
+        sort=sort, signal=signal, status=onu_status,
         olt_ids=olt_id, vlan_ids=vlan_id, zone_ids=zone_id,
         splitter_ids=splitter_id,
         download_speed_profile_ids=download_speed_profile_id,
@@ -102,13 +106,14 @@ async def export_csv(
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
     # Pemotongan di CSV_MAX tidak boleh diam-diam: total hasil filter dan
     # penanda terpotong dikirim sebagai header supaya operator tahu
-    # berkasnya belum lengkap dan perlu mempersempit filter.
-    return Response(
-        content=onu_service.csv_bytes(items),
+    # berkasnya belum lengkap dan perlu mempersempit filter. Total
+    # dibaca dari partisi pertama sebelum header dikirim.
+    return StreamingResponse(
+        export.chunks,
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="onu-{stamp}.csv"',
-                 "X-Total-Count": str(total),
-                 "X-Truncated": "true" if total > len(items) else "false",
+                 "X-Total-Count": str(export.total),
+                 "X-Truncated": "true" if export.total > onu_service.CSV_MAX else "false",
                  # Berkas berisi data pelanggan: jangan tertinggal di
                  # cache browser/proxy bersama (R9).
                  "Cache-Control": "no-store"},
@@ -128,6 +133,18 @@ async def list_pending(response: Response, olt_id: IdInt | None = None,
         db, olt_id, user, limit=limit, offset=offset)
     response.headers["X-Total-Count"] = str(total)
     return rows
+
+@router.get("/pending/count", response_model=PendingCount)
+async def pending_count(olt_id: IdInt | None = None,
+                        db: AsyncSession = Depends(get_db),
+                        user: User = Depends(get_current_user)):
+    """Hitungan pending saja untuk badge Layout.
+
+    Badge hanya menampilkan angka (dipolling 60 detik di semua
+    halaman): jalur ini menjalankan satu count anti-join ber-scope
+    dan mengembalikan satu angka jujur, bukan sampai 1.000 baris
+    PendingOnu yang panjang daftarnya juga salah di atas 1.000."""
+    return PendingCount(count=await onu_service.count_pending(db, olt_id, user))
 
 @router.post("/pending/rescan", **ACCEPTED)
 async def rescan_pending(olt_id: PathId, db: AsyncSession = Depends(get_db),

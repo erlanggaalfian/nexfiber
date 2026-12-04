@@ -7,7 +7,8 @@ import csv
 import io
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, or_, select
@@ -244,6 +245,48 @@ async def search_onus(db: AsyncSession, user: User, *, q: str | None, olt_id: in
                       download_speed_profile_ids: list[str] | None = None,
                       upload_speed_profile_ids: list[str] | None = None,
                       onu_types: list[str] | None = None) -> tuple[list[OnuRow], int]:
+    filters = _validate_search_filters(
+        sort=sort, signal=signal, q=q, olt_id=olt_id, pon_port_id=pon_port_id,
+        state=state, download_speed_profile_id=download_speed_profile_id,
+        upload_speed_profile_id=upload_speed_profile_id, status=status,
+        vlan_id=vlan_id, zone_id=zone_id, splitter_id=splitter_id,
+        onu_type=onu_type, olt_ids=olt_ids, vlan_ids=vlan_ids,
+        zone_ids=zone_ids, splitter_ids=splitter_ids,
+        download_speed_profile_ids=download_speed_profile_ids,
+        upload_speed_profile_ids=upload_speed_profile_ids,
+        onu_types=onu_types)
+    if size is None:
+        # Tidak ada hasil tak terbatas: pemanggil tanpa ukuran halaman
+        # dibatasi plafon ekspor yang sama.
+        size = CSV_MAX
+    rows, total = await onu_repo.search(
+        db, scope_olt_ids(user), sort=sort, page=page, size=size, **filters)
+    return [OnuRow(**_row(*r, fields=OnuRow.model_fields)) for r in rows], total
+
+
+def _validate_search_filters(*, sort: str, signal: list[str] | None,
+                             q: str | None = None, olt_id: int | None = None,
+                             pon_port_id: int | None = None,
+                             state: str | None = None,
+                             download_speed_profile_id: int | None = None,
+                             upload_speed_profile_id: int | None = None,
+                             status: list[str] | None = None,
+                             vlan_id: int | None = None,
+                             zone_id: int | None = None,
+                             splitter_id: int | None = None,
+                             onu_type: str | None = None,
+                             olt_ids: list[int] | None = None,
+                             vlan_ids: list[str] | None = None,
+                             zone_ids: list[str] | None = None,
+                             splitter_ids: list[str] | None = None,
+                             download_speed_profile_ids: list[str] | None = None,
+                             upload_speed_profile_ids: list[str] | None = None,
+                             onu_types: list[str] | None = None) -> dict:
+    """Validasi filter pencarian ONU + bentuk dict filter repository.
+
+    Satu definisi untuk daftar Configured (search_onus) dan ekspor CSV
+    streaming (open_csv_export): filter yang ditolak di daftar tidak
+    boleh lolos di ekspor, dan sebaliknya."""
     if sort.lstrip("-") not in onu_repo.SORT_COLUMNS:
         raise ValidationAppError(f"Urutan sortir tidak dikenal: '{sort}'")
     for bucket in signal or []:
@@ -270,22 +313,18 @@ async def search_onus(db: AsyncSession, user: User, *, q: str | None, olt_id: in
                     text.isascii() and text.isdigit() and len(text) <= 19
                     and 1 <= int(text) <= 2**63 - 1):
                 raise ValidationAppError(f"Filter {label} tidak sah: '{value}'")
-    if size is None:
-        # Tidak ada hasil tak terbatas: pemanggil tanpa ukuran halaman
-        # dibatasi plafon ekspor yang sama.
-        size = CSV_MAX
-    rows, total = await onu_repo.search(
-        db, scope_olt_ids(user), q=q, olt_id=olt_id, pon_port_id=pon_port_id, state=state,
+    return dict(
+        q=q, olt_id=olt_id, pon_port_id=pon_port_id, state=state,
         download_speed_profile_id=download_speed_profile_id,
         upload_speed_profile_id=upload_speed_profile_id,
-        sort=sort, page=page, size=size, signal=signal, status=status, vlan_id=vlan_id,
+        signal=signal, status=status, vlan_id=vlan_id,
         zone_id=zone_id, splitter_id=splitter_id, onu_type=onu_type,
         olt_ids=olt_ids, vlan_ids=vlan_ids, zone_ids=zone_ids,
         splitter_ids=splitter_ids,
         download_speed_profile_ids=download_speed_profile_ids,
-        upload_speed_profile_ids=upload_speed_profile_ids, onu_types=onu_types,
+        upload_speed_profile_ids=upload_speed_profile_ids,
+        onu_types=onu_types,
     )
-    return [OnuRow(**_row(*r, fields=OnuRow.model_fields)) for r in rows], total
 
 async def _get_row(db: AsyncSession, serial: str, user: User):
     # Normalisasi di sini (satu tempat) supaya semua pemanggil — satuan, bulk,
@@ -708,11 +747,13 @@ async def onu_logs(db: AsyncSession, serial: str, limit: int, user: User) -> lis
     onu_id = await onu_repo.get_onu_id_by_serial(db, serial, scope_olt_ids(user))
     if onu_id is None:
         raise NotFoundError(f"ONU {serial} not found")
+    # Daftar ramping: panel log Detail ONU hanya membaca aksi/waktu/
+    # hasil; transkrip utuh diambil per id lewat GET /api/logs/{id}.
     return [
         OnuLog(id=log.id, created_at=log.created_at, username=username, action=log.action,
-               success=log.success, job_id=log.job_id, raw_command=log.raw_command,
-               raw_output=log.raw_output)
-        for log, username in await onu_repo.logs(db, onu_id, limit)
+               success=log.success, job_id=log.job_id, raw_command=None,
+               raw_output=None, has_raw=bool(has_raw))
+        for log, username, has_raw in await onu_repo.logs(db, onu_id, limit)
     ]
 
 async def list_pending(db: AsyncSession, olt_id: int | None, user: User,
@@ -1238,25 +1279,104 @@ def _csv_safe(cell: str) -> str:
     return cell
 
 
-def csv_rows(rows: list[OnuRow]) -> Iterator[list[str]]:
-    """Baris CSV export (header dulu). Kolom 'Sinyal' pakai rx_bucket() — satu definisi
-    bucket untuk seluruh aplikasi (DECISIONS.md), jangan bandingkan dBm di sini.
-    """
-    yield [label for _, label in CSV_COLUMNS]
+def csv_rows(rows: list[OnuRow], *, include_header: bool = True) -> Iterator[list[str]]:
+    """Baris CSV export (header dulu bila include_header). Kolom 'Sinyal' pakai
+    rx_bucket() — satu definisi bucket untuk seluruh aplikasi (DECISIONS.md),
+    jangan bandingkan dBm di sini. Nilai diambil per kolom CSV saja, bukan
+    model_dump() seluruh OnuRow per baris."""
+    if include_header:
+        yield [label for _, label in CSV_COLUMNS]
     for row in rows:
-        values = {
-            **row.model_dump(),
-            "pon": f"{row.slot}/{row.port}",
-            "signal": rx_bucket(row.rx_power_dbm),
-        }
+        values = {key: getattr(row, key, None) for key, _ in CSV_COLUMNS
+                  if key not in ("pon", "signal")}
+        values["pon"] = f"{row.slot}/{row.port}"
+        values["signal"] = rx_bucket(row.rx_power_dbm)
         yield [_csv_safe("" if values[key] is None else str(values[key]))
                for key, _ in CSV_COLUMNS]
 
-def csv_bytes(rows: list[OnuRow]) -> bytes:
-    """UTF-8 BOM supaya Excel di Windows tidak merusak karakter non-ASCII."""
+
+def csv_chunk_bytes(rows: list[OnuRow], *, include_header: bool,
+                    bom: bool) -> bytes:
+    """Satu potong CSV (satu partisi baris) sebagai bytes.
+
+    BOM UTF-8 hanya pada potong pertama supaya Excel di Windows tidak
+    merusak karakter non-ASCII; potong berikutnya utf-8 polos.
+    Gabungan semua potong identik byte-per-byte dengan csv_bytes()
+    atas seluruh baris: encoding utf-8 menyambung per codepoint dan
+    potong selalu berakhir di batas baris utuh."""
     buffer = io.StringIO()
-    csv.writer(buffer, lineterminator="\r\n").writerows(csv_rows(rows))
-    return buffer.getvalue().encode("utf-8-sig")
+    csv.writer(buffer, lineterminator="\r\n").writerows(
+        csv_rows(rows, include_header=include_header))
+    return buffer.getvalue().encode("utf-8-sig" if bom else "utf-8")
+
+
+def csv_bytes(rows: list[OnuRow]) -> bytes:
+    """Seluruh CSV dalam satu bytes (jalur kecil/tes). Ekspor HTTP
+    memakai open_csv_export() yang men-stream per partisi."""
+    return csv_chunk_bytes(rows, include_header=True, bom=True)
+
+
+#: Baris per partisi ekspor CSV: puncak memori ekspor sebesar satu
+#: partisi OnuRow + satu potong bytes, bukan 50.000 baris tiga salinan.
+CSV_CHUNK_ROWS = 1000
+
+
+@dataclass
+class CsvExport:
+    """Ekspor CSV terbuka: total hasil filter (untuk header respons)
+    + aliran potong bytes yang siap di-StreamingResponse."""
+
+    total: int
+    chunks: AsyncIterator[bytes]
+
+
+async def open_csv_export(db: AsyncSession, user: User, *, q: str | None,
+                          pon_port_id: int | None, state: str | None,
+                          sort: str, signal: list[str] | None = None,
+                          status: list[str] | None = None,
+                          olt_ids: list[int] | None = None,
+                          vlan_ids: list[str] | None = None,
+                          zone_ids: list[str] | None = None,
+                          splitter_ids: list[str] | None = None,
+                          download_speed_profile_ids: list[str] | None = None,
+                          upload_speed_profile_ids: list[str] | None = None,
+                          onu_types: list[str] | None = None) -> CsvExport:
+    """Buka ekspor CSV streaming mengikuti filter Configured.
+
+    Partisi pertama diambil di muka supaya total (window count pada
+    statement yang sama) diketahui sebelum header respons dikirim;
+    partisi berikutnya mengalir dari cursor server per CSV_CHUNK_ROWS
+    baris. Batas CSV_MAX tetap berlaku sebagai limit statement, dan
+    pemotongan dilaporkan router lewat X-Truncated dari total ini."""
+    filters = _validate_search_filters(
+        sort=sort, signal=signal, q=q, pon_port_id=pon_port_id, state=state,
+        status=status, olt_ids=olt_ids, vlan_ids=vlan_ids,
+        zone_ids=zone_ids, splitter_ids=splitter_ids,
+        download_speed_profile_ids=download_speed_profile_ids,
+        upload_speed_profile_ids=upload_speed_profile_ids,
+        onu_types=onu_types)
+    stream = onu_repo.search_export(
+        db, scope_olt_ids(user), sort=sort, limit=CSV_MAX,
+        chunk_size=CSV_CHUNK_ROWS, filters=filters)
+    try:
+        first_rows, total = await stream.__anext__()
+    except StopAsyncIteration:
+        first_rows, total = [], 0
+    first_chunk = csv_chunk_bytes(
+        [OnuRow(**_row(*r, fields=OnuRow.model_fields)) for r in first_rows],
+        include_header=True, bom=True)
+
+    async def _chunks() -> AsyncIterator[bytes]:
+        try:
+            yield first_chunk
+            async for rows, _total in stream:
+                yield csv_chunk_bytes(
+                    [OnuRow(**_row(*r, fields=OnuRow.model_fields)) for r in rows],
+                    include_header=False, bom=False)
+        finally:
+            await stream.aclose()
+
+    return CsvExport(total=total, chunks=_chunks())
 
 def ensure_writes_allowed() -> None:
     if not settings.allow_write_commands:
