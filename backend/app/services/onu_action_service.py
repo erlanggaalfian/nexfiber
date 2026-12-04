@@ -656,6 +656,12 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # tetapi ONU TR-069 aplikasi mengubah WAN-nya lewat ACS sebagai
     # job set-params section wan_mode (keputusan pemilik 2026-12-04).
     if kind == "onu-mode" and onu.config_method == "tr069" \
+            and str(body.get("config_method") or "tr069").lower() != "tr069":
+        raise NotSupportedError(
+            "Metode OMCI dipilih: perintah CLI untuk mengubah Mode ONU dan "
+            "Setup WAN belum terbukti di perangkat uji. Pilih metode TR-069 "
+            "pada formulir supaya perubahan dikirim lewat ACS.")
+    if kind == "onu-mode" and onu.config_method == "tr069" \
             and str(body.get("config_method") or "tr069").lower() == "tr069":
         if user.role not in MANAGERS:
             raise ForbiddenError("Aksi onu-mode butuh role manager")
@@ -671,8 +677,12 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
             "subnet_mask": body.get("subnet_mask"),
             "gateway": body.get("gateway"),
             "dns": body.get("dns"),
-            "nat": body.get("nat", True),
         }
+        # NAT hanya dikirim bila pemanggil menyebutnya eksplisit:
+        # default True memaksa NATEnabled menyala pada setiap
+        # penerapan mode walau modal tidak pernah menanyakannya.
+        if "nat" in body:
+            fields["nat"] = body.get("nat")
         job_id = await tr069_service.enqueue_action(
             db, onu.id, "set-params",
             {"section": "wan_mode", "fields": fields}, user)
