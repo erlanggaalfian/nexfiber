@@ -3,7 +3,7 @@
  *  command/response mentah (password sudah dimask backend sebelum disimpan).
  */
 import { ClockCounterClockwise, MagnifyingGlass } from "@phosphor-icons/react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { memo, useCallback, useDeferredValue, useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { FilterStateNote, MobileCard, TableCard, filterInput } from "../components/crud";
@@ -225,8 +225,8 @@ export function Logs() {
     setParams(p, { replace: true });
   }
 
-  const olts = useQuery({ queryKey: ["olts"], queryFn: () => api<Olt[]>("/api/olts") });
-  const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/api/users") });
+  const olts = useQuery({ queryKey: ["olts"], queryFn: () => api<Olt[]>("/api/olts"), staleTime: 300_000 });
+  const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/api/users"), staleTime: 300_000 });
   const logs = useQuery({
     queryKey: ["logs", deferredQ, oltId, category, result, page, userId, since, until, size],
     queryFn: () => api<LogPage>(`/api/logs${qs({
@@ -239,6 +239,7 @@ export function Logs() {
       since: since ? `${since}T00:00:00+07:00` : "",
       until: until ? `${until}T23:59:59.999+07:00` : "",
     })}`),
+    placeholderData: keepPreviousData,
   });
 
   const total = logs.data?.total ?? 0;
@@ -372,7 +373,7 @@ export function Logs() {
       {/* Footer hanya sesudah data tiba: selama memuat total 0 terbaca
           sebagai log kosong (pola tab Daftar ONU Detail OLT). */}
       {logs.data && (
-      <PageFooter from={(page - 1) * size + 1} to={Math.min(page * size, total)} total={total} unit="log">
+      <PageFooter from={((logs.data?.page ?? page) - 1) * size + 1} to={Math.min((logs.data?.page ?? page) * size, total)} total={total} unit="log">
         <div className="flex flex-col items-center gap-3 sm:flex-row">
           <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p })} />
           <label className="flex items-center gap-2 text-sm text-muted">

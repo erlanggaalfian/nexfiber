@@ -34,7 +34,7 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
     <section className="entrance mt-6">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-base font-semibold text-ink">ONU pada OLT ini</h3>
-        <button type="button" onClick={onOpenAll} className="inline-flex min-h-11 items-center text-sm font-medium text-brand hover:underline">
+        <button type="button" onClick={onOpenAll} className="inline-flex min-h-11 items-center text-sm font-medium text-brand-text hover:underline">
           {/* Total hanya disebut sesudah data tiba: selama memuat angka
               0 akan terbaca sebagai OLT tanpa ONU. */}
           {q.data ? `Lihat semua ${nf.format(total)} ONU` : "Lihat semua ONU"}
@@ -49,7 +49,7 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
             {/* Nama adalah jalan utama ke Detail ONU: target sentuh
                 44px, bukan baris teks 20px (probe tangkapan 0200). */}
             <Link to={`/onu/${o.id}`} title={o.customer_name ?? o.name ?? undefined}
-                  className="flex min-h-11 items-center font-medium text-brand hover:underline">
+                  className="flex min-h-11 items-center font-medium text-brand-text hover:underline">
               <span className="line-clamp-2">{o.customer_name ?? o.name ?? "—"}</span>
             </Link>
             <p className="mt-1 truncate font-mono-num text-xs text-muted" title={o.serial_number}>{o.serial_number}</p>
@@ -77,7 +77,7 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
                   tab Daftar ONU (probe tablet 0810: nama saja 18px). */}
               <Link to={`/onu/${o.id}`} title={o.customer_name ?? o.name ?? undefined}
                     className="group flex min-h-11 flex-col justify-center">
-                <span className="block truncate text-sm font-semibold text-brand group-hover:underline">
+                <span className="block truncate text-sm font-semibold text-brand-text group-hover:underline">
                   {o.customer_name ?? o.name ?? "—"}
                 </span>
                 <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>

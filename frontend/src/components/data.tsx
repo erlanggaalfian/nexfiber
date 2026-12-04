@@ -392,7 +392,7 @@ export function BackLink({ to, label, className = "inline-flex" }: { to: string;
   // className yang bisa diganti utuh oleh pemanggil.
   return (
     <button type="button" onClick={goBack}
-            className={`min-h-11 items-center gap-1 text-sm text-fiber hover:underline ${className}`}>
+            className={`min-h-11 items-center gap-1 text-sm text-brand-text hover:underline ${className}`}>
       <ArrowLeft size={16} aria-hidden /> {label}
     </button>
   );

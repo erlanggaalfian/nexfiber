@@ -113,7 +113,7 @@ export function Radios<T extends string>(
                  o.disabled
                    ? "cursor-not-allowed border-line bg-sunken text-muted"
                    : value === o.value
-                     ? "border-brand bg-brand-soft font-semibold text-brand"
+                     ? "border-brand bg-brand-soft font-semibold text-brand-text"
                      : "border-strong bg-surface text-ink hover:bg-sunken"
                }`}>
           <input type="radio" name={name} value={o.value} checked={value === o.value}
@@ -151,7 +151,7 @@ export function PasswordInput(
           jadi di desktop (input 32px) ia sedikit meluber vertikal, tapi tetap
           di dalam baris form dan tidak menggeser field lain. */}
       <button type="button" onClick={() => setShown(!shown)} aria-pressed={shown} disabled={disabled}
-              className="absolute right-0.5 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center text-fiber hover:opacity-80 disabled:cursor-not-allowed disabled:text-muted disabled:hover:opacity-100">
+              className="absolute right-0.5 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center text-brand-text hover:opacity-80 disabled:cursor-not-allowed disabled:text-muted disabled:hover:opacity-100">
         {shown ? <EyeSlash size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
         <span className="sr-only">{shown ? `Sembunyikan ${name_}` : `Tampilkan ${name_}`}</span>
       </button>
@@ -241,7 +241,7 @@ export function VlanMulti(
           </p>
         )}
         {shown.map((o) => (
-          <label key={o.number} className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm hover:bg-sunken">
+          <label key={o.number} className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sunken">
             <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={value.includes(o.number)} onChange={() => toggle(o.number)} />
             <span className="truncate font-mono-num text-xs" title={o.name === `VLAN${o.number}` ? o.name : `${o.number} - ${o.name}`}>{o.name === `VLAN${o.number}` ? o.name : `${o.number} - ${o.name}`}</span>
           </label>
@@ -380,7 +380,7 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
             )}
             <Dialog.Close
               disabled={busy}
-              className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-sm text-muted hover:bg-subtle hover:text-primary disabled:cursor-not-allowed disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted"
+              className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-subtle hover:text-primary disabled:cursor-not-allowed disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted"
               aria-label="Tutup"
             >
               <X size={16} aria-hidden />

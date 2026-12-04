@@ -437,7 +437,7 @@ export function OltManagement() {
           <Fragment key={o.id}>
           <tr className="cursor-pointer" data-kb-row onClick={() => navigate(`/olt/${o.id}`)}>
             <td className="font-semibold break-words">
-              <Link to={`/olt/${o.id}`} className="text-brand hover:underline" onClick={(e) => e.stopPropagation()}>{o.name}</Link>
+              <Link to={`/olt/${o.id}`} className="text-brand-text hover:underline" onClick={(e) => e.stopPropagation()}>{o.name}</Link>
             </td>
             <td className="font-mono-num text-right">{o.host}</td>
             <td className="hidden xl:table-cell">{vendorLabel(o.vendor)} {o.model}</td>

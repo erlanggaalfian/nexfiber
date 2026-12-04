@@ -7,7 +7,7 @@ import { Link } from "react-router";
  *  Tile dibuat kecil dan subtle (bukan lingkaran warna besar): tint
  *  lembut, ikon 16px dari pemanggil. */
 const TINTS = {
-  fiber: "border-brand-soft bg-brand-soft text-brand",
+  fiber: "border-brand-soft bg-brand-soft text-brand-text",
   up: "border-up/20 bg-up/10 text-up",
   down: "border-down/20 bg-down/10 text-down",
   warn: "border-warn/20 bg-warn/10 text-warn",

@@ -7,7 +7,7 @@ import { useAuth } from "../lib/auth";
 import { settingsFor } from "../lib/nav";
 import { THEMES, useTheme, type Theme } from "../lib/theme";
 
-const row = "flex min-h-12 items-center gap-3 px-4 text-base";
+const row = "flex min-h-12 items-center gap-3 px-4 text-base transition-colors duration-150 ease-out motion-reduce:transition-none";
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (

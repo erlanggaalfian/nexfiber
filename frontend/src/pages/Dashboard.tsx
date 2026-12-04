@@ -255,7 +255,7 @@ function AttentionCard({ d }: { d: Dash }) {
       <SectionHead icon={<Warning size={16} />} tint="down" title="Perlu perhatian"
         right={<>
           <span className="text-sm text-muted max-sm:hidden">dari semua OLT</span>
-          <Link to="/configured" className="-mx-1 -my-3 inline-flex items-center px-1 py-3 text-sm font-medium text-fiber hover:underline">Lihat semua</Link>
+          <Link to="/configured" className="-mx-1 -my-3 inline-flex items-center px-1 py-3 text-sm font-medium text-brand-text hover:underline">Lihat semua</Link>
         </>} />
       {items.length === 0 ? (
         <EmptyState icon={<Warning size={22} aria-hidden />} message="Tidak ada yang perlu perhatian. Semua ONU dalam keadaan baik." />
@@ -272,7 +272,7 @@ function AttentionCard({ d }: { d: Dash }) {
                   {/* Target sentuh judul diperluas ke 40px lewat bantalan
                       vertikal yang diimbangi margin negatif: tata letak
                       baris tidak berubah, ketukan di tepi teks tetap kena. */}
-                  <Link to={x.to} className="-my-2.5 block py-2.5 font-semibold break-words text-ink hover:text-fiber hover:underline">{x.title}</Link>
+                  <Link to={x.to} className="-my-2.5 block py-2.5 font-semibold break-words text-ink hover:text-brand-text hover:underline">{x.title}</Link>
                   <span className="mt-0.5 block text-sm break-words text-muted">{x.why}</span>
                 </span>
                 {/* Di mobile kapsul + tombol turun ke baris kedua sejajar
@@ -454,7 +454,7 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
       <SectionHead icon={<Broadcast size={16} />} title="Daftar OLT"
         right={<>
           <span className="text-sm text-muted"><span className="font-mono-num">{nf.format(olts.length)}</span> OLT</span>
-          {isManager && <Link to="/settings/olts" className="-mx-1 -my-3 inline-flex items-center px-1 py-3 text-sm font-medium text-fiber hover:underline">Kelola OLT</Link>}
+          {isManager && <Link to="/settings/olts" className="-mx-1 -my-3 inline-flex items-center px-1 py-3 text-sm font-medium text-brand-text hover:underline">Kelola OLT</Link>}
         </>} />
       {sorted.length === 0 ? (
         <EmptyState icon={<Broadcast size={22} aria-hidden />} message="Belum ada OLT terdaftar."
@@ -601,8 +601,8 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className={`size-1.5 shrink-0 rounded-full ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
-                  <span className="shrink-0 text-muted">{l.username ?? "sistem"}</span>
-                  <span className="line-clamp-2 min-w-0" title={actionTitle(l.action, l.success)}>{actionTitle(l.action, l.success)}</span>
+                  <span className="min-w-0 truncate text-muted" title={l.username ?? "sistem"}>{l.username ?? "sistem"}</span>
+                  <span className="line-clamp-2 min-w-0 flex-1" title={actionTitle(l.action, l.success)}>{actionTitle(l.action, l.success)}</span>
                   {count > 1 && (
                     <span className="shrink-0 rounded-full border border-line-strong px-1.5 font-mono-num text-[11px] text-muted"
                           aria-label={`${count} kali`}>×{count}</span>
@@ -759,7 +759,7 @@ export function Dashboard() {
           </div>
           <Card>
             <SectionHead icon={<Clock size={16} />} tint="warn" title="Aktivitas terbaru"
-              right={<Link to="/logs" className="-mx-1 -my-3 inline-flex items-center px-1 py-3 text-sm font-medium text-fiber hover:underline">Lihat semua</Link>} />
+              right={<Link to="/logs" className="-mx-1 -my-3 inline-flex items-center px-1 py-3 text-sm font-medium text-brand-text hover:underline">Lihat semua</Link>} />
             <ActivityFeed items={q.data.recent_activity} />
           </Card>
         </div>

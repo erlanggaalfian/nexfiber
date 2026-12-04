@@ -205,7 +205,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
                       {(olts.data ?? []).map((o) => (
                         <label
                           key={o.id}
-                          className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 hover:bg-sunken"
+                          className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sunken"
                         >
                           <input
                             type="checkbox"

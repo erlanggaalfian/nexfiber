@@ -1,5 +1,5 @@
 import { Broadcast, ChartLine, Globe, LinkBreak, Thermometer } from "@phosphor-icons/react";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ChartDot, ChartLiveRegion, ChartPopup, useChartHover } from "../../components/chartHover";
@@ -265,6 +265,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
     queryKey: ["onus", { olt_id: oltId, graph: true, page: onuPage }],
     queryFn: () => api<Page<OnuRow>>(`/api/onus${qs({ olt_id: oltId ?? "", page: onuPage, size: 12 })}`),
     enabled: oltId !== null,
+    placeholderData: keepPreviousData,
   });
   const rows = onus.data?.items ?? [];
   // Total menyusut (ONU terhapus) tidak boleh meninggalkan halaman
@@ -280,29 +281,44 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
   // Satu penjaga untuk histori per ONU dan seri agregat.
   const retryHistori = (count: number, e: Error) =>
     !(e instanceof ApiError && (e.status === 404 || e.status === 403)) && count < 2;
-  const traffic = useQueries({
-    queries: rows.map((o) => ({
-      queryKey: ["onu-traffic-history", o.serial_number, range],
-      queryFn: () => api<TrafficHistoryPoint[]>(`/api/onus/${o.serial_number}/traffic/history?range=${range}`),
-      retry: retryHistori,
-      // Histori tersimpan berubah paling cepat per sampel berkala:
-      // 5 menit segar supaya pindah halaman/rentang tidak membaca
-      // ulang 12 histori yang sama.
-      staleTime: 300_000,
-    })),
+  // Satu request batch untuk 12 histori halaman ini (putaran 45
+  // E-16): sebelumnya 12 request satuan membayar autentikasi dan
+  // resolusi serial berulang. Bentuk per baris dipertahankan supaya
+  // pemakai di bawah tidak berubah.
+  const serials = rows.map((o) => o.serial_number);
+  const trafficBatch = useQuery({
+    queryKey: ["onu-traffic-history-batch", serials.join(","), range],
+    queryFn: () => api<{ serial_number: string; points: TrafficHistoryPoint[] }[]>(
+      "/api/onus/traffic/history/batch",
+      { method: "POST", json: { serials, range } },
+    ),
+    enabled: serials.length > 0,
+    retry: retryHistori,
+    // Histori tersimpan berubah paling cepat per sampel berkala:
+    // 5 menit segar supaya pindah halaman/rentang tidak membaca
+    // ulang histori yang sama.
+    staleTime: 300_000,
   });
+  const traffic = rows.map((o) => ({
+    data: trafficBatch.data?.find((x) => x.serial_number === o.serial_number)?.points,
+    isError: trafficBatch.isError,
+    isPending: trafficBatch.isPending,
+    refetch: trafficBatch.refetch,
+  }));
   const seriesRange = range === "24h" ? "1d" : range === "48h" ? "2d" : range === "7d" ? "1w" : "1m";
   const oltTraffic = useQuery({
     queryKey: ["graph-series", "traffic", oltId, seriesRange],
     queryFn: () => api<GraphSeries>(`/api/settings/graph-data/series${qs({ kind: "traffic", range: seriesRange, olt_id: oltId ?? "" })}`),
     enabled: oltId !== null,
     retry: retryHistori,
+    staleTime: 300_000,
   });
   const oltSignal = useQuery({
     queryKey: ["graph-series", "signal", oltId, seriesRange],
     queryFn: () => api<GraphSeries>(`/api/settings/graph-data/series${qs({ kind: "signal", range: seriesRange, olt_id: oltId ?? "" })}`),
     enabled: oltId !== null,
     retry: retryHistori,
+    staleTime: 300_000,
   });
   const aggTraffic = useMemo(() => ({
     down: (oltTraffic.data?.points ?? []).map((p) => ({ t: Date.parse(p.sampled_at), v: p.download_bps === null ? null : p.download_bps / 1e6 })),
@@ -485,7 +501,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                           {/* Nama adalah jalan utama ke Detail ONU: target sentuh
                               44px, bukan baris teks 18px (probe tangkapan 0100). */}
                           <Link to={`/onu/${o.id}`} title={o.customer_name || o.name || o.serial_number}
-                                className="flex min-h-11 min-w-0 items-center text-sm font-semibold text-brand hover:underline">
+                                className="flex min-h-11 min-w-0 items-center text-sm font-semibold text-brand-text hover:underline">
                             {/* Nama membungkus dua baris, tidak terpotong
                                 elipsis: title tidak terjangkau sentuhan
                                 (putaran 20, pola kartu Configured). */}

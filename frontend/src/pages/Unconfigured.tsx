@@ -116,7 +116,7 @@ export function Unconfigured() {
    * banner sebagian gagal di Dashboard): warn bila gagal, netral bila sukses. */
   const [note, setNote] = useState<{ text: string; warn: boolean } | null>(null);
 
-  const olts = useQuery({ queryKey: ["olts"], queryFn: () => api<Olt[]>("/api/olts") });
+  const olts = useQuery({ queryKey: ["olts"], queryFn: () => api<Olt[]>("/api/olts"), staleTime: 300_000 });
   const pending = useQuery({
     queryKey: ["pending", oltId],
     queryFn: () => api<PendingOnu[]>(`/api/onus/pending${qs({ olt_id: oltId })}`),

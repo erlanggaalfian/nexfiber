@@ -160,7 +160,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
           ) : detail.isError ? (
             <p className="flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
               Daftar ONU terpasang gagal dimuat.
-              <button type="button" onClick={() => detail.refetch()} className="inline-flex min-h-11 items-center font-medium text-fiber hover:underline">Coba lagi</button>
+              <button type="button" onClick={() => detail.refetch()} className="inline-flex min-h-11 items-center font-medium text-brand-text hover:underline">Coba lagi</button>
             </p>
           ) : detail.data?.onus.length ? (
             <div className="overflow-x-auto">

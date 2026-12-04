@@ -367,7 +367,7 @@ export function OnuDiagnosticsPanel(
               tidak ada tombol sendirian membungkus dengan ruang kosong di
               sampingnya; desktop tetap sebaris membungkus. */}
           <div className="flex flex-wrap items-center gap-1.5 max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:gap-2">
-            <Button className="min-h-11 max-sm:w-full lg:min-h-10" size="sm" variant="fiber"
+            <Button className="min-h-11 max-sm:w-full lg:min-h-[42px]" size="sm" variant="fiber"
                     onClick={() => run("status")} disabled={diagRunning || oltDown}
                     title={oltDown ? "OLT tidak terjangkau, job baca tidak dapat dijalankan" : undefined}>
               {DIAG_LABEL.status}{diagRunning && diagRunView === "status" ? "…" : ""}
@@ -375,12 +375,12 @@ export function OnuDiagnosticsPanel(
             {/* Running-config utuh memuat nilai konfigurasi sensitif: tombolnya hanya dirender
                 untuk admin/superadmin, dan backend tetap menolak role lain (403). */}
             {isManager && (
-              <Button className="min-h-11 max-sm:w-full lg:min-h-10" size="sm" variant="secondary"
+              <Button className="min-h-11 max-sm:w-full lg:min-h-[42px]" size="sm" variant="secondary"
                       onClick={() => run("running")} disabled={diagRunning || oltDown}>
                 {DIAG_LABEL.running}{diagRunning && diagRunView === "running" ? "…" : ""}
               </Button>
             )}
-            <Button className={`min-h-11 max-sm:w-full lg:min-h-10 ${isManager ? "max-sm:col-span-2" : ""}`} size="sm" variant="secondary"
+            <Button className={`min-h-11 max-sm:w-full lg:min-h-[42px] ${isManager ? "max-sm:col-span-2" : ""}`} size="sm" variant="secondary"
                     onClick={() => run("software")} disabled={diagRunning || oltDown}>
               {DIAG_LABEL.software}{diagRunning && diagRunView === "software" ? "…" : ""}
             </Button>
@@ -390,14 +390,14 @@ export function OnuDiagnosticsPanel(
                 jelas. TR-069 sudah nyata (GenieACS, 2026-12-04): tombolnya
                 melompat ke panel TR-069 di halaman ini, khusus manajer
                 karena panelnya hanya dirender untuk manajer. */}
-            <Button className="min-h-11 max-sm:w-full lg:min-h-10" size="sm" variant="secondary" disabled
+            <Button className="min-h-11 max-sm:w-full lg:min-h-[42px]" size="sm" variant="secondary" disabled
                     title="Belum didukung backend Nexfiber">
               Firmware
             </Button>
             {/* Tombol TR-069 hanya bisa diklik bila Profil TR-069 ONU ini
                 memakai TR-069 dari aplikasi (config_method tr069); ONU OMCI
                 memasang profil dulu lewat baris Profil TR-069. */}
-            <Button className="min-h-11 max-sm:w-full lg:min-h-10" size="sm" variant={tr069Open ? "primary" : "secondary"}
+            <Button className="min-h-11 max-sm:w-full lg:min-h-[42px]" size="sm" variant={tr069Open ? "primary" : "secondary"}
                     disabled={!isManager || d.config_method !== "tr069"}
                     aria-pressed={tr069Open}
                     title={!isManager
@@ -411,7 +411,7 @@ export function OnuDiagnosticsPanel(
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-1.5 max-sm:w-full">
             {diagView && diagOutput && !cliOpen && (
-              <Button className="min-h-11 lg:min-h-10" size="sm" variant="quiet"
+              <Button className="min-h-11 lg:min-h-[42px]" size="sm" variant="quiet"
                       onClick={() => setCliOpen(true)}>
                 Lihat output
               </Button>
@@ -420,7 +420,7 @@ export function OnuDiagnosticsPanel(
                 penanda ketersediaan, tint hijau lembut hanya saat aktif.
                 Isi hijau penuh sebelumnya mendominasi kartu dan tidak berubah
                 antara keadaan siap dan aktif. */}
-            <Button className="min-h-11 min-w-[110px] max-sm:w-full lg:min-h-10" size="sm" variant="secondary"
+            <Button className="min-h-11 min-w-[110px] max-sm:w-full lg:min-h-[42px]" size="sm" variant="secondary"
                     aria-pressed={live} onClick={onToggleLive} disabled={!online}
                     title={liveNote ?? undefined}
                     style={live ? { backgroundColor: "color-mix(in srgb, var(--color-up) 18%, var(--bg-surface))", borderColor: "var(--color-up)" } : undefined}>
@@ -438,7 +438,7 @@ export function OnuDiagnosticsPanel(
         {oltDown && (
           <p className="mt-2 text-sm text-muted">
             OLT {d.olt_name} tidak terjangkau, job baca dan LIVE belum dapat dijalankan.{" "}
-            <Link className="font-medium text-fiber hover:underline" to={`/olt/${d.olt_id}`}>Buka Detail OLT untuk sinkron</Link>
+            <Link className="font-medium text-brand-text hover:underline" to={`/olt/${d.olt_id}`}>Buka Detail OLT untuk sinkron</Link>
           </p>
         )}
         {!oltDown && liveNote && <p className="mt-2 text-sm text-muted">{liveNote}</p>}
@@ -469,14 +469,14 @@ export function OnuDiagnosticsPanel(
               </span>
               <span className="font-mono-num text-xs text-muted">berjalan {liveSecs} detik</span>
               <span className="ml-auto flex gap-1.5">
-                <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" aria-pressed={livePaused} onClick={onTogglePause}>
+                <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]" aria-pressed={livePaused} onClick={onTogglePause}>
                   {livePaused ? <Play size={13} aria-hidden /> : <Pause size={13} aria-hidden />}
                   {livePaused ? "Lanjut" : "Jeda"}
                 </Button>
-                <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" onClick={() => liveExport.current?.png()} disabled={trafficPoints.length === 0}>
+                <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]" onClick={() => liveExport.current?.png()} disabled={trafficPoints.length === 0}>
                   PNG
                 </Button>
-                <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" onClick={exportCsv} disabled={trafficPoints.length === 0}>
+                <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]" onClick={exportCsv} disabled={trafficPoints.length === 0}>
                   CSV
                 </Button>
               </span>
@@ -489,7 +489,7 @@ export function OnuDiagnosticsPanel(
               <CardHead title="Trafik realtime" note={`${trafficPoints.length} sampel · tiap ${LIVE_POLL_MS / 1000} detik`} />
               <LiveChart points={trafficPoints} exportRef={liveExport} serial={d.serial_number} />
               <div className="mt-1.5 flex flex-col">
-                <LiveRow dir="down" label="Kecepatan unduh" color="text-fiber"
+                <LiveRow dir="down" label="Kecepatan unduh" color="text-brand-text"
                          speed={latest?.inMbps ?? null} max={liveMax?.in ?? null} />
                 {/* out_octets = KELUAR dari ONU = upload pelanggan (schemas/onu_traffic.py). */}
                 <LiveRow dir="up" label="Kecepatan unggah" color="text-ink"

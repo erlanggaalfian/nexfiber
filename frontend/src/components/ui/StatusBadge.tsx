@@ -44,7 +44,7 @@ export function TonePill({ tone, title, className = "", dot = true, children }: 
   children: React.ReactNode;
 }) {
   const pill = tone === "brand"
-    ? "border-brand-soft bg-brand-soft text-brand"
+    ? "border-brand-soft bg-brand-soft text-brand-text"
     : PILL[`text-${tone}`] ?? PILL["text-idle"];
   return (
     <span title={title} className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${pill} ${className}`}>

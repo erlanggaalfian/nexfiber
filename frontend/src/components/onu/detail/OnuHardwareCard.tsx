@@ -26,7 +26,7 @@ import { OnuRearPanel } from "../OnuRearPanel";
 import type { OnuModalState } from "../modals/OnuActionModals";
 import type { OnuType } from "../../../lib/api";
 import { ConfigureLink, DRow, oltUnreachable, Section } from "./shared";
-import { TonePill } from "../../ui/StatusBadge";
+import { InfoTag, TonePill } from "../../ui/StatusBadge";
 import type { DetailWithVlans } from "./shared";
 
 /** Pill status port: TonePill bersama; belum dibaca tampil strip polos. */
@@ -154,12 +154,12 @@ export function OnuHardwareCard(
                 dikelola ACS, jadi keterangannya menunjuk panel). */}
             <span className="inline-flex flex-wrap gap-1.5">
               {d.port_configs?.eth && Object.keys(d.port_configs.eth).length > 0 && (
-                <span className="inline-block rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs text-muted">Terakhir ditulis Nexfiber</span>
+                <InfoTag>Terakhir ditulis Nexfiber</InfoTag>
               )}
               {(!d.port_configs?.eth || Object.keys(d.port_configs.eth).length < specs.eth_ports) && (
-                <span className="inline-block rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs text-muted">
+                <InfoTag>
                   {d.config_method === "tr069" ? "Data port dikelola TR-069" : "Belum dibaca dari OLT"}
-                </span>
+                </InfoTag>
               )}
             </span>
           </>
@@ -237,12 +237,12 @@ export function OnuHardwareCard(
             </div>
             <span className="inline-flex flex-wrap gap-1.5">
               {d.port_configs?.wifi && Object.keys(d.port_configs.wifi).length > 0 && (
-                <span className="inline-block rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs text-muted">Terakhir ditulis Nexfiber</span>
+                <InfoTag>Terakhir ditulis Nexfiber</InfoTag>
               )}
               {(!d.port_configs?.wifi || Object.keys(d.port_configs.wifi).length < specs.wifi_ssids) && (
-                <span className="inline-block rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs text-muted">
+                <InfoTag>
                   {d.config_method === "tr069" ? "Data WiFi dikelola TR-069" : "Perlu TR-069"}
-                </span>
+                </InfoTag>
               )}
             </span>
           </>
@@ -282,9 +282,9 @@ export function OnuExtraServicesCard(
             ? () => onAction({ kind: "voip-enable", port: 1, ports: specs.voip_ports })
             : undefined} linkValue />
           <DRow label="IPTV" value={
-            <span className="inline-flex items-center rounded-sm border border-line bg-sunken px-2 py-0.5 text-xs font-medium text-muted">
+            <InfoTag className="font-medium">
               Segera
-            </span>
+            </InfoTag>
           } onEdit={() => onAction({ kind: "iptv" })} />
         </div>
       </Section>  );

@@ -306,13 +306,13 @@ export function VpnTunnels() {
         card={(t: VpnTunnel) => (
           <MobileCard key={t.id}>
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono-num font-medium">{t.username}</span>
+              <span className="min-w-0 font-mono-num font-medium break-all">{t.username}</span>
               <TonePill tone={t.status === "connected" ? "up" : "down"}>{t.status === "connected" ? "Terhubung" : "Terputus"}</TonePill>
             </div>
-            <p className="font-mono-num mt-1 text-sm text-muted">
+            <p className="font-mono-num mt-1 text-xs text-muted">
               {t.client_ip ?? "—"} · tunnel {t.tunnel_ip ?? "—"}
             </p>
-            <p className="mt-1 text-sm break-words text-muted">
+            <p className="mt-1 text-xs break-words text-muted">
               {t.routes.length ? <span className="font-mono-num">{t.routes.join(", ")}</span> : "Tanpa rute"}
               {" · "}<span className="font-mono-num">masuk {formatBytes(t.bytes_in)} · keluar {formatBytes(t.bytes_out)}</span>
               {" · terakhir "}<span title={fmtDateTime(t.last_seen_at)}>{fmtAgo(t.last_seen_at)}</span>

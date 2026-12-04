@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { CaretDown, ListBullets, MagnifyingGlass } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
@@ -22,7 +22,7 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
     <MobileCard className={statusAccent(onuStatusKey(o))}>
       {/* Nama adalah jalan utama ke Detail ONU: target sentuh 44px,
           bukan baris teks 21px (probe tangkapan 0200). */}
-      <Link to={`/onu/${o.id}`} className="flex min-h-11 items-center text-[15px] font-semibold leading-snug text-fiber hover:underline">
+      <Link to={`/onu/${o.id}`} className="flex min-h-11 items-center text-[15px] font-semibold leading-snug text-brand-text hover:underline">
         <span className="line-clamp-2">{o.customer_name ?? o.name ?? "—"}</span>
       </Link>
       <div className="mt-2 flex items-center gap-2">
@@ -90,17 +90,18 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
   const q = useQuery({
     queryKey: ["onus", { olt_id: oltId, page, q: debouncedTerm }],
     queryFn: () => api<Page<OnuRow>>(`/api/onus${qs({ olt_id: oltId, page, size: 50, q: debouncedTerm })}`),
+    placeholderData: keepPreviousData,
   });
   const rows = { ...q, data: q.data?.items };
   const total = q.data?.total ?? 0;
   const size = q.data?.size ?? 50;
   const pages = total === 0 ? 1 : Math.ceil(total / size);
-  const from = total === 0 ? 0 : (page - 1) * size + 1;
-  const to = Math.min(page * size, total);
+  const from = total === 0 ? 0 : ((q.data?.page ?? page) - 1) * size + 1;
+  const to = Math.min((q.data?.page ?? page) * size, total);
   return (
     <>
       <TabHead title="Daftar ONU" action={
-        <Link to={`/configured?olt_id=${oltId}`} className="inline-flex min-h-11 items-center text-sm text-fiber hover:underline">
+        <Link to={`/configured?olt_id=${oltId}`} className="inline-flex min-h-11 items-center text-sm text-brand-text hover:underline">
           Buka di Configured
         </Link>
       } />
@@ -136,7 +137,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
         emptyAction={term.trim() !== "" ? (
           <Button size="sm" onClick={() => setTerm("")}>Hapus pencarian</Button>
         ) : (
-          <Link to={`/configured?olt_id=${oltId}`} className="inline-flex min-h-11 items-center text-fiber hover:underline">
+          <Link to={`/configured?olt_id=${oltId}`} className="inline-flex min-h-11 items-center text-brand-text hover:underline">
             Buka di Configured
           </Link>
         )}
@@ -152,7 +153,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
                   hanya 18px, terlalu kecil untuk sentuh (probe 0810). */}
               <Link to={`/onu/${o.id}`} title={o.customer_name ?? o.name ?? undefined}
                     className="group flex min-h-11 flex-col justify-center">
-                <span className="block truncate text-sm font-semibold text-fiber group-hover:underline">
+                <span className="block truncate text-sm font-semibold text-brand-text group-hover:underline">
                   {o.customer_name ?? o.name ?? "—"}
                 </span>
                 <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>

@@ -58,7 +58,7 @@ export function PillTabs<T extends string>({
       // Bantalan tepi dan scroll-padding: pill pertama/terakhir tidak
       // menempel tepi wadah, dan pill aktif yang digulir ke tampilan
       // berhenti dengan ruang napas, bukan terpotong di tepi.
-      className="flex gap-2 overflow-x-auto px-1 pb-1 scroll-px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="flex gap-2 overflow-x-auto px-1 pt-1 pb-1 scroll-px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       style={{ maskImage: mask, WebkitMaskImage: mask }}
     >
       {tabs.map((t) => {

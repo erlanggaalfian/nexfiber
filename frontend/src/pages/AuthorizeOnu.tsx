@@ -146,7 +146,7 @@ function StaticValue({ label, value, mono, strong }: { label: string; value: str
  *  isian manual). Teks pendek warna fiber di bawah kontrol, tanpa ikon. */
 function PresetTag({ show }: { show: boolean }) {
   if (!show) return null;
-  return <span className="mt-1 block text-xs font-medium text-fiber">Diisi dari preset</span>;
+  return <span className="mt-1 block text-xs font-medium text-brand-text">Diisi dari preset</span>;
 }
 
 export function AuthorizeOnu() {
@@ -171,7 +171,7 @@ export function AuthorizeOnu() {
   });
   const onu = (pending.data ?? []).find((p) => p.serial_number === serial);
 
-  const onuTypes = useQuery({ queryKey: ["onu-types"], queryFn: () => api<OnuType[]>("/api/onu-types?active_only=true") });
+  const onuTypes = useQuery({ queryKey: ["onu-types"], queryFn: () => api<OnuType[]>("/api/onu-types?active_only=true"), staleTime: 300_000 });
   const profiles = useQuery({
     queryKey: ["speed-profiles", oltId],
     queryFn: () => api<SpeedProfile[]>(`/api/speed-profiles${qs({ olt_id: oltId })}`),
@@ -184,7 +184,7 @@ export function AuthorizeOnu() {
   });
   // Dropdown dan ringkasan VLAN hanya menawarkan VLAN aktif.
   const activeVlans = (vlans.data ?? []).filter((v) => v.is_active);
-  const zones = useQuery({ queryKey: ["zones"], queryFn: () => api<Zone[]>("/api/zones") });
+  const zones = useQuery({ queryKey: ["zones"], queryFn: () => api<Zone[]>("/api/zones"), staleTime: 300_000 });
   const splitters = useQuery({ queryKey: ["splitters", "all"], queryFn: () => api<Splitter[]>("/api/splitters") });
   const presets = useQuery({ queryKey: ["onu-presets"], queryFn: () => api<OnuPreset[]>("/api/onu-presets") });
 
@@ -480,7 +480,7 @@ export function AuthorizeOnu() {
                       <label key={m}
                              className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-md border px-3.5 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none lg:h-[42px] lg:min-h-0 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-fiber ${
                                onuMode === m
-                                 ? "border-brand bg-brand-soft font-semibold text-brand"
+                                 ? "border-brand bg-brand-soft font-semibold text-brand-text"
                                  : "border-strong bg-surface text-ink hover:bg-sunken"}`}>
                         <input type="radio" className="size-4 shrink-0 accent-brand" value={m} {...register("onu_mode")} />
                         {m === "routing" ? "Routing" : "Bridging"}

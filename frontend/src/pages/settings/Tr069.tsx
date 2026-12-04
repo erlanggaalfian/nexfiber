@@ -298,11 +298,11 @@ export function Tr069() {
         card={(p: Tr069Profile) => (
           <MobileCard key={p.id}>
             <div className="flex items-center justify-between gap-2">
-              <span className="font-medium">{p.name}</span>
+              <span className="min-w-0 font-medium break-words">{p.name}</span>
               <TonePill tone={p.is_active ? "up" : "idle"}>{p.is_active ? "Aktif" : "Nonaktif"}</TonePill>
             </div>
-            <p className="font-mono-num mt-1 text-sm break-all text-muted">{p.acs_url}</p>
-            <p className="mt-1 text-sm text-muted">
+            <p className="font-mono-num mt-1 text-xs break-all text-muted">{p.acs_url}</p>
+            <p className="mt-1 text-xs text-muted">
               VLAN {p.mgmt_vlan ?? "—"} · {p.vlan_mode === "management" ? "Manajemen" : "Internet"}
               {p.is_default ? " · Bawaan" : ""}
             </p>
@@ -337,7 +337,7 @@ export function Tr069() {
               {/* Area klik tautan diperluas pola DRow (-my-2.5 py-2.5):
                   tautan teks polos hanya setinggi baris teks. */}
               {d.onu_id ? (
-                <Link className="-my-2.5 inline-flex items-center py-2.5 text-brand hover:underline" to={`/onu/${d.onu_id}`}>
+                <Link className="-my-2.5 inline-flex items-center py-2.5 text-brand-text hover:underline" to={`/onu/${d.onu_id}`}>
                   {d.onu_name ?? `ONU ${d.onu_id}`}
                 </Link>
               ) : <span className="text-muted">Tidak terpasang</span>}
@@ -355,7 +355,7 @@ export function Tr069() {
             {d.onu_id && (
               /* Target sentuh 44px seperti tautan nama kartu Graph
                  Data, bukan baris teks 20px (probe 1810). */
-              <Link className="mt-1 inline-flex min-h-11 items-center text-brand hover:underline" to={`/onu/${d.onu_id}`}>
+              <Link className="mt-1 inline-flex min-h-11 items-center text-brand-text hover:underline" to={`/onu/${d.onu_id}`}>
                 {d.onu_name ?? `ONU ${d.onu_id}`}
               </Link>
             )}

@@ -9,7 +9,7 @@
  *  filternya dikirim ke backend (app/core/signal.py). Satu definisi bucket saja.
  */
 import { CaretDown, ListBullets, MagnifyingGlass } from "@phosphor-icons/react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import {
@@ -18,7 +18,7 @@ import {
 } from "../components/crud";
 import { fmtAgo, fmtDateTime, PageTitle, RX_BUCKETS, fmt1, nf, onuStatusKey, ponLabel, profileLabel, reasonLabel, statusAccent, statusParts } from "../components/data";
 import { OpticalBadge } from "../components/ui/OpticalBadge";
-import { StatusBadge } from "../components/ui/StatusBadge";
+import { StatusBadge, TonePill } from "../components/ui/StatusBadge";
 import { Button } from "../components/ui/button";
 import { PageFooter, Pagination } from "../components/ui/Pagination";
 import { MobileFilterHead } from "../components/ui/MobileFilterHead";
@@ -349,18 +349,22 @@ export function Configured() {
     queryKey: ["onus", filterQuery],
     queryFn: () => api<Page<OnuRow>>(`/api/onus${qsMulti({ ...filterQuery, sort: "serial" })}`),
     refetchInterval: 60_000,  // DESIGN 13: auto-refresh 60 detik
+    placeholderData: keepPreviousData,
   });
-  const olts = useQuery({ queryKey: ["olts"], queryFn: () => api<Olt[]>("/api/olts") });
-  const vlans = useQuery({ queryKey: ["vlans"], queryFn: () => api<Vlan[]>("/api/vlans") });
-  const zones = useQuery({ queryKey: ["zones"], queryFn: () => api<Zone[]>("/api/zones") });
+  const olts = useQuery({ queryKey: ["olts"], queryFn: () => api<Olt[]>("/api/olts"), staleTime: 300_000 });
+  const vlans = useQuery({ queryKey: ["vlans"], queryFn: () => api<Vlan[]>("/api/vlans"), staleTime: 300_000 });
+  const zones = useQuery({ queryKey: ["zones"], queryFn: () => api<Zone[]>("/api/zones"), staleTime: 300_000 });
   const splitters = useQuery({
     queryKey: ["splitters"], queryFn: () => api<Splitter[]>("/api/splitters"),
+    staleTime: 300_000,
   });
   const profiles = useQuery({
     queryKey: ["speed-profiles"], queryFn: () => api<SpeedProfile[]>("/api/speed-profiles"),
+    staleTime: 300_000,
   });
   const onuTypeCatalog = useQuery({
     queryKey: ["onu-types"], queryFn: () => api<OnuType[]>("/api/onu-types"),
+    staleTime: 300_000,
   });
 
   const exportCsv = useMutation({
@@ -554,7 +558,7 @@ export function Configured() {
           sudah jalan otomatis tiap 1 menit). Desktop tetap sebaris. */}
       <PageTitle title="Configured" icon={<ListBullets size={16} />} actionsClassName="max-md:basis-full">
         <div className="flex w-full flex-wrap items-center gap-2">
-          <span className="inline-flex shrink-0 items-center rounded-full bg-subtle px-2.5 py-1 font-mono-num text-xs font-semibold text-muted">{onus.data ? `${nf.format(total)} ONU` : "— ONU"}</span>
+          <TonePill tone="idle" dot={false} className="font-mono-num font-semibold">{onus.data ? `${nf.format(total)} ONU` : "— ONU"}</TonePill>
           <Button className="max-md:ml-auto" onClick={() => exportCsv.mutate()} disabled={exportCsv.isPending}>
             {exportCsv.isPending ? "Menyiapkan…" : "Ekspor CSV"}
           </Button>
@@ -658,7 +662,7 @@ export function Configured() {
       {/* Footer hanya sesudah data tiba: selama memuat total 0 terbaca
           sebagai armada kosong (pola tab Daftar ONU Detail OLT). */}
       {onus.data && (
-      <PageFooter from={(page - 1) * size + 1} to={Math.min(page * size, total)} total={total} unit="ONU">
+      <PageFooter from={((onus.data?.page ?? page) - 1) * size + 1} to={Math.min((onus.data?.page ?? page) * size, total)} total={total} unit="ONU">
         <div className="flex flex-col items-center gap-3 sm:flex-row">
           <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p }, false)} />
           <label className="flex items-center gap-2 text-sm text-muted">

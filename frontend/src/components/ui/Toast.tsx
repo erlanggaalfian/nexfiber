@@ -123,7 +123,7 @@ function ToastCard({ item, duration, onClose }: { item: ToastItem; duration: num
         type="button"
         onClick={finish}
         aria-label="Tutup notifikasi"
-        className="flex size-11 shrink-0 items-center justify-center rounded-md text-muted hover:bg-sunken hover:text-ink"
+        className="flex size-11 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sunken hover:text-ink"
       >
         <X size={14} aria-hidden />
       </button>

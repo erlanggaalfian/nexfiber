@@ -178,7 +178,7 @@ export function DRow(
              di kanan bernama "Ubah <label>" supaya dua kontrol untuk
              aksi yang sama tidak bernama identik. */
           <button type="button" onClick={onEdit}
-                  className="-my-2.5 inline-flex min-h-11 min-w-0 items-center py-2.5 text-left font-medium text-ink transition-colors duration-150 hover:text-fiber hover:underline focus-visible:text-fiber focus-visible:underline lg:min-h-0">
+                  className="-my-2.5 inline-flex min-h-11 min-w-0 items-center py-2.5 text-left font-medium text-ink transition-colors duration-150 hover:text-brand-text hover:underline focus-visible:text-brand-text focus-visible:underline lg:min-h-0">
             {value}
           </button>
         ) : value}
@@ -188,7 +188,7 @@ export function DRow(
           type="button"
           onClick={onEdit}
           aria-label={`Ubah ${label}`}
-          className="absolute right-0 top-0 bottom-0 flex w-11 items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-fiber focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-fiber"
+          className="absolute right-0 top-0 bottom-0 flex w-11 items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-brand-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-fiber"
         >
           <Pencil size={14} aria-hidden />
         </button>
@@ -269,7 +269,7 @@ export function LastLogPopover(
     <Popover.Root>
       <Popover.Trigger asChild>
         <button type="button"
-                className="inline-flex items-center gap-1.5 rounded-sm border border-line bg-sunken/40 px-2.5 py-1 text-xs font-medium text-fiber transition-colors hover:bg-sunken min-h-11 lg:min-h-9">
+                className="inline-flex items-center gap-1.5 rounded-sm border border-line bg-sunken/40 px-2.5 py-1 text-xs font-medium text-brand-text transition-colors hover:bg-sunken min-h-11 lg:min-h-9">
           Log aksi terakhir
           <CaretDown size={12} aria-hidden />
         </button>
@@ -287,14 +287,14 @@ export function LastLogPopover(
           <ul className="min-w-0">
             {rows.map((l) => (
               <li key={l.id} className="flex min-h-9 flex-wrap items-center gap-x-1.5 border-b px-2 py-1 last:border-0 max-md:min-h-12">
-                <Link className="inline-flex min-h-11 items-center text-fiber hover:underline lg:min-h-9" to={href}>{logDesc(l.action)}</Link>
+                <Link className="inline-flex min-h-11 items-center text-brand-text hover:underline lg:min-h-9" to={href}>{logDesc(l.action)}</Link>
                 <span className="text-xs text-muted">{fmtDateTime(l.created_at)}</span>
                 {!l.success && <span className="text-xs text-down">gagal</span>}
               </li>
             ))}
           </ul>
           {rows.length > 0 && (
-            <Link className="inline-flex min-h-11 items-center px-2 py-1 text-xs text-fiber hover:underline lg:min-h-9" to={href}>
+            <Link className="inline-flex min-h-11 items-center px-2 py-1 text-xs text-brand-text hover:underline lg:min-h-9" to={href}>
               Buka di Log
             </Link>
           )}
@@ -311,7 +311,7 @@ export function ConfigureLink({ label, onClick, disabled = false }: { label: str
   // polos setinggi baris.
   return (
     <button type="button" onClick={onClick} disabled={disabled} aria-label={label} title={label}
-            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 px-2 text-fiber hover:underline disabled:cursor-not-allowed disabled:text-muted disabled:no-underline lg:min-h-9 lg:min-w-0 lg:px-0">
+            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 px-2 text-brand-text hover:underline disabled:cursor-not-allowed disabled:text-muted disabled:no-underline lg:min-h-9 lg:min-w-0 lg:px-0">
       <PlusCircle size={13} aria-hidden />
       Atur
     </button>
@@ -382,7 +382,7 @@ export function PppoePassword({ password }: { password: string | null }) {
       <button type="button" onClick={() => setShown(!shown)}
               aria-pressed={shown}
               aria-label={shown ? "Sembunyikan kata sandi PPPoE" : "Tampilkan kata sandi PPPoE"}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-sm text-fiber hover:bg-sunken lg:min-h-9 lg:min-w-9"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-sm text-brand-text transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sunken lg:min-h-9 lg:min-w-9"
               title={shown ? "Sembunyikan" : "Tampilkan"}>
         {shown ? <EyeSlash size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
       </button>
@@ -403,7 +403,7 @@ export function PppoeUsername({ username }: { username: string | null }) {
       <button type="button" onClick={() => setShown(!shown)}
               aria-pressed={shown}
               aria-label={shown ? "Sembunyikan nama pengguna PPPoE" : "Tampilkan nama pengguna PPPoE"}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-sm text-fiber hover:bg-sunken lg:min-h-9 lg:min-w-9"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-sm text-brand-text transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sunken lg:min-h-9 lg:min-w-9"
               title={shown ? "Sembunyikan" : "Tampilkan"}>
         {shown ? <EyeSlash size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
       </button>
@@ -414,14 +414,14 @@ export function PppoeUsername({ username }: { username: string | null }) {
 /** Tautan ke alamat IP perangkat: tab baru + ikon keluar seperti acuan. Dipakai untuk
  *  IP WAN dan IP manajemen; `http://` karena yang dituju halaman web ONU di LAN.
  *  `title` = tooltip judul tautan (mock). Chip seragam `bg-sunken border border-line
- *  text-fiber` untuk kedua baris (mock). */
+ *  text-brand-text` untuk kedua baris (mock). */
 export function IpLink({ ip, title }: { ip: string; title?: string }) {
   return (
     // Target sentuh mobile 44px adalah chipnya sendiri (min-h-11),
     // bukan pseudo-element: pseudo 44px meluber melewati celah antar
     // baris DRow dan bisa menelan ketukan baris tetangga (putaran 20).
     // Desktop 36px (lg:min-h-9), selaras target desktop lain.
-    <a className="inline-flex min-h-11 items-center gap-1 rounded-sm border border-subtle bg-sunken px-2 py-0.5 font-mono-num text-[11px] font-semibold text-fiber hover:bg-surface lg:min-h-9 lg:px-1.5"
+    <a className="inline-flex min-h-11 items-center gap-1 rounded-sm border border-subtle bg-sunken px-2 py-0.5 font-mono-num text-[11px] font-semibold text-brand-text hover:bg-surface lg:min-h-9 lg:px-1.5"
        href={`http://${ip}`}
        target="_blank" rel="noopener noreferrer" title={title}>
       {ip}

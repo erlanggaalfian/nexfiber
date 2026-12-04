@@ -564,7 +564,7 @@ export function OnuDetail() {
         <BackLink to="/configured" label="Configured" className="hidden lg:inline-flex" />
         <div className="ml-auto flex items-center gap-2 max-md:w-full">
           {live && (
-            <span className="font-mono-num text-xs text-fiber">muat ulang otomatis tiap {LIVE_MS / 1000} detik</span>
+            <span className="font-mono-num text-xs text-brand-text">muat ulang otomatis tiap {LIVE_MS / 1000} detik</span>
           )}
           <Button size="sm" variant="secondary" disabled={onu.isFetching} className="max-md:grow"
                   onClick={() => {

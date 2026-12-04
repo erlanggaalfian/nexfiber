@@ -722,16 +722,16 @@ function ChartCard(
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
           <h3 className="min-w-0 text-sm font-bold text-ink">{title}</h3>
           <span className="ml-auto flex shrink-0 items-center gap-1.5">
-            <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" onClick={onOpen}>
+            <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]" onClick={onOpen}>
               <ArrowsOut size={13} aria-hidden /> Perbesar
             </Button>
             {/* Ekspor mati dengan alasan terlihat saat belum ada data:
                 klik diam-diam tanpa hasil membingungkan. Bobot quiet
                 (putaran 20): Perbesar adalah aksi utama kartu, ekspor
                 pelengkapnya, kepala kartu mobile tidak ramai sebobot. */}
-            <Button size="sm" variant="quiet" className="min-h-11 lg:min-h-10" disabled={!canExport}
+            <Button size="sm" variant="quiet" className="min-h-11 lg:min-h-[42px]" disabled={!canExport}
                     title={canExport ? undefined : "Belum ada data grafik untuk diekspor"} onClick={() => exportRef.current?.png()}>PNG</Button>
-            <Button size="sm" variant="quiet" className="min-h-11 lg:min-h-10" disabled={!canExport}
+            <Button size="sm" variant="quiet" className="min-h-11 lg:min-h-[42px]" disabled={!canExport}
                     title={canExport ? undefined : "Belum ada data grafik untuk diekspor"} onClick={() => exportRef.current?.csv()}>CSV</Button>
           </span>
         </div>
@@ -850,16 +850,16 @@ export function OnuOpticalCard(
       {kind === "traffic"
         ? <RangeToggle value={range} onChange={onRange} aria="Rentang riwayat trafik" />
         : <RangeToggle value={srange} onChange={onSrange} aria="Rentang riwayat sinyal" />}
-      <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10"
+      <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]"
         onClick={() => (kind === "traffic" ? trafficHistory.refetch() : signal.refetch())}>
         Cek grafik
       </Button>
       <span className="ml-auto flex gap-1.5">
-        <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10"
+        <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]"
           disabled={!canExport}
           title={canExport ? undefined : "Belum ada data grafik untuk diekspor"}
           onClick={() => (kind === "traffic" ? trafficExport.current?.png() : signalExport.current?.png())}>PNG</Button>
-        <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10"
+        <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]"
           disabled={!canExport}
           title={canExport ? undefined : "Belum ada data grafik untuk diekspor"}
           onClick={() => (kind === "traffic" ? trafficExport.current?.csv() : signalExport.current?.csv())}>CSV</Button>

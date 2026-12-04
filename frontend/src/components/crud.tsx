@@ -186,7 +186,7 @@ export function FieldGroup({ label, error, required, children }: { label: string
 export function CheckField({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="mb-1.5">
-      <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm text-ink hover:bg-sunken">
+      <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm text-ink transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sunken">
         {children}
         <span>{label}</span>
       </label>
@@ -577,7 +577,7 @@ export function MultiFilter({ label, options, value, onChange, loading, error, o
               <p className="p-1 text-muted">{options.length === 0 ? "Belum ada pilihan" : "Tidak cocok"}</p>
             )}
             {shown.map((o) => (
-              <label key={o.value} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-sm px-1 py-1.5 hover:bg-sunken">
+              <label key={o.value} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-sm px-1 py-1.5 transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sunken">
                 <input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} className="size-5 shrink-0 accent-brand" />
                 {/* Label panjang (nama profil + kecepatan) membungkus utuh,
                     bukan terpotong titik-titik di tengah kecepatan. */}

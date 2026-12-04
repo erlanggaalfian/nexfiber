@@ -18,7 +18,7 @@ function Port({ label, children, bold }: { label: string; children: React.ReactN
   return (
     <div className="flex shrink-0 flex-col items-center gap-1">
       {children}
-      <span className={`font-mono-num text-[11px] leading-none ${bold ? "font-bold text-fiber" : "font-medium text-muted"}`}>
+      <span className={`font-mono-num text-[11px] leading-none ${bold ? "font-bold text-brand-text" : "font-medium text-muted"}`}>
         {label}
       </span>
     </div>

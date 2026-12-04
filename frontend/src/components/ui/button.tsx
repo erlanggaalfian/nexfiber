@@ -20,8 +20,8 @@ const VARIANTS = {
   fiber: "border border-brand bg-brand font-semibold text-on-fiber hover:opacity-90",
   primary: "border border-brand bg-brand font-semibold text-on-fiber hover:opacity-90",
   secondary: "border border-line bg-surface text-ink hover:bg-sunken",
-  quiet: "text-brand hover:underline",
-  ghost: "text-brand hover:bg-brand-soft",
+  quiet: "text-brand-text hover:underline",
+  ghost: "text-brand-text hover:bg-brand-soft",
   danger: "border border-destructive text-destructive hover:bg-sunken",
   /** Hapus pada baris tabel dan kartu: teks merah tenang sejajar aksi
    *  quiet di sebelahnya, tanpa bingkai yang berulang di setiap baris.

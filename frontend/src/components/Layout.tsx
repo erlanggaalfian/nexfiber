@@ -45,7 +45,7 @@ function Badge({ n, className = "" }: { n: number; className?: string }) {
  *  menu aktif brand-soft §15.4: latar bg-subtle + teks text-ink semibold +
  *  aksen kiri tipis 2px bg-brand, bukan latar brand-soft + teks brand-text). */
 const menuClass = (active: boolean) =>
-  `relative flex h-12 items-center gap-1.5 rounded-sm px-2 text-sm xl:px-3 ${
+  `relative flex h-12 items-center gap-1.5 rounded-sm px-2 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none xl:px-3 ${
     active
       ? "bg-subtle font-semibold text-ink before:absolute before:left-0 before:top-1/2 before:h-5 before:w-[2px] before:-translate-y-1/2 before:rounded-full before:bg-brand"
       : "font-medium text-secondary hover:bg-subtle hover:text-primary"
@@ -423,7 +423,7 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
             <button
               type="button"
               onClick={() => setQ("")}
-              className="flex size-11 shrink-0 items-center justify-center rounded-sm text-secondary hover:bg-subtle hover:text-primary"
+              className="flex size-11 shrink-0 items-center justify-center rounded-sm text-secondary transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-subtle hover:text-primary"
               aria-label="Bersihkan pencarian"
             >
               <X size={16} aria-hidden />
@@ -615,7 +615,7 @@ function SettingsSheet({ open, onClose }: { open: boolean; onClose: () => void }
           </Dialog.Description>
           <div className="mb-2 flex items-center justify-between">
             <Dialog.Title className="text-lg font-semibold text-primary">Pengaturan</Dialog.Title>
-            <Dialog.Close className="flex size-11 items-center justify-center rounded-sm text-muted hover:bg-subtle" aria-label="Tutup">
+            <Dialog.Close className="flex size-11 items-center justify-center rounded-sm text-muted transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-subtle" aria-label="Tutup">
               <X size={18} aria-hidden />
             </Dialog.Close>
           </div>
@@ -632,7 +632,7 @@ function SettingsSheet({ open, onClose }: { open: boolean; onClose: () => void }
                     </span>
                   ) : (
                     <Link to={i.to} onClick={onClose} aria-current={active ? "page" : undefined}
-                          className={`${rowCls} ${active ? "bg-brand-soft font-semibold text-brand" : ""}`}>
+                          className={`${rowCls} ${active ? "bg-brand-soft font-semibold text-brand-text" : ""}`}>
                       <Ic size={20} aria-hidden /> <span className="flex-1">{i.label}</span>
                       <CaretRight size={16} aria-hidden className="text-faint" />
                     </Link>
@@ -642,14 +642,14 @@ function SettingsSheet({ open, onClose }: { open: boolean; onClose: () => void }
             })}
             <li>
               <Link to="/logs" onClick={onClose} aria-current={pathname.startsWith("/logs") ? "page" : undefined}
-                    className={`${rowCls} ${pathname.startsWith("/logs") ? "bg-brand-soft font-semibold text-brand" : ""}`}>
+                    className={`${rowCls} ${pathname.startsWith("/logs") ? "bg-brand-soft font-semibold text-brand-text" : ""}`}>
                 <ClockCounterClockwise size={20} aria-hidden /> <span className="flex-1">Logs</span>
                 <CaretRight size={16} aria-hidden className="text-faint" />
               </Link>
             </li>
             <li>
               <Link to="/akun/password" onClick={onClose} aria-current={pathname === "/akun/password" ? "page" : undefined}
-                    className={`${rowCls} ${pathname === "/akun/password" ? "bg-brand-soft font-semibold text-brand" : ""}`}>
+                    className={`${rowCls} ${pathname === "/akun/password" ? "bg-brand-soft font-semibold text-brand-text" : ""}`}>
                 <Key size={20} aria-hidden /> <span className="flex-1">Ubah kata sandi</span>
                 <CaretRight size={16} aria-hidden className="text-faint" />
               </Link>
@@ -667,7 +667,7 @@ function BottomNav({ pending }: { pending: number }) {
   const activeTo = activeTabTo(pathname);
   const [sheetOpen, setSheetOpen] = useState(false);
   const tabCls = (active: boolean) =>
-    `flex h-16 flex-col items-center justify-center gap-1 text-[11px] leading-none transition-colors duration-[var(--motion-hover)] active:bg-subtle motion-reduce:transition-none ${active ? "font-semibold text-brand" : "font-medium text-secondary"}`;
+    `flex h-16 flex-col items-center justify-center gap-1 text-[11px] leading-none transition-colors duration-[var(--motion-hover)] active:bg-subtle motion-reduce:transition-none ${active ? "font-semibold text-brand-text" : "font-medium text-secondary"}`;
   const tabInner = (t: (typeof TABS)[number], active: boolean) => {
     const Ic = t.icon;
     return (
