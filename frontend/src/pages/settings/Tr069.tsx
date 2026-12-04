@@ -334,10 +334,10 @@ export function Tr069() {
             <td>{d.model ?? d.manufacturer ?? "—"}</td>
             <td><span title={fmtDateTime(d.last_inform)}>{fmtAgo(d.last_inform)}</span></td>
             <td>
-              {/* Area klik tautan diperluas pola DRow (-my-2 py-2):
+              {/* Area klik tautan diperluas pola DRow (-my-2.5 py-2.5):
                   tautan teks polos hanya setinggi baris teks. */}
               {d.onu_id ? (
-                <Link className="-my-2 inline-flex items-center py-2 text-brand hover:underline" to={`/onu/${d.onu_id}`}>
+                <Link className="-my-2.5 inline-flex items-center py-2.5 text-brand hover:underline" to={`/onu/${d.onu_id}`}>
                   {d.onu_name ?? `ONU ${d.onu_id}`}
                 </Link>
               ) : <span className="text-muted">Tidak terpasang</span>}

@@ -715,9 +715,13 @@ function ChartCard(
       {/* Kepala kartu dua baris yang sama di kedua kartu supaya area grafik
           kanan dan kiri mulai di ketinggian yang sama: judul + aksi, lalu rentang. */}
       <div className="mb-3 flex flex-col gap-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-ink">{title}</h3>
-          <span className="flex shrink-0 items-center gap-1.5">
+        {/* Mobile: judul dan tombol tidak muat sebaris, jadi judul
+            mengambil baris sendiri dan tombol tetap rata kanan di
+            baris berikutnya (ml-auto), bukan judul terdesak membungkus
+            tiga baris. Desktop tetap sebaris seperti semula. */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+          <h3 className="min-w-0 text-sm font-bold text-ink">{title}</h3>
+          <span className="ml-auto flex shrink-0 items-center gap-1.5">
             <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-10" onClick={onOpen}>
               <ArrowsOut size={13} aria-hidden /> Perbesar
             </Button>

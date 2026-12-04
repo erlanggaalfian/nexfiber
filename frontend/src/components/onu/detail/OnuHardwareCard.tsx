@@ -120,7 +120,7 @@ export function OnuHardwareCard(
                 </tbody>
               </table>
             </div>
-            <div className="grid min-w-0 gap-2 md:hidden">
+            <div className="grid min-w-0 gap-3 md:hidden">
               {Array.from({ length: specs.eth_ports }, (_, i) => {
                 const cfg = d.port_configs?.eth?.[String(i + 1)];
                 return (
@@ -211,7 +211,7 @@ export function OnuHardwareCard(
                 </tbody>
               </table>
             </div>
-            <div className="grid min-w-0 gap-2 md:hidden">
+            <div className="grid min-w-0 gap-3 md:hidden">
               {Array.from({ length: specs.wifi_ssids }, (_, i) => {
                 const cfg = d.port_configs?.wifi?.[String(i + 1)];
                 return (

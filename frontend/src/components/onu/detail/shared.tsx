@@ -178,7 +178,7 @@ export function DRow(
              di kanan bernama "Ubah <label>" supaya dua kontrol untuk
              aksi yang sama tidak bernama identik. */
           <button type="button" onClick={onEdit}
-                  className="-my-2 inline-flex min-h-11 min-w-0 items-center py-2 text-left font-medium text-ink transition-colors duration-150 hover:text-fiber hover:underline focus-visible:text-fiber focus-visible:underline lg:min-h-0">
+                  className="-my-2.5 inline-flex min-h-11 min-w-0 items-center py-2.5 text-left font-medium text-ink transition-colors duration-150 hover:text-fiber hover:underline focus-visible:text-fiber focus-visible:underline lg:min-h-0">
             {value}
           </button>
         ) : value}
@@ -236,7 +236,7 @@ export function TRow(
   { label: string; dot?: "up" | "warn" | "down" | null; children: React.ReactNode },
 ) {
   return (
-    <div className={`grid w-full py-1 sm:grid-cols-[140px_1fr] sm:items-baseline ${ROW_GAP} ${ROW_LH}`}>
+    <div className={`grid w-full py-1.5 sm:grid-cols-[140px_1fr] sm:items-baseline ${ROW_GAP} ${ROW_LH}`}>
       <span className={`font-semibold ${ROW_LH} text-muted`}>{label}</span>
       <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted">
         {dot && <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${TONE_DOT[dot]}`} />}
@@ -269,7 +269,7 @@ export function LastLogPopover(
     <Popover.Root>
       <Popover.Trigger asChild>
         <button type="button"
-                className="inline-flex items-center gap-1.5 rounded-sm border border-line bg-sunken/40 px-2.5 py-1 text-xs font-medium text-fiber transition-colors hover:bg-sunken min-h-11 lg:min-h-0">
+                className="inline-flex items-center gap-1.5 rounded-sm border border-line bg-sunken/40 px-2.5 py-1 text-xs font-medium text-fiber transition-colors hover:bg-sunken min-h-11 lg:min-h-9">
           Log aksi terakhir
           <CaretDown size={12} aria-hidden />
         </button>
@@ -287,14 +287,14 @@ export function LastLogPopover(
           <ul className="min-w-0">
             {rows.map((l) => (
               <li key={l.id} className="flex min-h-9 flex-wrap items-center gap-x-1.5 border-b px-2 py-1 last:border-0 max-md:min-h-12">
-                <Link className="inline-flex min-h-11 items-center text-fiber hover:underline lg:min-h-0" to={href}>{logDesc(l.action)}</Link>
+                <Link className="inline-flex min-h-11 items-center text-fiber hover:underline lg:min-h-9" to={href}>{logDesc(l.action)}</Link>
                 <span className="text-xs text-muted">{fmtDateTime(l.created_at)}</span>
                 {!l.success && <span className="text-xs text-down">gagal</span>}
               </li>
             ))}
           </ul>
           {rows.length > 0 && (
-            <Link className="inline-flex min-h-11 items-center px-2 py-1 text-xs text-fiber hover:underline lg:min-h-0" to={href}>
+            <Link className="inline-flex min-h-11 items-center px-2 py-1 text-xs text-fiber hover:underline lg:min-h-9" to={href}>
               Buka di Log
             </Link>
           )}
@@ -311,7 +311,7 @@ export function ConfigureLink({ label, onClick, disabled = false }: { label: str
   // polos setinggi baris.
   return (
     <button type="button" onClick={onClick} disabled={disabled} aria-label={label} title={label}
-            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 px-2 text-fiber hover:underline disabled:cursor-not-allowed disabled:text-faint disabled:no-underline lg:min-h-9 lg:min-w-0 lg:px-0">
+            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 px-2 text-fiber hover:underline disabled:cursor-not-allowed disabled:text-muted disabled:no-underline lg:min-h-9 lg:min-w-0 lg:px-0">
       <PlusCircle size={13} aria-hidden />
       Atur
     </button>
@@ -420,8 +420,8 @@ export function IpLink({ ip, title }: { ip: string; title?: string }) {
     // Target sentuh mobile 44px adalah chipnya sendiri (min-h-11),
     // bukan pseudo-element: pseudo 44px meluber melewati celah antar
     // baris DRow dan bisa menelan ketukan baris tetangga (putaran 20).
-    // Desktop kembali ke chip ramping.
-    <a className="inline-flex min-h-11 items-center gap-1 rounded-sm border border-subtle bg-sunken px-2 py-0.5 font-mono-num text-[11px] font-semibold text-fiber hover:bg-surface lg:min-h-0 lg:px-1.5"
+    // Desktop 36px (lg:min-h-9), selaras target desktop lain.
+    <a className="inline-flex min-h-11 items-center gap-1 rounded-sm border border-subtle bg-sunken px-2 py-0.5 font-mono-num text-[11px] font-semibold text-fiber hover:bg-surface lg:min-h-9 lg:px-1.5"
        href={`http://${ip}`}
        target="_blank" rel="noopener noreferrer" title={title}>
       {ip}

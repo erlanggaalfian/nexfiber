@@ -4,7 +4,7 @@
  *  JobTrace dan data dimuat ulang sesudah job selesai.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Children, cloneElement, isValidElement, useEffect, useId, useRef, useState } from "react";
+import { Children, cloneElement, isValidElement, useEffect, useId, useState } from "react";
 import {
   ArrowClockwise, Broadcast, CaretDown, ChartLine, Globe, Info,
   MagnifyingGlass, PhoneCall, PlugsConnected, ShareNetwork,
@@ -17,7 +17,7 @@ import { Button } from "../../ui/button";
 import { TonePill } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import {
-  api, type OnuDetail, type OnuTr069, type Tr069Profile,
+  ApiError, api, type OnuDetail, type OnuTr069, type Tr069Profile,
 } from "../../../lib/api";
 import { useJob } from "../../../lib/jobs";
 import { Section, dash } from "./shared";
@@ -89,6 +89,7 @@ function AccordionCard({ icon, title, summary, defaultOpen, onRefresh, refreshBu
         </button>
         {onRefresh && (
           <Button size="sm" variant="quiet" busy={refreshBusy} title="Muat ulang dari perangkat"
+                  className="min-w-11"
                   onClick={onRefresh} aria-label={`Muat ulang ${title}`}>
             <ArrowClockwise size={14} aria-hidden />
           </Button>
@@ -103,6 +104,12 @@ function AccordionCard({ icon, title, summary, defaultOpen, onRefresh, refreshBu
     </div>
   );
 }
+
+/** Waktu auto-refresh TR-069 terakhir per ONU (di luar komponen):
+ *  panel yang dipasang ulang (pindah tab, buka tutup) tidak memicu
+ *  job refresh baru selama refresh terakhir belum 5 menit. */
+const lastAutoRefreshAt = new Map<number, number>();
+const AUTO_REFRESH_MS = 5 * 60_000;
 
 export function OnuTr069Card({ d, embedded, watchJobId }: {
   d: OnuDetail; embedded?: boolean;
@@ -139,26 +146,39 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
       }),
     onSuccess: (r) => setJobId(r.job_id),
   });
+  // Sibuk mengikuti job yang berjalan, bukan hanya fase pembuatan
+  // job: mutasi selesai begitu job_id diterima, jadi tanpa ini
+  // tombol hidup lagi selagi job masih berjalan dan operator bisa
+  // mengantre job kedua.
+  const busy = act.isPending || (jobId !== null && !jobDone);
 
-  // Setiap panel dibuka, muat ulang semua subtree utama dari
-  // perangkat sekali: pohon ACS bersifat malas (parameter baru ada
-  // sesudah refreshObject), jadi tanpa ini kartu tampil setengah
-  // kosong. Job selesai memicu muat ulang data panel.
-  const autoRefreshed = useRef(false);
+  // Panel dibuka memuat ulang semua subtree utama dari perangkat:
+  // pohon ACS bersifat malas (parameter baru ada sesudah
+  // refreshObject), jadi tanpa ini kartu tampil setengah kosong.
+  // Penjaganya berbasis waktu per ONU (lastAutoRefreshAt), bukan
+  // per pemasangan panel: pasang ulang dalam 5 menit tidak
+  // mengantre job refresh baru. Job selesai memicu muat ulang data
+  // panel.
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const autoRefresh = useMutation({
     mutationFn: (paths: string[]) =>
       api<{ job_id: number }>(`/api/onus/${d.id}/tr069/actions/refresh`, {
         method: "POST", json: { paths },
       }),
-    onSuccess: (r) => setJobId(r.job_id),
+    onSuccess: (r) => { setRefreshError(null); setJobId(r.job_id); },
     // Job refresh lain masih berjalan (409) bukan galat untuk
     // ditampilkan: data tetap dimuat job yang sedang berjalan itu.
-    onError: () => {},
+    // Galat lain ditampilkan sebagai catatan di panel.
+    onError: (e) => {
+      if (e instanceof ApiError && e.status === 409) return;
+      setRefreshError(e instanceof Error ? e.message : "Galat tidak dikenal");
+    },
   });
   useEffect(() => {
     const dev = tr069.data?.device;
-    if (autoRefreshed.current || !dev || tr069.data?.config_method !== "tr069") return;
-    autoRefreshed.current = true;
+    if (!dev || tr069.data?.config_method !== "tr069") return;
+    if (Date.now() - (lastAutoRefreshAt.get(d.id) ?? 0) <= AUTO_REFRESH_MS) return;
+    lastAutoRefreshAt.set(d.id, Date.now());
     autoRefresh.mutate([
       "InternetGatewayDevice.DeviceInfo",
       "InternetGatewayDevice.LANDevice.1",
@@ -188,6 +208,11 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
             {t?.profile && <span className="ml-2 text-muted">Profil {t.profile.name}</span>}
           </Row>
           {t?.acs_error && <p className="py-1 text-sm text-down">GenieACS: {t.acs_error}</p>}
+          {refreshError && (
+            <p className="py-1 text-sm text-down" role="alert">
+              Muat ulang data TR-069 dari perangkat gagal: {refreshError}
+            </p>
+          )}
           {t && t.config_method !== "tr069" && (
             <p className="py-1 text-sm text-muted">
               ONU ini belum memakai TR-069 dari aplikasi. Data ACS di bawah hanya dibaca;
@@ -204,28 +229,28 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
             <Tr069Sections
               dev={dev}
               managed={t?.config_method === "tr069"}
-              busy={act.isPending}
+              busy={busy}
               onRefresh={(paths) => act.mutate({ kind: "refresh", body: { paths } })}
               onApply={(section, payload) => act.mutate({ kind: "set-params", body: { section, ...payload } })}
               onDeleteMapping={(path) => setMappingDelete(path)}
             />
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" busy={act.isPending} disabled={t?.config_method !== "tr069"}
+              <Button size="sm" busy={busy} disabled={t?.config_method !== "tr069"}
                       title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
                       onClick={() => act.mutate({ kind: "refresh", body: {} })}>
                 Refresh interfaces
               </Button>
-              <Button size="sm" busy={act.isPending} disabled={t?.config_method !== "tr069"}
+              <Button size="sm" busy={busy} disabled={t?.config_method !== "tr069"}
                       title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
                       onClick={() => act.mutate({ kind: "reboot", body: {} })}>
                 Reboot via TR-069
               </Button>
-              <Button size="sm" variant="danger" disabled={t?.config_method !== "tr069"}
+              <Button size="sm" variant="danger" disabled={busy || t?.config_method !== "tr069"}
                       title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
                       onClick={() => setConfirm("factory-reset")}>
                 Reset pabrik
               </Button>
-              <Button size="sm" variant="danger" disabled={t?.config_method !== "tr069"}
+              <Button size="sm" variant="danger" disabled={busy || t?.config_method !== "tr069"}
                       title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
                       onClick={() => setConfirm("delete-device")}>
                 Hapus dari ACS
@@ -243,6 +268,7 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
           title="Reset pabrik via TR-069?"
           body="ONU kembali ke setelan pabrik dan konfigurasi pelanggan hilang sampai diprovisikan ulang."
           action="Reset pabrik"
+          busy={busy}
           onConfirm={() => { act.mutate({ kind: "factory-reset", body: {} }); setConfirm(null); }}
           onClose={() => setConfirm(null)}
         />
@@ -252,6 +278,7 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
           title="Hapus device dari GenieACS?"
           body="Record ACS (termasuk data WiFi/WAN lama) dihapus. ONU mendaftar ulang saat inform berikutnya bila profil TR-069 masih terpasang."
           action="Hapus dari ACS"
+          busy={busy}
           onConfirm={() => { act.mutate({ kind: "delete-device", body: {} }); setConfirm(null); }}
           onClose={() => setConfirm(null)}
         />
@@ -261,6 +288,7 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
           title="Hapus port forward ini?"
           body="Aturan port forward dihapus dari ONU lewat TR-069."
           action="Hapus port forward"
+          busy={busy}
           onConfirm={() => {
             act.mutate({ kind: "set-params", body: { section: "port_forward", fields: { action: "delete", path: mappingDelete } } });
             setMappingDelete(null);
@@ -361,7 +389,7 @@ function ERow({ label, children }: { label: string; children: React.ReactNode })
       ? cloneElement(c as React.ReactElement<{ id?: string; labelId?: string }>, { id, labelId })
       : c);
   return (
-    <div className="flex flex-col gap-1 py-1 sm:flex-row sm:items-center sm:gap-3">
+    <div className="flex flex-col gap-1.5 py-1.5 sm:flex-row sm:items-center sm:gap-3">
       <label id={labelId} htmlFor={id} className="text-sm text-muted sm:w-40 sm:shrink-0">{label}</label>
       <span className="min-w-0 flex-1">{kids}</span>
     </div>
@@ -406,7 +434,7 @@ function ERadios({ name, value, onChange, disabled, onLabel = "Aktif", offLabel 
   onLabel?: string; offLabel?: string; id?: string; labelId?: string;
 }) {
   const opt = (v: string, label: string) => (
-    <label key={v} className={`inline-flex items-center gap-1.5 text-sm ${disabled ? "text-faint" : "text-ink"}`}>
+    <label key={v} className={`inline-flex min-h-11 items-center gap-1.5 text-sm ${disabled ? "text-muted" : "text-ink"}`}>
       <input type="radio" name={name} value={v} checked={value === v} disabled={disabled}
              onChange={() => onChange(v)} className="size-4 accent-[var(--brand)]" />
       {label}

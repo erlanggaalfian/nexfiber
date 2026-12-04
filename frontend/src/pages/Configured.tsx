@@ -507,7 +507,7 @@ export function Configured() {
         /* Filter lanjutan dikelompokkan dalam satu panel berbingkai tipis
          * berjudul kecil, supaya baris filter tidak lagi terasa padat. Semua
          * 7 filter, urutan, label, dan perilaku dipertahankan. */
-        <div className="w-full rounded-xl border border-subtle bg-subtle p-4">
+        <div className="w-full rounded-xl border border-subtle bg-subtle p-5">
           <p className="mb-3 text-xs font-semibold text-muted">Filter lainnya</p>
           <div className="flex flex-wrap items-center gap-3">
             <MultiFilter label="Sinyal" value={multi.signal} onChange={(v) => patch({ signal: v })}

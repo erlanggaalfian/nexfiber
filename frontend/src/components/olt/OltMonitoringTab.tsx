@@ -111,7 +111,7 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
                 grid kosong seperti daftar dua kolom sebelumnya. */}
             <ul className="mt-4 flex flex-wrap gap-3">
               {statusRows.map(([status, count]) => (
-                <li key={status} className="min-w-[180px] flex-1 rounded-xl bg-sunken px-4 py-3">
+                <li key={status} className="min-w-[180px] flex-1 rounded-xl bg-sunken px-4 py-4">
                   <StatusBadge status={status} withLabel />
                   <p className="mt-2 font-mono-num text-sm font-semibold whitespace-nowrap text-ink">
                     {nf.format(count)}

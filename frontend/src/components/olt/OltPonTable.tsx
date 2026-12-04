@@ -102,20 +102,20 @@ export function OltPonTable({ ports, oltId, isManager }: {
                 <StatusBadge status={ponStatus(p)} withLabel />
               </div>
               <p className="mt-1 text-xs text-muted"><UsageBar used={p.onu_count} capacity={p.capacity} active={p.online_count} /></p>
+              {/* Pemisah "·" di dalam segmen nowrap berikutnya (pola
+                  OltManagement): bungkus baris tidak meninggalkan
+                  pemisah sendirian di ujung baris. */}
               <p className="mt-1.5 flex flex-wrap gap-x-1.5 font-mono-num text-xs text-muted">
                 <span>{p.online_count} online dari {p.onu_count} ONU</span>
-                <span aria-hidden>·</span>
-                <span className="whitespace-nowrap">sinyal {p.avg_rx_dbm === null ? "—" : `${fmt1(p.avg_rx_dbm)} dBm`}</span>
+                <span className="whitespace-nowrap">· sinyal {p.avg_rx_dbm === null ? "—" : `${fmt1(p.avg_rx_dbm)} dBm`}</span>
                 {/* Tx/suhu ikut tampil di kartu bila perangkat melaporkannya,
                     sama seperti kolom desktop; kosong tidak ditulis. */}
-                {p.tx_power_dbm !== null && (<>
-                  <span aria-hidden>·</span>
-                  <span className="whitespace-nowrap">Tx {fmt1(p.tx_power_dbm)} dBm</span>
-                </>)}
-                {p.temperature_c !== null && (<>
-                  <span aria-hidden>·</span>
-                  <span className="whitespace-nowrap">{fmtTemp(p.temperature_c)}</span>
-                </>)}
+                {p.tx_power_dbm !== null && (
+                  <span className="whitespace-nowrap">· Tx {fmt1(p.tx_power_dbm)} dBm</span>
+                )}
+                {p.temperature_c !== null && (
+                  <span className="whitespace-nowrap">· {fmtTemp(p.temperature_c)}</span>
+                )}
               </p>
               <p className="mt-0.5 font-mono-num text-xs text-muted">{p.last_sync_at ? `sinkron terakhir ${fmtDateTime(p.last_sync_at)}` : "belum pernah tersinkron"}</p>
               {actions(p, true)}

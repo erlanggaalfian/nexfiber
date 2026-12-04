@@ -380,7 +380,7 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
             )}
             <Dialog.Close
               disabled={busy}
-              className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-sm text-muted hover:bg-subtle hover:text-primary disabled:cursor-not-allowed disabled:text-faint disabled:hover:bg-transparent disabled:hover:text-faint"
+              className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-sm text-muted hover:bg-subtle hover:text-primary disabled:cursor-not-allowed disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted"
               aria-label="Tutup"
             >
               <X size={16} aria-hidden />

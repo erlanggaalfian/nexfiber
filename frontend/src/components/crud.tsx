@@ -227,8 +227,21 @@ export function Confirm({ title, body, action, onConfirm, onClose, error, busy, 
  *  di halaman Logs. Dipakai tab VLANs dan Interfaces, jangan tulis ulang per halaman.
  */
 export function JobTrace({ jobId }: { jobId: number | null }) {
-  const { data: job } = useJob(jobId);
+  const { data: job, isError, error, refetch } = useJob(jobId);
   if (jobId === null) return null;
+  // Query job gagal (mis. 404/403): polling berhenti di useJob, jadi
+  // tanpa cabang ini labelnya "menunggu" selamanya. Tampilkan galat
+  // jujur dengan jalan coba lagi.
+  if (isError) {
+    return (
+      <div className="mt-3 rounded-sm bg-sunken px-3 py-2 text-xs">
+        <p className="flex flex-wrap items-center gap-2 text-down" role="alert">
+          Status job #{jobId} tidak bisa dibaca{error?.message ? `: ${error.message}` : ""}.
+          <Button size="sm" variant="secondary" onClick={() => refetch()}>Coba lagi</Button>
+        </p>
+      </div>
+    );
+  }
   const trace = (job?.result as { debug_log?: { command?: string; output?: string } } | null)
     ?.debug_log;
   const done = job ? DONE.has(job.status) : false;

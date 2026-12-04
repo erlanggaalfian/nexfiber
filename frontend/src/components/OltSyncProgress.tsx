@@ -54,6 +54,16 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
   if (q.unavailable) {
     return showIdle ? <p className="text-xs text-muted">Progres sinkron belum tersedia.</p> : null;
   }
+  // Galat selain 404/403 (mis. 500/jaringan): tampilkan ringkas,
+  // jangan diam seolah tidak ada sinkron.
+  if (q.isError) {
+    return (
+      <p className="flex flex-wrap items-center gap-2 text-xs text-down" role="alert">
+        Progres sinkron gagal dibaca.
+        <Button size="sm" variant="secondary" onClick={() => q.refetch()}>Coba lagi</Button>
+      </p>
+    );
+  }
   if (!q.data) return null;
 
   const s = q.data;
@@ -145,8 +155,11 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
  *  supaya tabel tidak kebagian baris kosong + garis pemisah percuma. */
 export function OltSyncProgressRow({ oltId, colSpan }: { oltId: number; colSpan: number }) {
   const q = useOltSync(oltId);
-  if (q.unavailable || !q.data) return null;
-  if (q.data.state === "success") return null;
+  if (q.unavailable) return null;
+  // Galat baca tetap dirender sebagai baris galat (OltSyncProgress),
+  // bukan baris yang hilang diam-diam.
+  if (!q.data && !q.isError) return null;
+  if (q.data?.state === "success") return null;
   return (
     <tr>
       <td className="px-3.5 pb-2 align-top" colSpan={colSpan}>

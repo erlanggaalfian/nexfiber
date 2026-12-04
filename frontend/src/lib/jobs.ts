@@ -20,6 +20,13 @@ export function jobStatusLabel(status: string | null | undefined): string {
   return JOB_STATUS_LABEL[status] ?? status;
 }
 
+/** Job yang mengubah interface/VLAN OLT (enum backend app/models/job.py):
+ *  hanya job ini yang boleh menginvalidasi query interfaces, karena
+ *  query itu membaca live lewat sesi CLI. Job sinkron metrik berkala
+ *  dan job lain tidak mengubah konfigurasi interface, jadi tidak
+ *  boleh memicu baca CLI interfaces. */
+const INTERFACE_JOBS = new Set(["create_vlan", "delete_vlan", "set_vlan_ports", "set_port_config"]);
+
 function invalidateFor(qc: QueryClient, job: Job) {
   qc.setQueryData(["jobs", job.id], job);
   if (!DONE.has(job.status)) return;
@@ -37,12 +44,21 @@ function invalidateFor(qc: QueryClient, job: Job) {
   if (job.job_type.includes("vlan")) qc.invalidateQueries({ queryKey: ["vlans"] });
   if (job.job_type.includes("speed_profile")) qc.invalidateQueries({ queryKey: ["speed-profiles"] });
   if (job.olt_id !== null) {
-    qc.invalidateQueries({ queryKey: ["olts"] });
+    // Semua query ["olts", ...] (daftar, detail, vlans, sync-status)
+    // diinvalidasi seperti dulu, kecuali interfaces: kunci itu hanya
+    // untuk job pengubah interface/VLAN OLT ini (INTERFACE_JOBS),
+    // karena membacanya membuka sesi CLI live ke perangkat.
+    qc.invalidateQueries({
+      predicate: (q) => {
+        const k = q.queryKey;
+        if (k[0] !== "olts") return false;
+        if (k[2] === "interfaces") {
+          return k[1] === job.olt_id && INTERFACE_JOBS.has(job.job_type);
+        }
+        return true;
+      },
+    });
     qc.invalidateQueries({ queryKey: ["pon-ports", job.olt_id] });
-    // Kunci query OltDetail: ["olts", id, "interfaces"] dan ["olts", id, "vlans"].
-    // Sebelumnya job VLAN/port selesai tidak me-refresh kedua tab itu.
-    qc.invalidateQueries({ queryKey: ["olts", job.olt_id, "interfaces"] });
-    qc.invalidateQueries({ queryKey: ["olts", job.olt_id, "vlans"] });
   }
 }
 

@@ -285,6 +285,10 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
       queryKey: ["onu-traffic-history", o.serial_number, range],
       queryFn: () => api<TrafficHistoryPoint[]>(`/api/onus/${o.serial_number}/traffic/history?range=${range}`),
       retry: retryHistori,
+      // Histori tersimpan berubah paling cepat per sampel berkala:
+      // 5 menit segar supaya pindah halaman/rentang tidak membaca
+      // ulang 12 histori yang sama.
+      staleTime: 300_000,
     })),
   });
   const seriesRange = range === "24h" ? "1d" : range === "48h" ? "2d" : range === "7d" ? "1w" : "1m";

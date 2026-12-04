@@ -198,6 +198,9 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
     queryFn: () => api<OltInterface[]>(`/api/olts/${oltId}/interfaces`),
     enabled: ports.length === 0,
     staleTime: 30_000,
+    // Sama dengan tab Uplink: baca live memakai sesi CLI, refocus
+    // jendela tidak boleh memicu baca ulang sendiri.
+    refetchOnWindowFocus: false,
   });
   const knownPorts = ports.length > 0 ? ports : (live.data?.map((i) => i.name) ?? []);
   // Port yang tersimpan di DB tapi tidak ada di daftar dikenal tetap dirender:

@@ -114,6 +114,11 @@ export function MgmtIpModal(
           <Row label="VLAN">
             {vlans.isPending ? (
               <p className="text-sm text-muted" role="status">Memuat VLAN…</p>
+            ) : vlans.isError ? (
+              <span className="flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
+                VLAN gagal dimuat.
+                <Button size="sm" variant="secondary" onClick={() => vlans.refetch()}>Coba lagi</Button>
+              </span>
             ) : mgmtVlans.length === 0 ? (
               <p className="text-sm text-muted">
                 Belum ada VLAN bertipe management di OLT ini. Tandai dulu di halaman OLT VLAN.

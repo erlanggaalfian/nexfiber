@@ -162,7 +162,9 @@ export function OnuHeaderCard(
         )}
         <span className="min-w-0 text-xs text-muted">
           {summaryParts.map((p, i) => (
-            <span key={p.text}>{i > 0 ? " · " : ""}<span className={p.keep ? "whitespace-nowrap" : undefined}>{p.text}</span></span>
+            // Pemisah di dalam segmen berikutnya (pola OltManagement):
+            // bungkus baris tidak meninggalkan "·" sendirian di ujung.
+            <span key={p.text}>{i > 0 ? " " : ""}<span className={p.keep ? "whitespace-nowrap" : undefined}>{i > 0 ? "·\u00A0" : ""}{p.text}</span></span>
           ))}
         </span>
         <CaretDown size={16} aria-hidden
@@ -215,15 +217,15 @@ export function OnuIdentityCard(
         <Block title="Informasi ONU" sub="Koneksi dan pelanggan" id="identitas" className="h-full lg:col-span-6"
                action={<span className="font-mono-num text-xs text-muted">ID: {d.id}</span>}>
           <div className="flex flex-col gap-1">
-            {/* Tautan nilai memakai pola tombol DRow (-my-2 py-2): area
-                klik desktop sekitar 35px tanpa meninggikan baris,
+            {/* Tautan nilai memakai pola tombol DRow (-my-2.5 py-2.5):
+                area klik desktop sekitar 39px tanpa meninggikan baris,
                 mobile 44px. Tautan teks polos hanya 19px (probe
                 putaran 39). */}
             <DRow label="OLT" value={
-              <Link className="-my-2 inline-flex min-h-11 items-center py-2 text-fiber hover:underline lg:min-h-0" to={`/olt/${d.olt_id}`}>{d.olt_name}</Link>
+              <Link className="-my-2.5 inline-flex min-h-11 items-center py-2.5 text-fiber hover:underline lg:min-h-0" to={`/olt/${d.olt_id}`}>{d.olt_name}</Link>
             } />
             <DRow label="ONU" value={
-              <Link className="-my-2 inline-flex min-h-11 items-center py-2 text-fiber hover:underline lg:min-h-0" to={`/configured?olt_id=${d.olt_id}`}>
+              <Link className="-my-2.5 inline-flex min-h-11 items-center py-2.5 text-fiber hover:underline lg:min-h-0" to={`/configured?olt_id=${d.olt_id}`}>
                 {onuIf}
               </Link>
             } />

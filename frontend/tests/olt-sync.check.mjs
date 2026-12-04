@@ -156,12 +156,21 @@ check("tombol Coba lagi hanya untuk manager (backend sync-all butuh admin)", () 
 
 check("tidak ada tombol untuk memulai: progres muncul sendiri tanpa klik", () => {
   const buttons = comp.match(/<Button[\s\S]*?<\/Button>/g) ?? [];
-  assert.equal(buttons.length, 1, "hanya tombol Coba lagi yang boleh ada");
+  // Dua tombol Coba lagi: sync-all (manager, state failed) dan baca
+  // ulang status saat query galat. Tidak ada tombol memulai sinkron.
+  assert.equal(buttons.length, 2, "hanya dua tombol Coba lagi yang boleh ada");
+  assert.match(comp, /onClick=\{\(\) => q\.refetch\(\)\}/);
+  assert.match(comp, /onClick=\{\(\) => retry\.mutate\(\)\}/);
+});
+
+check("galat baca status selain 404/403 tampil ringkas, bukan diam", () => {
+  assert.match(comp, /if \(q\.isError\) \{[\s\S]*?Progres sinkron gagal dibaca/);
 });
 
 check("baris tabel hilang total saat tidak ada sinkron (tanpa garis pemisah percuma)", () => {
-  assert.match(comp, /OltSyncProgressRow[\s\S]*?if \(q\.unavailable \|\| !q\.data\) return null;/);
-  assert.match(comp, /if \(q\.data\.state === "success"\) return null;/);
+  assert.match(comp, /OltSyncProgressRow[\s\S]*?if \(q\.unavailable\) return null;/);
+  assert.match(comp, /if \(!q\.data && !q\.isError\) return null;/);
+  assert.match(comp, /if \(q\.data\?\.state === "success"\) return null;/);
 });
 
 check("dipasang di halaman OLT yang ada, bukan halaman baru", () => {
