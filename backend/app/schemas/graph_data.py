@@ -20,10 +20,14 @@ class GraphStat(BaseModel):
 
 
 class GraphRetention(RequestModel):
-    """Hari sampel disimpan; 0 = retensi otomatis nonaktif."""
+    """Hari sampel disimpan; 0 = retensi otomatis nonaktif.
 
-    traffic: int
-    signal: int
+    Literal menyelaraskan kontrak pintu masuk dengan ALLOWED_DAYS
+    service (penjaga kedua): OpenAPI tidak lagi mengiklankan int bebas
+    untuk nilai yang sebenarnya hanya tujuh pilihan."""
+
+    traffic: Literal[0, 7, 14, 30, 60, 90, 180]
+    signal: Literal[0, 7, 14, 30, 60, 90, 180]
 
 
 class GraphDeleteRequest(RequestModel):

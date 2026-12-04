@@ -847,10 +847,15 @@ async def run(stop: asyncio.Event) -> None:
         # Bangun seketika oleh pg_notify job baru; POLL_INTERVAL_S
         # adalah cadangan bila listener mati (perilaku lama).
         await _wait_wake(stop, wake, POLL_INTERVAL_S)
-    listener.cancel()
-    # Listener ditunggu berhenti (berbatas): task yang dibatalkan tanpa
-    # ditunggu bisa masih memegang koneksi pool saat proses keluar.
-    await asyncio.wait({listener}, timeout=SHUTDOWN_REAP_S)
+    # Listener keluar sendiri saat stop terpicu: finally-nya melepas
+    # remove_listener sebelum koneksi kembali ke pool. Cancel di depan
+    # memotong pembersihan itu (CancelledError tertelan except di sana)
+    # sehingga koneksi kembali dengan listener masih terdaftar. Tunggu
+    # dulu tanpa cancel; cancel hanya bila tidak selesai dalam reap.
+    done, _pending = await asyncio.wait({listener}, timeout=SHUTDOWN_REAP_S)
+    if not done:
+        listener.cancel()
+        await asyncio.wait({listener}, timeout=SHUTDOWN_REAP_S)
     if tasks:
         log.info("waiting for %s running job(s)", len(tasks))
         await _drain_tasks(tasks)
@@ -874,3 +879,7 @@ async def main() -> None:
         await run(stop)
     finally:
         scheduler.shutdown(wait=False)
+        # Tutup pool sebelum loop ditutup asyncio.run: koneksi yang
+        # masih terbuka dirobek loop dan memunculkan connection_lost
+        # asyncpg pada log deploy, menutupi galat sungguhan.
+        await engine.dispose()

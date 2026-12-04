@@ -1,5 +1,6 @@
 from datetime import datetime
 from ipaddress import IPv4Address
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -153,8 +154,10 @@ class PonPortUpdate(RequestModel):
     perintah CLI-nya terverifikasi di perangkat nyata."""
 
     max_onus: int | None = Field(None, ge=1, le=256)
-    admin_state: str | None = None
-    range_m: int | None = None
+    # Batas dipasang sekarang walau service masih menjawab 501: saat
+    # CLI-nya terverifikasi nanti, validasi pintu masuk sudah ada.
+    admin_state: Literal["enabled", "disabled"] | None = None
+    range_m: int | None = Field(None, ge=0, le=100000)
     rogue_detect: bool | None = None
 
 

@@ -15,7 +15,7 @@ from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.db import get_db
+from app.core.db import engine, get_db
 from app.core.deps import get_current_user
 from app.core.exceptions import (
     AppError,
@@ -93,6 +93,9 @@ def _install_shutdown_signal_handlers() -> None:
 async def _lifespan(_app: FastAPI):
     _install_shutdown_signal_handlers()
     yield
+    # Tutup pool sebelum uvicorn menutup loop: koneksi yang masih
+    # terbuka dirobek dan memunculkan connection_lost pada log deploy.
+    await engine.dispose()
 
 
 app = FastAPI(title="Nexfiber API", lifespan=_lifespan)

@@ -187,23 +187,32 @@ async def search(db: AsyncSession, scope: Scope, *, q: str | None, olt_id: int |
     # angkanya dibuang; tabelnya beretensi 365 hari dan hanya tumbuh.
     # Total yang dikembalikan 0 berarti "tidak dihitung" — pemanggil
     # yang menampilkan total wajib membiarkan count_total=True.
-    total = 0
-    if count_total:
-        # Join User+Onu hanya dibutuhkan filter q (ilike username/serial);
-        # tanpa q join itu kerja sia-sia yang rencana querynya tidak
-        # dijamin dibuang Postgres.
-        # count() bukan count(id): PK non-null, hasil sama, index-only
-        # lebih mudah (indeks created/olt tidak memuat id). select_from
-        # eksplisit: tanpa filter count() tidak menunjuk tabel asal.
-        count_stmt = select(func.count()).select_from(ActivityLog)
-        if q:
-            count_stmt = (count_stmt
-                          .outerjoin(User, User.id == ActivityLog.user_id)
-                          .outerjoin(Onu, Onu.id == ActivityLog.onu_id))
-        total = await db.scalar(_scoped_logs(_apply_filters(
-            count_stmt, **filters,
-        ), scope, viewer_id))
     stmt = (_scoped_logs(_apply_filters(_base(), **filters), scope, viewer_id)
             .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())
             .offset((page - 1) * size).limit(size))
-    return list(await db.execute(stmt)), total or 0
+    if not count_total:
+        return list(await db.execute(stmt)), 0
+    # Window count: total berasal dari snapshot yang sama dengan
+    # barisnya (pola daftar job dan ONU). Count terpisah sebelumnya
+    # bisa drift dari isi halaman saat log baru masuk di antara dua
+    # pernyataan, dan mengevaluasi filter yang sama dua kali.
+    rows = list(await db.execute(
+        stmt.add_columns(func.count().over().label("total"))))
+    if rows:
+        # Kolom total dipotong: pemanggil mengurai baris 4 kolom
+        # (log, username, nama OLT, nomor seri).
+        return [tuple(r[:4]) for r in rows], int(rows[0][4])
+    if page <= 1:
+        return [], 0
+    # Halaman kosong di offset > 0 tidak membawa baris window; total
+    # jatuh kembali ke count terpisah (kasus langka di ekor paginasi).
+    # Join User+Onu hanya dibutuhkan filter q (ilike username/serial).
+    count_stmt = select(func.count()).select_from(ActivityLog)
+    if q:
+        count_stmt = (count_stmt
+                      .outerjoin(User, User.id == ActivityLog.user_id)
+                      .outerjoin(Onu, Onu.id == ActivityLog.onu_id))
+    total = await db.scalar(_scoped_logs(_apply_filters(
+        count_stmt, **filters,
+    ), scope, viewer_id))
+    return [], total or 0

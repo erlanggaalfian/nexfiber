@@ -258,7 +258,7 @@ async def search_onus(db: AsyncSession, user: User, *, q: str | None, olt_id: in
             # meledak ValueError 500 sebelum perbandingan BIGINT.
             if text.lower() != "none" and not (
                     text.isascii() and text.isdigit() and len(text) <= 19
-                    and int(text) <= 2**63 - 1):
+                    and 1 <= int(text) <= 2**63 - 1):
                 raise ValidationAppError(f"Filter {label} tidak sah: '{value}'")
     if size is None:
         # Tidak ada hasil tak terbatas: pemanggil tanpa ukuran halaman

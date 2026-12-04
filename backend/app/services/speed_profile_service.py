@@ -161,13 +161,15 @@ async def _duplicate_exists(db: AsyncSession, name: str, direction: str,
     """Duplikat (nama bersih, arah, OLT) — nama dibandingkan setelah dibersihkan,
     karena tampilan juga dibersihkan (`SMARTOLT-10M` dan `10M` tampil identik)."""
     cleaned = (clean_profile_name(name) or name).lower()
-    stmt = select(SpeedProfile).where(SpeedProfile.direction == direction)
+    # Perbandingan nama bersih butuh logika Python, tetapi hanya kolom
+    # name yang diperlukan, bukan entitas profil penuh.
+    stmt = select(SpeedProfile.name).where(SpeedProfile.direction == direction)
     stmt = stmt.where(SpeedProfile.olt_id == olt_id) if olt_id is not None \
         else stmt.where(SpeedProfile.olt_id.is_(None))
     if skip_id is not None:
         stmt = stmt.where(SpeedProfile.id != skip_id)
-    for p in (await db.execute(stmt)).scalars().all():
-        if (clean_profile_name(p.name) or p.name).lower() == cleaned:
+    for existing in (await db.execute(stmt)).scalars().all():
+        if (clean_profile_name(existing) or existing).lower() == cleaned:
             return True
     return False
 

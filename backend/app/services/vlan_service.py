@@ -56,11 +56,17 @@ async def list_vlans(db: AsyncSession, olt_id: int | None, user: User,
 async def _pending_push_ids(db: AsyncSession, vlan_ids: list[int]) -> set[int]:
     if not vlan_ids:
         return set()
-    jobs = (await db.execute(select(Job).where(
-        Job.job_type == "create_vlan",
-        Job.status.in_(("pending", "running"))))).scalars().all()
-    return {j.payload.get("vlan_db_id") for j in jobs
-            if isinstance(j.payload, dict)} & set(vlan_ids)
+    # Hanya kunci payload yang dibutuhkan: entitas Job penuh ikut
+    # menarik payload dan result JSONB utuh pada tiap daftar VLAN.
+    # Operator ->> mengambil vlan_db_id sebagai teks di SQL; payload
+    # bukan dict menghasilkan NULL dan tersaring sendiri.
+    vlan_db_id = Job.payload["vlan_db_id"].astext
+    rows = (await db.execute(
+        select(vlan_db_id).where(
+            Job.job_type == "create_vlan",
+            Job.status.in_(("pending", "running")),
+            vlan_db_id.in_([str(v) for v in vlan_ids])))).scalars().all()
+    return {int(v) for v in rows if v is not None}
 
 
 def _vlan_out(vlan: Vlan, pending_ids: set[int]) -> dict:

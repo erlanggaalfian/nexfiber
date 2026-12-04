@@ -34,6 +34,11 @@ IdInt = Annotated[int, Field(ge=1, le=BIGINT_MAX)]
 # Id pada path/query wajib router: batas yang sama, tanpa default.
 PathId = Annotated[int, Field(ge=1, le=BIGINT_MAX)]
 
+# Nomor seri pada path: kolomnya String(50), jadi nilai lebih panjang
+# tidak mungkin cocok dan dijawab 422 di pintu masuk, bukan diteruskan
+# ke query perbandingan yang pasti kosong.
+SerialPath = Annotated[str, Field(max_length=50)]
+
 # Slot/port PON dibandingkan ke kolom Integer (int4), bukan bigint:
 # batasnya rentang int4 supaya nilai raksasa menjawab 422, bukan galat
 # encoding parameter di driver database.

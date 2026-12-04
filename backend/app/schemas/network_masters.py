@@ -181,4 +181,6 @@ class VoipProfilePatch(PatchModel):
 
 class VoipProfileOut(VoipProfileIn):
     id: int
-    onu_count: int = 0
+    # Tanpa onu_count: tidak ada relasi ONU ke profil VoIP yang bisa
+    # dihitung (aksi voip-enable hanya perintah perangkat), jadi field
+    # itu selalu 0 dan mengklaim hitungan yang tidak pernah dihitung.

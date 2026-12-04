@@ -29,7 +29,7 @@ from app.schemas.onu import (
     VlanBody,
 )
 from app.services import olt_service, onu_service
-from app.schemas.base import BIGINT_MAX, IdInt, PathId
+from app.schemas.base import IdInt, PathId, SerialPath
 
 router = APIRouter(prefix="/api/onus", tags=["onus"])
 ACCEPTED = {"response_model": JobAccepted, "status_code": status.HTTP_202_ACCEPTED}
@@ -117,7 +117,7 @@ async def export_csv(
 @router.get("/pending", response_model=list[PendingOnu])
 async def list_pending(response: Response, olt_id: IdInt | None = None,
                        limit: int = Query(1000, ge=1, le=1000),
-                       offset: int = Query(0, ge=0, le=BIGINT_MAX),
+                       offset: int = Query(0, ge=0, le=1_000_000),
                        db: AsyncSession = Depends(get_db),
                        user: User = Depends(get_current_user)):
     # Bentuk respons tetap daftar polos (frontend mengharapkan PendingOnu[]);
@@ -147,7 +147,8 @@ async def sync_onus(olt_id: PathId, db: AsyncSession = Depends(get_db),
         db, olt_id, "sync_onu_status", user))
 
 @router.get("/customer-id-taken")
-async def customer_id_taken(customer_id: str, db: AsyncSession = Depends(get_db),
+async def customer_id_taken(customer_id: str = Query(..., max_length=50),
+                            db: AsyncSession = Depends(get_db),
                             user: User = Depends(get_current_user)) -> dict:
     # Ber-scope: tanpa user, endpoint ini menjadi oracle global customer_id
     # milik tenant lain (lihat exists_customer_id_scoped).
@@ -174,7 +175,7 @@ async def bulk_action(body: BulkActionBody, db: AsyncSession = Depends(get_db),
     )
 
 @router.get("/{serial}", response_model=OnuDetail)
-async def get_onu(serial: str, response: Response, db: AsyncSession = Depends(get_db),
+async def get_onu(serial: SerialPath, response: Response, db: AsyncSession = Depends(get_db),
                   user: User = Depends(get_current_user)):
     # Detail memuat data pelanggan dan kredensial PPPoE terdekripsi
     # untuk operator: no-store supaya tidak tertinggal di cache
@@ -183,7 +184,7 @@ async def get_onu(serial: str, response: Response, db: AsyncSession = Depends(ge
     return await onu_service.get_onu(db, serial, user)
 
 @router.patch("/{serial}/info", response_model=OnuDetail)
-async def update_info(serial: str, body: OnuInfoBody, response: Response,
+async def update_info(serial: SerialPath, body: OnuInfoBody, response: Response,
                       db: AsyncSession = Depends(get_db),
                       user: User = Depends(get_current_user)):
     """Edit data pelanggan/lokasi (kolom DB saja, tanpa perintah ke OLT) — PRD 3.4.6."""
@@ -191,25 +192,25 @@ async def update_info(serial: str, body: OnuInfoBody, response: Response,
     return await onu_service.update_info(db, serial, body, user)
 
 @router.post("/{serial}/refresh", **ACCEPTED)
-async def refresh_detail(serial: str, db: AsyncSession = Depends(get_db),
+async def refresh_detail(serial: SerialPath, db: AsyncSession = Depends(get_db),
                          user: User = Depends(get_current_user)):
     """Baca ulang live dari OLT (optical, versi, running-config). Read-only, tetap lewat job."""
     return JobAccepted(job_id=await onu_service.enqueue_onu_job(
         db, serial, "refresh_onu_detail", user))
 
 @router.post("/{serial}/resync", **ACCEPTED)
-async def resync(serial: str, db: AsyncSession = Depends(get_db),
+async def resync(serial: SerialPath, db: AsyncSession = Depends(get_db),
                  user: User = Depends(get_current_user)):
     return JobAccepted(job_id=await onu_service.enqueue_onu_job(db, serial, "resync_onu", user))
 
 @router.post("/{serial}/vlan", **ACCEPTED)
-async def set_vlan(serial: str, body: VlanBody, db: AsyncSession = Depends(get_db),
+async def set_vlan(serial: SerialPath, body: VlanBody, db: AsyncSession = Depends(get_db),
                    user: User = Depends(get_current_user)):
     job_id = await onu_service.enqueue_onu_job(db, serial, "set_onu_vlan", user, body.model_dump())
     return JobAccepted(job_id=job_id)
 
 @router.post("/{serial}/replace", **ACCEPTED)
-async def replace(serial: str, body: ReplaceOnuBody, db: AsyncSession = Depends(get_db),
+async def replace(serial: SerialPath, body: ReplaceOnuBody, db: AsyncSession = Depends(get_db),
                   user: User = Depends(get_current_user)):
     # PRD 3.7: replace adalah kerja operasional User (baris "Reboot,
     # resync, ubah speed/VLAN/mode, replace, nonaktifkan ONU"), bukan
@@ -219,14 +220,14 @@ async def replace(serial: str, body: ReplaceOnuBody, db: AsyncSession = Depends(
     return JobAccepted(job_id=job_id)
 
 @router.post("/{serial}/restore-factory", **ACCEPTED)
-async def restore_factory(serial: str, db: AsyncSession = Depends(get_db),
+async def restore_factory(serial: SerialPath, db: AsyncSession = Depends(get_db),
                           user: User = Depends(require_roles(MANAGERS))):
     """Destruktif: ONU kembali ke setelan pabrik. Role manager + konfirmasi di UI."""
     return JobAccepted(job_id=await onu_service.enqueue_onu_job(
         db, serial, "restore_factory", user))
 
 @router.post("/{serial}/diagnostics", **ACCEPTED)
-async def diagnostics(serial: str, body: DiagnosticBody, response: Response,
+async def diagnostics(serial: SerialPath, body: DiagnosticBody, response: Response,
                       db: AsyncSession = Depends(get_db),
                       user: User = Depends(get_current_user)):
     """Tombol Status / Show running-config / Info SW di Detail ONU — read-only ke OLT.
@@ -244,28 +245,28 @@ async def diagnostics(serial: str, body: DiagnosticBody, response: Response,
     return JobAccepted(job_id=job_id)
 
 @router.get("/{serial}/signal", response_model=list[SignalPoint])
-async def signal(serial: str, range: Literal["24h", "48h", "7d", "30d"] = "24h",
+async def signal(serial: SerialPath, range: Literal["24h", "48h", "7d", "30d"] = "24h",
                  db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     return await onu_service.signal_history(db, serial, range, user)
 
 @router.get("/{serial}/logs", response_model=list[OnuLog])
-async def logs(serial: str, limit: int = Query(100, ge=1, le=500),
+async def logs(serial: SerialPath, limit: int = Query(100, ge=1, le=500),
                db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     return await onu_service.onu_logs(db, serial, limit, user)
 
 @router.post("/{serial}/reboot", **ACCEPTED)
-async def reboot(serial: str, db: AsyncSession = Depends(get_db),
+async def reboot(serial: SerialPath, db: AsyncSession = Depends(get_db),
                  user: User = Depends(get_current_user)):
     return JobAccepted(job_id=await onu_service.enqueue_onu_job(db, serial, "reboot_onu", user))
 
 @router.post("/{serial}/state", **ACCEPTED)
-async def set_state(serial: str, body: StateBody, db: AsyncSession = Depends(get_db),
+async def set_state(serial: SerialPath, body: StateBody, db: AsyncSession = Depends(get_db),
                     user: User = Depends(get_current_user)):
     job_id = await onu_service.enqueue_onu_job(db, serial, "set_state", user, body.model_dump())
     return JobAccepted(job_id=job_id)
 
 @router.post("/{serial}/speed-profile", **ACCEPTED)
-async def speed_profile(serial: str, body: SpeedProfileBody, db: AsyncSession = Depends(get_db),
+async def speed_profile(serial: SerialPath, body: SpeedProfileBody, db: AsyncSession = Depends(get_db),
                         user: User = Depends(get_current_user)):
     job_id = await onu_service.enqueue_onu_job(
         db, serial, "apply_speed_profile", user, body.model_dump()
@@ -273,7 +274,7 @@ async def speed_profile(serial: str, body: SpeedProfileBody, db: AsyncSession = 
     return JobAccepted(job_id=job_id)
 
 @router.delete("/{serial}", **ACCEPTED)
-async def delete(serial: str,
+async def delete(serial: SerialPath,
                  reason: str | None = Query(None, max_length=50),
                  details: str | None = Query(None, max_length=500),
                  db: AsyncSession = Depends(get_db),

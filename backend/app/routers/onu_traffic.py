@@ -15,6 +15,7 @@ from typing import Literal
 from app.core.db import get_db
 from app.core.deps import get_current_user
 from app.models.user import User
+from app.schemas.base import SerialPath
 from app.schemas.onu_traffic import OnuLiveSample, OnuTrafficPoint, OnuTrafficSample
 from app.services import onu_traffic_service
 from app.services import onu_traffic_history_service as history_service
@@ -24,7 +25,7 @@ router = APIRouter(prefix="/api/onus", tags=["onus"])
 
 @router.get("/{serial}/traffic/history", response_model=list[OnuTrafficPoint])
 async def onu_traffic_history(
-    serial: str,
+    serial: SerialPath,
     range: Literal["24h", "48h", "7d", "30d"] = "24h",
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -37,7 +38,7 @@ async def onu_traffic_history(
 
 @router.get("/{serial}/traffic", response_model=OnuTrafficSample)
 async def onu_traffic(
-    serial: str,
+    serial: SerialPath,
     response: Response,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -48,7 +49,7 @@ async def onu_traffic(
 
 @router.get("/{serial}/live", response_model=OnuLiveSample)
 async def onu_live(
-    serial: str,
+    serial: SerialPath,
     response: Response,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),

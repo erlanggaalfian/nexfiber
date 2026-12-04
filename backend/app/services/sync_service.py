@@ -6,7 +6,7 @@ import hashlib
 from dataclasses import asdict
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
@@ -115,11 +115,22 @@ async def _refresh_pon_oper_states(db: AsyncSession, olt: Olt, driver: OltDriver
     if fetch is None:
         return 0
     states = await fetch()
+    # Kelompokkan per state: satu UPDATE per kelompok (praktisnya up
+    # dan down), bukan satu per port tiap siklus 60 detik. Penjaga
+    # IS DISTINCT FROM membuat port yang statusnya sama tidak ditulis
+    # ulang (WAL dan updated_at tidak bergerak tanpa perubahan makna),
+    # dan rowcount kini menghitung baris yang benar-benar berubah.
+    groups: dict[str, list[tuple[int, int]]] = {}
+    for (slot, port), state in states.items():
+        groups.setdefault(state, []).append((slot, port))
     written = 0
-    for (slot, port), state in sorted(states.items()):
+    for state, pairs in groups.items():
         result = await db.execute(
-            update(PonPort).where(PonPort.olt_id == olt.id, PonPort.slot == slot,
-                                  PonPort.port == port).values(oper_state=state)
+            update(PonPort)
+            .where(PonPort.olt_id == olt.id,
+                   tuple_(PonPort.slot, PonPort.port).in_(pairs),
+                   PonPort.oper_state.is_distinct_from(state))
+            .values(oper_state=state)
         )
         written += result.rowcount or 0
     return written

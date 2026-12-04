@@ -389,12 +389,14 @@ async def _check_splitter_name_unique(db: AsyncSession, zone_id: int | None,
     """
     if zone_id is None or not name:
         return
-    stmt = select(Splitter).where(Splitter.zone_id == zone_id)
+    # Hanya kolom name: zone besar bisa berisi ratusan splitter dan
+    # perbandingan ternormalisasi tidak butuh entitas penuh.
+    stmt = select(Splitter.name).where(Splitter.zone_id == zone_id)
     if skip_id is not None:
         stmt = stmt.where(Splitter.id != skip_id)
     target = _normalized_splitter_name(name)
-    for other in (await db.execute(stmt)).scalars().all():
-        if _normalized_splitter_name(other.name) == target:
+    for other_name in (await db.execute(stmt)).scalars().all():
+        if _normalized_splitter_name(other_name) == target:
             raise ConflictError(
                 f"Splitter '{name}' sudah ada di zone ini")
 
