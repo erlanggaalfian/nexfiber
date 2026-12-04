@@ -388,7 +388,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
           <section className="entrance rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
             <h2 className="mb-4 text-lg font-semibold text-balance text-ink">OLT {d.name} · {vendorLabel(d.vendor)} {d.model}</h2>
             <div className="grid gap-4 lg:grid-cols-2">
-              <div className="rounded-xl border border-subtle bg-subtle p-5 sm:p-6">
+              <div className="rounded-xl border border-subtle bg-subtle p-4 sm:p-5">
                 <h3 className="mb-2 text-sm font-semibold text-ink">Trafik OLT {d.name}</h3>
                 {oltTraffic.isError && !oltTraffic.data ? (
                   <div className="flex min-h-44 flex-col items-center justify-center gap-2 px-2 text-center">
@@ -411,7 +411,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                   </>
                 )}
               </div>
-              <div className="rounded-xl border border-subtle bg-subtle p-5 sm:p-6">
+              <div className="rounded-xl border border-subtle bg-subtle p-4 sm:p-5">
                 <h3 className="mb-2 text-sm font-semibold text-ink">Sinyal OLT {d.name}</h3>
                 {oltSignal.isError && !oltSignal.data ? (
                   <div className="flex min-h-44 flex-col items-center justify-center gap-2 px-2 text-center">

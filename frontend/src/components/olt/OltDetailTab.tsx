@@ -42,8 +42,8 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
       </div>
       <TableCard
         query={rows}
-        columns={[{ label: "Pelanggan", className: "w-[44%]" }, { label: "PON", className: "w-[14%]" },
-          { label: "Status", className: "w-[24%] text-center" }, { label: "Rx", className: "w-[18%] text-right" }]}
+        columns={[{ label: "Pelanggan", className: "w-[38%]" }, { label: "PON", className: "w-[14%]" },
+          { label: "Status", className: "w-[24%] text-center" }, { label: "Rx", className: "w-[24%] text-right" }]}
         card={(o) => (
           <MobileCard key={o.id}>
             {/* Nama adalah jalan utama ke Detail ONU: target sentuh

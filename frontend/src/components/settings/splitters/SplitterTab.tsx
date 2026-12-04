@@ -98,7 +98,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
               Baris hanya tampil bila salah satunya terisi: "Induk — · —"
               berulang di semua kartu hanya menambah keramaian. */}
             {(s.parent_name || (s.latitude != null && s.longitude != null)) && (
-              <p className="font-mono-num text-xs break-words text-muted"
+              <p className="mt-1.5 font-mono-num text-xs break-words text-muted"
                  title={[s.parent_name ? `Induk ${s.parent_name}` : null,
                    coordText(s.latitude, s.longitude),
                  ].filter(Boolean).join(" · ")}>

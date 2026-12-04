@@ -80,7 +80,7 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
             { label: "RAM", className: "w-[20%] text-right" },
             /* Status 12%: pill "Belum diketahui" tidak meluber keluar
                sel (9% lama lebih sempit dari pill-nya di lebar lg). */
-            { label: "Status", className: "w-[12%]" },
+            { label: "Status", className: "w-[12%] text-center" },
           ]}
           card={(c) => (
             <MobileCard key={c.slot} className={isOffline(c) ? "opacity-60" : undefined}>
@@ -123,7 +123,7 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
               <td className="hidden font-mono-num lg:table-cell">{c.software_version ?? "—"}</td>
               <td className="text-right"><PctCell value={c.cpu_pct} /></td>
               <td className="text-right"><PctCell value={c.ram_pct} /></td>
-              <td><StatusCell c={c} /></td>
+              <td className="text-center"><StatusCell c={c} /></td>
             </tr>
           )}
       />

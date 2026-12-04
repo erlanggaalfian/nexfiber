@@ -22,7 +22,7 @@ function SpeedValue({ kbps }: { kbps: number }) {
   const p = profileSpeedParts(kbps, true);
   return (
     <span title={`${nf.format(kbps)} kbps`}>
-      {p.value} <span className="text-[11px] text-faint">{p.unit}</span>
+      {p.value} <span className="text-[11px] text-muted">{p.unit}</span>
     </span>
   );
 }
@@ -125,7 +125,7 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
             tidak perlu dihitung manual (pola petunjuk interval Lanjutan).
             Di bawah 1000 kbps padanannya 0,0 Mbps, jadi petunjuk disembunyikan. */}
         {Number(watch("speed_kbps")) >= 1000 && (
-          <span className="mt-1 block text-xs text-faint">Setara {profileMbps(Number(watch("speed_kbps")))}</span>
+          <span className="mt-1 block text-xs text-muted">Setara {profileMbps(Number(watch("speed_kbps")))}</span>
         )}
       </Field>
       <Field label="OLT">

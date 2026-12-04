@@ -105,7 +105,11 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
         </Link>
       } />
       <div className="mb-4">
-        <span className="relative block w-full sm:w-72">
+        {/* Pencarian berdiri sendiri tanpa filter pendamping di baris
+            ini, jadi lebih lebar dari pola w-72 halaman settings yang
+            berbagi baris dengan select: placeholder panjangnya muat
+            dan kotaknya tidak terlihat hilang di desktop. */}
+        <span className="relative block w-full sm:w-96">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input type="search" value={term} onChange={(e) => setTerm(e.target.value)}
                  placeholder="Cari nama atau nomor seri ONU…" aria-label="Cari nama atau nomor seri ONU"
@@ -119,8 +123,12 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
            100 persen dan Rx rata kanan seperti kolom angka lain, supaya
            tabel tidak renggang di tengah. */
         columns={[
-          { label: "Pelanggan", className: "w-[48%]" }, { label: "PON", className: "w-[14%]" },
-          { label: "Status", className: "w-[20%] text-center" }, { label: "Rx", className: "w-[18%] text-right" },
+          /* Pelanggan 38% (bukan 48%): nama + SN jarang melewati
+             300px, kolom 48% menyisakan ruang kosong besar sebelum
+             PON di desktop lebar (tangkapan putaran 41). Ruangnya
+             dibagi ke Status dan Rx. */
+          { label: "Pelanggan", className: "w-[38%]" }, { label: "PON", className: "w-[14%]" },
+          { label: "Status", className: "w-[24%] text-center" }, { label: "Rx", className: "w-[24%] text-right" },
         ]}
         card={(o) => <DaftarOnuCard key={o.id} o={o} />}
         empty={term.trim() !== "" ? "Tidak ada ONU yang cocok dengan pencarian." : "Belum ada ONU terdaftar di OLT ini."}

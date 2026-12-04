@@ -201,11 +201,11 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
                   ) : (olts.data ?? []).length === 0 ? (
                     <p className="text-muted">Belum ada OLT.</p>
                   ) : (
-                    <div className="max-h-56 overflow-y-auto rounded-sm border p-1">
+                    <div className="max-h-56 overflow-y-auto rounded-sm border border-subtle p-1.5">
                       {(olts.data ?? []).map((o) => (
                         <label
                           key={o.id}
-                          className="flex min-h-11 cursor-pointer items-center gap-2 rounded-sm px-1 py-1.5 hover:bg-sunken"
+                          className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 hover:bg-sunken"
                         >
                           <input
                             type="checkbox"
@@ -486,8 +486,8 @@ export function UserManagement() {
         <ModalShell title="Kata sandi sementara" closeLabel="Selesai"
                     onClose={() => { setTemp(""); setTempCopied(false); setTempCopyFailed(false); }}>
           <p className="mb-3 text-muted">Catat sekarang; tidak bisa dilihat lagi.</p>
-          <div className="flex items-center gap-2">
-            <p className="min-w-0 flex-1 rounded-sm bg-sunken px-2 py-1.5 font-mono-num break-all select-all">{temp}</p>
+          <div className="flex items-stretch gap-2">
+            <p className="flex min-w-0 flex-1 items-center rounded-sm bg-sunken px-3 py-2 font-mono-num break-all select-all">{temp}</p>
             <Button size="md" variant="secondary"
                     onClick={() => void copyText(temp).then((ok) => {
                       setTempCopied(ok);

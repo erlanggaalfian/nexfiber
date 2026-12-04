@@ -117,7 +117,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
                   <span className="whitespace-nowrap">{fmtTemp(p.temperature_c)}</span>
                 </>)}
               </p>
-              <p className="mt-0.5 font-mono-num text-xs text-faint">{p.last_sync_at ? `sinkron terakhir ${fmtDateTime(p.last_sync_at)}` : "belum pernah tersinkron"}</p>
+              <p className="mt-0.5 font-mono-num text-xs text-muted">{p.last_sync_at ? `sinkron terakhir ${fmtDateTime(p.last_sync_at)}` : "belum pernah tersinkron"}</p>
               {actions(p, true)}
             </MobileCard>
           )}
@@ -135,7 +135,10 @@ export function OltPonTable({ ports, oltId, isManager }: {
                     kali dalam satu sel. Kepala kolom menyebut kedua
                     hitungan itu supaya angka bar tidak terbaca sebagai
                     jumlah online kedua. */}
-                <span className="block font-mono-num">{p.online_count} online</span>
+                {/* Semua terpasang online: angka yang sama tidak ditulis
+                    dua kali ("4 online" lalu bar "4/128"); baris pertama
+                    menyatakan keadaannya, bar menyebut kapasitasnya. */}
+                <span className="block font-mono-num">{p.onu_count === 0 ? "Belum ada ONU" : p.online_count === p.onu_count ? "Semua online" : `${p.online_count} online`}</span>
                 <UsageBar used={p.onu_count} capacity={p.capacity} active={p.online_count} />
               </td>
               <td className="text-right"><OpticalBadge kind="neutral" title={p.avg_rx_dbm === null ? "Rata-rata sinyal: tanpa bacaan" : `Rata-rata sinyal ${fmt1(p.avg_rx_dbm)} dBm`} dbm={p.avg_rx_dbm} /></td>
