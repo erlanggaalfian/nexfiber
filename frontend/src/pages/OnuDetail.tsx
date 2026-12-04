@@ -94,7 +94,6 @@ import {
 } from "../components/onu/detail/shared";
 import { OnuHeaderCard, OnuIdentityCard } from "../components/onu/detail/OnuHeaderCard";
 import { OnuServiceCard, OnuSpeedProfileCard } from "../components/onu/detail/OnuServiceCard";
-import { OnuTr069Card } from "../components/onu/detail/OnuTr069Card";
 import {
   DIAG_LABEL, OnuActionsCard, OnuDiagnosticsPanel, type DiagView,
 } from "../components/onu/detail/OnuDiagnosticsPanel";
@@ -281,6 +280,9 @@ export function OnuDetail() {
   };
   /** Modal aksi ONU (kontrak `/api/onus/{id}/actions`), satu state untuk semua modal. */
   const [modal, setModal] = useState<OnuModalState | null>(null);
+  // Panel TR-069 tinggal di kartu Status, tampil hanya sesudah tombolnya
+  // diklik (perintah pemilik 2026-12-04).
+  const [tr069Open, setTr069Open] = useState(false);
   const [vlanPrimerOpen, setVlanPrimerOpen] = useState(false);
   const [note, setNote] = useState("");
   /** Panel output diagnostik: satu panel, isi = hasil job view yang terakhir diminta. */
@@ -571,6 +573,10 @@ export function OnuDetail() {
         <OnuServiceCard
           d={d} ipLive={ipLive} wanIpLive={wanIpLive} isManager={isManager}
           onAction={setModal} onVlanPrimer={() => setVlanPrimerOpen(true)}
+          onOpenTr069={() => {
+            setTr069Open(true);
+            requestAnimationFrame(() => document.getElementById("tr069")?.scrollIntoView({ behavior: "smooth" }));
+          }}
           lastRxSample={lastSignalSample(signal.data, "rx_power_dbm")}
           lastOltRxSample={lastSignalSample(signal.data, "olt_rx_power_dbm")}
         />
@@ -584,6 +590,7 @@ export function OnuDetail() {
         diagStatus={diagStatus} diagSecs={diagSecs} diagMsg={diagMsg} diagQueueMsg={diagQueueMsg}
         diagRunning={diagRunning} diagText={diagText()} diagOutput={diagOutput} diagCommand={diagCommand}
         isManager={isManager} onRunDiag={runDiag}
+        tr069Open={tr069Open} onToggleTr069={() => setTr069Open(!tr069Open)}
         trafficPoints={traffic.points} trafficError={traffic.error}
         latest={latest} liveMax={liveMax}
       />
@@ -595,8 +602,6 @@ export function OnuDetail() {
       />
 
       <OnuSpeedProfileCard d={d} onAction={setModal} />
-
-      {isManager && <OnuTr069Card d={d} />}
 
       <div className="grid items-start gap-5">
         <OnuHardwareCard d={d} specs={specs} onAction={setModal} />

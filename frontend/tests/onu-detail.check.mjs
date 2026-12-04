@@ -221,13 +221,16 @@ check("bucket sinyal tidak dihitung ulang: pakai rxBucket/RX_BUCKETS bersama", (
   assert.ok(!/-2[578]\s*\)?\s*\?/.test(page.replace(/\[-25, -27\]/g, "")), "ambang bucket ditulis ulang");
 });
 
-check("tombol TR-069 aktif khusus manajer menuju panel TR-069 (ACS nyata sejak 2026-12-04)", () => {
+check("tombol TR-069 aktif khusus manajer membuka panel TR-069 di kartu Status", () => {
   const i = page.search(/TR-069\s*<\/Button>/);
   assert.notEqual(i, -1, "tombol TR-069 hilang");
-  const btn = page.slice(i - 400, i);
+  const btn = page.slice(i - 500, i);
   assert.ok(btn.includes("disabled={!isManager}"), "tombol TR-069 tidak khusus manajer");
-  assert.ok(btn.includes("onClick"), "tombol TR-069 tanpa onClick");
-  assert.ok(btn.includes("tr069"), "tombol TR-069 tidak menuju panel tr069");
+  assert.ok(btn.includes("onClick={onToggleTr069}"), "tombol TR-069 tidak membuka panel");
+  assert.ok(btn.includes("aria-pressed={tr069Open}"), "keadaan buka panel tidak terbaca");
+  // Panel hanya tampil sesudah diklik, tertanam di kartu Status.
+  assert.ok(page.includes("{tr069Open && isManager && <OnuTr069Card d={d} embedded />}"),
+    "panel TR-069 tidak tertanam bersyarat di kartu Status");
   // Firmware tetap mati: backend belum mendukungnya.
   const f = page.search(/Firmware\s*<\/Button>/);
   assert.notEqual(f, -1, "tombol Firmware hilang");

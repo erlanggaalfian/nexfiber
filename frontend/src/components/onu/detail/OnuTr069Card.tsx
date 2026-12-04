@@ -30,7 +30,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-export function OnuTr069Card({ d }: { d: OnuDetail }) {
+export function OnuTr069Card({ d, embedded }: { d: OnuDetail; embedded?: boolean }) {
   const qc = useQueryClient();
   const [jobId, setJobId] = useState<number | null>(null);
   const [profileId, setProfileId] = useState<string>("");
@@ -96,8 +96,8 @@ export function OnuTr069Card({ d }: { d: OnuDetail }) {
     </div>
   );
 
-  return (
-    <Section label="TR-069" card id="tr069" action={headerAction}>
+  const body = (
+    <>
       {tr069.isPending ? (
         <p className="text-muted">Memuat data TR-069</p>
       ) : tr069.isError ? (
@@ -254,6 +254,25 @@ export function OnuTr069Card({ d }: { d: OnuDetail }) {
           }}
         />
       )}
+    </>
+  );
+
+  // Tertanam di kartu Status: panel hanya tampil sesudah tombol TR-069
+  // diklik (perintah pemilik 2026-12-04), bukan kartu tersendiri.
+  if (embedded) {
+    return (
+      <div id="tr069" className="mt-3 rounded-xl border border-line bg-sunken/50 p-4">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm font-semibold text-ink">TR-069</span>
+          {headerAction}
+        </div>
+        {body}
+      </div>
+    );
+  }
+  return (
+    <Section label="TR-069" card id="tr069" action={headerAction}>
+      {body}
     </Section>
   );
 }

@@ -19,6 +19,7 @@ import { jobStatusLabel } from "../../../lib/jobs";
 import { copyText } from "../../../lib/clipboard";
 import { TitleIcon } from "../icons";
 import type { OnuModalState } from "../modals/OnuActionModals";
+import { OnuTr069Card } from "./OnuTr069Card";
 import type { OnuLog } from "../../../lib/api";
 import type { TrafficPoint } from "../../../lib/traffic";
 import {
@@ -285,6 +286,7 @@ function LiveRow(
 export function OnuDiagnosticsPanel(
   { d, live, onToggleLive, livePaused, onTogglePause, diagView, diagRunView, diagJobId, diagStatus, diagSecs,
     diagMsg, diagQueueMsg, diagRunning, diagText, diagOutput, diagCommand, isManager, onRunDiag,
+    tr069Open, onToggleTr069,
     trafficPoints, trafficError, latest, liveMax }:
   {
     d: DetailWithVlans;
@@ -294,6 +296,7 @@ export function OnuDiagnosticsPanel(
     diagStatus: string | null; diagSecs: number; diagMsg: string; diagQueueMsg: string;
     diagRunning: boolean; diagText: string; diagOutput: string; diagCommand: string;
     isManager: boolean; onRunDiag: (view: DiagView) => void;
+    tr069Open: boolean; onToggleTr069: () => void;
     trafficPoints: TrafficPoint[]; trafficError: string | null;
     latest: TrafficPoint | null; liveMax: { out: number; in: number } | null;
   },
@@ -392,10 +395,11 @@ export function OnuDiagnosticsPanel(
                     title="Belum didukung backend Nexfiber">
               Firmware
             </Button>
-            <Button className="min-h-11 max-sm:w-full lg:min-h-0" size="sm" variant="secondary"
+            <Button className="min-h-11 max-sm:w-full lg:min-h-0" size="sm" variant={tr069Open ? "primary" : "secondary"}
                     disabled={!isManager}
-                    title={isManager ? "Buka panel TR-069" : "Panel TR-069 khusus manajer"}
-                    onClick={() => document.getElementById("tr069")?.scrollIntoView({ behavior: "smooth" })}>
+                    aria-pressed={tr069Open}
+                    title={isManager ? (tr069Open ? "Tutup panel TR-069" : "Buka panel TR-069") : "Panel TR-069 khusus manajer"}
+                    onClick={onToggleTr069}>
               TR-069
             </Button>
           </div>
@@ -422,6 +426,9 @@ export function OnuDiagnosticsPanel(
         <p className="mt-2.5 text-xs text-faint">
           Job baca ke OLT · running-config khusus pengelola dan tercatat · LIVE memeriksa trafik tiap {LIVE_POLL_MS / 1000} detik
         </p>
+        {/* Panel TR-069 tinggal di bagian Status ini dan hanya tampil
+            sesudah tombol TR-069 diklik (perintah pemilik 2026-12-04). */}
+        {tr069Open && isManager && <OnuTr069Card d={d} embedded />}
         {oltDown && (
           <p className="mt-2 text-sm text-muted">
             OLT {d.olt_name} tidak terjangkau, job baca dan LIVE belum dapat dijalankan.{" "}

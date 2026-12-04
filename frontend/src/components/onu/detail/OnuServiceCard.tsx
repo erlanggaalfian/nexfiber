@@ -18,12 +18,13 @@ import { RxBox } from "./OnuHeaderCard";
 
 
 export function OnuServiceCard(
-  { d, ipLive, wanIpLive, isManager, onAction, onVlanPrimer, lastRxSample, lastOltRxSample }:
+  { d, ipLive, wanIpLive, isManager, onAction, onVlanPrimer, onOpenTr069, lastRxSample, lastOltRxSample }:
   {
     d: DetailWithVlans;
     ipLive: string | null | undefined; wanIpLive: string | null | undefined;
     isManager: boolean; onAction: (state: OnuModalState) => void;
     onVlanPrimer: () => void;
+    onOpenTr069?: () => void;
     lastRxSample?: { value: number; at: string } | null;
     lastOltRxSample?: { value: number; at: string } | null;
   },
@@ -89,7 +90,7 @@ export function OnuServiceCard(
               label="Profil TR-069"
               value={d.config_method === "tr069" ? "Aktif" : "Tidak aktif"}
               dot={d.config_method === "tr069" ? "up" : "idle"}
-              onEdit={isManager ? () => document.getElementById("tr069")?.scrollIntoView({ behavior: "smooth" }) : undefined}
+              onEdit={isManager ? onOpenTr069 : undefined}
             />
             <DRow label="Autentikasi" value={d.auth_type === "loid" ? `LOID · ${dash(d.loid)}` : d.auth_type === "sn" ? "Nomor seri" : d.auth_type === "password" ? "Kata sandi" : d.auth_type.toUpperCase()} />
             <DRow label="VLAN terpasang" value={
