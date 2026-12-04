@@ -258,7 +258,7 @@ async def test_derive_wan_modes_username_kepanjangan(monkeypatch):
         async def get_device(self, device_id):
             return device
 
-    async def fake_resolve(db, onu):
+    async def fake_resolve(db, onu, **_kw):  # putaran 38: terima release_db_before_http
         return FakeClient(), "d1", device
 
     monkeypatch.setattr(tr069, "_resolve_device_raw", fake_resolve)

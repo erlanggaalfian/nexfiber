@@ -230,6 +230,13 @@ async def _resolve(db: AsyncSession, serial: str, user: User):
 
 async def read_sample(db: AsyncSession, serial: str, user: User) -> OnuTrafficSample:
     onu, slot, port, olt = await _resolve(db, serial, user)
+    # E-02: target sudah tersalin ke objek polos _Target dan resolusi
+    # murni baca, jadi transaksi diakhiri di sini. Tanpa ini satu
+    # koneksi pool tertahan idle selama walk SNMP (agen mati bisa
+    # sekitar 12 detik) dan selama menunggu kunci per ONU. Commit
+    # aman: tidak ada tulisan tertunda, dan expire_on_commit=False
+    # membuat nilai yang sudah termuat tetap terbaca.
+    await db.commit()
     cached = _fresh(_sample_cache, onu.id, MIN_INTERVAL_S)
     if cached is not None:
         return cached
@@ -294,6 +301,11 @@ def _bps(prev: int, cur: int, bits: int, dt: float) -> int | None:
 
 async def read_live(db: AsyncSession, serial: str, user: User) -> OnuLiveSample:
     onu, slot, port, olt = await _resolve(db, serial, user)
+    # E-02: sama seperti read_sample, transaksi resolusi (murni baca,
+    # target sudah polos) diakhiri sebelum SNMP dan sebelum tidur
+    # jalur dingin, supaya popup LIVE yang banyak tidak menghabiskan
+    # pool API selama I/O perangkat.
+    await db.commit()
     cached = _fresh(_live_cache, onu.id, LIVE_MIN_INTERVAL_S)
     if cached is not None:
         return cached

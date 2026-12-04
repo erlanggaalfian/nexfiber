@@ -115,6 +115,10 @@ class _FakeDb:
     async def get(self, _model, _pk):
         return _FakeOlt()
 
+    async def commit(self):
+        # Putaran 38 (E-02): service mengakhiri transaksi sebelum SNMP.
+        pass
+
 
 class _FakeUser:
     id = 1

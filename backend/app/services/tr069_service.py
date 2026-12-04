@@ -955,13 +955,25 @@ async def _verified_device(
 
 
 async def _resolve_device_raw(
-        db: AsyncSession, onu: Onu) -> tuple[acs.GenieAcsClient, str, dict | None]:
+        db: AsyncSession, onu: Onu, *,
+        release_db_before_http: bool = False,
+        ) -> tuple[acs.GenieAcsClient, str, dict | None]:
     """Seperti _resolve_device, plus pohon device yang sudah diambil
     saat verifikasi serial: pemanggil yang butuh pohonnya (derive)
-    tidak membayar get_device kedua untuk data yang sama."""
+    tidak membayar get_device kedua untuk data yang sama.
+
+    release_db_before_http (E-02, jalur derive Detail ONU): sesudah
+    dua bacaan DB (pengaturan ACS dan IP manajemen) transaksi
+    diakhiri sebelum HTTP NBI dimulai, supaya sesi tidak menahan
+    koneksi pool selama ACS lambat atau mati. Hanya untuk pemanggil
+    yang belum punya tulisan tertunda; jalur job ACS tidak memakainya
+    karena commit dini di sana bisa memersist tulisan job sebelum
+    aksi ACS terbukti."""
     client = await _client(db)
-    device_id, raw = await _verified_device(
-        client, onu, await _onu_mgmt_ip(db, onu))
+    mgmt_ip = await _onu_mgmt_ip(db, onu)
+    if release_db_before_http:
+        await db.commit()
+    device_id, raw = await _verified_device(client, onu, mgmt_ip)
     if not device_id:
         raise CommandRejectedError(
             f"ONU {onu.serial_number} belum terdaftar di GenieACS; "
@@ -1013,7 +1025,8 @@ async def derive_wan_modes(db: AsyncSession, onu: Onu) -> dict | None:
     bila device tidak terbaca, pemanggil jatuh ke default jujur.
     """
     try:
-        client, device_id, device = await _resolve_device_raw(db, onu)
+        client, device_id, device = await _resolve_device_raw(
+            db, onu, release_db_before_http=True)
         if device is None:
             device = await client.get_device(device_id)
     except Exception:

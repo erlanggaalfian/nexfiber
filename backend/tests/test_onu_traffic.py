@@ -95,13 +95,20 @@ class _FakeOlt:
 
 
 class _FakeDb:
-    """Cukup untuk service: `db.get(Olt, id)` saja."""
+    """Cukup untuk service: `db.get(Olt, id)` saja.
+
+    commit ada sejak putaran 38 (E-02): service mengakhiri transaksi
+    resolusi sebelum SNMP, fake memodelkan kontrak sesi itu."""
 
     def __init__(self, olt=None):
         self._olt = olt
+        self.commits = 0
 
     async def get(self, _model, _pk):
         return self._olt
+
+    async def commit(self):
+        self.commits += 1
 
 
 def _patch(monkeypatch, *, row, rows=None, olt=_FakeOlt()):

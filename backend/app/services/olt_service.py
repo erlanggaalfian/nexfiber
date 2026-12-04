@@ -605,19 +605,12 @@ async def list_interfaces(db: AsyncSession, olt_id: int, user: User) -> list[Int
     # Baca live menyentuh perangkat: OLT nonaktif tidak disentuh sama
     # sekali (pola yang sama dengan job baca manual), dijawab 409.
     olt = await get_olt_for_action(db, olt_id, user)
-    # Baca live ini job baca: berjalan paralel tanpa kunci sesi tulis
-    # (keputusan pemilik 2026-12-02, sama seperti job CLI baca di worker).
-    # Sebelumnya endpoint ini mengambil kunci tulis advisory, sehingga tab
-    # Uplink menjawab 409 setiap ada sesi tulis berjalan padahal bacaan
-    # paralel aman. Perangkat yang menentukan batas sesinya: penolakan sesi
-    # dijawab 409 yang jelas supaya UI mencoba lagi, bukan 502 generik.
-    try:
-        rows = await build_driver(olt).fetch_interfaces()
-    except Exception as exc:
-        if is_session_refusal(exc):
-            raise ConflictError(
-                "OLT menolak sesi baca baru; coba lagi sesaat lagi") from exc
-        raise
+    # E-02: semua kebutuhan DB diambil sebelum CLI berjalan. Backup
+    # konfigurasi terbaru (config_text) dulu hanya dibaca sesudah
+    # sesi CLI selesai, sehingga transaksi resolusi menahan satu
+    # koneksi pool selama sesi CLI yang bisa puluhan detik. Driver
+    # dibangun sekarang juga (menyalin kredensial dari baris OLT),
+    # lalu transaksi murni baca ini diakhiri sebelum I/O perangkat.
     from sqlalchemy import select
 
     from app.models.olt import OltConfigBackup
@@ -626,6 +619,21 @@ async def list_interfaces(db: AsyncSession, olt_id: int, user: User) -> list[Int
         select(OltConfigBackup.config_text)
         .where(OltConfigBackup.olt_id == olt.id)
         .order_by(OltConfigBackup.taken_at.desc()).limit(1))).scalar_one_or_none()
+    driver = build_driver(olt)
+    await db.commit()
+    # Baca live ini job baca: berjalan paralel tanpa kunci sesi tulis
+    # (keputusan pemilik 2026-12-02, sama seperti job CLI baca di worker).
+    # Sebelumnya endpoint ini mengambil kunci tulis advisory, sehingga tab
+    # Uplink menjawab 409 setiap ada sesi tulis berjalan padahal bacaan
+    # paralel aman. Perangkat yang menentukan batas sesinya: penolakan sesi
+    # dijawab 409 yang jelas supaya UI mencoba lagi, bukan 502 generik.
+    try:
+        rows = await driver.fetch_interfaces()
+    except Exception as exc:
+        if is_session_refusal(exc):
+            raise ConflictError(
+                "OLT menolak sesi baca baru; coba lagi sesaat lagi") from exc
+        raise
     # Backup baru tersimpan terenkripsi (awalan enc:): dekripsi dulu,
     # kalau tidak tab Interfaces membaca ciphertext sebagai teks
     # mentah dan semua field uplink tampak tidak dilaporkan (D21).

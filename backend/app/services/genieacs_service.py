@@ -279,10 +279,39 @@ class GenieAcsClient:
             {"name": "setParameterValues", "parameterValues": values},
             timeout=timeout)
 
+    async def _has_pending_task(self, device_id: str, name: str) -> bool:
+        """True bila task bernama sama sudah terantre untuk device ini.
+
+        Penjaga idempotensi reboot/reset pabrik (putaran 38): POST
+        task yang timeout di sisi klien bisa saja sudah diterima NBI
+        (task dibuat sebelum connection request menunggu sesi), dan
+        retry job lalu membuat task kedua yang sama. Untuk reset
+        pabrik, task kedua yang terantre akan mengeksekusi reset lagi
+        sesudah perangkat inform kembali dan bisa menghapus
+        konfigurasi yang baru dipasang sesudah reset pertama. Daftar
+        task pending adalah bukti server-side-nya. Best-effort:
+        daftar tidak terbaca (NBI menjawab bentuk tak dikenal atau
+        galat) berarti tidak ada bukti duplikat, pemanggil lanjut
+        mengirim seperti sebelumnya, bukan menggagalkan aksi sah.
+        """
+        try:
+            q = quote(json.dumps({"device": device_id}))
+            data = await self._request("GET", f"/tasks/?query={q}")
+        except AcsError:
+            return False
+        if not isinstance(data, list):
+            return False
+        return any(isinstance(t, dict) and t.get("name") == name
+                   for t in data)
+
     async def reboot(self, device_id: str):
+        if await self._has_pending_task(device_id, "reboot"):
+            return True
         return await self._task(device_id, {"name": "reboot"})
 
     async def factory_reset(self, device_id: str):
+        if await self._has_pending_task(device_id, "factoryReset"):
+            return True
         return await self._task(device_id, {"name": "factoryReset"})
 
     async def refresh(self, device_id: str, object_name: str = ""):

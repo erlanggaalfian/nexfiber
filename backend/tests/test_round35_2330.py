@@ -83,7 +83,7 @@ async def test_derive_melewati_koneksi_ip_manajemen(monkeypatch):
         async def get_device(self, _id):
             return device
 
-    async def resolve(_db, _onu):
+    async def resolve(_db, _onu, **_kw):  # putaran 38: terima release_db_before_http
         return C(), "dev1", device
 
     monkeypatch.setattr(tr069, "_resolve_device_raw", resolve)
@@ -102,7 +102,7 @@ async def test_derive_hanya_manajemen_menjawab_none(monkeypatch):
         async def get_device(self, _id):
             return device
 
-    async def resolve(_db, _onu):
+    async def resolve(_db, _onu, **_kw):  # putaran 38: terima release_db_before_http
         return C(), "dev1", device
 
     monkeypatch.setattr(tr069, "_resolve_device_raw", resolve)
@@ -123,7 +123,7 @@ async def test_derive_melewati_ppp_nonaktif(monkeypatch):
         async def get_device(self, _id):
             return device
 
-    async def resolve(_db, _onu):
+    async def resolve(_db, _onu, **_kw):  # putaran 38: terima release_db_before_http
         return C(), "dev1", device
 
     monkeypatch.setattr(tr069, "_resolve_device_raw", resolve)
@@ -250,7 +250,7 @@ async def test_run_acs_action_menolak_sesudah_profil_dilepas(monkeypatch):
         job_type = "tr069_set_params"
         payload = {}
 
-    async def resolve(_db, _onu):
+    async def resolve(_db, _onu, **_kw):  # putaran 38: terima release_db_before_http
         return object(), "dev1"
 
     monkeypatch.setattr(tr069, "_resolve_device", resolve)

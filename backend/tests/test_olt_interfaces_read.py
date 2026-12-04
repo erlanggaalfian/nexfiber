@@ -25,6 +25,10 @@ from app.services import olt_service
 
 
 class FakeDb:
+    async def commit(self):
+        # Putaran 38 (E-02): service mengakhiri transaksi sebelum CLI.
+        pass
+
     async def execute(self, _stmt):
         class _R:
             def scalar_one_or_none(self):

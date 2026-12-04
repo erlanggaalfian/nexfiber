@@ -118,7 +118,7 @@ async def test_derive_tidak_mengambil_device_dua_kali(monkeypatch):
             CountingClient.calls += 1
             return device
 
-    async def resolve(_db, _onu):
+    async def resolve(_db, _onu, **_kw):  # putaran 38: terima release_db_before_http
         return CountingClient(), "d36", device
 
     monkeypatch.setattr(tr069, "_resolve_device_raw", resolve)
