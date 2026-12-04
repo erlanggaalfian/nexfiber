@@ -285,6 +285,17 @@ async def release_stale_locks(db: AsyncSession, older_than: timedelta) -> int:
         Job.job_type == "authorize_onu", Job.onu_id.is_not(None)))
     _dead_scalars = getattr(_dead_result, "scalars", None)
     dead_onu_ids = list(_dead_scalars()) if _dead_scalars is not None else []
+    # Replace/move yang worker-nya mati kehabisan percobaan:
+    # langkah hapus/otorisasi bisa sudah teraplikasi sebagian di
+    # perangkat, tetapi blok pemulihan handler (yang menandai
+    # failed + last_sync_at kosong) tidak pernah jalan karena
+    # prosesnya mati. Kumpulkan ONU-nya sebelum UPDATE massal,
+    # sama seperti authorize di atas.
+    _replaced_result = await db.execute(select(Job.onu_id).where(
+        Job.status == "running", stale, Job.attempts >= Job.max_attempts,
+        Job.job_type.in_(("replace_onu", "move_onu")), Job.onu_id.is_not(None)))
+    _replaced_scalars = getattr(_replaced_result, "scalars", None)
+    replaced_onu_ids = list(_replaced_scalars()) if _replaced_scalars is not None else []
     dead = (await db.execute(exhausted)).rowcount or 0
     result = (await db.execute(requeued)).rowcount or 0
     if dead_onu_ids:
@@ -293,6 +304,17 @@ async def release_stale_locks(db: AsyncSession, older_than: timedelta) -> int:
                               Onu.config_state == "configuring",
                               Onu.deleted_at.is_(None))
             .values(config_state="failed"))
+    # Tanpa penanda ini baris replace/move di atas tetap
+    # config_state success ber-last_sync_at lama dan sinkron
+    # inventaris berikutnya meng-auto-hapus baris pelanggan yang
+    # serialnya hilang dari snapshot. Penanda yang sama dengan
+    # jalur gagal handler: failed + last_sync_at kosong menahan
+    # auto-hapus sampai operator memutuskan (resync/hapus).
+    if replaced_onu_ids:
+        await db.execute(
+            update(Onu).where(Onu.id.in_(replaced_onu_ids),
+                              Onu.deleted_at.is_(None))
+            .values(config_state="failed", last_sync_at=None))
     await db.commit()
     return result + dead
 

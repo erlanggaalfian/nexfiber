@@ -1961,7 +1961,10 @@ class ZteC320Driver(OltDriver):
             f"show onu running config {iface}",
         ]
         async with self._open_cli() as cli:
-            outputs = [await cli.show(command) for command in commands]
+            # Lewat _read, bukan cli.show langsung: keluaran terpotong
+            # cap transport harus gagal jujur, bukan dirender sebagai
+            # laporan utuh yang diam-diam kehilangan blok terakhirnya.
+            outputs = [await self._read(cli, command) for command in commands]
         attenuation, detail_info, ip_host, eth, vlan, macs, equip, running = outputs
         return OnuReport(
             view="status",
@@ -1980,8 +1983,8 @@ class ZteC320Driver(OltDriver):
         iface = f"gpon-onu_1/{slot}/{port}:{onu_id}"
         async with self._open_cli() as cli:
             return (
-                await cli.show(f"show gpon remote-onu ip-host {iface}"),
-                await cli.show(f"show onu running config {iface}"),
+                await self._read(cli, f"show gpon remote-onu ip-host {iface}"),
+                await self._read(cli, f"show onu running config {iface}"),
             )
 
     async def fetch_onu_running_config(self, slot: int, port: int, onu_id: int) -> OnuReport:
@@ -1998,9 +2001,9 @@ class ZteC320Driver(OltDriver):
             f"show onu running config {iface}",
         ]
         async with self._open_cli() as cli:
-            detail = await cli.show(commands[0])
-            onu_cfg = await cli.show(commands[1])
-            mng_cfg = await cli.show(commands[2])
+            detail = await self._read(cli, commands[0])
+            onu_cfg = await self._read(cli, commands[1])
+            mng_cfg = await self._read(cli, commands[2])
         return OnuReport(
             view="running",
             output=onu_report.running_config_report(
@@ -2020,8 +2023,8 @@ class ZteC320Driver(OltDriver):
             f"show gpon remote-onu capability {iface}",
         ]
         async with self._open_cli() as cli:
-            equip = await cli.show(commands[0])
-            capability = await cli.show(commands[1])
+            equip = await self._read(cli, commands[0])
+            capability = await self._read(cli, commands[1])
         return OnuReport(
             view="software",
             output=onu_report.software_report(equip=equip, capability=capability),

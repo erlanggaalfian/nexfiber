@@ -111,7 +111,10 @@ async def test_user_management_scope() -> None:
         assert r_new_admin.status_code == 201 and r_new_admin.json()["role"] == "admin"
         # Membuat Superadmin sebagai Admin adalah kegagalan otorisasi: 403.
         assert r_new_super_by_admin.status_code == 403
-        assert r_role.status_code == 422
+        # Mengubah peran hanya untuk Superadmin (putaran 16 B): Admin yang
+        # mencoba mengubah peran penggunanya sendiri ditolak otorisasi 403,
+        # bukan 422 validasi.
+        assert r_role.status_code == 403
         assert r_block.status_code == 422
         assert r_block_children.status_code == 422
         assert r_ok_off.status_code == 200 and r_ok_off.json()["is_active"] is False

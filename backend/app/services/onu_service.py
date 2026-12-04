@@ -1576,6 +1576,31 @@ async def set_onu_vlan(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         ]
     return _result(result)
 
+async def _delete_for_reauthorize(db: AsyncSession, onu: Onu, driver: OltDriver,
+                                  slot: int, port: int, onu_index: int) -> DriverResult:
+    """Langkah hapus replace/move: galat transport di tengah hapus
+    berarti keadaan entry perangkat TIDAK PASTI (perintah `no onu`
+    bisa sudah teraplikasi sebelum sesi putus).
+
+    Tanpa penanda ini, kegagalan semacam itu lolos dari blok
+    pemulihan authorize: baris tetap config_state success dengan
+    last_sync_at lama, lalu sinkron inventaris berikutnya menganggap
+    serial yang hilang dari snapshot sebagai pelanggan yang dicabut
+    dan meng-auto-hapus barisnya. Tandai failed + kosongkan
+    last_sync_at (penjaga auto-hapus yang sama dengan jalur
+    authorize gagal) dan commit sebelum melempar ulang. Penolakan
+    perangkat yang terbaca sebagai DriverResult gagal TIDAK masuk
+    sini: entry terbukti masih ada, pemanggil mencatatnya lewat
+    _record seperti biasa."""
+    try:
+        return await driver.delete(slot, port, onu_index)
+    except Exception:
+        onu.config_state = "failed"
+        onu.last_sync_at = None
+        await db.commit()
+        raise
+
+
 async def _validate_reauthorize_prereqs(db: AsyncSession, onu: Onu, pon: PonPort,
                                         driver: OltDriver, *, need_free_index: bool) -> None:
     """Prasyarat authorize ulang untuk move dan replace, dicek SEBELUM
@@ -1653,7 +1678,8 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
             success=True, raw_command="",
             raw_output="", message="ONU ID kosong, langkah hapus dilewati")
     else:
-        delete_result = await driver.delete(pon.slot, pon.port, onu.onu_index)
+        delete_result = await _delete_for_reauthorize(
+            db, onu, driver, pon.slot, pon.port, onu.onu_index)
     if not delete_result.success:
         # Idempotensi yang sama seperti delete_onu: tujuan langkah hapus adalah
         # ONU tidak ada di perangkat. Bila perangkat menjawab sudah tidak ada,
@@ -1746,16 +1772,35 @@ async def move_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     target = await db.get(PonPort, target_id) if target_id else None
     if target is None or target.olt_id != onu.olt_id:
         raise NotFoundError("PON tujuan tidak ditemukan di OLT ini")
-    if target.id == onu.pon_port_id:
-        raise ConflictError("PON tujuan sama dengan PON sekarang")
-    await _validate_reauthorize_prereqs(db, onu, target, driver, need_free_index=True)
+    # Target == PON sekarang pada EKSEKUSI bukan konflik operator:
+    # enqueue sudah menolak target yang sama dengan PON saat antre,
+    # jadi keadaan ini hanya muncul bila baris DB sudah berpindah —
+    # percobaan job ini sebelumnya yang mati sesudah commit pemilihan
+    # index (pon_port_id + index + configuring ter-commit sebelum CLI
+    # authorize selesai) atau move lain yang menyelesaikan tujuan
+    # yang sama. Menjawab ConflictError permanen di sini membuat job
+    # gagal padahal tujuannya tercapai/tercapai sebagian, dan baris
+    # configuring ber-last_sync lama lalu di-auto-hapus sinkron
+    # inventaris. Perlakukan sebagai lanjutkan: langkah hapus asal
+    # dilewati (entry di target adalah entry kita sendiri, menghapus
+    # berdasarkan index sekarang akan menghapus entry tujuan), dan
+    # authorize idempoten memastikan entry di target benar-benar ada.
+    resumed = target.id == onu.pon_port_id
+    await _validate_reauthorize_prereqs(db, onu, target, driver,
+                                        need_free_index=not resumed)
     old_pon_id, old_index = onu.pon_port_id, onu.onu_index
-    if old_index is None:
+    if resumed:
+        delete_result = DriverResult(
+            success=True, raw_command="", raw_output="",
+            message="Baris sudah di PON tujuan; langkah hapus dilewati, "
+                    "otorisasi dilanjutkan")
+    elif old_index is None:
         delete_result = DriverResult(
             success=True, raw_command="", raw_output="",
             message="ONU ID kosong, langkah hapus dilewati")
     else:
-        delete_result = await driver.delete(old_pon.slot, old_pon.port, old_index)
+        delete_result = await _delete_for_reauthorize(
+            db, onu, driver, old_pon.slot, old_pon.port, old_index)
     if not delete_result.success:
         if is_absence_output(delete_result.raw_output or ""):
             delete_result = DriverResult(
@@ -1767,7 +1812,12 @@ async def move_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     await _record(db, job, onu, "onu.move.delete", delete_result)
     try:
         onu.pon_port_id = target.id
-        onu.onu_index = None
+        if not resumed:
+            onu.onu_index = None
+        # Lanjut: index hasil pilihan percobaan sebelumnya dipertahankan
+        # supaya authorize menverifikasi entry pada index yang sama
+        # (entry-exists ber-serial cocok), bukan memilih index baru dan
+        # membuat entry kedua untuk serial yang sama.
         onu.config_state = "configuring"
         authorize_result = await authorize_onu(db, job, driver)
     except Exception:
@@ -1927,7 +1977,12 @@ def _sync_wan_from_running(onu: Onu, output: str, management: set[int]) -> None:
         # username kosong atau memaksa mode PPPoE.
         return
     user, password = found
-    onu.wan_mode, onu.onu_mode, onu.pppoe_username = "pppoe", "routing", user[:100]
+    if len(user) > 100:
+        # Username melebihi lebar kolom tidak bisa disimpan utuh:
+        # memotongnya menyimpan kredensial yang salah. Tahan pasangan
+        # seperti tidak terbaca utuh, sama seperti jalur inventaris.
+        return
+    onu.wan_mode, onu.onu_mode, onu.pppoe_username = "pppoe", "routing", user
     # Username perangkat tanpa token password berarti pasangan lama
     # tidak dipertahankan: username baru tidak dicampur password lama.
     onu.pppoe_password_enc = encrypt_secret(password) if password else None

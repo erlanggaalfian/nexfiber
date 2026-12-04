@@ -541,12 +541,18 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
                                       "ambang tolak OLT; ONU tetap terotorisasi, "
                                       "periksa redaman jalur"})
                 reject_warnings.append(onu.serial_number)
-        if any(v is not None for v in (sample.rx_power_dbm, sample.tx_power_dbm,
-                                       sample.olt_rx_power_dbm)):
+        # Histori menyimpan nilai yang SAMA dengan yang ditulis ke
+        # baris ONU (hasil validasi di atas), bukan nilai mentah
+        # sampel: nilai mentah di luar rentang yang lolos ke kolom
+        # Numeric(6,2) histori menggagalkan flush seluruh siklus
+        # atau tergambar sebagai pengukuran sah di grafik padahal
+        # baris ONU-nya sendiri menolak nilai itu.
+        if any(writes[k] is not None for k in
+               ("rx_power_dbm", "tx_power_dbm", "olt_rx_power_dbm")):
             db.add(OnuSignalHistory(onu_id=onu.id, status=onu.status, sampled_at=now,
-                                    rx_power_dbm=sample.rx_power_dbm,
-                                    tx_power_dbm=sample.tx_power_dbm,
-                                    olt_rx_power_dbm=sample.olt_rx_power_dbm,
+                                    rx_power_dbm=writes["rx_power_dbm"],
+                                    tx_power_dbm=writes["tx_power_dbm"],
+                                    olt_rx_power_dbm=writes["olt_rx_power_dbm"],
                                     source="optical"))
         updated += 1
     # SNMP-only sync tidak boleh menghidupkan status OLT dari walk kosong: walk
@@ -792,7 +798,14 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             # jalur update: tanpa ini ONU hasil adopsi tampil tanpa
             # PPPoE/VLAN WAN sampai siklus metrik berikutnya (15 menit).
             insert_wan_mode = insert_onu_mode = None
-            if snap.pppoe_username:
+            # Pasangan PPPoE hanya dipakai bila username muat utuh di
+            # kolomnya: username kepanjangan yang dibuang diam-diam
+            # sambil passwordnya tetap disimpan meninggalkan password
+            # tanpa username dan mode pppoe tanpa kredensial sah.
+            pppoe_usable = bool(snap.pppoe_username) \
+                and len(snap.pppoe_username) <= 100 \
+                and not snap.pppoe_unreadable
+            if pppoe_usable:
                 insert_wan_mode, insert_onu_mode = "pppoe", "routing"
                 with_pppoe += 1
             elif snap.mng_read and wan_candidate is not None \
@@ -817,10 +830,9 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 ip_address=mgmt[2] if mgmt else None,
                 wan_ip_address=wan_ip,
                 wan_mode=insert_wan_mode, onu_mode=insert_onu_mode,
-                pppoe_username=snap.pppoe_username
-                if snap.pppoe_username and len(snap.pppoe_username) <= 100 else None,
+                pppoe_username=snap.pppoe_username if pppoe_usable else None,
                 pppoe_password_enc=encrypt_secret(snap.pppoe_password)
-                if snap.pppoe_password else None,
+                if pppoe_usable and snap.pppoe_password else None,
                 wan_vlan=insert_wan_vlan,
                 service_port_indices=list(snap.service_port_indices)
                 if snap.service_port_indices is not None else None,
@@ -896,7 +908,15 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             (row for row in snap.management_ips or [] if row[0] not in management_vlans),
             None,
         ) if management_vlans else None
-        if wan_frozen or snap.pppoe_unreadable:
+        # Username PPPoE melebihi lebar kolom (100) tidak bisa disimpan
+        # utuh: menulisnya apa adanya meledakkan flush
+        # (StringDataRightTruncation bukan DriverError, jadi seluruh
+        # job metrik gagal tiap siklus), dan memotongnya menyimpan
+        # kredensial yang salah. Perlakukan seperti pasangan tidak
+        # terbaca utuh: tahan adopsi dan pengosongan.
+        pppoe_unusable = snap.pppoe_unreadable or (
+            bool(snap.pppoe_username) and len(snap.pppoe_username) > 100)
+        if wan_frozen or pppoe_unusable:
             # Pasangan PPPoE tidak terbaca utuh: tahan adopsi dan
             # pengosongan supaya username baru tidak berpasangan dengan
             # password lama dan PPPoE tidak diklaim dicabut.
