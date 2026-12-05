@@ -1,5 +1,5 @@
 import { Cpu } from "@phosphor-icons/react";
-import { MobileCard, TableCard } from "../crud";
+import { MobileCard, TableCard, orDash } from "../crud";
 import { Bar, loadTone } from "../data";
 import { TabHead } from "./TabHead";
 import type { OltCard } from "../../lib/api";
@@ -82,8 +82,11 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
                sel (9% lama lebih sempit dari pill-nya di lebar lg). */
             { label: "Status", className: "w-[12%] text-center" },
           ]}
+          /* Kartu dan baris offline tidak diredupkan opacity: teks
+             muted di 60% gagal kontras AA (alasan yang sama dengan
+             keadaan nonaktif tombol). Pill Offline membawa keadaannya. */
           card={(c) => (
-            <MobileCard key={c.slot} className={isOffline(c) ? "opacity-60" : undefined}>
+            <MobileCard key={c.slot}>
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono-num font-semibold">Slot {c.slot}</span>
                 <span className="text-xs text-muted"><StatusCell c={c} /></span>
@@ -94,7 +97,7 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
                 {c.real_type ?? c.cfg_type ?? "—"}{cardFunction(c) ? ` · ${cardFunction(c)}` : ""}
               </p>
               <p className="mt-2 text-sm text-muted">
-                Port <span className="font-mono-num text-ink">{c.port_count ?? "—"}</span>
+                Port <span className="font-mono-num text-ink">{orDash(c.port_count)}</span>
               </p>
               {/* CPU/RAM memakai pola kartu metrik Monitoring (label,
                   angka, bar Bar yang sama) dalam bentuk mini dua kolom,
@@ -124,7 +127,7 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
           emptyIcon={<Cpu size={22} aria-hidden />}
           loadingText="Memuat kartu…"
           row={(c) => (
-            <tr key={c.slot} className={isOffline(c) ? "opacity-60" : undefined}>
+            <tr key={c.slot}>
               {/* Slot + tipe berpasangan (dokumen §5.3, Tahap 3): slot
                   mono-num semibold di atas, tipe dan fungsi muted di bawah. */}
               <td>
@@ -133,9 +136,9 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
                   {c.real_type ?? c.cfg_type ?? "—"}{cardFunction(c) ? ` · ${cardFunction(c)}` : ""}
                 </span>
               </td>
-              <td className="font-mono-num text-right">{c.port_count ?? "—"}</td>
-              <td className="hidden font-mono-num lg:table-cell">{c.hardware_version ?? "—"}</td>
-              <td className="hidden font-mono-num lg:table-cell">{c.software_version ?? "—"}</td>
+              <td className="font-mono-num text-right">{orDash(c.port_count)}</td>
+              <td className="hidden font-mono-num lg:table-cell">{orDash(c.hardware_version)}</td>
+              <td className="hidden font-mono-num lg:table-cell">{orDash(c.software_version)}</td>
               <td className="text-right"><PctCell value={c.cpu_pct} /></td>
               <td className="text-right"><PctCell value={c.ram_pct} /></td>
               <td className="text-center"><StatusCell c={c} /></td>

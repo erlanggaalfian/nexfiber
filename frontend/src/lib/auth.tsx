@@ -4,6 +4,7 @@ import { createContext, useContext, useState, type FormEvent, type ReactNode } f
 import { Navigate } from "react-router";
 import { PageTitle, StaleBanner } from "../components/data";
 import { PasswordField } from "../components/onu/modals/ModalShell";
+import { AuthError } from "../components/ui/AuthError";
 import { Button } from "../components/ui/button";
 import { ThemeToggle } from "../components/ui/ThemeToggle";
 import { api, getToken, setToken, type Me } from "./api";
@@ -40,7 +41,10 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
   // Backend menolak kata sandi baru yang sama dengan yang lama (422);
   // peringatkan di isian sebelum kirim supaya tidak berakhir galat server.
   const sameAsOld = newPw.length > 0 && newPw === oldPw;
-  const canSave = oldPw.length > 0 && newPw.length >= 12 && newPw === confirm && !sameAsOld;
+  // Tanpa panjang minimum (keputusan pemilik 2026-12-05): kata sandi
+  // baru cukup terisi, sama dengan ulangannya, dan berbeda dari yang
+  // lama. Meter kekuatan di bawah tetap petunjuk, bukan syarat.
+  const canSave = oldPw.length > 0 && newPw.length > 0 && newPw === confirm && !sameAsOld;
   // Meter kekuatan password (prototipe putaran 13): 3 segmen dari panjang
   // dan ragam karakter, petunjuk dinamis sisa karakter.
   const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(newPw)).length;
@@ -88,7 +92,7 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
       <PasswordField label="Ulangi kata sandi baru" value={confirm} onChange={setConfirm} autoComplete="new-password"
                hint="Ketik ulang kata sandi baru yang sama."
                error={mismatch ? "Kata sandi baru belum sama." : undefined} />
-      {error && <p className="mb-3 text-sm text-down" role="alert">{error}</p>}
+      <AuthError message={error} />
     </>
   );
   if (page) {

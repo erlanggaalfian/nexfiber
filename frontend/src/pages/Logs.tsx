@@ -6,7 +6,7 @@ import { ClockCounterClockwise, MagnifyingGlass } from "@phosphor-icons/react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { memo, useCallback, useDeferredValue, useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
-import { FilterStateNote, MobileCard, TableCard, filterInput } from "../components/crud";
+import { FilterStateNote, MobileCard, TableCard, filterInput, orDash } from "../components/crud";
 import { ModalShell } from "../components/onu/modals/ModalShell";
 import { PageTitle, fmtAgo, fmtDateTime, fmtDateTimeSec, nf } from "../components/data";
 import { Button } from "../components/ui/button";
@@ -65,8 +65,8 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
       <dl className="mb-4 grid grid-cols-2 gap-x-4 gap-y-2 text-sm [&>dd]:min-w-0 [&>dd]:break-words">
         <dt className="text-muted">Waktu</dt><dd className="font-mono-num">{fmtDateTimeSec(log.created_at)}</dd>
         <dt className="text-muted">Pengguna</dt><dd>{log.username ?? "sistem"}</dd>
-        <dt className="text-muted">OLT</dt><dd>{log.olt_name ?? "—"}</dd>
-        <dt className="text-muted">ONU</dt><dd className="break-all font-mono-num">{log.onu_serial ?? "—"}</dd>
+        <dt className="text-muted">OLT</dt><dd>{orDash(log.olt_name)}</dd>
+        <dt className="text-muted">ONU</dt><dd className="break-all font-mono-num">{orDash(log.onu_serial)}</dd>
         <dt className="text-muted">Hasil</dt><dd><ResultPill success={log.success} /></dd>
       </dl>
       {shown.raw_command && (
@@ -161,10 +161,12 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
       <td className="break-all">{l.username ?? "sistem"}</td>
       <td className="hidden xl:table-cell">
         <span className="block max-w-40 truncate" title={l.olt_name ?? undefined}>
-          {l.olt_name ?? "—"}
+          {orDash(l.olt_name)}
         </span>
       </td>
-      <td className="font-mono-num">{l.onu_serial ?? "—"}</td>
+      {/* break-all seperti kolom Pengguna: serial panjang tanpa spasi
+          tidak boleh meluber keluar sel pada layout tetap. */}
+      <td className="font-mono-num break-all">{orDash(l.onu_serial)}</td>
       <td>
         <InfoTag>{CATEGORIES.find((c) => c.value === l.category)?.label ?? l.category}</InfoTag>
       </td>

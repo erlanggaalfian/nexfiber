@@ -1,6 +1,6 @@
 import { PlugsConnected } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
-import { MobileCard, TableCard, cardActions } from "../crud";
+import { MobileCard, TableCard, cardActions, orDash } from "../crud";
 import { Button } from "../ui/button";
 import { TonePill } from "../ui/StatusBadge";
 import type { OltInterface } from "../../lib/api";
@@ -131,15 +131,15 @@ export function OltUplinkTable({ query, onEdit }: {
               {mediaLabel(p.media)}{p.admin_status ? ` · ${adminLabel(p.admin_status)}` : ""}
             </span>
           </td>
-          <td><span className="block max-w-56 truncate" title={p.description ?? undefined}>{p.description ?? "—"}</span></td>
-          <td className="font-mono-num text-right">{p.pvid ?? "—"}</td>
+          <td><span className="block max-w-56 truncate" title={p.description ?? undefined}>{orDash(p.description)}</span></td>
+          <td className="font-mono-num text-right">{orDash(p.pvid)}</td>
           <td>
             <span className="block">{modeLabel(p.mode)}</span>
             {p.tagged_vlans && (
               <span className="block font-mono-num text-xs text-muted">{`VLAN bertag ${p.tagged_vlans}`}</span>
             )}
           </td>
-          <td className="font-mono-num text-right">{p.mtu ?? "—"}</td>
+          <td className="font-mono-num text-right">{orDash(p.mtu)}</td>
           <td><NegoCell v={p.auto_nego} /></td>
           {/* Kecepatan + duplex berpasangan: kecepatan mono di atas,
               duplex muted di bawah. */}

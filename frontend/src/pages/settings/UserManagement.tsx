@@ -7,7 +7,7 @@ import { Navigate } from "react-router";
 import * as z from "zod";
 import { masterName } from "../../lib/formSchemas";
 import { PageTitle, ROLE_LABEL, fmtDateTime, roleLabel } from "../../components/data";
-import { Confirm, Field, FieldGroup, FilterStateNote, MobileCard, TableCard, cardActions, filterInput, input } from "../../components/crud";
+import { Confirm, Dash, Field, FieldGroup, FilterStateNote, MobileCard, TableCard, cardActions, filterInput, input, orDash } from "../../components/crud";
 import { DrawerShell, ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
 import { TonePill } from "../../components/ui/StatusBadge";
@@ -398,8 +398,8 @@ export function UserManagement() {
             <td>
               <TonePill tone={u.role === "superadmin" ? "warn" : "idle"} dot={false}>{roleLabel(u.role)}</TonePill>
             </td>
-            <td className="hidden font-mono-num break-all xl:table-cell">{u.admin_username ?? "—"}</td>
-            <td className="font-mono-num text-right">{u.role === "user" ? "—" : u.olt_count}</td>
+            <td className="hidden font-mono-num break-all xl:table-cell">{orDash(u.admin_username)}</td>
+            <td className="font-mono-num text-right">{u.role === "user" ? Dash : u.olt_count}</td>
             <td className="text-center">
               <TonePill tone={u.is_active ? "up" : "idle"}>{u.is_active ? "Aktif" : "Nonaktif"}</TonePill>
             </td>

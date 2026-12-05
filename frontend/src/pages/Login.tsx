@@ -1,7 +1,8 @@
-import { WarningCircle, WaveSine } from "@phosphor-icons/react";
+import { WaveSine } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, useNavigate } from "react-router";
+import { AuthError } from "../components/ui/AuthError";
 import { Button } from "../components/ui/button";
 import { ThemeToggle } from "../components/Layout";
 import { input } from "../components/crud";
@@ -54,17 +55,10 @@ export function Field({ label, hint, id, ...rest }: { label: string; hint?: stri
   );
 }
 
-/** Galat auth sebagai banner tinted berikon di atas tombol, satu bentuk
- *  untuk Login dan Setup. */
-export function AuthError({ message }: { message: string }) {
-  if (!message) return null;
-  return (
-    <div role="alert" className="entrance mb-4 flex items-start gap-2.5 rounded-md border border-down/30 bg-down/10 px-3.5 py-3">
-      <WarningCircle size={16} className="mt-px shrink-0 text-down" aria-hidden />
-      <p className="text-sm text-down">{message}</p>
-    </div>
-  );
-}
+/** Galat auth satu bentuk untuk Login, Setup, dan Ubah kata sandi:
+ *  komponennya di ui/AuthError, diteruskan dari sini supaya impor
+ *  Setup tidak berubah. */
+export { AuthError } from "../components/ui/AuthError";
 
 export const useSetupNeeded = () =>
   useQuery({ queryKey: ["setup"], queryFn: () => api<{ needed: boolean }>("/api/auth/setup"), staleTime: Infinity });

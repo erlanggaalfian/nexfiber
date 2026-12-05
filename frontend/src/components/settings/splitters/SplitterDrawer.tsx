@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
 import { masterName } from "../../../lib/formSchemas";
-import { Field, input } from "../../crud";
+import { Field, input, orDash } from "../../crud";
 import { ModalShell } from "../../onu/modals/ModalShell";
 import {
   api, type Splitter, type SplitterDetail, type Zone,
@@ -171,9 +171,9 @@ export function SplitterDrawer({ edit, zones, onClose }: {
                 <tbody>
                   {detail.data.onus.map((o) => (
                     <tr key={o.id}>
-                      <td className="font-mono-num text-right">{o.splitter_port ?? "—"}</td>
+                      <td className="font-mono-num text-right">{orDash(o.splitter_port)}</td>
                       <td className="font-mono-num">{o.serial_number}</td>
-                      <td className="font-semibold">{o.customer_name ?? o.name ?? "—"}</td>
+                      <td className="font-semibold">{orDash(o.customer_name ?? o.name)}</td>
                     </tr>
                   ))}
                 </tbody>

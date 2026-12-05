@@ -9,7 +9,7 @@ import {
   api, errText, type AdvancedSettings, type IpPool, type OltSettings, type RemoteAcl, type VoipProfile,
 } from "../../lib/api";
 import { Globe, PhoneCall, ShieldCheck } from "@phosphor-icons/react";
-import { CheckField, Confirm, Drawer, Field, FieldGroup, MobileCard, cardActions, input, rowActions } from "../crud";
+import { CheckField, Confirm, Drawer, Field, FieldGroup, MobileCard, cardActions, input, orDash, rowActions } from "../crud";
 import { ErrorState, Skeleton, fmtDec, nf } from "../data";
 import { EmptyState } from "../ui/EmptyState";
 import { Button } from "../ui/button";
@@ -49,6 +49,11 @@ function TabShell({ title, action, form = false, children }: { title: string; ac
  *  TableCard: kartu berbingkai di desktop, tray transparan di mobile
  *  supaya MobileCard tampil sebagai kartu mandiri. */
 function NetTable({ children }: { children: React.ReactNode }) {
+  // Daftar kartu mobile di bawah memakai grid yang sama dengan
+  // TableCard (satu kolom ponsel, dua kolom tablet sm sampai lg):
+  // flex satu kolom lama membuat kartu selebar layar tablet yang
+  // separuh isinya kosong, berbeda dari tab VLAN/Uplink/PON di
+  // halaman yang sama.
   return (
     <section className="entrance w-full overflow-hidden rounded-xl border border-subtle bg-surface shadow-card max-lg:border-0 max-lg:bg-transparent max-lg:shadow-none">
       {children}
@@ -135,8 +140,8 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
                       <td>{p.kind === "wan" ? "WAN" : "Manajemen"}</td>
                       <td className="text-right font-mono-num">{nf.format(p.used_addresses)} / {nf.format(p.total_addresses)}</td>
                       <td className="text-right font-mono-num">{nf.format(p.free_addresses)}</td>
-                      <td className="font-mono-num">{p.next_free_ip ?? "—"}</td>
-                      <td><span className="block max-w-40 truncate" title={p.note ?? undefined}>{p.note ?? "—"}</span></td>
+                      <td className="font-mono-num">{orDash(p.next_free_ip)}</td>
+                      <td><span className="block max-w-40 truncate" title={p.note ?? undefined}>{orDash(p.note)}</span></td>
                       <td className="text-right"><div className={rowActions}>
                         <Button size="sm" variant="quiet" aria-label={`Ubah pool ${p.name}`} onClick={() => open(p)}>Ubah</Button>
                         <Button size="sm" variant="dangerQuiet" aria-label={`Hapus pool ${p.name}`} onClick={() => setDel(p)}>Hapus</Button>
@@ -146,7 +151,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
                 </tbody>
               </table>
             </div>
-            <div className="flex flex-col gap-4 lg:hidden">
+            <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:hidden">
               {q.data.map((p) => (
                 <MobileCard key={p.id}>
                   <p className="font-semibold break-words">{p.name}</p>
@@ -237,7 +242,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
                       <td className="font-semibold break-words">{a.name}</td>
                       <td className="font-mono-num">{a.cidr}</td>
                       <td>{a.purpose === "wan" ? "Akses remote WAN" : "Manajemen"}</td>
-                      <td><span className="block max-w-40 truncate" title={a.note ?? undefined}>{a.note ?? "—"}</span></td>
+                      <td><span className="block max-w-40 truncate" title={a.note ?? undefined}>{orDash(a.note)}</span></td>
                       <td className="text-right"><div className={rowActions}>
                         <Button size="sm" variant="quiet" aria-label={`Ubah ACL ${a.name}`} onClick={() => open(a)}>Ubah</Button>
                         <Button size="sm" variant="dangerQuiet" aria-label={`Hapus ACL ${a.name}`} onClick={() => setDel(a)}>Hapus</Button>
@@ -247,7 +252,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
                 </tbody>
               </table>
             </div>
-            <div className="flex flex-col gap-4 lg:hidden">
+            <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:hidden">
               {q.data.map((a) => (
                 <MobileCard key={a.id}>
                   <p className="font-semibold break-words">{a.name}</p>
@@ -355,7 +360,7 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
                 </tbody>
               </table>
             </div>
-            <div className="flex flex-col gap-4 lg:hidden">
+            <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:hidden">
               {q.data.map((v) => (
                 <MobileCard key={v.id}>
                   <p className="font-semibold break-words">{v.name}{v.is_default && (

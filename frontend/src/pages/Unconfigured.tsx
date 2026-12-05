@@ -11,7 +11,7 @@ import { PlusCircle, MagnifyingGlass } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useState } from "react";
 import { useNavigate } from "react-router";
-import { FilterStateNote, MetaItem, MobileCard, TableCard, filterInput } from "../components/crud";
+import { FilterStateNote, MetaItem, MobileCard, TableCard, filterInput, orDash } from "../components/crud";
 import { PageTitle, fmtAgo, fmtDateTime, nf, ponLabel } from "../components/data";
 import { Button } from "../components/ui/button";
 import { InfoTag, TonePill } from "../components/ui/StatusBadge";
@@ -47,9 +47,11 @@ const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: Unco
       </div>
       <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
         <MetaItem label="PON" mono>{ponLabel(p.slot, p.port)}</MetaItem>
-        <MetaItem label="Tipe deteksi" mono title={p.onu_type ?? undefined}>{p.onu_type ?? "—"}</MetaItem>
-        <MetaItem label="Pertama terlihat" mono>{fmtAgo(p.first_seen_at)}</MetaItem>
-        <MetaItem label="Terakhir terlihat" mono>{fmtAgo(p.last_seen_at)}</MetaItem>
+        <MetaItem label="Tipe deteksi" mono title={p.onu_type ?? undefined}>{orDash(p.onu_type)}</MetaItem>
+        {/* Relatif di muka kartu, waktu absolut di title seperti
+            kolom tabel desktop (Pertama terlihat absolut di sana). */}
+        <MetaItem label="Pertama terlihat" mono title={fmtDateTime(p.first_seen_at)}>{fmtAgo(p.first_seen_at)}</MetaItem>
+        <MetaItem label="Terakhir terlihat" mono title={fmtDateTime(p.last_seen_at)}>{fmtAgo(p.last_seen_at)}</MetaItem>
       </dl>
       {/* Aksi tunggal halaman ini memakai tombol isi fiber, penuh lebar
           dengan jarak lega dari metadata dan tinggi sentuh 48px. */}

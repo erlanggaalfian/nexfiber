@@ -33,8 +33,11 @@ export function PillTabs<T extends string>({
     }
   }, [value]);
   // Pudar tepi mengikuti posisi gulir: sisi yang masih bisa digeser
-  // memudar 24px supaya pill terpotong di tepi terbaca sebagai "geser
-  // untuk melihat lagi", bukan teks rusak. Tanpa luapan, tanpa pudar.
+  // memudar 48px supaya pill terpotong di tepi (mis. "Upli" pada
+  // tangkapan Detail OLT mobile) larut sebagai petunjuk "geser untuk
+  // melihat lagi", bukan teks rusak yang terpotong keras. Pudar 24px
+  // lama terlalu sempit: teks pill masih terbaca terpotong. Tanpa
+  // luapan, tanpa pudar.
   const [fade, setFade] = useState({ left: false, right: false });
   useEffect(() => {
     const list = listRef.current;
@@ -49,7 +52,7 @@ export function PillTabs<T extends string>({
     ro.observe(list);
     return () => { list.removeEventListener("scroll", update); ro.disconnect(); };
   }, [tabs]);
-  const mask = `linear-gradient(to right, ${fade.left ? "transparent, black 24px" : "black"}, ${fade.right ? "black calc(100% - 24px), transparent" : "black"})`;
+  const mask = `linear-gradient(to right, ${fade.left ? "transparent, black 48px" : "black"}, ${fade.right ? "black calc(100% - 48px), transparent" : "black"})`;
   return (
     <div
       ref={listRef}

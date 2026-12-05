@@ -4,7 +4,7 @@
  *  dan kartu mobile memuat koordinat sebagai baris ke-3. */
 import { MagnifyingGlass, MapPin } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
-import { MobileCard, TableCard, cardActions, filterInput, rowActions } from "../../crud";
+import { MobileCard, TableCard, cardActions, filterInput, orDash, rowActions } from "../../crud";
 import { PageFooter, Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
 import type { Zone } from "../../../lib/api";
@@ -33,7 +33,7 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
   return (
     <>
       <FilterBar addAction={addAction}>
-        <span className="relative w-60 max-lg:w-auto max-lg:flex-1">
+        <span className="relative w-72 max-lg:w-auto max-lg:flex-1">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input type="search" value={q} onChange={(e) => onQChange(e.target.value)}
                  placeholder="Cari zona…" aria-label="Cari zona" className={`${filterInput} w-full pl-9`} />
@@ -84,11 +84,11 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
         row={(zn: Zone) => (
           <tr key={zn.id}>
             <td className="font-semibold break-words">{zn.name}</td>
-            <td className="font-mono-num break-all">{zn.external_id ?? "—"}</td>
+            <td className="font-mono-num break-all">{orDash(zn.external_id)}</td>
             <td className="font-mono-num text-right">{zn.splitter_count}</td>
             <td className="font-mono-num text-right">{zn.onu_count}</td>
             <td className="hidden font-mono-num text-right lg:table-cell">
-              {coordText(zn.latitude, zn.longitude) ?? "—"}
+              {orDash(coordText(zn.latitude, zn.longitude))}
             </td>
             <td className="text-right">
               {isManager ? (

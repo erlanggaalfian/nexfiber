@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { CaretDown, ListBullets, MagnifyingGlass } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { MetaItem, MobileCard, TableCard, filterInput } from "../crud";
+import { MetaItem, MobileCard, TableCard, filterInput, orDash } from "../crud";
 import { onuStatusKey, reasonLabel, statusAccent, ponLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { StatusBadge } from "../ui/StatusBadge";
@@ -23,7 +23,7 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
       {/* Nama adalah jalan utama ke Detail ONU: target sentuh 44px,
           bukan baris teks 21px (probe tangkapan 0200). */}
       <Link to={`/onu/${o.id}`} className="flex min-h-11 items-center text-[15px] font-semibold leading-snug text-brand-text hover:underline">
-        <span className="line-clamp-2">{o.customer_name ?? o.name ?? "—"}</span>
+        <span className="line-clamp-2">{orDash(o.customer_name ?? o.name)}</span>
       </Link>
       <div className="mt-2 flex items-center gap-2">
         <StatusBadge status={onuStatusKey(o)} reason={o.last_down_reason} withLabel={false} />
@@ -43,8 +43,8 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
         <div className="mt-3 animate-[entrance-rise_150ms_ease-out] border-t border-subtle pt-3 motion-reduce:animate-none">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
             <MetaItem label="Nomor seri" mono truncate title={o.serial_number}>{o.serial_number}</MetaItem>
-            <MetaItem label="Tipe ONU">{o.onu_type ?? "—"}</MetaItem>
-            <MetaItem label="VLAN" mono>{o.vlan_number ?? "—"}</MetaItem>
+            <MetaItem label="Tipe ONU">{orDash(o.onu_type)}</MetaItem>
+            <MetaItem label="VLAN" mono>{orDash(o.vlan_number)}</MetaItem>
             {showReason && (
               /* Sebab adalah prosa, bukan angka mono: membungkus
                  seperti Tipe ONU, tidak terpotong elipsis yang di
@@ -142,7 +142,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
               <Link to={`/onu/${o.id}`} title={o.customer_name ?? o.name ?? undefined}
                     className="group flex min-h-11 flex-col justify-center">
                 <span className="block truncate text-sm font-semibold text-brand-text group-hover:underline">
-                  {o.customer_name ?? o.name ?? "—"}
+                  {orDash(o.customer_name ?? o.name)}
                 </span>
                 <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>
               </Link>

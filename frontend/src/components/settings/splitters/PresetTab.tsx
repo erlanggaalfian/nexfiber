@@ -7,7 +7,7 @@
 import { MagnifyingGlass, SlidersHorizontal } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
-import { MobileCard, TableCard, cardActions, filterInput, rowActions } from "../../crud";
+import { MobileCard, TableCard, cardActions, filterInput, orDash, rowActions } from "../../crud";
 import { profileMbps, profileSpeedRedundant } from "../../data";
 import { onuLabel, wanLabel } from "../../onu/detail/shared";
 import { PageFooter, Pagination } from "../../ui/Pagination";
@@ -64,7 +64,7 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
   return (
     <>
       <FilterBar addAction={addAction}>
-        <span className="relative w-60 max-lg:w-auto max-lg:flex-1">
+        <span className="relative w-72 max-lg:w-auto max-lg:flex-1">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input type="search" value={q} onChange={(e) => onQChange(e.target.value)}
                  placeholder="Cari preset…" aria-label="Cari preset" className={`${filterInput} w-full pl-9`} />
@@ -104,8 +104,15 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
               {p.vlan != null ? ` · VLAN ${p.vlan}` : ""}
               {p.onu_count > 0 ? ` · ONU ${p.onu_count}` : ""}
             </p>
+            {/* Segmen profil kosong dilewati: preset tanpa profil
+                tidak menulis "— / —" yang terbaca seperti data, dan
+                pemisah "/" hanya muncul bila kedua arah terisi. */}
             <p className="mt-0.5 text-xs leading-relaxed text-muted">
-              {profileText(p.download_profile, "download")} / {profileText(p.upload_profile, "upload")} · {modeText(p)}
+              {p.download_profile && profileText(p.download_profile, "download")}
+              {p.download_profile && p.upload_profile && " / "}
+              {p.upload_profile && profileText(p.upload_profile, "upload")}
+              {(p.download_profile || p.upload_profile) && " · "}
+              {modeText(p)}
             </p>
             {isManager && (
               <div className={cardActions}>
@@ -127,7 +134,7 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
               )}
             </td>
             <td className="font-mono-num break-words">{typeName(p)}</td>
-            <td className="font-mono-num text-right">{p.vlan ?? "—"}</td>
+            <td className="font-mono-num text-right">{orDash(p.vlan)}</td>
             <td className="break-words">{profileText(p.download_profile, "download")}</td>
             <td className="break-words">{profileText(p.upload_profile, "upload")}</td>
             <td className="hidden break-words lg:table-cell">{modeText(p)}</td>

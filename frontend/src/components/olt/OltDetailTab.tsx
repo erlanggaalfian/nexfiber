@@ -2,7 +2,7 @@ import { ListBullets } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import { MetaItem, MobileCard, TableCard } from "../crud";
+import { Dash, MetaItem, MobileCard, TableCard, orDash } from "../crud";
 import { StatusBadge, fmt1, fmtDateTime, nf, onuStatusKey, ponLabel, vendorLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { StatusBadge as OnuStatusBadge } from "../ui/StatusBadge";
@@ -45,7 +45,7 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
                 44px, bukan baris teks 20px (probe tangkapan 0200). */}
             <Link to={`/onu/${o.id}`} title={o.customer_name ?? o.name ?? undefined}
                   className="flex min-h-11 items-center font-medium text-brand-text hover:underline">
-              <span className="line-clamp-2">{o.customer_name ?? o.name ?? "—"}</span>
+              <span className="line-clamp-2">{orDash(o.customer_name ?? o.name)}</span>
             </Link>
             <p className="mt-1 truncate font-mono-num text-xs text-muted" title={o.serial_number}>{o.serial_number}</p>
             {/* flex-wrap: pill status panjang (Dying Gasp) dan PON
@@ -73,7 +73,7 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
               <Link to={`/onu/${o.id}`} title={o.customer_name ?? o.name ?? undefined}
                     className="group flex min-h-11 flex-col justify-center">
                 <span className="block truncate text-sm font-semibold text-brand-text group-hover:underline">
-                  {o.customer_name ?? o.name ?? "—"}
+                  {orDash(o.customer_name ?? o.name)}
                 </span>
                 <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>
               </Link>
@@ -144,10 +144,10 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
           <MetaItem label="Status"><StatusBadge status={d.status} withLabel /></MetaItem>
           <MetaItem label="Uptime">{d.status !== "online" && d.uptime_seconds !== null ? `${fmtUptime(d.uptime_seconds)} (terakhir)` : fmtUptime(d.uptime_seconds)}</MetaItem>
           <MetaItem label="Alamat manajemen" mono>{d.host}</MetaItem>
-          <MetaItem label="Lokasi">{d.location ?? "—"}</MetaItem>
+          <MetaItem label="Lokasi">{orDash(d.location)}</MetaItem>
           <MetaItem label="Pemilik">{d.owner_name}</MetaItem>
           <MetaItem label="Kredensial">Tersimpan terenkripsi</MetaItem>
-          <MetaItem label="Versi perangkat lunak" mono>{d.software_version ?? "—"}</MetaItem>
+          <MetaItem label="Versi perangkat lunak" mono>{orDash(d.software_version)}</MetaItem>
           <MetaItem label="Sinkron metrik terakhir" mono>{fmtDateTime(d.last_sync_at)}</MetaItem>
         </dl>
         {d.last_error && (
@@ -173,7 +173,7 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
                 {settings.map(([label, value, mono]) => (
                   <tr key={label}>
                     <td className="text-muted">{label}</td>
-                    <td className={`break-words ${mono ? "font-mono-num" : ""}`}>{value}</td>
+                    <td className={`break-words ${mono ? "font-mono-num" : ""}`}>{value === "—" ? Dash : value}</td>
                   </tr>
                 ))}
               </tbody>

@@ -4,7 +4,7 @@
  *  (pola DESIGN §9 / Configured), dan kartu mobile memuat semua data. */
 import { MagnifyingGlass, ShareNetwork } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
-import { MobileCard, TableCard, UsageBar, cardActions, filterInput, rowActions } from "../../crud";
+import { MobileCard, TableCard, UsageBar, cardActions, filterInput, orDash, rowActions } from "../../crud";
 import { coordText, fmt1 } from "../../data";
 import { PageFooter, Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
@@ -38,7 +38,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
   return (
     <>
       <FilterBar addAction={addAction}>
-        <span className="relative w-60 max-lg:w-auto max-lg:flex-1">
+        <span className="relative w-72 max-lg:w-auto max-lg:flex-1">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input type="search" value={q} onChange={(e) => onQChange(e.target.value)}
                  placeholder="Cari splitter…" aria-label="Cari splitter" className={`${filterInput} w-full pl-9`} />
@@ -126,16 +126,16 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
                 <span className="block font-mono-num text-xs text-muted">redaman {fmt1(s.insertion_loss_db)} dB</span>
               )}
             </td>
-            <td className="hidden font-mono-num break-all xl:table-cell">{s.code ?? "—"}</td>
+            <td className="hidden font-mono-num break-all xl:table-cell">{orDash(s.code)}</td>
             <td>{s.type.toUpperCase()}</td>
-            <td className="hidden break-words xl:table-cell">{s.parent_name ?? "—"}</td>
+            <td className="hidden break-words xl:table-cell">{orDash(s.parent_name)}</td>
             <td className="hidden font-mono-num text-right lg:table-cell">
-              {coordText(s.latitude, s.longitude) ?? "—"}
+              {orDash(coordText(s.latitude, s.longitude))}
             </td>
             <td>
-              <UsageBar used={s.onu_count} capacity={s.capacity} />
+              <UsageBar used={s.onu_count} capacity={s.capacity} alignEnd />
             </td>
-            <td className="break-words">{s.zone_name ?? "—"}</td>
+            <td className="break-words">{orDash(s.zone_name)}</td>
             <td className="text-right">
               {isManager ? (
                 <div className={rowActions}>

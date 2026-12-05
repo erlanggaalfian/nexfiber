@@ -57,6 +57,15 @@ export const cardActions = "mt-3 grid grid-cols-2 gap-2";
  *  harus patah di tepi sel; break-word tidak memecah token seperti
  *  itu di semua konteks flex/grid sehingga nilai meluber keluar
  *  kartu di mobile (tangkapan putaran 46, Detail ONU 652). */
+/* Nilai kosong tabel satu bahasa: strip redup (muted), bukan strip
+   sewarna tinta yang terbaca seperti data. Kata None miring adalah
+   konvensi khusus blok identitas Detail ONU (onu/detail/shared.tsx,
+   acuan pemilik), bukan bahasa tabel umum; di tabel daftar dan
+   settings nilai kosong selalu strip redup ini. */
+export const Dash = <span className="text-muted">—</span>;
+export const orDash = (v: unknown) =>
+  v === null || v === undefined || v === "" ? Dash : <>{String(v)}</>;
+
 export const metaLabel = "text-[11px] font-medium uppercase tracking-wide text-muted";
 export const metaValue = "mt-0.5 text-[13px] leading-snug font-medium text-ink [overflow-wrap:anywhere]";
 export const metaMono = "mt-0.5 font-mono-num text-[13px] leading-snug font-medium text-ink [overflow-wrap:anywhere]";
@@ -490,7 +499,7 @@ export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, ro
 
 /** Pola "5/8" + bar 48x4 (DESIGN 12.8), sama seperti signal bar.
  *  Bar-nya kini Bar bersama dari data.tsx (bukan salinan markup sendiri). */
-export function UsageBar({ used, capacity, active }: { used: number; capacity: number | null; active?: number }) {
+export function UsageBar({ used, capacity, active, alignEnd = false }: { used: number; capacity: number | null; active?: number; alignEnd?: boolean }) {
   // active (mis. ONU online pada port PON): bar adalah pangsa aktif
   // dari yang terpasang (active/used), BUKAN dari kapasitas. Bar
   // lama memakai kapasitas sebagai penyebut sehingga port berisi
@@ -513,7 +522,12 @@ export function UsageBar({ used, capacity, active }: { used: number; capacity: n
   // Kapasitas belum diisi: tampilkan hitungan ONU saja. Bar kosong dan
   // peringatan berulang di setiap baris membuat tabel ramai tanpa menambah
   // informasi; pengingat mengisi kapasitas cukup satu baris di halaman.
-  if (!capacity) return <span className="font-mono-num">{used} ONU</span>;
+  // alignEnd (sel tabel): hitungan rata kanan supaya tepi kanannya
+  // sejajar angka "0/8" baris berkapasitas di kolom yang sama;
+  // di kartu mobile hitungan tetap rata kiri seperti meta lain.
+  if (!capacity) return alignEnd
+    ? <span className="flex w-full min-w-28 items-center justify-end font-mono-num">{used} ONU</span>
+    : <span className="font-mono-num">{used} ONU</span>;
   const pct = Math.min(used / capacity, 1) * 100;
   const tone = pct >= 100 ? "bg-down" : pct >= 90 ? "bg-warn" : "bg-fiber";
   return (
