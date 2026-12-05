@@ -138,6 +138,22 @@ async def _clear_default(db: AsyncSession, keep_id: int | None) -> None:
     await db.execute(stmt)
 
 
+def _acs_token(value: str, label: str) -> str:
+    """Token tunggal perintah tr069-mgmt (cermin _validate_acs_token
+    driver): URL/username/password ACS masuk perintah CLI apa adanya,
+    jadi nilai ber-spasi, berkarakter kontrol, atau ber-'?' harus
+    ditolak 422 saat profil disimpan, bukan baru gagal sebagai job
+    push di worker sesudah profil terlanjur tersimpan."""
+    value = value.strip()
+    if not value or len(value) > 255 or any(
+            c.isspace() or ord(c) < 32 or ord(c) == 127
+            for c in value) or "?" in value:
+        raise ValidationAppError(
+            f"{label} tidak valid: tanpa spasi, karakter kontrol, "
+            "atau tanda tanya")
+    return value
+
+
 def _apply_profile_fields(p: Tr069Profile, body: dict, *, partial: bool) -> None:
     if not partial or "name" in body:
         name = str(body.get("name") or "").strip()
@@ -146,16 +162,41 @@ def _apply_profile_fields(p: Tr069Profile, body: dict, *, partial: bool) -> None
         p.name = name
     if not partial or "acs_url" in body:
         url = str(body.get("acs_url") or "").strip()
-        if not url.startswith(("http://", "https://")) or any(
-                c.isspace() for c in url):
+        if not url.startswith(("http://", "https://")):
             raise ValidationAppError("URL ACS harus http(s) tanpa spasi")
-        p.acs_url = url
+        p.acs_url = _acs_token(url, "URL ACS")
+    # Pasangan kredensial ACS dinilai dari keadaan AKHIR: builder
+    # hanya mengirim klausa validate bila username DAN password ada,
+    # jadi pasangan pincang (salah satu saja) sebelumnya tersimpan
+    # lalu push melaporkan sukses tanpa autentikasi terpasang.
+    # Update yang tidak menyentuh kredensial pada profil pincang
+    # lama (impor SmartOLT) tetap boleh: penolakan hanya untuk
+    # pasangan pincang yang DIBUAT oleh simpan ini. Password null
+    # eksplisit mengosongkan kata sandi (jalan keluar pasangan);
+    # password kosong/absen berarti pertahankan yang tersimpan.
+    old_username, old_has_password = p.username, p.password_enc is not None
     if not partial or "username" in body:
-        p.username = (str(body["username"]).strip() or None) if body.get("username") else None
+        raw_user = body.get("username")
+        p.username = _acs_token(str(raw_user), "Username ACS") \
+            if raw_user and str(raw_user).strip() else None
     if body.get("password"):
-        p.password_enc = encrypt_secret(str(body["password"]))
+        p.password_enc = encrypt_secret(
+            _acs_token(str(body["password"]), "Password ACS"))
+    elif partial and "password" in body and body["password"] is None:
+        p.password_enc = None
     elif not partial:
         p.password_enc = None
+    new_pair = (bool(p.username), p.password_enc is not None)
+    old_pair = (bool(old_username), old_has_password)
+    credentials_touched = (
+        not partial or p.username != old_username
+        or bool(body.get("password"))
+        or (partial and "password" in body and body["password"] is None))
+    if new_pair[0] != new_pair[1] and (credentials_touched
+                                       or new_pair != old_pair):
+        raise ValidationAppError(
+            "Username dan kata sandi ACS harus berpasangan: isi "
+            "keduanya atau kosongkan keduanya")
     if not partial or "periodic_inform_interval" in body:
         interval = int(body.get("periodic_inform_interval") or 300)
         if not 30 <= interval <= 86400:
@@ -283,20 +324,31 @@ async def _match_devices(db: AsyncSession, user: User,
         stmt = select(Onu).where(Onu.deleted_at.is_(None), cond)
         if scope is not None:
             stmt = stmt.where(Onu.olt_id.in_(scope))
+        # Kunci ambigu (serial sama di dua OLT dalam scope, atau IP
+        # manajemen sama dipakai dua ONU) tidak boleh memilih ONU
+        # sembarang menurut urutan baris DB: device akan teratribusi
+        # ke pelanggan yang salah. Kunci dengan lebih dari satu ONU
+        # kandidat dibuang dari peta (device tampil tak teratribusi,
+        # semantik sama dengan resolusi serial batch histori).
+        by_key: dict[str, dict[int, Onu]] = {}
         for onu in (await db.execute(stmt)).scalars().all():
             key = (onu.serial_number or "").upper()
-            if key in serials:
-                matched[key] = onu
+            keys = [key] if key in serials else []
             # Pemetaan hasil juga dua arah: ONU berserial hex harus
             # menemukan device ACS berserial HWTC lewat vendor_serial,
             # bukan hanya alt_serial (cacat putaran 40: arah ini
             # hilang sehingga Admin kehilangan device-nya sendiri).
             for variant in (acs.alt_serial(key), acs.vendor_serial(key)):
                 if variant and variant in serials:
-                    matched[variant] = onu
+                    keys.append(variant)
             onu_ip = str(onu.ip_address) if onu.ip_address else ""
             if onu_ip and onu_ip in ip_to_serial:
-                matched[ip_to_serial[onu_ip]] = onu
+                keys.append(ip_to_serial[onu_ip])
+            for k in keys:
+                by_key.setdefault(k, {})[onu.id] = onu
+        for k, candidates in by_key.items():
+            if len(candidates) == 1:
+                matched[k] = next(iter(candidates.values()))
     return matched
 
 
@@ -572,6 +624,12 @@ def _validate_set_params(payload: dict) -> None:
         items = payload.get("items") or []
         if not items:
             raise ValidationAppError("Tidak ada field untuk diubah")
+        # Satu task setParameterValues per job: daftar tanpa batas
+        # berarti satu request bisa mengantre ribuan parameter ke
+        # perangkat. Panel hanya mengirim field satu kartu (belasan
+        # parameter), jadi 64 longgar untuk pemakaian sah.
+        if len(items) > 64:
+            raise ValidationAppError("Maksimal 64 parameter per set-params")
         seen_paths: set[str] = set()
         for item in items:
             item = item or {}
@@ -615,6 +673,11 @@ def _validate_set_params(payload: dict) -> None:
                         f"Nilai {path} harus tanggal-waktu ISO 8601")
             elif not isinstance(value, str) or isinstance(value, bool):
                 raise ValidationAppError(f"Nilai {path} harus teks")
+            if isinstance(value, str) and len(value) > 4096:
+                # Nilai teks raksasa hanya membebani task ACS dan
+                # perangkat; parameter TR-069 sah (URL, kunci, nama)
+                # jauh di bawah batas ini.
+                raise ValidationAppError(f"Nilai {path} terlalu panjang")
         return
     base = payload.get("base_path")
     if section in _WAN_BASE_RE:
@@ -706,6 +769,11 @@ def _validate_set_params(payload: dict) -> None:
             # Objek/angka untuk field teks lolos sampai worker lalu
             # gagal sebagai task perangkat; tolak di pintu masuk.
             raise ValidationAppError(f"Field {key} harus teks")
+        elif cast == "string" and len(value) > 1024:
+            # Field seksi adalah nama/SSID/kata sandi/alamat: teks
+            # raksasa tidak pernah sah di perangkat dan hanya
+            # membebani task ACS.
+            raise ValidationAppError(f"Field {key} terlalu panjang")
     if section == "wan_mode":
         _validate_wan_mode_fields(effective)
 
@@ -791,6 +859,18 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
             p = await db.get(Tr069Profile, int(profile_id))
             if p is None or not p.is_active:
                 raise NotFoundError("Profil TR-069 tidak ditemukan atau nonaktif")
+            # Pasangan kredensial pincang (profil lama sebelum
+            # validasi pasangan): builder hanya mengirim klausa
+            # validate bila keduanya ada, jadi push akan melaporkan
+            # sukses tanpa autentikasi. Tolak 422 di pintu masuk
+            # dengan jalan perbaikan yang jelas, bukan job sukses
+            # palsu yang ONU-nya tidak bisa inform ke ACS ber-auth.
+            if bool(getattr(p, "username", None)) != (
+                    getattr(p, "password_enc", None) is not None):
+                raise ValidationAppError(
+                    f"Profil TR-069 {p.name} username/kata sandinya "
+                    "tidak berpasangan; lengkapi keduanya atau "
+                    "kosongkan keduanya pada profil sebelum push")
         # Popup pemilih profil boleh menimpa mode VLAN profil untuk push ini
         # (Manajemen atau Ikut Internet), seperti popup SmartOLT.
         vlan_mode = body.get("vlan_mode")

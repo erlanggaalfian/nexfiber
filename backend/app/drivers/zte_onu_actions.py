@@ -527,8 +527,19 @@ def build_tr069(slot: int, port: int, onu_id: int, *, acs_url: str | None,
         raise CommandValidationError(
             "Mode management TR-069 butuh VLAN manajemen: tanpa tag "
             "VLAN dan veip bind host 2 klien TR-069 tidak bisa inform")
+    # Pasangan pincang tidak boleh diam-diam kehilangan klausa
+    # validate: job akan melaporkan profil terpasang padahal
+    # autentikasi tidak terkirim dan ONU tidak bisa inform ke ACS
+    # ber-auth. Titik ini dilewati semua pemanggil, jadi penolakan
+    # jujurnya di sini (pintu API menolak lebih dulu dengan 422).
+    has_user = bool(username and str(username).strip())
+    has_pass = bool(password and str(password).strip())
+    if has_user != has_pass:
+        raise CommandValidationError(
+            "Username dan kata sandi ACS harus berpasangan: isi "
+            "keduanya atau kosongkan keduanya")
     validate = ""
-    if username and password:
+    if has_user and has_pass:
         validate = (f" validate basic username {_validate_acs_token(username, 'Username ACS')}"
                     f" password {_validate_acs_token(password, 'Password ACS')}")
     commands = [f"pon-onu-mng {iface}", "tr069-mgmt 1 state unlock",

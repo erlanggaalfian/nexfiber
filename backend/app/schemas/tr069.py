@@ -1,7 +1,7 @@
 """Payload TR-069: profil ACS, pengaturan, aksi per ONU."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -47,7 +47,10 @@ class Tr069ProfileUpdate(PatchModel):
     is_active: bool | None = None
     description: str | None = Field(None, max_length=255)
 
-    CLEARABLE = {"username", "mgmt_vlan", "description"}
+    # password null eksplisit mengosongkan kata sandi tersimpan
+    # (jalan keluar pasangan kredensial); password kosong/absen
+    # tetap berarti pertahankan, sama seperti form.
+    CLEARABLE = {"username", "password", "mgmt_vlan", "description"}
 
 
 class Tr069ProfileOut(BaseModel):
@@ -124,10 +127,15 @@ class Tr069ActionBody(RequestModel):
     section: Literal["ppp", "wlan", "ip", "generic", "security",
                      "lan_dhcp", "lan_port", "voice", "general",
                      "port_forward"] | None = None
-    index: int | None = None
-    paths: list[str] | None = None
-    path: str | None = None
+    # Batas sama dengan validator service (index 1-64, refresh maks
+    # 8 path, generic maks 64 parameter): OpenAPI mengiklankan
+    # kontrak yang sama dengan yang ditegakkan service, dan nilai
+    # raksasa ditolak 422 di pintu masuk.
+    index: int | None = Field(None, ge=1, le=64)
+    paths: list[Annotated[str, Field(max_length=300)]] | None = Field(
+        None, max_length=8)
+    path: str | None = Field(None, max_length=300)
     fields: dict | None = None
-    items: list[Tr069GenericItem] | None = None
+    items: list[Tr069GenericItem] | None = Field(None, max_length=64)
     wlan_index: int = Field(1, ge=1, le=32)
     base_path: str | None = Field(None, max_length=300)

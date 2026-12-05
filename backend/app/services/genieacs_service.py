@@ -312,6 +312,13 @@ class GenieAcsClient:
         # serial tidak akan pernah menemukan device-nya. Host
         # ConnectionRequestURL device harus persis IP manajemen ONU.
         if mgmt_ip:
+            # Kumpulkan SEMUA device ber-host IP manajemen ini:
+            # alamat manajemen privat bisa dipakai ulang antar-OLT,
+            # jadi dua device ber-IP sama berarti bukti IP tidak
+            # lagi menentukan satu device. Memilih yang pertama
+            # bisa mengarahkan reboot/set-params ke pelanggan lain;
+            # ambigu dijawab None (panel jujur belum terdaftar).
+            ip_candidates: list[str] = []
             for root in ("InternetGatewayDevice", "Device"):
                 q = quote(json.dumps({
                     f"{root}.ManagementServer.ConnectionRequestURL._value":
@@ -324,11 +331,13 @@ class GenieAcsClient:
                 if isinstance(arr, list):
                     for dev in arr:
                         candidate = str(dev.get("_id") or "")
-                        if not candidate:
+                        if not candidate or candidate in ip_candidates:
                             continue
                         raw = await self.get_device(candidate)
                         if self.ip_matches(mgmt_ip, raw):
-                            return candidate
+                            ip_candidates.append(candidate)
+            if len(ip_candidates) == 1:
+                return ip_candidates[0]
         return None
 
     async def _task(self, device_id: str, task: dict, timeout: float = 15.0) -> bool:
