@@ -12,10 +12,41 @@ from app.models.olt import Olt, OltAccess, PonPort
 from app.models.onu import Onu
 from app.models.user import User
 
+# Kolom yang dibaca OltOut (satu definisi untuk list_active dan
+# list_rows): entitas penuh ikut menarik bytes kredensial
+# terenkripsi dan JSONB capabilities/cards/uplink/settings per OLT
+# pada tiap muat daftar, padahal tidak satu pun dibaca barisnya
+# (putaran 72 E). Daftar ini wajib mengikuti field OltOut: field
+# baru yang tidak dimuat memicu lazy-load sinkron saat
+# model_validate dan MissingGreenlet pada sesi async (insiden
+# dashboard 422 health_cli_at/health_snmp_at 2026-12-04).
+_OLT_OUT_LOAD = (
+    Olt.name, Olt.host, Olt.vendor, Olt.model, Olt.firmware_version,
+    Olt.cli_protocol, Olt.cli_port, Olt.cli_username, Olt.snmp_port,
+    Olt.snmp_version, Olt.pon_port_count, Olt.max_onu_per_port,
+    Olt.location, Olt.status, Olt.last_sync_at, Olt.health_cli_at,
+    Olt.health_snmp_at, Olt.last_error, Olt.is_active, Olt.owner_id,
+)
+
 
 async def get_active(db: AsyncSession, olt_id: int, scope: Scope) -> Olt | None:
     stmt = scoped(select(Olt).where(Olt.id == olt_id, Olt.deleted_at.is_(None)), Olt.id, scope)
     return await db.scalar(stmt)
+
+
+async def get_active_identity(db: AsyncSession, olt_id: int,
+                              scope: Scope) -> tuple[int, object] | None:
+    """(id, created_at) OLT aktif ter-scope tanpa entitas penuh.
+
+    sync_status dipolling 3 detik selama rantai sinkron aktif dan
+    status_payload hanya membaca dua kolom itu; entitas penuh
+    menarik kredensial + JSONB per poll (putaran 72 E). Scope dan
+    404-nya sama dengan get_active."""
+    stmt = scoped(
+        select(Olt.id, Olt.created_at).where(
+            Olt.id == olt_id, Olt.deleted_at.is_(None)), Olt.id, scope)
+    row = (await db.execute(stmt)).first()
+    return (row[0], row[1]) if row is not None else None
 
 
 async def get_active_with_owner(db: AsyncSession, olt_id: int,
@@ -29,6 +60,15 @@ async def get_active_with_owner(db: AsyncSession, olt_id: int,
     benar-benar hilang (tidak mungkin lewat FK) jatuh ke "—"."""
     stmt = scoped(
         select(Olt, User.full_name)
+        # Hanya kolom yang dibaca OltDetail (OltOut + kesehatan +
+        # kartu/uplink): entitas penuh ikut menarik kredensial
+        # terenkripsi, capabilities, dan settings yang tidak
+        # dibaca halaman Detail OLT (putaran 72 E).
+        .options(load_only(
+            *_OLT_OUT_LOAD, Olt.cpu_pct, Olt.ram_pct,
+            Olt.temperature_c, Olt.uptime_seconds,
+            Olt.software_version, Olt.sys_name, Olt.sys_location,
+            Olt.cards, Olt.uplink_ports))
         .outerjoin(User, User.id == Olt.owner_id)
         .where(Olt.id == olt_id, Olt.deleted_at.is_(None)),
         Olt.id, scope)
@@ -160,7 +200,11 @@ async def lock_olt_for_write_phase(db: AsyncSession, olt_id: int) -> Olt | None:
     return locked
 
 async def list_active(db: AsyncSession, scope: Scope) -> list[Olt]:
-    stmt = scoped(select(Olt).where(Olt.deleted_at.is_(None)).order_by(Olt.name), Olt.id, scope)
+    # Pemanggil tunggalnya list_olts hanya merender OltOut:
+    # load_only kolom OltOut (putaran 72 E), pola list_rows.
+    stmt = scoped(
+        select(Olt).options(load_only(*_OLT_OUT_LOAD))
+        .where(Olt.deleted_at.is_(None)).order_by(Olt.name), Olt.id, scope)
     return list((await db.execute(stmt)).scalars().all())
 
 async def list_rows(db: AsyncSession, scope: Scope, search: str | None = None):
@@ -186,20 +230,9 @@ async def list_rows(db: AsyncSession, scope: Scope, search: str | None = None):
                func.count().filter(Onu.status == "online"),
                func.count().filter(Onu.status == "los"))
         # Hanya kolom yang dibaca OltRow (OltOut + cpu/ram/suhu):
-        # entitas penuh ikut menarik bytes kredensial terenkripsi dan
-        # JSONB cards/uplink/settings per OLT pada tiap muat Dashboard
-        # dan OLT Management, padahal tidak satu pun dibaca barisnya.
-        # Daftar ini wajib mengikuti field OltOut: field baru yang tidak
-        # dimuat memicu lazy-load sinkron saat model_validate dan
-        # MissingGreenlet pada sesi async (insiden dashboard 422
-        # health_cli_at/health_snmp_at 2026-12-04).
+        # daftar kolom OltOut satu definisi di _OLT_OUT_LOAD.
         .options(load_only(
-            Olt.name, Olt.host, Olt.vendor, Olt.model, Olt.firmware_version,
-            Olt.cli_protocol, Olt.cli_port, Olt.cli_username, Olt.snmp_port, Olt.snmp_version,
-            Olt.pon_port_count, Olt.max_onu_per_port, Olt.location,
-            Olt.status, Olt.last_sync_at, Olt.health_cli_at,
-            Olt.health_snmp_at, Olt.last_error, Olt.is_active,
-            Olt.owner_id, Olt.cpu_pct, Olt.ram_pct, Olt.temperature_c))
+            *_OLT_OUT_LOAD, Olt.cpu_pct, Olt.ram_pct, Olt.temperature_c))
         .join(owner, Olt.owner_id == owner.id)
         .outerjoin(Onu, (Onu.olt_id == Olt.id) & Onu.deleted_at.is_(None))
         .where(Olt.deleted_at.is_(None))
@@ -256,15 +289,13 @@ async def soft_delete_onus(db: AsyncSession, olt_id: int, when) -> int:
     )
     return result.rowcount or 0
 
-async def list_pon_ports(db: AsyncSession, olt_id: int) -> list[tuple[PonPort, int, int, float | None]]:
-    """Baris PON satu OLT + hitungan ONU/online + rata-rata Rx.
+def _pon_ports_stmt(olt_id: int, slot: int | None = None,
+                    port: int | None = None):
+    """Statement baris PON + hitungan ONU/online + rata-rata Rx.
 
-    Satu LEFT JOIN + GROUP BY menggantikan tiga subquery skalar
-    berkorelasi per baris PON (alasan sama dengan list_rows). avg()
-    mengabaikan NULL, jadi rata-rata Rx sama dengan bentuk lama yang
-    memfilter rx IS NOT NULL; PON tanpa ONU aktif tetap muncul dengan
-    hitungan 0 dan rata-rata None.
-    """
+    Satu definisi untuk list_pon_ports (semua PON satu OLT) dan
+    pon_port_row (satu PON): hitungan dan rata-rata tidak boleh
+    menyimpang antara daftar dan baca-balik satu baris."""
     stmt = (
         select(PonPort,
                func.count(Onu.pon_port_id),
@@ -279,10 +310,39 @@ async def list_pon_ports(db: AsyncSession, olt_id: int) -> list[tuple[PonPort, i
         .group_by(PonPort.id)
         .order_by(PonPort.slot, PonPort.port)
     )
-    return [
-        (pon, count, online, float(avg) if avg is not None else None)
-        for pon, count, online, avg in await db.execute(stmt)
-    ]
+    if slot is not None:
+        stmt = stmt.where(PonPort.slot == slot)
+    if port is not None:
+        stmt = stmt.where(PonPort.port == port)
+    return stmt
+
+
+def _pon_row(pon, count, online, avg) -> tuple[PonPort, int, int, float | None]:
+    return (pon, count, online, float(avg) if avg is not None else None)
+
+
+async def list_pon_ports(db: AsyncSession, olt_id: int) -> list[tuple[PonPort, int, int, float | None]]:
+    """Baris PON satu OLT + hitungan ONU/online + rata-rata Rx.
+
+    Satu LEFT JOIN + GROUP BY menggantikan tiga subquery skalar
+    berkorelasi per baris PON (alasan sama dengan list_rows). avg()
+    mengabaikan NULL, jadi rata-rata Rx sama dengan bentuk lama yang
+    memfilter rx IS NOT NULL; PON tanpa ONU aktif tetap muncul dengan
+    hitungan 0 dan rata-rata None.
+    """
+    return [_pon_row(*row) for row in await db.execute(_pon_ports_stmt(olt_id))]
+
+
+async def pon_port_row(db: AsyncSession, olt_id: int, slot: int,
+                       port: int) -> tuple[PonPort, int, int, float | None] | None:
+    """Satu baris PON + agregatnya (baca-balik update_pon_port).
+
+    Bentuk lama menjalankan list_pon_ports (GROUP BY semua PON OLT)
+    lalu memilih satu baris di Python untuk mengembalikan satu
+    PonPortOut (putaran 72 E); statement yang sama dengan saringan
+    slot/port mengagregat satu PON saja."""
+    row = (await db.execute(_pon_ports_stmt(olt_id, slot, port))).first()
+    return _pon_row(*row) if row is not None else None
 
 
 async def pon_capacity_rows(db: AsyncSession, olt_id: int) -> list[tuple[PonPort, int, int | None]]:

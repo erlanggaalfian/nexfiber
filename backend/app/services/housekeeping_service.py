@@ -139,6 +139,78 @@ SENSITIVE_RESULT_KEYS = ("running_config", "output")
 # kredensial PPPoE/WiFi berhari-hari di DB dan backup (R9-3).
 SENSITIVE_SCRUB_AFTER_HOURS = 1
 
+# Watermark jendela scrub (putaran 72 E): tanpa batas bawah, kedua loop
+# scrub mengevaluasi saringan JSONB (has_key hasil, cast teks + ILIKE
+# payload) atas SELURUH job terminal yang lebih tua dari cutoff pada
+# setiap jalan per jam. Payload polos sengaja tidak ditandai
+# sensitive_scrubbed (semantik putaran 56: payload yang tidak pernah
+# memuat rahasia tidak diubah dan tidak terhitung scrubbed), jadi
+# baris-baris itu dievaluasi ulang tiap jam sampai terpurge pada
+# retensi 180 hari; biaya jalan per jam tumbuh sebanding ukuran tabel
+# jobs (job berkala per menit per OLT membuat tabel ini besar).
+# Watermark menyimpan cutoff jalan scrub terakhir yang tuntas; jalan
+# berikutnya hanya memindai finished_at di (watermark - tumpang
+# tindih, cutoff]. finished_at selalu ditulis ~sekarang pada transisi
+# terminal, jadi baris yang baru terminal tidak pernah lahir di
+# belakang jendela; tumpang tindih 7 hari menutup baris yang selesai
+# selagi jalan sebelumnya memindai batch-nya (batch berurutan id bisa
+# melewati job lama yang baru selesai) dan selisih jam kecil.
+# Watermark hanya maju sesudah kedua loop tuntas: jalan yang gagal di
+# tengah memindai ulang jendelanya, dan baris yang sudah di-scrub
+# tersaring keluar oleh has_key/penanda seperti sebelumnya. Watermark
+# hilang atau rusak berarti pindai penuh (perilaku lama), bukan
+# melewatkan scrub diam-diam.
+SCRUB_WATERMARK_KEY = "housekeeping_scrub_watermark"
+SCRUB_WINDOW_OVERLAP = timedelta(days=7)
+
+
+def _parse_scrub_watermark(value: object) -> datetime | None:
+    """Watermark dari nilai Setting; bentuk tak dikenal = None (pindai penuh)."""
+    if not isinstance(value, dict):
+        return None
+    raw = value.get("finished_before")
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(UTC)
+
+
+def _scrub_lower_bound(watermark: datetime | None) -> datetime | None:
+    """Batas bawah finished_at jendela scrub; None = tanpa batas (pindai penuh)."""
+    if watermark is None:
+        return None
+    return watermark - SCRUB_WINDOW_OVERLAP
+
+
+async def _load_scrub_watermark(db: AsyncSession) -> datetime | None:
+    from app.models.setting import Setting
+
+    row = await db.get(Setting, SCRUB_WATERMARK_KEY)
+    return _parse_scrub_watermark(row.value if row is not None else None)
+
+
+async def _store_scrub_watermark(db: AsyncSession, cutoff: datetime,
+                                 previous: datetime | None) -> None:
+    """Majukan watermark ke cutoff jalan ini (monoton: tidak pernah mundur)."""
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from app.models.setting import Setting
+
+    target = cutoff if previous is None else max(previous, cutoff)
+    stmt = pg_insert(Setting).values(
+        key=SCRUB_WATERMARK_KEY,
+        value={"finished_before": target.isoformat()})
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[Setting.key],
+        set_={"value": {"finished_before": target.isoformat()}})
+    await db.execute(stmt)
+    await db.commit()
+
 
 async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = None) -> int:
     """Kosongkan isi sensitif jobs.result sesudah 1 jam (K9).
@@ -149,6 +221,13 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
     dipertahankan; hanya kunci sensitif yang dibuang."""
     now = now or datetime.now(UTC)
     cutoff = now - timedelta(hours=SENSITIVE_SCRUB_AFTER_HOURS)
+    # Jendela watermark (lihat SCRUB_WATERMARK_KEY): kedua loop di
+    # bawah hanya memindai finished_at sesudah batas bawah jendela.
+    # Tanpa watermark (jalan pertama, baris pengaturan hilang/rusak)
+    # batasnya None dan pemindaian penuh seperti perilaku lama.
+    watermark = await _load_scrub_watermark(db)
+    lower = _scrub_lower_bound(watermark)
+    window = [Job.finished_at > lower] if lower is not None else []
     total = 0
     while True:
         # Saring di SQL hanya baris yang masih memuat kunci sensitif:
@@ -160,6 +239,7 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
                 Job.job_type.in_(SENSITIVE_JOB_TYPES),
                 Job.status.in_(("success", "failed", "cancelled")),
                 Job.finished_at.is_not(None), Job.finished_at < cutoff,
+                *window,
                 Job.result.is_not(None),
                 or_(*(Job.result.has_key(k) for k in SENSITIVE_RESULT_KEYS)),
             ).order_by(Job.id).limit(BATCH)
@@ -206,6 +286,7 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
             select(Job).where(
                 Job.status.in_(("success", "failed", "cancelled")),
                 Job.finished_at.is_not(None), Job.finished_at < cutoff,
+                *window,
                 Job.payload.is_not(None),
                 ~Job.payload.has_key("sensitive_scrubbed"),
                 secret_hint,
@@ -226,7 +307,12 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
             await db.commit()
             total += scrubbed
         if len(rows) < BATCH or processed == 0:
-            return total
+            break
+    # Kedua loop tuntas: watermark maju ke cutoff jalan ini. Jalan
+    # yang gagal sebelum titik ini tidak memajukan watermark, jadi
+    # jendelanya dipindai ulang jalan berikutnya.
+    await _store_scrub_watermark(db, cutoff, watermark)
+    return total
 
 
 async def purge_all(db: AsyncSession, now: datetime | None = None) -> dict[str, int]:

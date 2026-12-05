@@ -36,14 +36,20 @@ def test_pon_ports_capacity_prefers_port_max_onus():
 
 
 async def test_update_pon_port_device_fields_are_501(monkeypatch):
-    # Cek cakupan (_get_pon) berjalan sebelum 501 sejak putaran 5 paket
-    # API: PON di luar scope/tidak ada menjawab 404, jadi tes ini
-    # memalsukan PON yang ditemukan lalu menuntut 501 untuk field
-    # perangkatnya.
-    async def found_pon(db, olt_id, slot, port, user):
+    # Cek cakupan berjalan sebelum 501 sejak putaran 5 paket API:
+    # PON di luar scope/tidak ada menjawab 404, jadi tes ini
+    # memalsukan OLT ter-scope dan PON yang ditemukan lalu menuntut
+    # 501 untuk field perangkatnya. Putaran 72: update_pon_port
+    # mengambil OLT sekali (get_olt) lalu PON lewat
+    # olt_repo.get_pon_port, bukan _get_pon.
+    async def found_olt(db, olt_id, user):
+        return SimpleNamespace(id=olt_id)
+
+    async def found_pon(db, olt_id, slot, port):
         return _pon()
 
-    monkeypatch.setattr(svc, "_get_pon", found_pon)
+    monkeypatch.setattr(svc, "get_olt", found_olt)
+    monkeypatch.setattr(svc.olt_repo, "get_pon_port", found_pon)
     with pytest.raises(NotSupportedError):
         await svc.update_pon_port(None, 1, 2, 3, PonPortUpdate(admin_state="disabled"), None)
     with pytest.raises(NotSupportedError):

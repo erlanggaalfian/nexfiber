@@ -163,10 +163,17 @@ async def test_previous_sampler_mengambil_sampel_terbaru():
             ])
             await db.commit()
         async with SessionLocal() as db:
-            prev = await _previous(db, [ids.onu_id])
+            # Putaran 72: _previous dibatasi jendela since (max_delta
+            # sampler); sampel 5 dan 10 menit lalu masuk jendela 15
+            # menit, sampel lebih tua dari jendela tidak terbaca.
+            prev = await _previous(
+                db, [ids.onu_id], since=now - timedelta(minutes=15))
             assert prev[ids.onu_id].in_octets == 300
             assert prev[ids.onu_id].out_octets == 500
-            assert await _previous(db, []) == {}
+            assert await _previous(db, [], since=now) == {}
+            assert await _previous(
+                db, [ids.onu_id],
+                since=now - timedelta(minutes=1)) == {}
     finally:
         await _cleanup(tag, ids)
 

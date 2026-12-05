@@ -323,14 +323,19 @@ async def advance_active_chains() -> None:
                 log.exception("gagal memajukan rantai sinkron OLT %s", olt_id)
 
 
-def status_payload(olt: Olt, record: dict | None) -> dict:
-    """Bentuk jawaban GET /api/olts/{id}/sync-status (kontrak frontend oltSync.ts)."""
+def status_payload(olt_id: int, created_at: datetime | None,
+                   record: dict | None) -> dict:
+    """Bentuk jawaban GET /api/olts/{id}/sync-status (kontrak frontend oltSync.ts).
+
+    Hanya id + created_at OLT yang dibutuhkan: sync_status yang
+    dipolling 3 detik tidak lagi menarik entitas Olt penuh untuk
+    dua kolom ini (putaran 72 E)."""
     if record is None:
-        record = _blank(olt.created_at or datetime.now(UTC), "none")
+        record = _blank(created_at or datetime.now(UTC), "none")
         record["state"] = "pending"
         record["updated_at"] = None
     return {
-        "olt_id": olt.id,
+        "olt_id": olt_id,
         "state": record["state"],
         "trigger": record.get("trigger"),
         "updated_at": record.get("updated_at"),

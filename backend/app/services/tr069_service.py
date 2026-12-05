@@ -534,14 +534,37 @@ async def onu_detail(db: AsyncSession, onu_id: int, user: User) -> dict:
         await db.commit()
         # Jalur request panel TR-069: resolusi berbatas total 8
         # detik; NBI lambat menjawab acs_error jujur, bukan
-        # menahan GET puluhan detik.
+        # menahan GET puluhan detik. Cabang refresh device basi
+        # dimatikan di jalur ini (putaran 72 E): ia mengirim POST
+        # refreshObject ke CPE lain, efek samping tulis yang tidak
+        # boleh dipicu GET panel; jalur job/derive tetap
+        # menjalankannya.
         device_id, raw = await _verified_device(
-            client, onu, mgmt_ip, budget_s=8.0)
+            client, onu, mgmt_ip, budget_s=8.0,
+            allow_stale_refresh=False)
         if device_id and raw:
-            # GET murni baca: id hasil resolusi dipakai lokal untuk
-            # ringkasan ini saja. Penyimpanan cache id adalah tugas
-            # jalur job (_resolve_device_id), bukan jalur baca.
             device = acs.device_summary(raw)
+            # Id terverifikasi disimpan (putaran 72 E), sama
+            # seperti jalur derive Detail ONU yang sudah
+            # memersist id hasil resolusinya: tanpa ini tiap buka
+            # panel mengulang pencarian device penuh karena id
+            # hasil pencarian panel dibuang. UPDATE bersyarat
+            # serial yang sama dengan yang diverifikasi: replace
+            # yang commit di tengah resolusi mengganti serial dan
+            # mengosongkan id, dan tulisan panel tidak boleh
+            # menghidupkan id perangkat lama pada baris berserial
+            # baru. ID ACS melebihi lebar kolom (100) tidak
+            # disimpan, pola _resolve_device_raw.
+            if len(device_id) <= 100 \
+                    and onu.genieacs_device_id != device_id:
+                await db.execute(
+                    update(Onu).where(
+                        Onu.id == onu.id,
+                        Onu.serial_number == onu.serial_number,
+                        Onu.deleted_at.is_(None),
+                    ).values(genieacs_device_id=device_id))
+                await db.commit()
+                onu.genieacs_device_id = device_id
     except (acs.AcsError, ForbiddenError) as exc:
         acs_error = exc.message if hasattr(exc, "message") else str(exc)
     return {
@@ -1347,10 +1370,23 @@ async def _onu_mgmt_ip(db: AsyncSession, onu: Onu) -> str | None:
     return str(value) if value else None
 
 
+def _memoized_raw(client, device_id: str) -> dict | None:
+    """Raw terverifikasi dari memo klien pencarian, bila klien punya.
+
+    Klien palsu tes yang hanya menyediakan find_device_id tidak
+    punya memo: jawabannya None dan pemanggil mengambil pohonnya
+    lewat get_device seperti bentuk lama."""
+    verified_raw = getattr(client, "verified_raw", None)
+    if verified_raw is None:
+        return None
+    return verified_raw(device_id)
+
+
 async def _verified_device(
         client: acs.GenieAcsClient, onu: Onu,
         mgmt_ip: str | None = None,
-        budget_s: float = 30.0) -> tuple[str | None, dict | None]:
+        budget_s: float = 30.0,
+        allow_stale_refresh: bool = True) -> tuple[str | None, dict | None]:
     """(device_id, raw) yang terbukti milik ONU ini.
 
     Id tersimpan yang serial dan IP-nya tidak cocok tidak langsung
@@ -1391,12 +1427,20 @@ async def _verified_device(
             found = await client.find_device_id(
                 onu.serial_number, mgmt_ip,
                 pppoe_username=getattr(onu, "pppoe_username", None),
-                budget_s=_remaining())
+                budget_s=_remaining(),
+                allow_stale_refresh=allow_stale_refresh)
             if not found or found == device_id:
                 return device_id, raw
             device_id = found
-            raw = await client.get_device(
-                device_id, timeout=min(10.0, _remaining()))
+            # Raw terverifikasi pencarian dipakai ulang lewat memo
+            # klien (putaran 72 E): bentuk lama membuangnya lalu
+            # membayar get_device kedua untuk pohon yang sama.
+            # Jalur temuan tanpa memo (cadangan PPPoE, klien palsu
+            # tes) tetap mengambil pohonnya.
+            raw = _memoized_raw(client, device_id)
+            if raw is None:
+                raw = await client.get_device(
+                    device_id, timeout=min(10.0, _remaining()))
             if raw is not None and not client.serial_matches(
                     onu.serial_number, raw) \
                     and not client.ip_matches(mgmt_ip, raw):
@@ -1406,11 +1450,14 @@ async def _verified_device(
     device_id = await client.find_device_id(
         onu.serial_number, mgmt_ip,
         pppoe_username=getattr(onu, "pppoe_username", None),
-        budget_s=_remaining())
+        budget_s=_remaining(),
+        allow_stale_refresh=allow_stale_refresh)
     if not device_id:
         return None, None
-    raw = await client.get_device(
-        device_id, timeout=min(10.0, _remaining()))
+    raw = _memoized_raw(client, device_id)
+    if raw is None:
+        raw = await client.get_device(
+            device_id, timeout=min(10.0, _remaining()))
     if raw is not None and not client.serial_matches(onu.serial_number, raw) \
             and not client.ip_matches(mgmt_ip, raw) \
             and not client.pppoe_matches(

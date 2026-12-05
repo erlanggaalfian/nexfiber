@@ -181,9 +181,18 @@ async def _walk_table(snmp: SnmpTransport, base_oid: str) -> dict[tuple[int, int
     return out
 
 
-async def _previous(db: AsyncSession, onu_ids: list[int]) -> dict[int, object]:
-    """Sampel terakhir per ONU. DISTINCT ON = satu baris terbaru per onu_id dalam satu
-    query (index (onu_id, sampled_at) dipakai), bukan N query.
+async def _previous(db: AsyncSession, onu_ids: list[int], *,
+                    since: datetime) -> dict[int, object]:
+    """Sampel terakhir per ONU sejak `since`. DISTINCT ON = satu baris
+    terbaru per onu_id dalam satu query (index (onu_id, sampled_at)
+    dipakai), bukan N query.
+
+    Batas bawah waktu (putaran 72 E): sampel sebelumnya yang lebih
+    tua dari max_delta selalu menghasilkan bps None di delta_bps
+    (seconds > max_delta_s), persis sama seperti tidak ada sampel
+    sebelumnya, jadi membatasi pindaian ke jendela max_delta tidak
+    mengubah hasil satu pun sambil membatasi DISTINCT ON ke
+    segelintir sampel per ONU alih-alih seluruh retensi histori.
 
     Hanya kolom yang dibaca perhitungan delta: entitas penuh ikut
     menarik id per ONU tanpa dibaca. Baris hasil mendukung akses
@@ -193,7 +202,8 @@ async def _previous(db: AsyncSession, onu_ids: list[int]) -> dict[int, object]:
     stmt = (
         select(OnuTrafficHistory.onu_id, OnuTrafficHistory.sampled_at,
                OnuTrafficHistory.in_octets, OnuTrafficHistory.out_octets)
-        .where(OnuTrafficHistory.onu_id.in_(onu_ids))
+        .where(OnuTrafficHistory.onu_id.in_(onu_ids),
+               OnuTrafficHistory.sampled_at >= since)
         .order_by(OnuTrafficHistory.onu_id, OnuTrafficHistory.sampled_at.desc())
         .distinct(OnuTrafficHistory.onu_id)
     )
@@ -231,13 +241,16 @@ async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
             .where(Onu.olt_id == olt.id, Onu.deleted_at.is_(None))
         )
     }
-    previous = await _previous(db, [onu.id for onu in onus.values()])
     # Batas jeda mengikuti interval yang dikonfigurasi operator, dibaca dari
-    # pengaturan yang sama dengan jadwal sampler (schedules.py).
+    # pengaturan yang sama dengan jadwal sampler (schedules.py). Dibaca
+    # sebelum _previous: jendela since-nya adalah max_delta yang sama.
     from app.services.olt_service import get_advanced_settings
 
     adv = await get_advanced_settings(db)
     max_delta = max_delta_s_for(traffic_interval_minutes(adv))
+    previous = await _previous(
+        db, [onu.id for onu in onus.values()],
+        since=now - timedelta(seconds=max_delta))
 
     # ONU yang hanya muncul di satu tabel (RX saja atau TX saja) sebelumnya dibuang
     # diam-diam: tidak ada baris, tidak ada jejak. Baris null sengaja TIDAK ditulis

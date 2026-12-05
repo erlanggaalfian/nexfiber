@@ -504,10 +504,7 @@ def test_onboarding_blank_and_status_payload_none_record():
         key for key, _label, _job in olt_onboarding.STAGES]
     assert all(s["status"] == "pending" and s["count"] is None
                for s in blank["stages"])
-    olt = Olt(id=42, name="r5t", host="192.0.2.1", vendor="zte", model="C320",
-              cli_username="x", cli_password_enc=b"x", snmp_community_enc=b"x",
-              owner_id=1, pon_port_count=8, created_at=now)
-    payload = olt_onboarding.status_payload(olt, None)
+    payload = olt_onboarding.status_payload(42, now, None)
     # Tanpa catatan rantai: pending jujur dengan updated_at None,
     # bukan sukses karangan.
     assert payload["olt_id"] == 42 and payload["state"] == "pending"

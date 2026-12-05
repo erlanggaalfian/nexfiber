@@ -662,8 +662,16 @@ async def refresh_lock(db: AsyncSession, job_id: int,
     if started_at is not _TOKEN_UNSET:
         cond.append(Job.started_at.is_(None) if started_at is None
                     else Job.started_at == started_at)
+    # updated_at ditahan pada nilai lamanya (putaran 72 E): onupdate
+    # ORM menaikkan updated_at pada UPDATE ini, dan stream SSE
+    # mengunci perubahan pada (id, updated_at), jadi heartbeat 60
+    # detik mengirim ulang baris penuh job running yang sama ke
+    # semua klien tiap menit padahal statusnya tidak berubah.
+    # locked_at bukan bagian JobOut, jadi tidak ada perubahan yang
+    # perlu di-stream dari heartbeat.
     await db.execute(
-        update(Job).where(*cond).values(locked_at=datetime.now(UTC))
+        update(Job).where(*cond).values(
+            locked_at=datetime.now(UTC), updated_at=Job.updated_at)
     )
 
 async def active_write_job_id(db: AsyncSession, olt_id: int,

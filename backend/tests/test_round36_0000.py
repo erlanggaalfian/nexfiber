@@ -247,7 +247,9 @@ def test_count_olt_dan_pon_memakai_kolom_indeks():
     from app.repositories import olt_repo
 
     src_rows = inspect.getsource(olt_repo.list_rows)
-    src_pon = inspect.getsource(olt_repo.list_pon_ports)
+    # Putaran 72: statement PON bersama _pon_ports_stmt (list_pon_ports
+    # dan pon_port_row satu PON); count indeks diperiksa di sana.
+    src_pon = inspect.getsource(olt_repo._pon_ports_stmt)
     assert "func.count(Onu.olt_id)" in src_rows
     assert "func.count(Onu.pon_port_id)" in src_pon
     assert "Onu.id.isnot(None)" not in src_rows

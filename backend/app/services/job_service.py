@@ -225,33 +225,17 @@ async def diagnostic_xact_lock(db: AsyncSession, onu_id: int) -> None:
     )
 
 
-async def enqueue(
-    db: AsyncSession,
-    job_type: str,
-    *,
-    olt_id: int | None = None,
-    onu_id: int | None = None,
-    payload: dict | None = None,
-    priority: int = 100,
-    created_by: int | None = None,
-    max_attempts: int = 3,
-) -> Job:
-    """Insert a pending job. Does not commit â€” caller's transaction decides.
+def _validate_enqueue(job_type: str, olt_id: int | None, priority: int,
+                      max_attempts: int) -> int:
+    """Validasi pintu masuk enqueue bersama; mengembalikan max_attempts efektif.
 
-    For sync_* job types the partial unique index (uq_jobs_sync_pending_per_olt) is the only
-    anti-pileup check (PRD 4.4: "scheduler tidak membuat job baru bila job sejenis ... masih
-    pending/running") — we don't duplicate that check here, we just surface the resulting
-    unique violation as a ConflictError so the scheduler can skip it quietly. Index kedua
-    (uq_jobs_active_per_onu) melakukan hal sama untuk job per ONU, jadi dua proses yang
-    menekan tombol sama bersamaan tetap menghasilkan tepat satu job.
-    """
-    # Validasi di pintu masuk: job_type di luar enum Postgres sebelumnya
-    # lolos sampai flush lalu meledak DataError 500 (bukan IntegrityError,
-    # jadi tidak tertangkap pembungkus konflik di bawah), dan tipe sah
-    # tanpa handler baru gagal KeyError di worker sesudah operator mengira
-    # job-nya antre. Tolak sejak enqueue dengan 422 yang jelas. Batas
-    # priority mengikuti SmallInteger kolomnya; max_attempts dibatasi
-    # supaya retry tidak bisa disetel tak berujung oleh pemanggil.
+    job_type di luar enum Postgres sebelumnya lolos sampai flush lalu
+    meledak DataError 500 (bukan IntegrityError, jadi tidak tertangkap
+    pembungkus konflik), dan tipe sah tanpa handler baru gagal
+    KeyError di worker sesudah operator mengira job-nya antre. Tolak
+    sejak enqueue dengan 422 yang jelas. Batas priority mengikuti
+    SmallInteger kolomnya; max_attempts dibatasi supaya retry tidak
+    bisa disetel tak berujung oleh pemanggil."""
     if olt_id is None:
         # Semua tipe job saat ini per-OLT; job tanpa OLT baru gagal di
         # worker sebagai NotFound permanen sesudah operator mengira job
@@ -279,6 +263,30 @@ async def enqueue(
         raise ValidationAppError(f"Prioritas job di luar rentang: {priority}")
     if not 1 <= max_attempts <= 10:
         raise ValidationAppError(f"max_attempts job di luar rentang: {max_attempts}")
+    return max_attempts
+
+
+async def enqueue(
+    db: AsyncSession,
+    job_type: str,
+    *,
+    olt_id: int | None = None,
+    onu_id: int | None = None,
+    payload: dict | None = None,
+    priority: int = 100,
+    created_by: int | None = None,
+    max_attempts: int = 3,
+) -> Job:
+    """Insert a pending job. Does not commit â€” caller's transaction decides.
+
+    For sync_* job types the partial unique index (uq_jobs_sync_pending_per_olt) is the only
+    anti-pileup check (PRD 4.4: "scheduler tidak membuat job baru bila job sejenis ... masih
+    pending/running") — we don't duplicate that check here, we just surface the resulting
+    unique violation as a ConflictError so the scheduler can skip it quietly. Index kedua
+    (uq_jobs_active_per_onu) melakukan hal sama untuk job per ONU, jadi dua proses yang
+    menekan tombol sama bersamaan tetap menghasilkan tepat satu job.
+    """
+    max_attempts = _validate_enqueue(job_type, olt_id, priority, max_attempts)
     if olt_id is not None:
         # Kunci baris OLT + cek aktif di titik pusat (K2): semua jalur
         # enqueue sudah menuntut OLT aktif di pemanggilnya, kunci ini
@@ -398,6 +406,132 @@ async def enqueue(
         # global memetakannya jujur, bukan pesan "masih pending" palsu.
         raise
     return job
+
+
+async def enqueue_many_onu(
+    db: AsyncSession,
+    job_type: str,
+    *,
+    olt_id: int,
+    onu_ids: list[int],
+    payload: dict | None = None,
+    priority: int = 100,
+    created_by: int | None = None,
+    max_attempts: int = 3,
+) -> list[int]:
+    """Antre job per-ONU yang sama untuk banyak ONU dalam statement konstan.
+
+    Jalur massal (reboot PON/slot) sebelumnya memanggil enqueue()
+    per ONU: tiap panggilan mengulang kunci baris OLT (SET LOCAL +
+    savepoint + SELECT FOR UPDATE + RELEASE + SET LOCAL), probe
+    pasangan ONU-OLT, dan INSERT dalam savepoint sendiri, sekitar 9
+    statement per ONU. Slot penuh 2.048 ONU berarti belasan ribu
+    statement berurutan dalam satu permintaan HTTP, semuanya di
+    bawah kunci baris OLT yang sama. Fungsi ini mempertahankan
+    semantik enqueue() per item dengan jumlah statement tetap:
+    validasi bersama sekali, kunci OLT sekali, cek pasangan semua
+    ONU dalam satu query, lalu satu INSERT multi-baris yang
+    melewati ONU berjob aktif lewat indeks anti-numpuk
+    uq_jobs_active_per_onu (ON CONFLICT DO NOTHING). ONU yang
+    dilewati tidak mengembalikan id, sama seperti ConflictError
+    yang ditangkap pemanggil loop lama. Pasangan (onu_id, olt_id)
+    yang tidak cocok tetap menggagalkan seluruh permintaan dengan
+    ValidationAppError yang sama seperti enqueue() satuan.
+
+    Mengembalikan id job yang benar-benar terantre, mengikuti
+    urutan onu_ids masukan (duplikat masukan hanya diantrekan
+    sekali). Tidak commit: transaksi pemanggil yang memutuskan,
+    sama seperti enqueue(). Tipe job beranti-numpuk level OLT atau
+    per payload tidak memakai jalur ini: semantiknya satu job aktif
+    per OLT/target, jadi ia jatuh ke loop enqueue() satuan supaya
+    cek advisory-nya tetap persis.
+    """
+    max_attempts = _validate_enqueue(job_type, olt_id, priority, max_attempts)
+    unique_ids = list(dict.fromkeys(onu_ids))
+    if not unique_ids:
+        return []
+    payload_key = PAYLOAD_SINGLE_ACTIVE.get(job_type)
+    if job_type in OLT_LEVEL_SINGLE_ACTIVE or (
+            payload_key is not None and payload is not None
+            and payload.get(payload_key) is not None):
+        job_ids: list[int] = []
+        for onu_id in unique_ids:
+            try:
+                job = await enqueue(
+                    db, job_type, olt_id=olt_id, onu_id=onu_id,
+                    payload=payload, priority=priority,
+                    created_by=created_by, max_attempts=max_attempts)
+                job_ids.append(job.id)
+            except ConflictError:
+                continue
+        return job_ids
+    # Kunci baris OLT + cek aktif sekali untuk seluruh batch (K2,
+    # sama seperti enqueue): transaksi ini memegang kunci sampai
+    # commit pemanggil, jadi pengulangan per ONU tidak menambah
+    # jaminan apa pun.
+    olt = await olt_repo.lock_olt(db, olt_id, timeout_ms=1000)
+    if olt is None or getattr(olt, "deleted_at", None) is not None \
+            or not getattr(olt, "is_active", True):
+        raise ConflictError(f"OLT {olt_id} nonaktif; aktifkan dulu sebelum antre job")
+    # Cek pasangan (onu_id, olt_id) semua ONU dalam satu query:
+    # pasangan yang tidak cocok mengirim perintah CLI ke OLT fisik
+    # yang salah, jadi satu penyimpangan menggagalkan batch dengan
+    # pesan yang sama seperti enqueue() satuan (ONU pertama yang
+    # menyimpang menurut urutan masukan yang dilaporkan).
+    from app.models.onu import Onu
+
+    owners = dict((await db.execute(
+        select(Onu.id, Onu.olt_id).where(Onu.id.in_(unique_ids)))).all())
+    for onu_id in unique_ids:
+        owner_olt_id = owners.get(onu_id)
+        if owner_olt_id is None:
+            raise ValidationAppError(f"ONU {onu_id} tidak ditemukan")
+        if owner_olt_id != olt_id:
+            raise ValidationAppError(
+                f"ONU {onu_id} milik OLT {owner_olt_id}, bukan OLT {olt_id}")
+    now = datetime.now(UTC)
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    stmt = pg_insert(Job).values([
+        {"job_type": job_type, "olt_id": olt_id, "onu_id": onu_id,
+         "payload": payload or {}, "priority": priority,
+         "created_by": created_by, "max_attempts": max_attempts,
+         "run_after": now}
+        for onu_id in unique_ids
+    ]).on_conflict_do_nothing(
+        index_elements=[Job.job_type, Job.onu_id],
+        index_where=text(
+            "status IN ('pending','running') AND onu_id IS NOT NULL"),
+    ).returning(Job.id, Job.onu_id)
+    try:
+        # Savepoint seperti enqueue(): kegagalan INSERT batch tidak
+        # boleh menghapus pekerjaan pemanggil yang sudah ter-flush
+        # dalam transaksi yang sama.
+        async with db.begin_nested():
+            inserted = (await db.execute(stmt)).all()
+    except IntegrityError as exc:
+        if not is_unique_violation(exc):
+            raise
+        # Balapan dengan transaksi lain yang mengantrekan ONU yang
+        # sama di antara cek dan INSERT batch (ON CONFLICT seharusnya
+        # menelan tabrakan indeks anti-numpuk; pelanggaran unik lain
+        # yang lolos ke sini jatuh ke loop satuan yang semantiknya
+        # sudah terbukti, bukan gagal total).
+        job_ids = []
+        for onu_id in unique_ids:
+            try:
+                job = await enqueue(
+                    db, job_type, olt_id=olt_id, onu_id=onu_id,
+                    payload=payload, priority=priority,
+                    created_by=created_by, max_attempts=max_attempts)
+                job_ids.append(job.id)
+            except ConflictError:
+                continue
+        return job_ids
+    # RETURNING tidak menjamin urutan: susun mengikuti masukan.
+    by_onu = {onu_id: job_id for job_id, onu_id in inserted}
+    return [by_onu[onu_id] for onu_id in unique_ids if onu_id in by_onu]
+
 
 async def get_job(db: AsyncSession, job_id: int, scope: Scope,
                   viewer: User | None = None) -> Job:

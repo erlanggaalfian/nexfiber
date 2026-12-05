@@ -131,8 +131,12 @@ def test_r7_command_validation_error_is_permanent():
 
 def test_r5_reboot_max_attempts_one():
     assert "reboot_onu" in worker.WRITE_CLI_JOBS
-    src = job_service.enqueue.__code__.co_consts
-    assert any("reboot_onu" in str(c) for c in src)
+    # Putaran 72: validasi enqueue bersama di _validate_enqueue
+    # (dipakai enqueue dan enqueue_many_onu); satu percobaan reboot
+    # diperiksa perilakunya, bukan konstanta kode enqueue lama.
+    assert job_service._validate_enqueue("reboot_onu", 1, 100, 3) == 1
+    assert job_service._validate_enqueue("tr069_reboot", 1, 100, 3) == 1
+    assert job_service._validate_enqueue("sync_onu_status", 1, 100, 3) == 3
 
 
 # --- K6: posisi kosong -------------------------------------------------------

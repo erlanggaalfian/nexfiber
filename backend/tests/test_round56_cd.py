@@ -238,11 +238,15 @@ async def test_find_device_id_anggaran_habis_jujur():
 
     with pytest.raises(acs.AcsError) as excinfo:
         await _client(handler).find_device_id(
-            "ZTEGC18DB646", budget_s=0.12)
+            "ZTEGC18DB646", budget_s=0.04)
     assert excinfo.value.transient is True
     assert "batas waktu" in str(excinfo.value)
-    # Tanpa anggaran pencarian ini menembak 7+ permintaan
-    # (kandidat langsung + 2 akar query + suffix + verifikasi).
+    # Anggaran 0,04 detik habis sesudah permintaan pertama (tidur
+    # 0,05 detik): pencarian berhenti di pemeriksaan anggaran
+    # berikutnya, bukan menjalankan semua strategi. (Anggaran
+    # diperkecil putaran 72 E: fase serial kini satu query
+    # gabungan, jadi anggaran lama 0,12 detik tidak lagi habis
+    # di tengah pencarian dua permintaan ini.)
     assert calls["n"] <= 4
 
 

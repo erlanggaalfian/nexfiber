@@ -109,9 +109,11 @@ class Onu(TimestampMixin, Base):
         Index("ix_onus_olt_rx_active", "olt_rx_power_dbm",
               postgresql_where=text("deleted_at IS NULL AND olt_rx_power_dbm IS NOT NULL"),
               postgresql_include=["id"]),
-        Index("ix_onus_last_seen_active", "last_seen_at",
-              postgresql_where=text("deleted_at IS NULL"),
-              postgresql_include=["id"]),
+        # ix_onus_last_seen_active DIBUANG putaran 72 E (migrasi
+        # e2130a000019): indeks itu menghalangi HOT pada sentuhan
+        # last_seen_at semenit sinkron status, dan hanya melayani
+        # sortir Configured last_seen yang tetap murah atas
+        # himpunan terfilter tanpa indeks.
         Index("ix_onus_onu_type_str_active", "onu_type",
               postgresql_where=text("deleted_at IS NULL")),
         Index("ix_onus_pon_status_rx_active", "pon_port_id", "status",

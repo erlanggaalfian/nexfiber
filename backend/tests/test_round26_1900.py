@@ -171,8 +171,11 @@ class _NoCommitDb:
 async def test_onu_detail_tr069_tidak_commit(monkeypatch):
     # Kontrak putaran 44 E-15: transaksi baca diakhiri (commit
     # tanpa tulisan) sebelum HTTP NBI supaya koneksi pool tidak
-    # ditahan ACS lambat; yang tetap dilarang adalah MENULIS
-    # (cache id tidak disimpan jalur baca).
+    # ditahan ACS lambat. Putaran 72: id device terverifikasi
+    # disimpan sesudah HTTP lewat UPDATE bersyarat serial (sama
+    # seperti jalur derive), supaya buka panel berikutnya tidak
+    # mengulang pencarian penuh; commit pertamanya tetap sebelum
+    # HTTP dan tulisan hanya id terverifikasi itu.
     onu = SimpleNamespace(id=5, serial_number="BDCMB1E3C820",
                           config_method="omci", tr069_profile_id=None,
                           genieacs_device_id=None)
@@ -201,12 +204,21 @@ async def test_onu_detail_tr069_tidak_commit(monkeypatch):
         await orig_commit()
 
     db.commit = recording_commit
+
+    async def recording_execute(stmt):
+        order.append("execute")
+        sql = str(stmt)
+        assert "genieacs_device_id" in sql and "serial_number" in sql
+
+    db.execute = recording_execute
     out = await tr069_service.onu_detail(db, 5, object())
     assert out["device"] is not None
     assert out["acs_error"] is None
     assert order.index("commit") < order.index("http")
-    # Cache id tidak ditulis jalur baca.
-    assert onu.genieacs_device_id is None
+    # Id terverifikasi disimpan sesudah HTTP (putaran 72), commit
+    # keduanya sesudah execute UPDATE bersyarat serial.
+    assert order.index("http") < order.index("execute")
+    assert onu.genieacs_device_id == "dev1"
 
 
 class _VpnDb:

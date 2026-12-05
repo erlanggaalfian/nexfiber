@@ -72,8 +72,12 @@ class Job(TimestampMixin, Base):
         # per klien (job_service._changed_keys, paginasi keyset).
         # Tanpa indeks ini tiap tick memindai seluruh jobs (retensi
         # 180 hari; terukur produksi 2026-12-03: Parallel Seq Scan +
-        # Sort atas 117 ribu baris).
-        Index("ix_jobs_updated_id", "updated_at", "id"),
+        # Sort atas 117 ribu baris). INCLUDE olt_id (putaran 72 E,
+        # migrasi e2130a000018): saringan scope fase 1 stream
+        # menambah olt_id IN (...), tanpa kolom itu di indeks klien
+        # ter-scope membayar heap fetch per baris jendela.
+        Index("ix_jobs_updated_id", "updated_at", "id",
+              postgresql_include=["olt_id"]),
         # Daftar jobs memfilter status lalu mengurutkan id menurun
         # dengan LIMIT; ix_jobs_claim (status, run_after, priority)
         # tidak memberi urutan id sehingga himpunan terfilter diurutkan

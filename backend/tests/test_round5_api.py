@@ -132,18 +132,26 @@ async def test_search_onus_ascii_digit_filter_still_works(monkeypatch):
 # ---------------------------------------------------------------- unit: 8 urutan 404/501
 
 async def test_update_pon_port_scope_check_before_501(monkeypatch):
-    async def missing_pon(db, olt_id, slot, port, user):
-        raise NotFoundError("Port PON tidak ditemukan")
+    # Putaran 72: cek cakupan update_pon_port lewat get_olt (scope
+    # OLT) + olt_repo.get_pon_port, bukan _get_pon; urutannya tetap
+    # 404 sebelum 501.
+    async def found_olt(db, olt_id, user):
+        return SimpleNamespace(id=olt_id)
 
-    monkeypatch.setattr(olt_svc, "_get_pon", missing_pon)
+    monkeypatch.setattr(olt_svc, "get_olt", found_olt)
+
+    async def missing_pon(db, olt_id, slot, port):
+        return None
+
+    monkeypatch.setattr(olt_svc.olt_repo, "get_pon_port", missing_pon)
     with pytest.raises(NotFoundError):
         await olt_svc.update_pon_port(
             None, 1, 2, 3, PonPortUpdate(admin_state="disabled"), None)
 
-    async def found_pon(db, olt_id, slot, port, user):
+    async def found_pon(db, olt_id, slot, port):
         return SimpleNamespace(id=5, slot=slot, port=port, max_onus=None)
 
-    monkeypatch.setattr(olt_svc, "_get_pon", found_pon)
+    monkeypatch.setattr(olt_svc.olt_repo, "get_pon_port", found_pon)
     with pytest.raises(NotSupportedError):
         await olt_svc.update_pon_port(
             None, 1, 2, 3, PonPortUpdate(admin_state="disabled"), None)
@@ -533,14 +541,29 @@ async def test_api_unicode_vlan_filter_and_replace_scope():
         pytest.skip("Postgres unreachable")
     tag = uuid.uuid4().hex[:8]
     ids = await _seed(tag)
+    vlan_master_id = None
     try:
+        # Putaran 70: filter master eksplisit 404 bila id hantu, jadi
+        # kasus digit ASCII sah memakai master VLAN nyata yang
+        # dibuat di sini (id master, bukan nomor VLAN).
+        from app.models.vlan import Vlan
+
+        async with SessionLocal() as db:
+            master = Vlan(olt_id=None, vlan_id=100, name=f"R5-{tag}",
+                          type="internet")
+            db.add(master)
+            await db.commit()
+            vlan_master_id = master.id
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
             r = await c.get("/api/onus", headers=_auth(ids.admin),
                             params={"vlan_id": "²"})
             assert r.status_code == 422, r.text
             r = await c.get("/api/onus", headers=_auth(ids.admin),
-                            params={"vlan_id": "100"})
+                            params={"vlan_id": str(vlan_master_id)})
             assert r.status_code == 200, r.text
+            r = await c.get("/api/onus", headers=_auth(ids.admin),
+                            params={"vlan_id": "999999999"})
+            assert r.status_code == 404, r.text
             # PRD 3.7: User dalam scope boleh replace (202 antre job).
             r = await c.post(f"/api/onus/{ids.serial}/replace",
                              headers=_auth(ids.user),
@@ -556,4 +579,10 @@ async def test_api_unicode_vlan_filter_and_replace_scope():
                              headers=_auth(ids.user))
             assert r.status_code == 403, r.text
     finally:
+        if vlan_master_id is not None:
+            from app.models.vlan import Vlan
+
+            async with SessionLocal() as db:
+                await db.execute(delete(Vlan).where(Vlan.id == vlan_master_id))
+                await db.commit()
         await _cleanup(tag)

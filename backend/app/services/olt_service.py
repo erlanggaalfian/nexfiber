@@ -1100,9 +1100,16 @@ async def sync_status(db: AsyncSession, olt_id: int, user: User) -> OltSyncStatu
     (advance_active_chains tiap 5 detik), jadi peran baca pun tidak bisa
     mengubah keadaan lewat endpoint ini.
     """
-    olt = await get_olt(db, olt_id, user)
+    # Hanya (id, created_at) yang dibaca status_payload: entitas
+    # penuh per poll 3 detik adalah kerja buang (putaran 72 E).
+    # Scope/404 sama dengan get_olt.
+    identity = await olt_repo.get_active_identity(
+        db, olt_id, scope_olt_ids(user))
+    if identity is None:
+        raise NotFoundError(f"OLT {olt_id} not found")
     record = await olt_onboarding.load_chain(db, olt_id)
-    return OltSyncStatus(**olt_onboarding.status_payload(olt, record))
+    return OltSyncStatus(**olt_onboarding.status_payload(
+        identity[0], identity[1], record))
 
 async def sync_all(db: AsyncSession, olt_id: int, user: User) -> OltSyncStatus:
     """Tombol "Sinkron ulang semua": rantai yang sama, idempoten (rantai yang masih
@@ -1115,7 +1122,8 @@ async def sync_all(db: AsyncSession, olt_id: int, user: User) -> OltSyncStatus:
                        success=True, user_id=user.id, olt_id=olt_id,
                        after={"state": record["state"]})
     await db.commit()
-    return OltSyncStatus(**olt_onboarding.status_payload(olt, record))
+    return OltSyncStatus(**olt_onboarding.status_payload(
+        olt.id, olt.created_at, record))
 
 async def list_pon_ports(db: AsyncSession, olt_id: int, user: User) -> list[PonPortOut]:
     olt = await get_olt(db, olt_id, user)
@@ -1217,8 +1225,14 @@ async def update_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int,
     field perangkat dijawab 501 (perintah CLI belum terverifikasi)."""
     # Cakupan dicek lebih dulu: OLT di luar scope / PON tidak ada harus
     # menjawab 404, bukan 501 yang membocorkan keberadaan endpoint untuk
-    # sumber daya yang tidak boleh dilihat pemanggil.
-    pon = await _get_pon(db, olt_id, slot, port, user)
+    # sumber daya yang tidak boleh dilihat pemanggil. OLT diambil
+    # sekali di sini dan dipakai ulang cabang max_onus (putaran 72
+    # E: bentuk lama mengambilnya tiga kali dalam satu permintaan
+    # lewat _get_pon, cabang max_onus, dan baca-balik akhir).
+    olt = await get_olt(db, olt_id, user)
+    pon = await olt_repo.get_pon_port(db, olt_id, slot, port)
+    if pon is None:
+        raise NotFoundError(f"Port PON {slot}/{port} tidak ditemukan di OLT ini")
     if body.admin_state is not None or body.range_m is not None or body.rogue_detect is not None:
         raise NotSupportedError(
             "Konfigurasi perangkat port PON (admin state, range, rogue ONU detect) "
@@ -1227,7 +1241,6 @@ async def update_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int,
         # null eksplisit = kembali ke kapasitas default OLT; field
         # tidak dikirim = tidak berubah. Keduanya dulu sama-sama
         # diam-diam mempertahankan nilai lama.
-        olt = await get_olt(db, olt_id, user)
         # Kunci baris PON selama cek lantai + tulis: worker authorize
         # mengunci baris yang sama saat pick index, jadi penurunan
         # kapasitas tidak balapan dengan klaim index baru.
@@ -1257,8 +1270,12 @@ async def update_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int,
                                                      "max_onus": body.max_onus})
             await db.commit()
     olt = await get_olt(db, olt_id, user)
-    rows = await olt_repo.list_pon_ports(db, olt_id)
-    return next(p for p in _pon_ports(olt, rows) if p.slot == slot and p.port == port)
+    # Baca-balik satu PON saja (putaran 72 E): agregat semua PON
+    # OLT untuk mengembalikan satu PonPortOut adalah kerja buang.
+    row = await olt_repo.pon_port_row(db, olt_id, slot, port)
+    if row is None:
+        raise NotFoundError(f"Port PON {slot}/{port} tidak ditemukan di OLT ini")
+    return _pon_ports(olt, [row])[0]
 
 
 async def pon_change_zone(db: AsyncSession, olt_id: int, slot: int, port: int,
@@ -1353,14 +1370,15 @@ async def _reboot_onus(db: AsyncSession, olt_id: int, user: User,
     if port is not None:
         stmt = stmt.where(PonPort.port == port)
     onus = list((await db.execute(stmt)).scalars().all())
-    job_ids: list[int] = []
-    for onu_id in onus:
-        try:
-            job = await job_service.enqueue(db, "reboot_onu", olt_id=olt_id,
-                                            onu_id=onu_id, created_by=user.id)
-            job_ids.append(job.id)
-        except ConflictError:
-            continue
+    # Antre massal dalam statement konstan (putaran 72 E): loop
+    # enqueue() per ONU mengulang kunci OLT + probe pasangan +
+    # savepoint INSERT per ONU (sekitar 9 statement x sampai 2.048
+    # ONU satu slot). enqueue_many_onu mempertahankan semantiknya:
+    # ONU berjob reboot aktif dilewati, pasangan menyimpang
+    # menggagalkan permintaan.
+    job_ids = await job_service.enqueue_many_onu(
+        db, "reboot_onu", olt_id=olt_id, onu_ids=onus,
+        created_by=user.id)
     await log_activity(db, action="olt.pon_reboot_onus", entity_type="olt",
                        entity_id=str(olt_id), success=True, user_id=user.id,
                        olt_id=olt_id, after={"slot": slot, "port": port,

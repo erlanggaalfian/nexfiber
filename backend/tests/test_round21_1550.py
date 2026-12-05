@@ -384,20 +384,24 @@ async def test_reboot_massal_hanya_memuat_id(monkeypatch):
     async def fake_gate(_db, _olt_id, _user):
         return SimpleNamespace(id=1)
 
-    async def fake_enqueue(_db, _type, *, olt_id, onu_id, created_by):
-        if onu_id == 12:
-            raise ConflictError("sudah antre")
-        return SimpleNamespace(id=onu_id * 10)
+    async def fake_enqueue_many(_db, _type, *, olt_id, onu_ids, created_by):
+        # Putaran 72: antre massal satu panggilan enqueue_many_onu;
+        # ONU berjob aktif (12) dilewati tanpa id, sama seperti
+        # ConflictError loop enqueue() lama.
+        seen["onu_ids"] = list(onu_ids)
+        return [onu_id * 10 for onu_id in onu_ids if onu_id != 12]
 
     async def fake_log(*_a, **_k):
         pass
 
     monkeypatch.setattr(olt_service, "get_olt_for_action", fake_gate)
-    monkeypatch.setattr(olt_service.job_service, "enqueue", fake_enqueue)
+    monkeypatch.setattr(
+        olt_service.job_service, "enqueue_many_onu", fake_enqueue_many)
     monkeypatch.setattr(olt_service, "log_activity", fake_log)
     out = await olt_service._reboot_onus(
         _Db(), 1, SimpleNamespace(id=7), 1, 2)
     assert out.job_ids == [110, 130] and out.skipped == 1
+    assert seen["onu_ids"] == [11, 12, 13]
     assert "onus.id" in seen["sql"]
     assert "serial_number" not in seen["sql"], "entitas penuh tidak boleh dimuat"
 

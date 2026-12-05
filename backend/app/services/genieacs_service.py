@@ -347,10 +347,42 @@ class GenieAcsClient:
     # bukan None yang menyamar sebagai "belum terdaftar".
     FIND_DEVICE_BUDGET_S = 30.0
 
+    # Memo raw terverifikasi pencarian terakhir (putaran 72 E):
+    # find_device_id memverifikasi pohon kandidat sebelum
+    # mengembalikan id-nya; pemanggil yang butuh pohon yang sama
+    # (_verified_device) mengambilnya dari memo ini alih-alih
+    # membayar get_device kedua. Memo per instance klien (satu
+    # resolusi memakai satu klien), TTL pendek hanya menutup
+    # rangkaian resolusi yang sama.
+    _RAW_MEMO_TTL_S = 15.0
+
+    def _memoize_raw(self, device_id: str, raw: dict) -> None:
+        memo = getattr(self, "_raw_memo", None)
+        if memo is None:
+            memo = self._raw_memo = {}
+        memo[device_id] = (time.monotonic(), raw)
+
+    def verified_raw(self, device_id: str) -> dict | None:
+        """Raw terverifikasi pencarian baru-baru ini, atau None."""
+        memo = getattr(self, "_raw_memo", None) or {}
+        entry = memo.get(device_id)
+        if entry is None or time.monotonic() - entry[0] > self._RAW_MEMO_TTL_S:
+            return None
+        return entry[1]
+
     async def find_device_id(self, serial: str,
                              mgmt_ip: str | None = None,
                              pppoe_username: str | None = None,
-                             budget_s: float | None = None) -> str | None:
+                             budget_s: float | None = None,
+                             allow_stale_refresh: bool = True) -> str | None:
+        """Id device ACS milik serial/IP/PPPoE ini, terverifikasi.
+
+        allow_stale_refresh False melewati cabang refresh subtree
+        WAN device basi: cabang itu mengirim POST refreshObject ke
+        hingga 15 CPE lain, efek samping tulis yang tidak boleh
+        dipicu jalur GET panel (putaran 72 E). Jalur job dan derive
+        tetap mengizinkannya.
+        """
         serial = _clean_serial(serial)
         if not serial:
             return None
@@ -415,50 +447,53 @@ class GenieAcsClient:
                 _note_error(exc)
                 return None
 
-        for s in candidates:
-            # Ambil langsung lewat query _id (get_device): NBI tidak
-            # punya rute GET /devices/{id} (menjawab 405), dan query
-            # kosong adalah bukti bersih device ber-id itu tidak ada.
-            try:
-                data = await self.get_device(s, timeout=_remaining())
-            except AcsError as exc:
-                if getattr(exc, "budget_exceeded", False):
-                    raise
-                _note_error(exc)
-                data = None
-            if isinstance(data, dict):
-                if data.get("_id") and self.serial_matches(serial, data):
-                    return data["_id"]
-            elif isinstance(data, list):
-                try:
-                    rows = self._require_dict_list(data, "device")
-                except AcsError as exc:
-                    _note_error(exc)
-                    rows = []
-                for row in rows:
-                    candidate = str(row.get("_id") or "")
-                    if candidate and self.serial_matches(serial, row):
-                        return candidate
-            elif data is not None:
-                _note_error(AcsError(
-                    "Balasan GenieACS NBI untuk device bentuknya tidak "
-                    "dikenal; periksa layanan GenieACS", transient=True))
+        # Fase serial satu query gabungan (putaran 72 E): bentuk
+        # lama menembak get_device(serial) per kandidat (query
+        # _id == serial polos, yang tidak pernah cocok karena _id
+        # GenieACS berbentuk OUI-ProductClass-Serial) lalu query
+        # SerialNumber per kandidat per akar, sampai 6 GET sebelum
+        # cadangan suffix. Satu query $or atas kedua akar dengan
+        # $in kandidat menggantikannya; kasus SerialNumber belum
+        # terisi tetap ditutup cadangan suffix di bawah. Hasil
+        # query projection hanya membawa _id: verifikasi serial
+        # penuh device-nya sebelum dipercaya, sama seperti jalur
+        # suffix. Query SerialNumber seharusnya eksak, tetapi
+        # jawaban ACS tidak boleh dipercaya buta untuk aksi tulis
+        # ke perangkat.
+        serial_q = quote(json.dumps({"$or": [
+            {f"{root}.DeviceInfo.SerialNumber._value":
+                 {"$in": candidates}}
+            for root in ("InternetGatewayDevice", "Device")]}))
+        verified: list[tuple[int, str, dict]] = []
+        for row in await _query_rows(
+                f"/devices/?query={serial_q}&projection=_id",
+                "pencarian serial"):
+            candidate = str(row.get("_id") or "")
+            if not candidate:
+                continue
+            raw = await _verified_raw(candidate)
+            if raw is None or not self.serial_matches(serial, raw):
+                continue
+            # Prioritas bentuk lama dipertahankan deterministik:
+            # kecocokan serial langsung mengalahkan kecocokan
+            # bentuk alt, urutan _id memutus seri.
+            rank = 2
             for root in ("InternetGatewayDevice", "Device"):
-                q = quote(json.dumps({f"{root}.DeviceInfo.SerialNumber._value": s}))
-                rows = await _query_rows(
-                    f"/devices/?query={q}&projection=_id", "pencarian serial")
-                for row in rows:
-                    candidate = str(row.get("_id") or "")
-                    if not candidate:
-                        continue
-                    # Hasil query projection hanya membawa _id: verifikasi
-                    # serial penuh device-nya sebelum dipercaya, sama
-                    # seperti jalur suffix. Query SerialNumber seharusnya
-                    # eksak, tetapi jawaban ACS tidak boleh dipercaya
-                    # buta untuk aksi tulis ke perangkat.
-                    raw = await _verified_raw(candidate)
-                    if raw is not None and self.serial_matches(serial, raw):
-                        return candidate
+                got = tree_get(raw, f"{root}.DeviceInfo.SerialNumber")
+                if not got:
+                    continue
+                got_clean = _clean_serial(str(got))
+                if got_clean == serial:
+                    rank = 0
+                    break
+                if got_clean in candidates \
+                        or _clean_serial(alt_serial(str(got))) == serial:
+                    rank = min(rank, 1)
+            verified.append((rank, candidate, raw))
+        if verified:
+            verified.sort(key=lambda item: (item[0], item[1]))
+            self._memoize_raw(verified[0][1], verified[0][2])
+            return verified[0][1]
         # Cadangan terakhir: kandidat dari 8 karakter ekor nomor seri
         # pada _id, tetapi kandidat hanya diterima sesudah serial penuh
         # device terbukti cocok. Kecocokan substring saja bisa mengenai
@@ -470,6 +505,7 @@ class GenieAcsClient:
             if candidate and suffix in candidate.upper():
                 raw = await _verified_raw(candidate)
                 if raw is not None and self.serial_matches(serial, raw):
+                    self._memoize_raw(candidate, raw)
                     return candidate
         # Cadangan IP manajemen: serial pabrik sebagian ONT (ZTE
         # F660) tidak berhubungan dengan serial GPON, jadi pencarian
@@ -482,22 +518,24 @@ class GenieAcsClient:
             # lagi menentukan satu device. Memilih yang pertama
             # bisa mengarahkan reboot/set-params ke pelanggan lain;
             # ambigu dijawab None (panel jujur belum terdaftar).
-            ip_candidates: list[str] = []
-            for root in ("InternetGatewayDevice", "Device"):
-                q = quote(json.dumps({
-                    f"{root}.ManagementServer.ConnectionRequestURL._value":
-                        {"$regex": f"://{mgmt_ip}[:/]"}}))
-                rows = await _query_rows(
-                    f"/devices/?query={q}&projection=_id", "pencarian IP manajemen")
-                for dev in rows:
-                    candidate = str(dev.get("_id") or "")
-                    if not candidate or candidate in ip_candidates:
-                        continue
-                    raw = await _verified_raw(candidate)
-                    if raw is not None and self.ip_matches(mgmt_ip, raw):
-                        ip_candidates.append(candidate)
-            if len(ip_candidates) == 1:
-                return ip_candidates[0]
+            ip_found: list[tuple[str, dict]] = []
+            q = quote(json.dumps({"$or": [
+                {f"{root}.ManagementServer.ConnectionRequestURL._value":
+                     {"$regex": f"://{mgmt_ip}[:/]"}}
+                for root in ("InternetGatewayDevice", "Device")]}))
+            rows = await _query_rows(
+                f"/devices/?query={q}&projection=_id", "pencarian IP manajemen")
+            for dev in rows:
+                candidate = str(dev.get("_id") or "")
+                if not candidate \
+                        or candidate in [c for c, _r in ip_found]:
+                    continue
+                raw = await _verified_raw(candidate)
+                if raw is not None and self.ip_matches(mgmt_ip, raw):
+                    ip_found.append((candidate, raw))
+            if len(ip_found) == 1:
+                self._memoize_raw(ip_found[0][0], ip_found[0][1])
+                return ip_found[0][0]
         # Cadangan nama pengguna PPPoE: serial pabrik tidak
         # berhubungan dan IP manajemen belum tersimpan (id device
         # terhapus + IP sewa DHCP belum terderive, kasus ONU 621
@@ -507,24 +545,28 @@ class GenieAcsClient:
         # tunggal adalah bukti identitas yang kuat; ambigu dijawab
         # None sama seperti cadangan IP.
         if pppoe_username:
+            # Sembilan path Username dalam satu query $or (putaran
+            # 72 E): bentuk lama menembak 9 GET berurutan untuk
+            # himpunan kandidat yang sama.
+            q = quote(json.dumps({"$or": [
+                {"InternetGatewayDevice.WANDevice.1"
+                 f".WANConnectionDevice.{wcd}"
+                 f".WANPPPConnection.{idx}.Username._value":
+                     pppoe_username}
+                for wcd in (1, 2, 3) for idx in (1, 2, 3)]}))
             user_candidates: list[str] = []
-            for wcd in (1, 2, 3):
-                for idx in (1, 2, 3):
-                    q = quote(json.dumps({
-                        "InternetGatewayDevice.WANDevice.1"
-                        f".WANConnectionDevice.{wcd}"
-                        f".WANPPPConnection.{idx}.Username._value":
-                            pppoe_username}))
-                    rows = await _query_rows(
-                        f"/devices/?query={q}&projection=_id",
-                        "pencarian nama pengguna PPPoE")
-                    for dev in rows:
-                        candidate = str(dev.get("_id") or "")
-                        if candidate and candidate not in user_candidates:
-                            user_candidates.append(candidate)
+            for dev in await _query_rows(
+                    f"/devices/?query={q}&projection=_id",
+                    "pencarian nama pengguna PPPoE"):
+                candidate = str(dev.get("_id") or "")
+                if candidate and candidate not in user_candidates:
+                    user_candidates.append(candidate)
             if len(user_candidates) == 1:
+                # Jalur ini tidak memverifikasi pohon (sama seperti
+                # bentuk lama): tidak ada memo raw, pemanggil yang
+                # butuh pohon mengambil dan memverifikasinya sendiri.
                 return user_candidates[0]
-            if not user_candidates:
+            if not user_candidates and allow_stale_refresh:
                 # Pohon device lama bisa belum memuat Username
                 # (parameter belum pernah di-refresh, kasus F660
                 # ONU 621): query di atas tidak menemukannya.
@@ -554,19 +596,30 @@ class GenieAcsClient:
                     if any(e.get("external_ip") for e in ppp) and \
                             not any(e.get("username") for e in ppp):
                         stale.append(candidate)
-                matched: list[str] = []
+                matched: list[tuple[str, dict]] = []
                 for candidate in stale[:15]:
+                    # Timeout refresh mengikuti sisa anggaran
+                    # pencarian: bentuk lama memakai timeout task
+                    # baku 15 detik tanpa sisa anggaran, jadi satu
+                    # refresh bisa melewati anggaran pemanggil
+                    # (panel 8 detik) belasan detik. _remaining
+                    # melempar galat anggaran yang diteruskan apa
+                    # adanya, bukan ditelan sebagai kegagalan
+                    # refresh biasa.
+                    timeout = _remaining()
                     try:
                         await self.refresh(
-                            candidate, "InternetGatewayDevice.WANDevice")
+                            candidate, "InternetGatewayDevice.WANDevice",
+                            timeout=timeout)
                     except AcsError:
                         continue
                     raw = await _verified_raw(candidate)
                     if raw is not None and self.pppoe_matches(
                             pppoe_username, raw):
-                        matched.append(candidate)
+                        matched.append((candidate, raw))
                 if len(matched) == 1:
-                    return matched[0]
+                    self._memoize_raw(matched[0][0], matched[0][1])
+                    return matched[0][0]
         if search_error is not None:
             raise search_error
         return None
@@ -631,9 +684,11 @@ class GenieAcsClient:
             return True
         return await self._task(device_id, {"name": "factoryReset"})
 
-    async def refresh(self, device_id: str, object_name: str = ""):
+    async def refresh(self, device_id: str, object_name: str = "",
+                      timeout: float = 15.0):
         return await self._task(
-            device_id, {"name": "refreshObject", "objectName": object_name})
+            device_id, {"name": "refreshObject", "objectName": object_name},
+            timeout=timeout)
 
     async def refresh_interfaces(self, device_id: str):
         return await self._task(
