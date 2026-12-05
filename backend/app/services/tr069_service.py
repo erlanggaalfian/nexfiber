@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import String, cast, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.core.config import settings as app_settings
 from app.core.exceptions import (
@@ -336,7 +337,15 @@ async def _match_devices(db: AsyncSession, user: User,
         if ip_to_serial:
             cond = or_(cond, cast(Onu.ip_address, String).in_(
                 set(ip_to_serial)))
-        stmt = select(Onu).where(Onu.deleted_at.is_(None), cond)
+        # Hanya kolom yang dibaca pencocokan dan daftar device
+        # (id, serial, IP manajemen, nama, metode konfigurasi):
+        # entitas penuh ikut menarik bytes kredensial terenkripsi
+        # dan JSONB tiap ONU cocok pada tiap muat status/daftar/
+        # faults TR-069 (putaran 57).
+        stmt = (select(Onu)
+                .options(load_only(Onu.serial_number, Onu.ip_address,
+                                   Onu.name, Onu.config_method, Onu.olt_id))
+                .where(Onu.deleted_at.is_(None), cond))
         if scope is not None:
             stmt = stmt.where(Onu.olt_id.in_(scope))
         # Kunci ambigu (serial sama di dua OLT dalam scope, atau IP
@@ -377,10 +386,12 @@ async def _scoped_device_ids(db: AsyncSession, user: User,
     matched = await _match_devices(db, user, devices)
     ids = set()
     for d in devices:
-        summary = acs.device_summary(d)
-        serial = str(summary.get("serial_number") or "").upper()
-        if serial in matched and summary.get("device_id"):
-            ids.add(str(summary["device_id"]))
+        # Identitas saja (putaran 57): ringkasan penuh per device
+        # membangun semua kartu hanya untuk membaca serial dan id.
+        device_id, serial_raw = acs.device_identity(d)
+        serial = str(serial_raw or "").upper()
+        if serial in matched and device_id:
+            ids.add(str(device_id))
     return ids
 
 
@@ -444,11 +455,15 @@ async def list_devices(db: AsyncSession, user: User) -> list[dict]:
     scoped = scope_olt_ids(user) is not None
     out = []
     for d in devices:
-        summary = acs.device_summary(d)
-        serial = str(summary.get("serial_number") or "").upper()
+        # Saring scope dari identitas dulu (putaran 57): ringkasan
+        # penuh hanya dibangun untuk device yang benar-benar tampil,
+        # bukan untuk device tenant lain yang akan dibuang.
+        _device_id, serial_raw = acs.device_identity(d)
+        serial = str(serial_raw or "").upper()
         onu = matched.get(serial)
         if scoped and onu is None:
             continue
+        summary = acs.device_summary(d)
         out.append({
             "device_id": summary["device_id"],
             "serial_number": summary["serial_number"],
@@ -489,10 +504,10 @@ async def list_faults(db: AsyncSession, user: User,
 # ---------------------------------------------------------------- per ONU
 
 async def _scoped_onu(db: AsyncSession, onu_id: int, user: User) -> Onu:
-    serial = await onu_repo.get_serial_by_id(db, onu_id, scope_olt_ids(user))
-    if serial is None:
-        raise NotFoundError(f"ONU {onu_id} tidak ditemukan")
-    onu = await onu_repo.get_active(db, onu_id)
+    # Satu query ter-scope (putaran 57): pasangan get_serial_by_id +
+    # get_active lama membayar dua round trip per permintaan detail
+    # dan aksi TR-069 untuk baris yang sama.
+    onu = await onu_repo.get_scoped_onu(db, onu_id, scope_olt_ids(user))
     if onu is None:
         raise NotFoundError(f"ONU {onu_id} tidak ditemukan")
     return onu

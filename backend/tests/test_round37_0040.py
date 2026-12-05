@@ -86,7 +86,14 @@ class _Res:
 
 
 class _GateDb:
-    """DB palsu gerbang: penanda kosong, probe segar, cakupan diatur tes."""
+    """DB palsu gerbang: penanda kosong, probe segar, cakupan diatur tes.
+
+    Bind Postgres semu: cache probe hanya untuk sesi Postgres
+    nyata (putaran 57) dan tes ini mengukur perilaku sesudah
+    probe hangat.
+    """
+
+    bind = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
 
     def __init__(self, uncovered: bool):
         now = datetime.now(UTC)
@@ -99,13 +106,13 @@ class _GateDb:
         self.records.append(("execute", sql))
         if "settings" in sql:
             return _Res(rows=[])
-        return _Res(one=(self.floor - timedelta(days=40), self.floor))
+        # Probe satu pernyataan (putaran 57): (lo, hi, raw_min).
+        return _Res(one=(self.floor - timedelta(days=40), self.floor,
+                         self.floor - timedelta(days=40)))
 
     async def scalar(self, stmt, *a, **k):
         sql = _sql(stmt)
         self.records.append(("scalar", sql))
-        if "min(" in sql:
-            return self.floor - timedelta(days=40)
         return self.uncovered
 
 
@@ -168,7 +175,9 @@ class _SeriesDb:
             return _Res(rows=[(self.floor, 100.0, 50.0, 2, 2)])
         if "created_at" in sql:
             return _Res(rows=list(self.spans))
-        return _Res(one=(self.floor - timedelta(days=40), self.floor),
+        # Probe satu pernyataan (putaran 57): (lo, hi, raw_min).
+        return _Res(one=(self.floor - timedelta(days=40), self.floor,
+                         self.floor - timedelta(days=40)),
                     scalars=[1, 2])
 
     async def scalar(self, stmt, *a, **k):
@@ -176,8 +185,6 @@ class _SeriesDb:
         self.records.append(("scalar", sql))
         if "EXISTS" in sql:
             return False
-        if "min(" in sql:
-            return self.floor - timedelta(days=40)
         return 2
 
 
@@ -208,10 +215,12 @@ async def test_series_fleet_single_scan_cached_across_kinds():
     # Jalur rollup tidak memasang work_mem (E-13d putaran 42):
     # set_config hanya untuk agregasi mentah.
     assert not any("set_config" in s for s in sqls)
-    # Batas statement seri utuh (F13): 6 panggilan pertama
-    # (penanda, probe, raw_min, EXISTS, agregat, fleet)
-    # + 5 panggilan kedua (fleet dari cache).
-    assert len(db.records) == 11
+    # Batas statement seri utuh (F13): 5 panggilan pertama
+    # (penanda, probe satu pernyataan, EXISTS, agregat, fleet)
+    # + 4 panggilan kedua (fleet dari cache). Probe satu
+    # pernyataan putaran 57 memangkas dua statement dari
+    # anggaran lama 11.
+    assert len(db.records) == 9
 
 
 class _FleetPgDb:
@@ -337,11 +346,12 @@ async def test_stats_cache_expires_after_ttl():
             if "count(*)" in sql:
                 count_calls += 1
                 return 41
-            if "pg_total_relation_size" in sql:
-                return 9
             return edge
 
         async def execute(self, stmt, *a, **k):
+            if "pg_total_relation_size" in _sql(stmt):
+                # Ukuran dua tabel satu pernyataan (putaran 57).
+                return SimpleNamespace(one=lambda: (9, 9))
             # Ujung tertua+terbaru satu pernyataan (putaran 54).
             return SimpleNamespace(one=lambda: (edge, edge))
 

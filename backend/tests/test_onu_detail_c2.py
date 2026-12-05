@@ -143,40 +143,7 @@ def header_index(header: list[str], label: str) -> int:
 
 # --- parser keluaran CLI Detail ONU (fixture teks, bukan device) ----------------
 
-DETAIL_INFO = """
-ONU interface: gpon-onu_1/4/1:11
-Name: Rumah A
-Type: F660
-State: enable
-Admin state: enable
-Phase state: working
-Channel: 1
-OMCC state: OMCI
-Config state: success
-Authentic type: SN
-Serial number: ZTEGC1234567
-Password:
-Online Duration: 3 day 04:31:22
-ONU Distance: 1832 m
-ONU RX power: -26.514(dbm)
-ONU TX power: 2.113(dbm)
-OLT RX power: -18.240(dbm)
-Temperature: 43.50(C)
-Supply Voltage: 3.28(V)
-Software version: V1.2.3P4
-Hardware version: V5.0
-"""
-
-ATTENUATION = """
-OltRxOnuTx: -18.24(dbm)   Up   Rx : -18.24(dbm)
-OnuRxOltTx: -26.51(dbm)   Down Rx : -26.51(dbm)
-"""
-
-EQUIP = """
-Active software version   : V1.2.3P4
-Standby software version  : V1.2.2P9
-Hardware version          : V5.0
-"""
+from fakes_onu_detail import ATTENUATION, DETAIL_INFO, EQUIP  # noqa: E402
 
 
 def test_parse_onu_detail_info():
@@ -259,108 +226,7 @@ def test_duration_seconds(text, want):
 
 # --- aksi Detail ONU lewat driver palsu ---------------------------------------
 
-class FakeDriver:
-    """Mencatat panggilan; tidak ada koneksi jaringan sama sekali."""
-
-    def __init__(self, success=True):
-        self.success = success
-        self.calls: list[tuple] = []
-
-    async def fetch_onu_detail(self, slot, port, onu_id):
-        self.calls.append(("fetch_onu_detail", slot, port, onu_id))
-        detail = _parse_onu_detail_info(DETAIL_INFO)
-        detail.software_version, detail.software_version_standby, detail.hardware_version = (
-            _parse_equip(EQUIP, detail.hardware_version)
-        )
-        detail.running_config = "interface gpon-onu_1/4/1:11\n name Rumah A\n"
-        detail.raw_command = "show gpon onu detail-info gpon-onu_1/4/1:11"
-        return detail
-
-    async def set_onu_vlan(self, slot, port, onu_id, old_vlan, new_vlan):
-        self.calls.append(("set_onu_vlan", slot, port, onu_id, old_vlan, new_vlan))
-        return self._result(f"flow 1 pri 0 vlan {new_vlan}")
-
-    async def restore_factory(self, slot, port, onu_id):
-        self.calls.append(("restore_factory", slot, port, onu_id))
-        return self._result("restore factory")
-
-    async def delete(self, slot, port, onu_id):
-        self.calls.append(("delete", slot, port, onu_id))
-        return self._result(f"no onu {onu_id}")
-
-    def _result(self, command):
-        return DriverResult(
-            success=self.success, raw_command=command,
-            raw_output="" if self.success else "%Error: command rejected",
-            message="" if self.success else "OLT rejected command",
-        )
-
-
-class FakeJob:
-    id = 42
-    created_by = None
-    olt_id = 8
-    onu_id = 1
-
-    def __init__(self, payload=None):
-        self.payload = payload or {}
-
-
-class FakeDb:
-    def __init__(self, objects: dict | None = None):
-        self.objects = objects or {}
-        self.flushes = 0
-        self.commits = 0
-
-    async def get(self, model, pk):
-        found = self.objects.get((model.__name__, pk))
-        if found is None and model.__name__ == "Olt":
-            # Gate is_active di enqueue: default OLT aktif kecuali tes
-            # menyisipkan baris Olt sendiri ke objects.
-            from types import SimpleNamespace
-            return SimpleNamespace(id=pk, is_active=True, deleted_at=None)
-        return found
-
-    async def flush(self):
-        self.flushes += 1
-
-    async def commit(self):
-        self.commits += 1
-
-    async def execute(self, _stmt):
-        class _Result:
-            def all(self):
-                return []
-
-            def scalars(self):
-                return iter(())
-
-            def scalar(self):
-                return None
-
-        return _Result()
-
-    async def scalar(self, stmt):
-        # Baca ulang identitas posisi sesudah CLI (putaran 26):
-        # baris yang sama, identitas tidak berubah.
-        if "onus" in str(stmt):
-            from types import SimpleNamespace
-            return SimpleNamespace(pon_port_id=3, onu_index=11,
-                                   serial_number="ZTEGC1234567")
-        return None
-
-
-def _onu() -> Onu:
-    return Onu(
-        id=1, olt_id=8, pon_port_id=3, serial_number="ZTEGC1234567", onu_index=11,
-        status="online", config_state="success", admin_state="enabled", vlan_id=None,
-    )
-
-
-def _pon():
-    from app.models.olt import PonPort
-
-    return PonPort(id=3, olt_id=8, slot=4, port=1)
+from fakes_onu_detail import FakeDb, FakeDriver, FakeJob, _onu, _pon  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

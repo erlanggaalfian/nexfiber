@@ -326,7 +326,9 @@ class _ScopedSeriesDb:
         if sql.lstrip().startswith("SELECT onus.id"):
             return _Res(scalars=[1, 2])
         if "min(onu_graph_rollup.hour_start)" in sql:
-            return _Res(one=(self.floor - timedelta(days=40), self.floor))
+            # Probe satu pernyataan (putaran 57): (lo, hi, raw_min).
+            return _Res(one=(self.floor - timedelta(days=40), self.floor,
+                             self.floor - timedelta(days=40)))
         if "date_bin" in sql:
             return _Res(rows=[(self.floor, 100.0, 50.0, 2, 2)])
         if "created_at" in sql:
@@ -338,8 +340,6 @@ class _ScopedSeriesDb:
         self.records.append(sql)
         if "EXISTS" in sql:
             return False
-        if "min(" in sql:
-            return self.floor - timedelta(days=40)
         return 31  # OLT dalam cakupan (_onu_ids)
 
 

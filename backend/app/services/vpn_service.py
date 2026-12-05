@@ -29,6 +29,7 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.core.exceptions import (
     ConflictError,
@@ -115,9 +116,16 @@ async def save_settings(db: AsyncSession, value: dict, user_id: int | None) -> N
         row.updated_by = user_id
 
 
-async def api_token(db: AsyncSession) -> str:
-    """Token unduh MikroTik; dibuat sekali lalu tersimpan terenkripsi."""
-    cfg = await get_settings(db)
+async def api_token(db: AsyncSession, cfg: dict | None = None) -> str:
+    """Token unduh MikroTik; dibuat sekali lalu tersimpan terenkripsi.
+
+    cfg boleh dipasok pemanggil yang baru saja membaca pengaturan
+    (skrip MikroTik membaca pengaturan untuk host/port lalu butuh
+    dua token turunan): tanpa pasokan ini baris pengaturan yang
+    sama dibaca tiga kali per unduhan skrip (putaran 57).
+    """
+    if cfg is None:
+        cfg = await get_settings(db)
     enc = cfg.get("api_token_enc")
     if enc:
         try:
@@ -136,7 +144,8 @@ def _derive_token(master: str, scope: str) -> str:
                     hashlib.sha256).hexdigest()[:48]
 
 
-async def tunnel_token(db: AsyncSession, username: str) -> str:
+async def tunnel_token(db: AsyncSession, username: str,
+                       cfg: dict | None = None) -> str:
     """Token unduh terikat satu tunnel (putaran 28).
 
     Token global lama membuka berkas semua tunnel: satu skrip .rsc
@@ -147,12 +156,12 @@ async def tunnel_token(db: AsyncSession, username: str) -> str:
     username "ca" yang sah tidak boleh menghasilkan token yang
     sama dengan token CA yang tertanam di setiap skrip .rsc.
     """
-    return _derive_token(await api_token(db), f"tunnel:{username.lower()}")
+    return _derive_token(await api_token(db, cfg), f"tunnel:{username.lower()}")
 
 
-async def ca_token(db: AsyncSession) -> str:
+async def ca_token(db: AsyncSession, cfg: dict | None = None) -> str:
     """Token unduh CA: berkas publik, tetapi endpoint tetap bertoken."""
-    return _derive_token(await api_token(db), "ca")
+    return _derive_token(await api_token(db, cfg), "ca")
 
 
 async def token_ok_tunnel(db: AsyncSession, tunnel_id: int,
@@ -393,8 +402,17 @@ async def list_tunnels(db: AsyncSession) -> dict:
     except OSError:
         live = {}
         log_readable = False
+    # Hanya kolom yang dibaca _out: entitas penuh ikut menarik
+    # password_enc tiap tunnel pada tiap muat daftar, padahal
+    # daftar tidak pernah menampilkannya (putaran 57).
     tunnels = (await db.execute(
-        select(VpnTunnel).order_by(VpnTunnel.username))).scalars().all()
+        select(VpnTunnel)
+        .options(load_only(
+            VpnTunnel.username, VpnTunnel.routes, VpnTunnel.status,
+            VpnTunnel.client_ip, VpnTunnel.tunnel_ip,
+            VpnTunnel.last_seen_at, VpnTunnel.cert_issued_at,
+            VpnTunnel.created_at, VpnTunnel.updated_at))
+        .order_by(VpnTunnel.username))).scalars().all()
     outs = [_out(t, live, log_readable=log_readable) for t in tunnels]
     connected = sum(1 for o in outs if o["status"] == "connected")
     return {
@@ -609,13 +627,16 @@ async def mikrotik_script(db: AsyncSession, tunnel_id: int) -> tuple[str, str]:
     # Validasi ulang di titik pakai: baris pengaturan lama/manual
     # bisa memuat host/port yang tidak pernah melewati
     # validate_settings, dan keduanya mengalir ke skrip .rsc.
-    cfg = validate_settings(await get_settings(db))
+    # Pengaturan dibaca sekali: token tunnel dan token CA di bawah
+    # diturunkan dari bacaan yang sama, bukan dua bacaan ulang.
+    raw_cfg = await get_settings(db)
+    cfg = validate_settings(raw_cfg)
     server = str(cfg["server_host"]).strip()
     if not server:
         raise ValidationAppError(
             "Host publik VPN belum diatur; isi di pengaturan VPN dulu")
-    token = await tunnel_token(db, t.username)
-    ca_tok = await ca_token(db)
+    token = await tunnel_token(db, t.username, raw_cfg)
+    ca_tok = await ca_token(db, raw_cfg)
     try:
         port = int(cfg["port"])
     except (TypeError, ValueError):

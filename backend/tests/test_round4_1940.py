@@ -303,8 +303,12 @@ async def test_graph_stats_counts_star_not_id():
         async def execute(self, stmt):
             # Putaran 54: kedua ujung satu pernyataan execute().one()
             # berisi dua subquery ORDER BY sampled_at LIMIT 1.
-            captured.append(_sql(stmt))
+            # Putaran 57: ukuran dua tabel juga satu pernyataan.
+            sql = _sql(stmt)
+            captured.append(sql)
             from types import SimpleNamespace
+            if "pg_total_relation_size" in sql:
+                return SimpleNamespace(one=lambda: (123, 123))
             return SimpleNamespace(one=lambda: (edge, edge))
 
         async def scalar(self, stmt):
@@ -312,8 +316,6 @@ async def test_graph_stats_counts_star_not_id():
             captured.append(sql)
             if "count(*)" in sql:
                 return 7
-            if "pg_total_relation_size" in sql:
-                return 123
             return edge
 
     user = User(id=1, username="root1940", full_name="root",

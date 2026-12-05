@@ -18,6 +18,7 @@ from app.models.onu import Onu, OnuSignalHistory
 from app.models.onu_preset import OnuPreset
 from app.models.speed_profile import SpeedProfile
 from app.models.splitter import Splitter
+from app.models.tr069 import Tr069Profile
 from app.models.unconfigured_onu import UnconfiguredOnu
 from app.models.user import User
 from app.models.vlan import Vlan
@@ -62,7 +63,13 @@ def _onu_rows(list_only: bool = False) -> Select:
                # join Olt per PK ini sudah ada, jadi dua kolom ini ikut
                # di sini alih-alih db.get(Olt) entitas penuh (JSONB
                # cards/settings + kredensial terenkripsi) per muat detail.
-               Olt.status, Olt.last_sync_at)
+               Olt.status, Olt.last_sync_at,
+               # Nama profil TR-069 terpasang untuk baris Profil
+               # TR-069 Detail ONU: satu outerjoin PK di query yang
+               # sama menggantikan scalar terpisah per muat detail
+               # ONU TR-069 (putaran 57). Hanya nama yang diambil,
+               # acs_url dan password_enc profil tidak ikut.
+               Tr069Profile.name)
         .join(Olt, Olt.id == Onu.olt_id)
         .join(PonPort, PonPort.id == Onu.pon_port_id)
         .outerjoin(DownProfile, DownProfile.id == Onu.download_speed_profile_id)
@@ -72,6 +79,7 @@ def _onu_rows(list_only: bool = False) -> Select:
         .outerjoin(Splitter, Splitter.id == Onu.splitter_id)
         .outerjoin(OnuPreset, OnuPreset.id == Onu.preset_id)
         .outerjoin(User, User.id == Onu.registered_by)
+        .outerjoin(Tr069Profile, Tr069Profile.id == Onu.tr069_profile_id)
         .where(Onu.deleted_at.is_(None))
     )
     if list_only:
@@ -588,16 +596,39 @@ async def get_traffic_target(db: AsyncSession, serial: str, scope: Scope):
     return tuple(rows[0]) if rows else None
 
 
-async def get_serial_by_id(db: AsyncSession, onu_id: int, scope: Scope) -> str | None:
-    """Serial dari id internal ONU (kunci URL UI). None kalau tidak ada / di luar scope /
-    sudah soft-delete — pemanggil yang memutuskan 404."""
-    stmt = scoped(select(Onu.serial_number).where(Onu.id == onu_id, Onu.deleted_at.is_(None)),
-                  Onu.olt_id, scope)
-    return await db.scalar(stmt)
+async def get_scoped_onu(db: AsyncSession, onu_id: int, scope: Scope) -> Onu | None:
+    """Entitas ONU aktif dalam scope pemanggil dalam SATU query.
 
-async def get_active(db: AsyncSession, onu_id: int) -> Onu | None:
-    onu = await db.get(Onu, onu_id)
-    return onu if onu and onu.deleted_at is None else None
+    Menggantikan pasangan get_serial_by_id (cek scope) + get_active
+    (db.get) yang membayar dua round trip per permintaan TR-069 dan
+    membuka celah balapan kecil di antaranya (baris terhapus di
+    antara dua query menjawab 404 dari query kedua padahal query
+    pertama baru saja membuktikan keberadaannya). None = tidak ada /
+    di luar scope / sudah soft-delete; pemanggil menjawab 404,
+    semantik yang sama seperti pasangan lama.
+    """
+    stmt = scoped(
+        select(Onu).where(Onu.id == onu_id, Onu.deleted_at.is_(None)),
+        Onu.olt_id, scope)
+    return (await db.execute(stmt)).scalars().first()
+
+
+async def get_scoped_onu_with_pon(db: AsyncSession, onu_id: int,
+                                  scope: Scope) -> tuple[Onu, PonPort] | None:
+    """(ONU aktif ter-scope, PonPort-nya) dalam satu query join PK.
+
+    Jalur aksi ONU berkunci id sebelumnya menembak get_serial_by_id
+    + get_active + db.get(PonPort): tiga round trip untuk dua baris
+    yang terhubung FK. None = ONU tidak ada / di luar scope /
+    terhapus (PonPort selalu ada lewat FK), pemanggil menjawab 404.
+    """
+    stmt = scoped(
+        select(Onu, PonPort)
+        .join(PonPort, PonPort.id == Onu.pon_port_id)
+        .where(Onu.id == onu_id, Onu.deleted_at.is_(None)),
+        Onu.olt_id, scope)
+    row = (await db.execute(stmt)).first()
+    return (row[0], row[1]) if row else None
 
 async def static_wan_ip_holder(db: AsyncSession, olt_id: int, ip: str,
                                wan_vlan: int, exclude_id: int) -> str | None:

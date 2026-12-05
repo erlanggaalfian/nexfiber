@@ -142,13 +142,14 @@ def ensure_confirmed(kind: str, body: dict) -> None:
 
 
 async def _onu_and_pon(db: AsyncSession, onu_id: int, user: User) -> tuple[Onu, PonPort]:
-    serial = await onu_repo.get_serial_by_id(db, onu_id, scope_olt_ids(user))
-    if serial is None:
+    # Satu query join ter-scope (putaran 57) menggantikan
+    # get_serial_by_id + get_active + db.get(PonPort): tiga round
+    # trip per permintaan aksi ONU berkunci id.
+    found = await onu_repo.get_scoped_onu_with_pon(
+        db, onu_id, scope_olt_ids(user))
+    if found is None:
         raise NotFoundError(f"ONU {onu_id} not found")
-    onu = await onu_repo.get_active(db, onu_id)
-    if onu is None:
-        raise NotFoundError(f"ONU {onu_id} not found")
-    return onu, await db.get(PonPort, onu.pon_port_id)
+    return found
 
 
 def _vlan_numbers(vlans: list[Vlan], ids: list[int]) -> list[int]:

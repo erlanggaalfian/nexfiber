@@ -189,6 +189,7 @@ def _row(onu: Onu, olt_name: str, slot: int, port: int, download_profile_name: s
          upload_profile_kbps: int | None = None,
          olt_status: str | None = None,
          olt_last_sync_at=None,
+         tr069_profile_name: str | None = None,
          fields: dict | None = None) -> dict:
     # fields membatasi kolom Onu yang dibaca: jalur daftar memuat entitas
     # terpangkas (onu_repo load_only), dan membaca atribut di luar
@@ -226,6 +227,11 @@ def _row(onu: Onu, olt_name: str, slot: int, port: int, download_profile_name: s
     if olt_status is not None:
         out["olt_status"] = olt_status
         out["olt_last_sync_at"] = olt_last_sync_at
+    # Nama profil TR-069 datang dari join _onu_rows (putaran 57):
+    # hanya OnuDetail yang punya field-nya, baris daftar tidak
+    # membawanya supaya OnuRow tidak menerima kunci asing.
+    if "tr069_profile_name" in wanted:
+        out["tr069_profile_name"] = tr069_profile_name
     return out
 
 async def search_onus(db: AsyncSession, user: User, *, q: str | None, olt_id: int | None = None,
@@ -539,15 +545,9 @@ async def _detail_from_row(db: AsyncSession, row, user: User) -> OnuDetail:
     # olt_status/olt_last_sync_at datang dari join _onu_rows lewat
     # _row; tidak ada lagi db.get(Olt) entitas penuh di jalur ini.
     detail.mgmt_vlan = next((v.vlan_id for v in detail.service_vlans or [] if v.is_management), None)
-    # Nama profil TR-069 terpasang untuk baris Profil TR-069: aktif
-    # saja tidak cukup, pemilik ingin tahu profil apa yang dipakai.
-    if row[0].tr069_profile_id:
-        from app.models.tr069 import Tr069Profile
-        # Hanya nama yang ditampilkan: db.get entitas penuh ikut
-        # menarik acs_url dan password_enc profil per muat Detail ONU.
-        detail.tr069_profile_name = await db.scalar(
-            select(Tr069Profile.name).where(
-                Tr069Profile.id == row[0].tr069_profile_id))
+    # Nama profil TR-069 terpasang datang dari join _onu_rows lewat
+    # _row (putaran 57): tidak ada lagi scalar terpisah per muat
+    # Detail ONU TR-069.
     # ONU TR-069 aplikasi: Mode ONU dan Setup WAN sinkron dari pohon
     # ACS perangkat (keputusan pemilik 2026-12-04), bukan default.
     # Nilai terbaca disimpan ke DB supaya daftar dan pencarian ikut

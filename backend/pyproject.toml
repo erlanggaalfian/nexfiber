@@ -9,4 +9,6 @@ select = ["E", "F", "I", "UP"]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 # pytest polos (tanpa python -m) harus bisa mengimpor app dari root backend.
-pythonpath = ["."]
+# "tests" ikut supaya modul fake bersama (fakes_*.py) terimpor juga pada
+# mode --import-mode=importlib, bukan hanya prepend (putaran 57).
+pythonpath = [".", "tests"]

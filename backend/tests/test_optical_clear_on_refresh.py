@@ -9,7 +9,7 @@ import pytest
 from app.core.signal import rx_bucket
 from app.drivers.types import OnuLiveDetail
 from app.services import onu_service
-from test_onu_detail_c2 import FakeDb, FakeDriver, FakeJob, _onu, _pon
+from fakes_onu_detail import FakeDb, FakeDriver, FakeJob, _onu, _pon
 
 OPTICAL = ("rx_power_dbm", "tx_power_dbm", "olt_rx_power_dbm",
            "temperature_c", "voltage_v", "bias_current_ma")

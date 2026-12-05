@@ -407,8 +407,8 @@ async def test_live_bps_tidak_menghitung_latensi_bacaan_pertama(monkeypatch):
     bukan termasuk waktu tunggu bacaan pertama (jalur cadangan walk
     bisa 1-2 detik; cap waktu lama membuatnya bps terbaca ~7x lebih
     rendah dari laju sebenarnya)."""
-    from test_onu_traffic import Counter64 as C64
-    from test_onu_traffic import _patch, _row, _rows, _test_user
+    from fakes_onu_traffic import Counter64 as C64
+    from fakes_onu_traffic import _patch, _row, _rows, _test_user
 
     monkeypatch.setattr(svc, "LIVE_COLD_READ_GAP_S", 0.05)
     reads = {"n": 0}

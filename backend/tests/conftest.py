@@ -168,3 +168,62 @@ async def _fresh_engine_pool():
     await engine.dispose()
     yield
     await engine.dispose()
+
+
+def reset_module_caches() -> None:
+    """Kosongkan semua cache/keadaan modul service (putaran 57).
+
+    Cache TTL di modul service (daftar device/faults ACS, hitungan
+    stats dan probe rollup Graph Data, armada seri, derive TR-069,
+    antarmuka OLT, sampel trafik LIVE, cooldown refresh IP, dan
+    penghitung gagal login) hidup lintas tes dalam satu proses
+    pytest. Tanpa reset terpusat, tes yang berjalan sesudah tes
+    lain dalam jendela TTL yang sama bisa membaca keadaan tes
+    sebelumnya: hitungan stats basi, probe rollup dari DB tes lain,
+    atau login yang terkunci oleh kegagalan tes auth sebelumnya.
+    Gejalanya kegagalan yang hanya muncul pada urutan suite penuh
+    (flaky urutan suite putaran 56). Kunci per-transport/per-id
+    mengurangi, tetapi tidak menghilangkan, tumpang tindih itu
+    (kunci armada None dan probe per-kind dipakai bersama semua
+    tes). Lock ikut dikosongkan: lock asyncio terikat event loop
+    tes sebelumnya dan loop baru per tes membuatnya tidak sah.
+    """
+    from app.services import (
+        auth_service,
+        genieacs_service,
+        graph_data_service,
+        olt_service,
+        onu_action_service,
+        onu_traffic_service,
+        tr069_service,
+    )
+
+    auth_service._fails.clear()
+    genieacs_service._devices_cache.clear()
+    genieacs_service._devices_locks.clear()
+    genieacs_service._faults_cache.clear()
+    genieacs_service._faults_locks.clear()
+    graph_data_service._stats_count_cache.clear()
+    graph_data_service._rollup_probe_cache.clear()
+    graph_data_service._fleet_cache.clear()
+    olt_service._interfaces_cache.clear()
+    olt_service._interfaces_locks.clear()
+    olt_service._uplink_parse_cache.clear()
+    onu_action_service._refresh_ip_state.clear()
+    onu_action_service._refresh_ip_locks.clear()
+    onu_traffic_service._sample_cache.clear()
+    onu_traffic_service._sample_locks.clear()
+    onu_traffic_service._leaf_unsupported.clear()
+    onu_traffic_service._live_cache.clear()
+    onu_traffic_service._live_locks.clear()
+    onu_traffic_service._live_prev.clear()
+    tr069_service.clear_derive_cache()
+    tr069_service._DERIVE_TASKS.clear()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_module_caches():
+    """Reset cache modul di sekitar tiap tes (lihat reset_module_caches)."""
+    reset_module_caches()
+    yield
+    reset_module_caches()

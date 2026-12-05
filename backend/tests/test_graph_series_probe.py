@@ -19,7 +19,14 @@ from app.services import graph_data_service as svc
 
 
 class _ProbeDb:
-    """DB palsu probe: execute -> (lo, hi) rollup, scalar -> raw_min."""
+    """DB palsu probe: satu pernyataan probe -> (lo, hi, raw_min).
+
+    Bind Postgres semu: cache probe hanya berlaku untuk sesi
+    Postgres nyata (putaran 57), jadi fake yang menguji perilaku
+    cache harus mengaku Postgres seperti fake stats.
+    """
+
+    bind = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
 
     def __init__(self, lo, hi, raw_min):
         self.lo, self.hi, self.raw_min = lo, hi, raw_min
@@ -28,11 +35,11 @@ class _ProbeDb:
 
     async def execute(self, stmt):
         self.execute_calls += 1
-        lo, hi = self.lo, self.hi
+        lo, hi, raw_min = self.lo, self.hi, self.raw_min
 
         class _R:
             def one(self_inner):
-                return (lo, hi)
+                return (lo, hi, raw_min)
 
             def all(self_inner):
                 return []  # tidak ada penanda jendela kotor
@@ -43,10 +50,9 @@ class _ProbeDb:
 
     async def scalar(self, stmt, *args, **kwargs):
         self.scalar_calls += 1
-        # Probe raw_min memakai min(sampled_at); cek cakupan putaran
-        # 37 adalah satu EXISTS anti-join (False = tidak ada ONU
-        # ber-sampel mentah tanpa rollup).
-        return self.raw_min if "min(" in str(stmt) else False
+        # Cek cakupan putaran 37 adalah satu EXISTS anti-join
+        # (False = tidak ada ONU ber-sampel mentah tanpa rollup).
+        return False
 
     async def scalars(self, stmt, *args, **kwargs):
         # Cek penanda jendela kotor rollup: tidak ada penanda.
@@ -71,18 +77,19 @@ async def test_rollup_probe_cached_across_series_calls():
     start, end = now - timedelta(hours=720), now
     assert await svc._rollup_ready(db, "traffic", start, end) is True
     assert await svc._rollup_ready(db, "traffic", start, end) is True
-    # Probe (lo/hi + raw_min) hanya jalan sekali untuk dua panggilan
-    # seri; cek penanda jendela kotor tetap jalan tiap panggilan
-    # (satu query settings murah, tidak di-cache supaya seri tidak
-    # membaca rollup basi sesudah hapus manual gagal recompute).
+    # Probe (lo/hi + raw_min, satu pernyataan sejak putaran 57)
+    # hanya jalan sekali untuk dua panggilan seri; cek penanda
+    # jendela kotor tetap jalan tiap panggilan (satu query settings
+    # murah, tidak di-cache supaya seri tidak membaca rollup basi
+    # sesudah hapus manual gagal recompute).
     # Cek cakupan per ONU putaran 37 adalah satu scalar EXISTS
     # anti-join per panggilan (tanpa distinct himpunan tercakup dan
     # tanpa materialisasi id cakupan).
     # Execute: panggilan 1 = penanda + probe, panggilan 2 = penanda
-    # saja (probe ter-cache). Scalar: raw_min sekali + EXISTS dua
-    # kali (satu per panggilan).
+    # saja (probe ter-cache). Scalar: EXISTS dua kali (satu per
+    # panggilan); raw_min kini ikut pernyataan probe.
     assert db.execute_calls == 3
-    assert db.scalar_calls == 3
+    assert db.scalar_calls == 2
 
 
 async def test_rollup_not_ready_when_backfill_short():

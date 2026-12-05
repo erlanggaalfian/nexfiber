@@ -68,7 +68,7 @@ class _TunnelDb:
 
 @pytest.fixture
 def master_token(monkeypatch):
-    async def fake_api_token(_db):
+    async def fake_api_token(_db, _cfg=None):
         return "token-induk-uji"
     monkeypatch.setattr(vpn, "api_token", fake_api_token)
 

@@ -93,7 +93,7 @@ async def test_token_tunnel_ca_tidak_sama_token_ca(monkeypatch):
     tunnel berawalan "tunnel:" memisahkan domain HMAC-nya."""
     from app.services import vpn_service as vpn
 
-    async def fake_master(_db):
+    async def fake_master(_db, _cfg=None):
         return "token-induk-uji"
 
     monkeypatch.setattr(vpn, "api_token", fake_master)

@@ -209,6 +209,20 @@ async def stats(db: AsyncSession, user: User) -> list[GraphStat]:
     # persis dan menggantikan subquery IN yang sama di tiga query.
     scope_ids = None if scope is None else tuple(
         sorted(int(i) for i in (await db.execute(scope)).scalars()))
+    # Ukuran tabel global hanya untuk Superadmin: untuk scope terbatas
+    # angka itu membocorkan volume tenant lain dan berpasangan
+    # menyesatkan dengan hitungan baris ter-scope di sampingnya.
+    # Kedua ukuran dibaca dalam satu pernyataan (putaran 57):
+    # bentuk lama membayar satu round trip per jenis histori.
+    sizes: dict[str, int | None] = {}
+    if scope is None:
+        size_stmt = text(
+            "SELECT pg_total_relation_size(CAST(:t0 AS regclass)), "
+            "pg_total_relation_size(CAST(:t1 AS regclass))"
+        ).bindparams(t0=MODELS["traffic"].__tablename__,
+                     t1=MODELS["signal"].__tablename__)
+        traffic_size, signal_size = (await db.execute(size_stmt)).one()
+        sizes = {"traffic": traffic_size, "signal": signal_size}
     out: list[GraphStat] = []
     for kind, model in MODELS.items():
         if scope_ids == ():
@@ -216,15 +230,7 @@ async def stats(db: AsyncSession, user: User) -> list[GraphStat]:
         else:
             rows = await _stats_count(db, kind, model, scope_ids)
             oldest, newest = await _stats_edges(db, model, scope_ids)
-        # Ukuran tabel global hanya untuk Superadmin: untuk scope terbatas
-        # angka itu membocorkan volume tenant lain dan berpasangan
-        # menyesatkan dengan hitungan baris ter-scope di sampingnya.
-        size = None
-        if scope is None:
-            size = await db.scalar(
-                text("SELECT pg_total_relation_size(CAST(:table_name AS regclass))")
-                .bindparams(table_name=model.__tablename__)
-            )
+        size = sizes.get(kind)
         out.append(GraphStat(kind=kind, rows=rows or 0, oldest_at=oldest, newest_at=newest,
                              size_bytes=int(size) if size is not None else None))
     return out
@@ -914,15 +920,27 @@ _rollup_probe_cache: dict[str, tuple[float, tuple]] = {}
 
 async def _rollup_probe(db: AsyncSession, kind: str) -> tuple:
     now = time.monotonic()
-    cached = _rollup_probe_cache.get(kind)
+    # Cache hanya untuk sesi Postgres nyata, pola yang sama dengan
+    # cache hitungan stats dan armada: sesi fake tes selalu membaca
+    # langsung supaya probe satu tes tidak bocor ke tes berikutnya
+    # lewat kunci per-kind (putaran 57).
+    use_cache = _is_postgres(db)
+    cached = _rollup_probe_cache.get(kind) if use_cache else None
     if cached is not None and now - cached[0] < _ROLLUP_PROBE_TTL_S:
         return cached[1]
-    lo, hi = (await db.execute(
-        select(func.min(OnuGraphRollup.hour_start), func.max(OnuGraphRollup.hour_start))
-        .where(OnuGraphRollup.kind == kind))).one()
-    raw_min = await db.scalar(select(func.min(MODELS[kind].sampled_at)))
+    # Tiga ujung dalam satu pernyataan subquery skalar (putaran 57):
+    # bentuk lama membayar dua round trip per probe dingin, padahal
+    # ketiganya probe ujung indeks yang sama seperti _stats_edges.
+    rollup_lo = (select(func.min(OnuGraphRollup.hour_start))
+                 .where(OnuGraphRollup.kind == kind).scalar_subquery())
+    rollup_hi = (select(func.max(OnuGraphRollup.hour_start))
+                 .where(OnuGraphRollup.kind == kind).scalar_subquery())
+    raw_lo = select(func.min(MODELS[kind].sampled_at)).scalar_subquery()
+    lo, hi, raw_min = (await db.execute(
+        select(rollup_lo, rollup_hi, raw_lo))).one()
     probe = (lo, hi, raw_min)
-    _rollup_probe_cache[kind] = (now, probe)
+    if use_cache:
+        _rollup_probe_cache[kind] = (now, probe)
     return probe
 
 

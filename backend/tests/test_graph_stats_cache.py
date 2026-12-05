@@ -104,11 +104,14 @@ async def test_stats_count_cached_on_postgres_session():
             if "count(*)" in sql:
                 count_calls += 1
                 return 41
-            if "pg_total_relation_size" in sql:
-                return 9
             return edge
 
         async def execute(self, stmt):
+            sql = str(stmt.compile(dialect=postgresql.dialect()))
+            if "pg_total_relation_size" in sql:
+                # Ukuran dua tabel satu pernyataan (putaran 57):
+                # satu baris (trafik, sinyal).
+                return SimpleNamespace(one=lambda: (9, 9))
             # Ujung tertua+terbaru satu pernyataan (putaran 54):
             # satu baris (oldest, newest).
             return SimpleNamespace(one=lambda: (edge, edge))

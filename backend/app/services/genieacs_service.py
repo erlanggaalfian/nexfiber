@@ -110,7 +110,7 @@ def _instances(node) -> list[tuple[str, dict]]:
 DEVICES_CACHE_TTL_S = 20.0
 _devices_cache: dict[tuple, tuple[float, list[dict]]] = {}
 _devices_locks: dict[tuple, asyncio.Lock] = {}
-_faults_cache: dict[tuple, tuple[float, list[dict]]] = {}
+_faults_cache: dict[tuple, tuple[float, int, list[dict]]] = {}
 _faults_locks: dict[tuple, asyncio.Lock] = {}
 
 
@@ -658,29 +658,39 @@ class GenieAcsClient:
             "DELETE", f"/devices/{quote(device_id, safe='')}")
 
     async def faults(self, limit: int = 50) -> list[dict]:
-        # Cache per limit dengan TTL yang sama seperti daftar device
-        # (E-01): status dan panel faults memanggil NBI berulang
-        # dalam jendela polling yang sama. Kegagalan NBI tidak
-        # di-cache dan tidak diganti daftar kosong atau data basi:
-        # AcsError diteruskan supaya pemanggil menandai ACS tidak
-        # terjangkau secara jujur.
+        # Cache berbagi antar-limit dengan TTL yang sama seperti
+        # daftar device (E-01, diperluas putaran 57): halaman
+        # Settings TR-069 memuat status (faults 5000 untuk hitungan)
+        # dan daftar faults (50/1000) dalam jendela polling yang
+        # sama, dan cache per-limit lama mengunduh daftar yang sama
+        # dua kali. Satu entri per transport menyimpan unduhan
+        # terbesar yang masih segar; permintaan lebih kecil dilayani
+        # awalan daftar itu (urutan NBI deterministik, awalan
+        # unduhan besar adalah hasil limit kecil yang sama, pola
+        # potong yang sudah dipakai list_faults ter-scope).
+        # Permintaan lebih besar dari entri segar tetap mengunduh
+        # ulang. Kegagalan NBI tidak di-cache dan tidak diganti
+        # daftar kosong atau data basi: AcsError diteruskan supaya
+        # pemanggil menandai ACS tidak terjangkau secara jujur.
         limit_int = int(limit)
         key = (self._base,
-               id(self._transport) if self._transport else None,
-               limit_int)
+               id(self._transport) if self._transport else None)
         entry = _faults_cache.get(key)
-        if entry is not None and time.monotonic() - entry[0] <= DEVICES_CACHE_TTL_S:
-            return entry[1]
+        if entry is not None \
+                and time.monotonic() - entry[0] <= DEVICES_CACHE_TTL_S \
+                and entry[1] >= limit_int:
+            return entry[2][:limit_int]
         async with _faults_lock(key):
             entry = _faults_cache.get(key)
             if entry is not None \
-                    and time.monotonic() - entry[0] <= DEVICES_CACHE_TTL_S:
-                return entry[1]
+                    and time.monotonic() - entry[0] <= DEVICES_CACHE_TTL_S \
+                    and entry[1] >= limit_int:
+                return entry[2][:limit_int]
             q = quote(json.dumps({}))
             data = await self._request(
                 "GET", f"/faults/?query={q}&limit={limit_int}")
             faults = self._require_dict_list(data, "daftar fault")
-            _faults_cache[key] = (time.monotonic(), faults)
+            _faults_cache[key] = (time.monotonic(), limit_int, faults)
             return faults
 
     async def health(self) -> dict:
@@ -1609,6 +1619,22 @@ def _fh_bool(value) -> bool | None:
     return None
 
 
+def device_identity(device: dict) -> tuple:
+    """(device_id, serial_number) device ACS tanpa ringkasan penuh.
+
+    Satu definisi ekstraksi identitas yang sama dengan
+    device_summary: penyaringan scope dan pencocokan daftar device
+    hanya butuh dua nilai ini, sedangkan device_summary membangun
+    seluruh kartu (PPP, LAN, hosts, security, voice) per device.
+    Membangun ringkasan penuh untuk device tenant lain yang akan
+    dibuang penyaring scope adalah kerja sia-sia di jalur status
+    dan faults (putaran 57).
+    """
+    igd = device.get("InternetGatewayDevice") or {}
+    info = igd.get("DeviceInfo") or {}
+    return device.get("_id"), _val(info, "SerialNumber")
+
+
 def device_summary(device: dict) -> dict:
     """Ringkasan device ACS untuk API (tanpa password WiFi/PPPoE).
 
@@ -1835,12 +1861,13 @@ def device_summary(device: dict) -> dict:
     mem_total = val(_sub(info, "MemoryStatus"), "Total")
     mem_free = val(_sub(info, "MemoryStatus"), "Free")
     mgmt = igd.get("ManagementServer") or {}
+    _device_id, _serial = device_identity(device)
     return {
-        "device_id": device.get("_id"),
+        "device_id": _device_id,
         "manufacturer": val(info, "Manufacturer"),
         "model": val(info, "ModelName"),
         "product_class": val(info, "ProductClass"),
-        "serial_number": val(info, "SerialNumber"),
+        "serial_number": _serial,
         "software_version": val(info, "SoftwareVersion"),
         "hardware_version": val(info, "HardwareVersion"),
         "last_inform": device.get("_lastInform"),
@@ -1855,7 +1882,7 @@ def device_summary(device: dict) -> dict:
             "software_version": val(info, "SoftwareVersion"),
             "hardware_version": val(info, "HardwareVersion"),
             "provisioning_code": val(info, "ProvisioningCode"),
-            "serial_number": val(info, "SerialNumber"),
+            "serial_number": _serial,
             "gpon_serial": val(info, "X_HW_SerialNumber"),
             "cpu_usage": val(_sub(info, "ProcessStatus"), "CPUUsage") or val(info, "X_HW_CpuUsed"),
             "ram_total_kb": mem_total,
