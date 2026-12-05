@@ -334,9 +334,15 @@ async def test_filter_id_nol_ditolak(monkeypatch):
         with pytest.raises(ValidationAppError):
             await onu_service.search_onus(
                 None, user, q=None, sort="serial", page=1, size=10, **kwargs)
-    # "007" tetap sah sebagai 7, "none" tetap sah.
+    # "007" tetap sah sebagai 7, "none" tetap sah. Putaran 70:
+    # filter master eksplisit divalidasi keberadaannya, jadi DB
+    # palsu menjawab VLAN 7 ditemukan (splitter "none" tanpa query).
+    class _Db:
+        async def scalars(self, stmt):
+            return [7]
+
     rows, total = await onu_service.search_onus(
-        None, user, q=None, sort="serial", page=1, size=10,
+        _Db(), user, q=None, sort="serial", page=1, size=10,
         vlan_ids=["007"], splitter_ids=["none"])
     assert (rows, total) == ([], 0)
 

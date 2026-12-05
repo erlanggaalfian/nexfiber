@@ -19,6 +19,7 @@ from app.core.exceptions import (
     is_unique_violation,
 )
 from app.core.changes import changed_after, effective_changes
+from app.core.like import clean_search_term
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import SUPERADMIN, owner_of, owner_scope_id, scope_olt_ids
 from app.models.olt import Olt, PonPort
@@ -112,7 +113,7 @@ def _zone_out(zone: Zone, splitters: int, onus: int) -> ZoneOut:
 
 
 async def list_zones(db: AsyncSession, user: User, q: str | None) -> list[ZoneOut]:
-    rows = await repo.list_zones(db, owner_scope_id(user), q)
+    rows = await repo.list_zones(db, owner_scope_id(user), clean_search_term(q))
     return [_zone_out(*r) for r in rows]
 
 
@@ -200,7 +201,8 @@ def _onu_type_out(t: OnuType, onus: int) -> OnuTypeOut:
 
 
 async def list_onu_types(db: AsyncSession, q: str | None, active_only: bool) -> list[OnuTypeOut]:
-    return [_onu_type_out(*r) for r in await repo.list_onu_types(db, q, active_only)]
+    return [_onu_type_out(*r) for r in await repo.list_onu_types(
+        db, clean_search_term(q), active_only)]
 
 
 async def get_onu_type(db: AsyncSession, type_id: int) -> OnuTypeOut:
@@ -287,7 +289,8 @@ async def list_splitters(db: AsyncSession, user: User, q: str | None,
         # menjawab 404, bukan daftar kosong seolah zone itu tidak
         # punya splitter (pola A1 filter olt_id daftar lain).
         await _zone_for_write(db, zone_id, user)
-    rows = await repo.list_splitters(db, owner_scope_id(user), q, zone_id)
+    rows = await repo.list_splitters(db, owner_scope_id(user),
+                                     clean_search_term(q), zone_id)
     return [_splitter_out(*r) for r in rows]
 
 

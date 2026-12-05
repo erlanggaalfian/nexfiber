@@ -13,6 +13,8 @@ from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.like import clean_search_term
+
 logger = logging.getLogger(__name__)
 
 from app.core.changes import effective_changes, same_value
@@ -112,13 +114,21 @@ async def list_olts(db: AsyncSession, user: User) -> list[Olt]:
     return await olt_repo.list_active(db, scope_olt_ids(user))
 
 async def quick_search(db: AsyncSession, user: User, q: str) -> list[OltQuickSearchOut]:
-    rows = await olt_repo.quick_search(db, scope_olt_ids(user), q)
+    # Kata kosong sesudah pangkas spasi bukan pencarian: q=" "
+    # lolos min_length router tetapi sebelumnya mencocokkan nama
+    # ber-spasi saja. Pencarian cepat tanpa kata = tanpa hasil,
+    # bukan daftar semua OLT.
+    cleaned = clean_search_term(q)
+    if cleaned is None:
+        return []
+    rows = await olt_repo.quick_search(db, scope_olt_ids(user), cleaned)
     return [OltQuickSearchOut(id=r[0], name=r[1], host=r[2], model=r[3],
                               status=r[4]) for r in rows]
 
 
 async def list_rows(db: AsyncSession, user: User, search: str | None = None) -> list[OltRow]:
-    rows = await olt_repo.list_rows(db, scope_olt_ids(user), search)
+    rows = await olt_repo.list_rows(db, scope_olt_ids(user),
+                                   clean_search_term(search))
     # access_user_ids adalah data pengelolaan akses (siapa saja yang
     # diberi akses ke OLT ini): hanya Superadmin dan pemilik OLT yang
     # melihatnya. Admin penerima akses bersama tidak perlu enumerasi

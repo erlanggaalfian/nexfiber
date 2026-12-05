@@ -344,11 +344,23 @@ async def _points_by_onu(db: AsyncSession, onu_ids: list[int],
     return points
 
 
+def _require_range(range_: str) -> None:
+    """Rentang di luar Literal router dijawab 422, bukan KeyError
+    500 dari RANGES[range_] di _points_by_onu (pemanggil non-router)."""
+    if range_ not in RANGES:
+        from app.core.exceptions import ValidationAppError
+
+        raise ValidationAppError(
+            f"Rentang histori trafik tidak dikenal: '{range_}'")
+
+
 async def history(db: AsyncSession, serial: str, range_: TrafficHistoryRange,
                   user: User) -> list:
     """Titik grafik untuk satu ONU. Scope OLT ditegakkan lewat repo yang sama dengan
     endpoint ONU lain: ONU milik Admin lain -> 404."""
     from app.core.exceptions import NotFoundError
+
+    _require_range(range_)
 
     # Hanya id yang dibutuhkan: resolusi ramping satu kolom, bukan
     # baris detail sembilan join (semantik serial sama).
@@ -374,6 +386,7 @@ async def history_batch(db: AsyncSession, serials: list[str],
     pemanggil (tidak ditemukan, milik Admin lain, atau ambigu
     antar-OLT) menjawab titik kosong: batch tidak pernah gagal dan
     tidak membocorkan keberadaan karena satu serial."""
+    _require_range(range_)
     ordered: list[tuple[str, str]] = []
     seen: set[str] = set()
     for serial in serials:

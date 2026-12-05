@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError, ValidationAppError
+from app.core.like import clean_search_term
 from app.core.rbac import require_olt_filter, scope_olt_ids
 from app.drivers.errors import redact_secrets
 from app.models.user import User
@@ -81,6 +82,7 @@ async def search_logs(db: AsyncSession, user: User, *, q: str | None, olt_id: in
                       page: int, size: int, success: bool | None = None,
                       need_total: bool = True,
                       include_raw: bool = True) -> LogPage:
+    q = clean_search_term(q)
     since = normalize_log_datetime(since)
     until = normalize_log_datetime(until)
     # Rentang terbalik sebelumnya menjawab daftar kosong diam-diam:

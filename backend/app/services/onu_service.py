@@ -30,6 +30,7 @@ from app.core.exceptions import (
     is_fk_violation,
     is_unique_violation,
 )
+from app.core.like import clean_search_term
 from app.core.payload_int import job_payload, payload_id
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import (
@@ -103,6 +104,11 @@ _SIGNAL_STATUS_RANK = {
     "online": 1, "unknown": 2, "offline": 3,
     "power_off": 4, "dying_gasp": 5, "los": 6,
 }
+# Nilai sah filter daftar Configured, cermin Literal router
+# (state/status): service menegakkannya lagi supaya pemanggil
+# non-router tidak bisa menyelundupkan nilai di luar enum ke query.
+_SEARCH_STATES = frozenset({"online", "down", "rx_warn", "not_configured"})
+_ONU_STATUS_VALUES = frozenset(_SIGNAL_STATUS_RANK)
 BULK_MAX = 200  # batas aksi massal tabel Configured; cukup besar untuk satu halaman penuh
 CSV_MAX = 50_000  # batas baris export, menjaga memori API tetap terbatas
 
@@ -276,6 +282,7 @@ async def search_onus(db: AsyncSession, user: User, *, q: str | None, olt_id: in
         size = CSV_MAX
     await _validate_olt_filters(db, user, olt_id=olt_id, olt_ids=olt_ids,
                                 pon_port_id=pon_port_id)
+    await _validate_master_filters(db, user, filters)
     rows, total = await onu_repo.search(
         db, scope_olt_ids(user), sort=sort, page=page, size=size, **filters)
     return [OnuRow(**_row(*r, fields=OnuRow.model_fields)) for r in rows], total
@@ -304,11 +311,37 @@ def _validate_search_filters(*, sort: str, signal: list[str] | None,
     Satu definisi untuk daftar Configured (search_onus) dan ekspor CSV
     streaming (open_csv_export): filter yang ditolak di daftar tidak
     boleh lolos di ekspor, dan sebaliknya."""
-    if sort.lstrip("-") not in onu_repo.SORT_COLUMNS:
+    # Satu tanda "-" di depan berarti menurun; bentuk lama
+    # lstrip("-") menerima "--serial" sebagai menurun diam-diam,
+    # padahal kontrak sortir hanya mengenal satu tanda.
+    sort_name = sort[1:] if sort.startswith("-") else sort
+    if sort_name not in onu_repo.SORT_COLUMNS:
         raise ValidationAppError(f"Urutan sortir tidak dikenal: '{sort}'")
     for bucket in signal or []:
         if bucket not in BUCKETS:
             raise ValidationAppError(f"Bucket sinyal tidak dikenal: '{bucket}'")
+    # Router membatasi state/status dengan Literal, tetapi service
+    # adalah gerbang terakhir bagi pemanggil non-router: state tak
+    # dikenal sebelumnya diabaikan diam-diam (daftar tanpa saringan)
+    # dan status di luar enum onu_status meledak DataError 500 saat
+    # dibandingkan ke kolom enum Postgres. Keduanya 422 di sini.
+    if state is not None and state not in _SEARCH_STATES:
+        raise ValidationAppError(f"Filter state tidak dikenal: '{state}'")
+    for value in status or []:
+        if value not in _ONU_STATUS_VALUES:
+            raise ValidationAppError(f"Filter status tidak dikenal: '{value}'")
+    # Id tunggal warisan (bukan jalur router multi-nilai) sama-sama
+    # wajib muat di BIGINT: nilai di luar rentang sebelumnya lolos
+    # ke perbandingan kolom dan meledak DataError 500.
+    for label, single in (("olt_id", olt_id), ("pon_port_id", pon_port_id),
+                          ("vlan_id", vlan_id), ("zone_id", zone_id),
+                          ("splitter_id", splitter_id),
+                          ("download_speed_profile_id",
+                           download_speed_profile_id),
+                          ("upload_speed_profile_id",
+                           upload_speed_profile_id)):
+        if single is not None and not 1 <= int(single) <= 2**63 - 1:
+            raise ValidationAppError(f"Filter {label} tidak sah: '{single}'")
     # Id filter harus muat di BIGINT Postgres: isdigit saja menerima
     # string 30 digit, dan int()-nya meledak DataError 500 saat query
     # IN membandingkannya dengan kolom bigint. Tolak sebagai 422.
@@ -331,7 +364,8 @@ def _validate_search_filters(*, sort: str, signal: list[str] | None,
                     and 1 <= int(text) <= 2**63 - 1):
                 raise ValidationAppError(f"Filter {label} tidak sah: '{value}'")
     return dict(
-        q=q, olt_id=olt_id, pon_port_id=pon_port_id, state=state,
+        q=clean_search_term(q), olt_id=olt_id, pon_port_id=pon_port_id,
+        state=state,
         download_speed_profile_id=download_speed_profile_id,
         upload_speed_profile_id=upload_speed_profile_id,
         signal=signal, status=status, vlan_id=vlan_id,
@@ -366,6 +400,80 @@ async def _validate_olt_filters(db: AsyncSession, user: User, *,
                       PonPort.olt_id, scope)
         if await db.scalar(stmt) is None:
             raise NotFoundError("PON port tidak ditemukan")
+
+
+def _master_filter_ids(values, single) -> list[int]:
+    """Id numerik satu filter master dari bentuk multi + tunggal.
+
+    Nilai "none" (kolom belum terisi) bukan id dan dilewati; bentuk
+    digitnya sudah divalidasi _validate_search_filters, jadi int()
+    di sini aman. Urut menaik supaya pesan 404 deterministik."""
+    ids = {int(str(v)) for v in values or [] if str(v).lower() != "none"}
+    if single is not None:
+        ids.add(int(single))
+    return sorted(ids)
+
+
+async def _validate_master_filters(db: AsyncSession, user: User,
+                                   filters: dict) -> None:
+    """Filter master eksplisit wajib menunjuk baris yang terlihat pemanggil.
+
+    Kelas A1 yang sama dengan filter OLT/PON di atas, untuk filter
+    master Configured (VLAN, zone, splitter, profil kecepatan):
+    id hantu atau milik tenant lain sebelumnya menjawab daftar/
+    ekspor kosong seolah tidak ada ONU yang cocok. Kini 404, sama
+    seperti endpoint master satuannya. Visibilitas mengikuti daftar
+    master masing-masing (sumber dropdown filter): VLAN/profil
+    global-atau-scope tanpa baris zombie OLT terhapus
+    (onu_repo._global_or_scoped, tanpa saringan is_active supaya
+    profil/VLAN nonaktif yang masih dirujuk ONU tetap bisa
+    difilter), zone/splitter owner-scoped. Profil dinilai per arah
+    filternya: id profil unggah pada filter unduh bukan profil
+    unduh yang ada. Satu query per jenis master yang terisi;
+    filter kosong tidak menambah query."""
+    scope = scope_olt_ids(user)
+    owner = owner_scope_id(user)
+    checks: list[tuple[str, list[int], object]] = []
+    vlan_ids = _master_filter_ids(filters.get("vlan_ids"),
+                                  filters.get("vlan_id"))
+    if vlan_ids:
+        checks.append(("VLAN", vlan_ids, onu_repo._global_or_scoped(
+            select(Vlan.id), Vlan.olt_id, None, scope
+        ).where(Vlan.id.in_(vlan_ids))))
+    zone_ids = _master_filter_ids(filters.get("zone_ids"),
+                                  filters.get("zone_id"))
+    if zone_ids:
+        stmt = select(Zone.id).where(Zone.id.in_(zone_ids))
+        if owner is not None:
+            stmt = stmt.where(Zone.owner_id == owner)
+        checks.append(("Zone", zone_ids, stmt))
+    splitter_ids = _master_filter_ids(filters.get("splitter_ids"),
+                                      filters.get("splitter_id"))
+    if splitter_ids:
+        stmt = (select(Splitter.id)
+                .outerjoin(Zone, Splitter.zone_id == Zone.id)
+                .where(Splitter.id.in_(splitter_ids)))
+        if owner is not None:
+            stmt = stmt.where(Zone.owner_id == owner)
+        checks.append(("Splitter", splitter_ids, stmt))
+    for direction, label, values, single in (
+            ("download", "Profil kecepatan unduh",
+             filters.get("download_speed_profile_ids"),
+             filters.get("download_speed_profile_id")),
+            ("upload", "Profil kecepatan unggah",
+             filters.get("upload_speed_profile_ids"),
+             filters.get("upload_speed_profile_id"))):
+        profile_ids = _master_filter_ids(values, single)
+        if profile_ids:
+            checks.append((label, profile_ids, onu_repo._global_or_scoped(
+                select(SpeedProfile.id), SpeedProfile.olt_id, None, scope
+            ).where(SpeedProfile.id.in_(profile_ids),
+                    SpeedProfile.direction == direction)))
+    for label, ids, stmt in checks:
+        found = set(await db.scalars(stmt))
+        missing = [i for i in ids if i not in found]
+        if missing:
+            raise NotFoundError(f"{label} {missing[0]} tidak ditemukan")
 
 
 async def _get_row(db: AsyncSession, serial: str, user: User):
@@ -685,6 +793,10 @@ def aggregate_signal_points(rows: list, bucket: timedelta) -> list[SignalPoint]:
 
 
 async def signal_history(db: AsyncSession, serial: str, range_: str, user: User) -> list:
+    # Rentang di luar Literal router (pemanggil non-router) dijawab
+    # 422, bukan KeyError 500 dari SIGNAL_RANGES[range_].
+    if range_ not in SIGNAL_RANGES:
+        raise ValidationAppError(f"Rentang histori sinyal tidak dikenal: '{range_}'")
     # Hanya id yang dibutuhkan: resolusi ramping satu kolom, bukan
     # baris detail sembilan join (semantik serial sama).
     onu_id = await onu_repo.get_onu_id_by_serial(db, serial, scope_olt_ids(user))
@@ -1596,6 +1708,7 @@ async def open_csv_export(db: AsyncSession, user: User, *, q: str | None,
     # terbaca berkas lengkap yang memang tidak berisi apa-apa.
     await _validate_olt_filters(db, user, olt_ids=olt_ids,
                                 pon_port_id=pon_port_id)
+    await _validate_master_filters(db, user, filters)
     stream = onu_repo.search_export(
         db, scope_olt_ids(user), sort=sort, limit=CSV_MAX,
         chunk_size=CSV_CHUNK_ROWS, filters=filters)

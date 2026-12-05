@@ -116,8 +116,15 @@ async def test_search_onus_ascii_digit_filter_still_works(monkeypatch):
 
     monkeypatch.setattr(onu_service.onu_repo, "search", fake_search)
     user = SimpleNamespace(role="superadmin", id=1, admin_id=None)
+
+    # Putaran 70: filter master eksplisit divalidasi keberadaannya,
+    # jadi DB palsu menjawab VLAN 100 ditemukan.
+    class _Db:
+        async def scalars(self, stmt):
+            return [100]
+
     rows, total = await onu_service.search_onus(
-        None, user, q=None, sort="serial", page=1, size=50,
+        _Db(), user, q=None, sort="serial", page=1, size=50,
         vlan_ids=["100", "none"])
     assert rows == [] and total == 0
 
