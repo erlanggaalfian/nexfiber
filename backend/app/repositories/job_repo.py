@@ -6,7 +6,7 @@ the same code keeps working unchanged if a second worker is ever added.
 import random
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import Integer, case, cast, func, or_, select, update
+from sqlalchemy import Integer, case, cast, func, inspect, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.job import Job
@@ -26,6 +26,32 @@ _ONU_WRITE_DIVERGENCE_TYPES = (
     "onu_mode", "tr069_set_params", "tr069_factory_reset",
     "tr069_delete_device",
 )
+
+
+async def _ensure_job_loaded(db: AsyncSession, job: Job) -> None:
+    """Muat ulang atribut job yang kedaluwarsa sebelum dibaca.
+
+    Handler yang rollback di tengah jalan meng-expire objek job;
+    membaca atributnya sesudah itu (job.id pada penanda akhir)
+    memicu lazy-load sinkron di luar greenlet dan autoflush
+    tulisan handler yang tertunda meledak MissingGreenlet
+    (kasus metrik TGR 2026-12-05: job gagal internal di
+    mark_success padahal handler selesai). Refresh async memuat
+    ulang dengan aman; mutasi attempts di memori oleh _fail
+    dipertahankan.
+    """
+    from sqlalchemy.exc import NoInspectionAvailable
+
+    try:
+        state = inspect(job)
+    except NoInspectionAvailable:
+        return
+    if not state.expired_attributes:
+        return
+    loaded = dict(state.dict)
+    await db.refresh(job)
+    if "attempts" in loaded:
+        job.attempts = loaded["attempts"]
 
 
 async def fail_configuring_onu(db: AsyncSession, job: Job) -> None:
@@ -133,6 +159,7 @@ async def mark_success(db: AsyncSession, job: Job, result: dict,
     mengakui baris yang sudah ter-soft-delete, authorize disembuhkan
     sinkron inventaris, reboot bisa terulang sekali).
     """
+    await _ensure_job_loaded(db, job)
     token = job.started_at if started_at is _TOKEN_UNSET else started_at
     now = datetime.now(UTC)
     outcome = await db.execute(
@@ -171,6 +198,7 @@ async def mark_failed(db: AsyncSession, job: Job, error_message: str, error_code
     klaim sudah berpindah; transaksi di-rollback (termasuk penanda status
     OLT yang ditulis pemanggil sebelum ini).
     """
+    await _ensure_job_loaded(db, job)
     token = job.started_at if started_at is _TOKEN_UNSET else started_at
     now = datetime.now(UTC)
     # attempts ikut ditulis: _fail menaikkan attempts di memori menjadi
@@ -213,6 +241,7 @@ async def requeue_unpenalized(db: AsyncSession, job: Job, delay: timedelta, reas
     Bersyarat token klaim: requeue zombie tidak boleh menarik klaim baru
     kembali ke pending. False = klaim sudah berpindah, transaksi rollback.
     """
+    await _ensure_job_loaded(db, job)
     token = job.started_at if started_at is _TOKEN_UNSET else started_at
     values = {
         "status": "pending",
@@ -241,6 +270,7 @@ async def cancel_claimed(db: AsyncSession, job: Job, reason: str,
     tidak boleh membatalkan klaim baru yang sedang berjalan. False =
     klaim sudah berpindah; transaksi di-rollback.
     """
+    await _ensure_job_loaded(db, job)
     token = job.started_at if started_at is _TOKEN_UNSET else started_at
     now = datetime.now(UTC)
     values = {"status": "cancelled", "finished_at": now,
