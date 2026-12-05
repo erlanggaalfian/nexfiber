@@ -27,6 +27,7 @@ from app.drivers import onu_report
 from app.drivers import zte_onu_actions as za
 from app.drivers.base import OltDriver
 from app.drivers.errors import (
+    WRITE_DONE_RE,
     ZTE_ERROR_PATTERNS,
     CommandValidationError,
     has_confirmation_prompt,
@@ -591,7 +592,15 @@ class ZteC320Driver(OltDriver):
         show = getattr(cli, "show", None)
         try:
             if show is not None:
-                out = await show("write", read_timeout=90)
+                # Kembali begitu tanda [OK] terlihat (atau prompt/
+                # konfirmasi), bukan menunggu siklus deteksi prompt
+                # netmiko sesudahnya: di bawah beban OLT selisihnya
+                # bisa puluhan detik.
+                if "expect_string" in inspect.signature(show).parameters:
+                    out = await show("write", read_timeout=90,
+                                     expect_string=WRITE_DONE_RE)
+                else:
+                    out = await show("write", read_timeout=90)
             else:
                 out = await cli.send_command("write")
         except Exception:

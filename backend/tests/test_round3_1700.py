@@ -103,6 +103,11 @@ class _JobSession:
         self.rollbacks += 1
         self.pending.clear()
 
+    async def scalar(self, stmt, *args, **kwargs):
+        # Job aktif yang menabrak INSERT (konflik enqueue membawanya
+        # sebagai active_job_id).
+        return 4242
+
     def __contains__(self, obj):
         return obj in self.pending
 

@@ -96,6 +96,14 @@ PROMPT_OR_CONFIRM_RE = (
     r"(?i)[\w.\-]+(?:\([^)]*\))?#\s*$"
     r"|\(y/n\)\s*$|\[y/n\]\s*$|continue\?\s*$")
 
+# Penanda selesai `write`: tanda [OK] perangkat muncul sebelum prompt
+# kembali; menunggu prompt saja membuat pembacaan bergantung siklus
+# deteksi prompt netmiko yang di bawah beban OLT bisa lama. Flag (?i)
+# harus di awal pola, jadi badannya ditulis ulang tanpa flag.
+WRITE_DONE_RE = (
+    r"(?i)\[OK\]|[\w.\-]+(?:\([^)]*\))?#\s*$"
+    r"|\(y/n\)\s*$|\[y/n\]\s*$|continue\?\s*$")
+
 
 def _phrase_on_error_line(lines: list[str], phrase: str) -> bool:
     """Frasa galat hanya dihitung pada baris berbentuk galat perangkat:

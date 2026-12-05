@@ -185,16 +185,21 @@ class SshTransport:
                 raise
             raise wrap_command_error(exc) from exc
 
-    async def show(self, command: str, read_timeout: float = 60) -> str:
+    async def show(self, command: str, read_timeout: float = 60,
+                   expect_string: str | None = None) -> str:
         """Perintah baca-saja: menunggu prompt OLT (cepat), bukan jeda tetap.
 
         Tidak menjawab (y/n) otomatis; jangan dipakai untuk perintah yang mengubah config.
+        `expect_string` mengganti penanda selesai prompt bawaan (mis.
+        tanda [OK] pada `write`): pembacaan kembali begitu penanda itu
+        terlihat, tanpa menunggu siklus deteksi prompt berikutnya.
         """
         self._require_conn()
         try:
             return _cap_output(await asyncio.wait_for(
                 asyncio.to_thread(
                     self._conn.send_command, command,
+                    expect_string=expect_string,
                     strip_prompt=False, strip_command=False, read_timeout=read_timeout,
                 ),
                 timeout=read_timeout + 30,

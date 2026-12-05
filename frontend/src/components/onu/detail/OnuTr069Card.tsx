@@ -1205,6 +1205,16 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
       onDone(r.job_id);
       onClose();
     },
+    // Simpan kedua selagi pemasangan sebelumnya masih berjalan menjawab
+    // 409 berisi job aktif: tonton job itu dan tutup popup, jangan
+    // tampilkan galat mentah "masih pending/running" ke pengguna.
+    onError: (e) => {
+      if (e instanceof ApiError && e.status === 409 && e.activeJobId) {
+        toast.info("Pemasangan profil TR-069 sedang berjalan. Hasilnya diberitahukan di sini, periksa kembali pilihan profil sesudah selesai.");
+        onDone(e.activeJobId);
+        onClose();
+      }
+    },
   });
 
   const t = tr069.data;
@@ -1221,7 +1231,9 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
     <ModalShell
       title="Profil TR-069" icon={<Broadcast size={16} aria-hidden />}
       onClose={onClose} action="Simpan"
-      busy={act.isPending} error={act.error?.message ?? null} dirty={dirty}
+      busy={act.isPending}
+      error={act.error && !(act.error instanceof ApiError && act.error.status === 409 && act.error.activeJobId) ? act.error.message : null}
+      dirty={dirty}
       disabled={!dirty || profiles.isPending || tr069.isPending}
       onSubmit={() => act.mutate(value === "disable"
         ? { profile_id: null }

@@ -412,6 +412,17 @@ async def exists_active_for_olt(db: AsyncSession, olt_id: int, job_type: str) ->
     return await active_id_for_olt(db, olt_id, job_type) is not None
 
 
+async def active_id_for_olt_payload(db: AsyncSession, olt_id: int, job_type: str,
+                                    payload_key: str, payload_value: object) -> int | None:
+    stmt = select(Job.id).where(
+        Job.olt_id == olt_id,
+        Job.job_type == job_type,
+        Job.status.in_(("pending", "running")),
+        Job.payload[payload_key].astext == str(payload_value),
+    ).order_by(Job.id.desc()).limit(1)
+    return await db.scalar(stmt)
+
+
 async def exists_active_for_olt_payload(db: AsyncSession, olt_id: int, job_type: str,
                                         payload_key: str, payload_value: object) -> bool:
     """Anti-tumpuk per target payload: ada job tipe sama untuk OLT ini yang
@@ -423,13 +434,8 @@ async def exists_active_for_olt_payload(db: AsyncSession, olt_id: int, job_type:
     baris yang sama dan job kedua berakhir failed "VLAN not found" sesudah
     job pertama menghapus barisnya. Perbandingan lewat teks JSONB supaya
     nilai int payload cocok tanpa bergantung tipe JSON-nya."""
-    stmt = select(Job.id).where(
-        Job.olt_id == olt_id,
-        Job.job_type == job_type,
-        Job.status.in_(("pending", "running")),
-        Job.payload[payload_key].astext == str(payload_value),
-    ).limit(1)
-    return await db.scalar(stmt) is not None
+    return await active_id_for_olt_payload(
+        db, olt_id, job_type, payload_key, payload_value) is not None
 
 async def refresh_lock(db: AsyncSession, job_id: int,
                        started_at=_TOKEN_UNSET) -> None:
@@ -451,18 +457,40 @@ async def refresh_lock(db: AsyncSession, job_id: int,
         update(Job).where(*cond).values(locked_at=datetime.now(UTC))
     )
 
+async def active_write_job_id(db: AsyncSession, olt_id: int,
+                              write_types, exclude_id: int) -> int | None:
+    """Id job tulis CLI yang sedang running untuk OLT ini, atau None.
+    Dipakai worker menunda sinkron berkala selagi aksi tulis operator
+    berjalan: beban CLI/SNMP sinkron memperlambat prompt OLT dan
+    membuat aksi pengguna terasa lambat."""
+    stmt = select(Job.id).where(
+        Job.olt_id == olt_id,
+        Job.job_type.in_(tuple(write_types)),
+        Job.status == "running",
+        Job.id != exclude_id,
+    ).order_by(Job.id.desc()).limit(1)
+    return await db.scalar(stmt)
+
+
+async def active_id_for_onu(db: AsyncSession, onu_id: int, job_type: str) -> int | None:
+    """Id job aktif (pending/running) tipe ini untuk ONU ini, atau None.
+    Dipakai konflik enqueue supaya respons 409 membawa job yang sedang
+    berjalan dan UI bisa menontonnya."""
+    stmt = select(Job.id).where(
+        Job.onu_id == onu_id,
+        Job.job_type == job_type,
+        Job.status.in_(("pending", "running")),
+    ).order_by(Job.id.desc()).limit(1)
+    return await db.scalar(stmt)
+
+
 async def exists_active_for_onu(db: AsyncSession, onu_id: int, job_type: str) -> bool:
     """Debounce tombol mahal: ada job tipe sama untuk ONU ini yang masih jalan?
 
     Dipakai job diagnostik Detail ONU (satu klik = ~8 command CLI); tanpa ini tombol yang
     diklik berulang menumpuk sesi CLI ke OLT yang sama.
     """
-    stmt = select(Job.id).where(
-        Job.onu_id == onu_id,
-        Job.job_type == job_type,
-        Job.status.in_(("pending", "running")),
-    ).limit(1)
-    return await db.scalar(stmt) is not None
+    return await active_id_for_onu(db, onu_id, job_type) is not None
 
 
 async def active_for_onu(db: AsyncSession, onu_id: int,

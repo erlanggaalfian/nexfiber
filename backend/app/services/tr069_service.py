@@ -1041,11 +1041,33 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # VLAN manajemen yang sudah terpasang di ONU (IP Manajemen).
     mgmt_vlan = await _resolve_mgmt_vlan(db, onu, profile) \
         if vlan_mode == "management" else profile.mgmt_vlan
-    result = await driver.set_tr069_profile(
-        pon.slot, pon.port, onu.onu_index, acs_url=profile.acs_url,
-        username=profile.username, password=password,
-        mgmt_vlan=mgmt_vlan, mgmt_priority=profile.mgmt_priority,
-        vlan_mode=vlan_mode, internet_vlan=internet_vlan)
+    # Pencarian device ACS berjalan BERSAMAAN dengan CLI: ONU inform
+    # beberapa detik sesudah perintah acs terkirim, jauh sebelum
+    # `write` selesai di bawah beban OLT. Menunggu inform sesudah CLI
+    # selesai menumpuk dua penantian jadi satu job lambat (kasus
+    # 2026-12-05: inform 5 detik, job selesai 85 detik).
+    # Klien ACS dan IP manajemen disiapkan dulu secara berurutan:
+    # task penantian hanya memakai HTTP NBI, tidak menyentuh sesi DB
+    # yang sama dengan jalur utama (AsyncSession tidak aman konkuren).
+    try:
+        acs_client = await _client(db)
+        mgmt_ip = await _onu_mgmt_ip(db, onu)
+    except Exception:  # noqa: BLE001 - tanpa klien ACS penantian dilewati
+        acs_client = None
+        mgmt_ip = None
+    registration = asyncio.create_task(
+        _await_registration(acs_client, onu.serial_number, mgmt_ip)) \
+        if acs_client is not None else None
+    try:
+        result = await driver.set_tr069_profile(
+            pon.slot, pon.port, onu.onu_index, acs_url=profile.acs_url,
+            username=profile.username, password=password,
+            mgmt_vlan=mgmt_vlan, mgmt_priority=profile.mgmt_priority,
+            vlan_mode=vlan_mode, internet_vlan=internet_vlan)
+    except BaseException:
+        if registration is not None:
+            registration.cancel()
+        raise
     await log_activity(
         db, action="onu.tr069_push", entity_type="onu",
         entity_id=str(onu.id), success=result.success,
@@ -1053,42 +1075,55 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         onu_id=onu.id, raw_command=result.raw_command,
         raw_output=result.raw_output)
     if not result.success:
+        if registration is not None:
+            registration.cancel()
         await db.commit()
         raise result_error(result, "OLT menolak profil TR-069")
     onu.config_method = "tr069"
     onu.tr069_profile_id = profile.id
-    # Tunggu inform pertama di dalam job (maks 90 detik, cek tiap 5
-    # detik) supaya panel TR-069 langsung menemukan device-nya
-    # begitu job selesai, bukan menjawab "belum terdaftar" sampai
-    # pencarian berikutnya. Pencocokan memakai serial dan IP
+    # Tunggu inform pertama di dalam job (maks 90 detik sejak CLI
+    # mulai, cek tiap 2 detik) supaya panel TR-069 langsung menemukan
+    # device-nya begitu job selesai, bukan menjawab "belum terdaftar"
+    # sampai pencarian berikutnya. Pencocokan memakai serial dan IP
     # manajemen (serial pabrik F660 tidak berhubungan dengan serial
     # GPON). Tidak terdaftar dalam 90 detik bukan kegagalan job:
     # profil sudah terpasang, inform berkala menyusul.
-    registered = False
-    try:
-        client = await _client(db)
-        mgmt_ip = await _onu_mgmt_ip(db, onu)
-        for _ in range(18):
-            try:
-                device_id = await client.find_device_id(
-                    onu.serial_number, mgmt_ip)
-            except acs.AcsError:
-                # NBI sesaat tidak terbaca bukan bukti ONU belum
-                # inform: penantian lanjut ke cek berikutnya, hasil
-                # akhir job tetap jujur lewat pesan registered.
-                device_id = None
-            if device_id:
-                if len(device_id) <= 100:
-                    onu.genieacs_device_id = device_id
-                registered = True
-                break
-            await asyncio.sleep(5)
-    except Exception:  # noqa: BLE001 - penantian inform tidak menggagalkan push
-        registered = False
+    device_id = await registration if registration is not None else None
+    registered = device_id is not None
+    if registered and len(device_id) <= 100:
+        onu.genieacs_device_id = device_id
     return {"raw_command": result.raw_command,
             "message": f"Profil TR-069 {profile.name} terpasang"
                        + ("; ONU sudah terdaftar di GenieACS." if registered
                           else "; ONU akan inform ke ACS.")}
+
+
+async def _await_registration(client, serial_number: str,
+                              mgmt_ip: str | None) -> str | None:
+    """Cari device ONU ini di GenieACS tiap 2 detik, maks 90 detik.
+
+    Berjalan sebagai task bersamaan dengan CLI push; hanya HTTP NBI,
+    tidak menyentuh sesi DB. NBI sesaat tidak terbaca bukan bukti ONU
+    belum inform: penantian lanjut ke cek berikutnya. Galat apa pun
+    menjawab None (penantian inform tidak menggagalkan push yang
+    CLI-nya sudah berhasil).
+    """
+    try:
+        deadline = asyncio.get_running_loop().time() + 90
+        while True:
+            try:
+                device_id = await client.find_device_id(serial_number, mgmt_ip)
+            except acs.AcsError:
+                device_id = None
+            if device_id:
+                return device_id
+            if asyncio.get_running_loop().time() >= deadline:
+                return None
+            await asyncio.sleep(2)
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 - penantian inform tidak menggagalkan push
+        return None
 
 
 async def _onu_mgmt_ip(db: AsyncSession, onu: Onu) -> str | None:

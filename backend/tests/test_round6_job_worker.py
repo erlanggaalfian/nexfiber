@@ -60,6 +60,10 @@ class _AuthDb:
     async def execute(self, _stmt, *_a, **_kw):
         return SimpleNamespace(rowcount=1)
 
+    async def scalar(self, _stmt, *_a, **_kw):
+        # Probe job tulis aktif (penundaan sinkron berkala): tidak ada.
+        return None
+
     def add(self, _obj):
         pass
 
@@ -595,6 +599,10 @@ class _RunDb:
 
     async def execute(self, _stmt, *_a, **_kw):
         return SimpleNamespace(rowcount=1)
+
+    async def scalar(self, _stmt, *_a, **_kw):
+        # Probe job tulis aktif (penundaan sinkron berkala): tidak ada.
+        return None
 
 
 async def test_run_job_pencatatan_gagal_jatuh_ke_cadangan(monkeypatch):

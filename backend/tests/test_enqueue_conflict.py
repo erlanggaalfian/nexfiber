@@ -68,6 +68,11 @@ class _RollbackExpungesSession:
     async def rollback(self) -> None:
         self._pending.clear()
 
+    async def scalar(self, stmt, *args, **kwargs):
+        # Job aktif yang menabrak INSERT: konflik 409 membawanya sebagai
+        # active_job_id supaya UI bisa menonton job itu.
+        return 555
+
     def __contains__(self, obj) -> bool:
         return obj in self._pending
 
@@ -79,8 +84,9 @@ class _RollbackExpungesSession:
 
 async def test_enqueue_conflict_after_rollback_raises_conflict_not_500() -> None:
     db = _RollbackExpungesSession()
-    with pytest.raises(ConflictError):
+    with pytest.raises(ConflictError) as excinfo:
         await job_service.enqueue(db, "sync_unconfigured", olt_id=158, created_by=1)
+    assert excinfo.value.extra == {"active_job_id": 555}
 
 
 class _PgSession:
@@ -118,8 +124,9 @@ async def test_single_active_enqueue_serializes_check_with_xact_lock() -> None:
     advisory level transaksi: dua transaksi bersamaan tidak bisa
     sama-sama melihat kosong lalu sama-sama INSERT."""
     db = _PgSession(active_job_id=777)
-    with pytest.raises(ConflictError):
+    with pytest.raises(ConflictError) as excinfo:
         await job_service.enqueue(db, "set_port_config", olt_id=31, created_by=1)
+    assert excinfo.value.extra == {"active_job_id": 777}
     # Kunci advisory dibungkus pasangan SET LOCAL lock_timeout (enqueue
     # tidak menggantung di kunci OLT): pernyataan kuncinya yang dipaku.
     locks = [(sql, params) for sql, params in db.executed if "pg_advisory_xact_lock" in sql]

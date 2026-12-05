@@ -119,6 +119,34 @@ DEFER_MAX_AGE = timedelta(minutes=30)
 DEFER_ABSOLUTE_MAX_AGE = timedelta(hours=2)
 
 
+async def _defer_periodic_behind_write(db, job, olt_id, job_id, claim_token) -> bool:
+    """Tunda sinkron berkala selagi job tulis operator berjalan di OLT
+    yang sama. True = job sudah ditunda/digagalkan, pemanggil berhenti.
+
+    Beban CLI/SNMP sinkron memperlambat prompt OLT dan membuat aksi
+    pengguna terasa lambat (kasus tr069_push 85 detik 2026-12-05:
+    inform 5 detik, sisanya antre prompt di bawah beban
+    sync_olt_metrics + metadata). Sinkron yang sudah berjalan tidak
+    diinterupsi; yang baru mulai menunggu giliran berikutnya.
+    """
+    write_id = await job_repo.active_write_job_id(
+        db, olt_id, WRITE_CLI_JOBS, job_id)
+    if write_id is None:
+        return False
+    if await _defer_expired(db, job, WRITE_CLI_JOBS):
+        await _fail(db, job_id, DriverError(
+            "Penundaan job melewati batas 30 menit; job tulis OLT ini tidak pernah selesai"),
+            claim_token)
+        return True
+    log.info("OLT %s sedang menjalankan job tulis %s; sinkron %s ditunda",
+             olt_id, write_id, job_id)
+    await job_repo.requeue_unpenalized(
+        db, job, busy_retry_delay(),
+        "Menunggu job tulis operator selesai",
+        started_at=claim_token)
+    return True
+
+
 async def _defer_expired(db, job, job_types) -> bool:
     created = getattr(job, "created_at", None)
     if created is None:
@@ -514,6 +542,9 @@ async def run_job(job_id: int, olt_id: int | None,
             # pernah mulai sesudah nonaktifkan commit. Objek tetap
             # valid (expire_on_commit=False).
             await db.commit()
+            if job.job_type in PERIODIC_SYNC_JOBS and await _defer_periodic_behind_write(
+                    db, job, olt_id, job_id, claim_token):
+                return
             if job.job_type in ACS_JOBS:
                 # ACS/NBI murni: jalan langsung tanpa slot/lock CLI.
                 await _execute_with_heartbeat(db, job, olt, claim_token)

@@ -304,8 +304,11 @@ async def enqueue(
         # commit pertama, lalu ceknya melihat job yang baru masuk. Kunci
         # dilepas otomatis saat transaksi pemanggil commit/rollback.
         await _single_active_xact_lock(db, olt_id, job_type)
-        if await job_repo.exists_active_for_olt(db, olt_id, job_type):
-            raise ConflictError(f"Job {job_type} untuk OLT ini masih pending/running")
+        active_id = await job_repo.active_id_for_olt(db, olt_id, job_type)
+        if active_id is not None:
+            raise ConflictError(
+                f"Job {job_type} untuk OLT ini masih pending/running",
+                extra={"active_job_id": active_id})
     payload_key = PAYLOAD_SINGLE_ACTIVE.get(job_type)
     if payload_key is not None and olt_id is not None and payload is not None \
             and payload.get(payload_key) is not None:
@@ -314,10 +317,12 @@ async def enqueue(
         # ceknya per nilai payload supaya operasi VLAN berbeda tidak ikut
         # tertolak.
         await _single_active_xact_lock(db, olt_id, job_type, payload[payload_key])
-        if await job_repo.exists_active_for_olt_payload(
-                db, olt_id, job_type, payload_key, payload[payload_key]):
+        active_id = await job_repo.active_id_for_olt_payload(
+            db, olt_id, job_type, payload_key, payload[payload_key])
+        if active_id is not None:
             raise ConflictError(
-                f"Job {job_type} untuk target ini masih pending/running")
+                f"Job {job_type} untuk target ini masih pending/running",
+                extra={"active_job_id": active_id})
     job = Job(
         job_type=job_type,
         olt_id=olt_id,
@@ -343,8 +348,17 @@ async def enqueue(
         if job in db:
             db.expunge(job)
         if is_unique_violation(exc):
+            # Sertakan id job aktif yang menabrak supaya UI menonton job
+            # itu (toast hasil akhir) alih-alih menampilkan galat mentah
+            # "masih pending/running" ke pengguna.
+            active_id = None
+            if onu_id is not None:
+                active_id = await job_repo.active_id_for_onu(db, onu_id, job_type)
+            elif olt_id is not None:
+                active_id = await job_repo.active_id_for_olt(db, olt_id, job_type)
             raise ConflictError(
-                f"Job {job_type} untuk target ini masih pending/running"
+                f"Job {job_type} untuk target ini masih pending/running",
+                extra={"active_job_id": active_id} if active_id else None,
             ) from exc
         # FK rusak (OLT/ONU terhapus dalam balapan) dan IntegrityError
         # lain bukan konflik anti-numpuk: naik apa adanya supaya handler

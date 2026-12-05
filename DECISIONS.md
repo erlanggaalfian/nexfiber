@@ -6,7 +6,17 @@ Kalau Copilot/sub-agent nemu konflik dengan `PRD-FINAL.md`/`DESIGN.md`,
 di-sync ulang ke semua poin ini). Jangan tanya ulang ke user untuk hal yang
 sudah tercatat di sini.
 
-## Halaman login simpel satu kartu (koreksi pemilik 2026-12-05)
+## Aksi tulis operator didahulukan dari sinkron berkala (keluhan pemilik 2026-12-05)
+- Push profil TR-069 ke ONU 740 selesai 85 detik padahal ONU inform 5
+  detik sesudah perintah acs: prompt OLT lambat di bawah beban
+  sync_olt_metrics dan metadata yang berjalan bersamaan, dan
+  penantian inform berjalan sesudah CLI selesai. Perbaikan: sinkron
+  berkala (PERIODIC_SYNC_JOBS) yang baru mulai ditunda tanpa penalti
+  selagi job tulis CLI berjalan di OLT yang sama, penantian inform
+  berjalan bersamaan dengan CLI (cek tiap 2 detik), dan `write`
+  kembali begitu tanda [OK] terlihat. Konflik enqueue 409 kini
+  membawa active_job_id; popup Profil TR-069 menonton job yang sedang
+  berjalan alih-alih menampilkan galat "masih pending/running".
 - Login dan Setup memakai satu kartu 400px di tengah layar: logo gelombang
   cobalt dan nama Nexfiber terpusat di atas kartu, label di atas isian,
   tombol utama penuh lebar, baris hak cipta di bawah kartu. Pemilik menolak

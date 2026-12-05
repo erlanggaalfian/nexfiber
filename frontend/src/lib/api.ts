@@ -6,9 +6,13 @@ export const setToken = (t: string | null) =>
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** Id job aktif dari respons 409 konflik job: pemanggil bisa menonton
+   *  job itu alih-alih menampilkan galat mentah ke pengguna. */
+  activeJobId?: number;
+  constructor(status: number, message: string, activeJobId?: number) {
     super(message);
     this.status = status;
+    this.activeJobId = activeJobId;
   }
 }
 
@@ -74,13 +78,16 @@ function redirectToLogin() {
 
 /** Baca body error sekali: JSON bila bisa diparse, sonst teks terpotong 200 karakter.
  *  Sebelumnya body non-JSON dibuang dan hanya tersisa "HTTP <status> dari API". */
-async function errorMessage(res: Response): Promise<string> {
+async function errorInfo(res: Response): Promise<{ message: string; activeJobId?: number }> {
   const text = await res.text().catch(() => "");
   try {
-    const body = JSON.parse(text) as { detail?: unknown };
-    return detailText(body.detail) || `HTTP ${res.status} dari API`;
+    const body = JSON.parse(text) as { detail?: unknown; active_job_id?: unknown };
+    return {
+      message: detailText(body.detail) || `HTTP ${res.status} dari API`,
+      activeJobId: typeof body.active_job_id === "number" ? body.active_job_id : undefined,
+    };
   } catch {
-    return text.trim().slice(0, 200) || `HTTP ${res.status} dari API`;
+    return { message: text.trim().slice(0, 200) || `HTTP ${res.status} dari API` };
   }
 }
 
@@ -100,7 +107,10 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
     throw new ApiError(0, "API tidak dapat dihubungi");
   }
   if (res.status === 401 && token) redirectToLogin();
-  if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
+  if (!res.ok) {
+    const info = await errorInfo(res);
+    throw new ApiError(res.status, info.message, info.activeJobId);
+  }
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
@@ -137,7 +147,10 @@ export async function download(path: string, fallbackName: string) {
     throw new ApiError(0, "API tidak dapat dihubungi");
   }
   if (res.status === 401 && token) redirectToLogin();
-  if (!res.ok) throw new ApiError(res.status, await errorMessage(res));
+  if (!res.ok) {
+    const info = await errorInfo(res);
+    throw new ApiError(res.status, info.message, info.activeJobId);
+  }
   const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1];
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement("a");

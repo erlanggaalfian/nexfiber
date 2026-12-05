@@ -55,11 +55,16 @@ class AppError(Exception):
 
     status_code = 400
 
-    def __init__(self, message: str, headers: dict[str, str] | None = None):
+    def __init__(self, message: str, headers: dict[str, str] | None = None,
+                 extra: dict | None = None):
         self.message = message
         # Header HTTP tambahan (mis. Retry-After pada 429); handler global
         # meneruskannya apa adanya ke respons.
         self.headers = headers or {}
+        # Field JSON tambahan di badan respons (mis. active_job_id pada
+        # konflik job yang masih berjalan, supaya UI bisa menonton job
+        # itu alih-alih menampilkan galat mentah).
+        self.extra = extra or {}
         super().__init__(message)
 
 
