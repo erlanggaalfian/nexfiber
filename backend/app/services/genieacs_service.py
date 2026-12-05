@@ -172,6 +172,24 @@ class GenieAcsClient:
         except ValueError:
             return resp.status_code, resp.text
 
+    @staticmethod
+    def _require_dict_list(data, what: str) -> list[dict]:
+        """Balasan daftar NBI wajib JSON array berisi objek.
+
+        HTTP 200 berbody bukan JSON (halaman galat proxy, layanan lain
+        di port NBI) atau array berisi bukan objek sebelumnya dibaca
+        sebagai daftar kosong: status ACS menampilkan nol device dan
+        nol fault seolah ACS sehat, dan daftar kosong itu ikut
+        ter-cache. Bentuk tak dikenal adalah keadaan ACS tidak
+        diketahui (AcsError), bukan bukti tidak ada device/fault."""
+        if not isinstance(data, list) or any(
+                not isinstance(item, dict) for item in data):
+            raise AcsError(
+                f"Balasan GenieACS NBI untuk {what} bentuknya tidak "
+                "dikenal; periksa layanan GenieACS",
+                transient=True)
+        return data
+
     async def list_devices(self) -> list[dict]:
         # Cache bersama status/list_devices/list_faults (putaran 44
         # E-15): daftar device penuh diunduh sekali per TTL, bukan
@@ -197,16 +215,19 @@ class GenieAcsClient:
                     "VirtualParameters.OpticalPower,_lastInform,_registered")
             data = await self._request(
                 "GET", f"/devices/?query={quote(json.dumps({}))}&projection={proj}")
-            devices = data if isinstance(data, list) else []
+            devices = self._require_dict_list(data, "daftar device")
             _devices_cache[key] = (time.monotonic(), devices)
             return devices
 
     async def get_device(self, device_id: str) -> dict | None:
         q = quote(json.dumps({"_id": device_id}))
         data = await self._request("GET", f"/devices/?query={q}")
-        if isinstance(data, list) and data:
-            return data[0]
-        return None
+        # Array kosong = device memang tidak ada; bentuk lain adalah
+        # balasan NBI rusak dan tidak boleh menyamar sebagai "device
+        # belum terdaftar" (panel dan job ACS akan menyimpulkan ONU
+        # tidak inform padahal ACS-nya yang tidak terbaca).
+        rows = self._require_dict_list(data, "device")
+        return rows[0] if rows else None
 
     def serial_matches(self, serial: str, raw: dict | None) -> bool:
         """Device ACS ini benar milik nomor seri ONU tersebut?
@@ -447,7 +468,7 @@ class GenieAcsClient:
             q = quote(json.dumps({}))
             data = await self._request(
                 "GET", f"/faults/?query={q}&limit={limit_int}")
-            faults = data if isinstance(data, list) else []
+            faults = self._require_dict_list(data, "daftar fault")
             _faults_cache[key] = (time.monotonic(), faults)
             return faults
 

@@ -428,6 +428,10 @@ async def test_health_memakai_host_nbi_yang_dikonfigurasi():
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request.url)
+        # GET daftar device NBI nyata menjawab JSON array; body
+        # kosong 200 adalah balasan rusak (putaran 50), bukan NBI sehat.
+        if request.method == "GET":
+            return httpx.Response(200, json=[])
         return httpx.Response(200)
 
     client = acs.GenieAcsClient("http://acs.test:18080",

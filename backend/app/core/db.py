@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -50,9 +51,27 @@ async def olt_cli_lock(olt_id: int) -> AsyncIterator[bool]:
         finally:
             if got:
                 # Wajib: koneksi kembali ke pool, kunci sesi tidak lepas sendiri.
-                await conn.exec_driver_sql(
-                    f"SELECT pg_advisory_unlock({CLI_LOCK_NAMESPACE}, {key})"
-                )
+                try:
+                    await conn.exec_driver_sql(
+                        f"SELECT pg_advisory_unlock({CLI_LOCK_NAMESPACE}, {key})"
+                    )
+                except Exception:
+                    # Unlock gagal (koneksi DB putus di akhir job) tidak
+                    # boleh menggantikan hasil handler: exception di
+                    # finally ini menimpa galat perangkat yang sedang
+                    # menyebar (penolakan deterministik berubah jadi
+                    # galat DB sesaat yang di-retry) atau menggagalkan
+                    # job yang sudah sukses. Koneksi di-invalidate
+                    # supaya pool menutupnya dan Postgres melepas
+                    # kunci sesi; mengembalikannya apa adanya
+                    # membocorkan kunci ke pemakai pool berikutnya.
+                    logging.getLogger("nexfiber.db").warning(
+                        "advisory unlock OLT %s gagal; koneksi ditutup",
+                        olt_id, exc_info=True)
+                    try:
+                        await conn.invalidate()
+                    except Exception:
+                        pass
 
 
 async def olt_write_lock_held(session: AsyncSession, olt_id: int) -> bool:

@@ -177,6 +177,20 @@ async def token_ok_cert(db: AsyncSession, filename: str,
         given, await tunnel_token(db, m.group(1)))
 
 
+def _counter_value(token: str) -> int | None:
+    """Penghitung byte status log -> int, atau None bila tidak sah.
+
+    str.isdigit() menerima digit Unicode non-desimal (mis. '²')
+    yang ditolak int() dengan ValueError, dan token ribuan digit
+    melewati batas konversi int Python: keduanya meledakkan
+    parse_status_log dan menggagalkan sinkron VPN seluruh tunnel
+    hanya karena satu baris log rusak. Token sah adalah digit
+    ASCII pendek (penghitung byte OpenVPN berorde uint64)."""
+    if token.isascii() and token.isdigit() and len(token) <= 20:
+        return int(token)
+    return None
+
+
 def parse_status_log(text: str) -> dict[str, dict]:
     """status-version 2 -> {CN: {client_ip, tunnel_ip, bytes_in, bytes_out}}."""
     clients: dict[str, dict] = {}
@@ -188,8 +202,8 @@ def parse_status_log(text: str) -> dict[str, dict]:
             clients[cn] = {
                 "client_ip": parts[2].rsplit(":", 1)[0],
                 "tunnel_ip": parts[3] or None,
-                "bytes_in": int(parts[5]) if parts[5].isdigit() else None,
-                "bytes_out": int(parts[6]) if len(parts) > 6 and parts[6].isdigit() else None,
+                "bytes_in": _counter_value(parts[5]),
+                "bytes_out": _counter_value(parts[6]) if len(parts) > 6 else None,
             }
         elif parts[0] == "ROUTING_TABLE" and len(parts) >= 3 and parts[1] != "Virtual Address":
             routing[parts[2]] = parts[1]
@@ -550,19 +564,48 @@ async def delete_tunnel(db: AsyncSession, tunnel_id: int, user: User) -> None:
             pass
 
 
+def _rsc_quote(value: str) -> str:
+    """Nilai string untuk skrip .rsc MikroTik, ter-quote dan ter-escape.
+
+    Password tunnel sebelumnya diinterpolasi mentah tanpa quote:
+    password berkarakter ';' memutus perintah ovpn-client menjadi
+    perintah RouterOS lain, dan password berkarakter '"'/'$'/'\\'
+    merusak skrip atau menyisipkan substitusi variabel. Di dalam
+    string RouterOS, backslash, tanda kutip, dan '$' wajib
+    di-escape. Karakter kontrol tidak punya bentuk aman di skrip
+    satu baris: tolak jujur daripada menerbitkan skrip rusak."""
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValidationAppError(
+            "Kata sandi tunnel VPN memuat karakter kontrol; "
+            "ganti kata sandi tunnel sebelum mengunduh skrip")
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"') \
+        .replace("$", "\\$")
+    return f'"{escaped}"'
+
+
 async def mikrotik_script(db: AsyncSession, tunnel_id: int) -> tuple[str, str]:
     t = await db.get(VpnTunnel, tunnel_id)
     if t is None:
         raise NotFoundError(f"Tunnel VPN {tunnel_id} tidak ditemukan")
     await _ensure_cert(t.username)
-    cfg = await get_settings(db)
+    # Validasi ulang di titik pakai: baris pengaturan lama/manual
+    # bisa memuat host/port yang tidak pernah melewati
+    # validate_settings, dan keduanya mengalir ke skrip .rsc.
+    cfg = validate_settings(await get_settings(db))
     server = str(cfg["server_host"]).strip()
     if not server:
         raise ValidationAppError(
             "Host publik VPN belum diatur; isi di pengaturan VPN dulu")
     token = await tunnel_token(db, t.username)
     ca_tok = await ca_token(db)
-    port = int(cfg["port"])
+    try:
+        port = int(cfg["port"])
+    except (TypeError, ValueError):
+        raise ValidationAppError(
+            "Port VPN di pengaturan tidak valid; periksa pengaturan VPN") from None
+    if not 1 <= port <= 65535:
+        raise ValidationAppError(
+            "Port VPN di pengaturan tidak valid; periksa pengaturan VPN")
     password = decrypt_credential(t.password_enc, "Kata sandi tunnel VPN")
     cert_base = f"https://{server}/api/vpn-cert"
     rsc_name = f"setup-VPN-Nexfiber-{t.username}.rsc"
@@ -588,7 +631,7 @@ async def mikrotik_script(db: AsyncSession, tunnel_id: int) -> tuple[str, str]:
         "",
         "# 3. Tambah klien OpenVPN",
         (f"/interface ovpn-client add name=ovpn-{t.username} connect-to={server} "
-         f"port={port} mode=ip user={t.username} password={password} "
+         f"port={port} mode=ip user={t.username} password={_rsc_quote(password)} "
          f"certificate={t.username}.crt_0 cipher=aes128 auth=sha1 "
          f"add-default-route=no use-peer-dns=no disabled=no"),
         "",
