@@ -142,8 +142,9 @@ class Tr069ActionBody(RequestModel):
     # dari UI dengan 422 (putaran 25).
     vlan_mode: Literal["management", "internet"] | None = None
     section: Literal["ppp", "wlan", "ip", "generic", "security",
+                     "security_fh",
                      "lan_dhcp", "lan_port", "voice", "general",
-                     "port_forward"] | None = None
+                     "port_forward", "wan_mode"] | None = None
     # Batas sama dengan validator service (index 1-64, refresh maks
     # 8 path, generic maks 64 parameter): OpenAPI mengiklankan
     # kontrak yang sama dengan yang ditegakkan service, dan nilai

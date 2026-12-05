@@ -144,3 +144,12 @@ async def test_edit_fh_acl_delete_targets_rule_index() -> None:
     assert res["sent"] == ["acl_rule"]
     client.delete_object.assert_awaited_once_with(
         "DEV", "InternetGatewayDevice.X_FH_ACL.Rule.2")
+
+
+def test_action_schema_accepts_security_fh_section() -> None:
+    # Skema API menolak section di luar Literal-nya dengan 422 sebelum
+    # service sempat menilai: section baru wajib masuk Literal juga
+    # (kasus live 2026-12-05, Simpan ACL FiberHome tidak mengantre job).
+    from app.schemas.tr069 import Tr069ActionBody
+    body = Tr069ActionBody(section="security_fh", fields={"action": "add"})
+    assert body.section == "security_fh"
