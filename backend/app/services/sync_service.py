@@ -8,8 +8,9 @@ import logging
 from dataclasses import asdict
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, func, or_, select, tuple_, update
+from sqlalchemy import delete, exists, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
@@ -364,7 +365,8 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
                 "descriptions_adopted": 0, "descriptions_unread_skipped": 0,
                 "types_adopted": 0,
                 "serial_mismatch_skipped": 0, "serial_unverified_skipped": 0,
-                "unmatched": 0, "inserted": 0, "moved": 0, "moved_skipped": 0}
+                "unmatched": 0, "inserted": 0, "moved": 0, "moved_skipped": 0,
+                "swapped": 0}
     onus = await _onus_by_position(db, olt.id)
     matched = names_adopted = descriptions_adopted = types_adopted = 0
     # Serial yang cocok di posisi tersimpannya siklus ini: sampel
@@ -411,6 +413,12 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
             canonical_holders.setdefault(holder_serial, set()).add(holder_id)
     await olt_repo.lock_olt_for_write_phase(db, olt.id)
     unmatched_samples = []
+    # Sampel mismatch (posisi berpenghuni serial lain) dikumpulkan
+    # dulu, belum dihitung: pertukaran posisi dua ONU (serial A di
+    # posisi lama B dan sebaliknya) terbukti dari pasangan sampel
+    # mismatch ini dan diselesaikan siklus ini juga di bawah;
+    # mismatch yang tidak ter-resolve barulah dihitung jujur.
+    mismatch_samples = []
     for sample in sorted(samples, key=lambda s: (s.slot, s.port, s.onu_id)):
         onu = onus.get((sample.slot, sample.port, sample.onu_id))
         if onu is None:
@@ -428,8 +436,7 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
             unverified_positions.add((sample.slot, sample.port, sample.onu_id))
             continue
         if sample.serial_number.upper() != (onu.serial_number or "").upper():
-            serial_mismatch += 1
-            unverified_positions.add((sample.slot, sample.port, sample.onu_id))
+            mismatch_samples.append(sample)
             continue
         matched += 1
         matched_serials.add(normalize_serial(sample.serial_number))
@@ -525,15 +532,181 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
     # merekonsiliasi bentrok itu). Posisi yang pemiliknya serial
     # lain sudah tertahan jalur mismatch di atas dan tidak masuk
     # sini.
-    inserted = moved = moved_skipped = 0
+    inserted = moved = moved_skipped = swapped = 0
+    now = datetime.now(UTC)
+    pon_map: dict[tuple[int, int], int] = {}
+    if unmatched_samples or mismatch_samples:
+        await _upsert_pon_ports(
+            db, olt.id,
+            {(s.slot, s.port): None
+             for s in (*unmatched_samples, *mismatch_samples)}, now)
+        pon_map = await _pon_ports_by_position(db, olt.id)
+    if mismatch_samples:
+        # Pertukaran posisi (swap/siklus permutasi) dari sampel
+        # mismatch: serial A terbaca di posisi lama B dan serial B
+        # di posisi lama A. Tanpa penyelesaian di sini kedua baris
+        # bertahan di posisi salah sampai rekonsiliasi inventaris
+        # sejam, dan sinkron status/optik berbasis posisi menulis
+        # status serta Rx ONU yang salah ke baris pasangannya
+        # selama itu. Siklus permutasi yang terbukti penuh (tiap
+        # serial terbaca tepat sekali di posisi tujuan, posisi
+        # tujuan persis himpunan posisi asal siklusnya, tidak ada
+        # job aktif pada baris mana pun) diputar siklus ini juga:
+        # index semua baris siklus dilepas dulu (pola adopsi
+        # inventaris), baru posisi final ditulis. Mismatch di luar
+        # siklus utuh (posisi dipakai ulang serial baru, serial
+        # duplikat, baris berjob aktif) tetap wilayah inventaris
+        # dan dihitung jujur sesudahnya.
+        swap_serials = {
+            normalize_serial(s.serial_number) for s in mismatch_samples}
+        swap_rows: dict[str, tuple[int, int, int | None]] = {}
+        swap_dup_serials: set[str] = set()
+        for row_id, row_serial, row_pon, row_idx in await db.execute(
+                select(Onu.id, Onu.serial_number, Onu.pon_port_id,
+                       Onu.onu_index).where(
+                    Onu.olt_id == olt.id,
+                    func.upper(Onu.serial_number).in_(
+                        sorted(swap_serials)),
+                    Onu.deleted_at.is_(None))):
+            key = normalize_serial(row_serial)
+            if key in swap_rows:
+                swap_dup_serials.add(key)
+            else:
+                swap_rows[key] = (row_id, row_pon, row_idx)
+        swap_target_pons = sorted({
+            pon_map[(s.slot, s.port)] for s in mismatch_samples
+            if (s.slot, s.port) in pon_map})
+        occupants: dict[tuple[int, int], tuple[int, str]] = {}
+        if swap_target_pons:
+            for occ_id, occ_serial, occ_pon, occ_idx in await db.execute(
+                    select(Onu.id, Onu.serial_number, Onu.pon_port_id,
+                           Onu.onu_index).where(
+                        Onu.olt_id == olt.id,
+                        Onu.pon_port_id.in_(swap_target_pons),
+                        Onu.onu_index.is_not(None),
+                        Onu.deleted_at.is_(None))):
+                occupants[(occ_pon, occ_idx)] = (
+                    occ_id, normalize_serial(occ_serial))
+        swap_active_ids: set[int] = set()
+        swap_row_ids = [r[0] for r in swap_rows.values()]
+        swap_row_ids += [o[0] for o in occupants.values()]
+        if swap_row_ids:
+            swap_active_ids = set((await db.execute(
+                select(Job.onu_id).where(
+                    Job.olt_id == olt.id,
+                    Job.status.in_(("pending", "running")),
+                    Job.onu_id.in_(sorted(set(swap_row_ids))),
+                )
+            )).scalars())
+        sample_count: dict[str, int] = {}
+        for s in mismatch_samples:
+            k = normalize_serial(s.serial_number)
+            sample_count[k] = sample_count.get(k, 0) + 1
+        # want[row_id] = (posisi tujuan, row_id penghuni tujuan)
+        want: dict[int, tuple[tuple[int, int], int]] = {}
+        want_serial: dict[int, str] = {}
+        for sample in mismatch_samples:
+            serial = normalize_serial(sample.serial_number)
+            if serial in matched_serials or serial in swap_dup_serials \
+                    or sample_count.get(serial, 0) != 1:
+                continue
+            row = swap_rows.get(serial)
+            pon_port_id = pon_map.get((sample.slot, sample.port))
+            if row is None or pon_port_id is None:
+                continue
+            target = (pon_port_id, sample.onu_id)
+            occupant = occupants.get(target)
+            if occupant is None or occupant[0] == row[0]:
+                continue
+            want[row[0]] = (target, occupant[0])
+            want_serial[row[0]] = serial
+        resolved_positions: set[tuple[int, int, int]] = set()
+        visited: set[int] = set()
+        for start in sorted(want):
+            if start in visited:
+                continue
+            path: list[int] = []
+            node = start
+            while node in want and node not in visited \
+                    and node not in path:
+                path.append(node)
+                node = want[node][1]
+            if node not in path:
+                visited.update(path)
+                continue
+            cycle = path[path.index(node):]
+            visited.update(path)
+            if len(cycle) < 2:
+                continue
+            if any(r in swap_active_ids for r in cycle):
+                continue
+            # Siklus wajib permutasi tertutup: posisi asal tiap
+            # baris adalah posisi tujuan baris lain di siklus.
+            origins = {
+                (swap_rows[want_serial[r]][1], swap_rows[want_serial[r]][2])
+                for r in cycle}
+            targets = {want[r][0] for r in cycle}
+            if origins != targets or len(targets) != len(cycle):
+                continue
+            try:
+                async with db.begin_nested():
+                    released = True
+                    for r in cycle:
+                        _rid, cur_pon, cur_idx = swap_rows[want_serial[r]]
+                        res = await db.execute(
+                            update(Onu).where(
+                                Onu.id == r,
+                                Onu.deleted_at.is_(None),
+                                Onu.pon_port_id == cur_pon,
+                                Onu.onu_index == cur_idx)
+                            .values(onu_index=None))
+                        if not res.rowcount:
+                            released = False
+                            break
+                    if released:
+                        for r in cycle:
+                            target = want[r][0]
+                            res = await db.execute(
+                                update(Onu).where(
+                                    Onu.id == r,
+                                    Onu.deleted_at.is_(None),
+                                    Onu.onu_index.is_(None))
+                                .values(pon_port_id=target[0],
+                                        onu_index=target[1]))
+                            if not res.rowcount:
+                                released = False
+                                break
+                    if not released:
+                        raise IntegrityError(
+                            "swap posisi berubah di tengah jalan",
+                            None, None)
+            except IntegrityError:
+                continue
+            swapped += len(cycle)
+            moved += len(cycle)
+            for r in cycle:
+                target = want[r][0]
+                for s in mismatch_samples:
+                    if normalize_serial(s.serial_number) == want_serial[r] \
+                            and pon_map.get((s.slot, s.port)) == target[0] \
+                            and s.onu_id == target[1]:
+                        resolved_positions.add(
+                            (s.slot, s.port, s.onu_id))
+        for sample in mismatch_samples:
+            if (sample.slot, sample.port, sample.onu_id) \
+                    in resolved_positions:
+                continue
+            serial_mismatch += 1
+            unverified_positions.add(
+                (sample.slot, sample.port, sample.onu_id))
     if unmatched_samples:
-        now = datetime.now(UTC)
         candidate_serials = {
             normalize_serial(s.serial_number) for s in unmatched_samples}
         # Baris kandidat dibaca segar sesudah kunci fase tulis:
         # peta posisi di atas dibaca sebelum kunci dan inventaris
         # bersamaan bisa sudah memindahkan/menghapus barisnya.
         candidate_rows: dict[str, tuple[int, int, int | None]] = {}
+        duplicate_candidate_serials: set[str] = set()
         for row_id, row_serial, row_pon, row_idx in await db.execute(
                 select(Onu.id, Onu.serial_number, Onu.pon_port_id,
                        Onu.onu_index).where(
@@ -541,8 +714,16 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
                     func.upper(Onu.serial_number).in_(
                         sorted(candidate_serials)),
                     Onu.deleted_at.is_(None))):
-            candidate_rows[normalize_serial(row_serial)] = (
-                row_id, row_pon, row_idx)
+            key = normalize_serial(row_serial)
+            if key in candidate_rows:
+                # Dua baris aktif ber-serial kanonis sama (duplikat
+                # warisan berhuruf campuran): memilih salah satu
+                # secara diam-diam bisa memindahkan baris pelanggan
+                # yang salah. Pindah ditahan, inventaris/operator
+                # yang menyelesaikan duplikatnya.
+                duplicate_candidate_serials.add(key)
+            else:
+                candidate_rows[key] = (row_id, row_pon, row_idx)
         active_candidate_ids: set[int] = set()
         if candidate_rows:
             active_candidate_ids = set((await db.execute(
@@ -552,10 +733,6 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
                     Job.onu_id.in_([r[0] for r in candidate_rows.values()]),
                 )
             )).scalars())
-        await _upsert_pon_ports(
-            db, olt.id,
-            {(s.slot, s.port): None for s in unmatched_samples}, now)
-        pon_map = await _pon_ports_by_position(db, olt.id)
         occupied: set[tuple[int, int]] = set()
         target_pon_ids = sorted({
             pon_map[(s.slot, s.port)] for s in unmatched_samples
@@ -578,17 +755,50 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
             if row is not None:
                 row_id, row_pon, row_idx = row
                 if serial in matched_serials or serial in moved_serials \
+                        or serial in duplicate_candidate_serials \
                         or row_id in active_candidate_ids \
                         or pon_port_id is None \
                         or (pon_port_id, sample.onu_id) in occupied \
                         or (row_pon, row_idx) == (pon_port_id, sample.onu_id):
                     moved_skipped += 1
                     continue
-                res = await db.execute(
-                    update(Onu).where(
-                        Onu.id == row_id, Onu.deleted_at.is_(None))
-                    .values(pon_port_id=pon_port_id,
-                            onu_index=sample.onu_id))
+                # UPDATE bersyarat penuh, bukan hanya id: kandidat,
+                # job aktif, dan penghuni tujuan dibaca sesaat
+                # sebelumnya, dan job operator bisa antre (jalur
+                # enqueue tanpa kunci sesudah timeout kunci) atau
+                # baris tujuan terisi di antara baca dan tulis.
+                # Syarat posisi asal + NOT EXISTS job aktif +
+                # NOT EXISTS penghuni tujuan membuat balapan itu
+                # berakhir rowcount 0 (pindah ditahan jujur), dan
+                # savepoint menahan pelanggaran unik sisa balapan
+                # antartransaksi supaya satu pindah yang kalah
+                # balapan tidak menggagalkan seluruh siklus
+                # metadata semenit ini.
+                move_conditions = [
+                    Onu.id == row_id,
+                    Onu.deleted_at.is_(None),
+                    Onu.pon_port_id == row_pon,
+                    Onu.onu_index.is_(None) if row_idx is None
+                    else Onu.onu_index == row_idx,
+                    ~exists(select(Job.id).where(
+                        Job.onu_id == row_id,
+                        Job.status.in_(("pending", "running")))),
+                    ~exists(select(Onu.id).where(
+                        Onu.olt_id == olt.id,
+                        Onu.pon_port_id == pon_port_id,
+                        Onu.onu_index == sample.onu_id,
+                        Onu.deleted_at.is_(None),
+                        Onu.id != row_id)),
+                ]
+                try:
+                    async with db.begin_nested():
+                        res = await db.execute(
+                            update(Onu).where(*move_conditions)
+                            .values(pon_port_id=pon_port_id,
+                                    onu_index=sample.onu_id))
+                except IntegrityError:
+                    moved_skipped += 1
+                    continue
                 if not res.rowcount:
                     moved_skipped += 1
                     continue
@@ -655,6 +865,7 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
             "serial_unverified_skipped": serial_unverified,
             "unmatched": unmatched, "inserted": inserted,
             "moved": moved, "moved_skipped": moved_skipped,
+            "swapped": swapped,
             "relinked_zone": derived.get("relinked_zone", 0),
             "relinked_splitter": derived.get("relinked_splitter", 0),
             "provisioning_failed": bool(derived.get("provisioning_failed"))}
@@ -1042,6 +1253,17 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
     # terbaca (None), bukan ditulis apa adanya.
     invalid_status = 0
     moved = False
+    # Posisi asal baris yang index-nya dilepas: bila penulisan
+    # posisi barunya ternyata bertabrakan dengan pemilik yang
+    # tidak boleh digeser siklus ini (job aktif / masih di
+    # perangkat tanpa pelepasan), posisi asalnya dipulihkan dan
+    # penulisan dibekukan, bukan menabrak unique (pon, index)
+    # dan menggagalkan seluruh job metrik.
+    # Kunci id() objek, bukan onu.id: baris existing jalur ini
+    # selalu ORM nyata ber-id, tetapi pemanggil lama/fake tanpa
+    # atribut id tidak boleh meledak di titik ini (pola getattr
+    # yang sama dengan pemeriksaan active_onu_ids di bawah).
+    released_originals: dict[int, tuple[int, int | None]] = {}
     for snap in inv.onus:
         if snap.status not in OnuStatus.enums:
             continue
@@ -1049,6 +1271,7 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
         pon_port_id = pon_ports.get((snap.slot, snap.port))
         if onu is not None and getattr(onu, "id", None) not in active_onu_ids and pon_port_id is not None and (
                 onu.pon_port_id != pon_port_id or onu.onu_index != snap.onu_id):
+            released_originals[id(onu)] = (onu.pon_port_id, onu.onu_index)
             onu.onu_index = None
             moved = True
     if moved:
@@ -1242,7 +1465,42 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
             pre_fetch[serial] != (onu.status,
                                   getattr(onu, "device_name", None),
                                   getattr(onu, "device_description", None))
-        if getattr(onu, "id", None) in active_onu_ids:
+        # Tabrakan posisi tujuan dengan pemilik lain (putaran 65):
+        # pelepasan index di atas hanya membebaskan posisi baris
+        # yang berpindah dan tidak berjob aktif. Baris yang
+        # berpindah KE posisi pemilik berjob aktif (pertukaran
+        # dengan pasangan yang sedang di-move/replace operator),
+        # atau ke posisi pemilik yang masih di perangkat tetapi
+        # index-nya tidak dilepas (status snapshot tak sah),
+        # sebelumnya menulis posisi itu apa adanya dan flush
+        # commit menabrak unique (pon_port_id, onu_index):
+        # seluruh job metrik gagal IntegrityError dan fase
+        # optik/kesehatan siklus itu ikut hilang. Pemilik yang
+        # sudah tidak ada di snapshot dieviksi dulu seperti jalur
+        # INSERT (offline + index dilepas + flush) sebelum posisi
+        # ditulis; pemilik lain membekukan penulisan posisi
+        # baris ini siklus ini (posisi asal dipulihkan).
+        position_frozen = getattr(onu, "id", None) in active_onu_ids
+        if not position_frozen \
+                and (onu.pon_port_id, onu.onu_index) != (pon_port_id, snap.onu_id):
+            target_owner = position_owners.get((pon_port_id, snap.onu_id))
+            if target_owner is not None and target_owner is not onu:
+                if id(target_owner) in released_originals:
+                    pass  # index pemilik sudah dilepas + ter-flush
+                elif getattr(target_owner, "id", None) in active_onu_ids \
+                        or normalize_serial(
+                            target_owner.serial_number) in seen_serials:
+                    position_frozen = True
+                else:
+                    target_owner.status = "offline"
+                    target_owner.last_down_at = now
+                    target_owner.last_down_reason = \
+                        "position_reused_by_new_serial"
+                    target_owner.onu_index = None
+                    _clear_optical(target_owner)
+                    position_owners.pop((pon_port_id, snap.onu_id), None)
+                    await db.flush()
+        if position_frozen:
             # Job tulis aktif adalah pemilik posisi dan status baris
             # ini: snapshot inventaris tidak atomik (state,
             # running-config, baseinfo dibaca berurutan) dan bisa
@@ -1250,6 +1508,15 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
             # tulis posisi dan status dibekukan siklus ini seperti
             # mutasi WAN di bawah. last_sync_at tetap maju karena
             # snapshot memang melihat serial ini di perangkat.
+            original = released_originals.get(id(onu))
+            if original is not None:
+                onu.pon_port_id, onu.onu_index = original
+                if original[1] is not None:
+                    # Posisi asal berpenghuni lagi: serial baru
+                    # berikutnya di posisi itu harus menemukan
+                    # pemiliknya dan dilewati jujur, bukan INSERT
+                    # yang dibuang diam-diam ON CONFLICT.
+                    position_owners[original] = onu
             pass  # last_sync_at ditulis massal sesudah loop
         else:
             # Indeks posisi mengikuti perpindahan baris ini dalam

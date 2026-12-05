@@ -1763,14 +1763,37 @@ class ZteGponBaseDriver(OltDriver):
         # atau kosong berarti PON diambil dari state seperti dulu.
         config_task = asyncio.create_task(_read_config())
         state_task = asyncio.create_task(_read_state_vlan())
+        workers: list[asyncio.Task] = []
         try:
-            pon_list = [(p.slot, p.port) for p in await self.list_pon_ports()]
-        except Exception:
-            pon_list = []
-        if not pon_list:
-            state_out, vlan_out = await state_task
-            pon_list = sorted({(s.slot, s.port) for s in _parse_onu_state(state_out)})
-            state_task = None
+            try:
+                pon_list = [(p.slot, p.port)
+                            for p in await self.list_pon_ports()]
+            except asyncio.CancelledError:
+                # Pembatalan job (batas keras worker) bukan kegagalan
+                # SNMP: menelannya membuat inventaris terus berjalan
+                # sesudah batasnya dan sesi cabang yatim tertinggal.
+                raise
+            except Exception:
+                pon_list = []
+            if not pon_list:
+                state_out, vlan_out = await state_task
+                pon_list = sorted({(s.slot, s.port)
+                                   for s in _parse_onu_state(state_out)})
+                state_task = None
+        except BaseException:
+            # Kegagalan cabang mana pun (termasuk state pada jalur
+            # cadangan PON di atas) tidak boleh meninggalkan cabang
+            # lain yatim: bacaan running-config yang ditinggalkan
+            # menahan sesi perangkat sampai 300 detik dan galatnya
+            # tidak pernah diambil (kelas kebocoran yang sama dengan
+            # pra-baca metrik putaran 62).
+            for task in (config_task, state_task):
+                if task is not None and not task.done():
+                    task.cancel()
+            await asyncio.gather(
+                *[t for t in (config_task, state_task) if t is not None],
+                return_exceptions=True)
+            raise
         baseinfo: dict[tuple[int, int, int], tuple[str | None, str | None]] = {}
         # Anggaran bersama fase baseinfo: satu PON lambat tidak boleh
         # menghabiskan tenggat job 30 menit. PON yang melewati
@@ -1785,6 +1808,8 @@ class ZteGponBaseDriver(OltDriver):
             try:
                 try:
                     cli = await stack.enter_async_context(self._open_cli())
+                except asyncio.CancelledError:
+                    raise
                 except Exception:
                     # Sesi baseinfo ditolak perangkat (batas sesi
                     # habis oleh cabang config/state/pekerja lain):
@@ -1824,6 +1849,8 @@ class ZteGponBaseDriver(OltDriver):
                             stack = AsyncExitStack()
                             cli = await stack.enter_async_context(
                                 self._open_cli())
+                        except asyncio.CancelledError:
+                            raise
                         except Exception:
                             break
                         # PON yang timeout dicoba sekali lagi di sesi
@@ -1855,6 +1882,15 @@ class ZteGponBaseDriver(OltDriver):
             for task in (config_task, state_task, *workers):
                 if task is not None and not task.done():
                     task.cancel()
+            # Task yang dibatalkan wajib diambil: tanpa await ini
+            # penutupan sesi baseinfo (finally stack.aclose) bisa
+            # belum selesai saat inventaris sudah dilaporkan gagal,
+            # dan sesi perangkatnya tertinggal sesaat di belakang
+            # job berikutnya.
+            await asyncio.gather(
+                *[t for t in (config_task, state_task, *workers)
+                  if t is not None],
+                return_exceptions=True)
             raise
         states = _parse_onu_state(state_out)
         metadata = _parse_onu_metadata(config_out)
