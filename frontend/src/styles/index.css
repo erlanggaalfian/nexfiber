@@ -770,3 +770,15 @@
     font-size: 16px !important;
   }
 }
+
+/* Gulir fokus di wilayah navigasi bawah (< 64rem): isian yang difokus
+   (ketuk, Tab, keyboard terbuka) tidak boleh berhenti tertutup bar
+   aksi lengket (Authorize, bulk Configured: 69px) dan navbar bawah
+   (64px + safe-area). Margin bawah 9rem = 144px menutup keduanya
+   plus napas; bantalan bawah main (6.5rem) sudah cukup untuk gulir
+   mentok manual, margin ini menutup gulir otomatis ke fokus. */
+@media (width < 64rem) {
+  input, select, textarea {
+    scroll-margin-bottom: calc(9rem + env(safe-area-inset-bottom));
+  }
+}

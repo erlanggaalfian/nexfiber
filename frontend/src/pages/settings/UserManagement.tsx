@@ -372,7 +372,7 @@ export function UserManagement() {
           { label: "Peran", className: "w-[11%] 2xl:w-[9%]" }, { label: "Admin induk", className: "hidden w-[10%] whitespace-nowrap xl:table-cell 2xl:w-[10%]" },
           { label: "OLT", className: "w-[5%] text-right" }, { label: "Aktif", className: "w-[10%] text-center 2xl:w-[9%]" },
           // Dua kolom tanggal dilebarkan dari kolom nama: pada lebar lama
-          // "08.35" dan "24/10/26" nyaris menyatu dan terbaca satu rentang.
+          // jam dan tanggal bersebelahan nyaris menyatu dan terbaca satu rentang.
           // Admin induk tampil mulai xl dan Dibuat mulai 2xl: pada
           // 1024-1279 ruangnya dipakai pill Peran/Aktif dan grid Aksi
           // yang tidak boleh meluber; kedua nilai tetap ada di kartu

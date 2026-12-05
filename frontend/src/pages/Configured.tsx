@@ -614,14 +614,18 @@ export function Configured() {
                      onChange={(e) => setPicked(e.target.checked ? rows.map((r) => r.serial_number) : [])} />
               </span>
             </label>
-          ), className: "w-[4%] text-center" },
+          /* Kolom centang 5%: label memenuhi sel (tinggi 46px), tetapi
+             lebar 4% lama hanya ±38px pada tabel 1024px sehingga
+             target sentuh efektif di bawah patokan 40px; 5% memberi
+             ±46px di lebar tersempit tabel. Ruangnya dari Nama. */
+          ), className: "w-[5%] text-center" },
           { label: "Status", className: "w-[7%] text-center" },
           /* "Serial number ↑" dilebur ke kolom Nama pelanggan (Tahap 3);
              sortir server tetap sort=serial di query. Lebar tetap 100%
-             (4+7+24+11+7+17+11+10+9). Rx dilebarkan putaran 20:
+             (5+7+23+11+7+17+11+10+9). Rx dilebarkan putaran 20:
              kapsul bersatuan dBm (putaran 18) membungkus satuannya ke
              baris kedua di lebar 8%/6%. */
-          { label: "Nama pelanggan", className: "w-[24%]" },
+          { label: "Nama pelanggan", className: "w-[23%]" },
           { label: "OLT · PON", className: "w-[11%]" },
           { label: "VLAN", className: "w-[7%] text-right" },
           /* Splitter 19% dan Zona 11%: Zona 7% memecah kata satu kata

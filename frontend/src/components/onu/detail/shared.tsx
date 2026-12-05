@@ -11,7 +11,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { Popover } from "radix-ui";
-import { APP_TIME_ZONE, fmtDateTime, fmtDec, jakartaDayKey, nf, reasonLabel } from "../../data";
+import { fmtDateTime, fmtDayMonthMs, fmtDec, fmtTimeMs, jakartaDayKey, nf, reasonLabel } from "../../data";
 import { actionTitle } from "../../../lib/actionTitles";
 import { TitleIcon } from "../icons";
 import type { OnuDetail as Detail, OnuLog } from "../../../lib/api";
@@ -520,12 +520,10 @@ const jakartaMidnight = (ms: number): number => {
   const key = jakartaDayKey(ms);
   return key ? Date.parse(`${key}T00:00:00+07:00`) : ms;
 };
-const jakartaDayLabel = (ms: number): string => {
-  const key = jakartaDayKey(ms);
-  if (!key) return "";
-  const [, month, day] = key.split("-");
-  return `${Number(day)}/${Number(month)}`;
-};
+/* Label hari sumbu memakai formatter bersama data.tsx ("05 Des"):
+   bentuk angka "5/12" lama ambigu dan berbeda gaya dari tanggal
+   penuh di kartu yang sama. */
+const jakartaDayLabel = fmtDayMonthMs;
 
 /** Label sumbu waktu grafik histori: lima titik merata dari awal sampai akhir
  *  rentang. Rentang pendek memakai jam, rentang panjang memakai tanggal.
@@ -543,9 +541,7 @@ export function timeTicks(tStart: number, tEnd: number): string[] {
     }
     if (labels.length >= 3) return labels;
   }
-  const fmt = (ms: number) => (span <= 48 * 3600_000
-    ? new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: APP_TIME_ZONE }).format(ms)
-    : new Intl.DateTimeFormat("id-ID", { day: "2-digit", month: "short", timeZone: APP_TIME_ZONE }).format(ms));
+  const fmt = (ms: number) => (span <= 48 * 3600_000 ? fmtTimeMs(ms) : fmtDayMonthMs(ms));
   const labels = [0, 0.25, 0.5, 0.75, 1].map((f) => fmt(tStart + f * span));
   // Rentang 1 atau 2 hari melintasi tengah malam: tick pertama dan
   // terakhir membawa tanggal supaya jam yang sama di dua hari tidak
@@ -684,13 +680,11 @@ export const areaPath = (seg: ChartSeg): string =>
 
 export const segPoints = (seg: ChartSeg): string => seg.map((p) => `${p.x},${p.y}`).join(" ");
 
-/* Pemisah jam titik dua seperti seluruh tampilan waktu aplikasi
- * (fmtTime, sumbu Graph Data, riwayat status di kartu yang sama);
- * titik gaya dummy membuat satu kartu menulis dua gaya jam. */
-const fmtJam = (ms: number) =>
-  new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: APP_TIME_ZONE })
-    .format(ms);
-const fmtTgl = (ms: number) => jakartaDayLabel(ms);
+/* Jam dan tanggal sumbu memakai formatter bersama data.tsx
+ * (fmtTimeMs/fmtDayMonthMs): pemisah jam titik dua dan nama bulan
+ * singkat seperti seluruh tampilan waktu aplikasi. */
+const fmtJam = fmtTimeMs;
+const fmtTgl = jakartaDayLabel;
 
 /** Label sumbu X gaya dummy dari rentang waktu nyata data: 24/48 jam = 5
  *  label (pertama tanggal + jam), 7 hari = 8 label tanggal, 30 hari = 5. */

@@ -101,6 +101,24 @@ function KpiGrid({ d, changed }: { d: Dash; changed: ReadonlySet<string> }) {
   const unknown = onu.unknown ?? 0;
   const onlinePct = total > 0 ? (online / total) * 100 : 0;
   const pctLabel = fmt1(onlinePct);
+  /* Segmen rincian Tidak online: hanya yang tidak nol, jumlahnya sama
+     dengan angka kartu (LOS ikut karena angka kartu mencakupnya).
+     Dying Gasp dan PowerDown terpisah mengikuti label status per ONU,
+     bukan digabung satu nama yang menyembunyikan komposisi saat salah
+     satunya nol. */
+  const notOnlineSegs = [
+    ...(dyingGasp > 0 ? [{ n: dyingGasp, label: "Dying Gasp" }] : []),
+    ...(powerOff > 0 ? [{ n: powerOff, label: "PowerDown" }] : []),
+    ...(down > 0 ? [{ n: down, label: "Down" }] : []),
+    ...(los > 0 ? [{ n: los, label: "LOS" }] : []),
+    ...(unknown > 0 ? [{ n: unknown, label: "belum diketahui" }] : []),
+  ];
+  /* Dua baris seimbang bila segmen lebih dari dua (baris pertama
+     ceil(n/2)): bungkus bebas lama menyisakan "· 1 belum diketahui"
+     yatim di baris kedua dengan pemisah menggantung di awal baris. */
+  const notOnlineRows = notOnlineSegs.length <= 2
+    ? [notOnlineSegs]
+    : [notOnlineSegs.slice(0, Math.ceil(notOnlineSegs.length / 2)), notOnlineSegs.slice(Math.ceil(notOnlineSegs.length / 2))];
   const oltOnline = d.olts.filter((o) => o.status === "online").length;
   return (
     <div className="stagger grid grid-cols-2 gap-4 tracking-display lg:grid-cols-4">
@@ -117,26 +135,22 @@ function KpiGrid({ d, changed }: { d: Dash; changed: ReadonlySet<string> }) {
         context={los > 0 ? "kabel fiber putus" : "tidak ada LOS"}
         icon={<LinkBreak size={20} />} tint="down" to="/configured?status=los" changed={changed.has("los")} />
       <KpiCard label="Tidak online" value={<CountUp value={notOnline} />}
-        context={<>
-          {/* Rincian hanya segmen yang tidak nol dan jumlahnya sama dengan
-              angka kartu: LOS ikut dihitung di sini karena angka Tidak
-              online mencakupnya (sebelumnya "24 PowerDown · 0 Down" di
-              bawah angka 25). Dying Gasp dan PowerDown dirinci terpisah
-              mengikuti label status per ONU (pill, strip kesehatan), bukan
-              digabung satu nama: gabungan menyembunyikan komposisi saat
-              salah satunya nol. Frasa dijaga utuh dengan span nowrap
-              supaya tidak terputus di tengah pada kartu sempit. */}
-          {[
-            ...(dyingGasp > 0 ? [{ n: dyingGasp, label: "Dying Gasp" }] : []),
-            ...(powerOff > 0 ? [{ n: powerOff, label: "PowerDown" }] : []),
-            ...(down > 0 ? [{ n: down, label: "Down" }] : []),
-            ...(los > 0 ? [{ n: los, label: "LOS" }] : []),
-            ...(unknown > 0 ? [{ n: unknown, label: "belum diketahui" }] : []),
-          ].map((s, i) => (
-            <span key={s.label}>{i > 0 && " · "}<span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(s.n)}</span> {s.label}</span></span>
-          ))}
-          {notOnline === 0 && "semua ONU online"}
-        </>}
+        context={notOnline === 0 ? "semua ONU online" : (
+          /* Pemisah hanya di antara segmen satu baris, tidak pernah
+             membuka baris; frasa segmen dijaga utuh (nowrap). */
+          <span className="flex flex-col gap-0.5">
+            {notOnlineRows.map((row, ri) => (
+              <span key={ri} className="flex flex-wrap items-center gap-x-1.5">
+                {row.map((s, i) => (
+                  <span key={s.label} className="flex items-center gap-x-1.5">
+                    {i > 0 && <span aria-hidden>·</span>}
+                    <span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(s.n)}</span> {s.label}</span>
+                  </span>
+                ))}
+              </span>
+            ))}
+          </span>
+        )}
         icon={<Plug size={20} />} tint="idle" to={`/configured?${notOnlineQuery}`} changed={changed.has("notOnline")} />
     </div>
   );

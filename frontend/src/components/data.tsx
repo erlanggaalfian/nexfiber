@@ -444,16 +444,24 @@ export const APP_TIME_ZONE = "Asia/Jakarta";
 // en-GB gives HH:MM with a colon; id-ID would print 19.15.
 const timeFmt = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: APP_TIME_ZONE });
 const timeSecFmt = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: APP_TIME_ZONE });
-// Tanggal pendek id-ID ("04/12/26") dipasangkan manual dengan jam
-// en-GB bertitik dua: formatter gabungan id-ID menulis jam bertitik
-// ("21.03"), sehingga halaman yang sama menampilkan dua gaya jam
-// (sumbu grafik dan Dashboard "21:33", Log dan sinkron "21.03").
-const dateFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "short", timeZone: APP_TIME_ZONE });
+// Tanggal Indonesia dengan nama bulan singkat ("05 Des 26")
+// dipasangkan manual dengan jam en-GB bertitik dua: formatter
+// gabungan id-ID menulis jam bertitik ("21.03"), sehingga halaman
+// yang sama menampilkan dua gaya jam (sumbu grafik dan Dashboard
+// "21:33", Log dan sinkron "21.03"). Bentuk angka "05/12/26" lama
+// ambigu dibaca gaya Amerika (bulan dulu); nama bulan menghapus
+// keraguan itu tanpa melebarkan kolom tanggal secara berarti.
+const dateFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "2-digit", month: "short", year: "2-digit", timeZone: APP_TIME_ZONE,
+});
+// Hari + bulan singkat tanpa tahun ("05 Des") untuk label ringkas:
+// sumbu grafik dan penanda putus. Satu formatter bersama supaya
+// permukaan ringkas tidak memformat tanggalnya sendiri-sendiri.
+const dayMonthFmt = new Intl.DateTimeFormat("id-ID", {
+  day: "2-digit", month: "short", timeZone: APP_TIME_ZONE,
+});
 const dayKeyFmt = new Intl.DateTimeFormat("en-CA", {
   timeZone: APP_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit",
-});
-const dayPartsFmt = new Intl.DateTimeFormat("en-GB", {
-  timeZone: APP_TIME_ZONE, day: "numeric", month: "numeric",
 });
 
 /** Urai cap waktu dengan penjaga: string tidak sah tampil strip, tidak
@@ -473,6 +481,15 @@ export const fmtTime = (iso: string | null) => {
   const d = parseIso(iso);
   return d ? timeFmt.format(d) : "—";
 };
+/** Jam HH:MM dari milidetik epoch (label sumbu grafik): formatter
+ *  yang sama dengan fmtTime, bukan salinan Intl per komponen. */
+export const fmtTimeMs = (ms: number) =>
+  Number.isFinite(ms) ? timeFmt.format(new Date(ms)) : "—";
+/** Hari + bulan singkat Indonesia ("05 Des") dari milidetik epoch
+ *  untuk label sumbu grafik; kosong bila cap tidak sah supaya sumbu
+ *  tidak menggambar label karangan. */
+export const fmtDayMonthMs = (ms: number) =>
+  Number.isFinite(ms) ? dayMonthFmt.format(new Date(ms)) : "";
 export const fmtDateTime = (iso: string | null) => {
   const d = parseIso(iso);
   return d ? `${dateFmt.format(d)}, ${timeFmt.format(d)}` : "—";
@@ -732,8 +749,5 @@ export function dropWhen(iso: string): string {
   const sameDay = jakartaDayKey(d.getTime()) === jakartaDayKey(Date.now());
   const time = timeFmt.format(d);
   if (sameDay) return time;
-  const parts = dayPartsFmt.formatToParts(d);
-  const day = parts.find((p) => p.type === "day")?.value ?? "";
-  const month = parts.find((p) => p.type === "month")?.value ?? "";
-  return `${day}/${month} ${time}`;
+  return `${dayMonthFmt.format(d)} ${time}`;
 }

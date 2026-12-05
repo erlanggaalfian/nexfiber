@@ -200,4 +200,38 @@ check("ganti kata sandi memvalidasi saat kirim, bukan tombol mati diam", () => {
   assert.ok(auth.includes("newPw.length >= 8 && classes >= 2 ? 1 : 0"), "meter Cukup harus menuntut dua ragam karakter");
 });
 
+check("tanggal tampil nama bulan Indonesia, satu sumber formatter", () => {
+  assert.ok(data.includes('day: "2-digit", month: "short", year: "2-digit"'),
+    "dateFmt harus nama bulan singkat supaya tidak ambigu gaya Amerika");
+  assert.ok(!data.includes('dateStyle: "short"'), "format angka DD/MM/YY ambigu kembali");
+  assert.ok(data.includes("export const fmtDayMonthMs"), "helper hari+bulan bersama hilang");
+  assert.ok(data.includes("export const fmtTimeMs"), "helper jam milidetik bersama hilang");
+  assert.ok(!shared.includes("Intl.DateTimeFormat"),
+    "sumbu grafik memformat tanggal sendiri lagi, harus lewat helper data.tsx");
+  assert.ok(shared.includes("fmtDayMonthMs"), "sumbu grafik harus memakai fmtDayMonthMs");
+  assert.ok(data.includes("dayMonthFmt.format(d)"), "dropWhen harus memakai formatter hari+bulan bersama");
+});
+
+check("subteks KPI Tidak online dua baris seimbang tanpa pemisah yatim", () => {
+  const dash = src("pages", "Dashboard.tsx");
+  assert.ok(dash.includes("notOnlineRows"), "pengelompokan baris segmen KPI hilang");
+  assert.ok(dash.includes("Math.ceil(notOnlineSegs.length / 2)"), "baris pertama harus ceil(n/2)");
+  assert.ok(!dash.includes('{i > 0 && " · "}'), "pemisah teks lama yang membuka baris bungkus kembali");
+});
+
+check("target sentuh centang Configured mencapai patokan 40px", () => {
+  const cfg = src("pages", "Configured.tsx");
+  assert.ok(cfg.includes('className: "w-[5%] text-center"'), "kolom centang desktop harus 5%");
+  assert.ok(cfg.includes("flex size-11 cursor-pointer"), "label centang mobile harus 44px");
+  assert.ok(cfg.includes("-my-[0.8125rem]"), "label centang desktop harus memenuhi bantalan sel");
+});
+
+check("gulir fokus mobile tidak tertutup bar lengket dan navbar", () => {
+  const css = src("styles", "index.css");
+  assert.ok(css.includes("scroll-margin-bottom: calc(9rem + env(safe-area-inset-bottom))"),
+    "margin gulir fokus bawah hilang");
+  assert.ok(authorize.includes("max-lg:bottom-[calc(4rem+env(safe-area-inset-bottom))]"),
+    "bar aksi Authorize harus tetap di atas navbar bawah");
+});
+
 console.log(`\n${passed} pemeriksaan lulus`);

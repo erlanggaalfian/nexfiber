@@ -443,7 +443,7 @@ export function OltManagement() {
        Nama, Pemilik, dan Status. */
     { label: "ONU online", className: isSuper ? "w-[13%] text-right" : "w-[15%] text-right" },
     { label: "Suhu", className: isSuper ? "hidden w-[6%] text-right xl:table-cell" : "hidden w-[7%] text-right xl:table-cell" },
-    // Sinkron 12/13%: tanggal "04/12/26, 13.56" nowrap butuh ±150px;
+    // Sinkron 12/13%: tanggal "04 Des 26, 13:56" nowrap butuh ±155px;
     // 10% lama membungkusnya jadi dua baris (tangkapan 1350).
     { label: "Sinkron terakhir", className: isSuper ? "w-[12%] text-right" : "w-[13%] text-right" },
     // Aksi 22% menampung tiga tombol teks sebaris (Ubah, Cek koneksi,
