@@ -44,14 +44,16 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
   // Tanpa panjang minimum (keputusan pemilik 2026-12-05): kata sandi
   // baru cukup terisi, sama dengan ulangannya, dan berbeda dari yang
   // lama. Meter kekuatan di bawah tetap petunjuk, bukan syarat.
-  const canSave = oldPw.length > 0 && newPw.length > 0 && newPw === confirm && !sameAsOld;
+  // Tombol simpan tidak dimatikan diam-diam: submit memvalidasi dan
+  // menyebut isian yang kurang, pola yang sama dengan Login dan Setup.
   // Meter kekuatan password (prototipe putaran 13): 3 segmen dari panjang
-  // dan ragam karakter, petunjuk dinamis sisa karakter.
+  // dan ragam karakter. Segmen pertama menuntut dua ragam karakter:
+  // delapan karakter satu ragam ("aaaaaaaa") tetap Lemah, bukan Cukup.
   const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(newPw)).length;
   const strength = newPw.length === 0 ? 0
     : newPw.length >= 16 && classes >= 3 ? 3
     : newPw.length >= 12 && classes >= 2 ? 2
-    : newPw.length >= 8 ? 1 : 0;
+    : newPw.length >= 8 && classes >= 2 ? 1 : 0;
   const strengthLabel = ["", "Cukup", "Kuat", "Sangat kuat"][strength];
   const strengthTone = ["", "bg-warn", "bg-brand", "bg-up"][strength];
   // Petunjuk hanya saat ada yang perlu dinyatakan: cocok terbukti,
@@ -64,7 +66,9 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
     : undefined;
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!oldPw) return setError("Kata sandi saat ini wajib diisi");
     if (!newPw) return setError("Kata sandi baru wajib diisi");
+    if (sameAsOld) return setError("Kata sandi baru tidak boleh sama dengan kata sandi lama");
     if (newPw !== confirm) return setError("Kata sandi baru tidak sama");
     setBusy(true);
     setError("");
@@ -111,7 +115,7 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
               terbaca sebagai keluar mendadak tanpa sebab. */}
           <p className="mt-1 text-sm text-muted">Sesudah disimpan, Anda akan keluar dan masuk lagi dengan kata sandi baru.</p>
           <div className="mt-4 flex justify-end">
-            <Button type="submit" variant="fiber" className="max-md:w-full" disabled={busy || !canSave} busy={busy}>
+            <Button type="submit" variant="fiber" className="max-md:w-full" disabled={busy} busy={busy}>
               {busy ? "Menyimpan…" : "Simpan kata sandi"}
             </Button>
           </div>
@@ -134,7 +138,7 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
         <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">{title ?? "Kata sandi Anda harus diganti"}</h1>
         <p className="mb-5 text-sm text-muted">Ganti kata sandi sementara dengan kata sandi baru untuk masuk.</p>
         {fields}
-        <Button type="submit" variant="fiber" className="w-full justify-center" disabled={busy || !canSave} busy={busy}>
+        <Button type="submit" variant="fiber" className="w-full justify-center" disabled={busy} busy={busy}>
           {busy ? "Menyimpan…" : "Ganti kata sandi"}
         </Button>
       </form>

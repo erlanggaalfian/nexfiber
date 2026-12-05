@@ -31,6 +31,7 @@ const auth = src("lib", "auth.tsx");
 const authorize = src("pages", "AuthorizeOnu.tsx");
 const unconfigured = src("pages", "Unconfigured.tsx");
 const data = src("components", "data.tsx");
+const users = src("pages", "settings", "UserManagement.tsx");
 
 let passed = 0;
 const check = (name, fn) => {
@@ -181,6 +182,22 @@ check("Ringkasan Authorize memisah kecepatan unduh dan unggah", () => {
 check("dialog hapus OLT menyebut sebab tombol Hapus mati", () => {
   assert.ok(oltMgmt.includes("untuk mengaktifkan tombol Hapus."), "petunjuk ketik nama persis hilang");
   assert.ok(oltMgmt.includes("Nama belum sama persis dengan nama OLT."), "sebab nama belum sama hilang");
+});
+
+check("penjaga nonaktif dan hapus pengguna selaras backend", () => {
+  assert.ok(users.includes("r.admin_id === id"), "anak per admin_id harus terhitung dari daftar tanpa filter");
+  assert.ok(users.includes('r.role === "superadmin" && r.is_active'), "Superadmin aktif terakhir harus terhitung");
+  assert.ok(users.includes("Masih punya ${kids} User di bawahnya"), "sebab induk ber-User hilang");
+  assert.ok(users.includes("Superadmin aktif terakhir, tidak bisa dinonaktifkan atau dihapus"), "sebab Superadmin terakhir hilang");
+  assert.ok(!users.includes('u.role === "admin" && u.olt_count > 0'), "penjaga lama khusus Admin kembali");
+  assert.ok(users.includes("Superadmin aktif terakhir tidak bisa didemote"), "penjaga demote Superadmin terakhir hilang");
+  assert.ok(users.includes("sebelum peran diturunkan ke User"), "penjaga demote ke User hilang");
+});
+
+check("ganti kata sandi memvalidasi saat kirim, bukan tombol mati diam", () => {
+  assert.ok(auth.includes('setError("Kata sandi saat ini wajib diisi")'), "validasi kata sandi saat ini hilang");
+  assert.ok(!auth.includes("!canSave"), "tombol simpan mati diam kembali");
+  assert.ok(auth.includes("newPw.length >= 8 && classes >= 2 ? 1 : 0"), "meter Cukup harus menuntut dua ragam karakter");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

@@ -49,7 +49,7 @@ const useUsers = (role: string, enabled: boolean) =>
 /** PRD 3.4.9 add/edit. Role options follow PRD 3.7: Superadmin may create any role,
  *  an Admin may create Admin/User (its Users land under itself). Changing the role of an
  *  existing user stays Superadmin-only. */
-function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => void }) {
+function UserDrawer({ edit, childCount, activeSuperadmins, onClose }: { edit: UserRow | null; childCount: number; activeSuperadmins: number; onClose: () => void }) {
   const { me } = useAuth();
   const qc = useQueryClient();
   const isSuper = me.role === "superadmin";
@@ -129,6 +129,19 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
     },
   });
   const role = watch("role");
+  /* Penjaga demote backend, sejajar penjaga nonaktif/hapus di daftar:
+     Superadmin terakhir tidak bisa didemote, dan demote ke User ditolak
+     bila masih memiliki OLT atau punya User di bawahnya. Nyatakan di
+     isian Peran dan matikan Simpan selama terhalang, bukan menunggu
+     penolakan sesudah kirim. */
+  const demoteBlock = !edit ? undefined
+    : edit.role === "superadmin" && role !== "superadmin" && activeSuperadmins <= 1
+      ? "Superadmin aktif terakhir tidak bisa didemote. Buat Superadmin aktif lain dulu."
+      : role === "user" && edit.role !== "user" && edit.olt_count > 0
+        ? `Pengguna ini masih memiliki ${edit.olt_count} OLT. Pindahkan atau hapus OLT-nya dulu sebelum peran diturunkan ke User.`
+        : role === "user" && edit.role !== "user" && childCount > 0
+          ? `Pengguna ini masih punya ${childCount} User di bawahnya. Hapus atau pindahkan dulu sebelum peran diturunkan ke User.`
+          : undefined;
 
   return (
     <DrawerShell
@@ -137,7 +150,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
       /* Akses OLT pengguna yang diubah gagal dimuat: Simpan mati supaya
          daftar akses yang tidak lengkap tidak menimpa akses tersimpan. */
       disabled={(edit ? !(formState.isDirty || picked !== null) : false)
-        || (!!edit && access.isError)}
+        || (!!edit && access.isError) || !!demoteBlock}
       onClose={onClose}
       onSubmit={() => void handleSubmit((f) => save.mutate(f))()}
       busy={save.isPending}
@@ -166,7 +179,7 @@ function UserDrawer({ edit, onClose }: { edit: UserRow | null; onClose: () => vo
                 </Field>
               )}
               {mayPickRole && (
-                <Field label="Peran">
+                <Field label="Peran" error={demoteBlock}>
                   <select className={input} {...register("role")}>
                     <option value="user">{ROLE_LABEL.user}</option>
                     <option value="admin">{ROLE_LABEL.admin}</option>
@@ -246,6 +259,12 @@ export function UserManagement() {
   const [tempCopied, setTempCopied] = useState(false);
   const [tempCopyFailed, setTempCopyFailed] = useState(false);
   const users = useUsers(role, isManager);
+  /* Daftar tanpa filter peran untuk menghitung penjaga nonaktif/hapus
+     dan demote (anak per admin_id, Superadmin aktif): daftar terfilter
+     peran menyembunyikan baris yang justru menentukan halangannya.
+     Saat filter peran kosong queryKey-nya sama dengan users, jadi
+     tidak ada muat ganda. */
+  const allUsers = useUsers("", isManager);
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["users"] });
   const setActive = useMutation({
@@ -280,17 +299,30 @@ export function UserManagement() {
    * kosong menyatakan tidak ada yang cocok, bukan "belum ada". */
   const filtering = term !== "" || role !== "";
   const isEmpty = users.isSuccess && rows.length === 0 && !filtering;
-  /* Backend menolak menonaktifkan/menghapus Admin yang masih punya OLT
-     (DECISIONS.md). Tombolnya tetap bisa diklik dan dialognya yang
-     menjelaskan halangannya (tooltip tombol disabled tidak pernah tampil,
-     apalagi di sentuh); tombol aksi di dialog dimatikan selama terhalang.
-     Penjaga lain (induk yang masih punya Pengguna, Superadmin aktif
-     terakhir) tidak terhitung dari daftar yang terlihat, jadi galatnya
-     tetap tampil di dialog konfirmasi. */
-  const oltBlock = (u: { role: string; olt_count: number }) =>
-    u.role === "admin" && u.olt_count > 0
-      ? `Masih memiliki ${u.olt_count} OLT, tidak bisa dinonaktifkan atau dihapus`
-      : undefined;
+  /* Penjaga backend (_check_deactivable) menolak menonaktifkan/menghapus
+     pengguna yang masih memiliki OLT (peran apa pun), masih punya User
+     di bawahnya, atau Superadmin aktif terakhir, dengan urutan cek yang
+     sama. Ketiganya terhitung dari daftar tanpa filter peran, jadi
+     tombolnya terhalang sejak daftar dan dialognya menjelaskan
+     halangannya (tooltip tombol disabled tidak pernah tampil, apalagi
+     di sentuh); backend tetap penegak terakhir bila datanya berubah
+     di antara muat dan klik. */
+  const allRows = allUsers.data ?? users.data ?? [];
+  const childCount = (id: number) => allRows.filter((r) => r.admin_id === id).length;
+  const activeSuperadmins = allRows.filter((r) => r.role === "superadmin" && r.is_active).length;
+  const blockFor = (u: UserRow): { reason: string; guidance: string } | undefined => {
+    if (u.olt_count > 0)
+      return { reason: `Masih memiliki ${u.olt_count} OLT, tidak bisa dinonaktifkan atau dihapus`, guidance: "Pindahkan kepemilikan OLT itu dulu" };
+    const kids = childCount(u.id);
+    if (kids > 0)
+      return { reason: `Masih punya ${kids} User di bawahnya, tidak bisa dinonaktifkan atau dihapus`, guidance: "Hapus atau pindahkan User di bawahnya dulu" };
+    if (u.role === "superadmin" && u.is_active && activeSuperadmins <= 1)
+      return { reason: "Superadmin aktif terakhir, tidak bisa dinonaktifkan atau dihapus", guidance: "Buat Superadmin aktif lain dulu" };
+    return undefined;
+  };
+  const oltBlock = (u: UserRow) => blockFor(u)?.reason;
+  const offBlock = off ? blockFor(off) : undefined;
+  const delBlock = del ? blockFor(del) : undefined;
 
   return (
     <>
@@ -443,14 +475,14 @@ export function UserManagement() {
         )}
       />
 
-      {drawer && <UserDrawer edit={drawer.edit} onClose={() => setDrawer(null)} />}
+      {drawer && <UserDrawer edit={drawer.edit} childCount={drawer.edit ? childCount(drawer.edit.id) : 0} activeSuperadmins={activeSuperadmins} onClose={() => setDrawer(null)} />}
       {off && (
         <Confirm
           title={`Nonaktifkan ${off.username}?`}
-          body={oltBlock(off)
-            ? `${oltBlock(off)}. Pindahkan kepemilikan OLT itu dulu, baru pengguna ini bisa dinonaktifkan.`
+          body={offBlock
+            ? `${offBlock.reason}. ${offBlock.guidance}, baru pengguna ini bisa dinonaktifkan.`
             : "Pengguna tidak dihapus, hanya tidak bisa login lagi."}
-          disabled={!!oltBlock(off)}
+          disabled={!!offBlock}
           action="Nonaktifkan"
           /* Disable = aksi berbahaya (DESIGN §15.8 butir 2): tombol aksi
              destructive rose, bukan primary cobalt. */
@@ -464,10 +496,10 @@ export function UserManagement() {
       {del && (
         <Confirm danger
           title={`Hapus ${del.username}?`}
-          body={oltBlock(del)
-            ? `${oltBlock(del)}. Pindahkan kepemilikan OLT itu dulu, baru pengguna ini bisa dihapus.`
+          body={delBlock
+            ? `${delBlock.reason}. ${delBlock.guidance}, baru pengguna ini bisa dihapus.`
             : "Pengguna hilang dari daftar tapi tetap tersimpan (soft-delete) supaya Logs dan kepemilikan OLT lama tetap utuh. Tidak bisa login lagi."}
-          disabled={!!oltBlock(del)}
+          disabled={!!delBlock}
           action="Hapus"
           busy={remove.isPending}
           error={remove.error?.message}
