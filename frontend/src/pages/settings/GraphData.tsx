@@ -739,11 +739,13 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
           {!preview && !deleted && (!form.date_from || !form.date_to) && "Isi kedua tanggal untuk pratinjau."}
         </p>
         <div className="flex gap-2">
-          <Button size="sm" variant="primary" busy={previewDelete.isPending}
+          {/* md (42px) seperti isian form di atasnya: baris aksi form,
+              bukan aksi baris tabel (tangkapan putaran 48). */}
+          <Button variant="primary" busy={previewDelete.isPending}
                   disabled={!form.date_from || !form.date_to || !!dateError || previewDelete.isPending}
                   onClick={() => previewDelete.mutate()}>Pratinjau</Button>
           {preview && preview.total > 0 && (
-            <Button size="sm" variant="danger" onClick={() => setConfirm(true)}>Hapus</Button>
+            <Button variant="danger" onClick={() => setConfirm(true)}>Hapus</Button>
           )}
         </div>
       </div>

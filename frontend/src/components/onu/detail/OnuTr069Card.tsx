@@ -477,9 +477,14 @@ function GeneralCard({ dev, managed, busy, onRefresh, onApply }: {
     led_switch: boolStr(g.led_switch),
   });
   const dis = !managed || busy;
+  // Ringkasan kepala kartu: model di depan. Nama produsen panjang
+  // ("Huawei Technologies Co., Ltd (OUI: 00259E)") memakan seluruh
+  // baris ringkasan mobile sehingga modelnya terpotong titik-titik
+  // (tangkapan putaran 48). Produsen utuh tetap tampil di isi kartu.
+  const summary = [dev.model, dev.manufacturer].filter(Boolean).join(" · ");
   return (
     <AccordionCard icon={<Info size={16} aria-hidden />} title="Umum" defaultOpen
-      summary={`${dev.manufacturer ?? ""} ${dev.model ?? ""}`.trim()}
+      summary={summary}
       onRefresh={onRefresh} refreshBusy={busy}>
       <Row label="Produsen">{dash(g.manufacturer)}{g.manufacturer_oui ? ` (OUI: ${String(g.manufacturer_oui)})` : ""}</Row>
       <Row label="Model">{dash(dev.model)}</Row>

@@ -477,7 +477,10 @@ export function Configured() {
         options={(olts.data ?? []).map((o) => ({ value: String(o.id), label: o.name }))} />
       <MultiFilter label="Status" value={multi.status} onChange={(v) => patch({ status: v })}
         options={STATUS_OPTIONS} />
-      <Button size="sm" onClick={() => setShowMoreFilters((v) => !v)} aria-expanded={showMoreFilters}>
+      {/* md (42px), sejajar isian cari dan MultiFilter di baris yang sama;
+          sm 36px membuat tombol ini tampak tenggelam di antara keduanya
+          (tangkapan putaran 48). */}
+      <Button onClick={() => setShowMoreFilters((v) => !v)} aria-expanded={showMoreFilters}>
         {showMoreFilters ? "Sembunyikan filter" : "Filter lainnya"}
       </Button>
       {showMoreFilters && (
@@ -516,7 +519,7 @@ export function Configured() {
         </div>
       )}
       {(activeChips.length > 0 || q) && (
-        <Button variant="quiet" size="sm" onClick={resetFilters}>
+        <Button variant="quiet" onClick={resetFilters}>
           Reset filter
         </Button>
       )}
