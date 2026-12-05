@@ -2256,14 +2256,34 @@ class ZteGponBaseDriver(OltDriver):
             return await self._send_config(cli, commands, persist=True)
 
     async def list_traffic_profiles(self) -> list[TrafficProfile]:
-        command = "show running-config | include profile tcont"
-        command_dn = "show running-config | include profile traffic"
+        # `show gpon profile tcont/traffic` menjawab 0,6 detik di
+        # TGR; jalur lama `show running-config | include ...`
+        # memaksa perangkat membangun konfigurasi penuh dua kali
+        # (157 detik lebih per bacaan, timeout 120 detik selalu
+        # kalah di OLT besar, kasus TGR 2026-12-05). Include hanya
+        # cadangan bila perintah gpon ditolak firmware.
         async with self._open_cli() as cli:
-            up = await self._read(cli, command, read_timeout=120)
-            _raise_on_cli_error(command, up)
-            dn = await self._read(cli, command_dn, read_timeout=120)
-            _raise_on_cli_error(command_dn, dn)
-        return _parse_traffic_profiles(up) + _parse_traffic_profiles(dn)
+            up = await self._read(cli, "show gpon profile tcont",
+                                  read_timeout=60)
+            if is_error_output(up or "", ZTE_ERROR_PATTERNS):
+                up = await self._read(
+                    cli, "show running-config | include profile tcont",
+                    read_timeout=300)
+                _raise_on_cli_error("show running-config | include profile tcont", up)
+                profiles = _parse_traffic_profiles(up)
+            else:
+                profiles = _parse_gpon_tcont_profiles(up)
+            dn = await self._read(cli, "show gpon profile traffic",
+                                  read_timeout=60)
+            if is_error_output(dn or "", ZTE_ERROR_PATTERNS):
+                dn = await self._read(
+                    cli, "show running-config | include profile traffic",
+                    read_timeout=300)
+                _raise_on_cli_error("show running-config | include profile traffic", dn)
+                profiles += _parse_traffic_profiles(dn)
+            else:
+                profiles += _parse_gpon_traffic_profiles(dn)
+        return profiles
 
     async def list_pon_ports(self) -> list[PonPortInfo]:
         ports: list[PonPortInfo] = []
@@ -3780,6 +3800,67 @@ def _kbps_after(parts: list[str], keyword: str) -> int | None:
     # Di bawah 64 kbps bukan profil sah (skema API minimum 64): nilai 0
     # dari baris perangkat berarti tidak terbaca, bukan kecepatan 0.
     return _bounded_int(_safe_int(value[0]), 64, MAX_PROFILE_KBPS)
+
+
+_GPON_PROFILE_NAME_RE = re.compile(r"^Profile name\s*:\s*(\S+)\s*$")
+_GPON_TCONT_ROW_RE = re.compile(
+    r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+\S+\s+\S+\s*$")
+_GPON_TRAFFIC_ROW_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+\S+\s+\S+\s*$")
+
+
+def _parse_gpon_tcont_profiles(output: str) -> list[TrafficProfile]:
+    """Blok `show gpon profile tcont`:
+
+        Profile name :SMARTOLT-40M-UP
+         Type           FBW(kbps)   ABW(kbps)   MBW(kbps)   ...
+          5             64          64          40000       ...
+
+    kbps = MBW (maximum) bila terisi, selain itu ABW lalu FBW:
+    type 1 hanya FBW, type 5 maximum adalah batas yang dirasakan
+    pelanggan, sama dengan `maximum` di baris konfigurasi lama.
+    """
+    profiles: list[TrafficProfile] = []
+    name: str | None = None
+    for line in output.splitlines():
+        m = _GPON_PROFILE_NAME_RE.match(line.strip())
+        if m:
+            try:
+                name = za.validate_profile_name(m.group(1))
+            except CommandValidationError:
+                name = None
+            continue
+        row = _GPON_TCONT_ROW_RE.match(line)
+        if row and name is not None:
+            fbw, abw, mbw = (int(row.group(2)), int(row.group(3)),
+                             int(row.group(4)))
+            kbps = _bounded_int(mbw or abw or fbw, 64, MAX_PROFILE_KBPS)
+            profiles.append(TrafficProfile(name, "upload", kbps))
+            name = None
+    return profiles
+
+
+def _parse_gpon_traffic_profiles(output: str) -> list[TrafficProfile]:
+    """Blok `show gpon profile traffic`: SIR/PIR per profil.
+
+    kbps = PIR, sama dengan `pir` di baris konfigurasi lama.
+    """
+    profiles: list[TrafficProfile] = []
+    name: str | None = None
+    for line in output.splitlines():
+        m = _GPON_PROFILE_NAME_RE.match(line.strip())
+        if m:
+            try:
+                name = za.validate_profile_name(m.group(1))
+            except CommandValidationError:
+                name = None
+            continue
+        row = _GPON_TRAFFIC_ROW_RE.match(line)
+        if row and name is not None:
+            profiles.append(TrafficProfile(
+                name, "download",
+                _bounded_int(int(row.group(2)), 64, MAX_PROFILE_KBPS)))
+            name = None
+    return profiles
 
 def _parse_traffic_profiles(output: str) -> list[TrafficProfile]:
     """Lines of `show running-config | include profile tcont|traffic`:

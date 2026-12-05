@@ -241,3 +241,54 @@ async def test_fetch_inventory_cabang_sejajar(monkeypatch):
     # Config, state/vlan, dan baseinfo berjalan di sesi terpisah.
     assert len(sessions) >= 3
     assert "show running-config" in shared["sent"]
+
+
+# --- profil kecepatan tanpa membangun running-config --------------------------
+
+_TCONT_OUT = """show gpon profile tcont
+Profile name :default
+ Type           FBW(kbps)   ABW(kbps)   MBW(kbps)   PRIORITY   WEIGHT
+ 1              10000       0           0           N/A         N/A
+
+Profile name :SMARTOLT-40M-UP
+ Type           FBW(kbps)   ABW(kbps)   MBW(kbps)   PRIORITY   WEIGHT
+ 5              64          64          40000       N/A         N/A
+"""
+
+_TRAFFIC_OUT = """show gpon profile traffic
+Profile name  :default
+  SIR(kbps)           PIR(kbps)           CBS(kbytes)         PBS(kbytes)
+ 9953280             9953280             default             default
+
+Profile name  :SMARTOLT-40M-DOWN
+  SIR(kbps)           PIR(kbps)           CBS(kbytes)         PBS(kbytes)
+ 40000               40000               default             default
+"""
+
+
+def test_parse_gpon_profile_tcont_traffic():
+    from app.drivers.zte_c320 import (
+        _parse_gpon_tcont_profiles, _parse_gpon_traffic_profiles)
+    up = _parse_gpon_tcont_profiles(_TCONT_OUT)
+    assert [(p.name, p.kbps) for p in up] == [
+        ("default", 10000), ("SMARTOLT-40M-UP", 40000)]
+    dn = _parse_gpon_traffic_profiles(_TRAFFIC_OUT)
+    assert [(p.name, p.kbps) for p in dn] == [
+        ("default", 9953280), ("SMARTOLT-40M-DOWN", 40000)]
+
+
+@pytest.mark.asyncio
+async def test_list_traffic_profiles_tanpa_include(monkeypatch):
+    shared = {"sent": [], "state_started": asyncio.Event()}
+
+    class _ProfileCli(_SlowCli):
+        async def show(self, command, read_timeout=60):
+            self.shared["sent"].append(command)
+            return {"show gpon profile tcont": _TCONT_OUT,
+                    "show gpon profile traffic": _TRAFFIC_OUT}.get(command, "")
+
+    drv = ZteC300Driver("192.0.2.44", "u", "p", "telnet", 23, "c", 161)
+    monkeypatch.setattr(drv, "_open_cli", lambda: _Ctx(_ProfileCli(shared)))
+    profiles = await drv.list_traffic_profiles()
+    assert len(profiles) == 4
+    assert not any("include" in c for c in shared["sent"])
