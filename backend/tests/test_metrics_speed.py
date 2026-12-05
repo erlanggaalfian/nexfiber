@@ -1,0 +1,224 @@
+"""Percepatan onboarding + metrik (perintah pemilik 2026-12-05).
+
+Yang dijaga:
+- Handler sync_olt_metrics memutuskan mode penuh/ringan: payload
+  full (onboarding/manual) selalu penuh; siklus berkala penuh hanya
+  bila inventaris penuh terakhir belum ada atau berumur > 1 jam.
+- Mode ringan tidak menyentuh inventaris CLI dan hasilnya jujur
+  inventory_skipped; mode penuh mencatat last_full_inventory_at.
+- fetch_inventory membaca running-config, state, dan baseinfo
+  sejajar di sesi terpisah (running-config 157 detik di TGR tidak
+  lagi menunggu bacaan lain).
+"""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from app.drivers.types import OltHealth, PonPortInfo
+from app.drivers.zte_c300 import ZteC300Driver
+from app.services import sync_service
+from app.worker import handlers
+
+NOW = datetime(2026, 12, 5, 17, 0, tzinfo=UTC)
+
+
+# --- keputusan mode handler --------------------------------------------------
+
+async def _handler_full(monkeypatch, *, payload, last_full):
+    captured = {}
+
+    async def fake_metrics(db, olt, driver, *, full=True):
+        captured["full"] = full
+        return {}
+
+    monkeypatch.setattr(sync_service, "sync_olt_metrics", fake_metrics)
+    job = SimpleNamespace(payload=payload)
+    olt = SimpleNamespace(last_full_inventory_at=last_full)
+    await handlers.sync_olt_metrics(None, job, olt, None)
+    return captured["full"]
+
+
+@pytest.mark.asyncio
+async def test_handler_payload_full_selalu_penuh(monkeypatch):
+    assert await _handler_full(monkeypatch, payload={"full": True},
+                               last_full=NOW) is True
+
+
+@pytest.mark.asyncio
+async def test_handler_belum_pernah_penuh(monkeypatch):
+    assert await _handler_full(monkeypatch, payload={},
+                               last_full=None) is True
+
+
+@pytest.mark.asyncio
+async def test_handler_siklus_berkala_ringan(monkeypatch):
+    recent = datetime.now(UTC) - timedelta(minutes=20)
+    assert await _handler_full(monkeypatch, payload={},
+                               last_full=recent) is False
+
+
+@pytest.mark.asyncio
+async def test_handler_rekonsiliasi_sejam_penuh(monkeypatch):
+    old = datetime.now(UTC) - timedelta(hours=2)
+    assert await _handler_full(monkeypatch, payload=None,
+                               last_full=old) is True
+
+
+# --- mode ringan/penuh sync_olt_metrics --------------------------------------
+
+class _MetricsDb:
+    async def commit(self):
+        pass
+
+    async def rollback(self):
+        pass
+
+    async def refresh(self, _obj):
+        pass
+
+
+class _HealthDriver:
+    async def fetch_health(self):
+        return OltHealth(cpu_pct=10.0, snmp_read=True)
+
+    async def list_pon_ports(self):
+        return []
+
+
+def _patch_phases(monkeypatch, adopt):
+    async def fake_optical(db, olt, driver):
+        return {"olt_marked_ok": True}
+
+    async def fake_metadata(db, olt, driver, **_kw):
+        return {}
+
+    async def fake_lock(db, _olt_id):
+        return None
+
+    async def fake_upsert(db, _olt_id, _ports, _now):
+        return None
+
+    async def fake_refresh(db, olt, driver):
+        return 0
+
+    monkeypatch.setattr(sync_service, "_adopt_inventory", adopt)
+    monkeypatch.setattr(sync_service, "sync_onu_optical", fake_optical)
+    monkeypatch.setattr(sync_service.onboarding_sync, "sync_onu_metadata",
+                        fake_metadata)
+    monkeypatch.setattr(sync_service.olt_repo, "lock_olt_for_write_phase",
+                        fake_lock)
+    monkeypatch.setattr(sync_service, "_upsert_pon_ports", fake_upsert)
+    monkeypatch.setattr(sync_service, "_refresh_pon_oper_states", fake_refresh)
+    monkeypatch.setattr(sync_service, "_mark_olt_ok", lambda olt, now: None)
+
+
+def _olt():
+    return SimpleNamespace(
+        id=31, host="192.0.2.31", cli_port=22, snmp_port=161,
+        cpu_pct=None, ram_pct=None, temperature_c=None, uptime_seconds=None,
+        software_version=None, sys_name=None, sys_location=None,
+        cards=None, uplink_ports=None, health_cli_at=None,
+        health_snmp_at=None, last_full_inventory_at=None)
+
+
+@pytest.mark.asyncio
+async def test_metrik_ringan_melewati_inventaris_cli(monkeypatch):
+    async def adopt_terlarang(db, olt, driver, now):
+        raise AssertionError("mode ringan tidak boleh membaca inventaris CLI")
+
+    _patch_phases(monkeypatch, adopt_terlarang)
+    olt = _olt()
+    out = await sync_service.sync_olt_metrics(
+        _MetricsDb(), olt, _HealthDriver(), full=False)
+    assert out["inventory_skipped"] is True
+    assert olt.last_full_inventory_at is None
+
+
+@pytest.mark.asyncio
+async def test_metrik_penuh_mencatat_cap_inventaris(monkeypatch):
+    async def adopt_ok(db, olt, driver, now):
+        return {"onus_added": 1, "description_changed_onu_ids": []}
+
+    _patch_phases(monkeypatch, adopt_ok)
+    olt = _olt()
+    out = await sync_service.sync_olt_metrics(
+        _MetricsDb(), olt, _HealthDriver(), full=True)
+    assert out["onus_added"] == 1
+    assert olt.last_full_inventory_at is not None
+
+
+# --- inventaris paralel -------------------------------------------------------
+
+_STATE = (
+    "OnuIndex            Admin State   OMCC State   Phase State\n"
+    "1/2/1:1    enable        enable       working\n"
+    "1/2/1:2    enable        enable       working\n"
+)
+_BASEINFO = (
+    "OnuIndex            Type        Mode    AuthInfo                State\n"
+    "gpon-onu_1/2/1:1    ZTEG-F609   sn      SN:ZTEGAAA00001         ready\n"
+    "gpon-onu_1/2/1:2    ZTEG-F609   sn      SN:ZTEGAAA00002         ready\n"
+)
+_CONFIG = (
+    "interface gpon-onu_1/2/1:1\n  name Pelanggan_Satu\n!\n"
+    "interface gpon-onu_1/2/1:2\n  name Pelanggan_Dua\n!\nend\n"
+)
+
+
+class _SlowCli:
+    """CLI palsu yang membuktikan tumpang tindih: bacaan config
+    menunggu bacaan state dimulai; berurutan = timeout."""
+
+    def __init__(self, shared):
+        self.shared = shared
+
+    async def show(self, command, read_timeout=60):
+        self.shared["sent"].append(command)
+        if command == "show running-config":
+            await asyncio.wait_for(self.shared["state_started"].wait(), 5)
+            return _CONFIG
+        if command == "show gpon onu state":
+            self.shared["state_started"].set()
+            return _STATE
+        if command == "show vlan summary":
+            return "VLAN 1\nVLAN 100\n"
+        if command.startswith("show gpon onu baseinfo"):
+            return _BASEINFO
+        return ""
+
+
+class _Ctx:
+    def __init__(self, cli):
+        self._cli = cli
+
+    async def __aenter__(self):
+        return self._cli
+
+    async def __aexit__(self, *_exc):
+        return None
+
+
+@pytest.mark.asyncio
+async def test_fetch_inventory_cabang_sejajar(monkeypatch):
+    shared = {"sent": [], "state_started": asyncio.Event()}
+    sessions = []
+
+    def open_cli():
+        sessions.append(1)
+        return _Ctx(_SlowCli(shared))
+
+    drv = ZteC300Driver("192.0.2.44", "u", "p", "telnet", 23, "c", 161)
+    monkeypatch.setattr(drv, "_open_cli", open_cli)
+
+    async def fake_pons():
+        return [PonPortInfo(slot=2, port=1, ifindex=1)]
+
+    monkeypatch.setattr(drv, "list_pon_ports", fake_pons)
+    inv = await asyncio.wait_for(drv.fetch_inventory(), 10)
+    assert {o.serial_number for o in inv.onus} == {"ZTEGAAA00001", "ZTEGAAA00002"}
+    # Config, state/vlan, dan baseinfo berjalan di sesi terpisah.
+    assert len(sessions) >= 3
+    assert "show running-config" in shared["sent"]

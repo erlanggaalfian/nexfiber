@@ -1017,7 +1017,11 @@ async def enqueue_olt_job(db: AsyncSession, olt_id: int, job_type: str, user: Us
             "ALLOW_WRITE_COMMANDS=false: write commands to the OLT are disabled")
     await get_olt_for_action(db, olt_id, user)
     try:
-        job = await job_service.enqueue(db, job_type, olt_id=olt_id, created_by=user.id)
+        # Sinkron manual operator = rekonsiliasi penuh (mode ringan
+        # hanya untuk siklus berkala).
+        payload = {"full": True} if job_type == "sync_olt_metrics" else None
+        job = await job_service.enqueue(db, job_type, olt_id=olt_id, created_by=user.id,
+                                        payload=payload)
     except ConflictError:
         if job_type not in _REUSE_ACTIVE_SYNC:
             raise

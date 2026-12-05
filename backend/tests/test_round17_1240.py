@@ -36,6 +36,21 @@ LONG_USER = "x" * 101
 # --- fake sesi bersama -------------------------------------------------------
 
 
+
+def _insert_rows(stmt):
+    """Baris INSERT massal dari parameter terkompilasi (berindeks _m0.._mN)."""
+    params = stmt.compile().params
+    if "serial_number_m0" not in params:
+        return [params]
+    rows, idx = [], 0
+    while f"serial_number_m{idx}" in params:
+        suffix = f"_m{idx}"
+        rows.append({k[: -len(suffix)]: v for k, v in params.items()
+                     if k.endswith(suffix)})
+        idx += 1
+    return rows
+
+
 class _Result:
     def __init__(self, rows=(), rowcount=1):
         self._rows = list(rows)
@@ -243,8 +258,9 @@ class _AdoptDb:
         if "pon_ports" in text and low.startswith("select"):
             return _Result(rows=[(6, 1, 9)])
         if "INSERT INTO onus" in text:
-            self.insert_params.append(stmt.compile().params)
-            return _Result(rowcount=1)
+            rows = _insert_rows(stmt)
+            self.insert_params.extend(rows)
+            return _Result(rowcount=len(rows))
         if low.startswith("select") and "onus" in text and self.existing is not None:
             return _Result(rows=[self.existing])
         return _Result(rows=[])

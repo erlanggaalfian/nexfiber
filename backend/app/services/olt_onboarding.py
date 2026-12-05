@@ -137,6 +137,8 @@ async def _enqueue_stage(db: AsyncSession, olt_id: int, stage: dict,
             job = await job_service.enqueue(
                 db, stage["job_type"], olt_id=olt_id, priority=CHAIN_PRIORITY,
                 created_by=created_by,
+                # Tahap metrik onboarding selalu inventaris penuh.
+                payload={"full": True} if stage["job_type"] == "sync_olt_metrics" else None,
             )
             stage["job_id"] = job.id
         except ConflictError:

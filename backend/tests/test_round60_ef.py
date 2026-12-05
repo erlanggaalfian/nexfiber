@@ -162,6 +162,21 @@ async def test_other_cli_activity_meneruskan_host(monkeypatch: pytest.MonkeyPatc
 
 # --- adopsi inventaris: indeks posisi + potret ramping ------------------------
 
+
+def _insert_rows(stmt):
+    """Baris INSERT massal dari parameter terkompilasi (berindeks _m0.._mN)."""
+    params = stmt.compile().params
+    if "serial_number_m0" not in params:
+        return [params]
+    rows, idx = [], 0
+    while f"serial_number_m{idx}" in params:
+        suffix = f"_m{idx}"
+        rows.append({k[: -len(suffix)]: v for k, v in params.items()
+                     if k.endswith(suffix)})
+        idx += 1
+    return rows
+
+
 class _Result:
     rowcount = 1
 
@@ -197,7 +212,11 @@ class _AdoptDb:
         if "FROM jobs" in text:
             return _Result()
         if "INSERT INTO onus" in text:
-            self.inserts.append(stmt.compile().params)
+            rows = _insert_rows(stmt)
+            self.inserts.extend(rows)
+            result = _Result()
+            result.rowcount = len(rows)
+            return result
         return _Result()
 
     def add(self, obj):

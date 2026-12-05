@@ -804,6 +804,14 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
         ).order_by(Vlan.olt_id.nulls_first()))).scalars():
             management_vlans[vlan.vlan_id] = vlan
     added = updated = skipped = 0
+    # Tulisan massal (percepatan 2026-12-05): INSERT baris baru
+    # dikumpulkan lalu dieksekusi executemany per 500 baris, dan
+    # last_sync_at baris yang tidak berubah lain ditulis satu
+    # UPDATE massal. Bentuk lama menulis 2056 UPDATE per siklus
+    # hanya karena last_sync_at selalu maju.
+    pending_inserts: list[dict] = []
+    unchanged_seen_ids: list[int] = []
+    online_unchanged_ids: list[int] = []
     with_name = with_descr = with_pppoe = with_wan_vlan = with_management = 0
     names_adopted = descriptions_adopted = wan_cleared = config_healed = 0
     description_changed: set[int] = set()
@@ -968,7 +976,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 insert_wan_vlan = wan_vlan_not_management(
                     snap.wan_vlan, snap.management_ips, set(management_vlans))
                 with_wan_vlan += 1
-            stmt = insert(Onu).values(
+            pending_inserts.append(dict(
                 olt_id=olt.id, pon_port_id=pon_port_id, onu_index=snap.onu_id,
                 serial_number=serial, auth_type="sn", onu_type=_clip(snap_type, 50),
                 onu_type_id=type_id,
@@ -990,13 +998,31 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 if snap.service_port_indices is not None else None,
                 last_seen_at=now if snap.status == "online" else None,
                 last_sync_at=now, registered_at=now,
-            )
-            # Serial per OLT masih DO NOTHING (balapan antar proses adopsi yang
-            # sama); posisi sudah dibersihkan di atas, jadi DO NOTHING di sini
-            # hanya menutupi balapan persis, bukan konflik posisi yang dibiarkan.
-            res = await db.execute(stmt.on_conflict_do_nothing())
-            added += res.rowcount or 0
+            ))
             continue
+        _before = (getattr(onu, "serial_number", None),
+                   getattr(onu, "pon_port_id", None),
+                   getattr(onu, "onu_index", None),
+                   getattr(onu, "status", None),
+                   getattr(onu, "config_state", None),
+                   getattr(onu, "onu_type", None),
+                   getattr(onu, "onu_type_id", None),
+                   getattr(onu, "name", None),
+                   getattr(onu, "customer_name", None),
+                   getattr(onu, "description", None),
+                   getattr(onu, "device_name", None),
+                   getattr(onu, "device_description", None),
+                   getattr(onu, "admin_state", None),
+                   getattr(onu, "mgmt_ip_mode", None),
+                   getattr(onu, "ip_address", None),
+                   getattr(onu, "wan_ip_address", None),
+                   getattr(onu, "wan_mode", None),
+                   getattr(onu, "onu_mode", None),
+                   getattr(onu, "pppoe_username", None),
+                   getattr(onu, "pppoe_password_enc", None),
+                   getattr(onu, "wan_vlan", None),
+                   list(getattr(onu, "service_port_indices", None)) if getattr(onu, "service_port_indices", None) is not None else None,
+                   getattr(onu, "wan_remote_access", None))
         if onu.serial_number != serial and serial not in serial_collisions:
             # Sembuhkan baris lama berhuruf campuran ke bentuk kanonis
             # supaya lookup berkunci serial (yang menormalisasi masukan
@@ -1018,7 +1044,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             # tulis posisi dan status dibekukan siklus ini seperti
             # mutasi WAN di bawah. last_sync_at tetap maju karena
             # snapshot memang melihat serial ini di perangkat.
-            onu.last_sync_at = now
+            pass  # last_sync_at ditulis massal sesudah loop
         else:
             # Indeks posisi mengikuti perpindahan baris ini dalam
             # siklus yang sama: serial baru berikutnya di posisi
@@ -1031,7 +1057,6 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             position_owners[(pon_port_id, snap.onu_id)] = onu
             if not changed_during_fetch:
                 onu.status = snap.status
-            onu.last_sync_at = now
         if getattr(onu, "config_state", None) in ("failed", "initial", "configuring") \
                 and getattr(onu, "id", None) not in active_onu_ids:
             # Snapshot membuktikan ONU ini terdaftar di perangkat pada
@@ -1166,9 +1191,55 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
         elif snap.mng_read and candidates_classifiable \
                 and snap.management_ips is not None:
             onu.wan_ip_address = None
-        if snap.status == "online":
-            onu.last_seen_at = now
+        _after = (getattr(onu, "serial_number", None),
+                   getattr(onu, "pon_port_id", None),
+                   getattr(onu, "onu_index", None),
+                   getattr(onu, "status", None),
+                   getattr(onu, "config_state", None),
+                   getattr(onu, "onu_type", None),
+                   getattr(onu, "onu_type_id", None),
+                   getattr(onu, "name", None),
+                   getattr(onu, "customer_name", None),
+                   getattr(onu, "description", None),
+                   getattr(onu, "device_name", None),
+                   getattr(onu, "device_description", None),
+                   getattr(onu, "admin_state", None),
+                   getattr(onu, "mgmt_ip_mode", None),
+                   getattr(onu, "ip_address", None),
+                   getattr(onu, "wan_ip_address", None),
+                   getattr(onu, "wan_mode", None),
+                   getattr(onu, "onu_mode", None),
+                   getattr(onu, "pppoe_username", None),
+                   getattr(onu, "pppoe_password_enc", None),
+                   getattr(onu, "wan_vlan", None),
+                   list(getattr(onu, "service_port_indices", None)) if getattr(onu, "service_port_indices", None) is not None else None,
+                   getattr(onu, "wan_remote_access", None))
+        if _after != _before:
+            onu.last_sync_at = now
+            if snap.status == "online":
+                onu.last_seen_at = now
+        elif getattr(onu, "id", None) is not None:
+            unchanged_seen_ids.append(onu.id)
+            if snap.status == "online":
+                online_unchanged_ids.append(onu.id)
         updated += 1
+    # Eksekusi tulisan massal: INSERT ON CONFLICT DO NOTHING per
+    # 500 baris (balapan antar proses adopsi tetap aman; posisi
+    # sudah dibersihkan di loop dan autoflush mengeksekusi eviksi
+    # sebelum INSERT pertama), lalu satu UPDATE last_sync_at untuk
+    # baris terlihat yang tidak berubah lain.
+    for _start in range(0, len(pending_inserts), 500):
+        _chunk = pending_inserts[_start:_start + 500]
+        _res = await db.execute(insert(Onu).values(_chunk).on_conflict_do_nothing())
+        added += _res.rowcount or 0
+    if unchanged_seen_ids:
+        await db.execute(
+            update(Onu).where(Onu.id.in_(unchanged_seen_ids))
+            .values(last_sync_at=now))
+    if online_unchanged_ids:
+        await db.execute(
+            update(Onu).where(Onu.id.in_(online_unchanged_ids))
+            .values(last_seen_at=now))
     # Auto-hapus baris DB yang sudah tidak ada di OLT (keputusan pemilik
     # 2026-12-01): pelanggan dicabut dari perangkat -> barisnya ikut hilang
     # dari aplikasi pada sinkron inventaris berikutnya. Semua penjaga di
@@ -1269,10 +1340,21 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             "description_changed_onu_ids": sorted(description_changed),
             "wan_cleared": wan_cleared, "config_healed": config_healed}
 
-async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict:
+async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver,
+                           *, full: bool = True) -> dict:
     """Optical ONU + kesehatan OLT + adopsi inventory dalam SATU job per OLT
     (DECISIONS "Job & scheduling": gabung ke job optical, jangan bikin job terpisah) —
     satu siklus koneksi ke OLT tiap 15 menit.
+
+    Mode ringan (full=False, perintah pengguna 2026-12-05):
+    inventaris CLI dilewati; fase SNMP (optik, metadata,
+    kesehatan, PON) tetap jalan. Inventaris penuh hanya saat
+    onboarding, sinkron manual, atau rekonsiliasi berkala
+    (handler memutuskan dari last_full_inventory_at). ONU baru
+    tetap muncul di mode ringan lewat sinkron metadata SNMP
+    semenit; detail CLI-nya (PPPoE, VLAN WAN, management)
+    menyusul pada rekonsiliasi penuh berikutnya, dan auto-hapus
+    hanya berjalan pada mode penuh.
     """
     async def _refresh_olt() -> None:
         # Rollback fase meng-expire atribut olt; membaca olt.id
@@ -1290,25 +1372,30 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
                 "Baris OLT tidak bisa dimuat ulang sesudah rollback fase"
             ) from exc
 
-    try:
-        inventory = await _adopt_inventory(db, olt, driver, datetime.now(UTC))
-    except DriverError as exc:
-        # Inventaris CLI gagal (mis. timeout satu perintah): fase
-        # SNMP sesudahnya (optik, metadata, health) tetap jalan.
-        # Adopsi tidak terjadi siklus ini dan auto-hapus tidak
-        # berjalan karena snapshot tidak terbukti utuh.
-        await db.rollback()
-        await _refresh_olt()
-        inventory = {"inventory_failed": True,
-                     "inventory_error": str(exc)[:300],
+    if not full:
+        inventory = {"inventory_skipped": True,
                      "description_changed_onu_ids": []}
     else:
-        # Commit tahap inventaris CLI tersendiri (K5): adopsi yang sudah
-        # terbukti dari perangkat tidak boleh ikut rollback hanya karena
-        # bulkwalk optik SNMP sesudahnya gagal sesaat. Kegagalan optik
-        # menjadi hasil parsial jujur (optical_failed), bukan kegagalan
-        # seluruh siklus.
-        await db.commit()
+        try:
+            inventory = await _adopt_inventory(db, olt, driver, datetime.now(UTC))
+        except DriverError as exc:
+            # Inventaris CLI gagal (mis. timeout satu perintah): fase
+            # SNMP sesudahnya (optik, metadata, health) tetap jalan.
+            # Adopsi tidak terjadi siklus ini dan auto-hapus tidak
+            # berjalan karena snapshot tidak terbukti utuh.
+            await db.rollback()
+            await _refresh_olt()
+            inventory = {"inventory_failed": True,
+                         "inventory_error": str(exc)[:300],
+                         "description_changed_onu_ids": []}
+        else:
+            # Commit tahap inventaris CLI tersendiri (K5): adopsi yang sudah
+            # terbukti dari perangkat tidak boleh ikut rollback hanya karena
+            # bulkwalk optik SNMP sesudahnya gagal sesaat. Kegagalan optik
+            # menjadi hasil parsial jujur (optical_failed), bukan kegagalan
+            # seluruh siklus.
+            olt.last_full_inventory_at = datetime.now(UTC)
+            await db.commit()
     # Fase SNMP (optik, metadata/provisioning, health, refresh PON)
     # memegang kunci SNMP per OLT yang sama dengan job SNMP mandiri:
     # tanpa kunci ini metrik dan sync_onu_optical mandiri bisa menulis
@@ -1423,7 +1510,7 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
                                 health.sys_name, health.sys_location)
     ) or bool(health.cards) or bool(health.uplink_ports) \
         or bool(inventory.get("onus_added")) or bool(inventory.get("onus_updated")) \
-        or not inventory.get("inventory_failed") \
+        or (full and not inventory.get("inventory_failed")) \
         or (not metadata.get("metadata_failed")
             and not metadata.get("provisioning_failed")) \
         or not metadata.get("pon_refresh_failed")

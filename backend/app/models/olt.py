@@ -93,6 +93,10 @@ class Olt(TimestampMixin, Base):
     # bersama karena sumber lain bisa jauh lebih segar.
     health_cli_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     health_snmp_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Inventaris CLI penuh terakhir yang berhasil diadopsi: penentu
+    # mode ringan/penuh job sync_olt_metrics (penuh bila NULL atau
+    # berumur lebih dari satu jam).
+    last_full_inventory_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

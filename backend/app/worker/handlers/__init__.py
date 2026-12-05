@@ -19,7 +19,7 @@ deterministik perangkat dilempar sebagai CommandRejectedError
 """
 
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -109,7 +109,15 @@ async def sync_onu_optical(db, job, olt, driver):
     return await sync_service.sync_onu_optical(db, olt, driver)
 
 async def sync_olt_metrics(db, job, olt, driver):
-    return await sync_service.sync_olt_metrics(db, olt, driver)
+    # Mode penuh/ringan (perintah pengguna 2026-12-05): payload
+    # full=True (onboarding, sinkron manual) selalu penuh; siklus
+    # berkala penuh hanya bila inventaris penuh terakhir belum ada
+    # atau berumur lebih dari satu jam, selain itu ringan (SNMP).
+    payload = job.payload or {}
+    last_full = getattr(olt, "last_full_inventory_at", None)
+    full = bool(payload.get("full")) or last_full is None or (
+        datetime.now(UTC) - last_full > timedelta(hours=1))
+    return await sync_service.sync_olt_metrics(db, olt, driver, full=full)
 
 async def sync_unconfigured(db, job, olt, driver):
     return await sync_service.sync_unconfigured(db, olt, driver)

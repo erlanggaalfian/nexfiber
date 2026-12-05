@@ -597,3 +597,33 @@ CLI, simpan ke startup, baca ulang, lalu uji SNMP sysDescr. Hasil
 probe membawa penanda created dan verified; SNMP yang belum
 menjawab sesudah pembuatan dilaporkan apa adanya, bukan sukses
 palsu. Community hasil pembuatan tidak pernah masuk log.
+
+## Metrik ringan/penuh, inventaris paralel, driver per model (2026-12-05)
+
+Tiga keputusan pemilik pada hari yang sama, dipicu onboarding TGR
+(C300, 2056 ONU, 48 PON) yang tahap metriknya 403,8 detik.
+Pengukuran per perintah di perangkat: show running-config 157,2
+detik (3,5 MB), show gpon onu state 31,1 detik, baseinfo 0,6
+detik per PON, provisioning SNMP 13,9 detik, health 6,2 detik.
+Bacaan pon-onu-mng per ONU terukur 1,8+2,2 detik dan filter
+section tidak ada di firmware ini, jadi satu bacaan running-config
+penuh tetap sumber massal termurah (0,08 detik per stanza) dan
+tidak diganti bacaan per PON.
+
+Pertama, job sync_olt_metrics punya mode ringan dan penuh. Mode
+penuh (inventaris CLI + adopsi + auto-hapus) berjalan saat
+onboarding, sinkron manual operator, atau rekonsiliasi berkala
+bila last_full_inventory_at belum ada atau berumur lebih dari satu
+jam; siklus 15 menit lainnya ringan (optik, metadata, kesehatan,
+PON lewat SNMP saja). ONU baru tetap muncul di mode ringan lewat
+sinkron metadata SNMP semenit; detail CLI-nya menyusul pada
+rekonsiliasi penuh berikutnya. Kedua, fetch_inventory membaca
+running-config, state+vlan, dan baseinfo sejajar di sesi CLI
+terpisah (daftar PON baseinfo dari SNMP), dan adopsi menulis
+INSERT massal per 500 baris serta last_sync_at/last_seen_at massal
+untuk baris yang tidak berubah lain. Ketiga, C300 dan C320 kini
+driver terpisah (ZteC300Driver, ZteC320Driver) di atas basis
+bersama ZteGponBaseDriver, supaya divergensi firmware per model
+dan model ZTE berikutnya punya tempatnya tanpa menyalin driver;
+perintah dan OID kedua model tetap sama, perbedaan yang diketahui
+dinyatakan sebagai hook kelas turunan.

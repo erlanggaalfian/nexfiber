@@ -317,6 +317,21 @@ def test_driver_parsers_canonicalize_serial():
     assert [u.serial_number for u in uncfg] == ["FHTTC19C447C"]
 
 
+
+def _insert_rows(stmt):
+    """Baris INSERT massal dari parameter terkompilasi (berindeks _m0.._mN)."""
+    params = stmt.compile().params
+    if "serial_number_m0" not in params:
+        return [params]
+    rows, idx = [], 0
+    while f"serial_number_m{idx}" in params:
+        suffix = f"_m{idx}"
+        rows.append({k[: -len(suffix)]: v for k, v in params.items()
+                     if k.endswith(suffix)})
+        idx += 1
+    return rows
+
+
 class _Result:
     rowcount = 1
 
@@ -342,10 +357,12 @@ class _FakeDb:
         if "pon_ports" in text and lowered.startswith("select"):
             return iter([(6, 1, 9)])
         if "INSERT INTO onus" in text or "INSERT INTO unconfigured_onus" in text:
-            params = stmt.compile().params
-            self.inserted.append(params)
-            self.added.append(SimpleNamespace(**params))
-            return _Result()
+            rows = _insert_rows(stmt)
+            self.inserted.extend(rows)
+            self.added.extend(SimpleNamespace(**row) for row in rows)
+            result = _Result()
+            result.rowcount = len(rows)
+            return result
         if lowered.startswith("select") and "onus" in text:
             rows = list(self.existing)
 
