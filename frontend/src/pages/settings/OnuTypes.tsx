@@ -179,12 +179,15 @@ export function OnuTypes() {
           ? <Button size="sm" onClick={() => { setQ(""); setPon(""); }}>Hapus filter</Button>
           : addButton ?? undefined}
         columns={[
-          { label: "Tipe PON", className: "w-[9%]" }, { label: "Tipe ONU", className: "w-[14%]" },
+          { label: "Tipe PON", className: "w-[9%]" }, { label: "Tipe ONU", className: "w-[14%] xl:w-[13%]" },
           { label: "ONU", className: "w-[7%] text-right" }, { label: "Ethernet", className: "w-[9%] text-right" },
           { label: "WiFi", className: "w-[7%] text-right" }, { label: "VoIP", className: "w-[7%] text-right" },
-          /* Kemampuan 13% + nowrap: "Bridging + Routing" satu baris,
-             baris tidak lagi setinggi dua baris teks di semua baris. */
-          { label: "CATV", className: "hidden w-[8%] text-center xl:table-cell" }, { label: "Kemampuan", className: "w-[13%] whitespace-nowrap" },
+          /* Kemampuan: "Bridging + Routing" satu baris mulai xl
+             (14%, ruangnya dari Tipe ONU yang namanya membungkus);
+             di bawah xl kolomnya tidak cukup lebar untuk nowrap
+             pada layout tetap sehingga teks meluber ke sel Status,
+             jadi di sana ia membungkus dua baris seperti nama. */
+          { label: "CATV", className: "hidden w-[8%] text-center xl:table-cell" }, { label: "Kemampuan", className: "w-[13%] xl:w-[14%]" },
           { label: "Status", className: "w-[10%] text-center" },
           /* Aksi 16%: Ubah + Hapus sebaris seperti tabel settings lain. */
           { label: "Aksi", className: "w-[16%] text-right" },
@@ -229,7 +232,7 @@ export function OnuTypes() {
             <td className="hidden text-center xl:table-cell">
               {t.catv ? <span className="font-medium text-ink">Ya</span> : <span className="text-muted">Tidak</span>}
             </td>
-            <td className="whitespace-nowrap">{label(CAPABILITIES, t.capability)}</td>
+            <td className="xl:whitespace-nowrap">{label(CAPABILITIES, t.capability)}</td>
             <td className="text-center">
               <TonePill tone={t.is_active ? "up" : "idle"}>{t.is_active ? "Aktif" : "Nonaktif"}</TonePill>
             </td>

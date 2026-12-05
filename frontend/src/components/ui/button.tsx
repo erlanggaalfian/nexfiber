@@ -34,10 +34,14 @@ const VARIANTS = {
 };
 /* Tinggi md disamakan dengan isian form 42px (crud.input, filterInput,
    ModalShell.field): tombol dan isian yang sebaris di baris filter dan
-   footer modal harus sejajar tepinya, bukan beda 2px. Di bawah lg
-   (1024px, wilayah navigasi bawah DESIGN S9) semua tombol naik ke
-   target sentuh 44px lewat min-height, termasuk tablet 768-1023px. */
-const SIZES = { sm: "h-9 px-3 max-lg:min-h-11", md: "h-[42px] px-4 max-lg:min-h-11", lg: "h-11 px-5 max-lg:min-h-11" };
+   footer modal harus sejajar tepinya, bukan beda 2px. sm 40px (naik
+   dari 36px putaran 66): aksi baris tabel dan tombol kecil mandiri
+   mencapai patokan target sekitar 40px dan sejajar kontrol kepala
+   h-10 (StatusPill, pemicu cari); baris tabel beraksi ikut lega
+   setinggi baris identitas dua baris. Di bawah lg (1024px, wilayah
+   navigasi bawah DESIGN S9) semua tombol naik ke target sentuh 44px
+   lewat min-height, termasuk tablet 768-1023px. */
+const SIZES = { sm: "h-10 px-3 max-lg:min-h-11", md: "h-[42px] px-4 max-lg:min-h-11", lg: "h-11 px-5 max-lg:min-h-11" };
 
 type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: keyof typeof VARIANTS;

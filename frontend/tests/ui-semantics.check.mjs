@@ -36,6 +36,7 @@ const tr069Card = src("components", "onu", "detail", "OnuTr069Card.tsx");
 const opticalCard = src("components", "onu", "detail", "OnuOpticalCard.tsx");
 const daftarOnuTab = src("components", "olt", "OltDaftarOnuTab.tsx");
 const oltDetailTab = src("components", "olt", "OltDetailTab.tsx");
+const onuTypes = src("pages", "settings", "OnuTypes.tsx");
 
 let passed = 0;
 const check = (name, fn) => {
@@ -358,6 +359,30 @@ check("ekspor grafik terhalang berpenjelasan, bukan mati diam ber-title", () => 
   assert.ok(opticalCard.includes("Belum ada data grafik untuk diekspor pada rentang ini."),
     "klik ekspor terhalang harus memunculkan catatan sebabnya");
   assert.ok(opticalCard.includes("setModalExportNote(true)"), "modal Perbesar harus menjelaskan ekspor terhalang juga");
+});
+
+check("tombol sm mencapai target 40px di desktop, 44px di sentuh", () => {
+  assert.ok(button.includes('sm: "h-10 px-3 max-lg:min-h-11"'),
+    "sm harus h-10 (40px) dengan min-h-11 di bawah lg");
+  assert.ok(!button.includes('sm: "h-9'), "sm 36px lama kembali");
+});
+
+check("kolom tanggal Users menampung tanggal mono pada layout tetap", () => {
+  assert.ok(users.includes('{ label: "Login terakhir", className: "w-[12%] text-right" }'),
+    "Login terakhir harus 12% seperti Sinkron terakhir OLT Management");
+  assert.ok(users.includes('{ label: "Dibuat", className: "hidden w-[12%] text-right 2xl:table-cell" }'),
+    "Dibuat harus 12% di 2xl, bukan 10% yang lebih sempit dari isi selnya");
+  assert.ok(users.includes('title={fmtAgo(u.last_login_at)}') && users.includes('title={fmtAgo(u.created_at)}'),
+    "sel tanggal harus ber-title relatif seperti tabel kesalahan TR-069");
+});
+
+check("Kemampuan ONU Types membungkus di bawah xl, satu baris mulai xl", () => {
+  assert.ok(onuTypes.includes('{ label: "Kemampuan", className: "w-[13%] xl:w-[14%]" }'),
+    "Kemampuan harus 14% mulai xl supaya Bridging + Routing muat satu baris");
+  assert.ok(onuTypes.includes('className="xl:whitespace-nowrap"'),
+    "nowrap Kemampuan hanya mulai xl");
+  assert.ok(!onuTypes.includes('className="whitespace-nowrap">{label(CAPABILITIES'),
+    "nowrap Kemampuan di semua lebar kembali (meluber ke sel Status di lg)");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

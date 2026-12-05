@@ -6,7 +6,7 @@ import { useForm } from "react-hook-form";
 import { Navigate } from "react-router";
 import * as z from "zod";
 import { masterName } from "../../lib/formSchemas";
-import { PageTitle, ROLE_LABEL, fmtDateTime, roleLabel } from "../../components/data";
+import { PageTitle, ROLE_LABEL, fmtAgo, fmtDateTime, roleLabel } from "../../components/data";
 import { Confirm, Dash, Field, FieldGroup, FilterStateNote, MobileCard, TableCard, cardActions, filterInput, input, orDash } from "../../components/crud";
 import { DrawerShell, ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
@@ -368,20 +368,23 @@ export function UserManagement() {
           /* Nama pengguna 12/11%: kepala "NAMA PENGGUNA" satu baris
              (10% lama membungkusnya dua baris, tangkapan 1840);
              ruangnya dari Nama dan Peran. */
-          { label: "Nama pengguna", className: "w-[12%] whitespace-nowrap 2xl:w-[11%]" }, { label: "Nama", className: "w-[10%] 2xl:w-[10%]" },
-          { label: "Peran", className: "w-[11%] 2xl:w-[9%]" }, { label: "Admin induk", className: "hidden w-[10%] whitespace-nowrap xl:table-cell 2xl:w-[10%]" },
+          { label: "Nama pengguna", className: "w-[12%] whitespace-nowrap 2xl:w-[11%]" }, { label: "Nama", className: "w-[10%] 2xl:w-[8%]" },
+          { label: "Peran", className: "w-[11%] 2xl:w-[9%]" }, { label: "Admin induk", className: "hidden w-[10%] whitespace-nowrap xl:table-cell 2xl:w-[9%]" },
           { label: "OLT", className: "w-[5%] text-right" }, { label: "Aktif", className: "w-[10%] text-center 2xl:w-[9%]" },
-          // Dua kolom tanggal dilebarkan dari kolom nama: pada lebar lama
-          // jam dan tanggal bersebelahan nyaris menyatu dan terbaca satu rentang.
+          // Dua kolom tanggal 12% di 2xl seperti Sinkron terakhir OLT
+          // Management: tanggal mono "24 Okt 26, 14:23" butuh sekitar
+          // 155px termasuk bantalan sel, jadi 10-11% lama membuat isi
+          // sel lebih lebar dari selnya pada layout tetap (probe
+          // putaran 66 menandainya terpotong dan kedua tanggal nyaris
+          // menyatu). Ruangnya dari Nama (nama membungkus, break-words)
+          // dan Admin induk (9% masih menampung kepalanya satu baris;
+          // 8% membungkusnya dua baris, tangkapan 2150).
           // Admin induk tampil mulai xl dan Dibuat mulai 2xl: pada
           // 1024-1279 ruangnya dipakai pill Peran/Aktif dan grid Aksi
           // yang tidak boleh meluber; kedua nilai tetap ada di kartu
           // di bawah lg dan di drawer Ubah. Mulai 2xl Aksi melebar ke
-          // 25% supaya empat aksi muat sebaris seperti tabel lain;
-          // ruangnya diambil dari kolom nama, peran, dan tanggal.
-          // Admin induk tetap 10% di 2xl: 8% membungkus kepalanya
-          // dua baris (tangkapan 2150).
-          { label: "Login terakhir", className: "w-[12%] text-right 2xl:w-[11%]" }, { label: "Dibuat", className: "hidden w-[10%] text-right 2xl:table-cell" },
+          // 25% supaya empat aksi muat sebaris seperti tabel lain.
+          { label: "Login terakhir", className: "w-[12%] text-right" }, { label: "Dibuat", className: "hidden w-[12%] text-right 2xl:table-cell" },
           { label: "Aksi", className: "w-[19%] text-right 2xl:w-[25%]" },
         ]}
         card={(u) => (
@@ -435,8 +438,10 @@ export function UserManagement() {
             <td className="text-center">
               <TonePill tone={u.is_active ? "up" : "idle"}>{u.is_active ? "Aktif" : "Nonaktif"}</TonePill>
             </td>
-            <td className="font-mono-num whitespace-nowrap text-right">{fmtDateTime(u.last_login_at)}</td>
-            <td className="hidden font-mono-num whitespace-nowrap text-right 2xl:table-cell">{fmtDateTime(u.created_at)}</td>
+            {/* Title relatif seperti sel tanggal tabel kesalahan TR-069:
+                absolut tampil, "5 mnt lalu" di title hover. */}
+            <td className="font-mono-num whitespace-nowrap text-right" title={fmtAgo(u.last_login_at)}>{fmtDateTime(u.last_login_at)}</td>
+            <td className="hidden font-mono-num whitespace-nowrap text-right 2xl:table-cell" title={fmtAgo(u.created_at)}>{fmtDateTime(u.created_at)}</td>
             <td className="text-right">
               {/* Grid dua kolom di bawah 2xl: empat aksi tersusun 2x2
                   dengan tepi kanan sejajar antarbaris (Ubah di atas

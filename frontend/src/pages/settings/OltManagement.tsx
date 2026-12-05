@@ -142,7 +142,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
   const probe = useMutation({
     mutationFn: () => {
       const f = getValues();
-      return api<{ community: string; community_rw: string | null; created: boolean; verified: boolean }>("/api/olts/probe-snmp-community", {
+      return api<{ community: string; community_rw: string | null; created: boolean; verified: boolean; verified_rw: boolean | null }>("/api/olts/probe-snmp-community", {
         method: "POST",
         json: {
           host: f.host, vendor: "zte", model: f.model,
@@ -164,7 +164,9 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         : (!r.verified
           ? "Community terbaca dari perangkat, tetapi SNMP belum menjawab; periksa ACL SNMP perangkat."
           : (r.community_rw
-            ? "Community baca dan tulis terbaca dari perangkat dan SNMP menjawab."
+            ? (r.verified_rw === false
+              ? "Community baca terbaca dan SNMP menjawab; community tulis terbaca tetapi belum terverifikasi menjawab."
+              : "Community baca dan tulis terbaca dari perangkat dan SNMP menjawab untuk keduanya.")
             : "Community baca terbaca dari perangkat dan SNMP menjawab.")));
     },
   });
