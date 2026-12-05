@@ -17,6 +17,26 @@ async def get_active(db: AsyncSession, olt_id: int, scope: Scope) -> Olt | None:
     return await db.scalar(stmt)
 
 
+async def get_active_with_owner(db: AsyncSession, olt_id: int,
+                                scope: Scope) -> tuple[Olt, str] | None:
+    """OLT aktif ter-scope + nama pemiliknya dalam satu query (E-12).
+
+    Detail OLT sebelumnya menembak get_active lalu owner_name sebagai
+    query kedua atas baris User yang sama persis lewat PK. Join di sini
+    outerjoin tanpa saringan deleted_at, sama seperti owner_name lama:
+    pemilik yang ter-soft-delete tetap bernama, dan baris pemilik yang
+    benar-benar hilang (tidak mungkin lewat FK) jatuh ke "—"."""
+    stmt = scoped(
+        select(Olt, User.full_name)
+        .outerjoin(User, User.id == Olt.owner_id)
+        .where(Olt.id == olt_id, Olt.deleted_at.is_(None)),
+        Olt.id, scope)
+    row = (await db.execute(stmt)).first()
+    if row is None:
+        return None
+    return row[0], row[1] or "—"
+
+
 def _is_postgres(db: AsyncSession) -> bool:
     bind = getattr(db, "bind", None)
     dialect = getattr(bind, "dialect", None)
@@ -216,6 +236,64 @@ async def list_pon_ports(db: AsyncSession, olt_id: int) -> list[tuple[PonPort, i
         (pon, count, online, float(avg) if avg is not None else None)
         for pon, count, online, avg in await db.execute(stmt)
     ]
+
+
+def _fold_pon_status_rows(rows) -> tuple[list[tuple[PonPort, int, int, float | None]], dict[str, int]]:
+    """Lipat baris GROUP BY (PON, status) menjadi baris PON + hitungan status.
+
+    Baris masukan: (pon, status, n, rx_sum, rx_n) — rx_sum/rx_n hanya
+    dari bacaan Rx sah, jadi rata-rata PON = rx_sum/rx_n persis seperti
+    avg() pada list_pon_ports. PON tanpa ONU aktif muncul sekali
+    dengan status None dan n=0 (LEFT JOIN): ia masuk daftar PON dengan
+    hitungan 0 dan tidak menyumbang status apa pun. Urutan PON mengikuti
+    kemunculan pertama barisnya (query mengurutkan slot/port)."""
+    order: list[int] = []
+    acc: dict[int, list] = {}
+    by_status: dict[str, int] = {}
+    for pon, status, n, rx_sum, rx_n in rows:
+        entry = acc.get(pon.id)
+        if entry is None:
+            entry = acc[pon.id] = [pon, 0, 0, 0.0, 0]
+            order.append(pon.id)
+        n = int(n or 0)
+        entry[1] += n
+        if status == "online":
+            entry[2] += n
+        if rx_n:
+            entry[3] += float(rx_sum or 0)
+            entry[4] += int(rx_n)
+        if status is not None and n:
+            by_status[status] = by_status.get(status, 0) + n
+    pon_rows = [
+        (acc[pid][0], acc[pid][1], acc[pid][2],
+         acc[pid][3] / acc[pid][4] if acc[pid][4] else None)
+        for pid in order
+    ]
+    return pon_rows, by_status
+
+
+async def pon_ports_with_status(db: AsyncSession, olt_id: int):
+    """Baris PON + hitungan ONU per status satu OLT dalam SATU query (E-12).
+
+    Detail OLT sebelumnya menembak onu_count_by_status dan
+    list_pon_ports sebagai dua pemindaian GROUP BY atas himpunan ONU
+    OLT yang sama persis. GROUP BY (PonPort.id, Onu.status) di sini
+    membawa keduanya sekaligus: hitungan per PON, hitungan online,
+    dan jumlah+jumblah bacaan Rx sah untuk rata-rata PON, lalu
+    _fold_pon_status_rows melipatnya. Bentuk baris PON sama persis
+    dengan list_pon_ports dan by_status sama dengan
+    onu_count_by_status (tes paritas F14 putaran 46)."""
+    valid_rx = case(((Onu.rx_power_dbm >= RX_MIN_DBM)
+                      & (Onu.rx_power_dbm < 0), Onu.rx_power_dbm))
+    stmt = (
+        select(PonPort, Onu.status, func.count(Onu.pon_port_id),
+               func.sum(valid_rx), func.count(valid_rx))
+        .outerjoin(Onu, (Onu.pon_port_id == PonPort.id) & Onu.deleted_at.is_(None))
+        .where(PonPort.olt_id == olt_id)
+        .group_by(PonPort.id, Onu.status)
+        .order_by(PonPort.slot, PonPort.port)
+    )
+    return _fold_pon_status_rows(await db.execute(stmt))
 
 async def access_user_ids(db: AsyncSession, olt_id: int) -> list[int]:
     """Admin/Superadmin aktif dengan akses tambahan ke satu OLT (bukan

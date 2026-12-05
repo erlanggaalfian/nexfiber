@@ -10,6 +10,7 @@ import re
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -1269,14 +1270,39 @@ _CSV_NUMBER = re.compile(r"^[+-]?\d+([.,]\d+)?$")
 
 def _csv_safe(cell: str) -> str:
     """Netralkan injeksi formula spreadsheet: sel yang diawali =, +, -, @
-    (atau tab/CR sebelum karakter itu) dijalankan sebagai formula oleh
-    Excel/Sheets. Nama pelanggan dan alamat adalah teks bebas operator,
-    jadi sel semacam itu diberi awalan apostrof supaya tampil sebagai teks.
-    Angka polos (mis. Rx -22,8) bukan formula dan tidak diubah."""
-    stripped = cell.lstrip("\t\r")
+    dijalankan sebagai formula oleh Excel/Sheets. Excel/Sheets membuang
+    spasi, tab, dan CR di awal sel sebelum menilai isinya, jadi deteksi
+    wajib melewati karakter-karakter itu juga: sel " =cmd|..." lolos
+    dari deteksi lama yang hanya melewati tab/CR lalu tetap dieksekusi
+    sebagai formula saat berkas dibuka (putaran 46). Nama pelanggan
+    dan alamat adalah teks bebas operator, jadi sel semacam itu diberi
+    awalan apostrof supaya tampil sebagai teks. Angka polos (mis. Rx
+    -22,8) bukan formula dan tidak diubah."""
+    stripped = cell.lstrip(" \t\r")
     if stripped[:1] in ("=", "+", "-", "@") and not _CSV_NUMBER.match(stripped):
         return "'" + cell
     return cell
+
+
+_CSV_WIB = ZoneInfo("Asia/Jakarta")
+
+
+def _csv_cell(value) -> str:
+    """Satu nilai sel CSV sebagai teks.
+
+    Datetime ditulis ISO 8601 pada zona Asia/Jakarta (jam yang sama
+    dengan yang dilihat operator di UI), bukan str() mentah UTC
+    ber-mikrodetik: berkas ekspor harus terbaca sama dengan layar
+    (paritas F11), dan offset +07:00 eksplisit membuatnya tetap tak
+    ambigu untuk pembaca mesin. Datetime naive (tidak ada di jalur
+    ini: kolom DB timestamptz) ditulis apa adanya tanpa zona."""
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        if value.tzinfo is not None:
+            value = value.astimezone(_CSV_WIB)
+        return value.isoformat(timespec="seconds")
+    return str(value)
 
 
 def csv_rows(rows: list[OnuRow], *, include_header: bool = True) -> Iterator[list[str]]:
@@ -1291,8 +1317,7 @@ def csv_rows(rows: list[OnuRow], *, include_header: bool = True) -> Iterator[lis
                   if key not in ("pon", "signal")}
         values["pon"] = f"{row.slot}/{row.port}"
         values["signal"] = rx_bucket(row.rx_power_dbm)
-        yield [_csv_safe("" if values[key] is None else str(values[key]))
-               for key, _ in CSV_COLUMNS]
+        yield [_csv_safe(_csv_cell(values[key])) for key, _ in CSV_COLUMNS]
 
 
 def csv_chunk_bytes(rows: list[OnuRow], *, include_header: bool,

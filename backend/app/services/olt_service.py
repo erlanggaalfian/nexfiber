@@ -1182,11 +1182,20 @@ async def get_detail(db: AsyncSession, olt_id: int, user: User) -> OltDetail:
     Dibaca dari DB saja — nilai kesehatan ditulis job sync_olt_metrics tiap 15 menit,
     halaman tidak pernah menghubungi OLT sendiri.
     """
-    olt = await get_olt(db, olt_id, user)
-    by_status = await olt_repo.onu_count_by_status(db, olt_id)
+    # Dua query gabungan (E-12 putaran 46): OLT+nama pemilik dalam satu
+    # join PK, dan baris PON + hitungan status dalam satu GROUP BY
+    # (PON, status). Bentuk lama menembak empat query terpisah
+    # (get_olt, owner_name, onu_count_by_status, list_pon_ports) untuk
+    # data yang sama; access_user_ids tetap query tersendiri karena
+    # hanya ditembak untuk Superadmin/pemilik.
+    found = await olt_repo.get_active_with_owner(db, olt_id, scope_olt_ids(user))
+    if found is None:
+        raise NotFoundError(f"OLT {olt_id} not found")
+    olt, owner = found
+    pon_rows, by_status = await olt_repo.pon_ports_with_status(db, olt_id)
     return OltDetail(
         **OltOut.model_validate(olt).model_dump(),
-        owner_name=await olt_repo.owner_name(db, olt),
+        owner_name=owner,
         # Sama seperti list_rows: daftar akses hanya untuk Superadmin
         # dan pemilik OLT.
         access_user_ids=await olt_repo.access_user_ids(db, olt_id)
@@ -1201,7 +1210,7 @@ async def get_detail(db: AsyncSession, olt_id: int, user: User) -> OltDetail:
         sys_name=olt.sys_name,
         sys_location=olt.sys_location,
         cards=_cards_out(olt.id, olt.cards),
-        pon_ports=_pon_ports(olt, await olt_repo.list_pon_ports(db, olt_id)),
+        pon_ports=_pon_ports(olt, pon_rows),
         uplink_ports=list(olt.uplink_ports or []),
     )
 
