@@ -561,17 +561,23 @@ async def _detail_from_row(db: AsyncSession, row, user: User) -> OnuDetail:
             db, row[0])
         detail.wan_derive_pending = derive_pending
         if derived:
-            detail.onu_mode = derived["onu_mode"]
-            detail.onu_mode_source = "tr069"
-            detail.wan_mode = derived["wan_mode"]
-            detail.wan_mode_source = "tr069"
+            if derived.get("onu_mode"):
+                detail.onu_mode = derived["onu_mode"]
+                detail.onu_mode_source = "tr069"
+            if derived.get("wan_mode"):
+                detail.wan_mode = derived["wan_mode"]
+                detail.wan_mode_source = "tr069"
             if derived.get("pppoe_username"):
                 detail.pppoe_username = derived["pppoe_username"]
             if derived.get("wan_ip_address"):
                 detail.wan_ip_address = derived["wan_ip_address"]
             if derived.get("wan_vlan"):
                 detail.wan_vlan = derived["wan_vlan"]
-            if derived["wan_mode"] != "pppoe":
+            if derived.get("ip_address"):
+                detail.ip_address = derived["ip_address"]
+            if derived.get("mgmt_ip_mode"):
+                detail.mgmt_ip_mode = derived["mgmt_ip_mode"]
+            if derived.get("wan_mode") and derived["wan_mode"] != "pppoe":
                 # Respons pertama pun harus bersih: detail dibangun
                 # dari baris sebelum derive, jadi username basi di
                 # detail ikut dibersihkan, bukan hanya kolom DB.
