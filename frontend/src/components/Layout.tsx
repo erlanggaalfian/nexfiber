@@ -11,7 +11,7 @@ import { describeJobError, formatJobError } from "../lib/jobError";
 import { HEADER, TABS, pageTitle, settingsFor } from "../lib/nav";
 import { CaretRight, ClockCounterClockwise, Key } from "@phosphor-icons/react";
 import { THEMES, useTheme, type Theme } from "../lib/theme";
-import { fmtTime, ponLabel, roleLabel, statusDot, statusLabel } from "./data";
+import { fmtTime, onuName, ponLabel, roleLabel, statusDot, statusLabel } from "./data";
 import { ToastProvider, useToast } from "./ui/Toast";
 import { Button } from "./ui/button";
 import { ThemeToggle } from "./ui/ThemeToggle";
@@ -282,7 +282,7 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
         key: `onu-${o.id}`,
         kind: "onu",
         title: o.serial_number,
-        sub: `${o.customer_name ?? o.name ?? "Tanpa nama"} · ${statusLabel(o.status)} · ${o.olt_name} ${ponLabel(o.slot, o.port, o.onu_index)}`,
+        sub: `${onuName(o) ?? "Tanpa nama"} · ${statusLabel(o.status)} · ${o.olt_name} ${ponLabel(o.slot, o.port, o.onu_index)}`,
         to: `/onu/${o.id}`,
         status: o.status,
       });

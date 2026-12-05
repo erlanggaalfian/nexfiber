@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ChartDot, ChartLiveRegion, ChartPopup, useChartHover } from "../../components/chartHover";
 import { Confirm, Field, MetaItem, filterInput, input } from "../../components/crud";
-import { ChartSkeleton, ErrorState, PageTitle, Skeleton, StaleBanner, dropLabel, dropWhen, fmt1, fmt2, fmtDateTime, fmtTemp, formatBytes, jakartaDayKey, nf, onuStatusKey, ponLabel, validRxDbm, vendorLabel } from "../../components/data";
+import { ChartSkeleton, ErrorState, PageTitle, Skeleton, StaleBanner, dropLabel, dropWhen, fmt1, fmt2, fmtDateTime, fmtTemp, formatBytes, jakartaDayKey, nf, onuDisplayName, onuStatusKey, ponLabel, validRxDbm, vendorLabel } from "../../components/data";
 import { HISTORY_GAP_MS, HISTORY_RANGE_MS, HISTORY_RANGES, TimeAxis, areaPath, axisTick, axisTickLabels, niceTop, segPoints, signalDomain, type HistoryRange } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -507,12 +507,13 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                         <div className="min-w-0">
                           {/* Nama adalah jalan utama ke Detail ONU: target sentuh
                               44px, bukan baris teks 18px (probe tangkapan 0100). */}
-                          <Link to={`/onu/${o.id}`} title={o.customer_name || o.name || o.serial_number}
+                          <Link to={`/onu/${o.id}`} title={onuDisplayName(o)}
                                 className="flex min-h-11 min-w-0 items-center text-sm font-semibold text-brand-text hover:underline">
                             {/* Nama membungkus dua baris, tidak terpotong
                                 elipsis: title tidak terjangkau sentuhan
-                                (putaran 20, pola kartu Configured). */}
-                            <span className="line-clamp-2 break-words">{o.customer_name || o.name || o.serial_number}</span>
+                                (putaran 20, pola kartu Configured). Tanpa
+                                nama jatuh ke nomor seri (onuDisplayName). */}
+                            <span className="line-clamp-2 break-words">{onuDisplayName(o)}</span>
                           </Link>
                           <p className="truncate font-mono-num text-xs text-muted" title={`${o.serial_number} · ${ponLabel(o.slot, o.port, o.onu_index)}`}>{o.serial_number} · {ponLabel(o.slot, o.port, o.onu_index)}</p>
                         </div>

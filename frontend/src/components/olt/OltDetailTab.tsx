@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { Dash, MetaItem, MobileCard, TableCard, orDash } from "../crud";
-import { StatusBadge, fmt1, fmtDateTime, nf, onuStatusKey, ponLabel, vendorLabel } from "../data";
+import { StatusBadge, fmt1, fmtDateTime, nf, onuDisplayName, onuStatusKey, ponLabel, vendorLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { StatusBadge as OnuStatusBadge } from "../ui/StatusBadge";
 import { api, qs, type OltDetail as Detail, type OnuRow, type OltSettings, type Page } from "../../lib/api";
@@ -43,9 +43,9 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
           <MobileCard key={o.id}>
             {/* Nama adalah jalan utama ke Detail ONU: target sentuh
                 44px, bukan baris teks 20px (probe tangkapan 0200). */}
-            <Link to={`/onu/${o.id}`} title={o.customer_name ?? o.name ?? undefined}
+            <Link to={`/onu/${o.id}`} title={onuDisplayName(o)}
                   className="flex min-h-11 items-center font-medium text-brand-text hover:underline">
-              <span className="line-clamp-2">{orDash(o.customer_name ?? o.name)}</span>
+              <span className="line-clamp-2">{onuDisplayName(o)}</span>
             </Link>
             <p className="mt-1 truncate font-mono-num text-xs text-muted" title={o.serial_number}>{o.serial_number}</p>
             {/* flex-wrap: pill status panjang (Dying Gasp) dan PON
@@ -70,10 +70,10 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
             <td>
               {/* Nama + nomor seri satu tautan 44px, pola sama dengan
                   tab Daftar ONU (probe tablet 0810: nama saja 18px). */}
-              <Link to={`/onu/${o.id}`} title={o.customer_name ?? o.name ?? undefined}
+              <Link to={`/onu/${o.id}`} title={onuDisplayName(o)}
                     className="group flex min-h-11 flex-col justify-center">
                 <span className="block truncate text-sm font-semibold text-brand-text group-hover:underline">
-                  {orDash(o.customer_name ?? o.name)}
+                  {onuDisplayName(o)}
                 </span>
                 <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>
               </Link>

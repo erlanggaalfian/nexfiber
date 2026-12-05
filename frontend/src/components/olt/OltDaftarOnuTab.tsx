@@ -3,7 +3,7 @@ import { CaretDown, ListBullets, MagnifyingGlass } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { MetaItem, MobileCard, TableCard, filterInput, orDash } from "../crud";
-import { onuStatusKey, reasonLabel, statusAccent, ponLabel } from "../data";
+import { onuDisplayName, onuStatusKey, reasonLabel, statusAccent, ponLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { StatusBadge } from "../ui/StatusBadge";
 import { PageFooter, Pagination } from "../ui/Pagination";
@@ -22,8 +22,11 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
     <MobileCard className={statusAccent(onuStatusKey(o))}>
       {/* Nama adalah jalan utama ke Detail ONU: target sentuh 44px,
           bukan baris teks 21px (probe tangkapan 0200). */}
-      <Link to={`/onu/${o.id}`} className="flex min-h-11 items-center text-[15px] font-semibold leading-snug text-brand-text hover:underline">
-        <span className="line-clamp-2">{orDash(o.customer_name ?? o.name)}</span>
+      {/* Judul jatuh ke nomor seri bila tanpa nama (onuDisplayName):
+          muka kartu ini tidak menampilkan serial, jadi strip saja
+          membuat kartu tanpa identitas apa pun. */}
+      <Link to={`/onu/${o.id}`} title={onuDisplayName(o)} className="flex min-h-11 items-center text-[15px] font-semibold leading-snug text-brand-text hover:underline">
+        <span className="line-clamp-2">{onuDisplayName(o)}</span>
       </Link>
       <div className="mt-2 flex items-center gap-2">
         <StatusBadge status={onuStatusKey(o)} reason={o.last_down_reason} withLabel={false} />
@@ -32,7 +35,7 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
         <button
           type="button"
           aria-expanded={open}
-          aria-label={`Detail ${o.customer_name ?? o.name ?? o.serial_number}`}
+          aria-label={`Detail ${onuDisplayName(o)}`}
           onClick={() => setOpen((v) => !v)}
           className="ml-auto flex size-11 shrink-0 items-center justify-center rounded-full text-muted transition duration-150 ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle"
         >
@@ -139,10 +142,10 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
               {/* Nama + nomor seri satu tautan setinggi 44px: di tablet
                   (1024px, tabel desktop tampil) baris teks nama saja
                   hanya 18px, terlalu kecil untuk sentuh (probe 0810). */}
-              <Link to={`/onu/${o.id}`} title={o.customer_name ?? o.name ?? undefined}
+              <Link to={`/onu/${o.id}`} title={onuDisplayName(o)}
                     className="group flex min-h-11 flex-col justify-center">
                 <span className="block truncate text-sm font-semibold text-brand-text group-hover:underline">
-                  {orDash(o.customer_name ?? o.name)}
+                  {onuDisplayName(o)}
                 </span>
                 <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>
               </Link>

@@ -1,9 +1,13 @@
 /** Judul Indonesia untuk aksi ONU, satu sumber (DRY, Tahap 6).
  *  Dipakai Logs.tsx (judul dialog detail log; kunci = `action` mentah backend)
  *  dan OnuActionModals.tsx (judul dialog status job; kunci = `kind` pendek).
- *  Labelnya sama dengan judul modal asalnya. Aksi tanpa modal asal memakai
- *  string mentahnya apa adanya, supaya tidak ada informasi yang hilang
- *  atau dikarang. */
+ *  Labelnya sama dengan judul modal asalnya. Setiap aksi yang dicatat
+ *  backend wajib punya judul di peta ini: tests/action-titles.check.mjs
+ *  memindai backend/app dan menggagalkan check bila ada aksi baru yang
+ *  belum terpetakan, supaya kode mentah tidak lagi tampil diam-diam di
+ *  Log dan aktivitas Dashboard. Aksi tak dikenal tetap memakai string
+ *  mentahnya apa adanya, supaya tidak ada informasi yang hilang atau
+ *  dikarang. */
 export const ACTION_TITLES: Record<string, string> = {
   "onu.action.attached-vlans": "Perbarui VLAN terpasang",
   "onu.action.eth-port": "Konfigurasi port Ethernet",
@@ -45,6 +49,7 @@ export const ACTION_TITLES: Record<string, string> = {
   "onu.replace.config_cleared": "Bersihkan konfigurasi lama sesudah ganti nomor seri",
   "onu.replace.conflict": "Bentrok saat ganti nomor seri",
   "onu.signal_below_reject_threshold": "Sinyal di bawah ambang penolakan",
+  "onu.write.worker_died": "Job tulis terhenti, worker mati",
   "onu.tr069_push": "Dorong profil TR-069 ke ONU",
   "onu.tr069_remove": "Cabut TR-069 dari ONU",
   "onu.tr069_reboot": "Restart ONU via TR-069",
@@ -64,6 +69,7 @@ export const ACTION_TITLES: Record<string, string> = {
   "olt.sync_all": "Sinkronkan OLT",
   "olt.save_config": "Simpan konfigurasi OLT",
   "olt.test_connection": "Cek koneksi OLT",
+  "olt.probe_snmp_community": "Deteksi community SNMP OLT",
   "olt.settings_update": "Perbarui pengaturan OLT",
   "olt.set_user_access": "Atur akses OLT pengguna",
   "olt.pon_max_onus": "Atur maks ONU port PON",

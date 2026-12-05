@@ -13,9 +13,9 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import {
-  Confirm, FilterChip, MetaItem, MobileCard, MultiFilter, TableCard, filterInput,
+  Confirm, FilterChip, MetaItem, MobileCard, MultiFilter, TableCard, filterInput, orDash,
 } from "../components/crud";
-import { fmtAgo, fmtDateTime, PageTitle, RX_BUCKETS, fmt1, nf, onuStatusKey, ponLabel, profileLabel, reasonLabel, statusAccent, statusParts } from "../components/data";
+import { fmtAgo, fmtDateTime, PageTitle, RX_BUCKETS, fmt1, nf, onuDisplayName, onuStatusKey, ponLabel, profileLabel, reasonLabel, statusAccent, statusParts } from "../components/data";
 import { OpticalBadge } from "../components/ui/OpticalBadge";
 import { StatusBadge, TonePill } from "../components/ui/StatusBadge";
 import { Button } from "../components/ui/button";
@@ -104,8 +104,10 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
         <div className="min-w-0 flex-1">
           {/* Tiga baris: klaster checkbox+chevron 88px menyempitkan kolom nama,
               dua baris memotong nama panjang seperti "Bapak Gatot suharto
-              (terminal Ngadirojo)" yang sebelumnya utuh. */}
-          <span className="line-clamp-3 text-[15px] font-semibold leading-snug text-ink">{o.customer_name ?? o.name ?? "—"}</span>
+              (terminal Ngadirojo)" yang sebelumnya utuh. ONU tanpa nama
+              (armada TGR) berjudul nomor seri lewat onuDisplayName, bukan
+              strip yang tidak membedakan kartu satu dari lainnya. */}
+          <span className="line-clamp-3 text-[15px] font-semibold leading-snug text-ink">{onuDisplayName(o)}</span>
           <span className="mt-0.5 block truncate font-mono-num text-xs text-muted" title={o.serial_number}>{o.serial_number}</span>
         </div>
         {/* Klaster kontrol kanan: checkbox dan chevron sama-sama target
@@ -124,7 +126,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
           <button
             type="button"
             aria-expanded={open}
-            aria-label={`Detail ${o.customer_name ?? o.name ?? o.serial_number}`}
+            aria-label={`Detail ${onuDisplayName(o)}`}
             onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
             className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted transition duration-150 ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle"
           >
@@ -140,14 +142,19 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
         <div className="mt-4 animate-[entrance-rise_150ms_ease-out] border-t border-subtle pt-3.5 motion-reduce:animate-none">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
             <MetaItem label="Terlihat" title={o.last_seen_at ? fmtDateTime(o.last_seen_at) : undefined}>{fmtAgo(o.last_seen_at)}</MetaItem>
-            <MetaItem label="Tipe ONU">{o.onu_type ?? "—"}</MetaItem>
+            {/* Nilai kosong strip redup orDash, satu bahasa dengan kartu
+                Daftar ONU: strip string polos tampil sewarna tinta
+                seperti data. */}
+            <MetaItem label="Tipe ONU">{orDash(o.onu_type)}</MetaItem>
             <MetaItem label="OLT">{o.olt_name}</MetaItem>
-            <MetaItem label="VLAN" mono>{o.vlan_number ?? "—"}</MetaItem>
+            <MetaItem label="VLAN" mono>{orDash(o.vlan_number)}</MetaItem>
             <MetaItem label="Rx OLT">
               <OpticalBadge kind="neutral" title={o.olt_rx_power_dbm === null ? "Rx OLT: tanpa bacaan" : `Rx OLT ${fmt1(Number(o.olt_rx_power_dbm))} dBm`} dbm={o.olt_rx_power_dbm === null ? null : Number(o.olt_rx_power_dbm)} />
             </MetaItem>
             <MetaItem label="Splitter" mono>{o.splitter_name ?? NONE}</MetaItem>
-            <MetaItem label="Zona">{o.zone_name ?? "—"}</MetaItem>
+            {/* Zona satu keluarga identitas master dengan Splitter:
+                kosongnya None, bukan strip (blok identitas Detail ONU). */}
+            <MetaItem label="Zona">{o.zone_name ? o.zone_name : NONE}</MetaItem>
             {showReason && (
               /* Sebab adalah prosa, bukan angka mono (sama seperti
                  kartu Daftar ONU): membungkus sebagai kalimat. */
@@ -226,8 +233,8 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
           data (kolom "Serial number" lama dilebur ke sini; sortir server
           tetap sort=serial). */}
       <td className="text-left">
-        <span className="block break-words text-sm font-semibold text-ink" title={o.customer_name ?? o.name ?? undefined}>
-          {o.customer_name ?? o.name ?? "—"}
+        <span className="block break-words text-sm font-semibold text-ink" title={onuDisplayName(o)}>
+          {onuDisplayName(o)}
         </span>
         <span className="block break-words font-mono-num text-xs text-muted"
               title={o.onu_type ? `${o.serial_number} · ${o.onu_type}` : o.serial_number}>
@@ -242,7 +249,7 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
           <span className="font-mono-num text-muted">{ponLabel(o.slot, o.port, o.onu_index)}</span>
         </span>
       </td>
-      <td className="text-right font-mono-num font-semibold text-ink">{o.vlan_number ?? "—"}</td>
+      <td className="text-right font-mono-num font-semibold text-ink">{orDash(o.vlan_number)}</td>
       <td className="hidden text-left lg:table-cell">
         <span className="block break-words" title={o.splitter_name ?? undefined}>
           {o.splitter_name ? <SplitterName name={o.splitter_name} /> : NONE}
@@ -250,7 +257,7 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
       </td>
       <td className="hidden text-left text-muted lg:table-cell">
         <span className="block break-words" title={o.zone_name ?? undefined}>
-          {o.zone_name ?? "—"}
+          {o.zone_name ? o.zone_name : NONE}
         </span>
       </td>
       {/* Rx ONU lewat OpticalBadge bucket (satu definisi RX_BUCKETS);

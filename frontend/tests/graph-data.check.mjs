@@ -43,7 +43,12 @@ check("galat histori per ONU jujur: retry 404/403 berhenti dan kartu punya caban
   assert.match(page, /traffic\[i\]\?\.refetch\(\)/);
 });
 check("judul kartu mini jatuh ke nomor seri bila nama kosong", () => {
-  assert.match(page, /o\.customer_name \|\| o\.name \|\| o\.serial_number/);
+  // Satu helper bersama onuDisplayName (data.tsx): nama pelanggan,
+  // nama perangkat, lalu nomor seri; string kosong/spasi berarti
+  // tanpa nama. Kartu mini dan permukaan identitas lain memakainya.
+  assert.match(page, /onuDisplayName\(o\)/);
+  assert.match(data, /return onuName\(o\) \?\? o\.serial_number/);
+  assert.match(data, /o\.customer_name\?\.trim\(\)/);
 });
 check("OLT belum pernah tersinkron disebut utuh, bukan strip di tengah kalimat", () => {
   assert.match(page, /Belum pernah tersinkron\. Status ONU kini belum diketahui\./);

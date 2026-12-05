@@ -521,6 +521,32 @@ export function fmtTimeDay(iso: string | null): string {
 export const ponLabel = (slot: number, port: number, onuIndex?: number | null) =>
   `1/${slot}/${port}${onuIndex === undefined ? "" : `:${onuIndex ?? "—"}`}`;
 
+/** Nama ONU yang layak tampil sebagai judul identitas: nama pelanggan
+ *  dulu, lalu nama perangkat. String kosong/berisi spasi berarti tidak
+ *  ada nama (sinkron perangkat mengosongkan kolomnya), bukan nama
+ *  kosong yang lolos dari `??`. Satu definisi untuk semua permukaan
+ *  identitas (kartu/tabel Configured, Daftar ONU, Graph Data, cari
+ *  cepat, Perlu perhatian) supaya ONU tanpa nama tidak tampil beda
+ *  antarhalaman. Kolom data murni "Nama pelanggan" (mis. drawer
+ *  splitter, yang kolom sebelahnya sudah nomor seri) tetap memakai
+ *  strip kosong, bukan helper ini. */
+export function onuName(o: { customer_name?: string | null; name?: string | null }): string | null {
+  const customer = o.customer_name?.trim();
+  if (customer) return customer;
+  const device = o.name?.trim();
+  return device ? device : null;
+}
+
+/** Judul identitas ONU: nama bila ada, nomor seri bila tidak ada nama
+ *  (pola Graph Data dan Perlu perhatian Dashboard). Judul strip "—"
+ *  tidak membedakan satu ONU tanpa nama dari ribuan lainnya; nomor
+ *  seri membedakannya dan tetap jujur karena memang identitasnya. */
+export function onuDisplayName(o: {
+  customer_name?: string | null; name?: string | null; serial_number: string;
+}): string {
+  return onuName(o) ?? o.serial_number;
+}
+
 /** Label tipe ONU hasil deteksi perangkat (antrean Unconfigured dan
  *  formulir Otorisasi): sinkronisasi menulis "unknown" bila tipe belum
  *  teridentifikasi, dan kata Inggris mentah itu tidak boleh tampil apa

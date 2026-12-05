@@ -17,7 +17,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { ErrorState, PageTitle, RX_BUCKETS, StaleBanner, dropWhen, fmt1, fmtAgo, fmtPct, fmtTemp, fmtTimeDay, nf, ponLabel, validRxDbm, vendorLabel } from "../components/data";
+import { ErrorState, PageTitle, RX_BUCKETS, StaleBanner, dropWhen, fmt1, fmtAgo, fmtPct, fmtTemp, fmtTimeDay, nf, onuDisplayName, ponLabel, validRxDbm, vendorLabel } from "../components/data";
 import { Button, buttonClass } from "../components/ui/button";
 import { Card } from "../components/ui/Card";
 import { IconTile, KpiCard, SectionHead } from "../components/ui/KpiCard";
@@ -191,10 +191,11 @@ function buildAttention(d: Dash): AttnItem[] {
     // jenis masalah perangkatnya tetap disebut dalam kurung.
     const disabled = a.admin_state === "disabled";
     const label = disabled ? `Nonaktif (${kindLabel})` : kindLabel;
-    const customer = a.customer_name?.trim();
     items.push({
       key: `onu-${a.onu_id}`, icon: meta.icon, tint: disabled ? "idle" : meta.tint,
-      title: customer ? customer : a.serial_number,
+      // Payload perhatian hanya membawa customer_name (tanpa nama
+      // perangkat): judul jatuh ke nomor seri lewat helper bersama.
+      title: onuDisplayName(a),
       why: `${label} · ${a.olt_name} PON ${ponLabel(a.slot, a.port)}${rx}${down ? since(a.last_down_at) : ""}`,
       chip: a.serial_number, to: `/onu/${a.onu_id}`, action: "Detail",
     });

@@ -258,8 +258,11 @@ export function Tr069() {
         <StatCard label="NBI · 7559" value={s ? (s.nbi_ok ? "Aktif" : "Mati") : "—"} tone={svcTone("nbi")} mono={false} context="API server GenieACS" />
         <StatCard label="Perangkat ACS" value={s ? nf.format(s.device_count) : "—"}
                   context={s ? <><span className="font-mono-num">{nf.format(s.online_24h)}</span> aktif 24 jam</> : undefined} />
+        {/* Kesalahan adalah hitungan ACS seluruh perangkat, bukan
+            milik ONU TR-069 di kartu ini: disebut ACS supaya tidak
+            terbaca sebagai kesalahan 10 ONU tersebut. */}
         <StatCard label="ONU TR-069" value={s ? nf.format(s.tr069_onu_count) : "—"}
-                  context={s ? <><span className="font-mono-num">{nf.format(s.faults_count)}</span> kesalahan tercatat</> : undefined} />
+                  context={s ? <><span className="font-mono-num">{nf.format(s.faults_count)}</span> kesalahan ACS tercatat</> : undefined} />
       </div>
 
       {/* Status ACS gagal dimuat tidak boleh terbaca sebagai ACS kosong:
@@ -380,7 +383,7 @@ export function Tr069() {
                   tautan teks polos hanya setinggi baris teks. */}
               {d.onu_id ? (
                 <Link className="-my-2.5 inline-flex items-center py-2.5 text-brand-text hover:underline" to={`/onu/${d.onu_id}`}>
-                  {d.onu_name ?? `ONU ${d.onu_id}`}
+                  {d.onu_name?.trim() ? d.onu_name : `ONU ${d.onu_id}`}
                 </Link>
               ) : <span className="text-muted">Tidak terpasang</span>}
             </td>
@@ -398,7 +401,7 @@ export function Tr069() {
               /* Target sentuh 44px seperti tautan nama kartu Graph
                  Data, bukan baris teks 20px (probe 1810). */
               <Link className="mt-1 inline-flex min-h-11 items-center text-brand-text hover:underline" to={`/onu/${d.onu_id}`}>
-                {d.onu_name ?? `ONU ${d.onu_id}`}
+                {d.onu_name?.trim() ? d.onu_name : `ONU ${d.onu_id}`}
               </Link>
             )}
           </MobileCard>
