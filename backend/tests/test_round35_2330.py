@@ -211,6 +211,10 @@ async def test_ganti_pppoe_ke_dhcp_menonaktifkan_ppp():
 
 @pytest.mark.asyncio
 async def test_addobject_wan_terantre_sukses_tanpa_retry():
+    # Putaran 74: addObject terantre bukan penyelesaian (field
+    # mode tidak pernah terkirim sesudah inform), jadi hasilnya
+    # failed_transient supaya job di-retry dan mengisi koneksi
+    # baru itu; addObject tetap hanya sekali per percobaan.
     device = _device(ip=[_wan_conn("TR069", True,
                                     ConnectionType="IP_Routed")])
     client = _WanClient(device)
@@ -218,7 +222,8 @@ async def test_addobject_wan_terantre_sukses_tanpa_retry():
     res = await tr069._run_wan_mode(_FakeDb(), onu, client, "dev1", {
         "onu_mode": "routing", "wan_mode": "pppoe",
         "pppoe_username": "user1", "pppoe_password": "rahasia"})
-    assert res["queued"] == ["pembuatan koneksi WAN"]
+    assert res["failed_transient"] == ["pembuatan koneksi WAN"]
+    assert not res["queued"]
     assert client.add_calls == 1
     assert onu.wan_mode is None
 

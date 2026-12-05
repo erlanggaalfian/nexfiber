@@ -87,7 +87,13 @@ async def sync_onu_metadata(db: AsyncSession, olt: Olt, driver: OltDriver,
     if isinstance(provisioning, Exception):
         # Kegagalan pra-baca sejajar (sync_olt_metrics): sebab yang
         # sama seperti fetch di sini gagal, turunan deskripsi tetap jalan.
-        provisioning_error = str(provisioning)[:300]
+        # Galat tak terduga hanya nama tipenya: provisioning_error
+        # masuk hasil job yang tampil ke pengguna dalam cakupan
+        # (pola _phase_error sync_olt_metrics).
+        provisioning_error = (
+            str(provisioning)[:300] if isinstance(provisioning, DriverError)
+            else f"Pra-baca provisioning gagal: "
+                 f"{type(provisioning).__name__}")
         provisioning = None
     try:
         if provisioning is None and provisioning_error is None:

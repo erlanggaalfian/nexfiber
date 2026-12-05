@@ -395,8 +395,12 @@ def history_block(detail_info: str) -> str:
 
 
 def _host_field(block: str, label: str) -> str:
-    m = re.search(rf"{re.escape(label)}:\s*(\S+)", block, re.I)
-    return m.group(1) if m else ""
+    # Baris label yang sama dua kali dengan nilai berbeda adalah
+    # klaim bertentangan: field tidak terbaca (kosong), bukan
+    # baris pertama menang diam-diam (pola _kv_map putaran 71).
+    values = re.findall(rf"{re.escape(label)}:\s*(\S+)", block, re.I)
+    distinct = set(values)
+    return values[0] if len(distinct) == 1 else ""
 
 
 _PPPOE_NAT_RE = re.compile(r"^\s*pppoe\s+(\d+)\s+nat\s+(\w+)", re.I | re.M)
@@ -705,6 +709,11 @@ def _host_ip_claims(report: str) -> dict[int, dict]:
         host_id = _small_int(block.group(1), 1, 64)
         if host_id is None:
             continue
+        if host_id in out:
+            # Blok Host ID ganda: badan digabung supaya field
+            # tampilan (mask/gateway/DNS) dinilai dari semua klaim
+            # blok itu, bukan hanya blok pertama (putaran 74).
+            out[host_id]["body"] += "\n" + block.group(2)
         info = out.setdefault(
             host_id, {"ip": None, "conflicted": False, "body": block.group(2)})
         for raw in re.findall(
@@ -764,10 +773,10 @@ def wan_block_offline(ip_host: str, running: str = "") -> str:
     if not blocks:
         return block_text(ip_host)
     lines: list[str] = []
-    for block in blocks:
-        host_id = _small_int(block.group(1), 1, 64)
-        if host_id is None:
-            continue
+    # Host ID ganda adalah satu host (pola wan_block): baris WAN
+    # ID yang sama tidak diduplikat hanya karena bloknya muncul
+    # dua kali pada keluaran perangkat yang aneh.
+    for host_id in _host_ip_claims(ip_host):
         lines.append(f"{'WAN ID:':<18}{host_id}")
         lines.append(f"{'IPv4 address:':<18}N/A")
     pppoe = parse_pppoe(running)
@@ -809,11 +818,15 @@ def registration_block(detail_info: str, pon: str, onu_id: int) -> str:
     Nilainya dibaca dari perangkat (Type & Serial number), bukan dump config satu PON.
     """
     txt = clean_output(detail_info)
-    typ = re.search(r"^\s*Type:\s*(\S+)", txt, re.M)
-    sn = re.search(r"^\s*Serial number:\s*(\S+)", txt, re.M)
-    if not (typ and sn):
+    # Baris Type/Serial ganda yang bertentangan tidak dipilihkan
+    # diam-diam: blok registrasi yang salah serialnya lebih
+    # berbahaya daripada tidak terbaca (pola _kv_map).
+    types = set(re.findall(r"^\s*Type:\s*(\S+)", txt, re.M))
+    serials = set(re.findall(r"^\s*Serial number:\s*(\S+)", txt, re.M))
+    if len(types) != 1 or len(serials) != 1:
         return NOT_REPORTED
-    return f"interface gpon-olt_{pon}\n onu {onu_id} type {typ.group(1)} sn {sn.group(1)}"
+    return (f"interface gpon-olt_{pon}\n onu {onu_id} "
+            f"type {next(iter(types))} sn {next(iter(serials))}")
 
 
 def _strip_config_tail(raw: str) -> str:

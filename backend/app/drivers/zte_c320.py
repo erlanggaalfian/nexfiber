@@ -1113,14 +1113,52 @@ class ZteGponBaseDriver(OltDriver):
                             "Community SNMP teraplikasi di running-config "
                             "tetapi belum tersimpan ke startup; coba lagi "
                             "atau simpan konfigurasi perangkat manual")
-        verified = await self._verify_snmp_community(
-            read_community, snmp_port, snmp_version)
-        if write_community and write_community != read_community:
-            verified_rw = await self._verify_snmp_community(
-                write_community, snmp_port, snmp_version)
-        elif write_community:
+        # Community yang sudah ada bisa lebih dari satu: yang
+        # pertama terbaca belum tentu yang view-nya mencakup ZTE
+        # (community lama berview sempit mendahului yang benar).
+        # Uji kandidat berurutan dan pakai yang pertama terbukti
+        # menjawab; tidak ada yang terbukti berarti kandidat
+        # pertama dikembalikan dengan verified False apa adanya,
+        # sama seperti sebelumnya. Community rw sah sebagai
+        # kandidat baca juga. Batas 4 kandidat per arah menjaga
+        # waktu probe tetap wajar pada konfigurasi berisi banyak
+        # community warisan.
+        if created:
+            read_candidates = [read_community]
+            write_candidates = [write_community] if write_community else []
+        else:
+            read_list, write_list = parse_snmp_community_lists(config)
+            read_candidates = (read_list
+                               + [w for w in write_list
+                                  if w not in read_list])[:4]
+            write_candidates = write_list[:4]
+            if not read_candidates:
+                read_candidates = [read_community]
+        verified = False
+        for candidate in read_candidates:
+            if await self._verify_snmp_community(
+                    candidate, snmp_port, snmp_version):
+                read_community = candidate
+                verified = True
+                break
+        if write_candidates and write_candidates != [read_community]:
+            verified_rw = False
+            write_community = write_candidates[0]
+            for candidate in write_candidates:
+                if candidate == read_community:
+                    write_community = candidate
+                    verified_rw = verified
+                    break
+                if await self._verify_snmp_community(
+                        candidate, snmp_port, snmp_version):
+                    write_community = candidate
+                    verified_rw = True
+                    break
+        elif write_candidates:
+            write_community = write_candidates[0]
             verified_rw = verified
         else:
+            write_community = None
             verified_rw = None
         return read_community, write_community, created, verified, verified_rw
 
@@ -4447,10 +4485,18 @@ def _parse_software_version(output: str) -> str | None:
     full name:" seperti dugaan lama. Ambil VerTag dari baris VerType=MVR pertama
     (firmware utama slot); kalau tidak ada format itu, coba pola lama sebagai fallback.
     """
-    for line in output.splitlines():
-        parts = line.split()
-        if len(parts) >= 4 and parts[2] == "MVR":
-            return parts[3][:100]
+    # Klaim versi yang bertentangan tidak dipilihkan diam-diam:
+    # version-running memuat baris per slot, dan dua VerTag MVR
+    # berbeda berarti versi OLT tidak bisa dinyatakan satu angka
+    # jujur (slot berjalan versi berbeda). Tag identik berulang
+    # tetap satu nilai sah. Pola yang sama untuk fallback generik.
+    mvr_tags = {parts[3][:100] for line in output.splitlines()
+                if len(parts := line.split()) >= 4 and parts[2] == "MVR"}
+    if len(mvr_tags) == 1:
+        return next(iter(mvr_tags))
+    if len(mvr_tags) > 1:
+        return None
+    candidates = set()
     for line in output.splitlines():
         stripped = line.strip()
         if not stripped or "#" in stripped:  # "#" = prompt CLI, bukan baris data
@@ -4459,8 +4505,8 @@ def _parse_software_version(output: str) -> str | None:
         if "version" in lowered or stripped.startswith("ZXA10"):
             value = stripped.split(":", 1)[1].strip() if ":" in stripped else stripped
             if value:
-                return value[:100]
-    return None
+                candidates.add(value[:100])
+    return next(iter(candidates)) if len(candidates) == 1 else None
 
 # --- Detail ONU: parser keluaran CLI ------------------------------------------------
 # UNVERIFIED: perintahnya ✅ terverifikasi di NEXFIBER-CLI-REFERENCE.md, tapi `detail-info`

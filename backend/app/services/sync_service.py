@@ -1885,6 +1885,22 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
             "description_changed_onu_ids": sorted(description_changed),
             "wan_cleared": wan_cleared, "config_healed": config_healed}
 
+def _prefetch_phase_error(result, label: str) -> DriverError:
+    """Kegagalan pra-baca fase metrik sebagai DriverError jujur.
+
+    DriverError diteruskan apa adanya (pesannya sudah aman dari
+    sumber driver). Galat tak terduga hanya menyebut nama tipenya:
+    pesan ini masuk hasil job yang tampil ke pengguna dalam
+    cakupan, dan str(exc) mentah bisa memuat detail internal atau
+    token keluaran perangkat (pola putaran 71 D2).
+    """
+    if isinstance(result, DriverError):
+        return result
+    log.warning("%s gagal karena galat tak terduga: %s",
+                label, type(result).__name__)
+    return DriverError(f"{label} gagal: {type(result).__name__}")
+
+
 async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver,
                            *, full: bool = True) -> dict:
     """Optical ONU + kesehatan OLT + adopsi inventory dalam SATU job per OLT
@@ -1964,10 +1980,7 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver,
             await asyncio.gather(*_prefetch_tasks, return_exceptions=True)
 
     def _phase_error(result, label: str) -> DriverError:
-        if isinstance(result, DriverError):
-            return result
-        return DriverError(
-            f"{label} gagal: {type(result).__name__}: {result}")
+        return _prefetch_phase_error(result, label)
     try:
         if not full:
             inventory = {"inventory_skipped": True,

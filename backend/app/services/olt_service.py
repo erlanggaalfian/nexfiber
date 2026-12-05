@@ -800,8 +800,11 @@ async def _probe_snmp_community_locked(
         # Teks galat transport bisa membawa nilai rahasia dari
         # keluaran perangkat: redaksi yang sama seperti DriverResult
         # sebelum masuk log maupun respons (AGENTS.md: kredensial
-        # tidak pernah masuk log).
-        detail = redact_secrets(str(exc))
+        # tidak pernah masuk log). Galat tak terduga hanya nama
+        # tipenya: str(exc) mentahnya bisa memuat detail internal
+        # di luar pola redaksi (pola test_connection putaran 71).
+        detail = (redact_secrets(str(exc)) if isinstance(exc, AppError)
+                  else f"galat tak terduga ({type(exc).__name__})")
         await log_activity(
             db, action="olt.probe_snmp_community", entity_type="olt",
             success=False, user_id=user.id,

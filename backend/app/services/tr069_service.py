@@ -1910,11 +1910,15 @@ async def _wan_instance(client, device_id: str, kind: str):
             return entry["path"], False
     parent = ("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1."
               + ("WANPPPConnection" if kind == "ppp" else "WANIPConnection"))
-    queued = await client.add_object(device_id, parent)
-    if queued:
-        # Terantre bukan kegagalan: melempar AcsError membuat worker
-        # mengulang job dan mengantrekan addObject kedua/ketiga,
-        # sehingga inform berikutnya membuat koneksi yatim ganda.
+    add_state = await acs.add_object_guarded(client, device_id, parent)
+    if add_state != "sent":
+        # addObject terantre/pending bukan penyelesaian: task itu
+        # hanya membuat koneksi kosong saat inform berikutnya,
+        # field mode (kredensial, ConnectionType, VLAN) tidak
+        # pernah terkirim. Job wajib di-retry supaya sesudah
+        # inform retry menemukan koneksi baru itu dan mengisinya;
+        # penjaga pending di add_object_guarded mencegah retry
+        # mengantrekan addObject kedua (putaran 74).
         raise _WanQueued()
     device = await client.get_device(device_id)
     entries = acs.find_wan_instances(device or {})[kind]
@@ -1925,8 +1929,9 @@ async def _wan_instance(client, device_id: str, kind: str):
 
 
 class _WanQueued(Exception):
-    """addObject koneksi WAN terantre di ACS (202): job selesai
-    sebagai terantre, bukan gagal yang diulang worker."""
+    """addObject koneksi WAN terantre/pending di ACS: job di-retry
+    worker (failed_transient) supaya field mode diisi sesudah
+    koneksi baru benar-benar ada, bukan selesai sebagai terantre."""
 
 
 async def _disable_other_wan(client, device_id: str, keep_kind: str) -> dict:
@@ -2100,8 +2105,9 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
                     "failed_transient": failed_transient, "queued": queued}
     except _WanQueued:
         return {"sent": sent, "failed": failed,
-                "failed_transient": failed_transient,
-                "queued": queued + ["pembuatan koneksi WAN"]}
+                "failed_transient": failed_transient
+                + ["pembuatan koneksi WAN"],
+                "queued": queued}
 
 
 async def run_acs_action(db: AsyncSession, job: Job) -> dict:

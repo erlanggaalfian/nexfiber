@@ -648,7 +648,8 @@ class GenieAcsClient:
             {"name": "setParameterValues", "parameterValues": values},
             timeout=timeout)
 
-    async def _has_pending_task(self, device_id: str, name: str) -> bool:
+    async def _has_pending_task(self, device_id: str, name: str,
+                                object_name: str | None = None) -> bool:
         """True bila task bernama sama sudah terantre untuk device ini.
 
         Penjaga idempotensi reboot/reset pabrik (putaran 38): POST
@@ -663,6 +664,11 @@ class GenieAcsClient:
         sana membuat retry mengirim reset kedua tepat pada keadaan
         NBI sedang bermasalah. Galat diteruskan sebagai AcsError
         sesaat supaya job dicoba lagi, bukan lanjut kirim.
+
+        `object_name` menyempitkan kecocokan ke task addObject untuk
+        objek yang sama (putaran 74): task addObject PortMapping
+        yang masih terantre tidak boleh membuat addObject Rule ACL
+        ikut tertahan, dan sebaliknya.
         """
         q = quote(json.dumps({"device": device_id}))
         data = await self._request("GET", f"/tasks/?query={q}")
@@ -672,7 +678,26 @@ class GenieAcsClient:
                 "tidak dikenal; periksa layanan GenieACS",
                 transient=True)
         return any(isinstance(t, dict) and t.get("name") == name
+                   and (object_name is None
+                        or t.get("objectName") == object_name)
                    for t in data)
+
+    async def add_object_once(self, device_id: str,
+                              object_name: str) -> str:
+        """addObject tanpa duplikat antre: "sent", "queued", "pending".
+
+        Alur multi-langkah (buat instance lalu isi fieldnya) tidak
+        boleh mengantrekan addObject kedua selagi yang pertama
+        belum tereksekusi: inform berikutnya membuat instance
+        yatim ganda. "pending" berarti task yang sama sudah ada di
+        antrean ACS; pemanggil menunggu lewat retry job, bukan
+        mengirim task baru.
+        """
+        if await self._has_pending_task(device_id, "addObject",
+                                        object_name):
+            return "pending"
+        queued = await self.add_object(device_id, object_name)
+        return "queued" if queued else "sent"
 
     async def reboot(self, device_id: str):
         if await self._has_pending_task(device_id, "reboot"):
@@ -813,6 +838,22 @@ class GenieAcsClient:
         # mengunduh daftar device yang sama dua kali per permintaan.
         return {"services": services, "nbi_ok": nbi_ok,
                 "device_count": len(devices), "devices": devices}
+
+
+async def add_object_guarded(client, device_id: str,
+                             object_name: str) -> str:
+    """addObject untuk alur multi-langkah: "sent"/"queued"/"pending".
+
+    Klien nyata memakai add_object_once (penjaga task pending);
+    klien tanpa metode itu di kelasnya (fake tes lama) jatuh ke
+    add_object biasa dengan pemetaan hasil yang sama. Pemeriksaan
+    lewat tipe, bukan atribut instance, supaya MagicMock tidak
+    mengarang metode yang tidak ada.
+    """
+    if getattr(type(client), "add_object_once", None) is not None:
+        return await client.add_object_once(device_id, object_name)
+    queued = await client.add_object(device_id, object_name)
+    return "queued" if queued else "sent"
 
 
 def _require_igd_path(path: str, *, allow_instance: bool = False) -> None:
@@ -1210,10 +1251,18 @@ async def add_port_mapping(client: GenieAcsClient, device_id: str,
                 client, device_id, f"{wan_base}.PortMapping.{idx}",
                 PORT_MAPPING_FIELDS, fields)
     before_idx = {i for i, _n in _instances(node.get("PortMapping"))}
-    queued = await client.add_object(device_id, f"{wan_base}.PortMapping")
-    if queued:
-        return {"sent": [], "queued": ["port_mapping"], "failed": [],
-                "failed_transient": []}
+    # addObject terantre (202) atau task yang sama masih pending
+    # BUKAN selesai: task itu hanya membuat instance kosong saat
+    # inform berikutnya, field mapping tidak pernah terkirim.
+    # Jawab gagal sesaat supaya job di-retry; retry menemukan
+    # instance kosong itu lewat jalur pakai-ulang di atas dan
+    # mengisinya (putaran 74). Penjaga pending mencegah retry
+    # mengantrekan addObject kedua selagi yang pertama belum jalan.
+    add_state = await add_object_guarded(
+        client, device_id, f"{wan_base}.PortMapping")
+    if add_state != "sent":
+        return {"sent": [], "queued": [], "failed": [],
+                "failed_transient": ["port_mapping"]}
     after = await client.get_device(device_id)
     wan_after = find_wan_instances(after or {})
     node_after = next((e["node"] for e in wan_after["ppp"] + wan_after["ip"]
@@ -1475,10 +1524,19 @@ async def edit_fh_acl(client: GenieAcsClient, device_id: str,
     if snapshot_store is not None and saved_snapshot is None and snapshot:
         await snapshot_store(snapshot)
     before_idx = {i for i, _n in instances}
-    queued = await client.add_object(device_id, f"{FH_ACL_BASE}.Rule")
-    if queued:
-        return {"sent": [], "queued": ["acl_rule"], "failed": [],
-                "failed_transient": []}
+    # addObject terantre (202) atau task yang sama masih pending
+    # BUKAN selesai: task itu mereset aturan lama dan membuat
+    # instance kosong saat inform berikutnya, sedangkan pemulihan
+    # snapshot dan pengisian aturan baru tidak pernah jalan.
+    # Jawab gagal sesaat supaya job di-retry; retry memulihkan
+    # snapshot tersimpan lalu mengisi instance kosongnya
+    # (putaran 74). Penjaga pending mencegah addObject kedua
+    # selagi yang pertama belum tereksekusi.
+    add_state = await add_object_guarded(
+        client, device_id, f"{FH_ACL_BASE}.Rule")
+    if add_state != "sent":
+        return {"sent": [], "queued": [], "failed": [],
+                "failed_transient": ["acl_rule"]}
     after = await client.get_device(device_id)
     acl_after = ((after or {}).get("InternetGatewayDevice") or {}) \
         .get("X_FH_ACL") or {}
