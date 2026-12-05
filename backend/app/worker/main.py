@@ -429,7 +429,11 @@ async def _other_cli_activity(db, olt_id: int | None, job_id: int,
     mengubah kegagalan sungguhan menjadi penundaan tanpa akhir."""
     if olt_id is None:
         return False
-    dkey = dkey or device_key(None, olt_id)
+    # Kunci turunan dari host/port yang diteruskan pemanggil, bukan
+    # selalu id: pemanggil yang membawa identitas perangkat tetapi
+    # tidak membawa dkey harus tetap mengenai kunci advisory yang
+    # sama dengan pendaftaran sesi baca/tulis perangkat itu.
+    dkey = dkey or device_key(host, olt_id, cli_port, snmp_port)
     if _active_cli_sessions(dkey) > 0:
         return True
     try:
@@ -499,6 +503,17 @@ async def run_job(job_id: int, olt_id: int | None,
         # 2026-12-04 22:14). Jalur galat hanya memakai tangkapan ini.
         job_type: str | None = None
         job_created_at = None
+        # Identitas perangkat polos untuk jalur galat: rollback di
+        # blok except mengedaluarsakan atribut olt, jadi membaca
+        # olt.host/port di sana meledakkan MissingGreenlet dan
+        # jalur penundaan penolakan sesi tidak pernah tercapai
+        # (kelas bug yang sama dengan temuan putaran 56 pada
+        # _defer_expired; putaran 60 memperkenalkan lagi lewat
+        # device_key(getattr(olt, ...)) di blok except). Nilai
+        # ditangkap sesudah recheck OLT, sebelum handler jalan.
+        olt_host = None
+        olt_cli_port = None
+        olt_snmp_port = None
         # Heartbeat klaim mulai SEGERA sesudah fencing lolos, sebelum
         # recheck: lock_olt recheck menunggu FOR UPDATE tanpa batas,
         # dan tanpa heartbeat masa tunggu itu membuat job running
@@ -615,13 +630,19 @@ async def run_job(job_id: int, olt_id: int | None,
             await db.commit()
             # Kunci sesi berbasis host perangkat: dua baris OLT yang
             # menunjuk perangkat fisik sama berbagi satu kunci.
-            dkey = device_key(getattr(olt, "host", None), olt_id, getattr(olt, "cli_port", None), getattr(olt, "snmp_port", None))
+            # Identitas perangkat ditangkap sebagai nilai polos di
+            # sini juga: blok except sesudah rollback tidak boleh
+            # membaca atribut olt lagi (lihat tangkapan di atas).
+            olt_host = getattr(olt, "host", None)
+            olt_cli_port = getattr(olt, "cli_port", None)
+            olt_snmp_port = getattr(olt, "snmp_port", None)
+            dkey = device_key(olt_host, olt_id, olt_cli_port, olt_snmp_port)
             if job.job_type in PERIODIC_SYNC_JOBS and await _defer_periodic_behind_write(
                     db, job, olt_id, job_id, claim_token,
                     created_at=job_created_at,
-                    host=getattr(olt, "host", None),
-                    cli_port=getattr(olt, "cli_port", None),
-                    snmp_port=getattr(olt, "snmp_port", None)):
+                    host=olt_host,
+                    cli_port=olt_cli_port,
+                    snmp_port=olt_snmp_port):
                 return
             if job.job_type in ACS_JOBS:
                 # ACS/NBI murni: jalan langsung tanpa slot/lock CLI.
@@ -721,10 +742,10 @@ async def run_job(job_id: int, olt_id: int | None,
                         job_id=job_id)
                     and await _other_cli_activity(
                         db, olt_id, job_id,
-                        device_key(getattr(olt, "host", None), olt_id, getattr(olt, "cli_port", None), getattr(olt, "snmp_port", None)),
-                        host=getattr(olt, "host", None),
-                        cli_port=getattr(olt, "cli_port", None),
-                        snmp_port=getattr(olt, "snmp_port", None))):
+                        device_key(olt_host, olt_id, olt_cli_port, olt_snmp_port),
+                        host=olt_host,
+                        cli_port=olt_cli_port,
+                        snmp_port=olt_snmp_port)):
                 job = await db.get(Job, job_id, populate_existing=True)
                 if job is not None and job.status == "running":
                     log.info("OLT %s menolak sesi CLI job %s; ditunda sampai sesi lain selesai",

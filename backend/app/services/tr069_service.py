@@ -306,7 +306,9 @@ async def _match_devices(db: AsyncSession, user: User,
     serials = {}
     ip_to_serial: dict[str, str] = {}
     for d in devices:
-        serial = acs.tree_get(d, "InternetGatewayDevice.DeviceInfo.SerialNumber")
+        # Identitas serial satu definisi dengan device_identity
+        # (kedua akar model data), bukan bacaan IGD terpisah di sini.
+        _device_id, serial = acs.device_identity(d)
         if serial:
             serials[str(serial).upper()] = d
             # Cadangan IP manajemen (keputusan 2026-12-05): serial
@@ -1686,7 +1688,11 @@ async def _derive_finish_background(
     try:
         async with _derive_session_factory()() as db:
             onu = await db.get(Onu, onu_id)
-            if onu is not None and onu.config_method == "tr069":
+            # ONU bisa ter-soft-delete selagi derive berjalan di
+            # latar belakang: baris terhapus tidak boleh ditulis
+            # lagi oleh penyelesaian derive yang basi.
+            if onu is not None and onu.deleted_at is None \
+                    and onu.config_method == "tr069":
                 if apply_derived_wan(onu, derived):
                     await db.commit()
     except Exception:
@@ -1709,7 +1715,7 @@ async def _derive_own_session(onu_id: int, fallback_db, fallback_onu):
     try:
         async with _derive_session_factory()() as db:
             onu = await db.get(Onu, onu_id)
-            if onu is not None:
+            if onu is not None and onu.deleted_at is None:
                 return await derive_wan_modes(db, onu)
     except Exception:
         pass

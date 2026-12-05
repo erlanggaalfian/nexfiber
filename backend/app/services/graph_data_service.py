@@ -1118,6 +1118,16 @@ async def _fleet_arrays(db: AsyncSession, onu_ids) -> tuple:
     deleted_sorted.sort()
     arrays = (created_none, created_sorted, deleted_sorted, total)
     if _is_postgres(db):
+        # Kunci cache per cakupan (termasuk per serial ONU) tidak
+        # boleh tumbuh tanpa batas selama proses hidup: sapu entri
+        # kedaluwarsa saat cache melewati ambang, pola yang sama
+        # dengan cooldown probe community.
+        if len(_fleet_cache) > 256:
+            now_mono = time.monotonic()
+            expired = [k for k, (ts, _v) in _fleet_cache.items()
+                       if now_mono - ts >= _FLEET_CACHE_TTL_S]
+            for k in expired:
+                del _fleet_cache[k]
         _fleet_cache[key] = (time.monotonic(), arrays)
     return arrays
 

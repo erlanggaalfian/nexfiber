@@ -1020,7 +1020,15 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             # snapshot memang melihat serial ini di perangkat.
             onu.last_sync_at = now
         else:
+            # Indeks posisi mengikuti perpindahan baris ini dalam
+            # siklus yang sama: serial baru berikutnya di posisi
+            # lama tidak boleh menemukan pemilik yang sudah pindah
+            # (pemindaian lama membaca onu_index terkini per snap).
+            old_position = (onu.pon_port_id, onu.onu_index)
             onu.pon_port_id, onu.onu_index = pon_port_id, snap.onu_id
+            if position_owners.get(old_position) is onu:
+                del position_owners[old_position]
+            position_owners[(pon_port_id, snap.onu_id)] = onu
             if not changed_during_fetch:
                 onu.status = snap.status
             onu.last_sync_at = now

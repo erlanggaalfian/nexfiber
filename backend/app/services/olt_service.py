@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 from app.core.changes import effective_changes, same_value
 from app.core.config import settings
-from app.core.db import cli_read_session
+from app.core.db import cli_read_session, device_key
 from app.core.exceptions import (
     AppError,
     ConflictError,
@@ -871,8 +871,15 @@ async def _list_interfaces_live(db: AsyncSession, olt: Olt) -> list[InterfaceOut
     try:
         # Didaftarkan sebagai sesi baca live (kunci shared) supaya
         # worker melihatnya saat menilai penolakan sesi, sama
-        # seperti refresh-ip.
-        async with cli_read_session(getattr(olt, "id", None)):
+        # seperti refresh-ip. Kuncinya device_key perangkat yang
+        # sama dengan probe worker: id mentah menghasilkan kunci
+        # advisory berbeda sehingga pendaftaran ini tidak pernah
+        # terlihat worker (terlewat saat kunci per perangkat
+        # diperkenalkan).
+        async with cli_read_session(device_key(
+                getattr(olt, "host", None), getattr(olt, "id", None),
+                getattr(olt, "cli_port", None),
+                getattr(olt, "snmp_port", None))):
             rows = await driver.fetch_interfaces()
     except Exception as exc:
         if is_session_refusal(exc):

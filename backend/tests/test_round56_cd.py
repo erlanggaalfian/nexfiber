@@ -64,6 +64,7 @@ from app.core.db import (
     SessionLocal,
     cli_read_lock_held,
     cli_read_session,
+    device_key,
     engine,
     scheduler_leadership,
 )
@@ -405,11 +406,16 @@ async def test_penolakan_sesi_ditunda_tanpa_penalti_sesudah_rollback(
 
         monkeypatch.setitem(worker.HANDLERS, "sync_unconfigured",
                             refusing_handler)
-        worker._cli_sessions[ids["olt"]] = 1
+        # Hitungan sesi dikunci device_key perangkat (host+port),
+        # bukan id baris OLT: kunci int lama tidak pernah mengenai
+        # probe worker sesudah kunci per perangkat diperkenalkan.
+        dkey = device_key("192.0.2.31", ids["olt"],
+                          20000 + int(tag, 16) % 40000, 161)
+        worker._cli_sessions[dkey] = 1
         try:
             await worker.run_job(ids["job"], ids["olt"], token)
         finally:
-            worker._cli_sessions.pop(ids["olt"], None)
+            worker._cli_sessions.pop(dkey, None)
         async with SessionLocal() as db:
             job = await db.get(Job, ids["job"])
             assert job.status == "pending"
@@ -489,13 +495,17 @@ async def test_sesi_baca_live_terlihat_penilaian_worker():
     if not await _db_up():
         pytest.skip("Postgres unreachable")
     olt_id = 987_654_321 % 2**31
+    # Pendaftaran dan probe memakai device_key perangkat yang sama
+    # seperti produksi (host+port), bukan id mentah.
+    dkey = device_key("192.0.2.99", olt_id, 22, 161)
     async with SessionLocal() as db:
-        assert await cli_read_lock_held(db, olt_id) is False
-        async with cli_read_session(olt_id):
-            assert await cli_read_lock_held(db, olt_id) is True
+        assert await cli_read_lock_held(db, dkey) is False
+        async with cli_read_session(dkey):
+            assert await cli_read_lock_held(db, dkey) is True
             assert await worker._other_cli_activity(
-                db, olt_id, 424242) is True
-        assert await cli_read_lock_held(db, olt_id) is False
+                db, olt_id, 424242, host="192.0.2.99",
+                cli_port=22, snmp_port=161) is True
+        assert await cli_read_lock_held(db, dkey) is False
 
 
 @pytest.mark.asyncio

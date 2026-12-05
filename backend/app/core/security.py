@@ -211,8 +211,14 @@ def encrypt_secret_if_changed(current: bytes | None, plain: str | None) -> bytes
                 # dekripsi cukup satu derivasi per proses.
                 if isinstance(current, str):
                     current = current.encode()
-                salt_b64 = current.split(b":", 2)[1] if current.startswith(b"v2:") else None
-                if salt_b64 is not None and base64.urlsafe_b64decode(salt_b64) != _encryption_salt():
+                if not current.startswith(b"v2:"):
+                    # Ciphertext skema lama (SHA-256 tanpa salt/KDF):
+                    # enkripsi ulang ke v2 sekarang juga. Tanpa ini
+                    # jalur sinkron mempertahankan derivasi lemah itu
+                    # selamanya karena plaintext tidak pernah berubah.
+                    return encrypt_secret(plain)
+                salt_b64 = current.split(b":", 2)[1]
+                if base64.urlsafe_b64decode(salt_b64) != _encryption_salt():
                     return encrypt_secret(plain)
                 return current
         except Exception:

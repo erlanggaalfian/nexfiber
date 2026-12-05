@@ -1630,9 +1630,16 @@ def device_identity(device: dict) -> tuple:
     dibuang penyaring scope adalah kerja sia-sia di jalur status
     dan faults (putaran 57).
     """
-    igd = device.get("InternetGatewayDevice") or {}
-    info = igd.get("DeviceInfo") or {}
-    return device.get("_id"), _val(info, "SerialNumber")
+    # Serial dibaca dari kedua akar model data: device TR-181
+    # (Device.) tidak punya InternetGatewayDevice, dan membaca
+    # akar IGD saja membuat device itu tidak pernah cocok ke ONU
+    # mana pun (tidak terlihat pengguna ter-scope, tanpa atribusi
+    # untuk Superadmin) padahal pencarian device per serial di
+    # jalur lain sudah memeriksa kedua akar.
+    serial = tree_get(device, "InternetGatewayDevice.DeviceInfo.SerialNumber")
+    if not serial:
+        serial = tree_get(device, "Device.DeviceInfo.SerialNumber")
+    return device.get("_id"), serial
 
 
 def device_summary(device: dict) -> dict:
