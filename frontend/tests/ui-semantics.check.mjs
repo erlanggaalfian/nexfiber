@@ -24,6 +24,10 @@ const kpiCard = src("components", "ui", "KpiCard.tsx");
 const graphData = src("pages", "settings", "GraphData.tsx");
 const vpn = src("pages", "settings", "VpnTunnels.tsx");
 const onuHeader = src("components", "onu", "detail", "OnuHeaderCard.tsx");
+const oltMgmt = src("pages", "settings", "OltManagement.tsx");
+const vlansTab = src("components", "olt", "OltVlansTab.tsx");
+const networkTabs = src("components", "olt", "OltNetworkTabs.tsx");
+const auth = src("lib", "auth.tsx");
 
 let passed = 0;
 const check = (name, fn) => {
@@ -96,6 +100,45 @@ check("meta kartu VPN mobile utuh per segmen", () => {
   assert.ok(vpn.includes('· terakhir <span title={fmtDateTime(t.last_seen_at)}>'),
     "segmen terakhir VPN harus utuh satu span nowrap");
   assert.ok(!vpn.includes('{" · terakhir "}'), "pemisah lama VPN kembali");
+});
+
+check("petunjuk Field terhubung aria-describedby dan menjelaskan isian mati saat ubah", () => {
+  assert.ok(crud.includes("hint ? hintId : undefined"), "hint Field harus masuk aria-describedby");
+  assert.ok(crud.includes('hint && <span id={hintId}'), "hint Field harus dirender ber-id");
+  assert.ok(oltMgmt.includes("Tipe tidak bisa diubah sesudah OLT dibuat."), "hint tipe OLT hilang");
+  assert.ok(vlansTab.includes("Nomor VLAN tidak bisa diubah"), "hint nomor VLAN hilang");
+  assert.ok(vpn.includes("tidak bisa diubah; buat tunnel baru"), "hint CN VPN hilang");
+});
+
+check("community otomatis tidak menuntut isian manual wajib", () => {
+  assert.ok(oltMgmt.includes('communityMode === "auto" ? "Community SNMP (baca) (hasil deteksi)"'),
+    "label hasil deteksi mode otomatis hilang");
+  assert.ok(oltMgmt.includes('required={!edit && communityMode === "manual"}'),
+    "bintang wajib community hanya mode manual buat");
+  assert.ok(oltMgmt.includes("Deteksi community dulu untuk cek koneksi"),
+    "petunjuk cek koneksi mode otomatis hilang");
+  assert.ok(oltMgmt.includes("Simpan tidak mendeteksi ulang"),
+    "mode ubah harus jujur Simpan tidak mendeteksi ulang");
+});
+
+check("meta kartu OLT mobile memakai pola flex segmen bersama", () => {
+  assert.ok(oltMgmt.includes('className="mt-1 flex flex-wrap gap-x-1.5 font-mono-num text-xs text-muted"'),
+    "meta OLT mobile harus flex wrap segmen");
+  assert.ok(!oltMgmt.includes('{" "}<span className="whitespace-nowrap">· status belum diketahui</span>'),
+    "pemisah inline lama OLT mobile kembali");
+});
+
+check("sakelar Lanjutan memakai CheckField bersama", () => {
+  assert.ok(networkTabs.includes('<CheckField label="Simpan konfigurasi OLT otomatis">'),
+    "sakelar simpan otomatis harus CheckField");
+  assert.ok(networkTabs.includes('<CheckField label="Hapus otomatis ONU yang hilang dari OLT">'),
+    "sakelar hapus otomatis harus CheckField");
+});
+
+check("petunjuk kata sandi baru tidak menggandakan petunjuk ulangi", () => {
+  assert.ok(!auth.includes("Ulangi kata sandi yang sama di bawah."),
+    "petunjuk ganda kata sandi kembali");
+  assert.ok(auth.includes('? "Kata sandi baru sama."'), "penanda cocok kata sandi hilang");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

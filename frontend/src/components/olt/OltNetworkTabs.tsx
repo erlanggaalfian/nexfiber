@@ -388,7 +388,7 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
           <FieldGroup label="Codec" required error={tried ? errors.codecs || undefined : undefined}>
             <div className="flex flex-wrap gap-4 py-1">
               {CODECS.map((c) => (
-                <label key={c} className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+                <label key={c} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-sm px-2 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sunken">
                   <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={form.codecs.includes(c)} onChange={() => toggleCodec(c)} /> {c}
                 </label>
               ))}
@@ -504,19 +504,17 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
           ruang kosong besar di bawah teksnya (tangkapan putaran 47). */}
       <div className="mt-4 grid items-start gap-4 sm:grid-cols-2">
         <div className="rounded-xl border border-subtle bg-subtle p-5">
-          <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium">
+          <CheckField label="Simpan konfigurasi OLT otomatis">
             <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={v.auto_save_config_enabled} onChange={toggle("auto_save_config_enabled")} />
-            Simpan konfigurasi OLT otomatis
-          </label>
+          </CheckField>
           <div className="mt-3">
             <Field label="Interval simpan otomatis (menit)" required={v.auto_save_config_enabled} error={fieldErrors.autosave}><input className={`${input} font-mono-num`} type="number" min={5} max={1440} disabled={!v.auto_save_config_enabled} value={numVal(v.auto_save_config_minutes)} onChange={num("auto_save_config_minutes")} />{v.auto_save_config_enabled && humanMins(v.auto_save_config_minutes) && <span className="mt-1.5 block text-xs text-muted">{humanMins(v.auto_save_config_minutes)}</span>}</Field>
           </div>
         </div>
         <div className="rounded-xl border border-subtle bg-subtle p-5">
-          <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium">
+          <CheckField label="Hapus otomatis ONU yang hilang dari OLT">
             <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={v.auto_delete_missing_enabled} onChange={toggle("auto_delete_missing_enabled")} />
-            Hapus otomatis ONU yang hilang dari OLT
-          </label>
+          </CheckField>
           <p className="mt-3 text-sm text-muted">ONU yang tidak ada lagi di inventaris OLT dihapus lunak saat sinkron, dengan penjaga snapshot utuh dan hilang massal.</p>
         </div>
       </div>

@@ -94,7 +94,8 @@ function TunnelDrawer({ edit, onClose }: { edit: VpnTunnel | null; onClose: () =
       busy={save.isPending}
       error={save.error?.message}
     >
-      <Field label="Nama pengguna (CN sertifikat)" required error={formState.errors.username?.message}>
+      <Field label="Nama pengguna (CN sertifikat)" required error={formState.errors.username?.message}
+             hint={edit ? "Nama pengguna adalah CN sertifikat dan tidak bisa diubah; buat tunnel baru bila perlu nama lain." : undefined}>
         <input
           className={input}
           autoFocus={shouldAutoFocus()}

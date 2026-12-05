@@ -134,7 +134,7 @@ export function InlineSettingCard({ title, label, value, onChange, placeholder, 
   );
 }
 
-export function Field({ label, error, required, children }: { label: string; error?: string; required?: boolean; children: ReactNode }) {
+export function Field({ label, error, required, hint, children }: { label: string; error?: string; required?: boolean; hint?: string; children: ReactNode }) {
   /* Label terikat lewat htmlFor + id suntikan ke kontrol pertama,
      pola yang sama dengan Row modal. Anak Field sering ganda (select
      plus PresetTag, atau fragmen cabang Port splitter di Authorize):
@@ -150,6 +150,7 @@ export function Field({ label, error, required, children }: { label: string; err
      menyampaikan kewajiban ke pembaca layar. */
   const id = useId();
   const errorId = useId();
+  const hintId = useId();
   let injected = false;
   const inject = (node: ReactNode): ReactNode => {
     if (injected || !isValidElement(node)) return node;
@@ -160,7 +161,7 @@ export function Field({ label, error, required, children }: { label: string; err
     if (typeof node.type === "string" && ["input", "select", "textarea"].includes(node.type)) {
       injected = true;
       const el = node as ReactElement<{ id?: string; "aria-invalid"?: boolean; "aria-describedby"?: string; "aria-required"?: boolean }>;
-      const describedBy = [el.props["aria-describedby"], error ? errorId : undefined].filter(Boolean).join(" ") || undefined;
+      const describedBy = [el.props["aria-describedby"], hint ? hintId : undefined, error ? errorId : undefined].filter(Boolean).join(" ") || undefined;
       return cloneElement(el, {
         id: el.props.id ?? id,
         ...(error ? { "aria-invalid": true } : {}),
@@ -171,7 +172,7 @@ export function Field({ label, error, required, children }: { label: string; err
     if (typeof node.type === "function") {
       injected = true;
       const el = node as ReactElement<Record<string, unknown>>;
-      const describedBy = [(el.props.ariaDescribedBy as string | undefined), error ? errorId : undefined].filter(Boolean).join(" ") || undefined;
+      const describedBy = [(el.props.ariaDescribedBy as string | undefined), hint ? hintId : undefined, error ? errorId : undefined].filter(Boolean).join(" ") || undefined;
       return cloneElement(el, {
         id: (el.props.id as string | undefined) ?? id,
         ...(error ? { ariaInvalid: true } : {}),
@@ -194,6 +195,11 @@ export function Field({ label, error, required, children }: { label: string; err
         {required && <span aria-hidden className="text-down"> *</span>}
       </label>
       {control}
+      {/* Petunjuk satu gaya dengan PasswordField: teks kecil muted di
+          bawah isian, terhubung aria-describedby. Dipakai menjelaskan
+          isian yang mati saat ubah (tipe OLT, nomor VLAN, CN VPN)
+          supaya tombol mati tidak terbaca tanpa sebab. */}
+      {hint && <span id={hintId} className="mt-1.5 block text-xs text-muted">{hint}</span>}
       {error && <span id={errorId} className="mt-1.5 block text-xs text-down">{error}</span>}
     </div>
   );

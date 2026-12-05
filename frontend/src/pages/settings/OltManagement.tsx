@@ -212,7 +212,8 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       {/* Enam isian berpasangan dua kolom: Port CLI tidak lagi sendirian
           separuh lebar dengan sel kosong di sebelahnya. */}
       <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
-        <Field label="Tipe OLT" required error={formState.errors.model?.message}>
+        <Field label="Tipe OLT" required error={formState.errors.model?.message}
+               hint={edit ? "Tipe tidak bisa diubah sesudah OLT dibuat." : undefined}>
           {/* Pilihan, bukan ketik bebas: model menentukan driver di
               backend, salah ketik ("c300") menolak OLT sebagai belum
               didukung. C300 dan C320 satu driver (perintah dan OID
@@ -277,7 +278,9 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
           <div className="mt-2">
             <p className="text-sm text-muted">
               Community dibaca dari konfigurasi perangkat lewat CLI {watch("cli_protocol") === "telnet" ? "Telnet" : "SSH"}.
-              {edit ? " Isi kata sandi CLI di atas untuk mendeteksi ulang." : " Deteksi berjalan saat Simpan, atau sekarang:"}
+              {edit
+                ? " Isi kata sandi CLI di atas lalu tekan Deteksi untuk membaca ulang; Simpan tidak mendeteksi ulang."
+                : " Deteksi berjalan saat Simpan, atau sekarang:"}
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <Button onClick={() => probe.mutate()}
@@ -286,20 +289,33 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
               </Button>
               {probeNote && <span className="text-sm text-up">{probeNote}</span>}
             </div>
+            {/* Tombol Deteksi mati tanpa sebab terbaca macet: sebutkan
+                isian yang masih kurang, sama seperti petunjuk Cek
+                koneksi di bawah. */}
+            {!probe.isPending && (!watch("host") || !watch("cli_username") || !watch("cli_password")) && (
+              <p className="mt-2 text-xs text-muted">Isi alamat IP, nama pengguna, dan kata sandi CLI untuk mendeteksi.</p>
+            )}
             {probe.isError && (
-              <p className="mt-2 text-sm text-down">{probe.error.message}</p>
+              <p className="mt-2 text-sm text-down">{probe.error.message} Periksa alamat IP dan kredensial CLI, atau beralih ke Isi manual.</p>
             )}
           </div>
         )}
       </div>
-      <Field label={edit ? "Community SNMP (baca) (kosong = tetap)" : "Community SNMP (baca)"}
-             required={!edit} error={formState.errors.snmp_community?.message}>
+      {/* Mode otomatis: isian ini menampung hasil deteksi, bukan isian
+          wajib manual. Bintang wajib dan label "(hasil deteksi)"
+          mengikuti mode supaya operator tidak disuruh mengisi manual
+          padahal deteksi berjalan saat Simpan (tangkapan putaran 58).
+          Sesudah deteksi operator tetap boleh mengoreksi nilainya. */}
+      <Field label={edit ? "Community SNMP (baca) (kosong = tetap)" : communityMode === "auto" ? "Community SNMP (baca) (hasil deteksi)" : "Community SNMP (baca)"}
+             required={!edit && communityMode === "manual"} error={formState.errors.snmp_community?.message}>
         <PasswordInput label="Community SNMP (baca)" value={watch("snmp_community") ?? ""}
+                       placeholder={communityMode === "auto" ? (edit ? "Terisi sesudah Deteksi" : "Terisi saat Simpan atau Deteksi") : undefined}
                        onChange={(v) => setValue("snmp_community", v, { shouldValidate: true, shouldDirty: true })} />
       </Field>
       <Field label={edit ? "Community SNMP (tulis) (kosong = tetap)" : "Community SNMP (tulis)"}
              error={formState.errors.snmp_community_rw?.message}>
         <PasswordInput label="Community SNMP (tulis)" value={watch("snmp_community_rw") ?? ""}
+                       placeholder={communityMode === "auto" ? (edit ? "Terisi sesudah Deteksi" : "Terisi saat Simpan atau Deteksi") : undefined}
                        onChange={(v) => setValue("snmp_community_rw", v, { shouldValidate: true, shouldDirty: true })} />
       </Field>
       {/* Pemilik utama hanya ditampilkan sebagai teks statis, bukan field yang
@@ -316,7 +332,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
           {test.isPending ? "Mengecek…" : "Cek koneksi"}
         </Button>
         {!watch("snmp_community") && (
-          <span className="text-muted">Isi community SNMP (baca) untuk cek koneksi</span>
+          <span className="text-muted">{communityMode === "auto" ? "Deteksi community dulu untuk cek koneksi" : "Isi community SNMP (baca) untuk cek koneksi"}</span>
         )}
         {test.data && (
           <span className={test.data.success ? "text-up" : "text-down"}>{test.data.message}</span>
@@ -479,16 +495,15 @@ export function OltManagement() {
               <StatusBadge status={o.status} withLabel />
             </div>
             <p className="mt-1.5 font-mono-num text-xs break-all text-muted">{o.host} · {vendorLabel(o.vendor)} {o.model}</p>
-            {/* Pemisah "·" di dalam segmen nowrap berikutnya: bungkus
-                baris tidak pernah meninggalkan titik menggantung di
-                ujung baris (tangkapan mobile 1840). Spasi {" "} antar
-                segmen memberi titik patah baris: tanpa itu segmen
-                nowrap berurutan tidak bisa membungkus dan meta meluber
-                keluar kartu saat nilainya panjang (probe putaran 43). */}
-            <p className="mt-1 font-mono-num text-xs text-muted">
+            {/* Segmen meta utuh pola kartu SpeedProfile/VPN/PON: flex
+                wrap dengan pemisah menempel pada segmen berikutnya,
+                bungkus baris hanya jatuh di antara segmen. Bentuk
+                inline {" "} lama satu-satunya yang menyimpang dari
+                pola bersama itu (putaran 58). */}
+            <p className="mt-1 flex flex-wrap gap-x-1.5 font-mono-num text-xs text-muted">
               {o.status !== "online"
-                ? <><span className="whitespace-nowrap">—/{o.onu_count}</span>{" "}<span className="whitespace-nowrap">· status belum diketahui</span>{" "}<span className="whitespace-nowrap">· {fmtDateTime(o.last_sync_at)}</span></>
-                : <><span className="whitespace-nowrap">{o.onu_online}/{o.onu_count} online</span>{o.onu_los > 0 ? <>{" "}<span className="whitespace-nowrap">· {o.onu_los} LOS</span></> : null}{o.temperature_c !== null ? <>{" "}<span className="whitespace-nowrap">· {fmtTemp(o.temperature_c)}</span></> : null}{" "}<span className="whitespace-nowrap">· {fmtDateTime(o.last_sync_at)}</span></>}
+                ? <><span className="whitespace-nowrap">—/{o.onu_count}</span><span className="whitespace-nowrap">· status belum diketahui</span><span className="whitespace-nowrap">· {fmtDateTime(o.last_sync_at)}</span></>
+                : <><span className="whitespace-nowrap">{o.onu_online}/{o.onu_count} online</span>{o.onu_los > 0 ? <span className="whitespace-nowrap">· {o.onu_los} LOS</span> : null}{o.temperature_c !== null ? <span className="whitespace-nowrap">· {fmtTemp(o.temperature_c)}</span> : null}<span className="whitespace-nowrap">· {fmtDateTime(o.last_sync_at)}</span></>}
             </p>
             {o.last_error && <p className="mt-1 text-xs break-words text-muted">{o.last_error}</p>}
             <div className={cardActions} onClick={(e) => e.stopPropagation()}>

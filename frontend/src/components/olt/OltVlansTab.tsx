@@ -133,7 +133,8 @@ function VlanDrawer({ oltId, edit, onClose }: { oltId: number; edit: Vlan | null
       disabled={edit ? !formState.isDirty : false}
       error={save.error?.message}
     >
-      <Field label="Nomor VLAN (1 sampai 4094)" required error={formState.errors.vlan_id?.message}>
+      <Field label="Nomor VLAN (1 sampai 4094)" required error={formState.errors.vlan_id?.message}
+             hint={edit ? "Nomor VLAN tidak bisa diubah; buat VLAN baru bila nomornya berbeda." : undefined}>
         <input className={`${input} font-mono-num`} {...register("vlan_id")} disabled={!!edit} inputMode="numeric" />
       </Field>
       <Field label="Nama" required error={formState.errors.name?.message}>

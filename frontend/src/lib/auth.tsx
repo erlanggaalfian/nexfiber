@@ -54,11 +54,14 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
     : newPw.length >= 8 ? 1 : 0;
   const strengthLabel = ["", "Cukup", "Kuat", "Sangat kuat"][strength];
   const strengthTone = ["", "bg-warn", "bg-brand", "bg-up"][strength];
-  const strengthHint = sameAsOld
-    ? "Kata sandi baru harus berbeda dari kata sandi lama."
-    : newPw === confirm && confirm.length > 0
-      ? "Kata sandi baru sama."
-      : "Ulangi kata sandi yang sama di bawah.";
+  // Petunjuk hanya saat ada yang perlu dinyatakan: cocok terbukti,
+  // atau sama-dengan-lama (ditampilkan sebagai galat di bawah).
+  // Cabang lama "Ulangi kata sandi yang sama di bawah" tampil sejak
+  // isian masih kosong dan menggandakan petunjuk isian ulangi
+  // (tangkapan putaran 58).
+  const strengthHint = newPw === confirm && confirm.length > 0
+    ? "Kata sandi baru sama."
+    : undefined;
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!newPw) return setError("Kata sandi baru wajib diisi");
