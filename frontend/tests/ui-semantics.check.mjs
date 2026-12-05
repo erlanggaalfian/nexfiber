@@ -268,4 +268,40 @@ check("kolom angka Pool IP cukup lebar untuk hitungan besar", () => {
     "Bebas harus 8% untuk hitungan 7 digit");
 });
 
+check("tombol mata kata sandi ber-aria-label dan title, tanpa span sr-only", () => {
+  const shell = src("components", "onu", "modals", "ModalShell.tsx");
+  assert.ok(shell.includes('aria-label={shown ? `Sembunyikan ${name_}` : `Tampilkan ${name_}`}'),
+    "tombol mata harus memegang nama aksesibelnya sendiri");
+  assert.ok(shell.includes('title={shown ? "Sembunyikan" : "Tampilkan"}'),
+    "tombol mata harus ber-tooltip seperti tombol mata PPPoE di shared.tsx");
+  assert.ok(!shell.includes('<span className="sr-only">{shown ? `Sembunyikan'),
+    "span sr-only di dalam tombol mata kembali (terbaca terpotong tanpa title)");
+});
+
+check("nama kartu mobile Configured membungkus token panjang dan ber-title", () => {
+  const cfg = src("pages", "Configured.tsx");
+  assert.ok(cfg.includes('className="line-clamp-3 text-[15px] font-semibold leading-snug break-words text-ink" title={onuDisplayName(o)}'),
+    "nama kartu mobile harus break-words + title seperti nama di tabel desktop");
+});
+
+check("simpan preset Authorize terhalang berpenjelasan, bukan mati diam", () => {
+  assert.ok(authorize.includes('blocked={presetName.trim() === ""}'),
+    "tombol preset harus pola blocked saat nama preset kosong");
+  assert.ok(!authorize.includes('disabled={presetName.trim() === "" || savePreset.isPending}'),
+    "tombol preset mati diam kembali");
+  assert.ok(authorize.includes('setPresetNote("Isi nama preset baru dulu, lalu simpan sebagai preset.")'),
+    "klik terhalang harus menjelaskan sebabnya di bawah tombol");
+  assert.ok(authorize.includes("presetNameRef.current?.focus()"),
+    "klik terhalang harus memindahkan fokus ke isian nama preset");
+});
+
+check("nilai kosong Ringkasan Authorize tidak mono", () => {
+  assert.ok(authorize.includes('sumRow("VLAN", vlan ? <span className="font-mono-num">{vlanText}</span> : EMPTY)'),
+    "VLAN kosong harus prosa EMPTY sans, mono hanya nilai terisi");
+  assert.ok(authorize.includes('sumRow("Kecepatan unduh", downText === EMPTY ? EMPTY'),
+    "kecepatan unduh kosong harus prosa EMPTY sans");
+  assert.ok(authorize.includes('sumRow("Kecepatan unggah", upText === EMPTY ? EMPTY'),
+    "kecepatan unggah kosong harus prosa EMPTY sans");
+});
+
 console.log(`\n${passed} pemeriksaan lulus`);

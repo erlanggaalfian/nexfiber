@@ -10,7 +10,7 @@
 import { Warning } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useNavigate, useParams } from "react-router";
 import * as z from "zod";
@@ -162,6 +162,11 @@ export function AuthorizeOnu() {
   // Catatan GPS terpisah dari catatan preset di atas formulir: pesan GPS
   // tampil di bawah tombol GPS, bukan di atas halaman yang sudah tergulir.
   const [gpsNote, setGpsNote] = useState<string | null>(null);
+  // Catatan preset juga lokal di bawah tombolnya (alasan yang sama
+  // dengan GPS): sebab tombol terhalang harus terbaca di tempat klik,
+  // bukan di catatan atas formulir yang mungkin sudah tergulir lewat.
+  const [presetNote, setPresetNote] = useState<string | null>(null);
+  const presetNameRef = useRef<HTMLInputElement>(null);
   const [gpsBusy, setGpsBusy] = useState(false);
 
   const pending = useQuery({
@@ -373,6 +378,8 @@ export function AuthorizeOnu() {
     values.splitter_port ? `Port ${values.splitter_port}` : null]
     .filter((x): x is string => Boolean(x)).join(" · ") || EMPTY;
 
+  const downText = speedText("download");
+  const upText = speedText("upload");
   const modeText = onuLabel(values.onu_mode) ?? EMPTY;
   const wanText = values.onu_mode === "routing" ? (wanLabel(values.wan_mode) ?? EMPTY) : null;
   const sumRow = (k: string, v: ReactNode) => (
@@ -439,17 +446,31 @@ export function AuthorizeOnu() {
                   </select>
                 </Field>
                 <Field label="Nama preset baru">
-                  <input value={presetName} onChange={(e) => setPresetName(e.target.value)}
+                  <input ref={presetNameRef} value={presetName}
+                         onChange={(e) => { setPresetName(e.target.value); setPresetNote(null); }}
                          placeholder="Nama preset baru" className={input} />
                 </Field>
               </div>
               <p className="-mt-1 mb-3 text-xs text-muted">
                 Preset mengisi tipe, VLAN, kecepatan, dan mode secara otomatis.
               </p>
-              <Button disabled={presetName.trim() === "" || savePreset.isPending} onClick={() => savePreset.mutate()}
+              {/* Terhalang, bukan mati diam: tombol disabled tidak pernah
+                  memunculkan tooltip (apalagi di sentuh), jadi klik saat
+                  nama kosong menjelaskan sebabnya di bawah tombol dan
+                  memindahkan fokus ke isian nama preset. */}
+              <Button blocked={presetName.trim() === ""} disabled={savePreset.isPending} busy={savePreset.isPending}
+                      onClick={() => {
+                        if (presetName.trim() === "") {
+                          setPresetNote("Isi nama preset baru dulu, lalu simpan sebagai preset.");
+                          presetNameRef.current?.focus();
+                          return;
+                        }
+                        savePreset.mutate();
+                      }}
                       className="max-md:w-full">
                 Simpan sebagai preset
               </Button>
+              {presetNote && <p className="mt-2 text-sm text-down" role="alert">{presetNote}</p>}
               {/* Slot dan Port dua angka pendek: sebaris dua kolom di
                   mobile, OLT penuh di atasnya; mulai sm tiga kolom. */}
               {/* Nilai dari perangkat yang tidak bisa diubah tampil
@@ -692,12 +713,16 @@ export function AuthorizeOnu() {
               {sumRow("Nomor seri", <span className="font-mono-num font-semibold">{onu.serial_number}</span>)}
               {sumRow("OLT / PON", <span className="font-mono-num">{onu.olt_name} · {ponLabel(onu.slot, onu.port)}</span>)}
               {sumRow("Tipe ONU", typeName)}
-              {sumRow("VLAN", <span className="font-mono-num">{vlanText}</span>)}
+              {/* Mono hanya untuk nilai terisi (angka VLAN dan kecepatan):
+                  "Belum diisi" adalah prosa keadaan kosong dan harus
+                  tampil sama seperti baris kosong lain di Ringkasan,
+                  bukan mono di tiga baris dan sans di sisanya. */}
+              {sumRow("VLAN", vlan ? <span className="font-mono-num">{vlanText}</span> : EMPTY)}
               {/* Unduh dan unggah baris sendiri: satu baris gabungan
                   membungkus dua baris rata kanan yang compang-camping
                   di kartu Ringkasan 340px. */}
-              {sumRow("Kecepatan unduh", <span className="font-mono-num">{speedText("download")}</span>)}
-              {sumRow("Kecepatan unggah", <span className="font-mono-num">{speedText("upload")}</span>)}
+              {sumRow("Kecepatan unduh", downText === EMPTY ? EMPTY : <span className="font-mono-num">{downText}</span>)}
+              {sumRow("Kecepatan unggah", upText === EMPTY ? EMPTY : <span className="font-mono-num">{upText}</span>)}
               {sumRow("Mode", wanText ? `${modeText} · ${wanText}` : modeText)}
               {sumRow("Zona / Splitter", locationText)}
               {sumRow("Nama pelanggan", values.customer_name || EMPTY)}

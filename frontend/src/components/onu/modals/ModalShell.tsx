@@ -151,10 +151,15 @@ export function PasswordInput(
       {/* Target sentuh 44px (DESIGN §9): tombol 44×44 terpusat di dalam input,
           jadi di desktop (input 32px) ia sedikit meluber vertikal, tapi tetap
           di dalam baris form dan tidak menggeser field lain. */}
+      {/* Nama aksesibel dan tooltip di tombolnya sendiri, pola yang sama
+          dengan tombol mata PPPoE di shared.tsx: span sr-only di dalam
+          tombol terbaca terpotong tanpa title oleh probe dan hover di
+          ikon tidak memunculkan keterangan apa pun. */}
       <button type="button" onClick={() => setShown(!shown)} aria-pressed={shown} disabled={disabled}
+              aria-label={shown ? `Sembunyikan ${name_}` : `Tampilkan ${name_}`}
+              title={shown ? "Sembunyikan" : "Tampilkan"}
               className="absolute right-0.5 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center text-brand-text hover:opacity-80 disabled:cursor-not-allowed disabled:text-muted disabled:hover:opacity-100">
         {shown ? <EyeSlash size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
-        <span className="sr-only">{shown ? `Sembunyikan ${name_}` : `Tampilkan ${name_}`}</span>
       </button>
     </span>
   );

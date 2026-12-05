@@ -107,7 +107,11 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
               (terminal Ngadirojo)" yang sebelumnya utuh. ONU tanpa nama
               (armada TGR) berjudul nomor seri lewat onuDisplayName, bukan
               strip yang tidak membedakan kartu satu dari lainnya. */}
-          <span className="line-clamp-3 text-[15px] font-semibold leading-snug text-ink">{onuDisplayName(o)}</span>
+          {/* break-words + title seperti nama di tabel desktop: nama
+              token tunggal bergaris bawah ("Moch_amin_(rumah_pabrik)")
+              tidak punya titik patah alami sehingga terpotong menyamping
+              di kartu mobile tanpa cara membaca utuhnya. */}
+          <span className="line-clamp-3 text-[15px] font-semibold leading-snug break-words text-ink" title={onuDisplayName(o)}>{onuDisplayName(o)}</span>
           <span className="mt-0.5 block truncate font-mono-num text-xs text-muted" title={o.serial_number}>{o.serial_number}</span>
         </div>
         {/* Klaster kontrol kanan: checkbox dan chevron sama-sama target
