@@ -200,8 +200,8 @@ export function OnuSpeedProfileCard(
   const upDev = dash(cleanProfileName(d.srv_profile_id));
   return (
       <Section label="Profil Kecepatan" note="Batas laju QoS" card id="profil">
-        <div className="mb-2 hidden overflow-x-auto md:block">
-          <table className="tbl tbl--fixed tbl--flush">
+        <div className="mb-2 hidden overflow-x-auto rounded-lg md:block">
+          <table className="tbl tbl--fixed">
             <thead>
               <tr>
                 <th scope="col" className="w-[18%]">Layanan</th>

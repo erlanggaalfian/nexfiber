@@ -77,8 +77,8 @@ export function OnuHardwareCard(
         <Section label="Port Ethernet" note={specs ? specs.name : undefined} card id="port">
         {specs && specs.eth_ports > 0 ? (
           <>
-            <div className="mb-2 hidden overflow-x-auto md:block">
-              <table className="tbl tbl--fixed tbl--flush">
+            <div className="mb-2 hidden overflow-x-auto rounded-lg md:block">
+              <table className="tbl tbl--fixed">
                 <thead>
                   <tr>
                     <th scope="col" className="w-[24%]">Port</th>
@@ -172,8 +172,8 @@ export function OnuHardwareCard(
       <Section label="WiFi (WLAN)" note={specs ? `${specs.wifi_ssids} SSID` : undefined} card id="wifi">
         {specs && specs.wifi_ssids > 0 ? (
           <>
-            <div className="mb-2 hidden overflow-x-auto md:block">
-              <table className="tbl tbl--fixed tbl--flush">
+            <div className="mb-2 hidden overflow-x-auto rounded-lg md:block">
+              <table className="tbl tbl--fixed">
                 <thead>
                   <tr>
                     <th scope="col" className="w-[24%]">Port</th>
