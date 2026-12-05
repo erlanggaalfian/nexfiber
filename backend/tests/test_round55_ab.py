@@ -22,6 +22,7 @@
 """
 
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import text
@@ -311,7 +312,7 @@ async def test_push_vlan_balapan_mengembalikan_job_aktif(monkeypatch):
 
         active = Job(job_type="create_vlan", olt_id=olt.id,
                      status="pending", payload={"vlan_db_id": vlan.id},
-                     created_by=admin.id)
+                     created_by=admin.id, run_after=datetime.now(UTC))
 
         async def _conflict_no_extra(*args, **kwargs):
             # Pemenang balapan menyisipkan job aktif lalu enqueue
@@ -348,7 +349,8 @@ async def test_enqueue_olt_job_konflik_nonaktif_tidak_dipakai_ulang(monkeypatch)
     async with SessionLocal() as db:
         admin, olt, _pon, _onu, _make = await _fixture(db, tag)
         active = Job(job_type="sync_olt_metrics", olt_id=olt.id,
-                     status="pending", payload={}, created_by=admin.id)
+                     status="pending", payload={}, created_by=admin.id,
+                     run_after=datetime.now(UTC))
         db.add(active)
         await db.flush()
 
