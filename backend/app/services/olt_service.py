@@ -554,32 +554,40 @@ async def delete_olt(db: AsyncSession, olt_id: int, user: User, confirm_name: st
     """Blocked while ONUs exist unless the OLT name is typed back (PRD 3.4.8)."""
     olt = await get_olt(db, olt_id, user)
     await olt_repo.lock_olt(db, olt_id)
-    # Job running tidak bisa dibatalkan di tengah perintah CLI. Menghapus
-    # OLT selagi job berjalan membuat job itu selesai sesudah penghapusan
-    # dan menulis hasilnya (mis. authorize menandai ONU sukses, sinkron
-    # mengadopsi baris) ke OLT yang sudah terhapus, termasuk perintah
-    # tulis ke perangkat yang operator kira sudah berhenti disentuh.
-    # Tolak dulu; operator mengulang sesudah job selesai (job berbatas
-    # 30 menit, umumnya selesai dalam hitungan menit).
-    running = await job_repo.count_running_for_olt(db, olt_id)
-    if running:
+    # Job tulis yang sedang running tidak bisa dibatalkan di tengah
+    # perintah CLI: menghapus OLT selagi job itu berjalan membuat
+    # perintah tulis tetap terkirim ke perangkat yang operator kira
+    # sudah berhenti disentuh. Job baca (sinkron, backup, cek) aman
+    # dibatalkan: penanda akhir worker bersyarat token klaim, jadi
+    # handler yang selesai sesudah pembatalan tidak menimpa status
+    # dan tulisannya yang belum commit di-rollback. Tanpa pembedaan
+    # ini OLT aktif praktis tidak pernah bisa dihapus karena sinkron
+    # berkala selalu menyisakan job running (kasus TGR 2026-12-05).
+    running = await job_repo.running_jobs_for_olt(db, olt_id)
+    write_running = [j for j in running if j.job_type in job_repo.WRITE_JOB_TYPES]
+    if write_running:
+        names = ", ".join(f"{j.job_type} #{j.id}" for j in write_running)
         raise ConflictError(
-            f"OLT sedang menjalankan {running} job; tunggu job selesai lalu hapus lagi")
+            f"OLT sedang menjalankan job tulis ke perangkat ({names}); "
+            "tunggu job itu selesai lalu hapus lagi")
     onu_count = await olt_repo.count_onus(db, olt_id)
     if onu_count and confirm_name != olt.name:
         raise ConflictError(f"OLT masih punya {onu_count} ONU; ketik nama OLT untuk konfirmasi")
     now = datetime.now(UTC)
     olt.deleted_at = now
     olt.is_active = False
-    # Hapus = hentikan juga job pending + rantai onboarding OLT ini; job yang sudah
-    # running ditolak di run_job (worker mengecek deleted_at/is_active), bukan
-    # dibatalkan paksa di tengah perintah CLI.
+    # Hapus = hentikan juga job pending + rantai onboarding OLT ini;
+    # job baca yang running dibatalkan di sini, job tulis sudah
+    # ditolak di atas.
+    cancelled_running = await job_repo.cancel_running_for_olt(
+        db, olt.id, [j.id for j in running])
     await job_repo.cancel_pending_for_olt(db, olt.id)
     await olt_onboarding.cancel_chain(db, olt.id, reason="olt_deleted")
     deleted = await olt_repo.soft_delete_onus(db, olt_id, now)
     await log_activity(db, action="olt.delete", entity_type="olt", entity_id=str(olt.id),
                        success=True, user_id=user.id, olt_id=olt.id,
-                       after={"onus_soft_deleted": deleted})
+                       after={"onus_soft_deleted": deleted,
+                              "running_read_jobs_cancelled": cancelled_running})
     await db.commit()
 
 async def test_connection(db: AsyncSession, body: OltTestRequest, user: User) -> OltTestResult:
@@ -704,7 +712,9 @@ async def _probe_snmp_community_locked(
         model=canonical_model(body.vendor, body.model),
     )
     try:
-        community, community_rw = await driver.fetch_snmp_communities()
+        community, community_rw, created, verified = (
+            await driver.ensure_snmp_communities(
+                body.snmp_port, body.snmp_version))
     except Exception as exc:
         _mark_failure()
         # Teks galat transport bisa membawa nilai rahasia dari
@@ -726,20 +736,25 @@ async def _probe_snmp_community_locked(
         await log_activity(
             db, action="olt.probe_snmp_community", entity_type="olt",
             success=False, user_id=user.id,
-            raw_output=f"Community SNMP tidak terbaca dari konfigurasi {host}")
+            raw_output=f"Community SNMP tidak terbaca dan tidak bisa dibuat {host}")
         await db.commit()
         raise ValidationAppError(
-            "Community SNMP tidak terbaca dari konfigurasi perangkat; "
-            "isi community manual")
+            "Community SNMP tidak terbaca dari konfigurasi perangkat "
+            "dan tidak bisa dibuat otomatis; isi community manual")
     _probe_failure_at.pop(fail_key, None)
     await log_activity(
         db, action="olt.probe_snmp_community", entity_type="olt",
         success=True, user_id=user.id,
-        raw_output=f"Community SNMP terbaca dari konfigurasi perangkat {host}")
+        raw_output=(
+            f"Community SNMP dibuat otomatis di perangkat {host}"
+            + ("" if verified else "; SNMP belum menjawab")
+            if created else
+            f"Community SNMP terbaca dari konfigurasi perangkat {host}"))
     await db.commit()
     return SnmpCommunityProbeResult(
         community=community,
-        community_rw=community_rw if community_rw != community else None)
+        community_rw=community_rw if community_rw != community else None,
+        created=created, verified=verified)
 
 # Koalesensi tab Interfaces (putaran 44 E-14, pola read_live
 # onu_traffic_service): panggilan bersamaan untuk OLT yang sama

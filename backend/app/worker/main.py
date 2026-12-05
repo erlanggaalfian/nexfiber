@@ -345,13 +345,8 @@ async def _listen_job_notifications(wake: asyncio.Event, stop: asyncio.Event) ->
 # lain aktif tetap kegagalan sungguhan. Batas efektif tinggal slot job
 # worker (MAX_PARALLEL_JOBS). Hitungan sesi aktif dipertahankan hanya untuk
 # membedakan penolakan karena sesi lain dari kegagalan sungguhan.
-WRITE_CLI_JOBS = frozenset({
-    "authorize_onu", "delete_onu", "reboot_onu", "set_state",
-    "apply_speed_profile", "resync_onu", "set_onu_vlan", "replace_onu", "move_onu",
-    "restore_factory", "create_vlan", "delete_vlan", "push_speed_profile",
-    "set_vlan_ports", "set_port_config",
-    "save_olt_config", "tr069_push", "onu_mgmt_ip", "onu_mode",
-})
+# Definisi tunggal di job_repo (dipakai juga gerbang hapus OLT).
+WRITE_CLI_JOBS = job_repo.WRITE_JOB_TYPES
 
 # Semua tipe job CLI (bukan SNMP-only): kelas progres untuk tenggat
 # penundaan jalur penolakan sesi — selesainya job CLI mana pun pada

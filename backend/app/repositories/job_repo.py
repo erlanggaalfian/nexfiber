@@ -430,6 +430,49 @@ async def count_running_for_olt(db: AsyncSession, olt_id: int) -> int:
     return int(await db.scalar(stmt) or 0)
 
 
+# Job yang menulis ke perangkat: tidak boleh dibatalkan di tengah
+# perintah CLI. Sumber kebenaran tunggal dipakai worker (serialisasi
+# tulis) dan delete_olt (gerbang hapus).
+WRITE_JOB_TYPES = frozenset({
+    "authorize_onu", "delete_onu", "reboot_onu", "set_state",
+    "apply_speed_profile", "resync_onu", "set_onu_vlan", "replace_onu", "move_onu",
+    "restore_factory", "create_vlan", "delete_vlan", "push_speed_profile",
+    "set_vlan_ports", "set_port_config",
+    "save_olt_config", "tr069_push", "onu_mgmt_ip", "onu_mode",
+})
+
+
+async def running_jobs_for_olt(db: AsyncSession, olt_id: int) -> list[Job]:
+    """Job running satu OLT (id + tipe), urut id."""
+    result = await db.execute(
+        select(Job).where(Job.olt_id == olt_id, Job.status == "running")
+        .order_by(Job.id))
+    return list(result.scalars())
+
+
+async def cancel_running_for_olt(db: AsyncSession, olt_id: int,
+                                 job_ids: list[int]) -> int:
+    """Batalkan job running terpilih milik satu OLT (dipakai delete_olt).
+
+    Aman untuk job baca: penanda sukses/gagal worker bersyarat token
+    klaim, jadi sesudah status dibatalkan dan kunci dilepas, worker
+    yang menyelesaikan handlernya tidak bisa menimpa status ini dan
+    transaksi handler yang belum commit di-rollback. Job tulis tidak
+    pernah masuk daftar ini (delete_olt menolaknya lebih dulu).
+    Caller yang commit.
+    """
+    if not job_ids:
+        return 0
+    result = await db.execute(
+        update(Job)
+        .where(Job.olt_id == olt_id, Job.status == "running",
+               Job.id.in_(job_ids))
+        .values(status="cancelled", finished_at=datetime.now(UTC),
+                locked_at=None, locked_by=None,
+                error_message="Dibatalkan: OLT dihapus"))
+    return result.rowcount or 0
+
+
 async def exists_other_running_job(db: AsyncSession, olt_id: int, exclude_job_id: int,
                                    exclude_types: tuple[str, ...] = ()) -> bool:
     """Ada job LAIN yang sedang running untuk OLT ini (di proses mana pun)?

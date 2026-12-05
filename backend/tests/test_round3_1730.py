@@ -162,19 +162,49 @@ async def _cleanup(tag: str):
         await db.commit()
 
 
-async def test_delete_olt_ditolak_selagi_job_running():
+async def test_delete_olt_membatalkan_job_baca_running():
+    """Job baca running (sinkron berkala) tidak lagi mengunci hapus:
+    job dibatalkan dan OLT terhapus (kasus TGR 2026-12-05: sinkron
+    tiap menit membuat jendela hapus tidak pernah ada)."""
     if not await _db_up():
         pytest.skip("Postgres unreachable")
     tag = uuid.uuid4().hex[:6]
     try:
         owner, olt, _pon = await _seed_olt(tag)
         async with SessionLocal() as db:
-            db.add(Job(job_type="sync_olt_metrics", status="running",
+            job = Job(job_type="sync_olt_metrics", status="running",
+                      olt_id=olt.id, payload={}, run_after=datetime.now(UTC))
+            db.add(job)
+            await db.commit()
+            job_id = job.id
+        async with SessionLocal() as db:
+            user = await db.get(User, owner.id)
+            await olt_service.delete_olt(db, olt.id, user, olt.name)
+        async with SessionLocal() as db:
+            fresh = await db.get(Olt, olt.id)
+            assert fresh.deleted_at is not None
+            cancelled = await db.get(Job, job_id)
+            assert cancelled.status == "cancelled"
+            assert cancelled.locked_at is None
+    finally:
+        await _cleanup(tag)
+
+
+async def test_delete_olt_ditolak_selagi_job_tulis_running():
+    """Job tulis ke perangkat yang running tetap mengunci hapus:
+    perintah CLI-nya tidak boleh terkirim sesudah operator menghapus."""
+    if not await _db_up():
+        pytest.skip("Postgres unreachable")
+    tag = uuid.uuid4().hex[:6]
+    try:
+        owner, olt, _pon = await _seed_olt(tag)
+        async with SessionLocal() as db:
+            db.add(Job(job_type="authorize_onu", status="running",
                        olt_id=olt.id, payload={}, run_after=datetime.now(UTC)))
             await db.commit()
         async with SessionLocal() as db:
             user = await db.get(User, owner.id)
-            with pytest.raises(ConflictError, match="sedang menjalankan"):
+            with pytest.raises(ConflictError, match="job tulis"):
                 await olt_service.delete_olt(db, olt.id, user, olt.name)
         async with SessionLocal() as db:
             fresh = await db.get(Olt, olt.id)
