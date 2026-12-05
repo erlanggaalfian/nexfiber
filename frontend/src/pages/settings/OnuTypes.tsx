@@ -196,6 +196,7 @@ export function OnuTypes() {
       </div>
 
       <TableCard
+        caption="Daftar tipe ONU"
         query={{ ...types, data: pageRows }}
         loadingText="Memuat tipe ONU…"
         empty={filtering ? "Tidak ada tipe ONU yang cocok dengan pencarian." : "Belum ada tipe ONU."}

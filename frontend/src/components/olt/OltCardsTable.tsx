@@ -67,6 +67,7 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
     <section className="entrance mb-4">
       <TabHead title="Kartu OLT" />
       <TableCard
+        caption="Daftar kartu OLT"
         query={query}
           /* "Tipe" dilebur ke kolom Slot (Tahap 3): slot di atas, tipe dan
              label fungsinya di bawah dalam sel yang sama. Lebar kolom tetap

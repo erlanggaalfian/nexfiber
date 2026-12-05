@@ -554,6 +554,7 @@ export function OltManagement() {
       </div>
 
       <TableCard
+        caption="Daftar OLT"
         card={(o: OltRow) => (
           <MobileCard key={o.id} onClick={() => navigate(`/olt/${o.id}`)} ariaLabel={`Detail OLT ${o.name}`}>
             {/* Kartu sentuhan tidak punya hover: teks terpotong titik-titik

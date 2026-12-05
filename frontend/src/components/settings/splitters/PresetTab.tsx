@@ -79,6 +79,7 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
         </p>
       )}
       <TableCard
+        caption="Daftar preset"
         query={{ ...query, data: pageRows }}
         loadingText="Memuat preset…"
         empty={q.trim() !== "" ? "Tidak ada preset yang cocok dengan pencarian." : "Belum ada preset."}

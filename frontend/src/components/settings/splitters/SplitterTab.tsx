@@ -55,6 +55,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
         </p>
       )}
       <TableCard
+        caption="Daftar splitter"
         query={{ ...query, data: pageRows }}
         loadingText="Memuat splitter…"
         empty={filtering ? "Tidak ada splitter yang cocok dengan pencarian." : "Belum ada splitter."}

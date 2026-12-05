@@ -256,6 +256,7 @@ export function Unconfigured() {
           berubah; penyegaran data tanpa perubahan filter tidak
           menggeser halaman yang sedang dibaca. */}
       <TableCard
+        caption="Daftar ONU belum terkonfigurasi"
         key={`${oltId}-${needle}`}
         cardPageSize={12}
         query={listQuery}

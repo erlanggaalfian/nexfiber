@@ -373,6 +373,7 @@ export function Logs() {
           dari parameter URL mengembalikan halaman kartu ke 1
           setiap halaman/filter server berubah. */}
       <TableCard
+        caption="Daftar log aktivitas"
         key={params.toString()}
         cardPageSize={12}
         query={{ ...logs, data: logs.data?.items }}

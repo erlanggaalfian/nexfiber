@@ -329,6 +329,7 @@ export function Tr069() {
 
       <SectionHeader title="Profil TR-069" className="mb-3" />
       <TableCard
+        caption="Daftar profil TR-069"
         query={profiles}
         /* Kolom VLAN hanya tampil bila ada profil yang mengisinya:
            kolom strip penuh terbaca belum selesai dan memakan ruang
@@ -397,6 +398,7 @@ export function Tr069() {
           putaran 71) dan mengubur tabel Kesalahan di bawahnya. Tabel
           desktop tetap 25 per halaman. */}
       <TableCard
+        caption="Daftar perangkat di GenieACS"
         key={devPageNow}
         cardPageSize={12}
         query={devicesPaged}
@@ -461,6 +463,7 @@ export function Tr069() {
 
       <SectionHeader title="Kesalahan terakhir" className="mt-6 mb-3" />
       <TableCard
+        caption="Daftar kesalahan terakhir"
         query={faultsPaged}
         columns={[
           { label: "Kode", className: "w-[14%]" },

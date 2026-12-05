@@ -372,6 +372,7 @@ export function UserManagement() {
       </div>
 
       <TableCard
+        caption="Daftar pengguna"
         query={{ ...users, data: pageRows }}
         loadingText="Memuat pengguna…"
         empty={filtering ? "Tidak ada pengguna yang cocok dengan pencarian." : "Belum ada pengguna."}

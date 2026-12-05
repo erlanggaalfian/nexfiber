@@ -210,7 +210,10 @@ export function Field({ label, error, required, hint, children }: { label: strin
           isian yang mati saat ubah (tipe OLT, nomor VLAN, CN VPN)
           supaya tombol mati tidak terbaca tanpa sebab. */}
       {hint && <span id={hintId} className="mt-1.5 block text-xs text-muted">{hint}</span>}
-      {error && <span id={errorId} className="mt-1.5 block text-xs text-down">{error}</span>}
+      {/* role=alert sama seperti galat PasswordField dan Row modal:
+          galat yang muncul sesudah kirim diumumkan, bukan hanya
+          terbaca lewat aria-describedby saat isian difokuskan. */}
+      {error && <span id={errorId} className="mt-1.5 block text-xs text-down" role="alert">{error}</span>}
     </div>
   );
 }
@@ -231,7 +234,7 @@ export function FieldGroup({ label, error, required, children }: { label: string
         {required && <span aria-hidden className="text-down"> *</span>}
       </legend>
       {children}
-      {error && <span id={errorId} className="mt-1.5 block text-xs text-down">{error}</span>}
+      {error && <span id={errorId} className="mt-1.5 block text-xs text-down" role="alert">{error}</span>}
     </fieldset>
   );
 }
@@ -306,8 +309,12 @@ function JobLoading({ jobId, status, since }: {
   const dur = secs === null ? null
     : secs < 60 ? `${secs} detik`
     : `${Math.floor(secs / 60)} mnt ${secs % 60} dtk`;
+  /* Tanpa aria-label: wilayah status mengumumkan perubahan isi teksnya;
+     aria-label pada wilayah hidup menimpa isi itu di sebagian pembaca
+     layar sehingga perubahan label status tidak terumumkan. Teksnya
+     sendiri sudah menyebut nomor job dan statusnya. */
   return (
-    <div role="status" aria-label={`Job ${jobId} ${jobStatusLabel(status)}`}>
+    <div role="status">
       <p className="flex items-center gap-1.5 text-muted">
         <CircleNotch size={14} aria-hidden
                      className="shrink-0 animate-spin text-brand motion-reduce:animate-none" />
@@ -348,7 +355,11 @@ export function JobTrace({ jobId }: { jobId: number | null }) {
        latar sunken; status gagal tetap terbaca lewat teks text-down. */
     <div className="mt-3 rounded-sm bg-sunken px-3 py-2 text-xs">
       {done ? (
-        <p className={`flex items-center gap-1.5 ${failed ? "text-down" : "text-muted"}`}>
+        /* Selesainya job diumumkan: JobLoading (role=status) lepas
+           saat job selesai, jadi tanpa peran di sini hasil akhir
+           hanya terbaca bila operator menjelajah ulang. Gagal memakai
+           alert, sama seperti toast hasil job. */
+        <p role={failed ? "alert" : "status"} className={`flex items-center gap-1.5 ${failed ? "text-down" : "text-muted"}`}>
           {failed
             ? <XCircle size={14} aria-hidden className="shrink-0" />
             : <CheckCircle size={14} aria-hidden className="shrink-0 text-up" />}
@@ -445,9 +456,13 @@ export type TableColumn = string | { label: string; className?: string; header?:
 const TABLE_WINDOW_AT = 100;
 const TABLE_CHUNK = 50;
 
-export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, row, card, loadingText, cardPageSize }: {
+export function TableCard<T>({ query, columns, caption, empty, emptyAction, emptyIcon, row, card, loadingText, cardPageSize }: {
   query: { isPending: boolean; isError: boolean; isFetching?: boolean; error: Error | null; data?: T[]; dataUpdatedAt?: number; refetch: () => void };
   columns: TableColumn[];
+  /** Nama tabel untuk pembaca layar (caption sr-only): tanpa ini
+   *  navigasi tabel mengumumkan tabel tanpa nama dan halaman
+   *  bertabel banyak (TR-069) tidak bisa dibedakan. */
+  caption: string;
   empty: string;
   emptyAction?: ReactNode;
   /** Ikon konteks keadaan kosong (satu bentuk dengan tab jaringan OLT). */
@@ -538,6 +553,7 @@ export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, ro
             {/* Kolom berlebar persen (w-[..%]) memakai layout tetap supaya
                 tabel renggang tidak menyebar (prototipe putaran 12). */}
             <table className={`tbl ${columns.some((c) => typeof c !== "string" && /w-\[/.test(c.className ?? "")) ? "tbl--fixed" : ""}`}>
+              <caption className="sr-only">{caption}</caption>
               {/* Bahasa kartu 2026-10-29 (DESIGN §8): section di atas adalah
                *  SATU kartu lembut (audit §3.1 2026-11-30: w-full rounded-xl
                *  12px + border-subtle + bg-surface + shadow-sm, wrapper
@@ -741,8 +757,24 @@ export function MultiFilter({ label, options, value, onChange, loading, error, o
  *  meluber dan bertumpuk chip baris sebelah, sementara badan chip
  *  sendiri tidak bisa diklik. */
 export function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }) {
+  /* Chip yang dihapus melepas dirinya dari DOM: tanpa pemindahan
+     fokus, fokus keyboard jatuh ke body dan operator harus menab
+     ulang dari awal halaman. Fokus pindah ke chip berikutnya (atau
+     sebelumnya), dan bila chip terakhir yang dihapus, ke isian cari
+     daftar itu. */
+  const handleRemove = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const btn = e.currentTarget;
+    const chips = Array.from(btn.parentElement?.querySelectorAll<HTMLButtonElement>("button") ?? []);
+    const idx = chips.indexOf(btn);
+    const next = chips[idx + 1] ?? chips[idx - 1];
+    onRemove();
+    requestAnimationFrame(() => {
+      if (next && document.contains(next)) next.focus();
+      else document.querySelector<HTMLInputElement>('main input[type="search"]')?.focus();
+    });
+  };
   return (
-    <button type="button" onClick={onRemove} aria-label={`Hapus filter ${label}`}
+    <button type="button" onClick={handleRemove} aria-label={`Hapus filter ${label}`}
             className="inline-flex min-h-11 items-center gap-1.5 rounded-sm border bg-sunken px-2.5 text-xs text-ink transition-colors duration-150 ease-out hover:bg-subtle motion-reduce:transition-none">
       {label}
       <X size={12} aria-hidden className="shrink-0 text-muted" />

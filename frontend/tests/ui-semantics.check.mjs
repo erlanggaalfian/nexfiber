@@ -229,7 +229,7 @@ check("penjaga nonaktif dan hapus pengguna selaras backend", () => {
 });
 
 check("ganti kata sandi memvalidasi saat kirim, bukan tombol mati diam", () => {
-  assert.ok(auth.includes('setError("Kata sandi saat ini wajib diisi")'), "validasi kata sandi saat ini hilang");
+  assert.ok(auth.includes('setFieldErrors({ old: "Kata sandi saat ini wajib diisi." })'), "validasi kata sandi saat ini hilang");
   assert.ok(!auth.includes("!canSave"), "tombol simpan mati diam kembali");
   assert.ok(auth.includes("newPw.length >= 8 && classes >= 2 ? 1 : 0"), "meter Cukup harus menuntut dua ragam karakter");
 });
@@ -959,6 +959,58 @@ check("tombol berulang Detail OLT dan TR-069 bernama sasarannya (putaran 77)", (
   assert.ok(tr069Card.includes("Hapus port forward ${dash(m.protocol)}"), "Hapus port forward harus bernama aturannya");
   const monitoring = src("components", "olt", "OltMonitoringTab.tsx");
   assert.ok(monitoring.includes("Distribusi status ONU dari ${nf.format(statusTotal)} ONU"), "bar status Monitoring harus menyebut totalnya");
+});
+
+check("fokus kembali sesudah dialog dan chip filter tutup (putaran 78)", () => {
+  assert.ok(modalShell.includes("const [restoreEl]"), "ModalFrame harus mencatat elemen terfokus sebelum dialog terbuka");
+  assert.ok(modalShell.includes("if (restoreEl && document.contains(restoreEl)) restoreEl.focus()"), "ModalFrame harus memulihkan fokus saat dialog lepas");
+  assert.ok(layout.includes("onCloseAutoFocus"), "sheet Pengaturan mobile harus memulihkan fokus saat tutup");
+  assert.ok(layout.includes("data-settings-trigger"), "tombol tab Lainnya harus menjadi sasaran pemulihan fokus sheet");
+  assert.ok(crud.includes("const handleRemove"), "FilterChip harus memindahkan fokus sesudah chip dihapus");
+  assert.ok(crud.includes('document.querySelector<HTMLInputElement>(\'main input[type="search"]\')'), "chip terakhir yang dihapus harus memindahkan fokus ke isian cari");
+});
+
+check("semua tabel bernama caption untuk pembaca layar (putaran 78)", () => {
+  assert.ok(crud.includes('<caption className="sr-only">{caption}</caption>'), "TableCard harus merender caption sr-only");
+  assert.ok(crud.includes("caption: string;"), "caption TableCard harus wajib supaya pemanggil baru tidak lupa");
+  const callerFiles = [
+    ["pages", "Configured.tsx"], ["pages", "Unconfigured.tsx"], ["pages", "Logs.tsx"],
+    ["pages", "settings", "OltManagement.tsx"], ["pages", "settings", "OnuTypes.tsx"],
+    ["pages", "settings", "SpeedProfile.tsx"], ["pages", "settings", "UserManagement.tsx"],
+    ["pages", "settings", "Tr069.tsx"], ["pages", "settings", "VpnTunnels.tsx"],
+    ["components", "settings", "splitters", "PresetTab.tsx"],
+    ["components", "settings", "splitters", "SplitterTab.tsx"],
+    ["components", "settings", "splitters", "ZoneTab.tsx"],
+    ["components", "olt", "OltCardsTable.tsx"], ["components", "olt", "OltUplinkTable.tsx"],
+    ["components", "olt", "OltDetailTab.tsx"], ["components", "olt", "OltDaftarOnuTab.tsx"],
+    ["components", "olt", "OltPonTable.tsx"], ["components", "olt", "OltVlansTab.tsx"],
+  ];
+  for (const f of callerFiles) {
+    const body = src(...f);
+    const tables = (body.match(/<TableCard/g) ?? []).length;
+    const captions = (body.match(/caption="/g) ?? []).length;
+    assert.equal(captions, tables, `${f.join("/")} harus memberi caption ke tiap TableCard`);
+  }
+  assert.ok(src("components", "settings", "splitters", "SplitterDrawer.tsx").includes("Daftar ONU terpasang pada splitter"), "tabel SplitterDrawer harus bernama");
+  assert.ok(src("components", "onu", "detail", "OnuServiceCard.tsx").includes("Daftar layanan ONU"), "tabel layanan ONU harus bernama");
+  assert.ok(tr069Card.includes("Daftar aturan ACL FiberHome"), "tabel ACL harus bernama");
+  assert.ok(src("components", "olt", "OltNetworkTabs.tsx").includes("Daftar profil VoIP"), "tabel jaringan OLT harus bernama");
+});
+
+check("galat auth per isian berfokus dan selesai job terumumkan (putaran 78)", () => {
+  const login = src("pages", "Login.tsx");
+  assert.ok(login.includes('aria-invalid={error ? true : undefined}'), "Field auth harus menandai aria-invalid saat galat");
+  assert.ok(login.includes('focusField("login-username")'), "Login harus memfokuskan isian yang galat");
+  assert.ok(login.includes('focusField("login-password")'), "Login harus memfokuskan kata sandi yang galat");
+  const setup = src("pages", "Setup.tsx");
+  assert.ok(setup.includes('focusField("setup-username")'), "Setup harus memfokuskan isian yang galat");
+  assert.ok(setup.includes('focusField("setup-confirm")'), "Setup harus memfokuskan ulangi kata sandi yang galat");
+  const auth = src("lib", "auth.tsx");
+  assert.ok(auth.includes('document.getElementById("pw-old")?.focus()'), "Ubah kata sandi harus memfokuskan isian yang galat");
+  assert.ok(auth.includes('document.getElementById("pw-confirm")?.focus()'), "Ubah kata sandi harus memfokuskan ulangi yang galat");
+  assert.ok(modalShell.includes("id?: string;"), "PasswordField harus menerima id tetap untuk pemindahan fokus");
+  assert.ok(crud.includes('role={failed ? "alert" : "status"}'), "selesainya job di JobTrace harus terumumkan");
+  assert.ok(crud.includes('id={errorId} className="mt-1.5 block text-xs text-down" role="alert"'), "galat Field harus role=alert seperti PasswordField");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

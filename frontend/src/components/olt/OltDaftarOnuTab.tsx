@@ -124,6 +124,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
           mengembalikan halaman kartu ke 1 supaya label "Menampilkan"
           tidak menunjuk potongan halaman server sebelumnya. */}
       <TableCard
+        caption="Daftar ONU"
         key={`${page}-${debouncedTerm}`}
         cardPageSize={12}
         query={rows}

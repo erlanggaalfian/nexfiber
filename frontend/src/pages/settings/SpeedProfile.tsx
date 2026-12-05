@@ -311,6 +311,7 @@ export function SpeedProfile() {
       <JobTrace jobId={pushJob} />
 
       <TableCard
+        caption="Daftar profil kecepatan"
         query={{ ...profiles, data: pageRows }}
         loadingText="Memuat profil kecepatan…"
         empty={searching ? "Tidak ada profil yang cocok dengan pencarian." : `Belum ada profil kecepatan ${direction === "download" ? "unduh" : "unggah"}.`}

@@ -60,6 +60,7 @@ export function OltUplinkTable({ query, onEdit }: {
 }) {
   return (
     <TableCard
+      caption="Daftar port uplink"
       query={query}
       /* Media dan Admin dilebur ke subteks sel Port, Duplex ke Speed
          (prototipe putaran 12): kolom Aksi muat utuh, lebar kolom tetap. */

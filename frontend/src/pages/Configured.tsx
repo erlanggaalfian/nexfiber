@@ -617,6 +617,7 @@ export function Configured() {
           halaman kartu pada penyegaran berkala. Pilihan massal
           tetap tersimpan per nomor seri lintas halaman kartu. */}
       <TableCard
+        caption="Daftar ONU terkonfigurasi"
         key={params.toString()}
         cardPageSize={12}
         query={{ ...onus, data: rows }}

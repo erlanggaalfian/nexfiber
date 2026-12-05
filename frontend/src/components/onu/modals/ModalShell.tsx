@@ -10,7 +10,7 @@
  */
 import { Eye, EyeSlash, Info, Warning, X } from "@phosphor-icons/react";
 import { Dialog } from "radix-ui";
-import { cloneElement, isValidElement, useId, useState, type ReactElement, type ReactNode } from "react";
+import { cloneElement, isValidElement, useEffect, useId, useState, type ReactElement, type ReactNode } from "react";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
 import { Button } from "../../ui/button";
 import { IconTile } from "../../ui/KpiCard";
@@ -170,11 +170,15 @@ export function PasswordInput(
  *  aria-describedby, galat menandai aria-invalid. Satu pembungkus ini
  *  dipakai Login, Setup, dan form ganti kata sandi supaya kaitan
  *  aksesibilitasnya tidak berbeda antar halaman. */
-export function PasswordField({ label, hint, error, value, onChange, autoComplete, placeholder, minLength, required = true, icon }: {
+export function PasswordField({ label, hint, error, value, onChange, autoComplete, placeholder, minLength, required = true, icon, id: idProp }: {
   label: string; hint?: string; error?: string; value: string; onChange: (v: string) => void;
   autoComplete: string; placeholder?: string; minLength?: number; required?: boolean; icon?: ReactNode;
+  /** Id tetap dari pemanggil supaya form auth bisa memindahkan fokus
+   *  ke isian yang galat sesudah kirim. */
+  id?: string;
 }) {
-  const id = useId();
+  const autoId = useId();
+  const id = idProp ?? autoId;
   const hintId = hint ? `${id}-hint` : undefined;
   const errorId = error ? `${id}-error` : undefined;
   const describedBy = [hintId, errorId].filter(Boolean).join(" ") || undefined;
@@ -346,6 +350,20 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
   children?: ReactNode;
 }) {
   const branded = icon !== undefined || subtitle !== undefined;
+  /* Pemulihan fokus sesudah dialog tutup: shell ini dirender bersyarat
+     tanpa Dialog.Trigger, jadi Radix tidak punya pemicu untuk
+     dikembalikan fokusnya dan fokus jatuh ke body setiap modal,
+     drawer, dan konfirmasi ditutup. Elemen yang terfokus sebelum
+     dialog terbuka dicatat saat render pertama (sebelum fokus awal
+     Radix berjalan) dan difokuskan lagi saat dialog lepas, bila
+     elemen itu masih ada (baris yang baru dihapus tidak ada lagi,
+     fokus dibiarkan di body). */
+  const [restoreEl] = useState<HTMLElement | null>(() =>
+    typeof document !== "undefined" && document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+      ? document.activeElement : null);
+  useEffect(() => () => {
+    if (restoreEl && document.contains(restoreEl)) restoreEl.focus();
+  }, [restoreEl]);
   return (
     <>
     <Dialog.Root open onOpenChange={(o) => !o && !busy && onClose()}>

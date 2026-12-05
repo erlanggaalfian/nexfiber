@@ -85,6 +85,8 @@ export function OnuHardwareCard(
             {cfgBlocked && <p className="mb-2 text-sm text-muted">{cfgReason}</p>}
             <div className="mb-2 hidden overflow-x-auto rounded-lg md:block">
               <table className="tbl tbl--fixed">
+                <caption className="sr-only">Daftar SSID wireless</caption>
+                <caption className="sr-only">Daftar port LAN</caption>
                 <thead>
                   <tr>
                     <th scope="col" className="w-[24%]">Port</th>

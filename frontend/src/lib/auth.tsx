@@ -29,6 +29,7 @@ export async function login(username: string, password: string) {
     dengan password baru supaya sesi berjalan dengan token yang baru. */
 function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => void; title?: string; page?: boolean }) {
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<{ old?: string; new?: string; confirm?: string }>({});
   const [busy, setBusy] = useState(false);
   const [oldPw, setOldPw] = useState("");
   const [newPw, setNewPw] = useState("");
@@ -66,10 +67,28 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
     : undefined;
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!oldPw) return setError("Kata sandi saat ini wajib diisi");
-    if (!newPw) return setError("Kata sandi baru wajib diisi");
-    if (sameAsOld) return setError("Kata sandi baru tidak boleh sama dengan kata sandi lama");
-    if (newPw !== confirm) return setError("Kata sandi baru tidak sama");
+    /* Galat validasi per isian + fokus ke isian itu (pola Login dan
+       Setup); banner hanya untuk galat server. */
+    if (!oldPw) {
+      setFieldErrors({ old: "Kata sandi saat ini wajib diisi." });
+      document.getElementById("pw-old")?.focus();
+      return;
+    }
+    if (!newPw) {
+      setFieldErrors({ new: "Kata sandi baru wajib diisi." });
+      document.getElementById("pw-new")?.focus();
+      return;
+    }
+    if (sameAsOld) {
+      document.getElementById("pw-new")?.focus();
+      return;
+    }
+    if (newPw !== confirm) {
+      setFieldErrors({ confirm: "Kata sandi baru belum sama." });
+      document.getElementById("pw-confirm")?.focus();
+      return;
+    }
+    setFieldErrors({});
     setBusy(true);
     setError("");
     try {
@@ -82,10 +101,14 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
   }
   const fields = (
     <>
-      <PasswordField label="Kata sandi saat ini" value={oldPw} onChange={setOldPw} autoComplete="current-password" />
-      <PasswordField label="Kata sandi baru" value={newPw} onChange={setNewPw} autoComplete="new-password"
+      <PasswordField label="Kata sandi saat ini" id="pw-old" error={fieldErrors.old} value={oldPw}
+               onChange={(v) => { setOldPw(v); setFieldErrors((p) => ({ ...p, old: undefined })); }}
+               autoComplete="current-password" />
+      <PasswordField label="Kata sandi baru" id="pw-new" value={newPw}
+               onChange={(v) => { setNewPw(v); setFieldErrors((p) => ({ ...p, new: undefined })); }}
+               autoComplete="new-password"
                hint={sameAsOld ? undefined : strengthHint}
-               error={sameAsOld ? "Kata sandi baru tidak boleh sama dengan kata sandi lama." : undefined} />
+               error={fieldErrors.new ?? (sameAsOld ? "Kata sandi baru tidak boleh sama dengan kata sandi lama." : undefined)} />
       {newPw.length > 0 && (
         <div className="-mt-1 mb-3">
           <div className="flex gap-1" aria-hidden>
@@ -96,9 +119,11 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
           <p className="mt-1 text-xs text-muted" aria-live="polite">Kekuatan: {strengthLabel || "Lemah"}</p>
         </div>
       )}
-      <PasswordField label="Ulangi kata sandi baru" value={confirm} onChange={setConfirm} autoComplete="new-password"
+      <PasswordField label="Ulangi kata sandi baru" id="pw-confirm" value={confirm}
+               onChange={(v) => { setConfirm(v); setFieldErrors((p) => ({ ...p, confirm: undefined })); }}
+               autoComplete="new-password"
                hint="Ketik ulang kata sandi baru yang sama."
-               error={mismatch ? "Kata sandi baru belum sama." : undefined} />
+               error={fieldErrors.confirm ?? (mismatch ? "Kata sandi baru belum sama." : undefined)} />
       <AuthError message={error} />
     </>
   );

@@ -97,6 +97,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
     <section className="entrance mb-4">
       <TabHead title="Port PON" />
       <TableCard
+          caption="Daftar port PON"
           query={query}
           cardPageSize={12}
           columns={[

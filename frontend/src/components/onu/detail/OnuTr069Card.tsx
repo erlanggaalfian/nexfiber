@@ -981,6 +981,7 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
               per aturan supaya panel tidak bergulir menyamping. */}
           <div className="hidden overflow-x-auto sm:block">
             <table className="tbl">
+              <caption className="sr-only">Daftar aturan ACL FiberHome</caption>
               <thead>
                 <tr>
                   <th scope="col">ID</th>

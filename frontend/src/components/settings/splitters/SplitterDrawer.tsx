@@ -166,6 +166,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
           ) : detail.data?.onus.length ? (
             <div className="overflow-x-auto">
               <table className="tbl tbl--flush">
+                <caption className="sr-only">Daftar ONU terpasang pada splitter</caption>
                 <thead>
                   <tr><th scope="col" className="text-right">Port</th><th scope="col">Nomor seri</th><th scope="col">Nama pelanggan</th></tr>
                 </thead>

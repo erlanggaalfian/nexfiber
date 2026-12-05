@@ -40,6 +40,7 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
         </span>
       </FilterBar>
       <TableCard
+        caption="Daftar zona"
         query={{ ...query, data: pageRows }}
         loadingText="Memuat zona…"
         empty={q.trim() !== "" ? "Tidak ada zona yang cocok dengan pencarian." : "Belum ada zona."}

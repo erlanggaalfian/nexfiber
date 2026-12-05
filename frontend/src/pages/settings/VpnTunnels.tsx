@@ -287,6 +287,7 @@ export function VpnTunnels() {
       />
 
       <TableCard
+        caption="Daftar tunnel VPN"
         query={tableQuery}
         columns={[
           { label: "Status", className: "w-[13%]" },

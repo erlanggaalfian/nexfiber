@@ -36,6 +36,7 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
         </button>
       </div>
       <TableCard
+        caption="Daftar ONU pada OLT ini"
         query={rows}
         columns={[{ label: "Pelanggan", className: "w-[38%]" }, { label: "PON", className: "w-[14%]" },
           { label: "Status", className: "w-[24%] text-center" }, { label: "Rx", className: "w-[24%] text-right" }]}
@@ -166,6 +167,7 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
           </div>
           <div className="overflow-x-auto">
             <table className="tbl tbl--fixed tbl--flush">
+              <caption className="sr-only">Pengaturan OLT</caption>
               <thead>
                 <tr><th scope="col" className="w-[38%]">Pengaturan</th><th scope="col">Nilai</th></tr>
               </thead>

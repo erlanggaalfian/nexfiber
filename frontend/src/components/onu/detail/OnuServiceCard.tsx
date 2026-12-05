@@ -202,6 +202,7 @@ export function OnuSpeedProfileCard(
       <Section label="Profil Kecepatan" note="Batas laju QoS" card id="profil">
         <div className="mb-2 hidden overflow-x-auto rounded-lg md:block">
           <table className="tbl tbl--fixed">
+            <caption className="sr-only">Daftar layanan ONU</caption>
             <thead>
               <tr>
                 <th scope="col" className="w-[18%]">Layanan</th>

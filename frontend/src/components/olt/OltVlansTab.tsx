@@ -435,6 +435,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
           ONU putaran 71: OLT ber-VLAN banyak membuat halaman mobile
           sangat panjang. Tabel desktop tetap 20 per halaman. */}
       <TableCard
+        caption="Daftar VLAN"
         key={`${safePage}-${needle}`}
         cardPageSize={12}
         query={tableQuery}

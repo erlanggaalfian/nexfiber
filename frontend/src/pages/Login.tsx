@@ -38,10 +38,12 @@ export function AuthCard({ onSubmit, children }: { onSubmit: (e: FormEvent<HTMLF
   );
 }
 
-export function Field({ label, hint, id, ...rest }: { label: string; hint?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
+export function Field({ label, hint, error, id, ...rest }: { label: string; hint?: string; error?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
   const autoId = useId();
   const fieldId = id ?? autoId;
   const hintId = hint ? `${fieldId}-hint` : undefined;
+  const errorId = error ? `${fieldId}-error` : undefined;
+  const describedBy = [hintId, errorId].filter(Boolean).join(" ") || undefined;
   const required = rest.required !== false;
   return (
     <div className="mb-3.5">
@@ -49,10 +51,22 @@ export function Field({ label, hint, id, ...rest }: { label: string; hint?: stri
         {label}
         {required && <span aria-hidden className="text-down"> *</span>}
       </label>
-      <input required={required} aria-required={required || undefined} className={input} id={fieldId} aria-describedby={hintId} {...rest} />
+      {/* Galat per isian sama seperti PasswordField: aria-invalid dan
+          teks galat terhubung aria-describedby, bukan hanya banner
+          umum yang tidak menyebut isian mana yang salah. */}
+      <input required={required} aria-required={required || undefined} aria-invalid={error ? true : undefined}
+             className={input} id={fieldId} aria-describedby={describedBy} {...rest} />
       {hint && <span id={hintId} className="mt-1.5 block text-xs text-muted">{hint}</span>}
+      {error && <span id={errorId} className="mt-1.5 block text-xs text-down" role="alert">{error}</span>}
     </div>
   );
+}
+
+/** Pindahkan fokus ke isian yang galat sesudah kirim: banner saja
+ *  membuat pengguna keyboard dan pembaca layar menebak isian mana
+ *  yang harus diperbaiki. */
+export function focusField(id: string) {
+  document.getElementById(id)?.focus();
 }
 
 /** Galat auth satu bentuk untuk Login, Setup, dan Ubah kata sandi:
@@ -105,16 +119,24 @@ export function Login() {
   const navigate = useNavigate();
   const setup = useSetupNeeded();
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<{ username?: string; password?: string }>({});
   const [busy, setBusy] = useState(false);
   const [password, setPassword] = useState("");
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
-    if (!String(f.get("username") ?? "").trim() || !password) {
-      setError("Isi nama pengguna dan kata sandi.");
+    if (!String(f.get("username") ?? "").trim()) {
+      setFieldErrors({ username: "Nama pengguna wajib diisi." });
+      focusField("login-username");
       return;
     }
+    if (!password) {
+      setFieldErrors({ password: "Kata sandi wajib diisi." });
+      focusField("login-password");
+      return;
+    }
+    setFieldErrors({});
     setBusy(true);
     setError("");
     try {
@@ -139,9 +161,12 @@ export function Login() {
   return (
     <AuthCard onSubmit={submit}>
       <h1 className="sr-only">Masuk</h1>
-      <Field label="Nama pengguna" name="username" autoFocus={shouldAutoFocus()} autoComplete="username" spellCheck={false}
+      <Field label="Nama pengguna" name="username" id="login-username" error={fieldErrors.username}
+             onChange={() => setFieldErrors((p) => ({ ...p, username: undefined }))}
+             autoFocus={shouldAutoFocus()} autoComplete="username" spellCheck={false}
              placeholder="Contoh: operator1" />
-      <PasswordField label="Kata sandi" value={password} onChange={setPassword}
+      <PasswordField label="Kata sandi" id="login-password" error={fieldErrors.password} value={password}
+                     onChange={(v) => { setPassword(v); setFieldErrors((p) => ({ ...p, password: undefined })); }}
                      autoComplete="current-password" />
       <AuthError message={error} />
       <Button type="submit" variant="fiber" className="w-full justify-center" disabled={busy} busy={busy}>

@@ -130,6 +130,9 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
           <>
             <div className="hidden overflow-x-auto lg:block">
               <table className="tbl tbl--fixed">
+                <caption className="sr-only">Daftar profil VoIP</caption>
+                <caption className="sr-only">Daftar subnet</caption>
+                <caption className="sr-only">Daftar pool IP</caption>
                 {/* Terpakai 12% dan Bebas 8%: pasangan "12.345 / 65.536"
                     dan hitungan bebas 7 digit meluber pada lebar lama
                     10%/6% di tabel fixed-layout; ruangnya dari Nama dan

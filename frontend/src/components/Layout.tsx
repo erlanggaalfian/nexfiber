@@ -598,7 +598,15 @@ function SettingsSheet({ open, onClose }: { open: boolean; onClose: () => void }
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[3px] data-[state=open]:animate-[fade-in_150ms_ease-out] motion-reduce:animate-none lg:hidden" />
-        <Dialog.Content className="fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-xl border-t border-subtle bg-surface px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-modal data-[state=open]:animate-[sheet-in_var(--motion-panel)_ease-out] motion-reduce:animate-none lg:hidden">
+        <Dialog.Content
+          /* Sheet dibuka dari tombol tab Lainnya tanpa Dialog.Trigger,
+             jadi fokus dikembalikan ke tombol itu secara eksplisit;
+             tanpa ini fokus jatuh ke body sesudah sheet tutup. */
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            document.querySelector<HTMLElement>("[data-settings-trigger]")?.focus();
+          }}
+          className="fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-xl border-t border-subtle bg-surface px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-modal data-[state=open]:animate-[sheet-in_var(--motion-panel)_ease-out] motion-reduce:animate-none lg:hidden">
           <Dialog.Description className="sr-only">
             Menu pengaturan, Logs, dan ubah kata sandi.
           </Dialog.Description>
@@ -684,7 +692,7 @@ function BottomNav({ pending }: { pending: number }) {
         const exact = pathname === t.to;
         if (t.to === "/lainnya") {
           return (
-            <button key={t.to} type="button" onClick={() => setSheetOpen(true)}
+            <button key={t.to} type="button" data-settings-trigger onClick={() => setSheetOpen(true)}
                     aria-current={active ? "true" : undefined} aria-haspopup="dialog"
                     className={tabCls(active)}>
               {tabInner(t, active)}
