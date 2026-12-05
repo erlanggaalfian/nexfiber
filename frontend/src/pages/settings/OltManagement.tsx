@@ -619,6 +619,10 @@ export function OltManagement() {
                       title={`${nf.format(o.onu_online)} dari ${nf.format(o.onu_count)} ONU online${o.onu_count > 0 ? ` (${fmt1((o.onu_online / o.onu_count) * 100)}%)` : ""}${o.onu_los > 0 ? ` · ${nf.format(o.onu_los)} LOS` : ""}`}>
                   <Bar pct={o.onu_count > 0 ? (o.onu_online / o.onu_count) * 100 : 0} tone="bg-signal-good" className="w-9 shrink-0" />
                   <span className="whitespace-nowrap">{nf.format(o.onu_online)}/{nf.format(o.onu_count)}</span>
+                  {/* Persen online hanya di title sel: salinannya sr-only
+                      supaya pembaca layar mendengarnya tanpa menambah
+                      angka terlihat di sel yang sempit. */}
+                  {o.onu_count > 0 && <span className="sr-only">{fmt1((o.onu_online / o.onu_count) * 100)}% online</span>}
                   {o.onu_los > 0 ? <span className="shrink-0 font-semibold whitespace-nowrap text-down">{nf.format(o.onu_los)} LOS</span> : null}
                 </span>
               )}

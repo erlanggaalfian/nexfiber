@@ -203,7 +203,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
           </Field>
           <FilterStateNote loading={zones.isPending}
                            error={zones.isError ? errText(zones.error) : null}
-                           onRetry={() => zones.refetch()} retryBusy={zones.isFetching} />
+                           onRetry={() => zones.refetch()} retryBusy={zones.isFetching} label="Zona" />
           <p className="text-sm text-muted">Zona tersimpan per ONU dan bisa berbeda antar ONU di port yang sama. Pilihan di sini menimpa zona semua ONU aktif di port ini, jadi zona tujuan wajib dipilih secara eksplisit.</p>
         </Drawer>
       )}

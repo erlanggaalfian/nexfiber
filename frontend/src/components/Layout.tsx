@@ -11,7 +11,7 @@ import { describeJobError, formatJobError } from "../lib/jobError";
 import { HEADER, TABS, pageTitle, settingsFor } from "../lib/nav";
 import { CaretRight, ClockCounterClockwise, Key } from "@phosphor-icons/react";
 import { THEMES, useTheme, type Theme } from "../lib/theme";
-import { fmtTime, onuName, ponLabel, roleLabel, statusDot, statusLabel } from "./data";
+import { fmtTime, nf, onuName, ponLabel, roleLabel, statusDot, statusLabel } from "./data";
 import { ToastProvider, useToast } from "./ui/Toast";
 import { Button } from "./ui/button";
 import { ThemeToggle } from "./ui/ThemeToggle";
@@ -432,14 +432,14 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
                 ) : onuFailed ? (
                   <p className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm text-down" role="alert">
                     Pencarian ONU gagal.
-                    <Button size="sm" variant="secondary" busy={onus.isFetching} onClick={() => onus.refetch()}>Coba lagi</Button>
+                    <Button size="sm" variant="secondary" aria-label="Coba lagi mencari ONU" busy={onus.isFetching} onClick={() => onus.refetch()}>Coba lagi</Button>
                   </p>
                 ) : onuHits.length > 0 ? (
                   <>
                     <ul>{onuHits.map((h) => row(h, hits.indexOf(h)))}</ul>
                     {(onus.data?.total ?? 0) > onuHits.length && (
                       <p className="px-3 py-1.5 text-xs text-secondary">
-                        Menampilkan {onuHits.length} dari {onus.data?.total} ONU. Persempit kata kunci untuk melihat lainnya.
+                        Menampilkan {nf.format(onuHits.length)} dari {nf.format(onus.data?.total ?? 0)} ONU. Persempit kata kunci untuk melihat lainnya.
                       </p>
                     )}
                   </>
@@ -454,7 +454,7 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
                 ) : oltFailed ? (
                   <p className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm text-down" role="alert">
                     Pencarian OLT gagal.
-                    <Button size="sm" variant="secondary" busy={olts.isFetching} onClick={() => olts.refetch()}>Coba lagi</Button>
+                    <Button size="sm" variant="secondary" aria-label="Coba lagi mencari OLT" busy={olts.isFetching} onClick={() => olts.refetch()}>Coba lagi</Button>
                   </p>
                 ) : oltHits.length > 0 ? (
                   <ul>{oltHits.map((h) => row(h, hits.indexOf(h)))}</ul>

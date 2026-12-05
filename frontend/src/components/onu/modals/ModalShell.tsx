@@ -574,7 +574,7 @@ export function ModalShell({
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <ModalError>{supportError}</ModalError>
           {onRetrySupport && (
-            <Button size="sm" variant="secondary" onClick={onRetrySupport} busy={supportRetryBusy}>Coba lagi</Button>
+            <Button size="sm" variant="secondary" aria-label="Coba lagi memuat data aksi" onClick={onRetrySupport} busy={supportRetryBusy}>Coba lagi</Button>
           )}
         </div>
       )}

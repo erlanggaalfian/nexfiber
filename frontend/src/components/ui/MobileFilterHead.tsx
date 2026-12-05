@@ -18,7 +18,7 @@
  */
 import { CaretDown } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 export function MobileFilterHead({ activeCount, children, className = "" }: {
   /** Jumlah filter yang sedang aktif (chip yang tampil di halaman). */
@@ -28,6 +28,7 @@ export function MobileFilterHead({ activeCount, children, className = "" }: {
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const panelId = useId();
   const active = activeCount > 0;
   return (
     <div className={`md:hidden ${className}`}>
@@ -35,6 +36,7 @@ export function MobileFilterHead({ activeCount, children, className = "" }: {
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
+        aria-controls={panelId}
         className={`flex min-h-12 w-full items-center justify-between gap-2 rounded-md border px-3 text-sm font-semibold transition-colors duration-150 ease-out motion-reduce:transition-none ${
           active
             ? "border-brand bg-brand text-on-fiber hover:opacity-90"
@@ -55,7 +57,7 @@ export function MobileFilterHead({ activeCount, children, className = "" }: {
           tinggi dari select; tepi bawah yang sejajar membuat isian
           sebaris, bukan melayang di tengah blok label. */}
       {open && (
-        <div className="mt-2 flex animate-[entrance-rise_200ms_ease-out] flex-wrap items-end gap-2 motion-reduce:animate-none">{children}</div>
+        <div id={panelId} className="mt-2 flex animate-[entrance-rise_200ms_ease-out] flex-wrap items-end gap-2 motion-reduce:animate-none">{children}</div>
       )}
     </div>
   );

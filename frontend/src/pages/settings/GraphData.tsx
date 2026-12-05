@@ -138,6 +138,14 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
     };
   });
   const hoverTitle = selectedT === null ? "" : fmtDateTime(new Date(selectedT).toISOString());
+  /* Ringkasan grafik untuk pembaca layar: satuan dan jumlah titik saja
+     tidak memberi tahu isi grafiknya. Sebut rentang waktunya dan nilai
+     terbesar tiap seri, sama seperti legenda dan sumbu yang terlihat. */
+  const chartSummary = series.map((s) => {
+    const vals = s.points.filter((p) => p.v !== null).map((p) => p.v as number);
+    return vals.length > 0 ? `${s.label} maks ${fmtValue(Math.max(...vals))}` : `${s.label} tanpa data`;
+  }).join(", ");
+  const chartLabel = `Grafik ${unit}, ${fmtDateTime(new Date(tStart).toISOString())} sampai ${fmtDateTime(new Date(tEnd).toISOString())}, ${chartSummary}, ${nf.format(all.length)} titik`;
   return (
     <div>
       <div className="flex gap-2.5">
@@ -153,7 +161,7 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
         <div className="min-w-0 grow">
           <div {...hover.containerProps} className="relative touch-pan-y rounded-md outline-none focus-visible:ring-2 focus-visible:ring-fiber/50">
             <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={`${height} block w-full`} role="img"
-                 aria-label={`Grafik ${unit}, ${nf.format(all.length)} titik`}>
+                 aria-label={chartLabel}>
               {ticks.map((t, i) => (
                 <line key={i} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                       strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />

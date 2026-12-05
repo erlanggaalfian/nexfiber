@@ -75,7 +75,7 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
       {profiles.isError && (
         <p className="mb-3 flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
           Daftar profil kecepatan gagal dimuat, laju di samping nama profil belum tampil.
-          <Button size="sm" variant="quiet" onClick={() => profiles.refetch()} busy={profiles.isFetching}>Coba lagi</Button>
+          <Button size="sm" variant="quiet" aria-label="Coba lagi memuat daftar profil kecepatan" onClick={() => profiles.refetch()} busy={profiles.isFetching}>Coba lagi</Button>
         </p>
       )}
       <TableCard

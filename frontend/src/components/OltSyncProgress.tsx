@@ -60,7 +60,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
     return (
       <p className="flex flex-wrap items-center gap-2 text-xs text-down" role="alert">
         Progres sinkron gagal dibaca.
-        <Button size="sm" variant="secondary" onClick={() => q.refetch()} busy={q.isFetching}>Coba lagi</Button>
+        <Button size="sm" variant="secondary" aria-label="Coba lagi memuat progres sinkron" onClick={() => q.refetch()} busy={q.isFetching}>Coba lagi</Button>
       </p>
     );
   }

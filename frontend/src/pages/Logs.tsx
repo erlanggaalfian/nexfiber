@@ -92,7 +92,7 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
       {headOnly && log.raw_truncated && full.isError && (
         <p className="flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
           Teks utuh gagal dimuat, yang tampil hanya potongan awal.
-          <Button size="sm" variant="quiet" onClick={() => full.refetch()} busy={full.isFetching}>Coba lagi</Button>
+          <Button size="sm" variant="quiet" aria-label={`Coba lagi memuat teks utuh log ${actionTitle(log.action, log.success)} ${fmtDateTimeSec(log.created_at)}`} onClick={() => full.refetch()} busy={full.isFetching}>Coba lagi</Button>
         </p>
       )}
       {full.data?.raw_truncated && (
@@ -313,7 +313,7 @@ export function Logs() {
           <option value="">Semua OLT</option>
           {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select>
-        <FilterStateNote loading={olts.isPending} error={olts.error?.message ?? null} onRetry={() => olts.refetch()} retryBusy={olts.isFetching} />
+        <FilterStateNote loading={olts.isPending} error={olts.error?.message ?? null} onRetry={() => olts.refetch()} retryBusy={olts.isFetching} label="OLT" />
       </span>
       <span className="inline-flex flex-col gap-1">
         <select value={userId} onChange={(e) => patch({ user_id: e.target.value })}
@@ -321,7 +321,7 @@ export function Logs() {
           <option value="">Semua pengguna</option>
           {(users.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}
         </select>
-        <FilterStateNote loading={users.isPending} error={users.error?.message ?? null} onRetry={() => users.refetch()} />
+        <FilterStateNote loading={users.isPending} error={users.error?.message ?? null} onRetry={() => users.refetch()} retryBusy={users.isFetching} label="Pengguna" />
       </span>
       {/* Label tanggal di atas isian di semua lebar (patokan label di
           atas isian): label sebaris desktop lama terbaca sebagai teks

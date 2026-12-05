@@ -314,8 +314,11 @@ export function ChartSkeleton() {
  *  tidak sekeluarga dengan keadaan kosong. `page` membungkusnya dalam
  *  kartu untuk keadaan yang menjadi seluruh isi halaman; tanpa `page`
  *  ia duduk di dalam kartu atau panel pemanggil. */
-export function ErrorState({ message, cause, onRetry, retryBusy, action, page = false }: {
-  message: string; cause?: string; onRetry?: () => void; retryBusy?: boolean; action?: ReactNode; page?: boolean;
+export function ErrorState({ message, cause, onRetry, retryBusy, retryLabel, action, page = false }: {
+  message: string; cause?: string; onRetry?: () => void; retryBusy?: boolean;
+  /** Nama tombol Coba lagi untuk pembaca layar; bawaannya menyebut pesannya. */
+  retryLabel?: string;
+  action?: ReactNode; page?: boolean;
 }) {
   const body = (
     <div className="flex flex-col items-center gap-3 px-6 py-10 text-center" role="alert">
@@ -326,7 +329,7 @@ export function ErrorState({ message, cause, onRetry, retryBusy, action, page = 
       {cause && <p className="max-w-md text-xs text-muted">{cause}</p>}
       {(onRetry || action) && (
         <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
-          {onRetry && <Button variant="fiber" onClick={onRetry} busy={retryBusy}>Coba lagi</Button>}
+          {onRetry && <Button variant="fiber" aria-label={retryLabel ?? `Coba lagi: ${message}`} onClick={onRetry} busy={retryBusy}>Coba lagi</Button>}
           {action}
         </div>
       )}
@@ -344,7 +347,7 @@ export function ErrorPage({ title, message, cause, onRetry, retryBusy, action }:
   return (
     <>
       <PageTitle title={title} />
-      <ErrorState page message={message} cause={cause} onRetry={onRetry} retryBusy={retryBusy} action={action} />
+      <ErrorState page message={message} cause={cause} onRetry={onRetry} retryBusy={retryBusy} retryLabel={`Coba lagi memuat ${title}`} action={action} />
     </>
   );
 }
@@ -365,7 +368,7 @@ export function StaleBanner({ onRetry, message, busy }: { onRetry?: () => void; 
         {message ?? "Penyegaran gagal. Data yang tampil adalah data terakhir."}
       </p>
       {onRetry && (
-        <Button size="sm" variant="secondary" className="ml-auto" onClick={onRetry} busy={busy}>Coba lagi</Button>
+        <Button size="sm" variant="secondary" className="ml-auto" aria-label={message ? `Coba lagi: ${message}` : "Coba lagi menyegarkan data"} onClick={onRetry} busy={busy}>Coba lagi</Button>
       )}
     </div>
   );

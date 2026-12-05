@@ -886,4 +886,41 @@ check("Coba lagi Authorize, Logs, dan sesi berpola busy (putaran 75)", () => {
   assert.ok(users.includes("retryBusy={admins.isFetching}"), "daftar Admin Users harus retryBusy");
 });
 
+check("toggle disclosure ber-aria-controls dan chevron kartu bernama tindakannya (putaran 76)", () => {
+  assert.ok(configured.includes('aria-label={`${open ? "Sembunyikan" : "Tampilkan"} detail ${onuDisplayName(o)}`}'), "chevron kartu Configured harus bernama tindakannya, bukan Detail X");
+  assert.ok(configured.includes("aria-controls={panelId}"), "chevron kartu Configured harus menunjuk panelnya");
+  assert.ok(configured.includes('aria-controls="configured-filter-lainnya"'), "tombol Filter lainnya harus menunjuk panelnya");
+  assert.ok(daftarOnuTab.includes('aria-label={`${open ? "Sembunyikan" : "Tampilkan"} detail ${onuDisplayName(o)}`}'), "chevron kartu Daftar ONU harus bernama tindakannya");
+  assert.ok(daftarOnuTab.includes("aria-controls={panelId}"), "chevron kartu Daftar ONU harus menunjuk panelnya");
+  const mobileFilterHead = src("components", "ui", "MobileFilterHead.tsx");
+  assert.ok(mobileFilterHead.includes("aria-controls={panelId}"), "kepala filter mobile harus menunjuk panelnya");
+  assert.ok(tr069Card.includes("aria-controls={panelId}"), "akordeon TR-069 harus menunjuk panelnya");
+  assert.ok(onuHeader.includes("aria-controls={panelId}"), "toggle Perangkat harus menunjuk panelnya");
+});
+
+check("semua Coba lagi bernama sasarannya (putaran 76)", () => {
+  assert.ok(data.includes("retryLabel ?? `Coba lagi: ${message}`"), "Coba lagi ErrorState harus bernama pesannya");
+  assert.ok(data.includes('retryLabel={`Coba lagi memuat ${title}`}'), "Coba lagi ErrorPage harus bernama halamannya");
+  assert.ok(data.includes('"Coba lagi menyegarkan data"'), "Coba lagi StaleBanner harus bernama");
+  assert.ok(crud.includes("aria-label={`Coba lagi membaca status job #${jobId}`}"), "Coba lagi JobTrace harus bernama job-nya");
+  assert.ok(crud.includes("`Coba lagi memuat pilihan ${label}`"), "Coba lagi FilterStateNote harus bernama pilihannya");
+  assert.ok(logs.includes("Coba lagi memuat teks utuh log"), "Coba lagi teks utuh Logs harus bernama log-nya");
+  assert.ok(logs.includes('retryBusy={users.isFetching} label="Pengguna"'), "filter Pengguna Logs harus retryBusy dan bernama");
+  assert.ok(authorize.includes("Coba lagi memuat pilihan"), "Coba lagi pilihan Authorize harus bernama");
+  assert.ok(authorize.includes('aria-label="Coba lagi memuat daftar port splitter"'), "Coba lagi port splitter Authorize harus bernama");
+  assert.ok(layout.includes('aria-label="Coba lagi mencari ONU"'), "Coba lagi pencarian ONU harus bernama");
+  assert.ok(layout.includes('aria-label="Coba lagi mencari OLT"'), "Coba lagi pencarian OLT harus bernama");
+  assert.ok(modalShell.includes('aria-label="Coba lagi memuat data aksi"'), "Coba lagi dukungan ModalShell harus bernama");
+  assert.ok(tr069.includes('aria-label="Coba lagi memuat status ACS"'), "Coba lagi status ACS harus bernama");
+});
+
+check("grafik Graph Data beringkas dan nilai persis tidak hanya di title (putaran 76)", () => {
+  assert.ok(graphData.includes("maks ${fmtValue(Math.max(...vals))}"), "ringkasan grafik harus menyebut nilai terbesar tiap seri");
+  assert.ok(graphData.includes("aria-label={chartLabel}"), "svg grafik harus memakai ringkasannya");
+  assert.ok(speed.includes('className="sr-only"> ({nf.format(kbps)} kbps)</span>'), "kbps persis Speed Profile harus terbaca pembaca layar");
+  assert.ok(oltMgmt.includes('className="sr-only">{fmt1((o.onu_online / o.onu_count) * 100)}% online</span>'), "persen online OLT harus terbaca pembaca layar");
+  assert.ok(dashboard.includes("×{nf.format(count)}"), "pengali aktivitas Dashboard harus berformat ribuan");
+  assert.ok(layout.includes("{nf.format(onus.data?.total ?? 0)}"), "total hasil pencarian cepat harus berformat ribuan");
+});
+
 console.log(`\n${passed} pemeriksaan lulus`);

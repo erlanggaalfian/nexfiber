@@ -128,7 +128,7 @@ export function MgmtIpModal(
             ) : vlans.isError ? (
               <span className="flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
                 VLAN gagal dimuat.
-                <Button size="sm" variant="secondary" onClick={() => vlans.refetch()} busy={vlans.isFetching}>Coba lagi</Button>
+                <Button size="sm" variant="secondary" aria-label="Coba lagi memuat VLAN" onClick={() => vlans.refetch()} busy={vlans.isFetching}>Coba lagi</Button>
               </span>
             ) : mgmtVlans.length === 0 ? (
               <p className="text-sm text-muted">
@@ -150,7 +150,7 @@ export function MgmtIpModal(
                 ) : pools.isError ? (
                   <span className="flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
                     Pool manajemen gagal dimuat.
-                    <Button size="sm" variant="secondary" onClick={() => pools.refetch()} busy={pools.isFetching}>Coba lagi</Button>
+                    <Button size="sm" variant="secondary" aria-label="Coba lagi memuat pool manajemen" onClick={() => pools.refetch()} busy={pools.isFetching}>Coba lagi</Button>
                   </span>
                 ) : mgmtPools.length === 0 ? (
                   <p className="text-sm text-muted">Belum ada pool manajemen untuk OLT ini. Isi alamat IP manual di bawah.</p>

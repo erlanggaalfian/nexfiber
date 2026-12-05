@@ -10,7 +10,7 @@
  *  grid `lg:grid-cols-12`, jadi kartu identitas tidak dipisah ke berkas sendiri.
  */
 import { CaretDown } from "@phosphor-icons/react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Link } from "react-router";
 import { coordText, fmt1, fmt2, fmtDateTime, fmtTime, onuStatusKey, rxBucket, RX_BUCKETS, SignalSegments, statusLabel, validRxDbm } from "../../data";
 import { IconTile } from "../../ui/KpiCard";
@@ -111,6 +111,7 @@ export function OnuHeaderCard(
   // sebelumnya tampil terbuka di blok Status Perangkat. Badge status tetap
   // di kepala: admin_state disabled menang atas status perangkat.
   const [open, setOpen] = useState(false);
+  const panelId = useId();
   const statusKey = onuStatusKey(d);
   // Tanpa bacaan Rx tampil sama untuk semua status termasuk LOS
   // (keputusan pemilik 2026-12-04): status LOS terbaca dari pill
@@ -144,7 +145,7 @@ export function OnuHeaderCard(
           panel TR-069). Bentuk lama flex-wrap pada tombol membuat
           chevron turun sendirian ke baris terakhir di mobile
           (tangkapan putaran 57). */}
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={panelId}
               className="group flex min-h-11 w-full items-center gap-x-2.5 text-left">
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-2">
         {/* Tile ikon yang sama dengan kepala Block lain (Informasi ONU,
@@ -178,7 +179,7 @@ export function OnuHeaderCard(
                    className={`shrink-0 text-muted transition duration-150 ease-out group-hover:text-brand motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
-        <div className="mt-4 flex flex-col gap-4 border-t border-line pt-4">
+        <div id={panelId} className="mt-4 flex flex-col gap-4 border-t border-line pt-4">
           {/* Panel port fisik dari katalog ONU Types (satu-satunya penurunan
               specs + port_configs ada di OnuHardwareRearPanel). */}
           <OnuHardwareRearPanel specs={specs} portConfigs={d.port_configs ?? null}

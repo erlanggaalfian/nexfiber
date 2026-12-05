@@ -10,7 +10,7 @@
  */
 import { CaretDown, ListBullets, MagnifyingGlass } from "@phosphor-icons/react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import {
   Confirm, FilterChip, MetaItem, MobileCard, MultiFilter, TableCard, filterInput, orDash,
@@ -85,6 +85,7 @@ function RxValue({ o }: { o: OnuRow }) {
 
 const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNavigate }: ConfiguredRowProps) {
   const [open, setOpen] = useState(false);
+  const panelId = useId();
   const statusKey = onuStatusKey(o);
   /* Sebab terakhir hanya masuk dropdown detail, dan hanya bila ONU tidak
      online serta sebabnya bukan nama statusnya sendiri: di muka kartu
@@ -127,10 +128,15 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
               onChange={(e) => onToggle(o.serial_number, e.target.checked)}
             />
           </label>
+          {/* Nama chevron menyebut tindakannya dan berubah mengikuti
+              keadaan: "Detail X" bertabrakan dengan nama kartu itu
+              sendiri ("Detail ONU X", navigasi ke halaman detail),
+              padahal chevron hanya membuka panel di tempat. */}
           <button
             type="button"
             aria-expanded={open}
-            aria-label={`Detail ${onuDisplayName(o)}`}
+            aria-controls={panelId}
+            aria-label={`${open ? "Sembunyikan" : "Tampilkan"} detail ${onuDisplayName(o)}`}
             onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
             className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted transition duration-150 ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle"
           >
@@ -143,7 +149,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
         <MetaItem label="PON" mono>{o.olt_name} · {pon}</MetaItem>
       </dl>
       {open && (
-        <div className="mt-4 animate-[entrance-rise_150ms_ease-out] border-t border-subtle pt-3.5 motion-reduce:animate-none">
+        <div id={panelId} className="mt-4 animate-[entrance-rise_150ms_ease-out] border-t border-subtle pt-3.5 motion-reduce:animate-none">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
             {/* Waktu persis terlihat dengan relatif di bawahnya
                 (pola kartu Unconfigured): title hover tidak
@@ -502,14 +508,14 @@ export function Configured() {
       {/* md (42px), sejajar isian cari dan MultiFilter di baris yang sama;
           sm 36px membuat tombol ini tampak tenggelam di antara keduanya
           (tangkapan putaran 48). */}
-      <Button onClick={() => setShowMoreFilters((v) => !v)} aria-expanded={showMoreFilters}>
+      <Button onClick={() => setShowMoreFilters((v) => !v)} aria-expanded={showMoreFilters} aria-controls="configured-filter-lainnya">
         {showMoreFilters ? "Sembunyikan filter" : "Filter lainnya"}
       </Button>
       {showMoreFilters && (
         /* Filter lanjutan dikelompokkan dalam satu panel berbingkai tipis
          * berjudul kecil, supaya baris filter tidak lagi terasa padat. Semua
          * 7 filter, urutan, label, dan perilaku dipertahankan. */
-        <div className="w-full rounded-xl border border-subtle bg-subtle p-5">
+        <div id="configured-filter-lainnya" className="w-full rounded-xl border border-subtle bg-subtle p-5">
           <p className="mb-3 text-xs font-semibold text-muted">Filter lainnya</p>
           <div className="flex flex-wrap items-center gap-3">
             <MultiFilter label="Sinyal" value={multi.signal} onChange={(v) => patch({ signal: v })}

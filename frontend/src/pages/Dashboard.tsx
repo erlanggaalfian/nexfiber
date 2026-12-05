@@ -636,7 +636,7 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
                   <span className="min-w-0 truncate text-muted" title={l.username ?? "sistem"}>{l.username ?? "sistem"}</span>
                   <span className="line-clamp-2 min-w-0 flex-1" title={actionTitle(l.action, l.success)}>{actionTitle(l.action, l.success)}</span>
                   {count > 1 && (
-                    <InfoTag mono title={`${count} kali`}>×{count}</InfoTag>
+                    <InfoTag mono title={`${nf.format(count)} kali`}>×{nf.format(count)}</InfoTag>
                   )}
                 </span>
                 {(l.onu_serial || l.olt_name) && (

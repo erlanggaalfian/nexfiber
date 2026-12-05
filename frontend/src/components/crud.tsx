@@ -334,7 +334,7 @@ export function JobTrace({ jobId }: { jobId: number | null }) {
       <div className="mt-3 rounded-sm bg-sunken px-3 py-2 text-xs">
         <p className="flex flex-wrap items-center gap-2 text-down" role="alert">
           Status job #{jobId} tidak bisa dibaca{error?.message ? `: ${error.message}` : ""}.
-          <Button size="sm" variant="secondary" onClick={() => refetch()} busy={isFetching}>Coba lagi</Button>
+          <Button size="sm" variant="secondary" aria-label={`Coba lagi membaca status job #${jobId}`} onClick={() => refetch()} busy={isFetching}>Coba lagi</Button>
         </p>
       </div>
     );
@@ -643,12 +643,14 @@ const SEARCH_MIN = 8;
  *  pilihan yang gagal dimuat tidak tampil sebagai belum ada pilihan.
  *  Dipakai MultiFilter dan pemilih OLT atau pengguna berbentuk select
  *  biasa supaya kalimat dan tombol Coba lagi-nya satu bentuk. */
-export function FilterStateNote({ loading, error, onRetry, retryBusy }: {
+export function FilterStateNote({ loading, error, onRetry, retryBusy, label }: {
   loading?: boolean;
   error?: string | null;
   onRetry?: () => void;
   /** Muat ulang pilihan sedang berjalan: Coba lagi berpola busy. */
   retryBusy?: boolean;
+  /** Nama pilihan yang dimuat, untuk nama tombol Coba lagi. */
+  label?: string;
 }) {
   if (loading) return <p className="p-1 text-sm text-muted">Memuat pilihan…</p>;
   if (error) {
@@ -656,7 +658,7 @@ export function FilterStateNote({ loading, error, onRetry, retryBusy }: {
       <p className="flex flex-wrap items-center gap-2 p-1 text-sm text-down" role="alert">
         Pilihan gagal dimuat.
         {onRetry && (
-          <Button size="sm" variant="quiet" onClick={onRetry} busy={retryBusy}>Coba lagi</Button>
+          <Button size="sm" variant="quiet" aria-label={label ? `Coba lagi memuat pilihan ${label}` : "Coba lagi memuat pilihan"} onClick={onRetry} busy={retryBusy}>Coba lagi</Button>
         )}
       </p>
     );
@@ -707,14 +709,14 @@ export function MultiFilter({ label, options, value, onChange, loading, error, o
             />
           )}
           {(loading || error) && options.length > 0 && (
-            <FilterStateNote loading={loading} error={error} onRetry={onRetry} retryBusy={retryBusy} />
+            <FilterStateNote loading={loading} error={error} onRetry={onRetry} retryBusy={retryBusy} label={label} />
           )}
           {/* Daftar opsi bisa discroll sendiri; overscroll-contain menahan rambatan
               scroll ke halaman di belakang popover (aturan sentral index.css
               hanya menutup badan modal + popover-nya, bukan daftar di dalam). */}
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {(loading || error) && options.length === 0 ? (
-              <FilterStateNote loading={loading} error={error} onRetry={onRetry} retryBusy={retryBusy} />
+              <FilterStateNote loading={loading} error={error} onRetry={onRetry} retryBusy={retryBusy} label={label} />
             ) : shown.length === 0 && (
               <p className="p-1 text-muted">{options.length === 0 ? "Belum ada pilihan" : "Tidak cocok"}</p>
             )}

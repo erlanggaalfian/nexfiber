@@ -93,10 +93,11 @@ function AccordionCard({ icon, title, summary, defaultOpen, onRefresh, refreshBu
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(!!defaultOpen);
+  const panelId = useId();
   return (
     <div className="overflow-hidden rounded-xl border border-line bg-surface">
       <div className="flex items-center gap-2 pr-2">
-        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={panelId}
                 className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3.5 text-left sm:px-5">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand-text">
             {icon}
@@ -121,7 +122,7 @@ function AccordionCard({ icon, title, summary, defaultOpen, onRefresh, refreshBu
           </Button>
         )}
       </div>
-      <div className="grid transition-[grid-template-rows] duration-300 ease-out"
+      <div id={panelId} className="grid transition-[grid-template-rows] duration-300 ease-out"
            style={{ gridTemplateRows: open ? "1fr" : "0fr" }}>
         <div className="min-h-0 overflow-hidden">
           <div className="border-t border-subtle px-4 py-3.5 sm:px-5">{children}</div>
@@ -1507,7 +1508,7 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
             <span className="text-sm text-down" role="alert">
               {(profiles.error ?? tr069.error)?.message ?? "Daftar profil gagal dimuat."}
             </span>
-            <Button size="sm" variant="secondary" onClick={() => { profiles.refetch(); tr069.refetch(); }} busy={profiles.isFetching || tr069.isFetching}>Coba lagi</Button>
+            <Button size="sm" variant="secondary" aria-label="Coba lagi memuat panel TR-069" onClick={() => { profiles.refetch(); tr069.refetch(); }} busy={profiles.isFetching || tr069.isFetching}>Coba lagi</Button>
           </span>
         ) : (
           <Select value={value} onChange={setSelected} label="Profil" autoFocus>

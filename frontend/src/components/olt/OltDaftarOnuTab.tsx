@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { CaretDown, ListBullets, MagnifyingGlass } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Link } from "react-router";
 import { MetaItem, MobileCard, TableCard, filterInput, orDash } from "../crud";
 import { onuDisplayName, onuStatusKey, reasonLabel, statusAccent, ponLabel } from "../data";
@@ -17,6 +17,7 @@ import { TabHead } from "./TabHead";
  *  (bukan arrow inline) supaya state buka/tutup sah sebagai hook. */
 function DaftarOnuCard({ o }: { o: OnuRow }) {
   const [open, setOpen] = useState(false);
+  const panelId = useId();
   const showReason = o.status !== "online" && o.last_down_reason && o.last_down_reason !== o.status;
   return (
     <MobileCard className={statusAccent(onuStatusKey(o))}>
@@ -35,10 +36,15 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
         <StatusBadge status={onuStatusKey(o)} reason={o.last_down_reason} withLabel={false} />
         <OpticalBadge dbm={o.rx_power_dbm} status={onuStatusKey(o)} className="text-xs text-muted" />
         <span className="font-mono-num text-xs text-muted">{ponLabel(o.slot, o.port, o.onu_index)}</span>
+        {/* Nama chevron menyebut tindakannya: "Detail X" bertabrakan
+            dengan tautan nama di atasnya yang menavigasi ke Detail
+            ONU, padahal chevron hanya membuka panel di tempat
+            (pola kartu Configured). */}
         <button
           type="button"
           aria-expanded={open}
-          aria-label={`Detail ${onuDisplayName(o)}`}
+          aria-controls={panelId}
+          aria-label={`${open ? "Sembunyikan" : "Tampilkan"} detail ${onuDisplayName(o)}`}
           onClick={() => setOpen((v) => !v)}
           className="ml-auto flex size-11 shrink-0 items-center justify-center rounded-full text-muted transition duration-150 ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle"
         >
@@ -46,7 +52,7 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
         </button>
       </div>
       {open && (
-        <div className="mt-3 animate-[entrance-rise_150ms_ease-out] border-t border-subtle pt-3 motion-reduce:animate-none">
+        <div id={panelId} className="mt-3 animate-[entrance-rise_150ms_ease-out] border-t border-subtle pt-3 motion-reduce:animate-none">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
             <MetaItem label="Nomor seri" mono truncate title={o.serial_number}>{o.serial_number}</MetaItem>
             <MetaItem label="Tipe ONU">{orDash(o.onu_type)}</MetaItem>

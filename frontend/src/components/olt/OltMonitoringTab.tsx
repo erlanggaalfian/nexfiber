@@ -135,7 +135,7 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
       </Panel>
       {refresh.isError && (
         <Panel title="Perbarui metrik gagal" className="mb-4" action={isManager ? (
-          <Button size="sm" variant="secondary" onClick={() => refresh.mutate()} disabled={refresh.isPending || jobBusy} busy={refresh.isPending || jobBusy}>Coba lagi</Button>
+          <Button size="sm" variant="secondary" aria-label="Coba lagi memperbarui metrik" onClick={() => refresh.mutate()} disabled={refresh.isPending || jobBusy} busy={refresh.isPending || jobBusy}>Coba lagi</Button>
         ) : undefined}>
           <p className="text-down">{refresh.error.message}</p>
         </Panel>

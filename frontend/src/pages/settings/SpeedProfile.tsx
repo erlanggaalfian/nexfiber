@@ -26,6 +26,10 @@ function SpeedValue({ kbps }: { kbps: number }) {
        putaran 51, berlaku kolom tabel dan meta kartu mobile). */
     <span title={`${nf.format(kbps)} kbps`} className="whitespace-nowrap">
       {p.value} <span className="text-[11px] text-muted">{p.unit}</span>
+      {/* kbps persisnya hanya di title (tidak terjangkau sentuhan dan
+          tidak diumumkan pembaca layar): salinannya sr-only supaya
+          nilai persisnya tetap terbaca tanpa memadatkan sel. */}
+      <span className="sr-only"> ({nf.format(kbps)} kbps)</span>
     </span>
   );
 }
@@ -297,7 +301,7 @@ export function SpeedProfile() {
           </Button>
         )}
         {olts.isError && (
-          <FilterStateNote error={olts.error.message} onRetry={() => olts.refetch()} retryBusy={olts.isFetching} />
+          <FilterStateNote error={olts.error.message} onRetry={() => olts.refetch()} retryBusy={olts.isFetching} label="OLT" />
         )}
         {canWrite && !oltId && !note && !olts.isError && (
           <span className="text-xs text-muted">Pilih satu OLT untuk membaca profil dari perangkat.</span>
