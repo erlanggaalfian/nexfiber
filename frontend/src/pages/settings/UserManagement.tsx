@@ -6,7 +6,7 @@ import { useForm } from "react-hook-form";
 import { Navigate } from "react-router";
 import * as z from "zod";
 import { masterName } from "../../lib/formSchemas";
-import { PageTitle, ROLE_LABEL, fmtAgo, fmtDateTime, roleLabel } from "../../components/data";
+import { PageTitle, ROLE_LABEL, fmtAgo, fmtDateTime, nf, roleLabel } from "../../components/data";
 import { Confirm, Dash, Field, FieldGroup, FilterStateNote, MobileCard, TableCard, cardActions, filterInput, input, orDash } from "../../components/crud";
 import { DrawerShell, ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
@@ -139,7 +139,7 @@ function UserDrawer({ edit, childCount, activeSuperadmins, onClose }: { edit: Us
     : edit.role === "superadmin" && role !== "superadmin" && activeSuperadmins <= 1
       ? "Superadmin aktif terakhir tidak bisa didemote. Buat Superadmin aktif lain dulu."
       : role === "user" && edit.role !== "user" && edit.olt_count > 0
-        ? `Pengguna ini masih memiliki ${edit.olt_count} OLT. Pindahkan atau hapus OLT-nya dulu sebelum peran diturunkan ke User.`
+        ? `Pengguna ini masih memiliki ${nf.format(edit.olt_count)} OLT. Pindahkan atau hapus OLT-nya dulu sebelum peran diturunkan ke User.`
         : role === "user" && edit.role !== "user" && childCount > 0
           ? `Pengguna ini masih punya ${childCount} User di bawahnya. Hapus atau pindahkan dulu sebelum peran diturunkan ke User.`
           : undefined;
@@ -327,7 +327,7 @@ export function UserManagement() {
   const activeSuperadmins = allRows.filter((r) => r.role === "superadmin" && r.is_active).length;
   const blockFor = (u: UserRow): { reason: string; guidance: string } | undefined => {
     if (u.olt_count > 0)
-      return { reason: `Masih memiliki ${u.olt_count} OLT, tidak bisa dinonaktifkan atau dihapus`, guidance: "Pindahkan kepemilikan OLT itu dulu" };
+      return { reason: `Masih memiliki ${nf.format(u.olt_count)} OLT, tidak bisa dinonaktifkan atau dihapus`, guidance: "Pindahkan kepemilikan OLT itu dulu" };
     const kids = childCount(u.id);
     if (kids > 0)
       return { reason: `Masih punya ${kids} User di bawahnya, tidak bisa dinonaktifkan atau dihapus`, guidance: "Hapus atau pindahkan User di bawahnya dulu" };
@@ -416,7 +416,7 @@ export function UserManagement() {
                 pemisah "·" di lebar 390px sehingga tanggal Dibuat yatim
                 di baris kedua. */}
             <p className="mt-1 font-mono-num text-xs leading-relaxed text-muted">
-              OLT {u.role === "user" ? "—" : u.olt_count} · Login terakhir {fmtDateTime(u.last_login_at)}
+              OLT {u.role === "user" ? "—" : nf.format(u.olt_count)} · Login terakhir {fmtDateTime(u.last_login_at)}
               <span className="block">Dibuat {fmtDateTime(u.created_at)}</span>
             </p>
             {/* Kartu sentuh: aksi berbingkai (secondary/danger) supaya
@@ -449,7 +449,7 @@ export function UserManagement() {
               <TonePill tone={u.role === "superadmin" ? "warn" : "idle"} dot={false}>{roleLabel(u.role)}</TonePill>
             </td>
             <td className="hidden font-mono-num break-all xl:table-cell">{orDash(u.admin_username)}</td>
-            <td className="font-mono-num text-right">{u.role === "user" ? Dash : u.olt_count}</td>
+            <td className="font-mono-num text-right">{u.role === "user" ? Dash : nf.format(u.olt_count)}</td>
             <td className="text-center">
               <TonePill tone={u.is_active ? "up" : "idle"}>{u.is_active ? "Aktif" : "Nonaktif"}</TonePill>
             </td>

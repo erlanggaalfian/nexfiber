@@ -270,7 +270,7 @@ function AttentionCard({ d }: { d: Dash }) {
       <SectionHead icon={<Warning size={16} />} tint="down" title="Perlu perhatian"
         right={<>
           <span className="text-sm text-muted max-sm:hidden">dari semua OLT</span>
-          <Link to="/configured" className="-mx-1 -my-3 inline-flex items-center px-1 py-3 text-sm font-medium text-brand-text hover:underline">Lihat semua</Link>
+          <Link to="/configured" aria-label="Lihat semua ONU di Configured" className="-mx-1 -my-3 inline-flex items-center px-1 py-3 text-sm font-medium text-brand-text hover:underline">Lihat semua</Link>
         </>} />
       {items.length === 0 ? (
         <EmptyState icon={<Warning size={22} aria-hidden />} message="Tidak ada yang perlu perhatian. Semua ONU dalam keadaan baik." />
@@ -295,7 +295,7 @@ function AttentionCard({ d }: { d: Dash }) {
                 {/* Di mobile kapsul + tombol turun ke baris kedua sejajar
                     teks (prototipe .attn2), bukan menyempitkan teks. */}
                 <TonePill tone={ATTN_TONE[x.tint]} dot={false} className="font-mono-num max-sm:ml-[46px]">{x.chip}</TonePill>
-                <Link to={x.to} className={`${buttonClass("secondary", "sm")} shrink-0`}>
+                <Link to={x.to} aria-label={`${x.action} ${x.title}`} className={`${buttonClass("secondary", "sm")} shrink-0`}>
                   {x.action}
                 </Link>
               </li>
@@ -511,7 +511,7 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
                     kartu sepertiga (tangkapan putaran 54). */}
                 <span className="mt-2 flex flex-col gap-y-1 text-[13px] text-muted">
                   <span className="flex flex-wrap gap-x-4">
-                    <span className="whitespace-nowrap"><span className="font-mono-num font-semibold text-ink">{o.onu_online}/{o.onu_count}</span> online</span>
+                    <span className="whitespace-nowrap"><span className="font-mono-num font-semibold text-ink">{nf.format(o.onu_online)}/{nf.format(o.onu_count)}</span> online</span>
                     <span className="whitespace-nowrap">CPU <span className="font-mono-num font-semibold text-ink">{fmtPct(o.cpu_pct)}</span></span>
                     <span className="whitespace-nowrap">RAM <span className="font-mono-num font-semibold text-ink">{fmtPct(o.ram_pct)}</span></span>
                   </span>
@@ -782,7 +782,7 @@ export function Dashboard() {
           {oltsGagal.length > 0 && (
             <div role="alert" className="entrance flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 sm:px-5">
               <p className="text-sm font-semibold text-warn">
-                <span className="font-mono-num">{oltsGagal.length}</span> dari <span className="font-mono-num">{q.data.olts.length}</span> OLT gagal disinkronkan. Data di bawah mungkin kedaluwarsa.
+                <span className="font-mono-num">{nf.format(oltsGagal.length)}</span> dari <span className="font-mono-num">{nf.format(q.data.olts.length)}</span> OLT gagal disinkronkan. Data di bawah mungkin kedaluwarsa.
               </p>
               <p className="text-xs text-muted">{oltsGagal.map((o) => o.name).join(" · ")}</p>
             </div>
@@ -800,7 +800,7 @@ export function Dashboard() {
           </div>
           <Card>
             <SectionHead icon={<Clock size={16} />} tint="warn" title="Aktivitas terbaru"
-              right={<Link to="/logs" className="-mx-1 -my-3 inline-flex items-center px-1 py-3 text-sm font-medium text-brand-text hover:underline">Lihat semua</Link>} />
+              right={<Link to="/logs" aria-label="Lihat semua aktivitas di Logs" className="-mx-1 -my-3 inline-flex items-center px-1 py-3 text-sm font-medium text-brand-text hover:underline">Lihat semua</Link>} />
             <ActivityFeed items={q.data.recent_activity} />
           </Card>
         </div>

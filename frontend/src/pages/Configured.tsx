@@ -95,7 +95,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
   return (
     /* Bantalan kartu 20px dari MobileCard (p-5); jarak antar kartu 16px
        dari tray TableCard bersama, sama dengan daftar mobile lain. */
-    <MobileCard onClick={() => onNavigate(o.id)} className={statusAccent(statusKey)}>
+    <MobileCard onClick={() => onNavigate(o.id)} ariaLabel={`Detail ONU ${onuDisplayName(o)}`} className={statusAccent(statusKey)}>
       {/* Muka kartu mengikuti prototipe: ikon status, nama + serial,
           checkbox pilih, chevron detail, lalu metadata Rx dan PON dua
           kolom berlabel kecil. Detail lain masuk dropdown chevron. */}
@@ -689,27 +689,27 @@ export function Configured() {
 
       {picked.length > 0 && (
         <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-subtle bg-surface p-4 shadow-overlay sm:p-5 lg:bottom-0">
-          <span className="font-mono-num font-semibold">{picked.length} dipilih</span>
+          <span className="font-mono-num font-semibold">{nf.format(picked.length)} dipilih</span>
           {/* Reboot, Sinkron ulang, dan Nonaktifkan memutus atau mengubah
               layanan pelanggan: garis rose (danger) seperti kelompok
               destruktif Detail ONU, bukan secondary yang sama dengan
               Batal pilih. Aktifkan bukan destruktif, tetap secondary. */}
-          <Button size="sm" variant="danger" onClick={() => setBulk("reboot_onu")}>Reboot</Button>
-          <Button size="sm" variant="danger" onClick={() => setBulk("resync_onu")}>Sinkron ulang</Button>
-          <Button size="sm" variant={bulkEnable ? "secondary" : "danger"} onClick={() => setBulk("set_state")}>{bulkEnable ? "Aktifkan" : "Nonaktifkan"}</Button>
-          <Button size="sm" onClick={() => setPicked([])}>Batal pilih</Button>
+          <Button size="sm" variant="danger" aria-label={`Reboot ${nf.format(picked.length)} ONU terpilih`} onClick={() => setBulk("reboot_onu")}>Reboot</Button>
+          <Button size="sm" variant="danger" aria-label={`Sinkron ulang ${nf.format(picked.length)} ONU terpilih`} onClick={() => setBulk("resync_onu")}>Sinkron ulang</Button>
+          <Button size="sm" variant={bulkEnable ? "secondary" : "danger"} aria-label={`${bulkEnable ? "Aktifkan" : "Nonaktifkan"} ${nf.format(picked.length)} ONU terpilih`} onClick={() => setBulk("set_state")}>{bulkEnable ? "Aktifkan" : "Nonaktifkan"}</Button>
+          <Button size="sm" aria-label={`Batal pilih ${nf.format(picked.length)} ONU`} onClick={() => setPicked([])}>Batal pilih</Button>
           {/* Hapus dipisah visual ke ujung kanan bar (ml-auto) dan terisi
               penuh: aksi paling merusak di bar ini, jangan berderet
               setara dengan aksi destruktif lain. */}
           {isManager && (
-            <Button size="sm" variant="dangerSolid" className="ml-auto" onClick={() => setBulk("delete_onu")}>Hapus</Button>
+            <Button size="sm" variant="dangerSolid" className="ml-auto" aria-label={`Hapus ${nf.format(picked.length)} ONU terpilih`} onClick={() => setBulk("delete_onu")}>Hapus</Button>
           )}
         </div>
       )}
 
       {bulk && (
         <Confirm
-          title={`${bulkLabel(bulk)} ${picked.length} ONU?`}
+          title={`${bulkLabel(bulk)} ${nf.format(picked.length)} ONU?`}
           body={`Satu job dibuat per ONU dan dijalankan oleh worker. ${
             bulk === "delete_onu"
               ? "ONU dihapus dari OLT dan dari daftar Nexfiber. Riwayat sinyal tetap tersimpan."

@@ -121,7 +121,7 @@ function ResultPill({ success }: { success: boolean }) {
  *  berubah atau dialog detail dibuka. */
 const LogCardView = memo(function LogCardView({ l, onOpen }: LogRowProps) {
   return (
-    <MobileCard onClick={() => onOpen(l)}>
+    <MobileCard onClick={() => onOpen(l)} ariaLabel={`Detail log ${actionTitle(l.action, l.success)} ${fmtDateTime(l.created_at)}`}>
       <div className="flex items-start justify-between gap-2">
         {/* Judul membungkus, bukan terpotong: title tidak terjangkau
             sentuhan, dan kode mentah sudah tampil di baris bawah. */}
@@ -178,7 +178,18 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
             halaman ini sudah membungkus dengan alasan yang sama).
             Kode aksi mentah tetap terpotong dengan title karena ia
             pelengkap penelusuran, bukan judul. */}
-        <span className="block font-semibold break-words">{actionTitle(l.action, l.success)}</span>
+        {/* Judul aksi adalah pembuka detail yang fokusabel (putaran 74):
+            baris ini satu-satunya tabel fokus tanpa elemen fokusabel di
+            dalamnya, jadi detail hanya terjangkau klik mouse dan shortcut
+            j/k global. Tombol bernama log-nya, target diperluas -my/py
+            seperti tautan nama tabel lain (44px mobile, 40px desktop)
+            tanpa mengubah tinggi baris; data-kb-open membuat Enter
+            shortcut baris mengklik tombol ini. */}
+        <button type="button" data-kb-open onClick={() => onOpen(l)}
+                aria-label={`Detail log ${actionTitle(l.action, l.success)} ${fmtDateTime(l.created_at)}`}
+                className="-my-3 block py-3 text-left font-semibold break-words text-ink hover:text-brand-text hover:underline lg:-my-2.5 lg:py-2.5">
+          {actionTitle(l.action, l.success)}
+        </button>
         <span className="block truncate font-mono-num text-xs text-muted" title={l.action}>{l.action}</span>
       </td>
       <td className="text-center">

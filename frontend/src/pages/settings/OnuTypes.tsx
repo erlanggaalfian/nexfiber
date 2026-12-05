@@ -8,7 +8,7 @@ import { useSearchParams } from "react-router";
 import * as z from "zod";
 import { cliTokenName } from "../../lib/formSchemas";
 import { CheckField, Confirm, Drawer, Field, MobileCard, TableCard, cardActions, filterInput, input, rowActions } from "../../components/crud";
-import { PageTitle } from "../../components/data";
+import { PageTitle, nf } from "../../components/data";
 import { Button } from "../../components/ui/button";
 import { PageFooter, Pagination } from "../../components/ui/Pagination";
 import { TonePill } from "../../components/ui/StatusBadge";
@@ -226,7 +226,7 @@ export function OnuTypes() {
               <span className="shrink-0"><TonePill tone={t.is_active ? "up" : "idle"}>{t.is_active ? "Aktif" : "Nonaktif"}</TonePill></span>
             </div>
             <p className="mt-2 font-mono-num text-xs leading-relaxed text-muted">
-              {label(PON_TYPES, t.pon_type)} · ONU {t.onu_count} · Eth {t.eth_ports} · WiFi {t.wifi_ssids}
+              {label(PON_TYPES, t.pon_type)} · ONU {nf.format(t.onu_count)} · Eth {t.eth_ports} · WiFi {t.wifi_ssids}
               {t.voip_ports ? ` · VoIP ${t.voip_ports}` : ""}{t.catv ? " · CATV" : ""}
             </p>
             <p className="mt-1 text-xs leading-relaxed text-muted">{label(CAPABILITIES, t.capability)}</p>
@@ -237,8 +237,8 @@ export function OnuTypes() {
                     sebabnya (tooltip pada tombol disabled tidak pernah tampil,
                     apalagi di sentuh). Redup = isyarat visual saja. */}
                 <Button size="sm" variant="danger" className="w-full" blocked={t.onu_count > 0}
-                        title={t.onu_count > 0 ? `Dipakai ${t.onu_count} ONU, tidak bisa dihapus` : undefined}
-                        aria-label={t.onu_count > 0 ? `Hapus ${t.name} (dipakai ${t.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${t.name}`}
+                        title={t.onu_count > 0 ? `Dipakai ${nf.format(t.onu_count)} ONU, tidak bisa dihapus` : undefined}
+                        aria-label={t.onu_count > 0 ? `Hapus ${t.name} (dipakai ${nf.format(t.onu_count)} ONU, tidak bisa dihapus)` : `Hapus ${t.name}`}
                         onClick={() => setDel(t)}>Hapus</Button>
               </div>
             )}
@@ -248,7 +248,7 @@ export function OnuTypes() {
           <tr key={t.id}>
             <td>{label(PON_TYPES, t.pon_type)}</td>
             <td className="font-mono-num font-medium"><span className="block break-words" title={t.name}>{t.name}</span></td>
-            <td className="font-mono-num text-right">{t.onu_count}</td>
+            <td className="font-mono-num text-right">{nf.format(t.onu_count)}</td>
             <td className="font-mono-num text-right">{t.eth_ports}</td>
             <td className="font-mono-num text-right">{t.wifi_ssids}</td>
             <td className="font-mono-num text-right">{t.voip_ports}</td>
@@ -266,8 +266,8 @@ export function OnuTypes() {
                 <div className={rowActions}>
                   <Button size="sm" variant="quiet" aria-label={`Ubah ${t.name}`} onClick={() => setDrawer({ edit: t })}>Ubah</Button>
                   <Button size="sm" variant="dangerQuiet" blocked={t.onu_count > 0}
-                          title={t.onu_count > 0 ? `Dipakai ${t.onu_count} ONU, tidak bisa dihapus` : undefined}
-                          aria-label={t.onu_count > 0 ? `Hapus ${t.name} (dipakai ${t.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${t.name}`}
+                          title={t.onu_count > 0 ? `Dipakai ${nf.format(t.onu_count)} ONU, tidak bisa dihapus` : undefined}
+                          aria-label={t.onu_count > 0 ? `Hapus ${t.name} (dipakai ${nf.format(t.onu_count)} ONU, tidak bisa dihapus)` : `Hapus ${t.name}`}
                           onClick={() => setDel(t)}>Hapus</Button>
                 </div>
               ) : "—"}
@@ -287,11 +287,11 @@ export function OnuTypes() {
         <Confirm
           title={`Hapus ${del.name}?`}
           body={del.onu_count > 0
-            ? `Tipe ini dipakai ${del.onu_count} ONU. Pindahkan atau hapus ONU itu dulu, baru tipe ini bisa dihapus.`
+            ? `Tipe ini dipakai ${nf.format(del.onu_count)} ONU. Pindahkan atau hapus ONU itu dulu, baru tipe ini bisa dihapus.`
             : "Tipe ONU dihapus permanen. Penghapusan juga ditolak bila tipe masih dipakai preset."}
           action="Hapus"
           disabled={del.onu_count > 0}
-          disabledReason={del.onu_count > 0 ? `Dipakai ${del.onu_count} ONU, tidak bisa dihapus` : undefined}
+          disabledReason={del.onu_count > 0 ? `Dipakai ${nf.format(del.onu_count)} ONU, tidak bisa dihapus` : undefined}
           busy={remove.isPending}
           error={remove.error?.message}
           onConfirm={() => remove.mutate(del)}

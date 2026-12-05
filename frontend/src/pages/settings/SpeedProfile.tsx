@@ -343,7 +343,7 @@ export function SpeedProfile() {
               <SpeedValue kbps={p.speed_kbps} />
               <span className="whitespace-nowrap">· {p.olt_name ?? "Semua OLT"}</span>
               {p.vlan_id !== null && <span className="whitespace-nowrap">· VLAN {p.vlan_id}</span>}
-              <span className="whitespace-nowrap">· ONU {p.onu_count}</span>
+              <span className="whitespace-nowrap">· ONU {nf.format(p.onu_count)}</span>
             </p>
             {canWrite && (
               <div className={cardActions}>
@@ -357,8 +357,8 @@ export function SpeedProfile() {
                 {/* Tiga aksi dalam grid dua kolom: Hapus melebar penuh di
                     baris kedua supaya tidak jadi tombol yatim setengah lebar. */}
                 <Button size="sm" variant="danger" className="col-span-2 w-full" blocked={p.onu_count > 0}
-                        title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
-                        aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${p.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${p.name}`}
+                        title={p.onu_count > 0 ? `Dipakai ${nf.format(p.onu_count)} ONU, tidak bisa dihapus` : undefined}
+                        aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${nf.format(p.onu_count)} ONU, tidak bisa dihapus)` : `Hapus ${p.name}`}
                         onClick={() => setDel(p)}>Hapus</Button>
               </div>
             )}
@@ -370,7 +370,7 @@ export function SpeedProfile() {
             <td className="font-mono-num text-right"><SpeedValue kbps={p.speed_kbps} /></td>
             <td className="break-words">{p.olt_name ?? "Semua OLT"}</td>
             {hasVlan && <td className="font-mono-num text-right">{p.vlan_id ?? "—"}</td>}
-            <td className="font-mono-num text-right">{p.onu_count}</td>
+            <td className="font-mono-num text-right">{nf.format(p.onu_count)}</td>
             <td className="text-center">
               <TonePill tone={p.is_active ? "up" : "idle"}>{p.is_active ? "Aktif" : "Nonaktif"}</TonePill>
             </td>
@@ -389,8 +389,8 @@ export function SpeedProfile() {
                           aria-label={!p.olt_id ? `Simpan ${p.name} ke OLT (profil Semua OLT, klik untuk memilih OLT)` : `Simpan ${p.name} ke OLT`}
                           onClick={() => { if (!p.olt_id) { setDrawer({ edit: p }); return; } setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
                   <Button size="sm" variant="dangerQuiet" blocked={p.onu_count > 0}
-                          title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
-                          aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${p.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${p.name}`}
+                          title={p.onu_count > 0 ? `Dipakai ${nf.format(p.onu_count)} ONU, tidak bisa dihapus` : undefined}
+                          aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${nf.format(p.onu_count)} ONU, tidak bisa dihapus)` : `Hapus ${p.name}`}
                           onClick={() => setDel(p)}>Hapus</Button>
                 </div>
               ) : "—"}
@@ -412,11 +412,11 @@ export function SpeedProfile() {
         <Confirm
           title={`Hapus ${del.name}?`}
           body={del.onu_count > 0
-            ? `Profil ini dipakai ${del.onu_count} ONU. Ganti profil ONU itu dulu, baru profil ini bisa dihapus.`
+            ? `Profil ini dipakai ${nf.format(del.onu_count)} ONU. Ganti profil ONU itu dulu, baru profil ini bisa dihapus.`
             : "Profil kecepatan dihapus permanen."}
           action="Hapus"
           disabled={del.onu_count > 0}
-          disabledReason={del.onu_count > 0 ? `Dipakai ${del.onu_count} ONU, tidak bisa dihapus` : undefined}
+          disabledReason={del.onu_count > 0 ? `Dipakai ${nf.format(del.onu_count)} ONU, tidak bisa dihapus` : undefined}
           busy={remove.isPending}
           error={remove.error?.message}
           onConfirm={() => remove.mutate(del)}

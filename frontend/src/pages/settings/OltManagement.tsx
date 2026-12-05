@@ -402,7 +402,7 @@ function DeleteDialog({ olt, onClose }: { olt: OltRow; onClose: () => void }) {
     <ConfirmShell
       title={`Hapus ${olt.name}?`}
       body={needsName
-        ? `${olt.onu_count} ONU ikut dinonaktifkan di aplikasi; perangkat tidak disentuh.`
+        ? `${nf.format(olt.onu_count)} ONU ikut dinonaktifkan di aplikasi; perangkat tidak disentuh.`
         : "OLT dihapus dari aplikasi; perangkat tidak disentuh."}
       action="Hapus" dirty={needsName && typed !== ""}
       onConfirm={() => del.mutate()}
@@ -555,7 +555,7 @@ export function OltManagement() {
 
       <TableCard
         card={(o: OltRow) => (
-          <MobileCard key={o.id} onClick={() => navigate(`/olt/${o.id}`)}>
+          <MobileCard key={o.id} onClick={() => navigate(`/olt/${o.id}`)} ariaLabel={`Detail OLT ${o.name}`}>
             {/* Kartu sentuhan tidak punya hover: teks terpotong titik-titik
                 tidak bisa dipulihkan, jadi nama dan galat membungkus
                 dua baris alih-alih truncate satu baris. */}
@@ -571,8 +571,8 @@ export function OltManagement() {
                 pola bersama itu (putaran 58). */}
             <p className="mt-1 flex flex-wrap gap-x-1.5 font-mono-num text-xs text-muted">
               {o.status !== "online"
-                ? <><span className="whitespace-nowrap">—/{o.onu_count}</span><span className="whitespace-nowrap">· status belum diketahui</span><span className="whitespace-nowrap">· {fmtDateTime(o.last_sync_at)}</span></>
-                : <><span className="whitespace-nowrap">{o.onu_online}/{o.onu_count} online</span>{o.onu_los > 0 ? <span className="whitespace-nowrap">· {o.onu_los} LOS</span> : null}{o.temperature_c !== null ? <span className="whitespace-nowrap">· {fmtTemp(o.temperature_c)}</span> : null}<span className="whitespace-nowrap">· {fmtDateTime(o.last_sync_at)}</span></>}
+                ? <><span className="whitespace-nowrap">—/{nf.format(o.onu_count)}</span><span className="whitespace-nowrap">· status belum diketahui</span><span className="whitespace-nowrap">· {fmtDateTime(o.last_sync_at)}</span></>
+                : <><span className="whitespace-nowrap">{nf.format(o.onu_online)}/{nf.format(o.onu_count)} online</span>{o.onu_los > 0 ? <span className="whitespace-nowrap">· {nf.format(o.onu_los)} LOS</span> : null}{o.temperature_c !== null ? <span className="whitespace-nowrap">· {fmtTemp(o.temperature_c)}</span> : null}<span className="whitespace-nowrap">· {fmtDateTime(o.last_sync_at)}</span></>}
             </p>
             {o.last_error && <p className="mt-1 text-xs break-words text-muted">{o.last_error}</p>}
             <div className={cardActions} onClick={(e) => e.stopPropagation()}>
@@ -608,7 +608,7 @@ export function OltManagement() {
             </td>
             <td className="text-right">
               {o.status !== "online" ? (
-                <span className="font-mono-num text-muted">—/{o.onu_count}</span>
+                <span className="font-mono-num text-muted">—/{nf.format(o.onu_count)}</span>
               ) : (
                 /* flex-wrap: pada lebar lg sempit segmen LOS turun ke
                    baris kedua rata kanan, bukan meluber keluar sel
@@ -618,8 +618,8 @@ export function OltManagement() {
                 <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 font-mono-num"
                       title={`${nf.format(o.onu_online)} dari ${nf.format(o.onu_count)} ONU online${o.onu_count > 0 ? ` (${fmt1((o.onu_online / o.onu_count) * 100)}%)` : ""}${o.onu_los > 0 ? ` · ${nf.format(o.onu_los)} LOS` : ""}`}>
                   <Bar pct={o.onu_count > 0 ? (o.onu_online / o.onu_count) * 100 : 0} tone="bg-signal-good" className="w-9 shrink-0" />
-                  <span className="whitespace-nowrap">{o.onu_online}/{o.onu_count}</span>
-                  {o.onu_los > 0 ? <span className="shrink-0 font-semibold whitespace-nowrap text-down">{o.onu_los} LOS</span> : null}
+                  <span className="whitespace-nowrap">{nf.format(o.onu_online)}/{nf.format(o.onu_count)}</span>
+                  {o.onu_los > 0 ? <span className="shrink-0 font-semibold whitespace-nowrap text-down">{nf.format(o.onu_los)} LOS</span> : null}
                 </span>
               )}
             </td>

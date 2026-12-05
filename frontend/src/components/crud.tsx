@@ -8,7 +8,7 @@ import type { ReactElement, ReactNode } from "react";
 import { Children, Fragment, cloneElement, isValidElement, useEffect, useId, useRef, useState } from "react";
 import { DONE, jobStatusLabel, useJob } from "../lib/jobs";
 import { ConfirmShell, DrawerShell } from "./onu/modals/ModalShell";
-import { Bar, ErrorState, Skeleton, StaleBanner } from "./data";
+import { Bar, ErrorState, Skeleton, StaleBanner, nf } from "./data";
 import { EmptyState } from "./ui/EmptyState";
 import { Pagination } from "./ui/Pagination";
 import { SectionHeader } from "./ui/SectionHeader";
@@ -383,7 +383,7 @@ export function JobTrace({ jobId }: { jobId: number | null }) {
  *  (divide-y), dengan napas vertikal py-3. Pola yang sama dipakai semua
  *  `card` di bawah supaya daftar HP tidak ditulis ulang per halaman
  *  dengan struktur berbeda-beda. */
-export function MobileCard({ children, onClick, className = "" }: { children: ReactNode; onClick?: () => void; className?: string }) {
+export function MobileCard({ children, onClick, className = "", ariaLabel }: { children: ReactNode; onClick?: () => void; className?: string; ariaLabel?: string }) {
   /* Kartu mandiri (desain ulang 2026-12-01): tiap baris mobile adalah kartu
      putih berborder di atas tray bg-subtle TableCard, bukan baris divide-y
      dalam satu lembar — daftar terasa seperti aplikasi. `className` untuk
@@ -404,8 +404,12 @@ export function MobileCard({ children, onClick, className = "" }: { children: Re
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick(); }
       }
     : undefined;
+  /* Kartu klik bernama barisnya (putaran 74): tanpa aria-label, pembaca
+     layar mengumumkan seluruh isi kartu sebagai nama tombolnya. Isi
+     kartu tetap terbaca lewat mode jelajah; nama tombolnya saja yang
+     diringkas ke identitas baris. */
   return onClick ? (
-    <article onClick={onClick} onKeyDown={onKeyDown} role="button" tabIndex={0} className={`${cls} cursor-pointer transition duration-150 ease-out motion-reduce:transition-none active:scale-[0.99] active:bg-subtle`}>{children}</article>
+    <article onClick={onClick} onKeyDown={onKeyDown} role="button" tabIndex={0} aria-label={ariaLabel} className={`${cls} cursor-pointer transition duration-150 ease-out motion-reduce:transition-none active:scale-[0.99] active:bg-subtle`}>{children}</article>
   ) : (
     <article className={cls}>{children}</article>
   );
@@ -615,14 +619,14 @@ export function UsageBar({ used, capacity, active, alignEnd = false }: { used: n
   // sejajar angka "0/8" baris berkapasitas di kolom yang sama;
   // di kartu mobile hitungan tetap rata kiri seperti meta lain.
   if (!capacity) return alignEnd
-    ? <span className="flex w-full min-w-28 items-center justify-end font-mono-num">{used} ONU</span>
-    : <span className="font-mono-num">{used} ONU</span>;
+    ? <span className="flex w-full min-w-28 items-center justify-end font-mono-num">{nf.format(used)} ONU</span>
+    : <span className="font-mono-num">{nf.format(used)} ONU</span>;
   const pct = Math.min(used / capacity, 1) * 100;
   const tone = pct >= 100 ? "bg-down" : pct >= 90 ? "bg-warn" : "bg-fiber";
   return (
     <span className="flex w-full min-w-28 items-center gap-2 font-mono-num">
       <Bar pct={pct} tone={tone} className="min-w-12 flex-1" />
-      <span className="shrink-0">{used}/{capacity}</span>
+      <span className="shrink-0">{nf.format(used)}/{nf.format(capacity)}</span>
     </span>
   );
 }

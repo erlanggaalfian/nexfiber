@@ -61,6 +61,7 @@ const serviceModals = src("components", "onu", "modals", "ServiceModals.tsx");
 const confirmAction = src("components", "onu", "modals", "ConfirmActionModal.tsx");
 const onuDetailPage = src("pages", "OnuDetail.tsx");
 const interfacesTab = src("components", "olt", "OltInterfacesTab.tsx");
+const splittersPage = src("pages", "settings", "Splitters.tsx");
 
 let passed = 0;
 const check = (name, fn) => {
@@ -808,6 +809,41 @@ check("gutter sumbu Y seragam dan sumbu X dummy ramah mobile (putaran 73)", () =
   assert.ok(shared.includes('i !== labels.length - 1 ? "max-sm:hidden"'), "DummyXAxis harus menyembunyikan tick ganjil di mobile, tick terakhir tetap tampil");
   assert.ok(serviceCard.includes("profileMbps(d.download_profile_kbps)"), "title profil unduh harus menyertakan kecepatan");
   assert.ok(serviceCard.includes("profileMbps(d.upload_profile_kbps)"), "title profil unggah harus menyertakan kecepatan");
+});
+
+check("baris Logs punya pembuka fokusabel dan kartu klik bernama barisnya (putaran 74)", () => {
+  assert.ok(logs.includes("data-kb-open"), "judul aksi Logs harus jadi pembuka keyboard barisnya");
+  assert.ok(logs.includes("aria-label={`Detail log ${actionTitle(l.action, l.success)} ${fmtDateTime(l.created_at)}`}"),
+    "pembuka detail Logs harus bernama log-nya");
+  assert.ok(crud.includes("ariaLabel?: string"), "MobileCard harus menerima ariaLabel");
+  assert.ok(crud.includes('role="button" tabIndex={0} aria-label={ariaLabel}'), "kartu klik harus meneruskan ariaLabel ke role button");
+  assert.ok(logs.includes("ariaLabel={`Detail log ${actionTitle(l.action, l.success)} ${fmtDateTime(l.created_at)}`}"), "kartu Logs harus bernama log-nya");
+  assert.ok(configured.includes("ariaLabel={`Detail ONU ${onuDisplayName(o)}`}"), "kartu Configured harus bernama ONU-nya");
+  assert.ok(oltMgmt.includes("ariaLabel={`Detail OLT ${o.name}`}"), "kartu OLT harus bernama OLT-nya");
+});
+
+check("tombol generik berulang rute genap bernama sasarannya (putaran 74)", () => {
+  assert.ok(dashboard.includes('aria-label={`${x.action} ${x.title}`}'), "aksi Perlu perhatian harus bernama barisnya");
+  assert.ok(dashboard.includes('aria-label="Lihat semua ONU di Configured"'), "Lihat semua Perlu perhatian harus menyebut tujuannya");
+  assert.ok(dashboard.includes('aria-label="Lihat semua aktivitas di Logs"'), "Lihat semua Aktivitas terbaru harus menyebut tujuannya");
+  assert.ok(graphData.includes("aria-label={`Coba lagi riwayat trafik OLT ${d.name}`}"), "Coba lagi trafik OLT harus bernama OLT-nya");
+  assert.ok(graphData.includes("aria-label={`Coba lagi riwayat sinyal OLT ${d.name}`}"), "Coba lagi sinyal OLT harus bernama OLT-nya");
+  assert.ok(graphData.includes("aria-label={`Coba lagi riwayat trafik ${onuDisplayName(o)}`}"), "Coba lagi kartu ONU harus bernama ONU-nya");
+  assert.ok(graphData.includes("aria-label={`Pratinjau hapus ${meta.title}`}"), "Pratinjau dua kartu Graph Data harus bernama jenisnya");
+  assert.ok(graphData.includes("aria-label={`Hapus ${meta.title}`}"), "Hapus dua kartu Graph Data harus bernama jenisnya");
+  assert.ok(configured.includes("aria-label={`Reboot ${nf.format(picked.length)} ONU terpilih`}"), "aksi massal harus menyebut jumlah terpilih");
+  assert.ok(configured.includes("aria-label={`Hapus ${nf.format(picked.length)} ONU terpilih`}"), "Hapus massal harus menyebut jumlah terpilih");
+});
+
+check("angka hitungan rute genap berformat ribuan nf (putaran 74)", () => {
+  const raw = /\$\{(o|p|t|s|zn|u|del|delPreset|delSplitter|delZone|olt|edit)\.(onu_count|onu_online|onu_los|splitter_count|olt_count)\}|\{(o|p|t|zn|u)\.(onu_count|onu_online|onu_los|splitter_count|olt_count)\}/;
+  for (const [name, text] of [["Dashboard", dashboard], ["Configured", configured], ["OLT Management", oltMgmt],
+    ["Speed Profile", speed], ["ONU Types", onuTypes], ["Splitters", splittersPage],
+    ["PresetTab", presetTab], ["SplitterTab", splitterTab], ["ZoneTab", zoneTab], ["Users", users]]) {
+    assert.ok(!raw.test(text), `${name} tidak boleh menampilkan hitungan mentah tanpa nf.format`);
+  }
+  assert.ok(crud.includes("{nf.format(used)}/{nf.format(capacity)}"), "UsageBar harus memformat hitungannya");
+  assert.ok(dashboard.includes("{nf.format(o.onu_online)}/{nf.format(o.onu_count)}"), "rasio OLT Dashboard harus berformat ribuan");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

@@ -8,7 +8,7 @@ import { MobileCard, TableCard, cardActions, filterInput, orDash, rowActions } f
 import { PageFooter, Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
 import type { Zone } from "../../../lib/api";
-import { coordText } from "../../data";
+import { coordText, nf } from "../../data";
 import { FilterBar } from "./FilterBar";
 import type { TableQuery } from "./types";
 
@@ -62,8 +62,8 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
             {/* Meta membungkus penuh: di sentuhan tidak ada tooltip
                 untuk memulihkan teks yang terpotong elipsis. */}
             <p className="mt-1 font-mono-num text-xs break-words text-muted"
-               title={[zn.external_id, `Splitter ${zn.splitter_count}`, `ONU ${zn.onu_count}`].filter(Boolean).join(" · ")}>
-              {[zn.external_id, `Splitter ${zn.splitter_count}`, `ONU ${zn.onu_count}`].filter(Boolean).join(" · ")}
+               title={[zn.external_id, `Splitter ${nf.format(zn.splitter_count)}`, `ONU ${nf.format(zn.onu_count)}`].filter(Boolean).join(" · ")}>
+              {[zn.external_id, `Splitter ${nf.format(zn.splitter_count)}`, `ONU ${nf.format(zn.onu_count)}`].filter(Boolean).join(" · ")}
             </p>
             {zn.latitude != null && zn.longitude != null && (
               <p className="mt-0.5 font-mono-num text-xs break-words text-muted">
@@ -74,8 +74,8 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
               <div className={cardActions}>
                 <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ${zn.name}`} onClick={() => onEdit(zn)}>Ubah</Button>
                 <Button size="sm" variant="danger" className="w-full" blocked={zn.splitter_count + zn.onu_count > 0}
-                        title={zn.splitter_count + zn.onu_count > 0 ? `Dipakai ${zn.splitter_count} splitter dan ${zn.onu_count} ONU, tidak bisa dihapus` : undefined}
-                        aria-label={zn.splitter_count + zn.onu_count > 0 ? `Hapus ${zn.name} (dipakai ${zn.splitter_count} splitter dan ${zn.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${zn.name}`}
+                        title={zn.splitter_count + zn.onu_count > 0 ? `Dipakai ${nf.format(zn.splitter_count)} splitter dan ${nf.format(zn.onu_count)} ONU, tidak bisa dihapus` : undefined}
+                        aria-label={zn.splitter_count + zn.onu_count > 0 ? `Hapus ${zn.name} (dipakai ${nf.format(zn.splitter_count)} splitter dan ${nf.format(zn.onu_count)} ONU, tidak bisa dihapus)` : `Hapus ${zn.name}`}
                         onClick={() => onDelete(zn)}>Hapus</Button>
               </div>
             )}
@@ -85,8 +85,8 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
           <tr key={zn.id}>
             <td className="font-semibold break-words">{zn.name}</td>
             <td className="font-mono-num break-all">{orDash(zn.external_id)}</td>
-            <td className="font-mono-num text-right">{zn.splitter_count}</td>
-            <td className="font-mono-num text-right">{zn.onu_count}</td>
+            <td className="font-mono-num text-right">{nf.format(zn.splitter_count)}</td>
+            <td className="font-mono-num text-right">{nf.format(zn.onu_count)}</td>
             <td className="hidden font-mono-num text-right lg:table-cell">
               {orDash(coordText(zn.latitude, zn.longitude))}
             </td>
@@ -95,8 +95,8 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
                 <div className={rowActions}>
                   <Button size="sm" variant="quiet" aria-label={`Ubah ${zn.name}`} onClick={() => onEdit(zn)}>Ubah</Button>
                   <Button size="sm" variant="dangerQuiet" blocked={zn.splitter_count + zn.onu_count > 0}
-                          title={zn.splitter_count + zn.onu_count > 0 ? `Dipakai ${zn.splitter_count} splitter dan ${zn.onu_count} ONU, tidak bisa dihapus` : undefined}
-                          aria-label={zn.splitter_count + zn.onu_count > 0 ? `Hapus ${zn.name} (dipakai ${zn.splitter_count} splitter dan ${zn.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${zn.name}`}
+                          title={zn.splitter_count + zn.onu_count > 0 ? `Dipakai ${nf.format(zn.splitter_count)} splitter dan ${nf.format(zn.onu_count)} ONU, tidak bisa dihapus` : undefined}
+                          aria-label={zn.splitter_count + zn.onu_count > 0 ? `Hapus ${zn.name} (dipakai ${nf.format(zn.splitter_count)} splitter dan ${nf.format(zn.onu_count)} ONU, tidak bisa dihapus)` : `Hapus ${zn.name}`}
                           onClick={() => onDelete(zn)}>Hapus</Button>
                 </div>
               ) : "—"}

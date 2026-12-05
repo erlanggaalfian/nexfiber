@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { Confirm } from "../../components/crud";
-import { PageTitle } from "../../components/data";
+import { PageTitle, nf } from "../../components/data";
 import { Button } from "../../components/ui/button";
 import { PillTabs } from "../../components/ui/PillTabs";
 import {
@@ -188,11 +188,11 @@ export function Splitters() {
         <Confirm
           title={`Hapus ${delPreset.name}?`}
           body={delPreset.onu_count > 0
-            ? `Preset ini dipakai ${delPreset.onu_count} ONU. Lepaskan preset dari ONU itu dulu, baru preset ini bisa dihapus.`
+            ? `Preset ini dipakai ${nf.format(delPreset.onu_count)} ONU. Lepaskan preset dari ONU itu dulu, baru preset ini bisa dihapus.`
             : "Preset dihapus permanen."}
           action="Hapus"
           disabled={delPreset.onu_count > 0}
-          disabledReason={delPreset.onu_count > 0 ? `Dipakai ${delPreset.onu_count} ONU, tidak bisa dihapus` : undefined}
+          disabledReason={delPreset.onu_count > 0 ? `Dipakai ${nf.format(delPreset.onu_count)} ONU, tidak bisa dihapus` : undefined}
           busy={removePreset.isPending}
           error={removePreset.error?.message}
           onConfirm={() => removePreset.mutate(delPreset)}
@@ -203,11 +203,11 @@ export function Splitters() {
         <Confirm
           title={`Hapus ${delSplitter.name}?`}
           body={delSplitter.onu_count > 0
-            ? `Splitter ini dipakai ${delSplitter.onu_count} ONU. Pindahkan ONU itu ke splitter lain dulu, baru splitter ini bisa dihapus.`
+            ? `Splitter ini dipakai ${nf.format(delSplitter.onu_count)} ONU. Pindahkan ONU itu ke splitter lain dulu, baru splitter ini bisa dihapus.`
             : "Splitter dihapus permanen. Penghapusan juga ditolak bila splitter masih dipakai preset atau masih punya splitter turunan."}
           action="Hapus"
           disabled={delSplitter.onu_count > 0}
-          disabledReason={delSplitter.onu_count > 0 ? `Dipakai ${delSplitter.onu_count} ONU, tidak bisa dihapus` : undefined}
+          disabledReason={delSplitter.onu_count > 0 ? `Dipakai ${nf.format(delSplitter.onu_count)} ONU, tidak bisa dihapus` : undefined}
           busy={removeSplitter.isPending}
           error={removeSplitter.error?.message}
           onConfirm={() => removeSplitter.mutate(delSplitter)}
@@ -218,11 +218,11 @@ export function Splitters() {
         <Confirm
           title={`Hapus ${delZone.name}?`}
           body={delZone.splitter_count + delZone.onu_count > 0
-            ? `Zona ini dipakai ${delZone.splitter_count} splitter dan ${delZone.onu_count} ONU. Pindahkan splitter dan ONU itu dulu, baru zona ini bisa dihapus.`
+            ? `Zona ini dipakai ${nf.format(delZone.splitter_count)} splitter dan ${nf.format(delZone.onu_count)} ONU. Pindahkan splitter dan ONU itu dulu, baru zona ini bisa dihapus.`
             : "Zona dihapus permanen. Penghapusan juga ditolak bila zona masih dipakai preset."}
           action="Hapus"
           disabled={delZone.splitter_count + delZone.onu_count > 0}
-          disabledReason={delZone.splitter_count + delZone.onu_count > 0 ? `Dipakai ${delZone.splitter_count} splitter dan ${delZone.onu_count} ONU, tidak bisa dihapus` : undefined}
+          disabledReason={delZone.splitter_count + delZone.onu_count > 0 ? `Dipakai ${nf.format(delZone.splitter_count)} splitter dan ${nf.format(delZone.onu_count)} ONU, tidak bisa dihapus` : undefined}
           busy={removeZone.isPending}
           error={removeZone.error?.message}
           onConfirm={() => removeZone.mutate(delZone)}

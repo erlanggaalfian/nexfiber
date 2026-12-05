@@ -419,7 +419,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 {oltTraffic.isError && !oltTraffic.data ? (
                   <div className="flex min-h-44 flex-col items-center justify-center gap-2 px-2 text-center">
                     <p className="text-sm text-down" role="alert">Riwayat trafik OLT gagal dimuat: {oltTraffic.error.message}</p>
-                    <Button size="sm" onClick={() => oltTraffic.refetch()} busy={oltTraffic.isFetching}>Coba lagi</Button>
+                    <Button size="sm" aria-label={`Coba lagi riwayat trafik OLT ${d.name}`} onClick={() => oltTraffic.refetch()} busy={oltTraffic.isFetching}>Coba lagi</Button>
                   </div>
                 ) : (
                   <>
@@ -442,7 +442,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 {oltSignal.isError && !oltSignal.data ? (
                   <div className="flex min-h-44 flex-col items-center justify-center gap-2 px-2 text-center">
                     <p className="text-sm text-down" role="alert">Riwayat sinyal OLT gagal dimuat: {oltSignal.error.message}</p>
-                    <Button size="sm" onClick={() => oltSignal.refetch()} busy={oltSignal.isFetching}>Coba lagi</Button>
+                    <Button size="sm" aria-label={`Coba lagi riwayat sinyal OLT ${d.name}`} onClick={() => oltSignal.refetch()} busy={oltSignal.isFetching}>Coba lagi</Button>
                   </div>
                 ) : (
                   <>
@@ -527,7 +527,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                            kartu tetap sejajar. */
                         <div className="flex h-[9.75rem] flex-col items-center justify-center gap-2 px-2 text-center">
                           <p className="text-sm text-down" role="alert">Riwayat trafik gagal dimuat.</p>
-                          <Button size="sm" onClick={() => traffic[i]?.refetch()} busy={traffic[i]?.isFetching}>Coba lagi</Button>
+                          <Button size="sm" aria-label={`Coba lagi riwayat trafik ${onuDisplayName(o)}`} onClick={() => traffic[i]?.refetch()} busy={traffic[i]?.isFetching}>Coba lagi</Button>
                         </div>
                       ) : pts.length >= 2 && peak === 0 && !(traffic[i]?.isPending ?? false) ? (
                         /* Semua sampel nol: garis rata di dasar sumbu terbaca
@@ -764,7 +764,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
               atau rentang tidak sah memindahkan fokus ke isian
               tanggal yang bermasalah; sebabnya sudah terbaca di
               baris status dan galat rentang di atas tombol. */}
-          <Button variant="primary" busy={previewDelete.isPending}
+          <Button variant="primary" busy={previewDelete.isPending} aria-label={`Pratinjau hapus ${meta.title}`}
                   blocked={!form.date_from || !form.date_to || !!dateError}
                   disabled={previewDelete.isPending}
                   onClick={() => {
@@ -773,7 +773,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
                     previewDelete.mutate();
                   }}>Pratinjau</Button>
           {preview && preview.total > 0 && (
-            <Button variant="danger" onClick={() => setConfirm(true)}>Hapus</Button>
+            <Button variant="danger" aria-label={`Hapus ${meta.title}`} onClick={() => setConfirm(true)}>Hapus</Button>
           )}
         </div>
       </div>

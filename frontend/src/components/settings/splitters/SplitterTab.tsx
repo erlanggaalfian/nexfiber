@@ -5,7 +5,7 @@
 import { MagnifyingGlass, ShareNetwork } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { MobileCard, TableCard, UsageBar, cardActions, filterInput, orDash, rowActions } from "../../crud";
-import { coordText, fmt1 } from "../../data";
+import { coordText, fmt1, nf } from "../../data";
 import { PageFooter, Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
 import type { Splitter, Zone } from "../../../lib/api";
@@ -114,8 +114,8 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
               <div className={cardActions}>
                 <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ${s.name}`} onClick={() => onEdit(s)}>Ubah</Button>
                 <Button size="sm" variant="danger" className="w-full" blocked={s.onu_count > 0}
-                        title={s.onu_count > 0 ? `Dipakai ${s.onu_count} ONU, tidak bisa dihapus` : undefined}
-                        aria-label={s.onu_count > 0 ? `Hapus ${s.name} (dipakai ${s.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${s.name}`}
+                        title={s.onu_count > 0 ? `Dipakai ${nf.format(s.onu_count)} ONU, tidak bisa dihapus` : undefined}
+                        aria-label={s.onu_count > 0 ? `Hapus ${s.name} (dipakai ${nf.format(s.onu_count)} ONU, tidak bisa dihapus)` : `Hapus ${s.name}`}
                         onClick={() => onDelete(s)}>Hapus</Button>
               </div>
             )}
@@ -144,8 +144,8 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
                 <div className={rowActions}>
                   <Button size="sm" variant="quiet" aria-label={`Ubah ${s.name}`} onClick={() => onEdit(s)}>Ubah</Button>
                   <Button size="sm" variant="dangerQuiet" blocked={s.onu_count > 0}
-                          title={s.onu_count > 0 ? `Dipakai ${s.onu_count} ONU, tidak bisa dihapus` : undefined}
-                          aria-label={s.onu_count > 0 ? `Hapus ${s.name} (dipakai ${s.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${s.name}`}
+                          title={s.onu_count > 0 ? `Dipakai ${nf.format(s.onu_count)} ONU, tidak bisa dihapus` : undefined}
+                          aria-label={s.onu_count > 0 ? `Hapus ${s.name} (dipakai ${nf.format(s.onu_count)} ONU, tidak bisa dihapus)` : `Hapus ${s.name}`}
                           onClick={() => onDelete(s)}>Hapus</Button>
                 </div>
               ) : "—"}

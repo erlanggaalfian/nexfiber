@@ -8,7 +8,7 @@ import { MagnifyingGlass, SlidersHorizontal } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { MobileCard, TableCard, cardActions, filterInput, orDash, rowActions } from "../../crud";
-import { profileMbps, profileSpeedRedundant } from "../../data";
+import { nf, profileMbps, profileSpeedRedundant } from "../../data";
 import { onuLabel, wanLabel } from "../../onu/detail/shared";
 import { PageFooter, Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
@@ -99,10 +99,10 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
             {/* Meta membungkus penuh: di sentuhan tidak ada tooltip
                 untuk memulihkan teks yang terpotong elipsis. */}
             <p className="mt-1 text-xs break-words text-muted"
-               title={`${typeName(p)}${p.vlan != null ? ` · VLAN ${p.vlan}` : ""}${p.onu_count > 0 ? ` · ONU ${p.onu_count}` : ""}`}>
+               title={`${typeName(p)}${p.vlan != null ? ` · VLAN ${p.vlan}` : ""}${p.onu_count > 0 ? ` · ONU ${nf.format(p.onu_count)}` : ""}`}>
               {typeName(p)}
               {p.vlan != null ? ` · VLAN ${p.vlan}` : ""}
-              {p.onu_count > 0 ? ` · ONU ${p.onu_count}` : ""}
+              {p.onu_count > 0 ? ` · ONU ${nf.format(p.onu_count)}` : ""}
             </p>
             {/* Segmen profil kosong dilewati: preset tanpa profil
                 tidak menulis "— / —" yang terbaca seperti data, dan
@@ -118,8 +118,8 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
               <div className={cardActions}>
                 <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ${p.name}`} onClick={() => onEdit(p)}>Ubah</Button>
                 <Button size="sm" variant="danger" className="w-full" blocked={p.onu_count > 0}
-                        title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
-                        aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${p.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${p.name}`}
+                        title={p.onu_count > 0 ? `Dipakai ${nf.format(p.onu_count)} ONU, tidak bisa dihapus` : undefined}
+                        aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${nf.format(p.onu_count)} ONU, tidak bisa dihapus)` : `Hapus ${p.name}`}
                         onClick={() => onDelete(p)}>Hapus</Button>
               </div>
             )}
@@ -130,7 +130,7 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
             <td>
               <span className="block font-semibold break-words">{p.name}</span>
               {p.onu_count > 0 && (
-                <span className="block font-mono-num text-xs text-muted">dipakai {p.onu_count} ONU</span>
+                <span className="block font-mono-num text-xs text-muted">dipakai {nf.format(p.onu_count)} ONU</span>
               )}
             </td>
             <td className="font-mono-num break-words">{typeName(p)}</td>
@@ -143,8 +143,8 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
                 <div className={rowActions}>
                   <Button size="sm" variant="quiet" aria-label={`Ubah ${p.name}`} onClick={() => onEdit(p)}>Ubah</Button>
                   <Button size="sm" variant="dangerQuiet" blocked={p.onu_count > 0}
-                          title={p.onu_count > 0 ? `Dipakai ${p.onu_count} ONU, tidak bisa dihapus` : undefined}
-                          aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${p.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${p.name}`}
+                          title={p.onu_count > 0 ? `Dipakai ${nf.format(p.onu_count)} ONU, tidak bisa dihapus` : undefined}
+                          aria-label={p.onu_count > 0 ? `Hapus ${p.name} (dipakai ${nf.format(p.onu_count)} ONU, tidak bisa dihapus)` : `Hapus ${p.name}`}
                           onClick={() => onDelete(p)}>Hapus</Button>
                 </div>
               ) : "—"}
