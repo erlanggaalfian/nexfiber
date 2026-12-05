@@ -47,7 +47,8 @@ from app.core.security import (
 )
 from app.models.activity_log import ActivityLog
 from app.models.job import Job
-from app.models.olt import Olt, PonPort
+from app.models.olt import Olt
+from app.models.onu import Onu, PonPort
 from app.models.user import User
 from app.services import genieacs_service as acs
 from app.services import graph_data_service as gds
