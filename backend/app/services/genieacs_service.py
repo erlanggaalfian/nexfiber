@@ -316,6 +316,29 @@ class GenieAcsClient:
                 return True
         return False
 
+    def pppoe_conflicts(self, pppoe_username: str | None,
+                        raw: dict | None) -> bool:
+        """Device ini terbukti milik pelanggan PPPoE lain?
+
+        Kebalikan pppoe_matches yang hanya True pada bukti positif
+        bertentangan: nama pengguna PPPoE ONU diketahui, device
+        memuat sekurang-kurangnya satu nama pengguna PPP, dan tidak
+        satu pun cocok. Device tanpa nama pengguna termuat (belum
+        di-refresh, WAN DHCP) tidak berkonflik: ketiadaan bukti
+        bukan bukti kepemilikan lain. Dipakai cadangan IP
+        manajemen: IP sewa DHCP bisa berpindah ke ONU lain sesudah
+        device lama hilang dari ACS, dan satu-satunya device
+        ber-host IP itu lalu adalah milik pelanggan lain; tanpa
+        penolakan ini reboot/set-params panel ONU lama mengenai
+        pelanggan yang salah.
+        """
+        if not pppoe_username or not raw:
+            return False
+        usernames = [entry.get("username")
+                     for entry in device_summary(raw).get("ppp") or []]
+        usernames = [name for name in usernames if name]
+        return bool(usernames) and pppoe_username not in usernames
+
     def ip_matches(self, mgmt_ip: str | None, raw: dict | None) -> bool:
         """Device ACS ini berada di IP manajemen ONU tersebut?
 
@@ -531,7 +554,8 @@ class GenieAcsClient:
                         or candidate in [c for c, _r in ip_found]:
                     continue
                 raw = await _verified_raw(candidate)
-                if raw is not None and self.ip_matches(mgmt_ip, raw):
+                if raw is not None and self.ip_matches(mgmt_ip, raw) \
+                        and not self.pppoe_conflicts(pppoe_username, raw):
                     ip_found.append((candidate, raw))
             if len(ip_found) == 1:
                 self._memoize_raw(ip_found[0][0], ip_found[0][1])

@@ -32,6 +32,14 @@ SCHEDULER_LOCK_NAMESPACE = 0x6E7A  # 'nz'
 # unique per tipe (tipe berbeda boleh running bersamaan di proses
 # berbeda), jadi kunci advisory sesi Postgres yang memutuskannya.
 SNMP_LOCK_NAMESPACE = 0x6E7B  # 'n{'
+# Namespace kunci tulis perangkat per ONU: job pengubah perangkat
+# untuk ONU yang sama (CLI maupun ACS/NBI) tidak boleh berjalan
+# bersamaan. Kunci CLI per perangkat hanya menserialkan job CLI;
+# job ACS berjalan tanpa kunci apa pun, jadi set-params ACS bisa
+# menyisip di tengah job tulis CLI ONU yang sama (dua kanal
+# mengubah WAN yang sama, tulisan DB-nya balapan). Indeks partial
+# unique per ONU hanya mencegah tipe yang sama.
+ONU_WRITE_LOCK_NAMESPACE = 0x6E7C  # 'n|'
 
 # Kunci SNMP per perangkat dalam satu proses worker: job SNMP mandiri
 # dan fase SNMP sync_olt_metrics tidak boleh berjalan bersamaan untuk
@@ -199,6 +207,21 @@ async def snmp_device_lock(dkey: str,
             SNMP_LOCK_NAMESPACE, _advisory_key(dkey),
             f"SNMP perangkat {dkey}", wait=wait,
             best_effort=True) as got:
+        yield got
+
+
+@asynccontextmanager
+async def onu_write_lock(onu_id: int) -> AsyncIterator[bool]:
+    """Kunci "satu ONU = satu job pengubah perangkat" lintas proses.
+
+    Tanpa menunggu (try): pemanggil menunda job tanpa penalti bila
+    kunci dipegang, pola yang sama dengan kunci tulis CLI. Tidak
+    best-effort: kunci tulis tidak boleh dilewati diam-diam saat DB
+    tidak terjangkau, jobnya gagal jujur dan di-retry.
+    """
+    async with _session_advisory_lock(
+            ONU_WRITE_LOCK_NAMESPACE, _advisory_key(onu_id),
+            f"ONU {onu_id}") as got:
         yield got
 
 

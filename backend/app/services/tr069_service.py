@@ -1443,7 +1443,9 @@ async def _verified_device(
                     device_id, timeout=min(10.0, _remaining()))
             if raw is not None and not client.serial_matches(
                     onu.serial_number, raw) \
-                    and not client.ip_matches(mgmt_ip, raw):
+                    and not client.ip_matches(mgmt_ip, raw) \
+                    and not client.pppoe_matches(
+                        getattr(onu, "pppoe_username", None), raw):
                 return None, None
             return device_id, raw
         device_id = None

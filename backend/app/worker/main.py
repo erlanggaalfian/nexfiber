@@ -23,6 +23,7 @@ from app.core.db import (
     engine,
     olt_cli_lock,
     olt_write_lock_held,
+    onu_write_lock,
     scheduler_leadership,
     snmp_device_lock,
     snmp_lock_for,
@@ -533,6 +534,10 @@ async def run_job(job_id: int, olt_id: int | None,
         # saling mengganggu.
         hb_stop: asyncio.Event | None = None
         hb_task: asyncio.Task | None = None
+        # Konteks kunci tulis per ONU yang dibuka manual (bukan
+        # `async with`): cabang eksekusi di bawah kembali dari
+        # banyak titik, jadi penutupnya wajib di finally run_job.
+        onu_lock_cm = None
         try:
             job = await db.get(Job, job_id)
             if job is None:
@@ -647,6 +652,39 @@ async def run_job(job_id: int, olt_id: int | None,
             olt_cli_port = getattr(olt, "cli_port", None)
             olt_snmp_port = getattr(olt, "snmp_port", None)
             dkey = device_key(olt_host, olt_id, olt_cli_port, olt_snmp_port)
+            # Satu ONU hanya boleh diubah satu job pada satu waktu,
+            # lintas kanal: kunci tulis CLI menserialkan job CLI per
+            # perangkat, tetapi job ACS berjalan tanpa kunci, jadi
+            # set-params ACS bisa menyisip di tengah job tulis CLI
+            # ONU yang sama (mis. onu_mode OMCI dan wan_mode ACS
+            # mengubah WAN yang sama bersamaan; tulisan DB keduanya
+            # balapan dan keadaan akhir perangkat campuran). Indeks
+            # partial unique per ONU hanya mencegah tipe yang sama.
+            # Kunci dipegang selama handler berjalan; yang tidak
+            # dapat kunci ditunda tanpa penalti seperti kunci tulis
+            # CLI, dengan batas kedaluwarsa penundaan yang sama.
+            if job_type in job_repo.DEVICE_WRITE_JOB_TYPES \
+                    and job_onu_id is not None:
+                onu_lock_cm = onu_write_lock(job_onu_id)
+                if not await onu_lock_cm.__aenter__():
+                    if await _defer_expired(
+                            db, job, job_repo.DEVICE_WRITE_JOB_TYPES,
+                            created_at=job_created_at,
+                            olt_id=olt_id, job_id=job_id,
+                            host=olt_host, cli_port=olt_cli_port,
+                            snmp_port=olt_snmp_port):
+                        await _fail(db, job_id, DeferExpiredError(
+                            "Penundaan job melewati batas 30 menit; "
+                            "aksi tulis perangkat ONU ini tidak pernah bebas"),
+                            claim_token)
+                        return
+                    log.info("ONU %s sedang diubah job tulis lain; "
+                             "job %s diantre ulang", job_onu_id, job_id)
+                    await job_repo.requeue_unpenalized(
+                        db, job, busy_retry_delay(),
+                        "Menunggu aksi tulis perangkat ONU ini selesai",
+                        started_at=claim_token)
+                    return
             # Sampler trafik ikut ditunda di belakang job tulis
             # operator seperti sinkron berkala lain (keputusan
             # 2026-12-05: beban sinkron tidak memperlambat aksi
@@ -811,6 +849,18 @@ async def run_job(job_id: int, olt_id: int | None,
                               "mencoba sesi segar", job_id)
                 await _fail_fallback(job_id, exc, claim_token)
         finally:
+            if onu_lock_cm is not None:
+                # Lepas kunci tulis ONU sebelum heartbeat berhenti:
+                # job berikutnya untuk ONU ini boleh mulai begitu
+                # handler job ini selesai. Kegagalan melepas tidak
+                # boleh menggantikan hasil job (koneksi kunci
+                # di-invalidate di dalam konteksnya bila unlock
+                # gagal); di sini cukup ditelan sesudah tercatat.
+                try:
+                    await onu_lock_cm.__aexit__(None, None, None)
+                except Exception:
+                    log.warning("kunci tulis ONU job %s gagal dilepas",
+                                job_id, exc_info=True)
             if hb_task is not None and hb_stop is not None:
                 await _stop_heartbeat(hb_stop, hb_task, job_id)
 
