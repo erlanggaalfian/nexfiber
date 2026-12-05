@@ -267,13 +267,13 @@ export function OnuIdentityCard(
                 )}
                 {/* "History" pada acuan = tautan ke riwayat ONU; di Nexfiber riwayatnya ada
                     di halaman Logs, dicari lewat param `q` yang memang dipakai halaman itu. */}
-                <Link className="-my-2 inline-flex min-h-11 items-center py-2 text-brand-text hover:underline lg:min-h-0" to={`/logs?q=${encodeURIComponent(d.serial_number)}`}>
+                <Link className="-my-2 inline-flex min-h-11 items-center py-2 text-brand-text hover:underline lg:min-h-10" to={`/logs?q=${encodeURIComponent(d.serial_number)}`}>
                   Riwayat
                 </Link>
               </>
             } />
             <DRow label="Lokasi" value={d.latitude !== null && d.longitude !== null
-              ? <a className="-my-2 inline-flex min-h-11 items-center py-2 text-brand-text hover:underline lg:min-h-0" target="_blank" rel="noreferrer"
+              ? <a className="-my-2 inline-flex min-h-11 items-center py-2 text-brand-text hover:underline lg:min-h-10" target="_blank" rel="noreferrer"
                    href={`https://www.openstreetmap.org/?mlat=${d.latitude}&mlon=${d.longitude}#map=17/${d.latitude}/${d.longitude}`}>
                   {coordText(d.latitude, d.longitude)}
                 </a>

@@ -457,10 +457,13 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
                   {pushBusyFor(v) ? "Mengantre kirim…" : "Kirim ulang"}
                 </Button>
               )}
-              <Button size="sm" variant="secondary" className="w-full" disabled={v.olt_id === null || pushFailed(v) || pushPending(v)} onClick={() => setPorts(v)}>Port</Button>
-              <Button size="sm" variant="secondary" className="w-full" onClick={() => setEdit(v)}>Ubah</Button>
+              <Button size="sm" variant="secondary" className="w-full" disabled={v.olt_id === null || pushFailed(v) || pushPending(v)}
+                      aria-label={`Atur port uplink ${v.name}`}
+                      title={v.olt_id === null ? "VLAN global tidak punya port uplink" : pushFailed(v) ? "Kirim VLAN ini gagal, kirim ulang dulu" : pushPending(v) ? "Kirim VLAN ini masih berjalan" : undefined}
+                      onClick={() => setPorts(v)}>Port</Button>
+              <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ${v.name}`} onClick={() => setEdit(v)}>Ubah</Button>
               {/* Tanpa Push ulang ada tiga aksi: Hapus melebar penuh. */}
-              <Button size="sm" variant="danger" className={`w-full ${pushFailed(v) ? "" : "col-span-2"}`} onClick={() => setRemove(v)}>Hapus</Button>
+              <Button size="sm" variant="danger" className={`w-full ${pushFailed(v) ? "" : "col-span-2"}`} aria-label={`Hapus ${v.name}`} onClick={() => setRemove(v)}>Hapus</Button>
             </div>
           </MobileCard>
         )}
@@ -511,10 +514,11 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
                   </Button>
                 )}
                 <Button size="sm" variant="quiet" disabled={v.olt_id === null || pushFailed(v) || pushPending(v)}
+                        aria-label={`Atur port uplink ${v.name}`}
                         title={v.olt_id === null ? "VLAN global tidak punya port uplink" : pushFailed(v) ? "Kirim VLAN ini gagal, kirim ulang dulu" : pushPending(v) ? "Kirim VLAN ini masih berjalan" : undefined}
                         onClick={() => setPorts(v)}>Port</Button>
-                <Button size="sm" variant="quiet" onClick={() => setEdit(v)}>Ubah</Button>
-                <Button size="sm" variant="dangerQuiet" onClick={() => setRemove(v)}>Hapus</Button>
+                <Button size="sm" variant="quiet" aria-label={`Ubah ${v.name}`} onClick={() => setEdit(v)}>Ubah</Button>
+                <Button size="sm" variant="dangerQuiet" aria-label={`Hapus ${v.name}`} onClick={() => setRemove(v)}>Hapus</Button>
               </div>
             </td>
           </tr>

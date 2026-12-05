@@ -138,8 +138,8 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
                       <td className="font-mono-num">{p.next_free_ip ?? "—"}</td>
                       <td><span className="block max-w-40 truncate" title={p.note ?? undefined}>{p.note ?? "—"}</span></td>
                       <td className="text-right"><div className={rowActions}>
-                        <Button size="sm" variant="quiet" onClick={() => open(p)}>Ubah</Button>
-                        <Button size="sm" variant="dangerQuiet" onClick={() => setDel(p)}>Hapus</Button>
+                        <Button size="sm" variant="quiet" aria-label={`Ubah pool ${p.name}`} onClick={() => open(p)}>Ubah</Button>
+                        <Button size="sm" variant="dangerQuiet" aria-label={`Hapus pool ${p.name}`} onClick={() => setDel(p)}>Hapus</Button>
                       </div></td>
                     </tr>
                   ))}
@@ -155,8 +155,8 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
                   <p className="mt-1 text-sm text-muted">IP bebas berikutnya <span className="font-mono-num">{p.next_free_ip ?? "—"}</span></p>
                   {p.note && <p className="mt-1 text-sm text-muted">{p.note}</p>}
                   <div className={cardActions}>
-                    <Button size="sm" variant="secondary" className="w-full" onClick={() => open(p)}>Ubah</Button>
-                    <Button size="sm" variant="danger" className="w-full" onClick={() => setDel(p)}>Hapus</Button>
+                    <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah pool ${p.name}`} onClick={() => open(p)}>Ubah</Button>
+                    <Button size="sm" variant="danger" className="w-full" aria-label={`Hapus pool ${p.name}`} onClick={() => setDel(p)}>Hapus</Button>
                   </div>
                 </MobileCard>
               ))}
@@ -239,8 +239,8 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
                       <td>{a.purpose === "wan" ? "Akses remote WAN" : "Manajemen"}</td>
                       <td><span className="block max-w-40 truncate" title={a.note ?? undefined}>{a.note ?? "—"}</span></td>
                       <td className="text-right"><div className={rowActions}>
-                        <Button size="sm" variant="quiet" onClick={() => open(a)}>Ubah</Button>
-                        <Button size="sm" variant="dangerQuiet" onClick={() => setDel(a)}>Hapus</Button>
+                        <Button size="sm" variant="quiet" aria-label={`Ubah ACL ${a.name}`} onClick={() => open(a)}>Ubah</Button>
+                        <Button size="sm" variant="dangerQuiet" aria-label={`Hapus ACL ${a.name}`} onClick={() => setDel(a)}>Hapus</Button>
                       </div></td>
                     </tr>
                   ))}
@@ -255,8 +255,8 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
                   <p className="mt-2 text-sm">{a.purpose === "wan" ? "Akses remote WAN" : "Manajemen"}</p>
                   {a.note && <p className="mt-1 text-sm text-muted">{a.note}</p>}
                   <div className={cardActions}>
-                    <Button size="sm" variant="secondary" className="w-full" onClick={() => open(a)}>Ubah</Button>
-                    <Button size="sm" variant="danger" className="w-full" onClick={() => setDel(a)}>Hapus</Button>
+                    <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ACL ${a.name}`} onClick={() => open(a)}>Ubah</Button>
+                    <Button size="sm" variant="danger" className="w-full" aria-label={`Hapus ACL ${a.name}`} onClick={() => setDel(a)}>Hapus</Button>
                   </div>
                 </MobileCard>
               ))}
@@ -347,8 +347,8 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
                       <td className="font-mono-num break-all">{v.sip_server}:{v.sip_port}</td>
                       <td>{v.codecs.join(", ")}</td>
                       <td className="text-right"><div className={rowActions}>
-                        <Button size="sm" variant="quiet" onClick={() => open(v)}>Ubah</Button>
-                        <Button size="sm" variant="dangerQuiet" onClick={() => setDel(v)}>Hapus</Button>
+                        <Button size="sm" variant="quiet" aria-label={`Ubah profil VoIP ${v.name}`} onClick={() => open(v)}>Ubah</Button>
+                        <Button size="sm" variant="dangerQuiet" aria-label={`Hapus profil VoIP ${v.name}`} onClick={() => setDel(v)}>Hapus</Button>
                       </div></td>
                     </tr>
                   ))}
@@ -364,8 +364,8 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
                   <p className="font-mono-num text-sm break-all text-muted">{v.sip_server}:{v.sip_port}</p>
                   <p className="mt-2 text-sm">Codec {v.codecs.join(", ")}</p>
                   <div className={cardActions}>
-                    <Button size="sm" variant="secondary" className="w-full" onClick={() => open(v)}>Ubah</Button>
-                    <Button size="sm" variant="danger" className="w-full" onClick={() => setDel(v)}>Hapus</Button>
+                    <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah profil VoIP ${v.name}`} onClick={() => open(v)}>Ubah</Button>
+                    <Button size="sm" variant="danger" className="w-full" aria-label={`Hapus profil VoIP ${v.name}`} onClick={() => setDel(v)}>Hapus</Button>
                   </div>
                 </MobileCard>
               ))}

@@ -112,7 +112,7 @@ export function OltUplinkTable({ query, onEdit }: {
               <p className="mt-2 text-xs text-muted">Belum ada tautan pada port ini.</p>
             )}
             <div className={cardActions}>
-              <Button size="sm" variant="secondary" className="col-span-2 w-full" onClick={() => onEdit(p)}>Ubah</Button>
+              <Button size="sm" variant="secondary" className="col-span-2 w-full" aria-label={`Ubah port uplink ${p.name}`} onClick={() => onEdit(p)}>Ubah</Button>
             </div>
           </MobileCard>
         );
@@ -149,7 +149,7 @@ export function OltUplinkTable({ query, onEdit }: {
           </td>
           <td><LinkChip link={p.link} /></td>
           <td className="text-right">
-            <Button size="sm" variant="quiet" onClick={() => onEdit(p)}>Ubah</Button>
+            <Button size="sm" variant="quiet" aria-label={`Ubah port uplink ${p.name}`} onClick={() => onEdit(p)}>Ubah</Button>
           </td>
         </tr>
       )}

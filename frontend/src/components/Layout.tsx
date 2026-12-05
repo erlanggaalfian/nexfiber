@@ -227,7 +227,7 @@ function QuickSearchTrigger({ onOpen, compact = false }: { onOpen: () => void; c
       aria-label="Cari ONU atau OLT (Ctrl+K)"
     >
       <MagnifyingGlass size={15} aria-hidden className="shrink-0" />
-      <span className="min-w-0 flex-1 truncate text-left">Cari nomor seri, nama pelanggan, OLT…</span>
+      <span className="min-w-0 flex-1 truncate text-left">Cari nomor seri, nama, OLT…</span>
       <kbd className="hidden shrink-0 rounded-sm border border-subtle bg-surface px-1.5 py-0.5 font-mono text-[11px] leading-none xl:block">⌘K</kbd>
     </button>
   );
@@ -482,7 +482,7 @@ function DesktopHeader({ pending, disconnected, onSearchOpen }: { pending: numbe
   return (
     <header className="sticky top-0 z-30 hidden h-14 border-b border-subtle bg-surface lg:block">
       <div className="mx-auto flex h-full max-w-[1440px] items-center gap-4 px-8">
-        <Link to="/" className="flex shrink-0 items-center gap-2 text-[15px] font-semibold text-primary">
+        <Link to="/" className="flex shrink-0 items-center gap-2 py-2 text-[15px] font-semibold text-primary">
           <WaveSine size={20} aria-hidden className="text-brand" /> Nexfiber
         </Link>
         <nav aria-label="Menu utama" className="flex shrink-0 items-center gap-1">
