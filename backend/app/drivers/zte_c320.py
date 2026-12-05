@@ -901,14 +901,32 @@ class ZteC320Driver(OltDriver):
             "show snmp config",
             "show running-config",
         )
+        last_error: DriverError | None = None
+        saw_usable_output = False
         async with self._open_cli() as cli:
             for command in commands:
-                output = await self._read(cli, command)
+                try:
+                    output = await self._read(cli, command)
+                except DriverError as exc:
+                    # Satu perintah timeout/terpotong bukan bukti
+                    # perintah berikutnya ikut gagal: perintah yang
+                    # lebih sempit bisa timeout di bawah beban OLT
+                    # sementara perintah lain menjawab. Kegagalan
+                    # sesi (login ditolak) meledak di _open_cli
+                    # sebelum loop ini, jadi tidak tertutup di sini.
+                    last_error = exc
+                    continue
                 if is_error_output(output, ZTE_ERROR_PATTERNS):
                     continue
+                saw_usable_output = True
                 read_community, write_community = parse_snmp_communities(output)
                 if read_community or write_community:
                     return read_community, write_community
+        if last_error is not None and not saw_usable_output:
+            # Tidak satu pun perintah menghasilkan keluaran yang
+            # bisa dinilai: sebab jujurnya kegagalan CLI, bukan
+            # "community tidak terbaca dari konfigurasi".
+            raise last_error
         return None, None
 
     async def test_connection(self) -> ConnectionCheck:
@@ -3268,16 +3286,27 @@ def parse_snmp_communities(output: str) -> tuple[str | None, str | None]:
     adanya dan dilewati jujur. Bila hanya rw yang ada, rw dipakai
     sebagai baca juga (community rw memang bisa membaca); bila
     hanya ro, tulis None.
+
+    Baris harus diawali perintahnya (spasi tepi boleh): teks bebas
+    yang memuat frasa yang sama di tengah baris (deskripsi
+    antarmuka/pelanggan pada running-config penuh, baris negasi
+    `no snmp-server community ...`, komentar) bukan konfigurasi
+    community aktif dan tidak boleh terbaca sebagai community.
     """
     read_community: str | None = None
     write_community: str | None = None
     # Mode ro/rw tidak selalu tepat sesudah nama: perangkat nyata
     # menulis `snmp-server community <nama> view allview rw`
     # (terbukti OLT WNG 2026-12-05), jadi mode dicari sebagai token
-    # ro/rw pertama sesudah nama pada baris yang sama.
+    # ro/rw pertama sesudah nama pada baris yang sama. Token mode
+    # wajib berdiri sendiri (bukan bagian nama view/acl bertanda
+    # hubung seperti `rw-list` atau `ro-view`): \b saja menghitung
+    # "rw" pada `acl rw-list ro` sebagai mode tulis padahal mode
+    # baris itu ro.
     for match in re.finditer(
-            r"snmp-server\s+community\s+(?!encrypt\b)(\S+)[^\n]*?\b(ro|rw)\b",
-            output or "", re.IGNORECASE):
+            r"^[ \t]*snmp-server\s+community\s+(?!encrypt\b)(\S+)"
+            r"[^\n]*?(?<![\w-])(ro|rw)(?![\w-])",
+            output or "", re.IGNORECASE | re.MULTILINE):
         name, mode = match.group(1), match.group(2).lower()
         if mode == "rw":
             write_community = write_community or name

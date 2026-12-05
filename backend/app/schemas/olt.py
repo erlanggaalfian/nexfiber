@@ -5,7 +5,11 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.base import IdInt, PatchModel, RequestModel
-from app.schemas.master_data import clean_name
+from app.schemas.master_data import (
+    clean_community,
+    clean_name,
+    clean_optional_community,
+)
 
 
 class OltCreate(RequestModel):
@@ -38,6 +42,8 @@ class OltCreate(RequestModel):
     access_user_ids: list[IdInt] | None = Field(None, max_length=200)
 
     _v_name = field_validator("name", "model", "cli_username")(clean_name)
+    _v_community = field_validator("snmp_community")(clean_community)
+    _v_community_rw = field_validator("snmp_community_rw")(clean_optional_community)
 
 class OltUpdate(PatchModel):
     """Omitted fields stay unchanged; secrets are only overwritten when sent non-empty
@@ -71,6 +77,12 @@ class OltUpdate(PatchModel):
     access_user_ids: list[IdInt] | None = Field(None, max_length=200)  # kirim daftar utuh = ganti seluruh daftar akses
 
     _v_name = field_validator("name", "cli_username")(clean_name)
+    # PATCH: community wajib tetap wajib berisi sesudah strip;
+    # kosong eksplisit pada field ini berarti pertahankan tersimpan
+    # (disaring service), jadi validator opsional dipakai supaya
+    # "" tidak ditolak sebelum service melihatnya.
+    _v_community = field_validator("snmp_community", "snmp_community_rw")(
+        clean_optional_community)
 
 class OltTestRequest(RequestModel):
     """Cek koneksi sebelum simpan (PRD 3.4.8). Tanpa id: pakai nilai di form."""
@@ -79,6 +91,8 @@ class OltTestRequest(RequestModel):
     snmp_community: str = Field(min_length=1, max_length=255)
     snmp_port: int = Field(161, ge=1, le=65535)
     snmp_version: str = Field("2c", pattern="^(1|2c)$")
+
+    _v_community = field_validator("snmp_community")(clean_community)
 
 class OltTestResult(BaseModel):
     success: bool
@@ -98,8 +112,16 @@ class SnmpCommunityProbeRequest(RequestModel):
     cli_protocol: str = Field("ssh", pattern="^(ssh|telnet)$")
     cli_port: int = Field(22, ge=1, le=65535)
     cli_username: str = Field(min_length=1, max_length=100)
-    cli_password: str = Field(min_length=1, max_length=255)
-    cli_enable_password: str | None = Field(None, max_length=255)
+    # Batas kata sandi sama dengan OltCreate (1024): kredensial yang
+    # sah disimpan tidak boleh ditolak deteksi hanya karena probe
+    # memakai batas lebih sempit (putaran 58).
+    cli_password: str = Field(min_length=1, max_length=1024)
+    cli_enable_password: str | None = Field(None, max_length=1024)
+
+    # Sama seperti OltCreate: model/nama pengguna spasi-saja ditolak
+    # 422 di pintu masuk, bukan diteruskan menjadi percobaan login
+    # CLI yang gagal dengan sebab menyesatkan.
+    _v_name = field_validator("model", "cli_username")(clean_name)
 
 class SnmpCommunityProbeResult(BaseModel):
     community: str

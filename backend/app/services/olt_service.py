@@ -4,6 +4,7 @@ except the pre-save connection check, which has no saved credentials to hand the
 
 import asyncio
 import logging
+import math
 import time
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -23,6 +24,7 @@ from app.core.exceptions import (
     ForbiddenError,
     NotFoundError,
     NotSupportedError,
+    TooManyRequestsError,
     ValidationAppError,
     is_session_refusal,
     is_unique_violation,
@@ -37,7 +39,7 @@ from app.core.signal import (
     olt_signal_critical_dbm,
     olt_signal_warn_dbm,
 )
-from app.drivers.errors import result_error
+from app.drivers.errors import redact_secrets, result_error
 from app.drivers.factory import build_driver
 from app.drivers.transport.snmp import SnmpTransport
 from app.drivers.types import debug_log
@@ -601,16 +603,43 @@ async def test_connection(db: AsyncSession, body: OltTestRequest, user: User) ->
             message = "SNMP tidak mengembalikan sysDescr (walk kosong)"
         else:
             descr = str(rows[0][1]) if rows else ""
+            # Host ikut dicatat: log uji pra-simpan tanpa host tidak
+            # bisa ditelusur perangkat mana yang diuji (putaran 58).
             await log_activity(db, action="olt.test_connection", entity_type="olt", success=True,
-                               user_id=user.id, raw_command=f"snmpget {OID_SYS_DESCR}",
+                               user_id=user.id,
+                               raw_command=f"snmpget {OID_SYS_DESCR} @{body.host}",
                                raw_output=descr[:500])
             await db.commit()
             return OltTestResult(success=True, message=descr[:200] or "SNMP menjawab")
     await log_activity(db, action="olt.test_connection", entity_type="olt", success=False,
-                       user_id=user.id, raw_command=f"snmpget {OID_SYS_DESCR}",
+                       user_id=user.id, raw_command=f"snmpget {OID_SYS_DESCR} @{body.host}",
                        raw_output=message[:500])
     await db.commit()
     return OltTestResult(success=False, message=message[:200])
+
+# Probe community membuka sesi CLI ke host yang dipilih pemanggil
+# (perangkat belum tersimpan, jadi tidak ada scope OLT yang bisa
+# dicek). Dua penjaga supaya endpoint ini tidak menjadi penguat
+# tebakan kata sandi CLI dan tidak menghantam batas sesi perangkat
+# (pola cooldown refresh-ip, putaran 58):
+# - kunci per endpoint (host+port+protokol): sesi CLI ke perangkat
+#   yang sama diserialkan antar pemanggil proses API ini;
+# - cooldown kegagalan per (pengguna, endpoint): percobaan gagal
+#   berikutnya dalam 30 detik dijawab 429 + Retry-After tanpa
+#   membuka sesi baru. Keberhasilan membersihkan cooldown.
+# Keadaan di memori proses API; restart mengosongkannya.
+PROBE_FAILURE_COOLDOWN_S = 30.0
+_probe_locks: dict[tuple[str, int, str], asyncio.Lock] = {}
+_probe_failure_at: dict[tuple[int, str, int, str], float] = {}
+
+
+def _probe_lock(host: str, cli_port: int, cli_protocol: str) -> asyncio.Lock:
+    key = (host, cli_port, cli_protocol)
+    lock = _probe_locks.get(key)
+    if lock is None:
+        lock = _probe_locks[key] = asyncio.Lock()
+    return lock
+
 
 async def probe_snmp_community(
         db: AsyncSession, body: SnmpCommunityProbeRequest,
@@ -620,13 +649,45 @@ async def probe_snmp_community(
     Community adalah kredensial perangkat: hasil hanya dikembalikan
     ke operator yang baru saja membuktikan akses CLI ke perangkat
     itu, tidak pernah ditulis ke log aktivitas (log hanya mencatat
-    berhasil atau gagal beserta sebabnya).
+    berhasil atau gagal beserta sebabnya dan host yang diuji).
     """
+    host = str(body.host)
+    async with _probe_lock(host, body.cli_port, body.cli_protocol):
+        return await _probe_snmp_community_locked(db, body, user, host)
+
+
+async def _probe_snmp_community_locked(
+        db: AsyncSession, body: SnmpCommunityProbeRequest,
+        user: User, host: str) -> SnmpCommunityProbeResult:
+    """Satu probe community (di dalam kunci per endpoint pemanggil)."""
     from app.drivers.registry import canonical_model, get_driver_class
 
-    driver_cls = get_driver_class(body.vendor, body.model)
+    fail_key = (user.id, host, body.cli_port, body.cli_protocol)
+    last_failure = _probe_failure_at.get(fail_key)
+    if last_failure is not None:
+        remaining = PROBE_FAILURE_COOLDOWN_S - (time.monotonic() - last_failure)
+        if remaining > 0:
+            retry_after = max(1, math.ceil(remaining))
+            raise TooManyRequestsError(
+                f"Deteksi community ke {host} baru saja gagal; "
+                f"coba lagi dalam {retry_after} detik",
+                headers={"Retry-After": str(retry_after)})
+
+    def _mark_failure() -> None:
+        _probe_failure_at[fail_key] = time.monotonic()
+
+    try:
+        driver_cls = get_driver_class(body.vendor, body.model)
+    except NotSupportedError as exc:
+        await log_activity(
+            db, action="olt.probe_snmp_community", entity_type="olt",
+            success=False, user_id=user.id,
+            raw_output=f"Driver belum didukung untuk probe ke {host}: "
+                       f"{redact_secrets(exc.message)}"[:500])
+        await db.commit()
+        raise
     driver = driver_cls(
-        host=str(body.host),
+        host=host,
         cli_username=body.cli_username,
         cli_password=body.cli_password,
         cli_protocol=body.cli_protocol,
@@ -636,34 +697,45 @@ async def probe_snmp_community(
         snmp_community="public",
         snmp_port=161,
         snmp_version="2c",
-        cli_enable_password=body.cli_enable_password,
+        # String kosong berarti tidak ada kata sandi enable (sama
+        # seperti penyimpanan create yang menyimpannya None), bukan
+        # percobaan enable dengan kata sandi kosong.
+        cli_enable_password=body.cli_enable_password or None,
         model=canonical_model(body.vendor, body.model),
     )
     try:
         community, community_rw = await driver.fetch_snmp_communities()
     except Exception as exc:
+        _mark_failure()
+        # Teks galat transport bisa membawa nilai rahasia dari
+        # keluaran perangkat: redaksi yang sama seperti DriverResult
+        # sebelum masuk log maupun respons (AGENTS.md: kredensial
+        # tidak pernah masuk log).
+        detail = redact_secrets(str(exc))
         await log_activity(
             db, action="olt.probe_snmp_community", entity_type="olt",
             success=False, user_id=user.id,
-            raw_output=f"CLI gagal: {exc}"[:500])
+            raw_output=f"CLI ke {host} gagal: {detail}"[:500])
         await db.commit()
         raise ValidationAppError(
-            f"CLI ke perangkat gagal: {exc}. "
+            f"CLI ke perangkat gagal: {detail}. "
             "Periksa alamat, protokol, dan kredensial CLI, "
             "atau isi community manual") from exc
     if not community:
+        _mark_failure()
         await log_activity(
             db, action="olt.probe_snmp_community", entity_type="olt",
             success=False, user_id=user.id,
-            raw_output="Community SNMP tidak terbaca dari konfigurasi")
+            raw_output=f"Community SNMP tidak terbaca dari konfigurasi {host}")
         await db.commit()
         raise ValidationAppError(
             "Community SNMP tidak terbaca dari konfigurasi perangkat; "
             "isi community manual")
+    _probe_failure_at.pop(fail_key, None)
     await log_activity(
         db, action="olt.probe_snmp_community", entity_type="olt",
         success=True, user_id=user.id,
-        raw_output="Community SNMP terbaca dari konfigurasi perangkat")
+        raw_output=f"Community SNMP terbaca dari konfigurasi perangkat {host}")
     await db.commit()
     return SnmpCommunityProbeResult(
         community=community,

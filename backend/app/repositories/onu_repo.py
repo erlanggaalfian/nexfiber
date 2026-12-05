@@ -664,6 +664,10 @@ async def static_mgmt_ip_holder(db: AsyncSession, olt_id: int, ip: str,
     merusak pencocokan device TR-069 cadangan berbasis IP
     manajemen, jadi bentroknya harus ditolak di pintu masuk.
     """
+    # Tanpa btrim (beda dengan static_wan_ip_holder): ip_address
+    # adalah kolom INET, Postgres menormalisasikannya saat simpan
+    # sehingga spasi tepi tidak pernah ada, dan btrim(inet) tidak
+    # terdefinisi. Perbandingan INET langsung sudah kanonis.
     return await db.scalar(select(Onu.serial_number).where(
         Onu.olt_id == olt_id,
         Onu.id != exclude_id,

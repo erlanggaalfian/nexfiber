@@ -33,10 +33,17 @@ def canonical_model(vendor: str, model: str) -> str:
     bentuk kanonisnya supaya pesan 501 tetap menyebut yang diketik
     operator.
     """
-    text = re.sub(r"[\s\-_]+", "", str(model or "").strip().upper())
+    raw = str(model or "").strip().upper()
+    text = re.sub(r"[\s\-_]+", "", raw)
     if vendor == "zte" and text.startswith("ZXA10"):
         text = text[len("ZXA10"):]
-    return text
+    # Model yang seluruhnya awalan/pemisah ("ZXA10", "---") tidak
+    # boleh terkanonisasi menjadi string kosong: bentuk kosong
+    # menghilangkan isian operator dari pesan 501 dan, pada jalur
+    # yang menyimpan hasil kanonis, berisiko tersimpan sebagai
+    # model kosong. Kembalikan bentuk mentah ternormalisasi supaya
+    # penolakan 501 menyebut yang diketik operator.
+    return text or raw
 
 
 def get_driver_class(vendor: str, model: str) -> type[OltDriver]:

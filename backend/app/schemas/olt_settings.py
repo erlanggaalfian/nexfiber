@@ -10,7 +10,7 @@ from ipaddress import IPv4Address
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.base import PatchModel
-from app.schemas.master_data import clean_name
+from app.schemas.master_data import clean_name, clean_optional_community
 
 
 class OltSettingsOut(BaseModel):
@@ -111,6 +111,12 @@ class OltSettingsUpdate(PatchModel):
     snmp_traps_enabled: bool | None = None
 
     _v_name = field_validator("name", "cli_username")(clean_name)
+    # Community distrip seperti jalur create/update OLT: spasi tepi
+    # tersimpan membuat SNMP gagal autentikasi diam-diam; kosong
+    # sesudah strip menjadi "" dan diabaikan service (pertahankan
+    # tersimpan, pengosongan lewat flag clear_*).
+    _v_community = field_validator("snmp_community", "snmp_community_rw")(
+        clean_optional_community)
     _v_host = field_validator("host")(_host_ip)
     _v_ntp = field_validator("ntp_servers")(_ntp_servers)
 

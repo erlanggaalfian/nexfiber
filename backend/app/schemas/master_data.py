@@ -50,6 +50,39 @@ def clean_onu_type_name(value):
     return cleaned
 
 
+def clean_community(value):
+    """Community SNMP wajib: spasi tepi dibuang, hasil kosong dan
+    karakter kontrol ditolak (putaran 58).
+
+    Community adalah token konfigurasi perangkat dan nilai oktet
+    SNMP yang dibandingkan persis: " public " yang tersimpan apa
+    adanya membuat setiap walk SNMP gagal autentikasi tanpa sebab
+    yang terlihat di formulir, dan community berisi spasi saja
+    lolos min_length=1 lalu tersimpan sebagai kredensial yang tidak
+    akan pernah cocok. Spasi di tengah dibiarkan: community adalah
+    octet string SNMP, hanya tepinya yang tidak pernah bermakna."""
+    if value is None:
+        return value
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError("community tidak boleh memuat karakter kontrol atau baris baru")
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("community tidak boleh kosong")
+    return cleaned
+
+
+def clean_optional_community(value):
+    """Community SNMP opsional (rw): strip seperti clean_community,
+    tetapi hasil kosong menjadi "" supaya semantik rahasia kosong
+    pada PATCH (pertahankan nilai tersimpan) dan penyimpanan
+    create (kosong = tidak ada) tetap berjalan apa adanya."""
+    if value is None:
+        return value
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError("community tidak boleh memuat karakter kontrol atau baris baru")
+    return value.strip()
+
+
 def clean_optional_text(value):
     """Teks opsional master (kode, ID eksternal): strip, kosong menjadi
     None supaya "" dan tidak-ada tidak jadi dua nilai berbeda."""

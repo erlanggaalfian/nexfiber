@@ -28,9 +28,33 @@ def _address(value: object, label: str) -> ipaddress.IPv4Address:
         raise StaticIpv4Error(f"{label} harus alamat IPv4 sah") from None
 
 
+def _host_address(value: object, label: str, *, allow_loopback: bool) -> ipaddress.IPv4Address:
+    """Alamat IPv4 yang sah dipakai sebagai alamat host/gateway.
+
+    Alamat unspecified (0.0.0.0), limited broadcast
+    (255.255.255.255), multicast (224.0.0.0/4), dan reserved
+    (240.0.0.0/4) tidak pernah menjawab sebagai host unicast:
+    trio yang memuatnya lolos pemeriksaan subnet biasa (mis.
+    224.0.0.5/24 dengan gateway 224.0.0.1, atau 0.0.0.0/32)
+    lalu terpasang tetapi ONU tidak terjangkau sementara job
+    sukses, atau ditolak perangkat dengan sebab yang tidak
+    menunjuk field-nya. Loopback hanya ditolak untuk alamat
+    antarmuka/gateway trio statis; sebagai server DNS loopback
+    dibiarkan (resolver lokal adalah pilihan operator yang sah).
+    """
+    addr = _address(value, label)
+    if addr.is_unspecified or addr.is_multicast or addr.is_reserved:
+        raise StaticIpv4Error(
+            f"{label} harus alamat host IPv4 unicast yang sah")
+    if not allow_loopback and addr.is_loopback:
+        raise StaticIpv4Error(
+            f"{label} tidak boleh alamat loopback")
+    return addr
+
+
 def normalize_ipv4(value: object, label: str) -> str:
     """Satu alamat IPv4 ke bentuk kanonis, atau StaticIpv4Error."""
-    return str(_address(value, label))
+    return str(_host_address(value, label, allow_loopback=True))
 
 
 def normalize_netmask(value: object) -> str:
@@ -41,6 +65,13 @@ def normalize_netmask(value: object) -> str:
     except ValueError:
         raise StaticIpv4Error(
             "Subnet mask tidak sah: harus kontigu (mis. 255.255.255.0)") from None
+    if network.prefixlen == 0:
+        # Mask /0 membuat semua alamat terasa on-link: gateway
+        # tidak pernah dipakai dan ONU tidak terjangkau dari luar
+        # subnetnya. Tidak ada konfigurasi antarmuka statis sah
+        # yang memakai mask ini.
+        raise StaticIpv4Error(
+            "Subnet mask tidak sah: 0.0.0.0 bukan mask antarmuka")
     return str(network.netmask)
 
 
@@ -64,19 +95,22 @@ def normalize_static_ipv4(
     kosong/"0.0.0.0" berarti tanpa gateway hanya bila
     gateway_required=False (IP Manajemen).
     """
-    ip_addr = _address(ip, ip_label)
+    ip_addr = _host_address(ip, ip_label, allow_loopback=False)
     mask_addr = _address(mask, "Subnet mask")
     try:
         network = ipaddress.IPv4Network(f"{ip_addr}/{mask_addr}", strict=False)
     except ValueError:
         raise StaticIpv4Error(
             "Subnet mask tidak sah: harus kontigu (mis. 255.255.255.0)") from None
+    if network.prefixlen == 0:
+        raise StaticIpv4Error(
+            "Subnet mask tidak sah: 0.0.0.0 bukan mask antarmuka")
     if gateway is None or (
             isinstance(gateway, str) and gateway.strip() in ("", "0.0.0.0")):
         if gateway_required:
             raise StaticIpv4Error("Gateway wajib diisi untuk mode static")
         return str(ip_addr), str(network.netmask), None
-    gw_addr = _address(gateway, "Gateway")
+    gw_addr = _host_address(gateway, "Gateway", allow_loopback=False)
     if gw_addr == ip_addr:
         raise StaticIpv4Error("Gateway tidak boleh sama dengan alamat IP")
     if network.prefixlen < 32 and gw_addr not in network:

@@ -209,6 +209,8 @@ def reset_module_caches() -> None:
     olt_service._interfaces_cache.clear()
     olt_service._interfaces_locks.clear()
     olt_service._uplink_parse_cache.clear()
+    olt_service._probe_locks.clear()
+    olt_service._probe_failure_at.clear()
     onu_action_service._refresh_ip_state.clear()
     onu_action_service._refresh_ip_locks.clear()
     onu_traffic_service._sample_cache.clear()

@@ -104,10 +104,17 @@ async def _upsert_pon_ports(
             set_={"ifindex": func.coalesce(stmt.excluded.ifindex, PonPort.ifindex),
                   "last_sync_at": now},
         ))
+    # IS DISTINCT FROM: sinkron status semenit memanggil fungsi ini
+    # walau tidak ada port baru; tanpa penjaga ini baris OLT ditulis
+    # ulang tiap menit (WAL dan updated_at bergerak tanpa perubahan
+    # makna, pola yang sama dihindari _refresh_pon_oper_states).
+    detected = select(func.count()).where(
+        PonPort.olt_id == olt_id).scalar_subquery()
     await db.execute(
-        update(Olt).where(Olt.id == olt_id).values(
-            pon_port_count=select(func.count()).where(
-                PonPort.olt_id == olt_id).scalar_subquery()))
+        update(Olt).where(
+            Olt.id == olt_id,
+            Olt.pon_port_count.is_distinct_from(detected)).values(
+            pon_port_count=detected))
 
 def _mark_olt_ok(olt: Olt, now: datetime) -> None:
     olt.status = "online"
