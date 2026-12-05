@@ -10,7 +10,7 @@ import { useForm } from "react-hook-form";
 import { Link } from "react-router";
 import * as z from "zod";
 import {
-  Confirm, Drawer, Field, InlineSettingCard, MobileCard, TableCard, cardActions, input, rowActions,
+  CheckField, Confirm, Drawer, Field, InlineSettingCard, MobileCard, TableCard, cardActions, input, rowActions,
 } from "../../components/crud";
 import { PageTitle, StaleBanner, fmtAgo, fmtDateTime, nf } from "../../components/data";
 import { PasswordInput } from "../../components/onu/modals/ModalShell";
@@ -68,6 +68,11 @@ function ProfileDrawer({ edit, defaultAcsUrl, onClose }: {
       description: edit?.description ?? "",
     },
   });
+  // Mengosongkan kata sandi tersimpan adalah jalan keluar pasangan
+  // kredensial (backend: password null eksplisit); tanpa sakelar ini
+  // operator hanya bisa mengganti kata sandi, tidak pernah melepasnya.
+  const [clearPassword, setClearPassword] = useState(false);
+  const [pairError, setPairError] = useState<string | undefined>(undefined);
   const save = useMutation({
     mutationFn: (f: Form) => {
       const v = schema.parse(f);
@@ -75,7 +80,7 @@ function ProfileDrawer({ edit, defaultAcsUrl, onClose }: {
         name: v.name.trim(),
         acs_url: v.acs_url.trim(),
         username: nullable(v.username),
-        ...(v.password ? { password: v.password } : {}),
+        ...(clearPassword ? { password: null } : v.password ? { password: v.password } : {}),
         periodic_inform_interval: Number(v.periodic_inform_interval),
         mgmt_vlan: v.mgmt_vlan.trim() === "" ? null : Number(v.mgmt_vlan),
         mgmt_priority: Number(v.mgmt_priority),
@@ -99,11 +104,23 @@ function ProfileDrawer({ edit, defaultAcsUrl, onClose }: {
     <Drawer
       title={edit ? `Ubah ${edit.name}` : "Tambah profil TR-069"}
       onClose={onClose}
-      dirty={formState.isDirty}
-      disabled={edit ? !formState.isDirty : false}
-      onSubmit={handleSubmit((f) => save.mutate(f))}
+      dirty={formState.isDirty || clearPassword}
+      disabled={edit ? !formState.isDirty && !clearPassword : false}
+      onSubmit={handleSubmit((f) => {
+        // Pasangan kredensial dinilai dari keadaan akhir, sama seperti
+        // backend: username tanpa kata sandi (atau sebaliknya) tidak
+        // pernah menghasilkan klausa validate di perangkat.
+        const hasUser = f.username.trim() !== "";
+        const hasPass = clearPassword ? false : f.password ? true : !!edit?.has_password;
+        if (hasUser !== hasPass) {
+          setPairError("Username dan kata sandi ACS harus berpasangan: isi keduanya atau kosongkan keduanya.");
+          return;
+        }
+        setPairError(undefined);
+        save.mutate(f);
+      })}
       busy={save.isPending}
-      error={save.error?.message}
+      error={pairError ?? save.error?.message}
     >
       <Field label="Nama profil" required error={formState.errors.name?.message}>
         <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" placeholder="Contoh: ACS-Utama" {...register("name")} />
@@ -118,9 +135,15 @@ function ProfileDrawer({ edit, defaultAcsUrl, onClose }: {
           lain; shouldDirty wajib supaya Simpan dan guard buang
           perubahan menyala saat kata sandi baru diketik. */}
       <Field label={edit?.has_password ? "Kata sandi ACS (kosongkan bila tetap)" : "Kata sandi ACS"} error={formState.errors.password?.message}>
-        <PasswordInput label="Kata sandi ACS" value={watch("password") ?? ""}
+        <PasswordInput label="Kata sandi ACS" value={watch("password") ?? ""} disabled={clearPassword}
                        onChange={(v) => setValue("password", v, { shouldValidate: true, shouldDirty: true })} />
       </Field>
+      {edit?.has_password && (
+        <CheckField label="Kosongkan kata sandi tersimpan">
+          <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={clearPassword}
+                 onChange={(e) => { setClearPassword(e.target.checked); setPairError(undefined); }} />
+        </CheckField>
+      )}
       <Field label="Interval inform berkala (detik)" required error={formState.errors.periodic_inform_interval?.message}>
         <input className={input} inputMode="numeric" {...register("periodic_inform_interval")} />
       </Field>
