@@ -98,9 +98,10 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
     // Nama pengguna CLI hanya dikirim bila diisi: daftar OLT kini
     // memaskernya, jadi nilai daftar tidak boleh menjadi isian awal.
     if (f.cli_username.trim()) out.cli_username = f.cli_username.trim();
-    // Model hanya identitas saat buat: skema PATCH tidak menerimanya dan
-    // backend kini menolak field asing, jadi jangan kirim saat edit.
-    if (!edit) out.model = f.model;
+    // Model menentukan driver per model dan bisa dikoreksi saat
+    // edit (backend memvalidasi pasangan vendor/model seperti
+    // buat, lalu sinkron ulang dengan driver yang benar).
+    out.model = f.model;
     // Rahasia hanya dikirim bila diisi; kosong saat edit = kredensial lama dipertahankan.
     for (const k of ["cli_password", "snmp_community", "snmp_community_rw"] as const) {
       if (f[k]) out[k] = f[k];
@@ -225,7 +226,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
               backend, salah ketik ("c300") menolak OLT sebagai belum
               didukung. C300 dan C320 satu driver (perintah dan OID
               sama). Model tidak diubah sesudah OLT dibuat. */}
-          <select className={input} disabled={!!edit} {...register("model")}>
+          <select className={input} {...register("model")}>
             <option value="C320">ZTE C320</option>
             <option value="C300">ZTE C300</option>
           </select>

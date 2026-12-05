@@ -59,6 +59,14 @@ class OltUpdate(PatchModel):
 
     name: str | None = Field(None, min_length=1, max_length=100)
     host: IPv4Address | None = None
+    # Vendor/model menentukan driver per model (putaran 61-64):
+    # OLT yang salah pilih model saat buat (C320 padahal C300)
+    # berjalan dengan hook firmware model lain dan sebelumnya
+    # tidak bisa dikoreksi tanpa hapus-buat ulang. Pasangan
+    # efektif divalidasi service seperti create (kanonisasi +
+    # 501 bila tanpa driver) sebelum tulis apa pun.
+    vendor: str | None = Field(None, pattern="^(zte|cdata)$")
+    model: str | None = Field(None, min_length=1, max_length=50)
     cli_protocol: str | None = Field(None, pattern="^(ssh|telnet)$")
     cli_port: int | None = Field(None, ge=1, le=65535)
     cli_username: str | None = Field(None, min_length=1, max_length=100)
@@ -76,7 +84,7 @@ class OltUpdate(PatchModel):
     owner_id: IdInt | None = None  # Superadmin only: pindah pemilik OLT (PRD 3.7 aturan 4)
     access_user_ids: list[IdInt] | None = Field(None, max_length=200)  # kirim daftar utuh = ganti seluruh daftar akses
 
-    _v_name = field_validator("name", "cli_username")(clean_name)
+    _v_name = field_validator("name", "model", "cli_username")(clean_name)
     # PATCH: community wajib tetap wajib berisi sesudah strip;
     # kosong eksplisit pada field ini berarti pertahankan tersimpan
     # (disaring service), jadi validator opsional dipakai supaya

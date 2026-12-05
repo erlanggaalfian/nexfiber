@@ -217,6 +217,7 @@ async def test_cap_penuh_hanya_bila_snapshot_ter_resolve(monkeypatch):
 
     async def adopt_partial(db, olt, driver, now):
         return {"onus_added": 1, "state_unresolved": 2,
+                "snapshot_complete": False,
                 "description_changed_onu_ids": []}
 
     _patch_phases(monkeypatch, adopt=adopt_partial)
@@ -229,6 +230,7 @@ async def test_cap_penuh_hanya_bila_snapshot_ter_resolve(monkeypatch):
 
     async def adopt_complete(db, olt, driver, now):
         return {"onus_added": 1, "state_unresolved": 0,
+                "snapshot_complete": True,
                 "description_changed_onu_ids": []}
 
     _patch_phases(monkeypatch, adopt=adopt_complete)

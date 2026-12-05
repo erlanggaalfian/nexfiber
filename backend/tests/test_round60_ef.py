@@ -465,7 +465,8 @@ async def test_create_olt_menyimpan_model_kanonis_pilihan_operator(monkeypatch):
                      cli_username="u", cli_password="p",
                      snmp_community="public")
     assert body.model == "C320"
-    # Sesudah dibuat model tidak bisa diubah jalur update: skema
-    # PATCH tidak membawa vendor/model sama sekali.
-    assert "model" not in OltUpdate.model_fields
-    assert "vendor" not in OltUpdate.model_fields
+    # Putaran 64 membalikkan kunci lama: model menentukan driver
+    # per model, jadi OLT salah pilih model harus bisa dikoreksi
+    # lewat PATCH (validasi pasangan seperti create di service).
+    assert "model" in OltUpdate.model_fields
+    assert "vendor" in OltUpdate.model_fields

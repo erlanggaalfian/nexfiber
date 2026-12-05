@@ -50,6 +50,9 @@ CHAIN_TIMEOUT = timedelta(hours=2)
 RECONNECT_FIELDS = frozenset({
     "host", "cli_port", "cli_protocol", "cli_username", "cli_password",
     "cli_enable_password", "snmp_port", "snmp_version", "snmp_community", "snmp_community_rw",
+    # Driver berganti (koreksi model putaran 64): data lama dibaca
+    # hook model lain, rantai sinkron yang sama membacanya ulang.
+    "vendor", "model",
 })
 
 # (key, label, job_type) — job_type None = tahap yang dihitung dari DB, bukan job.

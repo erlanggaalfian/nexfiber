@@ -496,6 +496,19 @@ async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User)
     # diabaikan, bukan ditolak, dan tidak pernah menimpa hitungan
     # hasil pindaian.
     values.pop("pon_port_count", None)
+    if "model" in values or "vendor" in values:
+        from app.drivers.registry import canonical_model, get_driver_class
+
+        # Pasangan vendor/model efektif divalidasi seperti create
+        # (kanonisasi + driver terdaftar) SEBELUM _apply: pasangan
+        # tanpa driver dijawab 501 dan tidak ada field lain PATCH
+        # ini yang ikut tertulis.
+        eff_vendor = values.get("vendor", olt.vendor)
+        eff_model = canonical_model(
+            eff_vendor, values.get("model", olt.model))
+        get_driver_class(eff_vendor, eff_model)
+        if "model" in values:
+            values["model"] = eff_model
     access = values.pop("access_user_ids", None)
     # OltOut kini memasker cli_username (S6): form edit lama yang mengisi
     # ulang nilai masker itu tidak boleh menimpanya menjadi username asli.
@@ -529,6 +542,11 @@ async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User)
         await db.refresh(olt)
         return olt
     _apply(olt, changed)
+    if "model" in changed or "vendor" in changed:
+        # Driver berganti: rekonsiliasi inventaris berikutnya
+        # wajib penuh dengan hook model yang benar, bukan ringan
+        # menunggu cap sejam dari driver lama.
+        olt.last_full_inventory_at = None
     await _flush(db)
     transferred: dict = {}
     if olt.owner_id != old_owner:
@@ -687,7 +705,6 @@ async def _probe_snmp_community_locked(
         db: AsyncSession, body: SnmpCommunityProbeRequest,
         user: User, host: str) -> SnmpCommunityProbeResult:
     """Satu probe community (di dalam kunci per endpoint pemanggil)."""
-    from app.drivers.registry import canonical_model, get_driver_class
 
     fail_key = (user.id, host, body.cli_port, body.cli_protocol)
     last_failure = _probe_failure_at.get(fail_key)
@@ -713,6 +730,8 @@ async def _probe_snmp_community_locked(
                        if now - ts >= PROBE_FAILURE_COOLDOWN_S]
             for k in expired:
                 del _probe_failure_at[k]
+
+    from app.drivers.registry import canonical_model, get_driver_class
 
     try:
         driver_cls = get_driver_class(body.vendor, body.model)

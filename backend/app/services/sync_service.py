@@ -364,9 +364,13 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
                 "descriptions_adopted": 0, "descriptions_unread_skipped": 0,
                 "types_adopted": 0,
                 "serial_mismatch_skipped": 0, "serial_unverified_skipped": 0,
-                "unmatched": 0, "inserted": 0}
+                "unmatched": 0, "inserted": 0, "moved": 0, "moved_skipped": 0}
     onus = await _onus_by_position(db, olt.id)
     matched = names_adopted = descriptions_adopted = types_adopted = 0
+    # Serial yang cocok di posisi tersimpannya siklus ini: sampel
+    # serial yang sama di posisi lain adalah duplikat perangkat,
+    # bukan bukti pindah (penjaga adopsi pindah di bawah).
+    matched_serials: set[str] = set()
     descriptions_unread = 0
     serial_mismatch = serial_unverified = unmatched = 0
     description_changed: set[int] = set()
@@ -428,6 +432,7 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
             unverified_positions.add((sample.slot, sample.port, sample.onu_id))
             continue
         matched += 1
+        matched_serials.add(normalize_serial(sample.serial_number))
         if sample.serial_number:
             canonical = normalize_serial(sample.serial_number)
             if onu.serial_number != canonical:
@@ -499,35 +504,100 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
                 type_cache[key] = type_row.id if type_row else None
             onu.onu_type_id = type_cache[key]
             types_adopted += 1
-    # ONU baru dari SNMP (putaran 62): mode metrik ringan melewati
-    # inventaris CLI sampai rekonsiliasi sejam, dan keputusan
-    # metrik ringan/penuh menyatakan ONU baru muncul lewat sinkron
+    # ONU baru dan ONU berpindah dari SNMP (putaran 62, pindah
+    # putaran 64): mode metrik ringan melewati inventaris CLI
+    # sampai rekonsiliasi sejam, dan keputusan metrik
+    # ringan/penuh menyatakan ONU baru muncul lewat sinkron
     # metadata semenit ini. Sampel ber-serial terverifikasi yang
     # posisinya belum punya baris DB diadopsi di sini (status
     # unknown sampai siklus status semenit berikutnya mengisinya,
     # detail CLI menyusul rekonsiliasi penuh). Serial yang sudah
-    # punya baris aktif di OLT ini (mis. baris tanpa posisi yang
-    # tidak masuk peta posisi) tidak diduplikasi; posisi yang
-    # pemiliknya serial lain sudah tertahan jalur mismatch di atas.
-    inserted = 0
+    # punya baris aktif di posisi LAIN adalah ONU berpindah
+    # (dicabut lalu dipasang di index/PON lain): barisnya
+    # dipindahkan ke posisi terbukti perangkat siklus ini juga,
+    # bukan dibiarkan offline di posisi lama sampai rekonsiliasi
+    # sejam; metadata dan statusnya menyusul siklus semenit
+    # berikutnya yang kini cocok per posisi. Pindah ditahan bila
+    # serial juga cocok di posisi tersimpannya (duplikat
+    # perangkat), barisnya berjob aktif (job tulis pemilik
+    # posisinya), atau posisi tujuan ternyata sudah berpenghuni
+    # pada bacaan segar sesudah kunci (inventaris yang
+    # merekonsiliasi bentrok itu). Posisi yang pemiliknya serial
+    # lain sudah tertahan jalur mismatch di atas dan tidak masuk
+    # sini.
+    inserted = moved = moved_skipped = 0
     if unmatched_samples:
         now = datetime.now(UTC)
-        existing_serials = {
-            normalize_serial(s) for s in (await db.execute(
-                select(Onu.serial_number).where(
+        candidate_serials = {
+            normalize_serial(s.serial_number) for s in unmatched_samples}
+        # Baris kandidat dibaca segar sesudah kunci fase tulis:
+        # peta posisi di atas dibaca sebelum kunci dan inventaris
+        # bersamaan bisa sudah memindahkan/menghapus barisnya.
+        candidate_rows: dict[str, tuple[int, int, int | None]] = {}
+        for row_id, row_serial, row_pon, row_idx in await db.execute(
+                select(Onu.id, Onu.serial_number, Onu.pon_port_id,
+                       Onu.onu_index).where(
                     Onu.olt_id == olt.id,
-                    Onu.deleted_at.is_(None)))).scalars() if s}
+                    func.upper(Onu.serial_number).in_(
+                        sorted(candidate_serials)),
+                    Onu.deleted_at.is_(None))):
+            candidate_rows[normalize_serial(row_serial)] = (
+                row_id, row_pon, row_idx)
+        active_candidate_ids: set[int] = set()
+        if candidate_rows:
+            active_candidate_ids = set((await db.execute(
+                select(Job.onu_id).where(
+                    Job.olt_id == olt.id,
+                    Job.status.in_(("pending", "running")),
+                    Job.onu_id.in_([r[0] for r in candidate_rows.values()]),
+                )
+            )).scalars())
         await _upsert_pon_ports(
             db, olt.id,
             {(s.slot, s.port): None for s in unmatched_samples}, now)
         pon_map = await _pon_ports_by_position(db, olt.id)
+        occupied: set[tuple[int, int]] = set()
+        target_pon_ids = sorted({
+            pon_map[(s.slot, s.port)] for s in unmatched_samples
+            if (s.slot, s.port) in pon_map})
+        if target_pon_ids:
+            occupied = {
+                (pon_id, idx) for pon_id, idx in await db.execute(
+                    select(Onu.pon_port_id, Onu.onu_index).where(
+                        Onu.olt_id == olt.id,
+                        Onu.pon_port_id.in_(target_pon_ids),
+                        Onu.onu_index.is_not(None),
+                        Onu.deleted_at.is_(None)))}
         new_rows: list[dict] = []
         seen_new: set[str] = set()
+        moved_serials: set[str] = set()
         for sample in unmatched_samples:
             serial = normalize_serial(sample.serial_number)
-            if serial in existing_serials or serial in seen_new:
-                continue
             pon_port_id = pon_map.get((sample.slot, sample.port))
+            row = candidate_rows.get(serial)
+            if row is not None:
+                row_id, row_pon, row_idx = row
+                if serial in matched_serials or serial in moved_serials \
+                        or row_id in active_candidate_ids \
+                        or pon_port_id is None \
+                        or (pon_port_id, sample.onu_id) in occupied \
+                        or (row_pon, row_idx) == (pon_port_id, sample.onu_id):
+                    moved_skipped += 1
+                    continue
+                res = await db.execute(
+                    update(Onu).where(
+                        Onu.id == row_id, Onu.deleted_at.is_(None))
+                    .values(pon_port_id=pon_port_id,
+                            onu_index=sample.onu_id))
+                if not res.rowcount:
+                    moved_skipped += 1
+                    continue
+                moved_serials.add(serial)
+                occupied.add((pon_port_id, sample.onu_id))
+                moved += 1
+                continue
+            if serial in seen_new:
+                continue
             if pon_port_id is None:
                 continue
             seen_new.add(serial)
@@ -554,10 +624,18 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
                 status="unknown", config_state="success",
                 last_sync_at=now, registered_at=now))
         if new_rows:
-            res = await db.execute(
-                insert(Onu).values(new_rows)
-                .on_conflict_do_nothing().returning(Onu.id))
-            inserted_ids = list(res.scalars().all())
+            # Per 500 baris seperti INSERT adopsi inventaris: OLT
+            # besar yang baru ditambah bisa membawa ribuan sampel
+            # tak cocok pada siklus metadata pertama, dan satu
+            # INSERT multi-baris tanpa batas menabrak batas
+            # parameter protokol Postgres.
+            inserted_ids: list[int] = []
+            for _start in range(0, len(new_rows), 500):
+                _chunk = new_rows[_start:_start + 500]
+                res = await db.execute(
+                    insert(Onu).values(_chunk)
+                    .on_conflict_do_nothing().returning(Onu.id))
+                inserted_ids.extend(res.scalars().all())
             inserted = len(inserted_ids)
             # Turunan deskripsi ONU baru dihitung siklus ini juga.
             description_changed.update(inserted_ids)
@@ -576,6 +654,7 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
             "serial_mismatch_skipped": serial_mismatch,
             "serial_unverified_skipped": serial_unverified,
             "unmatched": unmatched, "inserted": inserted,
+            "moved": moved, "moved_skipped": moved_skipped,
             "relinked_zone": derived.get("relinked_zone", 0),
             "relinked_splitter": derived.get("relinked_splitter", 0),
             "provisioning_failed": bool(derived.get("provisioning_failed"))}
@@ -917,6 +996,17 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
     # UPDATE massal. Bentuk lama menulis 2056 UPDATE per siklus
     # hanya karena last_sync_at selalu maju.
     pending_inserts: list[dict] = []
+    # Serial/posisi yang sudah antre INSERT siklus ini: snapshot
+    # dengan serial sama di dua posisi (ONU berpindah di antara
+    # bacaan state dan baseinfo yang sejajar) atau dua serial di
+    # posisi sama tidak boleh antre dua kali. ON CONFLICT DO
+    # NOTHING memang membuang duplikatnya di DB, tetapi eviksi
+    # pemilik posisi untuk duplikat kedua sudah terlanjur jalan
+    # sebelum INSERT dan baris yang dieviksi bisa ikut ter-auto-
+    # hapus siklus ini padahal insert-nya tidak pernah terjadi.
+    pending_serials: set[str] = set()
+    pending_positions: set[tuple[int, int]] = set()
+    dup_skipped = 0
     unchanged_seen_ids: list[int] = []
     online_unchanged_ids: list[int] = []
     with_name = with_descr = with_pppoe = with_wan_vlan = with_management = 0
@@ -1033,6 +1123,13 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
             type_id = type_cache[key]
         onu = existing.get(serial)
         if onu is None:
+            if serial in pending_serials \
+                    or (pon_port_id, snap.onu_id) in pending_positions:
+                # Duplikat snapshot (lihat pending_serials di atas):
+                # lewati sebelum eviksi apa pun dan hitung jujur,
+                # bukan diam-diam dibuang ON CONFLICT di DB.
+                dup_skipped += 1
+                continue
             # Bentrok posisi PON yang dipakai ulang: serial baru menempati posisi
             # yang masih diklaim baris DB lain (serial lama) — DO NOTHING diam-diam
             # akan membuat ONU baru ini tidak pernah teradopsi. Baris lama yang
@@ -1106,6 +1203,8 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
                 last_seen_at=now if snap.status == "online" else None,
                 last_sync_at=now, registered_at=now,
             ))
+            pending_serials.add(serial)
+            pending_positions.add((pon_port_id, snap.onu_id))
             continue
         _before = (getattr(onu, "serial_number", None),
                    getattr(onu, "pon_port_id", None),
@@ -1347,6 +1446,18 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
         await db.execute(
             update(Onu).where(Onu.id.in_(online_unchanged_ids))
             .values(last_seen_at=now))
+    # Keutuhan snapshot satu definisi untuk auto-hapus DAN cap
+    # rekonsiliasi penuh: state terbaca >0 baris, semua baris
+    # ter-resolve serialnya, dan jumlah serial unik terlihat sama
+    # dengan total baris state perangkat. state_total=0 (bacaan
+    # state kosong/terpotong jadi header saja) atau serial ganda
+    # antarposisi (seen menyusut dari total) bukan rekonsiliasi
+    # tuntas, walau state_unresolved-nya 0.
+    snapshot_complete = (
+        inv.state_total > 0
+        and inv.state_unresolved == 0
+        and len(seen_serials) == inv.state_total
+    )
     # Auto-hapus baris DB yang sudah tidak ada di OLT (keputusan pemilik
     # 2026-12-01): pelanggan dicabut dari perangkat -> barisnya ikut hilang
     # dari aplikasi pada sinkron inventaris berikutnya. Semua penjaga di
@@ -1365,11 +1476,6 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
             _skip_auto_delete("dimatikan_pengaturan", len(missing))
             missing = []
     if missing:
-        snapshot_complete = (
-            inv.state_total > 0
-            and inv.state_unresolved == 0
-            and len(seen_serials) == inv.state_total
-        )
         if not snapshot_complete:
             _skip_auto_delete("snapshot_tidak_utuh", len(missing))
         else:
@@ -1434,8 +1540,9 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
             # last_full_inventory_at tidak boleh maju karenanya.
             "state_total": inv.state_total,
             "state_unresolved": inv.state_unresolved,
-            "snapshot_complete": inv.state_unresolved == 0,
+            "snapshot_complete": snapshot_complete,
             "onus_skipped_unknown_port": skipped,
+            "onus_skipped_duplicate_snapshot": dup_skipped,
             "onus_skipped_invalid_status": invalid_status, "vlans_added": vlans_added,
             "onu_types_linked": types_linked,
             "onu_types_resolved": len([v for v in type_cache.values() if v is not None]),
@@ -1564,12 +1671,16 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver,
                 # menjadi hasil parsial jujur (optical_failed), bukan kegagalan
                 # seluruh siklus.
                 # Cap rekonsiliasi penuh hanya maju bila snapshot
-                # ter-resolve utuh (putaran 62): baseinfo sebagian yang
-                # timeout meninggalkan ONU tak ter-resolve, dan cap yang
-                # maju karenanya menunda rekonsiliasi berikutnya sejam
-                # penuh padahal siklus 15 menit berikutnya bisa
-                # menuntaskannya.
-                if not inventory.get("state_unresolved"):
+                # utuh (putaran 62, diperketat putaran 64): baseinfo
+                # sebagian yang timeout meninggalkan ONU tak
+                # ter-resolve, bacaan state kosong membuktikan apa
+                # pun, dan serial ganda antarposisi menyusutkan
+                # seen dari total state; cap yang maju karenanya
+                # menunda rekonsiliasi berikutnya sejam penuh
+                # padahal siklus 15 menit berikutnya bisa
+                # menuntaskannya. Predikatnya satu definisi di
+                # _apply_adoption (snapshot_complete).
+                if inventory.get("snapshot_complete"):
                     olt.last_full_inventory_at = datetime.now(UTC)
                 await db.commit()
         # Fase SNMP (optik, metadata/provisioning, health, refresh PON)

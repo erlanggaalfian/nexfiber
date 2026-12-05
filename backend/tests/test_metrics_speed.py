@@ -159,7 +159,8 @@ async def test_metrik_ringan_melewati_inventaris_cli(monkeypatch):
 @pytest.mark.asyncio
 async def test_metrik_penuh_mencatat_cap_inventaris(monkeypatch):
     async def adopt_ok(db, olt, driver, now):
-        return {"onus_added": 1, "description_changed_onu_ids": []}
+        return {"onus_added": 1, "snapshot_complete": True,
+                "description_changed_onu_ids": []}
 
     _patch_phases(monkeypatch, adopt_ok)
     olt = _olt()
