@@ -61,8 +61,11 @@ export function Setup() {
              pattern="[A-Za-z0-9_.\-]{3,64}" placeholder="superadmin"
              hint="3 sampai 64 karakter: huruf, angka, titik, garis bawah, atau strip." />
       <Field label="Nama" name="full_name" autoComplete="name" hint="Nama lengkap pemilik akun Superadmin." />
+      {/* Tanpa minLength: petunjuk di bawah isian sudah menyatakan
+          syarat 12 karakter, baris minLength PasswordField akan
+          mengulang kalimat yang sama persis di bawahnya. */}
       <PasswordField label="Kata sandi" value={password} onChange={setPassword}
-                     autoComplete="new-password" minLength={12}
+                     autoComplete="new-password"
                      hint="Minimal 12 karakter. Gunakan campuran huruf, angka, dan simbol." />
       <PasswordField label="Ulangi kata sandi" value={confirm} onChange={setConfirm}
                      autoComplete="new-password"

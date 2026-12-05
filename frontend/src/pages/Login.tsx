@@ -69,7 +69,7 @@ export function AuthSkeleton({ title, subtitle, fields, hints = false }: {
       <p className="mb-5 text-sm text-muted">{subtitle}</p>
       <div aria-busy>
         {Array.from({ length: fields }, (_, i) => (
-          <div key={i} className="mb-4">
+          <div key={i} className="mb-3.5">
             <div className="mb-1.5 h-4 w-28 rounded-sm bg-sunken" />
             <div className="h-[42px] rounded-md bg-sunken" />
             {hints && <div className="mt-1.5 h-3 w-2/3 rounded-sm bg-sunken" />}

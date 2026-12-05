@@ -12,7 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import { Confirm, JobTrace, input } from "../../crud";
 import { Help, ModalShell, PasswordInput, Radios, Row as ModalRow, Select } from "../modals/ModalShell";
-import { fmtAgo, fmtUptime, formatBytes } from "../../data";
+import { ErrorState, Skeleton, fmtAgo, fmtUptime, formatBytes } from "../../data";
 import { Button } from "../../ui/button";
 import { TonePill } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
@@ -26,10 +26,13 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   /* Kolom label dan tipografi mengikuti DRow (140px, semibold 12px)
      supaya baris baca TR-069 segaris vertikal dengan baris Detail
      ONU lain di halaman yang sama; nilai token panjang tanpa spasi
-     patah di tepi kartu lewat overflow-wrap anywhere. */
+     patah di tepi kartu lewat overflow-wrap anywhere. Di mobile label
+     menumpuk di atas nilai seperti DRow dan ERow: kolom label 140px
+     sebaris menyisakan nilai sempit yang patah berkali-kali (mis.
+     Device ACS) dan ritme baris baca jadi beda dari baris sunting. */
   return (
-    <div className="flex flex-wrap items-baseline gap-x-[18px] gap-y-1 py-1.5">
-      <span className="w-[140px] shrink-0 text-xs font-semibold leading-[19px] text-muted">{label}</span>
+    <div className="grid gap-y-0.5 py-2 sm:grid-cols-[140px_minmax(0,1fr)] sm:items-baseline sm:gap-x-[18px]">
+      <span className="text-xs font-semibold leading-[19px] text-muted">{label}</span>
       <span className="min-w-0 text-sm leading-[19px] [overflow-wrap:anywhere]">{children}</span>
     </div>
   );
@@ -200,9 +203,9 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
   const body = (
     <>
       {tr069.isPending ? (
-        <p className="text-muted">Memuat data TR-069</p>
+        <Skeleton rows={3} text="Memuat data TR-069…" />
       ) : tr069.isError ? (
-        <p className="text-down">{tr069.error.message}</p>
+        <ErrorState message={`Gagal memuat data TR-069: ${tr069.error.message}`} onRetry={() => tr069.refetch()} />
       ) : (
         <>
           <Row label="Metode konfigurasi">
@@ -238,23 +241,26 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
               onApply={(section, payload) => act.mutate({ kind: "set-params", body: { section, ...payload } })}
               onDeleteMapping={(path) => setMappingDelete(path)}
             />
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" busy={busy} disabled={t?.config_method !== "tr069"}
+            {/* Mobile: grid dua kolom selebar panel seperti Aksi
+                perangkat, tombol tidak membungkus dengan lebar timpang;
+                desktop sebaris membungkus. */}
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+              <Button size="sm" className="w-full sm:w-auto" busy={busy} disabled={t?.config_method !== "tr069"}
                       title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
                       onClick={() => act.mutate({ kind: "refresh", body: {} })}>
                 Refresh interfaces
               </Button>
-              <Button size="sm" busy={busy} disabled={t?.config_method !== "tr069"}
+              <Button size="sm" className="w-full sm:w-auto" busy={busy} disabled={t?.config_method !== "tr069"}
                       title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
                       onClick={() => act.mutate({ kind: "reboot", body: {} })}>
                 Reboot via TR-069
               </Button>
-              <Button size="sm" variant="danger" disabled={busy || t?.config_method !== "tr069"}
+              <Button size="sm" className="w-full sm:w-auto" variant="danger" disabled={busy || t?.config_method !== "tr069"}
                       title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
                       onClick={() => setConfirm("factory-reset")}>
                 Reset pabrik
               </Button>
-              <Button size="sm" variant="danger" disabled={busy || t?.config_method !== "tr069"}
+              <Button size="sm" className="w-full sm:w-auto" variant="danger" disabled={busy || t?.config_method !== "tr069"}
                       title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
                       onClick={() => setConfirm("delete-device")}>
                 Hapus dari ACS
@@ -262,7 +268,7 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
             </div>
             </>
           )}
-          {act.error && <p className="mt-2 text-sm text-down">{act.error.message}</p>}
+          {act.error && <p className="mt-2 text-sm text-down" role="alert">{act.error.message}</p>}
           <JobTrace jobId={jobId} />
         </>
       )}
@@ -393,10 +399,12 @@ function ERow({ label, children }: { label: string; children: React.ReactNode })
       ? cloneElement(c as React.ReactElement<{ id?: string; labelId?: string }>, { id, labelId })
       : c);
   return (
-    <div className="flex flex-col gap-1.5 py-1.5 sm:flex-row sm:items-center sm:gap-x-[18px]">
-      {/* Label isian mengikuti bahasa Field (semibold ink, di atas
-          isian di mobile); lebar kolom desktop 140px segaris DRow. */}
-      <label id={labelId} htmlFor={id} className="text-sm font-semibold text-ink sm:w-[140px] sm:shrink-0">{label}</label>
+    <div className="flex flex-col gap-1.5 py-2 sm:flex-row sm:items-center sm:gap-x-[18px]">
+      {/* Label isian memakai gaya label baris baca (Row/DRow: semibold
+          12px muted, kolom 140px): dalam satu kartu akordeon baris
+          baca dan baris sunting bergantian, dua gaya label yang beda
+          membuat kolom label terlihat tidak segaris keluarga. */}
+      <label id={labelId} htmlFor={id} className="text-xs font-semibold leading-[19px] text-muted sm:w-[140px] sm:shrink-0">{label}</label>
       <span className="min-w-0 flex-1">{kids}</span>
     </div>
   );
@@ -1037,8 +1045,13 @@ function PortForwardCard({ dev, managed, busy, onRefresh, onApply, onDeleteMappi
           <ESelect value={form.protocol} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, protocol: v }))}
                    options={["TCP", "UDP", "TCP/UDP"].map((v) => ({ value: v, label: v }))} />
         </ERow>
+        {/* Tombol mati tidak boleh tanpa sebab: sebut isian wajib yang
+            belum lengkap, sama seperti galat isian form lain. */}
+        {!addReady && !dis && (
+          <p className="mt-2 text-xs text-muted">Isi port eksternal, IP internal, dan port internal untuk menambah aturan.</p>
+        )}
         <div className="mt-2 flex justify-end">
-          <Button size="sm" variant="primary" busy={busy} disabled={dis || !addReady}
+          <Button size="sm" variant="primary" className="w-full sm:w-auto" busy={busy} disabled={dis || !addReady}
                   onClick={() => onApply("port_forward", {
                     fields: {
                       action: "add", wan_path: wanPath,
@@ -1230,16 +1243,16 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
       </ModalRow>
       <div className="rounded-sm border border-line bg-sunken px-3 py-2.5">
         <p className="text-sm"><span className="font-semibold text-ink">ACS URL:</span>{" "}
-          <span className="font-mono-num text-muted">{chosen?.acs_url ?? "—"}</span></p>
+          <span className="font-mono-num break-all text-muted">{chosen?.acs_url ?? "—"}</span></p>
         <p className="text-sm"><span className="font-semibold text-ink">Username:</span>{" "}
-          <span className="font-mono-num text-muted">{chosen?.username ?? "—"}</span></p>
+          <span className="font-mono-num break-all text-muted">{chosen?.username ?? "—"}</span></p>
       </div>
       <Help>
         Pilih profil, lalu Simpan untuk mendorong konfigurasi TR-069 ke ONU
         lewat CLI OLT. Ubah profil di Settings, TR-069.
       </Help>
-      {profiles.error && <p className="mt-2 text-xs text-down">{profiles.error.message}</p>}
-      {tr069.error && <p className="mt-2 text-xs text-down">{tr069.error.message}</p>}
+      {profiles.error && <p className="mt-2 text-xs text-down" role="alert">{profiles.error.message}</p>}
+      {tr069.error && <p className="mt-2 text-xs text-down" role="alert">{tr069.error.message}</p>}
     </ModalShell>
   );
 }

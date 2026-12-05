@@ -85,21 +85,36 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
           card={(c) => (
             <MobileCard key={c.slot} className={isOffline(c) ? "opacity-60" : undefined}>
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono-num font-medium">Slot {c.slot}</span>
+                <span className="font-mono-num font-semibold">Slot {c.slot}</span>
                 <span className="text-xs text-muted"><StatusCell c={c} /></span>
               </div>
               {/* Tipe membungkus penuh: di sentuhan tidak ada tooltip
                   untuk memulihkan teks yang terpotong elipsis. */}
-              <p className="mt-1 text-xs break-words text-muted" title={`${c.real_type ?? c.cfg_type ?? "—"}${cardFunction(c) ? ` · ${cardFunction(c)}` : ""}`}>
+              <p className="mt-1.5 text-sm break-words text-muted" title={`${c.real_type ?? c.cfg_type ?? "—"}${cardFunction(c) ? ` · ${cardFunction(c)}` : ""}`}>
                 {c.real_type ?? c.cfg_type ?? "—"}{cardFunction(c) ? ` · ${cardFunction(c)}` : ""}
               </p>
-              <p className="mt-1 font-mono-num text-xs text-muted">
-                Port {c.port_count ?? "—"} · CPU {pct(c.cpu_pct)} · RAM {pct(c.ram_pct)}
+              <p className="mt-2 text-sm text-muted">
+                Port <span className="font-mono-num text-ink">{c.port_count ?? "—"}</span>
               </p>
+              {/* CPU/RAM memakai pola kartu metrik Monitoring (label,
+                  angka, bar Bar yang sama) dalam bentuk mini dua kolom,
+                  bukan angka teks saja: beban kartu terbaca sekilas di
+                  mobile seperti di tabel desktop. Tanpa bacaan tampil
+                  strip tanpa bar, bukan bar kosong 0 persen. */}
+              <div className="mt-3 grid grid-cols-2 gap-3">
+                {([["CPU", c.cpu_pct], ["RAM", c.ram_pct]] as const).map(([label, value]) => (
+                  <div key={label}>
+                    <p className="text-xs text-muted">
+                      {label} <span className="font-mono-num font-semibold text-ink">{pct(value)}</span>
+                    </p>
+                    {value !== null && <Bar pct={value} tone={loadTone(value)} className="mt-1.5 w-full" />}
+                  </div>
+                ))}
+              </div>
               {/* Versi HW/SW kolom desktop tidak boleh hilang di mobile:
                   kartu mobile satu-satunya permukaan kartu di layar kecil. */}
               {(c.hardware_version || c.software_version) && (
-                <p className="mt-1 font-mono-num text-xs text-muted">
+                <p className="mt-3 font-mono-num text-xs text-muted">
                   Versi HW {c.hardware_version ?? "—"} · Versi SW {c.software_version ?? "—"}
                 </p>
               )}

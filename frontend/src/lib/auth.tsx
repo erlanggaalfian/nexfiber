@@ -5,6 +5,7 @@ import { Navigate } from "react-router";
 import { PageTitle, StaleBanner } from "../components/data";
 import { PasswordField } from "../components/onu/modals/ModalShell";
 import { Button } from "../components/ui/button";
+import { ThemeToggle } from "../components/ui/ThemeToggle";
 import { api, getToken, setToken, type Me } from "./api";
 
 type Auth = { me: Me; isManager: boolean; isSuperadmin: boolean; logout: () => void };
@@ -115,6 +116,9 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
   }
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center bg-canvas p-4">
+      {/* Sama seperti kartu auth Login/Setup: halaman tanpa top bar
+          tetap punya toggle tema di sudut kanan atas. */}
+      <ThemeToggle className="fixed right-4 top-4" />
       <form noValidate onSubmit={submit} className="entrance w-full max-w-[420px] rounded-card border border-subtle bg-surface p-7 shadow-modal sm:p-8">
         <p className="flex items-center gap-2.5 text-lg font-semibold text-ink">
           <span className="flex size-10 items-center justify-center rounded-md border border-brand-soft bg-brand-soft text-brand-text" aria-hidden>

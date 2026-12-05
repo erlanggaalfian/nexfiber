@@ -2,7 +2,7 @@ import { ArrowClockwise } from "@phosphor-icons/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { JobTrace } from "../crud";
-import { Bar, Panel, fmt1, fmtAgo, loadTone, nf, statusDot } from "../data";
+import { Bar, Panel, fmt1, fmtAgo, loadTone, nf, statusDot, statusLabel } from "../data";
 import { StatusBadge } from "../ui/StatusBadge";
 import { kpiLabel } from "../ui/KpiCard";
 import { Button } from "../ui/button";
@@ -99,12 +99,21 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
           <>
             {/* Distribusi, bukan pengulangan KPI kepala: bar bertumpuk
                 menunjukkan pangsa tiap status, ubin di bawahnya
-                menyebut hitungan dan persennya. Warna segmen dari
-                nada status kanonik yang sama dengan badge-nya. */}
-            <div className="flex h-[14px] gap-[2px] overflow-hidden rounded-md bg-sunken" aria-hidden>
+                menyebut hitungan dan persennya. Nada segmen mengikuti
+                peta status kanonik, kecuali keluarga down dibedakan
+                intensitasnya: LOS (kabel putus, butuh tindakan lapangan)
+                merah penuh, Dying Gasp dan Mati listrik merah setengah.
+                Tanpa pembeda ini segmen Dying Gasp dan LOS menyatu jadi
+                satu balok merah yang terbaca seolah semua kritis setara
+                LOS (tangkapan putaran 47). Ubin di bawah tetap legenda
+                hitungannya, urutan segmen sama dengan urutan ubin. */}
+            <div className="flex h-[14px] gap-[3px] overflow-hidden rounded-md bg-sunken" role="img"
+                 aria-label={`Distribusi status ONU: ${statusRows.filter(([, c]) => c > 0).map(([s, c]) => `${statusLabel(s)} ${nf.format(c)}`).join(", ")}`}>
               {statusRows.filter(([, count]) => count > 0).map(([status, count]) => (
-                <div key={status} className={`h-full ${statusDot(status)}`}
-                     style={{ width: `${statusTotal > 0 ? (count / statusTotal) * 100 : 0}%` }} />
+                <div key={status}
+                     className={`h-full ${status === "dying_gasp" || status === "power_off" ? "bg-down/50" : statusDot(status)}`}
+                     title={`${statusLabel(status)}: ${nf.format(count)} ONU${statusTotal > 0 ? ` (${fmt1((count / statusTotal) * 100)}%)` : ""}`}
+                     style={{ width: `${statusTotal > 0 ? (count / statusTotal) * 100 : 0}%`, minWidth: 3 }} />
               ))}
             </div>
             {/* Ubin fleksibel: baris terakhir meregang memenuhi lebar,

@@ -1,4 +1,4 @@
-import { ArrowLeft, CaretDown, Check, MagnifyingGlass, Monitor, Moon, Sun, Warning, WaveSine, X } from "@phosphor-icons/react";
+import { ArrowLeft, CaretDown, Check, MagnifyingGlass, Warning, WaveSine, X } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DropdownMenu, Popover } from "radix-ui";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -14,6 +14,7 @@ import { THEMES, useTheme, type Theme } from "../lib/theme";
 import { fmtTime, ponLabel, roleLabel, statusDot, statusLabel } from "./data";
 import { ToastProvider, useToast } from "./ui/Toast";
 import { Button } from "./ui/button";
+import { ThemeToggle } from "./ui/ThemeToggle";
 const overlay = "z-50 rounded-md border border-subtle bg-surface p-1 shadow-overlay";
 const menuItem =
   "flex h-9 cursor-pointer items-center gap-2 rounded-sm px-2 text-sm text-primary outline-none data-[highlighted]:bg-subtle data-[highlighted]:outline-2 data-[highlighted]:outline-solid data-[highlighted]:outline-focus max-lg:min-h-12";
@@ -193,31 +194,10 @@ function AvatarMenu() {
   );
 }
 
-const THEME_ICON = { system: Monitor, light: Sun, dark: Moon } as const;
-
-/** DESIGN §3/§15.3 (D1): tombol toggle tema di top bar desktop dan di
- *  halaman auth (tanpa top bar). Siklus Sistem → Terang → Gelap, memakai
- *  useTheme() + THEMES yang sama dengan item radio Tema di AvatarMenu.
- *  Satu komponen bersama (DRY): dipakai DesktopHeader dan AuthCard. */
-export function ThemeToggle({ className = "" }: { className?: string }) {
-  const [theme, setTheme] = useTheme();
-  const idx = THEMES.findIndex(([v]) => v === theme);
-  const [nextValue] = THEMES[(idx + 1) % THEMES.length];
-  const [, label] = THEMES[idx] ?? THEMES[0];
-  const Ic = THEME_ICON[theme];
-  const hint = `Tema: ${label}, klik untuk mengganti`;
-  return (
-    <button
-      type="button"
-      onClick={() => setTheme(nextValue)}
-      className={`flex size-11 items-center justify-center rounded-sm text-secondary transition-colors duration-[var(--motion-hover)] hover:bg-subtle hover:text-primary motion-reduce:transition-none ${className}`}
-      aria-label={hint}
-      title={hint}
-    >
-      <Ic size={16} aria-hidden />
-    </button>
-  );
-}
+/* ThemeToggle tinggal di ui/ThemeToggle (dipakai juga lib/auth tanpa
+   siklus impor); diteruskan dari sini supaya pemanggil lama
+   (Login AuthCard) tidak berubah. */
+export { ThemeToggle };
 
 type SearchHit = { key: string; kind: "onu" | "olt"; title: string; sub: string; to: string; status: string };
 

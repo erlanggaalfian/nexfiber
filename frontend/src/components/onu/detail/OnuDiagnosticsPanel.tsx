@@ -463,8 +463,11 @@ export function OnuDiagnosticsPanel(
             <CardHead title="Ringkasan realtime"
                       note={`${trafficPoints.length} sampel trafik · tiap ${LIVE_POLL_MS / 1000} detik`} />
             <div className="mb-3 flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-sm border border-subtle bg-subtle px-2 py-1 text-xs font-semibold text-up">
-                <span aria-hidden className="h-2 w-2 rounded-full bg-up" />
+              {/* Warna penanda mengikuti keadaan: hijau hanya saat
+                  benar-benar realtime, jeda tampil netral supaya titik
+                  hijau tidak mengklaim aliran yang sedang berhenti. */}
+              <span className={`inline-flex items-center gap-1.5 rounded-sm border border-subtle bg-subtle px-2 py-1 text-xs font-semibold ${livePaused ? "text-muted" : "text-up"}`}>
+                <span aria-hidden className={`h-2 w-2 rounded-full ${livePaused ? "bg-idle" : "bg-up"}`} />
                 {livePaused ? "Jeda" : "Realtime"}
               </span>
               <span className="font-mono-num text-xs text-muted">berjalan {liveSecs} detik</span>
@@ -486,7 +489,9 @@ export function OnuDiagnosticsPanel(
               {rxTile("Unggah", latest ? mbps(latest.outMbps) : "—")}
             </div>
             <div className="mt-4 rounded-xl border border-subtle bg-subtle p-4 sm:p-5">
-              <CardHead title="Trafik realtime" note={`${trafficPoints.length} sampel · tiap ${LIVE_POLL_MS / 1000} detik`} />
+              {/* Tanpa note sampel: hitungan yang sama sudah disebut
+                  kepala Ringkasan realtime di atas popup ini. */}
+              <CardHead title="Trafik realtime" />
               <LiveChart points={trafficPoints} exportRef={liveExport} serial={d.serial_number} />
               <div className="mt-1.5 flex flex-col">
                 <LiveRow dir="down" label="Kecepatan unduh" color="text-brand-text"
