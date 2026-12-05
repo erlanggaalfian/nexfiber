@@ -96,6 +96,10 @@ function LiveChart({ points, exportRef, serial }: {
     const peak = `tertinggi ${fmt2(mx)} Mbps`;
     return { swatch: s.swatch, colorVar: s.colorVar, name: s.label, now, peak, text: `${s.label} · ${now} · ${peak}` };
   });
+  /* Ringkasan pembaca layar pola Graph Data dan grafik riwayat:
+     rentang waktu nyata, maks tiap seri, celah poll disebut jujur. */
+  const liveBreaks = SERIES.reduce((n, s) => n + Math.max(0, segmentsOf(s.pick).length - 1), 0);
+  const liveChartLabel = `Grafik trafik LIVE, ${fmtDateTime(new Date(tStart).toISOString())} sampai ${fmtDateTime(new Date(tEnd).toISOString())}, Unduh maks ${fmt2(Math.max(...points.map((p) => p.inMbps)))} Mbps, Unggah maks ${fmt2(Math.max(...points.map((p) => p.outMbps)))} Mbps, ${nf.format(points.length)} sampel, ${liveBreaks > 0 ? `garis terputus ${nf.format(liveBreaks)} kali karena jeda sampel` : "tanpa jeda sampel"}`;
   const totalSec = Math.max(0, Math.round((tEnd - tStart) / 1000));
   // Rentang sangat pendek (baru 1-2 sampel) membuat label mentah berulang
   // ("-0 dtk" tiga kali). Buang label yang sama dengan label sesudahnya dan
@@ -137,7 +141,7 @@ function LiveChart({ points, exportRef, serial }: {
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <div {...hover.containerProps} className="relative touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-fiber/50 rounded-md">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-40 w-full" role="img"
-             aria-label={`Grafik trafik LIVE, ${nf.format(points.length)} sampel, puncak ${fmt2(peak)} Mbps`}>
+             aria-label={liveChartLabel}>
           {ticks.map((t) => (
             <line key={t} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                   strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
@@ -515,11 +519,13 @@ export function OnuDiagnosticsPanel(
                     memunculkan catatan, bukan mati diam. */}
                 <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]"
                         blocked={trafficPoints.length === 0}
+                        aria-label="Unduh PNG grafik trafik LIVE"
                         onClick={() => (trafficPoints.length === 0 ? setLiveExportNote(true) : liveExport.current?.png())}>
                   PNG
                 </Button>
                 <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]"
                         blocked={trafficPoints.length === 0}
+                        aria-label="Unduh CSV grafik trafik LIVE"
                         onClick={() => (trafficPoints.length === 0 ? setLiveExportNote(true) : exportCsv())}>
                   CSV
                 </Button>

@@ -76,8 +76,10 @@ export function OltPonTable({ ports, oltId, isManager }: {
   const actions = (p: PonPort, inCard: boolean) => isManager ? (
     <div className={inCard ? cardActions : rowActions}>
       <Button size="sm" variant={inCard ? "secondary" : "quiet"} className={inCard ? "w-full" : ""}
+              aria-label={`Atur PON ${ponLabel(p.slot, p.port)}`}
               onClick={() => { setConfigure(p); setMaxOnus(p.max_onus ? String(p.max_onus) : ""); }}>Atur</Button>
       <Button size="sm" variant={inCard ? "secondary" : "quiet"} className={inCard ? "w-full" : ""}
+              aria-label={`Ubah zona PON ${ponLabel(p.slot, p.port)}`}
               onClick={() => { setZoneFor(p); setZoneId(""); }}>Ubah zona</Button>
       {/* Reboot satu port memutus semua pelanggan di port itu: garis
           rose, terbedakan dari Atur dan Ubah zona yang rutin. Port
@@ -87,7 +89,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
           job kosong yang hasilnya 0 diantrekan. */}
       <Button size="sm" variant={inCard ? "danger" : "dangerQuiet"} className={inCard ? "col-span-2 w-full" : ""}
               blocked={p.online_count === 0}
-              aria-label={p.online_count === 0 ? `Reboot ONU di PON ${ponLabel(p.slot, p.port)}: tidak ada ONU online di port ini` : undefined}
+              aria-label={p.online_count === 0 ? `Reboot ONU di PON ${ponLabel(p.slot, p.port)}: tidak ada ONU online di port ini` : `Reboot ONU di PON ${ponLabel(p.slot, p.port)}`}
               onClick={() => setRebootFor(p)}>Reboot ONU</Button>
     </div>
   ) : null;

@@ -145,7 +145,8 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
     const vals = s.points.filter((p) => p.v !== null).map((p) => p.v as number);
     return vals.length > 0 ? `${s.label} maks ${fmtValue(Math.max(...vals))}` : `${s.label} tanpa data`;
   }).join(", ");
-  const chartLabel = `Grafik ${unit}, ${fmtDateTime(new Date(tStart).toISOString())} sampai ${fmtDateTime(new Date(tEnd).toISOString())}, ${chartSummary}, ${nf.format(all.length)} titik`;
+  const chartBreaks = segs.reduce((n, s) => n + Math.max(0, s.lines.length + s.dots.length - 1), 0);
+  const chartLabel = `Grafik ${unit}, ${fmtDateTime(new Date(tStart).toISOString())} sampai ${fmtDateTime(new Date(tEnd).toISOString())}, ${chartSummary}, ${nf.format(all.length)} titik, ${chartBreaks > 0 ? `garis terputus ${nf.format(chartBreaks)} kali karena celah data` : "tanpa celah data"}`;
   return (
     <div>
       <div className="flex gap-2.5">

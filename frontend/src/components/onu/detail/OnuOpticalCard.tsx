@@ -203,6 +203,16 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
     const label = `Level berubah ${when.getDate()}/${when.getMonth() + 1} · ${comma(best.before, 1)} → ${comma(best.after, 1)} dBm`;
     return { x: x(best.idx), label };
   })();
+  /* Ringkasan grafik untuk pembaca layar, pola yang sama dengan Graph
+     Data (putaran 76): rentang waktu, nilai tertinggi dan terendah
+     tiap seri, dan celah garis yang jujur. Penanda putus dan
+     perubahan level yang terlihat ikut disebut karena label
+     visualnya aria-hidden. */
+  const rxBreaks = SERIES.reduce((n, s) => n + Math.max(0, segmentsOf(s.field).length - 1), 0);
+  const rxSummary = series.map((s) => s.values.length > 0
+    ? `${s.label} tertinggi ${comma(Math.max(...s.values), 1)} dBm, terendah ${comma(Math.min(...s.values), 1)} dBm`
+    : `${s.label} tanpa data`).join(", ");
+  const rxChartLabel = `Grafik Rx ONU dan OLT, ${fmtDateTime(new Date(tStart).toISOString())} sampai ${fmtDateTime(new Date(tEnd).toISOString())}, ${rxSummary}, ${nf.format(all.length)} titik, ${rxBreaks > 0 ? `garis terputus ${nf.format(rxBreaks)} kali karena celah sampel` : "tanpa celah sampel"}${shift ? `, ${shift.label}` : ""}${drop ? `, tanpa bacaan sejak ${dropWhen(drop.since)}` : ""}`;
   if (exportRef) {
     exportRef.current = {
       png: () => downloadChartPng(`riwayat-sinyal-${serial}-${range}.png`, {
@@ -249,7 +259,7 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <div {...hover.containerProps} className="relative touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-fiber/50 rounded-md">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={`${chartH} w-full`} role="img"
-             aria-label={`Grafik Rx ONU dan OLT, ${nf.format(all.length)} titik, terendah ${comma(dataMin, 1)} dBm`}>
+             aria-label={rxChartLabel}>
           {ticks.map((t, i) => (
             <line key={i} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                   strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
@@ -414,7 +424,7 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
         )}
       </p>
       <div className="flex h-2 w-full overflow-hidden rounded-sm bg-line-strong" role="img"
-           aria-label={`Riwayat status ONU: ${nf.format(points.length)} bacaan, ${nf.format(downs)} tidak online`}>
+           aria-label={`Riwayat status ONU: ${fmtDateTime(points[0].sampled_at)} sampai ${fmtDateTime(points[points.length - 1].sampled_at)}, ${nf.format(points.length)} bacaan, ${nf.format(downs)} tidak online, online ${dur(onlineMs)}${downMs > 0 ? `, putus ${dur(downMs)}` : ""}${warnMs > 0 ? `, tidak merespons ${dur(warnMs)}` : ""}${longest.count > 0 ? `, putus terpanjang ${nf.format(longest.count)} bacaan` : ""}`}>
         {blocks.map((b, i) => (
           <span key={i} title={b.title} className={`flex-1 ${b.tone}`} />
         ))}
@@ -475,7 +485,7 @@ function TrafficCoverage({ points, range }: { points: TrafficHistoryPoint[]; ran
         Total unduh ±{formatBytes(downBytes)}, unggah ±{formatBytes(upBytes)} (perkiraan dari sampel)
       </p>
       <div className="flex h-2 w-full overflow-hidden rounded-sm bg-line-strong" role="img"
-           aria-label={`Cakupan sampel trafik: ${nf.format(points.length)} titik, ${nf.format(gaps)} celah`}>
+           aria-label={`Cakupan sampel trafik: ${fmtDateTime(points[0].sampled_at)} sampai ${fmtDateTime(points[points.length - 1].sampled_at)}, ${nf.format(points.length)} titik, ${nf.format(gaps)} celah, total unduh sekitar ${formatBytes(downBytes)}, unggah sekitar ${formatBytes(upBytes)}`}>
         {blocks.map((b, i) => (
           <span key={i} title={b.title} className={b.tone} style={{ flexGrow: b.w, flexBasis: 0 }} />
         ))}
@@ -585,6 +595,11 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
   const dropX = drop && drop.t > tStart && drop.t < tEnd ? ((drop.t - tStart) / (tEnd - tStart)) * 100 : null;
   const chartH = big ? "h-52 sm:h-64" : "h-36";
   const strokeW = points.length > 160 ? (big ? 1.5 : 1.25) : 2;
+  /* Ringkasan pembaca layar pola Graph Data: rentang, maks tiap
+     seri, dan putusnya garis karena celah disebut apa adanya,
+     bukan disambung diam-diam. */
+  const trafficBreaks = SERIES.reduce((n, s) => n + Math.max(0, segmentsOf(s.pick).length - 1), 0);
+  const trafficChartLabel = `Grafik riwayat trafik, ${fmtDateTime(new Date(tStart).toISOString())} sampai ${fmtDateTime(new Date(tEnd).toISOString())}, Unduh maks ${comma(maxOf(SERIES[0].pick), 2)} Mbps, Unggah maks ${comma(maxOf(SERIES[1].pick), 2)} Mbps, ${nf.format(rated.length)} sampel, ${trafficBreaks > 0 ? `garis terputus ${nf.format(trafficBreaks)} kali karena celah sampel` : "tanpa celah sampel"}${drop ? `, ${dropLabel(drop.status)} ${dropWhen(drop.since)}` : ""}`;
   if (exportRef) {
     exportRef.current = {
       png: () => downloadChartPng(`riwayat-trafik-${serial}-${range}.png`, {
@@ -624,7 +639,7 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
       <div className="min-w-0 grow rounded-lg bg-surface p-1">
         <div {...hover.containerProps} className="relative touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-fiber/50 rounded-md">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={`${chartH} w-full`} role="img"
-             aria-label={`Grafik riwayat trafik, ${nf.format(rated.length)} sampel, puncak ${comma(peak, 2)} Mbps`}>
+             aria-label={trafficChartLabel}>
           {ticks.map((t) => (
             <line key={t} x1="0" x2="100" y1={y(t)} y2={y(t)} stroke="currentColor"
                   strokeWidth="0.3" className="text-line-strong" vectorEffect="non-scaling-stroke" />
@@ -731,7 +746,7 @@ function ChartCard(
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
           <h3 className="min-w-0 text-sm font-bold text-ink">{title}</h3>
           <span className="ml-auto flex shrink-0 items-center gap-1.5">
-            <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]" onClick={onOpen}>
+            <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]" aria-label={`Perbesar ${title}`} onClick={onOpen}>
               <ArrowsOut size={13} aria-hidden /> Perbesar
             </Button>
             {/* Ekspor terhalang berpenjelasan saat belum ada data:
@@ -740,8 +755,10 @@ function ChartCard(
                 kartu, ekspor pelengkapnya, kepala kartu mobile tidak
                 ramai sebobot. */}
             <Button size="sm" variant="quiet" className="min-h-11 lg:min-h-[42px]" blocked={!canExport}
+                    aria-label={`Unduh PNG ${title}`}
                     onClick={() => doExport("png")}>PNG</Button>
             <Button size="sm" variant="quiet" className="min-h-11 lg:min-h-[42px]" blocked={!canExport}
+                    aria-label={`Unduh CSV ${title}`}
                     onClick={() => doExport("csv")}>CSV</Button>
           </span>
         </div>
@@ -875,15 +892,18 @@ export function OnuOpticalCard(
         : <RangeToggle value={srange} onChange={onSrange} aria="Rentang riwayat sinyal" />}
       <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]"
         busy={kind === "traffic" ? trafficHistory.isFetching : signal.isFetching}
+        aria-label={kind === "traffic" ? "Cek grafik riwayat trafik" : "Cek grafik riwayat sinyal dan status"}
         onClick={() => (kind === "traffic" ? trafficHistory.refetch() : signal.refetch())}>
         Cek grafik
       </Button>
       <span className="ml-auto flex gap-1.5">
         <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]"
           blocked={!canExport}
+          aria-label={kind === "traffic" ? "Unduh PNG riwayat trafik" : "Unduh PNG riwayat sinyal dan status"}
           onClick={() => doExport("png")}>PNG</Button>
         <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]"
           blocked={!canExport}
+          aria-label={kind === "traffic" ? "Unduh CSV riwayat trafik" : "Unduh CSV riwayat sinyal dan status"}
           onClick={() => doExport("csv")}>CSV</Button>
       </span>
     </div>

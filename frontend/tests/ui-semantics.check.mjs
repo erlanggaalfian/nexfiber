@@ -588,7 +588,7 @@ check("panel TR-069: sebab tombol aksi terbaca pembaca layar", () => {
 check("tabel ACL FiberHome sebahasa tabel lain dan kartu di mobile", () => {
   assert.ok(tr069Card.includes('<table className="tbl">'), "tabel ACL harus memakai .tbl terpusat");
   assert.ok(!tr069Card.includes("min-w-[520px]"), "tabel ACL gulir menyamping lama kembali");
-  assert.ok(tr069Card.includes('variant="dangerQuiet" disabled={dis || editing !== null} onClick={() => setConfirmDelete(r.index)}'),
+  assert.ok(tr069Card.includes('variant="dangerQuiet" disabled={dis || editing !== null} aria-label={`Hapus aturan ${r.index}`} onClick={() => setConfirmDelete(r.index)}'),
     "Hapus aturan ACL harus dangerQuiet seperti tabel lain");
   assert.ok(tr069Card.includes("IP sumber awal tidak boleh lebih besar dari IP sumber akhir."),
     "validasi rentang IP ACL hilang");
@@ -597,7 +597,7 @@ check("tabel ACL FiberHome sebahasa tabel lain dan kartu di mobile", () => {
 check("port forward memvalidasi port dan IP internal di klien", () => {
   assert.ok(tr069Card.includes("Port eksternal harus angka 1 sampai 65535."), "validasi port eksternal hilang");
   assert.ok(tr069Card.includes("IP internal harus bentuk IPv4 yang sah."), "validasi IP internal hilang");
-  assert.ok(tr069Card.includes('variant="dangerQuiet" disabled={dis} onClick={() => onDeleteMapping(m.path)}'),
+  assert.ok(tr069Card.includes('variant="dangerQuiet" disabled={dis}\n                    aria-label={`Hapus port forward ${dash(m.protocol)}'),
     "Hapus port forward harus dangerQuiet");
 });
 
@@ -921,6 +921,44 @@ check("grafik Graph Data beringkas dan nilai persis tidak hanya di title (putara
   assert.ok(oltMgmt.includes('className="sr-only">{fmt1((o.onu_online / o.onu_count) * 100)}% online</span>'), "persen online OLT harus terbaca pembaca layar");
   assert.ok(dashboard.includes("×{nf.format(count)}"), "pengali aktivitas Dashboard harus berformat ribuan");
   assert.ok(layout.includes("{nf.format(onus.data?.total ?? 0)}"), "total hasil pencarian cepat harus berformat ribuan");
+});
+
+check("grafik Detail ONU beringkas rentang, maks per seri, dan celah jujur (putaran 77)", () => {
+  assert.ok(opticalCard.includes("const rxChartLabel"), "grafik Rx harus punya ringkasan pembaca layar");
+  assert.ok(opticalCard.includes("tertinggi ${comma(Math.max(...s.values), 1)} dBm"), "ringkasan Rx harus menyebut tertinggi tiap seri");
+  assert.ok(opticalCard.includes("garis terputus ${nf.format(rxBreaks)} kali karena celah sampel"), "ringkasan Rx harus menyebut celahnya");
+  assert.ok(opticalCard.includes("aria-label={rxChartLabel}"), "svg Rx harus memakai ringkasannya");
+  assert.ok(opticalCard.includes("Unduh maks ${comma(maxOf(SERIES[0].pick), 2)} Mbps"), "ringkasan trafik harus menyebut maks Unduh");
+  assert.ok(opticalCard.includes("Unggah maks ${comma(maxOf(SERIES[1].pick), 2)} Mbps"), "ringkasan trafik harus menyebut maks Unggah");
+  assert.ok(opticalCard.includes("aria-label={trafficChartLabel}"), "svg trafik harus memakai ringkasannya");
+  assert.ok(opticalCard.includes("putus terpanjang ${nf.format(longest.count)} bacaan"), "pita status harus menyebut putus terpanjangnya");
+  assert.ok(opticalCard.includes("total unduh sekitar ${formatBytes(downBytes)}"), "pita cakupan harus menyebut total volumenya");
+  assert.ok(diagnostics.includes("const liveChartLabel"), "grafik LIVE harus punya ringkasan pembaca layar");
+  assert.ok(diagnostics.includes("aria-label={liveChartLabel}"), "svg LIVE harus memakai ringkasannya");
+  assert.ok(graphData.includes("garis terputus ${nf.format(chartBreaks)} kali karena celah data"), "ringkasan Graph Data harus menyebut celahnya");
+});
+
+check("tombol grafik Detail ONU bernama grafiknya (putaran 77)", () => {
+  assert.ok(opticalCard.includes("aria-label={`Perbesar ${title}`}"), "Perbesar harus bernama grafiknya");
+  assert.ok(opticalCard.includes("aria-label={`Unduh PNG ${title}`}"), "PNG kartu harus bernama grafiknya");
+  assert.ok(opticalCard.includes("aria-label={`Unduh CSV ${title}`}"), "CSV kartu harus bernama grafiknya");
+  assert.ok(opticalCard.includes('"Cek grafik riwayat sinyal dan status"'), "Cek grafik modal harus bernama grafiknya");
+  assert.ok(diagnostics.includes('aria-label="Unduh PNG grafik trafik LIVE"'), "PNG LIVE harus bernama grafiknya");
+  assert.ok(diagnostics.includes('aria-label="Unduh CSV grafik trafik LIVE"'), "CSV LIVE harus bernama grafiknya");
+});
+
+check("tombol berulang Detail OLT dan TR-069 bernama sasarannya (putaran 77)", () => {
+  assert.ok(pon.includes("aria-label={`Atur PON ${ponLabel(p.slot, p.port)}`}"), "Atur PON harus bernama portnya");
+  assert.ok(pon.includes("aria-label={`Ubah zona PON ${ponLabel(p.slot, p.port)}`}"), "Ubah zona harus bernama portnya");
+  assert.ok(pon.includes("`Reboot ONU di PON ${ponLabel(p.slot, p.port)}`"), "Reboot ONU harus bernama portnya juga saat aktif");
+  assert.ok(vlansTab.includes("aria-label={`Kirim ulang VLAN ${v.name}`}"), "Kirim ulang harus bernama VLAN-nya");
+  assert.ok(tr069Card.includes("aria-label={`Terapkan perubahan ${label}`}"), "Terapkan TR-069 harus bernama kartunya");
+  assert.ok(tr069Card.includes("aria-label={`Batal perubahan ${label}`}"), "Batal TR-069 harus bernama kartunya");
+  assert.ok(tr069Card.includes("aria-label={`Ubah aturan ${r.index}`}"), "Ubah aturan ACL harus bernama aturannya");
+  assert.ok(tr069Card.includes("aria-label={`Hapus aturan ${r.index}`}"), "Hapus aturan ACL harus bernama aturannya");
+  assert.ok(tr069Card.includes("Hapus port forward ${dash(m.protocol)}"), "Hapus port forward harus bernama aturannya");
+  const monitoring = src("components", "olt", "OltMonitoringTab.tsx");
+  assert.ok(monitoring.includes("Distribusi status ONU dari ${nf.format(statusTotal)} ONU"), "bar status Monitoring harus menyebut totalnya");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

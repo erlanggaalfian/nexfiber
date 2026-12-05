@@ -108,7 +108,7 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
                 LOS (tangkapan putaran 47). Ubin di bawah tetap legenda
                 hitungannya, urutan segmen sama dengan urutan ubin. */}
             <div className="flex h-[14px] gap-[3px] overflow-hidden rounded-md bg-sunken" role="img"
-                 aria-label={`Distribusi status ONU: ${statusRows.filter(([, c]) => c > 0).map(([s, c]) => `${statusLabel(s)} ${nf.format(c)}`).join(", ")}`}>
+                 aria-label={`Distribusi status ONU dari ${nf.format(statusTotal)} ONU: ${statusRows.filter(([, c]) => c > 0).map(([s, c]) => `${statusLabel(s)} ${nf.format(c)}${statusTotal > 0 ? ` (${fmt1((c / statusTotal) * 100)}%)` : ""}`).join(", ")}`}>
               {statusRows.filter(([, count]) => count > 0).map(([status, count]) => (
                 <div key={status}
                      className={`h-full ${status === "dying_gasp" || status === "power_off" ? "bg-down/50" : statusDot(status)}`}

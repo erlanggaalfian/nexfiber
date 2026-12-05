@@ -400,16 +400,19 @@ function useCardForm(initial: Record<string, string>) {
   };
 }
 
-function ApplyBar({ dirty, busy, disabled, onApply, onCancel }: {
+function ApplyBar({ dirty, busy, disabled, onApply, onCancel, label }: {
   dirty: boolean; busy: boolean; disabled: boolean;
   onApply: () => void; onCancel: () => void;
+  /* Nama kartu/baris pemilik perubahan: banyak ApplyBar bisa tampil
+     bersamaan, jadi Terapkan dan Batal harus menyebut sasarannya. */
+  label: string;
 }) {
   if (!dirty) return null;
   return (
     <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-subtle pt-3">
       <span className="mr-auto text-xs font-medium text-warn">Ada perubahan belum diterapkan</span>
-      <Button size="sm" variant="secondary" disabled={busy} onClick={onCancel}>Batal</Button>
-      <Button size="sm" variant="primary" busy={busy} disabled={disabled} onClick={onApply}>
+      <Button size="sm" variant="secondary" disabled={busy} aria-label={`Batal perubahan ${label}`} onClick={onCancel}>Batal</Button>
+      <Button size="sm" variant="primary" busy={busy} disabled={disabled} aria-label={`Terapkan perubahan ${label}`} onClick={onApply}>
         Terapkan
       </Button>
     </div>
@@ -539,7 +542,7 @@ function GeneralCard({ dev, managed, busy, onRefresh, onApply }: {
       </ERow>
       <Row label="Inform terakhir">{dev.last_inform ? fmtAgo(dev.last_inform) : "—"}</Row>
       <Row label="Daya optik ACS">{dev.optical_power == null ? "—" : `${String(dev.optical_power)} dBm`}</Row>
-      <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
+      <ApplyBar label="Umum" dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
@@ -596,7 +599,7 @@ function PppCard({ ppp, managed, busy, onRefresh, onApply }: {
       <Row label="MRU">{dash(ppp.mru)}{ppp.max_mru != null ? ` (maks ${String(ppp.max_mru)})` : ""}</Row>
       <Row label="Pemicu koneksi">{dash(ppp.trigger)}</Row>
       <Row label="Uptime koneksi">{fmtUptime(ppp.uptime)}</Row>
-      <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
+      <ApplyBar label={`PPP Interface${idx ? ` ${idx}` : ""} · ${ppp.name ?? "PPPoE"}`} dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
@@ -663,7 +666,7 @@ function IpCard({ ip, managed, busy, onRefresh, onApply }: {
       <ERow label="NAT">
         <EBool value={form.values.nat} disabled={dis} onChange={(v) => form.set("nat", v)} />
       </ERow>
-      <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
+      <ApplyBar label={`IP Interface${idx ? ` ${idx}` : ""} · ${ip.name ?? "WAN IP"}`} dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
@@ -713,7 +716,7 @@ function LanDhcpCard({ dev, managed, busy, onRefresh, onApply }: {
       <ERow label="Server DNS"><EText mono value={form.values.dns_servers} disabled={dis} onChange={(v) => form.set("dns_servers", v)} /></ERow>
       <ERow label="Nama domain"><EText value={form.values.domain_name} disabled={dis} onChange={(v) => form.set("domain_name", v)} /></ERow>
       <Row label="Gateway LAN"><span className="font-mono-num">{dash(lan.ip_routers)}</span></Row>
-      <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
+      <ApplyBar label="LAN DHCP Server" dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
@@ -760,7 +763,7 @@ function LanPortRow({ port, managed, busy, onApply }: {
         <ERow label="L3"><EBool value={form.values.l3_enable} disabled={dis} onChange={(v) => form.set("l3_enable", v)} /></ERow>
         <ERow label="Flow control"><EBool value={form.values.flow_control} disabled={dis} onChange={(v) => form.set("flow_control", v)} /></ERow>
       </div>
-      <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
+      <ApplyBar label={`port LAN ${dash(port.name)}`} dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
@@ -852,7 +855,7 @@ function WlanCard({ wlan, managed, busy, onRefresh, onApply }: {
           <Segs parts={[dash(a.mac), dash(a.ip), ...(a.signal != null ? [`sinyal ${String(a.signal)}`] : [])]} />
         </Row>
       ))}
-      <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
+      <ApplyBar label={`Wireless LAN ${wlan.index}${wlan.ssid ? ` · ${wlan.ssid}` : ""}`} dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
@@ -920,19 +923,20 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
       {confirmDelete === r.index ? (
         <>
           <Button size="sm" variant="danger" busy={busy} disabled={dis}
+                  aria-label={`Yakin hapus aturan ${r.index}`}
                   onClick={() => { setConfirmDelete(null); onApply("security_fh", { fields: { action: "delete", index: r.index } }); }}>
             Yakin hapus
           </Button>
-          <Button size="sm" variant="secondary" disabled={dis} onClick={() => setConfirmDelete(null)}>
+          <Button size="sm" variant="secondary" disabled={dis} aria-label={`Batal hapus aturan ${r.index}`} onClick={() => setConfirmDelete(null)}>
             Batal
           </Button>
         </>
       ) : (
         <>
-          <Button size="sm" variant="quiet" disabled={dis || editing !== null} onClick={() => openEdit(r)}>
+          <Button size="sm" variant="quiet" disabled={dis || editing !== null} aria-label={`Ubah aturan ${r.index}`} onClick={() => openEdit(r)}>
             Ubah
           </Button>
-          <Button size="sm" variant="dangerQuiet" disabled={dis || editing !== null} onClick={() => setConfirmDelete(r.index)}>
+          <Button size="sm" variant="dangerQuiet" disabled={dis || editing !== null} aria-label={`Hapus aturan ${r.index}`} onClick={() => setConfirmDelete(r.index)}>
             Hapus
           </Button>
         </>
@@ -953,7 +957,7 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
                    onChange={(v) => master.set("remote_access", v)} />
         </ERow>
       )}
-      <ApplyBar dirty={master.dirty} busy={busy} disabled={dis} onCancel={master.reset}
+      <ApplyBar label="saklar utama Security" dirty={master.dirty} busy={busy} disabled={dis} onCancel={master.reset}
         onApply={() => {
           const c = master.changed();
           const fields: Record<string, unknown> = { action: "set_master" };
@@ -1046,10 +1050,13 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
           </ERow>
           {formError && <p className="pt-2 text-xs text-down" role="alert">{formError}</p>}
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-subtle py-3">
-            <Button size="sm" variant="secondary" disabled={busy} onClick={() => setEditing(null)}>
+            <Button size="sm" variant="secondary" disabled={busy}
+                    aria-label={editing.index === null ? "Batal tambah aturan" : `Batal ubah aturan ${editing.index}`}
+                    onClick={() => setEditing(null)}>
               Batal
             </Button>
             <Button size="sm" variant="primary" busy={busy} disabled={dis || formError !== null}
+                    aria-label={editing.index === null ? "Simpan aturan baru" : `Simpan aturan ${editing.index}`}
                     onClick={() => {
                       onApply("security_fh", {
                         fields: {
@@ -1153,7 +1160,7 @@ function SecurityCard({ dev, managed, busy, onRefresh, onApply }: {
       </ERow>
       {R("Filter MAC WiFi", "mac_filter")}
       <p className="pt-1 text-xs text-muted">Kata sandi kosong berarti tidak diubah.</p>
-      <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
+      <ApplyBar label="Security" dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
@@ -1215,7 +1222,7 @@ function VoiceLine({ voice, managed, busy, onApply }: {
         <EPassword label="Kata sandi SIP" value={form.values.sip_password} disabled={dis}
                    onChange={(v) => form.set("sip_password", v)} />
       </ERow>
-      <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
+      <ApplyBar label={`saluran suara ${String(voice.line_index ?? "")}`} dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
@@ -1281,7 +1288,9 @@ function PortForwardCard({ dev, managed, busy, onRefresh, onApply, onDeleteMappi
           <TonePill tone={m.enabled ? "up" : "idle"}>{m.enabled ? "Aktif" : "Nonaktif"}</TonePill>
           <span className="text-xs text-muted">{m.wan}{m.description ? ` · ${String(m.description)}` : ""}</span>
           <span className="ml-auto">
-            <Button size="sm" variant="dangerQuiet" disabled={dis} onClick={() => onDeleteMapping(m.path)}>
+            <Button size="sm" variant="dangerQuiet" disabled={dis}
+                    aria-label={`Hapus port forward ${dash(m.protocol)} ${dash(m.external_port)} ke ${dash(m.internal_client)}:${dash(m.internal_port)}`}
+                    onClick={() => onDeleteMapping(m.path)}>
               Hapus
             </Button>
           </span>

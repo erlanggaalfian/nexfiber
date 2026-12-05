@@ -472,7 +472,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
             )}
             <div className={cardActions}>
               {pushFailed(v) && (
-                <Button size="sm" variant="fiber" className="w-full" disabled={pushBusyFor(v)} busy={pushBusyFor(v)} onClick={() => pushAgain.mutate(v)}>
+                <Button size="sm" variant="fiber" className="w-full" disabled={pushBusyFor(v)} busy={pushBusyFor(v)} aria-label={`Kirim ulang VLAN ${v.name}`} onClick={() => pushAgain.mutate(v)}>
                   {pushBusyFor(v) ? "Mengantre kirim…" : "Kirim ulang"}
                 </Button>
               )}
@@ -527,7 +527,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
                   boleh membungkus. Baris normal: tiga aksi sebaris. */}
               <div className={pushFailed(v) ? "flex flex-wrap items-center justify-end gap-1" : rowActions}>
                 {pushFailed(v) && (
-                  <Button size="sm" variant="fiber" disabled={pushBusyFor(v)} busy={pushBusyFor(v)} onClick={() => pushAgain.mutate(v)}>
+                  <Button size="sm" variant="fiber" disabled={pushBusyFor(v)} busy={pushBusyFor(v)} aria-label={`Kirim ulang VLAN ${v.name}`} onClick={() => pushAgain.mutate(v)}>
                     {pushBusyFor(v) ? "Mengantre kirim…" : "Kirim ulang"}
                   </Button>
                 )}
