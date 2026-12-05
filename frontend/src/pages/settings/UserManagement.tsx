@@ -429,7 +429,7 @@ export function UserManagement() {
               {u.id !== me.id && (u.is_active ? (
                 <Button size="sm" variant="secondary" className="w-full" blocked={!!oltBlock(u)} title={oltBlock(u)} aria-label={oltBlock(u) ? `Nonaktifkan ${u.username} (${oltBlock(u)})` : `Nonaktifkan ${u.username}`} onClick={() => setOff(u)}>Nonaktifkan</Button>
               ) : (
-                <Button size="sm" variant="secondary" className="w-full" aria-label={`Aktifkan ${u.username}`} disabled={setActive.isPending} onClick={() => setActive.mutate({ u, is_active: true })}>Aktifkan</Button>
+                <Button size="sm" variant="secondary" className="w-full" aria-label={`Aktifkan ${u.username}`} disabled={setActive.isPending} busy={setActive.isPending && setActive.variables?.u.id === u.id} onClick={() => setActive.mutate({ u, is_active: true })}>Aktifkan</Button>
               ))}
               {u.id !== me.id && (
                 <Button size="sm" variant="danger" className="w-full" blocked={!!oltBlock(u)} title={oltBlock(u)} aria-label={oltBlock(u) ? `Hapus ${u.username} (${oltBlock(u)})` : `Hapus ${u.username}`} onClick={() => setDel(u)}>Hapus</Button>
@@ -476,6 +476,7 @@ export function UserManagement() {
                       variant="quiet"
                       aria-label={`Aktifkan ${u.username}`}
                       disabled={setActive.isPending}
+                      busy={setActive.isPending && setActive.variables?.u.id === u.id}
                       onClick={() => setActive.mutate({ u, is_active: true })}
                     >
                       Aktifkan

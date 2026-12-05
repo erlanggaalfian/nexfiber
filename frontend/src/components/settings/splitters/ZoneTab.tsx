@@ -72,10 +72,10 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
             )}
             {isManager && (
               <div className={cardActions}>
-                <Button size="sm" variant="secondary" className="w-full" onClick={() => onEdit(zn)}>Ubah</Button>
+                <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ${zn.name}`} onClick={() => onEdit(zn)}>Ubah</Button>
                 <Button size="sm" variant="danger" className="w-full" blocked={zn.splitter_count + zn.onu_count > 0}
                         title={zn.splitter_count + zn.onu_count > 0 ? `Dipakai ${zn.splitter_count} splitter dan ${zn.onu_count} ONU, tidak bisa dihapus` : undefined}
-                        aria-label={zn.splitter_count + zn.onu_count > 0 ? `Hapus ${zn.name} (dipakai ${zn.splitter_count} splitter dan ${zn.onu_count} ONU, tidak bisa dihapus)` : undefined}
+                        aria-label={zn.splitter_count + zn.onu_count > 0 ? `Hapus ${zn.name} (dipakai ${zn.splitter_count} splitter dan ${zn.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${zn.name}`}
                         onClick={() => onDelete(zn)}>Hapus</Button>
               </div>
             )}
@@ -93,10 +93,10 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
             <td className="text-right">
               {isManager ? (
                 <div className={rowActions}>
-                  <Button size="sm" variant="quiet" onClick={() => onEdit(zn)}>Ubah</Button>
+                  <Button size="sm" variant="quiet" aria-label={`Ubah ${zn.name}`} onClick={() => onEdit(zn)}>Ubah</Button>
                   <Button size="sm" variant="dangerQuiet" blocked={zn.splitter_count + zn.onu_count > 0}
                           title={zn.splitter_count + zn.onu_count > 0 ? `Dipakai ${zn.splitter_count} splitter dan ${zn.onu_count} ONU, tidak bisa dihapus` : undefined}
-                          aria-label={zn.splitter_count + zn.onu_count > 0 ? `Hapus ${zn.name} (dipakai ${zn.splitter_count} splitter dan ${zn.onu_count} ONU, tidak bisa dihapus)` : undefined}
+                          aria-label={zn.splitter_count + zn.onu_count > 0 ? `Hapus ${zn.name} (dipakai ${zn.splitter_count} splitter dan ${zn.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${zn.name}`}
                           onClick={() => onDelete(zn)}>Hapus</Button>
                 </div>
               ) : "—"}

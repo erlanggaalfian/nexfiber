@@ -284,10 +284,12 @@ function AttentionCard({ d }: { d: Dash }) {
                 <span className="min-w-0 flex-1 basis-44">
                   {/* Nama pelanggan bisa bergaris bawah tanpa spasi:
                       break-words supaya tidak meluber di mobile. */}
-                  {/* Target sentuh judul diperluas ke 40px lewat bantalan
-                      vertikal yang diimbangi margin negatif: tata letak
-                      baris tidak berubah, ketukan di tepi teks tetap kena. */}
-                  <Link to={x.to} className="-my-2.5 block py-2.5 font-semibold break-words text-ink hover:text-brand-text hover:underline">{x.title}</Link>
+                  {/* Target sentuh judul diperluas lewat bantalan vertikal
+                      yang diimbangi margin negatif: 44px di mobile
+                      (py-3), 40px mulai lg (py-2.5) setoken kontrol sm;
+                      tata letak baris tidak berubah, ketukan di tepi teks
+                      tetap kena. */}
+                  <Link to={x.to} className="-my-3 block py-3 font-semibold break-words text-ink hover:text-brand-text hover:underline lg:-my-2.5 lg:py-2.5">{x.title}</Link>
                   <span className="mt-0.5 block text-sm break-words text-muted">{x.why}</span>
                 </span>
                 {/* Di mobile kapsul + tombol turun ke baris kedua sejajar
@@ -646,7 +648,14 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
                   </span>
                 )}
               </span>
-              <span className="shrink-0 font-mono-num text-xs text-muted">{fmtAgo(l.created_at)}</span>
+              {/* Waktu persis terlihat dengan relatif di bawahnya,
+                  pola dua baris Logs: relatif saja tidak memberi tahu
+                  kapan persisnya aktivitas terjadi, dan title hover
+                  tidak terjangkau sentuhan. */}
+              <span className="flex shrink-0 flex-col items-end gap-0.5 font-mono-num text-xs">
+                <span className="text-ink">{fmtTimeDay(l.created_at)}</span>
+                <span className="text-muted">{fmtAgo(l.created_at)}</span>
+              </span>
             </Link>
           </li>
         );
@@ -754,7 +763,10 @@ export function Dashboard() {
     <>
       <div className="tracking-display">
         <PageTitle title="Dashboard" meta={<><span className="block sm:inline">Diperbarui <span className="font-mono-num">{updatedLabel}</span></span><span className="hidden sm:inline"> · </span><span className="block sm:inline">Sinkron OLT terakhir <span className="font-mono-num">{pollLabel}</span></span></>}>
-          <Button variant="fiber" onClick={() => q.refetch()} disabled={q.isFetching}>
+          {/* busy (spinner + aria-busy), bukan disabled diam: penyegaran
+              berkala 60 detik juga melewati keadaan ini, jadi operator
+              melihat tombolnya sedang bekerja, bukan mati tanpa sebab. */}
+          <Button variant="fiber" onClick={() => q.refetch()} busy={q.isFetching}>
             <ArrowClockwise size={16} /> Perbarui
           </Button>
         </PageTitle>

@@ -145,7 +145,13 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
       {open && (
         <div className="mt-4 animate-[entrance-rise_150ms_ease-out] border-t border-subtle pt-3.5 motion-reduce:animate-none">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
-            <MetaItem label="Terlihat" title={o.last_seen_at ? fmtDateTime(o.last_seen_at) : undefined}>{fmtAgo(o.last_seen_at)}</MetaItem>
+            {/* Waktu persis terlihat dengan relatif di bawahnya
+                (pola kartu Unconfigured): title hover tidak
+                terjangkau sentuhan di kartu mobile. */}
+            <MetaItem label="Terlihat" mono>
+              {fmtDateTime(o.last_seen_at)}
+              <span className="block text-xs font-normal text-muted">{fmtAgo(o.last_seen_at)}</span>
+            </MetaItem>
             {/* Nilai kosong strip redup orDash, satu bahasa dengan kartu
                 Daftar ONU: strip string polos tampil sewarna tinta
                 seperti data. */}
@@ -551,7 +557,7 @@ export function Configured() {
       <PageTitle title="Configured" icon={<ListBullets size={16} />} actionsClassName="max-md:basis-full">
         <div className="flex w-full flex-wrap items-center gap-2">
           <TonePill tone="idle" dot={false} className="font-mono-num font-semibold">{onus.data ? `${nf.format(total)} ONU` : "— ONU"}</TonePill>
-          <Button className="max-md:ml-auto" onClick={() => exportCsv.mutate()} disabled={exportCsv.isPending}>
+          <Button className="max-md:ml-auto" onClick={() => exportCsv.mutate()} busy={exportCsv.isPending}>
             {exportCsv.isPending ? "Menyiapkan…" : "Ekspor CSV"}
           </Button>
         </div>

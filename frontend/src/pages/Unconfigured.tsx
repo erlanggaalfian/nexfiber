@@ -48,10 +48,17 @@ const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: Unco
       <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
         <MetaItem label="PON" mono>{ponLabel(p.slot, p.port)}</MetaItem>
         <MetaItem label="Tipe deteksi" mono title={p.onu_type ?? undefined}>{detectedTypeLabel(p.onu_type)}</MetaItem>
-        {/* Relatif di muka kartu, waktu absolut di title seperti
-            kolom tabel desktop (Pertama terlihat absolut di sana). */}
-        <MetaItem label="Pertama terlihat" mono title={fmtDateTime(p.first_seen_at)}>{fmtAgo(p.first_seen_at)}</MetaItem>
-        <MetaItem label="Terakhir terlihat" mono title={fmtDateTime(p.last_seen_at)}>{fmtAgo(p.last_seen_at)}</MetaItem>
+        {/* Waktu persis terlihat dengan relatif di bawahnya, pola dua
+            baris Logs: title hover tidak terjangkau sentuhan, jadi
+            waktu absolut tidak boleh hanya tinggal di title. */}
+        <MetaItem label="Pertama terlihat" mono>
+          {fmtDateTime(p.first_seen_at)}
+          <span className="block text-xs font-normal text-muted">{fmtAgo(p.first_seen_at)}</span>
+        </MetaItem>
+        <MetaItem label="Terakhir terlihat" mono>
+          {fmtDateTime(p.last_seen_at)}
+          <span className="block text-xs font-normal text-muted">{fmtAgo(p.last_seen_at)}</span>
+        </MetaItem>
       </dl>
       {/* Aksi tunggal halaman ini memakai tombol isi fiber, penuh lebar
           dengan jarak lega dari metadata dan tinggi sentuh 48px. */}
@@ -85,8 +92,11 @@ const UnconfiguredRow = memo(function UnconfiguredRow({ p, onAuthorize }: Unconf
         <span className="block font-mono-num text-sm font-semibold">{p.serial_number}</span>
         <span className="block font-mono-num text-xs text-muted">{detectedTypeLabel(p.onu_type)}</span>
       </td>
-      <td className="text-right font-mono-num whitespace-nowrap">{fmtDateTime(p.first_seen_at)}</td>
-      <td className="text-right font-mono-num whitespace-nowrap" title={fmtDateTime(p.last_seen_at)}>{fmtAgo(p.last_seen_at)}</td>
+      {/* Kedua kolom waktu persis terlihat, relatifnya di title
+          (pola tabel TR-069 dan Users): sebelumnya kolom terakhir
+          relatif saja sehingga kedua kolom tidak sebahasa. */}
+      <td className="text-right font-mono-num whitespace-nowrap" title={fmtAgo(p.first_seen_at)}>{fmtDateTime(p.first_seen_at)}</td>
+      <td className="text-right font-mono-num whitespace-nowrap" title={fmtAgo(p.last_seen_at)}>{fmtDateTime(p.last_seen_at)}</td>
       <td className="text-right">
         <Button variant="fiber" size="sm" data-kb-open
                 onClick={() => onAuthorize(p.olt_id, p.serial_number)}>
@@ -168,7 +178,7 @@ export function Unconfigured() {
    * sama tidak muncul dua kali. Tombol selalu aktif, tidak lagi mati saat
    * filter "Semua OLT" (oltId awal ""). */
   const scanButton = (
-    <Button variant="fiber" className="max-md:order-3 max-md:basis-full" onClick={() => rescan.mutate()} disabled={rescan.isPending}>
+    <Button variant="fiber" className="max-md:order-3 max-md:basis-full" onClick={() => rescan.mutate()} busy={rescan.isPending}>
       {rescan.isPending ? "Meminta pindai…" : "Pindai ulang"}
     </Button>
   );

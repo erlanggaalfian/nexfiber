@@ -112,10 +112,10 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
             )}
             {isManager && (
               <div className={cardActions}>
-                <Button size="sm" variant="secondary" className="w-full" onClick={() => onEdit(s)}>Ubah</Button>
+                <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ${s.name}`} onClick={() => onEdit(s)}>Ubah</Button>
                 <Button size="sm" variant="danger" className="w-full" blocked={s.onu_count > 0}
                         title={s.onu_count > 0 ? `Dipakai ${s.onu_count} ONU, tidak bisa dihapus` : undefined}
-                        aria-label={s.onu_count > 0 ? `Hapus ${s.name} (dipakai ${s.onu_count} ONU, tidak bisa dihapus)` : undefined}
+                        aria-label={s.onu_count > 0 ? `Hapus ${s.name} (dipakai ${s.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${s.name}`}
                         onClick={() => onDelete(s)}>Hapus</Button>
               </div>
             )}
@@ -142,10 +142,10 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
             <td className="text-right">
               {isManager ? (
                 <div className={rowActions}>
-                  <Button size="sm" variant="quiet" onClick={() => onEdit(s)}>Ubah</Button>
+                  <Button size="sm" variant="quiet" aria-label={`Ubah ${s.name}`} onClick={() => onEdit(s)}>Ubah</Button>
                   <Button size="sm" variant="dangerQuiet" blocked={s.onu_count > 0}
                           title={s.onu_count > 0 ? `Dipakai ${s.onu_count} ONU, tidak bisa dihapus` : undefined}
-                          aria-label={s.onu_count > 0 ? `Hapus ${s.name} (dipakai ${s.onu_count} ONU, tidak bisa dihapus)` : undefined}
+                          aria-label={s.onu_count > 0 ? `Hapus ${s.name} (dipakai ${s.onu_count} ONU, tidak bisa dihapus)` : `Hapus ${s.name}`}
                           onClick={() => onDelete(s)}>Hapus</Button>
                 </div>
               ) : "—"}

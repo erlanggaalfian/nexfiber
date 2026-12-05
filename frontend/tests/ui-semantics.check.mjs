@@ -53,6 +53,10 @@ const layout = src("components", "Layout.tsx");
 const modalShell = src("components", "onu", "modals", "ModalShell.tsx");
 const configured = src("pages", "Configured.tsx");
 const logs = src("pages", "Logs.tsx");
+const dashboard = src("pages", "Dashboard.tsx");
+const splitterTab = src("components", "settings", "splitters", "SplitterTab.tsx");
+const presetTab = src("components", "settings", "splitters", "PresetTab.tsx");
+const zoneTab = src("components", "settings", "splitters", "ZoneTab.tsx");
 
 let passed = 0;
 const check = (name, fn) => {
@@ -440,6 +444,44 @@ check("waktu inform TR-069 dan terakhir terlihat VPN persis terlihat (putaran 69
     "terakhir terlihat VPN harus waktu persis terlihat");
   assert.ok(hardwareCard.includes('title={`eth_0/${i + 1}`}'),
     "label eth terpotong harus ber-title");
+});
+
+check("waktu terlihat Dashboard, Unconfigured, Configured persis terlihat (putaran 70)", () => {
+  assert.ok(dashboard.includes("{fmtTimeDay(l.created_at)}") && dashboard.includes("{fmtAgo(l.created_at)}"),
+    "aktivitas Dashboard harus waktu persis + relatif terlihat");
+  assert.ok(!dashboard.includes('<span className="shrink-0 font-mono-num text-xs text-muted">{fmtAgo(l.created_at)}</span>'),
+    "aktivitas relatif saja kembali");
+  assert.ok(unconfigured.includes("title={fmtAgo(p.last_seen_at)}>{fmtDateTime(p.last_seen_at)}"),
+    "terakhir terlihat tabel Unconfigured harus waktu persis terlihat");
+  assert.ok(!unconfigured.includes("title={fmtDateTime(p.last_seen_at)}>{fmtAgo(p.last_seen_at)}"),
+    "terakhir terlihat relatif saja kembali");
+  assert.ok(unconfigured.includes("{fmtDateTime(p.first_seen_at)}") && unconfigured.includes("{fmtAgo(p.first_seen_at)}"),
+    "kartu Unconfigured harus waktu persis + relatif terlihat");
+  assert.ok(configured.includes("{fmtDateTime(o.last_seen_at)}") && configured.includes("{fmtAgo(o.last_seen_at)}"),
+    "Terlihat kartu Configured harus waktu persis + relatif terlihat");
+  assert.ok(dashboard.includes('className="-my-3 block py-3 font-semibold break-words text-ink hover:text-brand-text hover:underline lg:-my-2.5 lg:py-2.5"'),
+    "judul Perlu perhatian harus 44px mobile dan 40px desktop");
+});
+
+check("tombol sibuk ber-spinner pada baris yang bekerja (putaran 70)", () => {
+  assert.ok(dashboard.includes("busy={q.isFetching}"), "Perbarui Dashboard harus busy saat memuat");
+  assert.ok(unconfigured.includes("busy={rescan.isPending}"), "Pindai ulang harus busy");
+  assert.ok(configured.includes("busy={exportCsv.isPending}"), "Ekspor CSV harus busy");
+  assert.ok(authorize.includes("busy={jobBusy}"), "kirim otorisasi harus busy selama job berjalan");
+  assert.ok(authorize.includes("busy={resync.isPending}"), "sinkron ulang otorisasi harus busy");
+  assert.ok(speed.includes("busy={pushTarget === p.id && push.isPending}"),
+    "Simpan ke OLT harus busy hanya pada profil yang didorong");
+  assert.ok(users.includes("busy={setActive.isPending && setActive.variables?.u.id === u.id}"),
+    "Aktifkan harus busy hanya pada pengguna yang diubah");
+});
+
+check("aksi tab Splitters bernama barisnya seperti settings lain (putaran 70)", () => {
+  assert.ok(splitterTab.includes("aria-label={`Ubah ${s.name}`}"), "Ubah splitter harus bernama splitter-nya");
+  assert.ok(splitterTab.includes(": `Hapus ${s.name}`"), "Hapus splitter tanpa halangan harus tetap bernama");
+  assert.ok(presetTab.includes("aria-label={`Ubah ${p.name}`}"), "Ubah preset harus bernama preset-nya");
+  assert.ok(presetTab.includes(": `Hapus ${p.name}`"), "Hapus preset tanpa halangan harus tetap bernama");
+  assert.ok(zoneTab.includes("aria-label={`Ubah ${zn.name}`}"), "Ubah zona harus bernama zonanya");
+  assert.ok(zoneTab.includes(": `Hapus ${zn.name}`"), "Hapus zona tanpa halangan harus tetap bernama");
 });
 
 check("DHCP port memakai label bersama, bukan token mentah", () => {

@@ -350,7 +350,7 @@ export function SpeedProfile() {
                 <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ${p.name}`} onClick={() => setDrawer({ edit: p })}>Ubah</Button>
                 {/* Profil Semua OLT: klik membuka Ubah supaya OLT-nya bisa dipilih
                     (tombol disabled + tooltip tidak menjelaskan apa pun di sentuh). */}
-                <Button size="sm" variant="secondary" disabled={push.isPending} className="w-full" blocked={!p.olt_id}
+                <Button size="sm" variant="secondary" disabled={push.isPending} busy={pushTarget === p.id && push.isPending} className="w-full" blocked={!p.olt_id}
                         title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Klik untuk mengubah profil dan memilih OLT-nya." : `Dorong profil ini ke OLT ${p.olt_name ?? ""}`}
                         aria-label={!p.olt_id ? `Simpan ${p.name} ke OLT (profil Semua OLT, klik untuk memilih OLT)` : `Simpan ${p.name} ke OLT`}
                         onClick={() => { if (!p.olt_id) { setDrawer({ edit: p }); return; } setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
@@ -383,7 +383,7 @@ export function SpeedProfile() {
                       atas Ubah yang rutin, dan tidak terbaca abu seperti
                       nonaktif (tangkapan putaran 54). Keadaan terhalang
                       (Semua OLT) tetap muted bergaris titik dari Button. */}
-                  <Button size="sm" variant="quiet" disabled={push.isPending} blocked={!p.olt_id}
+                  <Button size="sm" variant="quiet" disabled={push.isPending} busy={pushTarget === p.id && push.isPending} blocked={!p.olt_id}
                           className={p.olt_id ? "font-semibold" : ""}
                           title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Klik untuk mengubah profil dan memilih OLT-nya." : `Dorong profil ini ke OLT ${p.olt_name ?? ""}`}
                           aria-label={!p.olt_id ? `Simpan ${p.name} ke OLT (profil Semua OLT, klik untuk memilih OLT)` : `Simpan ${p.name} ke OLT`}

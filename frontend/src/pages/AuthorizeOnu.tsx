@@ -332,6 +332,9 @@ export function AuthorizeOnu() {
     );
   }
 
+  /* busy pada tombol kirim (spinner + aria-busy), bukan disabled diam:
+     job otorisasi bisa berjalan semenit lebih, dan teks "Mengirim ke
+     OLT…" saja tidak menyatakan tombolnya sedang bekerja. */
   const jobBusy = authorize.isPending || (job.data != null && !DONE.has(job.data.status));
   const jobFailed = job.data?.status === "failed";
   // Dropdown splitter difilter menurut OLT + PON ONU ini + zone yang dipilih
@@ -735,12 +738,12 @@ export function AuthorizeOnu() {
                 di kartu Ringkasan hanya tampil mulai lg supaya aksi utama
                 tidak dobel saat guliran mencapai akhir formulir. */}
             {jobFailed ? (
-              <Button type="button" variant="fiber" className="mt-4 w-full max-lg:hidden" disabled={resync.isPending || jobBusy}
+              <Button type="button" variant="fiber" className="mt-4 w-full max-lg:hidden" disabled={resync.isPending || jobBusy} busy={resync.isPending}
                       onClick={() => resync.mutate()}>
                 {resync.isPending ? "Mengirim sinkron ulang…" : "Sinkron ulang (perbaiki baris gagal)"}
               </Button>
             ) : (
-              <Button type="submit" variant="fiber" className="mt-4 w-full max-lg:hidden" disabled={jobBusy}>
+              <Button type="submit" variant="fiber" className="mt-4 w-full max-lg:hidden" busy={jobBusy}>
                 {jobBusy ? "Mengirim ke OLT…" : "Simpan dan otorisasi"}
               </Button>
             )}
@@ -769,7 +772,7 @@ export function AuthorizeOnu() {
         <div className="mt-3 hidden gap-2 max-lg:sticky max-lg:bottom-[calc(4rem+env(safe-area-inset-bottom))] max-lg:z-30 max-lg:-mx-5 max-lg:flex max-lg:border-t max-lg:bg-app max-lg:px-5 max-lg:py-3 sm:max-lg:-mx-8 sm:max-lg:px-8">
           <Button className="max-lg:flex-1" onClick={() => navigate("/unconfigured")}>Batal</Button>
           {jobFailed ? (
-            <Button type="button" variant="fiber" className="max-lg:flex-1" disabled={resync.isPending || jobBusy}
+            <Button type="button" variant="fiber" className="max-lg:flex-1" disabled={resync.isPending || jobBusy} busy={resync.isPending}
                     onClick={() => resync.mutate()}>
               {/* Label pendek di bar mobile: setengah lebar 390px tidak
                   muat label panjang yang tidak boleh membungkus; maksudnya
@@ -777,7 +780,7 @@ export function AuthorizeOnu() {
               {resync.isPending ? "Mengirim…" : "Sinkron ulang"}
             </Button>
           ) : (
-            <Button type="submit" variant="fiber" className="max-lg:flex-1" disabled={jobBusy}>
+            <Button type="submit" variant="fiber" className="max-lg:flex-1" busy={jobBusy}>
               {jobBusy ? "Mengirim ke OLT…" : "Simpan dan otorisasi"}
             </Button>
           )}
