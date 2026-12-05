@@ -45,7 +45,8 @@ from app.services.onu_device_metadata import parse_device_description
 async def sync_onu_metadata(db: AsyncSession, olt: Olt, driver: OltDriver,
                             *, create_master: bool = True,
                             description_changed_ids: set[int] | None = None,
-                            provisioning_exclude_positions: set[tuple[int, int, int]] | None = None) -> dict:
+                            provisioning_exclude_positions: set[tuple[int, int, int]] | None = None,
+                            prefetched_provisioning=None) -> dict:
     """Lengkapi metadata + provisioning semua ONU satu OLT. Commit diserahkan pemanggil.
 
     Kontrak untuk rantai onboarding: dijalankan SETELAH inventory ONU masuk DB
@@ -81,10 +82,16 @@ async def sync_onu_metadata(db: AsyncSession, olt: Olt, driver: OltDriver,
     # lagi dan relink hilang permanen. Dengan urutan ini turunan
     # deskripsi selalu jalan dan ter-commit pemanggil; provisioning
     # yang gagal menjadi hasil parsial jujur.
-    provisioning = None
+    provisioning = prefetched_provisioning
     provisioning_error = None
+    if isinstance(provisioning, Exception):
+        # Kegagalan pra-baca sejajar (sync_olt_metrics): sebab yang
+        # sama seperti fetch di sini gagal, turunan deskripsi tetap jalan.
+        provisioning_error = str(provisioning)[:300]
+        provisioning = None
     try:
-        provisioning = await driver.fetch_provisioning()
+        if provisioning is None and provisioning_error is None:
+            provisioning = await driver.fetch_provisioning()
     except DriverError as exc:
         provisioning_error = str(exc)[:300]
     await olt_repo.lock_olt_for_write_phase(db, olt.id)

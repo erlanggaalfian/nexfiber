@@ -2,6 +2,7 @@
 session + built driver, does the work, and leaves committing to the caller.
 """
 
+import asyncio
 import hashlib
 import logging
 from dataclasses import asdict
@@ -515,7 +516,8 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
             "provisioning_failed": bool(derived.get("provisioning_failed"))}
 
 
-async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict:
+async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver,
+                           samples=None) -> dict:
     """ONU yang tidak online dilewati (nilai optiknya dikosongkan): polling 15 menit
     tidak boleh menghidupkan lagi Rx/Tx lama untuk ONU yang sudah down."""
     now = datetime.now(UTC)
@@ -529,7 +531,7 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
     # sejak registered_at); ONU tidak di-deauthorize otomatis.
     reject_below = olt_reject_below_dbm(getattr(olt, "settings", None))
     reject_warnings: list[str] = []
-    optical_samples = await driver.fetch_optical(None, None)
+    optical_samples = samples if samples is not None else await driver.fetch_optical(None, None)
     # ONU yang sudah punya bacaan optik pertama sejak registered_at
     # diambil SATU query sebelum loop (putaran 21): pola lama
     # menjalankan satu scalar per ONU di bawah ambang tolak, jadi
@@ -704,6 +706,23 @@ def _clip_marked(value: str | None, limit: int) -> tuple[str | None, bool]:
         return stripped[:limit - 1] + "…", True
     return (stripped or None), False
 
+
+async def _adoption_pre_fetch(db: AsyncSession, olt: Olt) -> dict:
+    """Potret status/baseline nama-deskripsi sebelum fetch inventaris
+    yang lama: baris yang berubah selama fetch (job SNMP semenit
+    menulis yang lebih segar) tidak boleh ditimpa snapshot tua."""
+    return {
+        normalize_serial(row.serial_number): (
+            row.status, getattr(row, "device_name", None),
+            getattr(row, "device_description", None))
+        for row in (await db.execute(
+            select(Onu).where(
+                Onu.olt_id == olt.id, Onu.deleted_at.is_(None))
+            .options(load_only(
+                Onu.serial_number, Onu.status,
+                Onu.device_name, Onu.device_description)))).scalars()
+    }
+
 async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: datetime) -> dict:
     """Adopsi isi NYATA OLT ke DB dari pembacaan read-only (PRD 3.1 poin 7: ONU existing
     masuk lewat discovery, metadata pelanggan diisi manual kemudian).
@@ -764,18 +783,19 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
     # sesudah fetch menariknya sekali lagi. Nilai disalin ke tuple
     # polos di sini juga, jadi atribut tak termuat tidak pernah
     # disentuh sesudahnya.
-    pre_fetch = {
-        normalize_serial(row.serial_number): (
-            row.status, getattr(row, "device_name", None),
-            getattr(row, "device_description", None))
-        for row in (await db.execute(
-            select(Onu).where(
-                Onu.olt_id == olt.id, Onu.deleted_at.is_(None))
-            .options(load_only(
-                Onu.serial_number, Onu.status,
-                Onu.device_name, Onu.device_description)))).scalars()
-    }
+    pre_fetch = await _adoption_pre_fetch(db, olt)
     inv = await driver.fetch_inventory()
+    return await _apply_adoption(db, olt, inv, pre_fetch, now)
+
+
+async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
+                          now: datetime) -> dict:
+    """Terapkan snapshot inventaris yang sudah terbaca ke DB.
+
+    Dipisah dari fetch supaya sync_olt_metrics bisa membaca optik,
+    provisioning, dan kesehatan perangkat sejajar selama fetch CLI
+    berjalan (bacaan perangkat saja; tulisan DB tetap berurutan).
+    """
     await olt_repo.lock_olt_for_write_phase(db, olt.id)
     await _upsert_pon_ports(db, olt.id, {(s.slot, s.port): None for s in inv.onus}, now)
     pon_ports = await _pon_ports_by_position(db, olt.id)
@@ -1372,12 +1392,37 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver,
                 "Baris OLT tidak bisa dimuat ulang sesudah rollback fase"
             ) from exc
 
+    # Pra-baca perangkat sejajar (percepatan 2026-12-05): bacaan
+    # optik, provisioning, dan kesehatan adalah bacaan perangkat
+    # murni tanpa tulisan DB, jadi berjalan bersamaan dengan fetch
+    # inventaris CLI yang panjang (running-config 157 detik di
+    # TGR). Tulisan DB tiap fase tetap berurutan sesudahnya dengan
+    # isolasi kegagalan yang sama; kegagalan pra-baca menjadi
+    # kegagalan fasenya, bukan kegagalan seluruh siklus.
+    async def _prefetch(coro):
+        try:
+            return await coro
+        except DriverError as exc:
+            return exc
+
+    def _prefetch_task(method_name: str, *args):
+        method = getattr(driver, method_name, None)
+        if method is None:
+            return None
+        return asyncio.create_task(_prefetch(method(*args)))
+
+    optical_prefetch = _prefetch_task("fetch_optical", None, None)
+    provisioning_prefetch = _prefetch_task("fetch_provisioning")
+    health_prefetch = _prefetch_task("fetch_health")
     if not full:
         inventory = {"inventory_skipped": True,
                      "description_changed_onu_ids": []}
     else:
         try:
-            inventory = await _adopt_inventory(db, olt, driver, datetime.now(UTC))
+            pre_fetch = await _adoption_pre_fetch(db, olt)
+            inv = await driver.fetch_inventory()
+            inventory = await _apply_adoption(
+                db, olt, inv, pre_fetch, datetime.now(UTC))
         except DriverError as exc:
             # Inventaris CLI gagal (mis. timeout satu perintah): fase
             # SNMP sesudahnya (optik, metadata, health) tetap jalan.
@@ -1403,8 +1448,13 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver,
     # di atas tetap di luar kunci. Metrik menunggu kunci (bukan antre
     # ulang): durasi optik terukur belasan detik.
     async with snmp_lock_for(device_key(getattr(olt, "host", None), olt.id, getattr(olt, "cli_port", None), getattr(olt, "snmp_port", None))):
+        optical_samples = (await optical_prefetch
+                           if optical_prefetch is not None else None)
         try:
-            optical = await sync_onu_optical(db, olt, driver)
+            if isinstance(optical_samples, DriverError):
+                raise optical_samples
+            optical = await sync_onu_optical(db, olt, driver,
+                                             samples=optical_samples)
         except DriverError as exc:
             await db.rollback()
             await _refresh_olt()
@@ -1432,6 +1482,8 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver,
             metadata = await onboarding_sync.sync_onu_metadata(
                 db, olt, driver, create_master=True,
                 description_changed_ids=set(inventory["description_changed_onu_ids"]),
+                prefetched_provisioning=(await provisioning_prefetch
+                                         if provisioning_prefetch is not None else None),
             )
             await db.commit()
         except DriverError as exc:
@@ -1440,7 +1492,10 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver,
             metadata = {"metadata_failed": True, "metadata_error": str(exc)[:300]}
         now = datetime.now(UTC)
         try:
-            health = await driver.fetch_health()
+            health = (await health_prefetch if health_prefetch is not None
+                      else await driver.fetch_health())
+            if isinstance(health, DriverError):
+                raise health
         except DriverError as exc:
             await db.rollback()
             await _refresh_olt()

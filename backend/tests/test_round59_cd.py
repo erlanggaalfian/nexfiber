@@ -139,11 +139,22 @@ async def test_metrics_abort_hapus_tidak_ditelan_fase(monkeypatch):
     async def deleted_inventory(*_a, **_k):
         raise OltDeletedDuringJob("OLT terhapus")
 
-    monkeypatch.setattr(sync_service, "_adopt_inventory",
+    async def fake_pre_fetch(_db, _olt):
+        return {}
+
+    monkeypatch.setattr(sync_service, "_adoption_pre_fetch", fake_pre_fetch)
+    monkeypatch.setattr(sync_service, "_apply_adoption",
                         deleted_inventory)
+
+    async def fake_fetch_inventory():
+        from app.drivers.types import OltInventory
+        return OltInventory(onus=[], vlan_ids=[], state_total=0,
+                            state_unresolved=0)
+
     with pytest.raises(OltDeletedDuringJob):
         await sync_service.sync_olt_metrics(
-            _PhaseDb(), _metrics_olt(), SimpleNamespace())
+            _PhaseDb(), _metrics_olt(),
+            SimpleNamespace(fetch_inventory=fake_fetch_inventory))
 
 
 @pytest.mark.asyncio

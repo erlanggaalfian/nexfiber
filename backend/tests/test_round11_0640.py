@@ -87,12 +87,21 @@ class _PhaseDb:
         self.olt.health_cli_at = self.committed_health_cli_at
 
 
+async def _coro(value):
+    return value
+
+
 class _PhaseDriver:
     async def fetch_health(self):
         return OltHealth(cpu_pct=10.0, cli_read=True, snmp_read=False)
 
     async def list_pon_ports(self):
         return []
+
+    async def fetch_inventory(self):
+        from app.drivers.types import OltInventory
+        return OltInventory(onus=[], vlan_ids=[], state_total=0,
+                            state_unresolved=0)
 
 
 @pytest.mark.asyncio
@@ -105,11 +114,11 @@ async def test_metrics_phase_commits_survive_later_rollbacks(monkeypatch):
     )
     db = _PhaseDb(olt)
 
-    async def fake_inventory(_db, _olt, _driver, _now):
+    async def fake_inventory(_db, _olt, _inv, _pre, _now):
         return {"onus_added": 0, "onus_updated": 0,
                 "description_changed_onu_ids": []}
 
-    async def fake_optical(_db, _olt, _driver):
+    async def fake_optical(_db, _olt, _driver, **_kw):
         _db.optical_written = True
         return {"updated": 1, "olt_marked_ok": True}
 
@@ -122,7 +131,9 @@ async def test_metrics_phase_commits_survive_later_rollbacks(monkeypatch):
     async def failing_refresh(_db, _olt, _driver):
         raise DriverError("oper state timeout")
 
-    monkeypatch.setattr(sync_service, "_adopt_inventory", fake_inventory)
+    monkeypatch.setattr(sync_service, "_adoption_pre_fetch",
+                        lambda _db, _olt: _coro({}))
+    monkeypatch.setattr(sync_service, "_apply_adoption", fake_inventory)
     monkeypatch.setattr(sync_service, "sync_onu_optical", fake_optical)
     monkeypatch.setattr(
         sync_service.onboarding_sync, "sync_onu_metadata", failing_metadata)
@@ -227,10 +238,10 @@ async def test_metrics_inventory_failure_still_runs_snmp_phases(monkeypatch):
     )
     db = _PhaseDb(olt)
 
-    async def failing_inventory(_db, _olt, _driver, _now):
+    async def failing_inventory(_db, _olt, _inv, _pre, _now):
         raise DriverError("timeout inventaris")
 
-    async def fake_optical(_db, _olt, _driver):
+    async def fake_optical(_db, _olt, _driver, **_kw):
         _db.optical_written = True
         return {"updated": 1, "olt_marked_ok": True}
 
@@ -243,7 +254,9 @@ async def test_metrics_inventory_failure_still_runs_snmp_phases(monkeypatch):
     async def fake_refresh(_db, _olt, _driver):
         return 3
 
-    monkeypatch.setattr(sync_service, "_adopt_inventory", failing_inventory)
+    monkeypatch.setattr(sync_service, "_adoption_pre_fetch",
+                        lambda _db, _olt: _coro({}))
+    monkeypatch.setattr(sync_service, "_apply_adoption", failing_inventory)
     monkeypatch.setattr(sync_service, "sync_onu_optical", fake_optical)
     monkeypatch.setattr(
         sync_service.onboarding_sync, "sync_onu_metadata", fake_metadata)

@@ -659,21 +659,43 @@ class _MetricsDriver:
             raise DriverError("PON tidak terbaca")
         return []
 
+    async def fetch_optical(self, slot, port):
+        raise DriverError("optik timeout")
+
+    async def fetch_provisioning(self):
+        raise DriverError("provisioning timeout")
+
+    async def fetch_inventory(self):
+        raise DriverError("inventaris timeout")
+
 
 def _metrics_patches(monkeypatch, *, inventory_ok: bool):
-    async def fake_inventory(_db, _olt, _driver, _now):
+    async def fake_pre_fetch(_db, _olt):
+        return {}
+
+    async def fake_apply(_db, _olt, _inv, _pre, _now):
         if not inventory_ok:
             raise DriverError("inventaris timeout")
         return {"onus_added": 0, "onus_updated": 0,
                 "description_changed_onu_ids": []}
 
-    async def fail_optical(_db, _olt, _driver):
+    async def fail_optical(_db, _olt, _driver, **_kw):
         raise DriverError("optik timeout")
 
     async def fail_metadata(*_a, **_kw):
         raise DriverError("metadata timeout")
 
-    monkeypatch.setattr(sync_service, "_adopt_inventory", fake_inventory)
+    async def fake_fetch_inventory(_self):
+        if not inventory_ok:
+            raise DriverError("inventaris timeout")
+        from app.drivers.types import OltInventory
+        return OltInventory(onus=[], vlan_ids=[], state_total=0,
+                            state_unresolved=0)
+
+    monkeypatch.setattr(_MetricsDriver, "fetch_inventory",
+                        fake_fetch_inventory)
+    monkeypatch.setattr(sync_service, "_adoption_pre_fetch", fake_pre_fetch)
+    monkeypatch.setattr(sync_service, "_apply_adoption", fake_apply)
     monkeypatch.setattr(sync_service, "sync_onu_optical", fail_optical)
     monkeypatch.setattr(sync_service.onboarding_sync, "sync_onu_metadata",
                         fail_metadata)

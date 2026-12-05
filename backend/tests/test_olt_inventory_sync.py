@@ -656,7 +656,7 @@ def test_metrics_job_is_the_single_inventory_entrypoint():
     """Tidak ada job type baru: adopsi masuk sync_olt_metrics (DECISIONS job & scheduling)."""
     assert "sync_olt_metrics" in handlers.HANDLERS
     assert "sync_inventory" not in handlers.HANDLERS
-    assert "_adopt_inventory" in sync_service.sync_olt_metrics.__code__.co_names
+    assert "_apply_adoption" in sync_service.sync_olt_metrics.__code__.co_names
 
 
 # --- auto-hapus ONU yang sudah tidak ada di OLT (keputusan pemilik 2026-12-01) ---

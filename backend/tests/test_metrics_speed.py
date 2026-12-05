@@ -84,12 +84,24 @@ class _HealthDriver:
     async def fetch_health(self):
         return OltHealth(cpu_pct=10.0, snmp_read=True)
 
+    async def fetch_optical(self, slot, port):
+        return []
+
+    async def fetch_provisioning(self):
+        from app.drivers.types import OltProvisioning
+        return OltProvisioning(profiles=[], onus={})
+
     async def list_pon_ports(self):
         return []
 
+    async def fetch_inventory(self):
+        from app.drivers.types import OltInventory
+        return OltInventory(onus=[], vlan_ids=[], state_total=0,
+                            state_unresolved=0)
+
 
 def _patch_phases(monkeypatch, adopt):
-    async def fake_optical(db, olt, driver):
+    async def fake_optical(db, olt, driver, **_kw):
         return {"olt_marked_ok": True}
 
     async def fake_metadata(db, olt, driver, **_kw):
@@ -104,7 +116,14 @@ def _patch_phases(monkeypatch, adopt):
     async def fake_refresh(db, olt, driver):
         return 0
 
-    monkeypatch.setattr(sync_service, "_adopt_inventory", adopt)
+    async def fake_pre_fetch(db, olt):
+        return {}
+
+    async def fake_apply(db, olt, inv, pre, now):
+        return await adopt(db, olt, None, now)
+
+    monkeypatch.setattr(sync_service, "_adoption_pre_fetch", fake_pre_fetch)
+    monkeypatch.setattr(sync_service, "_apply_adoption", fake_apply)
     monkeypatch.setattr(sync_service, "sync_onu_optical", fake_optical)
     monkeypatch.setattr(sync_service.onboarding_sync, "sync_onu_metadata",
                         fake_metadata)
