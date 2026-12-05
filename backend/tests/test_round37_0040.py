@@ -284,7 +284,10 @@ class _StatsDb:
         self.records.append(("execute", sql))
         if "FROM olts" in sql:
             return _Res(scalars=list(self.scope_ids))
-        return _Res(one=self.edge)
+        # Ujung kedua jenis satu pernyataan (putaran 63): satu baris
+        # (trafik tertua, trafik terbaru, sinyal tertua, sinyal terbaru).
+        return _Res(one=(self.edge[0], self.edge[1],
+                         self.edge[0], self.edge[1]))
 
     async def scalar(self, stmt, *a, **k):
         sql = _sql(stmt)
@@ -311,12 +314,15 @@ async def test_stats_edges_scoped_single_lateral_sweep():
     edge_sqls = [sql for _m, sql in db.records
                  if ("onu_traffic_history" in sql or "onu_signal_history" in sql)
                  and ("min(" in sql or "ORDER BY" in sql)]
-    # Satu sweep per jenis (2 total), bukan dua sweep per jenis (4).
-    assert len(edge_sqls) == 2
-    for sql in edge_sqls:
-        assert "LATERAL" in sql
-        assert "min(" in sql and "max(" in sql
-        assert "ORDER BY" not in sql
+    # Satu sweep gabungan untuk kedua jenis (putaran 63), bukan satu
+    # sweep per jenis: empat probe ujung LIMIT 1 (tertua/terbaru x
+    # trafik/sinyal) dalam pernyataan yang sama, bukan agregat
+    # min/max per ONU yang bisa memindai seluruh rentang indeksnya.
+    assert len(edge_sqls) == 1
+    sql = edge_sqls[0]
+    assert "onu_traffic_history" in sql and "onu_signal_history" in sql
+    assert sql.count("LIMIT 1") == 4
+    assert "ORDER BY" in sql
 
 
 async def test_stats_cache_scope_isolation():
@@ -352,8 +358,10 @@ async def test_stats_cache_expires_after_ttl():
             if "pg_total_relation_size" in _sql(stmt):
                 # Ukuran dua tabel satu pernyataan (putaran 57).
                 return SimpleNamespace(one=lambda: (9, 9))
-            # Ujung tertua+terbaru satu pernyataan (putaran 54).
-            return SimpleNamespace(one=lambda: (edge, edge))
+            # Ujung kedua jenis satu pernyataan (putaran 63): satu
+            # baris empat ujung (trafik tertua/terbaru, sinyal
+            # tertua/terbaru).
+            return SimpleNamespace(one=lambda: (edge, edge, edge, edge))
 
     user = User(id=1, username="root37ttl", full_name="root",
                 password_hash="x", role="superadmin")

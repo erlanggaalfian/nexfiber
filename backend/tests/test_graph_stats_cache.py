@@ -112,9 +112,10 @@ async def test_stats_count_cached_on_postgres_session():
                 # Ukuran dua tabel satu pernyataan (putaran 57):
                 # satu baris (trafik, sinyal).
                 return SimpleNamespace(one=lambda: (9, 9))
-            # Ujung tertua+terbaru satu pernyataan (putaran 54):
-            # satu baris (oldest, newest).
-            return SimpleNamespace(one=lambda: (edge, edge))
+            # Ujung kedua jenis satu pernyataan (putaran 63): satu
+            # baris empat ujung (trafik tertua/terbaru, sinyal
+            # tertua/terbaru).
+            return SimpleNamespace(one=lambda: (edge, edge, edge, edge))
 
     user = User(id=1, username="rootcache", full_name="root",
                 password_hash="x", role="superadmin")

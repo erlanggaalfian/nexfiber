@@ -280,7 +280,8 @@ async def test_stats_ukuran_tabel_satu_pernyataan():
     def handler(sql: str):
         if "pg_total_relation_size" in sql:
             return _CountingResult(one=(111, 222))
-        return _CountingResult(one=(None, None))
+        # Ujung kedua jenis satu pernyataan (putaran 63): empat ujung.
+        return _CountingResult(one=(None, None, None, None))
 
     db = _CountingDb(handler)
 

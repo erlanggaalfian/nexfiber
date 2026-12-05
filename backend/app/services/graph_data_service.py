@@ -27,7 +27,6 @@ from sqlalchemy import (
     or_,
     select,
     text,
-    true,
 )
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -158,8 +157,19 @@ async def _stats_count(db: AsyncSession, kind: str, model, scope_ids) -> int:
     return rows
 
 
-async def _stats_edges(db: AsyncSession, model, scope_ids) -> tuple:
-    """Pasangan (tertua, terbaru) lewat ujung indeks, bukan pindai agregat.
+def _edge_probe(model, *, newest: bool):
+    """Satu ujung histori satu ONU sebagai probe indeks tunggal:
+    ORDER BY sampled_at LIMIT 1 lewat indeks (onu_id, sampled_at)
+    selalu berhenti pada entri pertama, berapa pun sampel ONU itu."""
+    order = model.sampled_at.desc() if newest else model.sampled_at.asc()
+    return (select(model.sampled_at)
+            .where(model.onu_id == Onu.id)
+            .order_by(order).limit(1)
+            .correlate(Onu).scalar_subquery())
+
+
+async def _stats_edges_all(db: AsyncSession, scope_ids) -> dict[str, tuple]:
+    """Ujung (tertua, terbaru) kedua jenis histori dalam SATU pernyataan.
 
     min()+max() dalam satu agregat memaksa pemindaian seluruh tabel
     bersama count. Tanpa cakupan, ORDER BY ... LIMIT 1 dijawab ujung
@@ -167,35 +177,54 @@ async def _stats_edges(db: AsyncSession, model, scope_ids) -> tuple:
     berbahaya: pemindaian mundur indeks yang sama menyapu ratusan
     ribu baris mencari kecocokan cakupan sempit (terukur 508 ms
     produksi untuk cakupan tanpa sampel), jadi ujung per ONU dibaca
-    lewat indeks (onu_id, sampled_at). Satu sweep lateral per jenis
-    mengambil min dan max per ONU sekaligus (putaran 37 mengganti dua
-    sweep korelasi terpisah per jenis), lalu min/max luar merangkumnya.
-    Semantik sama persis dengan min/max lama, termasuk None saat
-    cakupan kosong dan histori ONU terhapus yang tetap ikut terhitung.
-    Ujung tidak di-cache: kontrak kesegarannya (ujung terbaru bergerak
-    saat hitungan tertahan cache) dikunci tes stats yang ada."""
+    lewat indeks (onu_id, sampled_at).
+
+    Bentuk ter-scope putaran 37 memakai agregat min+max per ONU dalam
+    satu lateral per jenis: agregat gabungan min/max atas rentang
+    indeks satu ONU tidak dijamin planner berhenti di ujung (optimasi
+    min/max Postgres berlaku per agregat tunggal), sehingga sweep
+    bisa membaca seluruh entri indeks histori tiap ONU (trafik
+    produksi jutaan entri) dan membayar dua sweep armada (satu per
+    jenis). Kini satu sweep atas onus ter-scope membawa empat probe
+    LIMIT 1 (tertua/terbaru x trafik/sinyal) sebagai subquery skalar
+    berkorelasi: kerja per ONU tetap empat probe indeks berapa pun
+    panjang historinya, dan armada hanya disapu sekali. Semantik
+    sama persis dengan min/max lama, termasuk None saat cakupan
+    kosong dan histori ONU terhapus yang tetap ikut terhitung.
+    Ujung tidak di-cache: kontrak kesegarannya (ujung terbaru
+    bergerak saat hitungan tertahan cache) dikunci tes stats."""
     if scope_ids is None:
-        # Kedua ujung dalam satu pernyataan sebagai subquery skalar:
+        # Empat ujung dalam satu pernyataan sebagai subquery skalar:
         # tiap subquery tetap probe ujung indeks (sampled_at, onu_id)
-        # LIMIT 1 seperti bentuk dua pernyataan sebelumnya, bukan
-        # agregat min/max yang memindai tabel. Hasilnya identik,
-        # termasuk (None, None) saat tabel kosong.
-        oldest_q = (select(model.sampled_at)
-                    .order_by(model.sampled_at.asc()).limit(1)
-                    .scalar_subquery())
-        newest_q = (select(model.sampled_at)
-                    .order_by(model.sampled_at.desc()).limit(1)
-                    .scalar_subquery())
-        row = (await db.execute(select(oldest_q, newest_q))).one()
-        return row[0], row[1]
-    edge = (select(func.min(model.sampled_at).label("lo"),
-                   func.max(model.sampled_at).label("hi"))
-            .where(model.onu_id == Onu.id).correlate(Onu).lateral("edge"))
+        # LIMIT 1, bukan agregat min/max yang memindai tabel.
+        # Hasilnya identik, termasuk None saat tabel kosong.
+        probes = []
+        for model in MODELS.values():
+            probes.append(select(model.sampled_at)
+                          .order_by(model.sampled_at.asc()).limit(1)
+                          .scalar_subquery())
+            probes.append(select(model.sampled_at)
+                          .order_by(model.sampled_at.desc()).limit(1)
+                          .scalar_subquery())
+        row = (await db.execute(select(*probes))).one()
+        return {kind: (row[i * 2], row[i * 2 + 1])
+                for i, kind in enumerate(MODELS)}
+    aggregates = []
+    for model in MODELS.values():
+        aggregates.append(func.min(_edge_probe(model, newest=False)))
+        aggregates.append(func.max(_edge_probe(model, newest=True)))
     row = (await db.execute(
-        select(func.min(edge.c.lo), func.max(edge.c.hi))
-        .select_from(Onu).join(edge, true())
+        select(*aggregates).select_from(Onu)
         .where(Onu.olt_id.in_(scope_ids)))).one()
-    return row[0], row[1]
+    return {kind: (row[i * 2], row[i * 2 + 1])
+            for i, kind in enumerate(MODELS)}
+
+
+async def _stats_edges(db: AsyncSession, model, scope_ids) -> tuple:
+    """Ujung satu jenis; delegasi ke sweep gabungan supaya bentuk
+    ujung hanya hidup di satu tempat."""
+    kind = next(k for k, m in MODELS.items() if m is model)
+    return (await _stats_edges_all(db, scope_ids))[kind]
 
 
 async def stats(db: AsyncSession, user: User) -> list[GraphStat]:
@@ -223,13 +252,17 @@ async def stats(db: AsyncSession, user: User) -> list[GraphStat]:
                      t1=MODELS["signal"].__tablename__)
         traffic_size, signal_size = (await db.execute(size_stmt)).one()
         sizes = {"traffic": traffic_size, "signal": signal_size}
+    # Ujung kedua jenis dalam satu pernyataan (sweep probe gabungan):
+    # bentuk lama membayar satu sweep armada per jenis pada tiap muat
+    # halaman Graph Data ter-scope.
+    edges = {} if scope_ids == () else await _stats_edges_all(db, scope_ids)
     out: list[GraphStat] = []
     for kind, model in MODELS.items():
         if scope_ids == ():
             rows, oldest, newest = 0, None, None
         else:
             rows = await _stats_count(db, kind, model, scope_ids)
-            oldest, newest = await _stats_edges(db, model, scope_ids)
+            oldest, newest = edges[kind]
         size = sizes.get(kind)
         out.append(GraphStat(kind=kind, rows=rows or 0, oldest_at=oldest, newest_at=newest,
                              size_bytes=int(size) if size is not None else None))

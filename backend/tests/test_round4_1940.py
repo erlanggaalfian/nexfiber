@@ -301,15 +301,16 @@ async def test_graph_stats_counts_star_not_id():
 
     class _Db:
         async def execute(self, stmt):
-            # Putaran 54: kedua ujung satu pernyataan execute().one()
-            # berisi dua subquery ORDER BY sampled_at LIMIT 1.
-            # Putaran 57: ukuran dua tabel juga satu pernyataan.
+            # Putaran 63: ujung kedua jenis satu pernyataan
+            # execute().one() berisi empat subquery ORDER BY
+            # sampled_at LIMIT 1. Putaran 57: ukuran dua tabel juga
+            # satu pernyataan.
             sql = _sql(stmt)
             captured.append(sql)
             from types import SimpleNamespace
             if "pg_total_relation_size" in sql:
                 return SimpleNamespace(one=lambda: (123, 123))
-            return SimpleNamespace(one=lambda: (edge, edge))
+            return SimpleNamespace(one=lambda: (edge, edge, edge, edge))
 
         async def scalar(self, stmt):
             sql = _sql(stmt)
@@ -327,7 +328,7 @@ async def test_graph_stats_counts_star_not_id():
     for sql in counts:
         assert ".id)" not in sql.split("count")[1].split(",")[0]
     edges = [s for s in captured if "ORDER BY" in s and "LIMIT" in s]
-    assert len(edges) == 2  # satu pernyataan per kind (putaran 54)
-    assert all(s.count("ORDER BY") == 2 for s in edges)  # tertua + terbaru
+    assert len(edges) == 1  # ujung kedua kind satu pernyataan (putaran 63)
+    assert edges[0].count("ORDER BY") == 4  # tertua + terbaru x dua kind
     assert all(s.rows == 7 and s.oldest_at == edge and s.newest_at == edge
                for s in out)
