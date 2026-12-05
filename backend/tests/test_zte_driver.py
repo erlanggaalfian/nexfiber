@@ -390,6 +390,16 @@ async def test_fetch_inventory_reports_snapshot_completeness(monkeypatch):
     from app.drivers.zte_c320 import _parse_onu_state
 
     driver = _driver()
+    # Transport SNMP asli menunjuk 10.0.0.1: dua bulkwalk
+    # list_pon_ports menunggu timeout SNMP penuh (~50 detik, separuh
+    # waktu suite) sebelum jatuh ke fallback CLI yang memang jalur
+    # yang diuji di sini. Walk kosong instan mempertahankan fallback
+    # CLI yang sama persis (daftar PON dari state) tanpa menunggu
+    # jaringan (putaran 81 F).
+    async def _empty_walk(_oid):
+        return []
+
+    monkeypatch.setattr(driver._snmp, "bulkwalk", _empty_walk)
     state_text = (FIXTURES / "zte_show_gpon_onu_state.txt").read_text()
     baseinfo_text = (FIXTURES / "zte_show_gpon_onu_baseinfo.txt").read_text()
     states = _parse_onu_state(state_text)

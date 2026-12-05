@@ -246,7 +246,9 @@ class _FleetPgDb:
     async def execute(self, stmt):
         sql = _sql(stmt)
         self.scans += 1
-        if "IN (1, 2)" in sql:
+        # Putaran 81: cakupan termaterialisasi menjadi ANY(ARRAY[...])
+        # di Postgres, bukan IN daftar bind parameter.
+        if "IN (1, 2)" in sql or "ARRAY[1, 2]" in sql:
             return _Res(rows=[(self.base - timedelta(hours=1), None),
                               (self.base - timedelta(hours=1), None)])
         return _Res(rows=[(self.base - timedelta(hours=1), None),

@@ -413,10 +413,32 @@ async def _onu_ids(db: AsyncSession, user: User, olt_id: int | None,
     return select(Onu.id).where(Onu.olt_id.in_(scope))
 
 
-def _range_filter(model, start: datetime, end: datetime, onu_ids):
+def _onu_id_in(db, column, onu_ids, param_name: str = "onu_ids_any"):
+    """Filter cakupan ONU sebagai ANY(array) di Postgres, IN di sesi lain.
+
+    Daftar id termaterialisasi bisa berisi ribuan id (satu OLT
+    penuh): IN (daftar) mengembang menjadi ribuan bind parameter
+    yang di-parse ulang tiap panggilan dan memakan puluhan ms
+    sebelum query berjalan (terukur lokal putaran 66: 105 ms dengan
+    IN, 47 ms dengan ANY pada data yang sama). ANY dengan satu
+    parameter array memberi planner bentuk yang sama tanpa biaya
+    parse itu. Subquery cakupan dan sesi non-Postgres (fake tes)
+    diteruskan sebagai IN apa adanya. Satu definisi untuk filter
+    rollup, seri mentah, armada, anti-join cakupan, dan rentang
+    hapus (putaran 81 E: sebelumnya hanya jalur rollup yang
+    memakai ANY, jalur mentah/armada/anti-join masih IN daftar)."""
+    if isinstance(onu_ids, (list, tuple)) and db is not None \
+            and _is_postgres(db):
+        return column == any_(
+            bindparam(param_name, value=list(onu_ids),
+                      type_=ARRAY(Integer)))
+    return column.in_(onu_ids)
+
+
+def _range_filter(model, start: datetime, end: datetime, onu_ids, db=None):
     conds = [model.sampled_at >= start, model.sampled_at < end]
     if onu_ids is not None:
-        conds.append(model.onu_id.in_(onu_ids))
+        conds.append(_onu_id_in(db, model.onu_id, onu_ids, "range_onu_ids"))
     return conds
 
 
@@ -544,7 +566,7 @@ async def _by_olt(db: AsyncSession, kinds: list[str], start: datetime, end: date
             .select_from(model)
             .join(Onu, Onu.id == model.onu_id)
             .outerjoin(Olt, Olt.id == Onu.olt_id)
-            .where(*_range_filter(model, start, end, onu_ids))
+            .where(*_range_filter(model, start, end, onu_ids, db))
             .group_by(Onu.olt_id, Olt.name)
             .order_by(Onu.olt_id)
         )
@@ -612,7 +634,7 @@ async def delete_range(db: AsyncSession, body, user: User) -> GraphDeleteResult:
         for kind in dict.fromkeys(body.kinds):
             model = MODELS[kind]
             counts[kind], per_olt = await _delete_batched_by_olt(
-                db, model, _range_filter(model, start, end, onu_ids))
+                db, model, _range_filter(model, start, end, onu_ids, db))
             for olt_id, n in per_olt.items():
                 merged.setdefault(olt_id, {})[kind] = n
             await _dirty_heartbeat(db, marker_key)
@@ -1203,10 +1225,11 @@ async def _rollup_ready(db: AsyncSession, kind: str, start: datetime, end: datet
         # IN anti-join: subquery cakupan tidak dievaluasi dua kali,
         # dan kunci cache serta anti-join membaca potret cakupan yang
         # sama. Tanpa cache (sesi fake), bentuk asal dipertahankan.
-        uncovered = uncovered.where(
-            Onu.id.in_(list(scope_key) if use_cache else
-                       list(onu_ids) if isinstance(onu_ids, (list, tuple, set))
-                       else onu_ids))
+        uncovered = uncovered.where(_onu_id_in(
+            db, Onu.id,
+            list(scope_key) if use_cache else
+            list(onu_ids) if isinstance(onu_ids, (list, tuple, set))
+            else onu_ids, "coverage_onu_ids"))
     covered = not await db.scalar(select(exists(uncovered)))
     if use_cache:
         # Kunci per cakupan (termasuk per serial ONU) tidak boleh
@@ -1299,7 +1322,7 @@ async def _fleet_arrays(db: AsyncSession, onu_ids) -> tuple:
             return hit[1]
     stmt = select(Onu.created_at, Onu.deleted_at)
     if key is not None:
-        stmt = stmt.where(Onu.id.in_(list(key)))
+        stmt = stmt.where(_onu_id_in(db, Onu.id, list(key), "fleet_onu_ids"))
     created_none = 0
     created_sorted: list = []
     deleted_sorted: list = []
@@ -1450,7 +1473,7 @@ async def _series_rows_raw(db: AsyncSession, kind: str, start: datetime, end: da
     inner = (select(bucket.label("bucket"), model.onu_id,
                     func.sum(expr_a).label("sum_a"), func.count(expr_a).label("n_a"),
                     func.sum(expr_b).label("sum_b"), func.count(expr_b).label("n_b"))
-             .where(*_range_filter(model, start, end, onu_ids))
+             .where(*_range_filter(model, start, end, onu_ids, db))
              .group_by(bucket, model.onu_id).subquery())
     # Cakupan = ONU yang benar-benar menyumbang nilai terukur (n_a/n_b > 0),
     # bukan sekadar punya baris di bucket: baris baseline tanpa laju
@@ -1475,22 +1498,9 @@ async def _series_rows_raw(db: AsyncSession, kind: str, start: datetime, end: da
 
 
 def _rollup_onu_filter(db: AsyncSession, onu_ids):
-    """Filter scope ONU untuk query rollup.
-
-    Daftar id hasil materialisasi bisa berisi ribuan id (satu OLT
-    penuh): IN (daftar) mengembang menjadi ribuan bind parameter
-    yang di-parse ulang tiap panggilan dan memakan puluhan ms
-    sebelum query berjalan (terukur lokal putaran 66: 105 ms
-    dengan IN, 47 ms dengan ANY pada data yang sama). ANY dengan
-    satu parameter array memberi planner bentuk yang sama tanpa
-    biaya parse itu. Subquery scope diteruskan apa adanya.
-    """
-    if isinstance(onu_ids, list | tuple) and db.bind is not None \
-            and db.bind.dialect.name == "postgresql":
-        return OnuGraphRollup.onu_id == any_(
-            bindparam("rollup_onu_ids", value=list(onu_ids),
-                      type_=ARRAY(Integer)))
-    return OnuGraphRollup.onu_id.in_(onu_ids)
+    """Filter scope ONU untuk query rollup: delegasi ke _onu_id_in
+    supaya bentuk ANY/IN hanya hidup di satu tempat."""
+    return _onu_id_in(db, OnuGraphRollup.onu_id, onu_ids, "rollup_onu_ids")
 
 
 async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end: datetime,
@@ -1650,16 +1660,18 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
     end = datetime.now(UTC)
     start = end - timedelta(hours=hours)
     await _onu_ids(db, user, olt_id)  # 404 bila OLT di luar cakupan
-    pon = (await db.execute(
-        select(PonPort).where(PonPort.olt_id == olt_id, PonPort.slot == slot,
-                              PonPort.port == port))).scalar_one_or_none()
-    if pon is None:
+    # Hanya id PON yang dibutuhkan: entitas penuh ikut menarik
+    # kolom label/deskripsi port pada tiap panggilan seri PON.
+    pon_id = (await db.execute(
+        select(PonPort.id).where(PonPort.olt_id == olt_id, PonPort.slot == slot,
+                                 PonPort.port == port))).scalar_one_or_none()
+    if pon_id is None:
         raise NotFoundError(f"Port PON {slot}/{port} tidak ditemukan")
     # Jalur yang sama dengan series() (rollup bila siap, selain itu
     # mentah dua tingkat), dibatasi ONU-ONU pada port PON ini.
     # Cakupan PON dimaterialisasi sekali seperti series().
     onu_ids = await _materialize_onu_ids(
-        db, select(Onu.id).where(Onu.pon_port_id == pon.id))
+        db, select(Onu.id).where(Onu.pon_port_id == pon_id))
     rows = await _series_rows(db, "traffic", start, end, onu_ids, bucket_min)
     by_bucket, fleet = await _fleet_by_bucket(
         db, onu_ids, rows, timedelta(minutes=bucket_min))

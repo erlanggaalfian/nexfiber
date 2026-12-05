@@ -33,7 +33,7 @@ from app.models.onu_preset import OnuPreset
 from app.models.speed_profile import SpeedProfile
 from app.models.user import User
 from app.models.vlan import Vlan
-from app.repositories import master_data_repo, olt_repo, onu_repo
+from app.repositories import master_data_repo, olt_repo
 from app.repositories.activity_log_repo import log_activity
 from app.schemas.speed_profile import SpeedProfileCreate, SpeedProfileRow, SpeedProfileUpdate
 from app.services import job_service
@@ -61,30 +61,28 @@ def strip_device_suffix(device_name: str, direction: str) -> str:
     return device_name
 
 
-def _row(profile: SpeedProfile, olt_name: str | None, vlan: Vlan | None,
+def _row(profile: SpeedProfile, olt_name: str | None,
+         vlan_id: int | None, vlan_name: str | None,
          onu_count: int) -> SpeedProfileRow:
     return SpeedProfileRow(
         # Nama dibersihkan saat TAMPIL juga, bukan cuma saat disimpan: baris lama di DB
         # produksi masih memuat token `SMARTOLT` dan tidak dimigrasi.
         id=profile.id, name=clean_profile_name(profile.name), direction=profile.direction,
         speed_kbps=profile.speed_kbps, olt_id=profile.olt_id, olt_name=olt_name,
-        vlan_db_id=profile.vlan_db_id, vlan_id=vlan.vlan_id if vlan else None,
-        vlan_name=vlan.name if vlan else None, device_profile_id=profile.device_profile_id,
+        vlan_db_id=profile.vlan_db_id, vlan_id=vlan_id,
+        vlan_name=vlan_name, device_profile_id=profile.device_profile_id,
         description=profile.description, is_active=profile.is_active, onu_count=onu_count,
     )
 
 
 async def list_profiles(db: AsyncSession, olt_id: int | None, user: User,
                         include_inactive: bool = False) -> list[SpeedProfileRow]:
-    # DRY: filter global-or-scoped sudah ada di onu_repo.list_speed_profiles; di sini butuh
-    # kolom tambahan (olt_name, vlan, onu_count) jadi query-nya join sendiri, tapi daftar id
-    # yang boleh dilihat tetap diambil dari helper yang sama. Helper itu memfilter
-    # is_active=True, jadi halaman Settings yang harus bisa MENGAKTIFKAN KEMBALI
-    # profile nonaktif memakai jalur include_inactive (daftar tanpa filter aktif,
-    # dengan badge di UI) — dropdown otorisasi tetap memanggil tanpa flag ini.
-    # Flag itu hanya untuk manager (halaman Settings), sama seperti
-    # vlan_service.list_vlans: role user tidak perlu melihat profile
-    # nonaktif/gagal push.
+    # Halaman Settings yang harus bisa MENGAKTIFKAN KEMBALI profile
+    # nonaktif memakai jalur include_inactive (daftar tanpa filter
+    # aktif, dengan badge di UI); dropdown otorisasi tetap memanggil
+    # tanpa flag ini. Flag itu hanya untuk manager (halaman
+    # Settings), sama seperti vlan_service.list_vlans: role user
+    # tidak perlu melihat profile nonaktif/gagal push.
     if include_inactive and user.role not in MANAGERS:
         include_inactive = False
     if olt_id is not None:
@@ -92,21 +90,6 @@ async def list_profiles(db: AsyncSession, olt_id: int | None, user: User,
         # bukan 200 berisi baris global saja.
         if await olt_repo.get_active(db, olt_id, scope_olt_ids(user)) is None:
             raise NotFoundError("OLT tidak ditemukan")
-    if include_inactive:
-        scope = scope_olt_ids(user)
-        # Baris zombie OLT terhapus disaring sama seperti jalur repo.
-        stmt_ids = select(SpeedProfile.id).outerjoin(
-            Olt, SpeedProfile.olt_id == Olt.id).where(
-            or_(SpeedProfile.olt_id.is_(None), Olt.deleted_at.is_(None)))
-        if olt_id:
-            stmt_ids = stmt_ids.where(or_(SpeedProfile.olt_id == olt_id,
-                                          SpeedProfile.olt_id.is_(None)))
-        if scope is not None:
-            stmt_ids = stmt_ids.where(or_(SpeedProfile.olt_id.is_(None),
-                                          SpeedProfile.olt_id.in_(scope)))
-        allowed = set(await db.scalars(stmt_ids))
-    else:
-        allowed = {p.id for p in await onu_repo.list_speed_profiles(db, olt_id, scope_olt_ids(user))}
     # Dulu: satu query count per baris (N+1). Sekarang: satu query saja, dengan
     # scalar_subquery per arah yang dipilih lewat CASE berdasarkan direction
     # baris itu (pola yang sama dengan _onu_count di master_data_repo, hanya
@@ -128,17 +111,46 @@ async def list_profiles(db: AsyncSession, olt_id: int | None, user: User,
                Onu.deleted_at.is_(None))
         .scalar_subquery()
     )
+    # Satu statement untuk seluruh daftar (putaran 81 E): bentuk lama
+    # menembak query id terizinkan lebih dulu (jalur aktif bahkan
+    # mematerialisasi entitas SpeedProfile penuh hanya untuk id-nya),
+    # lalu query kedua WHERE id IN (daftar Python itu). Kondisi
+    # global-or-scoped yang sama dengan onu_repo._global_or_scoped
+    # kini diterapkan langsung di statement daftar ini: baris global
+    # (olt_id NULL) selalu tampil, baris per-OLT hanya bila OLT-nya
+    # belum terhapus dan dalam scope, dan filter olt_id eksplisit
+    # menyempit ke OLT itu plus baris global. Join Olt di sini adalah
+    # join tampilan nama yang sama, jadi predikat zombie dibaca dari
+    # join itu, bukan join kedua. Hanya kolom yang dibaca _row yang
+    # dimuat: entitas Vlan penuh dan kolom dba/tcont/timestamp profil
+    # tidak ikut menyeberang per baris daftar.
+    from sqlalchemy.orm import load_only
+
     stmt = (
-        select(SpeedProfile, Olt.name, Vlan,
+        select(SpeedProfile, Olt.name, Vlan.vlan_id, Vlan.name,
                case((SpeedProfile.direction == "download", dl_count), else_=ul_count))
+        .options(load_only(
+            SpeedProfile.name, SpeedProfile.direction, SpeedProfile.speed_kbps,
+            SpeedProfile.olt_id, SpeedProfile.vlan_db_id,
+            SpeedProfile.device_profile_id, SpeedProfile.description,
+            SpeedProfile.is_active))
         .outerjoin(Olt, Olt.id == SpeedProfile.olt_id)
         .outerjoin(Vlan, Vlan.id == SpeedProfile.vlan_db_id)
-        .where(SpeedProfile.id.in_(allowed))
+        .where(or_(SpeedProfile.olt_id.is_(None), Olt.deleted_at.is_(None)))
         .order_by(SpeedProfile.name, SpeedProfile.direction)
     )
+    if not include_inactive:
+        stmt = stmt.where(SpeedProfile.is_active.is_(True))
+    if olt_id is not None:
+        stmt = stmt.where(or_(SpeedProfile.olt_id == olt_id,
+                              SpeedProfile.olt_id.is_(None)))
+    scope = scope_olt_ids(user)
+    if scope is not None:
+        stmt = stmt.where(or_(SpeedProfile.olt_id.is_(None),
+                              SpeedProfile.olt_id.in_(scope)))
     rows = []
-    for profile, olt_name, vlan, onu_count in await db.execute(stmt):
-        rows.append(_row(profile, olt_name, vlan, onu_count or 0))
+    for profile, olt_name, vlan_id, vlan_name, onu_count in await db.execute(stmt):
+        rows.append(_row(profile, olt_name, vlan_id, vlan_name, onu_count or 0))
     return rows
 
 
@@ -433,7 +445,9 @@ async def _row_for(db: AsyncSession, profile: SpeedProfile) -> SpeedProfileRow:
         else Onu.upload_speed_profile_id
     onu_count = await db.scalar(
         select(func.count()).select_from(Onu).where(col == profile.id, Onu.deleted_at.is_(None))) or 0
-    return _row(profile, olt_name, vlan, onu_count)
+    return _row(profile, olt_name,
+                vlan.vlan_id if vlan else None,
+                vlan.name if vlan else None, onu_count)
 
 
 async def list_one(db: AsyncSession, profile_id: int, user: User) -> SpeedProfileRow:

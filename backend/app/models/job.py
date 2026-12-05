@@ -66,8 +66,23 @@ class Job(TimestampMixin, Base):
     __tablename__ = "jobs"
     __table_args__ = (
         Index("ix_jobs_claim", "status", "run_after", "priority"),
-        Index("ix_jobs_onu_created", "onu_id", "created_at"),
+        # INCLUDE id/job_type/status/olt_id (putaran 81 E, migrasi
+        # e2130a000020): probe aktif per ONU (active_id_for_onu dan
+        # kawan-kawan) dan daftar jobs terfilter onu_id membaca
+        # (id, job_type, status, olt_id) sesudah seek onu_id; tanpa
+        # kolom itu di indeks tiap kandidat membayar heap fetch.
+        Index("ix_jobs_onu_created", "onu_id", "created_at",
+              postgresql_include=["id", "job_type", "status", "olt_id"]),
         Index("ix_jobs_olt_created", "olt_id", "created_at"),
+        # Daftar jobs ter-scope mengurutkan id menurun dengan window
+        # count atas himpunan terfilter (list_jobs_with_total):
+        # indeks (olt_id, id) memberi hitungan + urutan index-only
+        # per OLT tanpa sortir himpunan terfilter, dan INCLUDE
+        # job_type/status/onu_id melayani probe aktif per OLT
+        # (active_id_for_olt, count_running_for_olt) dari indeks
+        # yang sama (putaran 81 E).
+        Index("ix_jobs_olt_id_id", "olt_id", "id",
+              postgresql_include=["job_type", "status", "onu_id"]),
         # Stream SSE membaca perubahan per (updated_at, id) tiap detik
         # per klien (job_service._changed_keys, paginasi keyset).
         # Tanpa indeks ini tiap tick memindai seluruh jobs (retensi
@@ -82,7 +97,13 @@ class Job(TimestampMixin, Base):
         # dengan LIMIT; ix_jobs_claim (status, run_after, priority)
         # tidak memberi urutan id sehingga himpunan terfilter diurutkan
         # ulang. Indeks ini melayani filter + urutan + limit sekaligus.
-        Index("ix_jobs_status_id", "status", "id"),
+        # INCLUDE olt_id/onu_id (putaran 81 E): daftar terfilter
+        # status yang juga ter-scope (olt_id IN scope, onu_id=?)
+        # menyaring kedua kolom itu per baris; tanpa keduanya di
+        # indeks, window count daftar membayar heap fetch per baris
+        # berstatus itu (status success adalah mayoritas tabel).
+        Index("ix_jobs_status_id", "status", "id",
+              postgresql_include=["olt_id", "onu_id"]),
         # Purge malam (housekeeping_service.purge_jobs) menyaring job
         # terminal dengan finished_at < cutoff: tanpa indeks ini tiap
         # batch memindai seluruh himpunan terminal yang tumbuh terus.
