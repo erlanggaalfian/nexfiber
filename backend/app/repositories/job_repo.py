@@ -289,6 +289,24 @@ async def cancel_claimed(db: AsyncSession, job: Job, reason: str,
     await db.commit()
     return True
 
+def _duration_ms_sql(now: datetime):
+    """Durasi klaim terakhir sebagai ekspresi SQL, dijepit 0..int32.
+
+    Cast epoch*1000 ke Integer tanpa jepitan atas meledak overflow
+    Postgres untuk started_at lebih tua dari sekitar 24,8 hari
+    (worker mati lama, klaim zombie tua): UPDATE penanda terminal
+    gagal seluruhnya dan stale-release tidak pernah memulihkan
+    antrean. Jepitan least dilakukan pada nilai numerik SEBELUM
+    cast, pola yang sama dengan _duration_ms jalur Python."""
+    return case(
+        (Job.started_at.is_not(None),
+         cast(func.least(
+             func.greatest(
+                 func.extract("epoch", now - Job.started_at) * 1000, 0),
+             2_147_483_647), Integer)),
+        else_=None)
+
+
 async def release_stale_locks(db: AsyncSession, older_than: timedelta) -> int:
     """Safety net for jobs whose worker died mid-run (PRD 4.5.A "timeout job gantung"):
     requeue anything still 'running' with a locked_at older than the given threshold.
@@ -314,15 +332,9 @@ async def release_stale_locks(db: AsyncSession, older_than: timedelta) -> int:
                 # Durasi dari started_at klaim terakhir, sama seperti
                 # mark_failed jalur biasa: tanpa ini baris terminal
                 # worker-mati tampil tanpa durasi padahal waktu
-                # mulainya tercatat. greatest(..., 0) menjaga skew
-                # jam antarproses tidak menghasilkan durasi negatif.
-                duration_ms=case(
-                    (Job.started_at.is_not(None),
-                     func.greatest(
-                         cast(func.extract(
-                             "epoch", now - Job.started_at) * 1000,
-                             Integer), 0)),
-                    else_=None),
+                # mulainya tercatat. Jepitan 0..int32 di
+                # _duration_ms_sql menjaga skew jam dan klaim tua.
+                duration_ms=_duration_ms_sql(now),
                 error_code="WorkerDied",
                 error_message="Worker mati saat job berjalan dan percobaan sudah habis")
     )
@@ -438,6 +450,12 @@ async def cancel_pending_for_olt(db: AsyncSession, olt_id: int) -> int:
         .where(Job.olt_id == olt_id, Job.status == "pending")
         .values(status="cancelled", finished_at=datetime.now(UTC),
                 locked_at=None, locked_by=None,
+                # Baris terminal tidak membawa kode galat percobaan
+                # sebelumnya (pola cancel_running_for_olt): job
+                # pending hasil retry membawa error_code percobaan
+                # gagalnya, dan membiarkannya membuat job batal
+                # tampil seolah gagal dengan kode itu.
+                error_code=None,
                 error_message="Dibatalkan: OLT dihapus/dinonaktifkan")
     )
     if auth_onu_ids:
@@ -520,13 +538,7 @@ async def cancel_running_for_olt(db: AsyncSession, olt_id: int,
                 # sebelumnya dan durasinya terbaca seperti penanda
                 # terminal lain (pola release_stale_locks).
                 error_code=None,
-                duration_ms=case(
-                    (Job.started_at.is_not(None),
-                     func.greatest(
-                         cast(func.extract(
-                             "epoch", now - Job.started_at) * 1000,
-                             Integer), 0)),
-                    else_=None),
+                duration_ms=_duration_ms_sql(now),
                 error_message=reason[:1000]))
     return result.rowcount or 0
 
@@ -560,6 +572,11 @@ def _device_olt_condition(olt_id: int, host=None, cli_port=None, snmp_port=None)
             return Job.olt_id.in_(
                 select(Olt.id).where(Olt.host == addr, cli, snmp))
     return Job.olt_id == olt_id
+
+
+# Nama publik untuk probe di luar modul ini (tenggat penundaan
+# worker): predikat perangkat yang sama, satu definisi.
+device_olt_condition = _device_olt_condition
 
 
 async def exists_other_running_job(db: AsyncSession, olt_id: int, exclude_job_id: int,

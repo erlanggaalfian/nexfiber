@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
 from app.core.config import settings
-from app.core.db import device_key, snmp_lock_for
+from app.core.db import device_key, snmp_device_lock, snmp_lock_for
 from app.core.exceptions import DriverError, ForbiddenError
 from app.core.security import decrypt_secret, encrypt_secret, encrypt_secret_if_changed
 from app.core.serial import normalize_serial
@@ -2008,12 +2008,20 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver,
                     olt.last_full_inventory_at = datetime.now(UTC)
                 await db.commit()
         # Fase SNMP (optik, metadata/provisioning, health, refresh PON)
-        # memegang kunci SNMP per OLT yang sama dengan job SNMP mandiri:
-        # tanpa kunci ini metrik dan sync_onu_optical mandiri bisa menulis
-        # histori sinyal ganda bersamaan (putaran 20). Fase inventaris CLI
-        # di atas tetap di luar kunci. Metrik menunggu kunci (bukan antre
-        # ulang): durasi optik terukur belasan detik.
-        async with snmp_lock_for(device_key(getattr(olt, "host", None), olt.id, getattr(olt, "cli_port", None), getattr(olt, "snmp_port", None))):
+        # memegang kunci SNMP per perangkat yang sama dengan job SNMP
+        # mandiri: tanpa kunci ini metrik dan sync_onu_optical mandiri
+        # bisa menulis histori sinyal ganda bersamaan (putaran 20).
+        # Kunci advisory Postgres di luar kunci memori menutup celah
+        # antar proses (indeks partial unique hanya per tipe); urutan
+        # advisory lalu memori sama dengan jalur job SNMP mandiri di
+        # worker supaya tidak deadlock. Fase inventaris CLI di atas
+        # tetap di luar kunci. Metrik menunggu kunci (bukan antre
+        # ulang): durasi optik terukur belasan detik, dan batas keras
+        # job membatalkan penantian yang tidak wajar.
+        _dkey = device_key(getattr(olt, "host", None), olt.id,
+                           getattr(olt, "cli_port", None),
+                           getattr(olt, "snmp_port", None))
+        async with snmp_device_lock(_dkey, wait=True), snmp_lock_for(_dkey):
             optical_samples, optical_fetched_at = (
                 await optical_prefetch if optical_prefetch is not None
                 else (None, None))

@@ -549,14 +549,17 @@ async def cancel_job(db: AsyncSession, job_id: int, scope: Scope,
         .where(Job.id == job.id, Job.status == "pending")
         # Alasan tercatat supaya toast hasil job dan jejak job menyebut
         # sebabnya, sama seperti pembatalan sistem (cancel_pending_for_olt).
+        # error_code percobaan sebelumnya dibersihkan: baris terminal
+        # batal tidak boleh tampil membawa kode galat retry-nya.
         .values(status="cancelled", error_message="Dibatalkan operator",
-                finished_at=now)
+                error_code=None, finished_at=now)
     )
     if not result.rowcount:
         await db.rollback()
         raise ConflictError("Job baru saja berubah status; pembatalan ditolak")
     job.status = "cancelled"
     job.error_message = "Dibatalkan operator"
+    job.error_code = None
     job.finished_at = now
     # Authorize yang dibatalkan menutup baris configuring menjadi
     # failed supaya resync/hapus tetap punya jalan (K1).

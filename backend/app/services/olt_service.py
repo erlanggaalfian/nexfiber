@@ -44,6 +44,7 @@ from app.drivers.factory import build_driver
 from app.drivers.transport.snmp import SnmpTransport
 from app.drivers.types import debug_log
 from app.drivers.zte_c320 import (
+    OID_BOARD_NAME,
     build_port_config_commands,
     normalize_uplink_name,
     parse_uplink_config,
@@ -634,7 +635,11 @@ async def test_connection(db: AsyncSession, body: OltTestRequest, user: User) ->
     membawa kredensial CLI (hanya host + SNMP), jadi uji CLI penuh tidak mungkin di
     endpoint ini tanpa menambah field form + halaman (di luar kepemilikan Area 2).
     Yang diperbaiki: walk KOSONG tidak lagi dilaporkan sukses — sysDescr kosong
-    berarti SNMP tidak benar-benar menjawab, bukan "SNMP menjawab".
+    berarti SNMP tidak benar-benar menjawab, bukan "SNMP menjawab". Sukses juga
+    menuntut walk nama papan ZTE menjawab: sysDescr (MIB-2) saja membuktikan
+    community sah, tetapi view sempit MIB-2-saja membuat OLT tersimpan lalu
+    semua walk ZTE aplikasi kosong. Uji ini baca saja, tanpa penulisan ke
+    perangkat, standar yang sama dengan verifikasi community probe.
     """
     snmp = SnmpTransport(str(body.host), body.snmp_community, body.snmp_port, body.snmp_version)
     try:
@@ -648,14 +653,27 @@ async def test_connection(db: AsyncSession, body: OltTestRequest, user: User) ->
             message = "SNMP tidak mengembalikan sysDescr (walk kosong)"
         else:
             descr = str(rows[0][1]) if rows else ""
-            # Host ikut dicatat: log uji pra-simpan tanpa host tidak
-            # bisa ditelusur perangkat mana yang diuji (putaran 58).
-            await log_activity(db, action="olt.test_connection", entity_type="olt", success=True,
-                               user_id=user.id,
-                               raw_command=f"snmpget {OID_SYS_DESCR} @{body.host}",
-                               raw_output=descr[:500])
-            await db.commit()
-            return OltTestResult(success=True, message=descr[:200] or "SNMP menjawab")
+            try:
+                board_rows = await snmp.bulkwalk(OID_BOARD_NAME)
+            except AppError as exc:
+                message = ("SNMP menjawab sysDescr tetapi subtree ZTE "
+                           f"gagal diperiksa: {exc.message}")
+            except Exception as exc:
+                message = ("SNMP menjawab sysDescr tetapi subtree ZTE "
+                           f"gagal diperiksa: {exc}")
+            else:
+                if not board_rows:
+                    message = ("SNMP menjawab sysDescr tetapi subtree ZTE "
+                               "kosong; periksa view community")
+                else:
+                    # Host ikut dicatat: log uji pra-simpan tanpa host tidak
+                    # bisa ditelusur perangkat mana yang diuji (putaran 58).
+                    await log_activity(db, action="olt.test_connection", entity_type="olt", success=True,
+                                       user_id=user.id,
+                                       raw_command=f"snmpget {OID_SYS_DESCR} @{body.host}",
+                                       raw_output=descr[:500])
+                    await db.commit()
+                    return OltTestResult(success=True, message=descr[:200] or "SNMP menjawab")
     await log_activity(db, action="olt.test_connection", entity_type="olt", success=False,
                        user_id=user.id, raw_command=f"snmpget {OID_SYS_DESCR} @{body.host}",
                        raw_output=message[:500])

@@ -1150,10 +1150,28 @@ class ZteGponBaseDriver(OltDriver):
         except Exception as exc:
             snmp_message = f"SNMP gagal: {exc}"
         else:
-            if rows:
-                snmp_ok, snmp_message = True, "SNMP menjawab"
-            else:
+            if not rows:
                 snmp_message = "SNMP tidak mengembalikan data"
+            else:
+                # sysUpTime (MIB-2) saja tidak cukup: view community
+                # sempit yang hanya mencakup MIB-2 lolos uji itu
+                # padahal semua walk ZTE aplikasi kosong, dan job
+                # ini akan menandai OLT online sehat. Walk nama
+                # papan ZTE wajib ikut menjawab, standar yang sama
+                # dengan verifikasi community probe.
+                try:
+                    board_rows = await self._snmp.bulkwalk(OID_BOARD_NAME)
+                except Exception as exc:
+                    snmp_message = (
+                        "SNMP menjawab MIB-2 tetapi subtree ZTE "
+                        f"gagal diperiksa: {exc}")
+                else:
+                    if board_rows:
+                        snmp_ok, snmp_message = True, "SNMP menjawab"
+                    else:
+                        snmp_message = (
+                            "SNMP menjawab MIB-2 tetapi subtree ZTE "
+                            "kosong; periksa view community")
 
         # raw_output masuk job.result: redaksi seperti semua pintu keluar
         # driver lain, walau `show version-running` lazimnya bersih.
@@ -3520,6 +3538,7 @@ def _parse_onu_metadata(
     terbaca; kolom DB tidak disentuh).
     """
     rows: dict[tuple[int, int, int], tuple[str | None, str | None]] = {}
+    conflicted: set[tuple[int, int, int]] = set()
     for m in _ONU_IFACE_STANZA_RE.finditer(output):
         if not _stanza_complete(output, m.end()):
             continue  # stanza terpotong = tidak terbaca, bukan kosong
@@ -3529,18 +3548,32 @@ def _parse_onu_metadata(
             continue
         if _stanza_body_wrap_suspect(body, _IFACE_STANZA_STARTERS):
             continue  # lanjutan wrap: nama/deskripsi terpotong, tidak terbaca
-        name = _ONU_CFG_NAME_RE.search(body)
-        desc = _ONU_CFG_DESCR_RE.search(body)
+        names = {v.strip() for v in _ONU_CFG_NAME_RE.findall(body)}
+        descs = {v.strip() for v in _ONU_CFG_DESCR_RE.findall(body)}
+        if len(names) > 1 or len(descs) > 1:
+            # Dua baris name/description berbeda dalam satu stanza:
+            # tidak bisa diputuskan mana nilai perangkat, posisi
+            # tidak terbaca (turunan deskripsi tidak boleh dihitung
+            # dari salah satu secara diam-diam).
+            conflicted.add(key)
+            continue
         # Nilai melebihi lebar kolom menjadi tidak terbaca (None),
         # bukan dipotong: baris absen tetap "" (perangkat memang
         # tidak punya nilai), nilai berlebih tidak boleh menggagalkan
         # commit inventaris.
-        rows[key] = (
-            _bounded_text(name.group(1).strip(), MAX_ONU_NAME_LEN)
-            if name else "",
-            _bounded_text(desc.group(1).strip(), MAX_ONU_DESCRIPTION_LEN)
-            if desc else "",
+        value = (
+            _bounded_text(names.pop(), MAX_ONU_NAME_LEN) if names else "",
+            _bounded_text(descs.pop(), MAX_ONU_DESCRIPTION_LEN)
+            if descs else "",
         )
+        if key in rows and rows[key] != value:
+            # Stanza posisi sama dua kali dengan nilai berbeda:
+            # ambigu, posisi tidak terbaca (pola parser state).
+            conflicted.add(key)
+        else:
+            rows[key] = value
+    for key in conflicted:
+        rows.pop(key, None)
     return rows
 
 _SP_LINE_RE = re.compile(
@@ -3561,6 +3594,7 @@ def _parse_onu_service_port_indices(
     stanza utuh tanpa service-port menghasilkan daftar kosong jujur.
     """
     rows: dict[tuple[int, int, int], list[int]] = {}
+    conflicted: set[tuple[int, int, int]] = set()
     for m in _ONU_IFACE_STANZA_RE.finditer(output):
         if not _stanza_complete(output, m.end()):
             continue
@@ -3568,10 +3602,20 @@ def _parse_onu_service_port_indices(
         key = _position_key(slot, port, onu_id, max_slot=max_slot)
         if key is None:
             continue
-        rows[key] = [
+        value = [
             v for sp in _SP_LINE_RE.findall(body)
             if (v := _bounded_int(_safe_int(sp), 1, 9999)) is not None
         ]
+        if key in rows and rows[key] != value:
+            # Stanza duplikat berindeks berbeda: daftar service-port
+            # posisi itu tidak terbaca, bukan daftar terakhir menang
+            # (pengurangan VLAN terpasang berdasar daftar salah bisa
+            # mencabut service-port yang masih dipakai).
+            conflicted.add(key)
+        else:
+            rows[key] = value
+    for key in conflicted:
+        rows.pop(key, None)
     return rows
 
 
@@ -3581,7 +3625,15 @@ def _mng_stanzas(output: str, max_slot: int = MAX_SLOT):
     Stanza berlalu wrap (lanjutan berindentasi bukan kata kunci mng)
     dilewati sebagai tidak terbaca (D14-7): nilai flow/pppoe/ip-host
     yang terpotong tidak boleh diadopsi atau dianggap dicabut.
+
+    Posisi yang sama muncul dua kali dengan isi berbeda adalah
+    keluaran ambigu: posisi itu tidak terbaca sama sekali (pola
+    parser state/baseinfo), bukan stanza terakhir menang diam-diam
+    lalu PPPoE/WAN diadopsi atau dicabut dari stanza yang salah.
+    Duplikat ber-isi identik tetap satu stanza sah.
     """
+    bodies: dict[tuple[int, int, int], str] = {}
+    conflicted: set[tuple[int, int, int]] = set()
     for m in _ONU_MNG_STANZA_RE.finditer(output):
         if not _stanza_complete(output, m.end()):
             continue
@@ -3591,7 +3643,13 @@ def _mng_stanzas(output: str, max_slot: int = MAX_SLOT):
             continue
         if _stanza_body_wrap_suspect(body, onu_report.MNG_STANZA_STARTERS):
             continue
-        yield key[0], key[1], key[2], body
+        if key in bodies and bodies[key] != body:
+            conflicted.add(key)
+        else:
+            bodies[key] = body
+    for key, body in bodies.items():
+        if key not in conflicted:
+            yield key[0], key[1], key[2], body
 
 def _parse_onu_pppoe(
         output: str, max_slot: int = MAX_SLOT
@@ -3769,7 +3827,11 @@ def parse_onu_running_state(output: str) -> tuple[dict | None, dict | None]:
     perbarui yang berbeda, jangan sentuh yang sudah sama.
     """
     iface: dict | None = None
-    m = _ONU_IFACE_STANZA_RE.search(output)
+    # Stanza yang sama dua kali dalam bacaan satu ONU adalah
+    # keluaran ambigu: keadaan tidak terbaca (None) supaya builder
+    # jatuh ke urutan penuh, bukan stanza pertama menang diam-diam.
+    iface_matches = list(_ONU_IFACE_STANZA_RE.finditer(output))
+    m = iface_matches[0] if len(iface_matches) == 1 else None
     if m:
         if not _stanza_complete(output, m.end()) or _stanza_body_wrap_suspect(
                 m.group(5), _IFACE_STANZA_STARTERS):
@@ -3803,7 +3865,10 @@ def parse_onu_running_state(output: str) -> tuple[dict | None, dict | None]:
                     and (v_n := _safe_int(v)) is not None},
             }
     mng: dict | None = {}
-    m = _ONU_MNG_STANZA_RE.search(output)
+    mng_matches = list(_ONU_MNG_STANZA_RE.finditer(output))
+    if len(mng_matches) > 1:
+        mng = None  # stanza mng ganda: ambigu, sama seperti iface di atas
+    m = mng_matches[0] if len(mng_matches) == 1 else None
     if m:
         if not _stanza_complete(output, m.end()) or _stanza_body_wrap_suspect(
                 m.group(5), onu_report.MNG_STANZA_STARTERS):
@@ -4163,6 +4228,7 @@ _PROCESSOR_ROW_RE = re.compile(
 def _parse_processor(output: str, max_slot: int = MAX_SLOT) -> dict[int, tuple[float | None, float | None]]:
     """`show processor` -> {slot: (cpu_pct, ram_pct)}."""
     load: dict[int, tuple[float | None, float | None]] = {}
+    conflicted: set[int] = set()
     for line in output.splitlines():
         m = _PROCESSOR_ROW_RE.match(line)
         if not m:
@@ -4170,7 +4236,16 @@ def _parse_processor(output: str, max_slot: int = MAX_SLOT) -> dict[int, tuple[f
         slot = _safe_int(m.group(3))
         if slot is None or not 0 <= slot <= max_slot:
             continue  # slot karangan akan menjadi kartu hantu di tab Kartu OLT
-        load[slot] = (_pct(m.group(4)), _pct(m.group(8)))
+        value = (_pct(m.group(4)), _pct(m.group(8)))
+        if slot in load and load[slot] != value:
+            # Baris slot sama dua kali dengan beban berbeda: beban
+            # slot itu tidak diketahui jujur, bukan baris terakhir
+            # menang (pola parser state).
+            conflicted.add(slot)
+        else:
+            load[slot] = value
+    for slot in conflicted:
+        load.pop(slot, None)
     return load
 
 def _merge_card_load(

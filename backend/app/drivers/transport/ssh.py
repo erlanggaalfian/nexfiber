@@ -55,6 +55,11 @@ class SshTransport:
         device_type: str = "generic_termserver",
         timeout: int = 20,
     ) -> None:
+        # Pinning kunci host SSH belum diterapkan (keputusan
+        # pemilik, audit putaran 68): parameter ini tidak membawa
+        # kebijakan verifikasi kunci host, jadi perilaku mengikuti
+        # bawaan netmiko/paramiko. Jangan klaim sesi terverifikasi
+        # kunci hostnya sebelum pinning diputuskan dan dipasang.
         self._params = {
             "device_type": device_type,
             "host": host,

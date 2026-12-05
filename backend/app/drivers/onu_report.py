@@ -865,6 +865,13 @@ def parse_pppoe(running: str) -> tuple[str, str | None] | None:
     """
     if _pppoe_wrap_suspect(running):
         return PPPOE_UNREADABLE
+    pairs = {(user, password or None)
+             for user, password in _PPPOE_RE.findall(running or "")}
+    if len(pairs) > 1:
+        # Dua baris pppoe dengan pasangan berbeda: tidak bisa
+        # diputuskan kredensial mana yang terpasang, tidak terbaca
+        # (pola parse_wan_vlan), bukan baris pertama menang.
+        return PPPOE_UNREADABLE
     m = _PPPOE_RE.search(running or "")
     if m:
         if len(m.group(1)) > 100:

@@ -26,14 +26,20 @@ CLI_READ_LOCK_NAMESPACE = 0x6E79  # 'ny'
 # menjalankan jadwal berkala (purge/scrub/advance rantai), proses
 # worker lain tetap mengklaim job lewat SKIP LOCKED.
 SCHEDULER_LOCK_NAMESPACE = 0x6E7A  # 'nz'
+# Namespace kunci SNMP per perangkat lintas proses: serialisasi
+# walk SNMP antar tipe job (status/metadata/optik/trafik/metrik)
+# tidak cukup dijaga kunci memori satu proses dan indeks partial
+# unique per tipe (tipe berbeda boleh running bersamaan di proses
+# berbeda), jadi kunci advisory sesi Postgres yang memutuskannya.
+SNMP_LOCK_NAMESPACE = 0x6E7B  # 'n{'
 
 # Kunci SNMP per perangkat dalam satu proses worker: job SNMP mandiri
 # dan fase SNMP sync_olt_metrics tidak boleh berjalan bersamaan untuk
 # perangkat yang sama (histori sinyal ganda, beban agen berlipat;
-# putaran 20). Antar proses sudah dicegah index partial unique job
-# sync_*; kunci ini menutup celah antar tipe job di proses yang sama
-# (metrik vs optik mandiri adalah tipe berbeda sehingga partial
-# unique mengizinkan).
+# putaran 20). Indeks partial unique hanya mencegah tipe yang sama
+# antar proses; antar tipe (metrik vs optik mandiri) kunci memori
+# ini menutup celah di proses yang sama dan snmp_device_lock
+# (advisory Postgres) menutup celah antar prosesnya.
 #
 # Kunci berbasis host perangkat, bukan id baris OLT (2026-12-05):
 # dua baris OLT bisa menunjuk perangkat fisik yang sama (kasus TGR
@@ -72,29 +78,60 @@ def snmp_lock_for(dkey: str) -> asyncio.Lock:
 
 
 @asynccontextmanager
-async def olt_cli_lock(dkey: str) -> AsyncIterator[bool]:
-    """Kunci "satu OLT = satu sesi CLI" lintas proses/worker (PRD 4.3).
+async def _session_advisory_lock(namespace: int, key: int,
+                                 label: str,
+                                 wait: bool = False,
+                                 best_effort: bool = False) -> AsyncIterator[bool]:
+    """Kunci advisory level sesi pada koneksi khusus.
 
-    Pakai pg_try_advisory_lock LEVEL SESI pada koneksi khusus, bukan level transaksi:
-    handler job (onu_service._record, vlan_service) commit di tengah job, dan kunci
-    level transaksi akan ikut terlepas di situ — sesi CLI OLT jadi bisa dobel.
-    `try_` (tanpa menunggu) = tidak mungkin deadlock; kalau proses mati, Postgres
-    melepas kunci saat koneksinya tutup. Hasil False berarti OLT sedang dipakai.
+    Level sesi, bukan transaksi: handler job commit di tengah job,
+    dan kunci level transaksi akan ikut terlepas di situ. `try_`
+    (tanpa menunggu) = tidak mungkin deadlock; kalau proses mati,
+    Postgres melepas kunci saat koneksinya tutup. `wait=True`
+    mengulang try tiap detik sampai dapat (pembatalan asyncio
+    menutup koneksi lewat konteks engine.connect, jadi tidak ada
+    kunci yang tertinggal). Hasil False berarti kunci sedang
+    dipegang proses lain.
+
+    `best_effort=True` (hanya kunci SNMP): DB tidak terjangkau saat
+    mengakuisisi berarti pekerjaan DB job itu sendiri akan gagal
+    jujur di langkah berikutnya, jadi kunci dilewati dengan
+    peringatan alih-alih menggagalkan bacaan perangkat yang masih
+    bisa berjalan; kunci tulis CLI tidak pernah best-effort.
     """
-    key = _advisory_key(dkey)
+    held = False
+    proceed = False
     async with engine.connect() as conn:
-        got = bool(await conn.scalar(
-            text("SELECT pg_try_advisory_lock(:ns, :key)"),
-            {"ns": CLI_LOCK_NAMESPACE, "key": key},
-        ))
         try:
-            yield got
+            while True:
+                held = bool(await conn.scalar(
+                    text("SELECT pg_try_advisory_lock(:ns, :key)"),
+                    {"ns": namespace, "key": key},
+                ))
+                if held or not wait:
+                    break
+                await asyncio.sleep(1.0)
+            proceed = held
+        except asyncio.CancelledError:
+            # Pembatalan job tidak boleh tertelan best-effort:
+            # konteks engine.connect menutup koneksi (melepas kunci
+            # sesi bila sempat terpegang) dan pembatalan diteruskan.
+            raise
+        except Exception:
+            if not best_effort:
+                raise
+            logging.getLogger("nexfiber.db").warning(
+                "advisory lock %s tidak bisa diambil; jalan tanpa kunci "
+                "lintas proses", label, exc_info=True)
+            proceed = True
+        try:
+            yield proceed
         finally:
-            if got:
+            if held:
                 # Wajib: koneksi kembali ke pool, kunci sesi tidak lepas sendiri.
                 try:
                     await conn.exec_driver_sql(
-                        f"SELECT pg_advisory_unlock({CLI_LOCK_NAMESPACE}, {key})"
+                        f"SELECT pg_advisory_unlock({namespace}, {key})"
                     )
                 except Exception:
                     # Unlock gagal (koneksi DB putus di akhir job) tidak
@@ -107,12 +144,41 @@ async def olt_cli_lock(dkey: str) -> AsyncIterator[bool]:
                     # kunci sesi; mengembalikannya apa adanya
                     # membocorkan kunci ke pemakai pool berikutnya.
                     logging.getLogger("nexfiber.db").warning(
-                        "advisory unlock perangkat %s gagal; koneksi ditutup",
-                        dkey, exc_info=True)
+                        "advisory unlock %s gagal; koneksi ditutup",
+                        label, exc_info=True)
                     try:
                         await conn.invalidate()
                     except Exception:
                         pass
+
+
+@asynccontextmanager
+async def olt_cli_lock(dkey: str) -> AsyncIterator[bool]:
+    """Kunci "satu OLT = satu sesi CLI" lintas proses/worker (PRD 4.3)."""
+    async with _session_advisory_lock(
+            CLI_LOCK_NAMESPACE, _advisory_key(dkey),
+            f"perangkat {dkey}") as got:
+        yield got
+
+
+@asynccontextmanager
+async def snmp_device_lock(dkey: str,
+                           wait: bool = False) -> AsyncIterator[bool]:
+    """Kunci walk SNMP satu perangkat lintas proses dan antar tipe job.
+
+    Pasangan kunci memori snmp_lock_for: kunci memori menserialkan
+    tipe berbeda di satu proses, kunci ini menserialkannya antar
+    proses (indeks partial unique hanya per tipe). Job SNMP mandiri
+    memakainya tanpa menunggu (gagal = antre ulang tanpa penalti,
+    pola kunci memori); fase SNMP sync_olt_metrics memakainya
+    dengan wait=True (menunggu seperti kunci memorinya, dibatasi
+    batas keras job pemanggil).
+    """
+    async with _session_advisory_lock(
+            SNMP_LOCK_NAMESPACE, _advisory_key(dkey),
+            f"SNMP perangkat {dkey}", wait=wait,
+            best_effort=True) as got:
+        yield got
 
 
 @asynccontextmanager

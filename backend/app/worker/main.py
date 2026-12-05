@@ -24,6 +24,7 @@ from app.core.db import (
     olt_cli_lock,
     olt_write_lock_held,
     scheduler_leadership,
+    snmp_device_lock,
     snmp_lock_for,
 )
 from app.core.exceptions import (
@@ -158,7 +159,8 @@ async def _defer_periodic_behind_write(db, job, olt_id, job_id, claim_token,
         return False
     if await _defer_expired(db, job, WRITE_CLI_JOBS,
                             created_at=created_at, olt_id=olt_id,
-                            job_id=job_id):
+                            job_id=job_id, host=host,
+                            cli_port=cli_port, snmp_port=snmp_port):
         await _fail(db, job_id, DeferExpiredError(
             "Penundaan job melewati batas 30 menit; job tulis OLT ini tidak pernah selesai"),
             claim_token)
@@ -173,7 +175,9 @@ async def _defer_periodic_behind_write(db, job, olt_id, job_id, claim_token,
 
 
 async def _defer_expired(db, job, job_types, *, created_at=_PLAIN_UNSET,
-                         olt_id=_PLAIN_UNSET, job_id=_PLAIN_UNSET) -> bool:
+                         olt_id=_PLAIN_UNSET, job_id=_PLAIN_UNSET,
+                         host=None, cli_port=None,
+                         snmp_port=None) -> bool:
     # Nilai polos (created_at/olt_id/job_id) wajib diteruskan jalur
     # galat sesudah rollback: rollback AsyncSession mengedaluarsakan
     # atribut ORM, dan membaca job.created_at sesudahnya meledakkan
@@ -198,9 +202,15 @@ async def _defer_expired(db, job, job_types, *, created_at=_PLAIN_UNSET,
         job_id = getattr(job, "id", None)
     if olt_id is not None and job_types:
         try:
+            # Progres antrean dihitung se-perangkat fisik: selesainya
+            # job sekelas baris OLT saudara sehost membuktikan antrean
+            # sesi perangkat yang sama bergerak, sama seperti probe
+            # penundaan/penolakan sesi. Tanpa ini tenggat job baris
+            # ini kedaluwarsa di tengah antrean saudara yang sehat.
             last = await db.scalar(
                 select(func.max(Job.finished_at)).where(
-                    Job.olt_id == olt_id,
+                    job_repo.device_olt_condition(
+                        olt_id, host, cli_port, snmp_port),
                     Job.job_type.in_(job_types),
                     Job.job_type.notin_(PERIODIC_SYNC_JOBS),
                     Job.status == "success",
@@ -649,30 +659,46 @@ async def run_job(job_id: int, olt_id: int | None,
                 await _execute_with_heartbeat(db, job, olt, claim_token)
                 return
             if job.job_type in SNMP_ONLY_JOBS:
-                # SNMP-only tidak pakai kunci CLI, tapi tetap tidak boleh double-run
-                # untuk OLT yang sama dalam satu proses worker: kunci per OLT di
-                # memori (antar proses sudah dicegah index partial unique sync_*).
-                # Bila sedang berjalan, antre ulang tanpa dihitung gagal.
-                lock = snmp_lock_for(dkey)
-                if lock.locked():
-                    if await _defer_expired(db, job, SNMP_ONLY_JOBS,
-                                            created_at=job_created_at,
-                                            olt_id=olt_id, job_id=job_id):
+                # SNMP-only tidak pakai kunci CLI, tapi walk antar
+                # tipe untuk perangkat yang sama tidak boleh double-run:
+                # kunci memori menserialkan satu proses, kunci advisory
+                # Postgres menserialkan antar proses (indeks partial
+                # unique hanya per tipe). Bila salah satu terpegang,
+                # antre ulang tanpa dihitung gagal.
+                async def _defer_snmp_busy() -> None:
+                    if await _defer_expired(
+                            db, job, SNMP_ONLY_JOBS,
+                            created_at=job_created_at,
+                            olt_id=olt_id, job_id=job_id,
+                            host=olt_host, cli_port=olt_cli_port,
+                            snmp_port=olt_snmp_port):
                         await _fail(db, job_id, DeferExpiredError(
                             "Penundaan job melewati batas 30 menit; "
                             "sinkron SNMP OLT ini tidak pernah bebas"),
                             claim_token)
                         return
                     await job_repo.requeue_unpenalized(
-                        db, job, busy_retry_delay(), "Sinkron SNMP OLT ini sedang berjalan",
+                        db, job, busy_retry_delay(),
+                        "Sinkron SNMP OLT ini sedang berjalan",
                         started_at=claim_token)
+
+                lock = snmp_lock_for(dkey)
+                if lock.locked():
+                    await _defer_snmp_busy()
                     return
-                # Kunci diambil di dalam _execute_with_heartbeat:
-                # balapan dua klaim yang sama-sama melihat kunci bebas
-                # membuat yang kedua menunggu di dalam masa heartbeat,
-                # bukan tanpa heartbeat (lihat docstring fungsi itu).
-                await _execute_with_heartbeat(db, job, olt, claim_token,
-                                              lock=lock)
+                async with snmp_device_lock(dkey) as snmp_got:
+                    if not snmp_got:
+                        await _defer_snmp_busy()
+                        return
+                    # Kunci memori diambil di dalam
+                    # _execute_with_heartbeat: balapan dua klaim yang
+                    # sama-sama melihat kunci bebas membuat yang
+                    # kedua menunggu di dalam masa heartbeat, bukan
+                    # tanpa heartbeat (lihat docstring fungsi itu).
+                    # Kunci advisory sudah dipegang selama masa itu,
+                    # jadi proses lain melihat perangkat sibuk.
+                    await _execute_with_heartbeat(db, job, olt, claim_token,
+                                                  lock=lock)
                 return
             # Job CLI: baca berjalan paralel tanpa batas sesi per OLT (perangkat
             # yang menentukan batasnya lewat penolakan sesi); tulis diserialkan
@@ -682,10 +708,13 @@ async def run_job(job_id: int, olt_id: int | None,
                 if job.job_type in WRITE_CLI_JOBS:
                     async with olt_cli_lock(dkey) as acquired:
                         if not acquired:
-                            if await _defer_expired(db, job, WRITE_CLI_JOBS,
-                                                    created_at=job_created_at,
-                                                    olt_id=olt_id,
-                                                    job_id=job_id):
+                            if await _defer_expired(
+                                    db, job, WRITE_CLI_JOBS,
+                                    created_at=job_created_at,
+                                    olt_id=olt_id, job_id=job_id,
+                                    host=olt_host,
+                                    cli_port=olt_cli_port,
+                                    snmp_port=olt_snmp_port):
                                 await _fail(db, job_id, DeferExpiredError(
                                     "Penundaan job melewati batas 30 menit; "
                                     "sesi tulis CLI OLT ini tidak pernah bebas"),
@@ -739,7 +768,9 @@ async def run_job(job_id: int, olt_id: int | None,
                     and not await _defer_expired(
                         db, job, CLI_JOB_TYPES,
                         created_at=job_created_at, olt_id=olt_id,
-                        job_id=job_id)
+                        job_id=job_id, host=olt_host,
+                        cli_port=olt_cli_port,
+                        snmp_port=olt_snmp_port)
                     and await _other_cli_activity(
                         db, olt_id, job_id,
                         device_key(olt_host, olt_id, olt_cli_port, olt_snmp_port),
