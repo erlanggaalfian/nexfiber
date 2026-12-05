@@ -1111,18 +1111,41 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8,
         (bucket_filter(Onu.rx_power_dbm, "weak"), "weak"),
         else_="down",
     )
-    stmt = (
-        select(Onu.id, Onu.serial_number, Onu.customer_name, Onu.name, Onu.status,
-               Onu.admin_state, Onu.rx_power_dbm, Onu.last_down_reason, Onu.last_down_at,
-               Olt.name, PonPort.slot, PonPort.port, kind_case)
-        .join(Olt, Olt.id == Onu.olt_id)
-        .join(PonPort, PonPort.id == Onu.pon_port_id)
+    # Halaman perhatian dipilih dulu sebagai subquery atas onus saja
+    # (putaran 69, pola subquery halaman yang sama dengan search,
+    # Logs, pending, dan jobs): peringkat, saringan perhatian, dan
+    # LIMIT dinilai atas kolom onus, lalu nama OLT dan slot/port PON
+    # hanya di-join untuk <= limit baris teratas lewat PK. Bentuk
+    # lama men-join kedua tabel tampilan ke seluruh himpunan
+    # perhatian sebelum LIMIT bisa berhenti: saat satu OLT mati
+    # himpunan itu sebesar armada, dan dashboard membayar join +
+    # sortir baris lebar untuk menampilkan 8 baris. Urutan dan
+    # isi baris sama persis: join PK FK selalu menemukan barisnya,
+    # dan urutan akhir diulang atas kolom halaman (peringkat, rx
+    # nulls last, id).
+    page = scoped(
+        select(Onu.id, Onu.serial_number, Onu.customer_name, Onu.name,
+               Onu.status, Onu.admin_state, Onu.rx_power_dbm,
+               Onu.last_down_reason, Onu.last_down_at, Onu.olt_id,
+               Onu.pon_port_id, rank_case.label("rank"),
+               kind_case.label("kind"))
         .where(Onu.deleted_at.is_(None))
         .where(attention_where)
         .order_by(rank_case, Onu.rx_power_dbm.asc().nulls_last(), Onu.id)
-        .limit(limit)
+        .limit(limit),
+        Onu.olt_id, scope).subquery()
+    stmt = (
+        select(page.c.id, page.c.serial_number, page.c.customer_name,
+               page.c.name, page.c.status, page.c.admin_state,
+               page.c.rx_power_dbm, page.c.last_down_reason,
+               page.c.last_down_at, Olt.name, PonPort.slot, PonPort.port,
+               page.c.kind)
+        .join(Olt, Olt.id == page.c.olt_id)
+        .join(PonPort, PonPort.id == page.c.pon_port_id)
+        .order_by(page.c.rank, page.c.rx_power_dbm.asc().nulls_last(),
+                  page.c.id)
     )
-    rows = list(await db.execute(scoped(stmt, Onu.olt_id, scope)))
+    rows = list(await db.execute(stmt))
 
     # by_kind boleh dipasok pemanggil dari count_status_signal_attention
     # (scan yang sama dengan hitungan status/sinyal dashboard): query

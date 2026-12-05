@@ -856,7 +856,10 @@ async def recompute_rollup(db: AsyncSession, start: datetime, end: datetime,
         written += result.rowcount or 0
     # Rollup berubah: probe kesiapan yang ter-cache (mis. lo=None sebelum
     # backfill pertama) tidak boleh menahan gate sampai TTL habis.
+    # Vonis cakupan anti-join ikut kosong: baris rollup yang baru
+    # ditulis bisa menutup ONU yang vonis tersimpannya "belum tercakup".
     _rollup_probe_cache.clear()
+    _coverage_cache.clear()
     return written
 
 
@@ -915,6 +918,7 @@ async def _ensure_rollup_granularity(db: AsyncSession) -> bool:
               "updated_at": datetime.now(UTC)}))
     await db.commit()
     _rollup_probe_cache.clear()
+    _coverage_cache.clear()
     return True
 
 
@@ -1014,6 +1018,15 @@ async def refresh_rollup(db: AsyncSession, now: datetime | None = None) -> dict[
 _ROLLUP_PROBE_TTL_S = 30.0
 _rollup_probe_cache: dict[str, tuple[float, tuple]] = {}
 
+# Vonis cakupan anti-join _rollup_ready (putaran 69): kunci
+# (jenis, tuple id cakupan termaterialisasi atau None, bucket tepi
+# awal, bucket tepi akhir) -> (cap waktu monoton, tercakup). TTL
+# pendek 10 detik: cukup menyerap tembakan seri serentak satu muat
+# halaman Graph Data, cukup singkat supaya ONU yang baru bersampel
+# segera kembali dinilai anti-join sungguhan.
+_COVERAGE_CACHE_TTL_S = 10.0
+_coverage_cache: dict[tuple, tuple[float, bool]] = {}
+
 
 async def _rollup_probe(db: AsyncSession, kind: str) -> tuple:
     now = time.monotonic()
@@ -1110,6 +1123,31 @@ async def _rollup_ready(db: AsyncSession, kind: str, start: datetime, end: datet
     # dari histori.
     if isinstance(onu_ids, (list, tuple, set)) and not onu_ids:
         return True  # cakupan kosong: tidak ada ONU yang bisa hilang
+    # Vonis anti-join di-cache 10 detik per (jenis, cakupan, bucket
+    # tepi rentang) pada sesi Postgres nyata (putaran 69): anti-join
+    # memprobe dua indeks per ONU cakupan, jadi seri agregat armada
+    # membayar ribuan probe pada tiap panggilan, dan halaman Graph
+    # Data menembak seri trafik + sinyal sekaligus. Rentang seri
+    # bergeser mengikuti jam, jadi tepi rentang dibulatkan ke bucket
+    # rollup untuk kunci; vonis yang tersimpan berasal dari rentang
+    # yang bergeser paling jauh sepanjang TTL. Vonis basi-positif
+    # (ONU yang baru bersampel sesudah vonis tersimpan) hanya berarti
+    # ONU itu absen dari rata-rata armada selama sisa TTL, kelas
+    # kebasian yang sama dengan cache probe (30 detik) di atas; vonis
+    # basi-negatif hanya memilih agregasi mentah yang selalu benar.
+    # Penanda kotor di atas tetap dibaca segar tiap panggilan, dan
+    # recompute_rollup mengosongkan cache ini bersama cache probe.
+    # Sesi fake tes tidak memakai cache (pola cache stats/armada).
+    use_cache = _is_postgres(db)
+    cache_key = None
+    scope_key = None
+    if use_cache:
+        scope_key = await _fleet_scope_key(db, onu_ids)
+        cache_key = (kind, scope_key,
+                     _floor_bucket(start), _floor_bucket(end))
+        hit = _coverage_cache.get(cache_key)
+        if hit is not None and time.monotonic() - hit[0] < _COVERAGE_CACHE_TTL_S:
+            return hit[1]
     model = MODELS[kind]
     has_raw = exists(select(1).select_from(model).where(
         model.onu_id == Onu.id,
@@ -1121,10 +1159,27 @@ async def _rollup_ready(db: AsyncSession, kind: str, start: datetime, end: datet
         OnuGraphRollup.hour_start < end))
     uncovered = select(1).select_from(Onu).where(has_raw, ~has_rollup)
     if onu_ids is not None:
+        # Kunci cakupan termaterialisasi dipakai ulang sebagai daftar
+        # IN anti-join: subquery cakupan tidak dievaluasi dua kali,
+        # dan kunci cache serta anti-join membaca potret cakupan yang
+        # sama. Tanpa cache (sesi fake), bentuk asal dipertahankan.
         uncovered = uncovered.where(
-            Onu.id.in_(list(onu_ids) if isinstance(onu_ids, (list, tuple, set))
+            Onu.id.in_(list(scope_key) if use_cache else
+                       list(onu_ids) if isinstance(onu_ids, (list, tuple, set))
                        else onu_ids))
-    return not await db.scalar(select(exists(uncovered)))
+    covered = not await db.scalar(select(exists(uncovered)))
+    if use_cache:
+        # Kunci per cakupan (termasuk per serial ONU) tidak boleh
+        # tumbuh tanpa batas: sapu entri kedaluwarsa saat melewati
+        # ambang, pola cache armada.
+        if len(_coverage_cache) > 256:
+            now_mono = time.monotonic()
+            expired = [k for k, (ts, _v) in _coverage_cache.items()
+                       if now_mono - ts >= _COVERAGE_CACHE_TTL_S]
+            for k in expired:
+                del _coverage_cache[k]
+        _coverage_cache[cache_key] = (time.monotonic(), covered)
+    return covered
 
 
 def _covered_buckets(rows: list, fleet_total: int | None = None,

@@ -44,10 +44,12 @@ def _clean_caches():
     # getattr: fixture tetap jalan terhadap kode lama saat tes ini
     # dibuktikan gagal di sana (cache fleet belum ada).
     getattr(svc, "_fleet_cache", {}).clear()
+    getattr(svc, "_coverage_cache", {}).clear()
     svc._invalidate_stats_counts()
     yield
     svc._rollup_probe_cache.clear()
     getattr(svc, "_fleet_cache", {}).clear()
+    getattr(svc, "_coverage_cache", {}).clear()
     svc._invalidate_stats_counts()
 
 
@@ -123,24 +125,30 @@ async def test_rollup_ready_single_exists_no_id_materialization():
     db = _GateDb(uncovered=False)
     # Hangatkan cache probe, lalu ukur panggilan berikutnya.
     assert await svc._rollup_ready(db, "traffic", start, end, scope) is True
-    db.records.clear()
-    assert await svc._rollup_ready(db, "traffic", start, end, scope) is True
-    # Sesudah probe hangat hanya dua statement: penanda kotor (selalu
-    # segar) + satu EXISTS cakupan. Bentuk lama mengeluarkan empat
-    # (penanda, distinct tercakup, materialisasi cakupan, probe
-    # kandidat) sehingga asersi ini gagal di kode lama.
-    assert len(db.records) == 2
-    sqls = [sql for _m, sql in db.records]
-    assert not any("DISTINCT" in sql for sql in sqls)
-    coverage = [sql for sql in sqls if "EXISTS" in sql]
+    # Panggilan pertama membayar satu EXISTS anti-join cakupan
+    # (putaran 37): anti-join dua EXISTS atas histori + rollup,
+    # tanpa distinct himpunan tercakup.
+    first_sqls = [sql for _m, sql in db.records]
+    coverage = [sql for sql in first_sqls if "EXISTS" in sql]
     assert len(coverage) == 1
     assert "NOT (EXISTS" in coverage[0]
     assert "onu_traffic_history" in coverage[0]
     assert "onu_graph_rollup" in coverage[0]
-    # Tidak ada statement yang memilih daftar id polos untuk
-    # dimaterialisasi ke Python.
-    assert not any(sql.lstrip().startswith("SELECT onus.id") for sql in sqls)
-    # Semantik gerbang: ada ONU tak tercakup = tidak siap.
+    assert not any("DISTINCT" in sql for sql in first_sqls)
+    db.records.clear()
+    assert await svc._rollup_ready(db, "traffic", start, end, scope) is True
+    # Sesudah probe + vonis hangat (cache vonis putaran 69) hanya
+    # dua statement: penanda kotor (selalu segar) + materialisasi
+    # kunci cakupan subquery ini. EXISTS anti-join tidak diulang
+    # selama TTL vonis; pemanggil produksi (series) memasok daftar
+    # id termaterialisasi sehingga kunci itu tanpa query tambahan.
+    assert len(db.records) == 2
+    sqls = [sql for _m, sql in db.records]
+    assert not any("EXISTS" in sql for sql in sqls)
+    # Semantik gerbang: ada ONU tak tercakup = tidak siap. Vonis
+    # tersimpan dikosongkan dulu (setara TTL habis / recompute
+    # rollup) supaya anti-join menilai keadaan baru.
+    svc._coverage_cache.clear()
     db.uncovered = True
     assert await svc._rollup_ready(db, "traffic", start, end, scope) is False
     # Cakupan kosong tidak pernah memblokir.

@@ -65,8 +65,10 @@ class _ProbeDb:
 @pytest.fixture(autouse=True)
 def _clear_probe_cache():
     svc._rollup_probe_cache.clear()
+    svc._coverage_cache.clear()
     yield
     svc._rollup_probe_cache.clear()
+    svc._coverage_cache.clear()
 
 
 async def test_rollup_probe_cached_across_series_calls():
@@ -83,13 +85,15 @@ async def test_rollup_probe_cached_across_series_calls():
     # murah, tidak di-cache supaya seri tidak membaca rollup basi
     # sesudah hapus manual gagal recompute).
     # Cek cakupan per ONU putaran 37 adalah satu scalar EXISTS
-    # anti-join per panggilan (tanpa distinct himpunan tercakup dan
-    # tanpa materialisasi id cakupan).
+    # anti-join (tanpa distinct himpunan tercakup dan tanpa
+    # materialisasi id cakupan); sejak putaran 69 vonisnya di-cache
+    # 10 detik per (jenis, cakupan, bucket tepi rentang) pada sesi
+    # Postgres, jadi panggilan kedua tidak mengulang probe per ONU.
     # Execute: panggilan 1 = penanda + probe, panggilan 2 = penanda
-    # saja (probe ter-cache). Scalar: EXISTS dua kali (satu per
-    # panggilan); raw_min kini ikut pernyataan probe.
+    # saja (probe ter-cache). Scalar: EXISTS sekali; raw_min kini
+    # ikut pernyataan probe.
     assert db.execute_calls == 3
-    assert db.scalar_calls == 2
+    assert db.scalar_calls == 1
 
 
 async def test_rollup_not_ready_when_backfill_short():
