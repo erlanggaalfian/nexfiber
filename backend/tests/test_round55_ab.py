@@ -179,10 +179,14 @@ async def _fixture(db, tag: str):
                  password_hash="x", role="admin")
     db.add(admin)
     await db.flush()
-    olt = Olt(name=f"r55_{tag}", host="192.0.2.55", vendor="zte",
-              model="C320", cli_username="x", cli_password_enc=b"x",
-              snmp_community_enc=b"x", owner_id=admin.id,
-              pon_port_count=16, is_active=True, cli_port=21055)
+    # Host/port unik per tes: constraint uq_olt_host_cliport membuat
+    # host tetap bersama rapuh terhadap sisa commit tes lain.
+    seed = int(tag, 16)
+    olt = Olt(name=f"r55_{tag}", host=f"192.0.2.{seed % 250 + 1}",
+              vendor="zte", model="C320", cli_username="x",
+              cli_password_enc=b"x", snmp_community_enc=b"x",
+              owner_id=admin.id, pon_port_count=16, is_active=True,
+              cli_port=21000 + seed % 4000)
     db.add(olt)
     await db.flush()
     pon = PonPort(olt_id=olt.id, slot=1, port=1)
@@ -296,12 +300,8 @@ async def test_push_vlan_balapan_mengembalikan_job_aktif(monkeypatch):
                     type="internet", is_active=False)
         db.add(vlan)
         await db.flush()
-        active = Job(job_type="create_vlan", olt_id=olt.id,
-                     status="pending", payload={"vlan_db_id": vlan.id},
-                     created_by=admin.id)
-        db.add(active)
-        await db.flush()
-
+        # Belum ada job aktif saat bacaan awal push_vlan: balapan
+        # terjadi di enqueue, bukan tertangkap bacaan awal.
         async def _conflict(*args, **kwargs):
             raise ConflictError("job aktif", extra={"active_job_id": 999999})
 
@@ -309,7 +309,15 @@ async def test_push_vlan_balapan_mengembalikan_job_aktif(monkeypatch):
         # extra dari enqueue balapan dipakai apa adanya.
         assert await vlan_service.push_vlan(db, vlan.id, admin) == 999999
 
+        active = Job(job_type="create_vlan", olt_id=olt.id,
+                     status="pending", payload={"vlan_db_id": vlan.id},
+                     created_by=admin.id)
+
         async def _conflict_no_extra(*args, **kwargs):
+            # Pemenang balapan menyisipkan job aktif lalu enqueue
+            # pemanggil ini ditolak anti-tumpuk tanpa extra.
+            db.add(active)
+            await db.flush()
             raise ConflictError("job aktif")
 
         monkeypatch.setattr(
@@ -319,6 +327,12 @@ async def test_push_vlan_balapan_mengembalikan_job_aktif(monkeypatch):
 
         active.status = "failed"
         await db.flush()
+
+        async def _conflict_plain(*args, **kwargs):
+            raise ConflictError("job aktif")
+
+        monkeypatch.setattr(
+            vlan_service.job_service, "enqueue", _conflict_plain)
         # Tidak ada job aktif: konflik asli diteruskan, bukan ditelan.
         with pytest.raises(ConflictError):
             await vlan_service.push_vlan(db, vlan.id, admin)
@@ -406,7 +420,7 @@ async def test_settings_ambang_lama_terbalik_tidak_mem_blokir_patch_lain():
         finally:
             await db.rollback()
             for stmt in (
-                    "DELETE FROM activity_logs WHERE olt_id = :oid",
+                    "DELETE FROM activity_logs WHERE olt_id = :oid OR user_id = :uid",
                     "DELETE FROM jobs WHERE olt_id = :oid",
                     "DELETE FROM onus WHERE olt_id = :oid",
                     "DELETE FROM pon_ports WHERE olt_id = :oid",
