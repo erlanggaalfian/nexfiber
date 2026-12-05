@@ -273,6 +273,10 @@ def _patch_probe(monkeypatch, behavior):
                 raise result
             return result
 
+        async def ensure_snmp_communities(self, snmp_port=161, snmp_version="2c"):
+            ro, rw = await self.fetch_snmp_communities()
+            return ro, rw, False, True
+
     import app.drivers.registry as registry
     monkeypatch.setattr(registry, "get_driver_class", lambda v, m: FakeDriver)
 
@@ -400,6 +404,10 @@ async def test_probe_endpoint_sama_disserialkan(monkeypatch):
             await asyncio.sleep(0.05)
             active["now"] -= 1
             return "public", None
+
+        async def ensure_snmp_communities(self, snmp_port=161, snmp_version="2c"):
+            ro, rw = await self.fetch_snmp_communities()
+            return ro, rw, False, True
 
     import app.drivers.registry as registry
     monkeypatch.setattr(registry, "get_driver_class", lambda v, m: SlowDriver)

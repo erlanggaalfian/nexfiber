@@ -581,3 +581,19 @@ berjalan saat Simpan atau lewat tombol Deteksi; gagal deteksi
 menampilkan sebabnya dan operator beralih manual. Community hasil
 deteksi hanya dikembalikan ke operator yang membuktikan akses CLI
 dan tidak pernah masuk log aktivitas.
+
+## Hapus OLT membatalkan job baca, community dibuat bila belum ada (2026-12-05)
+
+Dua keputusan pemilik pada hari yang sama. Pertama, kasus OLT TGR:
+hapus ditolak "sedang menjalankan 4 job" padahal jobnya sinkron
+berkala yang selalu menyisakan job running, sehingga OLT aktif
+praktis tidak pernah bisa dihapus. delete_olt kini membatalkan job
+baca yang running (aman karena penanda akhir worker bersyarat token
+klaim) dan hanya menolak bila ada job tulis ke perangkat yang
+running, dengan nama job disebut di pesan. Kedua, community SNMP
+otomatis: baca dari konfigurasi bila sudah ada; bila belum ada,
+buat view 1.3 (bila belum ada) dan community baca+tulis acak lewat
+CLI, simpan ke startup, baca ulang, lalu uji SNMP sysDescr. Hasil
+probe membawa penanda created dan verified; SNMP yang belum
+menjawab sesudah pembuatan dilaporkan apa adanya, bukan sukses
+palsu. Community hasil pembuatan tidak pernah masuk log.
