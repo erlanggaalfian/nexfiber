@@ -16,6 +16,11 @@ const TINTS = {
 
 export type KpiTint = keyof typeof TINTS;
 
+/** Label kartu metrik satu bahasa: dipakai KpiCard dan kartu Metric
+ *  Monitoring OLT supaya label angka besar tidak ditulis dua kali
+ *  dengan tracking dan bobot yang bisa menyimpang. */
+export const kpiLabel = "text-xxs font-semibold uppercase tracking-wider text-muted";
+
 /** Tile ikon kecil dan subtle (Precision Utility 2026-12-01): bentuk
  *  rounded-md, ikon Phosphor 16px dari pemanggil di tengah. Dipakai
  *  SectionHead, PageTitle (data.tsx), dan Dashboard (aktivitas).
@@ -84,7 +89,7 @@ export function KpiCard({
             ONLINE") membungkus dua baris di kartu 2 kolom mobile dan
             bisa juga di grid 4 kolom desktop; tanpa ruang cadangan
             ini angka kartu sebelahnya tidak sejajar (putaran 20). */}
-        <p className="min-h-[2.75em] pt-1 text-xxs leading-snug font-semibold uppercase tracking-wider text-muted">{label}</p>
+        <p className={`min-h-[2.75em] pt-1 leading-snug ${kpiLabel}`}>{label}</p>
         <IconTile icon={icon} tint={tint} size="md" />
       </div>
       {/* text-xl, bukan text-2xl: tema mereset skala teks dan hanya
@@ -128,7 +133,9 @@ export function SectionHead({
   return (
     <div className="flex flex-wrap items-center gap-2.5">
       <IconTile icon={icon} tint={tint} size="sm" />
-      <h2 className="text-lg font-semibold text-balance text-ink">{title}</h2>
+      {/* min-w-0: judul panjang dan meta kanan tidak saling mendesak
+          keluar tepi kartu di mobile (probe clipped putaran 46). */}
+      <h2 className="min-w-0 text-lg font-semibold text-balance text-ink">{title}</h2>
       {right && <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">{right}</div>}
     </div>
   );

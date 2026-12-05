@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ChartDot, ChartLiveRegion, ChartPopup, useChartHover } from "../../components/chartHover";
-import { Confirm, Field, filterInput, input } from "../../components/crud";
+import { Confirm, Field, MetaItem, filterInput, input } from "../../components/crud";
 import { ChartSkeleton, ErrorState, PageTitle, Skeleton, StaleBanner, dropLabel, dropWhen, fmt1, fmt2, fmtDateTime, fmtTemp, formatBytes, jakartaDayKey, nf, onuStatusKey, ponLabel, validRxDbm, vendorLabel } from "../../components/data";
 import { HISTORY_GAP_MS, HISTORY_RANGE_MS, HISTORY_RANGES, TimeAxis, areaPath, axisTick, axisTickLabels, niceTop, segPoints, signalDomain, type HistoryRange } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
@@ -663,11 +663,11 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
         <h2 className="text-lg font-semibold text-balance text-ink">{meta.title}</h2>
       </div>
 
-      <dl className="mb-5 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-        <div><dt className="text-xs text-muted">Baris</dt><dd className="font-mono-num">{stat ? nf.format(stat.rows) : "—"}</dd></div>
-        <div><dt className="text-xs text-muted">Ukuran tabel (semua OLT)</dt><dd className="font-mono-num">{formatBytes(stat?.size_bytes ?? null)}</dd></div>
-        <div><dt className="text-xs text-muted">Tertua</dt><dd className="font-mono-num">{fmtDateTime(stat?.oldest_at ?? null)}</dd></div>
-        <div><dt className="text-xs text-muted">Terbaru</dt><dd className="font-mono-num">{fmtDateTime(stat?.newest_at ?? null)}</dd></div>
+      <dl className="mb-5 grid grid-cols-2 gap-x-4 gap-y-3">
+        <MetaItem label="Baris" mono>{stat ? nf.format(stat.rows) : "—"}</MetaItem>
+        <MetaItem label="Ukuran tabel (semua OLT)" mono>{formatBytes(stat?.size_bytes ?? null)}</MetaItem>
+        <MetaItem label="Tertua" mono>{fmtDateTime(stat?.oldest_at ?? null)}</MetaItem>
+        <MetaItem label="Terbaru" mono>{fmtDateTime(stat?.newest_at ?? null)}</MetaItem>
       </dl>
       {!stat
         ? <p className="mb-5 text-sm text-muted">Statistik jenis ini tidak terbaca dari server.</p>

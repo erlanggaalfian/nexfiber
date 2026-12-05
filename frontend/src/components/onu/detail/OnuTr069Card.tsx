@@ -23,10 +23,14 @@ import { useJob } from "../../../lib/jobs";
 import { Section, dash } from "./shared";
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  /* Kolom label dan tipografi mengikuti DRow (140px, semibold 12px)
+     supaya baris baca TR-069 segaris vertikal dengan baris Detail
+     ONU lain di halaman yang sama; nilai token panjang tanpa spasi
+     patah di tepi kartu lewat overflow-wrap anywhere. */
   return (
-    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-1.5">
-      <span className="w-40 shrink-0 text-sm text-muted">{label}</span>
-      <span className="min-w-0 text-sm">{children}</span>
+    <div className="flex flex-wrap items-baseline gap-x-[18px] gap-y-1 py-1.5">
+      <span className="w-[140px] shrink-0 text-xs font-semibold leading-[19px] text-muted">{label}</span>
+      <span className="min-w-0 text-sm leading-[19px] [overflow-wrap:anywhere]">{children}</span>
     </div>
   );
 }
@@ -389,8 +393,10 @@ function ERow({ label, children }: { label: string; children: React.ReactNode })
       ? cloneElement(c as React.ReactElement<{ id?: string; labelId?: string }>, { id, labelId })
       : c);
   return (
-    <div className="flex flex-col gap-1.5 py-1.5 sm:flex-row sm:items-center sm:gap-3">
-      <label id={labelId} htmlFor={id} className="text-sm text-muted sm:w-40 sm:shrink-0">{label}</label>
+    <div className="flex flex-col gap-1.5 py-1.5 sm:flex-row sm:items-center sm:gap-x-[18px]">
+      {/* Label isian mengikuti bahasa Field (semibold ink, di atas
+          isian di mobile); lebar kolom desktop 140px segaris DRow. */}
+      <label id={labelId} htmlFor={id} className="text-sm font-semibold text-ink sm:w-[140px] sm:shrink-0">{label}</label>
       <span className="min-w-0 flex-1">{kids}</span>
     </div>
   );

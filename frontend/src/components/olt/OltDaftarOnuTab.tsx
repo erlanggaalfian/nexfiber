@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { CaretDown, ListBullets, MagnifyingGlass } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { MobileCard, TableCard, filterInput } from "../crud";
+import { MetaItem, MobileCard, TableCard, filterInput } from "../crud";
 import { onuStatusKey, reasonLabel, statusAccent, ponLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { StatusBadge } from "../ui/StatusBadge";
@@ -42,26 +42,14 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
       {open && (
         <div className="mt-3 animate-[entrance-rise_150ms_ease-out] border-t border-subtle pt-3 motion-reduce:animate-none">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
-            <div>
-              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Nomor seri</dt>
-              <dd className="mt-0.5 truncate font-mono-num text-[13px] font-medium text-ink" title={o.serial_number}>{o.serial_number}</dd>
-            </div>
-            <div>
-              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Tipe ONU</dt>
-              <dd className="mt-0.5 text-[13px] font-medium break-words text-ink">{o.onu_type ?? "—"}</dd>
-            </div>
-            <div>
-              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">VLAN</dt>
-              <dd className="mt-0.5 font-mono-num text-[13px] font-medium text-ink">{o.vlan_number ?? "—"}</dd>
-            </div>
+            <MetaItem label="Nomor seri" mono truncate title={o.serial_number}>{o.serial_number}</MetaItem>
+            <MetaItem label="Tipe ONU">{o.onu_type ?? "—"}</MetaItem>
+            <MetaItem label="VLAN" mono>{o.vlan_number ?? "—"}</MetaItem>
             {showReason && (
-              <div className="col-span-2">
-                <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Sebab</dt>
-                {/* Sebab adalah prosa, bukan angka mono: membungkus
-                    seperti Tipe ONU, tidak terpotong elipsis yang di
-                    sentuhan tidak punya tooltip (putaran 18). */}
-                <dd className="mt-0.5 text-[13px] font-medium break-words text-ink">{reasonLabel(o.last_down_reason)}</dd>
-              </div>
+              /* Sebab adalah prosa, bukan angka mono: membungkus
+                 seperti Tipe ONU, tidak terpotong elipsis yang di
+                 sentuhan tidak punya tooltip (putaran 18). */
+              <MetaItem label="Sebab" className="col-span-2">{reasonLabel(o.last_down_reason)}</MetaItem>
             )}
           </dl>
         </div>

@@ -11,7 +11,7 @@ import { PlusCircle, MagnifyingGlass } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useState } from "react";
 import { useNavigate } from "react-router";
-import { FilterStateNote, MobileCard, TableCard, filterInput, metaLabel, metaMono } from "../components/crud";
+import { FilterStateNote, MetaItem, MobileCard, TableCard, filterInput } from "../components/crud";
 import { PageTitle, fmtAgo, fmtDateTime, nf, ponLabel } from "../components/data";
 import { Button } from "../components/ui/button";
 import { InfoTag } from "../components/ui/StatusBadge";
@@ -28,8 +28,8 @@ type UnconfiguredRowProps = {
  *  ulang halaman, tapi data baris (identitas referensial dari cache React
  *  Query) tidak berubah — tanpa memo, 2×N elemen baris dihitung ulang tiap
  *  poll. Callback `onAuthorize` stabil (useCallback) supaya memo tidak batal. */
-/* Gaya metadata kartu mobile (metaLabel/metaMono) tinggal di
-   crud.tsx, dipakai bersama kartu Configured. Nilai metadata
+/* Metadata kartu mobile memakai MetaItem bersama dari crud.tsx,
+   satu bahasa label/nilai dengan kartu Configured. Nilai metadata
    membungkus penuh: tipe deteksi panjang
    (ONU-type-eth-4-pots-2-catv-0) terpotong elipsis di sel setengah
    lebar dan sentuhan tidak punya hover untuk memulihkannya. */
@@ -46,22 +46,10 @@ const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: Unco
         <InfoTag title={p.olt_name}><span className="break-words">{p.olt_name}</span></InfoTag>
       </div>
       <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
-        <div>
-          <dt className={metaLabel}>PON</dt>
-          <dd className={metaMono}>{ponLabel(p.slot, p.port)}</dd>
-        </div>
-        <div>
-          <dt className={metaLabel}>Tipe deteksi</dt>
-          <dd className={metaMono} title={p.onu_type ?? undefined}>{p.onu_type ?? "—"}</dd>
-        </div>
-        <div>
-          <dt className={metaLabel}>Pertama terlihat</dt>
-          <dd className={metaMono}>{fmtAgo(p.first_seen_at)}</dd>
-        </div>
-        <div>
-          <dt className={metaLabel}>Terakhir terlihat</dt>
-          <dd className={metaMono}>{fmtAgo(p.last_seen_at)}</dd>
-        </div>
+        <MetaItem label="PON" mono>{ponLabel(p.slot, p.port)}</MetaItem>
+        <MetaItem label="Tipe deteksi" mono title={p.onu_type ?? undefined}>{p.onu_type ?? "—"}</MetaItem>
+        <MetaItem label="Pertama terlihat" mono>{fmtAgo(p.first_seen_at)}</MetaItem>
+        <MetaItem label="Terakhir terlihat" mono>{fmtAgo(p.last_seen_at)}</MetaItem>
       </dl>
       {/* Aksi tunggal halaman ini memakai tombol isi fiber, penuh lebar
           dengan jarak lega dari metadata dan tinggi sentuh 48px. */}

@@ -164,7 +164,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
             </p>
           ) : detail.data?.onus.length ? (
             <div className="overflow-x-auto">
-              <table className="tbl">
+              <table className="tbl tbl--flush">
                 <thead>
                   <tr><th scope="col" className="text-right">Port</th><th scope="col">Nomor seri</th><th scope="col">Nama pelanggan</th></tr>
                 </thead>

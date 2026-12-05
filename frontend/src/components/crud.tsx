@@ -44,15 +44,44 @@ export const rowActions = "flex flex-nowrap items-center justify-end gap-1";
  *  Tombol terakhir ganjil diberi col-span-2 oleh pemanggil. */
 export const cardActions = "mt-3 grid grid-cols-2 gap-2";
 
-/** Metadata kartu mobile satu pola (label kecil di atas nilai, pola
- *  .drow prototipe): dipakai kartu Configured dan Unconfigured supaya
- *  label dan nilai metadata tidak ditulis ulang per halaman. Nilai
- *  membungkus penuh, tidak truncate: sel setengah lebar kartu memotong
- *  nama splitter berlabel lokasi dan tipe ONU panjang tanpa jalan
- *  pulih di sentuh. */
+/** Metadata satu pola (label kecil di atas nilai, pola .drow
+ *  prototipe): SATU bahasa label/nilai bertumpuk untuk semua permukaan
+ *  (kartu mobile Configured/Unconfigured/Daftar ONU, grid Informasi
+ *  OLT, statistik Graph Data) lewat komponen MetaItem di bawah,
+ *  supaya label dan nilai tidak ditulis ulang per halaman dengan
+ *  ukuran dan bobot yang menyimpang. Nilai membungkus penuh, tidak
+ *  truncate: sel setengah lebar kartu memotong nama splitter berlabel
+ *  lokasi dan tipe ONU panjang tanpa jalan pulih di sentuh.
+ *  [overflow-wrap:anywhere] (bukan break-words saja): token panjang
+ *  tanpa spasi (alamat hasil parse description berunderscore, serial)
+ *  harus patah di tepi sel; break-word tidak memecah token seperti
+ *  itu di semua konteks flex/grid sehingga nilai meluber keluar
+ *  kartu di mobile (tangkapan putaran 46, Detail ONU 652). */
 export const metaLabel = "text-[11px] font-medium uppercase tracking-wide text-muted";
-export const metaValue = "mt-0.5 break-words text-[13px] leading-snug font-medium text-ink";
-export const metaMono = "mt-0.5 break-words font-mono-num text-[13px] leading-snug font-medium text-ink";
+export const metaValue = "mt-0.5 text-[13px] leading-snug font-medium text-ink [overflow-wrap:anywhere]";
+export const metaMono = "mt-0.5 font-mono-num text-[13px] leading-snug font-medium text-ink [overflow-wrap:anywhere]";
+
+/** Satu item metadata bertumpuk (dt di atas dd) di dalam <dl> grid.
+ *  `mono` untuk nilai angka/serial/tanggal, `truncate` hanya untuk
+ *  nilai yang memang harus satu baris dengan title penuh (serial di
+ *  sel sempit Daftar ONU); nilai lain membungkus penuh. Baris
+ *  horizontal label-kiri (DRow Detail ONU) adalah keluarga layout
+ *  berbeda dan tetap memakai polanya sendiri. */
+export function MetaItem({ label, mono = false, truncate = false, title, className = "", children }: {
+  label: string;
+  mono?: boolean;
+  truncate?: boolean;
+  title?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`min-w-0 ${className}`}>
+      <dt className={metaLabel}>{label}</dt>
+      <dd className={`${mono ? metaMono : metaValue} ${truncate ? "truncate" : ""}`} title={title}>{children}</dd>
+    </div>
+  );
+}
 
 /** Kartu pengaturan sebaris satu pola (Pengaturan ACS TR-069 dan Host
  *  publik OpenVPN VPN): judul section, satu isian berlabel di atas,

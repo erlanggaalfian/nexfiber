@@ -132,17 +132,17 @@ function StatusPill({ disconnected, compact = false }: { disconnected: boolean; 
       <Popover.Portal>
         <Popover.Content align="end" sideOffset={4} className={`${overlay} w-60 p-3 text-sm`}>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-            <dt className="text-secondary">Worker</dt>
-            <dd>{alive ? "Aktif" : "Mati"} · <span className="font-mono">{fmtTime(q.data?.worker_heartbeat_at ?? null)}</span></dd>
-            <dt className="text-secondary">Job antre</dt>
-            <dd className="font-mono">{q.data?.jobs_pending ?? "—"}</dd>
+            <dt className="text-muted">Worker</dt>
+            <dd>{alive ? "Aktif" : "Mati"} · <span className="font-mono-num">{fmtTime(q.data?.worker_heartbeat_at ?? null)}</span></dd>
+            <dt className="text-muted">Job antre</dt>
+            <dd className="font-mono-num">{q.data?.jobs_pending ?? "—"}</dd>
             {(q.data?.jobs_stalled ?? 0) > 0 && (<>
-              <dt className="text-secondary">Job macet</dt>
-              <dd className="font-mono text-warn">{q.data?.jobs_stalled} menunggu &gt; 2 menit</dd>
+              <dt className="text-muted">Job macet</dt>
+              <dd className="font-mono-num text-warn">{q.data?.jobs_stalled} menunggu &gt; 2 menit</dd>
             </>)}
-            <dt className="text-secondary">Sinkron terakhir</dt>
-            <dd className="font-mono">{fmtTime(q.data?.last_poll_at ?? null)}</dd>
-            <dt className="text-secondary">Pembaruan job</dt>
+            <dt className="text-muted">Sinkron terakhir</dt>
+            <dd className="font-mono-num">{fmtTime(q.data?.last_poll_at ?? null)}</dd>
+            <dt className="text-muted">Pembaruan job</dt>
             <dd className={disconnected ? "text-warn" : undefined}>{disconnected ? "Terputus" : "Terhubung"}</dd>
           </dl>
         </Popover.Content>

@@ -161,11 +161,16 @@ export function DRow(
      timpang (rapat di atas, renggang di baris edit). Isi diratakan tengah
      vertikal supaya sejajar dengan tombol pencil yang menempati penuh
      tinggi baris. */
-  const shape = `relative grid w-full min-h-[44px] sm:grid-cols-[140px_1fr] sm:items-center lg:min-h-9 ${ROW_GAP}`;
+  const shape = `relative grid w-full min-h-[44px] sm:grid-cols-[140px_minmax(0,1fr)] sm:items-center lg:min-h-9 ${ROW_GAP}`;
   return (
     <div className={shape}>
       <span className={`text-xs font-semibold ${ROW_LH} text-muted`}>{label}</span>
-      <span className={`flex min-w-0 flex-wrap items-center gap-1.5 ${onEdit ? "pr-11 " : ""}${ROW_LH} text-sm text-muted`}>
+      {/* [overflow-wrap:anywhere]: nilai token panjang tanpa spasi
+          (alamat berunderscore hasil parse description) harus patah
+          di tepi kartu; tanpa ini teks meluber keluar kartu di
+          mobile karena item flex tidak memecah kata tunggal. Sifat
+          ini diwariskan tombol linkValue di dalamnya. */}
+      <span className={`flex min-w-0 flex-wrap items-center gap-1.5 [overflow-wrap:anywhere] ${onEdit ? "pr-11 " : ""}${ROW_LH} text-sm text-muted`}>
         {dot && <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${TONE_DOT[dot]}`} />}
         {/* Nilai yang bisa diedit = titik buka popup yang sama dengan pensil.
             Warnanya tinta biasa (bukan cobalt penuh) supaya satu kartu tidak
@@ -178,7 +183,7 @@ export function DRow(
              di kanan bernama "Ubah <label>" supaya dua kontrol untuk
              aksi yang sama tidak bernama identik. */
           <button type="button" onClick={onEdit}
-                  className="-my-2.5 inline-flex min-h-11 min-w-0 items-center py-2.5 text-left font-medium text-ink transition-colors duration-150 hover:text-brand-text hover:underline focus-visible:text-brand-text focus-visible:underline lg:min-h-0">
+                  className="-my-2.5 inline-flex min-h-11 min-w-0 items-center py-2.5 text-left font-medium text-ink [overflow-wrap:anywhere] transition-colors duration-150 hover:text-brand-text hover:underline focus-visible:text-brand-text focus-visible:underline lg:min-h-0">
             {value}
           </button>
         ) : value}

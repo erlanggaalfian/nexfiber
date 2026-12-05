@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { JobTrace } from "../crud";
 import { Bar, Panel, fmt1, fmtAgo, loadTone, nf, statusDot } from "../data";
 import { StatusBadge } from "../ui/StatusBadge";
+import { kpiLabel } from "../ui/KpiCard";
 import { Button } from "../ui/button";
 import { api, type OltDetail as Detail } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -22,7 +23,7 @@ function Metric({ label, value, fill, note, mono = true }: { label: string; valu
   const tone = loadTone(width);
   return (
     <div className="flex flex-col rounded-card border border-subtle bg-surface p-5 shadow-card sm:p-6">
-      <p className="text-xxs font-semibold uppercase tracking-wider text-muted">{label}</p>
+      <p className={kpiLabel}>{label}</p>
       {/* Nilai panjang (uptime "211 hari 20 jam") memakai ukuran lebih
           kecil supaya tidak membungkus kata per kata di kartu mobile. */}
       <p className={`mt-3 font-semibold text-ink ${mono ? "font-mono-num" : ""} ${value.length > 10 ? "text-xl leading-snug" : "text-xl sm:text-kpi"}`}>{value}</p>

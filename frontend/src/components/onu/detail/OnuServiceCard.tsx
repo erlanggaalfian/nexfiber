@@ -15,6 +15,7 @@ import {
 import type { DetailWithVlans } from "./shared";
 import { onuStatusKey, profileMbps, profileSpeedRedundant } from "../../data";
 import { RxBox } from "./OnuHeaderCard";
+import { InfoTag } from "../../ui/StatusBadge";
 
 
 export function OnuServiceCard(
@@ -109,11 +110,10 @@ export function OnuServiceCard(
               ) : (
                 <>
                   {vlanList.map((v) => (
-                    <span key={v.vlan_id} className="inline-flex items-center rounded-sm border border-line bg-sunken px-2 py-0.5 font-mono-num font-semibold text-ink"
-                          title={v.name ?? undefined}>
+                    <InfoTag key={v.vlan_id} mono title={v.name ?? undefined}>
                       VLAN {v.vlan_id}
-                      {v.in_master === false && <span className="ml-0.5 text-warn">*</span>}
-                    </span>
+                      {v.in_master === false && <span className="text-warn">*</span>}
+                    </InfoTag>
                   ))}
                   {vlanList.some((v) => v.in_master === false) && (
                     <span className="text-muted">* belum terdaftar di master VLAN</span>
@@ -183,7 +183,7 @@ export function OnuSpeedProfileCard(
   return (
       <Section label="Profil Kecepatan" note="Batas laju QoS" card id="profil">
         <div className="mb-2 hidden overflow-x-auto md:block">
-          <table className="tbl tbl--fixed">
+          <table className="tbl tbl--fixed tbl--flush">
             <thead>
               <tr>
                 <th scope="col" className="w-[18%]">Layanan</th>

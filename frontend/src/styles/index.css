@@ -346,7 +346,8 @@
      di dalam sebuah sel (bila ada) tidak ikut kena aturan ini.
    - Aturan basis ditulis dengan :where() supaya utility per-sel (text-center,
      font-mono, hidden lg:table-cell, w-[...]) tetap bisa meng-override.
-   - Modifier yang tersisa hanya .tbl dan .tbl--fixed.
+   - Modifier yang tersisa hanya .tbl, .tbl--fixed, dan .tbl--flush
+     (tabel dalam kartu berbantalan, lihat definisinya di bawah).
    - Blok ini WAJIB di @layer components: CSS tanpa layer mengalahkan
      @layer utilities Tailwind v4 tanpa peduli spesifisitas :where(),
      sehingga utility per-sel seperti text-right tidak pernah menang
@@ -417,6 +418,24 @@
 
 .tbl--fixed {
   table-layout: fixed;
+}
+
+/* Tabel di dalam kartu berbantalan (Section card Detail ONU, kartu
+   Pengaturan OLT, drawer Splitter): bantalan sel pertama/terakhir
+   di-nol-kan supaya teks kolom pertama dan terakhir rata tepi isi
+   kartu (sejajar judul kartu dan isi lain), bukan menjorok 14px
+   tambahan dari bantalan sel. Latar header dan garis baris tetap
+   selebar kotak tabel yang dimulai di tepi isi kartu. JANGAN pakai
+   pada tabel TableCard/NetTable: di sana bantalan sel adalah satu
+   satunya inset dari tepi kartu, menol-kannya membuat teks
+   menempel bingkai. */
+.tbl--flush > thead > tr > th:first-child,
+.tbl--flush > tbody > tr > td:first-child {
+  padding-left: 0;
+}
+.tbl--flush > thead > tr > th:last-child,
+.tbl--flush > tbody > tr > td:last-child {
+  padding-right: 0;
 }
 
 }

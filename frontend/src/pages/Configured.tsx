@@ -13,8 +13,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import {
-  Confirm, FilterChip, MobileCard, MultiFilter, TableCard, filterInput,
-  metaLabel, metaMono, metaValue,
+  Confirm, FilterChip, MetaItem, MobileCard, MultiFilter, TableCard, filterInput,
 } from "../components/crud";
 import { fmtAgo, fmtDateTime, PageTitle, RX_BUCKETS, fmt1, nf, onuStatusKey, ponLabel, profileLabel, reasonLabel, statusAccent, statusParts } from "../components/data";
 import { OpticalBadge } from "../components/ui/OpticalBadge";
@@ -73,8 +72,8 @@ type ConfiguredRowProps = {
  *  kali. Memo hanya berguna karena props-nya stabil: `o` dari cache,
  *  `checked` boolean, callback useCallback. Baris hanya me-render ulang bila
  *  datanya berubah atau checkbox-nya di-toggle. */
-/* Gaya metadata kartu mobile (metaLabel/metaValue/metaMono) tinggal
-   di crud.tsx, dipakai bersama kartu Unconfigured. */
+/* Metadata kartu mobile memakai MetaItem bersama dari crud.tsx,
+   satu bahasa label/nilai dengan kartu Unconfigured dan Daftar ONU. */
 
 /** Rx ONU lewat OpticalBadge bersama: nilai terukur menjadi kapsul
  *  bucket, tanpa bacaan tampil strip untuk semua status termasuk LOS
@@ -133,51 +132,25 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
         </div>
       </div>
       <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
-        <div>
-          <dt className={metaLabel}>Rx ONU</dt>
-          <dd className="mt-1"><RxValue o={o} /></dd>
-        </div>
-        <div>
-          <dt className={metaLabel}>PON</dt>
-          <dd className={metaMono}>{o.olt_name} · {pon}</dd>
-        </div>
+        <MetaItem label="Rx ONU"><RxValue o={o} /></MetaItem>
+        <MetaItem label="PON" mono>{o.olt_name} · {pon}</MetaItem>
       </dl>
       {open && (
         <div className="mt-4 animate-[entrance-rise_150ms_ease-out] border-t border-subtle pt-3.5 motion-reduce:animate-none">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
-            <div>
-              <dt className={metaLabel}>Terlihat</dt>
-              <dd className={metaValue} title={o.last_seen_at ? fmtDateTime(o.last_seen_at) : undefined}>{fmtAgo(o.last_seen_at)}</dd>
-            </div>
-            <div>
-              <dt className={metaLabel}>Tipe ONU</dt>
-              <dd className={metaValue}>{o.onu_type ?? "—"}</dd>
-            </div>
-            <div>
-              <dt className={metaLabel}>OLT</dt>
-              <dd className={metaValue}>{o.olt_name}</dd>
-            </div>
-            <div>
-              <dt className={metaLabel}>VLAN</dt>
-              <dd className={metaMono}>{o.vlan_number ?? "—"}</dd>
-            </div>
-            <div>
-              <dt className={metaLabel}>Rx OLT</dt>
-              <dd><OpticalBadge kind="neutral" title={o.olt_rx_power_dbm === null ? "Rx OLT: tanpa bacaan" : `Rx OLT ${fmt1(Number(o.olt_rx_power_dbm))} dBm`} dbm={o.olt_rx_power_dbm === null ? null : Number(o.olt_rx_power_dbm)} /></dd>
-            </div>
-            <div>
-              <dt className={metaLabel}>Splitter</dt>
-              <dd className={metaMono}>{o.splitter_name ?? <span>None</span>}</dd>
-            </div>
-            <div>
-              <dt className={metaLabel}>Zona</dt>
-              <dd className={metaValue}>{o.zone_name ?? "—"}</dd>
-            </div>
+            <MetaItem label="Terlihat" title={o.last_seen_at ? fmtDateTime(o.last_seen_at) : undefined}>{fmtAgo(o.last_seen_at)}</MetaItem>
+            <MetaItem label="Tipe ONU">{o.onu_type ?? "—"}</MetaItem>
+            <MetaItem label="OLT">{o.olt_name}</MetaItem>
+            <MetaItem label="VLAN" mono>{o.vlan_number ?? "—"}</MetaItem>
+            <MetaItem label="Rx OLT">
+              <OpticalBadge kind="neutral" title={o.olt_rx_power_dbm === null ? "Rx OLT: tanpa bacaan" : `Rx OLT ${fmt1(Number(o.olt_rx_power_dbm))} dBm`} dbm={o.olt_rx_power_dbm === null ? null : Number(o.olt_rx_power_dbm)} />
+            </MetaItem>
+            <MetaItem label="Splitter" mono>{o.splitter_name ?? <span>None</span>}</MetaItem>
+            <MetaItem label="Zona">{o.zone_name ?? "—"}</MetaItem>
             {showReason && (
-              <div className="col-span-2">
-                <dt className={metaLabel}>Sebab</dt>
-                <dd className={metaMono}>{reasonLabel(o.last_down_reason)}</dd>
-              </div>
+              /* Sebab adalah prosa, bukan angka mono (sama seperti
+                 kartu Daftar ONU): membungkus sebagai kalimat. */
+              <MetaItem label="Sebab" className="col-span-2">{reasonLabel(o.last_down_reason)}</MetaItem>
             )}
           </dl>
         </div>

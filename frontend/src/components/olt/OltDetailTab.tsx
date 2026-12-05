@@ -2,7 +2,7 @@ import { ListBullets } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import { MobileCard, TableCard } from "../crud";
+import { MetaItem, MobileCard, TableCard } from "../crud";
 import { StatusBadge, fmt1, fmtDateTime, nf, onuStatusKey, ponLabel, vendorLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { StatusBadge as OnuStatusBadge } from "../ui/StatusBadge";
@@ -12,14 +12,9 @@ import { OltSettingsModal } from "./OltNetworkTabs";
 import { Button } from "../ui/button";
 import { fmtUptime } from "./oltFormat";
 
-function InfoItem({ label, value, mono = false }: { label: string; value: React.ReactNode; mono?: boolean }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-xs font-medium text-muted">{label}</dt>
-      <dd className={`mt-1 min-w-0 break-words text-sm font-medium text-ink ${mono ? "font-mono-num" : ""}`}>{value}</dd>
-    </div>
-  );
-}
+/* Grid Informasi OLT memakai MetaItem bersama (crud.tsx): satu
+   bahasa label/nilai bertumpuk dengan kartu mobile dan statistik
+   Graph Data, bukan InfoItem lokal berukuran menyimpang. */
 
 /** Pratinjau 10 ONU pertama OLT ini (pola prototipe "ONU pada OLT ini").
  *  Daftar lengkapnya tetap di tab Daftar ONU dan Configured. */
@@ -144,16 +139,16 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
         {/* 10 item: 5 kolom di desktop memberi dua baris penuh, 4 kolom
             menyisakan setengah baris kosong di bawah. */}
         <dl className="grid grid-cols-2 gap-x-6 gap-y-5 lg:grid-cols-5">
-          <InfoItem label="Nama" value={d.name} />
-          <InfoItem label="Model" value={`${vendorLabel(d.vendor)} ${d.model}`} />
-          <InfoItem label="Status" value={<StatusBadge status={d.status} withLabel />} />
-          <InfoItem label="Uptime" value={d.status !== "online" && d.uptime_seconds !== null ? `${fmtUptime(d.uptime_seconds)} (terakhir)` : fmtUptime(d.uptime_seconds)} />
-          <InfoItem label="Alamat manajemen" value={d.host} mono />
-          <InfoItem label="Lokasi" value={d.location ?? "—"} />
-          <InfoItem label="Pemilik" value={d.owner_name} />
-          <InfoItem label="Kredensial" value="Tersimpan terenkripsi" />
-          <InfoItem label="Versi perangkat lunak" value={d.software_version ?? "—"} mono />
-          <InfoItem label="Sinkron metrik terakhir" value={fmtDateTime(d.last_sync_at)} mono />
+          <MetaItem label="Nama">{d.name}</MetaItem>
+          <MetaItem label="Model">{`${vendorLabel(d.vendor)} ${d.model}`}</MetaItem>
+          <MetaItem label="Status"><StatusBadge status={d.status} withLabel /></MetaItem>
+          <MetaItem label="Uptime">{d.status !== "online" && d.uptime_seconds !== null ? `${fmtUptime(d.uptime_seconds)} (terakhir)` : fmtUptime(d.uptime_seconds)}</MetaItem>
+          <MetaItem label="Alamat manajemen" mono>{d.host}</MetaItem>
+          <MetaItem label="Lokasi">{d.location ?? "—"}</MetaItem>
+          <MetaItem label="Pemilik">{d.owner_name}</MetaItem>
+          <MetaItem label="Kredensial">Tersimpan terenkripsi</MetaItem>
+          <MetaItem label="Versi perangkat lunak" mono>{d.software_version ?? "—"}</MetaItem>
+          <MetaItem label="Sinkron metrik terakhir" mono>{fmtDateTime(d.last_sync_at)}</MetaItem>
         </dl>
         {d.last_error && (
           <p className="mt-4 rounded-md bg-subtle px-3 py-2 text-sm text-down" role="alert">
@@ -170,7 +165,7 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
             <Button size="sm" variant="fiber" onClick={() => setEditSettings(true)}>Ubah pengaturan</Button>
           </div>
           <div className="overflow-x-auto">
-            <table className="tbl tbl--fixed">
+            <table className="tbl tbl--fixed tbl--flush">
               <thead>
                 <tr><th scope="col" className="w-[38%]">Pengaturan</th><th scope="col">Nilai</th></tr>
               </thead>

@@ -22,7 +22,7 @@ import { Button, buttonClass } from "../components/ui/button";
 import { Card } from "../components/ui/Card";
 import { IconTile, KpiCard, SectionHead } from "../components/ui/KpiCard";
 import type { KpiTint } from "../components/ui/KpiCard";
-import { StatusBadge, TonePill } from "../components/ui/StatusBadge";
+import { InfoTag, StatusBadge, TonePill } from "../components/ui/StatusBadge";
 import { EmptyState } from "../components/ui/EmptyState";
 import { api, type Dashboard as Dash, type OltRow } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -379,8 +379,11 @@ function SignalCard({ d, changed, hovered, onHover }: {
   const ticks = [...mandatory, ...optional].sort((a, b) => a.pct - b.pct);
   // Label penanda rata tengah pada tepinya; di dekat ujung bar label
   // diratakan ke dalam supaya tidak meluber, garis penandanya tetap
-  // persis di tepi segmen.
-  const tickAlign = (pct: number) => pct < 7 ? "translate-x-0" : pct > 93 ? "-translate-x-full" : "-translate-x-1/2";
+  // persis di tepi segmen. Ambang 10/90: label terpanjang "-28 dBm"
+  // selebar sekitar 46px, setengahnya 7,5 persen lebar kartu mobile
+  // 308px, jadi label rata tengah di atas 90 persen sudah mepet tepi
+  // (probe clipped putaran 46).
+  const tickAlign = (pct: number) => pct < 10 ? "translate-x-0" : pct > 90 ? "-translate-x-full" : "-translate-x-1/2";
   return (
     <Card>
       <SectionHead icon={<Pulse size={16} />} title="Distribusi sinyal Rx"
@@ -406,11 +409,15 @@ function SignalCard({ d, changed, hovered, onHover }: {
             style={{ left: `${b.left}%`, width: `${b.width}%` }} />
         ))}
       </div>
+      {/* Penanda dan label absolut dari titik tepinya (kotak penanda
+          selebar 0): kotak label tidak lagi memanjang melewati tepi
+          kanan wadah, dan tinggi wadah memuat garis 6px + label
+          14px persis tanpa terpotong. */}
       <div className="relative mt-1 h-[22px] font-mono-num text-[11px] text-muted" aria-hidden>
         {ticks.map((t) => (
-          <span key={t.key} className="absolute top-0" style={{ left: `${t.pct}%` }}>
-            <span className="block h-[6px] w-px -translate-x-1/2 bg-line-strong" />
-            <span className={`mt-0.5 block whitespace-nowrap ${tickAlign(t.pct)}`}>{t.label}</span>
+          <span key={t.key} className="absolute top-0 w-0" style={{ left: `${t.pct}%` }}>
+            <span className="absolute left-0 top-0 block h-[6px] w-px -translate-x-1/2 bg-line-strong" />
+            <span className={`absolute left-0 top-[8px] block leading-[14px] whitespace-nowrap ${tickAlign(t.pct)}`}>{t.label}</span>
           </span>
         ))}
       </div>
@@ -604,8 +611,7 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
                   <span className="min-w-0 truncate text-muted" title={l.username ?? "sistem"}>{l.username ?? "sistem"}</span>
                   <span className="line-clamp-2 min-w-0 flex-1" title={actionTitle(l.action, l.success)}>{actionTitle(l.action, l.success)}</span>
                   {count > 1 && (
-                    <span className="shrink-0 rounded-full border border-line-strong px-1.5 font-mono-num text-[11px] text-muted"
-                          aria-label={`${count} kali`}>×{count}</span>
+                    <InfoTag mono title={`${count} kali`}>×{count}</InfoTag>
                   )}
                 </span>
                 {(l.onu_serial || l.olt_name) && (

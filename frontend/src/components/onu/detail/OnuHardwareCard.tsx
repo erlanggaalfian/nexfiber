@@ -78,7 +78,7 @@ export function OnuHardwareCard(
         {specs && specs.eth_ports > 0 ? (
           <>
             <div className="mb-2 hidden overflow-x-auto md:block">
-              <table className="tbl tbl--fixed">
+              <table className="tbl tbl--fixed tbl--flush">
                 <thead>
                   <tr>
                     <th scope="col" className="w-[24%]">Port</th>
@@ -173,7 +173,7 @@ export function OnuHardwareCard(
         {specs && specs.wifi_ssids > 0 ? (
           <>
             <div className="mb-2 hidden overflow-x-auto md:block">
-              <table className="tbl tbl--fixed">
+              <table className="tbl tbl--fixed tbl--flush">
                 <thead>
                   <tr>
                     <th scope="col" className="w-[24%]">Port</th>
