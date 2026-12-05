@@ -1239,6 +1239,22 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
     (DECISIONS "Job & scheduling": gabung ke job optical, jangan bikin job terpisah) —
     satu siklus koneksi ke OLT tiap 15 menit.
     """
+    async def _refresh_olt() -> None:
+        # Rollback fase meng-expire atribut olt; membaca olt.id
+        # sesudahnya memicu lazy-load di luar greenlet
+        # (MissingGreenlet, kasus TGR 2026-12-05: fase optik gagal,
+        # rollback, lalu metadata membaca olt.id dan job gagal
+        # internal). Muat ulang eksplisit sesudah tiap rollback.
+        refresh = getattr(db, "refresh", None)
+        if refresh is None:
+            return
+        try:
+            await refresh(olt)
+        except Exception as exc:
+            raise DriverError(
+                "Baris OLT tidak bisa dimuat ulang sesudah rollback fase"
+            ) from exc
+
     try:
         inventory = await _adopt_inventory(db, olt, driver, datetime.now(UTC))
     except DriverError as exc:
@@ -1247,6 +1263,7 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
         # Adopsi tidak terjadi siklus ini dan auto-hapus tidak
         # berjalan karena snapshot tidak terbukti utuh.
         await db.rollback()
+        await _refresh_olt()
         inventory = {"inventory_failed": True,
                      "inventory_error": str(exc)[:300],
                      "description_changed_onu_ids": []}
@@ -1268,6 +1285,7 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
             optical = await sync_onu_optical(db, olt, driver)
         except DriverError as exc:
             await db.rollback()
+            await _refresh_olt()
             optical = {"optical_failed": True, "optical_error": str(exc)[:300],
                        "olt_marked_ok": False}
         else:
@@ -1296,12 +1314,14 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
             await db.commit()
         except DriverError as exc:
             await db.rollback()
+            await _refresh_olt()
             metadata = {"metadata_failed": True, "metadata_error": str(exc)[:300]}
         now = datetime.now(UTC)
         try:
             health = await driver.fetch_health()
         except DriverError as exc:
             await db.rollback()
+            await _refresh_olt()
             health = OltHealth()
             metadata = {**metadata, "health_failed": True,
                         "health_error": str(exc)[:300]}
@@ -1350,6 +1370,7 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
             pon_oper_written = await _refresh_pon_oper_states(db, olt, driver)
         except DriverError as exc:
             await db.rollback()
+            await _refresh_olt()
             pon_oper_written = 0
             metadata = {**metadata, "pon_refresh_failed": True,
                         "pon_refresh_error": str(exc)[:300]}
