@@ -143,7 +143,7 @@ async def test_live_prev_evicted_at_cap(monkeypatch):
 
     monkeypatch.setattr("app.repositories.onu_repo.get_traffic_target",
                         get_traffic_target)
-    monkeypatch.setattr(svc, "decrypt_secret", lambda _b: "public")
+    monkeypatch.setattr(svc, "decrypt_credential", lambda _b, _label=None: "public")
     monkeypatch.setattr(svc, "LIVE_COLD_READ_GAP_S", 0.01)
     monkeypatch.setattr(svc, "_MAX_TRACKED", 3)
 

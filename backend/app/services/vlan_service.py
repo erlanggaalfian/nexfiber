@@ -15,6 +15,7 @@ from app.core.exceptions import (
     ValidationAppError,
     is_unique_violation,
 )
+from app.core.payload_int import job_payload, payload_id
 from app.core.rbac import MANAGERS, SUPERADMIN, scope_olt_ids
 from app.drivers.base import OltDriver
 from app.drivers.errors import result_error
@@ -436,10 +437,32 @@ async def _ensure_unused(db: AsyncSession, vlan: Vlan, reason: str = "menghapus"
 # --- worker handlers ---------------------------------------------------------
 
 async def _load(db: AsyncSession, job: Job) -> Vlan:
-    vlan = await db.get(Vlan, job.payload["vlan_db_id"])
+    vlan_id = payload_id(job_payload(job).get("vlan_db_id"), "vlan_db_id")
+    vlan = await db.get(Vlan, vlan_id)
     if vlan is None:
-        raise NotFoundError(f"VLAN {job.payload['vlan_db_id']} not found")
+        raise NotFoundError(f"VLAN {vlan_id} not found")
     return vlan
+
+
+def _payload_removed_ports(payload: dict) -> list[str]:
+    """Port tercabut dari payload worker: daftar nama uplink sah.
+
+    Payload lama/rusak berbentuk teks akan terurai menjadi karakter
+    oleh set comprehension dan mengalir ke driver sebagai nama port
+    karangan; validasi bentuknya di worker sebelum driver dipanggil."""
+    from app.drivers.zte_c320 import validate_uplink_name
+
+    raw = payload.get("removed_ports")
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValidationAppError("removed_ports harus daftar")
+    removed: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            raise ValidationAppError("removed_ports harus daftar nama port")
+        removed.append(validate_uplink_name(item))
+    return removed
 
 
 async def _record(db: AsyncSession, job: Job, vlan: Vlan, action: str,
@@ -476,10 +499,11 @@ async def push_delete(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # hilang di perangkat: job gagal generik dan DB menampilkan VLAN
     # yang perangkatnya sudah tidak punya. Kunci FOR UPDATE menahan
     # KEY SHARE penugasan FK baru sampai transaksi ini selesai.
+    vlan_id = payload_id(job_payload(job).get("vlan_db_id"), "vlan_db_id")
     vlan = await db.scalar(
-        select(Vlan).where(Vlan.id == job.payload["vlan_db_id"]).with_for_update())
+        select(Vlan).where(Vlan.id == vlan_id).with_for_update())
     if vlan is None:
-        raise NotFoundError(f"VLAN {job.payload['vlan_db_id']} not found")
+        raise NotFoundError(f"VLAN {vlan_id} not found")
     # Cek ulang pemakaian di worker: menutup race enqueue->eksekusi (VLAN yang
     # tadinya tidak terpakai bisa dipakai ONU/profile/preset baru selama job
     # mengantre). Bila guard ini menolak, perintah TIDAK dikirim dan job gagal
@@ -519,8 +543,9 @@ async def push_ports(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # `removed_ports` tetap dihormati sebagai niat operator. Map port
     # kosong sah hanya bila pencabutan itu ada (cabut semua port).
     old = vlan.uplink_ports or {}
-    payload_removed = job.payload.get("removed_ports") or []
-    ports = _normalize_ports(job.payload.get("ports", {}),
+    payload = job_payload(job)
+    payload_removed = _payload_removed_ports(payload)
+    ports = _normalize_ports(payload.get("ports", {}),
                              allow_empty=bool(old or payload_removed))
     removed = sorted({p for p in old if p not in ports}
                      | {p for p in payload_removed if p not in ports})

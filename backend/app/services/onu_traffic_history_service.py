@@ -27,7 +27,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import scope_olt_ids
-from app.core.security import decrypt_secret
+from app.core.security import decrypt_credential
 from app.core.serial import normalize_serial
 from app.drivers.transport.snmp import SnmpTransport
 from app.drivers.zte_c320 import _oid_suffix_ints, decode_optical_ifindex
@@ -84,6 +84,43 @@ def max_delta_s_for(interval_minutes: int) -> float:
     """Jeda terbesar yang masih dirata-ratakan untuk interval sampler ini:
     empat siklus, sama longgarnya untuk interval berapa pun."""
     return max(1, int(interval_minutes)) * 60 * 4
+
+
+def traffic_interval_minutes(adv: dict) -> int:
+    """Interval sampler trafik dari pengaturan lanjutan, satu definisi
+    untuk scheduler dan perhitungan delta sampler.
+
+    Nilai tersimpan hanya bisa masuk lewat API berbatas 1-60, tetapi
+    baris pengaturan lama/suntingan manual bisa memuat bukan angka:
+    int() mentah di sample_olt meledak ValueError dan job sampler
+    di-retry sebagai galat internal pada setiap siklus. Nilai tak sah
+    jatuh ke default, nilai di luar rentang dijepit ke batas schema,
+    sama seperti interval scheduler lain."""
+    raw = adv.get("traffic_sample_minutes", SAMPLE_INTERVAL_MINUTES) \
+        if isinstance(adv, dict) else SAMPLE_INTERVAL_MINUTES
+    value: int | None = None
+    if isinstance(raw, bool):
+        value = None
+    elif isinstance(raw, int):
+        value = raw
+    elif isinstance(raw, float) and raw.is_integer():
+        value = int(raw)
+    elif isinstance(raw, str):
+        try:
+            value = int(raw.strip())
+        except ValueError:
+            value = None
+    if value is None:
+        logger.warning(
+            "pengaturan traffic_sample_minutes tidak sah (%r); "
+            "memakai default %s", raw, SAMPLE_INTERVAL_MINUTES)
+        return SAMPLE_INTERVAL_MINUTES
+    clamped = max(1, min(value, 60))
+    if clamped != value:
+        logger.warning(
+            "pengaturan traffic_sample_minutes=%s di luar rentang 1-60; "
+            "dijepit ke %s", value, clamped)
+    return clamped
 
 
 def delta_bps(prev_octets: int, octets: int, seconds: float, bits: int,
@@ -160,7 +197,7 @@ async def _previous(db: AsyncSession, onu_ids: list[int]) -> dict[int, object]:
 async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
     """Satu siklus sampler untuk satu OLT. Dipanggil handler job `sample_onu_traffic`."""
     now = datetime.now(UTC)
-    snmp = SnmpTransport(str(olt.host), decrypt_secret(olt.snmp_community_enc), olt.snmp_port, olt.snmp_version)
+    snmp = SnmpTransport(str(olt.host), decrypt_credential(olt.snmp_community_enc, "Komunitas SNMP OLT"), olt.snmp_port, olt.snmp_version)
     # Dua walk sejajar (putaran 21, pola sama dengan LIVE): engine
     # SNMP dibuat per walk, jadi latensi siklus separuhnya (terukur
     # 0,7-0,9 detik per walk di WNG) tanpa menambah paket ke OLT.
@@ -188,8 +225,7 @@ async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
     from app.services.olt_service import get_advanced_settings
 
     adv = await get_advanced_settings(db)
-    max_delta = max_delta_s_for(int(adv.get("traffic_sample_minutes",
-                                            SAMPLE_INTERVAL_MINUTES)))
+    max_delta = max_delta_s_for(traffic_interval_minutes(adv))
 
     # ONU yang hanya muncul di satu tabel (RX saja atau TX saja) sebelumnya dibuang
     # diam-diam: tidak ada baris, tidak ada jejak. Baris null sengaja TIDAK ditulis

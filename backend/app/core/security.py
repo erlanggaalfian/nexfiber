@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from app.core.config import settings
+from app.core.exceptions import ValidationAppError
 
 _hasher = PasswordHasher()
 
@@ -190,3 +191,20 @@ def decrypt_secret(ciphertext: bytes) -> str:
             raise InvalidToken("Format v2 tidak valid") from exc
         return _fernet_v2(salt).decrypt(token).decode()
     return _fernet_legacy().decrypt(ciphertext).decode()
+
+
+def decrypt_credential(ciphertext: bytes, label: str) -> str:
+    """Dekripsi kredensial tersimpan untuk jalur perangkat/worker.
+
+    Ciphertext korup atau kunci aplikasi berubah adalah keadaan
+    konfigurasi deterministik: retry job tidak akan memperbaikinya,
+    dan InvalidToken mentah terbaca worker sebagai galat internal
+    yang di-retry. ValidationAppError permanen dengan pesan jujur
+    (tanpa nilai ciphertext) membuat operator menyimpan ulang
+    kredensial atau memeriksa kunci aplikasi."""
+    try:
+        return decrypt_secret(ciphertext)
+    except (InvalidToken, ValueError, TypeError, AttributeError) as exc:
+        raise ValidationAppError(
+            f"{label} tidak dapat didekripsi; simpan ulang kredensial "
+            "atau periksa kunci aplikasi") from exc

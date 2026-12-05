@@ -121,10 +121,11 @@ class SnmpTransport:
                 # Mengambil item[0] pada ObjectType datar menghasilkan
                 # ObjectIdentity yang terurai menjadi komponen OID dan
                 # meledak ValueError (insiden LIVE 500, 2026-12-04).
-                pair = item[0] if isinstance(item, (list, tuple)) else item
                 try:
+                    pair = item[0] if isinstance(item, (list, tuple)) else item
                     _oid, value = pair
-                except (TypeError, ValueError) as exc:
+                except (TypeError, ValueError, IndexError, KeyError,
+                        AttributeError) as exc:
                     raise DriverError(
                         f"SNMP get {oid} balasan tidak dikenal") from exc
                 if type(value).__name__ in _EXCEPTION_NAMES:
@@ -252,7 +253,17 @@ class SnmpTransport:
                 for row in var_binds:
                     if not row:
                         continue
-                    oid, value = row[0]
+                    try:
+                        oid, value = row[0]
+                    except (TypeError, ValueError, IndexError, KeyError,
+                            AttributeError) as exc:
+                        # Bentuk baris di luar kontrak pysnmp adalah
+                        # kegagalan transport perangkat, bukan bug
+                        # internal: pemanggil mengisolasi fase dengan
+                        # menangkap DriverError.
+                        raise DriverError(
+                            f"SNMP walk {base_oid} balasan baris tidak "
+                            "dikenal; agen perangkat diduga rusak") from exc
                     if not accept(oid, value):
                         done = True
                         break
@@ -295,7 +306,13 @@ class SnmpTransport:
                 raise DriverError(f"SNMP walk {base_oid} failed: {reason}")
             if not var_binds:
                 return
-            oid, value = var_binds[0][0]
+            try:
+                oid, value = var_binds[0][0]
+            except (TypeError, ValueError, IndexError, KeyError,
+                    AttributeError) as exc:
+                raise DriverError(
+                    f"SNMP walk {base_oid} balasan baris tidak dikenal; "
+                    "agen perangkat diduga rusak") from exc
             if not accept(oid, value):
                 return
             obj = ObjectType(ObjectIdentity(oid))

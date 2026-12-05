@@ -36,7 +36,7 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationAppError,
 )
-from app.core.security import decrypt_secret, encrypt_secret
+from app.core.security import decrypt_credential, decrypt_secret, encrypt_secret
 from app.models.setting import Setting
 from app.models.user import User
 from app.models.vpn import VpnTunnel
@@ -245,7 +245,7 @@ async def _sync_chap_secrets(db: AsyncSession) -> None:
              "# client    server    secret    IP addresses"]
     for t in rows:
         lines.append(
-            f"{t.username}    l2tp-server    {decrypt_secret(t.password_enc)}    *")
+            f"{t.username}    l2tp-server    {decrypt_credential(t.password_enc, 'Kata sandi tunnel VPN')}    *")
     await _run(["sudo", HELPER, "chap-sync"], stdin="\n".join(lines) + "\n")
 
 
@@ -563,7 +563,7 @@ async def mikrotik_script(db: AsyncSession, tunnel_id: int) -> tuple[str, str]:
     token = await tunnel_token(db, t.username)
     ca_tok = await ca_token(db)
     port = int(cfg["port"])
-    password = decrypt_secret(t.password_enc)
+    password = decrypt_credential(t.password_enc, "Kata sandi tunnel VPN")
     cert_base = f"https://{server}/api/vpn-cert"
     rsc_name = f"setup-VPN-Nexfiber-{t.username}.rsc"
     # Semua perintah satu baris: CLI MikroTik tidak mendukung kelanjutan baris.

@@ -476,7 +476,7 @@ async def test_sync_status_kegagalan_satu_tunnel_tidak_menghentikan_lain(
     t2 = _tunnel(2, "mikrotik-2", "10.198.198.3", ["10.10.0.0/24"])
     monkeypatch.setattr(vpn, "STATUS_LOG", _status_log(
         tmp_path, [("mikrotik-1", "10.198.198.2"), ("mikrotik-2", "10.198.198.3")]))
-    monkeypatch.setattr(vpn, "decrypt_secret", lambda _x: "rahasia")
+    monkeypatch.setattr(vpn, "decrypt_credential", lambda _x, _label=None: "rahasia")
     calls = []
 
     async def fake_run(args, *, stdin=None):
@@ -502,7 +502,7 @@ async def test_sync_status_route_dipasang_ulang_tiap_siklus(monkeypatch, tmp_pat
     t = _tunnel(1, "mikrotik-1", "10.198.198.2", ["10.9.0.0/24"], status="connected")
     monkeypatch.setattr(vpn, "STATUS_LOG", _status_log(
         tmp_path, [("mikrotik-1", "10.198.198.2")]))
-    monkeypatch.setattr(vpn, "decrypt_secret", lambda _x: "rahasia")
+    monkeypatch.setattr(vpn, "decrypt_credential", lambda _x, _label=None: "rahasia")
     calls = []
 
     async def fake_run(args, *, stdin=None):
@@ -519,7 +519,7 @@ async def test_sync_status_kegagalan_chap_sync_dilaporkan(monkeypatch, tmp_path)
     t = _tunnel(1, "mikrotik-1", "10.198.198.2", [])
     monkeypatch.setattr(vpn, "STATUS_LOG", _status_log(
         tmp_path, [("mikrotik-1", "10.198.198.2")]))
-    monkeypatch.setattr(vpn, "decrypt_secret", lambda _x: "rahasia")
+    monkeypatch.setattr(vpn, "decrypt_credential", lambda _x, _label=None: "rahasia")
 
     async def fake_run(args, *, stdin=None):
         if "chap-sync" in args:
@@ -534,7 +534,7 @@ async def test_sync_status_kegagalan_chap_sync_dilaporkan(monkeypatch, tmp_path)
 async def test_update_tunnel_gagal_di_tengah_mengembalikan_keadaan_lama(monkeypatch):
     t = _tunnel(1, "mikrotik-1", "10.198.198.2", ["10.9.0.0/24"], status="connected")
     db = _VpnDb([t])
-    monkeypatch.setattr(vpn, "decrypt_secret", lambda _x: "rahasia")
+    monkeypatch.setattr(vpn, "decrypt_credential", lambda _x, _label=None: "rahasia")
     monkeypatch.setattr(vpn, "encrypt_secret", lambda _x: b"x")
     monkeypatch.setattr(vpn, "log_activity", AsyncMock())
     calls = []
@@ -569,7 +569,7 @@ async def test_delete_tunnel_gagal_sertifikat_tidak_dihapus(monkeypatch, tmp_pat
     t = _tunnel(1, "mikrotik-1", "10.198.198.2", ["10.9.0.0/24"], status="connected")
     db = _VpnDb([t])
     monkeypatch.setattr(vpn, "CERT_DIR", tmp_path)
-    monkeypatch.setattr(vpn, "decrypt_secret", lambda _x: "rahasia")
+    monkeypatch.setattr(vpn, "decrypt_credential", lambda _x, _label=None: "rahasia")
     monkeypatch.setattr(vpn, "log_activity", AsyncMock())
     (tmp_path / "mikrotik-1.crt").write_text("cert")
     (tmp_path / "mikrotik-1.key").write_text("key")
@@ -594,7 +594,7 @@ async def test_delete_tunnel_sukses_sertifikat_dihapus_sesudah_commit(
     t = _tunnel(1, "mikrotik-1", "10.198.198.2", [], status="connected")
     db = _VpnDb([t])
     monkeypatch.setattr(vpn, "CERT_DIR", tmp_path)
-    monkeypatch.setattr(vpn, "decrypt_secret", lambda _x: "rahasia")
+    monkeypatch.setattr(vpn, "decrypt_credential", lambda _x, _label=None: "rahasia")
     monkeypatch.setattr(vpn, "log_activity", AsyncMock())
     (tmp_path / "mikrotik-1.crt").write_text("cert")
     (tmp_path / "mikrotik-1.key").write_text("key")

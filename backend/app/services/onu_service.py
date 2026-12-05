@@ -30,6 +30,7 @@ from app.core.exceptions import (
     is_fk_violation,
     is_unique_violation,
 )
+from app.core.payload_int import job_payload, payload_id
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, owner_scope_id, scope_olt_ids
 from app.core.serial import is_valid_cli_token, is_valid_serial
@@ -1624,6 +1625,16 @@ async def delete_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     existing = await db.get(Onu, job.onu_id) if job.onu_id else None
     if existing is not None and existing.deleted_at is not None:
         return {"raw_command": "", "idempotent": True}
+    payload = job_payload(job)
+    reason = payload.get("reason")
+    details = payload.get("details")
+    if reason is not None and reason not in DELETE_REASONS:
+        raise ValidationAppError("Alasan hapus tidak dikenal")
+    if details is not None and (not isinstance(details, str)
+                                or len(details) > 500):
+        raise ValidationAppError("Rincian alasan hapus maks 500 karakter")
+    if reason == "other" and not str(details or "").strip():
+        raise ValidationAppError("Alasan Other wajib diisi rinciannya")
     onu, pon = await _load(db, job)
     if onu.onu_index is None:
         # Baris buntu (mis. PON penuh saat authorize): tidak ada ONU di perangkat
@@ -1644,13 +1655,11 @@ async def delete_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
                                   raw_output=result.raw_output,
                                   message="Sudah tidak ada di perangkat (idempoten)")
     await _record(db, job, onu, "onu.delete", result)
-    reason = job.payload.get("reason")
     if reason:
         await log_activity(db, action="onu.delete_reason", entity_type="onu",
                            entity_id=str(onu.id), success=True, user_id=job.created_by,
                            job_id=job.id, olt_id=onu.olt_id, onu_id=onu.id,
-                           after={"reason": reason,
-                                  "details": job.payload.get("details")})
+                           after={"reason": reason, "details": details})
     onu.deleted_at = datetime.now(UTC)
     return _result(result)
 
@@ -1668,9 +1677,10 @@ async def set_state(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # string "false" dari klien nakal/lama akan mengaktifkan ONU yang
     # dimaksudkan nonaktif. Hanya bool asli yang diterima; sisanya gagal
     # deterministik (permanen, bukan retry).
-    if not isinstance(job.payload.get("enabled"), bool):
+    payload = job_payload(job)
+    if not isinstance(payload.get("enabled"), bool):
         raise ValidationAppError("set_state butuh field enabled (true/false)")
-    enabled = job.payload["enabled"]
+    enabled = payload["enabled"]
     result = await driver.set_state(pon.slot, pon.port, onu.onu_index, enabled)
     await _record(db, job, onu, "onu.set_state", result)
     onu.admin_state = "enabled" if enabled else "disabled"
@@ -1679,7 +1689,15 @@ async def set_state(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
 async def apply_speed_profile(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     ensure_writes_allowed()
     onu, pon = await _load_positioned(db, job)
-    dn_id, up_id = job.payload.get("download_speed_profile_id"), job.payload.get("upload_speed_profile_id")
+    payload = job_payload(job)
+    dn_raw = payload.get("download_speed_profile_id")
+    up_raw = payload.get("upload_speed_profile_id")
+    dn_id = payload_id(dn_raw, "download_speed_profile_id") \
+        if dn_raw is not None else None
+    up_id = payload_id(up_raw, "upload_speed_profile_id") \
+        if up_raw is not None else None
+    if dn_id is None and up_id is None:
+        raise ValidationAppError("Pilih minimal satu profile (download/upload)")
     dn_profile = await db.get(SpeedProfile, dn_id) if dn_id else None
     up_profile = await db.get(SpeedProfile, up_id) if up_id else None
     if dn_id and (dn_profile is None or dn_profile.is_active is False
@@ -1847,10 +1865,11 @@ async def set_onu_vlan(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # dari Nexfiber ke perangkat nyata.
     ensure_writes_allowed()
     onu, pon = await _load_positioned(db, job)
-    vlan = await db.get(Vlan, job.payload["vlan_id"])
+    vlan_id = payload_id(job_payload(job).get("vlan_id"), "vlan_id")
+    vlan = await db.get(Vlan, vlan_id)
     if vlan is None or vlan.is_active is False \
             or (vlan.olt_id is not None and vlan.olt_id != onu.olt_id):
-        raise NotFoundError(f"VLAN {job.payload['vlan_id']} not found for this OLT")
+        raise NotFoundError(f"VLAN {vlan_id} not found for this OLT")
     _reject_management_vlan(vlan)
     await require_vlan_egress(db, vlan, onu.olt_id, exclude_onu_id=onu.id)
     old = await db.get(Vlan, onu.vlan_id) if onu.vlan_id else None
@@ -1966,7 +1985,8 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     """
     ensure_writes_allowed()
     onu, pon = await _load(db, job)
-    raw_serial = job.payload.get("serial_number")
+    payload = job_payload(job)
+    raw_serial = payload.get("serial_number")
     new_serial = normalize_serial(raw_serial) if isinstance(raw_serial, str) else ""
     if not new_serial:
         raise ValidationAppError("replace_onu butuh serial_number")
@@ -1975,7 +1995,7 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # pelanggan tanpa jalan pulih otomatis.
     if not is_valid_serial(new_serial):
         raise ValidationAppError("Serial number baru tidak valid (token tanpa spasi)")
-    new_type = job.payload.get("onu_type")
+    new_type = payload.get("onu_type")
     if new_type is not None and (not isinstance(new_type, str)
                                  or not is_valid_cli_token(new_type)):
         raise ValidationAppError("Tipe ONU tidak valid (token tanpa spasi)")
@@ -2012,7 +2032,7 @@ async def replace_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     old_type = onu.onu_type
     old_mac, old_sw, old_hw = onu.mac_address, onu.software_version, onu.hardware_version
     old_genieacs = onu.genieacs_device_id
-    onu.onu_type = job.payload.get("onu_type") or onu.onu_type
+    onu.onu_type = payload.get("onu_type") or onu.onu_type
     try:
         # authorize_onu memakai onu.serial_number untuk perintah perangkat, jadi
         # serial baru dipakai SEMENTARA di objek (belum commit) selama authorize.
@@ -2088,8 +2108,8 @@ async def move_onu(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     """
     ensure_writes_allowed()
     onu, old_pon = await _load(db, job)
-    target_id = job.payload.get("pon_port_id")
-    target = await db.get(PonPort, target_id) if target_id else None
+    target_id = payload_id(job_payload(job).get("pon_port_id"), "pon_port_id")
+    target = await db.get(PonPort, target_id)
     if target is None or target.olt_id != onu.olt_id:
         raise NotFoundError("PON tujuan tidak ditemukan di OLT ini")
     # Target == PON sekarang pada EKSEKUSI bukan konflik operator:

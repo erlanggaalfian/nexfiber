@@ -26,6 +26,7 @@ from app.core.exceptions import (
     is_session_refusal,
     is_unique_violation,
 )
+from app.core.payload_int import job_payload
 from app.core.rbac import MANAGERS, SUPERADMIN, owner_scope_id, scope_olt_ids
 from app.core.security import decrypt_secret, encrypt_secret
 from app.core.signal import (
@@ -165,7 +166,15 @@ def _secret_changed(olt: Olt, field: str, plaintext: str) -> bool:
     hasil dekripsi. Tanpa ini form edit yang mengisi ulang kredensial
     yang sama memulai rantai sinkron dan membatalkan job pending."""
     stored = getattr(olt, SECRET_FIELDS[field])
-    return stored is None or decrypt_secret(stored) != plaintext
+    if stored is None:
+        return True
+    try:
+        return decrypt_secret(stored) != plaintext
+    except Exception:
+        # Ciphertext korup tidak bisa dibandingkan dan tidak boleh
+        # menghalangi operator menyimpan ulang kredensial untuk
+        # memperbaikinya: anggap berubah supaya nilai baru menimpa.
+        return True
 
 
 async def _access_wanted(db: AsyncSession, owner_id: int, user_ids: list[int],
@@ -773,13 +782,18 @@ async def push_port_config(db: AsyncSession, job: Job, driver) -> dict:
     Pola sama vlan_service.push_ports: jejak CLI ikut ke job.result supaya tab Interfaces
     bisa menampilkannya baik saat sukses maupun gagal.
     """
-    payload = job.payload
+    payload = job_payload(job)
     # Gate yang sama di worker: job yang antre sebelum gate enqueue ada (atau
     # flag dimatikan setelah enqueue) tetap tidak boleh menyentuh perangkat.
     ensure_writes_allowed()
+    port = payload.get("port")
+    if not isinstance(port, str) or not port.strip():
+        raise ValidationAppError("port uplink wajib teks")
+    if payload.get("auto_nego") not in ("enable", "disable"):
+        raise ValidationAppError("auto_nego harus enable atau disable")
     # Normalisasi sisi worker juga (job lama yang antre sebelum normalisasi
     # enqueue ada, atau payload dikirim API langsung dengan hyphen).
-    payload = {**payload, "port": normalize_uplink_name(payload["port"])}
+    payload = {**payload, "port": normalize_uplink_name(port)}
     # Validasi ulang di worker untuk job lama yang antre sebelum validasi enqueue
     # ada: ValueError di sini menjadi ValidationAppError (permanen, bukan retry).
     try:

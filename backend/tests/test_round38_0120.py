@@ -78,7 +78,7 @@ def _patch_traffic(monkeypatch, db: _TxnDb, seen: list[bool]):
 
     monkeypatch.setattr(
         "app.repositories.onu_repo.get_traffic_target", get_traffic_target)
-    monkeypatch.setattr(svc, "decrypt_secret", lambda _b: "public")
+    monkeypatch.setattr(svc, "decrypt_credential", lambda _b, _label=None: "public")
     monkeypatch.setattr(svc, "LIVE_COLD_READ_GAP_S", 0.0)
     calls: dict[str, int] = {}
 

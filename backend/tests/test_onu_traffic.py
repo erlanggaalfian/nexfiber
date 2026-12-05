@@ -123,7 +123,7 @@ def _patch(monkeypatch, *, row, rows=None, olt=_FakeOlt()):
 
     monkeypatch.setattr("app.repositories.onu_repo.get_traffic_target",
                         get_traffic_target)
-    monkeypatch.setattr(svc, "decrypt_secret", lambda _b: "public")
+    monkeypatch.setattr(svc, "decrypt_credential", lambda _b, _label=None: "public")
     monkeypatch.setattr(
         "app.drivers.transport.snmp.SnmpTransport.bulkwalk", _fake_walk(rows or {})
     )

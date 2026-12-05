@@ -21,6 +21,7 @@ from app.core.exceptions import (
     is_fk_violation,
     is_unique_violation,
 )
+from app.core.payload_int import job_payload, payload_id
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, SUPERADMIN, scope_olt_ids
 from app.drivers.base import OltDriver
@@ -521,9 +522,11 @@ async def enqueue_sync(db: AsyncSession, olt_id: int, user: User) -> int:
 
 async def push_to_olt(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     ensure_writes_allowed()
-    profile = await db.get(SpeedProfile, job.payload["speed_profile_id"])
+    profile_id = payload_id(
+        job_payload(job).get("speed_profile_id"), "speed_profile_id")
+    profile = await db.get(SpeedProfile, profile_id)
     if profile is None:
-        raise NotFoundError(f"Speed profile {job.payload['speed_profile_id']} not found")
+        raise NotFoundError(f"Speed profile {profile_id} not found")
     if profile.is_active is False:
         # Dinonaktifkan sesudah enqueue (atau job lama sebelum gate
         # enqueue ada): jangan buat profile perangkat yang tidak bisa

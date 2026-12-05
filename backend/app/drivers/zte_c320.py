@@ -2471,7 +2471,10 @@ class ZteC320Driver(OltDriver):
         bukan tulis konfigurasi.
         """
         if not commands:
-            raise ValueError("commands kosong")
+            # CommandValidationError permanen di worker: daftar kosong
+            # adalah masukan pemanggil yang tidak sah, bukan galat
+            # internal sesaat yang layak di-retry.
+            raise CommandValidationError("commands kosong")
         # Perintah penghapusan (`no service-port N`, `no ssid ctrl ...`,
         # `no vlan port ...`) bersifat absent-toleran seperti set_onu_vlan:
         # target yang sudah tidak ada di perangkat (DB dan perangkat

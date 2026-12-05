@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import DriverError, NotFoundError, SnmpUnreachableError
 from app.core.rbac import scope_olt_ids
-from app.core.security import decrypt_secret
+from app.core.security import decrypt_credential
 from app.drivers.transport.snmp import SnmpTransport
 from app.models.user import User
 from app.repositories import onu_repo
@@ -244,7 +244,7 @@ async def read_sample(db: AsyncSession, serial: str, user: User) -> OnuTrafficSa
         cached = _fresh(_sample_cache, onu.id, MIN_INTERVAL_S)
         if cached is not None:
             return cached
-        snmp = SnmpTransport(str(olt.host), decrypt_secret(olt.snmp_community_enc), olt.snmp_port, olt.snmp_version)
+        snmp = SnmpTransport(str(olt.host), decrypt_credential(olt.snmp_community_enc, "Komunitas SNMP OLT"), olt.snmp_port, olt.snmp_version)
         ifindex = encode_perf_ifindex(slot, port)
         # Dua walk sejajar: engine SNMP dibuat per walk, jadi aman dan
         # latensinya separuh; jumlah paket ke OLT sama.
@@ -313,7 +313,7 @@ async def read_live(db: AsyncSession, serial: str, user: User) -> OnuLiveSample:
         cached = _fresh(_live_cache, onu.id, LIVE_MIN_INTERVAL_S)
         if cached is not None:
             return cached
-        snmp = SnmpTransport(str(olt.host), decrypt_secret(olt.snmp_community_enc), olt.snmp_port, olt.snmp_version)
+        snmp = SnmpTransport(str(olt.host), decrypt_credential(olt.snmp_community_enc, "Komunitas SNMP OLT"), olt.snmp_port, olt.snmp_version)
         ifindex = encode_perf_ifindex(slot, port)
 
         async def read_counters():

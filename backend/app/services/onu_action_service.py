@@ -38,6 +38,7 @@ from app.core.exceptions import (
 )
 from app.core.exceptions import ValidationAppError as ValidationError
 from app.core.exceptions import format_validation_errors
+from app.core.payload_int import job_payload
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, owner_scope_id, scope_olt_ids
 from app.core.security import encrypt_secret
@@ -730,7 +731,7 @@ async def run_onu_mode_job(db: AsyncSession, job, driver) -> dict:
     user = await db.get(User, job.created_by) if job.created_by else None
     if user is None:
         raise DriverError("Aktor job Mode ONU tidak ditemukan")
-    payload = dict(job.payload or {})
+    payload = dict(job_payload(job))
     payload["confirm"] = True
     result = await run_action(db, job.onu_id, "onu-mode", payload, user,
                               via_job=True)
@@ -749,7 +750,7 @@ async def run_mgmt_ip_job(db: AsyncSession, job, driver) -> dict:
     user = await db.get(User, job.created_by) if job.created_by else None
     if user is None:
         raise DriverError("Aktor job IP Manajemen tidak ditemukan")
-    payload = dict(job.payload or {})
+    payload = dict(job_payload(job))
     payload["confirm"] = True
     result = await run_action(db, job.onu_id, "mgmt-ip", payload, user,
                               via_job=True)

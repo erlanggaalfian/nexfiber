@@ -98,12 +98,21 @@ def _instances(node) -> list[tuple[str, dict]]:
 DEVICES_CACHE_TTL_S = 20.0
 _devices_cache: dict[tuple, tuple[float, list[dict]]] = {}
 _devices_locks: dict[tuple, asyncio.Lock] = {}
+_faults_cache: dict[tuple, tuple[float, list[dict]]] = {}
+_faults_locks: dict[tuple, asyncio.Lock] = {}
 
 
 def _devices_lock(key: tuple) -> asyncio.Lock:
     lock = _devices_locks.get(key)
     if lock is None:
         lock = _devices_locks[key] = asyncio.Lock()
+    return lock
+
+
+def _faults_lock(key: tuple) -> asyncio.Lock:
+    lock = _faults_locks.get(key)
+    if lock is None:
+        lock = _faults_locks[key] = asyncio.Lock()
     return lock
 
 
@@ -408,10 +417,30 @@ class GenieAcsClient:
             "DELETE", f"/devices/{quote(device_id, safe='')}")
 
     async def faults(self, limit: int = 50) -> list[dict]:
-        q = quote(json.dumps({}))
-        data = await self._request(
-            "GET", f"/faults/?query={q}&limit={int(limit)}")
-        return data if isinstance(data, list) else []
+        # Cache per limit dengan TTL yang sama seperti daftar device
+        # (E-01): status dan panel faults memanggil NBI berulang
+        # dalam jendela polling yang sama. Kegagalan NBI tidak
+        # di-cache dan tidak diganti daftar kosong atau data basi:
+        # AcsError diteruskan supaya pemanggil menandai ACS tidak
+        # terjangkau secara jujur.
+        limit_int = int(limit)
+        key = (self._base,
+               id(self._transport) if self._transport else None,
+               limit_int)
+        entry = _faults_cache.get(key)
+        if entry is not None and time.monotonic() - entry[0] <= DEVICES_CACHE_TTL_S:
+            return entry[1]
+        async with _faults_lock(key):
+            entry = _faults_cache.get(key)
+            if entry is not None \
+                    and time.monotonic() - entry[0] <= DEVICES_CACHE_TTL_S:
+                return entry[1]
+            q = quote(json.dumps({}))
+            data = await self._request(
+                "GET", f"/faults/?query={q}&limit={limit_int}")
+            faults = data if isinstance(data, list) else []
+            _faults_cache[key] = (time.monotonic(), faults)
+            return faults
 
     async def health(self) -> dict:
         """Tiga layanan GenieACS + hitungan device dari NBI.
@@ -649,6 +678,8 @@ async def _send_per_field(client: GenieAcsClient, device_id: str,
     Field yang task-nya hanya terantre di ACS (HTTP 202) masuk
     daftar queued, bukan sent: perangkat belum menerimanya.
     """
+    if not isinstance(fields, dict):
+        raise AcsError("fields harus objek")
     sent: list[str] = []
     queued: list[str] = []
     failed: list[str] = []
@@ -688,23 +719,50 @@ _WAN_IP_BASE = re.compile(
     r"\.WANIPConnection\.\d+$")
 
 
+def _validated_vlan_field(fields: dict) -> tuple[dict, bool]:
+    """Salinan fields dengan VLAN WAN tervalidasi ketat, plus penanda
+    VLAN tidak sah. Pertahanan worker sesudah validator enqueue:
+    int(True)=1 dan int(6.9)=6 tidak boleh lolos lewat parameter
+    native, dan VLAN di atas 4094 tidak pernah sah di perangkat.
+    Field lain tetap dikirim per-field; hanya vlan yang gagal."""
+    if not isinstance(fields, dict):
+        raise AcsError("fields harus objek")
+    cleaned = dict(fields)
+    if cleaned.get("vlan") in (None, ""):
+        return cleaned, False
+    try:
+        vlan = _validate_xsd_int(_cast(cleaned["vlan"], "int"),
+                                 "xsd:unsignedInt")
+        if not 1 <= vlan <= 4094:
+            raise ValueError("VLAN di luar 1-4094")
+    except (TypeError, ValueError):
+        cleaned.pop("vlan", None)
+        return cleaned, True
+    cleaned["vlan"] = vlan
+    return cleaned, False
+
+
 async def edit_ppp_params(client: GenieAcsClient, device_id: str,
                           fields: dict, base: str | None = None) -> dict:
     base = base or ("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1"
                     ".WANPPPConnection.1")
-    if not _WAN_PPP_BASE.match(base):
+    if not isinstance(base, str) or not _WAN_PPP_BASE.match(base):
         # Pertahanan kedua sesudah validator enqueue (pola voice):
         # base bebas menulis suffix PPP ke subtree lain, mis.
         # ManagementServer.Enable.
         raise AcsError(f"base_path PPP tidak valid: {base}")
+    fields, vlan_invalid = _validated_vlan_field(fields)
     result = await _send_per_field(client, device_id, base, PPP_FIELDS, fields)
+    if vlan_invalid:
+        result["failed"].append("vlan")
+        return result
     # VLAN juga ke parameter standar: device non-Huawei (FiberHome) tidak
     # membaca X_HW_VLAN, hanya VLANID/VLANEnable native. Dua parameter
     # itu alternatif untuk device yang berbeda, bukan pasangan yang
     # sama-sama wajib: vlan gagal hanya bila keduanya gagal.
     if fields.get("vlan") not in (None, ""):
         try:
-            vlan = int(fields["vlan"])
+            vlan = fields["vlan"]
             queued = await client.set_params(
                 device_id, {f"{base}.VLANID": (vlan, "xsd:unsignedInt")})
             queued = await client.set_params(
@@ -739,9 +797,13 @@ async def edit_wlan_params(client: GenieAcsClient, device_id: str,
 
 async def edit_ip_params(client: GenieAcsClient, device_id: str,
                          fields: dict, base: str) -> dict:
-    if not base or not _WAN_IP_BASE.match(base):
+    if not isinstance(base, str) or not base or not _WAN_IP_BASE.match(base):
         raise AcsError(f"base_path IP tidak valid: {base}")
-    return await _send_per_field(client, device_id, base, IP_FIELDS, fields)
+    fields, vlan_invalid = _validated_vlan_field(fields)
+    result = await _send_per_field(client, device_id, base, IP_FIELDS, fields)
+    if vlan_invalid:
+        result["failed"].append("vlan")
+    return result
 
 
 async def edit_section_params(client: GenieAcsClient, device_id: str,
@@ -760,9 +822,10 @@ async def edit_section_params(client: GenieAcsClient, device_id: str,
     }
     if section not in maps:
         raise AcsError(f"Section tidak dikenal: {section}")
-    if section == "voice" and base and not re.match(
+    if section == "voice" and base and (not isinstance(base, str)
+            or not re.match(
             r"^InternetGatewayDevice\.Services\.VoiceService\.\d+"
-            r"\.VoiceProfile\.\d+\.Line\.\d+$", base):
+            r"\.VoiceProfile\.\d+\.Line\.\d+$", base)):
         # Pertahanan kedua sesudah validator enqueue: base voice
         # bebas menulis suffix voice ke subtree lain (mis.
         # ManagementServer.Enable).
@@ -774,7 +837,8 @@ async def edit_section_params(client: GenieAcsClient, device_id: str,
 async def add_port_mapping(client: GenieAcsClient, device_id: str,
                            wan_base: str, fields: dict) -> dict:
     """Tambah PortMapping: addObject lalu isi field instance baru."""
-    if not (_WAN_PPP_BASE.match(wan_base or "") or _WAN_IP_BASE.match(wan_base or "")):
+    if not isinstance(wan_base, str) or not (
+            _WAN_PPP_BASE.match(wan_base) or _WAN_IP_BASE.match(wan_base)):
         raise AcsError(f"base_path WAN tidak valid: {wan_base}")
     before = await client.get_device(device_id)
     if before is None:
@@ -791,21 +855,31 @@ async def add_port_mapping(client: GenieAcsClient, device_id: str,
     # dengan yang diminta, atau pasangan InternalClient/InternalPort
     # sama; instance kosong (ExternalPort belum terisi) juga cocok
     # karena itulah sisa addObject yang pengisiannya gagal (F7).
+    # Protokol ikut menentukan kecocokan: ExternalPort yang sama
+    # untuk TCP dan UDP adalah dua mapping sah yang berbeda, jadi
+    # permintaan UDP tidak boleh memakai ulang instance TCP lalu
+    # menimpa protokolnya sampai mapping TCP lama hilang.
     def _same_port(actual, wanted) -> bool:
         try:
             return wanted is not None and int(actual) == int(wanted)
         except (TypeError, ValueError):
             return False
 
+    def _protocol_compatible(pm_node) -> bool:
+        wanted = str(fields.get("protocol") or "").strip().lower()
+        actual = str(_val(pm_node, "PortMappingProtocol") or "").strip().lower()
+        return not wanted or not actual or wanted == actual
+
     for idx, pm_node in _instances(node.get("PortMapping")):
         ext = _val(pm_node, "ExternalPort")
-        if ext in (None, 0, "", "0") \
-                or _same_port(ext, fields.get("external_port")) \
+        if _protocol_compatible(pm_node) and (
+                ext in (None, 0, "", "0")
+                or _same_port(ext, fields.get("external_port"))
                 or (str(_val(pm_node, "InternalClient") or "")
                     == str(fields.get("internal_client") or "")
                     and fields.get("internal_client")
                     and _same_port(_val(pm_node, "InternalPort"),
-                                   fields.get("internal_port"))):
+                                   fields.get("internal_port")))):
             return await _send_per_field(
                 client, device_id, f"{wan_base}.PortMapping.{idx}",
                 PORT_MAPPING_FIELDS, fields)
@@ -836,7 +910,7 @@ async def delete_port_mapping(client: GenieAcsClient, device_id: str,
     # Path harus instance PortMapping WAN yang persis: cek substring
     # ".PortMapping." saja meloloskan path karangan seperti
     # ManagementServer.PortMapping.1 ke deleteObject (F7).
-    if not _PORT_MAPPING_PATH_RE.match(path or ""):
+    if not isinstance(path, str) or not _PORT_MAPPING_PATH_RE.match(path):
         raise AcsError("Path bukan instance PortMapping")
     queued = await client.delete_object(device_id, path)
     return {"sent": [] if queued else ["port_mapping"],
@@ -847,9 +921,14 @@ async def delete_port_mapping(client: GenieAcsClient, device_id: str,
 async def edit_generic_params(client: GenieAcsClient, device_id: str,
                               items: list[dict]) -> dict:
     """Satu task untuk semua field generik (path divalidasi whitelist)."""
+    if not isinstance(items, list):
+        raise AcsError("items generik harus daftar")
     param_values: dict = {}
     failed: list[str] = []
     for item in items:
+        if not isinstance(item, dict):
+            failed.append("(item tidak valid)")
+            continue
         path = str(item.get("path") or "")
         try:
             _require_igd_path(path)

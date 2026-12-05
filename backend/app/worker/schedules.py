@@ -318,8 +318,7 @@ def start_scheduler(advanced: dict | None = None) -> AsyncIOScheduler:
     # ONU). 5 menit = kompromi yang dipakai aplikasi referensi: cukup halus untuk grafik
     # 24 jam, cukup jarang supaya 30 hari × 1000 ONU tetap wajar di tabel biasa.
     add("sample_onu_traffic", "interval",
-        minutes=_interval(adv, "traffic_sample_minutes",
-                          traffic_history_service.SAMPLE_INTERVAL_MINUTES, 1, 60))
+        minutes=traffic_history_service.traffic_interval_minutes(adv))
     # DECISIONS "Job & scheduling": optical + kesehatan OLT satu job (sync_olt_metrics),
     # satu koneksi per OLT tiap 15 menit. Jangan tambah job sync_olt_health terpisah.
     add("sync_olt_metrics", "interval",

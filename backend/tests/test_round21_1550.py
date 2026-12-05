@@ -346,7 +346,7 @@ async def test_sampler_dua_walk_sejajar(monkeypatch):
             return []
 
     monkeypatch.setattr(hist, "SnmpTransport", _FakeTransport)
-    monkeypatch.setattr(hist, "decrypt_secret", lambda _b: "public")
+    monkeypatch.setattr(hist, "decrypt_credential", lambda _b, _label=None: "public")
 
     async def fake_settings(_db):
         return {}

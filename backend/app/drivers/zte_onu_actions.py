@@ -743,9 +743,14 @@ def build_mgmt_ip_host_upsert(slot: int, port: int, onu_id: int, *, mode: str,
     else:
         if not ip:
             raise CommandValidationError("mode static butuh ip")
+        # Bentuk desired sama persis dengan parser keadaan perangkat:
+        # parser selalu menyertakan dns (None bila primary-dns absen),
+        # jadi desired tanpa kunci dns tidak pernah sama dan upsert
+        # mengirim ulang ip-host statis pada setiap penerapan.
         desired_ip = {"mode": "static", "ip": validate_ip(ip),
                       "mask": validate_netmask(netmask or "255.255.255.0"),
-                      "gateway": validate_ip(gateway or "0.0.0.0")}
+                      "gateway": validate_ip(gateway or "0.0.0.0"),
+                      "dns": None}
         if current_ip != desired_ip:
             mng_cmds.append(
                 f"ip-host 2 ip {desired_ip['ip']} mask {desired_ip['mask']} "
