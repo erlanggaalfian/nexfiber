@@ -15,7 +15,7 @@ from sqlalchemy.orm import load_only
 from app.core.config import settings
 from app.core.db import snmp_lock_for
 from app.core.exceptions import DriverError, ForbiddenError
-from app.core.security import decrypt_secret, encrypt_secret
+from app.core.security import decrypt_secret, encrypt_secret, encrypt_secret_if_changed
 from app.core.serial import normalize_serial
 from app.core.signal import olt_reject_below_dbm, valid_rx_dbm
 from app.drivers.base import OltDriver
@@ -1064,8 +1064,8 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             onu.pppoe_username = snap.pppoe_username
             # Sama seperti jalur running-config: username tanpa token
             # password tidak dicampur password lama.
-            onu.pppoe_password_enc = (
-                encrypt_secret(snap.pppoe_password) if snap.pppoe_password else None)
+            onu.pppoe_password_enc = encrypt_secret_if_changed(
+                onu.pppoe_password_enc, snap.pppoe_password)
             with_pppoe += 1
         elif snap.mng_read:
             if onu.pppoe_username or onu.pppoe_password_enc:

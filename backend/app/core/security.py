@@ -159,6 +159,20 @@ def _fernet_v2(salt: bytes) -> Fernet:
     return _fernet_v2_for(salt, settings.app_secret_key)
 
 
+@lru_cache(maxsize=1)
+def _encryption_salt() -> bytes:
+    # Salt enkripsi per proses (kinerja, 2026-12-05): salt acak per
+    # nilai membuat cache derivasi tidak pernah kena pada jalur
+    # enkripsi, dan adopsi inventaris mengenkripsi ulang password
+    # PPPoE 113 ONU tiap siklus metrik: 113 x 0,63 detik PBKDF2 =
+    # 71 detik dari 115 detik job. Salt hanya memberi makan KDF
+    # dari app_secret_key yang berentropi tinggi; keunikan tiap
+    # ciphertext tetap dari IV acak Fernet per token. Salt acak
+    # baru tiap proses mulai, disimpan bersama ciphertext seperti
+    # sebelumnya, jadi format dan jalur dekripsi tidak berubah.
+    return os.urandom(16)
+
+
 def encrypt_secret(plain: str) -> bytes:
     """Encrypt OLT CLI/SNMP credentials before storing (PRD 4.1: Fernet, APP_SECRET_KEY).
 
@@ -171,9 +185,29 @@ def encrypt_secret(plain: str) -> bytes:
     merusak kredensial bila secret salah. Baris lama yang belum pernah
     disimpan ulang tetap terbaca lewat jalur legacy sampai kapan pun.
     """
-    salt = os.urandom(16)
+    salt = _encryption_salt()
     token = _fernet_v2(salt).encrypt(plain.encode())
     return b"v2:" + base64.urlsafe_b64encode(salt) + b":" + token
+
+
+def encrypt_secret_if_changed(current: bytes | None, plain: str | None) -> bytes | None:
+    """Enkripsi hanya bila plaintext berubah dari yang tersimpan.
+
+    Jalur sinkron berkala menulis ulang kredensial yang sama tiap
+    siklus; mengenkripsi ulang membuang CPU KDF dan membuat baris
+    tampak berubah padahal isinya sama. Ciphertext lama yang rusak
+    atau berkunci lain tidak bisa dibandingkan: enkripsi ulang
+    (perilaku lama), bukan kegagalan.
+    """
+    if not plain:
+        return None
+    if current:
+        try:
+            if decrypt_secret(current) == plain:
+                return current
+        except Exception:
+            pass
+    return encrypt_secret(plain)
 
 
 def decrypt_secret(ciphertext: bytes) -> str:
