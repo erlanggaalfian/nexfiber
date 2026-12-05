@@ -1045,41 +1045,41 @@ FH_ACL_INTERFACES = ("WAN", "LAN")
 async def _send_fh_rule(client: GenieAcsClient, device_id: str,
                         index, rule_fields: dict, *,
                         include_defaults: bool) -> dict:
-    """Kirim field aturan satu per satu; IP kosong tetap terkirim
-    karena kosong berarti semua IP (beda dari _send_per_field yang
-    melewati string kosong)."""
-    sent: list[str] = []
-    queued: list[str] = []
-    failed: list[str] = []
-    failed_transient: list[str] = []
+    """Kirim semua field aturan dalam SATU task setParameterValues.
+
+    Per-field terpisah membuat task pertama terantre (202) selagi
+    sesi CWMP belum terbentuk sementara task berikutnya terkirim,
+    sehingga aturan terpasang sebagian (kasus live 2026-12-05:
+    Enable terantre, field lain terkirim). Satu task atomik: semua
+    terkirim atau semua terantre. IP kosong tetap terkirim karena
+    kosong berarti semua IP.
+    """
     params: dict[str, tuple] = {}
+    sent: list[str] = []
     for key, (suffix, typ, cast) in FH_ACL_RULE_FIELDS.items():
         if key not in rule_fields:
             continue
         value = rule_fields[key]
-        if cast == "int":
+        if cast == "bool":
             value = 1 if value in (True, 1, "1") else 0
-        params[suffix] = (value, typ)
+        params[f"{FH_ACL_BASE}.Rule.{index}.{suffix}"] = (value, typ)
+        sent.append(key)
     if include_defaults:
-        params["Direction"] = (1, "xsd:unsignedInt")
-        params["WanPort"] = (0, "xsd:unsignedInt")
-    for suffix, (value, typ) in params.items():
-        key = next((k for k, (s, _t, _c) in FH_ACL_RULE_FIELDS.items()
-                    if s == suffix), suffix.lower())
-        try:
-            if await client.set_params(
-                    device_id,
-                    {f"{FH_ACL_BASE}.Rule.{index}.{suffix}": (value, typ)}):
-                queued.append(key)
-            else:
-                sent.append(key)
-        except AcsError as exc:
-            if getattr(exc, "transient", False):
-                failed_transient.append(key)
-            else:
-                failed.append(key)
-    return {"sent": sent, "queued": queued, "failed": failed,
-            "failed_transient": failed_transient}
+        params[f"{FH_ACL_BASE}.Rule.{index}.Direction"] = (1, "xsd:unsignedInt")
+        params[f"{FH_ACL_BASE}.Rule.{index}.WanPort"] = (0, "xsd:unsignedInt")
+    if not params:
+        return {"sent": [], "queued": [], "failed": [], "failed_transient": []}
+    try:
+        queued = await client.set_params(device_id, params, timeout=45.0)
+    except AcsError as exc:
+        if getattr(exc, "transient", False):
+            return {"sent": [], "queued": [], "failed": [],
+                    "failed_transient": sent}
+        return {"sent": [], "queued": [], "failed": sent,
+                "failed_transient": []}
+    return {"sent": [] if queued else sent,
+            "queued": sent if queued else [],
+            "failed": [], "failed_transient": []}
 
 
 async def edit_fh_acl(client: GenieAcsClient, device_id: str,
@@ -1098,7 +1098,8 @@ async def edit_fh_acl(client: GenieAcsClient, device_id: str,
             raise AcsError("acl_enable harus boolean")
         queued = await client.set_params(
             device_id, {f"{FH_ACL_BASE}.Enable": ("1" if enabled else "0",
-                                                  "xsd:string")})
+                                                  "xsd:string")},
+            timeout=45.0)
         return {"sent": [] if queued else ["acl_enable"],
                 "queued": ["acl_enable"] if queued else [],
                 "failed": [], "failed_transient": []}

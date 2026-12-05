@@ -129,8 +129,9 @@ async def test_edit_fh_acl_add_creates_and_fills_rule() -> None:
         "action": "add", "enable": True, "start_ip": "", "end_ip": "",
         "protocol": "all", "interface": "wan"})
     assert res["failed"] == []
-    paths = [c.args[1] for c in client.set_params.await_args_list]
-    flat = {k: v for p in paths for k, v in p.items()}
+    # Satu task atomik untuk semua field aturan.
+    assert client.set_params.await_count == 1
+    flat = client.set_params.await_args.args[1]
     assert flat["InternetGatewayDevice.X_FH_ACL.Rule.1.Enable"] == (1, "xsd:unsignedInt")
     assert flat["InternetGatewayDevice.X_FH_ACL.Rule.1.Protocol"] == ("ALL", "xsd:string")
     assert flat["InternetGatewayDevice.X_FH_ACL.Rule.1.StartIp"] == ("", "xsd:string")
