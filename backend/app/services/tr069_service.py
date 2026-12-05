@@ -1673,6 +1673,39 @@ def clear_derive_cache() -> None:
     _DERIVE_CACHE.clear()
 
 
+def _store_derive_cache(onu_id: int, device_id: str | None,
+                        derived: dict | None) -> None:
+    """Simpan hasil derive ke cache tanpa kata sandi PPPoE-nya.
+
+    Salinan tersimpan tidak membawa `pppoe_password`: kata sandi
+    pelanggan tidak boleh tinggal di memori proses selama cache
+    hidup. Pemanggil segera tetap menerima dict aslinya (jalur
+    bounded mengembalikan hasil task apa adanya dan jalur latar
+    belakang menerapkan dict task sebelum menyimpan), jadi adopsi
+    kredensial pertama tidak berubah; pembacaan cache berikutnya
+    hanya melewatkan adopsi ulang kata sandi yang sudah tersimpan
+    terenkripsi di DB oleh derive pertama itu. Kunci per ONU juga
+    tidak boleh tumbuh tanpa batas mengikuti ONU yang pernah
+    dibuka (termasuk yang sudah terhapus): sapu entri kedaluwarsa
+    saat melewati ambang, pola cache armada/stats graph_data.
+    Entri basi yang tersapu hanya kehilangan jalan pintas basi
+    pada derive lambat; respons jatuh ke nilai DB yang memang
+    disinkronkan derive sebelumnya."""
+    import time as _time
+
+    stored = derived
+    if isinstance(derived, dict) and "pppoe_password" in derived:
+        stored = {k: v for k, v in derived.items()
+                  if k != "pppoe_password"}
+    if len(_DERIVE_CACHE) > 256:
+        now_mono = _time.monotonic()
+        expired = [k for k, (ts, _d, _v) in _DERIVE_CACHE.items()
+                   if now_mono - ts >= _DERIVE_TTL_S]
+        for k in expired:
+            del _DERIVE_CACHE[k]
+    _DERIVE_CACHE[onu_id] = (_time.monotonic(), device_id, stored)
+
+
 def _derive_session_factory():
     from app.core.db import SessionLocal
     return SessionLocal
@@ -1730,8 +1763,7 @@ async def _derive_finish_background(
         derived = await derive_task
     except Exception:
         derived = None
-    import time as _time
-    _DERIVE_CACHE[onu_id] = (_time.monotonic(), device_id, derived)
+    _store_derive_cache(onu_id, device_id, derived)
     if not derived:
         return
     try:
@@ -1817,7 +1849,7 @@ async def derive_wan_modes_bounded(
         derived = derive_task.result()
     except Exception:
         return stale, False
-    _DERIVE_CACHE[onu.id] = (_time.monotonic(), device_id, derived)
+    _store_derive_cache(onu.id, device_id, derived)
     return derived, False
 
 

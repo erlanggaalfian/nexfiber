@@ -126,9 +126,17 @@ async def quick_search(db: AsyncSession, user: User, q: str) -> list[OltQuickSea
                               status=r[4]) for r in rows]
 
 
-async def list_rows(db: AsyncSession, user: User, search: str | None = None) -> list[OltRow]:
-    rows = await olt_repo.list_rows(db, scope_olt_ids(user),
-                                   clean_search_term(search))
+async def list_rows(db: AsyncSession, user: User, search: str | None = None,
+                    onu_counts: dict[int, tuple[int, int, int]] | None = None) -> list[OltRow]:
+    # onu_counts hanya diteruskan bila terisi (jalur Dashboard):
+    # bentuk panggilan lama utuh untuk pemanggil lain.
+    if onu_counts is None:
+        rows = await olt_repo.list_rows(db, scope_olt_ids(user),
+                                       clean_search_term(search))
+    else:
+        rows = await olt_repo.list_rows(db, scope_olt_ids(user),
+                                       clean_search_term(search),
+                                       onu_counts=onu_counts)
     # access_user_ids adalah data pengelolaan akses (siapa saja yang
     # diberi akses ke OLT ini): hanya Superadmin dan pemilik OLT yang
     # melihatnya. Admin penerima akses bersama tidak perlu enumerasi

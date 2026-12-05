@@ -1055,6 +1055,68 @@ async def count_status_signal_attention(
     return by_status, by_signal, by_kind
 
 
+async def dashboard_counts_by_olt(db: AsyncSession, scope: Scope) -> list[tuple]:
+    """Baris GROUP BY (olt_id, status, bucket) untuk Dashboard.
+
+    Satu pemindaian onus melayani dua konsumen yang sebelumnya
+    memindai himpunan yang sama dua kali per muat dashboard:
+    hitungan global status/sinyal/perhatian (count_status_signal_
+    attention, cakupan OLT aktif) dan hitungan per OLT pada baris
+    OLT dashboard (list_rows: total/online/los per OLT, cakupan
+    penuh termasuk OLT nonaktif). Pengelompokan per OLT membuat
+    keduanya turunan murni dari baris yang sama: global adalah
+    jumlah baris ber-OLT aktif, per-OLT adalah jumlah per olt_id.
+    Indeks parsial (olt_id, status, rx_power_dbm) INCLUDE id
+    melayani pengelompokan ini secara index-only (bucket diturunkan
+    dari rx_power_dbm). Baris hasil: (olt_id, status, bucket, n)."""
+    bucket_case = _signal_bucket_case()
+    stmt = scoped(
+        select(Onu.olt_id, Onu.status, bucket_case, func.count())
+        .where(Onu.deleted_at.is_(None))
+        .group_by(Onu.olt_id, Onu.status, bucket_case),
+        Onu.olt_id, scope)
+    return [(int(olt_id), status, bucket, int(n))
+            for olt_id, status, bucket, n in await db.execute(stmt)]
+
+
+def per_olt_onu_counts(rows: list[tuple]) -> dict[int, tuple[int, int, int]]:
+    """(total, online, los) per OLT dari baris dashboard_counts_by_olt.
+
+    Cermin persis agregat list_rows lama: total = count ONU aktif
+    OLT itu, online/los = count berfilter status yang sama."""
+    per_olt: dict[int, tuple[int, int, int]] = {}
+    for olt_id, status, _bucket, n in rows:
+        total, online, los = per_olt.get(olt_id, (0, 0, 0))
+        per_olt[olt_id] = (
+            total + n,
+            online + (n if status == "online" else 0),
+            los + (n if status == "los" else 0),
+        )
+    return per_olt
+
+
+def active_dashboard_counts(rows: list[tuple], active_ids) -> tuple[dict, dict, dict]:
+    """(by_status, by_signal, by_kind) global dari baris per-OLT,
+    hanya OLT aktif.
+
+    Cermin persis count_status_signal_attention atas cakupan
+    _active_scope: OLT nonaktif/terhapus tidak menyumbang agregat
+    (status tersimpannya membeku), dan jenis perhatian diturunkan
+    _attention_kind dari pasangan (status, bucket) yang sama."""
+    by_status: dict[str, int] = {}
+    by_signal = {b: 0 for b in BUCKETS}
+    by_kind: dict[str, int] = {}
+    for olt_id, status, bucket, n in rows:
+        if olt_id not in active_ids:
+            continue
+        by_status[status] = by_status.get(status, 0) + n
+        by_signal[bucket] += n
+        kind = _attention_kind(status, bucket)
+        if kind is not None:
+            by_kind[kind] = by_kind.get(kind, 0) + n
+    return by_status, by_signal, by_kind
+
+
 async def count_status_and_signal(
         db: AsyncSession, scope: Scope) -> tuple[dict[str, int], dict[str, int]]:
     by_status, by_signal, _ = await count_status_signal_attention(db, scope)
@@ -1123,26 +1185,35 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8,
     # isi baris sama persis: join PK FK selalu menemukan barisnya,
     # dan urutan akhir diulang atas kolom halaman (peringkat, rx
     # nulls last, id).
+    #
+    # Subquery halaman hanya membawa (id, peringkat, rx) (putaran
+    # 78 E): ketiganya hidup di indeks parsial
+    # ix_onus_olt_status_rx_active (olt_id, status, rx INCLUDE id),
+    # jadi pemindaian + sortir himpunan perhatian bisa index-only
+    # tanpa kunjungan heap per baris perhatian. Kolom tampilan
+    # (serial, nama, admin_state, sebab turun) baru dibaca lewat
+    # join PK untuk <= limit baris halaman di query luar; bentuk
+    # sebelumnya memilih sebelas kolom tampilan di subquery,
+    # sehingga heap disentuh untuk seluruh himpunan perhatian
+    # sebelum LIMIT sempat berhenti.
     page = scoped(
-        select(Onu.id, Onu.serial_number, Onu.customer_name, Onu.name,
-               Onu.status, Onu.admin_state, Onu.rx_power_dbm,
-               Onu.last_down_reason, Onu.last_down_at, Onu.olt_id,
-               Onu.pon_port_id, rank_case.label("rank"),
-               kind_case.label("kind"))
+        select(Onu.id, rank_case.label("rank"),
+               Onu.rx_power_dbm.label("rx"))
         .where(Onu.deleted_at.is_(None))
         .where(attention_where)
         .order_by(rank_case, Onu.rx_power_dbm.asc().nulls_last(), Onu.id)
         .limit(limit),
         Onu.olt_id, scope).subquery()
     stmt = (
-        select(page.c.id, page.c.serial_number, page.c.customer_name,
-               page.c.name, page.c.status, page.c.admin_state,
-               page.c.rx_power_dbm, page.c.last_down_reason,
-               page.c.last_down_at, Olt.name, PonPort.slot, PonPort.port,
-               page.c.kind)
-        .join(Olt, Olt.id == page.c.olt_id)
-        .join(PonPort, PonPort.id == page.c.pon_port_id)
-        .order_by(page.c.rank, page.c.rx_power_dbm.asc().nulls_last(),
+        select(Onu.id, Onu.serial_number, Onu.customer_name,
+               Onu.name, Onu.status, Onu.admin_state,
+               Onu.rx_power_dbm, Onu.last_down_reason,
+               Onu.last_down_at, Olt.name, PonPort.slot, PonPort.port,
+               kind_case.label("kind"))
+        .join(page, Onu.id == page.c.id)
+        .join(Olt, Olt.id == Onu.olt_id)
+        .join(PonPort, PonPort.id == Onu.pon_port_id)
+        .order_by(page.c.rank, page.c.rx.asc().nulls_last(),
                   page.c.id)
     )
     rows = list(await db.execute(stmt))

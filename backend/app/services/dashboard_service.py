@@ -53,11 +53,26 @@ async def summary(db: AsyncSession, user: User) -> dict:
         # transkrip CLI 10 baris pada tiap polling dashboard.
         include_raw=False,
     )
-    # Jenis perhatian diturunkan dari scan (status, bucket) yang sama
-    # dengan hitungan status/sinyal; attention_onus tinggal mengambil
-    # baris teratasnya tanpa scan GROUP BY kind kedua.
+    # Satu GROUP BY (olt_id, status, bucket) atas cakupan viewer
+    # melayani agregat global DAN hitungan per OLT baris OLT
+    # (putaran 78 E): bentuk lama memindai onus dua kali per muat
+    # dashboard, sekali untuk count_status_signal_attention
+    # (cakupan aktif) dan sekali untuk GROUP BY list_rows
+    # (cakupan penuh). Agregat global diturunkan dari baris
+    # ber-OLT aktif saja, himpunan yang sama persis dengan
+    # _active_scope (OLT belum terhapus + is_active + dalam scope
+    # viewer, dibaca dari baris list_rows yang memang menyaring
+    # deleted_at dan scope yang sama); hitungan per OLT diteruskan
+    # ke list_rows supaya join onusnya dilewati. Jenis perhatian
+    # tetap turunan (status, bucket) yang sama, dan attention_onus
+    # tinggal mengambil baris teratasnya tanpa scan GROUP BY kind.
+    count_rows = await onu_repo.dashboard_counts_by_olt(
+        db, scope_olt_ids(viewer))
+    olt_rows = await olt_service.list_rows(
+        db, viewer, onu_counts=onu_repo.per_olt_onu_counts(count_rows))
+    active_ids = {row.id for row in olt_rows if row.is_active}
     onu_by_status, onu_by_signal, attention_by_kind = \
-        await onu_repo.count_status_signal_attention(db, scope)
+        onu_repo.active_dashboard_counts(count_rows, active_ids)
     attention, attention_total, attention_by_kind = await onu_repo.attention_onus(
         db, scope, by_kind=attention_by_kind)
     return {
@@ -66,7 +81,7 @@ async def summary(db: AsyncSession, user: User) -> dict:
         "onu_by_signal": onu_by_signal,
         "unconfigured": await onu_repo.count_pending(db, scope),
         "last_poll_at": last_poll_at,
-        "olts": await olt_service.list_rows(db, viewer),
+        "olts": olt_rows,
         "recent_activity": recent.items,
         "attention": attention,
         "attention_total": attention_total,

@@ -207,7 +207,8 @@ async def list_active(db: AsyncSession, scope: Scope) -> list[Olt]:
         .where(Olt.deleted_at.is_(None)).order_by(Olt.name), Olt.id, scope)
     return list((await db.execute(stmt)).scalars().all())
 
-async def list_rows(db: AsyncSession, scope: Scope, search: str | None = None):
+async def list_rows(db: AsyncSession, scope: Scope, search: str | None = None,
+                    onu_counts: dict[int, tuple[int, int, int]] | None = None):
     """Rows for OLT Management (PRD 3.4.8) + Dashboard baris 3 (PRD 3.4.2): OLT + owner
     name + jumlah ONU total/online + kesehatan (cpu/ram/suhu), satu query dipakai dua halaman.
 
@@ -222,8 +223,33 @@ async def list_rows(db: AsyncSession, scope: Scope, search: str | None = None):
     NULL: filter id menggugurkan index-only scan karena indeks
     parsial (olt_id, status, rx) tidak memuat id, sedangkan olt_id
     adalah kolom pertama indeks itu (E putaran 36).
+
+    onu_counts terisi (jalur Dashboard, putaran 78 E): hitungan
+    per OLT sudah dihitung pemanggil dari GROUP BY (olt_id, status,
+    bucket) yang sama dengan agregat globalnya, jadi join+GROUP BY
+    onus di sini dilewati dan query tinggal membaca olts+owner.
+    OLT tanpa entri berarti 0 ONU aktif, sama seperti LEFT JOIN
+    lama. Tanpa onu_counts perilaku lama utuh (halaman OLT).
     """
     owner = aliased(User)
+    if onu_counts is not None:
+        stmt = (
+            select(Olt, owner.full_name)
+            .options(load_only(
+                *_OLT_OUT_LOAD, Olt.cpu_pct, Olt.ram_pct, Olt.temperature_c))
+            .join(owner, Olt.owner_id == owner.id)
+            .where(Olt.deleted_at.is_(None))
+            .order_by(Olt.name)
+        )
+        if search:
+            like = like_contains(search.strip())
+            stmt = stmt.where(
+                or_(Olt.name.ilike(like, escape="\\"),
+                    cast(Olt.host, String).ilike(like, escape="\\"),
+                    Olt.model.ilike(like, escape="\\"))
+            )
+        return [(olt, owner_name, *onu_counts.get(olt.id, (0, 0, 0)))
+                for olt, owner_name in await db.execute(scoped(stmt, Olt.id, scope))]
     stmt = (
         select(Olt, owner.full_name,
                func.count(Onu.olt_id),
