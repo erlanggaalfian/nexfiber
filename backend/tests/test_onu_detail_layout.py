@@ -134,9 +134,16 @@ def test_phase2_menus_are_labelled_not_fake_buttons(src: str):
     assert "Akses remote WAN" not in src
     tr = re.search(r"TR-069\s*</Button>", src)
     assert tr, "tombol TR-069 hilang"
-    window = src[tr.start() - 700 : tr.start()]
-    assert 'disabled={!isManager || d.config_method !== "tr069"}' in window
-    assert "onClick={onToggleTr069}" in window
+    window = src[tr.start() - 1400 : tr.start()]
+    # Putaran 67: tombol terhalang memakai pola blocked berpenjelasan, bukan
+    # disabled mati. Gerbangnya sama: klik berhenti dengan catatan sebab
+    # sebelum panel dibuka, dan panel tidak pernah dibuka untuk ONU OMCI
+    # atau non-manajer.
+    assert 'blocked={!isManager || d.config_method !== "tr069"}' in window
+    assert 'if (!isManager) { setTr069Note(' in window
+    assert 'if (d.config_method !== "tr069")' in window
+    assert window.index('if (!isManager) { setTr069Note(') < window.index("onToggleTr069();")
+    assert window.index('if (d.config_method !== "tr069")') < window.index("onToggleTr069();")
     assert "{tr069Open && isManager && <OnuTr069Card d={d} embedded watchJobId={tr069JobId} />}" in src
     assert "Tidak aktif <span" not in src  # label Segera lama sudah pergi
     # Kolom aksi port Ethernet memakai tautan konfigurasi ke modal yang ada,
