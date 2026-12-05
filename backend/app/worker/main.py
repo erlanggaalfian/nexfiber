@@ -604,7 +604,7 @@ async def run_job(job_id: int, olt_id: int | None,
             await db.commit()
             # Kunci sesi berbasis host perangkat: dua baris OLT yang
             # menunjuk perangkat fisik sama berbagi satu kunci.
-            dkey = device_key(getattr(olt, "host", None), olt_id)
+            dkey = device_key(getattr(olt, "host", None), olt_id, getattr(olt, "cli_port", None), getattr(olt, "snmp_port", None))
             if job.job_type in PERIODIC_SYNC_JOBS and await _defer_periodic_behind_write(
                     db, job, olt_id, job_id, claim_token,
                     created_at=job_created_at):
@@ -707,7 +707,7 @@ async def run_job(job_id: int, olt_id: int | None,
                         job_id=job_id)
                     and await _other_cli_activity(
                         db, olt_id, job_id,
-                        device_key(getattr(olt, "host", None), olt_id))):
+                        device_key(getattr(olt, "host", None), olt_id, getattr(olt, "cli_port", None), getattr(olt, "snmp_port", None)))):
                 job = await db.get(Job, job_id, populate_existing=True)
                 if job is not None and job.status == "running":
                     log.info("OLT %s menolak sesi CLI job %s; ditunda sampai sesi lain selesai",

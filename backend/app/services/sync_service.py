@@ -1263,7 +1263,7 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
     # histori sinyal ganda bersamaan (putaran 20). Fase inventaris CLI
     # di atas tetap di luar kunci. Metrik menunggu kunci (bukan antre
     # ulang): durasi optik terukur belasan detik.
-    async with snmp_lock_for(device_key(getattr(olt, "host", None), olt.id)):
+    async with snmp_lock_for(device_key(getattr(olt, "host", None), olt.id, getattr(olt, "cli_port", None), getattr(olt, "snmp_port", None))):
         try:
             optical = await sync_onu_optical(db, olt, driver)
         except DriverError as exc:

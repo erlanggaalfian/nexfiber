@@ -44,14 +44,21 @@ SCHEDULER_LOCK_NAMESPACE = 0x6E7A  # 'nz'
 _snmp_locks: dict[str, asyncio.Lock] = {}
 
 
-def device_key(host: str | None, olt_id: int | None) -> str:
-    """Kunci perangkat untuk kunci sesi: host ternormalisasi, atau id.
+def device_key(host: str | None, olt_id: int | None,
+               cli_port: int | None = None,
+               snmp_port: int | None = None) -> str:
+    """Kunci perangkat untuk kunci sesi: host+port ternormalisasi, atau id.
 
     Host dari kolom INET terbaca sebagai IPv4Address, bukan str:
-    konversi str wajib sebelum normalisasi.
+    konversi str wajib sebelum normalisasi. Port ikut membedakan:
+    beberapa perangkat fisik bisa berbagi satu IP publik lewat NAT
+    dengan port CLI/SNMP berbeda (kasus WNG dan TGR, 2026-12-05),
+    dan kunci host-saja akan menserialkan perangkat yang berbeda.
     """
     normalized = str(host or "").strip().lower()
-    return normalized or f"id:{olt_id}"
+    if not normalized:
+        return f"id:{olt_id}"
+    return f"{normalized}:{cli_port or ''}/{snmp_port or ''}"
 
 
 def _advisory_key(dkey: str | int) -> int:

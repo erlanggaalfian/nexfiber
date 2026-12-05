@@ -325,7 +325,7 @@ async def _refresh_ip_from_device(db: AsyncSession, onu: Onu, pon: PonPort,
         # perangkat yang habis oleh bacaan ini menunda job worker
         # tanpa penalti, bukan menggagalkannya.
         async with cli_read_session(
-                device_key(getattr(olt, "host", None), getattr(olt, "id", None))
+                device_key(getattr(olt, "host", None), getattr(olt, "id", None), getattr(olt, "cli_port", None), getattr(olt, "snmp_port", None))
                 if getattr(olt, "id", None) is not None else None):
             raw = await build_driver(olt).fetch_onu_ip_host(
                 pon.slot, pon.port, onu.onu_index)
@@ -1244,7 +1244,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # via_job: worker sudah memegang kunci tulis yang sama selama
     # handler berjalan; mengambil try-lock lagi di sini pasti gagal.
     lock_ctx = (contextlib.nullcontext(True) if via_job
-                else olt_cli_lock(device_key(getattr(olt, "host", None), olt.id)))
+                else olt_cli_lock(device_key(getattr(olt, "host", None), olt.id, getattr(olt, "cli_port", None), getattr(olt, "snmp_port", None))))
     async with lock_ctx as acquired:
         if not acquired:
             raise ConflictError(
