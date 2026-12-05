@@ -3,7 +3,7 @@ Detail OLT). API side: tulis baris + enqueue job dalam satu commit. Worker side:
 command ke OLT lewat driver, hasil mentah dicatat ke activity_logs.
 """
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +25,7 @@ from app.models.olt import Olt
 from app.models.onu import Onu
 from app.models.onu_preset import OnuPreset
 from app.models.speed_profile import SpeedProfile
+from app.models.tr069 import Tr069Profile
 from app.models.user import User
 from app.models.vlan import Vlan
 from app.repositories import job_repo, master_data_repo, olt_repo, onu_repo
@@ -446,6 +447,46 @@ async def _ensure_unused(db: AsyncSession, vlan: Vlan, reason: str = "menghapus"
             Onu.wan_vlan == vlan.vlan_id, *onu_scope).limit(1)) is not None:
         raise ConflictError(
             f"VLAN {vlan.vlan_id} masih dipakai sebagai VLAN WAN ONU, tidak bisa {reason}")
+    # Profil TR-069 merujuk VLAN manajemen lewat nomor (mgmt_vlan),
+    # bukan FK: menghapus baris master atau mengubah tipenya dari
+    # management membuat sinkron IP manajemen berhenti mengenali
+    # VLAN itu sebagai manajemen, padahal push profil tetap
+    # memasangnya di perangkat. Profil bersifat global (tanpa
+    # pemilik/OLT), jadi rujukannya menghalangi VLAN global maupun
+    # VLAN OLT mana pun, pola sama dengan preset untuk VLAN global.
+    if await db.scalar(select(Tr069Profile.id).where(
+            Tr069Profile.mgmt_vlan == vlan.vlan_id).limit(1)) is not None:
+        raise ConflictError(
+            f"VLAN {vlan.vlan_id} masih dipakai profil TR-069 sebagai "
+            f"VLAN manajemen, tidak bisa {reason}")
+    # Baris VLAN lain bisa menunjuk nomor ini sebagai user_vlan
+    # (target translate): menghapus targetnya meninggalkan rujukan
+    # menggantung. Target translate berlaku per OLT, jadi untuk
+    # VLAN OLT hanya baris OLT yang sama yang menghalangi; VLAN
+    # global menjadi target baris mana pun.
+    user_vlan_stmt = select(Vlan.id).where(
+        Vlan.user_vlan == vlan.vlan_id, Vlan.id != vlan.id)
+    if vlan.olt_id is not None:
+        user_vlan_stmt = user_vlan_stmt.where(Vlan.olt_id == vlan.olt_id)
+    if await db.scalar(user_vlan_stmt.limit(1)) is not None:
+        raise ConflictError(
+            f"VLAN {vlan.vlan_id} masih menjadi user VLAN baris VLAN "
+            f"lain, tidak bisa {reason}")
+    # Konfigurasi port eth/wifi terakhir yang ditulis Nexfiber
+    # (port_configs) mengikat nomor VLAN per port (vlan_id port
+    # access/hybrid dan allowed_vlans trunk/hybrid) di luar
+    # service-port yang sudah dicek lewat service_vlan_ids di atas.
+    # jsonpath lax: kunci yang tidak ada pada objek lain di pohon
+    # menghasilkan himpunan kosong, bukan galat.
+    port_ref = func.jsonb_path_exists(
+        Onu.port_configs,
+        text("'$.** ? (@.vlan_id == $n || @.allowed_vlans[*] == $n)'"),
+        func.jsonb_build_object("n", vlan.vlan_id))
+    if await db.scalar(select(Onu.id).where(
+            port_ref, *onu_scope).limit(1)) is not None:
+        raise ConflictError(
+            f"VLAN {vlan.vlan_id} masih terikat konfigurasi port ONU "
+            f"(port_configs), tidak bisa {reason}")
 
 
 # --- worker handlers ---------------------------------------------------------

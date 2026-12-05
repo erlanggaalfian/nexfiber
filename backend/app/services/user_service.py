@@ -39,7 +39,17 @@ def _out(row: tuple[User, str | None, int]) -> UserOut:
     )
 
 
+_ROLES = frozenset({SUPERADMIN, ADMIN, USER})
+
+
 async def list_users(db: AsyncSession, viewer: User, role: str | None = None) -> list[UserOut]:
+    # Gerbang service cermin pola router GET /api/users: role di luar
+    # enum users.role sebelumnya diteruskan ke perbandingan kolom
+    # enum Postgres dan meledak DataError (22P02) bagi pemanggil
+    # non-router; string kosong lolos sebagai "tanpa saringan"
+    # diam-diam lewat `if role:` di repository. Keduanya 422 di sini.
+    if role is not None and role not in _ROLES:
+        raise ValidationAppError(f"Filter role tidak dikenal: '{role}'")
     return [_out(row) for row in await user_repo.list_visible(db, viewer, role)]
 
 
