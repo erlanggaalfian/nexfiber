@@ -217,7 +217,7 @@ class _ResolveClient:
     def __init__(self, found):
         self.found = found
 
-    async def find_device_id(self, _serial, _mgmt_ip=None):
+    async def find_device_id(self, _serial, _mgmt_ip=None, **_kw):
         return self.found
 
     async def get_device(self, device_id):

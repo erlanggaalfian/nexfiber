@@ -837,7 +837,7 @@ async def test_onu_detail_commit_sebelum_http(monkeypatch):
             order.append("http")
             return None
 
-        async def find_device_id(self, _serial, _mgmt_ip=None):
+        async def find_device_id(self, _serial, _mgmt_ip=None, **_kw):
             order.append("http")
             return None
 

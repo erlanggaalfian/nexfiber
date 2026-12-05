@@ -281,6 +281,23 @@ class GenieAcsClient:
         serial_segment = parts[2] if len(parts) == 3 else device_id
         return any(w and w.upper() == serial_segment for w in want)
 
+    def pppoe_matches(self, pppoe_username: str | None,
+                      raw: dict | None) -> bool:
+        """Device ACS ini memegang nama pengguna PPPoE ONU tersebut?
+
+        Cadangan identitas ketiga sesudah serial dan IP manajemen:
+        nama pengguna PPPoE unik per pelanggan dan diketahui dari
+        sinkron CLI, jadi kecocokan persis membuktikan device ini
+        milik ONU yang sama walau serial pabriknya berbeda dan IP
+        manajemennya belum tersimpan.
+        """
+        if not pppoe_username or not raw:
+            return False
+        for entry in device_summary(raw).get("ppp") or []:
+            if entry.get("username") == pppoe_username:
+                return True
+        return False
+
     def ip_matches(self, mgmt_ip: str | None, raw: dict | None) -> bool:
         """Device ACS ini berada di IP manajemen ONU tersebut?
 
@@ -301,7 +318,8 @@ class GenieAcsClient:
         return False
 
     async def find_device_id(self, serial: str,
-                             mgmt_ip: str | None = None) -> str | None:
+                             mgmt_ip: str | None = None,
+                             pppoe_username: str | None = None) -> str | None:
         serial = _clean_serial(serial)
         if not serial:
             return None
@@ -424,6 +442,32 @@ class GenieAcsClient:
                         ip_candidates.append(candidate)
             if len(ip_candidates) == 1:
                 return ip_candidates[0]
+        # Cadangan nama pengguna PPPoE: serial pabrik tidak
+        # berhubungan dan IP manajemen belum tersimpan (id device
+        # terhapus + IP sewa DHCP belum terderive, kasus ONU 621
+        # 2026-12-05) membuat dua cadangan di atas tidak pernah
+        # menemukan device-nya. Nama pengguna PPPoE unik per
+        # pelanggan dan diketahui dari sinkron CLI, jadi kecocokan
+        # tunggal adalah bukti identitas yang kuat; ambigu dijawab
+        # None sama seperti cadangan IP.
+        if pppoe_username:
+            user_candidates: list[str] = []
+            for wcd in (1, 2, 3):
+                for idx in (1, 2, 3):
+                    q = quote(json.dumps({
+                        "InternetGatewayDevice.WANDevice.1"
+                        f".WANConnectionDevice.{wcd}"
+                        f".WANPPPConnection.{idx}.Username._value":
+                            pppoe_username}))
+                    rows = await _query_rows(
+                        f"/devices/?query={q}&projection=_id",
+                        "pencarian nama pengguna PPPoE")
+                    for dev in rows:
+                        candidate = str(dev.get("_id") or "")
+                        if candidate and candidate not in user_candidates:
+                            user_candidates.append(candidate)
+            if len(user_candidates) == 1:
+                return user_candidates[0]
         if search_error is not None:
             raise search_error
         return None

@@ -1334,7 +1334,8 @@ async def _verified_device(
                     or client.ip_matches(mgmt_ip, raw):
                 return device_id, raw
             found = await client.find_device_id(
-                onu.serial_number, mgmt_ip)
+                onu.serial_number, mgmt_ip,
+                pppoe_username=getattr(onu, "pppoe_username", None))
             if not found or found == device_id:
                 return device_id, raw
             device_id = found
@@ -1345,12 +1346,16 @@ async def _verified_device(
                 return None, None
             return device_id, raw
         device_id = None
-    device_id = await client.find_device_id(onu.serial_number, mgmt_ip)
+    device_id = await client.find_device_id(
+        onu.serial_number, mgmt_ip,
+        pppoe_username=getattr(onu, "pppoe_username", None))
     if not device_id:
         return None, None
     raw = await client.get_device(device_id)
     if raw is not None and not client.serial_matches(onu.serial_number, raw) \
-            and not client.ip_matches(mgmt_ip, raw):
+            and not client.ip_matches(mgmt_ip, raw) \
+            and not client.pppoe_matches(
+                getattr(onu, "pppoe_username", None), raw):
         return None, None
     return device_id, raw
 
