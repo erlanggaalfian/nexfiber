@@ -558,6 +558,7 @@ export type Tr069DeviceSummary = {
   };
   fh_acl?: {
     enable: boolean | null; mode: string | null;
+    remote_access: boolean | null;
     rules: { index: number; enable: boolean | null;
       start_ip: string; end_ip: string; protocol: string;
       interface: string; direction: unknown; wan_port: unknown }[];

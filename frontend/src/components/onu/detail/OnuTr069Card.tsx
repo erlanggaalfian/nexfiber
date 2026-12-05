@@ -845,9 +845,12 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
   dev: DevSummary; managed: boolean; busy: boolean;
   onRefresh: () => void; onApply: ApplyFn;
 }) {
-  const acl = dev.fh_acl ?? { enable: null, mode: null, rules: [] };
+  const acl = dev.fh_acl ?? { enable: null, mode: null, remote_access: null, rules: [] };
   const rules = acl.rules ?? [];
-  const master = useCardForm({ acl_enable: boolStr(acl.enable) });
+  const master = useCardForm({
+    acl_enable: boolStr(acl.enable),
+    remote_access: boolStr(acl.remote_access),
+  });
   const [editing, setEditing] = useState<null | { index: number | null }>(null);
   const [form, setForm] = useState({
     enable: "true", start_ip: "", end_ip: "", protocol: "ALL", interface: "WAN",
@@ -879,10 +882,18 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
         <ERadios name="fh-acl-master" value={master.values.acl_enable} disabled={dis}
                  onChange={(v) => master.set("acl_enable", v)} />
       </ERow>
+      <ERow label="Akses web dari WAN">
+        <ERadios name="fh-remote-access" value={master.values.remote_access} disabled={dis}
+                 onChange={(v) => master.set("remote_access", v)} />
+      </ERow>
       <ApplyBar dirty={master.dirty} busy={busy} disabled={dis} onCancel={master.reset}
-        onApply={() => onApply("security_fh", {
-          fields: { action: "set_master", acl_enable: master.values.acl_enable === "true" },
-        })} />
+        onApply={() => {
+          const c = master.changed();
+          const fields: Record<string, unknown> = { action: "set_master" };
+          if ("acl_enable" in c) fields.acl_enable = c.acl_enable === "true";
+          if ("remote_access" in c) fields.remote_access = c.remote_access === "true";
+          onApply("security_fh", { fields });
+        }} />
       <div className="mt-2 flex items-center justify-between gap-2 border-t border-subtle pt-3">
         <p className="text-sm font-semibold text-ink">Pengaturan ACL (Akses WAN)</p>
         <Button size="sm" variant="secondary" disabled={dis || editing !== null} onClick={openAdd}>
@@ -1330,7 +1341,7 @@ function Tr069Sections({ dev, managed, busy, onRefresh, onApply, onDeleteMapping
       </AccordionCard>
       {dev.fh_acl != null ? (
         <FhSecurityCard dev={dev} managed={managed} busy={busy}
-                        onRefresh={() => onRefresh([`${IGD}.X_FH_ACL`])} onApply={onApply} />
+                        onRefresh={() => onRefresh([`${IGD}.X_FH_ACL`, PATHS.security])} onApply={onApply} />
       ) : (
         <SecurityCard dev={dev} managed={managed} busy={busy}
                       onRefresh={() => onRefresh([PATHS.security, `${IGD}.X_HW_Security`])} onApply={onApply} />

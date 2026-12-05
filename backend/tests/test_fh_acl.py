@@ -74,7 +74,8 @@ def test_fh_acl_summary_placeholder_when_subtree_unread() -> None:
         "Manufacturer": {"_value": "FiberHome"},
         "ModelName": {"_value": "HG6045F3"}}}}
     fh = acs.device_summary(device)["fh_acl"]
-    assert fh == {"enable": None, "mode": None, "rules": []}
+    assert fh == {"enable": None, "mode": None, "remote_access": None,
+                  "rules": []}
 
 
 def _validate(fields: dict) -> None:
@@ -116,6 +117,38 @@ async def test_edit_fh_acl_set_master_sends_string_flag() -> None:
     assert res["sent"] == ["acl_enable"]
     sent = client.set_params.await_args.args[1]
     assert sent == {"InternetGatewayDevice.X_FH_ACL.Enable": ("0", "xsd:string")}
+
+
+async def test_edit_fh_acl_set_master_sends_remote_access_gate() -> None:
+    client = MagicMock()
+    client.set_params = AsyncMock(return_value=False)
+    res = await acs.edit_fh_acl(client, "DEV", {
+        "action": "set_master", "acl_enable": True, "remote_access": True})
+    assert res["sent"] == ["acl_enable", "remote_access"]
+    sent = client.set_params.await_args.args[1]
+    assert sent["InternetGatewayDevice.UserInterface.X_FH_WebUserInfo.RemoteAccess"] == ("1", "xsd:string")
+
+
+async def test_edit_fh_acl_add_repushes_snapshot_after_reset_bug() -> None:
+    # addObject me-reset rule lama (bug firmware): snapshot rule 1
+    # harus dipasang ulang sebelum rule baru diisi.
+    client = MagicMock()
+    rule1 = {"Enable": {"_value": 1}, "StartIp": {"_value": "10.0.0.1"},
+             "EndIp": {"_value": "10.0.0.9"}, "Protocol": {"_value": "TCP"},
+             "Interface": {"_value": "WAN"}}
+    before = {"InternetGatewayDevice": {"X_FH_ACL": {"Rule": {"1": rule1}}}}
+    after = {"InternetGatewayDevice": {"X_FH_ACL": {"Rule": {"1": {}, "2": {}}}}}
+    client.get_device = AsyncMock(side_effect=[before, after])
+    client.add_object = AsyncMock(return_value=False)
+    client.set_params = AsyncMock(return_value=False)
+    res = await acs.edit_fh_acl(client, "DEV", {
+        "action": "add", "enable": True, "start_ip": "", "end_ip": "",
+        "protocol": "ALL", "interface": "WAN"})
+    assert res["failed"] == []
+    calls = [c.args[1] for c in client.set_params.await_args_list]
+    assert len(calls) == 2
+    assert calls[0]["InternetGatewayDevice.X_FH_ACL.Rule.1.StartIp"] == ("10.0.0.1", "xsd:string")
+    assert "InternetGatewayDevice.X_FH_ACL.Rule.2.Enable" in calls[1]
 
 
 async def test_edit_fh_acl_add_creates_and_fills_rule() -> None:

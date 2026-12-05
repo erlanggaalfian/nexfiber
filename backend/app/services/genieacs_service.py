@@ -1093,15 +1093,32 @@ async def edit_fh_acl(client: GenieAcsClient, device_id: str,
     """
     action = str(fields.get("action") or "set_master")
     if action == "set_master":
-        enabled = fields.get("acl_enable")
-        if not isinstance(enabled, bool):
-            raise AcsError("acl_enable harus boolean")
-        queued = await client.set_params(
-            device_id, {f"{FH_ACL_BASE}.Enable": ("1" if enabled else "0",
-                                                  "xsd:string")},
-            timeout=45.0)
-        return {"sent": [] if queued else ["acl_enable"],
-                "queued": ["acl_enable"] if queued else [],
+        # ACL.Enable dan RemoteAccess adalah gerbang berlapis akses
+        # web WAN: dikirim bersama dalam satu task supaya tidak ada
+        # keadaan setengah (ACL izin tapi web-server WAN mati).
+        params: dict[str, tuple] = {}
+        sent: list[str] = []
+        if isinstance(fields.get("acl_enable"), bool):
+            params[f"{FH_ACL_BASE}.Enable"] = (
+                "1" if fields["acl_enable"] else "0", "xsd:string")
+            sent.append("acl_enable")
+        if isinstance(fields.get("remote_access"), bool):
+            params["InternetGatewayDevice.UserInterface"
+                   ".X_FH_WebUserInfo.RemoteAccess"] = (
+                "1" if fields["remote_access"] else "0", "xsd:string")
+            sent.append("remote_access")
+        if not params:
+            raise AcsError("acl_enable atau remote_access harus boolean")
+        try:
+            queued = await client.set_params(device_id, params, timeout=45.0)
+        except AcsError as exc:
+            if getattr(exc, "transient", False):
+                return {"sent": [], "queued": [], "failed": [],
+                        "failed_transient": sent}
+            return {"sent": [], "queued": [], "failed": sent,
+                    "failed_transient": []}
+        return {"sent": [] if queued else sent,
+                "queued": sent if queued else [],
                 "failed": [], "failed_transient": []}
     if action == "delete":
         index = fields.get("index")
@@ -1124,11 +1141,24 @@ async def edit_fh_acl(client: GenieAcsClient, device_id: str,
             raise AcsError("index aturan tidak valid")
         return await _send_fh_rule(
             client, device_id, index, rule_fields, include_defaults=False)
-    # add: pakai ulang instance kosong bila ada.
+    # add: firmware HG6045F3 me-RESET semua rule lama jadi kosong
+    # saat addObject (bug terkonfirmasi SmartOLT live), jadi snapshot
+    # aturan lama dipasang ulang sesudah addObject sebelum aturan
+    # baru diisi. Instance kosong sisa addObject yang pengisiannya
+    # gagal dipakai ulang (idempoten terhadap retry).
     before = await client.get_device(device_id)
     if before is None:
         raise AcsError("Device tidak ditemukan di ACS")
     acl = (before.get("InternetGatewayDevice") or {}).get("X_FH_ACL") or {}
+    snapshot = []
+    for idx, node in _instances(acl.get("Rule")):
+        snapshot.append((idx, {
+            "enable": _fh_bool(_val(node, "Enable")) is not False,
+            "start_ip": _val(node, "StartIp") or "",
+            "end_ip": _val(node, "EndIp") or "",
+            "protocol": _val(node, "Protocol") or "ALL",
+            "interface": _val(node, "Interface") or "WAN",
+        }))
     for idx, node in _instances(acl.get("Rule")):
         if not _val(node, "Protocol") and not _val(node, "StartIp") \
                 and not _val(node, "EndIp"):
@@ -1146,6 +1176,12 @@ async def edit_fh_acl(client: GenieAcsClient, device_id: str,
                if i not in before_idx]
     if not new_idx:
         raise AcsError("Instance aturan ACL baru tidak ditemukan sesudah addObject")
+    # Pasang ulang aturan lama yang ter-reset addObject.
+    for idx, old_fields in snapshot:
+        res = await _send_fh_rule(
+            client, device_id, idx, old_fields, include_defaults=True)
+        if res["failed"] or res["failed_transient"]:
+            return res
     return await _send_fh_rule(
         client, device_id, new_idx[0], rule_fields, include_defaults=True)
 
@@ -1285,7 +1321,8 @@ def _fh_acl_summary(igd: dict, info: dict) -> dict | None:
     if not is_fh:
         return None
     if not isinstance(acl, dict):
-        return {"enable": None, "mode": None, "rules": []}
+        return {"enable": None, "mode": None, "remote_access": None,
+                "rules": []}
     rules = []
     for idx, node in _instances(acl.get("Rule")):
         rules.append({
@@ -1302,6 +1339,11 @@ def _fh_acl_summary(igd: dict, info: dict) -> dict | None:
     return {
         "enable": _fh_bool(_val(acl, "Enable")),
         "mode": _val(acl, "AclMode"),
+        # Gerbang ketiga akses web WAN FiberHome: switch web-server
+        # sisi WAN, terpisah dari ACL (terbukti SmartOLT live:
+        # ACL benar tapi RemoteAccess=0 membuat port 80/443 tertutup).
+        "remote_access": _fh_bool(_val(
+            _sub(igd, "UserInterface", "X_FH_WebUserInfo"), "RemoteAccess")),
         "rules": rules,
     }
 

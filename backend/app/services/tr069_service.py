@@ -550,6 +550,7 @@ _SECTION_FIELDS = {"ppp": acs.PPP_FIELDS, "wlan": acs.WLAN_FIELDS,
                    "security_fh": {**acs.FH_ACL_RULE_FIELDS,
                                    "action": ("", "xsd:string", "string"),
                                    "acl_enable": ("", "xsd:boolean", "bool"),
+                                   "remote_access": ("", "xsd:boolean", "bool"),
                                    "index": ("", "xsd:unsignedInt", "int")},
                    "lan_dhcp": acs.LAN_DHCP_FIELDS,
                    "lan_port": acs.LAN_PORT_FIELDS,
@@ -747,8 +748,9 @@ def _validate_set_params(payload: dict) -> None:
         action = str(fields.get("action") or "set_master")
         if action not in ("set_master", "add", "update", "delete"):
             raise ValidationAppError("action ACL FiberHome tidak dikenal")
-        if action == "set_master" and _strict_bool(fields.get("acl_enable")) is None:
-            raise ValidationAppError("acl_enable harus boolean")
+        if action == "set_master" and _strict_bool(fields.get("acl_enable")) is None \
+                and _strict_bool(fields.get("remote_access")) is None:
+            raise ValidationAppError("acl_enable atau remote_access harus boolean")
         if action in ("update", "delete"):
             index = _strict_int(fields.get("index"))
             if index is None or not 1 <= index <= 64:
