@@ -3,6 +3,7 @@ session + built driver, does the work, and leaves committing to the caller.
 """
 
 import hashlib
+import logging
 from dataclasses import asdict
 from datetime import UTC, datetime
 
@@ -28,6 +29,8 @@ from app.models.unconfigured_onu import UnconfiguredOnu
 from app.models.vlan import Vlan
 from app.repositories.activity_log_repo import log_activity
 from app.services import master_data_service, onboarding_sync
+
+log = logging.getLogger("nexfiber.sync")
 
 
 # Kolom yang benar-benar dibaca/ditulis tiga pemakai _onus_by_position
@@ -541,20 +544,50 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
         # Nilai ditulis hanya sesudah validasi rentang (D24): sampel
         # rusak (mis. Rx 12345.67) tidak boleh meledakkan Numeric(6,2)
         # dan menggagalkan job metrik seluruh OLT.
-        def _bounded(value, lo, hi):
+        def _number(value):
+            """(angka|None, tidak_sah) untuk nilai sampel driver.
+
+            Kontrak driver menjanjikan float|None, tetapi float()
+            polos pada nilai menyimpang (teks, objek, bool, NaN)
+            meledakkan siklus optik seluruh OLT atau menyamar
+            sebagai bacaan (True menjadi 1.0 dBm). Nilai tidak
+            sah menjadi tanpa bacaan; pemanggil mencatatnya
+            (putaran 51).
+            """
             if value is None:
-                return None
+                return None, False
+            if isinstance(value, bool):
+                return None, True
             try:
                 number = float(value)
             except (TypeError, ValueError):
-                return None
-            return number if lo <= number <= hi else None
+                return None, True
+            if number != number or number in (float("inf"), float("-inf")):
+                return None, True
+            return number, False
 
-        rx_write = valid_rx_dbm(
-            float(sample.rx_power_dbm) if sample.rx_power_dbm is not None else None)
-        olt_rx_write = valid_rx_dbm(
-            float(sample.olt_rx_power_dbm)
-            if sample.olt_rx_power_dbm is not None else None)
+        def _bounded(value, lo, hi):
+            number, _invalid = _number(value)
+            return number if number is not None and lo <= number <= hi else None
+
+        rx_number, rx_invalid = _number(sample.rx_power_dbm)
+        olt_rx_number, olt_rx_invalid = _number(sample.olt_rx_power_dbm)
+        if rx_invalid or olt_rx_invalid:
+            log.warning(
+                "Sampel optik tidak sah dari driver OLT %s ONU %s: "
+                "rx_power_dbm=%s olt_rx_power_dbm=%s; diperlakukan "
+                "sebagai tanpa bacaan",
+                olt.id, onu.serial_number,
+                type(sample.rx_power_dbm).__name__ if rx_invalid else "ok",
+                type(sample.olt_rx_power_dbm).__name__ if olt_rx_invalid else "ok")
+        # Sampel tidak sah = tanpa bacaan siklus ini: sentinel di
+        # bawah membersihkan nilai lama ONU online seperti bacaan
+        # None dari perangkat, bukan mempertahankan nilai basi
+        # dengan cap waktu segar.
+        rx_sample = None if rx_invalid else sample.rx_power_dbm
+        olt_rx_sample = None if olt_rx_invalid else sample.olt_rx_power_dbm
+        rx_write = valid_rx_dbm(rx_number)
+        olt_rx_write = valid_rx_dbm(olt_rx_number)
         writes = {
             "rx_power_dbm": rx_write,
             "tx_power_dbm": _bounded(sample.tx_power_dbm, -10.0, 15.0),
@@ -571,18 +604,17 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
         # tidak terukur SEKARANG. Nilai lama tidak boleh bertahan
         # dengan cap waktu segar seolah bacaan sehat.
         sentinel_cleared = False
-        if sample.rx_power_dbm is None and onu.status == "online" \
+        if rx_sample is None and onu.status == "online" \
                 and onu.rx_power_dbm is not None:
             onu.rx_power_dbm = None
             sentinel_cleared = True
-        if sample.olt_rx_power_dbm is None and onu.status == "online" \
+        if olt_rx_sample is None and onu.status == "online" \
                 and onu.olt_rx_power_dbm is not None:
             onu.olt_rx_power_dbm = None
             sentinel_cleared = True
         if not sentinel_cleared:
             onu.last_sync_at = now
-        rx_valid = valid_rx_dbm(
-            float(sample.rx_power_dbm) if sample.rx_power_dbm is not None else None)
+        rx_valid = rx_write
         if reject_below is not None and rx_valid is not None \
                 and rx_valid < reject_below and onu.registered_at is not None:
             if onu.id not in has_first_reading:

@@ -231,7 +231,7 @@ class AuthorizeBody(RequestModel):
     onu_index: int | None = Field(None, ge=1, le=256, description="Empty = smallest free ID on the OLT")
 
     @field_validator("serial_number", "onu_type", "line_profile_id", "srv_profile_id",
-                     "pppoe_username", mode="after")
+                     "pppoe_username", "pppoe_password", mode="after")
     @classmethod
     def _cli_safe_text(cls, v):
         return _no_control_chars(v)

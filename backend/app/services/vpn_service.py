@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
@@ -35,6 +36,8 @@ from app.core.exceptions import (
     ForbiddenError,
     NotFoundError,
     ValidationAppError,
+    integrity_constraint,
+    is_unique_violation,
 )
 from app.core.security import decrypt_credential, decrypt_secret, encrypt_secret
 from app.models.setting import Setting
@@ -426,7 +429,22 @@ async def create_tunnel(db: AsyncSession, body: dict, user: User) -> dict:
     t = VpnTunnel(username=username, password_enc=encrypt_secret(password),
                   routes=routes, created_by=user.id)
     db.add(t)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        # Balapan dua pembuatan bersamaan ("Mikrotik-1" vs
+        # "mikrotik-1"): keduanya lolos cek exists di atas, indeks
+        # unik fungsional lower(username) menolak yang kedua di
+        # flush. Itu konflik yang sama dengan cek exists, bukan
+        # galat server 500.
+        await db.rollback()
+        constraint = integrity_constraint(exc) or ""
+        if is_unique_violation(exc) and (
+                "uq_vpn_tunnels_username" in constraint
+                or "uq_vpn_tunnels_username" in str(getattr(exc, "orig", exc))):
+            raise ConflictError(
+                f"Username VPN {username} sudah dipakai") from exc
+        raise
     # Sertifikat yang sudah ada sebelum percobaan ini (warisan
     # SmartOLT) bukan milik percobaan gagal dan tidak boleh ikut
     # dibersihkan; yang lahir di tengah percobaan harus dibersihkan

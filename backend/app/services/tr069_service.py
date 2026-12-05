@@ -197,19 +197,27 @@ def _apply_profile_fields(p: Tr069Profile, body: dict, *, partial: bool) -> None
         raise ValidationAppError(
             "Username dan kata sandi ACS harus berpasangan: isi "
             "keduanya atau kosongkan keduanya")
+    # int() polos menerima bool (True menjadi 1) dan memotong float
+    # pecahan diam-diam (2.9 menjadi 2), atau meledak ValueError
+    # 500 untuk teks non-angka pada jalur dict mentah (impor).
+    # strict_int menolak bool/float dan menjawab ValidationAppError
+    # 422 yang jujur (putaran 51).
     if not partial or "periodic_inform_interval" in body:
-        interval = int(body.get("periodic_inform_interval") or 300)
-        if not 30 <= interval <= 86400:
+        raw_interval = body.get("periodic_inform_interval")
+        interval = 300 if raw_interval is None else _strict_int(raw_interval)
+        if interval is None or not 30 <= interval <= 86400:
             raise ValidationAppError("Interval inform berkala harus 30..86400 detik")
         p.periodic_inform_interval = interval
     if not partial or "mgmt_vlan" in body:
         vlan = body.get("mgmt_vlan")
-        if vlan is not None and not 1 <= int(vlan) <= 4094:
+        vlan_int = _strict_int(vlan) if vlan is not None else None
+        if vlan is not None and (vlan_int is None or not 1 <= vlan_int <= 4094):
             raise ValidationAppError("VLAN manajemen harus 1..4094")
-        p.mgmt_vlan = int(vlan) if vlan is not None else None
+        p.mgmt_vlan = vlan_int
     if not partial or "mgmt_priority" in body:
-        pri = int(body.get("mgmt_priority") if body.get("mgmt_priority") is not None else 2)
-        if not 0 <= pri <= 7:
+        raw_pri = body.get("mgmt_priority")
+        pri = 2 if raw_pri is None else _strict_int(raw_pri)
+        if pri is None or not 0 <= pri <= 7:
             raise ValidationAppError("Prioritas VLAN harus 0..7")
         p.mgmt_priority = pri
     if not partial or "vlan_mode" in body:
@@ -806,6 +814,17 @@ def _validate_wan_mode_fields(fields: dict) -> None:
             raise ValidationAppError("Nama pengguna PPPoE wajib diisi")
         if not fields.get("pppoe_password"):
             raise ValidationAppError("Kata sandi PPPoE wajib diisi")
+        # Karakter kontrol tidak pernah sah pada kredensial PPPoE:
+        # lewat ACS ia tersimpan sebagai kredensial rusak di
+        # perangkat, lewat OMCI builder CLI menolaknya belakangan.
+        # Tolak di pintu enqueue (putaran 51).
+        for key, label in (("pppoe_username", "Nama pengguna PPPoE"),
+                           ("pppoe_password", "Kata sandi PPPoE")):
+            value = fields.get(key)
+            if isinstance(value, str) and any(
+                    ord(c) < 32 or ord(c) == 127 for c in value):
+                raise ValidationAppError(
+                    f"{label} tidak boleh memuat karakter kontrol")
     if wan_mode == "static":
         for key, label in (("wan_ip", "Alamat IP WAN"),
                            ("subnet_mask", "Subnet mask"),

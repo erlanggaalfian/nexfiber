@@ -118,7 +118,17 @@ async def test_deactivate_admin_race_never_leaves_active_child_or_olt():
     dan nonaktifkan Admin vs buat OLT miliknya. Kunci baris user
     membuat tepat satu menang; invarian akhirnya tidak boleh ada anak
     aktif di bawah Admin nonaktif dan tidak boleh ada Admin nonaktif
-    yang memiliki OLT hasil balapan."""
+    yang memiliki OLT hasil balapan.
+
+    Determinisme (putaran 51): kedua korutin membuka sesi dan
+    memuat aktor dulu, lalu dilepas bersamaan oleh Barrier supaya
+    perebutan kunci baris benar-benar tumpang tindih, bukan
+    bergantung jadwal event loop. Hasil dinilai dari keadaan akhir
+    DB (tepat satu efek ter-commit, XOR), bukan dari nilai balik
+    korutin: jalur pemenang yang meledak sesudah commit (mis.
+    refresh pasca-commit di bawah beban suite) tidak lagi membuat
+    tes flaky, sedangkan pihak yang kalah wajib gagal dengan galat
+    domain (ValidationAppError/ConflictError), bukan galat acak."""
     import asyncio
     import uuid
 
@@ -126,7 +136,7 @@ async def test_deactivate_admin_race_never_leaves_active_child_or_olt():
     from sqlalchemy import delete, select, text
 
     from app.core.db import SessionLocal, engine
-    from app.core.exceptions import ValidationAppError
+    from app.core.exceptions import ConflictError, ValidationAppError
     from app.models.olt import Olt
     from app.models.user import User
     from app.schemas.olt import OltCreate
@@ -139,6 +149,15 @@ async def test_deactivate_admin_race_never_leaves_active_child_or_olt():
     except Exception:
         pytest.skip("Postgres unreachable")
 
+    def assert_race_outcome(results, committed):
+        """committed[i] = efek korutin i terbukti ter-commit di DB."""
+        assert committed[0] != committed[1], (results, committed)
+        for result, effect_committed in zip(results, committed):
+            if isinstance(result, Exception) and not effect_committed:
+                assert isinstance(result, (ValidationAppError, ConflictError)), result
+            if not isinstance(result, Exception):
+                assert effect_committed, (results, committed)
+
     tag = uuid.uuid4().hex[:6]
     async with SessionLocal() as db:
         root = User(username=f"r16root_{tag}", full_name="root", password_hash="x",
@@ -149,34 +168,45 @@ async def test_deactivate_admin_race_never_leaves_active_child_or_olt():
         await db.commit()
         root_id, admin_id = root.id, admin.id
     try:
+        barrier = asyncio.Barrier(2)
+
+        # Body dibangun SEBELUM barrier: galat skema tidak boleh
+        # menyamar sebagai pihak kalah balapan. (Kata sandi lama
+        # "rahasia-123" cuma 11 karakter padahal skema menuntut
+        # minimal 12, jadi jalur buat-anak selalu gagal validasi
+        # sebelum balapan dimulai dan race tidak pernah teruji;
+        # itu akar flaky putaran 51.)
+        deactivate_body = UserUpdate(is_active=False)
+        child_body = UserCreate(username=f"r16kid_{tag}", full_name="kid",
+                                password="rahasia-1234", role="user",
+                                admin_id=admin_id)
+
         async def deactivate():
             async with SessionLocal() as db:
                 actor = await db.get(User, root_id)
+                await barrier.wait()
                 await user_service.update_user(
-                    db, admin_id, UserUpdate(is_active=False), actor)
+                    db, admin_id, deactivate_body, actor)
                 return "nonaktif"
 
         async def create_child():
             async with SessionLocal() as db:
                 actor = await db.get(User, root_id)
-                await user_service.create_user(
-                    db, UserCreate(username=f"r16kid_{tag}", full_name="kid",
-                                   password="rahasia-123", role="user",
-                                   admin_id=admin_id), actor)
+                await barrier.wait()
+                await user_service.create_user(db, child_body, actor)
                 return "anak"
 
         results = await asyncio.gather(deactivate(), create_child(),
                                        return_exceptions=True)
-        winners = [r for r in results if isinstance(r, str)]
-        assert len(winners) == 1, results
         async with SessionLocal() as db:
             adm = await db.get(User, admin_id)
             kids = (await db.execute(select(User).where(
                 User.admin_id == admin_id, User.deleted_at.is_(None)))).scalars().all()
-            if not adm.is_active:
-                assert kids == []
-            else:
-                assert len(kids) == 1
+        assert_race_outcome(results, (not adm.is_active, len(kids) == 1))
+        if not adm.is_active:
+            assert kids == []
+        else:
+            assert len(kids) == 1
 
         # Balapan kedua: aktifkan kembali lalu nonaktifkan vs buat OLT.
         async with SessionLocal() as db:
@@ -190,27 +220,29 @@ async def test_deactivate_admin_race_never_leaves_active_child_or_olt():
                     User.admin_id == admin_id, User.deleted_at.is_(None)))).scalars():
                 await user_service.delete_user(db, kid.id, actor)
 
+        barrier = asyncio.Barrier(2)
+        olt_body = OltCreate(name=f"r16olt_{tag}", host="192.0.2.23",
+                             cli_username="x", cli_password="x",
+                             snmp_community="x", owner_id=admin_id)
+
         async def create_olt():
             async with SessionLocal() as db:
                 actor = await db.get(User, root_id)
-                await olt_service.create_olt(
-                    db, OltCreate(name=f"r16olt_{tag}", host="192.0.2.23",
-                                  cli_username="x", cli_password="x",
-                                  snmp_community="x", owner_id=admin_id), actor)
+                await barrier.wait()
+                await olt_service.create_olt(db, olt_body, actor)
                 return "olt"
 
         results = await asyncio.gather(deactivate(), create_olt(),
                                        return_exceptions=True)
-        winners = [r for r in results if isinstance(r, str)]
-        assert len(winners) == 1, results
         async with SessionLocal() as db:
             adm = await db.get(User, admin_id)
             owned = (await db.execute(select(Olt).where(
                 Olt.owner_id == admin_id, Olt.deleted_at.is_(None)))).scalars().all()
-            if not adm.is_active:
-                assert owned == []
-            else:
-                assert len(owned) == 1
+        assert_race_outcome(results, (not adm.is_active, len(owned) == 1))
+        if not adm.is_active:
+            assert owned == []
+        else:
+            assert len(owned) == 1
     finally:
         async with SessionLocal() as db:
             # log_activity selama tes merujuk user/OLT seed lewat FK:

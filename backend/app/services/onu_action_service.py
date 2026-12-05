@@ -641,7 +641,12 @@ async def _prepare_mgmt_ip(db: AsyncSession, onu, body: dict) -> dict:
 _PPPOE_USER_RE = re.compile(r"^[A-Za-z0-9@._\-]{1,64}$")
 # '?' dilarang: di CLI ZTE '?' membuka bantuan interaktif dan
 # memotong perintah pppoe di tengah jalan (putaran 44 D-P2).
-_PPPOE_PASS_RE = re.compile(r"^[^\s;?]{1,64}$")
+# Karakter kontrol eksplisit ditolak di sini juga: \s hanya menutup
+# sebagian (tab/newline), sedangkan \x00-\x08, \x0e-\x1f, dan \x7f
+# dulu lolos enqueue lalu ditolak builder _validate_cli_token di
+# worker, jadi operator menerima job yang pasti gagal alih-alih
+# 422 di pintu masuk (putaran 51).
+_PPPOE_PASS_RE = re.compile(r"^[^\s;?\x00-\x1f\x7f]{1,64}$")
 
 
 def _prepare_onu_mode(onu, body: dict) -> dict:

@@ -256,7 +256,18 @@ class GenieAcsClient:
                     return True
                 return False
         device_id = str(raw.get("_id") or "").upper()
-        return any(w and w in device_id for w in want)
+        # Kecocokan token persis pada segmen serial _id
+        # (OUI-ProductClass-Serial), bukan substring bebas:
+        # substring meloloskan serial yang lebih panjang yang
+        # kebetulan memuat serial ONU ini (mis. serial "12345678"
+        # di dalam "XX123456789"), dan id device itu dipakai
+        # untuk aksi tulis ke perangkat pelanggan lain
+        # (putaran 51). Segmen serial adalah sisa sesudah dua
+        # pemisah pertama; _id tanpa pemisah dibandingkan utuh.
+        # Bentuk yang tidak dikenali gagal tertutup (False).
+        parts = device_id.split("-", 2)
+        serial_segment = parts[2] if len(parts) == 3 else device_id
+        return any(w and w.upper() == serial_segment for w in want)
 
     def ip_matches(self, mgmt_ip: str | None, raw: dict | None) -> bool:
         """Device ACS ini berada di IP manajemen ONU tersebut?

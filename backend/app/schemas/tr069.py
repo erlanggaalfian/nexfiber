@@ -3,9 +3,20 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.base import IdInt, PatchModel, RequestModel
+
+
+def _strict_int_before(value):
+    """Tolak bool/float sebelum koersi int Pydantic yang longgar
+    (True menjadi 1, 2.0 menjadi 2): prioritas VLAN adalah angka
+    bulat 0..7 yang masuk perintah CLI `tag pri N`, jadi nilai
+    bukan-int harus 422 di pintu masuk, bukan dipotong diam-diam
+    (putaran 51). String angka bulat tetap diterima koersi biasa."""
+    if isinstance(value, bool) or isinstance(value, float):
+        raise ValueError("harus angka bulat")
+    return value
 
 
 class Tr069SettingsOut(BaseModel):
@@ -33,6 +44,9 @@ class Tr069ProfileCreate(RequestModel):
     is_active: bool = True
     description: str | None = Field(None, max_length=255)
 
+    _v_mgmt_priority = field_validator("mgmt_priority", mode="before")(
+        _strict_int_before)
+
 
 class Tr069ProfileUpdate(PatchModel):
     name: str | None = Field(None, min_length=1, max_length=100)
@@ -51,6 +65,9 @@ class Tr069ProfileUpdate(PatchModel):
     # (jalan keluar pasangan kredensial); password kosong/absen
     # tetap berarti pertahankan, sama seperti form.
     CLEARABLE = {"username", "password", "mgmt_vlan", "description"}
+
+    _v_mgmt_priority = field_validator("mgmt_priority", mode="before")(
+        _strict_int_before)
 
 
 class Tr069ProfileOut(BaseModel):

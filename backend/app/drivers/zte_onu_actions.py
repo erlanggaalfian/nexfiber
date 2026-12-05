@@ -514,7 +514,13 @@ def build_tr069(slot: int, port: int, onu_id: int, *, acs_url: str | None,
     url = _validate_acs_token(acs_url, "URL ACS")
     if not (url.startswith("http://") or url.startswith("https://")):
         raise CommandValidationError("URL ACS harus http:// atau https://")
-    if not 0 <= mgmt_priority <= 7:
+    # Tipe dicek sebelum rentang: perbandingan rentang saja
+    # meloloskan bool (True menjadi "pri True") dan float
+    # ("pri 2.5") ke perintah CLI. Builder adalah titik terakhir
+    # semua pemanggil, jadi penolakan jujurnya di sini juga
+    # (putaran 51).
+    if isinstance(mgmt_priority, bool) or not isinstance(mgmt_priority, int) \
+            or not 0 <= mgmt_priority <= 7:
         raise CommandValidationError("Prioritas VLAN manajemen harus 0..7")
     if vlan_mode not in ("management", "internet"):
         raise CommandValidationError("Mode VLAN TR-069 harus management atau internet")
