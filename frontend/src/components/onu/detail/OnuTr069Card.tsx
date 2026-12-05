@@ -191,7 +191,11 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
       "InternetGatewayDevice.LANDevice.1",
       "InternetGatewayDevice.WANDevice.1",
       "InternetGatewayDevice.UserInterface",
-      "InternetGatewayDevice.X_HW_Security",
+      // Subtree keamanan mengikuti vendor: X_FH_ACL hanya ada di
+      // FiberHome, X_HW_Security hanya di Huawei.
+      ...(dev.fh_acl != null
+        ? ["InternetGatewayDevice.X_FH_ACL"]
+        : ["InternetGatewayDevice.X_HW_Security"]),
       "InternetGatewayDevice.Services.VoiceService.1",
     ]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -410,13 +414,13 @@ function ERow({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-function EText({ value, onChange, disabled, mono, type, id }: {
+function EText({ value, onChange, disabled, mono, type, id, placeholder }: {
   value: string; onChange: (v: string) => void; disabled: boolean;
-  mono?: boolean; type?: string; id?: string;
+  mono?: boolean; type?: string; id?: string; placeholder?: string;
 }) {
   return (
     <input id={id} className={`${input} max-w-md ${mono ? "font-mono-num" : ""}`} autoComplete="off"
-           type={type ?? "text"} value={value} disabled={disabled}
+           type={type ?? "text"} value={value} disabled={disabled} placeholder={placeholder}
            onChange={(e) => onChange(e.target.value)} />
   );
 }
@@ -837,6 +841,170 @@ function WlanCard({ wlan, managed, busy, onRefresh, onApply }: {
   );
 }
 
+function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
+  dev: DevSummary; managed: boolean; busy: boolean;
+  onRefresh: () => void; onApply: ApplyFn;
+}) {
+  const acl = dev.fh_acl ?? { enable: null, mode: null, rules: [] };
+  const rules = acl.rules ?? [];
+  const master = useCardForm({ acl_enable: boolStr(acl.enable) });
+  const [editing, setEditing] = useState<null | { index: number | null }>(null);
+  const [form, setForm] = useState({
+    enable: "true", start_ip: "", end_ip: "", protocol: "ALL", interface: "WAN",
+  });
+  const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
+  const dis = !managed || busy;
+  const openAdd = () => {
+    setForm({ enable: "true", start_ip: "", end_ip: "", protocol: "ALL", interface: "WAN" });
+    setEditing({ index: null });
+  };
+  const openEdit = (r: (typeof rules)[number]) => {
+    setForm({
+      enable: r.enable ? "true" : "false",
+      start_ip: r.start_ip ?? "", end_ip: r.end_ip ?? "",
+      protocol: r.protocol ?? "ALL", interface: r.interface ?? "WAN",
+    });
+    setEditing({ index: r.index });
+  };
+  const sourceLabel = (r: (typeof rules)[number]) => {
+    if (!r.start_ip && !r.end_ip) return "--";
+    if (r.start_ip && r.end_ip && r.start_ip !== r.end_ip) return `${r.start_ip} – ${r.end_ip}`;
+    return r.start_ip || r.end_ip;
+  };
+  return (
+    <AccordionCard icon={<ShieldCheck size={16} aria-hidden />} title="Security"
+      summary={`ACL ${acl.enable ? "aktif" : acl.enable === false ? "nonaktif" : "belum terbaca"} · ${rules.length} aturan`}
+      onRefresh={onRefresh} refreshBusy={busy}>
+      <ERow label="ACL aktif (saklar utama)">
+        <ERadios name="fh-acl-master" value={master.values.acl_enable} disabled={dis}
+                 onChange={(v) => master.set("acl_enable", v)} />
+      </ERow>
+      <ApplyBar dirty={master.dirty} busy={busy} disabled={dis} onCancel={master.reset}
+        onApply={() => onApply("security_fh", {
+          fields: { action: "set_master", acl_enable: master.values.acl_enable === "true" },
+        })} />
+      <div className="mt-2 flex items-center justify-between gap-2 border-t border-subtle pt-3">
+        <p className="text-sm font-semibold text-ink">Pengaturan ACL (Akses WAN)</p>
+        <Button size="sm" variant="secondary" disabled={dis || editing !== null} onClick={openAdd}>
+          + Tambah aturan
+        </Button>
+      </div>
+      {rules.length === 0 && (
+        <p className="py-2 text-sm text-muted">Belum ada aturan ACL. Tanpa aturan aktif, akses remote dari WAN tertutup.</p>
+      )}
+      {rules.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[520px] text-sm">
+            <thead>
+              <tr className="border-b border-subtle text-left text-xs text-muted">
+                <th className="py-2 pr-3 font-semibold">ID</th>
+                <th className="py-2 pr-3 font-semibold">AKTIF</th>
+                <th className="py-2 pr-3 font-semibold">IP SUMBER</th>
+                <th className="py-2 pr-3 font-semibold">PROTOKOL</th>
+                <th className="py-2 pr-3 font-semibold">ANTARMUKA</th>
+                <th className="py-2 font-semibold"><span className="sr-only">Aksi</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {rules.map((r) => (
+                <tr key={r.index} className="border-b border-subtle last:border-0">
+                  <td className="py-2.5 pr-3 font-mono-num">{r.index}</td>
+                  <td className="py-2.5 pr-3">
+                    <TonePill tone={r.enable ? "up" : "idle"}>{r.enable ? "YA" : "TIDAK"}</TonePill>
+                  </td>
+                  <td className="py-2.5 pr-3 font-mono-num">{sourceLabel(r)}</td>
+                  <td className="py-2.5 pr-3">{r.protocol}</td>
+                  <td className="py-2.5 pr-3">{r.interface}</td>
+                  <td className="py-2.5">
+                    <span className="flex flex-wrap justify-end gap-1.5">
+                      {confirmDelete === r.index ? (
+                        <>
+                          <Button size="sm" variant="danger" busy={busy} disabled={dis}
+                                  onClick={() => { setConfirmDelete(null); onApply("security_fh", { fields: { action: "delete", index: r.index } }); }}>
+                            Yakin hapus
+                          </Button>
+                          <Button size="sm" variant="secondary" disabled={dis} onClick={() => setConfirmDelete(null)}>
+                            Batal
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          <Button size="sm" variant="secondary" disabled={dis || editing !== null} onClick={() => openEdit(r)}>
+                            Ubah
+                          </Button>
+                          <Button size="sm" variant="quiet" disabled={dis || editing !== null} onClick={() => setConfirmDelete(r.index)}>
+                            Hapus
+                          </Button>
+                        </>
+                      )}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {editing !== null && (
+        <div className="mt-3 rounded-md border border-subtle bg-sunken/60 px-3 py-1">
+          <p className="pt-2 text-sm font-semibold text-ink">
+            {editing.index === null ? "Tambah aturan" : `Ubah aturan ${editing.index}`}
+          </p>
+          <ERow label="Aktif">
+            <ERadios name="fh-acl-rule-enable" value={form.enable} disabled={dis}
+                     onLabel="YA" offLabel="TIDAK"
+                     onChange={(v) => setForm((s) => ({ ...s, enable: v }))} />
+          </ERow>
+          <ERow label="IP sumber awal">
+            <EText mono value={form.start_ip} disabled={dis} placeholder="kosong = semua IP"
+                   onChange={(v) => setForm((s) => ({ ...s, start_ip: v }))} />
+          </ERow>
+          <ERow label="IP sumber akhir">
+            <EText mono value={form.end_ip} disabled={dis} placeholder="kosong = semua IP"
+                   onChange={(v) => setForm((s) => ({ ...s, end_ip: v }))} />
+          </ERow>
+          <ERow label="Protokol">
+            <ESelect value={form.protocol} disabled={dis}
+                     onChange={(v) => setForm((s) => ({ ...s, protocol: v }))}
+                     options={["ALL", "TCP", "UDP", "ICMP"].map((v) => ({ value: v, label: v }))} />
+          </ERow>
+          <ERow label="Antarmuka">
+            <ESelect value={form.interface} disabled={dis}
+                     onChange={(v) => setForm((s) => ({ ...s, interface: v }))}
+                     options={[{ value: "WAN", label: "WAN" }, { value: "LAN", label: "LAN" }]} />
+          </ERow>
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-subtle py-3">
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => setEditing(null)}>
+              Batal
+            </Button>
+            <Button size="sm" variant="primary" busy={busy} disabled={dis}
+                    onClick={() => {
+                      onApply("security_fh", {
+                        fields: {
+                          action: editing.index === null ? "add" : "update",
+                          ...(editing.index === null ? {} : { index: editing.index }),
+                          enable: form.enable === "true",
+                          start_ip: form.start_ip.trim(),
+                          end_ip: form.end_ip.trim(),
+                          protocol: form.protocol,
+                          interface: form.interface,
+                        },
+                      });
+                      setEditing(null);
+                    }}>
+              Simpan
+            </Button>
+          </div>
+        </div>
+      )}
+      <p className="pt-2 text-xs text-muted">
+        Aturan ALL dari WAN dengan IP kosong membuka akses remote (web dan layanan lain) dari semua IP WAN.
+        Isi rentang IP sumber untuk membatasi siapa yang boleh masuk.
+      </p>
+    </AccordionCard>
+  );
+}
+
 function SecurityCard({ dev, managed, busy, onRefresh, onApply }: {
   dev: DevSummary; managed: boolean; busy: boolean;
   onRefresh: () => void; onApply: ApplyFn;
@@ -1160,8 +1328,13 @@ function Tr069Sections({ dev, managed, busy, onRefresh, onApply, onDeleteMapping
           </Row>
         ))}
       </AccordionCard>
-      <SecurityCard dev={dev} managed={managed} busy={busy}
-                    onRefresh={() => onRefresh([PATHS.security, `${IGD}.X_HW_Security`])} onApply={onApply} />
+      {dev.fh_acl != null ? (
+        <FhSecurityCard dev={dev} managed={managed} busy={busy}
+                        onRefresh={() => onRefresh([`${IGD}.X_FH_ACL`])} onApply={onApply} />
+      ) : (
+        <SecurityCard dev={dev} managed={managed} busy={busy}
+                      onRefresh={() => onRefresh([PATHS.security, `${IGD}.X_HW_Security`])} onApply={onApply} />
+      )}
       <VoiceCard dev={dev} managed={managed} busy={busy}
                  onRefresh={() => onRefresh([PATHS.voice])} onApply={onApply} />
       <AccordionCard icon={<Info size={16} aria-hidden />} title="Device Log"

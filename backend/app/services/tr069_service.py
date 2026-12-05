@@ -547,6 +547,10 @@ WAN_MODE_FIELDS = {
 _SECTION_FIELDS = {"ppp": acs.PPP_FIELDS, "wlan": acs.WLAN_FIELDS,
                    "wan_mode": WAN_MODE_FIELDS,
                    "security": acs.SECURITY_FIELDS,
+                   "security_fh": {**acs.FH_ACL_RULE_FIELDS,
+                                   "action": ("", "xsd:string", "string"),
+                                   "acl_enable": ("", "xsd:boolean", "bool"),
+                                   "index": ("", "xsd:unsignedInt", "int")},
                    "lan_dhcp": acs.LAN_DHCP_FIELDS,
                    "lan_port": acs.LAN_PORT_FIELDS,
                    "voice": acs.VOICE_FIELDS,
@@ -739,6 +743,36 @@ def _validate_set_params(payload: dict) -> None:
                     for s in ("ppp", "ip")):
                 raise ValidationAppError(
                     "base_path harus instance WAN PPP atau IP perangkat")
+    if section == "security_fh":
+        action = str(fields.get("action") or "set_master")
+        if action not in ("set_master", "add", "update", "delete"):
+            raise ValidationAppError("action ACL FiberHome tidak dikenal")
+        if action == "set_master" and _strict_bool(fields.get("acl_enable")) is None:
+            raise ValidationAppError("acl_enable harus boolean")
+        if action in ("update", "delete"):
+            index = _strict_int(fields.get("index"))
+            if index is None or not 1 <= index <= 64:
+                raise ValidationAppError("index aturan harus angka 1-64")
+        if action in ("add", "update"):
+            protocol = str(fields.get("protocol") or "ALL").upper()
+            if protocol not in acs.FH_ACL_PROTOCOLS:
+                raise ValidationAppError(
+                    "Protokol ACL harus salah satu dari "
+                    + ", ".join(acs.FH_ACL_PROTOCOLS))
+            interface = str(fields.get("interface") or "WAN").upper()
+            if interface not in acs.FH_ACL_INTERFACES:
+                raise ValidationAppError("Antarmuka ACL harus WAN atau LAN")
+            start = str(fields.get("start_ip") or "").strip()
+            end = str(fields.get("end_ip") or "").strip()
+            for label, value in (("IP sumber awal", start), ("IP sumber akhir", end)):
+                if value:
+                    try:
+                        ipaddress.IPv4Address(value)
+                    except ValueError:
+                        raise ValidationAppError(f"{label} harus alamat IPv4 valid")
+            if start and end and int(ipaddress.IPv4Address(start)) \
+                    > int(ipaddress.IPv4Address(end)):
+                raise ValidationAppError("IP sumber awal tidak boleh lebih besar dari IP sumber akhir")
     field_map = _SECTION_FIELDS[section]
     unknown = sorted(set(fields) - set(field_map))
     if unknown:
@@ -922,12 +956,13 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
         if kind == "set-params":
             section = str(body.get("section") or "")
             if section not in ("ppp", "wlan", "ip", "generic", "security",
+                               "security_fh",
                                "lan_dhcp", "lan_port", "voice", "general",
                                "port_forward", "wan_mode"):
                 raise ValidationAppError(
                     "section harus ppp, wlan, ip, generic, security, "
-                    "lan_dhcp, lan_port, voice, general, port_forward, "
-                    "atau wan_mode")
+                    "security_fh, lan_dhcp, lan_port, voice, general, "
+                    "port_forward, atau wan_mode")
             # `or 1` mengubah index 0 menjadi 1 diam-diam (salah
             # sasaran port LAN); hanya None yang berarti bawaan.
             payload = {"section": section, "fields": body.get("fields") or {},
@@ -1242,6 +1277,7 @@ def _section_refresh_path(section: str, payload: dict) -> str | None:
         return base_path if isinstance(base_path, str) and base_path else None
     paths = {
         "security": "InternetGatewayDevice.UserInterface",
+        "security_fh": "InternetGatewayDevice.X_FH_ACL",
         "lan_dhcp": "InternetGatewayDevice.LANDevice.1.LANHostConfigManagement",
         "lan_port": "InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig",
         "voice": "InternetGatewayDevice.Services.VoiceService.1",
@@ -1696,6 +1732,8 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
                     base=payload.get("base_path"))
             elif section == "wan_mode":
                 res = await _run_wan_mode(db, onu, client, device_id, fields)
+            elif section == "security_fh":
+                res = await acs.edit_fh_acl(client, device_id, fields)
             elif section == "port_forward":
                 action = str(fields.get("action") or "add")
                 if action == "delete":

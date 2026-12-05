@@ -556,6 +556,12 @@ export type Tr069DeviceSummary = {
     cli_username: string | null; mac_filter: boolean | null;
     web_users: { index: number; enable: boolean | null; username: string | null }[];
   };
+  fh_acl?: {
+    enable: boolean | null; mode: string | null;
+    rules: { index: number; enable: boolean | null;
+      start_ip: string; end_ip: string; protocol: string;
+      interface: string; direction: unknown; wan_port: unknown }[];
+  } | null;
   voice?: { profile_index: number; line_index: number; path: string;
     status: string | null; enable: boolean | null;
     directory_number: string | null; sip_username: string | null;

@@ -6,6 +6,15 @@ Kalau Copilot/sub-agent nemu konflik dengan `PRD-FINAL.md`/`DESIGN.md`,
 di-sync ulang ke semua poin ini). Jangan tanya ulang ke user untuk hal yang
 sudah tercatat di sini.
 
+## Security FiberHome ACL (perintah pemilik 2026-12-05)
+- Kartu Security untuk FiberHome mengikuti model X_FH_ACL perangkat
+  (saklar utama Enable, tabel Rule dengan IP sumber awal/akhir,
+  protokol, antarmuka), bukan X_HW_Security Huawei. CRUD aturan
+  lewat section security_fh (set_master/add/update/delete); IP
+  kosong berarti semua IP. Terbukti live HG6045F3 ONU 1705:
+  tanpa aturan akses WAN tertutup, Rule ALL/WAN membuka web ONU
+  dari IP WAN (HTTP 200).
+
 ## Aksi tulis operator didahulukan dari sinkron berkala (keluhan pemilik 2026-12-05)
 - Push profil TR-069 ke ONU 740 selesai 85 detik padahal ONU inform 5
   detik sesudah perintah acs: prompt OLT lambat di bawah beban

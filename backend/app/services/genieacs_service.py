@@ -1025,6 +1025,130 @@ async def delete_port_mapping(client: GenieAcsClient, device_id: str,
             "failed_transient": []}
 
 
+# ACL FiberHome (X_FH_ACL, terverifikasi live HG6045F3 2026-12-05):
+# Enable saklar utama (string "1"/"0"), Rule.{i} berisi Enable
+# (unsignedInt), StartIp/EndIp (kosong = semua IP), Protocol,
+# Interface, Direction (1 = akses masuk), WanPort (0 = semua port).
+# Rule ALL/WAN kosong terbukti membuka web ONU dari IP WAN (HTTP 200).
+FH_ACL_BASE = "InternetGatewayDevice.X_FH_ACL"
+FH_ACL_RULE_FIELDS = {
+    "enable": ("Enable", "xsd:unsignedInt", "bool"),
+    "start_ip": ("StartIp", "xsd:string", "string"),
+    "end_ip": ("EndIp", "xsd:string", "string"),
+    "protocol": ("Protocol", "xsd:string", "string"),
+    "interface": ("Interface", "xsd:string", "string"),
+}
+FH_ACL_PROTOCOLS = ("ALL", "TCP", "UDP", "ICMP")
+FH_ACL_INTERFACES = ("WAN", "LAN")
+
+
+async def _send_fh_rule(client: GenieAcsClient, device_id: str,
+                        index, rule_fields: dict, *,
+                        include_defaults: bool) -> dict:
+    """Kirim field aturan satu per satu; IP kosong tetap terkirim
+    karena kosong berarti semua IP (beda dari _send_per_field yang
+    melewati string kosong)."""
+    sent: list[str] = []
+    queued: list[str] = []
+    failed: list[str] = []
+    failed_transient: list[str] = []
+    params: dict[str, tuple] = {}
+    for key, (suffix, typ, cast) in FH_ACL_RULE_FIELDS.items():
+        if key not in rule_fields:
+            continue
+        value = rule_fields[key]
+        if cast == "int":
+            value = 1 if value in (True, 1, "1") else 0
+        params[suffix] = (value, typ)
+    if include_defaults:
+        params["Direction"] = (1, "xsd:unsignedInt")
+        params["WanPort"] = (0, "xsd:unsignedInt")
+    for suffix, (value, typ) in params.items():
+        key = next((k for k, (s, _t, _c) in FH_ACL_RULE_FIELDS.items()
+                    if s == suffix), suffix.lower())
+        try:
+            if await client.set_params(
+                    device_id,
+                    {f"{FH_ACL_BASE}.Rule.{index}.{suffix}": (value, typ)}):
+                queued.append(key)
+            else:
+                sent.append(key)
+        except AcsError as exc:
+            if getattr(exc, "transient", False):
+                failed_transient.append(key)
+            else:
+                failed.append(key)
+    return {"sent": sent, "queued": queued, "failed": failed,
+            "failed_transient": failed_transient}
+
+
+async def edit_fh_acl(client: GenieAcsClient, device_id: str,
+                      fields: dict) -> dict:
+    """Saklar utama + CRUD aturan ACL FiberHome.
+
+    action: set_master (acl_enable), add, update (index), delete
+    (index). Tambah aturan memakai ulang instance kosong sisa
+    addObject yang pengisiannya gagal (idempoten terhadap retry,
+    pola add_port_mapping).
+    """
+    action = str(fields.get("action") or "set_master")
+    if action == "set_master":
+        enabled = fields.get("acl_enable")
+        if not isinstance(enabled, bool):
+            raise AcsError("acl_enable harus boolean")
+        queued = await client.set_params(
+            device_id, {f"{FH_ACL_BASE}.Enable": ("1" if enabled else "0",
+                                                  "xsd:string")})
+        return {"sent": [] if queued else ["acl_enable"],
+                "queued": ["acl_enable"] if queued else [],
+                "failed": [], "failed_transient": []}
+    if action == "delete":
+        index = fields.get("index")
+        if type(index) is not int or not 1 <= index <= 64:
+            raise AcsError("index aturan tidak valid")
+        queued = await client.delete_object(
+            device_id, f"{FH_ACL_BASE}.Rule.{index}")
+        return {"sent": [] if queued else ["acl_rule"],
+                "queued": ["acl_rule"] if queued else [],
+                "failed": [], "failed_transient": []}
+    if action not in ("add", "update"):
+        raise AcsError(f"action ACL tidak dikenal: {action}")
+    rule_fields = {k: fields[k] for k in FH_ACL_RULE_FIELDS if k in fields}
+    for key in ("protocol", "interface"):
+        if isinstance(rule_fields.get(key), str):
+            rule_fields[key] = rule_fields[key].upper()
+    if action == "update":
+        index = fields.get("index")
+        if type(index) is not int or not 1 <= index <= 64:
+            raise AcsError("index aturan tidak valid")
+        return await _send_fh_rule(
+            client, device_id, index, rule_fields, include_defaults=False)
+    # add: pakai ulang instance kosong bila ada.
+    before = await client.get_device(device_id)
+    if before is None:
+        raise AcsError("Device tidak ditemukan di ACS")
+    acl = (before.get("InternetGatewayDevice") or {}).get("X_FH_ACL") or {}
+    for idx, node in _instances(acl.get("Rule")):
+        if not _val(node, "Protocol") and not _val(node, "StartIp") \
+                and not _val(node, "EndIp"):
+            return await _send_fh_rule(
+                client, device_id, idx, rule_fields, include_defaults=True)
+    before_idx = {i for i, _n in _instances(acl.get("Rule"))}
+    queued = await client.add_object(device_id, f"{FH_ACL_BASE}.Rule")
+    if queued:
+        return {"sent": [], "queued": ["acl_rule"], "failed": [],
+                "failed_transient": []}
+    after = await client.get_device(device_id)
+    acl_after = ((after or {}).get("InternetGatewayDevice") or {}) \
+        .get("X_FH_ACL") or {}
+    new_idx = [i for i, _n in _instances(acl_after.get("Rule"))
+               if i not in before_idx]
+    if not new_idx:
+        raise AcsError("Instance aturan ACL baru tidak ditemukan sesudah addObject")
+    return await _send_fh_rule(
+        client, device_id, new_idx[0], rule_fields, include_defaults=True)
+
+
 async def edit_generic_params(client: GenieAcsClient, device_id: str,
                               items: list[dict]) -> dict:
     """Satu task untuk semua field generik (path divalidasi whitelist)."""
@@ -1142,6 +1266,51 @@ def _port_mappings(node, base_path: str) -> list[dict]:
             "lease_duration": _val(pm, "PortMappingLeaseDuration"),
         })
     return out
+
+
+def _fh_acl_summary(igd: dict, info: dict) -> dict | None:
+    """ACL FiberHome (X_FH_ACL) untuk kartu Security varian FiberHome.
+
+    None bila device bukan FiberHome. Device FiberHome yang subtree
+    ACL-nya belum pernah di-refresh menjawab enable None + rules
+    kosong supaya kartu tetap tampil dan tombol refresh memuatnya,
+    bukan menyamar sebagai kartu Security Huawei yang serba kosong.
+    """
+    acl = igd.get("X_FH_ACL")
+    manufacturer = str(_val(info, "Manufacturer") or "")
+    model = str(_val(info, "ModelName") or "")
+    is_fh = isinstance(acl, dict) or "fiberhome" in manufacturer.lower() \
+        or model.upper().startswith("HG6")
+    if not is_fh:
+        return None
+    if not isinstance(acl, dict):
+        return {"enable": None, "mode": None, "rules": []}
+    rules = []
+    for idx, node in _instances(acl.get("Rule")):
+        rules.append({
+            "index": int(idx) if idx.isdigit() else idx,
+            "enable": _fh_bool(_val(node, "Enable")),
+            "start_ip": _val(node, "StartIp") or "",
+            "end_ip": _val(node, "EndIp") or "",
+            "protocol": _val(node, "Protocol") or "ALL",
+            "interface": _val(node, "Interface") or "WAN",
+            "direction": _val(node, "Direction"),
+            "wan_port": _val(node, "WanPort"),
+        })
+    rules.sort(key=lambda r: r["index"] if isinstance(r["index"], int) else 0)
+    return {
+        "enable": _fh_bool(_val(acl, "Enable")),
+        "mode": _val(acl, "AclMode"),
+        "rules": rules,
+    }
+
+
+def _fh_bool(value) -> bool | None:
+    if value in (1, "1", True):
+        return True
+    if value in (0, "0", False):
+        return False
+    return None
 
 
 def device_summary(device: dict) -> dict:
@@ -1420,6 +1589,7 @@ def device_summary(device: dict) -> dict:
         "lan_ports": lan_ports,
         "hosts": hosts,
         "security": security,
+        "fh_acl": _fh_acl_summary(igd, info),
         "voice": voice,
         "site_survey": survey,
     }
