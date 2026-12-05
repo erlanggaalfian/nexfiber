@@ -1377,6 +1377,10 @@ async def derive_wan_modes(db: AsyncSession, onu: Onu) -> dict | None:
             device = await client.get_device(device_id)
     except Exception:
         return None
+    return _derive_from_device(device)
+
+
+def _derive_from_device(device) -> dict | None:
     if not device:
         return None
     summary = acs.device_summary(device)
@@ -1424,6 +1428,123 @@ async def derive_wan_modes(db: AsyncSession, onu: Onu) -> dict | None:
             "wan_vlan": _as_vlan(ip.get("vlan")),
         }
     return None
+
+
+# Derive WAN untuk Detail ONU tidak boleh menahan respons GET:
+# get_device NBI pernah 21,9 detik pada ONU 652 (2026-12-05) dan
+# halaman tampil skeleton "Memuat detail ONU..." selama itu.
+# Hasil derive di-cache per ONU (TTL 60 detik); fetch yang melewati
+# batas tunggu 2 detik diteruskan di latar belakang (cache + tulis
+# DB), respons memakai nilai cache basi/DB dan menandai pending
+# supaya frontend mengambil ulang.
+_DERIVE_CACHE: dict[int, tuple[float, str | None, dict | None]] = {}
+_DERIVE_TASKS: dict[int, asyncio.Task] = {}
+_DERIVE_TTL_S = 60.0
+_DERIVE_WAIT_S = 2.0
+
+
+def clear_derive_cache() -> None:
+    _DERIVE_CACHE.clear()
+
+
+def _derive_session_factory():
+    from app.core.db import SessionLocal
+    return SessionLocal
+
+
+def apply_derived_wan(onu: Onu, derived: dict) -> bool:
+    """Tulis hasil derive ke kolom ONU (tanpa commit).
+
+    Perangkat sumber kebenaran: mode bukan PPPoE berarti kredensial
+    PPPoE lama tidak berlaku lagi dan dibersihkan. Mengembalikan
+    True bila ada kolom berubah.
+    """
+    changed = False
+    for field in ("onu_mode", "wan_mode", "pppoe_username",
+                  "wan_ip_address", "wan_vlan"):
+        value = derived.get(field)
+        if value and getattr(onu, field, None) != value:
+            setattr(onu, field, value)
+            changed = True
+    if derived.get("wan_mode") != "pppoe":
+        if onu.pppoe_username is not None:
+            onu.pppoe_username = None
+            changed = True
+        if onu.pppoe_password_enc is not None:
+            onu.pppoe_password_enc = None
+            changed = True
+    derived_pass = derived.get("pppoe_password")
+    if derived_pass:
+        stored_pass = None
+        if onu.pppoe_password_enc:
+            try:
+                stored_pass = decrypt_secret(onu.pppoe_password_enc)
+            except Exception:
+                # Ciphertext korup tidak boleh membuat Detail ONU
+                # 500 tiap dibuka; nilai perangkat yang sah
+                # menimpanya di bawah.
+                stored_pass = None
+        if stored_pass != derived_pass:
+            onu.pppoe_password_enc = encrypt_secret(str(derived_pass))
+            changed = True
+    return changed
+
+
+async def _derive_finish_background(
+        onu_id: int, device_id: str | None, derive_task) -> None:
+    try:
+        derived = await derive_task
+    except Exception:
+        derived = None
+    import time as _time
+    _DERIVE_CACHE[onu_id] = (_time.monotonic(), device_id, derived)
+    if not derived:
+        return
+    try:
+        async with _derive_session_factory()() as db:
+            onu = await db.get(Onu, onu_id)
+            if onu is not None and onu.config_method == "tr069":
+                if apply_derived_wan(onu, derived):
+                    await db.commit()
+    except Exception:
+        pass
+
+
+async def derive_wan_modes_bounded(
+        db: AsyncSession, onu: Onu) -> tuple[dict | None, bool]:
+    """Derive WAN berbatas tunggu untuk jalur GET Detail ONU.
+
+    Mengembalikan (derived, pending): pending True berarti derive
+    masih berjalan di latar belakang dan respons ini memakai nilai
+    cache basi (bila ada) atau nilai DB apa adanya. Derive berjalan
+    sebagai task: sesi request hanya dipakai di fase resolusi awal
+    (derive_wan_modes melepas koneksi DB sebelum HTTP), fase HTTP
+    sesudah batas tunggu tidak menyentuh sesi request lagi dan
+    tulis-baliknya memakai sesi sendiri.
+    """
+    import time as _time
+    now = _time.monotonic()
+    # Kunci cache ikut device_id: ONU diganti (device ACS berubah)
+    # tidak boleh membaca derive perangkat lama.
+    device_id = getattr(onu, "genieacs_device_id", None)
+    cached = _DERIVE_CACHE.get(onu.id)
+    if cached and cached[1] == device_id and now - cached[0] < _DERIVE_TTL_S:
+        return cached[2], False
+    stale = cached[2] if cached and cached[1] == device_id else None
+    derive_task = asyncio.ensure_future(derive_wan_modes(db, onu))
+    done, _pending = await asyncio.wait({derive_task}, timeout=_DERIVE_WAIT_S)
+    if not done:
+        task = asyncio.ensure_future(
+            _derive_finish_background(onu.id, device_id, derive_task))
+        _DERIVE_TASKS[onu.id] = task
+        task.add_done_callback(lambda _t: _DERIVE_TASKS.pop(onu.id, None))
+        return stale, True
+    try:
+        derived = derive_task.result()
+    except Exception:
+        return stale, False
+    _DERIVE_CACHE[onu.id] = (_time.monotonic(), device_id, derived)
+    return derived, False
 
 
 def _as_pppoe_username(value) -> str | None:

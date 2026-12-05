@@ -554,7 +554,12 @@ async def _detail_from_row(db: AsyncSession, row, user: User) -> OnuDetail:
     # sinkron; ACS tidak terbaca berarti jatuh ke default jujur.
     if row[0].config_method == "tr069":
         from app.services import tr069_service
-        derived = await tr069_service.derive_wan_modes(db, row[0])
+        # Berbatas tunggu: fetch ACS lambat tidak menahan respons
+        # (pernah 21,9 detik); sisanya selesai di latar belakang dan
+        # frontend mengambil ulang saat wan_derive_pending.
+        derived, derive_pending = await tr069_service.derive_wan_modes_bounded(
+            db, row[0])
+        detail.wan_derive_pending = derive_pending
         if derived:
             detail.onu_mode = derived["onu_mode"]
             detail.onu_mode_source = "tr069"
@@ -566,42 +571,12 @@ async def _detail_from_row(db: AsyncSession, row, user: User) -> OnuDetail:
                 detail.wan_ip_address = derived["wan_ip_address"]
             if derived.get("wan_vlan"):
                 detail.wan_vlan = derived["wan_vlan"]
-            changed = False
-            for field in ("onu_mode", "wan_mode", "pppoe_username",
-                          "wan_ip_address", "wan_vlan"):
-                value = derived.get(field)
-                if value and getattr(row[0], field, None) != value:
-                    setattr(row[0], field, value)
-                    changed = True
             if derived["wan_mode"] != "pppoe":
-                # Perangkat sumber kebenaran: mode bukan PPPoE berarti
-                # kredensial PPPoE lama tidak berlaku lagi; tanpa ini
-                # username/kata sandi basi bertahan sesudah ganti DHCP.
                 # Respons pertama pun harus bersih: detail dibangun
                 # dari baris sebelum derive, jadi username basi di
                 # detail ikut dibersihkan, bukan hanya kolom DB.
                 detail.pppoe_username = None
-                if row[0].pppoe_username is not None:
-                    row[0].pppoe_username = None
-                    changed = True
-                if row[0].pppoe_password_enc is not None:
-                    row[0].pppoe_password_enc = None
-                    changed = True
-            derived_pass = derived.get("pppoe_password")
-            if derived_pass:
-                stored_pass = None
-                if row[0].pppoe_password_enc:
-                    try:
-                        stored_pass = decrypt_secret(row[0].pppoe_password_enc)
-                    except Exception:
-                        # Ciphertext korup tidak boleh membuat Detail
-                        # ONU 500 tiap dibuka; nilai perangkat yang sah
-                        # menimpanya di bawah.
-                        stored_pass = None
-                if stored_pass != derived_pass:
-                    row[0].pppoe_password_enc = encrypt_secret(str(derived_pass))
-                    changed = True
-            if changed:
+            if tr069_service.apply_derived_wan(row[0], derived):
                 await db.commit()
     _apply_mode_defaults(detail)
     # Password PPPoE = kredensial pelanggan: sama seperti running-config, manager saja.

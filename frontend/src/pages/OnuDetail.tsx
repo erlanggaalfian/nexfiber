@@ -340,6 +340,17 @@ export function OnuDetail() {
     queryFn: () => api<DetailWithVlans>(detailPath(routeKey)),
     refetchInterval: live ? LIVE_MS : false,
   });
+  // Derive WAN dari ACS bisa masih berjalan di latar belakang saat
+  // detail pertama tiba (fetch ACS lambat tidak lagi menahan
+  // respons): ambil ulang beberapa kali sampai pending selesai.
+  const deriveTries = useRef(0);
+  useEffect(() => { deriveTries.current = 0; }, [routeKey]);
+  useEffect(() => {
+    if (!onu.data?.wan_derive_pending || deriveTries.current >= 6) return;
+    deriveTries.current += 1;
+    const t = setTimeout(() => { void onu.refetch(); }, 3000);
+    return () => clearTimeout(t);
+  }, [onu.data?.wan_derive_pending, onu.dataUpdatedAt]);
   /** Satu-satunya identitas untuk semua operasi: serial dari respons detail. */
   const serial = onu.data?.serial_number ?? "";
   /** IP terbaca perangkat (POST /api/onus/{id}/refresh-ip, sumber `show gpon remote-onu

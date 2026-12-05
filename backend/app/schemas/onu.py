@@ -124,6 +124,9 @@ class OnuDetail(OnuRow):
     srv_profile_id: str | None
     # Metode konfigurasi WAN (omci/tr069) + profil TR-069 terpasang.
     config_method: str = "omci"
+    # True bila derive WAN dari ACS masih berjalan di latar belakang
+    # (fetch lambat); frontend mengambil ulang detail sesaat lagi.
+    wan_derive_pending: bool = False
     tr069_profile_id: int | None = None
     tr069_profile_name: str | None = None
     wan_remote_access: bool = False

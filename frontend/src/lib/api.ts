@@ -281,6 +281,8 @@ export type OnuDetail = OnuRow & {
   line_profile_id: string | null; srv_profile_id: string | null;
   /** Metode konfigurasi WAN: omci (CLI) atau tr069 (GenieACS). */
   config_method?: string; tr069_profile_id?: number | null; tr069_profile_name?: string | null; wan_remote_access?: boolean;
+  /** Derive WAN dari ACS masih berjalan di latar belakang; ambil ulang detail. */
+  wan_derive_pending?: boolean;
   software_version: string | null; hardware_version: string | null;
   onu_mode: string | null; wan_mode: string | null; mgmt_ip_mode: string | null;
   mgmt_vlan?: number | null;

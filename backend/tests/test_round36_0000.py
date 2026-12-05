@@ -9,6 +9,17 @@ hanya kunci digit yang instance sungguhan.
 import pytest
 
 from app.services import genieacs_service as acs
+from app.services import tr069_service
+
+
+@pytest.fixture(autouse=True)
+def _bersihkan_cache_derive():
+    # Cache derive Detail ONU bersifat global proses; tes detail di
+    # berkas ini memock derive_wan_modes dan harus mulai dari cache
+    # kosong supaya hasil tes lain tidak bocor masuk.
+    tr069_service.clear_derive_cache()
+    yield
+    tr069_service.clear_derive_cache()
 
 
 def test_instances_hanya_kunci_digit():
