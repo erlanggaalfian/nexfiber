@@ -410,6 +410,7 @@ function DeleteDialog({ olt, onClose }: { olt: OltRow; onClose: () => void }) {
       error={del.isError ? del.error.message : undefined}
       busy={del.isPending}
       disabled={needsName && typed !== olt.name}
+      disabledReason={needsName && typed !== olt.name ? `Ketik persis "${olt.name}" untuk mengaktifkan tombol Hapus.` : undefined}
     >
       {needsName && (
         <div className="mt-3">
@@ -576,7 +577,7 @@ export function OltManagement() {
             {o.last_error && <p className="mt-1 text-xs break-words text-muted">{o.last_error}</p>}
             <div className={cardActions} onClick={(e) => e.stopPropagation()}>
               <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ${o.name}`} onClick={() => setDrawer({ edit: o })}>Ubah</Button>
-              <Button size="sm" variant="secondary" className="w-full" aria-label={`Cek koneksi ${o.name}`} onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>{recheckLabel(o)}</Button>
+              <Button size="sm" variant="secondary" className="w-full" aria-label={`Cek koneksi ${o.name}`} onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending} busy={recheck.isPending && recheckTarget === o.id}>{recheckLabel(o)}</Button>
               <Button size="sm" variant="danger" className="col-span-2 w-full" aria-label={`Hapus ${o.name}`} onClick={() => setRemove(o)}>Hapus</Button>
             </div>
           </MobileCard>
@@ -629,7 +630,7 @@ export function OltManagement() {
                   baris sudah membuka detail yang sama. */}
               <div className={rowActions} onClick={(e) => e.stopPropagation()}>
                 <Button size="sm" variant="quiet" aria-label={`Ubah ${o.name}`} onClick={() => setDrawer({ edit: o })}>Ubah</Button>
-                <Button size="sm" variant="quiet" aria-label={`Cek koneksi ${o.name}`} onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending}>
+                <Button size="sm" variant="quiet" aria-label={`Cek koneksi ${o.name}`} onClick={() => { setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending} busy={recheck.isPending && recheckTarget === o.id}>
                   {recheckLabel(o)}
                 </Button>
                 <Button size="sm" variant="dangerQuiet" aria-label={`Hapus ${o.name}`} onClick={() => setRemove(o)}>Hapus</Button>

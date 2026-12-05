@@ -251,12 +251,12 @@ export function CheckField({ label, children }: { label: string; children: React
   );
 }
 
-export function Drawer({ title, onClose, onSubmit, busy, error, dirty, disabled, children }: {
+export function Drawer({ title, onClose, onSubmit, busy, error, dirty, disabled, disabledReason, children }: {
   title: string; onClose: () => void; onSubmit: () => void; busy?: boolean; error?: string;
-  dirty?: boolean; disabled?: boolean; children: ReactNode;
+  dirty?: boolean; disabled?: boolean; disabledReason?: string; children: ReactNode;
 }) {
   return (
-    <DrawerShell title={title} onClose={onClose} onSubmit={onSubmit} busy={busy} error={error} dirty={dirty} disabled={disabled}>
+    <DrawerShell title={title} onClose={onClose} onSubmit={onSubmit} busy={busy} error={error} dirty={dirty} disabled={disabled} disabledReason={disabledReason}>
       {children}
     </DrawerShell>
   );

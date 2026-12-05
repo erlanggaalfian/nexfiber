@@ -179,6 +179,10 @@ export function OltPonTable({ ports, oltId, isManager }: {
                    query berjalan atau gagal, sama seperti penjaga
                    port splitter di Authorize. */
                 disabled={zoneId === "" || zones.isPending || zones.isError}
+                disabledReason={zones.isPending ? "Memuat daftar zona…"
+                  : zones.isError ? "Daftar zona gagal dimuat."
+                  : zoneId === "" ? "Pilih zona tujuan dulu."
+                  : undefined}
                 error={changeZone.isError ? errText(changeZone.error) : undefined}>
           <Field label="Zona untuk semua ONU di port ini">
             <select className={input} value={zoneId} onChange={(e) => setZoneId(e.target.value)}

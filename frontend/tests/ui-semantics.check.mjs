@@ -618,11 +618,14 @@ check("kepala desktop: tautan merek dan item menu mencapai patokan 40px", () => 
 });
 
 check("Simpan drawer bersih menyatakan sebabnya di kaki dialog", () => {
-  assert.ok(modalShell.includes("const noChange = !!disabled && !busy && dirty === false"),
-    "sebab Simpan mati harus hanya untuk formulir bersih");
+  /* Putaran 72: DrawerShell disamakan ke ModalShell, sebab eksplisit
+     pemanggil menang dan keadaan bersih menjadi cadangan; maksud
+     pemeriksaan lama (drawer bersih tidak diam) tetap sama. */
+  assert.ok(modalShell.includes("disabledReason ?? (dirty === false ? \"Belum ada perubahan untuk disimpan.\" : undefined)"),
+    "sebab eksplisit harus menang, formulir bersih menyatakan belum ada perubahan");
   assert.ok(modalShell.includes("Belum ada perubahan untuk disimpan."),
     "catatan belum ada perubahan hilang");
-  assert.ok(modalShell.includes('aria-describedby={noChange ? "drawer-no-change" : undefined}'),
+  assert.ok(modalShell.includes('aria-describedby={footerReason ? "drawer-disabled-reason" : undefined}'),
     "tombol Simpan harus terhubung ke catatan sebabnya");
 });
 
@@ -719,6 +722,26 @@ check("IP Manajemen static kosong bergalat dan tombol diagnostik sibuk berpola b
     "tombol running-config yang berjalan harus berpola busy");
   assert.ok(diagnostics.includes('title={!output ? "Belum ada output untuk disalin" : undefined}'),
     "tombol Salin mati harus menyebut sebabnya");
+});
+
+check("sebab Simpan mati DrawerShell diteruskan pemanggil rute genap (putaran 72)", () => {
+  assert.ok(crud.includes("disabledReason={disabledReason}"), "Drawer crud harus meneruskan sebab mati ke DrawerShell");
+  assert.ok(users.includes("disabledReason={demoteBlock"), "drawer pengguna terhalang demote harus menyebut sebabnya di kaki dialog");
+  assert.ok(users.includes("Akses OLT pengguna ini gagal dimuat, Simpan mati"), "drawer pengguna gagal muat akses harus menyebut sebabnya");
+  assert.ok(networkTabs.includes('disabledReason="Memuat pengaturan…"'), "drawer pengaturan memuat harus menyebut sebabnya");
+  assert.ok(networkTabs.includes('disabledReason="Pengaturan gagal dimuat."'), "drawer pengaturan gagal harus menyebut sebabnya");
+  assert.ok(pon.includes('"Pilih zona tujuan dulu."'), "drawer zona PON tanpa pilihan harus menyebut pilihan yang kurang, bukan belum ada perubahan");
+  assert.ok(oltMgmt.includes("untuk mengaktifkan tombol Hapus."), "hapus OLT ketik-nama harus menyebut sebab matinya");
+});
+
+check("aksi Otorisasi Unconfigured bernama nomor serinya (putaran 72)", () => {
+  const hits = unconfigured.split("aria-label={`Otorisasi ${p.serial_number}`}").length - 1;
+  assert.equal(hits, 2, "kartu dan baris Unconfigured harus sama-sama bernama serial");
+});
+
+check("Cek koneksi OLT sibuk hanya pada barisnya (putaran 72)", () => {
+  const hits = oltMgmt.split("busy={recheck.isPending && recheckTarget === o.id}").length - 1;
+  assert.equal(hits, 2, "kartu dan tabel OLT harus sama-sama busy per baris");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

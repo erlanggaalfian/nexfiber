@@ -152,6 +152,10 @@ function UserDrawer({ edit, childCount, activeSuperadmins, onClose }: { edit: Us
          daftar akses yang tidak lengkap tidak menimpa akses tersimpan. */
       disabled={(edit ? !(formState.isDirty || picked !== null) : false)
         || (!!edit && access.isError) || !!demoteBlock}
+      disabledReason={demoteBlock
+        ?? (edit && access.isError
+          ? "Akses OLT pengguna ini gagal dimuat, Simpan mati supaya akses tersimpan tidak tertimpa daftar yang tidak lengkap."
+          : undefined)}
       onClose={onClose}
       onSubmit={() => void handleSubmit((f) => save.mutate(f))()}
       busy={save.isPending}

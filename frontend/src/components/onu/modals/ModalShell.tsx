@@ -593,22 +593,27 @@ export function ModalShell({
  *  semua pop up di tengah). Nama komponen dipertahankan supaya halaman-halaman
  *  pemakai tidak perlu diubah; yang berubah hanya posisinya. */
 export function DrawerShell({
-  title, icon, subtitle, onClose, onSubmit, busy, error, disabled, dirty,
+  title, icon, subtitle, onClose, onSubmit, busy, error, disabled, disabledReason, dirty,
   action = "Simpan", busyLabel = "Menyimpan…", closeLabel = "Batal", children,
 }: {
   title: ReactNode; icon?: ReactNode; subtitle?: ReactNode; onClose: () => void; onSubmit: () => void;
   busy?: boolean; error?: string | null; disabled?: boolean; dirty?: boolean;
+  /** Alasan Simpan mati selain belum-berubah (mis. pilihan wajib belum
+   *  dipilih, data pendukung gagal dimuat): tampil di kaki dialog dan
+   *  terhubung ke tombol lewat aria-describedby, pola ModalShell.
+   *  Sebab yang sudah tampil per isian tidak perlu diulang di sini. */
+  disabledReason?: string;
   action?: string; busyLabel?: string; closeLabel?: string; children?: ReactNode;
 }) {
   const { requestClose: guardClose, discardDialog } = useDiscardGuard(dirty, onClose);
   const requestClose = () => { if (!busy) guardClose(); };
-  /* Simpan mati karena formulir belum berubah tidak boleh diam:
-     sebabnya dinyatakan di kaki dialog (pola disabledReason
-     ConfirmShell), bukan dibiarkan operator menebak kenapa tombol
-     utamanya tidak bisa diklik. Sebab mati lain (data gagal dimuat,
-     halangan peran) sudah dinyatakan di badan formulir pemanggil,
-     jadi catatan ini hanya untuk keadaan bersih. */
-  const noChange = !!disabled && !busy && dirty === false;
+  /* Simpan mati tidak boleh diam: sebab eksplisit dari pemanggil
+     menang, sesudah itu keadaan bersih dinyatakan apa adanya di kaki
+     dialog (pola ModalShell), bukan dibiarkan operator menebak kenapa
+     tombol utamanya tidak bisa diklik. */
+  const footerReason = !busy && disabled
+    ? disabledReason ?? (dirty === false ? "Belum ada perubahan untuk disimpan." : undefined)
+    : undefined;
   return (
     <>
     <ModalFrame
@@ -620,17 +625,17 @@ export function DrawerShell({
       onSubmit={onSubmit}
       footer={
         <>
-          {noChange && (
-            <span id="drawer-no-change" className="mr-auto text-xs text-muted max-md:mb-1 max-md:text-center">
-              Belum ada perubahan untuk disimpan.
+          {footerReason && (
+            <span id="drawer-disabled-reason" className="mr-auto text-xs text-muted max-md:mb-1 max-md:text-center">
+              {footerReason}
             </span>
           )}
           <Button size="md" variant="secondary" onClick={requestClose} disabled={busy} className="max-md:order-2">
             {closeLabel}
           </Button>
           <Button size="md" type="submit" variant="fiber" busy={busy} disabled={busy || disabled} className="max-md:order-1"
-                  title={noChange ? "Belum ada perubahan untuk disimpan." : undefined}
-                  aria-describedby={noChange ? "drawer-no-change" : undefined}>
+                  title={footerReason}
+                  aria-describedby={footerReason ? "drawer-disabled-reason" : undefined}>
             {busy ? busyLabel : action}
           </Button>
         </>

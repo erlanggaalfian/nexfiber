@@ -62,7 +62,7 @@ const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: Unco
       </dl>
       {/* Aksi tunggal halaman ini memakai tombol isi fiber, penuh lebar
           dengan jarak lega dari metadata dan tinggi sentuh 48px. */}
-      <Button variant="fiber" className="mt-4 min-h-12 w-full"
+      <Button variant="fiber" className="mt-4 min-h-12 w-full" aria-label={`Otorisasi ${p.serial_number}`}
               onClick={() => onAuthorize(p.olt_id, p.serial_number)}>
         Otorisasi
       </Button>
@@ -98,7 +98,7 @@ const UnconfiguredRow = memo(function UnconfiguredRow({ p, onAuthorize }: Unconf
       <td className="text-right font-mono-num whitespace-nowrap" title={fmtAgo(p.first_seen_at)}>{fmtDateTime(p.first_seen_at)}</td>
       <td className="text-right font-mono-num whitespace-nowrap" title={fmtAgo(p.last_seen_at)}>{fmtDateTime(p.last_seen_at)}</td>
       <td className="text-right">
-        <Button variant="fiber" size="sm" data-kb-open
+        <Button variant="fiber" size="sm" data-kb-open aria-label={`Otorisasi ${p.serial_number}`}
                 onClick={() => onAuthorize(p.olt_id, p.serial_number)}>
           Otorisasi
         </Button>

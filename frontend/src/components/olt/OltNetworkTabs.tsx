@@ -566,12 +566,12 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
   // Keadaan muat dan gagal tetap di dalam drawer yang sama supaya tidak
   // muncul sebagai blok lepas di halaman dan selalu bisa ditutup.
   if (q.isPending) return (
-    <Drawer title="Ubah pengaturan OLT" onClose={onClose} onSubmit={() => {}} disabled>
+    <Drawer title="Ubah pengaturan OLT" onClose={onClose} onSubmit={() => {}} disabled disabledReason="Memuat pengaturan…">
       <Skeleton rows={3} text="Memuat pengaturan…" />
     </Drawer>
   );
   if (q.isError) return (
-    <Drawer title="Ubah pengaturan OLT" onClose={onClose} onSubmit={() => {}} disabled>
+    <Drawer title="Ubah pengaturan OLT" onClose={onClose} onSubmit={() => {}} disabled disabledReason="Pengaturan gagal dimuat.">
       <ErrorState message={`Gagal memuat: ${errText(q.error)}`} onRetry={() => q.refetch()} />
     </Drawer>
   );
