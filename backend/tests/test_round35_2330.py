@@ -94,6 +94,9 @@ async def test_derive_melewati_koneksi_ip_manajemen(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_derive_hanya_manajemen_menjawab_none(monkeypatch):
+    # Semantik diperbarui 2026-12-05: koneksi manajemen saja tidak
+    # menghasilkan mode WAN (wan_mode tidak terbaca), tetapi IP
+    # manajemennya tetap diturunkan untuk baris Mgmt IP.
     device = _device(ip=[
         _wan_conn("MGMT", True, ExternalIPAddress="10.0.0.5",
                   AddressingType="DHCP", ConnectionType="IP_Routed")])
@@ -106,7 +109,8 @@ async def test_derive_hanya_manajemen_menjawab_none(monkeypatch):
         return C(), "dev1", device
 
     monkeypatch.setattr(tr069, "_resolve_device_raw", resolve)
-    assert await tr069.derive_wan_modes(_FakeDb(), _FakeOnu()) is None
+    derived = await tr069.derive_wan_modes(_FakeDb(), _FakeOnu())
+    assert derived == {"ip_address": "10.0.0.5", "mgmt_ip_mode": "dhcp"}
 
 
 @pytest.mark.asyncio

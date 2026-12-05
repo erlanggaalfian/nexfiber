@@ -1437,10 +1437,46 @@ async def derive_wan_modes(db: AsyncSession, onu: Onu) -> dict | None:
     return _derive_from_device(device)
 
 
+def _derive_mgmt_ip(device, summary) -> dict:
+    """IP manajemen dari pohon ACS: koneksi manajemen (TR069/MGMT)
+    lebih dulu, host ConnectionRequestURL sebagai cadangan.
+
+    Kolom ip_address ONU TR-069 tidak diisi sinkron CLI (IP host
+    manajemen dibaca OLT hanya sebagai mode/VLAN), jadi tanpa
+    derive ini baris Mgmt IP Detail ONU tidak pernah menampilkan
+    IP padahal perangkat melaporkannya (keluhan pemilik
+    2026-12-05, ONU 823).
+    """
+    cands = []
+    for e in summary.get("ip") or []:
+        text = f"{e.get('name') or ''} {e.get('service_list') or ''}".upper()
+        if any(m in text for m in ("TR069", "TR-069", "MGMT", "MANAGEMENT")):
+            cands.append(e)
+    cands.sort(key=lambda e: e.get("connection_status") != "Connected")
+    for e in cands:
+        ip = _as_wan_ip(e.get("external_ip"))
+        if ip:
+            addressing = str(e.get("addressing_type") or "").lower()
+            out = {"ip_address": ip}
+            if addressing in ("dhcp", "static"):
+                out["mgmt_ip_mode"] = addressing
+            return out
+    for root in ("InternetGatewayDevice", "Device"):
+        url = acs.tree_get(
+            device, f"{root}.ManagementServer.ConnectionRequestURL")
+        if url:
+            host = str(url).split("://", 1)[-1].split("/")[0].split(":")[0]
+            ip = _as_wan_ip(host)
+            if ip:
+                return {"ip_address": ip}
+    return {}
+
+
 def _derive_from_device(device) -> dict | None:
     if not device:
         return None
     summary = acs.device_summary(device)
+    mgmt = _derive_mgmt_ip(device, summary)
     # Koneksi bukan-internet (manajemen, VOIP, IPTV) tidak pernah
     # sumber mode WAN internet: memilihnya menulis IP/VLAN layanan
     # itu ke kolom WAN (melanggar aturan wt7). Koneksi nonaktif juga
@@ -1471,6 +1507,7 @@ def _derive_from_device(device) -> dict | None:
             "pppoe_password": ppp.get("password") or None,
             "wan_ip_address": _as_wan_ip(ppp.get("external_ip")),
             "wan_vlan": _as_vlan(ppp.get("vlan")),
+            **mgmt,
         }
     ip = pick(summary.get("ip") or [])
     if ip:
@@ -1483,8 +1520,9 @@ def _derive_from_device(device) -> dict | None:
             "pppoe_username": None,
             "wan_ip_address": _as_wan_ip(ip.get("external_ip")),
             "wan_vlan": _as_vlan(ip.get("vlan")),
+            **mgmt,
         }
-    return None
+    return mgmt or None
 
 
 # Derive WAN untuk Detail ONU tidak boleh menahan respons GET:
@@ -1518,12 +1556,16 @@ def apply_derived_wan(onu: Onu, derived: dict) -> bool:
     """
     changed = False
     for field in ("onu_mode", "wan_mode", "pppoe_username",
-                  "wan_ip_address", "wan_vlan"):
+                  "wan_ip_address", "wan_vlan",
+                  "ip_address", "mgmt_ip_mode"):
         value = derived.get(field)
         if value and getattr(onu, field, None) != value:
             setattr(onu, field, value)
             changed = True
-    if derived.get("wan_mode") != "pppoe":
+    # Kredensial PPPoE hanya dibersihkan bila mode WAN terbaca dan
+    # memang bukan PPPoE; derive yang hanya membawa IP manajemen
+    # tidak boleh menghapus kredensial.
+    if derived.get("wan_mode") and derived.get("wan_mode") != "pppoe":
         if onu.pppoe_username is not None:
             onu.pppoe_username = None
             changed = True
