@@ -163,8 +163,9 @@ export function DRow(
      tanpa pencil yang hanya setinggi satu baris teks membuat ritme kartu
      timpang (rapat di atas, renggang di baris edit). Isi diratakan tengah
      vertikal supaya sejajar dengan tombol pencil yang menempati penuh
-     tinggi baris. */
-  const shape = `relative grid w-full min-h-[44px] sm:grid-cols-[140px_minmax(0,1fr)] sm:items-center lg:min-h-9 ${ROW_GAP}`;
+     tinggi baris. Desktop 28px (keputusan pemilik 2026-12-05: jarak
+     antar baris 36px terlalu lebar); mobile tetap 44px target sentuh. */
+  const shape = `relative grid w-full min-h-[44px] sm:grid-cols-[140px_minmax(0,1fr)] sm:items-center lg:min-h-7 ${ROW_GAP}`;
   return (
     <div className={shape}>
       <span className={`text-xs font-semibold ${ROW_LH} text-muted`}>{label}</span>
@@ -244,7 +245,7 @@ export function TRow(
   { label: string; dot?: "up" | "warn" | "down" | null; children: React.ReactNode },
 ) {
   return (
-    <div className={`grid w-full py-1.5 sm:grid-cols-[140px_1fr] sm:items-baseline ${ROW_GAP} ${ROW_LH}`}>
+    <div className={`grid w-full py-1 sm:grid-cols-[140px_1fr] sm:items-baseline ${ROW_GAP} ${ROW_LH}`}>
       <span className={`font-semibold ${ROW_LH} text-muted`}>{label}</span>
       <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted">
         {dot && <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${TONE_DOT[dot]}`} />}

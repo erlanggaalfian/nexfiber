@@ -216,7 +216,7 @@ export function OnuIdentityCard(
   return (
         <Block title="Informasi ONU" sub="Koneksi dan pelanggan" id="identitas" className="h-full lg:col-span-6"
                action={<span className="font-mono-num text-xs text-muted">ID: {d.id}</span>}>
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col">
             {/* Tautan nilai memakai pola tombol DRow (-my-2.5 py-2.5):
                 area klik desktop sekitar 39px tanpa meninggikan baris,
                 mobile 44px. Tautan teks polos hanya 19px (probe

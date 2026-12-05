@@ -62,7 +62,7 @@ export function OnuServiceCard(
     : (MGMT_MODE_LABEL[d.mgmt_ip_mode.toLowerCase()] ?? d.mgmt_ip_mode);
   return (
         <Block title="Status dan Layanan" sub="WAN dan manajemen" id="jaringan" className="h-full lg:col-span-6">
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col">
             {/* Level sinyal Rx (prototipe): dua kotak ONU Rx + OLT Rx di kepala
                 kartu. Bucket tetap dari RX_BUCKETS bersama lewat RxBox. */}
             <div className="mb-2">
