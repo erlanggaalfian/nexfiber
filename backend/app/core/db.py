@@ -45,8 +45,12 @@ _snmp_locks: dict[str, asyncio.Lock] = {}
 
 
 def device_key(host: str | None, olt_id: int | None) -> str:
-    """Kunci perangkat untuk kunci sesi: host ternormalisasi, atau id."""
-    normalized = (host or "").strip().lower()
+    """Kunci perangkat untuk kunci sesi: host ternormalisasi, atau id.
+
+    Host dari kolom INET terbaca sebagai IPv4Address, bukan str:
+    konversi str wajib sebelum normalisasi.
+    """
+    normalized = str(host or "").strip().lower()
     return normalized or f"id:{olt_id}"
 
 
