@@ -21,7 +21,7 @@ import math
 import re
 import time
 
-from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy import case, delete, func, or_, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -611,7 +611,12 @@ async def _prepare_mgmt_ip(db: AsyncSession, onu, body: dict) -> dict:
     if mode != "inactive":
         vlan_master_id = _id_field(body, "vlan_id")
         vlan_row = await db.get(Vlan, vlan_master_id) if vlan_master_id else None
-        if vlan_row is None or vlan_row.olt_id not in (None, onu.olt_id):
+        # VLAN nonaktif (dinonaktifkan operator atau push gagal)
+        # ditolak seperti semua jalur pemakai VLAN lain: dropdown
+        # hanya menawarkan yang aktif, panggilan API langsung tidak
+        # boleh memasang infrastruktur manajemen di VLAN mati.
+        if vlan_row is None or vlan_row.is_active is False \
+                or vlan_row.olt_id not in (None, onu.olt_id):
             raise ValidationError("VLAN manajemen tidak dikenal di OLT ini")
         if vlan_row.type != "management":
             raise ValidationError(
@@ -619,11 +624,23 @@ async def _prepare_mgmt_ip(db: AsyncSession, onu, body: dict) -> dict:
                 "tandai dulu di halaman OLT VLAN")
         profile_name = None
         for pattern in ("%voipmng%", "%mgmt%", "%mng%"):
+            # Hanya profil aktif (katalog yang sama dengan dropdown
+            # otorisasi): profil nonaktif tidak pernah sampai ke
+            # perangkat atau sudah dimatikan operator. Pilihan
+            # deterministik bila beberapa cocok: arah upload (tcont
+            # adalah hulu), khusus OLT ini mengalahkan global, lalu
+            # id terkecil; limit(1) tanpa urutan mengikuti urutan
+            # fisik baris DB yang bisa berubah sesudah vacuum.
             profile_name = await db.scalar(
                 select(SpeedProfile.name).where(
                     SpeedProfile.name.ilike(pattern),
+                    SpeedProfile.is_active.is_(True),
                     (SpeedProfile.olt_id == onu.olt_id)
-                    | SpeedProfile.olt_id.is_(None)).limit(1))
+                    | SpeedProfile.olt_id.is_(None))
+                .order_by(
+                    case((SpeedProfile.direction == "upload", 0), else_=1),
+                    case((SpeedProfile.olt_id.is_(None), 1), else_=0),
+                    SpeedProfile.id).limit(1))
             if profile_name:
                 break
         if not profile_name and onu.download_speed_profile_id:

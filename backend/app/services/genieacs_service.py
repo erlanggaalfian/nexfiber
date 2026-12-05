@@ -42,9 +42,14 @@ class AcsError(DriverError):
     padahal percobaan berikutnya bisa berhasil (putaran 44 C-P3).
     """
 
-    def __init__(self, message: str, *, transient: bool = False):
+    def __init__(self, message: str, *, transient: bool = False,
+                 status: int | None = None):
         super().__init__(message)
         self.transient = transient
+        # Status HTTP NBI bila galatnya dari respons HTTP: pemanggil
+        # yang membedakan "tidak ditemukan" (404 pada ambil device
+        # langsung) dari NBI rusak tidak perlu mem-parse pesan.
+        self.status = status
 
 
 def _clean_serial(serial: str) -> str:
@@ -164,7 +169,7 @@ class GenieAcsClient:
         if resp.status_code >= 400:
             raise AcsError(
                 f"GenieACS NBI menjawab HTTP {resp.status_code} untuk {method} {path}",
-                transient=resp.status_code >= 500)
+                transient=resp.status_code >= 500, status=resp.status_code)
         if not resp.content:
             return resp.status_code, ""
         try:
@@ -297,48 +302,95 @@ class GenieAcsClient:
         alt = alt_serial(serial)
         if alt and alt != serial:
             candidates.append(alt)
+        # Kejujuran pencarian (putaran 52): kegagalan satu strategi
+        # karena NBI rusak (transport/5xx/bentuk balasan tak dikenal)
+        # dicatat, strategi cadangan tetap dicoba, dan device yang
+        # terverifikasi dari strategi mana pun tetap menang. Tetapi
+        # pencarian yang berakhir tanpa temuan PADAHAL ada strategi
+        # yang tidak terbaca bukanlah bukti "belum terdaftar":
+        # galatnya diteruskan supaya panel/job menjawab ACS tidak
+        # terbaca dan job di-retry, bukan menyimpulkan ONU belum
+        # inform. Bukti bersih tidak ditemukan adalah 404 ambil
+        # langsung, daftar query kosong, dan kandidat yang serial/IP
+        # penuhnya terbukti bukan milik ONU ini.
+        search_error: AcsError | None = None
+
+        def _note_error(exc: AcsError) -> None:
+            nonlocal search_error
+            if search_error is None or (
+                    exc.transient and not search_error.transient):
+                search_error = exc
+
+        async def _query_rows(path: str, what: str) -> list[dict]:
+            try:
+                data = await self._request("GET", path)
+                return self._require_dict_list(data, what)
+            except AcsError as exc:
+                _note_error(exc)
+                return []
+
+        async def _verified_raw(device_id: str) -> dict | None:
+            try:
+                return await self.get_device(device_id)
+            except AcsError as exc:
+                _note_error(exc)
+                return None
+
         for s in candidates:
             try:
                 data = await self._request("GET", f"/devices/{quote(s, safe='')}")
-            except AcsError:
+            except AcsError as exc:
+                # 404 pada ambil langsung adalah bukti bersih device
+                # ber-id itu tidak ada; galat lain berarti strategi
+                # ini tidak terbaca.
+                if exc.status != 404:
+                    _note_error(exc)
                 data = None
-            if isinstance(data, dict) and data.get("_id") \
-                    and self.serial_matches(serial, data):
-                return data["_id"]
+            if isinstance(data, dict):
+                if data.get("_id") and self.serial_matches(serial, data):
+                    return data["_id"]
+            elif isinstance(data, list):
+                try:
+                    rows = self._require_dict_list(data, "device")
+                except AcsError as exc:
+                    _note_error(exc)
+                    rows = []
+                for row in rows:
+                    candidate = str(row.get("_id") or "")
+                    if candidate and self.serial_matches(serial, row):
+                        return candidate
+            elif data is not None:
+                _note_error(AcsError(
+                    "Balasan GenieACS NBI untuk device bentuknya tidak "
+                    "dikenal; periksa layanan GenieACS", transient=True))
             for root in ("InternetGatewayDevice", "Device"):
                 q = quote(json.dumps({f"{root}.DeviceInfo.SerialNumber._value": s}))
-                try:
-                    arr = await self._request(
-                        "GET", f"/devices/?query={q}&projection=_id")
-                except AcsError:
-                    arr = None
-                if isinstance(arr, list) and arr and arr[0].get("_id"):
+                rows = await _query_rows(
+                    f"/devices/?query={q}&projection=_id", "pencarian serial")
+                for row in rows:
+                    candidate = str(row.get("_id") or "")
+                    if not candidate:
+                        continue
                     # Hasil query projection hanya membawa _id: verifikasi
                     # serial penuh device-nya sebelum dipercaya, sama
                     # seperti jalur suffix. Query SerialNumber seharusnya
                     # eksak, tetapi jawaban ACS tidak boleh dipercaya
                     # buta untuk aksi tulis ke perangkat.
-                    raw = await self.get_device(arr[0]["_id"])
-                    if self.serial_matches(serial, raw):
-                        return arr[0]["_id"]
+                    raw = await _verified_raw(candidate)
+                    if raw is not None and self.serial_matches(serial, raw):
+                        return candidate
         # Cadangan terakhir: kandidat dari 8 karakter ekor nomor seri
         # pada _id, tetapi kandidat hanya diterima sesudah serial penuh
         # device terbukti cocok. Kecocokan substring saja bisa mengenai
-        # device pelanggan lain yang ekor serialnya sama.
+        # device pelanggan lain yang ekor serialnya sama. Kegagalan
+        # jalur suffix tidak menutup cadangan IP manajemen di bawah.
         suffix = serial[-8:].upper()
-        try:
-            all_devs = await self._request("GET", "/devices/?projection=_id")
-        except AcsError:
-            # Kegagalan jalur suffix tidak boleh menutup cadangan IP
-            # manajemen di bawah.
-            all_devs = None
-        if isinstance(all_devs, list):
-            for dev in all_devs:
-                candidate = str(dev.get("_id", ""))
-                if suffix in candidate.upper():
-                    raw = await self.get_device(candidate)
-                    if self.serial_matches(serial, raw):
-                        return candidate
+        for dev in await _query_rows("/devices/?projection=_id", "daftar device"):
+            candidate = str(dev.get("_id", ""))
+            if candidate and suffix in candidate.upper():
+                raw = await _verified_raw(candidate)
+                if raw is not None and self.serial_matches(serial, raw):
+                    return candidate
         # Cadangan IP manajemen: serial pabrik sebagian ONT (ZTE
         # F660) tidak berhubungan dengan serial GPON, jadi pencarian
         # serial tidak akan pernah menemukan device-nya. Host
@@ -355,21 +407,19 @@ class GenieAcsClient:
                 q = quote(json.dumps({
                     f"{root}.ManagementServer.ConnectionRequestURL._value":
                         {"$regex": f"://{mgmt_ip}[:/]"}}))
-                try:
-                    arr = await self._request(
-                        "GET", f"/devices/?query={q}&projection=_id")
-                except AcsError:
-                    arr = None
-                if isinstance(arr, list):
-                    for dev in arr:
-                        candidate = str(dev.get("_id") or "")
-                        if not candidate or candidate in ip_candidates:
-                            continue
-                        raw = await self.get_device(candidate)
-                        if self.ip_matches(mgmt_ip, raw):
-                            ip_candidates.append(candidate)
+                rows = await _query_rows(
+                    f"/devices/?query={q}&projection=_id", "pencarian IP manajemen")
+                for dev in rows:
+                    candidate = str(dev.get("_id") or "")
+                    if not candidate or candidate in ip_candidates:
+                        continue
+                    raw = await _verified_raw(candidate)
+                    if raw is not None and self.ip_matches(mgmt_ip, raw):
+                        ip_candidates.append(candidate)
             if len(ip_candidates) == 1:
                 return ip_candidates[0]
+        if search_error is not None:
+            raise search_error
         return None
 
     async def _task(self, device_id: str, task: dict, timeout: float = 15.0) -> bool:
@@ -495,12 +545,21 @@ class GenieAcsClient:
         parsed = urlparse(self._base)
         scheme = parsed.scheme or "http"
         host = parsed.hostname or "127.0.0.1"
+        port_invalid = False
         try:
             nbi_port = parsed.port or 7559
         except ValueError:
-            # Port tersimpan di luar rentang: laporkan NBI down,
-            # bukan meledakkan endpoint status.
-            nbi_port = 7559
+            # Port terkonfigurasi di luar rentang: NBI yang
+            # dikonfigurasi tidak bisa diprobe. Jatuh ke port baku
+            # 7559 membuat layanan GenieACS lain di port itu tampil
+            # "running" untuk konfigurasi yang rusak (terbukti di
+            # server putaran 51), jadi port baku hanya untuk URL
+            # tanpa port. Angka port mentah tetap dilaporkan apa
+            # adanya supaya operator melihat konfigurasi rusaknya.
+            port_invalid = True
+            raw_port = parsed.netloc.rsplit(":", 1)[-1] \
+                if ":" in parsed.netloc else ""
+            nbi_port = int(raw_port) if raw_port.isdigit() else 7559
         # Tiga probe berjalan paralel (E-15): berurutan, layanan
         # yang mati menahan status sampai 3x timeout 3 detik.
         async def _probe(key: str, name: str, port: int) -> tuple[str, dict]:
@@ -517,10 +576,17 @@ class GenieAcsClient:
                          "status": "running" if code > 0 else "down",
                          "http_code": code}
 
-        services = dict(await asyncio.gather(
-            _probe("cwmp", "CWMP", 7547),
-            _probe("nbi", "NBI API", nbi_port),
-            _probe("fs", "File Server", 7567)))
+        if port_invalid:
+            services = dict(await asyncio.gather(
+                _probe("cwmp", "CWMP", 7547),
+                _probe("fs", "File Server", 7567)))
+            services["nbi"] = {"name": "NBI API", "port": nbi_port,
+                               "status": "down", "http_code": 0}
+        else:
+            services = dict(await asyncio.gather(
+                _probe("cwmp", "CWMP", 7547),
+                _probe("nbi", "NBI API", nbi_port),
+                _probe("fs", "File Server", 7567)))
         devices: list[dict] = []
         nbi_ok = services["nbi"]["status"] == "running"
         if nbi_ok:

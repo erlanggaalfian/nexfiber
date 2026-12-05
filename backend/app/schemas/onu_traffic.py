@@ -25,7 +25,7 @@ modulus = 2**counter_bits. Kalau delta negatif -> wrap/reset, jangan gambar angk
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from app.schemas.base import RequestModel
 
@@ -38,8 +38,19 @@ TrafficHistoryRange = Literal["24h", "48h", "7d", "30d"]
 # endpoint satuan (kolom String(50); lebih panjang tidak mungkin cocok
 # dan dijawab 422 di pintu masuk). min_length=1 menggantikan jaminan
 # segmen path yang tidak pernah kosong: string kosong di badan bukan
-# serial dan ditolak 422, bukan diteruskan jadi titik kosong.
-BatchSerial = Annotated[str, Field(min_length=1, max_length=50)]
+# serial dan ditolak 422, bukan diteruskan jadi titik kosong. String
+# yang hanya spasi lolos min_length tetapi kanonisnya kosong, jadi
+# ditolak validator yang sama tanpa mengubah ejaan pemanggil
+# (pemetaan hasil batch memakai ejaan kemunculan pertama).
+def _require_nonblank_serial(value: str) -> str:
+    if not value.strip():
+        raise ValueError("Nomor seri tidak boleh kosong")
+    return value
+
+
+BatchSerial = Annotated[
+    str, Field(min_length=1, max_length=50),
+    AfterValidator(_require_nonblank_serial)]
 
 
 class OnuTrafficSample(BaseModel):

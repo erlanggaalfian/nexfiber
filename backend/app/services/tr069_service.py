@@ -1069,8 +1069,14 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         client = await _client(db)
         mgmt_ip = await _onu_mgmt_ip(db, onu)
         for _ in range(18):
-            device_id = await client.find_device_id(
-                onu.serial_number, mgmt_ip)
+            try:
+                device_id = await client.find_device_id(
+                    onu.serial_number, mgmt_ip)
+            except acs.AcsError:
+                # NBI sesaat tidak terbaca bukan bukti ONU belum
+                # inform: penantian lanjut ke cek berikutnya, hasil
+                # akhir job tetap jujur lewat pesan registered.
+                device_id = None
             if device_id:
                 if len(device_id) <= 100:
                     onu.genieacs_device_id = device_id
