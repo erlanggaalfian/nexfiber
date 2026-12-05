@@ -545,3 +545,7 @@ ONU 621 (ZTEGC18DB646, F660) profil TR-069 terpasang dan device terdaftar di Gen
   (kosong pada ubah pengguna berarti tidak diubah) dan maksimal 128
   karakter. Meter kekuatan di halaman ganti kata sandi tetap ada
   sebagai petunjuk, bukan syarat.
+
+## Pendaftaran TR-069 pertama FiberHome membuka akses WAN bawaan (keputusan pemilik 2026-12-05)
+
+ONU FiberHome yang baru terdaftar pertama ke TR-069 langsung bisa diakses remote: job push, sesudah device terdaftar di GenieACS, menyalakan saklar utama ACL (plus RemoteAccess bila parameternya ada) dan menambah aturan aktif ALL dari WAN bila belum ada aturan WAN aktif, persis bawaan pada tangkapan pemilik. Hanya pendaftaran pertama (genieacs_device_id sebelumnya kosong): push ulang tidak membuka lagi ACL yang sengaja ditutup operator. Gagal membuka tidak menggagalkan push; sebabnya disebut di pesan hasil job. Bukti live ONU 823 (FHTTC1966825): saklar dimatikan (probe tertutup), profil dilepas, push ulang menjawab "Akses WAN FiberHome dibuka bawaan (saklar utama)", master kembali 1, probe WAN HTTP 200.
