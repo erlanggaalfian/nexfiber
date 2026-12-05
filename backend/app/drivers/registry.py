@@ -7,19 +7,21 @@ import re
 
 from app.core.exceptions import NotSupportedError
 from app.drivers.base import OltDriver
+from app.drivers.zte_c300 import ZteC300Driver
 from app.drivers.zte_c320 import ZteC320Driver
 
 _REGISTRY: dict[tuple[str, str], type[OltDriver]] = {
     ("zte", "C320"): ZteC320Driver,
-    ("zte", "C300"): ZteC320Driver,  # same command set per PRD; split out if C300 diverges
+    ("zte", "C300"): ZteC300Driver,
 }
 
-# Model ZTE yang didukung driver bersama C300/C320. C300 dan C320 memakai
-# himpunan perintah CLI dan OID SNMP yang sama (terverifikasi read-only di
-# OLT SBI C300 dan OLT WNG C320); perbedaan yang sudah diketahui ditangani
-# generik di driver: "show version" ambigu di C300 (dipakai
-# show version-running), ifDescr SNMP kosong di C300 produksi (fallback
-# decode ifIndex), slot C300 sampai 14 (batas parser 64).
+# Model ZTE yang didukung keluarga driver ZXA10 GPON. Tiap model
+# punya kelas driver sendiri (turunan ZteGponBaseDriver) supaya
+# divergensi firmware per model punya tempatnya dan model baru
+# cukup menambah kelas turunan + satu baris registry. Perintah CLI
+# dan OID SNMP C300/C320 sama (terverifikasi read-only di OLT SBI
+# C300 dan OLT WNG C320); perbedaan yang sudah diketahui dinyatakan
+# sebagai hook di kelas turunannya.
 ZTE_MODELS = ("C320", "C300")
 
 

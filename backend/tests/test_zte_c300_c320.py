@@ -1,17 +1,21 @@
 """Persiapan ZTE C300 dan C320 (perintah pemilik 2026-12-05).
 
-Kedua model memakai satu driver: himpunan perintah CLI dan OID SNMP
-sama, perbedaan yang diketahui (show version ambigu di C300, ifDescr
-kosong di C300, slot C300 sampai 14) ditangani generik di driver.
-Yang dijaga di sini: isian model operator terkanonisasi supaya
-"c300"/"ZXA10 C300" tidak ditolak 501, driver terbangun untuk C300,
-dan kapasitas port PON C300 penuh (224) diterima skema.
+Kedua model kini driver terpisah di atas satu basis ZteGponBaseDriver
+(perintah pemilik 2026-12-05: pisahkan supaya pengembangan ke OLT
+lain lebih enak): himpunan perintah CLI dan OID SNMP sama,
+perbedaan yang diketahui (show version ambigu di C300, ifDescr
+kosong di C300, slot C300 sampai 14) dinyatakan sebagai hook kelas
+turunan. Yang dijaga di sini: isian model operator terkanonisasi
+supaya "c300"/"ZXA10 C300" tidak ditolak 501, tiap model
+menyelesaikan ke kelas drivernya sendiri, dan kapasitas port PON
+C300 penuh (224) diterima skema.
 """
 import pytest
 
 from app.core.exceptions import NotSupportedError
 from app.drivers.registry import canonical_model, get_driver_class
-from app.drivers.zte_c320 import ZteC320Driver
+from app.drivers.zte_c300 import ZteC300Driver
+from app.drivers.zte_c320 import ZteC320Driver, ZteGponBaseDriver
 from app.schemas.olt import OltCreate
 
 
@@ -29,9 +33,26 @@ def test_canonical_model_zte(raw, expected):
     assert canonical_model("zte", raw) == expected
 
 
-@pytest.mark.parametrize("raw", ["C300", "c300", "ZXA10 C300", "C320", "c320"])
-def test_registry_menyelesaikan_kedua_model(raw):
-    assert get_driver_class("zte", raw) is ZteC320Driver
+@pytest.mark.parametrize("raw,expected", [
+    ("C300", ZteC300Driver), ("c300", ZteC300Driver),
+    ("ZXA10 C300", ZteC300Driver), ("C320", ZteC320Driver),
+    ("c320", ZteC320Driver),
+])
+def test_registry_menyelesaikan_kedua_model(raw, expected):
+    assert get_driver_class("zte", raw) is expected
+
+
+def test_driver_per_model_turunan_basis_bersama():
+    # Kelas terpisah per model di atas satu basis: divergensi
+    # firmware berikutnya cukup diubah di kelas modelnya.
+    assert issubclass(ZteC300Driver, ZteGponBaseDriver)
+    assert issubclass(ZteC320Driver, ZteGponBaseDriver)
+    assert ZteC300Driver is not ZteC320Driver
+    assert ZteC300Driver.MODEL_NAME == "C300"
+    assert ZteC320Driver.MODEL_NAME == "C320"
+    assert ZteC300Driver.IFDESCR_RELIABLE is False
+    assert ZteC320Driver.IFDESCR_RELIABLE is True
+    assert ZteC300Driver.VERSION_COMMAND == "show version-running"
 
 
 def test_registry_model_tidak_dikenal_tetap_501():
@@ -40,11 +61,16 @@ def test_registry_model_tidak_dikenal_tetap_501():
 
 
 def test_driver_menyimpan_model_kanonis():
-    driver = ZteC320Driver(
+    driver = ZteC300Driver(
         host="192.0.2.1", cli_username="u", cli_password="p",
         cli_protocol="ssh", cli_port=22, snmp_community="public",
         snmp_port=161, model="C300")
     assert driver.model == "C300"
+    driver320 = ZteC320Driver(
+        host="192.0.2.1", cli_username="u", cli_password="p",
+        cli_protocol="ssh", cli_port=22, snmp_community="public",
+        snmp_port=161)
+    assert driver320.model == "C320"
 
 
 def _create_body(**over):

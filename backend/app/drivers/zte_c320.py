@@ -18,6 +18,7 @@ fetch_inventory + optical (Rx ONU/OLT) sekarang TERVERIFIKASI terhadap OLT SBI
 """
 
 import asyncio
+from collections import deque
 import inspect
 import logging
 import math
@@ -504,9 +505,30 @@ def _cached_uplink_names(host: str, cli_port: int) -> list[str]:
     return list(names)
 
 
-class ZteC320Driver(OltDriver):
+class ZteGponBaseDriver(OltDriver):
+    """Basis bersama keluarga ZTE ZXA10 GPON (C300, C320, dan model
+    berikutnya): perintah CLI dan OID SNMP keluarga ini sama,
+    perbedaan antar model dinyatakan sebagai atribut/hook kelas
+    turunan (VERSION_COMMAND, IFDESCR_RELIABLE, MAX_SLOT) supaya
+    model baru cukup menambah kelas turunan kecil, bukan menyalin
+    driver. Kelas turunan per model: ZteC320Driver di berkas ini,
+    ZteC300Driver di zte_c300.py."""
+
     vendor = "zte"
-    model = "C320"
+    MODEL_NAME = "C320"
+    # Perintah versi yang diterima model ini. "show version" ditolak
+    # sebagai ambiguous command di C300 (OLT SBI, 2026-10-24);
+    # "show version-running" diterima kedua model.
+    VERSION_COMMAND = "show version-running"
+    # ifDescr SNMP terisi nama port di C320 produksi; di C300
+    # produksi seluruhnya kosong sehingga nama uplink jatuh ke
+    # probe kartu (fallback generik di fetch_interfaces).
+    IFDESCR_RELIABLE = True
+    # Batas slot parser posisi (bukan batas sasis): C300 sampai 14
+    # slot, parser menerima sampai 64 supaya baris aneh ditolak
+    # oleh validasi posisi, bukan diam-diam terpotong.
+    MAX_SLOT = 64
+    model = MODEL_NAME
     port_range = (1, 16)
     capabilities = {"cli_rx", "snmp_rx", "tr069_profile"}
 
@@ -521,14 +543,13 @@ class ZteC320Driver(OltDriver):
         snmp_port: int,
         snmp_version: str = "2c",
         cli_enable_password: str | None = None,
-        model: str = "C320",
+        model: str | None = None,
     ) -> None:
         self._host = host
-        # Model kanonis ("C300"/"C320"): perintah dan OID kedua model
-        # sama, perbedaan yang diketahui ditangani generik (lihat
-        # registry.ZTE_MODELS). Disimpan supaya divergensi firmware
-        # berikutnya bisa dibedakan tanpa mengubah factory lagi.
-        self.model = model
+        # Model kanonis dari registry; kelas turunan per model sudah
+        # membawa MODEL_NAME-nya, parameter ini hanya penegasan dari
+        # factory dan tidak boleh bertentangan dengan kelasnya.
+        self.model = model or self.MODEL_NAME
         self._cli_username = cli_username
         self._cli_password = cli_password
         self._cli_protocol = cli_protocol
@@ -1036,9 +1057,7 @@ class ZteC320Driver(OltDriver):
         (atau sebaliknya) — bug nyata SmartOLT. Satu protokol gagal tidak membatalkan
         yang lain, jadi tiap percobaan punya try/except sendiri.
         """
-        command = "show version-running"
-        # "show version" ditolak sebagai ambiguous command di C300 (ketemu read-only
-        # via OLT SBI, 2026-10-24) — "show version-running" selalu diterima.
+        command = self.VERSION_COMMAND
         cli_ok, cli_message, raw_output = False, "", ""
         try:
             async with self._open_cli() as cli:
@@ -1082,7 +1101,7 @@ class ZteC320Driver(OltDriver):
         cli_ok = True
         try:
             async with self._open_cli() as cli:
-                for command in ("show card", "show processor", "show version-running"):
+                for command in ("show card", "show processor", self.VERSION_COMMAND):
                     try:
                         out = await self._read(cli, command)
                         _raise_on_cli_error(command, out)
@@ -1716,33 +1735,57 @@ class ZteC320Driver(OltDriver):
           SATU-SATUNYA metadata pelanggan yang ada di perangkat ini (39/39 ONU punya
           keduanya). Dibaca massal supaya tidak ada 39 perintah per-ONU.
         """
-        async with self._open_cli() as cli:
-            # Pembacaan menunggu prompt (show), BUKAN jeda timing:
-            # send_command_timing berhenti sesudah jeda tanpa data,
-            # jadi keluaran panjang yang terpotong di tengah kembali
-            # sebagai daftar lebih pendek tanpa tanda apa pun — dan
-            # penjaga keutuhan snapshot bersifat self-referential
-            # (state_total dari parse yang sama), sehingga potongan
-            # lolos sebagai snapshot utuh dan auto-hapus bisa menghapus
-            # ONU nyata. Pembacaan prompt gagal (prompt penutup tidak
-            # ditemukan) = DriverError jujur, job gagal tanpa menghapus.
-            state_out = await cli.show("show gpon onu state", read_timeout=120)
-            _raise_on_cli_error("show gpon onu state", state_out)
-            vlan_out = await cli.show("show vlan summary", read_timeout=120)
-            _raise_on_cli_error("show vlan summary", vlan_out)
-            config_out = await cli.show("show running-config", read_timeout=240)
-            _raise_on_cli_error("show running-config", config_out)
-            states = _parse_onu_state(state_out)
-            baseinfo: dict[tuple[int, int, int], tuple[str | None, str | None]] = {}
-            # Anggaran bersama fase baseinfo: satu PON lambat tidak boleh
-            # menghabiskan tenggat job 30 menit. PON yang melewati
-            # anggaran atau timeout dicatat tidak ter-resolve (serial
-            # kosong menaikkan state_unresolved, penjaga auto-hapus
-            # menahan diri), bukan menggagalkan seluruh inventaris.
-            baseinfo_deadline = time.monotonic() + 600
-            fresh_stack = AsyncExitStack()
+        async def _read_config() -> str:
+            async with self._open_cli() as cli:
+                out = await cli.show("show running-config", read_timeout=300)
+            _raise_on_cli_error("show running-config", out)
+            return out
+
+        async def _read_state_vlan() -> tuple[str, str]:
+            async with self._open_cli() as cli:
+                state = await cli.show("show gpon onu state", read_timeout=180)
+                _raise_on_cli_error("show gpon onu state", state)
+                vlan = await cli.show("show vlan summary", read_timeout=120)
+                _raise_on_cli_error("show vlan summary", vlan)
+            return state, vlan
+
+        # Tiga cabang baca sejajar (perintah pengguna 2026-12-05,
+        # percepatan onboarding OLT besar): running-config adalah
+        # bacaan terpanjang (TGR C300 2056 ONU: 157 detik, 3,5 MB)
+        # dan tidak bergantung pada state/baseinfo, jadi ketiganya
+        # berjalan bersamaan di sesi CLI terpisah (job baca paralel
+        # memang diizinkan DECISIONS). Bacaan per-ONU pon-onu-mng
+        # bukan pengganti: terukur 1,8+2,2 detik per ONU dan filter
+        # section tidak ada di firmware ini, jadi satu bacaan penuh
+        # tetap sumber massal termurah (0,08 detik per stanza).
+        # Daftar PON untuk baseinfo diambil dari SNMP (0,3 detik)
+        # supaya baseinfo mulai sebelum state selesai; SNMP gagal
+        # atau kosong berarti PON diambil dari state seperti dulu.
+        config_task = asyncio.create_task(_read_config())
+        state_task = asyncio.create_task(_read_state_vlan())
+        try:
+            pon_list = [(p.slot, p.port) for p in await self.list_pon_ports()]
+        except Exception:
+            pon_list = []
+        if not pon_list:
+            state_out, vlan_out = await state_task
+            pon_list = sorted({(s.slot, s.port) for s in _parse_onu_state(state_out)})
+            state_task = None
+        baseinfo: dict[tuple[int, int, int], tuple[str | None, str | None]] = {}
+        # Anggaran bersama fase baseinfo: satu PON lambat tidak boleh
+        # menghabiskan tenggat job 30 menit. PON yang melewati
+        # anggaran atau timeout dicatat tidak ter-resolve (serial
+        # kosong menaikkan state_unresolved, penjaga auto-hapus
+        # menahan diri), bukan menggagalkan seluruh inventaris.
+        baseinfo_deadline = time.monotonic() + 600
+        pon_queue: deque[tuple[int, int]] = deque(sorted(set(pon_list)))
+
+        async def _baseinfo_worker() -> None:
+            stack = AsyncExitStack()
             try:
-                for slot, port in sorted({(s.slot, s.port) for s in states}):
+                cli = await stack.enter_async_context(self._open_cli())
+                while pon_queue:
+                    slot, port = pon_queue.popleft()
                     remaining = baseinfo_deadline - time.monotonic()
                     if remaining < 10:
                         break
@@ -1760,10 +1803,10 @@ class ZteC320Driver(OltDriver):
                         # di sesi yang sama pasti gagal "sesi tidak bisa
                         # dipakai lagi", jadi sesi baru dibuka untuk sisa
                         # PON (temuan putaran 56). Gagal membuka sesi
-                        # baru mengakhiri fase baseinfo; PON sisa jujur
+                        # baru mengakhiri pekerja ini; PON sisa jujur
                         # tidak ter-resolve.
                         try:
-                            cli = await fresh_stack.enter_async_context(
+                            cli = await stack.enter_async_context(
                                 self._open_cli())
                         except Exception:
                             break
@@ -1775,7 +1818,21 @@ class ZteC320Driver(OltDriver):
                     # running-config yang %Error barulah gagal total.
                     baseinfo.update(_parse_onu_baseinfo(out))
             finally:
-                await fresh_stack.aclose()
+                await stack.aclose()
+
+        workers = [asyncio.create_task(_baseinfo_worker())
+                   for _ in range(min(2, max(1, len(pon_queue))))]
+        try:
+            config_out = await config_task
+            if state_task is not None:
+                state_out, vlan_out = await state_task
+            await asyncio.gather(*workers)
+        except BaseException:
+            for task in (config_task, state_task, *workers):
+                if task is not None and not task.done():
+                    task.cancel()
+            raise
+        states = _parse_onu_state(state_out)
         metadata = _parse_onu_metadata(config_out)
         sp_indices = _parse_onu_service_port_indices(config_out)
         pppoe = _parse_onu_pppoe(config_out)
@@ -4215,3 +4272,11 @@ def parse_uplink_config(config_text: str) -> dict[str, dict]:
             entry["untagged_vlans"] = ",".join(str(v) for v in sorted(set(untagged)))
         out[name] = entry
     return out
+
+
+class ZteC320Driver(ZteGponBaseDriver):
+    """ZTE ZXA10 C320: ifDescr SNMP terisi nama port uplink."""
+
+    MODEL_NAME = "C320"
+    model = "C320"
+    IFDESCR_RELIABLE = True

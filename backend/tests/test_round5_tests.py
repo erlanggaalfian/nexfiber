@@ -283,10 +283,11 @@ async def test_enqueue_skips_save_config_when_disabled(monkeypatch):
 
 def test_registry_unknown_vendor_is_501_not_500():
     from app.drivers.registry import get_driver_class
+    from app.drivers.zte_c300 import ZteC300Driver
     from app.drivers.zte_c320 import ZteC320Driver
 
     assert get_driver_class("zte", "C320") is ZteC320Driver
-    assert get_driver_class("zte", "C300") is ZteC320Driver
+    assert get_driver_class("zte", "C300") is ZteC300Driver
     for vendor, model in (("cdata", "FD1608"), ("zte", "C999"), ("huawei", "MA5800")):
         with pytest.raises(NotSupportedError) as exc:
             get_driver_class(vendor, model)
