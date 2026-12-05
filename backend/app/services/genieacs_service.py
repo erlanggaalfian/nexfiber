@@ -474,7 +474,8 @@ class GenieAcsClient:
                 # ONU 621): query di atas tidak menemukannya.
                 # Device yang koneksi PPP-nya terbaca (IP eksternal
                 # ada) tetapi Username-nya belum termuat di-refresh
-                # subtree WAN-nya sekali (maks 5 device), lalu
+                # subtree WAN-nya sekali (maks 15 device; terukur
+                # 12 device basi di ACS produksi 2026-12-05), lalu
                 # Username dibaca ulang dari pohon penuhnya.
                 proj_paths = []
                 for wcd in (1, 2):
@@ -498,7 +499,7 @@ class GenieAcsClient:
                             not any(e.get("username") for e in ppp):
                         stale.append(candidate)
                 matched: list[str] = []
-                for candidate in stale[:5]:
+                for candidate in stale[:15]:
                     try:
                         await self.refresh(
                             candidate, "InternetGatewayDevice.WANDevice")
