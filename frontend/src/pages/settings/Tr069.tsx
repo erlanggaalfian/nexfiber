@@ -305,6 +305,9 @@ export function Tr069() {
         disabled={!canWrite || !s}
         canWrite={canWrite}
         saveDisabled={!s || cwmpUrl === null || cwmpUrl.trim() === "" || cwmpUrl === s?.cwmp_url}
+        saveReason={!s ? "Status ACS belum terbaca, pengaturan belum dapat disimpan."
+          : cwmpUrl !== null && cwmpUrl.trim() === "" ? "URL CWMP tidak boleh kosong."
+          : "Belum ada perubahan untuk disimpan."}
         busy={saveSettings.isPending}
         onSave={() => cwmpUrl && saveSettings.mutate(cwmpUrl.trim())}
         error={saveSettings.error?.message ?? null}
@@ -404,12 +407,20 @@ export function Tr069() {
           <tr key={d.device_id}>
             <td className="font-mono-num break-all">{d.serial_number ?? d.device_id}</td>
             <td>{d.model ?? d.manufacturer ?? "—"}</td>
-            <td><span title={fmtDateTime(d.last_inform)}>{fmtAgo(d.last_inform)}</span></td>
+            {/* Waktu persis terlihat, relatifnya di title: pola yang
+                sama dengan tabel Kesalahan di bawah dan sel tanggal
+                UserManagement (putaran 68). Relatif saja menyembunyikan
+                jam inform terakhir dari operator yang menelusuri ONU
+                yang berhenti inform. */}
+            <td className="font-mono-num whitespace-nowrap"><span title={fmtAgo(d.last_inform)}>{fmtDateTime(d.last_inform)}</span></td>
             <td>
               {/* Area klik tautan diperluas pola DRow (-my-2.5 py-2.5):
-                  tautan teks polos hanya setinggi baris teks. */}
+                  tautan teks polos hanya setinggi baris teks. min-h-10
+                  menggenapkan kotak klik ke 40px setoken sm (leading +
+                  padding saja 39px, kelas cacat yang sama dengan
+                  tautan OLT/ONU Detail ONU putaran 69). */}
               {d.onu_id ? (
-                <Link className="-my-2.5 inline-flex items-center py-2.5 break-words text-brand-text hover:underline" to={`/onu/${d.onu_id}`}>
+                <Link className="-my-2.5 inline-flex min-h-10 items-center py-2.5 break-words text-brand-text hover:underline" to={`/onu/${d.onu_id}`}>
                   {d.onu_name?.trim() ? d.onu_name : `ONU ${d.onu_id}`}
                 </Link>
               ) : <span className="text-muted">Tidak terpasang</span>}
@@ -423,7 +434,7 @@ export function Tr069() {
               <span className="font-mono-num font-medium break-all">{d.serial_number ?? d.device_id}</span>
               {d.config_method && <TonePill tone={d.config_method === "tr069" ? "brand" : "idle"}>{d.config_method === "tr069" ? "TR-069" : "OMCI"}</TonePill>}
             </div>
-            <p className="mt-1 text-sm text-muted">{d.model ?? d.manufacturer ?? "—"} · inform <span title={fmtDateTime(d.last_inform)}>{fmtAgo(d.last_inform)}</span></p>
+            <p className="mt-1 text-sm text-muted">{d.model ?? d.manufacturer ?? "—"} · inform <span className="font-mono-num" title={fmtAgo(d.last_inform)}>{fmtDateTime(d.last_inform)}</span></p>
             {d.onu_id && (
               /* Target sentuh 44px seperti tautan nama kartu Graph
                  Data, bukan baris teks 20px (probe 1810). */

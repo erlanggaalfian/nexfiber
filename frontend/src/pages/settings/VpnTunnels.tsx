@@ -277,6 +277,9 @@ export function VpnTunnels() {
         disabled={!canWrite || !d}
         canWrite={canWrite}
         saveDisabled={!d || host === null || host.trim() === "" || host === d?.server_host}
+        saveReason={!d ? "Data VPN belum terbaca, host belum dapat disimpan."
+          : host !== null && host.trim() === "" ? "Host tidak boleh kosong."
+          : "Belum ada perubahan untuk disimpan."}
         busy={saveHost.isPending}
         onSave={() => host && saveHost.mutate(host.trim())}
         error={saveHost.error?.message ?? null}
@@ -335,7 +338,9 @@ export function VpnTunnels() {
             <p className="mt-1 flex flex-wrap gap-x-1.5 text-xs text-muted">
               <span className="min-w-0 font-mono-num">{t.routes.length ? t.routes.join(", ") : "Tanpa rute"}</span>
               <span className="font-mono-num whitespace-nowrap">· <TrafficText t={t} /></span>
-              <span className="whitespace-nowrap">· terakhir <span title={fmtDateTime(t.last_seen_at)}>{fmtAgo(t.last_seen_at)}</span></span>
+              {/* Waktu persis terlihat seperti kartu TR-069: title
+                  relatif saja tidak terjangkau sentuhan. */}
+              <span className="whitespace-nowrap">· terakhir <span className="font-mono-num" title={fmtAgo(t.last_seen_at)}>{fmtDateTime(t.last_seen_at)}</span></span>
             </p>
             <div className={cardActions}>
               <Button size="sm" variant="secondary" className={canWrite ? "w-full" : "col-span-2 w-full"} aria-label={`Skrip ${t.username}`} onClick={() => setScriptFor(t)}>Skrip</Button>

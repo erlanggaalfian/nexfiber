@@ -225,14 +225,15 @@ export function OnuIdentityCard(
                action={<span className="font-mono-num text-xs text-muted">ID: {d.id}</span>}>
           <div className="flex flex-col">
             {/* Tautan nilai memakai pola tombol DRow (-my-2.5 py-2.5):
-                area klik desktop sekitar 39px tanpa meninggikan baris,
-                mobile 44px. Tautan teks polos hanya 19px (probe
-                putaran 39). */}
+                kotak klik tepat 40px desktop (lg:min-h-10; leading 19px
+                + padding 20px saja = 39px, probe putaran 68) tanpa
+                meninggikan baris 28px, mobile 44px. Tautan teks polos
+                hanya 19px (probe putaran 39). */}
             <DRow label="OLT" value={
-              <Link className="-my-2.5 inline-flex min-h-11 items-center py-2.5 text-brand-text hover:underline lg:min-h-0" to={`/olt/${d.olt_id}`}>{d.olt_name}</Link>
+              <Link className="-my-2.5 inline-flex min-h-11 items-center py-2.5 text-brand-text hover:underline lg:min-h-10" to={`/olt/${d.olt_id}`}>{d.olt_name}</Link>
             } />
             <DRow label="ONU" value={
-              <Link className="-my-2.5 inline-flex min-h-11 items-center py-2.5 text-brand-text hover:underline lg:min-h-0" to={`/configured?olt_id=${d.olt_id}`}>
+              <Link className="-my-2.5 inline-flex min-h-11 items-center py-2.5 text-brand-text hover:underline lg:min-h-10" to={`/configured?olt_id=${d.olt_id}`}>
                 {onuIf}
               </Link>
             } />

@@ -122,7 +122,7 @@ check("ubin KPI Graph Data rata di dalam kartu OLT", () => {
 });
 
 check("meta kartu VPN mobile utuh per segmen", () => {
-  assert.ok(vpn.includes('· terakhir <span title={fmtDateTime(t.last_seen_at)}>'),
+  assert.ok(vpn.includes('· terakhir <span className="font-mono-num" title={fmtAgo(t.last_seen_at)}>'),
     "segmen terakhir VPN harus utuh satu span nowrap");
   assert.ok(!vpn.includes('{" · terakhir "}'), "pemisah lama VPN kembali");
 });
@@ -409,6 +409,37 @@ check("segmen rentang dan kontrol Detail ONU mencapai 40px desktop", () => {
   assert.ok(shared.includes("lg:min-h-10 lg:min-w-10"), "tombol mata PPPoE harus 40px desktop");
   assert.ok(shared.includes("hover:bg-surface lg:min-h-10 lg:px-1.5"), "chip IP harus 40px desktop");
   assert.ok(shared.includes("focus-visible:underline lg:min-h-10"), "tombol nilai DRow harus tepat 40px, bukan 39px");
+});
+
+check("tautan breadcrumb Detail ONU dan tautan ONU TR-069 tepat 40px (putaran 69)", () => {
+  assert.ok(onuHeader.includes('hover:underline lg:min-h-10" to={`/olt/${d.olt_id}`}'),
+    "tautan OLT Detail ONU harus 40px desktop");
+  assert.ok(onuHeader.includes('hover:underline lg:min-h-10" to={`/configured?olt_id=${d.olt_id}`}'),
+    "tautan ONU Detail ONU harus 40px desktop");
+  assert.ok(!onuHeader.includes("lg:min-h-0"), "tautan breadcrumb 39px lama kembali");
+  assert.ok(tr069.includes("min-h-10 items-center py-2.5 break-words"),
+    "tautan ONU tabel perangkat TR-069 harus 40px");
+});
+
+check("Simpan pengaturan sebaris dan tab Lanjutan menyebut sebab matinya (putaran 69)", () => {
+  assert.ok(crud.includes("saveReason"), "InlineSettingCard harus menerima sebab Simpan mati");
+  assert.ok(crud.includes("aria-describedby={showReason ? reasonId : undefined}"),
+    "sebab Simpan mati harus terhubung ke tombolnya");
+  assert.ok(tr069.includes("saveReason={"), "kartu ACS TR-069 harus meneruskan sebab Simpan mati");
+  assert.ok(vpn.includes("saveReason={"), "kartu host VPN harus meneruskan sebab Simpan mati");
+  assert.ok(networkTabs.includes("isSuperadmin && !dirty"),
+    "tab Lanjutan harus menyebut belum ada perubahan saat Simpan mati");
+});
+
+check("waktu inform TR-069 dan terakhir terlihat VPN persis terlihat (putaran 69)", () => {
+  assert.ok(tr069.includes("title={fmtAgo(d.last_inform)}>{fmtDateTime(d.last_inform)}"),
+    "inform terakhir harus waktu persis terlihat, relatif di title");
+  assert.ok(!tr069.includes("title={fmtDateTime(d.last_inform)}>{fmtAgo(d.last_inform)}"),
+    "inform relatif saja kembali");
+  assert.ok(vpn.includes("title={fmtAgo(t.last_seen_at)}>{fmtDateTime(t.last_seen_at)}"),
+    "terakhir terlihat VPN harus waktu persis terlihat");
+  assert.ok(hardwareCard.includes('title={`eth_0/${i + 1}`}'),
+    "label eth terpotong harus ber-title");
 });
 
 check("DHCP port memakai label bersama, bukan token mentah", () => {

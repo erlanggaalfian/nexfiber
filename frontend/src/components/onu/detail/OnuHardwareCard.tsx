@@ -134,7 +134,7 @@ export function OnuHardwareCard(
                   <div className="flex min-w-0 items-center gap-2">
                     <div className="min-w-0 grow">
                       <p className="font-semibold text-ink">LAN {i + 1}</p>
-                      <p className="truncate font-mono-num text-xs text-muted">eth_0/{i + 1}</p>
+                      <p className="truncate font-mono-num text-xs text-muted" title={`eth_0/${i + 1}`}>eth_0/{i + 1}</p>
                     </div>
                     <ConfigureLink disabled={cfgBlocked} disabledReason={cfgBlocked ? cfgReason : undefined} label={`Konfigurasi eth_0/${i + 1}`}
                                    onClick={() => onAction({ kind: "eth-port", port: i + 1 })} />
@@ -226,7 +226,7 @@ export function OnuHardwareCard(
                   <div className="flex min-w-0 items-center gap-2">
                     <div className="min-w-0 grow">
                       <p className="font-semibold text-ink">SSID {i + 1}</p>
-                      <p className="truncate font-mono-num text-xs text-muted">wifi_0/{i + 1}</p>
+                      <p className="truncate font-mono-num text-xs text-muted" title={`wifi_0/${i + 1}`}>wifi_0/{i + 1}</p>
                     </div>
                     <ConfigureLink disabled={cfgBlocked} disabledReason={cfgBlocked ? cfgReason : undefined} label={`Konfigurasi wifi_0/${i + 1}`}
                                    onClick={() => onAction({ kind: "wifi-port", port: i + 1 })} />

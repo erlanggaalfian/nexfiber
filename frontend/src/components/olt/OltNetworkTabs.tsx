@@ -536,6 +536,10 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
         {dirty && <Button variant="secondary" className="w-full sm:w-auto" onClick={() => setForm(null)}>Urungkan perubahan</Button>}
         <Button className="w-full sm:w-auto" busy={saveConfig.isPending} onClick={() => saveConfig.mutate()}>Simpan konfigurasi ke OLT</Button>
       </div>
+      {/* Simpan mati karena belum ada perubahan dinyatakan seperti
+          kaki DrawerShell; sebab tidak sah sudah terbaca di galat
+          per isian, sebab peran di catatan Superadmin di bawah. */}
+      {isSuperadmin && !dirty && <p className="mt-3 text-sm text-muted">Belum ada perubahan untuk disimpan.</p>}
       {!isSuperadmin && <p className="mt-3 text-sm text-muted">Pengaturan ini berlaku global untuk semua OLT; hanya Superadmin yang bisa mengubahnya.</p>}
     </TabShell>
   );

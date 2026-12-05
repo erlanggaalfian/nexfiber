@@ -99,12 +99,18 @@ export function MetaItem({ label, mono = false, truncate = false, title, classNa
  *  catatan di bawahnya. Sebelumnya kedua halaman menulis cangkang dan
  *  baris isian yang sama sendiri-sendiri. `banner` tampil di atas
  *  baris isian (mis. status gagal dimuat), `note` di bawahnya. */
-export function InlineSettingCard({ title, label, value, onChange, placeholder, disabled, canWrite, saveDisabled, busy, onSave, error, banner, note }: {
+export function InlineSettingCard({ title, label, value, onChange, placeholder, disabled, canWrite, saveDisabled, saveReason, busy, onSave, error, banner, note }: {
   title: string; label: string; value: string; onChange: (v: string) => void;
   placeholder?: string; disabled?: boolean; canWrite: boolean;
   saveDisabled?: boolean; busy?: boolean; onSave: () => void;
+  /** Sebab Simpan mati (belum berubah, kosong, data belum terbaca):
+   *  dinyatakan terlihat di bawah baris isian seperti kaki DrawerShell,
+   *  bukan dibiarkan operator menebak kenapa tombol utamanya mati. */
+  saveReason?: string;
   error?: string | null; banner?: ReactNode; note?: ReactNode;
 }) {
+  const reasonId = useId();
+  const showReason = !!saveDisabled && !busy && !!saveReason;
   // Bantalan nol di bawah lg seperti StatCard: section pipih tanpa
   // bingkai tidak boleh menggeser judul dan isiannya 20px dari rel
   // kiri halaman (tangkapan putaran 57).
@@ -124,11 +130,14 @@ export function InlineSettingCard({ title, label, value, onChange, placeholder, 
         </div>
         {canWrite && (
           <Button variant="primary" className="w-full sm:w-auto"
-                  disabled={saveDisabled} busy={busy} onClick={onSave}>
+                  disabled={saveDisabled} busy={busy} onClick={onSave}
+                  title={showReason ? saveReason : undefined}
+                  aria-describedby={showReason ? reasonId : undefined}>
             Simpan
           </Button>
         )}
       </div>
+      {showReason && <p id={reasonId} className="mt-2 text-xs text-muted">{saveReason}</p>}
       {error && <p className="mt-2 text-sm text-down">{error}</p>}
       {note}
     </section>
