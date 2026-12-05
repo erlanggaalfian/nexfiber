@@ -112,8 +112,12 @@ export function WifiPortModal(
                 dirty={changed}
                 disabled={disabled}
                 extra={
+                  /* Dukungan hapus belum terbukti: tombol terhalang
+                     berpenjelasan, klik membuka dialog yang menyebut
+                     sebabnya, bukan mati diam. */
                   <Button size="md" variant="danger"
-                          disabled={clearSupported !== true || busy}
+                          blocked={clearSupported !== true && !busy} disabled={busy}
+                          aria-label={clearSupported !== true ? "Hapus setelan WiFi: belum dapat dijalankan, lihat penjelasannya" : undefined}
                           onClick={() => setConfirmClear(true)}>
                     Hapus setelan WiFi
                   </Button>
@@ -180,8 +184,18 @@ export function WifiPortModal(
     </ModalShell>
     {confirmClear && (
       <ConfirmShell guard title="Hapus setelan WiFi?"
-                    body={`Setelan WiFi port wifi_0/${port} di perangkat dihapus: SSID, kata sandi, dan mode port kembali kosong. Pelanggan yang terhubung ke SSID ini akan terputus.`}
+                    body={clearSupported === true
+                      ? `Setelan WiFi port wifi_0/${port} di perangkat dihapus: SSID, kata sandi, dan mode port kembali kosong. Pelanggan yang terhubung ke SSID ini akan terputus.`
+                      : clearSupported === null
+                        ? "Dukungan hapus setelan WiFi masih dimuat. Tunggu sebentar, lalu coba lagi."
+                        : "Hapus setelan WiFi belum didukung untuk ONU ini: sintaks hapusnya belum terverifikasi di perangkat, jadi setelan tidak diubah dari sini."}
                     action="Hapus setelan" busy={busy} error={error}
+                    disabled={clearSupported !== true}
+                    disabledReason={clearSupported === null
+                      ? "Dukungan hapus setelan WiFi masih dimuat"
+                      : clearSupported !== true
+                        ? "Sintaks hapus setelan WiFi belum terverifikasi di perangkat"
+                        : undefined}
                     onClose={() => setConfirmClear(false)}
                     onConfirm={() => onClear(port)} />
     )}

@@ -117,7 +117,7 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
               {/* Versi HW/SW kolom desktop tidak boleh hilang di mobile:
                   kartu mobile satu-satunya permukaan kartu di layar kecil. */}
               {(c.hardware_version || c.software_version) && (
-                <p className="mt-3 font-mono-num text-xs text-muted">
+                <p className="mt-3 font-mono-num text-xs break-words text-muted">
                   Versi HW {c.hardware_version ?? "—"} · Versi SW {c.software_version ?? "—"}
                 </p>
               )}
@@ -132,7 +132,7 @@ export function OltCardsTable({ cards }: { cards: OltCard[] }) {
                   mono-num semibold di atas, tipe dan fungsi muted di bawah. */}
               <td>
                 <span className="block font-mono-num text-sm font-semibold">{c.slot}</span>
-                <span className="block text-xs text-muted">
+                <span className="block text-xs break-words text-muted">
                   {c.real_type ?? c.cfg_type ?? "—"}{cardFunction(c) ? ` · ${cardFunction(c)}` : ""}
                 </span>
               </td>

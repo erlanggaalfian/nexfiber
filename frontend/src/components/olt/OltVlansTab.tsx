@@ -38,6 +38,17 @@ const pushFailed = (v: Vlan) =>
   v.push_state === "failed" || (v.olt_id !== null && !v.is_active && v.push_state !== "pending");
 const pushPending = (v: Vlan) => v.push_state === "pending";
 
+/** Sebab tombol Port terhalang, satu sumber untuk kartu, baris tabel,
+ *  dan dialog penjelasnya: null berarti port uplink bisa diatur. */
+const portBlockReason = (v: Vlan): string | null =>
+  v.olt_id === null
+    ? "VLAN global tidak punya port uplink per OLT, jadi portnya tidak diatur di sini."
+    : pushFailed(v)
+      ? "Kirim VLAN ini ke OLT gagal. Kirim ulang dulu lewat tombol Kirim ulang di baris yang sama, lalu atur portnya."
+      : pushPending(v)
+        ? "Kirim VLAN ini ke OLT masih berjalan. Tunggu sampai selesai, lalu atur portnya."
+        : null;
+
 function PushStatePill({ vlan }: { vlan: Vlan }) {
   if (pushFailed(vlan)) return <TonePill tone="down">Kirim gagal</TonePill>;
   if (pushPending(vlan)) return <TonePill tone="warn">Kirim berjalan</TonePill>;
@@ -300,6 +311,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
   const [edit, setEdit] = useState<Vlan | null>(null);
   const [adding, setAdding] = useState(false);
   const [ports, setPorts] = useState<Vlan | null>(null);
+  const [portBlockedFor, setPortBlockedFor] = useState<Vlan | null>(null);
   const [remove, setRemove] = useState<Vlan | null>(null);
   const [delJob, setDelJob] = useState<number | null>(null);
 
@@ -458,10 +470,9 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
                   {pushBusyFor(v) ? "Mengantre kirim…" : "Kirim ulang"}
                 </Button>
               )}
-              <Button size="sm" variant="secondary" className="w-full" disabled={v.olt_id === null || pushFailed(v) || pushPending(v)}
-                      aria-label={`Atur port uplink ${v.name}`}
-                      title={v.olt_id === null ? "VLAN global tidak punya port uplink" : pushFailed(v) ? "Kirim VLAN ini gagal, kirim ulang dulu" : pushPending(v) ? "Kirim VLAN ini masih berjalan" : undefined}
-                      onClick={() => setPorts(v)}>Port</Button>
+              <Button size="sm" variant="secondary" className="w-full" blocked={portBlockReason(v) !== null}
+                      aria-label={portBlockReason(v) ? `Atur port uplink ${v.name}: ${portBlockReason(v)}` : `Atur port uplink ${v.name}`}
+                      onClick={() => (portBlockReason(v) ? setPortBlockedFor(v) : setPorts(v))}>Port</Button>
               <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ${v.name}`} onClick={() => setEdit(v)}>Ubah</Button>
               {/* Tanpa Push ulang ada tiga aksi: Hapus melebar penuh. */}
               <Button size="sm" variant="danger" className={`w-full ${pushFailed(v) ? "" : "col-span-2"}`} aria-label={`Hapus ${v.name}`} onClick={() => setRemove(v)}>Hapus</Button>
@@ -514,10 +525,9 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
                     {pushBusyFor(v) ? "Mengantre kirim…" : "Kirim ulang"}
                   </Button>
                 )}
-                <Button size="sm" variant="quiet" disabled={v.olt_id === null || pushFailed(v) || pushPending(v)}
-                        aria-label={`Atur port uplink ${v.name}`}
-                        title={v.olt_id === null ? "VLAN global tidak punya port uplink" : pushFailed(v) ? "Kirim VLAN ini gagal, kirim ulang dulu" : pushPending(v) ? "Kirim VLAN ini masih berjalan" : undefined}
-                        onClick={() => setPorts(v)}>Port</Button>
+                <Button size="sm" variant="quiet" blocked={portBlockReason(v) !== null}
+                        aria-label={portBlockReason(v) ? `Atur port uplink ${v.name}: ${portBlockReason(v)}` : `Atur port uplink ${v.name}`}
+                        onClick={() => (portBlockReason(v) ? setPortBlockedFor(v) : setPorts(v))}>Port</Button>
                 <Button size="sm" variant="quiet" aria-label={`Ubah ${v.name}`} onClick={() => setEdit(v)}>Ubah</Button>
                 <Button size="sm" variant="dangerQuiet" aria-label={`Hapus ${v.name}`} onClick={() => setRemove(v)}>Hapus</Button>
               </div>
@@ -535,6 +545,14 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
       )}
       {ports && (
         <PortsDrawer oltId={oltId} vlan={ports} ports={uplinkPorts} onClose={() => setPorts(null)} />
+      )}
+      {portBlockedFor && (
+        <Confirm title={`Port uplink VLAN ${portBlockedFor.vlan_id}`}
+                 body={portBlockReason(portBlockedFor) ?? ""}
+                 action="Atur port" danger={false}
+                 disabled disabledReason={portBlockReason(portBlockedFor) ?? undefined}
+                 onClose={() => setPortBlockedFor(null)}
+                 onConfirm={() => setPortBlockedFor(null)} />
       )}
       {pushTarget && (
         <ModalShell

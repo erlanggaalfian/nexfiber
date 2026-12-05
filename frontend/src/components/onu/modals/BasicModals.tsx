@@ -138,17 +138,17 @@ export function ReplaceSnModal(
       <Row label="Nomor seri saat ini">
         <span className="font-mono-num text-sm text-muted">{currentSn}</span>
       </Row>
-      <Row label="Nomor seri baru">
+      {/* Galat lewat prop error Row: Row memasang aria-invalid dan
+          aria-describedby ke input; span kustom lama memutus hubungan
+          itu karena anak Row bukan lagi satu kontrol. */}
+      <Row label="Nomor seri baru" error={sn !== "" && !ok
+        ? sn === currentSn.toUpperCase()
+          ? "Nomor seri baru sama dengan nomor seri saat ini."
+          : "Nomor seri harus 8 sampai 20 huruf kapital atau angka."
+        : undefined}>
         <input className={`${field} font-mono-num`} value={sn} autoComplete="off" spellCheck={false} aria-label="Nomor seri baru" autoFocus={shouldAutoFocus()}
                placeholder="Nomor seri ONU pengganti"
                onChange={(e) => setSn(e.target.value.trim().toUpperCase())} />
-        {sn !== "" && !ok && (
-          <span className="mt-1.5 block text-xs text-down">
-            {sn === currentSn.toUpperCase()
-              ? "Nomor seri baru sama dengan nomor seri saat ini."
-              : "Nomor seri harus 8 sampai 20 huruf kapital atau angka."}
-          </span>
-        )}
       </Row>
     </ModalShell>
   );

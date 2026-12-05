@@ -37,6 +37,18 @@ const opticalCard = src("components", "onu", "detail", "OnuOpticalCard.tsx");
 const daftarOnuTab = src("components", "olt", "OltDaftarOnuTab.tsx");
 const oltDetailTab = src("components", "olt", "OltDetailTab.tsx");
 const onuTypes = src("pages", "settings", "OnuTypes.tsx");
+const segmented = src("components", "ui", "SegmentedControl.tsx");
+const hardwareCard = src("components", "onu", "detail", "OnuHardwareCard.tsx");
+const serviceCard = src("components", "onu", "detail", "OnuServiceCard.tsx");
+const diagnostics = src("components", "onu", "detail", "OnuDiagnosticsPanel.tsx");
+const ethPortModal = src("components", "onu", "modals", "EthPortModal.tsx");
+const moveModal = src("components", "onu", "modals", "MoveModal.tsx");
+const attachedVlans = src("components", "onu", "modals", "AttachedVlansModal.tsx");
+const basicModals = src("components", "onu", "modals", "BasicModals.tsx");
+const wifiPortModal = src("components", "onu", "modals", "WifiPortModal.tsx");
+const oltDetail = src("pages", "OltDetail.tsx");
+const uplinkTable = src("components", "olt", "OltUplinkTable.tsx");
+const cardsTable = src("components", "olt", "OltCardsTable.tsx");
 
 let passed = 0;
 const check = (name, fn) => {
@@ -383,6 +395,137 @@ check("Kemampuan ONU Types membungkus di bawah xl, satu baris mulai xl", () => {
     "nowrap Kemampuan hanya mulai xl");
   assert.ok(!onuTypes.includes('className="whitespace-nowrap">{label(CAPABILITIES'),
     "nowrap Kemampuan di semua lebar kembali (meluber ke sel Status di lg)");
+});
+
+check("segmen rentang dan kontrol Detail ONU mencapai 40px desktop", () => {
+  assert.ok(segmented.includes("lg:min-h-10"), "segmen rentang harus 40px setoken sm");
+  assert.ok(!segmented.includes("lg:min-h-9"), "segmen 36px lama kembali (probe putaran 67)");
+  assert.ok(segmented.includes("p-[1px]"), "wadah segmented harus 44px sejajar PillTabs");
+  assert.ok(shared.includes("lg:min-h-10 lg:min-w-0 lg:px-0"), "ConfigureLink harus 40px desktop");
+  assert.ok(shared.includes("lg:min-h-10 lg:min-w-10"), "tombol mata PPPoE harus 40px desktop");
+  assert.ok(shared.includes("hover:bg-surface lg:min-h-10 lg:px-1.5"), "chip IP harus 40px desktop");
+  assert.ok(shared.includes("focus-visible:underline lg:min-h-10"), "tombol nilai DRow harus tepat 40px, bukan 39px");
+});
+
+check("DHCP port memakai label bersama, bukan token mentah", () => {
+  assert.ok(data.includes("ETH_DHCP_LABEL"), "peta label DHCP bersama hilang");
+  assert.ok(data.includes('none: "Tanpa kontrol"'), "label none harus Tanpa kontrol");
+  assert.ok(hardwareCard.includes("ethDhcpLabel(cfg.dhcp)"), "tabel port harus memakai label DHCP bersama");
+  assert.ok(!hardwareCard.includes("cfg.dhcp ? cfg.dhcp"), "token DHCP mentah kembali di tabel port");
+  assert.ok(ethPortModal.includes("ETH_DHCP_OPTIONS"), "popup port harus memakai opsi DHCP bersama");
+  assert.ok(!ethPortModal.includes("const DHCP = ["), "daftar DHCP lokal popup port kembali");
+});
+
+check("Atur port terhalang menyebut sebabnya terlihat dan di aria-label", () => {
+  assert.ok(shared.includes("disabledReason"), "ConfigureLink harus menerima sebab terhalang");
+  assert.ok(hardwareCard.includes("OLT tidak terjangkau: konfigurasi port belum dapat diubah."),
+    "catatan sebab OLT tidak terjangkau hilang");
+  assert.ok(hardwareCard.includes("Status ONU belum diketahui: konfigurasi port belum dapat diubah"),
+    "catatan sebab status belum diketahui hilang");
+  assert.ok(hardwareCard.includes("disabledReason={cfgBlocked ? cfgReason : undefined}"),
+    "ConfigureLink port harus meneruskan sebabnya");
+});
+
+check("Reboot Port PON terhalang berpenjelasan dan kartu mobile terpaginasi", () => {
+  assert.ok(pon.includes("blocked={p.online_count === 0}"), "Reboot tanpa ONU online harus pola blocked");
+  assert.ok(!pon.includes("disabled={p.online_count === 0}"), "Reboot mati ber-title kembali");
+  assert.ok(pon.includes('disabledReason={rebootFor.online_count === 0 ? "Tidak ada ONU online di port ini"'),
+    "dialog Reboot harus menyebut sebab aksinya mati");
+  assert.ok(pon.includes("cardPageSize={12}"), "kartu Port PON mobile harus 12 per halaman");
+  assert.ok(crud.includes("cardPageSize"), "TableCard harus mendukung paginasi kartu");
+  assert.ok(crud.includes("Math.min(cardPage, cardPages)"), "halaman kartu harus dijepit ke rentang sah");
+});
+
+check("tombol Port VLAN terhalang membuka dialog sebabnya", () => {
+  assert.ok(vlansTab.includes("const portBlockReason"), "sumber sebab Port bersama hilang");
+  assert.ok(vlansTab.includes("blocked={portBlockReason(v) !== null}"), "tombol Port harus pola blocked");
+  assert.ok(!vlansTab.includes("disabled={v.olt_id === null || pushFailed(v) || pushPending(v)}"),
+    "tombol Port mati ber-title kembali");
+  assert.ok(vlansTab.includes("Kirim ulang dulu lewat tombol Kirim ulang"), "sebab push gagal harus menunjuk jalan keluarnya");
+});
+
+check("Simpan konfigurasi OLT berumpan balik dan terhalang berpenjelasan", () => {
+  assert.ok(oltDetail.includes('toast.success("Job simpan konfigurasi diantrekan")'),
+    "sukses simpan konfigurasi tidak boleh diam");
+  assert.ok(oltDetail.includes("blocked={unreachable}"), "Simpan saat OLT tidak terjangkau harus pola blocked");
+  assert.ok(oltDetail.includes("Coba sinkronkan dulu sampai OLT menjawab."), "catatan sebab simpan terhalang hilang");
+});
+
+check("pengaturan tambahan Detail OLT menyatakan keadaan memuatnya", () => {
+  assert.ok(oltDetailTab.includes("Memuat pengaturan tambahan…"), "keadaan memuat pengaturan tambahan hilang");
+  assert.ok(oltDetailTab.includes('settingsQ.isPending && ('), "catatan memuat harus terikat query pengaturan");
+});
+
+check("modal Pindah PON tidak menampilkan select kosong saat memuat atau gagal", () => {
+  assert.ok(moveModal.includes("ponPorts.isPending ? ("), "keadaan memuat harus menggantikan select");
+  assert.ok(moveModal.includes("ponPorts.isError ? ("), "keadaan gagal harus menggantikan select");
+  assert.ok(moveModal.includes("Daftar PON gagal dimuat."), "pesan gagal daftar PON hilang");
+});
+
+check("VLAN terpasang kosong menyebut sebabnya walau belum ada VLAN awal", () => {
+  assert.ok(attachedVlans.includes("empty && shown.length > 0"), "galat kosong harus tampil selama ada pilihan");
+  assert.ok(!attachedVlans.includes("empty && current.length > 0"), "syarat lama yang menyembunyikan sebab kembali");
+});
+
+check("galat nomor seri baru terhubung ke input lewat Row", () => {
+  assert.ok(basicModals.includes('error={sn !== "" && !ok'), "galat nomor seri harus lewat prop error Row");
+  assert.ok(!basicModals.includes('className="mt-1.5 block text-xs text-down"'),
+    "span galat kustom yang memutus aria-describedby kembali");
+});
+
+check("hapus setelan WiFi terhalang menjelaskan sebabnya di dialog", () => {
+  assert.ok(wifiPortModal.includes("blocked={clearSupported !== true && !busy}"),
+    "tombol hapus WiFi harus pola blocked saat dukungan belum terbukti");
+  assert.ok(wifiPortModal.includes("sintaks hapusnya belum terverifikasi di perangkat"),
+    "dialog harus menyebut sebab dukungan belum terbukti");
+  assert.ok(wifiPortModal.includes("disabledReason={clearSupported === null"),
+    "aksi dialog harus beralasan saat dukungan masih dimuat");
+});
+
+check("panel Status menjelaskan Firmware, TR-069, dan ekspor LIVE yang terhalang", () => {
+  assert.ok(diagnostics.includes("Firmware belum didukung backend Nexfiber."), "catatan Firmware hilang");
+  assert.ok(diagnostics.includes("blocked={!isManager || d.config_method !== \"tr069\"}"),
+    "tombol TR-069 terhalang harus bisa diklik untuk penjelasan");
+  assert.ok(diagnostics.includes("Pasang profil lewat baris Profil TR-069"), "sebab TR-069 OMCI harus menunjuk jalan keluarnya");
+  assert.ok(diagnostics.includes("blocked={trafficPoints.length === 0}"), "ekspor LIVE harus pola blocked");
+  assert.ok(diagnostics.includes("Belum ada sampel trafik untuk diekspor."), "catatan ekspor LIVE hilang");
+  assert.ok(!diagnostics.includes("disabled={trafficPoints.length === 0}"), "ekspor LIVE mati diam kembali");
+});
+
+check("panel TR-069: sebab tombol aksi terbaca pembaca layar", () => {
+  assert.ok(tr069Card.includes("Refresh interfaces: pasang profil TR-069 dari aplikasi dulu"),
+    "aria-label Refresh harus menyebut sebabnya");
+  assert.ok(tr069Card.includes("Hapus dari ACS: pasang profil TR-069 dari aplikasi dulu"),
+    "aria-label Hapus dari ACS harus menyebut sebabnya");
+});
+
+check("tabel ACL FiberHome sebahasa tabel lain dan kartu di mobile", () => {
+  assert.ok(tr069Card.includes('<table className="tbl">'), "tabel ACL harus memakai .tbl terpusat");
+  assert.ok(!tr069Card.includes("min-w-[520px]"), "tabel ACL gulir menyamping lama kembali");
+  assert.ok(tr069Card.includes('variant="dangerQuiet" disabled={dis || editing !== null} onClick={() => setConfirmDelete(r.index)}'),
+    "Hapus aturan ACL harus dangerQuiet seperti tabel lain");
+  assert.ok(tr069Card.includes("IP sumber awal tidak boleh lebih besar dari IP sumber akhir."),
+    "validasi rentang IP ACL hilang");
+});
+
+check("port forward memvalidasi port dan IP internal di klien", () => {
+  assert.ok(tr069Card.includes("Port eksternal harus angka 1 sampai 65535."), "validasi port eksternal hilang");
+  assert.ok(tr069Card.includes("IP internal harus bentuk IPv4 yang sah."), "validasi IP internal hilang");
+  assert.ok(tr069Card.includes('variant="dangerQuiet" disabled={dis} onClick={() => onDeleteMapping(m.path)}'),
+    "Hapus port forward harus dangerQuiet");
+});
+
+check("modal Profil TR-069 gagal muat menggantikan select dengan Coba lagi", () => {
+  assert.ok(tr069Card.includes("profiles.isError || tr069.isError ? ("), "keadaan galat harus menggantikan select profil");
+  assert.ok(tr069Card.includes("profiles.refetch(); tr069.refetch();"), "Coba lagi harus memuat ulang kedua query");
+  assert.ok(!tr069Card.includes("{profiles.error && <p"), "paragraf galat lama di bawah select kembali");
+});
+
+check("nilai kartu mobile tidak meluber keluar selnya", () => {
+  assert.ok(uplinkTable.includes('className="min-w-0 break-words"'), "nilai kartu uplink harus patah di tepi sel");
+  assert.ok(cardsTable.includes("font-mono-num text-xs break-words text-muted"), "baris versi kartu OLT harus break-words");
+  assert.ok(!serviceCard.includes('className="truncate font-mono-num text-xs text-muted"'),
+    "kecepatan profil mobile truncate tanpa title kembali");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

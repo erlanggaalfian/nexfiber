@@ -10,7 +10,7 @@ import {
 } from "../../lib/api";
 import { Globe, PhoneCall, ShieldCheck } from "@phosphor-icons/react";
 import { CheckField, Confirm, Drawer, Field, FieldGroup, MobileCard, cardActions, input, orDash, rowActions } from "../crud";
-import { ErrorState, Skeleton, fmtDec, nf } from "../data";
+import { ErrorState, Skeleton, fmtDec, ipv4Valid, nf } from "../data";
 import { EmptyState } from "../ui/EmptyState";
 import { Button } from "../ui/button";
 import { TonePill } from "../ui/StatusBadge";
@@ -20,12 +20,11 @@ import { PasswordInput } from "../onu/modals/ModalShell";
 import { useToast } from "../ui/Toast";
 import { useAuth } from "../../lib/auth";
 
-/** Validasi klien drawer jaringan: bentuk IPv4 dan CIDR dicek di sini
- *  supaya galat tampil di bawah isian dengan kalimat Indonesia, bukan
- *  sebagai pesan umum sesudah permintaan terkirim. Backend tetap
- *  penegak terakhir (mis. CIDR tumpang tindih). */
-const ipv4Valid = (v: string) =>
-  /^(\d{1,3}\.){3}\d{1,3}$/.test(v) && v.split(".").every((o) => Number(o) <= 255);
+/** Validasi klien drawer jaringan: bentuk IPv4 (ipv4Valid bersama di
+ *  data.tsx) dan CIDR dicek di sini supaya galat tampil di bawah
+ *  isian dengan kalimat Indonesia, bukan sebagai pesan umum sesudah
+ *  permintaan terkirim. Backend tetap penegak terakhir (mis. CIDR
+ *  tumpang tindih). */
 const cidrValid = (v: string) => {
   const [ip, prefix] = v.split("/");
   return ipv4Valid(ip ?? "") && /^\d+$/.test(prefix ?? "") && Number(prefix) <= 32;

@@ -244,13 +244,13 @@ export function OnuSpeedProfileCard(
           <div className="min-w-0">
             <p className="text-xs text-muted">Unduh</p>
             <p className="break-words font-mono-num font-medium text-ink" title={dnName}>{dnName}</p>
-            {d.download_profile_kbps && !profileSpeedRedundant(dnName, d.download_profile_kbps) ? <p className="truncate font-mono-num text-xs text-muted">{profileMbps(d.download_profile_kbps)}</p> : null}
+            {d.download_profile_kbps && !profileSpeedRedundant(dnName, d.download_profile_kbps) ? <p className="break-words font-mono-num text-xs text-muted">{profileMbps(d.download_profile_kbps)}</p> : null}
             {dnDev !== dnName && <p className="break-words font-mono-num text-xs text-muted" title={dnDev}>({dnDev})</p>}
           </div>
           <div className="min-w-0 border-l pl-3">
             <p className="text-xs text-muted">Unggah</p>
             <p className="break-words font-mono-num font-medium text-ink" title={upName}>{upName}</p>
-            {d.upload_profile_kbps && !profileSpeedRedundant(upName, d.upload_profile_kbps) ? <p className="truncate font-mono-num text-xs text-muted">{profileMbps(d.upload_profile_kbps)}</p> : null}
+            {d.upload_profile_kbps && !profileSpeedRedundant(upName, d.upload_profile_kbps) ? <p className="break-words font-mono-num text-xs text-muted">{profileMbps(d.upload_profile_kbps)}</p> : null}
             {upDev !== upName && <p className="break-words font-mono-num text-xs text-muted" title={upDev}>({upDev})</p>}
           </div>
           <div className="col-span-2 mt-1 flex items-center justify-between">

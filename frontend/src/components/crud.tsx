@@ -10,6 +10,7 @@ import { DONE, jobStatusLabel, useJob } from "../lib/jobs";
 import { ConfirmShell, DrawerShell } from "./onu/modals/ModalShell";
 import { Bar, ErrorState, Skeleton, StaleBanner } from "./data";
 import { EmptyState } from "./ui/EmptyState";
+import { Pagination } from "./ui/Pagination";
 import { SectionHeader } from "./ui/SectionHeader";
 import { Button } from "./ui/button";
 
@@ -431,7 +432,7 @@ export type TableColumn = string | { label: string; className?: string; header?:
 const TABLE_WINDOW_AT = 100;
 const TABLE_CHUNK = 50;
 
-export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, row, card, loadingText }: {
+export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, row, card, loadingText, cardPageSize }: {
   query: { isPending: boolean; isError: boolean; error: Error | null; data?: T[]; dataUpdatedAt?: number; refetch: () => void };
   columns: TableColumn[];
   empty: string;
@@ -441,6 +442,10 @@ export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, ro
   row: (item: T) => ReactNode;
   card?: (item: T) => ReactNode;
   loadingText: string;
+  /** Paginasi kartu mobile saja; tabel desktop tetap utuh. Daftar
+   *  kartu panjang (48 port PON = halaman 13.005px di ponsel, probe
+   *  putaran 67) terpaginasi seperti grafik per ONU Graph Data. */
+  cardPageSize?: number;
 }) {
   const rows = query.data ?? [];
   // Pernah ada data = query pernah sukses (dataUpdatedAt terisi) atau
@@ -455,6 +460,14 @@ export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, ro
   const [shown, setShown] = useState(TABLE_CHUNK);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const shownRows = windowing ? rows.slice(0, shown) : rows;
+  // Paginasi kartu: halaman dijepit ke rentang sah supaya penyegaran
+  // data yang menyusut tidak menyisakan halaman kartu kosong.
+  const [cardPage, setCardPage] = useState(1);
+  const cardPages = cardPageSize ? Math.max(1, Math.ceil(rows.length / cardPageSize)) : 1;
+  const safeCardPage = Math.min(cardPage, cardPages);
+  const cardRows = cardPageSize
+    ? rows.slice((safeCardPage - 1) * cardPageSize, safeCardPage * cardPageSize)
+    : shownRows;
   useEffect(() => {
     if (!windowing) return;
     const el = sentinelRef.current;
@@ -498,7 +511,15 @@ export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, ro
             /* Tablet (sm sampai lg) dua kolom: kartu selebar ponsel
                berdampingan, bukan satu kartu selebar layar yang
                separuh isinya kosong. Ponsel tetap satu kolom. */
-            <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:hidden">{shownRows.map(card)}</div>
+            <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:hidden">{cardRows.map(card)}</div>
+          )}
+          {card && cardPageSize && cardPages > 1 && (
+            <div className="mt-4 lg:hidden">
+              <p className="mb-2 text-xs text-muted">
+                Menampilkan {(safeCardPage - 1) * cardPageSize + 1} sampai {(safeCardPage - 1) * cardPageSize + cardRows.length} dari {rows.length}
+              </p>
+              <Pagination page={safeCardPage} pages={cardPages} onPage={setCardPage} />
+            </div>
           )}
           <div className={`overflow-x-auto ${card ? "hidden lg:block" : ""}`}>
             {/* Kolom berlebar persen (w-[..%]) memakai layout tetap supaya

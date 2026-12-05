@@ -2,7 +2,7 @@
  *  `Allowed VLANs` hanya untuk mode Trunk/Hybrid (persis acuan). */
 import { useState, type ReactNode } from "react";
 import { serviceVlanOptions, type OnuConfigOptions } from "../../../lib/onuActions";
-import { ETH_MODE_OPTIONS, ethModeLabel } from "../../data";
+import { ETH_DHCP_OPTIONS, ETH_MODE_OPTIONS, ethDhcpLabel, ethModeLabel } from "../../data";
 import { Help, ModalShell, Radios, Row, Select, VlanMulti } from "./ModalShell";
 
 export type EthPortBody = {
@@ -11,10 +11,7 @@ export type EthPortBody = {
 };
 
 const MODES = ETH_MODE_OPTIONS;
-const DHCP = [
-  { value: "none", label: "Tanpa kontrol" }, { value: "isp", label: "Dari ISP" },
-  { value: "onu", label: "Dari ONU" }, { value: "forbidden", label: "Dilarang" },
-];
+const DHCP = ETH_DHCP_OPTIONS;
 
 /** Konfigurasi port saat ini — opsional karena backend saat ini TIDAK
  *  mengirimnya (halaman detail menulis "Belum dibaca" untuk port). Bila
@@ -79,7 +76,7 @@ export function EthPortModal(
     ? `Mode ${curModeLabel} wajib memilih VLAN.` : undefined;
   const allowedError = changed && showAllowed && allowed.length === 0
     ? "Pilih minimal satu VLAN yang diizinkan." : undefined;
-  const dhcpLabel = DHCP.find((d) => d.value === init.dhcp)?.label ?? init.dhcp;
+  const dhcpLabel = ethDhcpLabel(init.dhcp);
 
   return (
     <ModalShell title={`Konfigurasi port Ethernet eth_0/${port}`} icon={icon} subtitle={subtitle} action="Simpan" wide

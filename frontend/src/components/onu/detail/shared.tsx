@@ -181,13 +181,16 @@ export function DRow(
             penuh teks biru seperti tautan; affordance edit dibaca dari
             pensil yang selalu terlihat + sorot cobalt saat hover/fokus.
             Hanya untuk nilai teks polos: nilai yang sudah memuat tautan/tombol
-            sendiri (chip IP, mata kata sandi) tidak dibungkus tombol lain. */}
+            sendiri (chip IP, mata kata sandi) tidak dibungkus tombol lain.
+            Desktop min-h-10: kotak tombol tepat 40px setoken sm (probe
+            putaran 67 mengukur 39px dari leading 19px + padding 20px);
+            margin negatif menjaga ritme baris 28px pemilik tidak berubah. */}
         {linkValue && onEdit ? (
           /* Tanpa aria-label: nama tombol dari nilai barisnya; pensil
              di kanan bernama "Ubah <label>" supaya dua kontrol untuk
              aksi yang sama tidak bernama identik. */
           <button type="button" onClick={onEdit}
-                  className="-my-2.5 inline-flex min-h-11 min-w-0 items-center py-2.5 text-left font-medium text-ink [overflow-wrap:anywhere] transition-colors duration-150 hover:text-brand-text hover:underline focus-visible:text-brand-text focus-visible:underline lg:min-h-0">
+                  className="-my-2.5 inline-flex min-h-11 min-w-0 items-center py-2.5 text-left font-medium text-ink [overflow-wrap:anywhere] transition-colors duration-150 hover:text-brand-text hover:underline focus-visible:text-brand-text focus-visible:underline lg:min-h-10">
             {value}
           </button>
         ) : value}
@@ -313,14 +316,18 @@ export function LastLogPopover(
   );
 }
 
-export function ConfigureLink({ label, onClick, disabled = false }: { label: string; onClick: () => void; disabled?: boolean }) {
+export function ConfigureLink({ label, onClick, disabled = false, disabledReason }: { label: string; onClick: () => void; disabled?: boolean; disabledReason?: string }) {
   // Ambang lg, bukan md: navigasi bawah sentuh berlaku sampai 1024px,
-  // jadi target "Atur" harus tetap 44px di 768–1023px. Desktop 36px
-  // (lg:min-h-9) selaras tombol sm di sel tabel yang sama, bukan teks
-  // polos setinggi baris.
+  // jadi target "Atur" harus tetap 44px di 768–1023px. Desktop 40px
+  // (lg:min-h-10) selaras tombol sm di sel tabel yang sama, bukan teks
+  // polos setinggi baris. Saat terhalang, sebabnya ikut di title dan
+  // aria-label (pola UserManagement): title saja tidak tampil di
+  // sentuh dan tidak dibaca pembaca layar pada tombol nonaktif.
   return (
-    <button type="button" onClick={onClick} disabled={disabled} aria-label={label} title={label}
-            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 px-2 text-brand-text hover:underline disabled:cursor-not-allowed disabled:text-muted disabled:no-underline lg:min-h-9 lg:min-w-0 lg:px-0">
+    <button type="button" onClick={onClick} disabled={disabled}
+            aria-label={disabled && disabledReason ? `${label}: ${disabledReason}` : label}
+            title={disabled && disabledReason ? disabledReason : label}
+            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 px-2 text-brand-text hover:underline disabled:cursor-not-allowed disabled:text-muted disabled:no-underline lg:min-h-10 lg:min-w-0 lg:px-0">
       <PlusCircle size={13} aria-hidden />
       Atur
     </button>
@@ -391,7 +398,7 @@ export function PppoePassword({ password }: { password: string | null }) {
       <button type="button" onClick={() => setShown(!shown)}
               aria-pressed={shown}
               aria-label={shown ? "Sembunyikan kata sandi PPPoE" : "Tampilkan kata sandi PPPoE"}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-sm text-brand-text transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sunken lg:min-h-9 lg:min-w-9"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-sm text-brand-text transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sunken lg:min-h-10 lg:min-w-10"
               title={shown ? "Sembunyikan" : "Tampilkan"}>
         {shown ? <EyeSlash size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
       </button>
@@ -412,7 +419,7 @@ export function PppoeUsername({ username }: { username: string | null }) {
       <button type="button" onClick={() => setShown(!shown)}
               aria-pressed={shown}
               aria-label={shown ? "Sembunyikan nama pengguna PPPoE" : "Tampilkan nama pengguna PPPoE"}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-sm text-brand-text transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sunken lg:min-h-9 lg:min-w-9"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-sm text-brand-text transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sunken lg:min-h-10 lg:min-w-10"
               title={shown ? "Sembunyikan" : "Tampilkan"}>
         {shown ? <EyeSlash size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
       </button>
@@ -429,8 +436,8 @@ export function IpLink({ ip, title }: { ip: string; title?: string }) {
     // Target sentuh mobile 44px adalah chipnya sendiri (min-h-11),
     // bukan pseudo-element: pseudo 44px meluber melewati celah antar
     // baris DRow dan bisa menelan ketukan baris tetangga (putaran 20).
-    // Desktop 36px (lg:min-h-9), selaras target desktop lain.
-    <a className="inline-flex min-h-11 items-center gap-1 rounded-sm border border-subtle bg-sunken px-2 py-0.5 font-mono-num text-[11px] font-semibold text-brand-text hover:bg-surface lg:min-h-9 lg:px-1.5"
+    // Desktop 40px (lg:min-h-10), setoken tombol sm.
+    <a className="inline-flex min-h-11 items-center gap-1 rounded-sm border border-subtle bg-sunken px-2 py-0.5 font-mono-num text-[11px] font-semibold text-brand-text hover:bg-surface lg:min-h-10 lg:px-1.5"
        href={`http://${ip}`}
        target="_blank" rel="noopener noreferrer" title={title}>
       {ip}

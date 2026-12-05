@@ -179,6 +179,9 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
               </tbody>
             </table>
           </div>
+          {settingsQ.isPending && (
+            <p className="mt-3 text-sm text-muted" role="status">Memuat pengaturan tambahan…</p>
+          )}
           {settingsQ.isError && (
             <p className="mt-3 flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
               Pengaturan tambahan gagal dimuat, barisnya belum tampil di tabel ini.

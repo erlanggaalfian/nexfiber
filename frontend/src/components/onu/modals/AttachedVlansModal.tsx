@@ -34,12 +34,14 @@ export function AttachedVlansModal(
   const hidden = vlans.filter((v) => !shown.some((o) => o.number === v));
   // Backend menolak daftar kosong ("Daftar VLAN tidak boleh kosong"): cegah di
   // sini dengan galat per isian, bukan Simpan aktif yang gagal sesudah dikirim.
+  // Galat tampil selama ada pilihan yang bisa dicentang: ONU tanpa VLAN
+  // awal pun tidak boleh menghadapi Simpan mati tanpa sebab.
   const empty = vlans.length === 0;
   return (
     <ModalShell title="Perbarui VLAN terpasang" icon={icon} subtitle={subtitle} action="Simpan" supported={supported} note={note} dirty={vlans.join(",") !== current.join(",")}
                 disabled={empty || vlans.join(",") === current.join(",")}
                 busy={busy} error={error} onClose={onClose} onSubmit={() => onSubmit(vlans)}>
-      <Row label="VLAN" error={empty && current.length > 0 ? "Pilih minimal satu VLAN." : undefined}>
+      <Row label="VLAN" error={empty && shown.length > 0 ? "Pilih minimal satu VLAN." : undefined}>
         <VlanMulti label="VLAN" options={shown} value={vlans} onChange={setVlans} autoFocus />
       </Row>
       {/* Acuan: catatan di panel penuh lebar di bawah multiselect, bukan hint kecil. */}

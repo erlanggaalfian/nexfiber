@@ -73,11 +73,13 @@ export function OltPonTable({ ports, oltId, isManager }: {
               onClick={() => { setZoneFor(p); setZoneId(""); }}>Ubah zona</Button>
       {/* Reboot satu port memutus semua pelanggan di port itu: garis
           rose, terbedakan dari Atur dan Ubah zona yang rutin. Port
-          tanpa ONU online tidak punya yang di-reboot: tombol mati
-          dengan alasan, bukan job kosong yang hasilnya 0 diantrekan. */}
+          tanpa ONU online tidak punya yang di-reboot: tombol
+          terhalang berpenjelasan (klik membuka dialog sebabnya),
+          bukan mati ber-title yang tidak tampil di sentuh dan bukan
+          job kosong yang hasilnya 0 diantrekan. */}
       <Button size="sm" variant={inCard ? "danger" : "dangerQuiet"} className={inCard ? "col-span-2 w-full" : ""}
-              disabled={p.online_count === 0}
-              title={p.online_count === 0 ? "Tidak ada ONU online di port ini" : undefined}
+              blocked={p.online_count === 0}
+              aria-label={p.online_count === 0 ? `Reboot ONU di PON ${ponLabel(p.slot, p.port)}: tidak ada ONU online di port ini` : undefined}
               onClick={() => setRebootFor(p)}>Reboot ONU</Button>
     </div>
   ) : null;
@@ -86,6 +88,7 @@ export function OltPonTable({ ports, oltId, isManager }: {
       <TabHead title="Port PON" />
       <TableCard
           query={query}
+          cardPageSize={12}
           columns={[
                     { label: "PON", className: hasTx || hasTemp ? "w-[9%]" : "w-[11%]" },
                     { label: "Status", className: hasTx || hasTemp ? "w-[11%]" : "w-[13%]" },
@@ -193,8 +196,12 @@ export function OltPonTable({ ports, oltId, isManager }: {
       )}
       {rebootFor && (
         <Confirm title={`Reboot semua ONU di PON ${ponLabel(rebootFor.slot, rebootFor.port)}?`}
-                 body={`${rebootFor.online_count} ONU online akan diantrekan reboot satu per satu lewat job. Pelanggan terputus sesaat.`}
+                 body={rebootFor.online_count === 0
+                   ? "Tidak ada ONU online di port ini, jadi belum ada yang bisa di-reboot. Tombol ini aktif sesudah ada ONU online di port ini."
+                   : `${rebootFor.online_count} ONU online akan diantrekan reboot satu per satu lewat job. Pelanggan terputus sesaat.`}
                  action="Reboot ONU" onClose={() => setRebootFor(null)} busy={reboot.isPending}
+                 disabled={rebootFor.online_count === 0}
+                 disabledReason={rebootFor.online_count === 0 ? "Tidak ada ONU online di port ini" : undefined}
                  error={reboot.isError ? errText(reboot.error) : undefined}
                  onConfirm={() => reboot.mutate(rebootFor)} />
       )}

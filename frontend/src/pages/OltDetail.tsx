@@ -12,6 +12,7 @@
  *  nama tab lama (VLANs, Interfaces, Konfigurasi) supaya tautan lama
  *  tetap membuka tab yang sama isinya.
  */
+import { useState } from "react";
 import { ArrowClockwise, Broadcast, Globe, LinkBreak, Thermometer } from "@phosphor-icons/react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useParams, useSearchParams } from "react-router";
@@ -22,6 +23,7 @@ import { OltSyncProgress } from "../components/OltSyncProgress";
 import { Button } from "../components/ui/button";
 import { KpiCard } from "../components/ui/KpiCard";
 import { PillTabs } from "../components/ui/PillTabs";
+import { useToast } from "../components/ui/Toast";
 import { useAuth } from "../lib/auth";
 import { api, ApiError, type OltDetail as Detail } from "../lib/api";
 import { useSyncAll } from "../lib/oltSync";
@@ -96,8 +98,13 @@ export function OltDetail() {
     setParams(p, { replace: true });
   };
   const syncAll = useSyncAll(oltId);
+  const toast = useToast();
+  const [saveNote, setSaveNote] = useState(false);
   const saveConfig = useMutation({
     mutationFn: () => api(`/api/olts/${oltId}/save-config`, { method: "POST" }),
+    // Sukses tidak lagi diam: job simpan berjalan di latar belakang,
+    // toast menyebutnya seperti tab Lanjutan menyebut jobnya.
+    onSuccess: () => toast.success("Job simpan konfigurasi diantrekan"),
   });
 
   const q = useQuery({
@@ -147,8 +154,12 @@ export function OltDetail() {
             {/* Sinkronkan = POST /api/olts/{id}/sync-all. Save configuration
                 = POST /api/olts/{id}/save-config (job save_olt_config yang
                 sama dengan jadwal per jam, endpoint ditambah 2026-12-02). */}
-            <Button size="sm" onClick={() => saveConfig.mutate()} disabled={saveConfig.isPending || unreachable}
-                    title={unreachable ? "OLT tidak terjangkau, konfigurasi belum dapat disimpan ke perangkat" : undefined}>
+            {/* OLT tidak terjangkau: tombol terhalang berpenjelasan,
+                klik menampilkan catatan sebabnya di kartu ini, bukan
+                mati ber-title yang tidak tampil di sentuh. */}
+            <Button size="sm" blocked={unreachable} disabled={saveConfig.isPending}
+                    aria-label={unreachable ? "Simpan konfigurasi: OLT tidak terjangkau, konfigurasi belum dapat disimpan ke perangkat" : undefined}
+                    onClick={() => (unreachable ? setSaveNote(true) : saveConfig.mutate())}>
               {saveConfig.isPending ? "Mengantre…" : "Simpan konfigurasi"}
             </Button>
             {/* Satu tombol solid per layar: tab Detail OLT (Ubah pengaturan),
@@ -166,6 +177,11 @@ export function OltDetail() {
         )}
         {saveConfig.isError && (
           <p className="w-full text-sm text-down" role="alert">Simpan konfigurasi gagal: {saveConfig.error.message}</p>
+        )}
+        {saveNote && unreachable && (
+          <p className="w-full text-sm text-muted" role="status">
+            OLT tidak terjangkau, konfigurasi belum dapat disimpan ke perangkat. Coba sinkronkan dulu sampai OLT menjawab.
+          </p>
         )}
       </div>
 

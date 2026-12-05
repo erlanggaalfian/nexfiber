@@ -613,6 +613,26 @@ export const ethModeLabel = (mode: string) => ETH_MODE_LABEL[mode] ?? mode;
 export const ETH_MODE_OPTIONS = Object.entries(ETH_MODE_LABEL)
   .map(([value, label]) => ({ value, label }));
 
+/** Label kontrol DHCP port Ethernet satu sumber (popup port dan tabel
+ *  port Detail ONU): nilai perangkat tetap Inggris (none/isp/onu/
+ *  forbidden), label tampil Indonesia. Sebelumnya hanya popup yang
+ *  menerjemahkan, tabel menampilkan token mentah "none". */
+export const ETH_DHCP_LABEL: Record<string, string> = {
+  none: "Tanpa kontrol", isp: "Dari ISP", onu: "Dari ONU", forbidden: "Dilarang",
+};
+export const ethDhcpLabel = (dhcp: string) => ETH_DHCP_LABEL[dhcp] ?? dhcp;
+export const ETH_DHCP_OPTIONS = Object.entries(ETH_DHCP_LABEL)
+  .map(([value, label]) => ({ value, label }));
+
+/** Bentuk IPv4 untuk validasi klien form jaringan dan TR-069: galat
+ *  tampil di bawah isian dengan kalimat Indonesia, bukan sebagai
+ *  pesan umum sesudah permintaan terkirim. Backend tetap penegak
+ *  terakhir. `ipv4ToNum` membandingkan rentang IP sumber ACL. */
+export const ipv4Valid = (v: string) =>
+  /^(\d{1,3}\.){3}\d{1,3}$/.test(v) && v.split(".").every((o) => Number(o) <= 255);
+export const ipv4ToNum = (v: string) =>
+  v.split(".").reduce((acc, o) => acc * 256 + Number(o), 0);
+
 export const nf = new Intl.NumberFormat("id-ID");
 
 /** Desimal koma Indonesia untuk nilai ukur tampil (dBm, Mbps, km): satu

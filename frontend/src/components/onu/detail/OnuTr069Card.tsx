@@ -12,7 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import { Confirm, JobTrace, input } from "../../crud";
 import { Help, ModalShell, PasswordInput, Radios, Row as ModalRow, Select } from "../modals/ModalShell";
-import { ErrorState, Skeleton, fmtAgo, fmtUptime, formatBytes } from "../../data";
+import { ErrorState, Skeleton, fmtAgo, fmtUptime, formatBytes, ipv4ToNum, ipv4Valid } from "../../data";
 import { Button } from "../../ui/button";
 import { TonePill } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
@@ -266,25 +266,32 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
             />
             {/* Mobile: grid dua kolom selebar panel seperti Aksi
                 perangkat, tombol tidak membungkus dengan lebar timpang;
-                desktop sebaris membungkus. */}
+                desktop sebaris membungkus. Sebab tombol mati disebut
+                paragraf terlihat di atas panel dan ikut di aria-label
+                (pola UserManagement) supaya pembaca layar mendapat
+                sebab yang sama, bukan hanya title hover. */}
             <div className="mt-3 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
               <Button size="sm" className="w-full sm:w-auto" busy={busy} disabled={t?.config_method !== "tr069"}
                       title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
+                      aria-label={t?.config_method !== "tr069" ? "Refresh interfaces: pasang profil TR-069 dari aplikasi dulu" : undefined}
                       onClick={() => act.mutate({ kind: "refresh", body: {} })}>
                 Refresh interfaces
               </Button>
               <Button size="sm" className="w-full sm:w-auto" busy={busy} disabled={t?.config_method !== "tr069"}
                       title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
+                      aria-label={t?.config_method !== "tr069" ? "Reboot via TR-069: pasang profil TR-069 dari aplikasi dulu" : undefined}
                       onClick={() => act.mutate({ kind: "reboot", body: {} })}>
                 Reboot via TR-069
               </Button>
               <Button size="sm" className="w-full sm:w-auto" variant="danger" disabled={busy || t?.config_method !== "tr069"}
                       title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
+                      aria-label={t?.config_method !== "tr069" ? "Reset pabrik: pasang profil TR-069 dari aplikasi dulu" : undefined}
                       onClick={() => setConfirm("factory-reset")}>
                 Reset pabrik
               </Button>
               <Button size="sm" className="w-full sm:w-auto" variant="danger" disabled={busy || t?.config_method !== "tr069"}
                       title={t?.config_method !== "tr069" ? "Pasang profil TR-069 dari aplikasi dulu" : undefined}
+                      aria-label={t?.config_method !== "tr069" ? "Hapus dari ACS: pasang profil TR-069 dari aplikasi dulu" : undefined}
                       onClick={() => setConfirm("delete-device")}>
                 Hapus dari ACS
               </Button>
@@ -471,7 +478,7 @@ function ERadios({ name, value, onChange, disabled, onLabel = "Aktif", offLabel 
   onLabel?: string; offLabel?: string; id?: string; labelId?: string;
 }) {
   const opt = (v: string, label: string) => (
-    <label key={v} className={`inline-flex min-h-11 items-center gap-1.5 text-sm ${disabled ? "text-muted" : "text-ink"}`}>
+    <label key={v} className={`inline-flex min-h-11 items-center gap-1.5 rounded-sm px-1.5 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none ${disabled ? "cursor-not-allowed text-muted" : "cursor-pointer text-ink hover:bg-sunken"}`}>
       <input type="radio" name={name} value={v} checked={value === v} disabled={disabled}
              onChange={() => onChange(v)} className="size-4 accent-[var(--brand)]" />
       {label}
@@ -893,6 +900,44 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
     if (r.start_ip && r.end_ip && r.start_ip !== r.end_ip) return `${r.start_ip} – ${r.end_ip}`;
     return r.start_ip || r.end_ip;
   };
+  // Rentang IP sumber divalidasi di klien (bentuk IPv4 dan awal tidak
+  // melewati akhir): galat tampil di form, bukan sesudah job ACS gagal.
+  const startIp = form.start_ip.trim();
+  const endIp = form.end_ip.trim();
+  const formError = startIp !== "" && !ipv4Valid(startIp)
+    ? "IP sumber awal harus bentuk IPv4 yang sah, atau kosong untuk semua IP."
+    : endIp !== "" && !ipv4Valid(endIp)
+      ? "IP sumber akhir harus bentuk IPv4 yang sah, atau kosong untuk semua IP."
+      : startIp !== "" && endIp !== "" && ipv4ToNum(startIp) > ipv4ToNum(endIp)
+        ? "IP sumber awal tidak boleh lebih besar dari IP sumber akhir."
+        : null;
+  /* Satu daftar aksi aturan, dua rupa: sel tabel desktop dan kartu
+     mobile memakai tombol yang sama (Ubah quiet, Hapus dangerQuiet
+     seperti tabel lain), konfirmasi hapus sebaris di tempatnya. */
+  const ruleActions = (r: (typeof rules)[number]) => (
+    <span className="flex flex-wrap justify-end gap-1.5">
+      {confirmDelete === r.index ? (
+        <>
+          <Button size="sm" variant="danger" busy={busy} disabled={dis}
+                  onClick={() => { setConfirmDelete(null); onApply("security_fh", { fields: { action: "delete", index: r.index } }); }}>
+            Yakin hapus
+          </Button>
+          <Button size="sm" variant="secondary" disabled={dis} onClick={() => setConfirmDelete(null)}>
+            Batal
+          </Button>
+        </>
+      ) : (
+        <>
+          <Button size="sm" variant="quiet" disabled={dis || editing !== null} onClick={() => openEdit(r)}>
+            Ubah
+          </Button>
+          <Button size="sm" variant="dangerQuiet" disabled={dis || editing !== null} onClick={() => setConfirmDelete(r.index)}>
+            Hapus
+          </Button>
+        </>
+      )}
+    </span>
+  );
   return (
     <AccordionCard icon={<ShieldCheck size={16} aria-hidden />} title="Security"
       summary={`ACL ${acl.enable ? "aktif" : acl.enable === false ? "nonaktif" : "belum terbaca"} · ${rules.length} aturan`}
@@ -925,57 +970,50 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
         <p className="py-2 text-sm text-muted">Belum ada aturan ACL. Tanpa aturan aktif, akses remote dari WAN tertutup.</p>
       )}
       {rules.length > 0 && (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[520px] text-sm">
-            <thead>
-              <tr className="border-b border-subtle text-left text-xs text-muted">
-                <th className="py-2 pr-3 font-semibold">ID</th>
-                <th className="py-2 pr-3 font-semibold">AKTIF</th>
-                <th className="py-2 pr-3 font-semibold">IP SUMBER</th>
-                <th className="py-2 pr-3 font-semibold">PROTOKOL</th>
-                <th className="py-2 pr-3 font-semibold">ANTARMUKA</th>
-                <th className="py-2 font-semibold"><span className="sr-only">Aksi</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {rules.map((r) => (
-                <tr key={r.index} className="border-b border-subtle last:border-0">
-                  <td className="py-2.5 pr-3 font-mono-num">{r.index}</td>
-                  <td className="py-2.5 pr-3">
-                    <TonePill tone={r.enable ? "up" : "idle"}>{r.enable ? "YA" : "TIDAK"}</TonePill>
-                  </td>
-                  <td className="py-2.5 pr-3 font-mono-num">{sourceLabel(r)}</td>
-                  <td className="py-2.5 pr-3">{r.protocol}</td>
-                  <td className="py-2.5 pr-3">{r.interface}</td>
-                  <td className="py-2.5">
-                    <span className="flex flex-wrap justify-end gap-1.5">
-                      {confirmDelete === r.index ? (
-                        <>
-                          <Button size="sm" variant="danger" busy={busy} disabled={dis}
-                                  onClick={() => { setConfirmDelete(null); onApply("security_fh", { fields: { action: "delete", index: r.index } }); }}>
-                            Yakin hapus
-                          </Button>
-                          <Button size="sm" variant="secondary" disabled={dis} onClick={() => setConfirmDelete(null)}>
-                            Batal
-                          </Button>
-                        </>
-                      ) : (
-                        <>
-                          <Button size="sm" variant="secondary" disabled={dis || editing !== null} onClick={() => openEdit(r)}>
-                            Ubah
-                          </Button>
-                          <Button size="sm" variant="quiet" disabled={dis || editing !== null} onClick={() => setConfirmDelete(r.index)}>
-                            Hapus
-                          </Button>
-                        </>
-                      )}
-                    </span>
-                  </td>
+        <>
+          {/* Tabel desktop memakai .tbl terpusat (kepala uppercase,
+              hairline, hover baris) seperti tabel lain; mobile kartu
+              per aturan supaya panel tidak bergulir menyamping. */}
+          <div className="hidden overflow-x-auto sm:block">
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">Aktif</th>
+                  <th scope="col">IP sumber</th>
+                  <th scope="col">Protokol</th>
+                  <th scope="col">Antarmuka</th>
+                  <th scope="col" className="text-right"><span className="sr-only">Aksi</span></th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {rules.map((r) => (
+                  <tr key={r.index}>
+                    <td className="font-mono-num">{r.index}</td>
+                    <td><TonePill tone={r.enable ? "up" : "idle"}>{r.enable ? "YA" : "TIDAK"}</TonePill></td>
+                    <td className="font-mono-num">{sourceLabel(r)}</td>
+                    <td>{r.protocol}</td>
+                    <td>{r.interface}</td>
+                    <td className="text-right">{ruleActions(r)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="grid gap-3 sm:hidden">
+            {rules.map((r) => (
+              <article key={r.index} className="min-w-0 rounded-lg bg-sunken/20 p-4">
+                <div className="flex min-w-0 items-center justify-between gap-2">
+                  <p className="font-semibold text-ink">Aturan <span className="font-mono-num">{r.index}</span></p>
+                  <TonePill tone={r.enable ? "up" : "idle"}>{r.enable ? "YA" : "TIDAK"}</TonePill>
+                </div>
+                <p className="mt-1 font-mono-num text-xs break-words text-muted">IP sumber {sourceLabel(r)}</p>
+                <p className="mt-0.5 text-xs text-muted">{r.protocol} · {r.interface}</p>
+                <div className="mt-2">{ruleActions(r)}</div>
+              </article>
+            ))}
+          </div>
+        </>
       )}
       {editing !== null && (
         <div className="mt-3 rounded-md border border-subtle bg-sunken/60 px-3 py-1">
@@ -1005,11 +1043,12 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
                      onChange={(v) => setForm((s) => ({ ...s, interface: v }))}
                      options={[{ value: "WAN", label: "WAN" }, { value: "LAN", label: "LAN" }]} />
           </ERow>
+          {formError && <p className="pt-2 text-xs text-down" role="alert">{formError}</p>}
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-subtle py-3">
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => setEditing(null)}>
               Batal
             </Button>
-            <Button size="sm" variant="primary" busy={busy} disabled={dis}
+            <Button size="sm" variant="primary" busy={busy} disabled={dis || formError !== null}
                     onClick={() => {
                       onApply("security_fh", {
                         fields: {
@@ -1216,7 +1255,19 @@ function PortForwardCard({ dev, managed, busy, onRefresh, onApply, onDeleteMappi
   });
   const dis = !managed || busy;
   const wanPath = form.wan_path || wanBases[0]?.path || "";
-  const addReady = !!wanPath && !!form.external_port && !!form.internal_client && !!form.internal_port;
+  // Port dan IP internal divalidasi di klien: nilai di luar rentang
+  // atau bukan IPv4 disebut di form, bukan gagal sesudah job ACS.
+  const portValid = (v: string) => /^\d+$/.test(v.trim()) && Number(v) >= 1 && Number(v) <= 65535;
+  const formErrors = [
+    ...(form.external_port.trim() !== "" && !portValid(form.external_port)
+      ? ["Port eksternal harus angka 1 sampai 65535."] : []),
+    ...(form.internal_client.trim() !== "" && !ipv4Valid(form.internal_client.trim())
+      ? ["IP internal harus bentuk IPv4 yang sah."] : []),
+    ...(form.internal_port.trim() !== "" && !portValid(form.internal_port)
+      ? ["Port internal harus angka 1 sampai 65535."] : []),
+  ];
+  const addReady = !!wanPath && !!form.external_port && !!form.internal_client && !!form.internal_port
+    && formErrors.length === 0;
   return (
     <AccordionCard icon={<ShareNetwork size={16} aria-hidden />} title="Port Forward"
       summary={`${mappings.length} aturan`} onRefresh={onRefresh} refreshBusy={busy}>
@@ -1229,7 +1280,7 @@ function PortForwardCard({ dev, managed, busy, onRefresh, onApply, onDeleteMappi
           <TonePill tone={m.enabled ? "up" : "idle"}>{m.enabled ? "Aktif" : "Nonaktif"}</TonePill>
           <span className="text-xs text-muted">{m.wan}{m.description ? ` · ${String(m.description)}` : ""}</span>
           <span className="ml-auto">
-            <Button size="sm" variant="quiet" disabled={dis} onClick={() => onDeleteMapping(m.path)}>
+            <Button size="sm" variant="dangerQuiet" disabled={dis} onClick={() => onDeleteMapping(m.path)}>
               Hapus
             </Button>
           </span>
@@ -1250,9 +1301,12 @@ function PortForwardCard({ dev, managed, busy, onRefresh, onApply, onDeleteMappi
           <ESelect value={form.protocol} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, protocol: v }))}
                    options={["TCP", "UDP", "TCP/UDP"].map((v) => ({ value: v, label: v }))} />
         </ERow>
-        {/* Tombol mati tidak boleh tanpa sebab: sebut isian wajib yang
-            belum lengkap, sama seperti galat isian form lain. */}
-        {!addReady && !dis && (
+        {/* Tombol mati tidak boleh tanpa sebab: isian tidak sah disebut
+            satu per satu; isian wajib yang belum lengkap disebut
+            ringkas, sama seperti galat isian form lain. */}
+        {formErrors.length > 0 && !dis ? (
+          formErrors.map((e) => <p key={e} className="mt-2 text-xs text-down" role="alert">{e}</p>)
+        ) : !addReady && !dis && (
           <p className="mt-2 text-xs text-muted">Isi port eksternal, IP internal, dan port internal untuk menambah aturan.</p>
         )}
         <div className="mt-2 flex justify-end">
@@ -1370,7 +1424,7 @@ function Tr069Sections({ dev, managed, busy, onRefresh, onApply, onDeleteMapping
       <AccordionCard icon={<Info size={16} aria-hidden />} title="Device Log"
         summary="Catatan perangkat" onRefresh={() => onRefresh([PATHS.log])} refreshBusy={busy}>
         {g.device_log ? (
-          <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-sunken p-3 font-mono-num text-xs text-ink">
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-sunken p-3 font-mono-num text-xs text-ink [overflow-wrap:anywhere]">
             {String(g.device_log)}
           </pre>
         ) : (
@@ -1437,7 +1491,7 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
       busy={act.isPending}
       error={act.error && !(act.error instanceof ApiError && act.error.status === 409 && act.error.activeJobId) ? act.error.message : null}
       dirty={dirty}
-      disabled={!dirty || profiles.isPending || tr069.isPending}
+      disabled={!dirty || profiles.isPending || tr069.isPending || profiles.isError || tr069.isError}
       onSubmit={() => act.mutate(value === "disable"
         ? { profile_id: null }
         : { profile_id: Number(value), vlan_mode: mode })}
@@ -1445,6 +1499,16 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
       <ModalRow label="Profil">
         {profiles.isPending || tr069.isPending ? (
           <p className="text-sm text-muted" role="status">Memuat…</p>
+        ) : profiles.isError || tr069.isError ? (
+          /* Galat menggantikan select: select berisi Nonaktif saja
+             terbaca seperti tidak ada profil, padahal daftarnya
+             gagal dimuat. */
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-down" role="alert">
+              {(profiles.error ?? tr069.error)?.message ?? "Daftar profil gagal dimuat."}
+            </span>
+            <Button size="sm" variant="secondary" onClick={() => { profiles.refetch(); tr069.refetch(); }}>Coba lagi</Button>
+          </span>
         ) : (
           <Select value={value} onChange={setSelected} label="Profil" autoFocus>
             <option value="disable">Nonaktif</option>
@@ -1471,8 +1535,6 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
         Pilih profil, lalu Simpan untuk mendorong konfigurasi TR-069 ke ONU
         lewat CLI OLT. Ubah profil di Settings, TR-069.
       </Help>
-      {profiles.error && <p className="mt-2 text-xs text-down" role="alert">{profiles.error.message}</p>}
-      {tr069.error && <p className="mt-2 text-xs text-down" role="alert">{tr069.error.message}</p>}
     </ModalShell>
   );
 }

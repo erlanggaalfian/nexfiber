@@ -102,7 +102,10 @@ export function OltUplinkTable({ query, onEdit }: {
             {rows.length > 0 ? (
               <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
                 {rows.map(([label, value]) => (
-                  <p key={label}><span className="text-muted">{label}</span><br />{value}</p>
+                  /* min-w-0 + break-words: nilai token panjang tanpa
+                     spasi (deskripsi, daftar VLAN bertag) patah di tepi
+                     sel grid, bukan meluber keluar kartu. */
+                  <p key={label} className="min-w-0 break-words"><span className="text-muted">{label}</span><br />{value}</p>
                 ))}
               </div>
             ) : (

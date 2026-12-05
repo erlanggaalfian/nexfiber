@@ -227,10 +227,14 @@ check("bucket sinyal tidak dihitung ulang: pakai rxBucket/RX_BUCKETS bersama", (
 check("tombol TR-069 aktif khusus manajer membuka panel TR-069 di kartu Status", () => {
   const i = page.search(/TR-069\s*<\/Button>/);
   assert.notEqual(i, -1, "tombol TR-069 hilang");
-  const btn = page.slice(i - 500, i);
-  assert.ok(btn.includes('disabled={!isManager || d.config_method !== "tr069"}'),
+  const btn = page.slice(i - 1600, i);
+  // Gerbangnya pola blocked (putaran 67): panel tetap hanya terbuka
+  // untuk manajer + config_method tr069, tetapi klik saat terhalang
+  // menampilkan sebabnya, bukan tombol mati ber-title.
+  assert.ok(btn.includes('blocked={!isManager || d.config_method !== "tr069"}'),
     "tombol TR-069 tidak digerbang config_method tr069");
-  assert.ok(btn.includes("onClick={onToggleTr069}"), "tombol TR-069 tidak membuka panel");
+  assert.ok(btn.includes("setTr069Note("), "klik TR-069 terhalang tidak menjelaskan sebabnya");
+  assert.ok(btn.includes("onToggleTr069();"), "tombol TR-069 tidak membuka panel");
   assert.ok(btn.includes("aria-pressed={tr069Open}"), "keadaan buka panel tidak terbaca");
   // Panel hanya tampil sesudah diklik, tertanam di kartu Status.
   assert.ok(page.includes("{tr069Open && isManager && <OnuTr069Card d={d} embedded watchJobId={tr069JobId} />}"),
@@ -265,10 +269,15 @@ check("tombol TR-069 aktif khusus manajer membuka panel TR-069 di kartu Status",
     && !modalsSrc.includes("Mode ONU (Segera)")
     && !modalsSrc.includes("masih memakai OMCI"),
     "jalur Mode ONU dua metode hilang");
-  // Firmware tetap mati: backend belum mendukungnya.
+  // Firmware tetap tidak menjalankan aksi apa pun: backend belum
+  // mendukungnya. Pola blocked (putaran 67): klik hanya menampilkan
+  // catatan sebabnya, bukan tombol mati ber-title.
   const f = page.search(/Firmware\s*<\/Button>/);
   assert.notEqual(f, -1, "tombol Firmware hilang");
-  assert.ok(page.slice(f - 200, f).includes("disabled"), "tombol Firmware tanpa disabled");
+  const fwBtn = page.slice(f - 400, f);
+  assert.ok(fwBtn.includes("blocked"), "tombol Firmware tanpa pola blocked");
+  assert.ok(fwBtn.includes("setFwNote(true)"), "klik Firmware tidak menampilkan sebabnya");
+  assert.ok(!fwBtn.includes("mutate"), "tombol Firmware memanggil aksi backend");
 });
 
 check("password PPPoE tampil (dari backend, manager saja) dan Profil TR-069 nyata tanpa Segera", () => {

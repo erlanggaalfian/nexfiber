@@ -21,7 +21,7 @@
  *  field jumlah PON di katalog/API; (6) tidak ada data live (link speed,
  *  duplex) per port di API. Tidak ada data yang dikarang untuk menutup celah ini.
  */
-import { ethModeLabel } from "../../data";
+import { ethDhcpLabel, ethModeLabel } from "../../data";
 import { OnuRearPanel } from "../OnuRearPanel";
 import type { OnuModalState } from "../modals/OnuActionModals";
 import type { OnuType } from "../../../lib/api";
@@ -71,12 +71,18 @@ export function OnuHardwareCard(
 ) {
   // Konfigurasi port menulis ke perangkat: nonaktif saat OLT tidak
   // terjangkau atau status ONU belum diketahui (prototipe putaran 15).
+  // Sebabnya tampil sebagai catatan terlihat di kedua section port,
+  // bukan hanya title tombol nonaktif yang tidak tampil di sentuh.
   const cfgBlocked = oltUnreachable(d) || d.status === "unknown";
+  const cfgReason = oltUnreachable(d)
+    ? "OLT tidak terjangkau: konfigurasi port belum dapat diubah."
+    : "Status ONU belum diketahui: konfigurasi port belum dapat diubah sampai status terbaca.";
   return (
     <>
         <Section label="Port Ethernet" note={specs ? specs.name : undefined} card id="port">
         {specs && specs.eth_ports > 0 ? (
           <>
+            {cfgBlocked && <p className="mb-2 text-sm text-muted">{cfgReason}</p>}
             <div className="mb-2 hidden overflow-x-auto rounded-lg md:block">
               <table className="tbl tbl--fixed">
                 <thead>
@@ -100,7 +106,7 @@ export function OnuHardwareCard(
                       {cfg ? (<>
                         <td><PortStatus enabled={cfg.enabled} /></td>
                         <td className="text-muted">{cfg.mode ? ethModeLabel(cfg.mode) : "—"}</td>
-                        <td className="text-muted">{cfg.dhcp ? cfg.dhcp : "—"}</td>
+                        <td className="text-muted">{cfg.dhcp ? ethDhcpLabel(cfg.dhcp) : "—"}</td>
                       </>) : (<>
                         {/* Port belum terbaca: strip per kolom, keterangan
                             asal data sekali di chip bawah tabel (sama
@@ -111,7 +117,7 @@ export function OnuHardwareCard(
                         <td className="text-muted">—</td>
                       </>)}
                       <td className="text-right">
-                        <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi eth_0/${i + 1}`}
+                        <ConfigureLink disabled={cfgBlocked} disabledReason={cfgBlocked ? cfgReason : undefined} label={`Konfigurasi eth_0/${i + 1}`}
                                        onClick={() => onAction({ kind: "eth-port", port: i + 1 })} />
                       </td>
                     </tr>
@@ -130,7 +136,7 @@ export function OnuHardwareCard(
                       <p className="font-semibold text-ink">LAN {i + 1}</p>
                       <p className="truncate font-mono-num text-xs text-muted">eth_0/{i + 1}</p>
                     </div>
-                    <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi eth_0/${i + 1}`}
+                    <ConfigureLink disabled={cfgBlocked} disabledReason={cfgBlocked ? cfgReason : undefined} label={`Konfigurasi eth_0/${i + 1}`}
                                    onClick={() => onAction({ kind: "eth-port", port: i + 1 })} />
                   </div>
                   {/* Port yang belum pernah terbaca tidak menampilkan
@@ -141,7 +147,7 @@ export function OnuHardwareCard(
                     <div className="mt-1 grid grid-cols-3 gap-2 text-xs">
                       <p><span className="text-muted">Status</span><br /><PortStatus enabled={cfg.enabled} /></p>
                       <p><span className="text-muted">Mode</span><br />{cfg.mode ? ethModeLabel(cfg.mode) : "—"}</p>
-                      <p><span className="text-muted">DHCP</span><br />{cfg.dhcp ? cfg.dhcp : "—"}</p>
+                      <p><span className="text-muted">DHCP</span><br />{cfg.dhcp ? ethDhcpLabel(cfg.dhcp) : "—"}</p>
                     </div>
                   )}
                 </article>
@@ -172,6 +178,7 @@ export function OnuHardwareCard(
       <Section label="WiFi (WLAN)" note={specs ? `${specs.wifi_ssids} SSID` : undefined} card id="wifi">
         {specs && specs.wifi_ssids > 0 ? (
           <>
+            {cfgBlocked && <p className="mb-2 text-sm text-muted">{cfgReason}</p>}
             <div className="mb-2 hidden overflow-x-auto rounded-lg md:block">
               <table className="tbl tbl--fixed">
                 <thead>
@@ -202,7 +209,7 @@ export function OnuHardwareCard(
                         <td className="text-muted">—</td>
                       </>)}
                       <td className="text-right">
-                        <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi wifi_0/${i + 1}`}
+                        <ConfigureLink disabled={cfgBlocked} disabledReason={cfgBlocked ? cfgReason : undefined} label={`Konfigurasi wifi_0/${i + 1}`}
                                        onClick={() => onAction({ kind: "wifi-port", port: i + 1 })} />
                       </td>
                     </tr>
@@ -221,7 +228,7 @@ export function OnuHardwareCard(
                       <p className="font-semibold text-ink">SSID {i + 1}</p>
                       <p className="truncate font-mono-num text-xs text-muted">wifi_0/{i + 1}</p>
                     </div>
-                    <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi wifi_0/${i + 1}`}
+                    <ConfigureLink disabled={cfgBlocked} disabledReason={cfgBlocked ? cfgReason : undefined} label={`Konfigurasi wifi_0/${i + 1}`}
                                    onClick={() => onAction({ kind: "wifi-port", port: i + 1 })} />
                   </div>
                   {cfg && (

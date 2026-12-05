@@ -301,6 +301,11 @@ export function OnuDiagnosticsPanel(
   },
 ) {
   const [cliOpen, setCliOpen] = useState(false);
+  // Catatan sebab tombol terhalang (Firmware, TR-069, ekspor LIVE):
+  // klik memunculkan kalimat sebabnya, bukan mati ber-title.
+  const [fwNote, setFwNote] = useState(false);
+  const [tr069Note, setTr069Note] = useState<string | null>(null);
+  const [liveExportNote, setLiveExportNote] = useState(false);
   // Keadaan perangkat menentukan tombol mana yang jujur (prototipe putaran
   // 15): LIVE hanya untuk ONU online; job baca menolak saat OLT tidak
   // terjangkau karena tidak ada perangkat yang menjawab.
@@ -390,22 +395,35 @@ export function OnuDiagnosticsPanel(
                 jelas. TR-069 sudah nyata (GenieACS, 2026-12-04): tombolnya
                 melompat ke panel TR-069 di halaman ini, khusus manajer
                 karena panelnya hanya dirender untuk manajer. */}
-            <Button className="min-h-11 max-sm:w-full lg:min-h-[42px]" size="sm" variant="secondary" disabled
-                    title="Belum didukung backend Nexfiber">
+            <Button className="min-h-11 max-sm:w-full lg:min-h-[42px]" size="sm" variant="secondary" blocked
+                    aria-label="Firmware: belum didukung backend Nexfiber"
+                    onClick={() => setFwNote(true)}>
               Firmware
             </Button>
-            {/* Tombol TR-069 hanya bisa diklik bila Profil TR-069 ONU ini
-                memakai TR-069 dari aplikasi (config_method tr069); ONU OMCI
-                memasang profil dulu lewat baris Profil TR-069. */}
+            {/* Tombol TR-069 hanya membuka panel bila Profil TR-069 ONU
+                ini memakai TR-069 dari aplikasi (config_method tr069);
+                ONU OMCI memasang profil dulu lewat baris Profil TR-069.
+                Saat terhalang kliknya menampilkan sebabnya sebagai
+                catatan terlihat, bukan mati ber-title (probe putaran
+                67: klik skrip ke tombol nonaktif ini timeout). */}
             <Button className="min-h-11 max-sm:w-full lg:min-h-[42px]" size="sm" variant={tr069Open ? "primary" : "secondary"}
-                    disabled={!isManager || d.config_method !== "tr069"}
+                    blocked={!isManager || d.config_method !== "tr069"}
                     aria-pressed={tr069Open}
-                    title={!isManager
-                      ? "Panel TR-069 khusus manajer"
+                    aria-label={!isManager
+                      ? "TR-069: panel TR-069 khusus manajer"
                       : d.config_method !== "tr069"
-                        ? "Profil TR-069 belum memakai TR-069 dari aplikasi; pasang lewat baris Profil TR-069"
-                        : tr069Open ? "Tutup panel TR-069" : "Buka panel TR-069"}
-                    onClick={onToggleTr069}>
+                        ? "TR-069: profil TR-069 belum memakai TR-069 dari aplikasi; pasang lewat baris Profil TR-069"
+                        : undefined}
+                    title={isManager && d.config_method === "tr069" ? (tr069Open ? "Tutup panel TR-069" : "Buka panel TR-069") : undefined}
+                    onClick={() => {
+                      if (!isManager) { setTr069Note("Panel TR-069 khusus manajer."); return; }
+                      if (d.config_method !== "tr069") {
+                        setTr069Note("Profil TR-069 belum memakai TR-069 dari aplikasi. Pasang profil lewat baris Profil TR-069, lalu panel ini aktif.");
+                        return;
+                      }
+                      setTr069Note(null);
+                      onToggleTr069();
+                    }}>
               TR-069
             </Button>
           </div>
@@ -442,6 +460,8 @@ export function OnuDiagnosticsPanel(
           </p>
         )}
         {!oltDown && liveNote && <p className="mt-2 text-sm text-muted">{liveNote}</p>}
+        {fwNote && <p className="mt-2 text-sm text-muted" role="status">Firmware belum didukung backend Nexfiber.</p>}
+        {tr069Note && <p className="mt-2 text-sm text-muted" role="status">{tr069Note}</p>}
         {diagMsg && (
           <p className="mt-2 text-sm text-warn" role="status">{diagMsg}</p>
         )}
@@ -470,20 +490,34 @@ export function OnuDiagnosticsPanel(
                 <span aria-hidden className={`h-2 w-2 rounded-full ${livePaused ? "bg-idle" : "bg-up"}`} />
                 {livePaused ? "Jeda" : "Realtime"}
               </span>
-              <span className="font-mono-num text-xs text-muted">berjalan {liveSecs} detik</span>
+              {/* Durasi menit dipisah seperti JobLoading: "150 detik"
+                  terbaca lambat pada sesi pantau panjang. */}
+              <span className="font-mono-num text-xs text-muted">
+                berjalan {liveSecs < 60 ? `${liveSecs} detik` : `${Math.floor(liveSecs / 60)} mnt ${liveSecs % 60} dtk`}
+              </span>
               <span className="ml-auto flex gap-1.5">
                 <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]" aria-pressed={livePaused} onClick={onTogglePause}>
                   {livePaused ? <Play size={13} aria-hidden /> : <Pause size={13} aria-hidden />}
                   {livePaused ? "Lanjut" : "Jeda"}
                 </Button>
-                <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]" onClick={() => liveExport.current?.png()} disabled={trafficPoints.length === 0}>
+                {/* Ekspor terhalang berpenjelasan seperti kartu grafik
+                    Riwayat (putaran 65): klik saat belum ada sampel
+                    memunculkan catatan, bukan mati diam. */}
+                <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]"
+                        blocked={trafficPoints.length === 0}
+                        onClick={() => (trafficPoints.length === 0 ? setLiveExportNote(true) : liveExport.current?.png())}>
                   PNG
                 </Button>
-                <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]" onClick={exportCsv} disabled={trafficPoints.length === 0}>
+                <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]"
+                        blocked={trafficPoints.length === 0}
+                        onClick={() => (trafficPoints.length === 0 ? setLiveExportNote(true) : exportCsv())}>
                   CSV
                 </Button>
               </span>
             </div>
+            {liveExportNote && trafficPoints.length === 0 && (
+              <p className="mb-3 text-xs text-muted" role="status">Belum ada sampel trafik untuk diekspor. Tunggu sampel pertama masuk.</p>
+            )}
             <div className="grid grid-cols-2 gap-3">
               {rxTile("Unduh", latest ? mbps(latest.inMbps) : "—")}
               {rxTile("Unggah", latest ? mbps(latest.outMbps) : "—")}
