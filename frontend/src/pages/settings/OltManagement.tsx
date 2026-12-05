@@ -141,12 +141,13 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
   const probe = useMutation({
     mutationFn: () => {
       const f = getValues();
-      return api<{ community: string; community_rw: string | null }>("/api/olts/probe-snmp-community", {
+      return api<{ community: string; community_rw: string | null; created: boolean; verified: boolean }>("/api/olts/probe-snmp-community", {
         method: "POST",
         json: {
           host: f.host, vendor: "zte", model: f.model,
           cli_protocol: f.cli_protocol, cli_port: Number(f.cli_port),
           cli_username: f.cli_username, cli_password: f.cli_password,
+          snmp_port: Number(f.snmp_port), snmp_version: f.snmp_version,
         },
       });
     },
@@ -155,9 +156,13 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       if (r.community_rw) {
         setValue("snmp_community_rw", r.community_rw, { shouldValidate: true, shouldDirty: true });
       }
-      setProbeNote(r.community_rw
-        ? "Community baca dan tulis terbaca dari perangkat."
-        : "Community baca terbaca dari perangkat.");
+      setProbeNote(r.created
+        ? (r.verified
+          ? "Community belum ada di perangkat, dibuat otomatis dan SNMP menjawab."
+          : "Community dibuat otomatis di perangkat, tetapi SNMP belum menjawab; periksa ACL SNMP perangkat.")
+        : (r.community_rw
+          ? "Community baca dan tulis terbaca dari perangkat."
+          : "Community baca terbaca dari perangkat."));
     },
   });
 
@@ -277,7 +282,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         {communityMode === "auto" && (
           <div className="mt-2">
             <p className="text-sm text-muted">
-              Community dibaca dari konfigurasi perangkat lewat CLI {watch("cli_protocol") === "telnet" ? "Telnet" : "SSH"}.
+              Community dibaca dari konfigurasi perangkat lewat CLI {watch("cli_protocol") === "telnet" ? "Telnet" : "SSH"}; bila belum ada, dibuat otomatis di perangkat.
               {edit
                 ? " Isi kata sandi CLI di atas lalu tekan Deteksi untuk membaca ulang; Simpan tidak mendeteksi ulang."
                 : " Deteksi berjalan saat Simpan, atau sekarang:"}

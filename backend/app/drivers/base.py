@@ -169,6 +169,16 @@ class OltDriver(ABC):
         """
         return None, None
 
+    async def ensure_snmp_communities(
+            self, snmp_port: int = 161,
+            snmp_version: str = "2c") -> tuple[str | None, str | None, bool, bool]:
+        """Community SNMP perangkat: (baca, tulis, dibuat, terverifikasi).
+
+        Driver tanpa kemampuan ini menjawab (None, None, False,
+        False) dan pemanggil meminta operator mengisi manual.
+        """
+        return None, None, False, False
+
     async def fetch_pon_oper_states(self) -> dict[tuple[int, int], str]:
         """ifOperStatus per PON {(slot, port): "up"|"down"}.
 

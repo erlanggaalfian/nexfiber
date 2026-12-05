@@ -71,7 +71,7 @@ def _patch_driver(monkeypatch, result):
         def __init__(self, **kw):
             self.kw = kw
 
-        async def fetch_snmp_communities(self):
+        async def ensure_snmp_communities(self, snmp_port=161, snmp_version="2c"):
             if isinstance(result, Exception):
                 raise result
             return result
@@ -92,15 +92,26 @@ async def _fake_log(*a, **kw):
 
 @pytest.mark.asyncio
 async def test_probe_berhasil_mengembalikan_community(monkeypatch):
-    _patch_driver(monkeypatch, ("public", "rahasia1"))
+    _patch_driver(monkeypatch, ("public", "rahasia1", False, True))
     result = await olt_service.probe_snmp_community(_FakeDb(), _body(), _user())
     assert result.community == "public"
     assert result.community_rw == "rahasia1"
+    assert result.created is False
+    assert result.verified is True
+
+
+@pytest.mark.asyncio
+async def test_probe_membuat_community_bila_belum_ada(monkeypatch):
+    _patch_driver(monkeypatch, ("baru123", "baru456", True, True))
+    result = await olt_service.probe_snmp_community(_FakeDb(), _body(), _user())
+    assert result.community == "baru123"
+    assert result.created is True
+    assert result.verified is True
 
 
 @pytest.mark.asyncio
 async def test_probe_rw_sama_baca_tidak_diisi_rw(monkeypatch):
-    _patch_driver(monkeypatch, ("private", "private"))
+    _patch_driver(monkeypatch, ("private", "private", False, True))
     result = await olt_service.probe_snmp_community(_FakeDb(), _body(), _user())
     assert result.community == "private"
     assert result.community_rw is None
@@ -116,10 +127,85 @@ async def test_probe_cli_gagal_menjawab_jujur(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_probe_tidak_terbaca_menjawab_jujur(monkeypatch):
-    _patch_driver(monkeypatch, (None, None))
+    _patch_driver(monkeypatch, (None, None, False, False))
     with pytest.raises(ValidationAppError) as exc:
         await olt_service.probe_snmp_community(_FakeDb(), _body(), _user())
     assert "tidak terbaca" in exc.value.message
+
+
+def test_view_13_ditemukan():
+    from app.drivers.zte_c320 import parse_snmp_view
+
+    text = "snmp-server view AllView 1.3 included\nsnmp-server view allview 1.3 included"
+    assert parse_snmp_view(text) == "AllView"
+    assert parse_snmp_view("snmp-server view sempit 1.3.6.1.2 included") is None
+
+
+def test_builder_membuat_view_bila_belum_ada():
+    from app.drivers.zte_c320 import build_snmp_community_commands
+
+    assert build_snmp_community_commands("ro1", "rw1", None) == [
+        "snmp-server view allview 1.3 included",
+        "snmp-server community ro1 view allview ro",
+        "snmp-server community rw1 view allview rw",
+    ]
+    assert build_snmp_community_commands("ro1", "rw1", "AllView") == [
+        "snmp-server community ro1 view AllView ro",
+        "snmp-server community rw1 view AllView rw",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_driver_ensure_membuat_bila_belum_ada(monkeypatch):
+    """Perangkat tanpa community: driver membuat view+community,
+    menyimpan (persist), membaca ulang, dan menguji SNMP."""
+    from contextlib import asynccontextmanager
+
+    from app.drivers import zte_c320
+    from app.drivers.types import DriverResult
+
+    driver = zte_c320.ZteC320Driver(
+        host="192.0.2.9", cli_username="u", cli_password="p",
+        cli_protocol="ssh", cli_port=22, snmp_community="public",
+        snmp_port=161)
+    sent = {}
+    reads = {"n": 0}
+
+    @asynccontextmanager
+    async def fake_open_cli():
+        yield object()
+
+    async def fake_read(cli, command):
+        reads["n"] += 1
+        if reads["n"] == 1:
+            return "snmp-server location lab\n"
+        ro, rw = sent["commands"][1].split()[2], sent["commands"][2].split()[2]
+        return (f"snmp-server community {ro} view allview ro\n"
+                f"snmp-server community {rw} view allview rw\n")
+
+    async def fake_send_config(cli, commands, *, persist=False, **kw):
+        sent["commands"] = commands
+        sent["persist"] = persist
+        return DriverResult(success=True, raw_command="", raw_output="")
+
+    class FakeSnmp:
+        def __init__(self, *a):
+            pass
+
+        async def bulkwalk(self, oid):
+            return [(oid, "ZTE")]
+
+    monkeypatch.setattr(driver, "_open_cli", fake_open_cli)
+    monkeypatch.setattr(driver, "_read", fake_read)
+    monkeypatch.setattr(driver, "_send_config", fake_send_config)
+    monkeypatch.setattr(zte_c320, "SnmpTransport", FakeSnmp)
+
+    ro, rw, created, verified = await driver.ensure_snmp_communities()
+    assert created is True
+    assert verified is True
+    assert ro and rw and ro != rw
+    assert sent["persist"] is True
+    assert sent["commands"][0] == "snmp-server view allview 1.3 included"
 
 
 def _user():

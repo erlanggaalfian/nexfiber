@@ -929,6 +929,56 @@ class ZteC320Driver(OltDriver):
             raise last_error
         return None, None
 
+    async def ensure_snmp_communities(
+            self, snmp_port: int = 161,
+            snmp_version: str = "2c") -> tuple[str | None, str | None, bool, bool]:
+        """Community SNMP perangkat: baca yang ada, buat bila belum ada.
+
+        Mengembalikan (baca, tulis, dibuat, terverifikasi). Bila
+        konfigurasi belum memuat community, community acak dibuat
+        lewat CLI (view 1.3 dipakai ulang bila sudah ada, dibuat
+        bila belum), disimpan ke startup lewat write, lalu dibaca
+        ulang dan diuji dengan SNMP sysDescr. `terverifikasi` False
+        berarti community sudah tertulis di konfigurasi tetapi SNMP
+        belum menjawab (mis. ACL SNMP perangkat), bukan kegagalan
+        pembuatan. Galat CLI saat membuat dilempar sebagai
+        DriverError supaya pemanggil menjawab jujur.
+        """
+        async with self._open_cli() as cli:
+            config = await self._read(cli, "show snmp config")
+            if is_error_output(config, ZTE_ERROR_PATTERNS):
+                config = await self._read(
+                    cli, "show running-config | include snmp-server")
+            read_community, write_community = parse_snmp_communities(config)
+            if read_community:
+                return read_community, write_community, False, True
+            view = parse_snmp_view(config)
+            new_read = _generate_community()
+            new_write = _generate_community()
+            commands = build_snmp_community_commands(
+                new_read, new_write, view)
+            applied = await self._send_config(cli, commands, persist=True)
+            if not applied.success:
+                raise DriverError(
+                    applied.message
+                    or "Perangkat menolak pembuatan community SNMP")
+            reread = await self._read(cli, "show snmp config")
+            confirmed_read, confirmed_write = parse_snmp_communities(reread)
+            if confirmed_read != new_read:
+                raise DriverError(
+                    "Community SNMP tidak terbaca sesudah dibuat; "
+                    "periksa konfigurasi SNMP perangkat")
+            read_community, write_community = confirmed_read, confirmed_write
+        verified = False
+        try:
+            rows = await SnmpTransport(
+                self._host, read_community, snmp_port,
+                snmp_version).bulkwalk(OID_SYS_DESCR)
+            verified = bool(rows)
+        except Exception:
+            verified = False
+        return read_community, write_community, True, verified
+
     async def test_connection(self) -> ConnectionCheck:
         """CLI dan SNMP diuji sendiri-sendiri, dua boolean dari dua percobaan nyata.
 
@@ -3313,6 +3363,53 @@ def parse_snmp_communities(output: str) -> tuple[str | None, str | None]:
         else:
             read_community = read_community or name
     return read_community or write_community, write_community
+
+
+OID_SYS_DESCR = "1.3.6.1.2.1.1.1"
+
+
+def parse_snmp_view(output: str) -> str | None:
+    """Nama view SNMP yang mencakup subtree 1.3, bila sudah ada.
+
+    View yang mencakup 1.3 melihat seluruh MIB yang dipakai
+    Nexfiber (IF-MIB, MIB ZTE 3902). Nama dikembalikan apa adanya
+    dari perangkat (huruf besar/kecil dipertahankan) supaya perintah
+    community merujuk view yang benar-benar ada.
+    """
+    for match in re.finditer(
+            r"snmp-server\s+view\s+(\S+)\s+1\.3\s+included\b",
+            output or "", re.IGNORECASE):
+        return match.group(1)
+    return None
+
+
+def _generate_community() -> str:
+    """Community acak 20 karakter alfanumerik (tanpa spasi)."""
+    import secrets
+    import string
+
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(20))
+
+
+def build_snmp_community_commands(
+        read_community: str, write_community: str,
+        view: str | None) -> list[str]:
+    """Perintah config membuat community baca+tulis pada view 1.3.
+
+    View dibuat hanya bila belum ada yang mencakup 1.3; community
+    selalu merujuk view itu supaya Nexfiber bisa membaca seluruh
+    MIB yang dibutuhkannya, bukan view bawaan yang sempit.
+    """
+    commands: list[str] = []
+    if view is None:
+        view = "allview"
+        commands.append(f"snmp-server view {view} 1.3 included")
+    commands.append(
+        f"snmp-server community {read_community} view {view} ro")
+    commands.append(
+        f"snmp-server community {write_community} view {view} rw")
+    return commands
 
 
 def _parse_onu_management_ips(

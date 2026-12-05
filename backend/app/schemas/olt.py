@@ -117,6 +117,9 @@ class SnmpCommunityProbeRequest(RequestModel):
     # memakai batas lebih sempit (putaran 58).
     cli_password: str = Field(min_length=1, max_length=1024)
     cli_enable_password: str | None = Field(None, max_length=1024)
+    # Dipakai menguji community hasil deteksi/pembuatan.
+    snmp_port: int = Field(161, ge=1, le=65535)
+    snmp_version: str = Field("2c", pattern="^(1|2c)$")
 
     # Sama seperti OltCreate: model/nama pengguna spasi-saja ditolak
     # 422 di pintu masuk, bukan diteruskan menjadi percobaan login
@@ -126,6 +129,10 @@ class SnmpCommunityProbeRequest(RequestModel):
 class SnmpCommunityProbeResult(BaseModel):
     community: str
     community_rw: str | None = None
+    # True bila community belum ada di perangkat dan baru dibuat
+    # otomatis; verified True bila SNMP menjawab dengan community itu.
+    created: bool = False
+    verified: bool = True
 
 class OltOut(BaseModel):
     """Never exposes credentials, encrypted or not.
