@@ -139,7 +139,7 @@ async def test_no_session_cap_per_olt(monkeypatch):
         called.append(job_.id)
         return {"ok": True}
 
-    worker._cli_sessions[31] = 20  # jauh di atas batas lama 3
+    worker._cli_sessions["id:31"] = 20  # jauh di atas batas lama 3
     _wire(monkeypatch, job, handler)
     await worker.run_job(job.id, job.olt_id)
     assert called == [job.id]
@@ -155,7 +155,7 @@ async def test_refusal_with_active_session_postpones(monkeypatch):
     async def handler(db, job_, olt, driver):
         raise SessionRefusedError("telnet connection closed")
 
-    worker._cli_sessions[31] = 1  # sesi lain sedang aktif
+    worker._cli_sessions["id:31"] = 1  # sesi lain sedang aktif
     db = _wire(monkeypatch, job, handler)
     await worker.run_job(job.id, job.olt_id)
     assert job.status == "pending"
@@ -208,7 +208,7 @@ async def test_midcommand_reset_with_active_session_is_real_failure(monkeypatch)
     async def handler(db, job_, olt, driver):
         raise ConnectionResetError("connection reset mid-command")
 
-    worker._cli_sessions[31] = 1  # sesi lain sedang aktif
+    worker._cli_sessions["id:31"] = 1  # sesi lain sedang aktif
     _wire(monkeypatch, job, handler)
     await worker.run_job(job.id, job.olt_id)
     assert job.error_code == "ConnectionResetError"

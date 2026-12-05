@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import zlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -26,21 +27,41 @@ CLI_READ_LOCK_NAMESPACE = 0x6E79  # 'ny'
 # worker lain tetap mengklaim job lewat SKIP LOCKED.
 SCHEDULER_LOCK_NAMESPACE = 0x6E7A  # 'nz'
 
-# Kunci SNMP per OLT dalam satu proses worker: job SNMP mandiri dan fase
-# SNMP sync_olt_metrics tidak boleh berjalan bersamaan untuk OLT yang
-# sama (histori sinyal ganda, beban agen berlipat; putaran 20). Antar
-# proses sudah dicegah index partial unique job sync_*; kunci ini
-# menutup celah antar tipe job di proses yang sama (metrik vs optik
-# mandiri adalah tipe berbeda sehingga partial unique mengizinkan).
-_snmp_locks: dict[int, asyncio.Lock] = {}
+# Kunci SNMP per perangkat dalam satu proses worker: job SNMP mandiri
+# dan fase SNMP sync_olt_metrics tidak boleh berjalan bersamaan untuk
+# perangkat yang sama (histori sinyal ganda, beban agen berlipat;
+# putaran 20). Antar proses sudah dicegah index partial unique job
+# sync_*; kunci ini menutup celah antar tipe job di proses yang sama
+# (metrik vs optik mandiri adalah tipe berbeda sehingga partial
+# unique mengizinkan).
+#
+# Kunci berbasis host perangkat, bukan id baris OLT (2026-12-05):
+# dua baris OLT bisa menunjuk perangkat fisik yang sama (kasus TGR
+# dan WNG satu host), dan kunci per id membuat walk SNMP serta sesi
+# CLI tulis keduanya berjalan paralel ke agen yang sama sehingga
+# semua job melambat berlipat. Host yang sama = perangkat yang sama
+# = satu kunci.
+_snmp_locks: dict[str, asyncio.Lock] = {}
 
 
-def snmp_lock_for(olt_id: int) -> asyncio.Lock:
-    return _snmp_locks.setdefault(olt_id, asyncio.Lock())
+def device_key(host: str | None, olt_id: int | None) -> str:
+    """Kunci perangkat untuk kunci sesi: host ternormalisasi, atau id."""
+    normalized = (host or "").strip().lower()
+    return normalized or f"id:{olt_id}"
+
+
+def _advisory_key(dkey: str | int) -> int:
+    if isinstance(dkey, int):
+        return dkey % 2**31
+    return zlib.crc32(dkey.encode()) % 2**31
+
+
+def snmp_lock_for(dkey: str) -> asyncio.Lock:
+    return _snmp_locks.setdefault(dkey, asyncio.Lock())
 
 
 @asynccontextmanager
-async def olt_cli_lock(olt_id: int) -> AsyncIterator[bool]:
+async def olt_cli_lock(dkey: str) -> AsyncIterator[bool]:
     """Kunci "satu OLT = satu sesi CLI" lintas proses/worker (PRD 4.3).
 
     Pakai pg_try_advisory_lock LEVEL SESI pada koneksi khusus, bukan level transaksi:
@@ -49,7 +70,7 @@ async def olt_cli_lock(olt_id: int) -> AsyncIterator[bool]:
     `try_` (tanpa menunggu) = tidak mungkin deadlock; kalau proses mati, Postgres
     melepas kunci saat koneksinya tutup. Hasil False berarti OLT sedang dipakai.
     """
-    key = olt_id % 2**31
+    key = _advisory_key(dkey)
     async with engine.connect() as conn:
         got = bool(await conn.scalar(
             text("SELECT pg_try_advisory_lock(:ns, :key)"),
@@ -75,8 +96,8 @@ async def olt_cli_lock(olt_id: int) -> AsyncIterator[bool]:
                     # kunci sesi; mengembalikannya apa adanya
                     # membocorkan kunci ke pemakai pool berikutnya.
                     logging.getLogger("nexfiber.db").warning(
-                        "advisory unlock OLT %s gagal; koneksi ditutup",
-                        olt_id, exc_info=True)
+                        "advisory unlock perangkat %s gagal; koneksi ditutup",
+                        dkey, exc_info=True)
                     try:
                         await conn.invalidate()
                     except Exception:
@@ -84,7 +105,7 @@ async def olt_cli_lock(olt_id: int) -> AsyncIterator[bool]:
 
 
 @asynccontextmanager
-async def cli_read_session(olt_id: int | None) -> AsyncIterator[None]:
+async def cli_read_session(dkey: str | None) -> AsyncIterator[None]:
     """Daftarkan satu sesi CLI baca live selama konteks berjalan.
 
     Kunci advisory SHARED level sesi pada koneksi khusus: banyak
@@ -94,10 +115,10 @@ async def cli_read_session(olt_id: int | None) -> AsyncIterator[None]:
     best-effort: gagal mendaftar (DB sesaat bermasalah) tidak boleh
     menggagalkan bacaan itu sendiri — perilaku kembali seperti
     sebelum pendaftaran ada, dan bacaan tetap menjawab jujur."""
-    if olt_id is None:
+    if dkey is None:
         yield
         return
-    key = olt_id % 2**31
+    key = _advisory_key(dkey)
     conn = None
     locked = False
     try:
@@ -107,8 +128,8 @@ async def cli_read_session(olt_id: int | None) -> AsyncIterator[None]:
         locked = True
     except Exception:
         logging.getLogger("nexfiber.db").warning(
-            "pendaftaran sesi baca CLI OLT %s gagal; bacaan jalan tanpa "
-            "terdaftar", olt_id, exc_info=True)
+            "pendaftaran sesi baca CLI perangkat %s gagal; bacaan jalan tanpa "
+            "terdaftar", dkey, exc_info=True)
     try:
         yield
     finally:
@@ -129,13 +150,13 @@ async def cli_read_session(olt_id: int | None) -> AsyncIterator[None]:
             await conn.close()
 
 
-async def cli_read_lock_held(session: AsyncSession, olt_id: int) -> bool:
-    """True bila ada sesi CLI baca live terdaftar untuk OLT ini.
+async def cli_read_lock_held(session: AsyncSession, dkey: str) -> bool:
+    """True bila ada sesi CLI baca live terdaftar untuk perangkat ini.
 
     Pasangan cli_read_session: kunci dua-int shared tercatat di
     pg_locks sebagai locktype advisory, classid=namespace baca,
     objid=key, objsubid=2, mode ShareLock."""
-    key = olt_id % 2**31
+    key = _advisory_key(dkey)
     found = await session.scalar(
         text(
             "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted "
@@ -174,15 +195,15 @@ async def scheduler_leadership() -> AsyncIterator[bool]:
                         pass
 
 
-async def olt_write_lock_held(session: AsyncSession, olt_id: int) -> bool:
-    """True bila kunci sesi tulis per OLT sedang dipegang proses mana pun.
+async def olt_write_lock_held(session: AsyncSession, dkey: str) -> bool:
+    """True bila kunci sesi tulis perangkat sedang dipegang proses mana pun.
 
     Dipakai worker menilai penolakan sesi: sesi tulis dari proses API
     (aksi langsung modal ONU) atau worker lain tidak terlihat hitungan
     sesi di memori proses ini, tetapi kunci advisory-nya terlihat di
     pg_locks. Kunci dua-int pg_try_advisory_lock(ns, key) tercatat
     sebagai locktype advisory, classid=ns, objid=key, objsubid=2."""
-    key = olt_id % 2**31
+    key = _advisory_key(dkey)
     found = await session.scalar(
         text(
             "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted "

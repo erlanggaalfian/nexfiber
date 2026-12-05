@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
 from app.core.config import settings
-from app.core.db import snmp_lock_for
+from app.core.db import device_key, snmp_lock_for
 from app.core.exceptions import DriverError, ForbiddenError
 from app.core.security import decrypt_secret, encrypt_secret, encrypt_secret_if_changed
 from app.core.serial import normalize_serial
@@ -1256,7 +1256,7 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
     # histori sinyal ganda bersamaan (putaran 20). Fase inventaris CLI
     # di atas tetap di luar kunci. Metrik menunggu kunci (bukan antre
     # ulang): durasi optik terukur belasan detik.
-    async with snmp_lock_for(olt.id):
+    async with snmp_lock_for(device_key(getattr(olt, "host", None), olt.id)):
         try:
             optical = await sync_onu_optical(db, olt, driver)
         except DriverError as exc:

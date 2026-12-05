@@ -173,11 +173,11 @@ async def test_cancelled_job_releases_cli_slot(monkeypatch):
     _wire(monkeypatch, db, job, handler)
     task = asyncio.create_task(worker.run_job(job.id, job.olt_id))
     await asyncio.wait_for(started.wait(), 5)
-    assert worker._cli_sessions.get(31) == 1
+    assert worker._cli_sessions.get("id:31") == 1
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert worker._cli_sessions.get(31, 0) == 0
+    assert worker._cli_sessions.get("id:31", 0) == 0
     # Job tetap running: stale-release yang mengantrekan ulang,
     # sesuai desain shutdown worker.
     assert job.status == "running"
@@ -244,9 +244,9 @@ def test_cli_slot_helpers_are_synchronous():
 
     assert not inspect.iscoroutinefunction(worker._acquire_cli_slot)
     assert not inspect.iscoroutinefunction(worker._release_cli_slot)
-    worker._acquire_cli_slot(31)
-    worker._acquire_cli_slot(31)
-    worker._release_cli_slot(31)
-    assert worker._cli_sessions[31] == 1
-    worker._release_cli_slot(31)
-    assert 31 not in worker._cli_sessions
+    worker._acquire_cli_slot("id:31")
+    worker._acquire_cli_slot("id:31")
+    worker._release_cli_slot("id:31")
+    assert worker._cli_sessions["id:31"] == 1
+    worker._release_cli_slot("id:31")
+    assert "id:31" not in worker._cli_sessions

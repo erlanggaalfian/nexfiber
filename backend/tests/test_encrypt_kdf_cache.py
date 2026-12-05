@@ -32,6 +32,22 @@ def test_if_changed_mempertahankan_ciphertext():
     assert encrypt_secret_if_changed(token, "tetap") == token
 
 
+def test_if_changed_mengonvergensikan_salt_lama():
+    import base64
+
+    from app.core import security
+
+    # Ciphertext bersalt asing (format lama per nilai): plaintext
+    # sama, tetapi salt diganti salt proses supaya dekripsi
+    # berikutnya cukup satu derivasi.
+    foreign = security._fernet_v2(b"0123456789abcdef").encrypt(b"tetap")
+    token = b"v2:" + base64.urlsafe_b64encode(b"0123456789abcdef") + b":" + foreign
+    hasil = encrypt_secret_if_changed(token, "tetap")
+    assert hasil != token
+    assert decrypt_secret(hasil) == "tetap"
+    assert hasil.split(b":", 2)[1] == encrypt_secret("x").split(b":", 2)[1]
+
+
 def test_if_changed_mengenkripsi_bila_berubah():
     token = encrypt_secret("lama")
     baru = encrypt_secret_if_changed(token, "baru")

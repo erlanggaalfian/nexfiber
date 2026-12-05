@@ -204,6 +204,16 @@ def encrypt_secret_if_changed(current: bytes | None, plain: str | None) -> bytes
     if current:
         try:
             if decrypt_secret(current) == plain:
+                # Konvergensikan salt lama ke salt proses: ciphertext
+                # lama bersalt unik per nilai memaksa satu derivasi
+                # PBKDF2 per nilai pada tiap proses baru; sesudah
+                # satu siklus semua ciphertext berbagi satu salt dan
+                # dekripsi cukup satu derivasi per proses.
+                if isinstance(current, str):
+                    current = current.encode()
+                salt_b64 = current.split(b":", 2)[1] if current.startswith(b"v2:") else None
+                if salt_b64 is not None and base64.urlsafe_b64decode(salt_b64) != _encryption_salt():
+                    return encrypt_secret(plain)
                 return current
         except Exception:
             pass

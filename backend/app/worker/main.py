@@ -19,6 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from app.core.db import (
     SessionLocal,
     cli_read_lock_held,
+    device_key,
     engine,
     olt_cli_lock,
     olt_write_lock_held,
@@ -366,7 +367,7 @@ PERIODIC_SYNC_JOBS = frozenset({
     "sync_olt_metrics", "sync_unconfigured",
 })
 
-_cli_sessions: dict[int, int] = {}
+_cli_sessions: dict[str, int] = {}
 
 def _is_session_refusal(exc: Exception) -> bool:
     """Alias definisi bersama di core.exceptions (dipakai juga endpoint baca
@@ -374,7 +375,7 @@ def _is_session_refusal(exc: Exception) -> bool:
     return is_session_refusal(exc)
 
 
-def _acquire_cli_slot(olt_id: int) -> None:
+def _acquire_cli_slot(dkey: str) -> None:
     """Catat satu sesi CLI aktif. Tidak ada batas per OLT: sesi dibuka
     sebanyak job paralel yang berjalan, perangkat yang menentukan batasnya
     lewat penolakan sesi.
@@ -385,27 +386,28 @@ def _acquire_cli_slot(olt_id: int) -> None:
     dibatalkan (shutdown) selagi menunggu kunci di finally, dan
     hitungan bocor itu membuat _other_cli_activity menjawab True
     selamanya untuk OLT tersebut."""
-    _cli_sessions[olt_id] = _cli_sessions.get(olt_id, 0) + 1
+    _cli_sessions[dkey] = _cli_sessions.get(dkey, 0) + 1
 
 
-def _release_cli_slot(olt_id: int) -> None:
-    remaining = _cli_sessions.get(olt_id, 1) - 1
+def _release_cli_slot(dkey: str) -> None:
+    remaining = _cli_sessions.get(dkey, 1) - 1
     if remaining > 0:
-        _cli_sessions[olt_id] = remaining
+        _cli_sessions[dkey] = remaining
     else:
-        _cli_sessions.pop(olt_id, None)
+        _cli_sessions.pop(dkey, None)
 
 
-def _active_cli_sessions(olt_id: int | None) -> int:
+def _active_cli_sessions(dkey: str | None) -> int:
     """Sesi CLI yang sedang aktif untuk OLT ini (slot job penilai sudah
     dilepas di finally sebelum penilaian penolakan, jadi hitungan ini murni
     sesi milik job lain)."""
-    if olt_id is None:
+    if dkey is None:
         return 0
-    return _cli_sessions.get(olt_id, 0)
+    return _cli_sessions.get(dkey, 0)
 
 
-async def _other_cli_activity(db, olt_id: int | None, job_id: int) -> bool:
+async def _other_cli_activity(db, olt_id: int | None, job_id: int,
+                              dkey: str | None = None) -> bool:
     """Ada aktivitas CLI lain untuk OLT ini selain job penilai?
 
     Empat sumber, dari yang termurah: hitungan sesi proses ini, job CLI
@@ -419,7 +421,8 @@ async def _other_cli_activity(db, olt_id: int | None, job_id: int) -> bool:
     mengubah kegagalan sungguhan menjadi penundaan tanpa akhir."""
     if olt_id is None:
         return False
-    if _active_cli_sessions(olt_id) > 0:
+    dkey = dkey or device_key(None, olt_id)
+    if _active_cli_sessions(dkey) > 0:
         return True
     try:
         # Job ACS tidak memakai sesi CLI OLT: mengecualikannya
@@ -428,9 +431,9 @@ async def _other_cli_activity(db, olt_id: int | None, job_id: int) -> bool:
         if await job_repo.exists_other_running_job(
                 db, olt_id, job_id, tuple(SNMP_ONLY_JOBS | ACS_JOBS)):
             return True
-        if await olt_write_lock_held(db, olt_id):
+        if await olt_write_lock_held(db, dkey):
             return True
-        return await cli_read_lock_held(db, olt_id)
+        return await cli_read_lock_held(db, dkey)
     except Exception:
         log.warning("probe aktivitas CLI OLT %s gagal; dianggap tidak ada sesi lain",
                     olt_id)
@@ -598,6 +601,9 @@ async def run_job(job_id: int, olt_id: int | None,
             # pernah mulai sesudah nonaktifkan commit. Objek tetap
             # valid (expire_on_commit=False).
             await db.commit()
+            # Kunci sesi berbasis host perangkat: dua baris OLT yang
+            # menunjuk perangkat fisik sama berbagi satu kunci.
+            dkey = device_key(getattr(olt, "host", None), olt_id)
             if job.job_type in PERIODIC_SYNC_JOBS and await _defer_periodic_behind_write(
                     db, job, olt_id, job_id, claim_token,
                     created_at=job_created_at):
@@ -611,7 +617,7 @@ async def run_job(job_id: int, olt_id: int | None,
                 # untuk OLT yang sama dalam satu proses worker: kunci per OLT di
                 # memori (antar proses sudah dicegah index partial unique sync_*).
                 # Bila sedang berjalan, antre ulang tanpa dihitung gagal.
-                lock = snmp_lock_for(olt_id)
+                lock = snmp_lock_for(dkey)
                 if lock.locked():
                     if await _defer_expired(db, job, SNMP_ONLY_JOBS,
                                             created_at=job_created_at,
@@ -635,10 +641,10 @@ async def run_job(job_id: int, olt_id: int | None,
             # Job CLI: baca berjalan paralel tanpa batas sesi per OLT (perangkat
             # yang menentukan batasnya lewat penolakan sesi); tulis diserialkan
             # kunci advisory lintas proses (satu sesi config aktif).
-            _acquire_cli_slot(olt_id)
+            _acquire_cli_slot(dkey)
             try:
                 if job.job_type in WRITE_CLI_JOBS:
-                    async with olt_cli_lock(olt_id) as acquired:
+                    async with olt_cli_lock(dkey) as acquired:
                         if not acquired:
                             if await _defer_expired(db, job, WRITE_CLI_JOBS,
                                                     created_at=job_created_at,
@@ -665,7 +671,7 @@ async def run_job(job_id: int, olt_id: int | None,
                 # atau titik await, keduanya bisa gagal tepat pada
                 # jalur pembatalan/flush-gagal yang paling membutuhkan
                 # pelepasan ini.
-                _release_cli_slot(olt_id)
+                _release_cli_slot(dkey)
         except Exception as exc:
             # Rollback DULU tanpa syarat, sebelum membaca atribut atau
             # menjalankan query apa pun: sesudah flush handler gagal,
@@ -691,7 +697,9 @@ async def run_job(job_id: int, olt_id: int | None,
                         db, job, CLI_JOB_TYPES,
                         created_at=job_created_at, olt_id=olt_id,
                         job_id=job_id)
-                    and await _other_cli_activity(db, olt_id, job_id)):
+                    and await _other_cli_activity(
+                        db, olt_id, job_id,
+                        device_key(getattr(olt, "host", None), olt_id))):
                 job = await db.get(Job, job_id, populate_existing=True)
                 if job is not None and job.status == "running":
                     log.info("OLT %s menolak sesi CLI job %s; ditunda sampai sesi lain selesai",

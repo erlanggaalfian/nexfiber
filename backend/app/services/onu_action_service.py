@@ -25,7 +25,7 @@ from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db import cli_read_session, olt_cli_lock
+from app.core.db import cli_read_session, device_key, olt_cli_lock
 from app.core.exceptions import (
     CommandRejectedError,
     ConflictError,
@@ -324,7 +324,9 @@ async def _refresh_ip_from_device(db: AsyncSession, onu: Onu, pon: PonPort,
         # melihatnya saat menilai penolakan sesi: batas sesi
         # perangkat yang habis oleh bacaan ini menunda job worker
         # tanpa penalti, bukan menggagalkannya.
-        async with cli_read_session(getattr(olt, "id", None)):
+        async with cli_read_session(
+                device_key(getattr(olt, "host", None), getattr(olt, "id", None))
+                if getattr(olt, "id", None) is not None else None):
             raw = await build_driver(olt).fetch_onu_ip_host(
                 pon.slot, pon.port, onu.onu_index)
     except Exception as exc:
@@ -1242,7 +1244,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # via_job: worker sudah memegang kunci tulis yang sama selama
     # handler berjalan; mengambil try-lock lagi di sini pasti gagal.
     lock_ctx = (contextlib.nullcontext(True) if via_job
-                else olt_cli_lock(olt.id))
+                else olt_cli_lock(device_key(getattr(olt, "host", None), olt.id)))
     async with lock_ctx as acquired:
         if not acquired:
             raise ConflictError(
