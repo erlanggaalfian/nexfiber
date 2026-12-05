@@ -2423,15 +2423,19 @@ async def enqueue_diagnostic(db: AsyncSession, serial: str, view: str, user: Use
     Risiko yang disadari: view berbeda yang sah ikut tertahan sampai job pertama
     selesai — itu diniatkan (frontend sudah memblokir semua tombol diagnostik
     selama satu diagnostik berjalan; backend kini selaras, bukan lebih ketat dari
-    UI). `exists_active_for_onu` hanya menerima satu job_type, jadi dicek satu
-    per satu untuk ketiga tipe diagnostik; job_repo tidak diubah.
+    UI). Job aktif ketiga tipe dibaca satu query `active_for_onu`.
     RBAC dicek DI SINI (bukan hanya di router) supaya aturannya ikut ke semua pemanggil:
-    scope OLT lewat _get_row (di luar scope = 404), lalu role untuk view sensitif (403).
+    scope OLT lewat resolusi ramping (di luar scope = 404), lalu role untuk
+    view sensitif (403).
     """
     if view not in DIAGNOSTIC_JOBS:
         raise ValidationAppError(f"View diagnostik '{view}' tidak dikenal")
-    onu = (await _get_row(db, serial, user))[0]
-    await _require_olt_active(db, onu.olt_id)
+    # Resolusi ramping satu query (putaran 54): diagnostik hanya butuh
+    # id/olt_id/onu_index, bukan baris detail sembilan join + entitas
+    # Olt penuh yang dulu dibaca _get_row + _require_olt_active per klik.
+    targets, ambiguous = await _resolve_enqueue_targets(db, [serial], user)
+    onu = _enqueue_target_or_raise(targets, ambiguous, serial)
+    _require_olt_state(await _olt_states(db, {onu.olt_id}), onu.olt_id)
     if view in MANAGER_ONLY_VIEWS and user.role not in MANAGERS:
         raise ForbiddenError("Peran Anda tidak boleh membuka running-config ONU")
     # Diagnostik baca-saja hanya butuh posisi ONU di perangkat (onu_index).

@@ -762,11 +762,22 @@ def enqueue_patched(monkeypatch):
     enqueued: list[dict] = []
     state = {"active_type": None, "active_id": 77}
 
-    async def fake_get_row(_db, serial, _user):
-        if serial != onu.serial_number:
-            from app.core.exceptions import NotFoundError
-            raise NotFoundError(f"ONU {serial} not found")
-        return (onu, "OLT-TEST", 4, 1, None, None, None, None, None, None, None)
+    async def fake_resolve(_db, serials, _user):
+        # Seam resolusi ramping putaran 54: target dibangun dari nilai
+        # onu saat ini supaya mutasi tes (onu_index None, config_state
+        # failed) tetap terbaca gerbang diagnostik.
+        from app.repositories.onu_repo import EnqueueTarget
+
+        if onu.serial_number not in serials:
+            return {}, set()
+        target = EnqueueTarget(
+            id=onu.id, olt_id=onu.olt_id, pon_port_id=onu.pon_port_id,
+            onu_index=onu.onu_index, config_state=onu.config_state,
+            vlan_id=None, serial_number=onu.serial_number)
+        return {onu.serial_number: target}, set()
+
+    async def fake_olt_states(_db, _olt_ids):
+        return {onu.olt_id: (True, None)}
 
     async def fake_active_for_onu(_db, _onu_id, _job_types):
         if state["active_type"] is None:
@@ -777,7 +788,8 @@ def enqueue_patched(monkeypatch):
         enqueued.append({"job_type": job_type, **kw})
         return type("J", (), {"id": 42})()
 
-    monkeypatch.setattr(onu_service, "_get_row", fake_get_row)
+    monkeypatch.setattr(onu_service, "_resolve_enqueue_targets", fake_resolve)
+    monkeypatch.setattr(onu_service, "_olt_states", fake_olt_states)
     monkeypatch.setattr(onu_service.job_repo, "active_for_onu", fake_active_for_onu)
     monkeypatch.setattr(onu_service.job_service, "enqueue", fake_enqueue)
     return onu, enqueued, state

@@ -428,7 +428,72 @@ async def test_rx_warn_thresholds_reads_only_warn_key(seeded):
     assert any("->>" in s for s in counter.statements), counter.statements
 
 
+async def test_bulk_apply_speed_profile_uses_snapshot(seeded):
+    """Potret profile bulk: profile OLT A meloloskan ONU A dan menolak
+    ONU B per item, dengan satu muatan speed_profiles (pra-cek), bukan
+    db.get per item."""
+    tag = _tag()
+    async with SessionLocal() as db:
+        profile = SpeedProfile(
+            name=f"r54-dn-{tag}", direction="download", speed_kbps=10000,
+            olt_id=seeded.olt_a, device_profile_id="R54_DN", is_active=True)
+        db.add(profile)
+        b_onu = Onu(olt_id=seeded.olt_b, pon_port_id=seeded.pon_b,
+                    onu_index=7, serial_number=f"R54{tag}B1",
+                    name="b1", status="online", config_state="success")
+        db.add(b_onu)
+        await db.commit()
+        profile_id, b_serial = profile.id, b_onu.serial_number
+    try:
+        async with SessionLocal() as db:
+            user = await _user(db, seeded)
+            with _QueryCounter() as counter:
+                out = await onu_service.enqueue_bulk(
+                    db, [seeded.ok_serials[0], b_serial],
+                    "apply_speed_profile", user,
+                    payload={"download_speed_profile_id": profile_id})
+        assert out[0]["job_id"] is not None and out[0]["error"] is None
+        assert out[1]["job_id"] is None
+        assert "not found for this OLT" in out[1]["error"]
+        loads = [s for s in counter.statements if "speed_profiles" in s]
+        assert len(loads) == 1, loads
+    finally:
+        async with SessionLocal() as db:
+            await db.execute(delete(Job).where(
+                Job.olt_id.in_([seeded.olt_a, seeded.olt_b])))
+            await db.execute(delete(SpeedProfile).where(
+                SpeedProfile.id == profile_id))
+            await db.commit()
+
+
+async def test_enqueue_diagnostic_slim(seeded):
+    """Diagnostik memakai resolusi ramping: tanpa muatan entitas Onu
+    penuh (auth_password_enc) di statement mana pun."""
+    async with SessionLocal() as db:
+        user = await _user(db, seeded)
+        with _QueryCounter() as counter:
+            job_id = await onu_service.enqueue_diagnostic(
+                db, seeded.ok_serials[0], "status", user)
+    assert job_id > 0
+    assert not any("auth_password_enc" in s for s in counter.statements), \
+        counter.statements
+    # resolusi 1 + keadaan OLT 1 + kunci advisory 1 + job aktif 1 +
+    # enqueue (kunci OLT 3 + pasangan 1 + INSERT 1) = 9.
+    assert counter.count <= 9, counter.statements
+
+
 # --- gerbang nilai polos (unit) -------------------------------------------------
+
+
+def test_olt_state_gate_messages():
+    gate = onu_service._require_olt_state
+    with pytest.raises(NotFoundError):
+        gate({}, 9)
+    with pytest.raises(NotFoundError):
+        gate({9: (True, datetime.now(UTC))}, 9)
+    with pytest.raises(ConflictError, match="nonaktif"):
+        gate({9: (False, None)}, 9)
+    gate({9: (True, None)}, 9)
 
 
 def test_gate_values_branches():

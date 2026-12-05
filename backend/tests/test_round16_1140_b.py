@@ -254,6 +254,19 @@ async def test_deactivate_admin_race_never_leaves_active_child_or_olt():
             await db.execute(delete(ActivityLog).where(
                 ActivityLog.olt_id.in_(
                     select(Olt.id).where(Olt.owner_id == admin_id))))
+            # create_olt pemenang balapan mengantre job onboarding/sync
+            # yang merujuk OLT-nya (FK jobs_olt_id_fkey): tanpa hapus
+            # job ini cleanup meledak IntegrityError persis saat pihak
+            # buat-OLT menang (flaky bergantung pemenang balapan).
+            from app.models.job import Job
+            from app.models.olt import PonPort
+
+            owned_olts = select(Olt.id).where(Olt.owner_id == admin_id)
+            await db.execute(delete(Job).where(
+                Job.olt_id.in_(owned_olts)
+                | Job.created_by.in_([root_id, admin_id])))
+            await db.execute(delete(PonPort).where(
+                PonPort.olt_id.in_(owned_olts)))
             await db.execute(delete(Olt).where(Olt.owner_id == admin_id))
             await db.execute(delete(User).where(User.admin_id == admin_id))
             await db.execute(delete(User).where(User.id.in_([root_id, admin_id])))
