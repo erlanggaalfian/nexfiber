@@ -24,15 +24,15 @@ function BrandPanel() {
     { icon: <ShieldCheck size={18} aria-hidden />, title: "Akses terkendali", desc: "Peran pengguna dan riwayat aktivitas tercatat rapi." },
   ];
   return (
-    <aside className="relative hidden overflow-hidden border-r border-subtle bg-auth-panel text-white lg:flex lg:flex-col lg:justify-between lg:p-10 xl:p-14" aria-hidden>
-      <div className="entrance relative z-10">
-        <p className="flex items-center gap-3 text-lg font-semibold tracking-display">
-          <span className="flex size-11 items-center justify-center rounded-lg bg-brand text-on-fiber">
-            <WaveSine size={24} />
-          </span>
-          Nexfiber
-        </p>
-        <p className="mt-14 max-w-[420px] text-[26px] font-semibold leading-[34px] tracking-display">
+    <aside className="relative hidden overflow-hidden border-r border-subtle bg-auth-panel text-white lg:flex lg:flex-col lg:p-10 xl:p-14" aria-hidden>
+      <p className="entrance relative z-10 flex items-center gap-3 text-lg font-semibold tracking-display">
+        <span className="flex size-11 items-center justify-center rounded-lg bg-brand text-on-fiber">
+          <WaveSine size={24} />
+        </span>
+        Nexfiber
+      </p>
+      <div className="entrance relative z-10 flex flex-1 flex-col justify-center py-14">
+        <p className="max-w-[420px] text-[26px] font-semibold leading-[34px] tracking-display">
           Kelola jaringan fiber dari satu tempat.
         </p>
         <p className="mt-3 max-w-[400px] text-sm leading-relaxed text-white/65">
@@ -51,8 +51,8 @@ function BrandPanel() {
             </li>
           ))}
         </ul>
+        <p className="mt-12 text-xs text-white/45">Akses khusus operator jaringan.</p>
       </div>
-      <p className="relative z-10 mt-14 text-xs text-white/45">Akses khusus operator jaringan.</p>
       <svg className="pointer-events-none absolute inset-x-0 bottom-0 h-[220px] w-full" viewBox="0 0 800 220" preserveAspectRatio="none" fill="none">
         <path d="M0 130 C 140 70, 260 190, 400 130 S 660 70, 800 130" stroke="white" strokeOpacity="0.07" strokeWidth="1.5" />
         <path d="M0 160 C 140 100, 260 220, 400 160 S 660 100, 800 160" stroke="white" strokeOpacity="0.05" strokeWidth="1.5" />
