@@ -468,6 +468,48 @@ class GenieAcsClient:
                             user_candidates.append(candidate)
             if len(user_candidates) == 1:
                 return user_candidates[0]
+            if not user_candidates:
+                # Pohon device lama bisa belum memuat Username
+                # (parameter belum pernah di-refresh, kasus F660
+                # ONU 621): query di atas tidak menemukannya.
+                # Device yang koneksi PPP-nya terbaca (IP eksternal
+                # ada) tetapi Username-nya belum termuat di-refresh
+                # subtree WAN-nya sekali (maks 5 device), lalu
+                # Username dibaca ulang dari pohon penuhnya.
+                proj_paths = []
+                for wcd in (1, 2):
+                    for idx in (1, 2):
+                        base = ("InternetGatewayDevice.WANDevice.1"
+                                f".WANConnectionDevice.{wcd}"
+                                f".WANPPPConnection.{idx}")
+                        proj_paths += [f"{base}.Username",
+                                       f"{base}.ExternalIPAddress"]
+                rows = await _query_rows(
+                    "/devices/?projection=_id," + ",".join(proj_paths),
+                    "daftar device untuk refresh nama pengguna")
+                stale: list[str] = []
+                for dev in rows:
+                    candidate = str(dev.get("_id") or "")
+                    if not candidate:
+                        continue
+                    summary = device_summary(dev)
+                    ppp = summary.get("ppp") or []
+                    if any(e.get("external_ip") for e in ppp) and \
+                            not any(e.get("username") for e in ppp):
+                        stale.append(candidate)
+                matched: list[str] = []
+                for candidate in stale[:5]:
+                    try:
+                        await self.refresh(
+                            candidate, "InternetGatewayDevice.WANDevice")
+                    except AcsError:
+                        continue
+                    raw = await _verified_raw(candidate)
+                    if raw is not None and self.pppoe_matches(
+                            pppoe_username, raw):
+                        matched.append(candidate)
+                if len(matched) == 1:
+                    return matched[0]
         if search_error is not None:
             raise search_error
         return None
