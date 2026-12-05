@@ -31,6 +31,12 @@ from app.core.exceptions import (
     is_unique_violation,
 )
 from app.core.like import clean_search_term
+from app.core.pagination import (
+    require_limit,
+    require_limit_offset,
+    require_page,
+    require_size,
+)
 from app.core.payload_int import job_payload, payload_id
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import (
@@ -266,6 +272,14 @@ async def search_onus(db: AsyncSession, user: User, *, q: str | None, olt_id: in
                       download_speed_profile_ids: list[str] | None = None,
                       upload_speed_profile_ids: list[str] | None = None,
                       onu_types: list[str] | None = None) -> tuple[list[OnuRow], int]:
+    # Gerbang paginasi cermin router GET /api/onus (page 1..10000,
+    # size 1..200): pemanggil non-router dengan page=0 sebelumnya
+    # menghasilkan offset negatif yang meledak sebagai galat SQL.
+    # size None adalah jalur internal lama dan tetap dibatasi
+    # plafon ekspor CSV_MAX di bawah, bukan ukuran halaman router.
+    page = require_page(page)
+    if size is not None:
+        size = require_size(size, size_max=200)
     filters = _validate_search_filters(
         sort=sort, signal=signal, q=q, olt_id=olt_id, pon_port_id=pon_port_id,
         state=state, download_speed_profile_id=download_speed_profile_id,
@@ -897,6 +911,16 @@ async def _update_info_onu(db: AsyncSession, onu: Onu, body: OnuInfoBody,
             if eff_zone is not None and splitter_row.zone_id is not None \
                     and splitter_row.zone_id != eff_zone:
                 raise ValidationAppError("Splitter bukan milik zone yang dipilih")
+            # Invariant zone mengikuti splitter: PATCH yang memasang
+            # splitter pada ONU tanpa zona mengisi zona splitter itu,
+            # supaya baris tidak lahir melanggar dan terlewat filter
+            # zone. Hanya bila splitter ikut diubah pada permintaan
+            # ini: baris lama yang sudah melanggar tidak berubah
+            # diam-diam pada PATCH tak terkait.
+            if "splitter_id" in values and eff_zone is None \
+                    and splitter_row.zone_id is not None:
+                values["zone_id"] = splitter_row.zone_id
+                eff_zone = splitter_row.zone_id
             if eff_port is not None and splitter_row.capacity is None:
                 raise ValidationAppError(
                     "Kapasitas splitter belum diisi; isi dulu ratio splitter")
@@ -935,11 +959,16 @@ async def _update_info_onu(db: AsyncSession, onu: Onu, body: OnuInfoBody,
     # onu, dan membaca atributnya sesudah itu memicu lazy-load sinkron
     # yang gagal di sesi async.
     onu_serial, onu_customer_id, onu_index = onu.serial_number, onu.customer_id, onu.onu_index
+    # Log `after` jujur memuat zona yang terisi otomatis dari
+    # splitter: field itu berubah walau tidak ada di body PATCH.
+    log_after = changed_after(
+        body.model_dump(exclude_unset=True, mode="json"), changed)
+    for field, value in changed.items():
+        log_after.setdefault(field, value)
     try:
         await log_activity(db, action="onu.update_info", entity_type="onu", entity_id=str(onu.id),
                            success=True, user_id=user.id, olt_id=onu.olt_id, onu_id=onu.id,
-                           after=changed_after(
-                               body.model_dump(exclude_unset=True, mode="json"), changed))
+                           after=log_after)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -960,6 +989,9 @@ async def _update_info_onu(db: AsyncSession, onu: Onu, body: OnuInfoBody,
     return await get_onu_by_id(db, onu.id, user)
 
 async def onu_logs(db: AsyncSession, serial: str, limit: int, user: User) -> list[OnuLog]:
+    # Cermin router GET /api/onus/{serial}/logs (limit 1..500);
+    # endpoint ini tidak punya offset.
+    limit = require_limit(limit, limit_max=500)
     onu_id = await onu_repo.get_onu_id_by_serial(db, serial, scope_olt_ids(user))
     if onu_id is None:
         raise NotFoundError(f"ONU {serial} not found")
@@ -984,6 +1016,9 @@ async def list_pending_with_total(db: AsyncSession, olt_id: int | None,
                                   offset: int = 0) -> tuple[list[PendingOnu], int]:
     """Daftar pending + total dalam satu query repo (window count):
     router tidak lagi menembak count_pending terpisah sesudahnya."""
+    # Cermin router GET /api/onus/pending (limit 1..1000,
+    # offset 0..1_000_000).
+    limit, offset = require_limit_offset(limit, offset, limit_max=1000)
     if olt_id is not None:
         # OLT hantu/di luar scope = 404, bukan daftar pending kosong
         # seolah OLT itu bersih dari ONU belum terkonfigurasi.
@@ -1141,6 +1176,13 @@ async def _check_authorize(db: AsyncSession, body: AuthorizeBody, user: User) ->
             if clash is not None:
                 raise ConflictError(
                     f"Port splitter {body.splitter_port} sudah dipakai ONU lain")
+        # Invariant zone mengikuti splitter: authorize ber-splitter
+        # tanpa zone menyimpan zona splitter itu, bukan zona kosong
+        # yang terlewat filter zone. Zone eksplisit yang tidak cocok
+        # sudah ditolak di atas; zone splitter sudah lolos cek scope
+        # pemilik lewat splitter_owner.
+        if body.zone_id is None and splitter.zone_id is not None:
+            body.zone_id = splitter.zone_id
     if body.preset_id is not None:
         preset = await db.get(OnuPreset, body.preset_id)
         if preset is None or (owner is not None and preset.owner_id != owner):

@@ -76,6 +76,30 @@ BATCH = 20_000
 MODELS: dict[GraphKind, type] = {"traffic": OnuTrafficHistory, "signal": OnuSignalHistory}
 
 
+def _require_kind(kind: str) -> None:
+    """Jenis di luar Literal router dijawab 422, bukan KeyError 500
+    dari MODELS[kind] (pemanggil non-router)."""
+    if kind not in MODELS:
+        raise ValidationAppError(f"Jenis data graph tidak dikenal: '{kind}'")
+
+
+def _require_kinds(kinds) -> None:
+    """Daftar jenis hapus wajib tidak kosong dan semua anggotanya
+    dikenal: daftar kosong sebelumnya menjawab nol diam-diam, dan
+    jenis asing meledak KeyError sesudah penanda kotor ter-commit."""
+    if not isinstance(kinds, (list, tuple)) or not kinds:
+        raise ValidationAppError("Jenis data graph wajib diisi")
+    for kind in kinds:
+        _require_kind(kind)
+
+
+def _require_range(range_key: str) -> None:
+    """Rentang di luar Literal router dijawab 422, bukan jatuh diam-diam
+    ke 1d lewat RANGES.get (pemanggil non-router)."""
+    if range_key not in RANGES:
+        raise ValidationAppError(f"Rentang data graph tidak dikenal: '{range_key}'")
+
+
 async def get_retention(db: AsyncSession) -> GraphRetention:
     row = await db.get(Setting, SETTING_KEY)
     stored = row.value if row else {}
@@ -526,6 +550,7 @@ async def _by_olt(db: AsyncSession, kinds: list[str], start: datetime, end: date
 
 
 async def preview_delete(db: AsyncSession, body, user: User) -> GraphDeleteResult:
+    _require_kinds(getattr(body, "kinds", None))
     start, end = _window(body.date_from, body.date_to)
     # Cakupan dimaterialisasi sekali seperti delete_range: _by_olt
     # menembak satu query per jenis, dan subquery cakupan yang sama
@@ -547,6 +572,10 @@ async def preview_delete(db: AsyncSession, body, user: User) -> GraphDeleteResul
 
 async def delete_range(db: AsyncSession, body, user: User) -> GraphDeleteResult:
     """Hard-delete. Tidak ada undo, jadi UI wajib memakai pratinjau + konfirmasi."""
+    # Jenis asing ditolak sebelum penanda kotor ditulis: penanda itu
+    # di-commit sebelum batch hapus pertama, jadi KeyError di tengah
+    # loop jenis meninggalkan penanda tanpa penghapusan.
+    _require_kinds(getattr(body, "kinds", None))
     if getattr(body, "confirm", False) is not True:
         raise ValidationAppError(
             "Hapus data graph butuh konfirmasi eksplisit (confirm=true); "
@@ -1578,7 +1607,9 @@ async def series(db: AsyncSession, user: User, kind: str, range_key: str,
     sinyal = rata-rata Rx. Bucket tanpa data tidak dikirim (garis putus)."""
     from app.schemas.graph_data import GraphSeries
 
-    hours, bucket_min = RANGES.get(range_key, RANGES["1d"])
+    _require_kind(kind)
+    _require_range(range_key)
+    hours, bucket_min = RANGES[range_key]
     end = datetime.now(UTC)
     start = end - timedelta(hours=hours)
     # Cakupan dimaterialisasi sekali per request (putaran 48): probe

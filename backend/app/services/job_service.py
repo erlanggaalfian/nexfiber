@@ -21,6 +21,7 @@ from app.core.exceptions import (
     ValidationAppError,
     is_unique_violation,
 )
+from app.core.pagination import require_limit_offset
 from app.core.rbac import MANAGERS, Scope, require_olt_filter, scope_olt_ids, scoped
 from app.core.security import decode_sse_token, password_token_claim
 from app.drivers.errors import redact_secrets
@@ -601,6 +602,9 @@ async def list_jobs(
     limit: int = 50,
     offset: int = 0,
 ) -> list[Job]:
+    # Cermin router GET /api/jobs (limit 1..200, offset 0..1_000_000)
+    # sebelum filter apa pun menyentuh DB.
+    limit, offset = require_limit_offset(limit, offset, limit_max=200)
     # Status tak dikenal sebelumnya lolos sebagai filter kesetaraan dan
     # menjawab daftar kosong: salah ketik terbaca "tidak ada job". Tolak
     # dengan 422 seperti filter status ONU yang sudah Literal.
@@ -646,6 +650,9 @@ async def list_jobs_with_total(
     biayanya hitungan index-only atas himpunan yang sama)."""
     from sqlalchemy import func
 
+    # Cermin router GET /api/jobs (limit 1..200, offset 0..1_000_000)
+    # sebelum filter apa pun menyentuh DB.
+    limit, offset = require_limit_offset(limit, offset, limit_max=200)
     await _validate_job_filters(db, scope, olt_id=olt_id, onu_id=onu_id)
     page = (_jobs_stmt(scope, status=status, olt_id=olt_id, onu_id=onu_id,
                        id_only=True)

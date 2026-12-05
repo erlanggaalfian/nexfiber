@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError, ValidationAppError
 from app.core.like import clean_search_term
+from app.core.pagination import require_page_size
 from app.core.rbac import require_olt_filter, scope_olt_ids
 from app.drivers.errors import redact_secrets
 from app.models.user import User
@@ -82,6 +83,10 @@ async def search_logs(db: AsyncSession, user: User, *, q: str | None, olt_id: in
                       page: int, size: int, success: bool | None = None,
                       need_total: bool = True,
                       include_raw: bool = True) -> LogPage:
+    # Cermin router GET /api/logs (page 1..10000, size 1..200):
+    # dashboard memanggil service ini langsung, jadi gerbangnya di
+    # sini, bukan hanya di Query router.
+    page, size = require_page_size(page, size, size_max=200)
     q = clean_search_term(q)
     since = normalize_log_datetime(since)
     until = normalize_log_datetime(until)
