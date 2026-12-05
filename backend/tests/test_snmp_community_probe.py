@@ -32,6 +32,16 @@ def test_parser_hanya_ro():
         "snmp-server community monitor ro view all") == ("monitor", None)
 
 
+def test_parser_view_sebelum_mode():
+    """Sintaks perangkat nyata (OLT WNG 2026-12-05): view di antara
+    nama community dan mode ro/rw."""
+    text = """
+snmp-server community public view allview ro
+snmp-server community private view allview rw
+"""
+    assert parse_snmp_communities(text) == ("public", "private")
+
+
 def test_parser_terenkripsi_dilewati():
     text = "snmp-server community encrypt $1$abc ro"
     assert parse_snmp_communities(text) == (None, None)

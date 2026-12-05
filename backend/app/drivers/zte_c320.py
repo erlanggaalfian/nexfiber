@@ -3271,8 +3271,12 @@ def parse_snmp_communities(output: str) -> tuple[str | None, str | None]:
     """
     read_community: str | None = None
     write_community: str | None = None
+    # Mode ro/rw tidak selalu tepat sesudah nama: perangkat nyata
+    # menulis `snmp-server community <nama> view allview rw`
+    # (terbukti OLT WNG 2026-12-05), jadi mode dicari sebagai token
+    # ro/rw pertama sesudah nama pada baris yang sama.
     for match in re.finditer(
-            r"snmp-server\s+community\s+(?!encrypt\b)(\S+)\s+(ro|rw)\b",
+            r"snmp-server\s+community\s+(?!encrypt\b)(\S+)[^\n]*?\b(ro|rw)\b",
             output or "", re.IGNORECASE):
         name, mode = match.group(1), match.group(2).lower()
         if mode == "rw":
