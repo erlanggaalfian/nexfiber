@@ -36,6 +36,14 @@ export function MoveModal(
   return (
     <ModalShell title="Pindah PON" icon={icon} subtitle={subtitle} action="Pindah" warn dirty={target !== ""} {...{ supported, note, busy, error, onClose }}
                 disabled={picked === undefined}
+                disabledReason={picked === undefined
+                  ? ponPorts.isPending ? "Memuat daftar PON…"
+                    : ponPorts.isError ? "Daftar PON gagal dimuat."
+                    : ports.length === 0 ? "Tidak ada PON lain di OLT ini."
+                    : ports.every((p) => p.onu_count >= p.capacity || p.oper_state === "down")
+                      ? "Semua PON lain penuh atau tidak aktif."
+                      : "Pilih PON tujuan dulu."
+                  : undefined}
                 onSubmit={() => picked && onSubmit({ board: picked.slot, port: picked.port })}>
       <Row label="PON saat ini">
         <span className="font-mono-num text-sm text-muted">{ponLabel(currentSlot, currentPort)}</span>

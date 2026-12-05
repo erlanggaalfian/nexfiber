@@ -232,6 +232,8 @@ function CliModal(
             {command || (running ? "Menunggu perintah dari job…" : DIAG_LABEL[view])}
           </span>
           <button type="button" onClick={copy} disabled={!output}
+                  title={!output ? "Belum ada output untuk disalin" : undefined}
+                  aria-label={!output ? "Salin: belum ada output untuk disalin" : undefined}
                   className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md border border-[#404040] px-2.5 py-1 text-xs font-medium text-[#e5e5e5] transition-colors hover:bg-[#262626] disabled:cursor-not-allowed disabled:border-[#333333] disabled:text-[#a3a3a3] disabled:hover:bg-transparent lg:min-h-10">
             {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
             {copied ? "Tersalin" : "Salin"}
@@ -372,8 +374,12 @@ export function OnuDiagnosticsPanel(
               tidak ada tombol sendirian membungkus dengan ruang kosong di
               sampingnya; desktop tetap sebaris membungkus. */}
           <div className="flex flex-wrap items-center gap-1.5 max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:gap-2">
+            {/* Tombol yang sedang membaca memakai pola busy bersama
+                (spinner + aria-busy), bukan hanya label berelipsis
+                dengan gaya nonaktif (putaran 71). */}
             <Button className="min-h-11 max-sm:w-full lg:min-h-[42px]" size="sm" variant="fiber"
                     onClick={() => run("status")} disabled={diagRunning || oltDown}
+                    busy={diagRunning && diagRunView === "status"}
                     title={oltDown ? "OLT tidak terjangkau, job baca tidak dapat dijalankan" : undefined}>
               {DIAG_LABEL.status}{diagRunning && diagRunView === "status" ? "…" : ""}
             </Button>
@@ -381,12 +387,16 @@ export function OnuDiagnosticsPanel(
                 untuk admin/superadmin, dan backend tetap menolak role lain (403). */}
             {isManager && (
               <Button className="min-h-11 max-sm:w-full lg:min-h-[42px]" size="sm" variant="secondary"
-                      onClick={() => run("running")} disabled={diagRunning || oltDown}>
+                      onClick={() => run("running")} disabled={diagRunning || oltDown}
+                      busy={diagRunning && diagRunView === "running"}
+                      title={oltDown ? "OLT tidak terjangkau, job baca tidak dapat dijalankan" : undefined}>
                 {DIAG_LABEL.running}{diagRunning && diagRunView === "running" ? "…" : ""}
               </Button>
             )}
             <Button className={`min-h-11 max-sm:w-full lg:min-h-[42px] ${isManager ? "max-sm:col-span-2" : ""}`} size="sm" variant="secondary"
-                    onClick={() => run("software")} disabled={diagRunning || oltDown}>
+                    onClick={() => run("software")} disabled={diagRunning || oltDown}
+                    busy={diagRunning && diagRunView === "software"}
+                    title={oltDown ? "OLT tidak terjangkau, job baca tidak dapat dijalankan" : undefined}>
               {DIAG_LABEL.software}{diagRunning && diagRunView === "software" ? "…" : ""}
             </Button>
           </div>

@@ -57,6 +57,9 @@ const dashboard = src("pages", "Dashboard.tsx");
 const splitterTab = src("components", "settings", "splitters", "SplitterTab.tsx");
 const presetTab = src("components", "settings", "splitters", "PresetTab.tsx");
 const zoneTab = src("components", "settings", "splitters", "ZoneTab.tsx");
+const serviceModals = src("components", "onu", "modals", "ServiceModals.tsx");
+const confirmAction = src("components", "onu", "modals", "ConfirmActionModal.tsx");
+const onuDetailPage = src("pages", "OnuDetail.tsx");
 
 let passed = 0;
 const check = (name, fn) => {
@@ -680,6 +683,42 @@ check("kartu mobile daftar panjang terpaginasi 12 di dalam halaman server", () =
 check("tautan jalan keluar VLAN Authorize mencapai target sentuh", () => {
   assert.ok(authorize.includes('className="inline-flex min-h-11 items-center font-medium text-brand-text hover:underline"'),
     "tautan tab VLAN harus target sentuh 44px");
+});
+
+check("kartu mobile Daftar ONU, perangkat TR-069, dan VLAN terpaginasi 12 (putaran 71)", () => {
+  assert.ok(daftarOnuTab.includes("cardPageSize={12}"), "kartu Daftar ONU mobile harus 12 per halaman");
+  assert.ok(daftarOnuTab.includes("key={`${page}-${debouncedTerm}`}"),
+    "halaman kartu Daftar ONU harus kembali ke 1 saat halaman server atau pencarian berubah");
+  assert.ok(tr069.includes("cardPageSize={12}"), "kartu perangkat TR-069 mobile harus 12 per halaman");
+  assert.ok(tr069.includes("key={devPageNow}"), "halaman kartu TR-069 harus kembali ke 1 saat halaman berubah");
+  assert.ok(vlansTab.includes("cardPageSize={12}"), "kartu VLAN mobile harus 12 per halaman");
+  assert.ok(vlansTab.includes("key={`${safePage}-${needle}`}"),
+    "halaman kartu VLAN harus kembali ke 1 saat halaman atau pencarian berubah");
+});
+
+check("tombol aksi ModalShell mati menyebut sebabnya di kaki dialog (putaran 71)", () => {
+  assert.ok(modalShell.includes("disabledReason?: string"), "ModalShell harus menerima sebab tombol mati");
+  assert.ok(modalShell.includes('dirty === false ? "Belum ada perubahan untuk disimpan."'),
+    "modal bersih harus menyatakan belum ada perubahan");
+  assert.ok(modalShell.includes('aria-describedby={footerReason ? "modal-disabled-reason" : undefined}'),
+    "sebab mati harus terhubung ke tombol aksinya");
+  assert.ok(moveModal.includes('"Pilih PON tujuan dulu."'), "Pindah PON harus menyebut pilihan yang kurang");
+  assert.ok(attachedVlans.includes('"Belum ada VLAN layanan untuk dipilih."'),
+    "VLAN terpasang tanpa pilihan harus menyebut sebabnya");
+  assert.ok(onuDetailPage.includes('"Pilih VLAN dulu."'), "VLAN primer harus menyebut pilihan yang kurang");
+  assert.ok(confirmAction.includes('"Ketik nomor seri ONU persis untuk mengonfirmasi."'),
+    "konfirmasi ketik serial harus menyebut sebab matinya");
+});
+
+check("IP Manajemen static kosong bergalat dan tombol diagnostik sibuk berpola busy (putaran 71)", () => {
+  assert.ok(serviceModals.includes('"Alamat IP wajib diisi."'), "IP static kosong harus bergalat wajib");
+  assert.ok(serviceModals.includes('"Pilih VLAN manajemen dulu."'), "Mgmt IP harus menyebut VLAN yang kurang");
+  assert.ok(diagnostics.includes('busy={diagRunning && diagRunView === "status"}'),
+    "tombol diagnostik yang berjalan harus berpola busy");
+  assert.ok(diagnostics.includes('busy={diagRunning && diagRunView === "running"}'),
+    "tombol running-config yang berjalan harus berpola busy");
+  assert.ok(diagnostics.includes('title={!output ? "Belum ada output untuk disalin" : undefined}'),
+    "tombol Salin mati harus menyebut sebabnya");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

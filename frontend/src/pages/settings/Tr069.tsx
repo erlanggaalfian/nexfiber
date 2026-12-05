@@ -392,7 +392,13 @@ export function Tr069() {
       />
 
       <SectionHeader title="Perangkat di GenieACS" className="mt-6 mb-3" />
+      {/* Kartu mobile terpaginasi 12 di dalam halaman 25: 25 kartu
+          perangkat membuat halaman mobile setinggi 6.416px (probe
+          putaran 71) dan mengubur tabel Kesalahan di bawahnya. Tabel
+          desktop tetap 25 per halaman. */}
       <TableCard
+        key={devPageNow}
+        cardPageSize={12}
         query={devicesPaged}
         columns={[
           { label: "Nomor seri", className: "w-[20%]" },

@@ -76,6 +76,10 @@ export function ConfirmActionModal(
     <ModalShell title={t.title} icon={icon} action={t.action} danger={t.danger} warn={t.warn}
                 supported={supported} note={note}
                 busy={busy} error={error} disabled={!ok} onClose={onClose}
+                disabledReason={!ok
+                  ? needsTyped && typed !== serial ? "Ketik nomor seri ONU persis untuk mengonfirmasi."
+                    : !reasonOk ? "Isi keterangan untuk alasan lainnya." : undefined
+                  : undefined}
                 onSubmit={() => ok && onConfirm(kind,
                   kind === "delete" ? { reason, details: details.trim() || null } : undefined)}>
       {/* Acuan: teks konfirmasi satu paragraf di badan modal, tanpa baris label.

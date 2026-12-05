@@ -146,9 +146,9 @@ check("diagnostik memakai endpoint kontrak backend + view sebagai body", () => {
 });
 
 check("running-config hanya dirender untuk manager (RBAC backend tetap penentu)", () => {
-  const i = page.indexOf("DIAG_LABEL.running");
+  const i = page.indexOf('run("running")');
   assert.notEqual(i, -1);
-  assert.ok(page.slice(i - 400, i).includes("isManager"), "tombol running-config tanpa isManager");
+  assert.ok(page.slice(i - 700, i).includes("isManager"), "tombol running-config tanpa isManager");
 });
 
 check("LIVE: interval polling 1 s, auto-off 10 menit, jeda saat tab tersembunyi, mati saat unmount", () => {

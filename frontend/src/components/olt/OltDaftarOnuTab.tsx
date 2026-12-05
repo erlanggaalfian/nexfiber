@@ -111,7 +111,15 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
                  className={`${filterInput} w-full pl-9`} />
         </span>
       </div>
+      {/* Kartu mobile terpaginasi 12 di dalam halaman server (50 ONU):
+          tanpa ini halaman mobile setinggi 8.833px (probe putaran 71),
+          pola yang sama dengan Configured dan Logs. Tabel desktop
+          tetap 50 per halaman. Kunci per halaman server dan pencarian
+          mengembalikan halaman kartu ke 1 supaya label "Menampilkan"
+          tidak menunjuk potongan halaman server sebelumnya. */}
       <TableCard
+        key={`${page}-${debouncedTerm}`}
+        cardPageSize={12}
         query={rows}
         /* "Serial" dilebur ke kolom Pelanggan (Tahap 3): nama di atas, SN
            mono-num di bawah dalam sel yang sama. Lebar kolom dijumlahkan

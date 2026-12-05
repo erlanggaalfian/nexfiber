@@ -83,8 +83,13 @@ export function MgmtIpModal(
     || (mode !== "inactive" && effectiveVlan !== String(mgmtVlans.find((v) => v.vlan_id === current.mgmtVlan)?.id ?? ""))
     || (mode === "static" && (ip !== (current.ip ?? "") || subnet !== "255.255.255.0" || gateway !== ""))
     || (mode !== "inactive" && wanRemote !== (current.wanRemote ? "yes" : "no"));
-  const ipError = mode === "static" && ip.trim() !== "" && !ipOk
-    ? "Alamat IP harus format IPv4, contoh 192.168.1.10." : undefined;
+  /* IP kosong pada mode static disebut wajib, bukan hanya format
+     salah: sebelumnya Simpan mati tanpa galat apa pun di isian IP
+     (putaran 71). */
+  const ipError = mode === "static"
+    ? ip.trim() === "" ? "Alamat IP wajib diisi."
+      : !ipOk ? "Alamat IP harus format IPv4, contoh 192.168.1.10." : undefined
+    : undefined;
   const subnetError = mode === "static" && !subnetOk
     ? "Subnet harus netmask (255.255.255.0) atau prefix (24)." : undefined;
   const gatewayError = mode === "static" && !gatewayOk
@@ -93,6 +98,11 @@ export function MgmtIpModal(
     <ModalShell title="IP Manajemen" action="Simpan" {...c} dirty={dirty}
                 disabled={!dirty || (mode !== "inactive" && !effectiveVlan)
                   || (mode === "static" && (!ipOk || !subnetOk || !gatewayOk))}
+                disabledReason={mode !== "inactive" && !effectiveVlan
+                  ? vlans.isPending ? "Memuat daftar VLAN…"
+                    : mgmtVlans.length === 0 ? "Belum ada VLAN bertipe management di OLT ini."
+                    : "Pilih VLAN manajemen dulu."
+                  : undefined}
                 onSubmit={() => onSubmit(mode === "inactive"
                   ? { mode }
                   : {

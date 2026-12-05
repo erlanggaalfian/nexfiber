@@ -40,6 +40,8 @@ export function AttachedVlansModal(
   return (
     <ModalShell title="Perbarui VLAN terpasang" icon={icon} subtitle={subtitle} action="Simpan" supported={supported} note={note} dirty={vlans.join(",") !== current.join(",")}
                 disabled={empty || vlans.join(",") === current.join(",")}
+                disabledReason={shown.length === 0 ? "Belum ada VLAN layanan untuk dipilih."
+                  : empty ? "Pilih minimal satu VLAN." : undefined}
                 busy={busy} error={error} onClose={onClose} onSubmit={() => onSubmit(vlans)}>
       <Row label="VLAN" error={empty && shown.length > 0 ? "Pilih minimal satu VLAN." : undefined}>
         <VlanMulti label="VLAN" options={shown} value={vlans} onChange={setVlans} autoFocus />

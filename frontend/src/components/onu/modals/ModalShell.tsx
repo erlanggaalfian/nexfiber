@@ -479,6 +479,11 @@ export type ShellProps = {
   wide?: boolean;
   /** Mati karena validasi lokal (mis. konfirmasi belum diketik). */
   disabled?: boolean;
+  /** Alasan tombol aksi mati selain belum-berubah (mis. pilihan wajib
+   *  belum dipilih): tampil di kaki dialog dan terhubung ke tombol
+   *  lewat aria-describedby, pola DrawerShell dan ConfirmShell.
+   *  Sebab yang sudah tampil per isian tidak perlu diulang di sini. */
+  disabledReason?: string;
   /** Teks tombol tutup; default `Batal` untuk form, `Tutup` untuk dialog
    *  tanpa aksi simpan (diatur pemanggil lewat prop ini bila perlu). */
   closeLabel?: string;
@@ -493,11 +498,19 @@ export type ShellProps = {
 export function ModalShell({
   title, icon, subtitle, onClose, onSubmit, action = "Simpan", busy, error, supported = true, note,
   supportError, onRetrySupport,
-  danger, warn, wide, disabled, closeLabel = "Batal", busyLabel = "Mengirim…", dirty, extra, children,
+  danger, warn, wide, disabled, disabledReason, closeLabel = "Batal", busyLabel = "Mengirim…", dirty, extra, children,
 }: ShellProps) {
   const unsupported = supported === false;
   const supportLoading = supported === null;
   const supportBlocked = unsupported || supportLoading || !!supportError;
+  /* Tombol aksi mati tidak boleh diam (pola DrawerShell putaran 68,
+     kini disamakan ke modal ONU): sebab eksplisit dari pemanggil
+     menang, sesudah itu keadaan bersih dinyatakan apa adanya. Sebab
+     dukungan (memuat/belum didukung/galat) sudah dinyatakan di badan
+     dialog, jadi catatan kaki tidak mengulanginya. */
+  const footerReason = !busy && !supportBlocked && disabled
+    ? disabledReason ?? (dirty === false ? "Belum ada perubahan untuk disimpan." : undefined)
+    : undefined;
   const { requestClose: guardClose, discardDialog } = useDiscardGuard(dirty, onClose);
   // Selagi busy, Batal, silang, Esc, dan klik overlay tidak menutup
   // modal (ModalFrame menahan jalur Radix lewat prop busy).
@@ -526,6 +539,11 @@ export function ModalShell({
           {!onSubmit && <Button size="md" variant="secondary" onClick={requestClose} disabled={busy} className="max-md:order-2">{closeLabel}</Button>}
           {onSubmit && (
             <>
+              {footerReason && (
+                <span id="modal-disabled-reason" className="mr-auto text-xs text-muted max-md:mb-1 max-md:text-center">
+                  {footerReason}
+                </span>
+              )}
               {/* Batal selalu terlihat (bukan hanya silang/Esc): satu tombol
                   utama tetap aksi simpan, Batal sekunder di kirinya. */}
               <Button size="md" variant="secondary" onClick={requestClose} disabled={busy} className="max-md:order-2">
@@ -534,6 +552,8 @@ export function ModalShell({
               <Button size="md" type="submit" className="max-md:order-1"
                       variant={danger || warn ? "destructive" : "fiber"}
                       busy={busy}
+                      title={footerReason}
+                      aria-describedby={footerReason ? "modal-disabled-reason" : undefined}
                       disabled={busy || supportBlocked || disabled}>
                 {busy ? busyLabel : action}
               </Button>

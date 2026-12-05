@@ -430,7 +430,12 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
           </p>
         )}
       </div>
+      {/* Kartu mobile terpaginasi 12 di dalam halaman 20, pola Daftar
+          ONU putaran 71: OLT ber-VLAN banyak membuat halaman mobile
+          sangat panjang. Tabel desktop tetap 20 per halaman. */}
       <TableCard
+        key={`${safePage}-${needle}`}
+        cardPageSize={12}
         query={tableQuery}
         /* "Nama" dilebur ke kolom VLAN (Tahap 3): nama di atas, nomor VLAN
            mono-num di bawah dalam sel yang sama. */

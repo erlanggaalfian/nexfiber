@@ -236,6 +236,8 @@ function PrimaryVlanModal({ serial, oltId, currentVlanId, onClose, onDone }: {
     <ModalShell title="Ubah VLAN primer" icon={<Tag size={16} aria-hidden />} onClose={onClose} action="Simpan"
                 busy={save.isPending} error={save.error?.message ?? null} dirty={dirty}
                 disabled={!selected || Number(selected) === currentVlanId || vlans.isPending}
+                disabledReason={vlans.isPending ? "Memuat daftar VLAN…"
+                  : !selected ? "Pilih VLAN dulu." : undefined}
                 onSubmit={() => save.mutate()}>
       <Row label="VLAN">
         {vlans.isPending ? (
