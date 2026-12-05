@@ -1678,6 +1678,29 @@ async def _derive_finish_background(
         pass
 
 
+async def _derive_own_session(onu_id: int, fallback_db, fallback_onu):
+    """Derive pada sesi DB sendiri, bukan sesi request.
+
+    Bentuk lama menjalankan derive sebagai task di atas sesi request:
+    sesudah batas tunggu 2 detik respons kembali dan sesi request
+    ditutup dependensi, sedangkan task latar belakang masih memakai
+    sesi itu untuk commit id device. Balapan tutup sesi membuat
+    derive gagal diam-diam (cache terisi None), jadi buka berikutnya
+    mengulang derive penuh dan halaman terasa lambat lagi
+    (keluhan pemilik 2026-12-05, beberapa ONU lambat dibuka).
+    Sesi sendiri menutup balapan itu; pasangan request hanya
+    cadangan bila sesi sendiri tidak bisa memuat ONU (mis. tes
+    tanpa DB)."""
+    try:
+        async with _derive_session_factory()() as db:
+            onu = await db.get(Onu, onu_id)
+            if onu is not None:
+                return await derive_wan_modes(db, onu)
+    except Exception:
+        pass
+    return await derive_wan_modes(fallback_db, fallback_onu)
+
+
 async def derive_wan_modes_bounded(
         db: AsyncSession, onu: Onu) -> tuple[dict | None, bool]:
     """Derive WAN berbatas tunggu untuk jalur GET Detail ONU.
@@ -1685,11 +1708,12 @@ async def derive_wan_modes_bounded(
     Mengembalikan (derived, pending): pending True berarti derive
     masih berjalan di latar belakang dan respons ini memakai nilai
     cache basi (bila ada) atau nilai DB apa adanya. Derive berjalan
-    sebagai task: sesi request hanya dipakai di fase resolusi awal
-    (derive_wan_modes melepas koneksi DB sebelum HTTP), fase HTTP
-    sesudah batas tunggu tidak menyentuh sesi request lagi dan
-    tulis-baliknya memakai sesi sendiri.
+    sebagai task pada sesi DB sendiri (lihat _derive_own_session),
+    dan derive yang sedang berjalan untuk ONU yang sama dipakai
+    ulang: refetch frontend tiap 3 detik selama pending tidak
+    menumpuk derive baru yang berebut NBI dan sesi.
     """
+    import logging as _logging
     import time as _time
     now = _time.monotonic()
     # Kunci cache ikut device_id: ONU diganti (device ACS berubah)
@@ -1699,9 +1723,21 @@ async def derive_wan_modes_bounded(
     if cached and cached[1] == device_id and now - cached[0] < _DERIVE_TTL_S:
         return cached[2], False
     stale = cached[2] if cached and cached[1] == device_id else None
-    derive_task = asyncio.ensure_future(derive_wan_modes(db, onu))
+    running = _DERIVE_TASKS.get(onu.id)
+    if running is not None and not running.done():
+        done, _p = await asyncio.wait({running}, timeout=_DERIVE_WAIT_S)
+        if done:
+            cached = _DERIVE_CACHE.get(onu.id)
+            if cached and cached[1] == device_id:
+                return cached[2], False
+        return stale, True
+    derive_task = asyncio.ensure_future(
+        _derive_own_session(onu.id, db, onu))
     done, _pending = await asyncio.wait({derive_task}, timeout=_DERIVE_WAIT_S)
     if not done:
+        _logging.getLogger("nexfiber.tr069").info(
+            "derive WAN ONU %s melewati batas tunggu %.1fs; "
+            "diteruskan di latar belakang", onu.id, _DERIVE_WAIT_S)
         task = asyncio.ensure_future(
             _derive_finish_background(onu.id, device_id, derive_task))
         _DERIVE_TASKS[onu.id] = task

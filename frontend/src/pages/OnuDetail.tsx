@@ -339,6 +339,13 @@ export function OnuDetail() {
     queryKey: ["onu", routeKey],
     queryFn: () => api<DetailWithVlans>(detailPath(routeKey)),
     refetchInterval: live ? LIVE_MS : false,
+    // Jeda retry pendek: buka halaman sesudah restart deploy
+    // (API mati belasan detik) tidak boleh menahan skeleton
+    // selama backoff bawaan 1-2 detik berlapis; pulih secepat
+    // API menjawab lagi. 404/403 tidak diulang.
+    retry: (count, e) =>
+      !(e instanceof ApiError && (e.status === 404 || e.status === 403)) && count < 3,
+    retryDelay: (attempt) => Math.min(400 * 2 ** attempt, 2000),
   });
   // Derive WAN dari ACS bisa masih berjalan di latar belakang saat
   // detail pertama tiba (fetch ACS lambat tidak lagi menahan

@@ -102,6 +102,55 @@ async def test_cache_fresh_tidak_derive_ulang(monkeypatch):
     assert calls == 1
 
 
+@pytest.mark.asyncio
+async def test_refetch_saat_pending_tidak_menumpuk_derive(monkeypatch):
+    """Refetch frontend selama pending memakai derive yang berjalan.
+
+    Bentuk lama menumpuk derive baru tiap refetch 3 detik: beberapa
+    derive berebut NBI dan sesi untuk ONU yang sama, dan derive
+    pertama yang selesai bisa tertimpa cache dari derive berikutnya.
+    """
+    gate = asyncio.Event()
+    calls = 0
+
+    async def fake_derive(db, onu):
+        nonlocal calls
+        calls += 1
+        await gate.wait()
+        return DERIVED
+
+    monkeypatch.setattr(tr069_service, "derive_wan_modes", fake_derive)
+    monkeypatch.setattr(tr069_service, "_DERIVE_WAIT_S", 0.2)
+
+    class FakeSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, model, pk):
+            return _onu()
+
+        async def commit(self):
+            pass
+
+    monkeypatch.setattr(tr069_service, "_derive_session_factory",
+                        lambda: (lambda: FakeSession()))
+    _d, pending = await tr069_service.derive_wan_modes_bounded(None, _onu())
+    assert pending is True
+    _d, pending = await tr069_service.derive_wan_modes_bounded(None, _onu())
+    assert pending is True
+    assert calls == 1
+    gate.set()
+    task = tr069_service._DERIVE_TASKS.get(652)
+    await asyncio.wait_for(task, timeout=5)
+    derived, pending = await tr069_service.derive_wan_modes_bounded(None, _onu())
+    assert pending is False
+    assert derived["wan_mode"] == "pppoe"
+    assert calls == 1
+
+
 def test_apply_derived_wan_membersihkan_pppoe_saat_bukan_pppoe():
     onu = _onu()
     onu.pppoe_username = "lama@isp"
