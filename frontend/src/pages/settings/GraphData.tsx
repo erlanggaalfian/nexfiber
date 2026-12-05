@@ -665,7 +665,9 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
 
       <dl className="mb-5 grid grid-cols-2 gap-x-4 gap-y-3">
         <MetaItem label="Baris" mono>{stat ? nf.format(stat.rows) : "—"}</MetaItem>
-        <MetaItem label="Ukuran tabel (semua OLT)" mono>{formatBytes(stat?.size_bytes ?? null)}</MetaItem>
+        {/* Label pendek supaya tidak membungkus dua baris di grid 2 kolom
+            mobile dan nilai Ukuran tetap sejajar dengan nilai Baris. */}
+        <MetaItem label="Ukuran semua OLT" mono>{formatBytes(stat?.size_bytes ?? null)}</MetaItem>
         <MetaItem label="Tertua" mono>{fmtDateTime(stat?.oldest_at ?? null)}</MetaItem>
         <MetaItem label="Terbaru" mono>{fmtDateTime(stat?.newest_at ?? null)}</MetaItem>
       </dl>

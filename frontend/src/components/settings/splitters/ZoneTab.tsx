@@ -48,9 +48,11 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
           ? <Button size="sm" onClick={() => onQChange("")}>Hapus pencarian</Button>
           : emptyAction}
         columns={[
-          { label: "Nama", className: "w-[32%]" }, { label: "ID eksternal", className: "w-[17%]" },
+          { label: "Nama", className: "w-[29%]" }, { label: "ID eksternal", className: "w-[17%]" },
           { label: "Splitter", className: "w-[10%] text-right" }, { label: "ONU", className: "w-[10%] text-right" },
-          { label: "Koordinat", className: "hidden w-[13%] text-right lg:table-cell" },
+          /* Koordinat 16%: pasangan lintang/bujur 5 desimal muat satu
+             baris di desktop, tidak lagi patah dua baris seperti 13%. */
+          { label: "Koordinat", className: "hidden w-[16%] text-right lg:table-cell" },
           /* Aksi 18% seperti tab Splitter: Ubah + Hapus sebaris. */
           { label: "Aksi", className: "w-[18%] text-right" },
         ]}

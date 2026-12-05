@@ -63,13 +63,13 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
           ? <Button size="sm" onClick={() => { onQChange(""); onZoneIdChange(""); }}>Hapus filter</Button>
           : emptyAction}
         columns={[
-          { label: "Nama", className: "w-[21%]" },
+          { label: "Nama", className: "w-[18%]" },
           { label: "ID eksternal", className: "hidden w-[10%] xl:table-cell" },
           { label: "Tipe", className: "w-[7%]" },
           { label: "Induk", className: "hidden w-[7%] xl:table-cell" },
-          /* Koordinat lima desimal butuh ruang lebih dari 7 persen
-             supaya pasangan lintang/bujur tidak pecah tiga baris. */
-          { label: "Koordinat", className: "hidden w-[11%] text-right lg:table-cell" },
+          /* Koordinat 14%: pasangan lintang/bujur lima desimal muat
+             satu baris di desktop, tidak pecah dua/tiga baris. */
+          { label: "Koordinat", className: "hidden w-[14%] text-right lg:table-cell" },
           { label: "Penggunaan", className: "w-[15%]" }, { label: "Zona", className: "w-[11%]" },
           /* Aksi 18%: Ubah + Hapus sebaris butuh sekitar 155px; 11% lama
              membuat keduanya bertumpuk dan baris setinggi 110px. */
