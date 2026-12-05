@@ -362,8 +362,12 @@ export function UserManagement() {
               {u.username} · {roleLabel(u.role)}
               {u.admin_username ? ` · ${u.admin_username}` : ""}
             </p>
-            <p className="mt-1 font-mono-num text-xs text-muted">
-              OLT {u.role === "user" ? "—" : u.olt_count} · Login terakhir {fmtDateTime(u.last_login_at)} · Dibuat {fmtDateTime(u.created_at)}
+            {/* Dua baris tetap: satu baris panjang patah tepat sesudah
+                pemisah "·" di lebar 390px sehingga tanggal Dibuat yatim
+                di baris kedua. */}
+            <p className="mt-1 font-mono-num text-xs leading-relaxed text-muted">
+              OLT {u.role === "user" ? "—" : u.olt_count} · Login terakhir {fmtDateTime(u.last_login_at)}
+              <span className="block">Dibuat {fmtDateTime(u.created_at)}</span>
             </p>
             {/* Kartu sentuh: aksi berbingkai (secondary/danger) supaya
                 area sentuh 44px terlihat sebagai tombol, bukan teks

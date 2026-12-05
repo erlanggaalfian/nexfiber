@@ -437,7 +437,10 @@ export function OltManagement() {
           <Fragment key={o.id}>
           <tr className="cursor-pointer" data-kb-row onClick={() => navigate(`/olt/${o.id}`)}>
             <td className="font-semibold break-words">
-              <Link to={`/olt/${o.id}`} className="text-brand-text hover:underline" onClick={(e) => e.stopPropagation()}>{o.name}</Link>
+              {/* Area klik diperluas ke bantalan sel (-my/py) seperti tautan
+                  nama di tabel TR-069: teks 18px saja terlalu kecil untuk
+                  target klik/fokus, baris tidak ikut meninggi. */}
+              <Link to={`/olt/${o.id}`} className="-my-2.5 inline-flex items-center py-2.5 text-brand-text hover:underline" onClick={(e) => e.stopPropagation()}>{o.name}</Link>
             </td>
             <td className="font-mono-num text-right">{o.host}</td>
             <td className="hidden xl:table-cell">{vendorLabel(o.vendor)} {o.model}</td>

@@ -277,7 +277,7 @@ export function Logs() {
       <span className="relative min-w-52 flex-1 sm:max-w-sm">
         <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
         <input type="search" value={q} onChange={(e) => patch({ q: e.target.value })}
-               placeholder="Cari aksi, pengguna, nomor seri ONU…" aria-label="Cari aksi, pengguna, nomor seri ONU"
+               placeholder="Cari aksi, pengguna, nomor seri…" aria-label="Cari aksi, pengguna, nomor seri ONU"
                className={`${filterInput} w-full pl-9`} />
       </span>
       <select value={category} onChange={(e) => patch({ category: e.target.value })}

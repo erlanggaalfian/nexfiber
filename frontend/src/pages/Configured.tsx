@@ -466,7 +466,7 @@ export function Configured() {
         <input
           type="search"
           className={`${filterInput} w-full pl-9`}
-          placeholder="Cari nama, nomor seri, alamat, PPPoE, ID eksternal…"
+          placeholder="Cari nama, nomor seri, alamat…"
           value={searchText}
           aria-label="Cari ONU"
           onChange={(e) => setSearchText(e.target.value)}
