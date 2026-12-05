@@ -1,5 +1,6 @@
 """Logs — PRD 3.4.15. Read-only; tidak ada aksi hapus (retensi otomatis)."""
 from datetime import datetime
+from typing import get_args
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -7,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import NotFoundError, ValidationAppError
 from app.core.like import clean_search_term
 from app.core.pagination import require_page_size
+from app.core.payload_int import payload_id
 from app.core.rbac import require_olt_filter, scope_olt_ids
 from app.drivers.errors import redact_secrets
 from app.models.user import User
@@ -87,6 +89,30 @@ async def search_logs(db: AsyncSession, user: User, *, q: str | None, olt_id: in
     # dashboard memanggil service ini langsung, jadi gerbangnya di
     # sini, bukan hanya di Query router.
     page, size = require_page_size(page, size, size_max=200)
+    # Gerbang filter cermin router GET /api/logs sebelum query apa
+    # pun: kategori di luar Literal sebelumnya menjadi kesetaraan
+    # kolom generated yang tidak pernah cocok (daftar kosong
+    # diam-diam, salah ketik terbaca "tidak ada log") dan string
+    # kosong lolos sebagai tanpa saringan lewat `if category:` di
+    # repository. success bukan-bool (mis. "false" dari pemanggil
+    # non-router) sebelumnya dinilai truthy oleh is_() sehingga
+    # menyaring log sukses saja, kebalikan maksud pemanggil.
+    # since/until bukan-datetime meledak AttributeError di
+    # normalize_log_datetime. Id filter dinilai payload_id:
+    # user_id=0 sebelumnya dilewati `if user_id:` repository
+    # sehingga menjawab semua log ter-scope, dan bool True
+    # menyamar sebagai id 1 pada perbandingan kolom.
+    if category is not None and category not in get_args(LogCategory):
+        raise ValidationAppError(f"Kategori log tidak dikenal: '{category}'")
+    if success is not None and not isinstance(success, bool):
+        raise ValidationAppError("Filter success harus true atau false")
+    for label, value in (("since", since), ("until", until)):
+        if value is not None and not isinstance(value, datetime):
+            raise ValidationAppError(f"Filter {label} harus tanggal-waktu")
+    if olt_id is not None:
+        olt_id = payload_id(olt_id, "olt_id")
+    if user_id is not None:
+        user_id = payload_id(user_id, "user_id")
     q = clean_search_term(q)
     since = normalize_log_datetime(since)
     until = normalize_log_datetime(until)

@@ -36,6 +36,7 @@ from app.core.ipv4 import (
 from app.core.payload_int import job_payload as _job_payload
 from app.core.payload_int import payload_int as _payload_int
 from app.core.payload_int import payload_int_or_default as _payload_int_or_default
+from app.core.pagination import require_limit
 from app.core.payload_int import strict_int as _strict_int
 from app.core.rbac import scope_olt_ids
 from app.core.security import decrypt_credential, decrypt_secret, encrypt_secret
@@ -484,6 +485,13 @@ async def list_devices(db: AsyncSession, user: User) -> list[dict]:
 
 async def list_faults(db: AsyncSession, user: User,
                       limit: int = 50) -> list[dict]:
+    # Cermin router GET /api/settings/tr069/faults (limit 1..200)
+    # sebelum klien ACS dibuat: limit negatif sebelumnya memotong
+    # daftar ter-scope dari ujung yang salah ([: -1] membuang fault
+    # terakhir) dan limit 0 menjawab daftar kosong diam-diam,
+    # sedangkan jalur Superadmin meneruskannya ke cache faults
+    # GenieACS yang memotong dengan cara yang sama.
+    limit = require_limit(limit, limit_max=200)
     client = await _client(db)
     if scope_olt_ids(user) is None:
         faults = await client.faults(limit)

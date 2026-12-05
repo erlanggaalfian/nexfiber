@@ -99,17 +99,21 @@ def _apply_filters(stmt, *, q, olt_id, user_id, actions, category, since, until,
             ActivityLog.onu_id.in_(
                 select(Onu.id).where(Onu.serial_number.ilike(like, escape="\\"))),
         ))
-    if olt_id:
+    # is not None, bukan truthiness: id 0/negatif dari pemanggil
+    # repository langsung sebelumnya dilewati diam-diam sehingga
+    # filter yang diminta tidak diterapkan (service kini menolaknya
+    # 422 lebih dulu; repository tetap jujur berdiri sendiri).
+    if olt_id is not None:
         stmt = stmt.where(ActivityLog.olt_id == olt_id)
-    if user_id:
+    if user_id is not None:
         stmt = stmt.where(ActivityLog.user_id == user_id)
     if actions:
         stmt = stmt.where(ActivityLog.action.in_(actions))
-    if category:
+    if category is not None:
         stmt = stmt.where(_category_condition(category))
-    if since:
+    if since is not None:
         stmt = stmt.where(ActivityLog.created_at >= since)
-    if until:
+    if until is not None:
         stmt = stmt.where(ActivityLog.created_at <= until)
     if success is not None:
         stmt = stmt.where(ActivityLog.success.is_(success))

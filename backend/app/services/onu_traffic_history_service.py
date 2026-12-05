@@ -400,6 +400,24 @@ async def history_batch(db: AsyncSession, serials: list[str],
     antar-OLT) menjawab titik kosong: batch tidak pernah gagal dan
     tidak membocorkan keberadaan karena satu serial."""
     _require_range(range_)
+    # Cermin skema OnuTrafficHistoryBatchRequest (serials 1..12,
+    # per item 1..50 karakter dan tidak kosong sesudah strip):
+    # tanpa gerbang ini pemanggil non-router bisa mengirim daftar
+    # tak terbatas yang menjadi klausa IN dan query histori sebesar
+    # daftarnya, serial kosong menjadi titik kosong diam-diam, dan
+    # item bukan-teks meledak AttributeError di normalize_serial.
+    from app.core.exceptions import ValidationAppError
+
+    if not isinstance(serials, (list, tuple)) \
+            or not 1 <= len(serials) <= 12:
+        raise ValidationAppError(
+            "Daftar nomor seri batch harus berisi 1..12 serial")
+    for serial in serials:
+        if not isinstance(serial, str) or not 1 <= len(serial) <= 50 \
+                or not serial.strip():
+            raise ValidationAppError(
+                "Nomor seri batch harus teks 1..50 karakter dan "
+                "tidak boleh kosong")
     ordered: list[tuple[str, str]] = []
     seen: set[str] = set()
     for serial in serials:
