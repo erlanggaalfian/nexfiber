@@ -7,17 +7,42 @@ import { useArrowNav } from "../../lib/arrowNav";
  *  Profile, Splitters & Zone, dan Graph Data supaya gaya tab tidak ditulis
  *  ulang per halaman. Keyboard: satu perhentian Tab, panah/Home/End
  *  berpindah sekaligus mengaktifkan (prototipe putaran 12). */
+/** Id tab dan panelnya dari satu sumber: nilai tab boleh memuat spasi
+ *  ("Detail OLT"), id tidak boleh. Pemanggil memakai fungsi yang sama
+ *  untuk id dan aria-labelledby panelnya. */
+export const pillTabId = (prefix: string, value: string, kind: "tab" | "panel") =>
+  `${prefix}-${value.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${kind}`;
+
 export function PillTabs<T extends string>({
-  tabs, value, onChange, label,
+  tabs, value, onChange, label, idPrefix,
 }: {
   tabs: readonly { value: T; label: string }[];
   value: T;
   onChange: (next: T) => void;
   label: string;
+  /** Awalan id tab/panel: pemanggil yang membungkus isinya sebagai
+   *  tabpanel meneruskannya supaya tab menunjuk panelnya lewat
+   *  aria-controls dan panel menunjuk tabnya lewat aria-labelledby.
+   *  Tanpa awalan, tab tidak mengklaim panel yang tidak ada. */
+  idPrefix?: string;
 }) {
   const itemProps = useArrowNav(tabs.map((t) => t.value), value, onChange);
   const listRef = useRef<HTMLDivElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
+  // Ganti tab terprogram (mis. "Lihat semua ONU" di tab Detail OLT)
+  // melepas tombol pemicunya bersama isi tab lama, fokus jatuh ke
+  // body dan pengguna keyboard kehilangan tempatnya. Bila fokus
+  // memang hilang sesudah nilai berubah, pulihkan ke tab aktif;
+  // klik dan panah sudah memegang fokus di tabnya, jadi tidak
+  // diganggu. Render pertama tidak memindahkan fokus.
+  const prevValue = useRef(value);
+  useEffect(() => {
+    const changed = prevValue.current !== value;
+    prevValue.current = value;
+    if (!changed) return;
+    const active = document.activeElement;
+    if (!active || active === document.body) activeRef.current?.focus();
+  }, [value]);
   // Tab aktif harus selalu terlihat: deep-link ?tab= dan perpindahan
   // keyboard bisa menaruh pill aktif di luar layar mobile. Gulir hanya
   // wadahnya (bukan halaman) dan hanya bila pill belum utuh terlihat.
@@ -76,6 +101,8 @@ export function PillTabs<T extends string>({
             }}
             type="button"
             role="tab"
+            id={idPrefix ? pillTabId(idPrefix, t.value, "tab") : undefined}
+            aria-controls={idPrefix ? pillTabId(idPrefix, t.value, "panel") : undefined}
             aria-selected={value === t.value}
             tabIndex={nav.tabIndex}
             onKeyDown={nav.onKeyDown}

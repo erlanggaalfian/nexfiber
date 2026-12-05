@@ -1,4 +1,4 @@
-import { LOAD_DOWN_PCT, LOAD_WARN_PCT, fmtAgo, fmtPct, nf, ponLabel } from "../data";
+import { LOAD_DOWN_PCT, LOAD_WARN_PCT, fmtAgo, fmtDateTime, fmtPct, nf, ponLabel } from "../data";
 import type { OltDetail as Detail } from "../../lib/api";
 
 /** Health Strip Detail OLT (AUDIT §5 Tahap 3, UX-04): ringkasan anomali di atas
@@ -138,10 +138,10 @@ function collectItems(d: Detail): Item[] {
   const stale = (iso: string | null | undefined) =>
     iso != null && Date.now() - new Date(iso).getTime() > 45 * 60_000;
   if (stale(d.health_cli_at)) {
-    warn.push({ severity: "warn", title: "Metrik CLI lama", detail: `terakhir terbaca ${fmtAgo(d.health_cli_at ?? null)}` });
+    warn.push({ severity: "warn", title: "Metrik CLI lama", detail: `terakhir terbaca ${fmtDateTime(d.health_cli_at ?? null)} (${fmtAgo(d.health_cli_at ?? null)})` });
   }
   if (stale(d.health_snmp_at)) {
-    warn.push({ severity: "warn", title: "Metrik SNMP lama", detail: `terakhir terbaca ${fmtAgo(d.health_snmp_at ?? null)}` });
+    warn.push({ severity: "warn", title: "Metrik SNMP lama", detail: `terakhir terbaca ${fmtDateTime(d.health_snmp_at ?? null)} (${fmtAgo(d.health_snmp_at ?? null)})` });
   }
   return [...down, ...warn];
 }

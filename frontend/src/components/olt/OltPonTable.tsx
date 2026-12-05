@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, errText, type PonPort, type Zone } from "../../lib/api";
 import { Confirm, Drawer, Field, FilterStateNote, MobileCard, TableCard, UsageBar, cardActions, input, rowActions } from "../crud";
-import { StatusBadge, fmt1, fmtAgo, fmtDateTime, fmtTemp, ponLabel } from "../data";
+import { StatusBadge, fmt1, fmtAgo, fmtDateTime, fmtTemp, nf, ponLabel } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 import { TabHead } from "./TabHead";
 import { Button } from "../ui/button";
@@ -122,8 +122,8 @@ export function OltPonTable({ ports, oltId, isManager }: {
                   OltManagement): bungkus baris tidak meninggalkan
                   pemisah sendirian di ujung baris. */}
               <p className="mt-1.5 flex flex-wrap gap-x-1.5 font-mono-num text-xs text-muted">
-                <span>{p.onu_count === 0 ? "Belum ada ONU" : `${p.online_count} dari ${p.onu_count} online`}</span>
-                <span className="whitespace-nowrap">· kapasitas {p.capacity}</span>
+                <span>{p.onu_count === 0 ? "Belum ada ONU" : `${nf.format(p.online_count)} dari ${nf.format(p.onu_count)} online`}</span>
+                <span className="whitespace-nowrap">· kapasitas {nf.format(p.capacity)}</span>
                 <span className="whitespace-nowrap">· sinyal {p.avg_rx_dbm === null ? "—" : `${fmt1(p.avg_rx_dbm)} dBm`}</span>
                 {/* Tx/suhu ikut tampil di kartu bila perangkat melaporkannya,
                     sama seperti kolom desktop; kosong tidak ditulis. */}
@@ -145,15 +145,15 @@ export function OltPonTable({ ports, oltId, isManager }: {
             <tr key={p.id}>
               <td className="font-mono-num font-semibold">{ponLabel(p.slot, p.port)}</td>
               <td><StatusBadge status={ponStatus(p)} withLabel /></td>
-              <td className="text-right" title={`${p.online_count} online, ${p.onu_count} terpasang dari kapasitas ${p.capacity}`}>
+              <td className="text-right" title={`${nf.format(p.online_count)} online, ${nf.format(p.onu_count)} terpasang dari kapasitas ${nf.format(p.capacity)}`}>
                 {/* Bar adalah pangsa online dari terpasang: port 4 ONU
                     yang semuanya online tampil penuh, bukan segmen
                     kecil 4/128 yang terbaca sedikit yang online
                     (tangkapan putaran 54). Kapasitas disebut sebagai
                     teks di bawah bar, bukan penyebut bar. */}
-                <span className="block font-mono-num">{p.onu_count === 0 ? "Belum ada ONU" : `${p.online_count} dari ${p.onu_count} online`}</span>
+                <span className="block font-mono-num">{p.onu_count === 0 ? "Belum ada ONU" : `${nf.format(p.online_count)} dari ${nf.format(p.onu_count)} online`}</span>
                 <span className="mt-1 block"><UsageBar used={p.onu_count} capacity={p.capacity} active={p.online_count} /></span>
-                <span className="mt-1 block font-mono-num text-xs text-muted">kapasitas {p.capacity}</span>
+                <span className="mt-1 block font-mono-num text-xs text-muted">kapasitas {nf.format(p.capacity)}</span>
               </td>
               <td className="text-right"><OpticalBadge kind="neutral" title={p.avg_rx_dbm === null ? "Rata-rata sinyal: tanpa bacaan" : `Rata-rata sinyal ${fmt1(p.avg_rx_dbm)} dBm`} dbm={p.avg_rx_dbm} /></td>
               {hasTx && <td className="text-right"><OpticalBadge kind="tx" dbm={p.tx_power_dbm} /></td>}

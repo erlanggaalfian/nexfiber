@@ -22,7 +22,7 @@ import {
 import { OltSyncProgress } from "../components/OltSyncProgress";
 import { Button } from "../components/ui/button";
 import { KpiCard } from "../components/ui/KpiCard";
-import { PillTabs } from "../components/ui/PillTabs";
+import { PillTabs, pillTabId } from "../components/ui/PillTabs";
 import { useToast } from "../components/ui/Toast";
 import { useAuth } from "../lib/auth";
 import { api, ApiError, type OltDetail as Detail } from "../lib/api";
@@ -234,12 +234,17 @@ export function OltDetail() {
       <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-20 mb-4 rounded-xl bg-app py-2 lg:top-14">
         <PillTabs
           label="Tab Detail OLT"
+          idPrefix="olt-detail"
           tabs={tabs.map((t) => ({ value: t, label: t === "Daftar ONU" ? `Daftar ONU · ${nf.format(d.onu_count)}` : t }))}
           value={tab}
           onChange={setTab}
         />
       </div>
 
+      {/* Isi tab adalah tabpanel tab aktifnya: pembaca layar tahu
+          wilayah ini milik tab yang mana, bukan isi lepas sesudah
+          daftar tab. Satu wadah dipakai bergantian mengikuti tab. */}
+      <div role="tabpanel" id={pillTabId("olt-detail", tab, "panel")} aria-labelledby={pillTabId("olt-detail", tab, "tab")} tabIndex={0} className="outline-none focus-visible:ring-2 focus-visible:ring-fiber/50">
       {unreachable && configTabs.includes(tab) && (
         <p className="mb-4 rounded-card border border-subtle bg-subtle px-4 py-3 text-sm text-muted">
           Yang tampil adalah konfigurasi tersimpan. Perubahan belum dapat dikirim ke OLT sampai OLT terjangkau lagi.
@@ -273,6 +278,7 @@ export function OltDetail() {
       {tab === "Profil VoIP" && <OltVoipTab oltId={oltId} />}
       {tab === "Monitoring" && <OltMonitoringTab d={d} oltId={oltId} />}
       {tab === "Lanjutan" && <OltAdvancedTab oltId={oltId} />}
+      </div>
     </>
   );
 }

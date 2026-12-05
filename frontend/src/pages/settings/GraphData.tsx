@@ -10,7 +10,7 @@ import { Button } from "../../components/ui/button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { KpiCard } from "../../components/ui/KpiCard";
 import { PageFooter, Pagination } from "../../components/ui/Pagination";
-import { PillTabs } from "../../components/ui/PillTabs";
+import { PillTabs, pillTabId } from "../../components/ui/PillTabs";
 import { OpticalBadge } from "../../components/ui/OpticalBadge";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
@@ -213,13 +213,20 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
       {/* Penanda legenda berupa segmen garis seperti ChartLegend Detail
           ONU, bukan kotak: seri yang digambar garis dibaca dari garis
           yang sama di legenda (putaran 54). */}
+      {/* Legenda menyebut maks tiap seri seperti legenda Detail ONU:
+          nama seri saja memaksa mata menebak puncak dari sumbu,
+          padahal angka persisnya sudah dihitung ringkasan grafik. */}
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-        {series.map((s) => (
-          <span key={s.label} className="inline-flex items-center gap-1.5">
-            <span aria-hidden className={`inline-block h-0.5 w-4 shrink-0 rounded ${s.swatch}`} />
-            {s.label}
-          </span>
-        ))}
+        {series.map((s) => {
+          const vals = s.points.filter((p) => p.v !== null).map((p) => p.v as number);
+          return (
+            <span key={s.label} className="inline-flex items-center gap-1.5">
+              <span aria-hidden className={`inline-block h-0.5 w-4 shrink-0 rounded ${s.swatch}`} />
+              <span className="font-semibold text-ink">{s.label}</span>
+              {vals.length > 0 && <span className="font-mono-num whitespace-nowrap">maks {fmtValue(Math.max(...vals))}</span>}
+            </span>
+          );
+        })}
       </div>
     </div>
   );
@@ -525,7 +532,10 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                                 nama jatuh ke nomor seri (onuDisplayName). */}
                             <span className="line-clamp-2 break-words">{onuDisplayName(o)}</span>
                           </Link>
-                          <p className="truncate font-mono-num text-xs text-muted" title={`${o.serial_number} · ${ponLabel(o.slot, o.port, o.onu_index)}`}>{o.serial_number} · {ponLabel(o.slot, o.port, o.onu_index)}</p>
+                          {/* Serial patah di tepi kartu, bukan elipsis
+                              ber-title: sentuhan tidak punya tooltip
+                              untuk memulihkan serial yang terpotong. */}
+                          <p className="font-mono-num text-xs break-all text-muted">{o.serial_number} · {ponLabel(o.slot, o.port, o.onu_index)}</p>
                         </div>
                         <StatusBadge status={onuStatusKey(o)} reason={o.last_down_reason} withLabel={false} />
                       </div>
@@ -582,7 +592,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
             {onus.data && (
               <PageFooter from={rows.length ? (page - 1) * 12 + 1 : 0} to={(page - 1) * 12 + rows.length}
                           total={onus.data.total} unit="ONU">
-                {totalPages > 1 && <Pagination page={page} pages={totalPages} onPage={setOnuPage} />}
+                {totalPages > 1 && <Pagination page={page} pages={totalPages} onPage={setOnuPage} label="Paginasi grafik per ONU" />}
               </PageFooter>
             )}
           </section>
@@ -653,6 +663,10 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
       setPreview(null);
       setDeleted(result);
       qc.invalidateQueries({ queryKey: ["graph-data", "stats"] });
+      // Tombol Hapus ikut hilang bersama pratinjau yang dikosongkan:
+      // tanpa ini pemulihan fokus dialog menunjuk tombol yang sudah
+      // tidak ada dan fokus jatuh ke body. Pratinjau tetap ada.
+      requestAnimationFrame(() => document.getElementById(`graph-preview-${kind}`)?.focus());
     },
   });
   const change = (key: keyof DeleteForm, value: string) => {
@@ -693,7 +707,9 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
         <MetaItem label="Baris" mono>{stat ? nf.format(stat.rows) : "—"}</MetaItem>
         {/* Label pendek supaya tidak membungkus dua baris di grid 2 kolom
             mobile dan nilai Ukuran tetap sejajar dengan nilai Baris. */}
-        <MetaItem label="Ukuran semua OLT" mono>{formatBytes(stat?.size_bytes ?? null)}</MetaItem>
+        {/* Byte persis ikut terbaca pembaca layar: formatBytes
+            membulatkan, dan ukuran persis menentukan keputusan hapus. */}
+        <MetaItem label="Ukuran semua OLT" mono>{formatBytes(stat?.size_bytes ?? null)}{stat?.size_bytes != null && <span className="sr-only"> ({nf.format(stat.size_bytes)} byte)</span>}</MetaItem>
         <MetaItem label="Tertua" mono>{fmtDateTime(stat?.oldest_at ?? null)}</MetaItem>
         <MetaItem label="Terbaru" mono>{fmtDateTime(stat?.newest_at ?? null)}</MetaItem>
       </dl>
@@ -728,7 +744,10 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
           <input ref={dateFromRef} aria-label={`Dari tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" lang="id-ID" max={today}
                  value={form.date_from} onChange={(e) => change("date_from", e.target.value)} />
         </Field>
-        <Field label="Sampai tanggal" required>
+        {/* Galat rentang menempel ke isian Sampai tanggal lewat
+            Field (aria-invalid + aria-describedby), bukan paragraf
+            lepas yang tidak terhubung ke isian mana pun. */}
+        <Field label="Sampai tanggal" required error={dateError || undefined}>
           <input ref={dateToRef} aria-label={`Sampai tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" lang="id-ID" max={today}
                  value={form.date_to} onChange={(e) => change("date_to", e.target.value)} />
         </Field>
@@ -759,7 +778,6 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
           </div>
         )}
       </div>
-      {dateError && <p role="alert" className="mt-2 text-xs text-down">{dateError}</p>}
       <div className="mt-3 flex min-h-8 flex-wrap items-center justify-between gap-3">
         <p aria-live="polite" className="text-sm text-muted">
           {preview && `${nf.format(preview.total)} baris ditemukan.`}
@@ -773,7 +791,7 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
               atau rentang tidak sah memindahkan fokus ke isian
               tanggal yang bermasalah; sebabnya sudah terbaca di
               baris status dan galat rentang di atas tombol. */}
-          <Button variant="primary" busy={previewDelete.isPending} aria-label={`Pratinjau hapus ${meta.title}`}
+          <Button id={`graph-preview-${kind}`} variant="primary" busy={previewDelete.isPending} aria-label={`Pratinjau hapus ${meta.title}`}
                   blocked={!form.date_from || !form.date_to || !!dateError}
                   disabled={previewDelete.isPending}
                   onClick={() => {
@@ -880,11 +898,13 @@ export function GraphData() {
       <div className="mb-4">
         <PillTabs
           label="Tab Graph Data"
+          idPrefix="graph-data"
           tabs={[{ value: "grafik", label: "Grafik" }, { value: "hapus", label: "Hapus data riwayat" }] as const}
           value={tab}
           onChange={setTab}
         />
       </div>
+      <div role="tabpanel" id={pillTabId("graph-data", tab, "panel")} aria-labelledby={pillTabId("graph-data", tab, "tab")} tabIndex={0} className="outline-none focus-visible:ring-2 focus-visible:ring-fiber/50">
       {tab === "grafik" ? (
         olts.isPending ? (
           <Skeleton text="Memuat data grafik…" rows={6} />
@@ -914,6 +934,7 @@ export function GraphData() {
           </div>
         </>
       )}
+      </div>
     </>
   );
 }

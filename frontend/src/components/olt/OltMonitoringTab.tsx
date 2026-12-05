@@ -2,7 +2,7 @@ import { ArrowClockwise } from "@phosphor-icons/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { JobTrace } from "../crud";
-import { Bar, Panel, fmt1, fmtAgo, loadTone, nf, statusDot, statusLabel } from "../data";
+import { Bar, Panel, fmt1, fmtAgo, fmtDateTime, loadTone, nf, statusDot, statusLabel } from "../data";
 import { StatusBadge } from "../ui/StatusBadge";
 import { kpiLabel } from "../ui/KpiCard";
 import { Button } from "../ui/button";
@@ -90,7 +90,10 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
         <Metric label="CPU" value={pct(d.cpu_pct)} fill={d.cpu_pct} />
         <Metric label="RAM" value={pct(d.ram_pct)} fill={d.ram_pct} />
         <Metric label="Uptime" value={fmtUptime(d.uptime_seconds)} note={d.uptime_seconds === null ? "belum terbaca pada sinkron terakhir" : "tanpa restart perangkat"} mono={false} />
-        <Metric label="Sinkron metrik" value={healthLatest ? fmtAgo(healthLatest) : "—"} note={healthNote} mono={false} />
+        {/* Waktu persis terlihat, relatif per sumber di catatan:
+            relatif saja menghilangkan jam sinkron terakhir yang
+            ditelusuri operator saat metrik terasa basi. */}
+        <Metric label="Sinkron metrik" value={healthLatest ? fmtDateTime(healthLatest) : "—"} note={healthNote} />
       </div>
       <Panel title="Status ONU" className="mb-4">
         {statusRows.length === 0 ? (
@@ -137,7 +140,7 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
         <Panel title="Perbarui metrik gagal" className="mb-4" action={isManager ? (
           <Button size="sm" variant="secondary" aria-label="Coba lagi memperbarui metrik" onClick={() => refresh.mutate()} disabled={refresh.isPending || jobBusy} busy={refresh.isPending || jobBusy}>Coba lagi</Button>
         ) : undefined}>
-          <p className="text-down">{refresh.error.message}</p>
+          <p className="text-down" role="alert">{refresh.error.message}</p>
         </Panel>
       )}
       <JobTrace jobId={jobId} />

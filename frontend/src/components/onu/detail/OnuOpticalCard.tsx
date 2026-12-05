@@ -844,10 +844,10 @@ export function OnuOpticalCard(
     trafficHistory.isPending ? (
       <ChartSkeleton />
     ) : trafficHistory.isError && !trafficHistory.data ? (
-      <ErrorState message="Riwayat trafik gagal dimuat." onRetry={() => trafficHistory.refetch()} />
+      <ErrorState message="Riwayat trafik gagal dimuat." onRetry={() => trafficHistory.refetch()} retryBusy={trafficHistory.isFetching} />
     ) : (
       <>
-        {trafficHistory.isError && <StaleBanner onRetry={() => trafficHistory.refetch()} />}
+        {trafficHistory.isError && <StaleBanner onRetry={() => trafficHistory.refetch()} busy={trafficHistory.isFetching} />}
         <TrafficHistoryChart points={trafficHistory.data ?? []} drop={drop} range={range}
           big={big} exportRef={trafficExport} serial={serial} />
       </>
@@ -857,10 +857,10 @@ export function OnuOpticalCard(
     signal.isPending ? (
       <ChartSkeleton />
     ) : signal.isError && !signal.data ? (
-      <ErrorState message="Riwayat sinyal gagal dimuat." onRetry={() => signal.refetch()} />
+      <ErrorState message="Riwayat sinyal gagal dimuat." onRetry={() => signal.refetch()} retryBusy={signal.isFetching} />
     ) : (
       <>
-        {signal.isError && <StaleBanner onRetry={() => signal.refetch()} />}
+        {signal.isError && <StaleBanner onRetry={() => signal.refetch()} busy={signal.isFetching} />}
         <RxChart points={signal.data ?? []} drop={drop} range={srange}
           big={big} exportRef={signalExport} serial={serial} />
       </>

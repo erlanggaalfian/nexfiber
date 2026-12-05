@@ -281,32 +281,47 @@ export function LastLogPopover(
     <Popover.Root>
       <Popover.Trigger asChild>
         <button type="button"
-                className="inline-flex items-center gap-1.5 rounded-sm border border-line bg-sunken/40 px-2.5 py-1 text-xs font-medium text-brand-text transition-colors hover:bg-sunken min-h-11 lg:min-h-9">
+                className="inline-flex items-center gap-1.5 rounded-sm border border-line bg-sunken/40 px-2.5 py-1 text-xs font-medium text-brand-text transition-colors hover:bg-sunken min-h-11 lg:min-h-10">
           Log aksi terakhir
           <CaretDown size={12} aria-hidden />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
         {/* Satu gaya popover dengan menu lain (Layout overlay: radius-md,
-            shadow-overlay, item 36px/48px sentuh) — bukan panel kustom. */}
+            shadow-overlay) — bukan panel kustom. Target desktop 40px
+            setoken tombol sm seperti kontrol Detail ONU lain. */}
         <Popover.Content align="start" sideOffset={4} collisionPadding={8}
           className="z-50 w-[min(26rem,calc(100vw-2rem))] rounded-md border bg-surface p-1 shadow-overlay data-[state=open]:animate-[fade-in_150ms_ease-out]">
-          {query.isPending && <p className="p-2 text-muted">Memuat log…</p>}
-          {query.isError && <p className="p-2 text-down">{query.error?.message}</p>}
+          {query.isPending && <p className="p-2 text-muted" role="status">Memuat log…</p>}
+          {query.isError && (
+            <p className="flex flex-wrap items-center gap-2 p-2 text-down" role="alert">
+              {query.error?.message}
+              <button type="button" aria-label="Coba lagi memuat log aksi terakhir" aria-busy={query.isFetching || undefined}
+                      disabled={query.isFetching} onClick={() => query.refetch()}
+                      className="inline-flex min-h-11 items-center font-medium text-brand-text hover:underline disabled:text-muted lg:min-h-10">
+                Coba lagi
+              </button>
+            </p>
+          )}
           {!query.isPending && !query.isError && rows.length === 0 && (
             <p className="p-2 text-muted">Belum ada log untuk ONU ini.</p>
           )}
           <ul className="min-w-0">
             {rows.map((l) => (
               <li key={l.id} className="flex min-h-9 flex-wrap items-center gap-x-1.5 border-b px-2 py-1 last:border-0 max-md:min-h-12">
-                <Link className="inline-flex min-h-11 items-center text-brand-text hover:underline lg:min-h-9" to={href}>{logDesc(l.action)}</Link>
+                {/* Nama tautan menyebut aksi, waktu, dan hasilnya:
+                    aksi yang sama berulang membuat lima tautan
+                    bernama identik tanpa nama itu. */}
+                <Link className="inline-flex min-h-11 items-center text-brand-text hover:underline lg:min-h-10" to={href}
+                      aria-label={`Log ${logDesc(l.action)} ${fmtDateTime(l.created_at)}${l.success ? "" : ", gagal"}`}>{logDesc(l.action)}</Link>
                 <span className="text-xs text-muted">{fmtDateTime(l.created_at)}</span>
                 {!l.success && <span className="text-xs text-down">gagal</span>}
               </li>
             ))}
           </ul>
           {rows.length > 0 && (
-            <Link className="inline-flex min-h-11 items-center px-2 py-1 text-xs text-brand-text hover:underline lg:min-h-9" to={href}>
+            <Link className="inline-flex min-h-11 items-center px-2 py-1 text-xs text-brand-text hover:underline lg:min-h-10" to={href}
+                  aria-label="Buka semua log ONU ini di halaman Log">
               Buka di Log
             </Link>
           )}

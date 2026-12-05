@@ -48,7 +48,7 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
                   className="flex min-h-11 items-center font-medium text-brand-text hover:underline">
               <span className="line-clamp-2 break-words">{onuDisplayName(o)}</span>
             </Link>
-            <p className="mt-1 truncate font-mono-num text-xs text-muted" title={o.serial_number}>{o.serial_number}</p>
+            <p className="mt-1 font-mono-num text-xs break-all text-muted">{o.serial_number}</p>
             {/* flex-wrap: pill status panjang (Dying Gasp) dan PON
                 tidak saling menyempitkan di layar sempit. */}
             <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5">

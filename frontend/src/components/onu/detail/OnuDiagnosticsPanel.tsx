@@ -242,6 +242,9 @@ function CliModal(
             {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
             {copied ? "Tersalin" : "Salin"}
           </button>
+          {/* Berhasil salin terumumkan: teks tombol yang berganti
+              tidak diumumkan pembaca layar dengan sendirinya. */}
+          <span className="sr-only" role="status">{copied ? "Output tersalin" : ""}</span>
         </div>
         {copyFailed && (
           <p className="border-b border-[#2a2a2a] px-3 py-2 text-xs text-[#fca5a5]" role="alert">

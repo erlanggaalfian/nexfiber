@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { CaretDown, ListBullets, MagnifyingGlass } from "@phosphor-icons/react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { MetaItem, MobileCard, TableCard, filterInput, orDash } from "../crud";
 import { onuDisplayName, onuStatusKey, reasonLabel, statusAccent, ponLabel } from "../data";
@@ -18,6 +18,7 @@ import { TabHead } from "./TabHead";
 function DaftarOnuCard({ o }: { o: OnuRow }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
+  const headId = useId();
   const showReason = o.status !== "online" && o.last_down_reason && o.last_down_reason !== o.status;
   return (
     <MobileCard className={statusAccent(onuStatusKey(o))}>
@@ -42,6 +43,7 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
             (pola kartu Configured). */}
         <button
           type="button"
+          id={headId}
           aria-expanded={open}
           aria-controls={panelId}
           aria-label={`${open ? "Sembunyikan" : "Tampilkan"} detail ${onuDisplayName(o)}`}
@@ -52,9 +54,9 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
         </button>
       </div>
       {open && (
-        <div id={panelId} className="mt-3 animate-[entrance-rise_150ms_ease-out] border-t border-subtle pt-3 motion-reduce:animate-none">
+        <div id={panelId} role="region" aria-labelledby={headId} className="mt-3 animate-[entrance-rise_150ms_ease-out] border-t border-subtle pt-3 motion-reduce:animate-none">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
-            <MetaItem label="Nomor seri" mono truncate title={o.serial_number}>{o.serial_number}</MetaItem>
+            <MetaItem label="Nomor seri" mono><span className="break-all">{o.serial_number}</span></MetaItem>
             <MetaItem label="Tipe ONU">{orDash(o.onu_type)}</MetaItem>
             <MetaItem label="VLAN" mono>{orDash(o.vlan_number)}</MetaItem>
             {showReason && (
@@ -79,6 +81,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
   // Pencarian nama/SN memakai parameter q endpoint yang sama dengan
   // Configured; halaman kembali ke 1 setiap pencarian berubah.
   const [term, setTerm] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
   // Debounce 300 ms yang sama dengan Configured: tanpa ini tiap
   // ketikan menembak pencarian delapan kolom ILIKE (E-09 putaran 40).
   const [debouncedTerm, setDebouncedTerm] = useState("");
@@ -112,7 +115,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
             dan kotaknya tidak terlihat hilang di desktop. */}
         <span className="relative block w-full sm:w-96">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
-          <input type="search" value={term} onChange={(e) => setTerm(e.target.value)}
+          <input ref={searchRef} type="search" value={term} onChange={(e) => setTerm(e.target.value)}
                  placeholder="Cari nama atau nomor seri ONU…" aria-label="Cari nama atau nomor seri ONU"
                  className={`${filterInput} w-full pl-9`} />
         </span>
@@ -144,7 +147,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
         empty={term.trim() !== "" ? "Tidak ada ONU yang cocok dengan pencarian." : "Belum ada ONU terdaftar di OLT ini."}
         emptyIcon={term.trim() !== "" ? <MagnifyingGlass size={22} aria-hidden /> : <ListBullets size={22} aria-hidden />}
         emptyAction={term.trim() !== "" ? (
-          <Button size="sm" onClick={() => setTerm("")}>Hapus pencarian</Button>
+          <Button size="sm" onClick={() => { setTerm(""); searchRef.current?.focus(); }}>Hapus pencarian</Button>
         ) : (
           <Link to={`/configured?olt_id=${oltId}`} className="inline-flex min-h-11 items-center text-brand-text hover:underline">
             Buka di Configured
@@ -182,7 +185,7 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
           satu, sama seperti tab daftar lain. */}
       {q.data && (
         <PageFooter from={from} to={to} total={total} unit="ONU">
-          {pages > 1 && <Pagination page={page} pages={pages} onPage={(p) => setPage(p)} />}
+          {pages > 1 && <Pagination page={page} pages={pages} onPage={(p) => setPage(p)} label="Paginasi Daftar ONU" />}
         </PageFooter>
       )}
     </>

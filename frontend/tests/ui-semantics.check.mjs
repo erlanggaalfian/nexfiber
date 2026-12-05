@@ -83,8 +83,8 @@ check("bar aktif UsageBar memakai penyebut terpasang, bukan kapasitas", () => {
 });
 
 check("sel Port PON menyebut online dari terpasang dan kapasitas sebagai teks", () => {
-  assert.ok(pon.includes("dari ${p.onu_count} online"), "teks online dari terpasang hilang");
-  assert.ok(pon.includes("kapasitas {p.capacity}"), "kapasitas sebagai teks hilang");
+  assert.ok(pon.includes("dari ${nf.format(p.onu_count)} online"), "teks online dari terpasang hilang");
+  assert.ok(pon.includes("kapasitas {nf.format(p.capacity)}"), "kapasitas sebagai teks hilang");
   assert.ok(!pon.includes("Semua online"), "label lama yang bertentangan dengan bar kembali");
 });
 
@@ -1011,6 +1011,102 @@ check("galat auth per isian berfokus dan selesai job terumumkan (putaran 78)", (
   assert.ok(modalShell.includes("id?: string;"), "PasswordField harus menerima id tetap untuk pemindahan fokus");
   assert.ok(crud.includes('role={failed ? "alert" : "status"}'), "selesainya job di JobTrace harus terumumkan");
   assert.ok(crud.includes('id={errorId} className="mt-1.5 block text-xs text-down" role="alert"'), "galat Field harus role=alert seperti PasswordField");
+});
+
+check("tab Detail OLT dan Graph Data menunjuk tabpanelnya dan fokus pulih sesudah ganti tab terprogram (putaran 79)", () => {
+  const pillTabs = src("components", "ui", "PillTabs.tsx");
+  assert.ok(pillTabs.includes("export const pillTabId"), "sumber id tab/panel bersama hilang");
+  assert.ok(pillTabs.includes("aria-controls={idPrefix ? pillTabId(idPrefix, t.value, \"panel\") : undefined}"), "tab harus menunjuk panelnya");
+  assert.ok(pillTabs.includes("if (!active || active === document.body) activeRef.current?.focus()"), "fokus hilang sesudah ganti tab terprogram harus pulih ke tab aktif");
+  assert.ok(oltDetail.includes('role="tabpanel" id={pillTabId("olt-detail", tab, "panel")}'), "isi Detail OLT harus tabpanel");
+  assert.ok(graphData.includes('role="tabpanel" id={pillTabId("graph-data", tab, "panel")}'), "isi Graph Data harus tabpanel");
+});
+
+check("pager ganda bernama daftarnya dan hitungan footer terumumkan (putaran 79)", () => {
+  const pagination = src("components", "ui", "Pagination.tsx");
+  assert.ok(pagination.includes("aria-label={`Halaman ${n}${context}`}"), "tombol halaman harus menyebut konteks daftarnya");
+  assert.ok(pagination.includes('aria-live="polite"'), "hitungan PageFooter harus terumumkan saat halaman berubah");
+  assert.ok(crud.includes('label={`Paginasi kartu ${caption}`}'), "pager kartu mobile harus bernama tabelnya");
+  assert.ok(crud.includes("nf.format((safeCardPage - 1) * cardPageSize + 1)"), "hitungan pager kartu harus berformat ribuan");
+  assert.ok(tr069.includes('label="Paginasi perangkat GenieACS"') && tr069.includes('label="Paginasi kesalahan"'), "dua pager TR-069 harus bernama beda");
+  assert.ok(daftarOnuTab.includes('label="Paginasi Daftar ONU"'), "pager Daftar ONU harus bernama");
+  assert.ok(vlansTab.includes('label="Paginasi VLAN"'), "pager VLAN harus bernama");
+  assert.ok(graphData.includes('label="Paginasi grafik per ONU"'), "pager Graph Data harus bernama");
+});
+
+check("caption tabel jaringan OLT satu per tabel dan Coba lagi-nya busy (putaran 79)", () => {
+  assert.equal((networkTabs.match(/<caption/g) ?? []).length, 3, "tiga tabel jaringan harus tepat satu caption tiap tabel");
+  assert.ok(networkTabs.indexOf('>Daftar pool IP</caption>') < networkTabs.indexOf('>Daftar ACL remote</caption>'), "caption pool harus di tabel pool");
+  assert.ok(networkTabs.indexOf('>Daftar ACL remote</caption>') < networkTabs.indexOf('>Daftar profil VoIP</caption>'), "caption VoIP harus di tabel VoIP, bukan pool");
+  assert.equal((networkTabs.match(/retryBusy=\{q\.isFetching\}/g) ?? []).length, 5, "lima Coba lagi tab jaringan harus busy");
+  assert.ok(networkTabs.includes("focusFirstInvalid(); return;"), "kirim tidak sah harus memfokuskan isian pertama yang salah");
+  assert.ok(networkTabs.includes('focusAddButton("olt-pool-add")') && networkTabs.includes('focusAddButton("olt-acl-add")') && networkTabs.includes('focusAddButton("olt-voip-add")'), "hapus baris jaringan harus memulihkan fokus ke Tambah");
+});
+
+check("fokus sesudah hapus baris dan hapus data pulih ke tombol yang tetap ada (putaran 79)", () => {
+  assert.ok(tr069.includes('document.querySelector<HTMLElement>("[data-add-profile]")?.focus()'), "hapus profil TR-069 harus memulihkan fokus");
+  assert.ok(vpn.includes('document.querySelector<HTMLElement>("[data-add-tunnel]")?.focus()'), "hapus tunnel VPN harus memulihkan fokus");
+  assert.ok(vlansTab.includes('document.getElementById("olt-vlan-add")?.focus()'), "hapus VLAN harus memulihkan fokus");
+  assert.ok(graphData.includes('document.getElementById(`graph-preview-${kind}`)?.focus()'), "hapus data Graph Data harus memulihkan fokus ke Pratinjau");
+  assert.ok(tr069Card.includes('document.getElementById("tr069-pf-add")?.focus()'), "hapus port forward harus memulihkan fokus");
+  assert.ok(daftarOnuTab.includes("searchRef.current?.focus()"), "Hapus pencarian Daftar ONU harus mengembalikan fokus ke isian cari");
+  assert.ok(vlansTab.includes("searchRef.current?.focus()"), "Hapus pencarian VLAN harus mengembalikan fokus ke isian cari");
+});
+
+check("galat form Settings dan TR-069 menempel ke isiannya dan memfokuskan yang salah (putaran 79)", () => {
+  assert.ok(tr069.includes('setFocus("username")'), "pasangan kredensial kosong harus memfokuskan nama pengguna");
+  assert.ok(tr069.includes('document.getElementById("tr069-acs-password")?.focus()'), "pasangan kredensial kosong harus memfokuskan kata sandi");
+  assert.ok(vpn.includes('setError("password", { message: "Kata sandi minimal 6 karakter" })'), "kata sandi VPN pendek harus galat isian");
+  assert.ok(vpn.includes('setError("routes"'), "rute VPN bukan CIDR harus galat isian");
+  assert.ok(vpn.includes('setFocus("routes")'), "rute tidak sah harus memfokuskan isian rute");
+  assert.ok(graphData.includes('error={dateError || undefined}'), "galat rentang tanggal harus menempel ke isian Sampai tanggal");
+  assert.ok(tr069Card.includes("function ERow({ label, error, children }"), "ERow TR-069 harus menerima galat per isian");
+  assert.ok(tr069Card.includes('error={fieldErrors.external_port}'), "galat port eksternal harus menempel ke isiannya");
+  assert.ok(tr069Card.includes('error={startError}') && tr069Card.includes('error={endError}'), "galat IP ACL harus menempel ke isiannya");
+});
+
+check("form ACL FiberHome mengelola fokus buka, tutup, dan konfirmasi sebaris (putaran 79)", () => {
+  assert.ok(tr069Card.includes("data-fh-rule-form"), "form aturan ACL harus bisa difokuskan isiannya");
+  assert.ok(tr069Card.includes("focusFormFirst()"), "buka form aturan harus memfokuskan isian pertama");
+  assert.ok(tr069Card.includes("onClick={closeEditing}"), "Batal form aturan harus mengembalikan fokus ke pemicunya");
+  assert.ok(tr069Card.includes('aria-label={`Batal hapus aturan ${r.index}`}'), "konfirmasi hapus sebaris harus ada");
+  assert.ok(tr069Card.includes("autoFocus aria-label={`Batal hapus aturan"), "konfirmasi hapus harus memfokuskan Batal yang aman");
+  assert.ok(tr069Card.includes('role="status">Ada perubahan belum diterapkan'), "ApplyBar harus mengumumkan perubahan belum diterapkan");
+});
+
+check("waktu persis Monitoring, strip kesehatan, dan inform TR-069 terlihat (putaran 79)", () => {
+  const monitoring = src("components", "olt", "OltMonitoringTab.tsx");
+  assert.ok(monitoring.includes("value={healthLatest ? fmtDateTime(healthLatest) : \"—\"}"), "Sinkron metrik harus waktu persis terlihat");
+  assert.ok(monitoring.includes('role="alert">{refresh.error.message}'), "galat Perbarui metrik harus terumumkan");
+  const health = src("components", "olt", "OltHealthStrip.tsx");
+  assert.ok(health.includes("terakhir terbaca ${fmtDateTime(d.health_cli_at ?? null)}"), "metrik CLI lama harus menyebut waktu persisnya");
+  assert.ok(tr069Card.includes("fmtDateTime(dev.last_inform)"), "inform terakhir panel TR-069 harus waktu persis terlihat");
+  assert.ok(pon.includes("nf.format(p.online_count)"), "hitungan PON harus berformat ribuan");
+});
+
+check("salin, sinkron VPN, dan popover log jujur dan terumumkan (putaran 79)", () => {
+  assert.ok(vpn.includes("Sinkronkan status gagal:"), "galat sinkron VPN tidak boleh diam");
+  assert.ok(vpn.includes("isFetching: list.isFetching"), "tabel VPN harus meneruskan isFetching ke TableCard");
+  assert.ok(vpn.includes('role="status">{copied ? "Skrip tersalin" : ""}'), "salin skrip berhasil harus terumumkan");
+  assert.ok(vpn.includes("blocked={!script.data}"), "Salin skrip belum termuat harus pola blocked berpenjelasan");
+  assert.ok(vpn.includes('aria-label="Coba lagi memuat skrip"'), "skrip gagal harus bisa dicoba lagi");
+  assert.ok(shared.includes('aria-label="Coba lagi memuat log aksi terakhir"'), "popover log gagal harus bisa dicoba lagi");
+  assert.ok(shared.includes("Log ${logDesc(l.action)} ${fmtDateTime(l.created_at)}"), "tautan log harus bernama aksi dan waktunya");
+  assert.ok(shared.includes("min-h-11 lg:min-h-10"), "kontrol popover log harus 40px desktop");
+  assert.ok(diagnostics.includes('role="status">{copied ? "Output tersalin" : ""}'), "salin output diagnostik harus terumumkan");
+  assert.ok(opticalCard.includes("retryBusy={trafficHistory.isFetching}"), "Coba lagi grafik trafik harus busy");
+  assert.ok(opticalCard.includes("busy={signal.isFetching}"), "StaleBanner grafik sinyal harus busy");
+  assert.ok(tr069.includes("busy={status.isFetching}"), "StaleBanner status ACS harus busy");
+});
+
+check("region akordeon bernama kepalanya dan nilai persis grafik terlihat (putaran 79)", () => {
+  assert.ok(tr069Card.includes('role="region" aria-labelledby={headId}'), "panel akordeon TR-069 harus region bernama");
+  assert.ok(onuHeader.includes('role="region" aria-labelledby={headId}'), "panel Perangkat harus region bernama");
+  assert.ok(daftarOnuTab.includes('role="region" aria-labelledby={headId}'), "panel kartu Daftar ONU harus region bernama");
+  assert.ok(graphData.includes("maks {fmtValue(Math.max(...vals))}"), "legenda Graph Data harus menyebut maks tiap seri");
+  assert.ok(graphData.includes("nf.format(stat.size_bytes)"), "ukuran persis Graph Data harus terbaca pembaca layar");
+  assert.ok(vpn.includes("nf.format(t.bytes_in)"), "byte persis trafik VPN harus terbaca pembaca layar");
+  assert.ok(tr069.includes("Tidak terpasang"), "kartu perangkat mobile harus menyebut tidak terpasang seperti desktop");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

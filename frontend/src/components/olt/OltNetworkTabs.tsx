@@ -30,6 +30,23 @@ const cidrValid = (v: string) => {
   return ipv4Valid(ip ?? "") && /^\d+$/.test(prefix ?? "") && Number(prefix) <= 32;
 };
 
+/** Kirim yang gagal validasi memindahkan fokus ke isian pertama yang
+ *  tidak sah (pola galat auth putaran 78): galatnya sudah terhubung
+ *  lewat Field, tetapi fokus yang tertinggal di tombol Simpan
+ *  memaksa pengguna keyboard mencari isian yang salah sendiri. */
+const focusFirstInvalid = () => {
+  requestAnimationFrame(() => {
+    document.querySelector<HTMLElement>('[data-field-invalid="true"] input, [data-field-invalid="true"] select, [data-field-invalid="true"] textarea')?.focus();
+  });
+};
+
+/** Baris yang terhapus membawa tombol Hapusnya ikut hilang sesudah
+ *  data dimuat ulang: fokus dipulihkan ke tombol Tambah tab ini,
+ *  yang selalu ada, bukan jatuh ke body. */
+const focusAddButton = (id: string) => {
+  requestAnimationFrame(() => document.getElementById(id)?.focus());
+};
+
 /** Kepala tab jaringan mengikuti pola tab Detail OLT lain: TabHead di
  *  luar isi, bukan judul di dalam kartu. Tab tabel (Pool IP, ACL,
  *  VoIP) membungkus tabelnya di NetTable seperti TableCard; tab form
@@ -108,16 +125,16 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
     gateway: form.gateway.trim() && !ipv4Valid(form.gateway.trim()) ? "Format IPv4 tidak valid" : "",
   };
   const submit = () => {
-    if (errors.name || errors.cidr || errors.gateway) { setTried(true); return; }
+    if (errors.name || errors.cidr || errors.gateway) { setTried(true); focusFirstInvalid(); return; }
     save.mutate(
       { id: edit?.id, body: { ...form, name: form.name.trim(), cidr: form.cidr.trim(), olt_id: oltId, gateway: form.gateway.trim() || null, note: form.note.trim() || null } },
       { onSuccess: () => { setEdit(null); setAdding(false); } });
   };
   return (
-    <TabShell title="Pool IP ONU" action={<Button variant="fiber" onClick={() => open(null)}>Tambah pool</Button>}>
+    <TabShell title="Pool IP ONU" action={<Button id="olt-pool-add" variant="fiber" onClick={() => open(null)}>Tambah pool</Button>}>
       <NetTable>
       {q.isPending ? <Skeleton rows={3} text="Memuat pool IP…" />
-        : q.isError ? <ErrorState message={`Gagal memuat pool: ${errText(q.error)}`} onRetry={() => q.refetch()} />
+        : q.isError ? <ErrorState message={`Gagal memuat pool: ${errText(q.error)}`} onRetry={() => q.refetch()} retryBusy={q.isFetching} />
         : q.data.length === 0 ? (
           <EmptyState
             icon={<Globe size={22} aria-hidden />}
@@ -130,8 +147,9 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
           <>
             <div className="hidden overflow-x-auto lg:block">
               <table className="tbl tbl--fixed">
-                <caption className="sr-only">Daftar profil VoIP</caption>
-                <caption className="sr-only">Daftar subnet</caption>
+                {/* Satu caption per tabel: caption ganda tidak sah dan
+                    yang pertama ("Daftar profil VoIP") menamai tabel
+                    pool ini dengan nama tabel lain. */}
                 <caption className="sr-only">Daftar pool IP</caption>
                 {/* Terpakai 12% dan Bebas 8%: pasangan "12.345 / 65.536"
                     dan hitungan bebas 7 digit meluber pada lebar lama
@@ -194,7 +212,7 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
         <Confirm title="Hapus pool IP?" body={`Pool ${del.name} (${del.cidr}) akan dihapus. IP ONU yang sudah terpasang tidak berubah.`}
                  action="Hapus" onClose={() => setDel(null)} busy={remove.isPending}
                  error={remove.isError ? errText(remove.error) : undefined}
-                 onConfirm={() => remove.mutate(del.id, { onSuccess: () => setDel(null) })} />
+                 onConfirm={() => remove.mutate(del.id, { onSuccess: () => { setDel(null); focusAddButton("olt-pool-add"); } })} />
       )}
     </TabShell>
   );
@@ -224,23 +242,24 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
     cidr: !form.cidr.trim() ? "Wajib diisi" : !cidrValid(form.cidr.trim()) ? "Format CIDR tidak valid, contoh 172.16.152.0/24" : "",
   };
   const submit = () => {
-    if (errors.name || errors.cidr) { setTried(true); return; }
+    if (errors.name || errors.cidr) { setTried(true); focusFirstInvalid(); return; }
     save.mutate(
       { id: edit?.id, body: { ...form, name: form.name.trim(), cidr: form.cidr.trim(), olt_id: oltId, note: form.note.trim() || null } },
       { onSuccess: () => { setEdit(null); setAdding(false); } });
   };
   return (
-    <TabShell title="ACL Remote" action={<Button variant="fiber" onClick={() => open(null)}>Tambah ACL</Button>}>
+    <TabShell title="ACL Remote" action={<Button id="olt-acl-add" variant="fiber" onClick={() => open(null)}>Tambah ACL</Button>}>
       <p className="mb-4 text-sm text-muted">Daftar jaringan yang diizinkan akses remote. Penerapan ke perangkat menunggu verifikasi perintah CLI; daftar ini menjadi acuan pilihan pada popup WAN.</p>
       <NetTable>
       {q.isPending ? <Skeleton rows={3} text="Memuat ACL…" />
-        : q.isError ? <ErrorState message={`Gagal memuat ACL: ${errText(q.error)}`} onRetry={() => q.refetch()} />
+        : q.isError ? <ErrorState message={`Gagal memuat ACL: ${errText(q.error)}`} onRetry={() => q.refetch()} retryBusy={q.isFetching} />
         : q.data.length === 0 ? (
           <EmptyState icon={<ShieldCheck size={22} aria-hidden />} message="Belum ada ACL remote." />
         ) : (
           <>
             <div className="hidden overflow-x-auto lg:block">
               <table className="tbl tbl--fixed">
+                <caption className="sr-only">Daftar ACL remote</caption>
                 <thead><tr><th scope="col" className="w-[24%]">Nama</th><th scope="col" className="w-[20%]">Jaringan</th><th scope="col" className="w-[20%]">Untuk</th><th scope="col" className="w-[20%]">Catatan</th><th scope="col" className="w-[16%] text-right">Aksi</th></tr></thead>
                 <tbody>
                   {q.data.map((a) => (
@@ -293,7 +312,7 @@ export function OltAclsTab({ oltId }: { oltId: number }) {
         <Confirm title="Hapus ACL?" body={`ACL ${del.name} (${del.cidr}) akan dihapus dari daftar.`}
                  action="Hapus" onClose={() => setDel(null)} busy={remove.isPending}
                  error={remove.isError ? errText(remove.error) : undefined}
-                 onConfirm={() => remove.mutate(del.id, { onSuccess: () => setDel(null) })} />
+                 onConfirm={() => remove.mutate(del.id, { onSuccess: () => { setDel(null); focusAddButton("olt-acl-add"); } })} />
       )}
     </TabShell>
   );
@@ -331,23 +350,24 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
     codecs: form.codecs.length === 0 ? "Pilih minimal satu codec" : "",
   };
   const submit = () => {
-    if (errors.name || errors.sip_server || errors.sip_port || errors.codecs) { setTried(true); return; }
+    if (errors.name || errors.sip_server || errors.sip_port || errors.codecs) { setTried(true); focusFirstInvalid(); return; }
     save.mutate(
       { id: edit?.id, body: { ...form, name: form.name.trim(), sip_server: form.sip_server.trim(), olt_id: oltId } },
       { onSuccess: () => { setEdit(null); setAdding(false); } });
   };
   return (
-    <TabShell title="Profil VoIP" action={<Button variant="fiber" onClick={() => open(null)}>Tambah profil VoIP</Button>}>
+    <TabShell title="Profil VoIP" action={<Button id="olt-voip-add" variant="fiber" onClick={() => open(null)}>Tambah profil VoIP</Button>}>
       <p className="mb-4 text-sm text-muted">Master server SIP untuk layanan suara. Pengaktifan VoIP per ONU tetap lewat aksi VoIP di Detail ONU.</p>
       <NetTable>
       {q.isPending ? <Skeleton rows={3} text="Memuat profil VoIP…" />
-        : q.isError ? <ErrorState message={`Gagal memuat profil: ${errText(q.error)}`} onRetry={() => q.refetch()} />
+        : q.isError ? <ErrorState message={`Gagal memuat profil: ${errText(q.error)}`} onRetry={() => q.refetch()} retryBusy={q.isFetching} />
         : q.data.length === 0 ? (
           <EmptyState icon={<PhoneCall size={22} aria-hidden />} message="Belum ada profil VoIP." />
         ) : (
           <>
             <div className="hidden overflow-x-auto lg:block">
               <table className="tbl tbl--fixed">
+                <caption className="sr-only">Daftar profil VoIP</caption>
                 <thead><tr><th scope="col" className="w-[28%]">Nama</th><th scope="col" className="w-[34%]">Server SIP</th><th scope="col" className="w-[20%]">Codec</th><th scope="col" className="w-[18%] text-right">Aksi</th></tr></thead>
                 <tbody>
                   {q.data.map((v) => (
@@ -409,7 +429,7 @@ export function OltVoipTab({ oltId }: { oltId: number }) {
         <Confirm title="Hapus profil VoIP?" body={`Profil ${del.name} akan dihapus dari master.`}
                  action="Hapus" onClose={() => setDel(null)} busy={remove.isPending}
                  error={remove.isError ? errText(remove.error) : undefined}
-                 onConfirm={() => remove.mutate(del.id, { onSuccess: () => setDel(null) })} />
+                 onConfirm={() => remove.mutate(del.id, { onSuccess: () => { setDel(null); focusAddButton("olt-voip-add"); } })} />
       )}
     </TabShell>
   );
@@ -441,7 +461,7 @@ export function OltAdvancedTab({ oltId }: { oltId: number }) {
   // Keadaan muat dan gagal tetap di dalam cangkang tab yang sama dengan
   // keadaan berhasil, supaya judul dan kartu tab tidak hilang sesaat.
   if (q.isPending) return <TabShell title="Lanjutan" form><Skeleton rows={4} text="Memuat pengaturan lanjutan…" /></TabShell>;
-  if (q.isError) return <TabShell title="Lanjutan" form><ErrorState message={`Gagal memuat: ${errText(q.error)}`} onRetry={() => q.refetch()} /></TabShell>;
+  if (q.isError) return <TabShell title="Lanjutan" form><ErrorState message={`Gagal memuat: ${errText(q.error)}`} onRetry={() => q.refetch()} retryBusy={q.isFetching} /></TabShell>;
   const v = form ?? q.data;
   // Isian dikosongkan disimpan sebagai 0 dan ditampilkan kosong (bukan
   // angka 0 yang menyesatkan); Simpan mati sampai semua interval valid.
@@ -575,7 +595,7 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
   );
   if (q.isError) return (
     <Drawer title="Ubah pengaturan OLT" onClose={onClose} onSubmit={() => {}} disabled disabledReason="Pengaturan gagal dimuat.">
-      <ErrorState message={`Gagal memuat: ${errText(q.error)}`} onRetry={() => q.refetch()} />
+      <ErrorState message={`Gagal memuat: ${errText(q.error)}`} onRetry={() => q.refetch()} retryBusy={q.isFetching} />
     </Drawer>
   );
   const d = q.data;
@@ -650,7 +670,7 @@ export function OltSettingsModal({ oltId, onClose }: { oltId: number; onClose: (
     })(),
   };
   const submit = () => {
-    if (Object.values(errors).some(Boolean)) { setTried(true); return; }
+    if (Object.values(errors).some(Boolean)) { setTried(true); focusFirstInvalid(); return; }
     const body: Record<string, unknown> = {};
     const textKeys = ["name", "host", "cli_username", "cli_password", "snmp_community"];
     for (const k of textKeys) if (form[k]) body[k] = form[k];

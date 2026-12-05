@@ -1,7 +1,7 @@
 import { MagnifyingGlass, Tag } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
 import { masterName } from "../../lib/formSchemas";
@@ -307,6 +307,7 @@ const PAGE_SIZE = 20;
 export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts: string[] }) {
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
   const [page, setPage] = useState(1);
   const [edit, setEdit] = useState<Vlan | null>(null);
   const [adding, setAdding] = useState(false);
@@ -333,6 +334,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
       if (r.job_id === null) {
         setRemove(null);
         qc.invalidateQueries({ queryKey: ["olts", oltId, "vlans"] });
+        requestAnimationFrame(() => document.getElementById("olt-vlan-add")?.focus());
       } else {
         setDelJob(r.job_id);
       }
@@ -343,7 +345,10 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
   useEffect(() => {
     if (delJob !== null && delJobData.data && DONE.has(delJobData.data.status)) {
       qc.invalidateQueries({ queryKey: ["olts", oltId, "vlans"] });
-      if (delJobData.data.status === "success") setRemove(null);
+      if (delJobData.data.status === "success") {
+        setRemove(null);
+        requestAnimationFrame(() => document.getElementById("olt-vlan-add")?.focus());
+      }
     }
   }, [delJobData.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -409,7 +414,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
   return (
     <>
       <TabHead title="VLAN" action={
-        <Button variant="fiber" onClick={() => setAdding(true)}>Tambah VLAN</Button>
+        <Button id="olt-vlan-add" variant="fiber" onClick={() => setAdding(true)}>Tambah VLAN</Button>
       } />
       <div className="mb-4 flex flex-wrap items-center gap-3">
         {/* Pola cari yang sama dengan halaman lain: ikon kaca pembesar
@@ -417,6 +422,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
         <span className="relative w-full sm:w-72">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input
+            ref={searchRef}
             type="search"
             value={search}
             onChange={(e) => { setSearch(e.target.value); setPage(1); }}
@@ -426,7 +432,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
           />
         </span>
         {q.data && (
-          <p className="text-sm text-muted">
+          <p className="text-sm text-muted" aria-live="polite">
             {needle === "" ? `${nf.format(q.data.length)} VLAN` : `${nf.format(filtered?.length ?? 0)} dari ${nf.format(q.data.length)} VLAN`}
           </p>
         )}
@@ -489,7 +495,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
         empty={needle === "" ? "Belum ada VLAN untuk OLT ini." : "Tidak ada VLAN yang cocok dengan pencarian."}
         emptyIcon={needle === "" ? <Tag size={22} aria-hidden /> : <MagnifyingGlass size={22} aria-hidden />}
         emptyAction={needle === "" ? undefined : (
-          <Button size="sm" onClick={() => { setSearch(""); setPage(1); }}>Hapus pencarian</Button>
+          <Button size="sm" onClick={() => { setSearch(""); setPage(1); searchRef.current?.focus(); }}>Hapus pencarian</Button>
         )}
         loadingText="Memuat VLAN…"
         row={(v) => (
@@ -544,7 +550,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
       />
       {pages > 1 && (
         <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={rows.length} unit="VLAN">
-          <Pagination page={safePage} pages={pages} onPage={setPage} />
+          <Pagination page={safePage} pages={pages} onPage={setPage} label="Paginasi VLAN" />
         </PageFooter>
       )}
       {(adding || edit) && (

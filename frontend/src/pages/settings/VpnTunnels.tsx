@@ -13,7 +13,7 @@ import * as z from "zod";
 import {
   Confirm, Drawer, Field, InlineSettingCard, MobileCard, TableCard, cardActions, input, rowActions,
 } from "../../components/crud";
-import { PageTitle, fmtAgo, fmtDateTime, formatBytes, nf } from "../../components/data";
+import { PageTitle, fmtAgo, fmtDateTime, formatBytes, ipv4Valid, nf } from "../../components/data";
 import { ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
 import { StatCard } from "../../components/ui/StatCard";
@@ -42,16 +42,18 @@ type Form = z.input<typeof schema>;
 function TrafficText({ t }: { t: VpnTunnel }) {
   return (
     <>
-      <span className="whitespace-nowrap">masuk {formatBytes(t.bytes_in)}</span>
+      {/* Byte persis ikut terbaca pembaca layar: formatBytes
+          membulatkan ke satu desimal. */}
+      <span className="whitespace-nowrap">masuk {formatBytes(t.bytes_in)}{t.bytes_in !== null && <span className="sr-only"> ({nf.format(t.bytes_in)} byte)</span>}</span>
       {" · "}
-      <span className="whitespace-nowrap">keluar {formatBytes(t.bytes_out)}</span>
+      <span className="whitespace-nowrap">keluar {formatBytes(t.bytes_out)}{t.bytes_out !== null && <span className="sr-only"> ({nf.format(t.bytes_out)} byte)</span>}</span>
     </>
   );
 }
 
 function TunnelDrawer({ edit, onClose }: { edit: VpnTunnel | null; onClose: () => void }) {
   const qc = useQueryClient();
-  const { register, handleSubmit, formState, watch, setValue } = useForm<Form>({
+  const { register, handleSubmit, formState, watch, setValue, setError, setFocus } = useForm<Form>({
     resolver: zodResolver(schema),
     mode: "onTouched",
     defaultValues: {
@@ -64,9 +66,6 @@ function TunnelDrawer({ edit, onClose }: { edit: VpnTunnel | null; onClose: () =
     mutationFn: (f: Form) => {
       const v = schema.parse(f);
       const routes = v.routes.split("\n").map((r) => r.trim()).filter(Boolean);
-      if (!edit && v.password.length < 6) {
-        throw new Error("Kata sandi minimal 6 karakter");
-      }
       if (edit) {
         return api<VpnTunnel>(`/api/settings/vpn-tunnels/${edit.id}`, {
           method: "PATCH",
@@ -90,7 +89,27 @@ function TunnelDrawer({ edit, onClose }: { edit: VpnTunnel | null; onClose: () =
       onClose={onClose}
       dirty={formState.isDirty}
       disabled={edit ? !formState.isDirty : false}
-      onSubmit={handleSubmit((f) => save.mutate(f))}
+      onSubmit={handleSubmit((f) => {
+        // Kata sandi baru dan rute CIDR divalidasi sebagai galat
+        // isian dengan fokus ke isiannya, bukan pesan umum sesudah
+        // permintaan terkirim.
+        if (!edit && f.password.length < 6) {
+          setError("password", { message: "Kata sandi minimal 6 karakter" });
+          document.getElementById("vpn-password")?.focus();
+          return;
+        }
+        const badRoute = f.routes.split("\n").map((r) => r.trim()).filter(Boolean)
+          .find((r) => {
+            const [ip, prefix] = r.split("/");
+            return !ipv4Valid(ip ?? "") || !/^\d+$/.test(prefix ?? "") || Number(prefix) > 32;
+          });
+        if (badRoute) {
+          setError("routes", { message: `Rute "${badRoute}" bukan CIDR yang sah, contoh 10.10.0.0/24` });
+          setFocus("routes");
+          return;
+        }
+        save.mutate(f);
+      })}
       busy={save.isPending}
       error={save.error?.message}
     >
@@ -109,7 +128,7 @@ function TunnelDrawer({ edit, onClose }: { edit: VpnTunnel | null; onClose: () =
           lain; shouldDirty wajib supaya Simpan dan guard buang
           perubahan menyala saat kata sandi baru diketik. */}
       <Field label={edit ? "Kata sandi baru (kosongkan bila tetap)" : "Kata sandi"} required={!edit} error={formState.errors.password?.message}>
-        <PasswordInput label="Kata sandi" value={watch("password") ?? ""}
+        <PasswordInput id="vpn-password" label="Kata sandi" value={watch("password") ?? ""}
                        onChange={(v) => setValue("password", v, { shouldValidate: true, shouldDirty: true })} />
       </Field>
       <Field label="Rute (satu CIDR per baris)" error={formState.errors.routes?.message}>
@@ -152,9 +171,12 @@ function ScriptModal({ tunnel, onClose }: { tunnel: VpnTunnel; onClose: () => vo
         Skrip mengunduh sertifikat, mengimpornya, lalu membuat klien OpenVPN.
       </p>
       {script.isPending ? (
-        <p className="text-muted">Memuat skrip</p>
+        <p className="text-muted" role="status">Memuat skrip…</p>
       ) : script.isError ? (
-        <p className="text-down">{script.error.message}</p>
+        <p className="flex flex-wrap items-center gap-2 text-down" role="alert">
+          {script.error.message}
+          <Button size="sm" variant="quiet" aria-label="Coba lagi memuat skrip" onClick={() => script.refetch()} busy={script.isFetching}>Coba lagi</Button>
+        </p>
       ) : (
         <pre className="max-h-96 overflow-auto rounded-sm bg-sunken p-3 font-mono text-xs whitespace-pre-wrap break-words">
           {script.data}
@@ -163,9 +185,10 @@ function ScriptModal({ tunnel, onClose }: { tunnel: VpnTunnel; onClose: () => vo
       <div className="mt-3 flex flex-wrap gap-2">
         <Button
           variant="primary"
-          disabled={!script.data}
+          blocked={!script.data}
+          aria-label={!script.data ? "Salin skrip: skrip belum termuat" : undefined}
           onClick={() => {
-            if (!script.data) return;
+            if (!script.data) { setCopyFailed(true); return; }
             /* Salin lewat copyText bersama: kegagalan clipboard
                (izin browser) dinyatakan, bukan diam-diam, dan
                penanda Tersalin kembali sesudah dua detik. */
@@ -178,12 +201,13 @@ function ScriptModal({ tunnel, onClose }: { tunnel: VpnTunnel; onClose: () => vo
         >
           {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Tersalin" : "Salin skrip"}
         </Button>
+        <span className="sr-only" role="status">{copied ? "Skrip tersalin" : ""}</span>
         <Button busy={dl.isPending} onClick={() => dl.mutate()}>
           <DownloadSimple size={14} /> Unduh .rsc
         </Button>
       </div>
-      {copyFailed && <p className="mt-2 text-sm text-down">Skrip gagal disalin. Unduh berkas .rsc atau salin teksnya manual.</p>}
-      {dl.error && <p className="mt-2 text-sm text-down">{dl.error.message}</p>}
+      {copyFailed && <p className="mt-2 text-sm text-down" role="alert">{script.data ? "Skrip gagal disalin. Unduh berkas .rsc atau salin teksnya manual." : "Skrip belum termuat, belum ada yang bisa disalin."}</p>}
+      {dl.error && <p className="mt-2 text-sm text-down" role="alert">{dl.error.message}</p>}
     </ModalShell>
   );
 }
@@ -214,6 +238,7 @@ export function VpnTunnels() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["vpn-tunnels"] });
       setDel(null);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-add-tunnel]")?.focus());
     },
   });
   const saveHost = useMutation({
@@ -230,6 +255,7 @@ export function VpnTunnels() {
   const tableQuery = {
     isPending: list.isPending,
     isError: list.isError,
+    isFetching: list.isFetching,
     error: list.error,
     data: d?.tunnels,
     dataUpdatedAt: list.dataUpdatedAt,
@@ -245,13 +271,18 @@ export function VpnTunnels() {
             <Button busy={sync.isPending} onClick={() => sync.mutate()}>
               <ArrowsClockwise size={14} /> Sinkronkan status
             </Button>
-            <Button variant="primary" onClick={() => setDrawer({ edit: null })}>
+            <Button variant="primary" data-add-tunnel onClick={() => setDrawer({ edit: null })}>
               <Plus size={14} /> Tambah tunnel
             </Button>
           </>
         )}
       </PageTitle>
 
+      {sync.isError && (
+        <p role="alert" className="mb-4 rounded-xl border border-down/30 bg-down/10 px-4 py-3 text-sm text-down">
+          Sinkronkan status gagal: {sync.error.message}
+        </p>
+      )}
       {d && !d.status_log_readable && (
         <p role="status" className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 text-sm font-semibold text-warn">
           Log status OpenVPN tidak terbaca. Status tunnel di bawah adalah keadaan terakhir yang diketahui, bukan bacaan baru.
@@ -299,7 +330,7 @@ export function VpnTunnels() {
           { label: "Aksi", className: "w-[15%] text-right" },
         ]}
         empty="Belum ada tunnel VPN."
-        emptyAction={canWrite ? <Button variant="primary" onClick={() => setDrawer({ edit: null })}><Plus size={14} /> Tambah tunnel</Button> : undefined}
+        emptyAction={canWrite ? <Button variant="primary" data-add-tunnel onClick={() => setDrawer({ edit: null })}><Plus size={14} /> Tambah tunnel</Button> : undefined}
         loadingText="Memuat tunnel VPN"
         row={(t: VpnTunnel) => (
           <tr key={t.id}>

@@ -52,7 +52,7 @@ function ProfileDrawer({ edit, defaultAcsUrl, onClose }: {
   edit: Tr069Profile | null; defaultAcsUrl: string; onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const { register, handleSubmit, formState, watch, setValue } = useForm<Form>({
+  const { register, handleSubmit, formState, watch, setValue, setFocus } = useForm<Form>({
     resolver: zodResolver(schema),
     mode: "onTouched",
     defaultValues: {
@@ -115,6 +115,10 @@ function ProfileDrawer({ edit, defaultAcsUrl, onClose }: {
         const hasPass = clearPassword ? false : f.password ? true : !!edit?.has_password;
         if (hasUser !== hasPass) {
           setPairError("Username dan kata sandi ACS harus berpasangan: isi keduanya atau kosongkan keduanya.");
+          // Fokus ke sisi pasangan yang kosong, bukan tertinggal
+          // di tombol Simpan.
+          if (!hasUser) setFocus("username");
+          else document.getElementById("tr069-acs-password")?.focus();
           return;
         }
         setPairError(undefined);
@@ -136,7 +140,7 @@ function ProfileDrawer({ edit, defaultAcsUrl, onClose }: {
           lain; shouldDirty wajib supaya Simpan dan guard buang
           perubahan menyala saat kata sandi baru diketik. */}
       <Field label={edit?.has_password ? "Kata sandi ACS (kosongkan bila tetap)" : "Kata sandi ACS"} error={formState.errors.password?.message}>
-        <PasswordInput label="Kata sandi ACS" value={watch("password") ?? ""} disabled={clearPassword}
+        <PasswordInput id="tr069-acs-password" label="Kata sandi ACS" value={watch("password") ?? ""} disabled={clearPassword}
                        onChange={(v) => setValue("password", v, { shouldValidate: true, shouldDirty: true })} />
       </Field>
       {edit?.has_password && (
@@ -241,6 +245,9 @@ export function Tr069() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tr069-profiles"] });
       setDel(null);
+      // Baris terhapus membawa tombol Hapusnya: fokus ke Tambah
+      // profil yang selalu ada.
+      requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-add-profile]")?.focus());
     },
   });
   const saveSettings = useMutation({
@@ -267,7 +274,7 @@ export function Tr069() {
       <PageTitle title="TR-069" icon={<Broadcast size={16} aria-hidden />}
                  meta="GenieACS: profil, perangkat terdaftar, dan kesalahan">
         {canWrite && (
-          <Button variant="primary" onClick={() => setDrawer({ edit: null })}>
+          <Button variant="primary" data-add-profile onClick={() => setDrawer({ edit: null })}>
             <Plus size={14} /> Tambah profil
           </Button>
         )}
@@ -317,7 +324,7 @@ export function Tr069() {
             <Button size="sm" variant="quiet" aria-label="Coba lagi memuat status ACS" onClick={() => status.refetch()} busy={status.isFetching}>Coba lagi</Button>
           </p>
         ) : status.isError && s ? (
-          <StaleBanner onRetry={() => status.refetch()} />
+          <StaleBanner onRetry={() => status.refetch()} busy={status.isFetching} />
         ) : undefined}
         note={(
           <p className="mt-2 text-sm text-muted">
@@ -350,7 +357,7 @@ export function Tr069() {
           { label: "Aksi", className: "w-[14%] text-right" },
         ]}
         empty="Belum ada profil TR-069."
-        emptyAction={canWrite ? <Button variant="primary" onClick={() => setDrawer({ edit: null })}><Plus size={14} /> Tambah profil</Button> : undefined}
+        emptyAction={canWrite ? <Button variant="primary" data-add-profile onClick={() => setDrawer({ edit: null })}><Plus size={14} /> Tambah profil</Button> : undefined}
         loadingText="Memuat profil TR-069"
         row={(p: Tr069Profile) => (
           <tr key={p.id}>
@@ -443,12 +450,17 @@ export function Tr069() {
               {d.config_method && <TonePill tone={d.config_method === "tr069" ? "brand" : "idle"}>{d.config_method === "tr069" ? "TR-069" : "OMCI"}</TonePill>}
             </div>
             <p className="mt-1 text-sm text-muted">{d.model ?? d.manufacturer ?? "—"} · inform <span className="font-mono-num" title={fmtAgo(d.last_inform)}>{fmtDateTime(d.last_inform)}</span></p>
-            {d.onu_id && (
+            {d.onu_id ? (
               /* Target sentuh 44px seperti tautan nama kartu Graph
                  Data, bukan baris teks 20px (probe 1810). */
               <Link className="mt-1 inline-flex min-h-11 items-center break-words text-brand-text hover:underline" to={`/onu/${d.onu_id}`}>
                 {d.onu_name?.trim() ? d.onu_name : `ONU ${d.onu_id}`}
               </Link>
+            ) : (
+              /* Keadaan tidak terpasang disebut seperti di tabel
+                 desktop: kartu mobile tanpa baris ini terbaca
+                 seolah perangkatnya terpasang tanpa nama. */
+              <p className="mt-1 text-sm text-muted">Tidak terpasang</p>
             )}
           </MobileCard>
         )}
@@ -457,7 +469,7 @@ export function Tr069() {
       {devices.data && (
         <PageFooter from={devTotal === 0 ? 0 : (devPageNow - 1) * DEVICES_PER_PAGE + 1}
                     to={Math.min(devPageNow * DEVICES_PER_PAGE, devTotal)} total={devTotal} unit="perangkat">
-          {devPages > 1 && <Pagination page={devPageNow} pages={devPages} onPage={setDevPage} />}
+          {devPages > 1 && <Pagination page={devPageNow} pages={devPages} onPage={setDevPage} label="Paginasi perangkat GenieACS" />}
         </PageFooter>
       )}
 
@@ -497,7 +509,7 @@ export function Tr069() {
       {faults.data && (
         <PageFooter from={faultTotal === 0 ? 0 : (faultPageNow - 1) * FAULTS_PER_PAGE + 1}
                     to={Math.min(faultPageNow * FAULTS_PER_PAGE, faultTotal)} total={faultTotal} unit="kesalahan">
-          {faultPages > 1 && <Pagination page={faultPageNow} pages={faultPages} onPage={setFaultPage} />}
+          {faultPages > 1 && <Pagination page={faultPageNow} pages={faultPages} onPage={setFaultPage} label="Paginasi kesalahan" />}
         </PageFooter>
       )}
 

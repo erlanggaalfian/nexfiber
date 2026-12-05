@@ -12,7 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import { Confirm, JobTrace, input } from "../../crud";
 import { Help, ModalShell, PasswordInput, Radios, Row as ModalRow, Select } from "../modals/ModalShell";
-import { ErrorState, Skeleton, fmtAgo, fmtUptime, formatBytes, ipv4ToNum, ipv4Valid } from "../../data";
+import { ErrorState, Skeleton, fmtAgo, fmtDateTime, fmtUptime, formatBytes, ipv4ToNum, ipv4Valid } from "../../data";
 import { Button } from "../../ui/button";
 import { TonePill } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
@@ -94,10 +94,11 @@ function AccordionCard({ icon, title, summary, defaultOpen, onRefresh, refreshBu
 }) {
   const [open, setOpen] = useState(!!defaultOpen);
   const panelId = useId();
+  const headId = useId();
   return (
     <div className="overflow-hidden rounded-xl border border-line bg-surface">
       <div className="flex items-center gap-2 pr-2">
-        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={panelId}
+        <button type="button" id={headId} onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={panelId}
                 className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3.5 text-left sm:px-5">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand-text">
             {icon}
@@ -122,7 +123,10 @@ function AccordionCard({ icon, title, summary, defaultOpen, onRefresh, refreshBu
           </Button>
         )}
       </div>
-      <div id={panelId} className="grid transition-[grid-template-rows] duration-300 ease-out"
+      {/* Panel adalah region bernama kepala kartunya (pola akordeon):
+          navigasi region pembaca layar menemukan isi kartu ini
+          dengan nama kartunya, bukan wilayah tanpa nama. */}
+      <div id={panelId} role="region" aria-labelledby={headId} className="grid transition-[grid-template-rows] duration-300 ease-out"
            style={{ gridTemplateRows: open ? "1fr" : "0fr" }}>
         <div className="min-h-0 overflow-hidden">
           <div className="border-t border-subtle px-4 py-3.5 sm:px-5">{children}</div>
@@ -333,6 +337,10 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
           onConfirm={() => {
             act.mutate({ kind: "set-params", body: { section: "port_forward", fields: { action: "delete", path: mappingDelete } } });
             setMappingDelete(null);
+            // Baris aturan hilang sesudah job selesai: fokus ke
+            // tombol Tambah yang tetap ada, bukan ke tombol Hapus
+            // baris yang akan terhapus.
+            requestAnimationFrame(() => document.getElementById("tr069-pf-add")?.focus());
           }}
           onClose={() => setMappingDelete(null)}
         />
@@ -410,7 +418,7 @@ function ApplyBar({ dirty, busy, disabled, onApply, onCancel, label }: {
   if (!dirty) return null;
   return (
     <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-subtle pt-3">
-      <span className="mr-auto text-xs font-medium text-warn">Ada perubahan belum diterapkan</span>
+      <span className="mr-auto text-xs font-medium text-warn" role="status">Ada perubahan belum diterapkan</span>
       <Button size="sm" variant="secondary" disabled={busy} aria-label={`Batal perubahan ${label}`} onClick={onCancel}>Batal</Button>
       <Button size="sm" variant="primary" busy={busy} disabled={disabled} aria-label={`Terapkan perubahan ${label}`} onClick={onApply}>
         Terapkan
@@ -419,18 +427,24 @@ function ApplyBar({ dirty, busy, disabled, onApply, onCancel, label }: {
   );
 }
 
-function ERow({ label, children }: { label: string; children: React.ReactNode }) {
+function ERow({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
   /* Mobile: label di atas isian supaya isian selebar kartu dan tidak
      terpotong; desktop label dan isian sebaris seperti baris baca.
      Label terikat ke kontrol lewat htmlFor/id (pola Field/Row):
      klik label memfokuskan isian dan pembaca layar menyebut nama
      isian dari label yang terlihat. Grup radio memakai labelId
-     sebagai aria-labelledby. */
+     sebagai aria-labelledby. Galat menempel ke isiannya lewat
+     aria-invalid + aria-describedby seperti Field settings, bukan
+     daftar galat lepas di bawah form. */
   const id = useId();
   const labelId = `${id}-label`;
+  const errorId = `${id}-error`;
   const kids = Children.map(children, (c) =>
     isValidElement(c)
-      ? cloneElement(c as React.ReactElement<{ id?: string; labelId?: string }>, { id, labelId })
+      ? cloneElement(c as React.ReactElement<{ id?: string; labelId?: string; ariaInvalid?: boolean; ariaDescribedBy?: string }>, {
+          id, labelId,
+          ...(error ? { ariaInvalid: true, ariaDescribedBy: errorId } : {}),
+        })
       : c);
   return (
     <div className="flex flex-col gap-1.5 py-2 sm:flex-row sm:items-center sm:gap-x-[18px]">
@@ -439,47 +453,56 @@ function ERow({ label, children }: { label: string; children: React.ReactNode })
           baca dan baris sunting bergantian, dua gaya label yang beda
           membuat kolom label terlihat tidak segaris keluarga. */}
       <label id={labelId} htmlFor={id} className="text-xs font-semibold leading-[19px] text-muted sm:w-[140px] sm:shrink-0">{label}</label>
-      <span className="min-w-0 flex-1">{kids}</span>
+      <span className="min-w-0 flex-1">
+        {kids}
+        {error && <span id={errorId} className="mt-1.5 block text-xs text-down" role="alert">{error}</span>}
+      </span>
     </div>
   );
 }
 
-function EText({ value, onChange, disabled, mono, type, id, placeholder }: {
+function EText({ value, onChange, disabled, mono, type, id, placeholder, ariaInvalid, ariaDescribedBy }: {
   value: string; onChange: (v: string) => void; disabled: boolean;
   mono?: boolean; type?: string; id?: string; placeholder?: string;
+  ariaInvalid?: boolean; ariaDescribedBy?: string;
 }) {
   return (
     <input id={id} className={`${input} max-w-md ${mono ? "font-mono-num" : ""}`} autoComplete="off"
            type={type ?? "text"} value={value} disabled={disabled} placeholder={placeholder}
+           aria-invalid={ariaInvalid || undefined} aria-describedby={ariaDescribedBy}
            onChange={(e) => onChange(e.target.value)} />
   );
 }
 
-function ESelect({ value, onChange, disabled, options, id }: {
+function ESelect({ value, onChange, disabled, options, id, ariaInvalid, ariaDescribedBy }: {
   value: string; onChange: (v: string) => void; disabled: boolean;
   options: { value: string; label: string }[]; id?: string;
+  ariaInvalid?: boolean; ariaDescribedBy?: string;
 }) {
   return (
     <select id={id} className={`${input} max-w-md`} value={value} disabled={disabled}
+            aria-invalid={ariaInvalid || undefined} aria-describedby={ariaDescribedBy}
             onChange={(e) => onChange(e.target.value)}>
       {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
     </select>
   );
 }
 
-function EBool({ value, onChange, disabled, onLabel = "Aktif", offLabel = "Nonaktif", id }: {
+function EBool({ value, onChange, disabled, onLabel = "Aktif", offLabel = "Nonaktif", id, ariaInvalid, ariaDescribedBy }: {
   value: string; onChange: (v: string) => void; disabled: boolean;
   onLabel?: string; offLabel?: string; id?: string;
+  ariaInvalid?: boolean; ariaDescribedBy?: string;
 }) {
   return (
-    <ESelect id={id} value={value} onChange={onChange} disabled={disabled}
+    <ESelect id={id} value={value} onChange={onChange} disabled={disabled} ariaInvalid={ariaInvalid} ariaDescribedBy={ariaDescribedBy}
              options={[{ value: "true", label: onLabel }, { value: "false", label: offLabel }]} />
   );
 }
 
-function ERadios({ name, value, onChange, disabled, onLabel = "Aktif", offLabel = "Nonaktif", id, labelId }: {
+function ERadios({ name, value, onChange, disabled, onLabel = "Aktif", offLabel = "Nonaktif", id, labelId, ariaInvalid, ariaDescribedBy }: {
   name: string; value: string; onChange: (v: string) => void; disabled: boolean;
   onLabel?: string; offLabel?: string; id?: string; labelId?: string;
+  ariaInvalid?: boolean; ariaDescribedBy?: string;
 }) {
   const opt = (v: string, label: string) => (
     <label key={v} className={`inline-flex min-h-11 items-center gap-1.5 rounded-sm px-1.5 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none ${disabled ? "cursor-not-allowed text-muted" : "cursor-pointer text-ink hover:bg-sunken"}`}>
@@ -488,7 +511,7 @@ function ERadios({ name, value, onChange, disabled, onLabel = "Aktif", offLabel 
       {label}
     </label>
   );
-  return <div id={id} role="radiogroup" aria-labelledby={labelId} className="flex flex-wrap items-center gap-x-5 gap-y-1 py-1.5">{opt("true", onLabel)}{opt("false", offLabel)}</div>;
+  return <div id={id} role="radiogroup" aria-labelledby={labelId} aria-invalid={ariaInvalid || undefined} aria-describedby={ariaDescribedBy} className="flex flex-wrap items-center gap-x-5 gap-y-1 py-1.5">{opt("true", onLabel)}{opt("false", offLabel)}</div>;
 }
 
 function EPassword({ label, value, onChange, disabled, id }: {
@@ -540,7 +563,10 @@ function GeneralCard({ dev, managed, busy, onRefresh, onApply }: {
         <EBool value={form.values.led_switch} disabled={dis} onLabel="Nyala" offLabel="Mati"
                onChange={(v) => form.set("led_switch", v)} />
       </ERow>
-      <Row label="Inform terakhir">{dev.last_inform ? fmtAgo(dev.last_inform) : "—"}</Row>
+      {/* Waktu persis terlihat seperti tabel perangkat Settings
+          TR-069, relatifnya menyusul: relatif saja menghilangkan
+          jam inform terakhir ONU yang berhenti inform. */}
+      <Row label="Inform terakhir">{dev.last_inform ? <><span className="font-mono-num">{fmtDateTime(dev.last_inform)}</span> <span className="text-muted">({fmtAgo(dev.last_inform)})</span></> : "—"}</Row>
       <Row label="Daya optik ACS">{dev.optical_power == null ? "—" : `${String(dev.optical_power)} dBm`}</Row>
       <ApplyBar label="Umum" dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
         onApply={() => {
@@ -887,9 +913,15 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
   });
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
   const dis = !managed || busy;
+  const focusFormFirst = () => {
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>("[data-fh-rule-form] input")?.focus();
+    });
+  };
   const openAdd = () => {
     setForm({ enable: "true", start_ip: "", end_ip: "", protocol: "ALL", interface: "WAN" });
     setEditing({ index: null });
+    focusFormFirst();
   };
   const openEdit = (r: (typeof rules)[number]) => {
     setForm({
@@ -898,6 +930,28 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
       protocol: r.protocol ?? "ALL", interface: r.interface ?? "WAN",
     });
     setEditing({ index: r.index });
+    focusFormFirst();
+  };
+  /* Form inline dan konfirmasi hapus sebaris menukar tombol yang
+     sedang terfokus: tanpa pemindahan fokus eksplisit, fokus jatuh
+     ke body tiap kali form dibuka, ditutup, atau konfirmasi
+     berganti. Buka form memfokuskan isian pertamanya, tutup
+     mengembalikan ke tombol pemicunya, konfirmasi memfokuskan
+     Batal (pilihan aman), dan sesudah hapus ke Tambah aturan. */
+  const focusRuleButton = (label: string) => {
+    requestAnimationFrame(() => {
+      // Aksi aturan dirender dua kali (tabel desktop dan kartu
+      // mobile, satu tersembunyi CSS): fokuskan yang terlihat.
+      const candidates = document.querySelectorAll<HTMLElement>(`button[aria-label="${label}"]`);
+      const visible = [...candidates].find((el) => el.offsetParent !== null) ?? candidates[0];
+      visible?.focus();
+    });
+  };
+  const closeEditing = () => {
+    const idx = editing?.index;
+    setEditing(null);
+    if (idx === null || idx === undefined) focusRuleButton("Tambah aturan ACL");
+    else focusRuleButton(`Ubah aturan ${idx}`);
   };
   const sourceLabel = (r: (typeof rules)[number]) => {
     if (!r.start_ip && !r.end_ip) return "--";
@@ -908,13 +962,13 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
   // melewati akhir): galat tampil di form, bukan sesudah job ACS gagal.
   const startIp = form.start_ip.trim();
   const endIp = form.end_ip.trim();
-  const formError = startIp !== "" && !ipv4Valid(startIp)
-    ? "IP sumber awal harus bentuk IPv4 yang sah, atau kosong untuk semua IP."
-    : endIp !== "" && !ipv4Valid(endIp)
-      ? "IP sumber akhir harus bentuk IPv4 yang sah, atau kosong untuk semua IP."
-      : startIp !== "" && endIp !== "" && ipv4ToNum(startIp) > ipv4ToNum(endIp)
-        ? "IP sumber awal tidak boleh lebih besar dari IP sumber akhir."
-        : null;
+  const startError = startIp !== "" && !ipv4Valid(startIp)
+    ? "IP sumber awal harus bentuk IPv4 yang sah, atau kosong untuk semua IP." : undefined;
+  const endError = endIp !== "" && !ipv4Valid(endIp)
+    ? "IP sumber akhir harus bentuk IPv4 yang sah, atau kosong untuk semua IP."
+    : startIp !== "" && endIp !== "" && ipv4ToNum(startIp) > ipv4ToNum(endIp)
+      ? "IP sumber awal tidak boleh lebih besar dari IP sumber akhir." : undefined;
+  const formError = startError ?? endError ?? null;
   /* Satu daftar aksi aturan, dua rupa: sel tabel desktop dan kartu
      mobile memakai tombol yang sama (Ubah quiet, Hapus dangerQuiet
      seperti tabel lain), konfirmasi hapus sebaris di tempatnya. */
@@ -924,10 +978,10 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
         <>
           <Button size="sm" variant="danger" busy={busy} disabled={dis}
                   aria-label={`Yakin hapus aturan ${r.index}`}
-                  onClick={() => { setConfirmDelete(null); onApply("security_fh", { fields: { action: "delete", index: r.index } }); }}>
+                  onClick={() => { setConfirmDelete(null); onApply("security_fh", { fields: { action: "delete", index: r.index } }); focusRuleButton("Tambah aturan ACL"); }}>
             Yakin hapus
           </Button>
-          <Button size="sm" variant="secondary" disabled={dis} aria-label={`Batal hapus aturan ${r.index}`} onClick={() => setConfirmDelete(null)}>
+          <Button size="sm" variant="secondary" disabled={dis} autoFocus aria-label={`Batal hapus aturan ${r.index}`} onClick={() => { setConfirmDelete(null); focusRuleButton(`Hapus aturan ${r.index}`); }}>
             Batal
           </Button>
         </>
@@ -967,7 +1021,7 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
         }} />
       <div className="mt-2 flex items-center justify-between gap-2 border-t border-subtle pt-3">
         <p className="text-sm font-semibold text-ink">Pengaturan ACL (Akses WAN)</p>
-        <Button size="sm" variant="secondary" disabled={dis || editing !== null} onClick={openAdd}>
+        <Button size="sm" variant="secondary" disabled={dis || editing !== null} aria-label="Tambah aturan ACL" onClick={openAdd}>
           + Tambah aturan
         </Button>
       </div>
@@ -1022,7 +1076,7 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
         </>
       )}
       {editing !== null && (
-        <div className="mt-3 rounded-md border border-subtle bg-sunken/60 px-3 py-1">
+        <div data-fh-rule-form className="mt-3 rounded-md border border-subtle bg-sunken/60 px-3 py-1">
           <p className="pt-2 text-sm font-semibold text-ink">
             {editing.index === null ? "Tambah aturan" : `Ubah aturan ${editing.index}`}
           </p>
@@ -1031,11 +1085,11 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
                      onLabel="YA" offLabel="TIDAK"
                      onChange={(v) => setForm((s) => ({ ...s, enable: v }))} />
           </ERow>
-          <ERow label="IP sumber awal">
+          <ERow label="IP sumber awal" error={startError}>
             <EText mono value={form.start_ip} disabled={dis} placeholder="kosong = semua IP"
                    onChange={(v) => setForm((s) => ({ ...s, start_ip: v }))} />
           </ERow>
-          <ERow label="IP sumber akhir">
+          <ERow label="IP sumber akhir" error={endError}>
             <EText mono value={form.end_ip} disabled={dis} placeholder="kosong = semua IP"
                    onChange={(v) => setForm((s) => ({ ...s, end_ip: v }))} />
           </ERow>
@@ -1049,11 +1103,10 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
                      onChange={(v) => setForm((s) => ({ ...s, interface: v }))}
                      options={[{ value: "WAN", label: "WAN" }, { value: "LAN", label: "LAN" }]} />
           </ERow>
-          {formError && <p className="pt-2 text-xs text-down" role="alert">{formError}</p>}
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-subtle py-3">
             <Button size="sm" variant="secondary" disabled={busy}
                     aria-label={editing.index === null ? "Batal tambah aturan" : `Batal ubah aturan ${editing.index}`}
-                    onClick={() => setEditing(null)}>
+                    onClick={closeEditing}>
               Batal
             </Button>
             <Button size="sm" variant="primary" busy={busy} disabled={dis || formError !== null}
@@ -1070,7 +1123,7 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
                           interface: form.interface,
                         },
                       });
-                      setEditing(null);
+                      closeEditing();
                     }}>
               Simpan
             </Button>
@@ -1267,16 +1320,16 @@ function PortForwardCard({ dev, managed, busy, onRefresh, onApply, onDeleteMappi
   // Port dan IP internal divalidasi di klien: nilai di luar rentang
   // atau bukan IPv4 disebut di form, bukan gagal sesudah job ACS.
   const portValid = (v: string) => /^\d+$/.test(v.trim()) && Number(v) >= 1 && Number(v) <= 65535;
-  const formErrors = [
-    ...(form.external_port.trim() !== "" && !portValid(form.external_port)
-      ? ["Port eksternal harus angka 1 sampai 65535."] : []),
-    ...(form.internal_client.trim() !== "" && !ipv4Valid(form.internal_client.trim())
-      ? ["IP internal harus bentuk IPv4 yang sah."] : []),
-    ...(form.internal_port.trim() !== "" && !portValid(form.internal_port)
-      ? ["Port internal harus angka 1 sampai 65535."] : []),
-  ];
+  const fieldErrors = {
+    external_port: form.external_port.trim() !== "" && !portValid(form.external_port)
+      ? "Port eksternal harus angka 1 sampai 65535." : undefined,
+    internal_client: form.internal_client.trim() !== "" && !ipv4Valid(form.internal_client.trim())
+      ? "IP internal harus bentuk IPv4 yang sah." : undefined,
+    internal_port: form.internal_port.trim() !== "" && !portValid(form.internal_port)
+      ? "Port internal harus angka 1 sampai 65535." : undefined,
+  };
   const addReady = !!wanPath && !!form.external_port && !!form.internal_client && !!form.internal_port
-    && formErrors.length === 0;
+    && !fieldErrors.external_port && !fieldErrors.internal_client && !fieldErrors.internal_port;
   return (
     <AccordionCard icon={<ShareNetwork size={16} aria-hidden />} title="Port Forward"
       summary={`${mappings.length} aturan`} onRefresh={onRefresh} refreshBusy={busy}>
@@ -1305,23 +1358,20 @@ function PortForwardCard({ dev, managed, busy, onRefresh, onApply, onDeleteMappi
                    options={wanBases.map((w) => ({ value: w.path, label: w.label }))} />
         </ERow>
         <ERow label="Keterangan"><EText value={form.description} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, description: v }))} /></ERow>
-        <ERow label="Port eksternal"><EText mono type="number" value={form.external_port} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, external_port: v }))} /></ERow>
-        <ERow label="IP internal"><EText mono value={form.internal_client} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, internal_client: v }))} /></ERow>
-        <ERow label="Port internal"><EText mono type="number" value={form.internal_port} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, internal_port: v }))} /></ERow>
+        <ERow label="Port eksternal" error={fieldErrors.external_port}><EText mono type="number" value={form.external_port} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, external_port: v }))} /></ERow>
+        <ERow label="IP internal" error={fieldErrors.internal_client}><EText mono value={form.internal_client} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, internal_client: v }))} /></ERow>
+        <ERow label="Port internal" error={fieldErrors.internal_port}><EText mono type="number" value={form.internal_port} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, internal_port: v }))} /></ERow>
         <ERow label="Protokol">
           <ESelect value={form.protocol} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, protocol: v }))}
                    options={["TCP", "UDP", "TCP/UDP"].map((v) => ({ value: v, label: v }))} />
         </ERow>
-        {/* Tombol mati tidak boleh tanpa sebab: isian tidak sah disebut
-            satu per satu; isian wajib yang belum lengkap disebut
-            ringkas, sama seperti galat isian form lain. */}
-        {formErrors.length > 0 && !dis ? (
-          formErrors.map((e) => <p key={e} className="mt-2 text-xs text-down" role="alert">{e}</p>)
-        ) : !addReady && !dis && (
+        {/* Galat tidak sah menempel ke isiannya lewat ERow; isian
+            wajib yang belum lengkap disebut ringkas di sini. */}
+        {!addReady && !dis && !fieldErrors.external_port && !fieldErrors.internal_client && !fieldErrors.internal_port && (
           <p className="mt-2 text-xs text-muted">Isi port eksternal, IP internal, dan port internal untuk menambah aturan.</p>
         )}
         <div className="mt-2 flex justify-end">
-          <Button size="sm" variant="primary" className="w-full sm:w-auto" busy={busy} disabled={dis || !addReady}
+          <Button id="tr069-pf-add" size="sm" variant="primary" className="w-full sm:w-auto" busy={busy} disabled={dis || !addReady}
                   onClick={() => onApply("port_forward", {
                     fields: {
                       action: "add", wan_path: wanPath,

@@ -543,10 +543,10 @@ export function TableCard<T>({ query, columns, caption, empty, emptyAction, empt
           )}
           {card && cardPageSize && cardPages > 1 && (
             <div className="mt-4 lg:hidden">
-              <p className="mb-2 text-xs text-muted">
-                Menampilkan {(safeCardPage - 1) * cardPageSize + 1} sampai {(safeCardPage - 1) * cardPageSize + cardRows.length} dari {rows.length}
+              <p className="mb-2 text-xs text-muted" aria-live="polite">
+                Menampilkan {nf.format((safeCardPage - 1) * cardPageSize + 1)} sampai {nf.format((safeCardPage - 1) * cardPageSize + cardRows.length)} dari {nf.format(rows.length)}
               </p>
-              <Pagination page={safeCardPage} pages={cardPages} onPage={setCardPage} />
+              <Pagination page={safeCardPage} pages={cardPages} onPage={setCardPage} label={`Paginasi kartu ${caption}`} />
             </div>
           )}
           <div className={`overflow-x-auto ${card ? "hidden lg:block" : ""}`}>

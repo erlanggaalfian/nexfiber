@@ -28,23 +28,30 @@ export function Pagination({
   pages,
   onPage,
   className = "",
+  label = "Paginasi",
 }: {
   page: number;
   pages: number;
   onPage: (p: number) => void;
   className?: string;
+  /** Nama daftar pemilik pager ini: halaman berpager ganda (perangkat
+   *  dan kesalahan TR-069, kartu mobile dan footer Daftar ONU)
+   *  tidak boleh punya dua landmark "Paginasi" dan tombol "Halaman 2"
+   *  kembar tanpa sasaran. Konteksnya ikut di nama tiap tombol. */
+  label?: string;
 }) {
   const numbers = pageWindow(page, pages);
+  const context = label === "Paginasi" ? "" : `, ${label.replace(/^Paginasi\s*/i, "")}`;
   return (
     <nav
-      aria-label="Paginasi"
+      aria-label={label}
       className={`flex flex-wrap items-center justify-center gap-x-2 gap-y-2 sm:justify-start ${className}`}
     >
       <div className="flex items-center gap-2">
-        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page <= 1} onClick={() => onPage(1)} aria-label="Halaman pertama">
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page <= 1} onClick={() => onPage(1)} aria-label={`Halaman pertama${context}`}>
           <CaretDoubleLeft size={16} aria-hidden />
         </Button>
-        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Halaman sebelumnya">
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label={`Halaman sebelumnya${context}`}>
           <CaretLeft size={16} aria-hidden />
         </Button>
       </div>
@@ -55,7 +62,7 @@ export function Pagination({
             size="sm"
             variant={n === page ? "primary" : "quiet"}
             className="min-h-11 min-w-11 font-mono-num lg:min-h-[42px] lg:min-w-[42px]"
-            aria-label={`Halaman ${n}`}
+            aria-label={`Halaman ${n}${context}`}
             aria-current={n === page ? "page" : undefined}
             onClick={() => onPage(n)}
           >
@@ -64,10 +71,10 @@ export function Pagination({
         ))}
       </div>
       <div className="flex items-center gap-2">
-        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Halaman berikutnya">
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label={`Halaman berikutnya${context}`}>
           <CaretRight size={16} aria-hidden />
         </Button>
-        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page >= pages} onClick={() => onPage(pages)} aria-label="Halaman terakhir">
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page >= pages} onClick={() => onPage(pages)} aria-label={`Halaman terakhir${context}`}>
           <CaretDoubleRight size={16} aria-hidden />
         </Button>
       </div>
@@ -88,7 +95,10 @@ export function PageFooter({ from, to, total, unit, children }: {
 }) {
   return (
     <div className="mt-4 flex flex-col items-center gap-3 sm:flex-row sm:flex-wrap sm:justify-between">
-      <p className="text-sm text-muted">
+      {/* Hitungan terumumkan saat halaman atau pencarian berubah:
+          tanpa ini pembaca layar tidak tahu daftarnya sudah berganti
+          isi sesudah tombol halaman atau isian cari dipakai. */}
+      <p className="text-sm text-muted" aria-live="polite">
         {total === 0 ? (
           <>Menampilkan 0 dari 0 {unit}.</>
         ) : (
