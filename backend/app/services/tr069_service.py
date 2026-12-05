@@ -1313,18 +1313,36 @@ async def _onu_mgmt_ip(db: AsyncSession, onu: Onu) -> str | None:
 async def _verified_device(
         client: acs.GenieAcsClient, onu: Onu,
         mgmt_ip: str | None = None) -> tuple[str | None, dict | None]:
-    """(device_id, raw) yang serialnya terbukti milik ONU ini.
+    """(device_id, raw) yang terbukti milik ONU ini.
 
-    Id tersimpan hanya dipercaya bila serial device cocok dengan
-    serial ONU kini: sesudah replace, device lama masih ada di ACS
-    dan tidak boleh menerima aksi untuk ONU baru. Tidak cocok atau
-    device hilang berarti cari ulang per serial.
+    Id tersimpan yang serial dan IP-nya tidak cocok tidak langsung
+    ditolak: ONT yang serial pabriknya tidak berhubungan dengan
+    serial GPON (F660) hanya bisa diverifikasi lewat IP manajemen,
+    dan IP itu justru diisi derive dari device ini, lingkaran yang
+    membuat ONU 621 tidak pernah terderive (2026-12-05). Penolakan
+    sesudah replace dipertahankan lewat pencarian ulang: bila
+    serial kini menemukan device LAIN, device lain itu yang
+    dipakai; bila pencarian tidak menemukan apa-apa, id tersimpan
+    (yang hanya disimpan sesudah verifikasi push/resolusi dan
+    dikosongkan replace) tetap dipercaya.
     """
     device_id = onu.genieacs_device_id
     if device_id:
         raw = await client.get_device(device_id)
-        if raw is not None and (client.serial_matches(onu.serial_number, raw)
-                                or client.ip_matches(mgmt_ip, raw)):
+        if raw is not None:
+            if client.serial_matches(onu.serial_number, raw) \
+                    or client.ip_matches(mgmt_ip, raw):
+                return device_id, raw
+            found = await client.find_device_id(
+                onu.serial_number, mgmt_ip)
+            if not found or found == device_id:
+                return device_id, raw
+            device_id = found
+            raw = await client.get_device(device_id)
+            if raw is not None and not client.serial_matches(
+                    onu.serial_number, raw) \
+                    and not client.ip_matches(mgmt_ip, raw):
+                return None, None
             return device_id, raw
         device_id = None
     device_id = await client.find_device_id(onu.serial_number, mgmt_ip)

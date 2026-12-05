@@ -1087,7 +1087,12 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             # lihat `OnuDetail.mgmt_vlan`. Kandidat terbaca apa adanya: mode
             # dhcp/inactive berarti tidak ada IP statis, kolom IP dikosongkan.
             onu.mgmt_ip_mode = mgmt[1]
-            onu.ip_address = mgmt[2]
+            # IP sewa DHCP tidak terbaca CLI (mgmt[2] kosong): untuk
+            # ONU TR-069 IP itu diisi derive dari ACS, jadi jangan
+            # dikosongkan sinkron CLI tiap siklus.
+            if mgmt[2] is not None or \
+                    getattr(onu, "config_method", None) != "tr069":
+                onu.ip_address = mgmt[2]
         elif snap.mng_read and candidates_classifiable \
                 and snap.management_ips is not None:
             onu.mgmt_ip_mode = None
