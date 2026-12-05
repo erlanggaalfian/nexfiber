@@ -228,7 +228,7 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
       {tr069.isPending ? (
         <Skeleton rows={3} text="Memuat data TR-069…" />
       ) : tr069.isError ? (
-        <ErrorState message={`Gagal memuat data TR-069: ${tr069.error.message}`} onRetry={() => tr069.refetch()} />
+        <ErrorState message={`Gagal memuat data TR-069: ${tr069.error.message}`} onRetry={() => tr069.refetch()} retryBusy={tr069.isFetching} />
       ) : (
         <>
           <Row label="Metode konfigurasi">

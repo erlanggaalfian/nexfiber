@@ -103,7 +103,8 @@ export function WifiPortModal(
   const ssidError = ssidBad
     ? "SSID maksimal 32 karakter, tanpa tanda tanya, kutip, dan spasi khusus." : undefined;
   const passError = passBad
-    ? "Kata sandi harus 8 sampai 63 karakter, tanpa spasi dan tanda tanya." : undefined;
+    ? "Kata sandi harus 8 sampai 63 karakter, tanpa spasi dan tanda tanya."
+    : changed && pass.trim() === "" ? "Kata sandi wajib diisi untuk WPA2/Otomatis." : undefined;
 
   return (
     <>

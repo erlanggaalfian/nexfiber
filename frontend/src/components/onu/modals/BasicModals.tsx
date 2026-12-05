@@ -29,6 +29,7 @@ export function OnuTypeModal(
   const unchanged = id === (current === null ? "" : String(current));
   return (
     <ModalShell title="Ubah tipe ONU" action="Ubah" {...c} dirty={!unchanged} disabled={unchanged || id === "" || !idInList}
+                disabledReason={id === "" ? "Pilih tipe ONU dulu." : undefined}
                 onSubmit={() => id !== "" && idInList && onSubmit({ onu_type_id: Number(id) })}>
       <Row label="Tipe ONU" error={
         id !== "" && !idInList ? "Tipe tersimpan tidak aktif lagi. Pilih tipe aktif."
@@ -98,6 +99,7 @@ export function SpeedProfileModal(
   return (
     <ModalShell title="Konfigurasi profil kecepatan" action="Simpan" {...c} dirty={!unchanged}
                 disabled={unchanged || (dn === "" && up === "") || dnStale || upStale}
+                disabledReason={dn === "" && up === "" ? "Pilih minimal satu profil dulu." : undefined}
                 onSubmit={() => onSubmit({
                   download_profile: dn === "" ? null : Number(dn),
                   upload_profile: up === "" ? null : Number(up),
@@ -134,6 +136,7 @@ export function ReplaceSnModal(
   const ok = /^[A-Z0-9]{8,20}$/.test(sn) && sn !== currentSn.toUpperCase();
   return (
     <ModalShell title="Ganti ONU berdasarkan nomor seri" action="Ganti" {...c} dirty={sn !== ""} disabled={!ok}
+                disabledReason={sn === "" ? "Isi nomor seri baru dulu." : undefined}
                 onSubmit={() => ok && onSubmit({ new_sn: sn })}>
       <Row label="Nomor seri saat ini">
         <span className="font-mono-num text-sm text-muted">{currentSn}</span>

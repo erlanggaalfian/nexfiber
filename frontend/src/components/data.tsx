@@ -358,14 +358,14 @@ export function Empty({ children }: { children: ReactNode }) {
  *  tampil; banner kecil ini menyatakan data yang tampil adalah data
  *  terakhir dan memberi jalan Coba lagi. ErrorState penuh hanya untuk
  *  keadaan belum pernah ada data. */
-export function StaleBanner({ onRetry, message }: { onRetry?: () => void; message?: string }) {
+export function StaleBanner({ onRetry, message, busy }: { onRetry?: () => void; message?: string; busy?: boolean }) {
   return (
     <div role="status" className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-warn/30 bg-warn/10 px-4 py-3">
       <p className="text-sm font-medium text-warn">
         {message ?? "Penyegaran gagal. Data yang tampil adalah data terakhir."}
       </p>
       {onRetry && (
-        <Button size="sm" variant="secondary" className="ml-auto" onClick={onRetry}>Coba lagi</Button>
+        <Button size="sm" variant="secondary" className="ml-auto" onClick={onRetry} busy={busy}>Coba lagi</Button>
       )}
     </div>
   );

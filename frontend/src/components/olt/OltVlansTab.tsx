@@ -339,6 +339,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
     },
   });
   const delJobData = useJob(delJob);
+  const delJobRunning = delJob !== null && !(delJobData.data && DONE.has(delJobData.data.status));
   useEffect(() => {
     if (delJob !== null && delJobData.data && DONE.has(delJobData.data.status)) {
       qc.invalidateQueries({ queryKey: ["olts", oltId, "vlans"] });
@@ -471,7 +472,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
             )}
             <div className={cardActions}>
               {pushFailed(v) && (
-                <Button size="sm" variant="fiber" className="w-full" disabled={pushBusyFor(v)} onClick={() => pushAgain.mutate(v)}>
+                <Button size="sm" variant="fiber" className="w-full" disabled={pushBusyFor(v)} busy={pushBusyFor(v)} onClick={() => pushAgain.mutate(v)}>
                   {pushBusyFor(v) ? "Mengantre kirim…" : "Kirim ulang"}
                 </Button>
               )}
@@ -526,7 +527,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
                   boleh membungkus. Baris normal: tiga aksi sebaris. */}
               <div className={pushFailed(v) ? "flex flex-wrap items-center justify-end gap-1" : rowActions}>
                 {pushFailed(v) && (
-                  <Button size="sm" variant="fiber" disabled={pushBusyFor(v)} onClick={() => pushAgain.mutate(v)}>
+                  <Button size="sm" variant="fiber" disabled={pushBusyFor(v)} busy={pushBusyFor(v)} onClick={() => pushAgain.mutate(v)}>
                     {pushBusyFor(v) ? "Mengantre kirim…" : "Kirim ulang"}
                   </Button>
                 )}
@@ -581,7 +582,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
             ? "VLAN global akan dihapus langsung (tanpa job) dan berdampak ke semua OLT. ONU yang masih memakainya akan kehilangan layanan."
             : "VLAN akan dihapus dari OLT lewat job. ONU yang masih memakainya akan kehilangan layanan."}
           action="Hapus"
-          busy={del.isPending}
+          busy={del.isPending || delJobRunning}
           error={del.error?.message}
           onConfirm={() => del.mutate(remove)}
           onClose={() => { setRemove(null); setDelJob(null); }}

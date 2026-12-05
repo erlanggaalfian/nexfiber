@@ -45,6 +45,14 @@ export function OltPonTable({ ports, oltId, isManager }: {
     onSuccess: (r) => { toast.success(`${r.queued} reboot diantrekan, ${r.skipped} dilewati`); setRebootFor(null); },
   });
   const query = { isPending: false, isError: false, error: null, data: ports, refetch: () => {} };
+  /* Maks ONU: kosong sah (ikut pengaturan OLT), selain itu bilangan
+     bulat 1 sampai 256. Isian number di peramban tidak cukup: nilai
+     seperti 0, 999, atau 1,5 tetap lolos ketikan, jadi Simpan mati
+     dengan galat per isian sampai nilainya sah. */
+  const maxOnusTrim = maxOnus.trim();
+  const maxOnusValid = maxOnusTrim === ""
+    || (/^\d+$/.test(maxOnusTrim) && Number(maxOnusTrim) >= 1 && Number(maxOnusTrim) <= 256);
+  const maxOnusError = maxOnusValid ? undefined : "Maks ONU per port harus 1 sampai 256, atau kosong.";
   // Kolom Tx/Suhu hanya tampil bila perangkat melaporkan nilainya pada
   // port mana pun: dua kolom strip penuh terlihat belum selesai dan
   // memakan ruang napas tabel. Begitu ada bacaan, kolomnya kembali.
@@ -157,12 +165,13 @@ export function OltPonTable({ ports, oltId, isManager }: {
       />
       {configure && (
         <Drawer title={`Atur PON ${ponLabel(configure.slot, configure.port)}`} onClose={() => setConfigure(null)}
-                onSubmit={() => patch.mutate({ p: configure, body: { max_onus: maxOnus ? Number(maxOnus) : null } })}
+                onSubmit={() => { if (maxOnusValid) patch.mutate({ p: configure, body: { max_onus: maxOnusTrim ? Number(maxOnusTrim) : null } }); }}
                 busy={patch.isPending}
                 dirty={maxOnus !== (configure.max_onus ? String(configure.max_onus) : "")}
-                disabled={maxOnus === (configure.max_onus ? String(configure.max_onus) : "")}
+                disabled={maxOnus === (configure.max_onus ? String(configure.max_onus) : "") || !maxOnusValid}
+                disabledReason={maxOnusError}
                 error={patch.isError ? errText(patch.error) : undefined}>
-          <Field label="Maks ONU per port (kosong = ikut pengaturan OLT)">
+          <Field label="Maks ONU per port (kosong = ikut pengaturan OLT)" error={maxOnusError}>
             <input className={`${input} font-mono-num`} type="number" min={1} max={256} value={maxOnus}
                    placeholder={String(configure.capacity)}
                    onChange={(e) => setMaxOnus(e.target.value)} />

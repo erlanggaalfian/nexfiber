@@ -216,14 +216,14 @@ export function OnuSpeedProfileCard(
                 <td className="text-left align-middle font-medium text-ink">Internet</td>
                 <td className="text-left align-middle font-mono-num text-muted">{vlanText ?? "—"}</td>
                 <td className="text-left align-middle font-mono-num">
-                  <span className="block truncate" title={dnDev !== dnName ? `${dnName} (${dnDev})` : dnName}>
+                  <span className="block truncate" title={`${dnName}${d.download_profile_kbps && !profileSpeedRedundant(dnName, d.download_profile_kbps) ? ` · ${profileMbps(d.download_profile_kbps)}` : ""}${dnDev !== dnName ? ` (${dnDev})` : ""}`}>
                   <span className="font-semibold text-ink">{dnName}</span>
                   {d.download_profile_kbps && !profileSpeedRedundant(dnName, d.download_profile_kbps) ? <span className="ml-2 text-xs text-muted">· {profileMbps(d.download_profile_kbps)}</span> : null}
                   {dnDev !== dnName && <span className="ml-2 text-xs text-muted">({dnDev})</span>}
                   </span>
                 </td>
                 <td className="text-left align-middle font-mono-num">
-                  <span className="block truncate" title={upDev !== upName ? `${upName} (${upDev})` : upName}>
+                  <span className="block truncate" title={`${upName}${d.upload_profile_kbps && !profileSpeedRedundant(upName, d.upload_profile_kbps) ? ` · ${profileMbps(d.upload_profile_kbps)}` : ""}${upDev !== upName ? ` (${upDev})` : ""}`}>
                   <span className="font-semibold text-ink">{upName}</span>
                   {d.upload_profile_kbps && !profileSpeedRedundant(upName, d.upload_profile_kbps) ? <span className="ml-2 text-xs text-muted">· {profileMbps(d.upload_profile_kbps)}</span> : null}
                   {upDev !== upName && <span className="ml-2 text-xs text-muted">({upDev})</span>}

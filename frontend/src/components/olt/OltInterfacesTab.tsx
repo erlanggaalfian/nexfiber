@@ -71,7 +71,8 @@ function PortConfigDrawer({ oltId, port, onClose }: {
       busy={save.isPending || jobRunning}
       dirty={dirty && !jobRunning}
       disabled={!canSave || !dirty || jobRunning}
-      error={!canSave ? "Status live port ini tidak diketahui; pilih nilai negosiasi otomatis, kecepatan, dan dupleks yang sebenarnya sebelum menyimpan." : save.error?.message}
+      disabledReason={!canSave ? "Status live port ini tidak diketahui; pilih nilai negosiasi otomatis, kecepatan, dan dupleks yang sebenarnya sebelum menyimpan." : undefined}
+      error={save.error?.message}
     >
       <Field label="Negosiasi otomatis">
         <select className={input} value={autoNego} onChange={(e) => setAutoNego(e.target.value)}>
@@ -137,8 +138,8 @@ export function OltInterfacesTab({ oltId }: { oltId: number }) {
   return (
     <>
       <TabHead title="Uplink" action={
-        <Button className="shrink-0" onClick={() => { forceRef.current = true; q.refetch(); }} disabled={q.isFetching}>
-          <ArrowClockwise size={14} className={q.isFetching ? "animate-spin" : undefined} /> Baca ulang
+        <Button className="shrink-0" onClick={() => { forceRef.current = true; q.refetch(); }} disabled={q.isFetching} busy={q.isFetching}>
+          <ArrowClockwise size={14} aria-hidden /> Baca ulang
         </Button>
       } />
       <p className="mb-3 text-xs text-muted">

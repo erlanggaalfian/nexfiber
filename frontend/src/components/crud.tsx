@@ -442,7 +442,7 @@ const TABLE_WINDOW_AT = 100;
 const TABLE_CHUNK = 50;
 
 export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, row, card, loadingText, cardPageSize }: {
-  query: { isPending: boolean; isError: boolean; error: Error | null; data?: T[]; dataUpdatedAt?: number; refetch: () => void };
+  query: { isPending: boolean; isError: boolean; isFetching?: boolean; error: Error | null; data?: T[]; dataUpdatedAt?: number; refetch: () => void };
   columns: TableColumn[];
   empty: string;
   emptyAction?: ReactNode;
@@ -493,13 +493,13 @@ export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, ro
     <section className="entrance w-full overflow-hidden rounded-xl border border-subtle bg-surface shadow-card max-lg:border-0 max-lg:bg-transparent max-lg:shadow-none">
       {staleError && (
         <div className="p-4 pb-0 max-lg:px-0">
-          <StaleBanner onRetry={() => query.refetch()} />
+          <StaleBanner onRetry={() => query.refetch()} busy={query.isFetching} />
         </div>
       )}
       {query.isPending ? (
         <Skeleton text={loadingText} rows={4} />
       ) : query.isError && !hasData ? (
-        <ErrorState message={query.error?.message ?? "Gagal memuat"} onRetry={() => query.refetch()} />
+        <ErrorState message={query.error?.message ?? "Gagal memuat"} onRetry={() => query.refetch()} retryBusy={query.isFetching} />
       ) : rows.length === 0 ? (
         /* Keadaan kosong satu bentuk dengan tab OLT: pesan di atas, satu
            aksi di bawahnya, rata tengah. Bentuk lama menaruh tombol

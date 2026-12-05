@@ -712,7 +712,9 @@ export function DummyXAxis({ tStart, tEnd, range }: { tStart: number; tEnd: numb
   if (labels.length === 0) return null;
   return (
     <p className="mt-1 flex justify-between px-1 font-mono-num text-[11px] text-muted" aria-hidden>
-      {labels.map((l, i) => <span key={i}>{l.label}</span>)}
+      {labels.map((l, i) => (
+        <span key={i} className={`whitespace-nowrap ${i % 2 === 1 && i !== labels.length - 1 ? "max-sm:hidden" : ""}`}>{l.label}</span>
+      ))}
     </p>
   );
 }

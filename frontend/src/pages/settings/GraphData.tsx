@@ -144,7 +144,7 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
         {/* Satuan di atas tick seperti grafik Detail ONU (gaya dummy):
             sebelumnya satuan berdiri di bawah sumbu waktu sehingga dua
             halaman grafik membaca sumbu dengan urutan berbeda. */}
-        <div className={`flex ${height} w-11 shrink-0 flex-col py-1 text-right font-mono-num text-[11px] text-muted`}>
+        <div className={`flex ${height} w-12 shrink-0 flex-col py-1 text-right font-mono-num text-[11px] text-muted`}>
           <span className="mb-1 font-sans font-bold text-muted">{unit}</span>
           <span className="flex flex-1 flex-col justify-between">
             {(fmtY === axisTick ? axisTickLabels(ticks) : ticks.map((t) => fmtY(t))).map((label, i) => <span key={i}>{label}</span>)}
@@ -307,6 +307,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
   const traffic = rows.map((o) => ({
     data: trafficBatch.data?.find((x) => x.serial_number === o.serial_number)?.points,
     isError: trafficBatch.isError,
+    isFetching: trafficBatch.isFetching,
     isPending: trafficBatch.isPending,
     refetch: trafficBatch.refetch,
   }));
@@ -398,10 +399,10 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
         <Skeleton text="Memuat grafik…" rows={5} />
       ) : !d ? (
         <ErrorState message={`Gagal memuat grafik: ${detail.error?.message ?? ""}`}
-                    onRetry={() => detail.refetch()} />
+                    onRetry={() => detail.refetch()} retryBusy={detail.isFetching} />
       ) : (
         <>
-          {detail.isError && <StaleBanner onRetry={() => detail.refetch()} />}
+          {detail.isError && <StaleBanner onRetry={() => detail.refetch()} busy={detail.isFetching} />}
           {d.status !== "online" && (
             <p className="mb-4 rounded-card border border-down/30 bg-down/10 px-4 py-3 text-sm text-down" role="alert">
               OLT {d.name} tidak terjangkau.{" "}
@@ -418,11 +419,11 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 {oltTraffic.isError && !oltTraffic.data ? (
                   <div className="flex min-h-44 flex-col items-center justify-center gap-2 px-2 text-center">
                     <p className="text-sm text-down" role="alert">Riwayat trafik OLT gagal dimuat: {oltTraffic.error.message}</p>
-                    <Button size="sm" onClick={() => oltTraffic.refetch()}>Coba lagi</Button>
+                    <Button size="sm" onClick={() => oltTraffic.refetch()} busy={oltTraffic.isFetching}>Coba lagi</Button>
                   </div>
                 ) : (
                   <>
-                    {oltTraffic.isError && <StaleBanner onRetry={() => oltTraffic.refetch()} />}
+                    {oltTraffic.isError && <StaleBanner onRetry={() => oltTraffic.refetch()} busy={oltTraffic.isFetching} />}
                     <LineChart
                       unit="Mbps" lo={0} hi={niceTop(trafficPeak)} gapMs={AGG_BUCKET_MS[range] * 2.5}
                       loading={oltTraffic.isPending} domain={chartDomain}
@@ -441,11 +442,11 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 {oltSignal.isError && !oltSignal.data ? (
                   <div className="flex min-h-44 flex-col items-center justify-center gap-2 px-2 text-center">
                     <p className="text-sm text-down" role="alert">Riwayat sinyal OLT gagal dimuat: {oltSignal.error.message}</p>
-                    <Button size="sm" onClick={() => oltSignal.refetch()}>Coba lagi</Button>
+                    <Button size="sm" onClick={() => oltSignal.refetch()} busy={oltSignal.isFetching}>Coba lagi</Button>
                   </div>
                 ) : (
                   <>
-                    {oltSignal.isError && <StaleBanner onRetry={() => oltSignal.refetch()} />}
+                    {oltSignal.isError && <StaleBanner onRetry={() => oltSignal.refetch()} busy={oltSignal.isFetching} />}
                     <LineChart
                       unit="dBm" lo={signalLo} hi={signalHi} gapMs={AGG_BUCKET_MS[range] * 2.5}
                       loading={oltSignal.isPending} domain={chartDomain}
@@ -487,9 +488,9 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
             <p className="mb-4 text-sm text-muted">
               {onus.data ? "Buka Detail ONU untuk riwayat lengkapnya." : "Memuat daftar ONU…"}
             </p>
-            {onus.isError && onus.data && <StaleBanner onRetry={() => onus.refetch()} />}
+            {onus.isError && onus.data && <StaleBanner onRetry={() => onus.refetch()} busy={onus.isFetching} />}
             {onus.isError && !onus.data ? (
-              <ErrorState message={`Gagal memuat daftar ONU: ${onus.error.message}`} onRetry={() => onus.refetch()} />
+              <ErrorState message={`Gagal memuat daftar ONU: ${onus.error.message}`} onRetry={() => onus.refetch()} retryBusy={onus.isFetching} />
             ) : onus.isPending ? (
               <Skeleton text="Memuat daftar ONU…" rows={3} />
             ) : rows.length === 0 ? (
@@ -526,7 +527,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                            kartu tetap sejajar. */
                         <div className="flex h-[9.75rem] flex-col items-center justify-center gap-2 px-2 text-center">
                           <p className="text-sm text-down" role="alert">Riwayat trafik gagal dimuat.</p>
-                          <Button size="sm" onClick={() => traffic[i]?.refetch()}>Coba lagi</Button>
+                          <Button size="sm" onClick={() => traffic[i]?.refetch()} busy={traffic[i]?.isFetching}>Coba lagi</Button>
                         </div>
                       ) : pts.length >= 2 && peak === 0 && !(traffic[i]?.isPending ?? false) ? (
                         /* Semua sampel nol: garis rata di dasar sumbu terbaca
@@ -879,10 +880,10 @@ export function GraphData() {
         olts.isPending ? (
           <Skeleton text="Memuat data grafik…" rows={6} />
         ) : olts.isError && !olts.data ? (
-          <ErrorState page message={olts.error.message} onRetry={() => olts.refetch()} />
+          <ErrorState page message={olts.error.message} onRetry={() => olts.refetch()} retryBusy={olts.isFetching} />
         ) : (
           <>
-            {olts.isError && <StaleBanner onRetry={() => olts.refetch()} />}
+            {olts.isError && <StaleBanner onRetry={() => olts.refetch()} busy={olts.isFetching} />}
             <GraphCharts olts={olts.data ?? []} />
           </>
         )
@@ -891,10 +892,10 @@ export function GraphData() {
       ) : failedWithoutData || !retention.data || !stats.data ? (
         <ErrorState page message={failed?.message ?? "Gagal memuat"} onRetry={() => {
           stats.refetch(); retention.refetch(); olts.refetch();
-        }} />
+        }} retryBusy={stats.isFetching || retention.isFetching || olts.isFetching} />
       ) : (
         <>
-          {stale && <StaleBanner onRetry={() => { stats.refetch(); retention.refetch(); olts.refetch(); }} />}
+          {stale && <StaleBanner onRetry={() => { stats.refetch(); retention.refetch(); olts.refetch(); }} busy={stats.isFetching || retention.isFetching || olts.isFetching} />}
           <div data-graph-grid className="grid gap-4 lg:grid-cols-2">
             {(["traffic", "signal"] as Kind[]).map((kind) => (
               <GraphCard key={kind} kind={kind} retention={retention.data}

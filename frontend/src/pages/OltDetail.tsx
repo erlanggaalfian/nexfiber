@@ -76,7 +76,7 @@ function UnreachableTab({ title, lastSyncAt, onSync, syncing }: {
         OLT tidak terjangkau, jadi {title.toLowerCase()} tidak dapat dibaca.{" "}
         {lastSyncAt ? `Data terakhir sinkron ${fmtDateTime(lastSyncAt)}.` : "Belum pernah tersinkron."}
       </p>
-      <Button className="mt-4" size="sm" variant="fiber" onClick={onSync} disabled={syncing}>
+      <Button className="mt-4" size="sm" variant="fiber" onClick={onSync} disabled={syncing} busy={syncing}>
         <ArrowClockwise size={14} aria-hidden /> {syncing ? "Mengantre…" : "Coba sinkronkan"}
       </Button>
     </section>
@@ -123,7 +123,7 @@ export function OltDetail() {
     if (q.error instanceof ApiError && q.error.status === 404) {
       return <NotFoundPage title="OLT tidak ditemukan" detail="OLT yang dicari tidak ada atau sudah dihapus." />;
     }
-    return <ErrorPage title="Detail OLT" message={`Gagal memuat Detail OLT: ${q.error?.message ?? ""}`} onRetry={() => q.refetch()} />;
+    return <ErrorPage title="Detail OLT" message={`Gagal memuat Detail OLT: ${q.error?.message ?? ""}`} onRetry={() => q.refetch()} retryBusy={q.isFetching} />;
   }
   const d = q.data;
   const online = d.onu_by_status.online ?? 0;
@@ -140,7 +140,7 @@ export function OltDetail() {
 
   return (
     <>
-      {q.isError && <StaleBanner onRetry={() => q.refetch()} />}
+      {q.isError && <StaleBanner onRetry={() => q.refetch()} busy={q.isFetching} />}
       {/* Mobile sudah punya panah kembali di header aplikasi; tautan ini
           hanya untuk desktop supaya tidak ada dua tombol kembali. */}
       <BackLink to="/settings/olts" label="OLT Management" className="mb-1 hidden lg:inline-flex" />
@@ -157,7 +157,7 @@ export function OltDetail() {
             {/* OLT tidak terjangkau: tombol terhalang berpenjelasan,
                 klik menampilkan catatan sebabnya di kartu ini, bukan
                 mati ber-title yang tidak tampil di sentuh. */}
-            <Button size="sm" blocked={unreachable} disabled={saveConfig.isPending}
+            <Button size="sm" blocked={unreachable} disabled={saveConfig.isPending} busy={saveConfig.isPending}
                     aria-label={unreachable ? "Simpan konfigurasi: OLT tidak terjangkau, konfigurasi belum dapat disimpan ke perangkat" : undefined}
                     onClick={() => (unreachable ? setSaveNote(true) : saveConfig.mutate())}>
               {saveConfig.isPending ? "Mengantre…" : "Simpan konfigurasi"}
@@ -166,7 +166,7 @@ export function OltDetail() {
                 VLAN, Pool IP, ACL Remote, dan Profil VoIP punya tombol
                 solid sendiri, jadi Sinkronkan turun menjadi sekunder di
                 tab itu. */}
-            <Button size="sm" variant={["Detail OLT", "VLAN", "Pool IP", "ACL Remote", "Profil VoIP"].includes(tab) ? "secondary" : "fiber"} onClick={() => syncAll.mutate()} disabled={syncAll.isPending}>
+            <Button size="sm" variant={["Detail OLT", "VLAN", "Pool IP", "ACL Remote", "Profil VoIP"].includes(tab) ? "secondary" : "fiber"} onClick={() => syncAll.mutate()} disabled={syncAll.isPending} busy={syncAll.isPending}>
               <ArrowClockwise size={14} aria-hidden /> {syncAll.isPending ? "Mengantre…" : unreachable ? "Coba sinkronkan" : "Sinkronkan"}
             </Button>
           </span>

@@ -60,6 +60,7 @@ const zoneTab = src("components", "settings", "splitters", "ZoneTab.tsx");
 const serviceModals = src("components", "onu", "modals", "ServiceModals.tsx");
 const confirmAction = src("components", "onu", "modals", "ConfirmActionModal.tsx");
 const onuDetailPage = src("pages", "OnuDetail.tsx");
+const interfacesTab = src("components", "olt", "OltInterfacesTab.tsx");
 
 let passed = 0;
 const check = (name, fn) => {
@@ -742,6 +743,71 @@ check("aksi Otorisasi Unconfigured bernama nomor serinya (putaran 72)", () => {
 check("Cek koneksi OLT sibuk hanya pada barisnya (putaran 72)", () => {
   const hits = oltMgmt.split("busy={recheck.isPending && recheckTarget === o.id}").length - 1;
   assert.equal(hits, 2, "kartu dan tabel OLT harus sama-sama busy per baris");
+});
+
+
+check("Coba lagi StaleBanner dan TableCard berpola busy (putaran 73)", () => {
+  assert.ok(data.includes("busy?: boolean"), "StaleBanner harus menerima busy");
+  assert.ok(data.includes('onClick={onRetry} busy={busy}>Coba lagi'), "tombol StaleBanner harus meneruskan busy");
+  assert.ok(crud.includes("isFetching?: boolean"), "tipe query TableCard harus menerima isFetching");
+  assert.ok(crud.includes("busy={query.isFetching}"), "StaleBanner TableCard harus busy saat query fetching");
+  assert.ok(crud.includes("retryBusy={query.isFetching}"), "ErrorState TableCard harus retryBusy saat query fetching");
+  assert.ok(graphData.includes("retryBusy={detail.isFetching}"), "grafik gagal harus retryBusy dari detail");
+  assert.ok(graphData.includes("busy={traffic[i]?.isFetching}"), "kartu ONU GraphData harus busy dari batch trafik");
+  assert.ok(graphData.includes("isFetching: trafficBatch.isFetching"), "batch trafik harus meneruskan isFetching ke kartu");
+  assert.ok(tr069Card.includes("retryBusy={tr069.isFetching}"), "TR-069 gagal harus retryBusy");
+  assert.ok(opticalCard.includes("trafficHistory.isFetching : signal.isFetching"), "Cek grafik harus busy saat memuat grafik");
+});
+
+check("tombol sinkron dan baca ulang berpola busy (putaran 73)", () => {
+  assert.ok(oltDetail.includes("busy={syncing}"), "Coba sinkronkan tab tak terjangkau harus busy");
+  assert.ok(oltDetail.includes("busy={saveConfig.isPending}"), "Simpan konfigurasi harus busy");
+  assert.ok(oltDetail.includes("busy={syncAll.isPending}"), "Sinkronkan harus busy");
+  assert.ok(onuDetailPage.includes("busy={onu.isFetching}"), "Muat ulang dari OLT harus busy");
+  assert.ok(onuDetailPage.includes("retryBusy={onu.isFetching}"), "Detail ONU gagal harus retryBusy");
+  assert.ok(interfacesTab.includes("busy={q.isFetching}"), "Baca ulang Uplink harus busy");
+  assert.ok(!interfacesTab.includes('className={q.isFetching ? "animate-spin"'), "spin manual Baca ulang harus diganti spinner Button");
+  const hits = vlansTab.split("busy={pushBusyFor(v)}").length - 1;
+  assert.equal(hits, 2, "Kirim ulang kartu dan baris VLAN harus sama-sama busy per baris");
+});
+
+check("VLAN gagal dimuat disebut sebelum pilihan kosong (putaran 73)", () => {
+  const mgmt = serviceModals.slice(serviceModals.indexOf("disabledReason={mode"));
+  assert.ok(mgmt.indexOf('"Daftar VLAN gagal dimuat."') < mgmt.indexOf('"Belum ada VLAN bertipe management'),
+    "Mgmt IP harus menyebut galat muat VLAN sebelum daftar kosong");
+  const prim = onuDetailPage.slice(onuDetailPage.indexOf('disabledReason={vlans.isPending'));
+  assert.ok(prim.indexOf('"Daftar VLAN gagal dimuat."') < prim.indexOf('"Pilih VLAN dulu."'),
+    "VLAN primer harus menyebut galat muat sebelum pilihan kosong");
+});
+
+check("isian wajib kosong modal ONU menyebut sebab mati (putaran 73)", () => {
+  assert.ok(wifiPortModal.includes('changed && pass.trim() === "" ? "Kata sandi wajib diisi untuk WPA2/Otomatis."'),
+    "sandi WiFi kosong sesudah berubah harus bergalat wajib");
+  assert.ok(basicModals.includes('disabledReason={id === "" ? "Pilih tipe ONU dulu."'), "tipe ONU kosong harus menyebut sebabnya");
+  assert.ok(basicModals.includes('disabledReason={dn === "" && up === "" ? "Pilih minimal satu profil dulu."'),
+    "profil kecepatan kosong dua arah harus menyebut sebabnya");
+  assert.ok(basicModals.includes('disabledReason={sn === "" ? "Isi nomor seri baru dulu."'), "serial pengganti kosong harus menyebut sebabnya");
+  assert.ok(modalShell.includes("disabledReason ?? (dirty === false"), "sebab eksplisit harus menang atas catatan bersih");
+});
+
+check("hapus VLAN, Atur PON, dan drawer port jujur saat sibuk dan tidak sah (putaran 73)", () => {
+  assert.ok(vlansTab.includes("busy={del.isPending || delJobRunning}"), "konfirmasi Hapus VLAN harus sibuk selama job hapus berjalan");
+  assert.ok(pon.includes('"Maks ONU per port harus 1 sampai 256, atau kosong."'), "Maks ONU tidak sah harus bergalat per isian");
+  assert.ok(pon.includes("disabledReason={maxOnusError}"), "Atur PON tidak sah harus menyebut sebab mati di kaki drawer");
+  assert.ok(pon.includes("|| !maxOnusValid"), "Atur PON tidak sah harus menonaktifkan Simpan");
+  assert.ok(interfacesTab.includes('disabledReason={!canSave ? "Status live port ini tidak diketahui'),
+    "drawer port status tak diketahui harus menyebut sebabnya lewat disabledReason");
+  assert.ok(!interfacesTab.includes('error={!canSave ?'), "sebab status tak diketahui tidak boleh dobel lewat error");
+});
+
+check("gutter sumbu Y seragam dan sumbu X dummy ramah mobile (putaran 73)", () => {
+  assert.ok(!opticalCard.includes("w-10 shrink-0 flex-col py-1 text-right"), "gutter optik lama w-10 harus hilang");
+  assert.ok(opticalCard.includes("w-12 shrink-0 flex-col py-1 text-right"), "gutter optik harus w-12");
+  assert.ok(graphData.includes("w-12 shrink-0 flex-col py-1 text-right"), "gutter GraphData harus w-12");
+  assert.ok(diagnostics.includes("w-12 shrink-0 flex-col py-0.5 text-right"), "gutter diagnostik harus w-12");
+  assert.ok(shared.includes('i !== labels.length - 1 ? "max-sm:hidden"'), "DummyXAxis harus menyembunyikan tick ganjil di mobile, tick terakhir tetap tampil");
+  assert.ok(serviceCard.includes("profileMbps(d.download_profile_kbps)"), "title profil unduh harus menyertakan kecepatan");
+  assert.ok(serviceCard.includes("profileMbps(d.upload_profile_kbps)"), "title profil unggah harus menyertakan kecepatan");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

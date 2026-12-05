@@ -100,6 +100,7 @@ export function MgmtIpModal(
                   || (mode === "static" && (!ipOk || !subnetOk || !gatewayOk))}
                 disabledReason={mode !== "inactive" && !effectiveVlan
                   ? vlans.isPending ? "Memuat daftar VLAN…"
+                    : vlans.isError ? "Daftar VLAN gagal dimuat."
                     : mgmtVlans.length === 0 ? "Belum ada VLAN bertipe management di OLT ini."
                     : "Pilih VLAN manajemen dulu."
                   : undefined}

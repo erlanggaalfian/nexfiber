@@ -237,6 +237,7 @@ function PrimaryVlanModal({ serial, oltId, currentVlanId, onClose, onDone }: {
                 busy={save.isPending} error={save.error?.message ?? null} dirty={dirty}
                 disabled={!selected || Number(selected) === currentVlanId || vlans.isPending}
                 disabledReason={vlans.isPending ? "Memuat daftar VLAN…"
+                  : vlans.isError ? "Daftar VLAN gagal dimuat."
                   : !selected ? "Pilih VLAN dulu." : undefined}
                 onSubmit={() => save.mutate()}>
       <Row label="VLAN">
@@ -498,7 +499,7 @@ export function OnuDetail() {
     if (onu.error instanceof ApiError && onu.error.status === 404) {
       return <NotFoundPage title="ONU tidak ditemukan" detail="ONU yang dicari tidak ada atau sudah dihapus." />;
     }
-    return <ErrorPage title="Detail ONU" message={onu.error?.message ?? "Gagal memuat ONU"} onRetry={() => onu.refetch()} />;
+    return <ErrorPage title="Detail ONU" message={onu.error?.message ?? "Gagal memuat ONU"} onRetry={() => onu.refetch()} retryBusy={onu.isFetching} />;
   }
   const d = onu.data;
   const ipLive = liveIp ?? d.ip_address;
@@ -576,7 +577,7 @@ export function OnuDetail() {
           (desktop maupun mobile), heading dipertahankan demi hierarki aksesibilitas. */}
       <h1 className="sr-only">Detail ONU</h1>
 
-      {onu.isError && <StaleBanner onRetry={() => onu.refetch()} />}
+      {onu.isError && <StaleBanner onRetry={() => onu.refetch()} busy={onu.isFetching} />}
 
       {note && (
         <p className={`rounded-xl border px-4 py-3 text-sm font-semibold ${note.warn ? "border-warn/30 bg-warn/10 text-warn" : "border-line bg-sunken text-ink"}`}
@@ -592,7 +593,7 @@ export function OnuDetail() {
           {live && (
             <span className="font-mono-num text-xs text-brand-text">muat ulang otomatis tiap {LIVE_MS / 1000} detik</span>
           )}
-          <Button size="sm" variant="secondary" disabled={onu.isFetching} className="max-md:grow"
+          <Button size="sm" variant="secondary" disabled={onu.isFetching} busy={onu.isFetching} className="max-md:grow"
                   onClick={() => {
                     onu.refetch(); fetchIp();
                     if (d.status !== "online" || d.admin_state === "disabled") {
