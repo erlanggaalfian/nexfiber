@@ -757,13 +757,23 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
     # semenit menulis status serta baseline nama/deskripsi yang
     # lebih segar di tengah jendela itu. Baris yang berubah selama
     # fetch tidak boleh ditimpa snapshot yang lebih tua.
+    # load_only empat kolom yang benar-benar disalin ke potret:
+    # bentuk lama menarik entitas Onu utuh (JSONB port_configs,
+    # bytes kredensial terenkripsi, telemetri) untuk seluruh armada
+    # hanya untuk membaca empat nilai ini, lalu muatan `existing`
+    # sesudah fetch menariknya sekali lagi. Nilai disalin ke tuple
+    # polos di sini juga, jadi atribut tak termuat tidak pernah
+    # disentuh sesudahnya.
     pre_fetch = {
         normalize_serial(row.serial_number): (
             row.status, getattr(row, "device_name", None),
             getattr(row, "device_description", None))
         for row in (await db.execute(
             select(Onu).where(
-                Onu.olt_id == olt.id, Onu.deleted_at.is_(None)))).scalars()
+                Onu.olt_id == olt.id, Onu.deleted_at.is_(None))
+            .options(load_only(
+                Onu.serial_number, Onu.status,
+                Onu.device_name, Onu.device_description)))).scalars()
     }
     inv = await driver.fetch_inventory()
     await olt_repo.lock_olt_for_write_phase(db, olt.id)
@@ -838,6 +848,23 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             moved = True
     if moved:
         await db.flush()
+    # Indeks posisi (pon_port_id, onu_index) -> baris pemiliknya,
+    # dibangun sekali sesudah pelepasan index baris berpindah di
+    # atas. Bentuk lama memindai seluruh `existing.values()` untuk
+    # setiap serial baru (dan memindai ulang `inv.onus` untuk
+    # memeriksa pemilik posisi masih ada di perangkat): pada
+    # armada 2.056 ONU TGR siklus dengan banyak serial baru
+    # membayar O(armada x serial-baru) perbandingan Python.
+    # setdefault menjaga pemilik pertama dalam urutan iterasi yang
+    # sama seperti pemindaian lama. `seen_serials` dihitung sekali
+    # di sini dan dipakai ulang pemeriksaan pemilik posisi maupun
+    # auto-hapus di bawah.
+    position_owners: dict[tuple[int, int], Onu] = {}
+    for _owner in existing.values():
+        if _owner.onu_index is not None:
+            position_owners.setdefault(
+                (_owner.pon_port_id, _owner.onu_index), _owner)
+    seen_serials = {normalize_serial(s.serial_number) for s in inv.onus}
     for snap in sorted(inv.onus, key=lambda s: s.serial_number):
         # Bentuk kanonis sejak titik simpan: snapshot dari driver lain
         # (atau fixture) yang berhuruf campuran tidak boleh menjadi
@@ -898,9 +925,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
             # (onu_index=None) supaya INSERT baru bisa jalan; kalau baris lama
             # ternyata masih ada di perangkat (konflik nyata), lewati dengan
             # alasan, bukan diam.
-            position_owner = next(
-                (o for o in existing.values()
-                 if o.pon_port_id == pon_port_id and o.onu_index == snap.onu_id), None)
+            position_owner = position_owners.get((pon_port_id, snap.onu_id))
             if position_owner is not None:
                 if position_owner.id in active_onu_ids:
                     # Job tulis pemilik posisi sedang berjalan (mis.
@@ -908,15 +933,18 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                     # jalan. Eviksi ditunda siklus berikutnya (D19).
                     skipped += 1
                     continue
-                if any(normalize_serial(s.serial_number)
-                       == normalize_serial(position_owner.serial_number)
-                       for s in inv.onus):
+                if normalize_serial(position_owner.serial_number) in seen_serials:
                     skipped += 1
                     continue
                 position_owner.status = "offline"
                 position_owner.last_down_at = now
                 position_owner.last_down_reason = "position_reused_by_new_serial"
                 position_owner.onu_index = None
+                # Posisi bebas sesudah eviksi: serial baru berikutnya
+                # di posisi yang sama tidak boleh menemukan pemilik
+                # yang sama lagi (pemindaian lama tidak menemukannya
+                # karena onu_index-nya sudah None).
+                position_owners.pop((pon_port_id, snap.onu_id), None)
                 _clear_optical(position_owner)
             # Baris baru menerima keadaan WAN perangkat yang sama seperti
             # jalur update: tanpa ini ONU hasil adopsi tampil tanpa
@@ -1137,7 +1165,6 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
     # 2026-12-01): pelanggan dicabut dari perangkat -> barisnya ikut hilang
     # dari aplikasi pada sinkron inventaris berikutnya. Semua penjaga di
     # docstring fungsi ini; kegagalan penjaga = lewati, bukan hapus sebagian.
-    seen_serials = {normalize_serial(s.serial_number) for s in inv.onus}
     missing = [onu for serial, onu in existing.items() if serial not in seen_serials]
     auto_deleted = 0
     auto_delete_skipped: dict[str, int] = {}

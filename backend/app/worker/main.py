@@ -136,18 +136,24 @@ _PLAIN_UNSET = object()
 
 
 async def _defer_periodic_behind_write(db, job, olt_id, job_id, claim_token,
-                                       created_at=_PLAIN_UNSET) -> bool:
-    """Tunda sinkron berkala selagi job tulis operator berjalan di OLT
-    yang sama. True = job sudah ditunda/digagalkan, pemanggil berhenti.
+                                       created_at=_PLAIN_UNSET, host=None, cli_port=None,
+                                       snmp_port=None) -> bool:
+    """Tunda sinkron berkala selagi job tulis operator berjalan di
+    perangkat yang sama. True = job sudah ditunda/digagalkan,
+    pemanggil berhenti.
 
     Beban CLI/SNMP sinkron memperlambat prompt OLT dan membuat aksi
     pengguna terasa lambat (kasus tr069_push 85 detik 2026-12-05:
     inform 5 detik, sisanya antre prompt di bawah beban
     sync_olt_metrics + metadata). Sinkron yang sudah berjalan tidak
     diinterupsi; yang baru mulai menunggu giliran berikutnya.
+    `host` membuat probe melihat job tulis baris OLT saudara
+    sehost juga: prompt yang diperebutkan adalah prompt perangkat
+    fisik yang sama, bukan prompt per baris OLT.
     """
     write_id = await job_repo.active_write_job_id(
-        db, olt_id, WRITE_CLI_JOBS, job_id)
+        db, olt_id, WRITE_CLI_JOBS, job_id, host=host,
+        cli_port=cli_port, snmp_port=snmp_port)
     if write_id is None:
         return False
     if await _defer_expired(db, job, WRITE_CLI_JOBS,
@@ -408,7 +414,8 @@ def _active_cli_sessions(dkey: str | None) -> int:
 
 
 async def _other_cli_activity(db, olt_id: int | None, job_id: int,
-                              dkey: str | None = None) -> bool:
+                              dkey: str | None = None, host=None, cli_port=None,
+                              snmp_port=None) -> bool:
     """Ada aktivitas CLI lain untuk OLT ini selain job penilai?
 
     Empat sumber, dari yang termurah: hitungan sesi proses ini, job CLI
@@ -429,8 +436,12 @@ async def _other_cli_activity(db, olt_id: int | None, job_id: int,
         # Job ACS tidak memakai sesi CLI OLT: mengecualikannya
         # mencegah job ACS yang sedang jalan membuat penolakan sesi
         # CLI tampak disebabkan sesi lain (putaran 44 C-P6).
+        # host: job CLI baris OLT saudara sehost di worker lain juga
+        # memakai sesi perangkat fisik yang sama; tanpa itu penolakan
+        # sesi karenanya dihitung kegagalan sungguhan.
         if await job_repo.exists_other_running_job(
-                db, olt_id, job_id, tuple(SNMP_ONLY_JOBS | ACS_JOBS)):
+                db, olt_id, job_id, tuple(SNMP_ONLY_JOBS | ACS_JOBS),
+                host=host, cli_port=cli_port, snmp_port=snmp_port):
             return True
         if await olt_write_lock_held(db, dkey):
             return True
@@ -607,7 +618,10 @@ async def run_job(job_id: int, olt_id: int | None,
             dkey = device_key(getattr(olt, "host", None), olt_id, getattr(olt, "cli_port", None), getattr(olt, "snmp_port", None))
             if job.job_type in PERIODIC_SYNC_JOBS and await _defer_periodic_behind_write(
                     db, job, olt_id, job_id, claim_token,
-                    created_at=job_created_at):
+                    created_at=job_created_at,
+                    host=getattr(olt, "host", None),
+                    cli_port=getattr(olt, "cli_port", None),
+                    snmp_port=getattr(olt, "snmp_port", None)):
                 return
             if job.job_type in ACS_JOBS:
                 # ACS/NBI murni: jalan langsung tanpa slot/lock CLI.
@@ -707,7 +721,10 @@ async def run_job(job_id: int, olt_id: int | None,
                         job_id=job_id)
                     and await _other_cli_activity(
                         db, olt_id, job_id,
-                        device_key(getattr(olt, "host", None), olt_id, getattr(olt, "cli_port", None), getattr(olt, "snmp_port", None)))):
+                        device_key(getattr(olt, "host", None), olt_id, getattr(olt, "cli_port", None), getattr(olt, "snmp_port", None)),
+                        host=getattr(olt, "host", None),
+                        cli_port=getattr(olt, "cli_port", None),
+                        snmp_port=getattr(olt, "snmp_port", None))):
                 job = await db.get(Job, job_id, populate_existing=True)
                 if job is not None and job.status == "running":
                     log.info("OLT %s menolak sesi CLI job %s; ditunda sampai sesi lain selesai",

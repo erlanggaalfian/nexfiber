@@ -501,15 +501,49 @@ async def cancel_running_for_olt(db: AsyncSession, olt_id: int,
     return result.rowcount or 0
 
 
+def _device_olt_condition(olt_id: int, host=None, cli_port=None, snmp_port=None):
+    """Predikat "job milik perangkat fisik yang sama".
+
+    Identitas perangkat mengikuti core.db.device_key: host plus port
+    CLI/SNMP. Dua baris OLT bisa menunjuk perangkat fisik yang sama
+    (host dan port sama), tetapi perangkat berbeda juga bisa berbagi
+    satu IP publik lewat NAT dengan port berbeda (kasus WNG dan TGR
+    2026-12-05), jadi host saja tidak cukup. Probe penundaan dan
+    penolakan sesi yang hanya melihat olt_id sendiri melewatkan job
+    saudara seperangkat di worker lain, sehingga sinkron berkala
+    tidak ditunda di belakang job tulis saudara dan penolakan sesi
+    karena sesi saudara dihitung kegagalan sungguhan. Host sah ->
+    baris OLT sehost dan seport (port kosong hanya cocok dengan
+    port kosong); host kosong/tidak sah -> baris ini saja
+    (perilaku lama).
+    """
+    if host:
+        import ipaddress
+
+        try:
+            addr = ipaddress.ip_address(str(host))
+        except ValueError:
+            addr = None
+        if addr is not None:
+            cli = Olt.cli_port.is_(None) if cli_port is None else Olt.cli_port == cli_port
+            snmp = Olt.snmp_port.is_(None) if snmp_port is None else Olt.snmp_port == snmp_port
+            return Job.olt_id.in_(
+                select(Olt.id).where(Olt.host == addr, cli, snmp))
+    return Job.olt_id == olt_id
+
+
 async def exists_other_running_job(db: AsyncSession, olt_id: int, exclude_job_id: int,
-                                   exclude_types: tuple[str, ...] = ()) -> bool:
-    """Ada job LAIN yang sedang running untuk OLT ini (di proses mana pun)?
+                                   exclude_types: tuple[str, ...] = (),
+                                   host=None, cli_port=None, snmp_port=None) -> bool:
+    """Ada job LAIN yang sedang running untuk perangkat ini (di proses mana pun)?
 
     Dipakai worker menilai penolakan sesi: hitungan sesi CLI di memori
     satu proses tidak melihat worker lain. Tipe yang dikecualikan
-    (job SNMP saja) tidak memegang sesi CLI, jadi tidak dihitung."""
+    (job SNMP saja) tidak memegang sesi CLI, jadi tidak dihitung.
+    `host` dan port memperluas cakupan ke baris OLT saudara
+    seperangkat (host dan port sama, _device_olt_condition)."""
     stmt = select(Job.id).where(
-        Job.olt_id == olt_id,
+        _device_olt_condition(olt_id, host, cli_port, snmp_port),
         Job.status == "running",
         Job.id != exclude_job_id,
     ).limit(1)
@@ -586,13 +620,17 @@ async def refresh_lock(db: AsyncSession, job_id: int,
     )
 
 async def active_write_job_id(db: AsyncSession, olt_id: int,
-                              write_types, exclude_id: int) -> int | None:
-    """Id job tulis CLI yang sedang running untuk OLT ini, atau None.
+                              write_types, exclude_id: int,
+                              host=None, cli_port=None, snmp_port=None) -> int | None:
+    """Id job tulis CLI yang sedang running untuk perangkat ini, atau None.
     Dipakai worker menunda sinkron berkala selagi aksi tulis operator
     berjalan: beban CLI/SNMP sinkron memperlambat prompt OLT dan
-    membuat aksi pengguna terasa lambat."""
+    membuat aksi pengguna terasa lambat. `host` dan port memperluas cakupan
+    ke baris OLT saudara seperangkat: job tulis saudara memakai prompt
+    perangkat fisik yang sama, jadi sinkron baris ini tetap harus
+    menunggu di belakangnya (_device_olt_condition)."""
     stmt = select(Job.id).where(
-        Job.olt_id == olt_id,
+        _device_olt_condition(olt_id, host, cli_port, snmp_port),
         Job.job_type.in_(tuple(write_types)),
         Job.status == "running",
         Job.id != exclude_id,

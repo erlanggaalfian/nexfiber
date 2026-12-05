@@ -701,7 +701,18 @@ async def _probe_snmp_community_locked(
                 headers={"Retry-After": str(retry_after)})
 
     def _mark_failure() -> None:
-        _probe_failure_at[fail_key] = time.monotonic()
+        now = time.monotonic()
+        _probe_failure_at[fail_key] = now
+        # Entri kedaluwarsa hanya dibuang saat kuncinya berhasil
+        # (pop di jalur sukses): probe gagal ke banyak endpoint
+        # berbeda menumpuk entri mati selamanya di proses API.
+        # Sapu entri yang sudah lewat cooldown begitu peta
+        # membesar; entri segar tidak pernah ikut terbuang.
+        if len(_probe_failure_at) > 256:
+            expired = [k for k, ts in _probe_failure_at.items()
+                       if now - ts >= PROBE_FAILURE_COOLDOWN_S]
+            for k in expired:
+                del _probe_failure_at[k]
 
     try:
         driver_cls = get_driver_class(body.vendor, body.model)

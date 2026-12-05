@@ -188,6 +188,8 @@ def reset_module_caches() -> None:
     tes). Lock ikut dikosongkan: lock asyncio terikat event loop
     tes sebelumnya dan loop baru per tes membuatnya tidak sah.
     """
+    from app.core import db as core_db
+    from app.drivers import zte_c320
     from app.services import (
         auth_service,
         genieacs_service,
@@ -197,6 +199,7 @@ def reset_module_caches() -> None:
         onu_traffic_service,
         tr069_service,
     )
+    from app.worker import main as worker_main
 
     auth_service._fails.clear()
     genieacs_service._devices_cache.clear()
@@ -221,6 +224,15 @@ def reset_module_caches() -> None:
     onu_traffic_service._live_prev.clear()
     tr069_service.clear_derive_cache()
     tr069_service._DERIVE_TASKS.clear()
+    # Keadaan modul di luar service (putaran 60): kunci SNMP per
+    # perangkat dan hitungan sesi CLI worker hidup lintas tes
+    # (lock terikat loop tes sebelumnya, hitungan sesi bocor
+    # membuat _other_cli_activity menjawab True palsu), dan cache
+    # nama uplink driver berkunci host:port dengan TTL 600 detik
+    # menyajikan nama port tes sebelumnya ke fake berhost sama.
+    core_db._snmp_locks.clear()
+    worker_main._cli_sessions.clear()
+    zte_c320._UPLINK_NAMES_CACHE.clear()
 
 
 @pytest.fixture(autouse=True)

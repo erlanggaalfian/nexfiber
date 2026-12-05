@@ -588,8 +588,10 @@ async def test_probe_cli_mengecualikan_job_acs(monkeypatch):
 
     captured: dict = {}
 
-    async def fake_exists(_db, _olt_id, _job_id, exclude_types=()):
+    async def fake_exists(_db, _olt_id, _job_id, exclude_types=(), host=None,
+                          cli_port=None, snmp_port=None):
         captured["exclude"] = set(exclude_types)
+        captured["host"] = host
         return False
 
     async def fake_lock(_db, _olt_id):
