@@ -21,11 +21,11 @@ import math
 import re
 import time
 
-from sqlalchemy import case, delete, func, or_, select, text
+from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db import olt_cli_lock
+from app.core.db import cli_read_session, olt_cli_lock
 from app.core.exceptions import (
     CommandRejectedError,
     ConflictError,
@@ -34,24 +34,22 @@ from app.core.exceptions import (
     NotFoundError,
     NotSupportedError,
     TooManyRequestsError,
+    format_validation_errors,
     is_session_refusal,
 )
 from app.core.exceptions import ValidationAppError as ValidationError
-from app.core.exceptions import format_validation_errors
 from app.core.ipv4 import StaticIpv4Error, normalize_ipv4, normalize_static_ipv4
 from app.core.payload_int import job_payload
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, owner_scope_id, scope_olt_ids
 from app.core.security import encrypt_secret
 from app.core.serial import is_valid_serial, normalize_serial
-from app.schemas.base import BIGINT_MAX
 from app.drivers import zte_onu_actions as za
 from app.drivers.errors import CommandValidationError
 from app.drivers.errors import redact_secrets as _redact_secrets
 from app.drivers.onu_report import parse_current_ip, parse_wan_ip
 from app.models.olt import Olt, PonPort
 from app.models.onu import Onu
-from app.models.unconfigured_onu import UnconfiguredOnu
 from app.models.onu_type import OnuType
 from app.models.speed_profile import SpeedProfile
 from app.models.splitter import Splitter
@@ -60,6 +58,7 @@ from app.models.vlan import Vlan
 from app.models.zone import Zone
 from app.repositories import onu_repo
 from app.repositories.activity_log_repo import log_activity
+from app.schemas.base import BIGINT_MAX
 from app.services import onu_service
 
 log = logging.getLogger("nexfiber.onu_action")
@@ -320,8 +319,13 @@ async def _refresh_ip_from_device(db: AsyncSession, onu: Onu, pon: PonPort,
     identity = (getattr(onu, "pon_port_id", None), onu.onu_index,
                 getattr(onu, "serial_number", None))
     try:
-        raw = await build_driver(olt).fetch_onu_ip_host(
-            pon.slot, pon.port, onu.onu_index)
+        # Sesi baca live didaftarkan (kunci shared) supaya worker
+        # melihatnya saat menilai penolakan sesi: batas sesi
+        # perangkat yang habis oleh bacaan ini menunda job worker
+        # tanpa penalti, bukan menggagalkannya.
+        async with cli_read_session(getattr(olt, "id", None)):
+            raw = await build_driver(olt).fetch_onu_ip_host(
+                pon.slot, pon.port, onu.onu_index)
     except Exception as exc:
         _refresh_ip_state[onu.id] = {
             **_refresh_ip_state.get(onu.id, {}),
@@ -893,8 +897,9 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
 
     # external-id: kolom DB saja, tidak menyentuh perangkat.
     if kind == "external-id":
-        from app.schemas.onu import OnuInfoBody
         from pydantic import ValidationError as PydanticValidationError
+
+        from app.schemas.onu import OnuInfoBody
         try:
             info = OnuInfoBody.model_validate({"external_id": body.get("external_id")})
         except PydanticValidationError as exc:

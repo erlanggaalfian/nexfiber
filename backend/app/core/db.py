@@ -16,6 +16,15 @@ SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 # Namespace tetap advisory lock per OLT; harus sama di semua proses.
 CLI_LOCK_NAMESPACE = 0x6E78  # 'nx'
+# Namespace pendaftaran sesi CLI BACA live proses API (kunci shared):
+# worker membacanya di pg_locks saat menilai penolakan sesi, supaya
+# sesi baca API yang menghabiskan batas sesi perangkat tidak membuat
+# job worker dihitung gagal sungguhan.
+CLI_READ_LOCK_NAMESPACE = 0x6E79  # 'ny'
+# Namespace kunci pemimpin scheduler worker: hanya satu proses yang
+# menjalankan jadwal berkala (purge/scrub/advance rantai), proses
+# worker lain tetap mengklaim job lewat SKIP LOCKED.
+SCHEDULER_LOCK_NAMESPACE = 0x6E7A  # 'nz'
 
 # Kunci SNMP per OLT dalam satu proses worker: job SNMP mandiri dan fase
 # SNMP sync_olt_metrics tidak boleh berjalan bersamaan untuk OLT yang
@@ -68,6 +77,97 @@ async def olt_cli_lock(olt_id: int) -> AsyncIterator[bool]:
                     logging.getLogger("nexfiber.db").warning(
                         "advisory unlock OLT %s gagal; koneksi ditutup",
                         olt_id, exc_info=True)
+                    try:
+                        await conn.invalidate()
+                    except Exception:
+                        pass
+
+
+@asynccontextmanager
+async def cli_read_session(olt_id: int | None) -> AsyncIterator[None]:
+    """Daftarkan satu sesi CLI baca live selama konteks berjalan.
+
+    Kunci advisory SHARED level sesi pada koneksi khusus: banyak
+    pembaca boleh memegangnya bersamaan (bacaan paralel memang
+    diizinkan), yang penting keberadaannya terlihat worker lewat
+    pg_locks saat menilai penolakan sesi. Pendaftaran bersifat
+    best-effort: gagal mendaftar (DB sesaat bermasalah) tidak boleh
+    menggagalkan bacaan itu sendiri — perilaku kembali seperti
+    sebelum pendaftaran ada, dan bacaan tetap menjawab jujur."""
+    if olt_id is None:
+        yield
+        return
+    key = olt_id % 2**31
+    conn = None
+    locked = False
+    try:
+        conn = await engine.connect()
+        await conn.exec_driver_sql(
+            f"SELECT pg_advisory_lock_shared({CLI_READ_LOCK_NAMESPACE}, {key})")
+        locked = True
+    except Exception:
+        logging.getLogger("nexfiber.db").warning(
+            "pendaftaran sesi baca CLI OLT %s gagal; bacaan jalan tanpa "
+            "terdaftar", olt_id, exc_info=True)
+    try:
+        yield
+    finally:
+        if conn is not None:
+            if locked:
+                try:
+                    await conn.exec_driver_sql(
+                        f"SELECT pg_advisory_unlock_shared("
+                        f"{CLI_READ_LOCK_NAMESPACE}, {key})")
+                except Exception:
+                    # Sama seperti olt_cli_lock: koneksi di-invalidate
+                    # supaya kunci sesi tidak bocor ke pemakai pool
+                    # berikutnya; Postgres melepasnya saat koneksi tutup.
+                    try:
+                        await conn.invalidate()
+                    except Exception:
+                        pass
+            await conn.close()
+
+
+async def cli_read_lock_held(session: AsyncSession, olt_id: int) -> bool:
+    """True bila ada sesi CLI baca live terdaftar untuk OLT ini.
+
+    Pasangan cli_read_session: kunci dua-int shared tercatat di
+    pg_locks sebagai locktype advisory, classid=namespace baca,
+    objid=key, objsubid=2, mode ShareLock."""
+    key = olt_id % 2**31
+    found = await session.scalar(
+        text(
+            "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted "
+            "AND classid = :ns AND objid = :key AND objsubid = 2 LIMIT 1"
+        ),
+        {"ns": CLI_READ_LOCK_NAMESPACE, "key": key},
+    )
+    return found is not None
+
+
+@asynccontextmanager
+async def scheduler_leadership() -> AsyncIterator[bool]:
+    """Coba pegang kepemimpinan scheduler selama konteks berjalan.
+
+    Yield True bila proses ini pemimpin (boleh menjalankan jadwal
+    berkala), False bila proses lain sudah memimpin. Kunci level
+    sesi pada koneksi khusus yang dipegang selama konteks: pemimpin
+    yang mati melepas kunci lewat penutupan koneksi, dan penantang
+    yang mencoba lagi berkala mengambil alih tanpa campur tangan."""
+    async with engine.connect() as conn:
+        got = bool(await conn.scalar(
+            text("SELECT pg_try_advisory_lock(:ns, 1)"),
+            {"ns": SCHEDULER_LOCK_NAMESPACE},
+        ))
+        try:
+            yield got
+        finally:
+            if got:
+                try:
+                    await conn.exec_driver_sql(
+                        f"SELECT pg_advisory_unlock({SCHEDULER_LOCK_NAMESPACE}, 1)")
+                except Exception:
                     try:
                         await conn.invalidate()
                     except Exception:

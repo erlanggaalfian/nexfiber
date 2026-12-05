@@ -128,11 +128,16 @@ def _acs_client(handler) -> acs.GenieAcsClient:
 
 
 async def test_task_acs_202_terantre_200_terkirim():
-    queued = await _acs_client(
-        lambda _r: httpx.Response(202, json={"_id": "task1"})).reboot("dev1")
+    def handler(status):
+        def _handler(request):
+            if request.method == "GET":
+                return httpx.Response(200, json=[])
+            return httpx.Response(status, json={"_id": "task1"})
+        return _handler
+
+    queued = await _acs_client(handler(202)).reboot("dev1")
     assert queued is True
-    sent = await _acs_client(
-        lambda _r: httpx.Response(200, json={"_id": "task1"})).reboot("dev1")
+    sent = await _acs_client(handler(200)).reboot("dev1")
     assert sent is False
 
 
@@ -181,7 +186,7 @@ async def test_onu_detail_tr069_tidak_commit(monkeypatch):
     async def fake_client(_db):
         return object()
 
-    async def fake_verified(_client, _onu, _mgmt_ip=None):
+    async def fake_verified(_client, _onu, _mgmt_ip=None, **_kw):
         order.append("http")
         return "dev1", raw
 

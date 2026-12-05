@@ -38,7 +38,7 @@ Aturan keras untuk semua purge di sini:
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, delete, exists, or_, select
+from sqlalchemy import Text, and_, cast, delete, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.activity_log import ActivityLog
@@ -178,35 +178,54 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
             total += changed
         if len(rows) < BATCH or changed == 0:
             break
-    # Payload tr069_set_params memuat password PPPoE/WiFi mentah: sesudah
-    # job terminal melewati ambang yang sama, password dikosongkan
-    # permanen dari DB (worker tidak lagi membutuhkannya). Penanda
-    # sensitive_scrubbed di payload menghentikan pemrosesan ulang.
+    # Payload job bisa memuat password PPPoE/WiFi mentah
+    # (tr069_set_params, onu_mode): sesudah job terminal melewati
+    # ambang yang sama, nilai rahasia dikosongkan permanen dari DB
+    # (worker tidak lagi membutuhkannya). Berlaku SEMUA tipe job,
+    # bukan daftar tipe: scrub_payload_secrets hanya menyentuh
+    # kunci rahasia sehingga payload tipe lain tidak berubah isinya
+    # selain penanda, sedangkan tipe masa depan yang membawa
+    # rahasia tidak bertahan 180 hari hanya karena belum
+    # ditambahkan ke daftar di sini (filosofi yang sama dengan
+    # sensor payload redact_job). Penanda sensitive_scrubbed di
+    # payload menghentikan pemrosesan ulang. Saringan teks SQL
+    # membatasi pemrosesan ke payload yang mungkin memuat kunci
+    # rahasia (potongan nama yang sama dengan _SECRET_KEY_PARTS
+    # job_service plus "key" untuk segmen path berakhiran Key):
+    # tanpa saringan ini setiap payload job terminal ikut ditandai
+    # dan terhitung scrubbed walau tidak pernah memuat rahasia.
+    # Saringan hanya penyempit; scrub_payload_secrets yang
+    # memutuskan nilai mana yang benar-benar rahasia.
+    payload_text = cast(Job.payload, Text)
+    secret_hint = or_(*(
+        payload_text.ilike(f"%{hint}%")
+        for hint in ("password", "passphrase", "preshared", "psk",
+                     "secret", "key")))
     while True:
         rows = list((await db.execute(
             select(Job).where(
-                Job.job_type.in_(("tr069_set_params", "onu_mode")),
                 Job.status.in_(("success", "failed", "cancelled")),
                 Job.finished_at.is_not(None), Job.finished_at < cutoff,
                 Job.payload.is_not(None),
                 ~Job.payload.has_key("sensitive_scrubbed"),
+                secret_hint,
             ).order_by(Job.id).limit(BATCH)
         )).scalars())
-        changed = 0
+        processed = 0
+        scrubbed = 0
         for job in rows:
             payload = scrub_payload_secrets(job.payload)
-            if payload is not None and payload != job.payload:
-                payload["sensitive_scrubbed"] = True
-                job.payload = payload
-                changed += 1
-            elif payload is not None:
-                payload["sensitive_scrubbed"] = True
-                job.payload = payload
-                changed += 1
-        if changed:
+            if payload is None:
+                continue
+            if payload != job.payload:
+                scrubbed += 1
+            payload["sensitive_scrubbed"] = True
+            job.payload = payload
+            processed += 1
+        if processed:
             await db.commit()
-            total += changed
-        if len(rows) < BATCH or changed == 0:
+            total += scrubbed
+        if len(rows) < BATCH or processed == 0:
             return total
 
 

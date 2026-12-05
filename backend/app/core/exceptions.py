@@ -110,6 +110,17 @@ class DriverError(AppError):
 
     status_code = 502
 
+class DeferExpiredError(AppError):
+    """Penundaan tanpa penalti (sesi sibuk/penolakan sesi) melewati
+    batasnya: job ditutup jujur sebagai gagal, tetapi kegagalan ini
+    BUKAN bukti perangkat tidak terjangkau — penyebabnya antrean yang
+    tidak bergerak, bukan jawaban perangkat. Sengaja bukan subclass
+    DriverError supaya _apply_failure_outcome tidak menghitungnya
+    bukti konektivitas dan tidak menandai OLT sehat unreachable."""
+
+    status_code = 409
+
+
 class CommandRejectedError(DriverError):
     """OLT answered with an error pattern — deterministic, so the worker does not retry it."""
 

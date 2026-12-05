@@ -286,7 +286,7 @@ def test_delete_device_sudah_hilang_sukses(monkeypatch):
     async def fake_client(db):
         return object()
 
-    async def fake_verified(client, onu_):
+    async def fake_verified(client, onu_, mgmt_ip=None, **_kw):
         return None, None
 
     recorded = {}

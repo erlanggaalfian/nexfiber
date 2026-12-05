@@ -94,7 +94,14 @@ def _instances(node) -> list[tuple[str, dict]]:
         return []
     out = []
     for key, value in node.items():
-        if not key.isdigit() or not isinstance(value, dict):
+        # Digit ASCII berbatas: isdigit menerima digit Unicode
+        # non-desimal (mis. superscript) yang int() tolak, dan
+        # string digit raksasa meledakkan int() batas 4300 digit —
+        # kunci aneh dari pohon ACS rusak tidak boleh menggagalkan
+        # ringkasan device, ia cukup dilewati sebagai bukan instance.
+        if not isinstance(key, str) or not key.isascii() \
+                or not key.isdigit() or len(key) > 6 \
+                or not isinstance(value, dict):
             continue
         out.append((key, value))
     return sorted(out, key=lambda kv: int(kv[0]))
@@ -166,6 +173,15 @@ class GenieAcsClient:
             raise AcsError(
                 f"GenieACS NBI tidak terjangkau: {type(exc).__name__}",
                 transient=True) from exc
+        if 300 <= resp.status_code < 400:
+            # Redirect bukan bukti permintaan diproses NBI: proxy di
+            # depan NBI yang menjawab 301/302 membuat task tidak
+            # pernah dibuat, tetapi status <400 sebelumnya dibaca
+            # sukses terkirim. Keadaan ACS tidak diketahui, sesaat.
+            raise AcsError(
+                f"GenieACS NBI menjawab redirect HTTP {resp.status_code} "
+                f"untuk {method} {path}; periksa layanan GenieACS",
+                transient=True, status=resp.status_code)
         if resp.status_code >= 400:
             raise AcsError(
                 f"GenieACS NBI menjawab HTTP {resp.status_code} untuk {method} {path}",
@@ -224,10 +240,12 @@ class GenieAcsClient:
             _devices_cache[key] = (time.monotonic(), devices)
             return devices
 
-    async def get_device(self, device_id: str) -> dict | None:
+    async def get_device(self, device_id: str,
+                         timeout: float = 10.0) -> dict | None:
         q = quote(json.dumps({"_id": device_id}))
         try:
-            data = await self._request("GET", f"/devices/?query={q}")
+            data = await self._request(
+                "GET", f"/devices/?query={q}", timeout=timeout)
         except AcsError as exc:
             # 404 = device memang tidak ada (bukti bersih ketiadaan,
             # sama seperti array kosong); galat lain tetap galat.
@@ -317,12 +335,42 @@ class GenieAcsClient:
                 return host == mgmt_ip
         return False
 
+    # Batas waktu TOTAL satu pencarian device: tiap permintaan NBI
+    # sendiri berbatas 10 detik, tetapi pencarian menjalankan
+    # belasan permintaan berurutan (kandidat serial, dua akar
+    # query, suffix, IP manajemen), jadi NBI yang menerima koneksi
+    # tetapi tidak pernah menjawab menahan jalur pemanggil
+    # (panel TR-069, resolusi job ACS) sampai dua menit lebih.
+    # Pola yang sama dengan derive berbatas 2 detik di Detail ONU
+    # (ea76f5a): pencarian yang kehabisan anggaran menjawab
+    # AcsError sesaat (keadaan ACS tidak diketahui, job di-retry),
+    # bukan None yang menyamar sebagai "belum terdaftar".
+    FIND_DEVICE_BUDGET_S = 30.0
+
     async def find_device_id(self, serial: str,
                              mgmt_ip: str | None = None,
-                             pppoe_username: str | None = None) -> str | None:
+                             pppoe_username: str | None = None,
+                             budget_s: float | None = None) -> str | None:
         serial = _clean_serial(serial)
         if not serial:
             return None
+        budget = self.FIND_DEVICE_BUDGET_S if budget_s is None else budget_s
+        deadline = time.monotonic() + max(budget, 0.0)
+
+        def _remaining() -> float:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                exc = AcsError(
+                    "Pencarian device GenieACS melewati batas waktu; "
+                    "keadaan ACS tidak diketahui, coba lagi",
+                    transient=True)
+                # Penanda supaya penangkap galat strategi di bawah
+                # meneruskan galat anggaran ini apa adanya, bukan
+                # mencatatnya lalu melanjutkan strategi berikutnya
+                # yang anggaran waktunya sudah habis juga.
+                exc.budget_exceeded = True  # type: ignore[attr-defined]
+                raise exc
+            return min(left, 10.0)
         candidates = [serial]
         alt = alt_serial(serial)
         if alt and alt != serial:
@@ -348,16 +396,22 @@ class GenieAcsClient:
 
         async def _query_rows(path: str, what: str) -> list[dict]:
             try:
-                data = await self._request("GET", path)
+                data = await self._request(
+                    "GET", path, timeout=_remaining())
                 return self._require_dict_list(data, what)
             except AcsError as exc:
+                if getattr(exc, "budget_exceeded", False):
+                    raise
                 _note_error(exc)
                 return []
 
         async def _verified_raw(device_id: str) -> dict | None:
             try:
-                return await self.get_device(device_id)
+                return await self.get_device(
+                    device_id, timeout=_remaining())
             except AcsError as exc:
+                if getattr(exc, "budget_exceeded", False):
+                    raise
                 _note_error(exc)
                 return None
 
@@ -366,8 +420,10 @@ class GenieAcsClient:
             # punya rute GET /devices/{id} (menjawab 405), dan query
             # kosong adalah bukti bersih device ber-id itu tidak ada.
             try:
-                data = await self.get_device(s)
+                data = await self.get_device(s, timeout=_remaining())
             except AcsError as exc:
+                if getattr(exc, "budget_exceeded", False):
+                    raise
                 _note_error(exc)
                 data = None
             if isinstance(data, dict):
@@ -549,18 +605,19 @@ class GenieAcsClient:
         pabrik, task kedua yang terantre akan mengeksekusi reset lagi
         sesudah perangkat inform kembali dan bisa menghapus
         konfigurasi yang baru dipasang sesudah reset pertama. Daftar
-        task pending adalah bukti server-side-nya. Best-effort:
-        daftar tidak terbaca (NBI menjawab bentuk tak dikenal atau
-        galat) berarti tidak ada bukti duplikat, pemanggil lanjut
-        mengirim seperti sebelumnya, bukan menggagalkan aksi sah.
+        task pending adalah bukti server-side-nya. Daftar tidak
+        terbaca BUKAN bukti tidak ada duplikat: menjawab False di
+        sana membuat retry mengirim reset kedua tepat pada keadaan
+        NBI sedang bermasalah. Galat diteruskan sebagai AcsError
+        sesaat supaya job dicoba lagi, bukan lanjut kirim.
         """
-        try:
-            q = quote(json.dumps({"device": device_id}))
-            data = await self._request("GET", f"/tasks/?query={q}")
-        except AcsError:
-            return False
+        q = quote(json.dumps({"device": device_id}))
+        data = await self._request("GET", f"/tasks/?query={q}")
         if not isinstance(data, list):
-            return False
+            raise AcsError(
+                "Balasan GenieACS NBI untuk daftar task bentuknya "
+                "tidak dikenal; periksa layanan GenieACS",
+                transient=True)
         return any(isinstance(t, dict) and t.get("name") == name
                    for t in data)
 
@@ -1158,7 +1215,13 @@ async def _send_fh_rule(client: GenieAcsClient, device_id: str,
             continue
         value = rule_fields[key]
         if cast == "bool":
-            value = 1 if value in (True, 1, "1") else 0
+            parsed = _fh_bool(value)
+            if parsed is None:
+                # Nilai tak dikenal tidak boleh diam-diam menjadi 0:
+                # aturan aktif berubah nonaktif tanpa bukti.
+                raise AcsError(
+                    f"nilai boolean tidak dikenal untuk field {key}")
+            value = 1 if parsed else 0
         params[f"{FH_ACL_BASE}.Rule.{index}.{suffix}"] = (value, typ)
         sent.append(key)
     if include_defaults:
@@ -1179,14 +1242,71 @@ async def _send_fh_rule(client: GenieAcsClient, device_id: str,
             "failed": [], "failed_transient": []}
 
 
+def _fh_rule_empty(node) -> bool:
+    return not _val(node, "Protocol") and not _val(node, "StartIp") \
+        and not _val(node, "EndIp")
+
+
+def _fh_snapshot_from_device(acl) -> list[tuple[str, dict]]:
+    """Snapshot aturan ACL yang benar-benar ada di perangkat.
+
+    Instance kosong bukan aturan dan tidak masuk snapshot. Enable
+    aturan yang tidak terbaca menghentikan tambah SEBELUM
+    addObject meresetnya: aturan yang tidak bisa dipulihkan persis
+    tidak boleh dihancurkan lebih dulu."""
+    snapshot = []
+    for idx, node in _instances(acl.get("Rule")):
+        if _fh_rule_empty(node):
+            continue
+        enable = _fh_bool(_val(node, "Enable"))
+        if enable is None:
+            raise AcsError(
+                f"Nilai Enable aturan ACL {idx} tidak terbaca; "
+                "tambah aturan dibatalkan supaya aturan lama tidak hilang")
+        snapshot.append((idx, {
+            "enable": enable,
+            "start_ip": _val(node, "StartIp") or "",
+            "end_ip": _val(node, "EndIp") or "",
+            "protocol": _val(node, "Protocol") or "ALL",
+            "interface": _val(node, "Interface") or "WAN",
+        }))
+    return snapshot
+
+
+async def _fh_restore_snapshot(client: GenieAcsClient, device_id: str,
+                               snapshot: list[tuple[str, dict]]) -> dict:
+    """Pasang ulang semua aturan snapshot; kegagalan satu aturan
+    tidak menghentikan pemulihan aturan lain. Hasil kosong berarti
+    seluruh snapshot pulih."""
+    failed: list[str] = []
+    failed_transient: list[str] = []
+    for idx, old_fields in snapshot:
+        res = await _send_fh_rule(
+            client, device_id, idx, old_fields, include_defaults=True)
+        failed.extend(res["failed"])
+        failed_transient.extend(res["failed_transient"])
+    return {"sent": [], "queued": [], "failed": failed,
+            "failed_transient": failed_transient}
+
+
 async def edit_fh_acl(client: GenieAcsClient, device_id: str,
-                      fields: dict) -> dict:
+                      fields: dict, *, saved_snapshot=None,
+                      snapshot_store=None) -> dict:
     """Saklar utama + CRUD aturan ACL FiberHome.
 
     action: set_master (acl_enable), add, update (index), delete
     (index). Tambah aturan memakai ulang instance kosong sisa
     addObject yang pengisiannya gagal (idempoten terhadap retry,
     pola add_port_mapping).
+
+    saved_snapshot/snapshot_store: snapshot aturan lama yang
+    dipersist pemanggil (payload job) SEBELUM addObject pertama.
+    Firmware mereset aturan lama saat addObject; bila pemulihan
+    gagal sesaat, retry membaca perangkat yang aturannya sudah
+    kosong dan snapshot dari perangkat tidak lagi memuat isi
+    aslinya — tanpa snapshot tersimpan, retry mengisi instance
+    kosong dengan aturan baru dan aturan lama hilang diam-diam
+    (temuan putaran 56).
     """
     action = str(fields.get("action") or "set_master")
     if action == "set_master":
@@ -1241,27 +1361,55 @@ async def edit_fh_acl(client: GenieAcsClient, device_id: str,
     # add: firmware HG6045F3 me-RESET semua rule lama jadi kosong
     # saat addObject (bug terkonfirmasi SmartOLT live), jadi snapshot
     # aturan lama dipasang ulang sesudah addObject sebelum aturan
-    # baru diisi. Instance kosong sisa addObject yang pengisiannya
-    # gagal dipakai ulang (idempoten terhadap retry).
+    # baru diisi.
     before = await client.get_device(device_id)
     if before is None:
         raise AcsError("Device tidak ditemukan di ACS")
     acl = (before.get("InternetGatewayDevice") or {}).get("X_FH_ACL") or {}
-    snapshot = []
-    for idx, node in _instances(acl.get("Rule")):
-        snapshot.append((idx, {
-            "enable": _fh_bool(_val(node, "Enable")) is not False,
-            "start_ip": _val(node, "StartIp") or "",
-            "end_ip": _val(node, "EndIp") or "",
-            "protocol": _val(node, "Protocol") or "ALL",
-            "interface": _val(node, "Interface") or "WAN",
-        }))
-    for idx, node in _instances(acl.get("Rule")):
-        if not _val(node, "Protocol") and not _val(node, "StartIp") \
-                and not _val(node, "EndIp"):
+    instances = _instances(acl.get("Rule"))
+    empties = [idx for idx, node in instances if _fh_rule_empty(node)]
+    if saved_snapshot is not None:
+        snapshot = [(str(idx), dict(old)) for idx, old in saved_snapshot]
+    else:
+        snapshot = _fh_snapshot_from_device(acl)
+    snapshot_idx = {idx for idx, _old in snapshot}
+    extra_empties = [idx for idx in empties if idx not in snapshot_idx]
+    if saved_snapshot is not None:
+        # Retry sesudah addObject pernah jalan: pulihkan snapshot
+        # tersimpan dulu (aturan ter-reset kembali utuh), baru isi
+        # instance kosong di luar snapshot. Pemulihan belum tuntas
+        # berarti aturan baru belum boleh diisi.
+        res = await _fh_restore_snapshot(client, device_id, snapshot)
+        if res["failed"] or res["failed_transient"]:
+            return res
+        if extra_empties:
             return await _send_fh_rule(
-                client, device_id, idx, rule_fields, include_defaults=True)
-    before_idx = {i for i, _n in _instances(acl.get("Rule"))}
+                client, device_id, extra_empties[0], rule_fields,
+                include_defaults=True)
+        # Instance baru belum ada (addObject sebelumnya masih
+        # terantre): lanjut ke addObject di bawah, snapshot yang
+        # sama dipasang ulang sesudahnya.
+    elif len(extra_empties) == 1:
+        # Satu instance kosong sisa addObject yang pemulihannya
+        # tuntas: pakai ulang (idempoten terhadap retry).
+        return await _send_fh_rule(
+            client, device_id, extra_empties[0], rule_fields,
+            include_defaults=True)
+    elif len(extra_empties) > 1 and snapshot:
+        # Banyak instance kosong di samping aturan utuh tanpa
+        # snapshot tersimpan: pemulihan percobaan lama (sebelum
+        # snapshot dipersist) mungkin belum tuntas dan isi aturan
+        # ter-reset sudah tidak ada di perangkat. Mengisi satu
+        # kosong lalu menjawab sukses akan menyembunyikan kehilangan
+        # itu; gagal jujur supaya operator memeriksa tabel ACL.
+        raise AcsError(
+            "Ditemukan beberapa instance aturan ACL kosong; aturan "
+            "lama mungkin ter-reset percobaan sebelumnya, periksa "
+            "tabel ACL sebelum menambah aturan")
+    # Persist snapshot SEBELUM addObject mereset aturan lama.
+    if snapshot_store is not None and saved_snapshot is None and snapshot:
+        await snapshot_store(snapshot)
+    before_idx = {i for i, _n in instances}
     queued = await client.add_object(device_id, f"{FH_ACL_BASE}.Rule")
     if queued:
         return {"sent": [], "queued": ["acl_rule"], "failed": [],
@@ -1273,12 +1421,11 @@ async def edit_fh_acl(client: GenieAcsClient, device_id: str,
                if i not in before_idx]
     if not new_idx:
         raise AcsError("Instance aturan ACL baru tidak ditemukan sesudah addObject")
-    # Pasang ulang aturan lama yang ter-reset addObject.
-    for idx, old_fields in snapshot:
-        res = await _send_fh_rule(
-            client, device_id, idx, old_fields, include_defaults=True)
-        if res["failed"] or res["failed_transient"]:
-            return res
+    # Pasang ulang aturan lama yang ter-reset addObject; aturan
+    # baru hanya diisi sesudah pemulihan tuntas.
+    res = await _fh_restore_snapshot(client, device_id, snapshot)
+    if res["failed"] or res["failed_transient"]:
+        return res
     return await _send_fh_rule(
         client, device_id, new_idx[0], rule_fields, include_defaults=True)
 
@@ -1446,9 +1593,18 @@ def _fh_acl_summary(igd: dict, info: dict) -> dict | None:
 
 
 def _fh_bool(value) -> bool | None:
-    if value in (1, "1", True):
+    """Bool TR-069 yang terbaca pasti; bentuk lain None (tidak
+    terbaca), tidak pernah ditebak."""
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("1", "true"):
+            return True
+        if lowered in ("0", "false"):
+            return False
+        return None
+    if value in (1, True):
         return True
-    if value in (0, "0", False):
+    if value in (0, False):
         return False
     return None
 

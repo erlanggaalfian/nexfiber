@@ -187,7 +187,7 @@ async def test_derive_melepas_db_sebelum_http_nbi(monkeypatch):
         def __init__(self, _base):
             pass
 
-        async def get_device(self, _device_id):
+        async def get_device(self, _device_id, **_kw):
             seen.append(db.in_txn)
             return device
 
@@ -217,7 +217,7 @@ async def test_derive_acs_mati_tetap_none(monkeypatch):
         def __init__(self, _base):
             pass
 
-        async def get_device(self, _device_id):
+        async def get_device(self, _device_id, **_kw):
             raise acs.AcsError("NBI tidak terjangkau")
 
         def serial_matches(self, _serial, _raw):
@@ -288,7 +288,10 @@ async def test_task_tanpa_pending_tetap_dikirim():
 
 
 @pytest.mark.asyncio
-async def test_daftar_task_gagal_tetap_kirim_best_effort():
+async def test_daftar_task_gagal_tidak_kirim_buta():
+    # Putaran 56: daftar task pending tidak terbaca bukan bukti
+    # tidak ada duplikat; reboot/reset tidak dikirim buta, galat
+    # sesaat diteruskan supaya job dicoba lagi.
     posts = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -297,6 +300,6 @@ async def test_daftar_task_gagal_tetap_kirim_best_effort():
         posts.append(request)
         return httpx.Response(200, json={"_id": "t2"})
 
-    queued = await _acs_client(handler).reboot("dev1")
-    assert queued is False
-    assert len(posts) == 1
+    with pytest.raises(acs.AcsError):
+        await _acs_client(handler).reboot("dev1")
+    assert posts == []

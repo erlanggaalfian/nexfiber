@@ -11,11 +11,13 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import re
+import time
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import String, cast, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings as app_settings
 from app.core.exceptions import (
     CommandRejectedError,
     ConflictError,
@@ -24,19 +26,18 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationAppError,
 )
-from app.core.payload_int import job_payload as _job_payload
-from app.core.payload_int import payload_int as _payload_int
 from app.core.ipv4 import (
     StaticIpv4Error,
     normalize_ipv4,
     normalize_netmask,
     normalize_static_ipv4,
 )
+from app.core.payload_int import job_payload as _job_payload
+from app.core.payload_int import payload_int as _payload_int
 from app.core.payload_int import payload_int_or_default as _payload_int_or_default
 from app.core.payload_int import strict_int as _strict_int
 from app.core.rbac import scope_olt_ids
-from app.core.security import decrypt_credential, encrypt_secret
-from app.core.config import settings as app_settings
+from app.core.security import decrypt_credential, decrypt_secret, encrypt_secret
 from app.drivers.base import OltDriver
 from app.drivers.errors import result_error
 from app.models.job import Job
@@ -45,8 +46,8 @@ from app.models.onu import Onu
 from app.models.setting import Setting
 from app.models.tr069 import Tr069Profile
 from app.models.user import User
-from app.repositories.activity_log_repo import log_activity
 from app.repositories import onu_repo
+from app.repositories.activity_log_repo import log_activity
 from app.services import genieacs_service as acs
 from app.services.job_service import enqueue
 
@@ -514,7 +515,11 @@ async def onu_detail(db: AsyncSession, onu_id: int, user: User) -> dict:
         # expire_on_commit=False: atribut onu tetap terbaca sesudah
         # commit untuk pencocokan serial di _verified_device.
         await db.commit()
-        device_id, raw = await _verified_device(client, onu, mgmt_ip)
+        # Jalur request panel TR-069: resolusi berbatas total 8
+        # detik; NBI lambat menjawab acs_error jujur, bukan
+        # menahan GET puluhan detik.
+        device_id, raw = await _verified_device(
+            client, onu, mgmt_ip, budget_s=8.0)
         if device_id and raw:
             # GET murni baca: id hasil resolusi dipakai lokal untuk
             # ringkasan ini saja. Penyimpanan cache id adalah tugas
@@ -1161,10 +1166,19 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # yang sama dengan jalur utama (AsyncSession tidak aman konkuren).
     try:
         acs_client = await _client(db)
-        mgmt_ip = await _onu_mgmt_ip(db, onu)
+    except ForbiddenError:
+        # Fitur TR-069 dinonaktifkan sesudah job antre: push tidak
+        # boleh tetap mendorong profil ke ONU. ForbiddenError
+        # permanen di worker, job ditutup jujur.
+        raise
     except Exception:  # noqa: BLE001 - tanpa klien ACS penantian dilewati
         acs_client = None
-        mgmt_ip = None
+    mgmt_ip = None
+    if acs_client is not None:
+        try:
+            mgmt_ip = await _onu_mgmt_ip(db, onu)
+        except Exception:  # noqa: BLE001 - IP manajemen hanya cadangan pencocokan
+            mgmt_ip = None
     registration = asyncio.create_task(
         _await_registration(acs_client, onu.serial_number, mgmt_ip)) \
         if acs_client is not None else None
@@ -1279,7 +1293,13 @@ async def _await_registration(client, serial_number: str,
         deadline = asyncio.get_running_loop().time() + 90
         while True:
             try:
-                device_id = await client.find_device_id(serial_number, mgmt_ip)
+                # Anggaran pencarian adalah sisa tenggat penantian
+                # ini: satu pencarian lambat tidak boleh melewati
+                # 90 detik lalu menunda penyelesaian job push.
+                device_id = await client.find_device_id(
+                    serial_number, mgmt_ip,
+                    budget_s=max(
+                        deadline - asyncio.get_running_loop().time(), 0.0))
             except acs.AcsError:
                 device_id = None
             if device_id:
@@ -1312,7 +1332,8 @@ async def _onu_mgmt_ip(db: AsyncSession, onu: Onu) -> str | None:
 
 async def _verified_device(
         client: acs.GenieAcsClient, onu: Onu,
-        mgmt_ip: str | None = None) -> tuple[str | None, dict | None]:
+        mgmt_ip: str | None = None,
+        budget_s: float = 30.0) -> tuple[str | None, dict | None]:
     """(device_id, raw) yang terbukti milik ONU ini.
 
     Id tersimpan yang serial dan IP-nya tidak cocok tidak langsung
@@ -1325,21 +1346,40 @@ async def _verified_device(
     dipakai; bila pencarian tidak menemukan apa-apa, id tersimpan
     (yang hanya disimpan sesudah verifikasi push/resolusi dan
     dikosongkan replace) tetap dipercaya.
+
+    Seluruh resolusi berbatas waktu total budget_s: tiap permintaan
+    NBI sendiri berbatas 10 detik, tetapi rangkaiannya (get_device,
+    pencarian, get_device lagi) tanpa batas total menahan jalur
+    request puluhan detik saat NBI lambat. Kehabisan anggaran
+    menjawab AcsError sesaat, bukan None "belum terdaftar".
     """
+    deadline = time.monotonic() + budget_s
+
+    def _remaining() -> float:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise acs.AcsError(
+                "Resolusi device GenieACS melewati batas waktu; "
+                "coba lagi sesaat lagi", transient=True)
+        return left
+
     device_id = onu.genieacs_device_id
     if device_id:
-        raw = await client.get_device(device_id)
+        raw = await client.get_device(
+            device_id, timeout=min(10.0, _remaining()))
         if raw is not None:
             if client.serial_matches(onu.serial_number, raw) \
                     or client.ip_matches(mgmt_ip, raw):
                 return device_id, raw
             found = await client.find_device_id(
                 onu.serial_number, mgmt_ip,
-                pppoe_username=getattr(onu, "pppoe_username", None))
+                pppoe_username=getattr(onu, "pppoe_username", None),
+                budget_s=_remaining())
             if not found or found == device_id:
                 return device_id, raw
             device_id = found
-            raw = await client.get_device(device_id)
+            raw = await client.get_device(
+                device_id, timeout=min(10.0, _remaining()))
             if raw is not None and not client.serial_matches(
                     onu.serial_number, raw) \
                     and not client.ip_matches(mgmt_ip, raw):
@@ -1348,10 +1388,12 @@ async def _verified_device(
         device_id = None
     device_id = await client.find_device_id(
         onu.serial_number, mgmt_ip,
-        pppoe_username=getattr(onu, "pppoe_username", None))
+        pppoe_username=getattr(onu, "pppoe_username", None),
+        budget_s=_remaining())
     if not device_id:
         return None, None
-    raw = await client.get_device(device_id)
+    raw = await client.get_device(
+        device_id, timeout=min(10.0, _remaining()))
     if raw is not None and not client.serial_matches(onu.serial_number, raw) \
             and not client.ip_matches(mgmt_ip, raw) \
             and not client.pppoe_matches(
@@ -1596,7 +1638,11 @@ def apply_derived_wan(onu: Onu, derived: dict) -> bool:
             onu.pppoe_password_enc = None
             changed = True
     derived_pass = derived.get("pppoe_password")
-    if derived_pass:
+    # Pasangan kredensial diadopsi utuh atau tidak sama sekali:
+    # username tidak terbaca dari perangkat menahan adopsi password
+    # juga, supaya DB tidak memuat campuran username lama dan
+    # password baru dari dua keadaan berbeda.
+    if derived_pass and derived.get("pppoe_username"):
         stored_pass = None
         if onu.pppoe_password_enc:
             try:
@@ -1695,7 +1741,11 @@ def _as_wan_ip(value) -> str | None:
         ip = ipaddress.ip_address(value.strip())
     except ValueError:
         return None
-    return str(ip) if not ip.is_unspecified else None
+    # 255.255.255.255 sama seperti 0.0.0.0: penanda belum
+    # terpasang perangkat (DECISIONS), bukan IP WAN terpasang.
+    if ip.is_unspecified or str(ip) == "255.255.255.255":
+        return None
+    return str(ip)
 
 
 def _as_vlan(value) -> int | None:
@@ -1961,7 +2011,14 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
         # commit membuat retry menemukan device sudah hilang;
         # itu sukses, bukan kegagalan permanen.
         client = await _client(db)
-        device_id, _raw = await _verified_device(client, onu)
+        # IP manajemen ikut diverifikasi seperti jalur resolusi
+        # lain: tanpa itu ONU yang serial pabriknya tidak
+        # berhubungan dengan serial GPON (F660) tidak ditemukan
+        # pencarian serial, dan job menjawab "sudah tidak ada"
+        # padahal device masih ada di ACS (atau menghapus device
+        # tersimpan yang salah sesudah replace).
+        mgmt_ip = await _onu_mgmt_ip(db, onu)
+        device_id, _raw = await _verified_device(client, onu, mgmt_ip)
         if not device_id:
             onu.genieacs_device_id = None
             message = "Device sudah tidak ada di GenieACS."
@@ -2059,7 +2116,21 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
             elif section == "wan_mode":
                 res = await _run_wan_mode(db, onu, client, device_id, fields)
             elif section == "security_fh":
-                res = await acs.edit_fh_acl(client, device_id, fields)
+                # Snapshot aturan ACL lama dipersist ke payload job
+                # sebelum addObject meresetnya di firmware, supaya
+                # retry job memulihkan isi asli, bukan membaca
+                # instance yang sudah kosong.
+                async def _store_fh_snapshot(snapshot):
+                    job.payload = {
+                        **payload,
+                        "fh_acl_snapshot": [[i, f] for i, f in snapshot],
+                    }
+                    await db.commit()
+
+                res = await acs.edit_fh_acl(
+                    client, device_id, fields,
+                    saved_snapshot=payload.get("fh_acl_snapshot"),
+                    snapshot_store=_store_fh_snapshot)
             elif section == "port_forward":
                 action = str(fields.get("action") or "add")
                 if action == "delete":

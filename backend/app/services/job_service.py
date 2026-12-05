@@ -137,6 +137,20 @@ def redact_job(job: Job, viewer: User | None) -> JobOut:
         if redacted != out.result["raw_command"]:
             out = out.model_copy(update={
                 "result": {**out.result, "raw_command": redacted}})
+    # raw_output (hasil test_connection) adalah teks perangkat yang
+    # sama kelasnya dengan raw_command: redaksi jalur baca yang sama
+    # wajib menutupnya untuk semua pembaca. Jalur log aktivitas
+    # sudah meredaksi keduanya (_bounded_raw); tanpa ini baris lama
+    # atau jalur driver yang lolos redaksi sumber mengembalikan
+    # nilai rahasia lewat JobOut walau raw_command-nya bersih.
+    # Kunci `output`/`running_config` diagnostik tidak disentuh di
+    # sini: itu tampilan config utuh khusus manager (disensor
+    # terpisah untuk non-manager di bawah).
+    if out.result and isinstance(out.result.get("raw_output"), str):
+        redacted = redact_secrets(out.result["raw_output"])
+        if redacted != out.result["raw_output"]:
+            out = out.model_copy(update={
+                "result": {**out.result, "raw_output": redacted}})
     # Hasil job onu_mode/mgmt_ip membawa daftar `commands` turunan
     # raw_command: pertahanan jalur baca yang sama wajib menutupnya,
     # bukan hanya raw_command, supaya baris lama/jalur yang lolos

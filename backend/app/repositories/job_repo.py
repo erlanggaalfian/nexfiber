@@ -13,6 +13,20 @@ from app.models.job import Job
 from app.models.olt import Olt
 from app.models.onu import Onu
 
+# Job yang mengubah konfigurasi perangkat untuk satu ONU (CLI tulis
+# worker + tulis ACS): worker yang mati di tengahnya sesudah
+# perangkat menerapkan sebagian meninggalkan divergensi DB vs
+# perangkat. Dipakai release_stale_locks menandai baris ONU job
+# yang habis percobaan. authorize/replace/move punya penanda
+# khususnya sendiri di fungsi yang sama; reboot tidak mengubah
+# konfigurasi sehingga tidak masuk.
+_ONU_WRITE_DIVERGENCE_TYPES = (
+    "set_state", "apply_speed_profile", "resync_onu", "set_onu_vlan",
+    "restore_factory", "delete_onu", "tr069_push", "onu_mgmt_ip",
+    "onu_mode", "tr069_set_params", "tr069_factory_reset",
+    "tr069_delete_device",
+)
+
 
 async def fail_configuring_onu(db: AsyncSession, job: Job) -> None:
     """Job authorize terminal (gagal habis percobaan/batal) menutup baris
@@ -308,6 +322,23 @@ async def release_stale_locks(db: AsyncSession, older_than: timedelta) -> int:
         Job.job_type.in_(("replace_onu", "move_onu")), Job.onu_id.is_not(None)))
     _replaced_scalars = getattr(_replaced_result, "scalars", None)
     replaced_onu_ids = list(_replaced_scalars()) if _replaced_scalars is not None else []
+    # Job tulis konfigurasi ONU lain yang worker-nya mati kehabisan
+    # percobaan (temuan putaran 56): perangkat bisa sudah menerapkan
+    # sebagian (profil TR-069 terpasang, IP manajemen berubah, ONU
+    # terhapus) sementara baris DB tetap success ber-last_sync_at
+    # lama tanpa penanda apa pun, dan sinkron inventaris tidak
+    # membaca metode TR-069/IP manajemen sehingga divergensinya
+    # bertahan diam-diam. Kumpulkan barisnya sebelum UPDATE massal
+    # untuk ditandai last_sync_at kosong + activity log peringatan
+    # sesudahnya. Reboot tidak masuk: ia tidak mengubah konfigurasi.
+    _write_result = await db.execute(select(
+        Job.id, Job.onu_id, Job.job_type, Job.olt_id,
+        Job.created_by).where(
+        Job.status == "running", stale, Job.attempts >= Job.max_attempts,
+        Job.job_type.in_(_ONU_WRITE_DIVERGENCE_TYPES),
+        Job.onu_id.is_not(None)))
+    _write_all = getattr(_write_result, "all", None)
+    write_rows = list(_write_all()) if _write_all is not None else []
     dead = (await db.execute(exhausted)).rowcount or 0
     result = (await db.execute(requeued)).rowcount or 0
     if dead_onu_ids:
@@ -327,6 +358,32 @@ async def release_stale_locks(db: AsyncSession, older_than: timedelta) -> int:
             update(Onu).where(Onu.id.in_(replaced_onu_ids),
                               Onu.deleted_at.is_(None))
             .values(config_state="failed", last_sync_at=None))
+    if write_rows:
+        # last_sync_at kosong menandai baris belum terverifikasi
+        # terhadap perangkat (dan menahan auto-hapus sinkron sampai
+        # operator memutuskan, sama seperti replace/move);
+        # config_state sengaja tidak diubah menjadi failed karena
+        # penerapan sebagian bisa saja justru berhasil penuh di
+        # perangkat — yang jujur adalah "belum terverifikasi",
+        # bukan "gagal". Activity log per job memberi operator
+        # jejak divergensi yang harus diperiksa/dijalankan ulang.
+        from app.repositories.activity_log_repo import log_activity
+
+        await db.execute(
+            update(Onu).where(
+                Onu.id.in_([row.onu_id for row in write_rows]),
+                Onu.deleted_at.is_(None))
+            .values(last_sync_at=None))
+        for row in write_rows:
+            await log_activity(
+                db, action="onu.write.worker_died", entity_type="onu",
+                entity_id=str(row.onu_id), success=False,
+                user_id=row.created_by, job_id=row.id,
+                olt_id=row.olt_id, onu_id=row.onu_id,
+                after={"reason": "worker mati saat job tulis berjalan "
+                                 "dan percobaan habis; keadaan perangkat "
+                                 "belum tentu sama dengan DB",
+                       "needs_sync": True, "job_type": row.job_type})
     await db.commit()
     return result + dead
 

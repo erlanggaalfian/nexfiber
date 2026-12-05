@@ -152,7 +152,7 @@ class _PortMappingClient:
         self.add_calls = 0
         self.set_calls: list[dict] = []
 
-    async def get_device(self, _device_id):
+    async def get_device(self, _device_id, **_kw):
         tree = self.trees[min(self.get_calls, len(self.trees) - 1)]
         self.get_calls += 1
         return tree
@@ -220,7 +220,7 @@ class _ResolveClient:
     async def find_device_id(self, _serial, _mgmt_ip=None, **_kw):
         return self.found
 
-    async def get_device(self, device_id):
+    async def get_device(self, device_id, **_kw):
         return {"_id": device_id}
 
     def serial_matches(self, _serial, _raw):
@@ -402,7 +402,7 @@ async def test_run_tr069_push_profile_id_rusak_validation(monkeypatch):
 
 async def test_run_wan_mode_vlan_bool_validation_tanpa_device():
     class Client:
-        async def get_device(self, _device_id):
+        async def get_device(self, _device_id, **_kw):
             raise AssertionError("get_device tidak boleh terpanggil")
 
     with pytest.raises(ValidationAppError):
@@ -499,7 +499,7 @@ async def test_delete_device_tetap_boleh_sesudah_lepas_profil(monkeypatch):
         def __init__(self):
             self.deleted: list[str] = []
 
-        async def get_device(self, device_id):
+        async def get_device(self, device_id, **_kw):
             return {"_id": device_id}
 
         def serial_matches(self, _serial, _raw):

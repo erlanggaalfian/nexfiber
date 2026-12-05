@@ -24,7 +24,7 @@ yang melaporkannya.
 import math
 import re
 from dataclasses import dataclass
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 
 from app.drivers.errors import ZTE_ERROR_PATTERNS, is_error_output
 
@@ -906,6 +906,44 @@ _GEM_FLOW_RE = re.compile(r"^\s*gemport\s+(\d+)\s+flow\s+(\d+)\s*$", re.I | re.M
 _IPHOST_RE = re.compile(r"^\s*ip-host\s+(\d+)\s+(.+)$", re.I | re.M)
 
 
+def parse_ip_host_value(value: str) -> dict:
+    """Nilai sesudah `ip-host N` -> {mode, ip, mask, gateway, dns}.
+
+    Satu parser untuk kedua bentuk render perangkat (temuan
+    putaran 56: dua parser lama tidak sepakat bentuknya sehingga
+    satu jalur selalu membaca static sebagai tidak dikenal):
+    bentuk running-config produksi `ip X mask Y gateway Z` dan
+    bentuk `ip-address X[/prefix]`. Mode tidak dikenal menjawab
+    {"mode": "unknown"}; pemanggil memutuskan jujur dari sana.
+    IP sentinel 0.0.0.0/255.255.255.255 menjadi ip None dengan
+    mode static tetap terbaca (penanda belum terpasang)."""
+    text = (value or "").strip()
+    if re.search(r"(?:^|\s)dhcp-enable\s+enable(?:\s|$)", text, re.I):
+        return {"mode": "dhcp"}
+    # Bentuk statis bisa diawali `dhcp-enable disable` (render
+    # perangkat untuk ip-host statis): cari pola IP-nya di dalam
+    # nilai, bukan hanya di awal.
+    m = re.search(
+        r"(?:^|\s)ip\s+(\S+)\s+mask\s+(\S+)\s+gateway\s+(\S+)"
+        r"(?:\s+primary-dns\s+(\S+))?", text, re.I)
+    if m:
+        return {"mode": "static", "ip": _valid_host_ip(m.group(1)),
+                "mask": m.group(2), "gateway": m.group(3),
+                "dns": m.group(4)}
+    m = re.search(
+        r"(?:^|\s)ip-address\s+(\d+\.\d+\.\d+\.\d+)(?:/(\d+))?"
+        r"(?:\s+mask\s+(\S+))?(?:\s+gateway\s+(\S+))?", text, re.I)
+    if m:
+        mask = m.group(3)
+        if mask is None and m.group(2) is not None:
+            prefix = int(m.group(2))
+            if 0 <= prefix <= 32:
+                mask = str(ip_network(f"0.0.0.0/{prefix}").netmask)
+        return {"mode": "static", "ip": _valid_host_ip(m.group(1)),
+                "mask": mask, "gateway": m.group(4), "dns": None}
+    return {"mode": "unknown"}
+
+
 def parse_management_ip(running: str) -> list[tuple[int, str, str | None]] | None:
     """Kandidat `(VLAN, mode, IP)` per flow, dari pasangan `ip-host N` ↔ `gemport N`
     ↔ `flow F`; pemilih VLAN management ada di layer service.
@@ -946,15 +984,14 @@ def parse_management_ip(running: str) -> list[tuple[int, str, str | None]] | Non
         if value is None:
             mode, ip = "inactive", None
         else:
-            static = re.search(r"ip-address\s+(\d+\.\d+\.\d+\.\d+)(?:/\d+)?(?:\s|$)", value, re.I)
-            if re.search(r"(?:^|\s)dhcp-enable\s+enable(?:\s|$)", value, re.I):
+            parsed = parse_ip_host_value(value)
+            if parsed["mode"] == "dhcp":
                 mode, ip = "dhcp", None
-            elif static:
+            elif parsed["mode"] == "static":
                 # Sentinel 0.0.0.0/255.255.255.255 = belum terpasang
                 # (DECISIONS), bukan IP host (D13): mode static tetap
                 # terbaca, IP kosong jujur.
-                ip = _valid_host_ip(static.group(1))
-                mode = "static"
+                mode, ip = "static", parsed["ip"]
             else:
                 return None  # bentuk tidak dikenal
         out.append((flows[flow], mode, ip))

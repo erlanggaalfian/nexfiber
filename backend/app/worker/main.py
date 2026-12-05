@@ -12,25 +12,34 @@ import signal
 import socket
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 
-from app.core.db import SessionLocal, engine, olt_cli_lock, olt_write_lock_held, snmp_lock_for
+from app.core.db import (
+    SessionLocal,
+    cli_read_lock_held,
+    engine,
+    olt_cli_lock,
+    olt_write_lock_held,
+    scheduler_leadership,
+    snmp_lock_for,
+)
 from app.core.exceptions import (
     AppError,
     CommandRejectedError,
     ConflictError,
+    DeferExpiredError,
     DriverError,
     ForbiddenError,
     NotFoundError,
     NotSupportedError,
     SessionRefusedError,
     ValidationAppError,
+    integrity_constraint,
     is_session_refusal,
+    is_unique_violation,
 )
-from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
-
-from app.core.exceptions import integrity_constraint, is_unique_violation
 from app.core.rbac import scope_olt_ids
 from app.drivers.errors import CommandValidationError
 from app.drivers.factory import build_driver
@@ -118,8 +127,14 @@ JOB_HEARTBEAT_INTERVAL_S = 60
 DEFER_MAX_AGE = timedelta(minutes=30)
 DEFER_ABSOLUTE_MAX_AGE = timedelta(hours=2)
 
+# Penanda "nilai polos tidak diteruskan" untuk _defer_expired dan
+# _defer_periodic_behind_write (None adalah nilai sah: created_at
+# tidak diketahui).
+_PLAIN_UNSET = object()
 
-async def _defer_periodic_behind_write(db, job, olt_id, job_id, claim_token) -> bool:
+
+async def _defer_periodic_behind_write(db, job, olt_id, job_id, claim_token,
+                                       created_at=_PLAIN_UNSET) -> bool:
     """Tunda sinkron berkala selagi job tulis operator berjalan di OLT
     yang sama. True = job sudah ditunda/digagalkan, pemanggil berhenti.
 
@@ -133,8 +148,10 @@ async def _defer_periodic_behind_write(db, job, olt_id, job_id, claim_token) -> 
         db, olt_id, WRITE_CLI_JOBS, job_id)
     if write_id is None:
         return False
-    if await _defer_expired(db, job, WRITE_CLI_JOBS):
-        await _fail(db, job_id, DriverError(
+    if await _defer_expired(db, job, WRITE_CLI_JOBS,
+                            created_at=created_at, olt_id=olt_id,
+                            job_id=job_id):
+        await _fail(db, job_id, DeferExpiredError(
             "Penundaan job melewati batas 30 menit; job tulis OLT ini tidak pernah selesai"),
             claim_token)
         return True
@@ -147,8 +164,19 @@ async def _defer_periodic_behind_write(db, job, olt_id, job_id, claim_token) -> 
     return True
 
 
-async def _defer_expired(db, job, job_types) -> bool:
-    created = getattr(job, "created_at", None)
+async def _defer_expired(db, job, job_types, *, created_at=_PLAIN_UNSET,
+                         olt_id=_PLAIN_UNSET, job_id=_PLAIN_UNSET) -> bool:
+    # Nilai polos (created_at/olt_id/job_id) wajib diteruskan jalur
+    # galat sesudah rollback: rollback AsyncSession mengedaluarsakan
+    # atribut ORM, dan membaca job.created_at sesudahnya meledakkan
+    # MissingGreenlet di luar blok try probe di bawah — jalur
+    # penolakan sesi berakhir sebagai galat task tak tertangkap,
+    # job tertinggal running, lalu stale-release menghukumnya
+    # WorkerDied alih-alih menundanya tanpa penalti (temuan putaran
+    # 56). Tanpa nilai polos (pemanggil lama/tes) atribut dibaca
+    # dari job seperti sebelumnya.
+    created = getattr(job, "created_at", None) \
+        if created_at is _PLAIN_UNSET else created_at
     if created is None:
         return False
     if created.tzinfo is None:
@@ -156,7 +184,10 @@ async def _defer_expired(db, job, job_types) -> bool:
     if datetime.now(UTC) - created > DEFER_ABSOLUTE_MAX_AGE:
         return True
     base = created
-    olt_id = getattr(job, "olt_id", None)
+    if olt_id is _PLAIN_UNSET:
+        olt_id = getattr(job, "olt_id", None)
+    if job_id is _PLAIN_UNSET:
+        job_id = getattr(job, "id", None)
     if olt_id is not None and job_types:
         try:
             last = await db.scalar(
@@ -166,7 +197,7 @@ async def _defer_expired(db, job, job_types) -> bool:
                     Job.job_type.notin_(PERIODIC_SYNC_JOBS),
                     Job.status == "success",
                     Job.finished_at.is_not(None),
-                    Job.id != job.id,
+                    Job.id != job_id,
                 )
             )
         except Exception:
@@ -175,7 +206,7 @@ async def _defer_expired(db, job, job_types) -> bool:
             # jawab belum kedaluwarsa, _fail/_fail_fallback yang
             # menentukan hasil akhir job.
             log.warning("probe tenggat penundaan job %s gagal; "
-                        "dianggap belum kedaluwarsa", getattr(job, "id", "?"))
+                        "dianggap belum kedaluwarsa", job_id)
             return False
         if last is not None:
             if last.tzinfo is None:
@@ -382,11 +413,13 @@ def _active_cli_sessions(olt_id: int | None) -> int:
 async def _other_cli_activity(db, olt_id: int | None, job_id: int) -> bool:
     """Ada aktivitas CLI lain untuk OLT ini selain job penilai?
 
-    Tiga sumber, dari yang termurah: hitungan sesi proses ini, job CLI
-    lain yang running di DB (worker lain), dan kunci sesi tulis advisory
-    (aksi langsung proses API atau worker lain). Hitungan memori saja
-    buta terhadap dua sumber terakhir, sehingga penolakan sesi karena
-    sesi tulis API/worker lain sebelumnya dihitung kegagalan sungguhan.
+    Empat sumber, dari yang termurah: hitungan sesi proses ini, job CLI
+    lain yang running di DB (worker lain), kunci sesi tulis advisory
+    (aksi langsung proses API atau worker lain), dan pendaftaran sesi
+    baca live proses API (cli_read_session). Tanpa sumber terakhir,
+    batas sesi perangkat yang habis oleh bacaan live API (refresh-ip,
+    tab Uplink) membuat penolakan sesi job worker dihitung kegagalan
+    sungguhan alih-alih ditunda tanpa penalti (temuan putaran 56).
     Probe DB yang gagal menjawab False: kegagalan probe tidak boleh
     mengubah kegagalan sungguhan menjadi penundaan tanpa akhir."""
     if olt_id is None:
@@ -400,7 +433,9 @@ async def _other_cli_activity(db, olt_id: int | None, job_id: int) -> bool:
         if await job_repo.exists_other_running_job(
                 db, olt_id, job_id, tuple(SNMP_ONLY_JOBS | ACS_JOBS)):
             return True
-        return await olt_write_lock_held(db, olt_id)
+        if await olt_write_lock_held(db, olt_id):
+            return True
+        return await cli_read_lock_held(db, olt_id)
     except Exception:
         log.warning("probe aktivitas CLI OLT %s gagal; dianggap tidak ada sesi lain",
                     olt_id)
@@ -453,11 +488,22 @@ async def run_job(job_id: int, olt_id: int | None,
         # melewati pencatatan kegagalan (terbukti di journal worker
         # 2026-12-04 22:14). Jalur galat hanya memakai tangkapan ini.
         job_type: str | None = None
+        job_created_at = None
+        # Heartbeat klaim mulai SEGERA sesudah fencing lolos, sebelum
+        # recheck: lock_olt recheck menunggu FOR UPDATE tanpa batas,
+        # dan tanpa heartbeat masa tunggu itu membuat job running
+        # tampak mati bagi stale-release (temuan putaran 56).
+        # _execute_with_heartbeat menjalankan loopnya sendiri selama
+        # handler; dua loop yang sama-sama bersyarat token tidak
+        # saling mengganggu.
+        hb_stop: asyncio.Event | None = None
+        hb_task: asyncio.Task | None = None
         try:
             job = await db.get(Job, job_id)
             if job is None:
                 return
             job_type = job.job_type
+            job_created_at = getattr(job, "created_at", None)
             if claim_token is _TOKEN_UNSET:
                 claim_token = job.started_at
             # Recheck status saat eksekusi dimulai: job yang sudah dibatalkan
@@ -473,6 +519,9 @@ async def run_job(job_id: int, olt_id: int | None,
             if job.status != "running" or job.started_at != claim_token:
                 log.info("job %s klaim sudah berpindah; eksekusi zombie dilewati", job_id)
                 return
+            hb_stop = asyncio.Event()
+            hb_task = asyncio.create_task(
+                _heartbeat_loop(job_id, hb_stop, claim_token))
             # Kunci baris OLT saat recheck (K2): nonaktifkan/hapus
             # memegang kunci yang sama sebelum menghitung job running,
             # jadi handler tidak pernah mulai sesudah nonaktifkan
@@ -481,6 +530,18 @@ async def run_job(job_id: int, olt_id: int | None,
             olt = await olt_repo.lock_olt(db, olt_id) if olt_id else None
             if olt is None:
                 raise NotFoundError(f"Job {job_id} has no valid olt_id")
+            # Fencing dicek ulang sesudah kunci diperoleh: masa tunggu
+            # FOR UPDATE bisa melewati ambang stale bila heartbeat
+            # sendiri ikut gagal (DB stall), dan klaim yang sudah
+            # berpindah tidak boleh menjalankan handler bersamaan
+            # klaim penggantinya.
+            job = await db.get(Job, job_id, populate_existing=True)
+            if (job is None or job.status != "running"
+                    or job.started_at != claim_token):
+                await db.rollback()
+                log.info("job %s klaim berpindah selagi menunggu kunci "
+                         "OLT; eksekusi zombie dilewati", job_id)
+                return
             # OLT deleted/nonaktif: job pending yang terlanjur terklaim dibatalkan,
             # bukan gagal — dan job yang sudah running tidak dihentikan paksa di
             # tengah perintah CLI (tidak ada cancellation token); yang bisa
@@ -543,7 +604,8 @@ async def run_job(job_id: int, olt_id: int | None,
             # valid (expire_on_commit=False).
             await db.commit()
             if job.job_type in PERIODIC_SYNC_JOBS and await _defer_periodic_behind_write(
-                    db, job, olt_id, job_id, claim_token):
+                    db, job, olt_id, job_id, claim_token,
+                    created_at=job_created_at):
                 return
             if job.job_type in ACS_JOBS:
                 # ACS/NBI murni: jalan langsung tanpa slot/lock CLI.
@@ -556,9 +618,12 @@ async def run_job(job_id: int, olt_id: int | None,
                 # Bila sedang berjalan, antre ulang tanpa dihitung gagal.
                 lock = snmp_lock_for(olt_id)
                 if lock.locked():
-                    if await _defer_expired(db, job, SNMP_ONLY_JOBS):
-                        await _fail(db, job_id, DriverError(
-                            "Penundaan job melewati batas 30 menit; sinkron SNMP OLT ini tidak pernah bebas"),
+                    if await _defer_expired(db, job, SNMP_ONLY_JOBS,
+                                            created_at=job_created_at,
+                                            olt_id=olt_id, job_id=job_id):
+                        await _fail(db, job_id, DeferExpiredError(
+                            "Penundaan job melewati batas 30 menit; "
+                            "sinkron SNMP OLT ini tidak pernah bebas"),
                             claim_token)
                         return
                     await job_repo.requeue_unpenalized(
@@ -580,9 +645,13 @@ async def run_job(job_id: int, olt_id: int | None,
                 if job.job_type in WRITE_CLI_JOBS:
                     async with olt_cli_lock(olt_id) as acquired:
                         if not acquired:
-                            if await _defer_expired(db, job, WRITE_CLI_JOBS):
-                                await _fail(db, job_id, DriverError(
-                                    "Penundaan job melewati batas 30 menit; sesi tulis CLI OLT ini tidak pernah bebas"),
+                            if await _defer_expired(db, job, WRITE_CLI_JOBS,
+                                                    created_at=job_created_at,
+                                                    olt_id=olt_id,
+                                                    job_id=job_id):
+                                await _fail(db, job_id, DeferExpiredError(
+                                    "Penundaan job melewati batas 30 menit; "
+                                    "sesi tulis CLI OLT ini tidak pernah bebas"),
                                     claim_token)
                                 return
                             log.info("OLT %s sedang dipakai sesi tulis CLI lain; job %s diantre ulang",
@@ -623,7 +692,10 @@ async def run_job(job_id: int, olt_id: int | None,
             if (job is not None and job_type not in SNMP_ONLY_JOBS
                     and job_type not in ACS_JOBS
                     and _is_session_refusal(exc)
-                    and not await _defer_expired(db, job, CLI_JOB_TYPES)
+                    and not await _defer_expired(
+                        db, job, CLI_JOB_TYPES,
+                        created_at=job_created_at, olt_id=olt_id,
+                        job_id=job_id)
                     and await _other_cli_activity(db, olt_id, job_id)):
                 job = await db.get(Job, job_id, populate_existing=True)
                 if job is not None and job.status == "running":
@@ -649,6 +721,9 @@ async def run_job(job_id: int, olt_id: int | None,
                 log.exception("job %s: pencatatan kegagalan gagal; "
                               "mencoba sesi segar", job_id)
                 await _fail_fallback(job_id, exc, claim_token)
+        finally:
+            if hb_task is not None and hb_stop is not None:
+                await _stop_heartbeat(hb_stop, hb_task, job_id)
 
 
 async def _fail_fallback(job_id: int, exc: Exception, claim_token=None) -> None:
@@ -745,17 +820,24 @@ async def _execute_with_heartbeat(db, job: Job, olt: Olt, claim_token=None,
         raise TimeoutError(
             f"Job dihentikan batas waktu {int(JOB_TIMEOUT_S // 60)} menit")
     finally:
-        stop.set()
-        done, _pending = await asyncio.wait(
-            {hb}, timeout=HEARTBEAT_STOP_TIMEOUT_S)
-        if not done:
-            hb.cancel()
-            await asyncio.wait({hb}, timeout=HEARTBEAT_REAP_TIMEOUT_S)
-        if hb.done() and not hb.cancelled():
-            exc = hb.exception()
-            if exc is not None:
-                log.warning("heartbeat job %s berakhir dengan galat: %s",
-                            job.id, exc)
+        await _stop_heartbeat(stop, hb, job.id)
+
+
+async def _stop_heartbeat(stop: asyncio.Event, hb: asyncio.Task,
+                          job_id: int) -> None:
+    """Hentikan loop heartbeat berbatas; aman dipanggil dua kali
+    (task yang sudah selesai langsung lolos)."""
+    stop.set()
+    done, _pending = await asyncio.wait(
+        {hb}, timeout=HEARTBEAT_STOP_TIMEOUT_S)
+    if not done:
+        hb.cancel()
+        await asyncio.wait({hb}, timeout=HEARTBEAT_REAP_TIMEOUT_S)
+    if hb.done() and not hb.cancelled():
+        exc = hb.exception()
+        if exc is not None:
+            log.warning("heartbeat job %s berakhir dengan galat: %s",
+                        job_id, exc)
 
 async def _execute(db, job: Job, olt: Olt, claim_token=None) -> None:
     # Job ACS tidak menyentuh OLT: membangun driver mendekripsi
@@ -1015,6 +1097,41 @@ async def run(stop: asyncio.Event) -> None:
         log.info("waiting for %s running job(s)", len(tasks))
         await _drain_tasks(tasks)
 
+async def _run_scheduler_as_leader(stop: asyncio.Event,
+                                   advanced: dict | None) -> None:
+    """Jalankan scheduler hanya di proses pemimpin.
+
+    Klaim job SKIP LOCKED aman untuk banyak worker, tetapi jadwal
+    berkala tidak: purge/scrub ganda menulis ringkasan activity log
+    ganda dan advance rantai ganda hanya ditahan sebagian indeks
+    unik (temuan putaran 56). Penantang mencoba lagi tiap menit
+    supaya pemimpin yang mati digantikan tanpa campur tangan."""
+    while not stop.is_set():
+        try:
+            async with scheduler_leadership() as leader:
+                if not leader:
+                    log.info("scheduler dipegang proses lain; proses ini "
+                             "hanya mengklaim job")
+                    try:
+                        await asyncio.wait_for(stop.wait(), timeout=60.0)
+                    except TimeoutError:
+                        pass
+                    continue
+                scheduler = start_scheduler(advanced)
+                log.info("scheduler berjalan di proses ini (pemimpin)")
+                try:
+                    await stop.wait()
+                finally:
+                    scheduler.shutdown(wait=False)
+                return
+        except Exception:
+            log.exception("kepemimpinan scheduler gagal; coba lagi")
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=60.0)
+            except TimeoutError:
+                pass
+
+
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     stop = asyncio.Event()
@@ -1028,12 +1145,14 @@ async def main() -> None:
 
     async with SessionLocal() as _db:
         _advanced = await get_advanced_settings(_db)
-    scheduler = start_scheduler(_advanced)
+    leader_task = asyncio.create_task(
+        _run_scheduler_as_leader(stop, _advanced))
     log.info("worker %s started", WORKER_NAME)
     try:
         await run(stop)
     finally:
-        scheduler.shutdown(wait=False)
+        leader_task.cancel()
+        await asyncio.wait({leader_task}, timeout=SHUTDOWN_REAP_S)
         # Tutup pool sebelum loop ditutup asyncio.run: koneksi yang
         # masih terbuka dirobek loop dan memunculkan connection_lost
         # asyncpg pada log deploy, menutupi galat sungguhan.

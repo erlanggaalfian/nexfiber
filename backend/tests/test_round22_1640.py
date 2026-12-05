@@ -153,13 +153,22 @@ async def test_worker_main_dispose_engine(monkeypatch):
             return False
 
     async def fake_run(_stop):
-        return None
+        # Beri task pemimpin scheduler kesempatan jalan seperti
+        # loop produksi yang terus meng-await.
+        await asyncio.sleep(0.05)
 
     async def fake_advanced(_db):
         return {}
 
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def fake_leadership():
+        yield True
+
     monkeypatch.setattr(worker_main, "engine", fake_engine)
     monkeypatch.setattr(worker_main, "run", fake_run)
+    monkeypatch.setattr(worker_main, "scheduler_leadership", fake_leadership)
     monkeypatch.setattr(worker_main, "start_scheduler", lambda _a: scheduler)
     monkeypatch.setattr(worker_main, "SessionLocal", lambda: _SessionCM())
     monkeypatch.setattr("app.services.olt_service.get_advanced_settings", fake_advanced)

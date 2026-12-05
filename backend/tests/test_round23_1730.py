@@ -87,10 +87,10 @@ async def test_verified_device_menolak_id_lama_sesudah_replace():
         "dev-baru": _raw("FHTTC19C67EA", "dev-baru"),
     }
 
-    async def get_device(device_id):
+    async def get_device(device_id, **_kw):
         return devices.get(device_id)
 
-    async def find_device_id(serial, mgmt_ip=None, pppoe_username=None):
+    async def find_device_id(serial, mgmt_ip=None, pppoe_username=None, **_kw):
         assert serial == "FHTTC19C67EA"
         return "dev-baru"
 
@@ -108,7 +108,7 @@ async def test_verified_device_id_cocok_dipakai():
     client = _client()
     raw = _raw("FHTTC19C67EA", "dev-1")
 
-    async def get_device(device_id):
+    async def get_device(device_id, **_kw):
         return raw if device_id == "dev-1" else None
 
     async def find_device_id(serial, mgmt_ip=None, **_kw):  # tidak boleh dipanggil

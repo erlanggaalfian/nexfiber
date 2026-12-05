@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 from app.core.changes import effective_changes, same_value
 from app.core.config import settings
+from app.core.db import cli_read_session
 from app.core.exceptions import (
     AppError,
     ConflictError,
@@ -39,20 +40,17 @@ from app.core.signal import (
 from app.drivers.errors import result_error
 from app.drivers.factory import build_driver
 from app.drivers.transport.snmp import SnmpTransport
-from app.drivers.zte_c320 import build_port_config_commands, normalize_uplink_name, parse_uplink_config
-from app.repositories import job_repo
 from app.drivers.types import debug_log
+from app.drivers.zte_c320 import (
+    build_port_config_commands,
+    normalize_uplink_name,
+    parse_uplink_config,
+)
 from app.models.job import Job
 from app.models.olt import Olt
 from app.models.user import User
-from app.repositories import olt_repo, user_repo
+from app.repositories import job_repo, olt_repo, user_repo
 from app.repositories.activity_log_repo import log_activity
-from app.schemas.olt_settings import (
-    AdvancedSettingsOut,
-    AdvancedSettingsUpdate,
-    OltSettingsOut,
-    OltSettingsUpdate,
-)
 from app.schemas.olt import (
     InterfaceOut,
     OltCardOut,
@@ -70,6 +68,12 @@ from app.schemas.olt import (
     PonPortUpdate,
     PonZoneChange,
     PortConfigRequest,
+)
+from app.schemas.olt_settings import (
+    AdvancedSettingsOut,
+    AdvancedSettingsUpdate,
+    OltSettingsOut,
+    OltSettingsUpdate,
 )
 from app.services import job_service, olt_onboarding
 from app.services.onu_service import ensure_writes_allowed
@@ -474,7 +478,8 @@ async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User)
         # pon_port_count tidak boleh turun di bawah port PON yang
         # sudah diketahui ber-ONU (D8): tampilannya akan berbohong
         # tentang port yang nyata dipakai pelanggan.
-        from sqlalchemy import func as _func, select as _select
+        from sqlalchemy import func as _func
+        from sqlalchemy import select as _select
 
         from app.models.olt import PonPort as _PonPort
         from app.models.onu import Onu as _Onu
@@ -697,7 +702,11 @@ async def _list_interfaces_live(db: AsyncSession, olt: Olt) -> list[InterfaceOut
     # paralel aman. Perangkat yang menentukan batas sesinya: penolakan sesi
     # dijawab 409 yang jelas supaya UI mencoba lagi, bukan 502 generik.
     try:
-        rows = await driver.fetch_interfaces()
+        # Didaftarkan sebagai sesi baca live (kunci shared) supaya
+        # worker melihatnya saat menilai penolakan sesi, sama
+        # seperti refresh-ip.
+        async with cli_read_session(getattr(olt, "id", None)):
+            rows = await driver.fetch_interfaces()
     except Exception as exc:
         if is_session_refusal(exc):
             raise ConflictError(
@@ -1087,8 +1096,8 @@ async def _reboot_onus(db: AsyncSession, olt_id: int, user: User,
     ONU yang sudah antre dilewati (indeks anti-numpuk), bukan gagal total."""
     from sqlalchemy import select
 
-    from app.models.onu import Onu
     from app.models.olt import PonPort
+    from app.models.onu import Onu
 
     # Gate yang sama dengan reboot satuan: writes mati menolak di
     # muka, dan hanya ONU ter-provisioning (config_state success +
@@ -1412,7 +1421,6 @@ async def update_advanced_settings(db: AsyncSession, body: AdvancedSettingsUpdat
         return AdvancedSettingsOut(**current, requires_worker_restart=False)
     restart = any(k in changed for k in interval_keys)
     current.update(changed)
-    from sqlalchemy import select
 
     from sqlalchemy.dialects.postgresql import insert as _pg_insert
 

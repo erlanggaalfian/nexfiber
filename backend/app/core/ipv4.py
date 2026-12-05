@@ -56,10 +56,13 @@ def normalize_static_ipv4(
 
     Mask harus kontigu. Gateway (bila ada) tidak boleh sama dengan IP
     dan harus berada di subnet IP/mask, kecuali /32 (gateway on-link
-    di luar subnet adalah bentuk sah untuk host /32). IP tidak boleh
-    alamat jaringan/broadcast kecuali /31 (kedua alamat adalah host
-    sah, RFC 3021) dan /32. Gateway kosong/"0.0.0.0" berarti tanpa
-    gateway hanya bila gateway_required=False (IP Manajemen).
+    di luar subnet adalah bentuk sah untuk host /32). IP dan gateway
+    tidak boleh alamat jaringan/broadcast kecuali /31 (kedua alamat
+    adalah host sah, RFC 3021) dan /32: gateway yang menunjuk alamat
+    jaringan/broadcast tidak pernah menjawab ARP sebagai host, jadi
+    trio itu terpasang tetapi ONU tidak terjangkau. Gateway
+    kosong/"0.0.0.0" berarti tanpa gateway hanya bila
+    gateway_required=False (IP Manajemen).
     """
     ip_addr = _address(ip, ip_label)
     mask_addr = _address(mask, "Subnet mask")
@@ -86,4 +89,10 @@ def normalize_static_ipv4(
         if ip_addr == network.broadcast_address:
             raise StaticIpv4Error(
                 "Alamat IP tidak boleh alamat broadcast subnetnya")
+        if gw_addr == network.network_address:
+            raise StaticIpv4Error(
+                "Gateway tidak boleh alamat jaringan subnetnya")
+        if gw_addr == network.broadcast_address:
+            raise StaticIpv4Error(
+                "Gateway tidak boleh alamat broadcast subnetnya")
     return str(ip_addr), str(network.netmask), str(gw_addr)

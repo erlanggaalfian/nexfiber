@@ -553,7 +553,7 @@ async def test_add_port_mapping_retry_pakai_ulang_instance():
             self.set_calls: list = []
             self.add_calls = 0
 
-        async def get_device(self, _device_id):
+        async def get_device(self, _device_id, **_kw):
             return self._tree
 
         async def set_params(self, _device_id, params, timeout=10.0):
@@ -833,7 +833,7 @@ async def test_onu_detail_commit_sebelum_http(monkeypatch):
         return onu
 
     class FakeClient:
-        async def get_device(self, _device_id):
+        async def get_device(self, _device_id, **_kw):
             order.append("http")
             return None
 

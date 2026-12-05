@@ -646,10 +646,16 @@ def build_mgmt_ip_host(slot: int, port: int, onu_id: int, *, mode: str,
     else:
         if not ip:
             raise CommandValidationError("mode static butuh ip")
+        if not netmask:
+            raise CommandValidationError("mode static butuh netmask")
+        if not gateway:
+            # Gateway karangan 0.0.0.0 memasang IP manajemen yang
+            # tidak bisa menjangkau ACS lalu job dilaporkan sukses.
+            raise CommandValidationError("mode static butuh gateway")
         commands.append(
             f"ip-host 2 ip {validate_ip(ip)} "
-            f"mask {validate_netmask(netmask or '255.255.255.0')} "
-            f"gateway {validate_ip(gateway or '0.0.0.0')}")
+            f"mask {validate_netmask(netmask)} "
+            f"gateway {validate_ip(gateway)}")
     ingress = "forward" if wan_remote else "discard"
     commands.append(
         f"security-mgmt 1 state enable mode {ingress} ingress-type wan protocol web")
@@ -760,13 +766,17 @@ def build_mgmt_ip_host_upsert(slot: int, port: int, onu_id: int, *, mode: str,
     else:
         if not ip:
             raise CommandValidationError("mode static butuh ip")
+        if not netmask:
+            raise CommandValidationError("mode static butuh netmask")
+        if not gateway:
+            raise CommandValidationError("mode static butuh gateway")
         # Bentuk desired sama persis dengan parser keadaan perangkat:
         # parser selalu menyertakan dns (None bila primary-dns absen),
         # jadi desired tanpa kunci dns tidak pernah sama dan upsert
         # mengirim ulang ip-host statis pada setiap penerapan.
         desired_ip = {"mode": "static", "ip": validate_ip(ip),
-                      "mask": validate_netmask(netmask or "255.255.255.0"),
-                      "gateway": validate_ip(gateway or "0.0.0.0"),
+                      "mask": validate_netmask(netmask),
+                      "gateway": validate_ip(gateway),
                       "dns": None}
         if current_ip != desired_ip:
             mng_cmds.append(
