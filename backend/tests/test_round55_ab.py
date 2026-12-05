@@ -401,22 +401,26 @@ async def test_settings_ambang_lama_terbalik_tidak_mem_blokir_patch_lain():
         # Commit: jalur no-op update_olt_settings me-rollback sesi,
         # fixture flush saja akan ikut hilang.
         await db.commit()
+        # ID sebagai int: rollback meng-expire objek ORM, akses
+        # olt.id sesudahnya memicu lazy load sinkron (MissingGreenlet).
+        olt_id, admin_id = olt.id, admin.id
         try:
             # PATCH no-op ambang (nilai sama) lolos sebagai no-op.
             out = await olt_service.update_olt_settings(
-                db, olt.id,
+                db, olt_id,
                 OltSettingsUpdate(signal_warn_dbm=-32.0,
                                   signal_critical_dbm=-30.0), admin)
             assert out.signal_warn_dbm == -32.0
             # PATCH yang menyentuh ambang dan tetap terbalik ditolak.
             with pytest.raises(ValidationAppError):
                 await olt_service.update_olt_settings(
-                    db, olt.id, OltSettingsUpdate(signal_warn_dbm=-31.0),
+                    db, olt_id, OltSettingsUpdate(signal_warn_dbm=-31.0),
                     admin)
             await db.rollback()
+            await db.refresh(admin)
             # Patch ambang yang memperbaiki urutan diterima.
             out = await olt_service.update_olt_settings(
-                db, olt.id, OltSettingsUpdate(signal_critical_dbm=-34.0),
+                db, olt_id, OltSettingsUpdate(signal_critical_dbm=-34.0),
                 admin)
             assert out.signal_critical_dbm == -34.0
         finally:
@@ -429,5 +433,5 @@ async def test_settings_ambang_lama_terbalik_tidak_mem_blokir_patch_lain():
                     "DELETE FROM olts WHERE id = :oid",
                     "DELETE FROM users WHERE id = :uid"):
                 await db.execute(text(stmt),
-                                 {"oid": olt.id, "uid": admin.id})
+                                 {"oid": olt_id, "uid": admin_id})
             await db.commit()
