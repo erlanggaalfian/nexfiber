@@ -14,6 +14,20 @@ sudah tercatat di sini.
   kosong berarti semua IP. Terbukti live HG6045F3 ONU 1705:
   tanpa aturan akses WAN tertutup, Rule ALL/WAN membuka web ONU
   dari IP WAN (HTTP 200).
+- Tiga gerbang akses web WAN FiberHome: X_FH_ACL.Enable, Rule
+  WAN/ALL, dan UserInterface.X_FH_WebUserInfo.RemoteAccess (tidak
+  ada di semua firmware; barisnya tampil hanya bila parameter ada).
+  Saklar utama mengirim ACL.Enable + RemoteAccess bersama.
+  addObject pada X_FH_ACL.Rule me-reset semua rule lama (bug
+  firmware): tambah aturan memasang ulang snapshot rule lama dulu.
+- Provision GenieACS fiberhome-wan-access (milik SmartOLT, ACS
+  bersama) semula menimpa Rule.1 setiap inform sehingga suntingan
+  operator tidak pernah menempel. Provision diberi penjaga setup
+  awal 2026-12-05: hanya memasang gerbang saat ACL aktif dan
+  RemoteAccess dikenal tetapi belum 1; sesudah itu diam. File
+  deploy SmartOLT disamakan. Bukti live sesudahnya: batasi IP
+  sumber menutup probe, aturan TIDAK menutup, YA membuka 200,
+  tambah/hapus aturan dan saklar utama semua terbukti dari IP WAN.
 
 ## Aksi tulis operator didahulukan dari sinkron berkala (keluhan pemilik 2026-12-05)
 - Push profil TR-069 ke ONU 740 selesai 85 detik padahal ONU inform 5
