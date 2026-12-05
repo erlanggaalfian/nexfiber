@@ -25,7 +25,7 @@ export function AuthCard({ onSubmit, children }: { onSubmit: (e: FormEvent<HTMLF
           Indonesia, bukan tooltip validasi bawaan browser. */}
       <form noValidate onSubmit={onSubmit} className="entrance w-full max-w-[400px] rounded-card border border-subtle bg-surface p-7 shadow-modal sm:p-8">
         <div className="mb-6 flex flex-col items-center text-center">
-          <span className="flex size-14 items-center justify-center rounded-2xl bg-brand text-on-fiber" aria-hidden>
+          <span className="flex size-14 items-center justify-center rounded-xl bg-brand text-on-fiber" aria-hidden>
             <WaveSine size={30} />
           </span>
           <p className="mt-4 text-xl font-semibold tracking-display text-ink">Nexfiber</p>
