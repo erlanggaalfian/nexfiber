@@ -488,12 +488,20 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
                   <span className={`block h-full rounded-full transition-[width] duration-300 ease-out motion-reduce:transition-none ${fill}`}
                     style={{ width: `${pct}%` }} />
                 </span>
-                <span className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-muted">
-                  <span className="whitespace-nowrap"><span className="font-mono-num font-semibold text-ink">{o.onu_online}/{o.onu_count}</span> online</span>
-                  <span className="whitespace-nowrap">CPU <span className="font-mono-num font-semibold text-ink">{fmtPct(o.cpu_pct)}</span></span>
-                  <span className="whitespace-nowrap">RAM <span className="font-mono-num font-semibold text-ink">{fmtPct(o.ram_pct)}</span></span>
-                  <span className="whitespace-nowrap">Suhu <span className="font-mono-num font-semibold text-ink">{fmtTemp(o.temperature_c)}</span></span>
-                  <span className="whitespace-nowrap">Sinkron <span className="font-mono-num font-semibold text-ink">{fmtTimeDay(o.last_sync_at)}</span></span>
+                {/* Dua baris tetap seimbang (rasio online + CPU + RAM,
+                    lalu Suhu + Sinkron): bungkus bebas menyisakan
+                    Sinkron yatim sendirian di baris kedua pada lebar
+                    kartu sepertiga (tangkapan putaran 54). */}
+                <span className="mt-2 flex flex-col gap-y-1 text-[13px] text-muted">
+                  <span className="flex flex-wrap gap-x-4">
+                    <span className="whitespace-nowrap"><span className="font-mono-num font-semibold text-ink">{o.onu_online}/{o.onu_count}</span> online</span>
+                    <span className="whitespace-nowrap">CPU <span className="font-mono-num font-semibold text-ink">{fmtPct(o.cpu_pct)}</span></span>
+                    <span className="whitespace-nowrap">RAM <span className="font-mono-num font-semibold text-ink">{fmtPct(o.ram_pct)}</span></span>
+                  </span>
+                  <span className="flex flex-wrap gap-x-4">
+                    <span className="whitespace-nowrap">Suhu <span className="font-mono-num font-semibold text-ink">{fmtTemp(o.temperature_c)}</span></span>
+                    <span className="whitespace-nowrap">Sinkron <span className="font-mono-num font-semibold text-ink">{fmtTimeDay(o.last_sync_at)}</span></span>
+                  </span>
                 </span>
               </Link>
             );

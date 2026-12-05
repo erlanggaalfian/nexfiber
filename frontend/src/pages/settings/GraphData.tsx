@@ -141,8 +141,14 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
   return (
     <div>
       <div className="flex gap-2.5">
-        <div className={`flex ${height} w-11 shrink-0 flex-col justify-between py-1 text-right font-mono-num text-[11px] text-muted`}>
-          {(fmtY === axisTick ? axisTickLabels(ticks) : ticks.map((t) => fmtY(t))).map((label, i) => <span key={i}>{label}</span>)}
+        {/* Satuan di atas tick seperti grafik Detail ONU (gaya dummy):
+            sebelumnya satuan berdiri di bawah sumbu waktu sehingga dua
+            halaman grafik membaca sumbu dengan urutan berbeda. */}
+        <div className={`flex ${height} w-11 shrink-0 flex-col py-1 text-right font-mono-num text-[11px] text-muted`}>
+          <span className="mb-1 font-sans font-bold text-muted">{unit}</span>
+          <span className="flex flex-1 flex-col justify-between">
+            {(fmtY === axisTick ? axisTickLabels(ticks) : ticks.map((t) => fmtY(t))).map((label, i) => <span key={i}>{label}</span>)}
+          </span>
         </div>
         <div className="min-w-0 grow">
           <div {...hover.containerProps} className="relative touch-pan-y rounded-md outline-none focus-visible:ring-2 focus-visible:ring-fiber/50">
@@ -192,17 +198,16 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
               </>
             )}
           </div>
-          {/* Satuan saja: rentang waktu sudah terbaca dari tick sumbu di
-              bawahnya (tick pertama dan terakhir bertanggal), baris rentang
-              terpisah membuat area sumbu padat dan bertumpuk. */}
-          <p className="mt-1.5 px-1 font-mono-num text-[11px] text-muted">{unit}</p>
           <TimeAxis tStart={tStart} tEnd={tEnd} />
         </div>
       </div>
-      <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+      {/* Penanda legenda berupa segmen garis seperti ChartLegend Detail
+          ONU, bukan kotak: seri yang digambar garis dibaca dari garis
+          yang sama di legenda (putaran 54). */}
+      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
         {series.map((s) => (
           <span key={s.label} className="inline-flex items-center gap-1.5">
-            <span aria-hidden className={`inline-block h-2.5 w-2.5 rounded-sm ${s.swatch}`} />
+            <span aria-hidden className={`inline-block h-0.5 w-4 shrink-0 rounded ${s.swatch}`} />
             {s.label}
           </span>
         ))}

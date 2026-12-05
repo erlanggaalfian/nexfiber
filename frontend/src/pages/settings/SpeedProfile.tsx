@@ -21,7 +21,10 @@ import { PageTitle, nf, profileMbps, profileSpeedParts } from "../../components/
 function SpeedValue({ kbps }: { kbps: number }) {
   const p = profileSpeedParts(kbps, true);
   return (
-    <span title={`${nf.format(kbps)} kbps`}>
+    /* Nilai dan satuan satu segmen utuh: bungkus baris tidak boleh
+       memisahkan satuan ke baris berikutnya (pola TrafficText
+       putaran 51, berlaku kolom tabel dan meta kartu mobile). */
+    <span title={`${nf.format(kbps)} kbps`} className="whitespace-nowrap">
       {p.value} <span className="text-[11px] text-muted">{p.unit}</span>
     </span>
   );
@@ -317,8 +320,14 @@ export function SpeedProfile() {
               <span className="min-w-0 break-words font-medium leading-snug" title={p.name}>{p.name}</span>
               <span className="shrink-0"><TonePill tone={p.is_active ? "up" : "idle"}>{p.is_active ? "Aktif" : "Nonaktif"}</TonePill></span>
             </div>
-            <p className="mt-1 font-mono-num text-xs text-muted">
-              <SpeedValue kbps={p.speed_kbps} /> · {p.olt_name ?? "Semua OLT"}{p.vlan_id !== null ? <> · VLAN {p.vlan_id}</> : null} · ONU {p.onu_count}
+            {/* Segmen meta tidak terpotong di tengah frasa ("ONU" /
+                angka, "VLAN" / nomor): bungkus hanya jatuh di antara
+                segmen, pemisah menempel pada segmen berikutnya. */}
+            <p className="mt-1 flex flex-wrap gap-x-1.5 font-mono-num text-xs text-muted">
+              <SpeedValue kbps={p.speed_kbps} />
+              <span className="whitespace-nowrap">· {p.olt_name ?? "Semua OLT"}</span>
+              {p.vlan_id !== null && <span className="whitespace-nowrap">· VLAN {p.vlan_id}</span>}
+              <span className="whitespace-nowrap">· ONU {p.onu_count}</span>
             </p>
             {canWrite && (
               <div className={cardActions}>
