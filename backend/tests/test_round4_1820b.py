@@ -385,21 +385,32 @@ async def test_s5_settings_host_change_cancels_pending_and_starts_chain():
         await _cleanup(tag, ids)
 
 
-async def test_s18_deactivate_olt_with_running_job_rejected():
+async def test_s18_deactivate_olt_with_running_read_job_cancels_it():
+    # Semantik putaran 65 (keputusan pemilik 2026-12-05): nonaktifkan
+    # membatalkan job BACA yang running (aman lewat penanda akhir
+    # bersyarat token klaim) dan hanya menolak job tulis perangkat.
+    # sync_unconfigured adalah job baca, jadi nonaktifkan berhasil
+    # dan jobnya ter-cancel; penolakan job tulis dipaku tes round59.
     if not await _db_up():
         pytest.skip("Postgres unreachable")
     tag = uuid.uuid4().hex[:6]
     ids = await _seed(tag)
     try:
         async with SessionLocal() as db:
-            db.add(Job(job_type="sync_unconfigured", status="running",
-                       olt_id=ids.olt_id, payload={}, run_after=datetime.now(UTC)))
+            job = Job(job_type="sync_unconfigured", status="running",
+                      olt_id=ids.olt_id, payload={}, run_after=datetime.now(UTC))
+            db.add(job)
             await db.commit()
+            job_id = job.id
         h = _headers(ids.admin_id, "admin")
         async with _client() as c:
             r = await c.patch(f"/api/olts/{ids.olt_id}", headers=h,
                               json={"is_active": False})
-            assert r.status_code == 409, r.text
+            assert r.status_code == 200, r.text
+            assert r.json()["is_active"] is False
+        async with SessionLocal() as db:
+            job = await db.get(Job, job_id)
+            assert job.status == "cancelled"
     finally:
         await _cleanup(tag, ids)
 

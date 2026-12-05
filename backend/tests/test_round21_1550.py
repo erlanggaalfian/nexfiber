@@ -329,7 +329,7 @@ async def test_sync_metadata_serial_bentrok_tidak_sembuh():
     assert onu.serial_number == "ZtegC000005", "duplikat nyata tidak ditabrak"
 
 
-# --- 6. sampler histori: dua walk sejajar ------------------------------------
+# --- 6. sampler histori: walk sejajar ---------------------------------------
 
 async def test_sampler_dua_walk_sejajar(monkeypatch):
     state = {"active": 0, "peak": 0}
@@ -361,7 +361,7 @@ async def test_sampler_dua_walk_sejajar(monkeypatch):
     olt = SimpleNamespace(id=1, host="192.0.2.1", snmp_port=161,
                           snmp_community_enc=b"x", snmp_version="2c")
     out = await hist.sample_olt(_Db(), olt)
-    assert state["peak"] == 2, "walk RX dan TX harus tumpang tindih"
+    assert state["peak"] == 3, "walk RX, TX, dan serial harus tumpang tindih"
     assert out["samples_written"] == 0
 
 

@@ -15,6 +15,7 @@ from app.drivers.zte_c320 import (
     OID_OLT_RX_POWER,
     OID_ONU_PHASE_STATE,
     OID_ONU_RX_POWER,
+    OID_ONU_SERIAL,
     ZteC320Driver,
     _decode_olt_rx_dbm,
     _decode_onu_rx_dbm,
@@ -25,6 +26,7 @@ from app.drivers.zte_c320 import (
     _parse_unconfigured,
     build_port_config_commands,
     decode_pon_ifindex,
+    encode_pon_ifindex,
     phase_state_to_status,
 )
 
@@ -81,6 +83,8 @@ async def test_fetch_onu_status_decodes_every_pon(monkeypatch):
     driver = _driver()
 
     async def fake_bulkwalk(base_oid):
+        if base_oid == OID_ONU_SERIAL:
+            return [(f"{OID_ONU_SERIAL}.{IFX_1_3_6}.59", "ZTEGC0000059")]
         assert base_oid == OID_ONU_PHASE_STATE
         return [
             (f"{OID_ONU_PHASE_STATE}.{IFX_1_3_6}.59", 3),
@@ -94,6 +98,8 @@ async def test_fetch_onu_status_decodes_every_pon(monkeypatch):
         (3, 6, 59, "online"),
         (4, 3, 46, "los"),
     ]
+    assert samples[0].serial_number == "ZTEGC0000059"
+    assert samples[1].serial_number == "" 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "cli"
 
@@ -177,6 +183,9 @@ async def test_fetch_optical_decodes_and_joins_olt_rx(monkeypatch):
                     (f"{OID_ONU_RX_POWER}.{OPT_IFX_1_6_2}.1.1", 5470)]  # PON lain, difilter
         if base_oid == OID_OLT_RX_POWER:
             return [(f"{OID_OLT_RX_POWER}.{OPT_IFX_1_6_1}.1", -23768)]
+        if base_oid == OID_ONU_SERIAL:
+            return [(f"{OID_ONU_SERIAL}.{encode_pon_ifindex(6, 1)}.1",
+                     "ZTEGC0000001")]
         raise AssertionError(f"unexpected OID {base_oid}")
 
     monkeypatch.setattr(driver._snmp, "bulkwalk", fake_bulkwalk)
@@ -186,6 +195,7 @@ async def test_fetch_optical_decodes_and_joins_olt_rx(monkeypatch):
     assert (sample.slot, sample.port, sample.onu_id) == (6, 1, 1)
     assert sample.rx_power_dbm == pytest.approx(-19.06)
     assert sample.olt_rx_power_dbm == pytest.approx(-23.77)
+    assert sample.serial_number == "ZTEGC0000001" 
 
 
 def test_parse_onu_ids_from_real_transcript():

@@ -23,6 +23,7 @@ from app.drivers.zte_c320 import (
     OID_IF_NAME,
     OID_ONU_PHASE_STATE,
     OID_ONU_RX_POWER,
+    OID_ONU_SERIAL,
     ZteC320Driver,
     _dbm,
     _duration_seconds,
@@ -81,6 +82,8 @@ async def test_fetch_onu_status_skips_malformed_rows(monkeypatch):
     good_ifx = encode_pon_ifindex(6, 1)
 
     async def fake_bulkwalk(base_oid):
+        if base_oid == OID_ONU_SERIAL:
+            return [(f"{OID_ONU_SERIAL}.{good_ifx}.40", "ZTEGC0000040")]
         assert base_oid == OID_ONU_PHASE_STATE
         return [
             (f"{OID_ONU_PHASE_STATE}.{good_ifx}.40", 3),          # working
@@ -96,6 +99,10 @@ async def test_fetch_onu_status_skips_malformed_rows(monkeypatch):
         (6, 1, 40, "online"),
         (6, 1, 43, "unknown"),  # nilai aneh = unknown jujur, bukan tebakan
     ]
+    # Serial terlampir dari walk serial sejajar; posisi tanpa baris
+    # serial tidak terverifikasi ("").
+    assert samples[0].serial_number == "ZTEGC0000040"
+    assert samples[1].serial_number == "" 
 
 
 async def test_fetch_optical_skips_malformed_rows(monkeypatch):

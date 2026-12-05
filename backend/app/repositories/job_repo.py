@@ -728,4 +728,10 @@ def _duration_ms(started_at: datetime | None, finished_at: datetime) -> int | No
         return None
     # Skew jam antara proses yang mengklaim dan yang menyelesaikan
     # tidak boleh menghasilkan durasi negatif yang tampil di Logs.
-    return max(0, int((finished_at - started_at).total_seconds() * 1000))
+    # Batas atas int32 kolom duration_ms: token klaim sangat lama
+    # (zombie yang baru membatalkan) menghasilkan durasi melewati
+    # 24,8 hari dalam ms dan membuat UPDATE penanda akhir meledak
+    # DataError, sehingga job tidak pernah terminal. Durasi di
+    # atas batas itu dijepit, bukan menggagalkan penandaan.
+    return min(2_147_483_647,
+               max(0, int((finished_at - started_at).total_seconds() * 1000)))

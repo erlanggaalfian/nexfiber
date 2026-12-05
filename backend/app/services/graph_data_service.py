@@ -17,7 +17,10 @@ from datetime import UTC, date, datetime, timedelta, timezone
 
 from sqlalchemy import (
     Float,
+    Integer,
     and_,
+    any_,
+    bindparam,
     case,
     cast,
     delete,
@@ -28,7 +31,7 @@ from sqlalchemy import (
     select,
     text,
 )
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError, ValidationAppError
@@ -616,8 +619,8 @@ async def delete_range(db: AsyncSession, body, user: User) -> GraphDeleteResult:
         # Recompute per potongan hari dengan commit per potongan:
         # jendela lebar tidak menjadi satu transaksi besar yang
         # kegagalan potongan terakhirnya membatalkan potongan awal.
-        chunk = _floor_hour(start)
-        win_end = _ceil_hour(end)
+        chunk = _floor_bucket(start)
+        win_end = _ceil_bucket(end)
         while chunk < win_end:
             chunk_end = min(chunk + timedelta(days=1), win_end)
             await recompute_rollup(db, chunk, chunk_end, onu_ids=onu_ids, kinds=kinds)
@@ -707,8 +710,8 @@ async def purge_expired(db: AsyncSession, now: datetime | None = None) -> dict[s
         # berikutnya, bukan menunggu purge besok yang mungkin tidak
         # berjalan bila retensi dimatikan sesudahnya.
         marker_key = await _write_dirty_marker(
-            db, _floor_hour(cutoff), cutoff + timedelta(hours=1), (kind,), None,
-            purge_before=_floor_hour(cutoff))
+            db, _floor_bucket(cutoff), cutoff + ROLLUP_BUCKET, (kind,), None,
+            purge_before=_floor_bucket(cutoff))
         await db.commit()
         # Kegagalan satu jenis tidak menghentikan jenis lain: penanda
         # jenis yang gagal tetap ada untuk disembuhkan refresh, dan
@@ -729,13 +732,14 @@ async def purge_expired(db: AsyncSession, now: datetime | None = None) -> dict[s
         _invalidate_stats_counts()
         await _mark_dirty_ready(db, marker_key)
         try:
-            # Rollup mengikuti retensi yang sama: jam yang sepenuhnya sebelum
-            # cutoff dibuang, jam yang terpotong cutoff dihitung ulang dari
-            # sisa mentah.
+            # Rollup mengikuti retensi yang sama: bucket yang sepenuhnya
+            # sebelum cutoff dibuang, bucket yang terpotong cutoff
+            # dihitung ulang dari sisa mentah.
             await db.execute(delete(OnuGraphRollup).where(
                 OnuGraphRollup.kind == kind,
-                OnuGraphRollup.hour_start < _floor_hour(cutoff)))
-            await recompute_rollup(db, _floor_hour(cutoff), cutoff + timedelta(hours=1),
+                OnuGraphRollup.hour_start < _floor_bucket(cutoff)))
+            await recompute_rollup(db, _floor_bucket(cutoff),
+                                   cutoff + ROLLUP_BUCKET,
                                    kinds=(kind,))
             await _clear_dirty_marker(db, marker_key)
             await db.commit()
@@ -752,9 +756,24 @@ RANGES = {"1d": (24, 30), "2d": (48, 60), "1w": (168, 240), "1m": (720, 720)}
 """Rentang -> (jam ke belakang, menit per bucket)."""
 
 # Origin bucket diselaraskan ke epoch (bukan start=now-rentang): batas
-# bucket stabil antar-refresh dan bucket rollup per jam bisa digabung ke
-# bucket yang lebih besar tanpa sisa pecahan jam.
+# bucket stabil antar-refresh dan bucket rollup bisa digabung ke bucket
+# yang lebih besar tanpa sisa pecahan.
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+# Granularitas rollup (putaran 66): bucket 30 menit. Seri 1d memakai
+# bucket 30 menit dan sebelumnya selalu jatuh ke agregasi mentah
+# (sekitar 600 ribu baris indeks per panggilan pada armada TGR,
+# 341 ms live). Bucket 30 menit membagi semua bucket RANGES
+# (30/60/240/720), jadi satu granularitas melayani semua rentang
+# dengan semantik jumlah/hitungan yang sama persis seperti rollup
+# per jam lama: jumlah dua bucket 30 menit = jumlah jamnya. Kolom
+# hour_start kini menyimpan awal bucket 30 menit (nama kolom lama
+# dipertahankan supaya tidak perlu migrasi; baris lama per jam
+# dibuang dan dibangun ulang oleh refresh pertama sesudah deploy
+# lewat penanda granularitas di bawah, bukan dicampur diam-diam).
+ROLLUP_BUCKET_MIN = 30
+ROLLUP_BUCKET = timedelta(minutes=ROLLUP_BUCKET_MIN)
+ROLLUP_GRANULARITY_KEY = "graph_rollup_bucket_minutes"
 
 
 def _floor_hour(dt: datetime) -> datetime:
@@ -764,6 +783,16 @@ def _floor_hour(dt: datetime) -> datetime:
 def _ceil_hour(dt: datetime) -> datetime:
     floored = _floor_hour(dt)
     return floored if floored == dt else floored + timedelta(hours=1)
+
+
+def _floor_bucket(dt: datetime) -> datetime:
+    """Awal bucket rollup 30 menit yang memuat dt (selaras epoch)."""
+    return dt - (dt - EPOCH) % ROLLUP_BUCKET
+
+
+def _ceil_bucket(dt: datetime) -> datetime:
+    floored = _floor_bucket(dt)
+    return floored if floored == dt else floored + ROLLUP_BUCKET
 
 
 def _value_exprs(kind: str, model):
@@ -794,19 +823,21 @@ def _value_exprs(kind: str, model):
 
 async def recompute_rollup(db: AsyncSession, start: datetime, end: datetime,
                            onu_ids=None, kinds: tuple[str, ...] = ("traffic", "signal")) -> int:
-    """Hitung ulang rollup per jam untuk jendela [start, end) dari histori mentah.
+    """Hitung ulang rollup per 30 menit untuk jendela [start, end) dari histori mentah.
 
-    Jendela dibulatkan keluar ke batas jam. Baris rollup lama pada jendela
-    (dan cakupan ONU yang sama) dihapus lalu diisi ulang dari mentah, jadi
-    fungsi ini idempoten dan aman dipanggil sesudah penghapusan mentah.
+    Jendela dibulatkan keluar ke batas bucket 30 menit. Baris rollup lama
+    pada jendela (dan cakupan ONU yang sama) dihapus lalu diisi ulang dari
+    mentah, jadi fungsi ini idempoten dan aman dipanggil sesudah
+    penghapusan mentah. Bucket tanpa sampel mentah tidak menghasilkan
+    baris: celah data tetap celah, tidak ada titik karangan.
     Mengembalikan jumlah baris rollup yang ditulis.
     """
-    win_start, win_end = _floor_hour(start), _ceil_hour(end)
+    win_start, win_end = _floor_bucket(start), _ceil_bucket(end)
     written = 0
     for kind in kinds:
         model = MODELS[kind]
         expr_a, expr_b = _value_exprs(kind, model)
-        hour = func.date_bin(timedelta(hours=1), model.sampled_at, EPOCH)
+        hour = func.date_bin(ROLLUP_BUCKET, model.sampled_at, EPOCH)
         delete_stmt = delete(OnuGraphRollup).where(
             OnuGraphRollup.kind == kind,
             OnuGraphRollup.hour_start >= win_start,
@@ -855,10 +886,42 @@ async def _rollup_gap_min(db: AsyncSession, kind: str, model):
     return await db.scalar(select(func.min(per_candidate.c.m)))
 
 
-async def refresh_rollup(db: AsyncSession, now: datetime | None = None) -> dict[str, int]:
-    """Perbarui rollup sampai jam berjalan; backfill penuh pada jalan pertama.
+async def _ensure_rollup_granularity(db: AsyncSession) -> bool:
+    """Pastikan baris rollup yang ada bergranularitas bucket saat ini.
 
-    Jendela mulai dari jam rollup terakhir dikurangi satu jam tumpang
+    Baris per jam dari versi lama tidak bisa dibedakan dari bucket
+    30 menit berawal :00, jadi mencampurnya membuat seri 30 menit
+    mengklaim rata-rata sejam sebagai paruh jam pertama. Penanda
+    settings mencatat granularitas yang membangun tabel: penanda
+    tidak cocok berarti seluruh baris dibuang dan refresh di bawah
+    membangun ulang dari histori mentah (backfill per potongan
+    hari). Selama pembangunan ulang belum menjangkau awal rentang,
+    _rollup_ready menjawab tidak siap dan seri memakai agregasi
+    mentah, jadi tidak ada celah palsu. Mengembalikan True bila
+    pembangunan ulang dipicu.
+    """
+    row = await db.get(Setting, ROLLUP_GRANULARITY_KEY)
+    value = row.value if row is not None else None
+    minutes = value.get("minutes") if isinstance(value, dict) else None
+    if minutes == ROLLUP_BUCKET_MIN:
+        return False
+    await db.execute(delete(OnuGraphRollup))
+    stmt = insert(Setting).values(
+        key=ROLLUP_GRANULARITY_KEY, value={"minutes": ROLLUP_BUCKET_MIN},
+        description="Granularitas bucket rollup graph (menit)")
+    await db.execute(stmt.on_conflict_do_update(
+        index_elements=[Setting.key],
+        set_={"value": {"minutes": ROLLUP_BUCKET_MIN},
+              "updated_at": datetime.now(UTC)}))
+    await db.commit()
+    _rollup_probe_cache.clear()
+    return True
+
+
+async def refresh_rollup(db: AsyncSession, now: datetime | None = None) -> dict[str, int]:
+    """Perbarui rollup sampai bucket berjalan; backfill penuh pada jalan pertama.
+
+    Jendela mulai dari bucket rollup terakhir dikurangi satu jam tumpang
     tindih, jadi worker yang mati berjam-jam menyembuhkan celahnya sendiri
     pada jalan berikutnya (dihitung per potongan hari supaya transaksi
     tidak membengkak). Sampel mentah selalu ditulis dengan sampled_at=now
@@ -867,6 +930,7 @@ async def refresh_rollup(db: AsyncSession, now: datetime | None = None) -> dict[
     """
     now = now or datetime.now(UTC)
     out: dict[str, int] = {kind: 0 for kind in MODELS}
+    await _ensure_rollup_granularity(db)
     # Jendela kotor dari hapus manual/purge yang recompute-nya gagal
     # disembuhkan lebih dulu: refresh maju biasa tidak pernah menengok
     # jendela lama, jadi tanpa langkah ini rollup basi permanen.
@@ -891,8 +955,8 @@ async def refresh_rollup(db: AsyncSession, now: datetime | None = None) -> dict[
                         OnuGraphRollup.kind == kind,
                         OnuGraphRollup.hour_start < marker["purge_before"]))
                     await db.commit()
-                chunk = _floor_hour(marker["start"])
-                win_end = _ceil_hour(marker["end"])
+                chunk = _floor_bucket(marker["start"])
+                win_end = _ceil_bucket(marker["end"])
                 while chunk < win_end:
                     chunk_end = min(chunk + timedelta(days=1), win_end)
                     out[kind] += await recompute_rollup(
@@ -918,16 +982,16 @@ async def refresh_rollup(db: AsyncSession, now: datetime | None = None) -> dict[
         raw_min = await db.scalar(select(func.min(model.sampled_at)))
         if raw_min is None:
             continue
-        window_start = (last - timedelta(hours=1)) if last is not None else _floor_hour(raw_min)
+        window_start = (last - timedelta(hours=1)) if last is not None else _floor_bucket(raw_min)
         # ONU yang belum punya baris rollup sama sekali (baru dibuat, atau
         # rollup-nya terhapus) bisa punya sampel lebih tua dari jendela di
-        # atas; tanpa perbaikan ini jam-jam awalnya hilang selamanya dari
-        # grafik rentang panjang. Jendela ditarik mundur ke sampel tertua
-        # ONU-ONU itu.
+        # atas; tanpa perbaikan ini bucket-bucket awalnya hilang selamanya
+        # dari grafik rentang panjang. Jendela ditarik mundur ke sampel
+        # tertua ONU-ONU itu.
         gap_min = await _rollup_gap_min(db, kind, model)
         if gap_min is not None:
-            window_start = min(window_start, _floor_hour(gap_min))
-        window_end = _ceil_hour(now)
+            window_start = min(window_start, _floor_bucket(gap_min))
+        window_end = _ceil_bucket(now)
         total = 0
         chunk = window_start
         while chunk < window_end:
@@ -1014,8 +1078,15 @@ async def _rollup_ready(db: AsyncSession, kind: str, start: datetime, end: datet
     lo, hi, raw_min = await _rollup_probe(db, kind)
     if lo is None or hi is None:
         return False
-    needed_lo = _floor_hour(max(start, raw_min)) if raw_min is not None else _floor_hour(start)
-    if not (lo <= needed_lo + timedelta(hours=1) and hi >= _floor_hour(end) - timedelta(hours=1)):
+    # Toleransi tepi satu jam (sama seperti granularitas per jam
+    # lama): lo/hi adalah bucket pertama/terakhir yang BER-SAMPEL,
+    # jadi pada data jarang keduanya bisa bergeser dari tepi
+    # rentang walau rollup lengkap. Kelengkapan per ONU dijaga
+    # anti-join di bawah; toleransi ini hanya membuktikan backfill
+    # menjangkau awal rentang dan refresh segar sampai dekat akhir.
+    needed_lo = _floor_bucket(max(start, raw_min)) if raw_min is not None else _floor_bucket(start)
+    if not (lo <= needed_lo + timedelta(hours=1)
+            and hi >= _floor_bucket(end) - timedelta(hours=1)):
         return False
     # Cakupan per ONU: ONU baru yang baru punya sampel mentah belum
     # punya baris rollup pada rentang ini. Rollup global yang siap
@@ -1046,7 +1117,7 @@ async def _rollup_ready(db: AsyncSession, kind: str, start: datetime, end: datet
     has_rollup = exists(select(1).select_from(OnuGraphRollup).where(
         OnuGraphRollup.onu_id == Onu.id,
         OnuGraphRollup.kind == kind,
-        OnuGraphRollup.hour_start >= _ceil_hour(start),
+        OnuGraphRollup.hour_start >= _ceil_bucket(start),
         OnuGraphRollup.hour_start < end))
     uncovered = select(1).select_from(Onu).where(has_raw, ~has_rollup)
     if onu_ids is not None:
@@ -1308,32 +1379,74 @@ async def _series_rows_raw(db: AsyncSession, kind: str, start: datetime, end: da
     return _clamp_first_bucket(list(await db.execute(stmt)), start)
 
 
+def _rollup_onu_filter(db: AsyncSession, onu_ids):
+    """Filter scope ONU untuk query rollup.
+
+    Daftar id hasil materialisasi bisa berisi ribuan id (satu OLT
+    penuh): IN (daftar) mengembang menjadi ribuan bind parameter
+    yang di-parse ulang tiap panggilan dan memakan puluhan ms
+    sebelum query berjalan (terukur lokal putaran 66: 105 ms
+    dengan IN, 47 ms dengan ANY pada data yang sama). ANY dengan
+    satu parameter array memberi planner bentuk yang sama tanpa
+    biaya parse itu. Subquery scope diteruskan apa adanya.
+    """
+    if isinstance(onu_ids, list | tuple) and db.bind is not None \
+            and db.bind.dialect.name == "postgresql":
+        return OnuGraphRollup.onu_id == any_(
+            bindparam("rollup_onu_ids", value=list(onu_ids),
+                      type_=ARRAY(Integer)))
+    return OnuGraphRollup.onu_id.in_(onu_ids)
+
+
 async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end: datetime,
                               onu_ids, bucket_min: int) -> list:
-    """Baris yang sama dari rollup per jam (bucket >= 60 menit saja).
+    """Baris yang sama dari rollup 30 menit (bucket kelipatan 30 menit).
 
-    Jam pertama yang terpotong awal rentang dilewati (bukan diisi sampel
-    sebelum rentang): bucket pertama kehilangan < 1 jam sampel di tepi
-    kiri, dan tidak ada sampel di luar rentang yang ikut terhitung.
+    Bucket rollup pertama yang terpotong awal rentang dilewati (bukan
+    diisi sampel sebelum rentang): tepi kiri kehilangan < 30 menit
+    sampel, dan tidak ada sampel di luar rentang yang ikut terhitung.
     Label bucket pertama dijepit ke start (_clamp_first_bucket) supaya
     titik pertama tidak mendahului awal rentang. Rata-rata luar sama
-    seperti jalur mentah: rata-rata dari rata-rata per ONU.
+    seperti jalur mentah: rata-rata dari rata-rata per ONU, dan bucket
+    tanpa baris rollup tidak menghasilkan titik (celah jujur).
     """
+    where = [OnuGraphRollup.kind == kind,
+             OnuGraphRollup.hour_start >= _ceil_bucket(start),
+             OnuGraphRollup.hour_start < end]
+    if onu_ids is not None:
+        where.append(_rollup_onu_filter(db, onu_ids))
+    if bucket_min == ROLLUP_BUCKET_MIN:
+        # Bucket seri sama dengan granularitas rollup: satu baris
+        # rollup per (bucket, ONU) sudah merupakan agregat dalam,
+        # jadi tingkat dalam tidak perlu meng-hash ulang puluhan
+        # ribu grup yang hasilnya identik dengan barisnya sendiri
+        # (terukur lokal: hash agregat dalam meluap ke disk dan
+        # memakan separuh waktu seri 1d). Rata-rata luar langsung
+        # atas rasio per baris, cakupan dan total sama seperti
+        # jalur dua tingkat.
+        measured = func.count(case(
+            (or_(OnuGraphRollup.n_a > 0, OnuGraphRollup.n_b > 0), 1)))
+        stmt = (select(OnuGraphRollup.hour_start,
+                       func.avg(cast(OnuGraphRollup.sum_a, Float)
+                                / func.nullif(OnuGraphRollup.n_a, 0)),
+                       func.avg(cast(OnuGraphRollup.sum_b, Float)
+                                / func.nullif(OnuGraphRollup.n_b, 0)),
+                       measured, func.count())
+                .where(*where)
+                .group_by(OnuGraphRollup.hour_start)
+                .order_by(OnuGraphRollup.hour_start))
+        return _clamp_first_bucket(list(await db.execute(stmt)), start)
     bucket = func.date_bin(timedelta(minutes=bucket_min), OnuGraphRollup.hour_start, EPOCH)
     inner = (select(bucket.label("bucket"), OnuGraphRollup.onu_id,
                     func.sum(OnuGraphRollup.sum_a).label("sum_a"),
                     func.sum(OnuGraphRollup.n_a).label("n_a"),
                     func.sum(OnuGraphRollup.sum_b).label("sum_b"),
                     func.sum(OnuGraphRollup.n_b).label("n_b"))
-             .where(OnuGraphRollup.kind == kind,
-                    OnuGraphRollup.hour_start >= _ceil_hour(start),
-                    OnuGraphRollup.hour_start < end)
+             .where(*where)
              .group_by(bucket, OnuGraphRollup.onu_id))
-    if onu_ids is not None:
-        inner = inner.where(OnuGraphRollup.onu_id.in_(onu_ids))
     inner = inner.subquery()
     # Total dari baris rollup apa pun di bucket: rollup menyimpan baris
-    # n=0 per jam untuk jam yang semua nilainya NULL, jadi keberadaan
+    # n=0 per bucket untuk bucket yang semua nilainya NULL, jadi keberadaan
     # baris tingkat dalam sama artinya dengan jalur mentah. Penyebut UI
     # tetap armada aktif (_fleet_by_bucket lewat _points).
     measured = func.count(case((or_(inner.c.n_a > 0, inner.c.n_b > 0), 1)))
@@ -1344,15 +1457,21 @@ async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end:
                             / func.nullif(inner.c.n_b, 0)),
                    measured, func.count())
             .group_by(inner.c.bucket).order_by(inner.c.bucket))
-    # Tanpa work_mem khusus: agregasi rollup hanya membaca ribuan
-    # baris per jam, set_config per panggilan adalah biaya sia-sia
-    # di jalur panas ini. work_mem 64MB hanya untuk jalur mentah.
+    # Bucket di atas granularitas rollup menggabungkan beberapa
+    # baris per ONU di tingkat dalam: grupnya puluhan ribu dan
+    # meluap ke disk pada work_mem bawaan (terukur lokal putaran
+    # 66), jadi work_mem lokal yang sama dengan jalur mentah.
+    await _set_series_work_mem(db)
     return _clamp_first_bucket(list(await db.execute(stmt)), start)
 
 
 async def _series_rows(db: AsyncSession, kind: str, start: datetime, end: datetime,
                        onu_ids, bucket_min: int) -> list:
-    if bucket_min >= 60 and await _rollup_ready(db, kind, start, end, onu_ids):
+    # Rollup melayani bucket kelipatan granularitasnya saja: bucket
+    # yang bukan kelipatan 30 menit tidak bisa disusun dari bucket
+    # 30 menit tanpa sisa pecahan, jadi tetap agregasi mentah.
+    if bucket_min >= ROLLUP_BUCKET_MIN and bucket_min % ROLLUP_BUCKET_MIN == 0 \
+            and await _rollup_ready(db, kind, start, end, onu_ids):
         rows = await _series_rows_rollup(db, kind, start, end, onu_ids, bucket_min)
         if rows:
             return rows

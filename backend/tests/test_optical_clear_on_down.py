@@ -142,7 +142,9 @@ async def test_optical_poll_does_not_revive_values_for_down_onu() -> None:
             await db.commit()
         # Hasil sync kini juga melaporkan olt_marked_ok (ada sampel optik
         # terbaca) dan reject_below_warnings; asersi lama hanya dua kunci.
-        assert out == {"updated": 1, "skipped_offline": 1,
+        assert out == {"updated": 1, "skipped_offline": 1, "skipped_stale": 0,
+                       "serial_mismatch_skipped": 0,
+                       "serial_unverified_skipped": 0,
                        "olt_marked_ok": True, "reject_below_warnings": []}
 
         async with SessionLocal() as db:

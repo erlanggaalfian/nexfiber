@@ -255,6 +255,16 @@ class OnuStatusSample:
     port: int
     onu_id: int
     status: str  # one of onus.status enum values
+    # Serial perangkat pada posisi ini (walk OID serial yang sama
+    # dengan metadata). None = driver tidak menyediakan serial
+    # (sampel lama/fake): sinkron berjalan berbasis posisi seperti
+    # sebelumnya. String kosong = posisi terbaca statusnya tetapi
+    # serialnya tidak terbaca/ambigu: tidak terverifikasi, sinkron
+    # melewati sampel ini. Serial terisi yang berbeda dari baris DB
+    # pada posisi itu berarti posisi sedang dipakai ONU lain
+    # (pindah/pertukaran belum teradopsi metadata): status tidak
+    # boleh ditulis ke baris pasangan yang salah.
+    serial_number: str | None = None
 
 @dataclass
 class OnuMetadataSample:
@@ -350,6 +360,11 @@ class OpticalSample:
     slot: int
     port: int
     onu_id: int
+    # Semantik sama OnuStatusSample.serial_number: None = driver
+    # tidak menyediakan serial, "" = tidak terverifikasi, terisi =
+    # serial perangkat pada posisi ini untuk verifikasi sebelum
+    # nilai optik ditulis ke baris DB posisi itu.
+    serial_number: str | None = None
     rx_power_dbm: float | None = None
     tx_power_dbm: float | None = None
     olt_rx_power_dbm: float | None = None

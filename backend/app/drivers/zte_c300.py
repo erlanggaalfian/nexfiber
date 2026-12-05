@@ -11,7 +11,9 @@ sudah diketahui dinyatakan di sini sebagai hook kelas:
   jatuh ke probe kartu (fallback generik di fetch_interfaces);
   IFDESCR_RELIABLE=False menandai keadaan itu untuk pengembangan
   berikutnya.
-- Sasis C300 sampai 14 slot (parser posisi menerima sampai 64).
+- Sasis C300 sampai 14 slot: MAX_SLOT=14 diteruskan ke parser
+  posisi keluaran perangkat, jadi baris ber-slot di atas 14
+  ditolak sebagai mustahil untuk model ini.
 
 Model ZTE berikutnya cukup menambah berkas driver turunan seperti
 ini dan satu baris registry, tanpa menyentuh basis.
@@ -24,3 +26,4 @@ class ZteC300Driver(ZteGponBaseDriver):
     MODEL_NAME = "C300"
     model = "C300"
     IFDESCR_RELIABLE = False
+    MAX_SLOT = 14

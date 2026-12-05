@@ -350,13 +350,24 @@ def decode_optical_ifindex(ifindex: int) -> tuple[int, int]:
 MAX_SLOT, MAX_PORT, MAX_ONU_ID = 64, 64, 256
 
 
-def _valid_position(slot: int, port: int, onu_id: int | None = None) -> bool:
-    if not (1 <= slot <= MAX_SLOT and 1 <= port <= MAX_PORT):
+def _valid_position(slot: int, port: int, onu_id: int | None = None,
+                    *, max_slot: int = MAX_SLOT) -> bool:
+    """Posisi sah menurut batas slot model pemanggil.
+
+    max_slot bawaan adalah batas kewajaran parser keluarga (64);
+    driver per model meneruskan hook MAX_SLOT-nya (C300: 14, batas
+    sasis terverifikasi pemilik) supaya baris perangkat ber-slot
+    mustahil untuk model itu ditolak, bukan dibuatkan PonPort
+    karangan. Pemanggil tanpa konteks model (parser iface tersimpan
+    aplikasi sendiri) tetap memakai batas kewajaran.
+    """
+    if not (1 <= slot <= max_slot and 1 <= port <= MAX_PORT):
         return False
     return onu_id is None or 1 <= onu_id <= MAX_ONU_ID
 
 
-def _position_key(slot: str, port: str, onu_id: str) -> tuple[int, int, int] | None:
+def _position_key(slot: str, port: str, onu_id: str,
+                  *, max_slot: int = MAX_SLOT) -> tuple[int, int, int] | None:
     """Token posisi mentah regex -> kunci posisi sah, atau None.
 
     Satu jalur untuk semua parser posisi: token digit raksasa atau
@@ -364,9 +375,42 @@ def _position_key(slot: str, port: str, onu_id: str) -> tuple[int, int, int] | N
     dilewati), bukan ValueError yang menggagalkan job sinkron yang
     sama setiap siklus (R6-1)."""
     s, p, o = _safe_int(slot), _safe_int(port), _safe_int(onu_id)
-    if s is None or p is None or o is None or not _valid_position(s, p, o):
+    if s is None or p is None or o is None \
+            or not _valid_position(s, p, o, max_slot=max_slot):
         return None
     return (s, p, o)
+
+
+def _serial_by_position(rows, max_slot: int = MAX_SLOT) -> dict[tuple[int, int, int], str]:
+    """Baris walk OID serial -> {(slot, port, onu_id): serial}.
+
+    Kunci memakai posisi ter-decode (skema 1012.3.28 yang sama
+    dengan walk status/metadata) supaya sampel optik yang indexnya
+    skema 1082 bisa dicocokkan per posisi. Nilai "" berarti posisi
+    ada di walk tetapi serialnya tidak ter-decode atau ambigu
+    (duplikat berbeda): tidak terverifikasi, bukan serial kosong
+    perangkat. Posisi yang tidak muncul di walk tidak ada di peta;
+    pemanggil membedakannya dari "" hanya untuk pelaporan, keduanya
+    sama-sama tidak terverifikasi.
+    """
+    out: dict[tuple[int, int, int], str] = {}
+    conflicted: set[tuple[int, int, int]] = set()
+    for oid, value in rows:
+        suffix = _oid_suffix_ints(oid, OID_ONU_SERIAL, 2)
+        if suffix is None:
+            continue
+        slot, port = decode_pon_ifindex(suffix[0])
+        if not _valid_position(slot, port, suffix[1], max_slot=max_slot):
+            continue
+        key = (slot, port, suffix[1])
+        serial = _decode_onu_serial(value) or ""
+        if key in out and out[key] != serial:
+            conflicted.add(key)
+        else:
+            out[key] = serial
+    for key in conflicted:
+        out[key] = ""
+    return out
 
 
 # Batas kewajaran nilai ukur perangkat. Nilai di luar batas adalah
@@ -524,9 +568,11 @@ class ZteGponBaseDriver(OltDriver):
     # produksi seluruhnya kosong sehingga nama uplink jatuh ke
     # probe kartu (fallback generik di fetch_interfaces).
     IFDESCR_RELIABLE = True
-    # Batas slot parser posisi (bukan batas sasis): C300 sampai 14
-    # slot, parser menerima sampai 64 supaya baris aneh ditolak
-    # oleh validasi posisi, bukan diam-diam terpotong.
+    # Batas slot parser posisi per model, diteruskan ke semua
+    # parser keluaran perangkat (SNMP dan CLI). Basis memakai
+    # batas kewajaran keluarga 64 karena batas sasis C320 belum
+    # terverifikasi dari perangkat; C300 menimpanya dengan 14
+    # (sasis sampai 14 slot, keputusan pemilik 2026-12-05).
     MAX_SLOT = 64
     model = MODEL_NAME
     port_range = (1, 16)
@@ -970,21 +1016,36 @@ class ZteGponBaseDriver(OltDriver):
     async def _verify_snmp_community(
             self, community: str, snmp_port: int,
             snmp_version: str) -> bool:
-        """SNMP benar-benar menjawab sysDescr dengan community ini."""
+        """SNMP menjawab dengan community ini DAN view-nya mencakup ZTE.
+
+        sysDescr saja (MIB-2) membuktikan community sah, tetapi view
+        sempit yang hanya mencakup MIB-2 lolos uji itu padahal semua
+        walk ZTE 3902 aplikasi akan kosong. Walk nama papan
+        (3902.1015.2.1.1.3.1.4, tabel papan yang selalu ada pada OLT
+        berjalan) harus ikut menjawab: view MIB-2-saja menghasilkan
+        walk kosong di sini dan verifikasi gagal jujur. Ini uji baca
+        saja; community tulis yang lolos uji ini terbukti sah dan
+        view-nya mencakup subtree ZTE, tetapi izin SET-nya tidak
+        dibuktikan tanpa menulis ke perangkat (tidak dilakukan).
+        """
+        transport = SnmpTransport(
+            self._host, community, snmp_port, snmp_version)
         try:
-            rows = await SnmpTransport(
-                self._host, community, snmp_port,
-                snmp_version).bulkwalk(OID_SYS_DESCR)
-            return bool(rows)
+            descr_rows, board_rows = await asyncio.gather(
+                transport.bulkwalk(OID_SYS_DESCR),
+                transport.bulkwalk(OID_BOARD_NAME),
+            )
         except Exception:
             return False
+        return bool(descr_rows) and bool(board_rows)
 
     async def ensure_snmp_communities(
             self, snmp_port: int = 161,
-            snmp_version: str = "2c") -> tuple[str | None, str | None, bool, bool]:
+            snmp_version: str = "2c") -> tuple[str | None, str | None, bool, bool, bool | None]:
         """Community SNMP perangkat: baca yang ada, buat bila belum ada.
 
-        Mengembalikan (baca, tulis, dibuat, terverifikasi). Bila
+        Mengembalikan (baca, tulis, dibuat, terverifikasi,
+        tulis_terverifikasi). Bila
         konfigurasi belum memuat community, community acak dibuat
         lewat CLI (view 1.3 dipakai ulang bila sudah ada, dibuat
         bila belum), disimpan ke startup lewat write, lalu dibaca
@@ -995,12 +1056,18 @@ class ZteGponBaseDriver(OltDriver):
         dari baca ulang dan write dicoba sekali lagi dalam sesi
         yang sama, bukan dilaporkan gagal lalu probe berikutnya
         mengembalikan community yang hilang saat OLT reboot.
-        `terverifikasi` adalah hasil uji SNMP sysDescr yang
-        sungguhan pada kedua jalur (ada maupun baru dibuat): False
-        berarti community tertulis di konfigurasi tetapi SNMP belum
-        menjawab (mis. ACL SNMP perangkat), bukan kegagalan
-        pembuatan. Galat CLI dilempar sebagai DriverError supaya
-        pemanggil menjawab jujur.
+        `terverifikasi` adalah hasil uji SNMP sungguhan pada kedua
+        jalur (ada maupun baru dibuat): sysDescr menjawab dan view
+        mencakup subtree ZTE (walk nama papan). False berarti
+        community tertulis di konfigurasi tetapi SNMP belum
+        menjawab atau view-nya tidak mencakup ZTE (mis. ACL SNMP
+        perangkat atau view MIB-2 saja), bukan kegagalan pembuatan.
+        `tulis_terverifikasi` adalah uji baca yang sama dengan
+        community tulis: True membuktikan community tulis sah dan
+        view-nya mencakup ZTE; izin SET tidak dibuktikan (tidak ada
+        penulisan uji ke perangkat). None berarti tidak ada
+        community tulis terpisah. Galat CLI dilempar sebagai
+        DriverError supaya pemanggil menjawab jujur.
         """
         async with self._open_cli() as cli:
             config, read_community, write_community = (
@@ -1048,7 +1115,14 @@ class ZteGponBaseDriver(OltDriver):
                             "atau simpan konfigurasi perangkat manual")
         verified = await self._verify_snmp_community(
             read_community, snmp_port, snmp_version)
-        return read_community, write_community, created, verified
+        if write_community and write_community != read_community:
+            verified_rw = await self._verify_snmp_community(
+                write_community, snmp_port, snmp_version)
+        elif write_community:
+            verified_rw = verified
+        else:
+            verified_rw = None
+        return read_community, write_community, created, verified, verified_rw
 
     async def test_connection(self) -> ConnectionCheck:
         """CLI dan SNMP diuji sendiri-sendiri, dua boolean dari dua percobaan nyata.
@@ -1120,11 +1194,13 @@ class ZteGponBaseDriver(OltDriver):
             # ditandai tidak terbaca dan pembacaan SNMP tetap jalan,
             # bukan membatalkan seluruh kesehatan.
             cli_ok = False
-        parsed_cards = _parse_cards(cards_out)
+        parsed_cards = _parse_cards(cards_out, max_slot=self.MAX_SLOT)
         # show card gagal/kosong: kartu kerangka dari show processor
         # saja tidak boleh menimpa data kartu baik di DB. Beban
         # CPU/RAM kartu kontrol tetap diambil dari processor.
-        cards = _merge_card_load(parsed_cards, _parse_processor(processor_out)) \
+        cards = _merge_card_load(
+            parsed_cards,
+            _parse_processor(processor_out, max_slot=self.MAX_SLOT)) \
             if parsed_cards else []
         software_version = _parse_software_version(version_out)
         cli_read = cli_ok and bool(cards) and software_version is not None
@@ -1135,7 +1211,7 @@ class ZteGponBaseDriver(OltDriver):
         # sampai ada transkrip yang membuktikan penandanya.
         main = next((c for c in cards if c.cpu_pct is not None), None)
         if main is None:
-            load = _parse_processor(processor_out)
+            load = _parse_processor(processor_out, max_slot=self.MAX_SLOT)
             main_cpu, main_ram = next(
                 ((cpu, ram) for _slot, (cpu, ram) in sorted(load.items())
                  if cpu is not None), (None, None))
@@ -1429,7 +1505,7 @@ class ZteGponBaseDriver(OltDriver):
         # %Error bukan "tidak ada kartu": tanpa cek ini probe
         # mengembalikan daftar kosong yang sukses palsu (D-P5).
         _raise_on_cli_error("show card", card_out)
-        cards = _parse_cards(card_out)
+        cards = _parse_cards(card_out, max_slot=self.MAX_SLOT)
         for card in cards:
             if not card.port_count:
                 continue
@@ -1472,7 +1548,7 @@ class ZteGponBaseDriver(OltDriver):
         # yang benar-benar terbaca menang atas penanda apa pun; pengecualian
         # yang sah: "%Code 62310 ... No related information to show" adalah
         # jawaban perangkat untuk daftar kosong, bukan error.
-        rows = _parse_unconfigured(output)
+        rows = _parse_unconfigured(output, max_slot=self.MAX_SLOT)
         lowered = output.lower()
         # Scan parsial ber-%Error sesudah baris sah tetap scan gagal
         # (D3): mengembalikan rows akan me-wipe pending lain yang
@@ -1548,7 +1624,7 @@ class ZteGponBaseDriver(OltDriver):
                         raw_output=redact_secrets("\n".join(outputs)),
                         message="Entry ONU sudah ada tetapi baseinfo gagal "
                                 "dibaca untuk verifikasi serial")
-                serial, _onu_type = _parse_onu_baseinfo(baseinfo_out).get(
+                serial, _onu_type = _parse_onu_baseinfo(baseinfo_out, max_slot=self.MAX_SLOT).get(
                     (req.slot, req.port, req.onu_id), (None, None))
                 if not serial or serial.upper() != req.serial_number.upper():
                     return DriverResult(
@@ -1778,7 +1854,7 @@ class ZteGponBaseDriver(OltDriver):
             if not pon_list:
                 state_out, vlan_out = await state_task
                 pon_list = sorted({(s.slot, s.port)
-                                   for s in _parse_onu_state(state_out)})
+                                   for s in _parse_onu_state(state_out, max_slot=self.MAX_SLOT)})
                 state_task = None
         except BaseException:
             # Kegagalan cabang mana pun (termasuk state pada jalur
@@ -1867,7 +1943,7 @@ class ZteGponBaseDriver(OltDriver):
                     # ditandai tidak utuh (state_unresolved), sehingga
                     # penjaga auto-hapus menahan diri. State dan
                     # running-config yang %Error barulah gagal total.
-                    baseinfo.update(_parse_onu_baseinfo(out))
+                    baseinfo.update(_parse_onu_baseinfo(out, max_slot=self.MAX_SLOT))
             finally:
                 await stack.aclose()
 
@@ -1892,13 +1968,13 @@ class ZteGponBaseDriver(OltDriver):
                   if t is not None],
                 return_exceptions=True)
             raise
-        states = _parse_onu_state(state_out)
-        metadata = _parse_onu_metadata(config_out)
-        sp_indices = _parse_onu_service_port_indices(config_out)
-        pppoe = _parse_onu_pppoe(config_out)
-        wan_vlans = _parse_onu_wan_vlan(config_out)
-        management_ips = _parse_onu_management_ips(config_out)
-        wan_remote = _parse_onu_wan_remote(config_out)
+        states = _parse_onu_state(state_out, max_slot=self.MAX_SLOT)
+        metadata = _parse_onu_metadata(config_out, max_slot=self.MAX_SLOT)
+        sp_indices = _parse_onu_service_port_indices(config_out, max_slot=self.MAX_SLOT)
+        pppoe = _parse_onu_pppoe(config_out, max_slot=self.MAX_SLOT)
+        wan_vlans = _parse_onu_wan_vlan(config_out, max_slot=self.MAX_SLOT)
+        management_ips = _parse_onu_management_ips(config_out, max_slot=self.MAX_SLOT)
+        wan_remote = _parse_onu_wan_remote(config_out, max_slot=self.MAX_SLOT)
         mng_positions = {(slot, port, onu_id)
                          for slot, port, onu_id, _body in _mng_stanzas(config_out)}
         onus = []
@@ -1937,14 +2013,24 @@ class ZteGponBaseDriver(OltDriver):
                             state_unresolved=unresolved)
 
     async def fetch_onu_status(self) -> list[OnuStatusSample]:
+        # Walk serial sejajar walk phase: sinkron status memverifikasi
+        # serial posisi sebelum menulis, supaya menit pertukaran dua
+        # ONU tidak menulis status/riwayat ke baris pasangannya
+        # selagi metadata belum memutar posisi (putaran 66). Kegagalan
+        # walk serial menggagalkan job jujur, sama seperti metadata.
+        phase_rows, serial_rows = await asyncio.gather(
+            self._snmp.bulkwalk(OID_ONU_PHASE_STATE),
+            self._snmp.bulkwalk(OID_ONU_SERIAL),
+        )
+        serials = _serial_by_position(serial_rows, max_slot=self.MAX_SLOT)
         by_position: dict[tuple[int, int, int], str] = {}
         ambiguous: set[tuple[int, int, int]] = set()
-        for oid, value in await self._snmp.bulkwalk(OID_ONU_PHASE_STATE):
+        for oid, value in phase_rows:
             suffix = _oid_suffix_ints(oid, OID_ONU_PHASE_STATE, 2)
             if suffix is None:
                 continue
             slot, port = decode_pon_ifindex(suffix[0])
-            if not _valid_position(slot, port, suffix[1]):
+            if not _valid_position(slot, port, suffix[1], max_slot=self.MAX_SLOT):
                 continue
             key = (slot, port, suffix[1])
             status = phase_state_to_status(value)
@@ -1955,7 +2041,8 @@ class ZteGponBaseDriver(OltDriver):
                 ambiguous.add(key)
             else:
                 by_position[key] = status
-        return [OnuStatusSample(slot=s, port=p, onu_id=i, status=st)
+        return [OnuStatusSample(slot=s, port=p, onu_id=i, status=st,
+                                serial_number=serials.get((s, p, i), ""))
                 for (s, p, i), st in by_position.items()
                 if (s, p, i) not in ambiguous]
 
@@ -2004,7 +2091,7 @@ class ZteGponBaseDriver(OltDriver):
         all_keys = set().union(*(rows.keys() for rows in tables.values()))
         for (pon_ifindex, onu_id) in sorted(all_keys):
             slot, port = decode_pon_ifindex(pon_ifindex)
-            if not _valid_position(slot, port, onu_id):
+            if not _valid_position(slot, port, onu_id, max_slot=self.MAX_SLOT):
                 continue
             samples.append(OnuMetadataSample(
                 slot=slot, port=port, onu_id=onu_id,
@@ -2036,12 +2123,17 @@ class ZteGponBaseDriver(OltDriver):
         # SNMP bulkwalk is the primary path per capabilities; CLI fallback not implemented
         # since "snmp_rx" is declared for this model (PRD 4.3: probe capability, don't guess).
         # slot/port None = all PONs; otherwise rows are filtered to that PON.
-        # Dua walk optik sejajar (P1): engine per walk, latensi menjadi
-        # walk terlama. Kegagalan salah satu tetap menggagalkan job.
-        onu_rx_raw, olt_rx_raw = await asyncio.gather(
+        # Walk optik sejajar (P1): engine per walk, latensi menjadi
+        # walk terlama. Walk serial ikut sejajar supaya sinkron optik
+        # memverifikasi serial posisi sebelum menulis nilai ke baris
+        # DB (jendela pertukaran posisi, putaran 66). Kegagalan salah
+        # satu tetap menggagalkan job.
+        onu_rx_raw, olt_rx_raw, serial_rows = await asyncio.gather(
             self._snmp.bulkwalk(OID_ONU_RX_POWER),
             self._snmp.bulkwalk(OID_OLT_RX_POWER),
+            self._snmp.bulkwalk(OID_ONU_SERIAL),
         )
+        serials = _serial_by_position(serial_rows, max_slot=self.MAX_SLOT)
 
         olt_rx_by_index: dict[tuple[int, int], float | None] = {}
         for oid, value in olt_rx_raw:
@@ -2062,7 +2154,7 @@ class ZteGponBaseDriver(OltDriver):
                 continue
             pon_ifindex, onu_index = suffix[0], suffix[1]
             row_slot, row_port = decode_optical_ifindex(pon_ifindex)
-            if not _valid_position(row_slot, row_port, onu_index):
+            if not _valid_position(row_slot, row_port, onu_index, max_slot=self.MAX_SLOT):
                 continue
             if slot is not None and port is not None and (row_slot, row_port) != (slot, port):
                 continue
@@ -2078,6 +2170,7 @@ class ZteGponBaseDriver(OltDriver):
                 slot=row_slot,
                 port=row_port,
                 onu_id=onu_index,
+                serial_number=serials.get(pos_key, ""),
                 rx_power_dbm=rx_value,
                 olt_rx_power_dbm=olt_rx_by_index.get((pon_ifindex, onu_index)),
             ))
@@ -2103,7 +2196,7 @@ class ZteGponBaseDriver(OltDriver):
 
         def row(pon_ifindex: int, onu_id: int) -> OnuProvisioning | None:
             slot, port = decode_pon_ifindex(pon_ifindex)
-            if not _valid_position(slot, port, onu_id):
+            if not _valid_position(slot, port, onu_id, max_slot=self.MAX_SLOT):
                 return None
             return onus.setdefault(
                 (slot, port, onu_id), OnuProvisioning(slot=slot, port=port, onu_id=onu_id)
@@ -2132,7 +2225,7 @@ class ZteGponBaseDriver(OltDriver):
 
         def _reach(walk: str, pon_ifindex: int, onu_id: int) -> None:
             slot, port = decode_pon_ifindex(pon_ifindex)
-            if not _valid_position(slot, port, onu_id):
+            if not _valid_position(slot, port, onu_id, max_slot=self.MAX_SLOT):
                 return
             candidate = (slot, port, onu_id)
             current = walk_reach[walk]
@@ -2185,7 +2278,7 @@ class ZteGponBaseDriver(OltDriver):
             if suffix is None:
                 continue
             slot, port = decode_optical_ifindex(suffix[0])
-            if not _valid_position(slot, port, suffix[1]):
+            if not _valid_position(slot, port, suffix[1], max_slot=self.MAX_SLOT):
                 continue
             # Baris jarak juga bukti ONU terbaca perangkat: ONU tanpa
             # referensi profil/service-port tetap mendapat jaraknya,
@@ -2362,7 +2455,8 @@ class ZteGponBaseDriver(OltDriver):
             if not m:
                 continue
             slot, port = _safe_int(m.group(1)), _safe_int(m.group(2))
-            if slot is None or port is None or not _valid_position(slot, port):
+            if slot is None or port is None or not _valid_position(
+                    slot, port, max_slot=self.MAX_SLOT):
                 continue
             ports.append(PonPortInfo(slot=slot, port=port, ifindex=_ifindex_of(oid)))
         if ports:
@@ -2379,7 +2473,7 @@ class ZteGponBaseDriver(OltDriver):
                 slot, port = _parse_slot_port(descr)
             except ValueError:
                 continue  # ifDescr berawalan gpon-olt_ tapi bentuknya rusak: lewati
-            if not _valid_position(slot, port):
+            if not _valid_position(slot, port, max_slot=self.MAX_SLOT):
                 continue
             ports.append(PonPortInfo(slot=slot, port=port, ifindex=_ifindex_of(oid)))
         if ports:
@@ -2395,7 +2489,9 @@ class ZteGponBaseDriver(OltDriver):
         _raise_on_cli_error("show gpon onu state", state_out)
         return [
             PonPortInfo(slot=slot, port=port, ifindex=encode_pon_ifindex(slot, port))
-            for slot, port in sorted({(s.slot, s.port) for s in _parse_onu_state(state_out)})
+            for slot, port in sorted(
+                {(s.slot, s.port) for s in _parse_onu_state(
+                    state_out, max_slot=self.MAX_SLOT)})
         ]
 
     async def fetch_pon_oper_states(self) -> dict[tuple[int, int], str]:
@@ -2414,7 +2510,7 @@ class ZteGponBaseDriver(OltDriver):
         except Exception:
             logger.warning("fetch_pon_oper_states: walk SNMP gagal", exc_info=True)
             return {}
-        out = _parse_pon_oper_states(name_rows, oper_rows)
+        out = _parse_pon_oper_states(name_rows, oper_rows, max_slot=self.MAX_SLOT)
         if not out:
             # Fallback ifDescr berdasarkan HASIL pemetaan kosong,
             # bukan walk ifName kosong: firmware dengan bentuk
@@ -2426,7 +2522,7 @@ class ZteGponBaseDriver(OltDriver):
             except Exception:
                 descr_rows = []
             if descr_rows:
-                out = _parse_pon_oper_states(descr_rows, oper_rows)
+                out = _parse_pon_oper_states(descr_rows, oper_rows, max_slot=self.MAX_SLOT)
                 name_rows = descr_rows
         if not out:
             # Kosong berarti oper_state tetap NULL dan UI wajib menampilkan
@@ -3101,7 +3197,8 @@ def _ifindex_of(oid: str) -> int | None:
 _PON_IF_NAME_RE = re.compile(r"^gpon(?:-olt)?_\d+/(\d+)/(\d+)$")
 
 
-def _parse_pon_oper_states(name_rows, oper_rows) -> dict[tuple[int, int], str]:
+def _parse_pon_oper_states(name_rows, oper_rows,
+                           max_slot: int = MAX_SLOT) -> dict[tuple[int, int], str]:
     """Petakan hasil walk nama antarmuka + ifOperStatus menjadi {(slot, port): up/down}.
 
     Nama diterima dalam dua bentuk nyata: ifName "gpon_1/2/1" (C320 WNG)
@@ -3118,7 +3215,8 @@ def _parse_pon_oper_states(name_rows, oper_rows) -> dict[tuple[int, int], str]:
             continue
         idx = _ifindex_of(oid)
         slot, port = _safe_int(m.group(1)), _safe_int(m.group(2))
-        if idx is not None and slot is not None and port is not None and _valid_position(slot, port):
+        if idx is not None and slot is not None and port is not None \
+                and _valid_position(slot, port, max_slot=max_slot):
             pon_by_ifindex[idx] = (slot, port)
     out: dict[tuple[int, int], str] = {}
     for oid, value in oper_rows:
@@ -3143,7 +3241,7 @@ _UNCFG_ROW_RE = re.compile(r"(?:gpon-onu_)?(\d+/\d+/\d+):\d+\s+(\S+)(?:\s+(\S+))
 # prefiks "gpon-onu_", bukan "gpon-olt_" seperti dugaan lama (parser lama tidak pernah
 # match apa pun dari device nyata; Rx tidak ada di baris ini, ONU belum punya SNMP index).
 
-def _parse_unconfigured(output: str) -> list[UnconfiguredOnu]:
+def _parse_unconfigured(output: str, max_slot: int = MAX_SLOT) -> list[UnconfiguredOnu]:
     onus: list[UnconfiguredOnu] = []
     for line in output.splitlines():
         m = _UNCFG_ROW_RE.search(line)
@@ -3156,7 +3254,7 @@ def _parse_unconfigured(output: str) -> list[UnconfiguredOnu]:
             slot = _safe_int(parts[1]) if len(parts) == 3 else None
             port = _safe_int(parts[2]) if len(parts) == 3 else None
             if slot is None or port is None \
-                    or not _valid_position(slot, port):
+                    or not _valid_position(slot, port, max_slot=max_slot):
                 continue  # posisi karangan dari baris rusak: jangan buat pending palsu
             serial = normalize_serial(m.group(2))
             if not is_valid_serial(serial):
@@ -3286,7 +3384,7 @@ def _raise_on_cli_error(command: str, output: str) -> None:
             f"{redact_secrets((output or '').strip()[:200])}")
 
 
-def _parse_onu_state(output: str) -> list[OnuSnapshot]:
+def _parse_onu_state(output: str, max_slot: int = MAX_SLOT) -> list[OnuSnapshot]:
     """`show gpon onu state` (semua PON atau satu PON) -> posisi + status + admin state.
     serial_number diisi belakangan dari baseinfo; command ini tidak memuat SN.
     """
@@ -3295,7 +3393,7 @@ def _parse_onu_state(output: str) -> list[OnuSnapshot]:
     conflicted: set[tuple[int, int, int]] = set()
     for m in _ONU_STATE_ROW_RE.finditer(output):
         _rack, slot, port, onu_id, admin, phase = m.groups()
-        key = _position_key(slot, port, onu_id)
+        key = _position_key(slot, port, onu_id, max_slot=max_slot)
         if key is None:
             # Baris berbentuk state tetapi posisinya mustahil (slot/port/id
             # di luar jangkauan perangkat): bukan baris ONU sungguhan.
@@ -3337,7 +3435,9 @@ _BASEINFO_TYPE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 MAX_ONU_TYPE_LEN = 50
 
 
-def _parse_onu_baseinfo(output: str) -> dict[tuple[int, int, int], tuple[str, str | None]]:
+def _parse_onu_baseinfo(
+        output: str, max_slot: int = MAX_SLOT
+) -> dict[tuple[int, int, int], tuple[str, str | None]]:
     """`show gpon onu baseinfo gpon-olt_<pon>` -> {(slot, port, onu_id): (SN, tipe)}.
 
     Nama tipe yang lebih panjang dari lebar kolom Type dipecah perangkat ke
@@ -3355,7 +3455,7 @@ def _parse_onu_baseinfo(output: str) -> dict[tuple[int, int, int], tuple[str, st
         if not m:
             continue
         _rack, slot, port, onu_id, onu_type, serial = m.groups()
-        key = _position_key(slot, port, onu_id)
+        key = _position_key(slot, port, onu_id, max_slot=max_slot)
         if key is None:
             continue
         type_col = m.start(5)
@@ -3398,7 +3498,9 @@ def _parse_onu_baseinfo(output: str) -> dict[tuple[int, int, int], tuple[str, st
             rows[key] = (serial, onu_type)
     return rows
 
-def _parse_onu_metadata(output: str) -> dict[tuple[int, int, int], tuple[str | None, str | None]]:
+def _parse_onu_metadata(
+        output: str, max_slot: int = MAX_SLOT
+) -> dict[tuple[int, int, int], tuple[str | None, str | None]]:
     """`show running-config` -> {(slot, port, onu_id): (name, description)}.
 
     Stanza nyata (OLT SBI C300, read-only 2026-10-24; 39/39 ONU punya kedua baris):
@@ -3422,7 +3524,7 @@ def _parse_onu_metadata(output: str) -> dict[tuple[int, int, int], tuple[str | N
         if not _stanza_complete(output, m.end()):
             continue  # stanza terpotong = tidak terbaca, bukan kosong
         _rack, slot, port, onu_id, body = m.groups()
-        key = _position_key(slot, port, onu_id)
+        key = _position_key(slot, port, onu_id, max_slot=max_slot)
         if key is None:
             continue
         if _stanza_body_wrap_suspect(body, _IFACE_STANZA_STARTERS):
@@ -3447,7 +3549,9 @@ _SP_LINE_RE = re.compile(
 )
 
 
-def _parse_onu_service_port_indices(output: str) -> dict[tuple[int, int, int], list[int]]:
+def _parse_onu_service_port_indices(
+        output: str, max_slot: int = MAX_SLOT
+) -> dict[tuple[int, int, int], list[int]]:
     """`show running-config` -> {(slot, port, onu_id): [indeks service-port]}.
 
     Indeks nyata diperlukan pengurangan attached-VLAN: service-port
@@ -3461,7 +3565,7 @@ def _parse_onu_service_port_indices(output: str) -> dict[tuple[int, int, int], l
         if not _stanza_complete(output, m.end()):
             continue
         _rack, slot, port, onu_id, body = m.groups()
-        key = _position_key(slot, port, onu_id)
+        key = _position_key(slot, port, onu_id, max_slot=max_slot)
         if key is None:
             continue
         rows[key] = [
@@ -3471,7 +3575,7 @@ def _parse_onu_service_port_indices(output: str) -> dict[tuple[int, int, int], l
     return rows
 
 
-def _mng_stanzas(output: str):
+def _mng_stanzas(output: str, max_slot: int = MAX_SLOT):
     """(slot, port, onu_id, isi) tiap stanza `pon-onu-mng` di `show running-config`.
 
     Stanza berlalu wrap (lanjutan berindentasi bukan kata kunci mng)
@@ -3482,32 +3586,34 @@ def _mng_stanzas(output: str):
         if not _stanza_complete(output, m.end()):
             continue
         _rack, slot, port, onu_id, body = m.groups()
-        key = _position_key(slot, port, onu_id)
+        key = _position_key(slot, port, onu_id, max_slot=max_slot)
         if key is None:
             continue
         if _stanza_body_wrap_suspect(body, onu_report.MNG_STANZA_STARTERS):
             continue
         yield key[0], key[1], key[2], body
 
-def _parse_onu_pppoe(output: str) -> dict[tuple[int, int, int], tuple[str, str | None]]:
+def _parse_onu_pppoe(
+        output: str, max_slot: int = MAX_SLOT
+) -> dict[tuple[int, int, int], tuple[str, str | None]]:
     """`show running-config` -> {(slot, port, onu_id): (user, password)} dari stanza
     `pon-onu-mng` (baris `pppoe N ... user U password P`). ONU tanpa PPPoE tidak ada di hasil."""
     from app.drivers.onu_report import parse_pppoe
 
     rows: dict[tuple[int, int, int], tuple[str, str | None]] = {}
-    for slot, port, onu_id, body in _mng_stanzas(output):
+    for slot, port, onu_id, body in _mng_stanzas(output, max_slot=max_slot):
         found = parse_pppoe(body)
         if found:
             rows[(slot, port, onu_id)] = found
     return rows
 
-def _parse_onu_wan_vlan(output: str) -> dict[tuple[int, int, int], int]:
+def _parse_onu_wan_vlan(output: str, max_slot: int = MAX_SLOT) -> dict[tuple[int, int, int], int]:
     """`show running-config` -> {(slot, port, onu_id): VLAN WAN} dari `flow 1 ... vlan N`
     di stanza `pon-onu-mng`. ONU tanpa baris itu tidak ada di hasil (bukan 0/None palsu)."""
     from app.drivers.onu_report import parse_wan_vlan
 
     rows: dict[tuple[int, int, int], int] = {}
-    for slot, port, onu_id, body in _mng_stanzas(output):
+    for slot, port, onu_id, body in _mng_stanzas(output, max_slot=max_slot):
         vlan = parse_wan_vlan(body)
         if vlan is not None:
             rows[(slot, port, onu_id)] = vlan
@@ -3566,6 +3672,10 @@ def parse_snmp_community_lists(
 
 
 OID_SYS_DESCR = "1.3.6.1.2.1.1.1"
+# Nama papan ZTE (3902.1015): tabel papan selalu terisi pada OLT
+# berjalan, jadi walk-nya membuktikan view community mencakup
+# subtree enterprise ZTE, bukan hanya MIB-2 (NEXFIBER-SNMP-OID.md).
+OID_BOARD_NAME = "1.3.6.1.4.1.3902.1015.2.1.1.3.1.4"
 
 
 _SNMP_VIEW_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
@@ -3622,7 +3732,7 @@ def build_snmp_community_commands(
 
 
 def _parse_onu_management_ips(
-    output: str,
+    output: str, max_slot: int = MAX_SLOT,
 ) -> dict[tuple[int, int, int], list[tuple[int, str, str | None]]]:
     """Semua kandidat flow ber-ip-host; pemilihan VLAN management dilakukan saat sync.
 
@@ -3634,7 +3744,7 @@ def _parse_onu_management_ips(
     from app.drivers.onu_report import _GEM_FLOW_RE, _IPHOST_RE, parse_management_ip
 
     rows = {}
-    for slot, port, onu_id, body in _mng_stanzas(output):
+    for slot, port, onu_id, body in _mng_stanzas(output, max_slot=max_slot):
         found = parse_management_ip(body)
         if found is not None:
             rows[(slot, port, onu_id)] = found
@@ -3771,13 +3881,15 @@ def parse_onu_running_state(output: str) -> tuple[dict | None, dict | None]:
     return iface, mng
 
 
-def _parse_onu_wan_remote(output: str) -> dict[tuple[int, int, int], bool]:
+def _parse_onu_wan_remote(
+        output: str, max_slot: int = MAX_SLOT
+) -> dict[tuple[int, int, int], bool]:
     """Akses Remote WAN per ONU dari `security-mgmt 1` stanza pon-onu-mng:
     mode forward ingress-type wan = terbuka (True), discard = tertutup
     (False). ONU tanpa baris security-mgmt tidak masuk hasil (tidak
     diketahui, kolom DB tidak disentuh)."""
     rows: dict[tuple[int, int, int], bool] = {}
-    for slot, port, onu_id, body in _mng_stanzas(output):
+    for slot, port, onu_id, body in _mng_stanzas(output, max_slot=max_slot):
         # Perangkat merender aturan WAN tanpa `ingress-type wan`, dan
         # mode forward sebagai bawaan bahkan tanpa kata mode sama sekali
         # (terbukti live 2026-12-04 pada ONU 633: "security-mgmt 1 state
@@ -3971,7 +4083,7 @@ _CARD_ROW_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*\S)\s*$")
 # selalu bareng), dan Port tetap ada walau RealType kosong. Makanya diparse dari token
 # tengah secara posisional, bukan regex kolom tetap seperti dugaan sebelumnya.
 
-def _parse_cards(output: str) -> list[OltCard]:
+def _parse_cards(output: str, max_slot: int = MAX_SLOT) -> list[OltCard]:
     """`show card`, kolom: Rack Shelf Slot CfgType [RealType] Port [HardVer] [SoftVer] Status."""
     cards: list[OltCard] = []
     seen_slots: set[int] = set()
@@ -4020,7 +4132,7 @@ def _parse_cards(output: str) -> list[OltCard]:
             continue
         real_type = mid[1][:32] if port_idx == 2 else None
         port_count = _safe_int(mid[port_idx])
-        if port_count is None or not (0 <= slot_i <= MAX_SLOT and port_count <= MAX_CARD_PORTS):
+        if port_count is None or not (0 <= slot_i <= max_slot and port_count <= MAX_CARD_PORTS):
             # Slot/jumlah port mustahil: baris rusak (slot 0 sah: kartu
             # kontrol). Jumlah port tanpa
             # batas membuat probe uplink mengirim satu perintah CLI per
@@ -4048,7 +4160,7 @@ _PROCESSOR_ROW_RE = re.compile(
 # Transkrip nyata (OLT SBI, 2026-10-24, read-only): Rack Shelf Slot CPU(5s) CPU(1m)
 # CPU(5m) PhyMem(MB) Memory(%) — CPU "sekarang" = CPU(5s), RAM = kolom Memory terakhir.
 
-def _parse_processor(output: str) -> dict[int, tuple[float | None, float | None]]:
+def _parse_processor(output: str, max_slot: int = MAX_SLOT) -> dict[int, tuple[float | None, float | None]]:
     """`show processor` -> {slot: (cpu_pct, ram_pct)}."""
     load: dict[int, tuple[float | None, float | None]] = {}
     for line in output.splitlines():
@@ -4056,7 +4168,7 @@ def _parse_processor(output: str) -> dict[int, tuple[float | None, float | None]
         if not m:
             continue
         slot = _safe_int(m.group(3))
-        if slot is None or not 0 <= slot <= MAX_SLOT:
+        if slot is None or not 0 <= slot <= max_slot:
             continue  # slot karangan akan menjadi kartu hantu di tab Kartu OLT
         load[slot] = (_pct(m.group(4)), _pct(m.group(8)))
     return load

@@ -261,7 +261,7 @@ async def test_fetch_optical_walks_in_parallel(monkeypatch):
 
     monkeypatch.setattr(driver._snmp, "bulkwalk", fake_bulkwalk)
     samples = await driver.fetch_optical(None, None)
-    assert conc.peak == 2
+    assert conc.peak == 3  # RX ONU, RX OLT, dan serial sejajar (putaran 66)
     assert [(s.slot, s.port, s.onu_id) for s in samples] == [(6, 1, 1)]
     assert samples[0].rx_power_dbm is not None
     assert samples[0].olt_rx_power_dbm is not None

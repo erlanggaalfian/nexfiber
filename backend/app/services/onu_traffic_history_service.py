@@ -4,8 +4,9 @@ Kenapa di worker dan bukan dibaca saat halaman dibuka: grafik 24 jam/7 hari/30 h
 sampel yang dikumpulkan terus-menerus; satu permintaan HTTP tidak bisa mengarang masa lalu.
 Panel LIVE (`onu_traffic_service`) tetap jalur terpisah untuk laju detik-demi-detik.
 
-Beban ke OLT: **dua bulkwalk per OLT per siklus** (tabel RX + TX zxAnPonOnuIfCurrPerf),
-bukan per ONU. Terukur di OLT WNG (247 baris/tabel): 0,7-0,9 detik per bulkwalk.
+Beban ke OLT: **tiga bulkwalk per OLT per siklus** (tabel RX + TX zxAnPonOnuIfCurrPerf
+dan tabel serial untuk verifikasi posisi), bukan per ONU. Terukur di OLT WNG
+(247 baris/tabel): 0,7-0,9 detik per bulkwalk.
 
 Aturan:
 - bps dihitung dari dua sampel BERURUTAN milik ONU itu. Sampel pertama -> bps NULL
@@ -30,7 +31,12 @@ from app.core.rbac import scope_olt_ids
 from app.core.security import decrypt_credential
 from app.core.serial import normalize_serial
 from app.drivers.transport.snmp import SnmpTransport
-from app.drivers.zte_c320 import _oid_suffix_ints, decode_optical_ifindex
+from app.drivers.zte_c320 import (
+    OID_ONU_SERIAL,
+    _oid_suffix_ints,
+    _serial_by_position,
+    decode_optical_ifindex,
+)
 from app.models.olt import Olt, PonPort
 from app.models.onu import Onu, OnuTrafficHistory
 from app.models.user import User
@@ -198,13 +204,19 @@ async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
     """Satu siklus sampler untuk satu OLT. Dipanggil handler job `sample_onu_traffic`."""
     now = datetime.now(UTC)
     snmp = SnmpTransport(str(olt.host), decrypt_credential(olt.snmp_community_enc, "Komunitas SNMP OLT"), olt.snmp_port, olt.snmp_version)
-    # Dua walk sejajar (putaran 21, pola sama dengan LIVE): engine
-    # SNMP dibuat per walk, jadi latensi siklus separuhnya (terukur
-    # 0,7-0,9 detik per walk di WNG) tanpa menambah paket ke OLT.
-    upload, download = await asyncio.gather(
+    # Walk sejajar (putaran 21, pola sama dengan LIVE): engine SNMP
+    # dibuat per walk, jadi latensi siklus menjadi walk terlama
+    # (terukur 0,7-0,9 detik per walk di WNG). Walk serial ikut
+    # sejajar (putaran 66): posisi yang serial perangkatnya bukan
+    # baris DB posisi itu (pertukaran/pindah belum teradopsi
+    # metadata) dilewati, supaya histori dan baseline delta tidak
+    # tertulis ke ONU pasangan yang salah.
+    upload, download, serial_rows = await asyncio.gather(
         _walk_table(snmp, OID_OLT_RX_OCTETS),   # OLT terima <- ONU = upload
         _walk_table(snmp, OID_OLT_TX_OCTETS),   # OLT kirim -> ONU = download
+        snmp.bulkwalk(OID_ONU_SERIAL),
     )
+    serials = _serial_by_position(serial_rows)
 
     # Hanya id/onu_index/serial yang dibaca siklus ini: entitas Onu
     # penuh ikut menarik bytes kredensial terenkripsi dan JSONB
@@ -238,10 +250,20 @@ async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
             "sample_onu_traffic OLT %s: %d ONU hanya di satu tabel trafik: %s",
             olt.id, len(partial), [onus[k].serial_number for k in partial[:10]])
 
-    written = with_rate = 0
+    written = with_rate = serial_skipped = 0
     # Urut posisi: dua proses menulis dalam urutan sama -> tidak ada deadlock.
     for key in sorted(set(upload) & set(download) & set(onus)):
         onu = onus[key]
+        # Verifikasi serial posisi: serial perangkat kosong/tidak
+        # terbaca atau berbeda dari baris posisi ini berarti sampel
+        # counter ini milik ONU lain atau tidak terverifikasi;
+        # lewati siklus ini (baseline delta tetap sampel sah
+        # terakhir ONU ini, metadata memutar posisi semenit ini).
+        device_serial = serials.get(key, "")
+        if not device_serial or normalize_serial(device_serial) \
+                != normalize_serial(onu.serial_number or ""):
+            serial_skipped += 1
+            continue
         out_octets, out_bits = upload[key]
         in_octets, in_bits = download[key]
         prev = previous.get(onu.id)
@@ -265,7 +287,8 @@ async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
     # baris ini menandai OLT "online" dan menghapus last_error hanya karena
     # trafik terbaca, menutupi kegagalan CLI/kesehatan.
     return {"onus_on_device": len(upload), "samples_written": written,
-            "samples_with_rate": with_rate, "samples_partial_table": len(partial)}
+            "samples_with_rate": with_rate, "samples_partial_table": len(partial),
+            "samples_serial_skipped": serial_skipped}
 
 
 async def _points_by_onu(db: AsyncSession, onu_ids: list[int],

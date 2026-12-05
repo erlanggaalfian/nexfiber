@@ -761,7 +761,7 @@ async def _probe_snmp_community_locked(
         model=canonical_model(body.vendor, body.model),
     )
     try:
-        community, community_rw, created, verified = (
+        community, community_rw, created, verified, verified_rw = (
             await driver.ensure_snmp_communities(
                 body.snmp_port, body.snmp_version))
     except Exception as exc:
@@ -791,19 +791,25 @@ async def _probe_snmp_community_locked(
             "Community SNMP tidak terbaca dari konfigurasi perangkat "
             "dan tidak bisa dibuat otomatis; isi community manual")
     _probe_failure_at.pop(fail_key, None)
+    # Keadaan verifikasi disebut apa adanya di log (tanpa nilai
+    # community): community tulis yang belum terbukti menjawab
+    # tidak boleh terbaca seolah terverifikasi penuh.
+    verify_note = "" if verified else "; SNMP belum menjawab atau view tidak mencakup ZTE"
+    if community_rw and community_rw != community and verified_rw is False:
+        verify_note += "; community tulis belum terverifikasi"
     await log_activity(
         db, action="olt.probe_snmp_community", entity_type="olt",
         success=True, user_id=user.id,
         raw_output=(
-            f"Community SNMP dibuat otomatis di perangkat {host}"
-            + ("" if verified else "; SNMP belum menjawab")
+            f"Community SNMP dibuat otomatis di perangkat {host}{verify_note}"
             if created else
-            f"Community SNMP terbaca dari konfigurasi perangkat {host}"))
+            f"Community SNMP terbaca dari konfigurasi perangkat {host}{verify_note}"))
     await db.commit()
     return SnmpCommunityProbeResult(
         community=community,
         community_rw=community_rw if community_rw != community else None,
-        created=created, verified=verified)
+        created=created, verified=verified,
+        verified_rw=(verified_rw if community_rw != community else None))
 
 # Koalesensi tab Interfaces (putaran 44 E-14, pola read_live
 # onu_traffic_service): panggilan bersamaan untuk OLT yang sama

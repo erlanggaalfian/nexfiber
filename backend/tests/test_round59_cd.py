@@ -45,6 +45,7 @@ from app.drivers.zte_c320 import (
     parse_snmp_community_lists,
     parse_snmp_view,
 )
+from app.models.activity_log import ActivityLog
 from app.models.job import Job
 from app.models.olt import Olt, PonPort
 from app.models.user import User
@@ -266,6 +267,11 @@ async def _cleanup(tag: str):
             text("SELECT id FROM olts WHERE name = :n"),
             {"n": f"r59_{tag}"})]
         for olt_id in olt_ids:
+            # delete_olt/update_olt menulis activity_logs ber-olt_id:
+            # tanpa menghapusnya dulu, DELETE olts menabrak FK
+            # activity_logs_olt_id_fkey dan cleanup gagal (putaran 66).
+            await db.execute(delete(ActivityLog).where(
+                ActivityLog.olt_id == olt_id))
             await db.execute(delete(Job).where(Job.olt_id == olt_id))
             await db.execute(delete(PonPort).where(PonPort.olt_id == olt_id))
         await db.execute(delete(Olt).where(Olt.name == f"r59_{tag}"))
@@ -421,8 +427,8 @@ async def test_ensure_community_ada_verifikasi_jujur(monkeypatch):
         return "snmp-server community lama view allview ro\n"
 
     _patch_cli(monkeypatch, driver, fake_read, snmp_rows=[])
-    ro, rw, created, verified = await driver.ensure_snmp_communities()
-    assert (ro, rw, created, verified) == ("lama", None, False, False)
+    ro, rw, created, verified, verified_rw = await driver.ensure_snmp_communities()
+    assert (ro, rw, created, verified, verified_rw) == ("lama", None, False, False, None)
 
 
 @pytest.mark.asyncio
@@ -442,7 +448,7 @@ async def test_ensure_community_hanya_di_running_config_penuh(monkeypatch):
         return DriverResult(success=True, raw_command="", raw_output="")
 
     _patch_cli(monkeypatch, driver, fake_read, send_fn=fake_send)
-    ro, _rw, created, verified = await driver.ensure_snmp_communities()
+    ro, _rw, created, verified, _vrw = await driver.ensure_snmp_communities()
     assert (ro, created, verified) == ("penuh", False, True)
     assert sent["called"] is False
 
@@ -474,8 +480,8 @@ async def test_ensure_write_gagal_parsial_dipulihkan(monkeypatch):
 
     _patch_cli(monkeypatch, driver, fake_read, send_fn=fake_send,
                write_fn=fake_write)
-    ro, rw, created, verified = await driver.ensure_snmp_communities()
-    assert created is True and verified is True
+    ro, rw, created, verified, verified_rw = await driver.ensure_snmp_communities()
+    assert created is True and verified is True and verified_rw is True
     assert ro == sent["commands"][1].split()[2]
     assert sent["write_retried"] is True
 
@@ -526,7 +532,7 @@ async def test_ensure_community_baru_di_antara_yang_lama(monkeypatch):
         return DriverResult(success=True, raw_command="", raw_output="")
 
     _patch_cli(monkeypatch, driver, fake_read, send_fn=fake_send)
-    ro, rw, created, _v = await driver.ensure_snmp_communities()
+    ro, rw, created, _v, _vrw = await driver.ensure_snmp_communities()
     assert created is True
     assert ro == sent["commands"][1].split()[2]
     assert rw == sent["commands"][2].split()[2]

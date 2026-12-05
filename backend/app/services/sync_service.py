@@ -194,6 +194,28 @@ async def _enqueue_optical_refresh(db: AsyncSession, olt_id: int) -> bool:
         return False
     return True
 
+def _serial_verdict(sample_serial: str | None, onu_serial: str | None) -> str:
+    """Putusan verifikasi serial sampel berbasis posisi (putaran 66).
+
+    "legacy": driver tidak menyediakan serial (None) — perilaku
+    berbasis posisi lama, untuk driver/fake tanpa walk serial.
+    "unverified": serial posisi tidak terbaca/ambigu ("") —
+    sampel dilewati, posisi tetap terhitung terlihat perangkat.
+    "mismatch": serial perangkat pada posisi ini bukan serial
+    baris DB-nya — posisi sedang dipakai ONU lain (pindah atau
+    pertukaran yang belum teradopsi metadata semenit ini), sampel
+    dilewati supaya status/optik/riwayat tidak tertulis ke baris
+    pasangan yang salah. "ok": serial cocok (kanonis).
+    """
+    if sample_serial is None:
+        return "legacy"
+    if not sample_serial:
+        return "unverified"
+    if normalize_serial(sample_serial) != normalize_serial(onu_serial or ""):
+        return "mismatch"
+    return "ok"
+
+
 async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict:
     """Write only on status change (PRD 4.4); unchanged online ONUs get one bulk
     last_seen_at touch instead of a per-row UPDATE every minute.
@@ -220,11 +242,28 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
     pon_oper_written = await _refresh_pon_oper_states(db, olt, driver)
     onus = await _onus_by_position(db, olt.id)
     changed, still_online = 0, []
+    serial_mismatch_skipped = serial_unverified_skipped = 0
     returned_online_without_optical = False
     # Urut posisi: dua proses menulis baris dalam urutan sama -> tidak ada deadlock.
     for sample in sorted(samples, key=lambda s: (s.slot, s.port, s.onu_id)):
         onu = onus.get((sample.slot, sample.port, sample.onu_id))
         if onu is None:
+            continue
+        # Verifikasi serial posisi (putaran 66): pada menit
+        # pertukaran/pindah posisi, urutan job tidak lagi menentukan
+        # kebenaran — sampel yang serialnya bukan baris ini dilewati
+        # (status, riwayat status_change, dan pengosongan optik
+        # tidak menyentuh baris pasangan), metadata memutar posisi
+        # siklusnya dan status siklus berikutnya menulis ke baris
+        # yang benar. Posisi tetap ada di reported_keys sehingga
+        # baris ini tidak ikut ditandai absent.
+        verdict = _serial_verdict(getattr(sample, "serial_number", None),
+                                  getattr(onu, "serial_number", None))
+        if verdict == "mismatch":
+            serial_mismatch_skipped += 1
+            continue
+        if verdict == "unverified":
+            serial_unverified_skipped += 1
             continue
         if onu.status == sample.status:
             if sample.status == "online":
@@ -342,6 +381,8 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
             "absent_skipped_empty_sample": not samples,
             "absent_skipped_mass": absent_skipped_mass,
             "invalid_status_samples": invalid_status,
+            "serial_mismatch_skipped": serial_mismatch_skipped,
+            "serial_unverified_skipped": serial_unverified_skipped,
             "pon_oper_written": pon_oper_written}
 
 async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict:
@@ -924,11 +965,25 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver,
                 OnuSignalHistory.sampled_at > sampled_at,
             ).distinct())).scalars().all())
     skipped_stale = 0
+    serial_mismatch_skipped = serial_unverified_skipped = 0
     await olt_repo.lock_olt_for_write_phase(db, olt.id)
     for sample in sorted(optical_samples,
                          key=lambda s: (s.slot, s.port, s.onu_id)):
         onu = onus.get((sample.slot, sample.port, sample.onu_id))
         if onu is None:
+            continue
+        # Verifikasi serial posisi yang sama dengan sinkron status
+        # (putaran 66): sampel optik posisi yang serialnya bukan
+        # baris ini tidak menulis nilai/histori dan tidak
+        # mengosongkan optik baris pasangan pada jendela
+        # pertukaran/pindah posisi.
+        verdict = _serial_verdict(getattr(sample, "serial_number", None),
+                                  getattr(onu, "serial_number", None))
+        if verdict == "mismatch":
+            serial_mismatch_skipped += 1
+            continue
+        if verdict == "unverified":
+            serial_unverified_skipped += 1
             continue
         if onu.id in stale_ids:
             skipped_stale += 1
@@ -1053,6 +1108,8 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver,
         _mark_olt_ok(olt, now)
     return {"updated": updated, "skipped_offline": skipped_offline,
             "skipped_stale": skipped_stale,
+            "serial_mismatch_skipped": serial_mismatch_skipped,
+            "serial_unverified_skipped": serial_unverified_skipped,
             "reject_below_warnings": reject_warnings,
             "olt_marked_ok": bool(optical_samples)}
 

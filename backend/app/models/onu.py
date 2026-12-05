@@ -346,21 +346,26 @@ class OnuTrafficHistory(Base):
 
 
 class OnuGraphRollup(Base):
-    """Agregat per jam dari dua tabel histori, untuk seri Graph Data rentang panjang.
+    """Agregat per 30 menit dari dua tabel histori, untuk seri Graph Data.
 
     Seri 1m mengagregasi 30 hari sampel mentah (2,1 jt baris trafik pada
     248 ONU) setiap halaman dibuka — terukur 1797 ms di produksi
-    2026-12-03. Rollup ini menyimpan jumlah + hitungan per (ONU, jenis,
-    jam) sehingga seri bucket >= 1 jam membaca ribuan baris rollup, bukan
+    2026-12-03, dan seri 1d bucket 30 menit membaca sekitar 600 ribu
+    baris mentah per panggilan pada armada TGR (341 ms, putaran 63).
+    Rollup ini menyimpan jumlah + hitungan per (ONU, jenis, bucket
+    30 menit) sehingga seri semua rentang membaca baris rollup, bukan
     jutaan baris mentah. Isinya murni turunan: bisa dihitung ulang kapan
     pun dari tabel histori (graph_data_service.recompute_rollup), dan
     penghapusan histori mentah selalu diikuti hitung ulang jendela yang
     sama supaya rollup tidak pernah menampilkan data yang sudah dihapus.
 
     sum_a/n_a dan sum_b/n_b: traffic = (in_bps, out_bps), signal =
-    (rx sah, olt_rx sah). Baris ada untuk setiap jam yang punya sampel
-    mentah, termasuk jam yang semua nilainya NULL (n=0) — keberadaan
-    baris itulah penanda cakupan ONU pada bucket.
+    (rx sah, olt_rx sah). Baris ada untuk setiap bucket yang punya sampel
+    mentah, termasuk bucket yang semua nilainya NULL (n=0) — keberadaan
+    baris itulah penanda cakupan ONU pada bucket. Bucket tanpa sampel
+    tidak punya baris: celah data tampil sebagai celah. Kolom hour_start
+    menyimpan awal bucket 30 menit (nama lama dari granularitas per jam
+    sebelum putaran 66, dipertahankan tanpa migrasi).
     """
 
     __tablename__ = "onu_graph_rollup"

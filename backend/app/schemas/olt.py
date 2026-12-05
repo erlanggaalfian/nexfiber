@@ -138,9 +138,17 @@ class SnmpCommunityProbeResult(BaseModel):
     community: str
     community_rw: str | None = None
     # True bila community belum ada di perangkat dan baru dibuat
-    # otomatis; verified True bila SNMP menjawab dengan community itu.
+    # otomatis; verified True bila SNMP menjawab sysDescr dengan
+    # community itu dan view-nya mencakup subtree ZTE (walk nama
+    # papan), bukan hanya MIB-2.
     created: bool = False
     verified: bool = True
+    # Uji baca yang sama dengan community tulis: True = community
+    # tulis sah dan view mencakup ZTE (izin SET tidak dibuktikan,
+    # tidak ada penulisan uji ke perangkat); False = community
+    # tulis ada tetapi belum terbukti menjawab; None = tidak ada
+    # community tulis terpisah.
+    verified_rw: bool | None = None
 
 class OltOut(BaseModel):
     """Never exposes credentials, encrypted or not.

@@ -314,7 +314,14 @@ async def test_probe_celah_rollup_tanpa_except_berakar_onus():
 # ------------------------------------------------- E-13: work_mem per jalur
 
 @pytest.mark.asyncio
-async def test_jalur_rollup_tidak_memanggil_work_mem(monkeypatch):
+async def test_jalur_rollup_work_mem_hanya_bucket_di_atas_granularitas(monkeypatch):
+    # Putaran 66 membalik pin putaran 42 dengan bukti ukur lokal:
+    # bucket di atas granularitas rollup (240 di sini) menggabungkan
+    # baris per ONU menjadi puluhan ribu grup tingkat dalam yang
+    # meluap ke disk pada work_mem bawaan, jadi ia memasang
+    # work_mem lokal seperti jalur mentah. Bucket 30 menit
+    # (granularitas rollup) agregasinya satu tingkat per bucket
+    # dan tetap tanpa set_config.
     calls = []
 
     async def _record(db):
@@ -325,12 +332,16 @@ async def test_jalur_rollup_tidak_memanggil_work_mem(monkeypatch):
     start = datetime(2026, 12, 1, tzinfo=UTC)
     end = start + timedelta(days=1)
     rows = await graph_svc._series_rows_rollup(db, "traffic", start, end,
+                                               None, 30)
+    assert rows == []
+    assert calls == [], "bucket 30 menit tidak perlu work_mem"
+    rows = await graph_svc._series_rows_rollup(db, "traffic", start, end,
                                                None, 240)
     assert rows == []
-    assert calls == [], "jalur rollup tidak boleh memasang work_mem"
+    assert calls == [db], "bucket di atas granularitas memasang work_mem"
     # Kontrol: jalur mentah tetap memasangnya.
     await graph_svc._series_rows_raw(db, "traffic", start, end, None, 240)
-    assert calls == [db]
+    assert calls == [db, db]
 
 
 # ------------------------------------------------- E-13: hapus per OLT 1 statement

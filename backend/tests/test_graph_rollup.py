@@ -115,7 +115,7 @@ async def test_rollup_matches_raw_aggregation():
             await svc.recompute_rollup(db, start, end, onu_ids=onu_ids)
             await db.commit()
             for kind in ("traffic", "signal"):
-                for bucket_min in (240, 720):
+                for bucket_min in (30, 60, 240, 720):
                     raw = await svc._series_rows_raw(db, kind, start, end, onu_ids, bucket_min)
                     roll = await svc._series_rows_rollup(db, kind, start, end, onu_ids, bucket_min)
                     _assert_rows_equal(raw, roll)
@@ -236,12 +236,19 @@ async def test_purge_expired_trims_rollup_and_recomputes_straddle_hour(monkeypat
                 OnuGraphRollup.onu_id.in_(onu_ids), OnuGraphRollup.kind == "traffic",
                 OnuGraphRollup.hour_start < cutoff_hour))
             assert old_rollup == 0
-            # Jam terpotong cutoff (cutoff = cutoff_hour+30mnt): hanya sampel
-            # +50mnt yang tersisa, jadi rollup jam itu n=1 sum=333 per ONU.
+            # Bucket terpotong cutoff (cutoff = cutoff_hour+30mnt, bucket
+            # 30 menit putaran 66): bucket [cutoff_hour, +30mnt) hanya
+            # memuat sampel +5mnt yang sudah ter-purge, jadi tidak ada
+            # baris rollup di sana; bucket [+30mnt, +60mnt) memuat sampel
+            # +50mnt yang tersisa, n=1 sum=333 per ONU.
+            gone = await db.scalar(select(func.count(OnuGraphRollup.id)).where(
+                OnuGraphRollup.onu_id.in_(onu_ids), OnuGraphRollup.kind == "traffic",
+                OnuGraphRollup.hour_start == cutoff_hour))
+            assert gone == 0
             straddle = list(await db.execute(select(
                 OnuGraphRollup.n_a, OnuGraphRollup.sum_a).where(
                 OnuGraphRollup.onu_id.in_(onu_ids), OnuGraphRollup.kind == "traffic",
-                OnuGraphRollup.hour_start == cutoff_hour)))
+                OnuGraphRollup.hour_start == cutoff_hour + timedelta(minutes=30))))
             assert len(straddle) == 2
             for n_a, sum_a in straddle:
                 assert n_a == 1

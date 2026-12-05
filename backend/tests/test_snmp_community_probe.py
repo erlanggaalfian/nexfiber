@@ -92,29 +92,34 @@ async def _fake_log(*a, **kw):
 
 @pytest.mark.asyncio
 async def test_probe_berhasil_mengembalikan_community(monkeypatch):
-    _patch_driver(monkeypatch, ("public", "rahasia1", False, True))
+    _patch_driver(monkeypatch, ("public", "rahasia1", False, True, True))
     result = await olt_service.probe_snmp_community(_FakeDb(), _body(), _user())
     assert result.community == "public"
     assert result.community_rw == "rahasia1"
     assert result.created is False
     assert result.verified is True
+    assert result.verified_rw is True
 
 
 @pytest.mark.asyncio
 async def test_probe_membuat_community_bila_belum_ada(monkeypatch):
-    _patch_driver(monkeypatch, ("baru123", "baru456", True, True))
+    _patch_driver(monkeypatch, ("baru123", "baru456", True, True, False))
     result = await olt_service.probe_snmp_community(_FakeDb(), _body(), _user())
     assert result.community == "baru123"
     assert result.created is True
     assert result.verified is True
+    # Community tulis baru belum terbukti menjawab: jujur False,
+    # bukan ikut mengaku terverifikasi.
+    assert result.verified_rw is False
 
 
 @pytest.mark.asyncio
 async def test_probe_rw_sama_baca_tidak_diisi_rw(monkeypatch):
-    _patch_driver(monkeypatch, ("private", "private", False, True))
+    _patch_driver(monkeypatch, ("private", "private", False, True, True))
     result = await olt_service.probe_snmp_community(_FakeDb(), _body(), _user())
     assert result.community == "private"
     assert result.community_rw is None
+    assert result.verified_rw is None
 
 
 @pytest.mark.asyncio
@@ -127,7 +132,7 @@ async def test_probe_cli_gagal_menjawab_jujur(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_probe_tidak_terbaca_menjawab_jujur(monkeypatch):
-    _patch_driver(monkeypatch, (None, None, False, False))
+    _patch_driver(monkeypatch, (None, None, False, False, None))
     with pytest.raises(ValidationAppError) as exc:
         await olt_service.probe_snmp_community(_FakeDb(), _body(), _user())
     assert "tidak terbaca" in exc.value.message
@@ -200,9 +205,9 @@ async def test_driver_ensure_membuat_bila_belum_ada(monkeypatch):
     monkeypatch.setattr(driver, "_send_config", fake_send_config)
     monkeypatch.setattr(zte_c320, "SnmpTransport", FakeSnmp)
 
-    ro, rw, created, verified = await driver.ensure_snmp_communities()
+    ro, rw, created, verified, verified_rw = await driver.ensure_snmp_communities()
     assert created is True
-    assert verified is True
+    assert verified is True and verified_rw is True
     assert ro and rw and ro != rw
     assert sent["persist"] is True
     assert sent["commands"][0] == "snmp-server view allview 1.3 included"

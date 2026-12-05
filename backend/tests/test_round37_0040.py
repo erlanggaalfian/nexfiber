@@ -212,15 +212,20 @@ async def test_series_fleet_single_scan_cached_across_kinds():
     assert len([s for s in sqls if "settings" in s]) == 2
     # Cakupan rollup satu EXISTS per panggilan, probe per jenis sekali.
     assert len([s for s in sqls if "EXISTS" in s]) == 2
-    # Jalur rollup tidak memasang work_mem (E-13d putaran 42):
-    # set_config hanya untuk agregasi mentah.
-    assert not any("set_config" in s for s in sqls)
-    # Batas statement seri utuh (F13): 5 panggilan pertama
-    # (penanda, probe satu pernyataan, EXISTS, agregat, fleet)
-    # + 4 panggilan kedua (fleet dari cache). Probe satu
-    # pernyataan putaran 57 memangkas dua statement dari
-    # anggaran lama 11.
-    assert len(db.records) == 9
+    # Putaran 66 membalik E-13d putaran 42 untuk bucket di atas
+    # granularitas rollup: tingkat dalam menggabungkan baris per
+    # ONU menjadi puluhan ribu grup dan meluap ke disk pada
+    # work_mem bawaan (terukur lokal), jadi jalur rollup 1m kini
+    # memasang work_mem lokal sekali per panggilan seri. Bucket
+    # 30 menit (1d) tidak memasang apa pun: agregasinya satu
+    # tingkat per bucket.
+    assert len([s for s in sqls if "set_config" in s]) == 2
+    # Batas statement seri utuh (F13): 6 panggilan pertama
+    # (penanda, probe satu pernyataan, EXISTS, set_config
+    # work_mem putaran 66, agregat, fleet) + 5 panggilan kedua
+    # (fleet dari cache). Probe satu pernyataan putaran 57
+    # memangkas dua statement dari anggaran lama 11.
+    assert len(db.records) == 11
 
 
 class _FleetPgDb:
