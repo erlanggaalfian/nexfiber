@@ -45,7 +45,7 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
                 44px, bukan baris teks 20px (probe tangkapan 0200). */}
             <Link to={`/onu/${o.id}`} title={onuDisplayName(o)}
                   className="flex min-h-11 items-center font-medium text-brand-text hover:underline">
-              <span className="line-clamp-2">{onuDisplayName(o)}</span>
+              <span className="line-clamp-2 break-words">{onuDisplayName(o)}</span>
             </Link>
             <p className="mt-1 truncate font-mono-num text-xs text-muted" title={o.serial_number}>{o.serial_number}</p>
             {/* flex-wrap: pill status panjang (Dying Gasp) dan PON
@@ -72,7 +72,7 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
                   tab Daftar ONU (probe tablet 0810: nama saja 18px). */}
               <Link to={`/onu/${o.id}`} title={onuDisplayName(o)}
                     className="group flex min-h-11 flex-col justify-center">
-                <span className="block truncate text-sm font-semibold text-brand-text group-hover:underline">
+                <span className="block text-sm font-semibold break-words text-brand-text group-hover:underline line-clamp-2">
                   {onuDisplayName(o)}
                 </span>
                 <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>

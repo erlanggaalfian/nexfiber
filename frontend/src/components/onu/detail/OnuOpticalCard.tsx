@@ -710,6 +710,15 @@ function ChartCard(
   },
 ) {
   const touchRef = useRef(false);
+  /* Ekspor terhalang menjelaskan sebabnya saat diklik (pola blocked):
+     title pada tombol disabled tidak pernah tampil, apalagi di sentuh,
+     jadi tombol mati diam terbaca seperti tombol rusak (putaran 65). */
+  const [exportNote, setExportNote] = useState(false);
+  const doExport = (kind: "png" | "csv") => {
+    if (!canExport) { setExportNote(true); return; }
+    setExportNote(false);
+    if (kind === "png") exportRef.current?.png(); else exportRef.current?.csv();
+  };
   return (
     <div id={id} className="flex h-full min-w-0 scroll-mt-14 flex-col rounded-xl border border-subtle bg-subtle p-5 sm:p-6">
       {/* Kepala kartu dua baris yang sama di kedua kartu supaya area grafik
@@ -725,16 +734,20 @@ function ChartCard(
             <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]" onClick={onOpen}>
               <ArrowsOut size={13} aria-hidden /> Perbesar
             </Button>
-            {/* Ekspor mati dengan alasan terlihat saat belum ada data:
-                klik diam-diam tanpa hasil membingungkan. Bobot quiet
-                (putaran 20): Perbesar adalah aksi utama kartu, ekspor
-                pelengkapnya, kepala kartu mobile tidak ramai sebobot. */}
-            <Button size="sm" variant="quiet" className="min-h-11 lg:min-h-[42px]" disabled={!canExport}
-                    title={canExport ? undefined : "Belum ada data grafik untuk diekspor"} onClick={() => exportRef.current?.png()}>PNG</Button>
-            <Button size="sm" variant="quiet" className="min-h-11 lg:min-h-[42px]" disabled={!canExport}
-                    title={canExport ? undefined : "Belum ada data grafik untuk diekspor"} onClick={() => exportRef.current?.csv()}>CSV</Button>
+            {/* Ekspor terhalang berpenjelasan saat belum ada data:
+                kliknya memunculkan catatan di bawah kepala kartu.
+                Bobot quiet (putaran 20): Perbesar adalah aksi utama
+                kartu, ekspor pelengkapnya, kepala kartu mobile tidak
+                ramai sebobot. */}
+            <Button size="sm" variant="quiet" className="min-h-11 lg:min-h-[42px]" blocked={!canExport}
+                    onClick={() => doExport("png")}>PNG</Button>
+            <Button size="sm" variant="quiet" className="min-h-11 lg:min-h-[42px]" blocked={!canExport}
+                    onClick={() => doExport("csv")}>CSV</Button>
           </span>
         </div>
+        {exportNote && !canExport && (
+          <p className="text-xs text-muted" role="status">Belum ada data grafik untuk diekspor pada rentang ini.</p>
+        )}
         {toggle}
       </div>
       <div title="Klik untuk memperbesar" className="flex flex-1 cursor-pointer flex-col rounded-lg transition-shadow duration-150 ease-out motion-reduce:transition-none hover:shadow-[inset_0_0_0_1px_var(--border-subtle)]"
@@ -843,10 +856,20 @@ export function OnuOpticalCard(
      grafik rentang sebelumnya. */
   const trafficCanExport = (trafficHistory.data ?? []).some((p) => p.in_bps !== null || p.out_bps !== null);
   const signalCanExport = (signal.data ?? []).some((p) => validRxDbm(p.rx_power_dbm) || validRxDbm(p.olt_rx_power_dbm));
+  /* Ekspor modal terhalang berpenjelasan seperti kartu grafiknya:
+     klik saat belum ada data memunculkan catatan, bukan mati diam. */
+  const [modalExportNote, setModalExportNote] = useState(false);
   const modalToolbar = (kind: "traffic" | "signal") => {
     const canExport = kind === "traffic" ? trafficCanExport : signalCanExport;
+    const doExport = (fmt: "png" | "csv") => {
+      if (!canExport) { setModalExportNote(true); return; }
+      setModalExportNote(false);
+      const ref = kind === "traffic" ? trafficExport : signalExport;
+      if (fmt === "png") ref.current?.png(); else ref.current?.csv();
+    };
     return (
-    <div className="mb-3 flex flex-wrap items-center gap-1.5">
+    <div className="mb-3">
+    <div className="flex flex-wrap items-center gap-1.5">
       {kind === "traffic"
         ? <RangeToggle value={range} onChange={onRange} aria="Rentang riwayat trafik" />
         : <RangeToggle value={srange} onChange={onSrange} aria="Rentang riwayat sinyal" />}
@@ -856,14 +879,16 @@ export function OnuOpticalCard(
       </Button>
       <span className="ml-auto flex gap-1.5">
         <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]"
-          disabled={!canExport}
-          title={canExport ? undefined : "Belum ada data grafik untuk diekspor"}
-          onClick={() => (kind === "traffic" ? trafficExport.current?.png() : signalExport.current?.png())}>PNG</Button>
+          blocked={!canExport}
+          onClick={() => doExport("png")}>PNG</Button>
         <Button size="sm" variant="secondary" className="min-h-11 lg:min-h-[42px]"
-          disabled={!canExport}
-          title={canExport ? undefined : "Belum ada data grafik untuk diekspor"}
-          onClick={() => (kind === "traffic" ? trafficExport.current?.csv() : signalExport.current?.csv())}>CSV</Button>
+          blocked={!canExport}
+          onClick={() => doExport("csv")}>CSV</Button>
       </span>
+    </div>
+    {modalExportNote && !canExport && (
+      <p className="mt-2 text-xs text-muted" role="status">Belum ada data grafik untuk diekspor pada rentang ini.</p>
+    )}
     </div>
     );
   };

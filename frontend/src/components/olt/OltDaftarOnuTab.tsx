@@ -26,7 +26,10 @@ function DaftarOnuCard({ o }: { o: OnuRow }) {
           muka kartu ini tidak menampilkan serial, jadi strip saja
           membuat kartu tanpa identitas apa pun. */}
       <Link to={`/onu/${o.id}`} title={onuDisplayName(o)} className="flex min-h-11 items-center text-[15px] font-semibold leading-snug text-brand-text hover:underline">
-        <span className="line-clamp-2">{onuDisplayName(o)}</span>
+        {/* break-words seperti kartu Configured dan Graph Data: nama
+            token tunggal bergaris bawah tidak punya titik patah alami
+            dan terpotong menyamping tanpa ini (putaran 65). */}
+        <span className="line-clamp-2 break-words">{onuDisplayName(o)}</span>
       </Link>
       <div className="mt-2 flex items-center gap-2">
         <StatusBadge status={onuStatusKey(o)} reason={o.last_down_reason} withLabel={false} />
@@ -144,7 +147,10 @@ export function OltDaftarOnuTab({ oltId }: { oltId: number }) {
                   hanya 18px, terlalu kecil untuk sentuh (probe 0810). */}
               <Link to={`/onu/${o.id}`} title={onuDisplayName(o)}
                     className="group flex min-h-11 flex-col justify-center">
-                <span className="block truncate text-sm font-semibold text-brand-text group-hover:underline">
+                {/* Membungkus dua baris seperti nama di Configured,
+                    bukan elipsis satu baris: nama pelanggan terbaca
+                    utuh tanpa hover (putaran 65). */}
+                <span className="block text-sm font-semibold break-words text-brand-text group-hover:underline line-clamp-2">
                   {onuDisplayName(o)}
                 </span>
                 <span className="block font-mono-num text-xs text-muted">{o.serial_number}</span>

@@ -38,6 +38,20 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
+/** Nilai mono bersegmen (MAC, IP, sinyal): segmen utuh pola meta kartu
+ *  mobile, pemisah menempel pada segmen berikutnya. Gabungan teks polos
+ *  " · " menyisakan pemisah menggantung di ujung baris saat membungkus
+ *  di mobile (tangkapan putaran 65, baris Perangkat terhubung). */
+function Segs({ parts }: { parts: string[] }) {
+  return (
+    <span className="flex flex-wrap gap-x-1.5 font-mono-num">
+      {parts.map((p, i) => (
+        <span key={i} className="whitespace-nowrap">{i > 0 ? "· " : ""}{p}</span>
+      ))}
+    </span>
+  );
+}
+
 const yesNo = (v: boolean | null | undefined) => (v == null ? "—" : v ? "Ya" : "Tidak");
 /* Ukuran byte memakai formatBytes bersama di components/data. */
 const fmtSpeed = (v: unknown) => {
@@ -88,8 +102,13 @@ function AccordionCard({ icon, title, summary, defaultOpen, onRefresh, refreshBu
             {icon}
           </span>
           <span className="min-w-0">
-            <span className="block truncate text-sm font-semibold text-ink" title={title}>{title}</span>
-            {summary && <span className="block truncate text-xs text-muted" title={summary}>{summary}</span>}
+            {/* Mobile: judul dan ringkasan membungkus dua baris, tidak
+                terpotong elipsis satu baris: title tidak terjangkau
+                sentuhan dan judul seperti "Wireless LAN 5 ..." kehilangan
+                nama SSID-nya (tangkapan putaran 65). Desktop tetap
+                truncate satu baris ber-title. */}
+            <span className="block text-sm font-semibold break-words text-ink max-sm:line-clamp-2 sm:truncate" title={title}>{title}</span>
+            {summary && <span className="block text-xs break-words text-muted max-sm:line-clamp-2 sm:truncate" title={summary}>{summary}</span>}
           </span>
           <CaretDown size={16} aria-hidden
                      className={`ml-auto shrink-0 text-muted transition-transform duration-300 ${open ? "rotate-180" : ""}`} />
@@ -822,7 +841,7 @@ function WlanCard({ wlan, managed, busy, onRefresh, onApply }: {
       </Row>
       {(wlan.associated ?? []).map((a, i) => (
         <Row key={i} label={`Perangkat ${i + 1}`}>
-          <span className="font-mono-num">{dash(a.mac)} · {dash(a.ip)}{a.signal != null ? ` · sinyal ${String(a.signal)}` : ""}</span>
+          <Segs parts={[dash(a.mac), dash(a.ip), ...(a.signal != null ? [`sinyal ${String(a.signal)}`] : [])]} />
         </Row>
       ))}
       <ApplyBar dirty={form.dirty} busy={busy} disabled={dis} onCancel={form.reset}
@@ -1326,9 +1345,7 @@ function Tr069Sections({ dev, managed, busy, onRefresh, onApply, onDeleteMapping
         {survey.length === 0 && <p className="text-sm text-muted">Tidak ada hasil survei terbaca dari perangkat.</p>}
         {survey.map((s, i) => (
           <Row key={i} label={dash(s.ssid)}>
-            <span className="font-mono-num">
-              kanal {dash(s.channel)} · sinyal {dash(s.signal)} · {dash(s.security)} · {dash(s.bssid)}
-            </span>
+            <Segs parts={[`kanal ${dash(s.channel)}`, `sinyal ${dash(s.signal)}`, dash(s.security), dash(s.bssid)]} />
           </Row>
         ))}
       </AccordionCard>
@@ -1337,7 +1354,7 @@ function Tr069Sections({ dev, managed, busy, onRefresh, onApply, onDeleteMapping
         {hosts.length === 0 && <p className="text-sm text-muted">Belum ada host terbaca dari perangkat.</p>}
         {hosts.map((h, i) => (
           <Row key={i} label={dash(h.hostname) !== "—" ? dash(h.hostname) : dash(h.ip)}>
-            <span className="font-mono-num">{dash(h.mac)} · {dash(h.ip)} · {dash(h.interface_type)}</span>
+            <Segs parts={[dash(h.mac), dash(h.ip), dash(h.interface_type)]} />
           </Row>
         ))}
       </AccordionCard>

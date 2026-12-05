@@ -32,6 +32,10 @@ const authorize = src("pages", "AuthorizeOnu.tsx");
 const unconfigured = src("pages", "Unconfigured.tsx");
 const data = src("components", "data.tsx");
 const users = src("pages", "settings", "UserManagement.tsx");
+const tr069Card = src("components", "onu", "detail", "OnuTr069Card.tsx");
+const opticalCard = src("components", "onu", "detail", "OnuOpticalCard.tsx");
+const daftarOnuTab = src("components", "olt", "OltDaftarOnuTab.tsx");
+const oltDetailTab = src("components", "olt", "OltDetailTab.tsx");
 
 let passed = 0;
 const check = (name, fn) => {
@@ -302,6 +306,58 @@ check("nilai kosong Ringkasan Authorize tidak mono", () => {
     "kecepatan unduh kosong harus prosa EMPTY sans");
   assert.ok(authorize.includes('sumRow("Kecepatan unggah", upText === EMPTY ? EMPTY'),
     "kecepatan unggah kosong harus prosa EMPTY sans");
+});
+
+check("kepala akordeon TR-069 membungkus judul dan ringkasan di mobile", () => {
+  assert.ok(tr069Card.includes('className="block text-sm font-semibold break-words text-ink max-sm:line-clamp-2 sm:truncate"'),
+    "judul akordeon harus membungkus dua baris di mobile, truncate hanya desktop");
+  assert.ok(tr069Card.includes('className="block text-xs break-words text-muted max-sm:line-clamp-2 sm:truncate"'),
+    "ringkasan akordeon harus membungkus dua baris di mobile, truncate hanya desktop");
+  assert.ok(!tr069Card.includes('className="block truncate text-sm font-semibold text-ink"'),
+    "judul akordeon truncate satu baris kembali (nama SSID hilang di sentuhan)");
+});
+
+check("baris segmen TR-069 memakai Segs utuh, bukan gabungan pemisah polos", () => {
+  assert.ok(tr069Card.includes("function Segs({ parts }"), "komponen Segs bersama hilang");
+  assert.ok(tr069Card.includes("<Segs parts={[dash(a.mac), dash(a.ip)"), "baris perangkat terhubung harus Segs");
+  assert.ok(tr069Card.includes("<Segs parts={[`kanal ${dash(s.channel)}`"), "baris survei WiFi harus Segs");
+  assert.ok(tr069Card.includes("<Segs parts={[dash(h.mac), dash(h.ip), dash(h.interface_type)]} />"), "baris hosts harus Segs");
+  assert.ok(!tr069Card.includes("{dash(h.mac)} · {dash(h.ip)}"), "gabungan pemisah polos hosts kembali (pemisah menggantung di ujung baris)");
+});
+
+check("perangkat dan kesalahan TR-069 terpaginasi, bukan render tak terbatas", () => {
+  assert.ok(tr069.includes("const DEVICES_PER_PAGE = 25"), "perangkat harus 25 per halaman");
+  assert.ok(tr069.includes("const FAULTS_PER_PAGE = 10"), "kesalahan harus 10 per halaman");
+  assert.ok(tr069.includes("query={devicesPaged}"), "tabel perangkat harus menerima irisan halaman");
+  assert.ok(tr069.includes("query={faultsPaged}"), "tabel kesalahan harus menerima irisan halaman");
+  assert.ok(tr069.includes('unit="perangkat"') && tr069.includes('unit="kesalahan"'),
+    "footer paginasi bersama harus menyebut total kedua daftar");
+  assert.ok(tr069.includes("Math.min(devPage, devPages)") && tr069.includes("Math.min(faultPage, faultPages)"),
+    "halaman harus dijepit supaya penyegaran tidak menyisakan halaman kosong");
+});
+
+check("nama ONU tab OLT membungkus token panjang di desktop dan mobile", () => {
+  assert.ok(daftarOnuTab.includes('className="line-clamp-2 break-words">{onuDisplayName(o)}</span>'),
+    "nama kartu mobile Daftar ONU harus break-words seperti Configured");
+  assert.ok(daftarOnuTab.includes("group-hover:underline line-clamp-2"),
+    "nama tabel desktop Daftar ONU harus membungkus dua baris, bukan elipsis");
+  assert.ok(oltDetailTab.includes('className="line-clamp-2 break-words">{onuDisplayName(o)}</span>'),
+    "nama kartu mobile pratinjau Detail OLT harus break-words");
+  assert.ok(oltDetailTab.includes("group-hover:underline line-clamp-2"),
+    "nama tabel pratinjau Detail OLT harus membungkus dua baris, bukan elipsis");
+  assert.ok(!daftarOnuTab.includes("block truncate text-sm font-semibold text-brand-text"),
+    "nama desktop Daftar ONU truncate kembali");
+  assert.ok(!oltDetailTab.includes("block truncate text-sm font-semibold text-brand-text"),
+    "nama desktop pratinjau Detail OLT truncate kembali");
+});
+
+check("ekspor grafik terhalang berpenjelasan, bukan mati diam ber-title", () => {
+  assert.ok(opticalCard.includes("blocked={!canExport}"), "tombol ekspor harus pola blocked");
+  assert.ok(!opticalCard.includes('title={canExport ? undefined : "Belum ada data grafik untuk diekspor"}'),
+    "title pada tombol disabled kembali (tidak pernah tampil, apalagi di sentuh)");
+  assert.ok(opticalCard.includes("Belum ada data grafik untuk diekspor pada rentang ini."),
+    "klik ekspor terhalang harus memunculkan catatan sebabnya");
+  assert.ok(opticalCard.includes("setModalExportNote(true)"), "modal Perbesar harus menjelaskan ekspor terhalang juga");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

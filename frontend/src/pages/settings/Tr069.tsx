@@ -15,6 +15,7 @@ import {
 import { PageTitle, StaleBanner, fmtAgo, fmtDateTime, nf } from "../../components/data";
 import { PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
+import { PageFooter, Pagination } from "../../components/ui/Pagination";
 import { SectionHeader } from "../../components/ui/SectionHeader";
 import { StatCard } from "../../components/ui/StatCard";
 import { TonePill } from "../../components/ui/StatusBadge";
@@ -209,6 +210,32 @@ export function Tr069() {
     refetchInterval: 60_000,
   });
 
+  /* Perangkat dan kesalahan terpaginasi di sisi klien (pola Daftar ONU
+     dan Graph Data): endpoint mengembalikan daftar penuh (88 perangkat
+     dan 49 kesalahan pada tangkapan putaran 65) dan merender semuanya
+     membuat halaman setinggi 7.500px desktop sehingga tabel kesalahan
+     terkubur di bawah daftar perangkat. Halaman dijepit ke rentang sah
+     supaya penyegaran berkala yang menyusutkan daftar tidak menyisakan
+     halaman kosong. */
+  const DEVICES_PER_PAGE = 25;
+  const FAULTS_PER_PAGE = 10;
+  const [devPage, setDevPage] = useState(1);
+  const [faultPage, setFaultPage] = useState(1);
+  const devTotal = devices.data?.length ?? 0;
+  const devPages = Math.max(1, Math.ceil(devTotal / DEVICES_PER_PAGE));
+  const devPageNow = Math.min(devPage, devPages);
+  const devicesPaged = {
+    ...devices,
+    data: devices.data ? devices.data.slice((devPageNow - 1) * DEVICES_PER_PAGE, devPageNow * DEVICES_PER_PAGE) : devices.data,
+  };
+  const faultTotal = faults.data?.length ?? 0;
+  const faultPages = Math.max(1, Math.ceil(faultTotal / FAULTS_PER_PAGE));
+  const faultPageNow = Math.min(faultPage, faultPages);
+  const faultsPaged = {
+    ...faults,
+    data: faults.data ? faults.data.slice((faultPageNow - 1) * FAULTS_PER_PAGE, faultPageNow * FAULTS_PER_PAGE) : faults.data,
+  };
+
   const delMut = useMutation({
     mutationFn: (id: number) => api(`/api/settings/tr069/profiles/${id}`, { method: "DELETE" }),
     onSuccess: () => {
@@ -363,7 +390,7 @@ export function Tr069() {
 
       <SectionHeader title="Perangkat di GenieACS" className="mt-6 mb-3" />
       <TableCard
-        query={devices}
+        query={devicesPaged}
         columns={[
           { label: "Nomor seri", className: "w-[20%]" },
           { label: "Model", className: "w-[18%]" },
@@ -382,7 +409,7 @@ export function Tr069() {
               {/* Area klik tautan diperluas pola DRow (-my-2.5 py-2.5):
                   tautan teks polos hanya setinggi baris teks. */}
               {d.onu_id ? (
-                <Link className="-my-2.5 inline-flex items-center py-2.5 text-brand-text hover:underline" to={`/onu/${d.onu_id}`}>
+                <Link className="-my-2.5 inline-flex items-center py-2.5 break-words text-brand-text hover:underline" to={`/onu/${d.onu_id}`}>
                   {d.onu_name?.trim() ? d.onu_name : `ONU ${d.onu_id}`}
                 </Link>
               ) : <span className="text-muted">Tidak terpasang</span>}
@@ -400,7 +427,7 @@ export function Tr069() {
             {d.onu_id && (
               /* Target sentuh 44px seperti tautan nama kartu Graph
                  Data, bukan baris teks 20px (probe 1810). */
-              <Link className="mt-1 inline-flex min-h-11 items-center text-brand-text hover:underline" to={`/onu/${d.onu_id}`}>
+              <Link className="mt-1 inline-flex min-h-11 items-center break-words text-brand-text hover:underline" to={`/onu/${d.onu_id}`}>
                 {d.onu_name?.trim() ? d.onu_name : `ONU ${d.onu_id}`}
               </Link>
             )}
@@ -408,9 +435,16 @@ export function Tr069() {
         )}
       />
 
+      {devices.data && (
+        <PageFooter from={devTotal === 0 ? 0 : (devPageNow - 1) * DEVICES_PER_PAGE + 1}
+                    to={Math.min(devPageNow * DEVICES_PER_PAGE, devTotal)} total={devTotal} unit="perangkat">
+          {devPages > 1 && <Pagination page={devPageNow} pages={devPages} onPage={setDevPage} />}
+        </PageFooter>
+      )}
+
       <SectionHeader title="Kesalahan terakhir" className="mt-6 mb-3" />
       <TableCard
-        query={faults}
+        query={faultsPaged}
         columns={[
           { label: "Kode", className: "w-[14%]" },
           { label: "Pesan", className: "w-[38%]" },
@@ -440,6 +474,12 @@ export function Tr069() {
           </MobileCard>
         )}
       />
+      {faults.data && (
+        <PageFooter from={faultTotal === 0 ? 0 : (faultPageNow - 1) * FAULTS_PER_PAGE + 1}
+                    to={Math.min(faultPageNow * FAULTS_PER_PAGE, faultTotal)} total={faultTotal} unit="kesalahan">
+          {faultPages > 1 && <Pagination page={faultPageNow} pages={faultPages} onPage={setFaultPage} />}
+        </PageFooter>
+      )}
 
       {drawer && (
         <ProfileDrawer
