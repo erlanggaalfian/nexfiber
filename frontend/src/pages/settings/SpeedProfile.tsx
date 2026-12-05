@@ -297,7 +297,7 @@ export function SpeedProfile() {
           </Button>
         )}
         {olts.isError && (
-          <FilterStateNote error={olts.error.message} onRetry={() => olts.refetch()} />
+          <FilterStateNote error={olts.error.message} onRetry={() => olts.refetch()} retryBusy={olts.isFetching} />
         )}
         {canWrite && !oltId && !note && !olts.isError && (
           <span className="text-xs text-muted">Pilih satu OLT untuk membaca profil dari perangkat.</span>

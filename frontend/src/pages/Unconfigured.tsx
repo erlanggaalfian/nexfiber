@@ -231,7 +231,7 @@ export function Unconfigured() {
             <option value={ALL}>Semua OLT</option>
             {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
           </select>
-          <FilterStateNote loading={olts.isPending} error={olts.error?.message ?? null} onRetry={() => olts.refetch()} />
+          <FilterStateNote loading={olts.isPending} error={olts.error?.message ?? null} onRetry={() => olts.refetch()} retryBusy={olts.isFetching} />
         </span>
         {/* Reset toolbar saat filter aktif dan hasil tidak kosong;
             saat hasil kosong reset yang sama tampil di empty state,

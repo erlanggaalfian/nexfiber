@@ -314,7 +314,7 @@ export function Tr069() {
         banner={status.isError && !s ? (
           <p className="mb-3 flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
             Status ACS gagal dimuat: {status.error.message}
-            <Button size="sm" variant="quiet" onClick={() => status.refetch()}>Coba lagi</Button>
+            <Button size="sm" variant="quiet" onClick={() => status.refetch()} busy={status.isFetching}>Coba lagi</Button>
           </p>
         ) : status.isError && s ? (
           <StaleBanner onRetry={() => status.refetch()} />

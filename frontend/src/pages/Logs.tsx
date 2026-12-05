@@ -92,7 +92,7 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
       {headOnly && log.raw_truncated && full.isError && (
         <p className="flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
           Teks utuh gagal dimuat, yang tampil hanya potongan awal.
-          <Button size="sm" variant="quiet" onClick={() => full.refetch()}>Coba lagi</Button>
+          <Button size="sm" variant="quiet" onClick={() => full.refetch()} busy={full.isFetching}>Coba lagi</Button>
         </p>
       )}
       {full.data?.raw_truncated && (
@@ -313,7 +313,7 @@ export function Logs() {
           <option value="">Semua OLT</option>
           {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select>
-        <FilterStateNote loading={olts.isPending} error={olts.error?.message ?? null} onRetry={() => olts.refetch()} />
+        <FilterStateNote loading={olts.isPending} error={olts.error?.message ?? null} onRetry={() => olts.refetch()} retryBusy={olts.isFetching} />
       </span>
       <span className="inline-flex flex-col gap-1">
         <select value={userId} onChange={(e) => patch({ user_id: e.target.value })}

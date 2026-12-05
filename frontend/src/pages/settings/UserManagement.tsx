@@ -195,7 +195,7 @@ function UserDrawer({ edit, childCount, activeSuperadmins, onClose }: { edit: Us
               {isSuper && role === "user" && (
                 <Field label="Admin induk" required error={formState.errors.admin_id?.message}>
                   {admins.isError ? (
-                    <FilterStateNote error="Daftar Admin gagal dimuat." onRetry={() => admins.refetch()} />
+                    <FilterStateNote error="Daftar Admin gagal dimuat." onRetry={() => admins.refetch()} retryBusy={admins.isFetching} />
                   ) : admins.isPending ? (
                     <FilterStateNote loading />
                   ) : (
@@ -211,9 +211,9 @@ function UserDrawer({ edit, childCount, activeSuperadmins, onClose }: { edit: Us
               {isSuper && role !== "user" && (
                 <FieldGroup label="OLT yang dikelola">
                   {olts.isError ? (
-                    <FilterStateNote error="Daftar OLT gagal dimuat." onRetry={() => olts.refetch()} />
+                    <FilterStateNote error="Daftar OLT gagal dimuat." onRetry={() => olts.refetch()} retryBusy={olts.isFetching} />
                   ) : access.isError ? (
-                    <FilterStateNote error="Akses OLT pengguna ini gagal dimuat." onRetry={() => access.refetch()} />
+                    <FilterStateNote error="Akses OLT pengguna ini gagal dimuat." onRetry={() => access.refetch()} retryBusy={access.isFetching} />
                   ) : olts.isPending || access.isPending ? (
                     <p className="text-muted">Memuat OLT…</p>
                   ) : (olts.data ?? []).length === 0 ? (

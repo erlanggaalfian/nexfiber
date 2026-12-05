@@ -415,7 +415,7 @@ export function AuthorizeOnu() {
           return (
             <p className="mb-3 flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
               Pilihan {failed.map(([n]) => n).join(", ")} gagal dimuat, daftarnya belum lengkap.
-              <Button size="sm" variant="quiet" onClick={() => failed.forEach(([, q]) => q.refetch())}>Coba lagi</Button>
+              <Button size="sm" variant="quiet" onClick={() => failed.forEach(([, q]) => q.refetch())} busy={failed.some(([, q]) => q.isFetching)}>Coba lagi</Button>
             </p>
           );
         }
@@ -611,7 +611,7 @@ export function AuthorizeOnu() {
                       </select>
                       <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-down" role="alert">
                         Daftar port terpakai gagal dimuat, pilihan port belum bisa dipercaya.
-                        <Button size="sm" variant="quiet" onClick={() => splitterDetail.refetch()}>Coba lagi</Button>
+                        <Button size="sm" variant="quiet" onClick={() => splitterDetail.refetch()} busy={splitterDetail.isFetching}>Coba lagi</Button>
                       </span>
                     </>
                   ) : splitter?.capacity ? (

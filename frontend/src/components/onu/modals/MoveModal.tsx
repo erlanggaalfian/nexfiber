@@ -57,7 +57,7 @@ export function MoveModal(
         ) : ponPorts.isError ? (
           <span className="flex flex-wrap items-center gap-2">
             <span className="text-sm text-down">Daftar PON gagal dimuat.</span>
-            <Button size="sm" variant="secondary" onClick={() => ponPorts.refetch()}>Coba lagi</Button>
+            <Button size="sm" variant="secondary" onClick={() => ponPorts.refetch()} busy={ponPorts.isFetching}>Coba lagi</Button>
           </span>
         ) : (
           <Select value={target} onChange={setTarget} placeholder="Pilih PON…" label="PON tujuan" autoFocus mono>

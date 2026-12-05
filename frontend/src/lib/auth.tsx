@@ -193,7 +193,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
       <main className="flex min-h-dvh flex-col items-center justify-center gap-4 p-4">
         <p className="text-down" role="alert">Gagal memuat sesi: {q.error.message}</p>
         <div className="flex gap-2">
-          <Button variant="fiber" onClick={() => void qc.invalidateQueries({ queryKey: ["me"] })}>
+          <Button variant="fiber" onClick={() => void qc.invalidateQueries({ queryKey: ["me"] })} busy={q.isFetching}>
             Coba lagi
           </Button>
           <Button onClick={logout}>Keluar</Button>

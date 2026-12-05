@@ -257,7 +257,7 @@ export function OnuModeModal(
                     <p className="text-sm text-muted" role="status">Memuat pool IP WAN…</p>
                   ) : pools.isError ? (
                     <span className="flex flex-wrap items-center gap-2">
-                      <Button size="sm" variant="secondary" onClick={() => pools.refetch()}>Coba lagi</Button>
+                      <Button size="sm" variant="secondary" onClick={() => pools.refetch()} busy={pools.isFetching}>Coba lagi</Button>
                     </span>
                   ) : (
                     <Select value={poolId} onChange={setPoolId} label="Pool IP WAN" placeholder="Pilih pool…">

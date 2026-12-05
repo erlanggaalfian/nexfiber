@@ -261,7 +261,7 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
         live.isError ? (
           <p className="flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
             Port uplink gagal dibaca dari OLT.
-            <Button size="sm" variant="secondary" onClick={() => live.refetch()}>Coba lagi</Button>
+            <Button size="sm" variant="secondary" onClick={() => live.refetch()} busy={live.isFetching}>Coba lagi</Button>
           </p>
         ) : (
           <p className="text-muted">

@@ -62,6 +62,10 @@ const confirmAction = src("components", "onu", "modals", "ConfirmActionModal.tsx
 const onuDetailPage = src("pages", "OnuDetail.tsx");
 const interfacesTab = src("components", "olt", "OltInterfacesTab.tsx");
 const splittersPage = src("pages", "settings", "Splitters.tsx");
+const onuModeModal = src("components", "onu", "modals", "OnuModeModal.tsx");
+const onuActionModals = src("components", "onu", "modals", "OnuActionModals.tsx");
+const oltSyncProgress = src("components", "OltSyncProgress.tsx");
+const splitterDrawer = src("components", "settings", "splitters", "SplitterDrawer.tsx");
 
 let passed = 0;
 const check = (name, fn) => {
@@ -844,6 +848,42 @@ check("angka hitungan rute genap berformat ribuan nf (putaran 74)", () => {
   }
   assert.ok(crud.includes("{nf.format(used)}/{nf.format(capacity)}"), "UsageBar harus memformat hitungannya");
   assert.ok(dashboard.includes("{nf.format(o.onu_online)}/{nf.format(o.onu_count)}"), "rasio OLT Dashboard harus berformat ribuan");
+});
+
+check("Coba lagi modal dan tab Detail ONU/OLT berpola busy (putaran 75)", () => {
+  assert.ok(onuModeModal.includes("busy={pools.isFetching}"), "Coba lagi pool Mode ONU harus busy");
+  assert.ok(moveModal.includes("busy={ponPorts.isFetching}"), "Coba lagi daftar PON Pindah harus busy");
+  assert.ok(serviceModals.includes("busy={vlans.isFetching}"), "Coba lagi VLAN Mgmt IP harus busy");
+  assert.ok(serviceModals.includes("busy={pools.isFetching}"), "Coba lagi pool manajemen harus busy");
+  assert.ok(tr069Card.includes("busy={profiles.isFetching || tr069.isFetching}"), "Coba lagi profil TR-069 harus busy");
+  assert.ok(oltDetailTab.includes("busy={settingsQ.isFetching}"), "Coba lagi pengaturan tambahan OLT harus busy");
+  assert.ok(vlansTab.includes("busy={live.isFetching}"), "Coba lagi port uplink harus busy");
+  assert.ok(modalShell.includes("supportRetryBusy"), "ModalShell harus menerima supportRetryBusy");
+  assert.ok(modalShell.includes("busy={supportRetryBusy}"), "Coba lagi dukungan ModalShell harus busy");
+  assert.ok(onuActionModals.includes("supportRetryBusy={actions.isFetching || options.isFetching}"), "pemanggil ModalShell harus meneruskan busy dukungan");
+});
+
+check("Coba lagi bersama dan Settings berpola busy (putaran 75)", () => {
+  assert.ok(crud.includes("busy={isFetching}"), "Coba lagi JobTrace harus busy");
+  assert.ok(crud.includes("retryBusy?: boolean"), "FilterStateNote harus menerima retryBusy");
+  assert.ok(crud.includes("busy={retryBusy}"), "Coba lagi FilterStateNote harus busy");
+  assert.ok(pon.includes("retryBusy={zones.isFetching}"), "drawer zona PON harus retryBusy");
+  assert.ok(configured.includes("retryBusy={olts.isFetching}"), "filter OLT Configured harus retryBusy");
+  assert.ok(tr069.includes("busy={status.isFetching}"), "Coba lagi status ACS harus busy");
+  assert.ok(oltSyncProgress.includes("busy={q.isFetching}"), "Coba lagi progres sinkron harus busy");
+  assert.ok(oltSyncProgress.includes("busy={retry.isPending}"), "Coba lagi sync-all harus busy, bukan disabled saja");
+  assert.ok(presetTab.includes("busy={profiles.isFetching}"), "Coba lagi profil Preset harus busy");
+  assert.ok(splitterDrawer.includes("busy={detail.isFetching}"), "Coba lagi ONU terpasang splitter harus busy");
+  assert.ok(!splitterDrawer.includes('className="inline-flex min-h-11 items-center font-medium text-brand-text hover:underline">Coba lagi'), "Coba lagi splitter tidak boleh tombol polos lagi");
+});
+
+check("Coba lagi Authorize, Logs, dan sesi berpola busy (putaran 75)", () => {
+  assert.ok(authorize.includes("busy={failed.some(([, q]) => q.isFetching)}"), "Coba lagi pilihan Authorize harus busy");
+  assert.ok(authorize.includes("busy={splitterDetail.isFetching}"), "Coba lagi port splitter Authorize harus busy");
+  assert.ok(logs.includes("busy={full.isFetching}"), "Coba lagi teks utuh Logs harus busy");
+  assert.ok(auth.includes("busy={q.isFetching}"), "Coba lagi sesi harus busy");
+  assert.ok(unconfigured.includes("retryBusy={olts.isFetching}"), "filter OLT Unconfigured harus retryBusy");
+  assert.ok(users.includes("retryBusy={admins.isFetching}"), "daftar Admin Users harus retryBusy");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

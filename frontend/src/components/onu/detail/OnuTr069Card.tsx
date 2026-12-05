@@ -1507,7 +1507,7 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
             <span className="text-sm text-down" role="alert">
               {(profiles.error ?? tr069.error)?.message ?? "Daftar profil gagal dimuat."}
             </span>
-            <Button size="sm" variant="secondary" onClick={() => { profiles.refetch(); tr069.refetch(); }}>Coba lagi</Button>
+            <Button size="sm" variant="secondary" onClick={() => { profiles.refetch(); tr069.refetch(); }} busy={profiles.isFetching || tr069.isFetching}>Coba lagi</Button>
           </span>
         ) : (
           <Select value={value} onChange={setSelected} label="Profil" autoFocus>

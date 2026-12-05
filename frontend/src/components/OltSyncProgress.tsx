@@ -60,7 +60,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
     return (
       <p className="flex flex-wrap items-center gap-2 text-xs text-down" role="alert">
         Progres sinkron gagal dibaca.
-        <Button size="sm" variant="secondary" onClick={() => q.refetch()}>Coba lagi</Button>
+        <Button size="sm" variant="secondary" onClick={() => q.refetch()} busy={q.isFetching}>Coba lagi</Button>
       </p>
     );
   }
@@ -142,7 +142,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
       )}
       {/* sync-all butuh admin di backend; peran User hanya melihat progresnya. */}
       {s.state === "failed" && isManager && (
-        <Button size="sm" onClick={() => retry.mutate()} disabled={retry.isPending}>
+        <Button size="sm" onClick={() => retry.mutate()} busy={retry.isPending}>
           {retry.isPending ? "Mengantre…" : "Coba lagi"}
         </Button>
       )}

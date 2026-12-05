@@ -196,7 +196,7 @@ export function OnuActionModals(
       <ModalShell title={actionTitle(state.kind)} icon={ACTION_ICON[state.kind]}
                   onClose={close} closeLabel="Tutup"
                   supportError={`Data aksi gagal dimuat: ${failed.error?.message ?? "galat tidak diketahui"}`}
-                  onRetrySupport={() => { actions.refetch(); options.refetch(); }}>
+                  onRetrySupport={() => { actions.refetch(); options.refetch(); }} supportRetryBusy={actions.isFetching || options.isFetching}>
         <p className="text-sm text-muted">
           Dukungan aksi dan pilihan formulir belum dapat dipastikan, jadi aksi ini belum dapat dijalankan.
         </p>

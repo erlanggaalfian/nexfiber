@@ -12,6 +12,7 @@ import {
 } from "../../../lib/api";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
 import { coord, decNum, decRange, num, refineCoordPair } from "./forms";
+import { Button } from "../../ui/button";
 
 const RATIOS = ["1:2", "1:4", "1:8", "1:16", "1:32", "1:64"] as const;
 const TYPES = [["odc", "ODC"], ["odp", "ODP"]] as const;
@@ -160,7 +161,7 @@ export function SplitterDrawer({ edit, zones, onClose }: {
           ) : detail.isError ? (
             <p className="flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
               Daftar ONU terpasang gagal dimuat.
-              <button type="button" onClick={() => detail.refetch()} className="inline-flex min-h-11 items-center font-medium text-brand-text hover:underline">Coba lagi</button>
+              <Button size="sm" variant="quiet" onClick={() => detail.refetch()} busy={detail.isFetching}>Coba lagi</Button>
             </p>
           ) : detail.data?.onus.length ? (
             <div className="overflow-x-auto">

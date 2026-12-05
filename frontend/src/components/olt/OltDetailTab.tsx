@@ -185,7 +185,7 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
           {settingsQ.isError && (
             <p className="mt-3 flex flex-wrap items-center gap-2 text-sm text-down" role="alert">
               Pengaturan tambahan gagal dimuat, barisnya belum tampil di tabel ini.
-              <Button size="sm" variant="quiet" onClick={() => settingsQ.refetch()}>Coba lagi</Button>
+              <Button size="sm" variant="quiet" onClick={() => settingsQ.refetch()} busy={settingsQ.isFetching}>Coba lagi</Button>
             </p>
           )}
           <p className="mt-3 text-xs text-muted">

@@ -464,6 +464,8 @@ export type ShellProps = {
    *  dengan Coba lagi, bukan pilihan kosong tanpa sebab. */
   supportError?: string | null;
   onRetrySupport?: () => void;
+  /** Query dukungan sedang dimuat ulang: Coba lagi berpola busy. */
+  supportRetryBusy?: boolean;
   /** Tombol aksi memakai gaya bahaya (hapus/factory). */
   danger?: boolean;
   /** Aksi berbahaya tingkat menengah (reboot, disable, resync, pindah PON,
@@ -497,7 +499,7 @@ export type ShellProps = {
 
 export function ModalShell({
   title, icon, subtitle, onClose, onSubmit, action = "Simpan", busy, error, supported = true, note,
-  supportError, onRetrySupport,
+  supportError, onRetrySupport, supportRetryBusy,
   danger, warn, wide, disabled, disabledReason, closeLabel = "Batal", busyLabel = "Mengirim…", dirty, extra, children,
 }: ShellProps) {
   const unsupported = supported === false;
@@ -572,7 +574,7 @@ export function ModalShell({
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <ModalError>{supportError}</ModalError>
           {onRetrySupport && (
-            <Button size="sm" variant="secondary" onClick={onRetrySupport}>Coba lagi</Button>
+            <Button size="sm" variant="secondary" onClick={onRetrySupport} busy={supportRetryBusy}>Coba lagi</Button>
           )}
         </div>
       )}
