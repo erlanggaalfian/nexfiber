@@ -66,6 +66,7 @@ export function KpiCard({
   tint = "fiber",
   to,
   changed = false,
+  flat = false,
 }: {
   label: string;
   value: ReactNode;
@@ -81,6 +82,11 @@ export function KpiCard({
   to?: string;
   /** Angka berubah di auto-refresh: tint latar sekali (DESIGN §12.2). */
   changed?: boolean;
+  /** Kartu di dalam kartu (ubin KPI di dalam section OLT Graph
+   *  Data): tanpa shadow sendiri, elevasi ganda di dalam kartu
+   *  ber-shadow terbaca bingkai bersarang (DESIGN §6 de-boxing,
+   *  tangkapan putaran 57). Border tetap membedakan ubin. */
+  flat?: boolean;
 }) {
   const body = (
     <>
@@ -104,7 +110,7 @@ export function KpiCard({
       {foot && <div className="mt-2 sm:mt-3">{foot}</div>}
     </>
   );
-  const cls = `flex flex-col rounded-xl border border-line p-5 shadow-card transition-colors duration-[var(--motion-hover)] ease-out motion-reduce:transition-none sm:p-6 ${changed ? "bg-sunken" : "bg-surface"}`;
+  const cls = `flex flex-col rounded-xl border border-line p-5 ${flat ? "" : "shadow-card"} transition-colors duration-[var(--motion-hover)] ease-out motion-reduce:transition-none sm:p-6 ${changed ? "bg-sunken" : "bg-surface"}`;
   if (to) {
     return (
       <Link to={to} className={`${cls} hover-lift entrance`}>

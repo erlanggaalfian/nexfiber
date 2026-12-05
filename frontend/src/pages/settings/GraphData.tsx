@@ -472,11 +472,13 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
             <div className="mt-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
               {/* Konteks KPI jujur dan tabular seperti Dashboard: LOS 0
                   bukan "kabel fiber putus", kapasitas nol tampil strip,
-                  angka konteks memakai font-mono-num. */}
-              <KpiCard label="Total ONU" value={nf.format(d.onu_count)} context={d.pon_port_count * d.max_onu_per_port > 0 ? <>kapasitas <span className="font-mono-num">{nf.format(d.pon_port_count * d.max_onu_per_port)}</span></> : "—"} icon={<Broadcast size={16} aria-hidden />} />
-              <KpiCard label="Online" value={d.status !== "online" ? "—" : nf.format(online)} context={d.status !== "online" ? <><span className="font-mono-num">{nf.format(d.onu_by_status.unknown ?? 0)}</span> belum diketahui</> : d.onu_count > 0 ? <><span className="font-mono-num">{fmt1((online / d.onu_count) * 100)}%</span> dari total</> : "belum ada ONU"} icon={<Globe size={16} aria-hidden />} tint="up" />
-              <KpiCard label="LOS" value={d.status !== "online" ? "—" : <span className={los > 0 ? "text-down" : undefined}>{nf.format(los)}</span>} context={d.status !== "online" ? "belum diketahui" : los > 0 ? "kabel fiber putus" : "tidak ada LOS"} icon={<LinkBreak size={16} aria-hidden />} tint={d.status === "online" && los > 0 ? "down" : "idle"} />
-              <KpiCard label="Suhu" value={fmtTemp(d.temperature_c)} context={d.last_sync_at ? <>sinkron <span className="font-mono-num">{fmtDateTime(d.last_sync_at)}</span></> : "belum pernah tersinkron"} icon={<Thermometer size={16} aria-hidden />} tint="idle" />
+                  angka konteks memakai font-mono-num. flat: ubin di
+                  dalam kartu OLT tidak membawa shadow sendiri
+                  (putaran 57). */}
+              <KpiCard flat label="Total ONU" value={nf.format(d.onu_count)} context={d.pon_port_count * d.max_onu_per_port > 0 ? <>kapasitas <span className="font-mono-num">{nf.format(d.pon_port_count * d.max_onu_per_port)}</span></> : "—"} icon={<Broadcast size={16} aria-hidden />} />
+              <KpiCard flat label="Online" value={d.status !== "online" ? "—" : nf.format(online)} context={d.status !== "online" ? <><span className="font-mono-num">{nf.format(d.onu_by_status.unknown ?? 0)}</span> belum diketahui</> : d.onu_count > 0 ? <><span className="font-mono-num">{fmt1((online / d.onu_count) * 100)}%</span> dari total</> : "belum ada ONU"} icon={<Globe size={16} aria-hidden />} tint="up" />
+              <KpiCard flat label="LOS" value={d.status !== "online" ? "—" : <span className={los > 0 ? "text-down" : undefined}>{nf.format(los)}</span>} context={d.status !== "online" ? "belum diketahui" : los > 0 ? "kabel fiber putus" : "tidak ada LOS"} icon={<LinkBreak size={16} aria-hidden />} tint={d.status === "online" && los > 0 ? "down" : "idle"} />
+              <KpiCard flat label="Suhu" value={fmtTemp(d.temperature_c)} context={d.last_sync_at ? <>sinkron <span className="font-mono-num">{fmtDateTime(d.last_sync_at)}</span></> : "belum pernah tersinkron"} icon={<Thermometer size={16} aria-hidden />} tint="idle" />
             </div>
           </section>
 

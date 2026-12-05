@@ -2,10 +2,11 @@
  *  label uppercase kecil, nilai mono besar, konteks opsional menempel
  *  di dasar kartu. Satu sumber di sini: sebelumnya kedua halaman
  *  menulis markup yang sama sendiri-sendiri (aturan DRY AGENTS.md).
- *  Bentuk mengikuti KpiCard (bantalan p-5 sm:p-6, label text-xxs,
- *  konteks mt-auto) supaya kartu angka di Graph Data dan settings
- *  terasa satu keluarga; bedanya StatCard tanpa tile ikon dan rata
- *  tanpa bingkai di bawah lg, mengikuti pola section settings lain.
+ *  Bentuk mengikuti KpiCard (label text-xxs, konteks mt-auto)
+ *  supaya kartu angka di Graph Data dan settings terasa satu
+ *  keluarga; bedanya StatCard tanpa tile ikon dan rata tanpa
+ *  bingkai maupun bantalan di bawah lg, mengikuti pola section
+ *  settings lain (bantalan lg:p-6 hanya saat berbingkai).
  *  Nada status mewarnai nilai dan titiknya, bukan pill terpisah:
  *  nilai status ("Aktif") plus pill ("Berjalan") mengucapkan hal
  *  yang sama dua kali dalam satu kartu. */
@@ -40,7 +41,13 @@ export function StatCard({ label, value, context, tone, smallValue = false, mono
   smallValue?: boolean;
 }) {
   return (
-    <div className="flex flex-col rounded-xl border border-line bg-surface p-5 shadow-card max-lg:border-0 max-lg:shadow-none sm:p-6">
+    /* Di bawah lg kartu ini pipih tanpa bingkai (pola section
+       settings): bantalan ikut nol supaya label jatuh pada rel kiri
+       yang sama dengan judul section polos dan tepi TableCard di
+       bawahnya. Bantalan p-5 lama menggeser label 20px ke dalam dan
+       menyisakan ruang mati antar baris KPI (tangkapan putaran 57,
+       terukur label di x=41 melawan tepi kartu x=21). */
+    <div className="flex flex-col rounded-xl border border-line bg-surface shadow-card max-lg:border-0 max-lg:p-0 max-lg:shadow-none lg:p-6">
       <p className="text-xxs font-semibold tracking-wider text-muted uppercase">{label}</p>
       <div className="mt-2 flex items-center gap-2">
         {tone && <span aria-hidden className={`size-2 shrink-0 rounded-full bg-current ${TONE_TEXT[tone]}`} />}

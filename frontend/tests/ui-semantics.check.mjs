@@ -20,6 +20,10 @@ const tr069 = src("pages", "settings", "Tr069.tsx");
 const speed = src("pages", "settings", "SpeedProfile.tsx");
 const button = src("components", "ui", "button.tsx");
 const shared = src("components", "onu", "detail", "shared.tsx");
+const kpiCard = src("components", "ui", "KpiCard.tsx");
+const graphData = src("pages", "settings", "GraphData.tsx");
+const vpn = src("pages", "settings", "VpnTunnels.tsx");
+const onuHeader = src("components", "onu", "detail", "OnuHeaderCard.tsx");
 
 let passed = 0;
 const check = (name, fn) => {
@@ -66,6 +70,32 @@ check("nilai kosong Detail ONU memakai muted dan blok identitas memakai None", (
   assert.ok(shared.includes('const NONE = <span className="italic text-muted">None</span>'), "NONE harus muted");
   const fn = shared.slice(shared.indexOf("function fromMasterOrDescription"));
   assert.ok(fn.slice(0, 900).includes("return NONE"), "blok identitas kosong harus None");
+});
+
+check("kartu pipih settings tanpa bantalan di bawah lg (rel kiri sejajar)", () => {
+  assert.ok(statCard.includes("max-lg:p-0"), "StatCard mobile harus tanpa bantalan");
+  assert.ok(crud.includes("max-lg:p-0"), "InlineSettingCard mobile harus tanpa bantalan");
+  assert.ok(tr069.includes("gap-y-6"), "grid KPI TR-069 mobile butuh gap-y dari grid");
+  assert.ok(vpn.includes("gap-y-6"), "grid KPI VPN mobile butuh gap-y dari grid");
+});
+
+check("chevron kartu Perangkat tidak turun baris sendiri di mobile", () => {
+  assert.ok(onuHeader.includes('className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-2"'),
+    "wadah konten flex-1 kepala Perangkat hilang");
+  assert.ok(!onuHeader.includes("ml-auto shrink-0 text-muted transition duration-150 ease-out group-hover:text-brand"),
+    "chevron tidak boleh lagi ml-auto di tombol flex-wrap");
+});
+
+check("ubin KPI Graph Data rata di dalam kartu OLT", () => {
+  assert.ok(kpiCard.includes("flat = false"), "prop flat KpiCard hilang");
+  assert.ok(kpiCard.includes('flat ? "" : "shadow-card"'), "flat harus mematikan shadow");
+  assert.equal((graphData.match(/<KpiCard flat /g) ?? []).length, 4, "empat KPI Graph Data harus flat");
+});
+
+check("meta kartu VPN mobile utuh per segmen", () => {
+  assert.ok(vpn.includes('· terakhir <span title={fmtDateTime(t.last_seen_at)}>'),
+    "segmen terakhir VPN harus utuh satu span nowrap");
+  assert.ok(!vpn.includes('{" · terakhir "}'), "pemisah lama VPN kembali");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

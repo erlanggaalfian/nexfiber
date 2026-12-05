@@ -257,7 +257,9 @@ export function VpnTunnels() {
         </p>
       )}
 
-      <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
+      {/* gap-y lebih lega di mobile: StatCard pipih tanpa bantalan
+          (putaran 57), jadi jarak antar baris KPI datang dari grid. */}
+      <div className="mb-5 grid grid-cols-2 gap-x-4 gap-y-6 lg:grid-cols-4 lg:gap-4">
         <StatCard label="Total tunnel" value={d ? nf.format(d.total) : "—"} />
         <StatCard label="Terhubung" value={d ? nf.format(d.connected) : "—"} />
         <StatCard label="Terputus" value={d ? nf.format(d.disconnected) : "—"} />
@@ -324,10 +326,15 @@ export function VpnTunnels() {
             <p className="font-mono-num mt-1 text-xs text-muted">
               {t.client_ip ?? "—"} · tunnel {t.tunnel_ip ?? "—"}
             </p>
-            <p className="mt-1 text-xs break-words text-muted">
-              {t.routes.length ? <span className="font-mono-num">{t.routes.join(", ")}</span> : "Tanpa rute"}
-              {" · "}<span className="font-mono-num"><TrafficText t={t} /></span>
-              {" · terakhir "}<span title={fmtDateTime(t.last_seen_at)}>{fmtAgo(t.last_seen_at)}</span>
+            {/* Segmen meta utuh seperti kartu SpeedProfile: bungkus
+                baris hanya jatuh di antara segmen, pemisah menempel
+                pada segmen berikutnya. Bentuk lama menyisakan kata
+                "saja" sendirian di baris kedua (tangkapan putaran
+                57). Rute tetap boleh patah sesudah koma. */}
+            <p className="mt-1 flex flex-wrap gap-x-1.5 text-xs text-muted">
+              <span className="min-w-0 font-mono-num">{t.routes.length ? t.routes.join(", ") : "Tanpa rute"}</span>
+              <span className="font-mono-num whitespace-nowrap">· <TrafficText t={t} /></span>
+              <span className="whitespace-nowrap">· terakhir <span title={fmtDateTime(t.last_seen_at)}>{fmtAgo(t.last_seen_at)}</span></span>
             </p>
             <div className={cardActions}>
               <Button size="sm" variant="secondary" className={canWrite ? "w-full" : "col-span-2 w-full"} aria-label={`Skrip ${t.username}`} onClick={() => setScriptFor(t)}>Skrip</Button>

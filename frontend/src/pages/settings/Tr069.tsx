@@ -246,7 +246,9 @@ export function Tr069() {
         )}
       </PageTitle>
 
-      <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
+      {/* gap-y lebih lega di mobile: StatCard pipih tanpa bantalan
+          (putaran 57), jadi jarak antar baris KPI datang dari grid. */}
+      <div className="mb-5 grid grid-cols-2 gap-x-4 gap-y-6 lg:grid-cols-4 lg:gap-4">
         {/* Nilai kata tanpa mono (mono hanya angka/identifier) dan
             konteks pendek di dasar kartu: tanpa konteks, dua kartu
             status menyisakan ruang kosong menggantung di bawah

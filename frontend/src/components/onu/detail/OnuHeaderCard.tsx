@@ -139,8 +139,14 @@ export function OnuHeaderCard(
     && cause !== statusText && cause !== statusText.split(" · ")[0];
   return (
     <section id="perangkat" className="entrance scroll-mt-14 rounded-xl border border-subtle bg-surface px-5 py-4 sm:px-6 sm:py-5">
+      {/* Tombol tidak membungkus: konten membungkus di dalam wadah
+          flex-1 dan chevron tetap menempel kanan (pola AccordionCard
+          panel TR-069). Bentuk lama flex-wrap pada tombol membuat
+          chevron turun sendirian ke baris terakhir di mobile
+          (tangkapan putaran 57). */}
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
-              className="group flex min-h-11 w-full flex-wrap items-center gap-x-2.5 gap-y-2 text-left">
+              className="group flex min-h-11 w-full items-center gap-x-2.5 text-left">
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-2">
         {/* Tile ikon yang sama dengan kepala Block lain (Informasi ONU,
             Status dan Layanan): kepala Perangkat sebelumnya satu-satunya
             judul blok tanpa ikon dan dengan bantalan vertikal kartu
@@ -167,8 +173,9 @@ export function OnuHeaderCard(
             <span key={p.text}>{i > 0 ? " " : ""}<span className={p.keep ? "whitespace-nowrap" : undefined}>{i > 0 ? "·\u00A0" : ""}{p.text}</span></span>
           ))}
         </span>
+        </span>
         <CaretDown size={16} aria-hidden
-                   className={`ml-auto shrink-0 text-muted transition duration-150 ease-out group-hover:text-brand motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
+                   className={`shrink-0 text-muted transition duration-150 ease-out group-hover:text-brand motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
         <div className="mt-4 flex flex-col gap-4 border-t border-line pt-4">

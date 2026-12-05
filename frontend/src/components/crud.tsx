@@ -104,8 +104,11 @@ export function InlineSettingCard({ title, label, value, onChange, placeholder, 
   saveDisabled?: boolean; busy?: boolean; onSave: () => void;
   error?: string | null; banner?: ReactNode; note?: ReactNode;
 }) {
+  // Bantalan nol di bawah lg seperti StatCard: section pipih tanpa
+  // bingkai tidak boleh menggeser judul dan isiannya 20px dari rel
+  // kiri halaman (tangkapan putaran 57).
   return (
-    <section className="mb-5 rounded-xl border border-subtle bg-surface p-5 shadow-card max-lg:border-0 max-lg:shadow-none sm:p-6">
+    <section className="mb-5 rounded-xl border border-subtle bg-surface shadow-card max-lg:border-0 max-lg:p-0 max-lg:shadow-none lg:p-6">
       <SectionHeader title={title} className="mb-3" />
       {banner}
       <div className="flex flex-wrap items-end gap-3">
