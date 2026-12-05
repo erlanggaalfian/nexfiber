@@ -498,7 +498,7 @@ class GenieAcsClient:
             timeout=45.0)
 
     async def delete_object(self, device_id: str, object_name: str):
-        _require_igd_path(object_name)
+        _require_igd_path(object_name, allow_instance=True)
         return await self._task(
             device_id, {"name": "deleteObject", "objectName": object_name},
             timeout=45.0)
@@ -600,11 +600,15 @@ class GenieAcsClient:
                 "device_count": len(devices), "devices": devices}
 
 
-def _require_igd_path(path: str) -> None:
+def _require_igd_path(path: str, *, allow_instance: bool = False) -> None:
     if not path.startswith("InternetGatewayDevice."):
         raise AcsError(f"Path TR-069 tidak valid: {path}")
+    if "ManagementServer" in path:
+        raise AcsError(f"Path TR-069 tidak valid: {path}")
     last = path.rsplit(".", 1)[-1]
-    if last.isdigit():
+    # deleteObject sah menarget instance (berakhir angka, mis.
+    # X_FH_ACL.Rule.2); penjaga nama-field hanya untuk set/add.
+    if last.isdigit() and not allow_instance:
         raise AcsError(f"Path TR-069 tidak lengkap (kurang nama field): {path}")
 
 

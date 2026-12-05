@@ -882,10 +882,12 @@ function FhSecurityCard({ dev, managed, busy, onRefresh, onApply }: {
         <ERadios name="fh-acl-master" value={master.values.acl_enable} disabled={dis}
                  onChange={(v) => master.set("acl_enable", v)} />
       </ERow>
-      <ERow label="Akses web dari WAN">
-        <ERadios name="fh-remote-access" value={master.values.remote_access} disabled={dis}
-                 onChange={(v) => master.set("remote_access", v)} />
-      </ERow>
+      {acl.remote_access !== null && (
+        <ERow label="Akses web dari WAN">
+          <ERadios name="fh-remote-access" value={master.values.remote_access} disabled={dis}
+                   onChange={(v) => master.set("remote_access", v)} />
+        </ERow>
+      )}
       <ApplyBar dirty={master.dirty} busy={busy} disabled={dis} onCancel={master.reset}
         onApply={() => {
           const c = master.changed();
