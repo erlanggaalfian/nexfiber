@@ -25,9 +25,12 @@ class OltCreate(RequestModel):
     snmp_community_rw: str | None = Field(None, max_length=255)
     snmp_port: int = Field(161, ge=1, le=65535)
     snmp_version: str = Field("2c", pattern="^(1|2c)$")
-    # C300 penuh 14 slot x 16 port = 224 port PON; batas 128 lama
-    # menolak konfigurasi sah C300. C320 maksimal 64, tetap di bawah.
-    pon_port_count: int = Field(16, ge=1, le=256)
+    # Jumlah port PON bukan isian operator: aplikasi memindai port
+    # dari perangkat dan menulis hitungannya (keputusan pemilik
+    # 2026-12-05). Field dipertahankan supaya klien lama yang masih
+    # mengirimnya tidak ditolak extra=forbid; nilainya diabaikan
+    # service dan mulai dari 0 sampai scan pertama.
+    pon_port_count: int = Field(0, ge=0, le=256)
     max_onu_per_port: int = Field(128, ge=1, le=256)
     location: str | None = Field(None, max_length=255)
     owner_id: IdInt | None = None  # Superadmin only; Admin always owns what it creates (PRD 3.7)
@@ -59,7 +62,8 @@ class OltUpdate(PatchModel):
     snmp_community_rw: str | None = Field(None, max_length=255)
     snmp_port: int | None = Field(None, ge=1, le=65535)
     snmp_version: str | None = Field(None, pattern="^(1|2c)$")
-    pon_port_count: int | None = Field(None, ge=1, le=256)
+    # Diabaikan: jumlah port PON hasil scan aplikasi (lihat OltCreate).
+    pon_port_count: int | None = Field(None, ge=0, le=256)
     max_onu_per_port: int | None = Field(None, ge=1, le=256)
     location: str | None = Field(None, max_length=255)
     is_active: bool | None = None
@@ -79,6 +83,27 @@ class OltTestRequest(RequestModel):
 class OltTestResult(BaseModel):
     success: bool
     message: str
+
+class SnmpCommunityProbeRequest(RequestModel):
+    """Deteksi community SNMP dari konfigurasi perangkat lewat CLI.
+
+    Operator membuktikan akses SSH/Telnet; community dibaca dari
+    konfigurasi perangkat, bukan ditebak. Kredensial hanya dipakai
+    untuk koneksi probe ini dan tidak disimpan.
+    """
+
+    host: IPv4Address
+    vendor: str = Field("zte", pattern="^(zte|cdata)$")
+    model: str = Field("C320", min_length=1, max_length=50)
+    cli_protocol: str = Field("ssh", pattern="^(ssh|telnet)$")
+    cli_port: int = Field(22, ge=1, le=65535)
+    cli_username: str = Field(min_length=1, max_length=100)
+    cli_password: str = Field(min_length=1, max_length=255)
+    cli_enable_password: str | None = Field(None, max_length=255)
+
+class SnmpCommunityProbeResult(BaseModel):
+    community: str
+    community_rw: str | None = None
 
 class OltOut(BaseModel):
     """Never exposes credentials, encrypted or not.

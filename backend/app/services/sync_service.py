@@ -87,18 +87,27 @@ async def _pon_ports_by_position(db: AsyncSession, olt_id: int) -> dict[tuple[in
 async def _upsert_pon_ports(
     db: AsyncSession, olt_id: int, ports: dict[tuple[int, int], int | None], now: datetime
 ) -> None:
-    """Auto-register PON ports seen on the OLT; never deletes (user decision)."""
-    if not ports:
-        return
-    stmt = insert(PonPort).values([
-        {"olt_id": olt_id, "slot": slot, "port": port, "ifindex": ifindex, "last_sync_at": now}
-        for (slot, port), ifindex in sorted(ports.items())
-    ])
-    await db.execute(stmt.on_conflict_do_update(
-        constraint="uq_ponport_olt_slot_port",
-        set_={"ifindex": func.coalesce(stmt.excluded.ifindex, PonPort.ifindex),
-              "last_sync_at": now},
-    ))
+    """Auto-register PON ports seen on the OLT; never deletes (user decision).
+
+    Jumlah port PON adalah hasil scan aplikasi, bukan isian operator
+    (keputusan pemilik 2026-12-05): sesudah upsert, pon_port_count
+    OLT ditulis dari hitungan baris PonPort yang terdeteksi, supaya
+    kapasitas yang tampil selalu mengikuti perangkat nyata.
+    """
+    if ports:
+        stmt = insert(PonPort).values([
+            {"olt_id": olt_id, "slot": slot, "port": port, "ifindex": ifindex, "last_sync_at": now}
+            for (slot, port), ifindex in sorted(ports.items())
+        ])
+        await db.execute(stmt.on_conflict_do_update(
+            constraint="uq_ponport_olt_slot_port",
+            set_={"ifindex": func.coalesce(stmt.excluded.ifindex, PonPort.ifindex),
+                  "last_sync_at": now},
+        ))
+    await db.execute(
+        update(Olt).where(Olt.id == olt_id).values(
+            pon_port_count=select(func.count()).where(
+                PonPort.olt_id == olt_id).scalar_subquery()))
 
 def _mark_olt_ok(olt: Olt, now: datetime) -> None:
     olt.status = "online"

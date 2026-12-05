@@ -885,6 +885,32 @@ class ZteC320Driver(OltDriver):
                 transient=write_fail == "tidak_selesai")
         return _done(True, _skipped_note(skipped))
 
+    async def fetch_snmp_communities(self) -> tuple[str | None, str | None]:
+        """Community SNMP (baca, tulis) dari konfigurasi perangkat via CLI.
+
+        Dipakai deteksi otomatis community pada formulir Tambah OLT:
+        operator cukup membuktikan akses CLI (SSH/Telnet), community
+        dibaca dari konfigurasi perangkat sendiri, bukan ditebak.
+        Perintah dicoba berurutan dari yang paling sempit; keluaran
+        galat perangkat berarti perintah tidak dikenal di firmware
+        itu dan perintah berikutnya dicoba. Keduanya None berarti
+        konfigurasi tidak memuat community yang terbaca.
+        """
+        commands = (
+            "show running-config | include snmp-server community",
+            "show snmp config",
+            "show running-config",
+        )
+        async with self._open_cli() as cli:
+            for command in commands:
+                output = await self._read(cli, command)
+                if is_error_output(output, ZTE_ERROR_PATTERNS):
+                    continue
+                read_community, write_community = parse_snmp_communities(output)
+                if read_community or write_community:
+                    return read_community, write_community
+        return None, None
+
     async def test_connection(self) -> ConnectionCheck:
         """CLI dan SNMP diuji sendiri-sendiri, dua boolean dari dua percobaan nyata.
 
@@ -3231,6 +3257,29 @@ def _parse_onu_wan_vlan(output: str) -> dict[tuple[int, int, int], int]:
         if vlan is not None:
             rows[(slot, port, onu_id)] = vlan
     return rows
+
+
+def parse_snmp_communities(output: str) -> tuple[str | None, str | None]:
+    """(community baca, community tulis) dari teks konfigurasi ZTE.
+
+    Baris sah berbentuk `snmp-server community <nama> ro|rw` (boleh
+    diikuti opsi view/acl sesudahnya). Community terenkripsi
+    (`snmp-server community encrypt ...`) tidak bisa dipakai apa
+    adanya dan dilewati jujur. Bila hanya rw yang ada, rw dipakai
+    sebagai baca juga (community rw memang bisa membaca); bila
+    hanya ro, tulis None.
+    """
+    read_community: str | None = None
+    write_community: str | None = None
+    for match in re.finditer(
+            r"snmp-server\s+community\s+(?!encrypt\b)(\S+)\s+(ro|rw)\b",
+            output or "", re.IGNORECASE):
+        name, mode = match.group(1), match.group(2).lower()
+        if mode == "rw":
+            write_community = write_community or name
+        else:
+            read_community = read_community or name
+    return read_community or write_community, write_community
 
 
 def _parse_onu_management_ips(

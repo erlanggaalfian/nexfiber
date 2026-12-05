@@ -51,16 +51,44 @@ def _create_body(**over):
     body = {
         "name": "SMG", "host": "192.0.2.2", "vendor": "zte",
         "model": "C300", "cli_username": "u", "cli_password": "p",
-        "snmp_community": "public", "pon_port_count": 224,
+        "snmp_community": "public",
     }
     body.update(over)
     return OltCreate(**body)
 
 
-def test_skema_menerima_port_pon_c300_penuh():
-    assert _create_body().pon_port_count == 224
+def test_jumlah_port_pon_bukan_isian_operator():
+    """Jumlah port PON hasil scan aplikasi (keputusan pemilik
+    2026-12-05): skema mulai 0, nilai klien lama tetap diterima
+    (diabaikan service) supaya tidak ditolak extra=forbid."""
+    assert _create_body().pon_port_count == 0
+    assert _create_body(pon_port_count=224).pon_port_count == 224
 
 
 def test_skema_menolak_port_pon_di_atas_batas():
     with pytest.raises(Exception):
         _create_body(pon_port_count=257)
+
+
+@pytest.mark.asyncio
+async def test_upsert_port_menulis_jumlah_hasil_scan():
+    """Sesudah port terdeteksi terdaftar, pon_port_count OLT ditulis
+    dari hitungan baris PonPort, bukan dari isian operator."""
+    from datetime import UTC, datetime
+
+    from app.services import sync_service
+
+    executed = []
+
+    class FakeSession:
+        async def execute(self, stmt):
+            executed.append(stmt)
+
+    await sync_service._upsert_pon_ports(
+        FakeSession(), 7, {(2, 1): 101, (2, 2): 102}, datetime.now(UTC))
+    assert len(executed) == 2
+    update_sql = str(executed[1].compile(
+        compile_kwargs={"literal_binds": True}))
+    assert "UPDATE olts" in update_sql
+    assert "pon_port_count" in update_sql
+    assert "count" in update_sql.lower()

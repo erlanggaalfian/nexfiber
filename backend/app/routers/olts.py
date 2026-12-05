@@ -28,6 +28,8 @@ from app.schemas.olt import (
     PonPortUpdate,
     PonZoneChange,
     PortConfigRequest,
+    SnmpCommunityProbeRequest,
+    SnmpCommunityProbeResult,
 )
 from app.services import olt_service
 from app.schemas.base import PathId, SlotPort
@@ -66,6 +68,12 @@ async def create_olt(body: OltCreate, db: AsyncSession = Depends(get_db),
 async def test_before_save(body: OltTestRequest, db: AsyncSession = Depends(get_db),
                            user: User = Depends(admin)):
     return await olt_service.test_connection(db, body, user)
+
+@router.post("/probe-snmp-community", response_model=SnmpCommunityProbeResult)
+async def probe_snmp_community(body: SnmpCommunityProbeRequest,
+                               db: AsyncSession = Depends(get_db),
+                               user: User = Depends(admin)):
+    return await olt_service.probe_snmp_community(db, body, user)
 
 @router.get("/settings/advanced", response_model=AdvancedSettingsOut)
 async def get_advanced(db: AsyncSession = Depends(get_db), user: User = Depends(admin)):

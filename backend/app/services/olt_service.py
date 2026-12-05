@@ -68,6 +68,8 @@ from app.schemas.olt import (
     PonPortUpdate,
     PonZoneChange,
     PortConfigRequest,
+    SnmpCommunityProbeRequest,
+    SnmpCommunityProbeResult,
 )
 from app.schemas.olt_settings import (
     AdvancedSettingsOut,
@@ -299,6 +301,9 @@ async def create_olt(db: AsyncSession, body: OltCreate, user: User) -> Olt:
     get_driver_class(body.vendor, body.model)
     olt = Olt(owner_id=await _owner_id(db, body.owner_id, user))
     _apply(olt, body.model_dump(exclude={"owner_id", "access_user_ids"}))
+    # Jumlah port PON hasil scan aplikasi, bukan isian: mulai 0,
+    # rantai onboarding memindai port dan menulis hitungannya.
+    olt.pon_port_count = 0
     db.add(olt)
     await _flush(db)
     if body.access_user_ids:
@@ -476,25 +481,10 @@ async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User)
     if values.get("max_onu_per_port") is not None:
         await _check_pon_capacity_floor(
             db, olt, new_default=values["max_onu_per_port"])
-    if values.get("pon_port_count") is not None \
-            and values["pon_port_count"] < olt.pon_port_count:
-        # pon_port_count tidak boleh turun di bawah port PON yang
-        # sudah diketahui ber-ONU (D8): tampilannya akan berbohong
-        # tentang port yang nyata dipakai pelanggan.
-        from sqlalchemy import func as _func
-        from sqlalchemy import select as _select
-
-        from app.models.olt import PonPort as _PonPort
-        from app.models.onu import Onu as _Onu
-
-        used_ports = int(await db.scalar(
-            _select(_func.count(_func.distinct(_PonPort.id)))
-            .join(_Onu, _Onu.pon_port_id == _PonPort.id)
-            .where(_PonPort.olt_id == olt_id, _Onu.deleted_at.is_(None))) or 0)
-        if values["pon_port_count"] < used_ports:
-            raise ConflictError(
-                f"pon_port_count ({values['pon_port_count']}) lebih kecil dari "
-                f"{used_ports} port PON yang sudah ber-ONU; pindahkan ONU-nya dulu")
+    # Jumlah port PON hasil scan aplikasi: nilai dari klien lama
+    # diabaikan, bukan ditolak, dan tidak pernah menimpa hitungan
+    # hasil pindaian.
+    values.pop("pon_port_count", None)
     access = values.pop("access_user_ids", None)
     # OltOut kini memasker cli_username (S6): form edit lama yang mengisi
     # ulang nilai masker itu tidak boleh menimpanya menjadi username asli.
@@ -621,6 +611,63 @@ async def test_connection(db: AsyncSession, body: OltTestRequest, user: User) ->
                        raw_output=message[:500])
     await db.commit()
     return OltTestResult(success=False, message=message[:200])
+
+async def probe_snmp_community(
+        db: AsyncSession, body: SnmpCommunityProbeRequest,
+        user: User) -> SnmpCommunityProbeResult:
+    """Baca community SNMP dari konfigurasi perangkat lewat CLI.
+
+    Community adalah kredensial perangkat: hasil hanya dikembalikan
+    ke operator yang baru saja membuktikan akses CLI ke perangkat
+    itu, tidak pernah ditulis ke log aktivitas (log hanya mencatat
+    berhasil atau gagal beserta sebabnya).
+    """
+    from app.drivers.registry import canonical_model, get_driver_class
+
+    driver_cls = get_driver_class(body.vendor, body.model)
+    driver = driver_cls(
+        host=str(body.host),
+        cli_username=body.cli_username,
+        cli_password=body.cli_password,
+        cli_protocol=body.cli_protocol,
+        cli_port=body.cli_port,
+        # Community belum diketahui: itulah yang sedang dicari.
+        # Transport SNMP tidak dipakai jalur CLI ini.
+        snmp_community="public",
+        snmp_port=161,
+        snmp_version="2c",
+        cli_enable_password=body.cli_enable_password,
+        model=canonical_model(body.vendor, body.model),
+    )
+    try:
+        community, community_rw = await driver.fetch_snmp_communities()
+    except Exception as exc:
+        await log_activity(
+            db, action="olt.probe_snmp_community", entity_type="olt",
+            success=False, user_id=user.id,
+            raw_output=f"CLI gagal: {exc}"[:500])
+        await db.commit()
+        raise ValidationAppError(
+            f"CLI ke perangkat gagal: {exc}. "
+            "Periksa alamat, protokol, dan kredensial CLI, "
+            "atau isi community manual") from exc
+    if not community:
+        await log_activity(
+            db, action="olt.probe_snmp_community", entity_type="olt",
+            success=False, user_id=user.id,
+            raw_output="Community SNMP tidak terbaca dari konfigurasi")
+        await db.commit()
+        raise ValidationAppError(
+            "Community SNMP tidak terbaca dari konfigurasi perangkat; "
+            "isi community manual")
+    await log_activity(
+        db, action="olt.probe_snmp_community", entity_type="olt",
+        success=True, user_id=user.id,
+        raw_output="Community SNMP terbaca dari konfigurasi perangkat")
+    await db.commit()
+    return SnmpCommunityProbeResult(
+        community=community,
+        community_rw=community_rw if community_rw != community else None)
 
 # Koalesensi tab Interfaces (putaran 44 E-14, pola read_live
 # onu_traffic_service): panggilan bersamaan untuk OLT yang sama

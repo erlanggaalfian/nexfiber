@@ -161,6 +161,14 @@ class OltDriver(ABC):
     @abstractmethod
     async def list_pon_ports(self) -> list[PonPortInfo]: ...
 
+    async def fetch_snmp_communities(self) -> tuple[str | None, str | None]:
+        """Community SNMP (baca, tulis) dari konfigurasi perangkat via CLI.
+
+        Non-abstrak: driver tanpa kemampuan ini menjawab (None, None)
+        dan pemanggil meminta operator mengisi manual.
+        """
+        return None, None
+
     async def fetch_pon_oper_states(self) -> dict[tuple[int, int], str]:
         """ifOperStatus per PON {(slot, port): "up"|"down"}.
 

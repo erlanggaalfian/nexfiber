@@ -182,7 +182,7 @@ export function OltDetail() {
         <KpiCard
           label="Total ONU"
           value={nf.format(d.onu_count)}
-          context={`kapasitas ${nf.format(d.pon_port_count * d.max_onu_per_port)}`}
+          context={d.pon_port_count > 0 ? `kapasitas ${nf.format(d.pon_port_count * d.max_onu_per_port)}` : "port PON belum terdeteksi"}
           icon={<Broadcast size={16} aria-hidden />}
         />
         <KpiCard

@@ -117,7 +117,7 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
     ["Community SNMP", "Tersimpan terenkripsi", false],
     ["Nama sistem (sysName)", d.sys_name ?? "—", true],
     ["Lokasi sistem (sysLocation)", d.sys_location ?? "—", false],
-    ["Kapasitas", `${nf.format(d.pon_port_count)} port PON × ${nf.format(d.max_onu_per_port)} ONU`, false],
+    ["Kapasitas", d.pon_port_count > 0 ? `${nf.format(d.pon_port_count)} port PON × ${nf.format(d.max_onu_per_port)} ONU` : "Port PON belum terdeteksi", false],
     ["Simpan konfigurasi", "Otomatis tiap jam, atau tombol Simpan konfigurasi", false],
     ...(extra ? ([
       // Maks ONU per port tidak diulang: baris Kapasitas di atas

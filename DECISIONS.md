@@ -563,3 +563,21 @@ backend ("ZXA10 C300" menjadi "C300") supaya salah ketik tidak
 menolak OLT sebagai belum didukung; driver menerima model kanonis
 untuk divergensi firmware berikutnya. Batas jumlah port PON naik
 128 menjadi 256 karena C300 penuh 14 slot x 16 port = 224.
+
+## Jumlah port PON hasil scan, community SNMP otomatis dari CLI (keputusan pemilik 2026-12-05)
+
+Jumlah port PON tidak lagi dipilih operator: aplikasi memindai port
+dari perangkat (list_pon_ports SNMP + posisi ONU terdeteksi) dan
+pon_port_count ditulis dari hitungan baris PonPort hasil pindaian.
+OLT baru mulai 0 sampai scan pertama; tampilan kapasitas menjawab
+"belum terdeteksi" selama 0.
+
+Community SNMP pada formulir OLT punya dua cara: Otomatis dari
+perangkat (bawaan saat buat) membaca community dari konfigurasi
+perangkat lewat CLI SSH/Telnet (show running-config | include
+snmp-server community, cadangan show snmp config lalu running-config
+penuh; baris terenkripsi dilewati jujur), dan Isi manual. Deteksi
+berjalan saat Simpan atau lewat tombol Deteksi; gagal deteksi
+menampilkan sebabnya dan operator beralih manual. Community hasil
+deteksi hanya dikembalikan ke operator yang membuktikan akses CLI
+dan tidak pernah masuk log aktivitas.

@@ -11,6 +11,7 @@ import { CheckField, Drawer, Field, MobileCard, TableCard, cardActions, filterIn
 import { ConfirmShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { OltSyncProgressRow } from "../../components/OltSyncProgress";
 import { Button } from "../../components/ui/button";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { api, qs, type Olt, type OltRow } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { shouldAutoFocus } from "../../lib/desktopFocus";
@@ -36,7 +37,6 @@ const schema = z.object({
   snmp_version: z.enum(["1", "2c"]),
   snmp_community: z.string().max(128, "Maksimal 128 karakter"),
   snmp_community_rw: z.string().max(128, "Maksimal 128 karakter"),
-  pon_port_count: inRange(1, 256),
   max_onu_per_port: inRange(1, 256),
   location: z.string().max(255, "Maksimal 255 karakter"),
   is_active: z.boolean(),
@@ -56,7 +56,6 @@ const defaults = (edit: OltRow | null): Form => ({
   snmp_version: (edit?.snmp_version === "1" ? "1" : "2c") as "1" | "2c",
   snmp_community: "",
   snmp_community_rw: "",
-  pon_port_count: String(edit?.pon_port_count ?? 16),
   max_onu_per_port: String(edit?.max_onu_per_port ?? 128),
   location: edit?.location ?? "",
   is_active: edit?.is_active ?? true,
@@ -93,7 +92,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
     const out: Record<string, unknown> = {
       name: f.name, host: f.host, cli_protocol: f.cli_protocol,
       cli_port: Number(f.cli_port), snmp_port: Number(f.snmp_port), snmp_version: f.snmp_version,
-      pon_port_count: Number(f.pon_port_count), max_onu_per_port: Number(f.max_onu_per_port),
+      max_onu_per_port: Number(f.max_onu_per_port),
       location: f.location || null,
     };
     // Nama pengguna CLI hanya dikirim bila diisi: daftar OLT kini
@@ -133,13 +132,42 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
     },
   });
 
+  // Community SNMP: otomatis dibaca dari konfigurasi perangkat lewat
+  // CLI (SSH/Telnet) atau diisi manual. Otomatis adalah bawaan saat
+  // buat OLT; manual tetap tersedia bila CLI tidak terjangkau atau
+  // community perangkat terenkripsi.
+  const [communityMode, setCommunityMode] = useState<"auto" | "manual">(edit ? "manual" : "auto");
+  const [probeNote, setProbeNote] = useState<string | null>(null);
+  const probe = useMutation({
+    mutationFn: () => {
+      const f = getValues();
+      return api<{ community: string; community_rw: string | null }>("/api/olts/probe-snmp-community", {
+        method: "POST",
+        json: {
+          host: f.host, vendor: "zte", model: f.model,
+          cli_protocol: f.cli_protocol, cli_port: Number(f.cli_port),
+          cli_username: f.cli_username, cli_password: f.cli_password,
+        },
+      });
+    },
+    onSuccess: (r) => {
+      setValue("snmp_community", r.community, { shouldValidate: true, shouldDirty: true });
+      if (r.community_rw) {
+        setValue("snmp_community_rw", r.community_rw, { shouldValidate: true, shouldDirty: true });
+      }
+      setProbeNote(r.community_rw
+        ? "Community baca dan tulis terbaca dari perangkat."
+        : "Community baca terbaca dari perangkat.");
+    },
+  });
+
   return (
     <Drawer
       title={edit ? `Ubah ${edit.name}` : "Tambah OLT"}
       onClose={onClose}
       dirty={formState.isDirty}
       disabled={edit ? !formState.isDirty : false}
-      onSubmit={handleSubmit((f) => {
+      onSubmit={handleSubmit(async (f) => {
         // Secret wajib saat create (backend min 1), opsional saat edit
         // (kosong = kredensial lama dipertahankan) — Zod tidak tahu mode edit.
         if (!edit && !f.cli_username.trim()) {
@@ -148,12 +176,23 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         if (!edit && !f.cli_password) {
           setError("cli_password", { message: "Wajib diisi" }); return;
         }
+        if (!edit && communityMode === "auto" && !f.snmp_community) {
+          // Simpan dalam mode otomatis: deteksi dulu dari perangkat,
+          // gagal deteksi menghentikan simpan dengan sebabnya tampil
+          // di panel community (operator bisa beralih manual).
+          try {
+            const r = await probe.mutateAsync();
+            f = { ...f, snmp_community: r.community, snmp_community_rw: r.community_rw ?? f.snmp_community_rw };
+          } catch {
+            return;
+          }
+        }
         if (!edit && !f.snmp_community) {
           setError("snmp_community", { message: "Wajib diisi" }); return;
         }
         save.mutate(f);
       })}
-      busy={save.isPending}
+      busy={save.isPending || probe.isPending}
       error={save.error?.message}
     >
       <Field label="Nama" required error={formState.errors.name?.message}>
@@ -182,9 +221,6 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
             <option value="C320">ZTE C320</option>
             <option value="C300">ZTE C300</option>
           </select>
-        </Field>
-        <Field label="Jumlah port PON" required error={formState.errors.pon_port_count?.message}>
-          <input className={`${input} font-mono-num`} type="number" min={1} max={256} {...register("pon_port_count")} />
         </Field>
         <Field label="Maks ONU per port" required error={formState.errors.max_onu_per_port?.message}>
           <input className={`${input} font-mono-num`} type="number" min={1} max={256} {...register("max_onu_per_port")} />
@@ -226,6 +262,36 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         <PasswordInput label="Kata sandi CLI" value={watch("cli_password") ?? ""}
                        onChange={(v) => setValue("cli_password", v, { shouldValidate: true, shouldDirty: true })} />
       </Field>
+      <div className="mb-3.5">
+        <p className="mb-1.5 text-sm font-semibold text-ink">Community SNMP</p>
+        <SegmentedControl
+          label="Cara mengisi community SNMP"
+          value={communityMode}
+          onChange={(m) => { setCommunityMode(m); setProbeNote(null); }}
+          options={[
+            { value: "auto", label: "Otomatis dari perangkat" },
+            { value: "manual", label: "Isi manual" },
+          ]}
+        />
+        {communityMode === "auto" && (
+          <div className="mt-2">
+            <p className="text-sm text-muted">
+              Community dibaca dari konfigurasi perangkat lewat CLI {watch("cli_protocol") === "telnet" ? "Telnet" : "SSH"}.
+              {edit ? " Isi kata sandi CLI di atas untuk mendeteksi ulang." : " Deteksi berjalan saat Simpan, atau sekarang:"}
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Button onClick={() => probe.mutate()}
+                      disabled={probe.isPending || !watch("host") || !watch("cli_username") || !watch("cli_password")}>
+                {probe.isPending ? "Mendeteksi…" : "Deteksi dari perangkat"}
+              </Button>
+              {probeNote && <span className="text-sm text-up">{probeNote}</span>}
+            </div>
+            {probe.isError && (
+              <p className="mt-2 text-sm text-down">{probe.error.message}</p>
+            )}
+          </div>
+        )}
+      </div>
       <Field label={edit ? "Community SNMP (baca) (kosong = tetap)" : "Community SNMP (baca)"}
              required={!edit} error={formState.errors.snmp_community?.message}>
         <PasswordInput label="Community SNMP (baca)" value={watch("snmp_community") ?? ""}
