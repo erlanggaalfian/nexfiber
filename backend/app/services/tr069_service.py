@@ -1200,12 +1200,69 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # profil sudah terpasang, inform berkala menyusul.
     device_id = await registration if registration is not None else None
     registered = device_id is not None
+    was_registered = onu.genieacs_device_id is not None
     if registered and len(device_id) <= 100:
         onu.genieacs_device_id = device_id
-    return {"raw_command": result.raw_command,
-            "message": f"Profil TR-069 {profile.name} terpasang"
-                       + ("; ONU sudah terdaftar di GenieACS." if registered
-                          else "; ONU akan inform ke ACS.")}
+    message = f"Profil TR-069 {profile.name} terpasang" \
+        + ("; ONU sudah terdaftar di GenieACS." if registered
+           else "; ONU akan inform ke ACS.")
+    # Pendaftaran pertama FiberHome: buka akses WAN bawaan (ACL
+    # aktif + aturan ALL/WAN) supaya ONU langsung bisa diakses
+    # remote (keputusan pemilik 2026-12-05). Idempoten dan hanya
+    # pendaftaran pertama: push ulang tidak membuka lagi ACL yang
+    # sengaja ditutup operator. Gagal membuka tidak menggagalkan
+    # push; sebabnya disebut di pesan hasil.
+    if registered and not was_registered and acs_client is not None:
+        note = await _open_fh_wan_default(acs_client, device_id)
+        if note:
+            message += f" {note}"
+    return {"raw_command": result.raw_command, "message": message}
+
+
+async def _open_fh_wan_default(client, device_id: str) -> str | None:
+    """Buka akses WAN bawaan FiberHome sesudah pendaftaran pertama.
+
+    Mengembalikan catatan hasil untuk pesan job, atau None bila
+    device bukan FiberHome / bawaan sudah terbuka. Keadaan yang
+    dituju sama dengan bawaan kartu Security: saklar utama ACL
+    aktif dan satu aturan aktif ALL dari WAN (IP kosong = semua).
+    """
+    try:
+        await client.refresh(device_id, acs.FH_ACL_BASE)
+        device = await client.get_device(device_id)
+        if not device:
+            return None
+        fh = acs.device_summary(device).get("fh_acl")
+        if fh is None:
+            return None
+        changed = []
+        if fh.get("enable") is not True:
+            fields: dict = {"action": "set_master", "acl_enable": True}
+            if fh.get("remote_access") is not None:
+                fields["remote_access"] = True
+            res = await acs.edit_fh_acl(client, device_id, fields)
+            if res.get("failed"):
+                return ("Akses WAN bawaan gagal dibuka: "
+                        "saklar utama ACL ditolak perangkat.")
+            changed.append("saklar utama")
+        rules = fh.get("rules") or []
+        has_open_wan = any(
+            r.get("enable") and str(r.get("interface") or "").upper() == "WAN"
+            for r in rules)
+        if not has_open_wan:
+            res = await acs.edit_fh_acl(client, device_id, {
+                "action": "add", "enable": True, "start_ip": "",
+                "end_ip": "", "protocol": "ALL", "interface": "WAN"})
+            if res.get("failed"):
+                return ("Akses WAN bawaan gagal dibuka: "
+                        "aturan ALL/WAN ditolak perangkat.")
+            changed.append("aturan ALL/WAN")
+        if changed:
+            return ("Akses WAN FiberHome dibuka bawaan ("
+                    + ", ".join(changed) + ").")
+        return None
+    except Exception as exc:  # noqa: BLE001 - bawaan tidak menggagalkan push
+        return f"Akses WAN bawaan gagal dibuka: {exc}"
 
 
 async def _await_registration(client, serial_number: str,
