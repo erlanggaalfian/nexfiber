@@ -434,8 +434,13 @@ async def _materialize_onu_ids(db: AsyncSession, onu_ids) -> list[int] | None:
 
     Penanda kotor harus menyimpan cakupan yang bisa dimainkan ulang oleh
     refresh sistem tanpa konteks pengguna, jadi subquery scope pengguna
-    dibekukan menjadi daftar id di titik hapus. Daftar kosong sah:
-    tidak ada ONU dalam cakupan, tidak ada yang dihapus."""
+    dibekukan menjadi daftar id di titik hapus. Jalur seri memakai
+    pembekuan yang sama sekali per request (putaran 48): subquery
+    cakupan yang sama sebelumnya dievaluasi ulang di probe cakupan
+    rollup, agregasi baris, dan kunci fleet (yang mematerialisasinya
+    sendiri), jadi satu request bisa membaca potret cakupan yang
+    berbeda antar tahap. Daftar kosong sah: tidak ada ONU dalam
+    cakupan, tidak ada yang dihapus/ditampilkan."""
     if onu_ids is None:
         return None
     return [int(i) for i in (await db.execute(onu_ids)).scalars().all()]
@@ -472,8 +477,12 @@ async def _by_olt(db: AsyncSession, kinds: list[str], start: datetime, end: date
 
 async def preview_delete(db: AsyncSession, body, user: User) -> GraphDeleteResult:
     start, end = _window(body.date_from, body.date_to)
-    onu_ids = await _onu_ids(db, user, body.olt_id, getattr(body, "onu_serial", None),
-                             include_deleted=True)
+    # Cakupan dimaterialisasi sekali seperti delete_range: _by_olt
+    # menembak satu query per jenis, dan subquery cakupan yang sama
+    # tidak perlu dievaluasi ulang di tiap jenis.
+    onu_ids = await _materialize_onu_ids(
+        db, await _onu_ids(db, user, body.olt_id, getattr(body, "onu_serial", None),
+                           include_deleted=True))
     # Hitungan total diturunkan dari rincian per OLT: FK onu_id
     # menjamin tiap baris histori bergabung ke tepat satu ONU, jadi
     # jumlah per OLT identik dengan hitungan total tanpa memindai
@@ -1329,7 +1338,14 @@ async def series(db: AsyncSession, user: User, kind: str, range_key: str,
     hours, bucket_min = RANGES.get(range_key, RANGES["1d"])
     end = datetime.now(UTC)
     start = end - timedelta(hours=hours)
-    onu_ids = await _onu_ids(db, user, olt_id, onu_serial)
+    # Cakupan dimaterialisasi sekali per request (putaran 48): probe
+    # cakupan rollup, agregasi baris, penanda kotor, dan armada
+    # memakai daftar id yang sama, bukan subquery yang dievaluasi
+    # ulang di tiap tahap. None (Superadmin tanpa filter) tetap
+    # None, dan _fleet_scope_key menghasilkan kunci cache yang sama
+    # dari daftar ini seperti dari subquery sebelumnya.
+    onu_ids = await _materialize_onu_ids(
+        db, await _onu_ids(db, user, olt_id, onu_serial))
     rows = await _series_rows(db, kind, start, end, onu_ids, bucket_min)
     by_bucket, fleet = await _fleet_by_bucket(
         db, onu_ids, rows, timedelta(minutes=bucket_min))
@@ -1356,7 +1372,9 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
         raise NotFoundError(f"Port PON {slot}/{port} tidak ditemukan")
     # Jalur yang sama dengan series() (rollup bila siap, selain itu
     # mentah dua tingkat), dibatasi ONU-ONU pada port PON ini.
-    onu_ids = select(Onu.id).where(Onu.pon_port_id == pon.id)
+    # Cakupan PON dimaterialisasi sekali seperti series().
+    onu_ids = await _materialize_onu_ids(
+        db, select(Onu.id).where(Onu.pon_port_id == pon.id))
     rows = await _series_rows(db, "traffic", start, end, onu_ids, bucket_min)
     by_bucket, fleet = await _fleet_by_bucket(
         db, onu_ids, rows, timedelta(minutes=bucket_min))

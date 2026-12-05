@@ -894,40 +894,20 @@ async def _get_pon(db: AsyncSession, olt_id: int, slot: int, port: int, user: Us
     return pon
 
 
-async def _pon_onu_count(db: AsyncSession, pon_id: int) -> int:
+async def _pon_capacity_facts(db: AsyncSession, pon_id: int) -> tuple[int, int | None]:
+    """(jumlah ONU aktif, ONU ID terbesar) satu PON dalam satu query:
+    cek lantai kapasitas override dulu menembak count lalu max
+    sebagai dua query atas himpunan baris yang sama persis (E-12
+    sisa putaran 48). Kedua agregat membaca saringan yang sama
+    (pon_port_id + belum terhapus), jadi hasilnya identik."""
     from sqlalchemy import func, select
 
     from app.models.onu import Onu
 
-    return int(await db.scalar(
-        select(func.count(Onu.id)).where(
-            Onu.pon_port_id == pon_id, Onu.deleted_at.is_(None))) or 0)
-
-
-async def _pon_max_index(db: AsyncSession, pon_id: int) -> int | None:
-    from sqlalchemy import func, select
-
-    from app.models.onu import Onu
-
-    value = await db.scalar(
-        select(func.max(Onu.onu_index)).where(
-            Onu.pon_port_id == pon_id, Onu.deleted_at.is_(None)))
-    return int(value) if value is not None else None
-
-
-async def _pon_max_indexes(db: AsyncSession, olt_id: int) -> dict[int, int]:
-    """ONU ID terbesar per PON satu OLT dalam satu query GROUP BY:
-    jalur penurunan default tidak boleh memanggil _pon_max_index per
-    PON (N+1 puluhan query pada OLT banyak PON)."""
-    from sqlalchemy import func, select
-
-    from app.models.onu import Onu
-
-    rows = (await db.execute(
-        select(Onu.pon_port_id, func.max(Onu.onu_index))
-        .where(Onu.olt_id == olt_id, Onu.deleted_at.is_(None))
-        .group_by(Onu.pon_port_id))).all()
-    return {pon_id: int(mx) for pon_id, mx in rows if mx is not None}
+    count, max_index = (await db.execute(
+        select(func.count(Onu.id), func.max(Onu.onu_index)).where(
+            Onu.pon_port_id == pon_id, Onu.deleted_at.is_(None)))).one()
+    return int(count or 0), (int(max_index) if max_index is not None else None)
 
 
 async def _check_pon_capacity_floor(db: AsyncSession, olt: Olt,
@@ -942,34 +922,38 @@ async def _check_pon_capacity_floor(db: AsyncSession, olt: Olt,
     untuk override satu PON; `new_default` untuk max_onu_per_port OLT
     (hanya PON tanpa override yang diatur default itu)."""
     if pon is not None:
-        count = await _pon_onu_count(db, pon.id)
-        if new_max_onus is not None and count > new_max_onus:
+        if new_max_onus is None:
+            return
+        # Satu query untuk jumlah + ONU ID terbesar; urutan cek
+        # dipertahankan (jumlah dulu) supaya pesan galat yang sama
+        # yang dilaporkan bila keduanya melanggar.
+        count, max_index = await _pon_capacity_facts(db, pon.id)
+        if count > new_max_onus:
             raise ConflictError(
                 f"Kapasitas PON {pon.slot}/{pon.port} ({new_max_onus}) lebih kecil "
                 f"dari {count} ONU yang sudah ada di PON ini; "
                 "pindahkan ONU-nya dulu sebelum menurunkan kapasitas")
-        if new_max_onus is not None:
-            # Jumlah saja tidak cukup: satu ONU di index 100 lolos
-            # penurunan ke 50 bila hanya jumlah yang dibandingkan.
-            max_index = await _pon_max_index(db, pon.id)
-            if max_index is not None and max_index > new_max_onus:
-                raise ConflictError(
-                    f"Kapasitas PON {pon.slot}/{pon.port} ({new_max_onus}) lebih kecil "
-                    f"dari ONU ID terbesar yang sudah ada ({max_index}); "
-                    "pindahkan ONU-nya dulu sebelum menurunkan kapasitas")
+        # Jumlah saja tidak cukup: satu ONU di index 100 lolos
+        # penurunan ke 50 bila hanya jumlah yang dibandingkan.
+        if max_index is not None and max_index > new_max_onus:
+            raise ConflictError(
+                f"Kapasitas PON {pon.slot}/{pon.port} ({new_max_onus}) lebih kecil "
+                f"dari ONU ID terbesar yang sudah ada ({max_index}); "
+                "pindahkan ONU-nya dulu sebelum menurunkan kapasitas")
         return
     if new_default is None:
         return
-    rows = await olt_repo.list_pon_ports(db, olt.id)
-    max_indexes = await _pon_max_indexes(db, olt.id)
-    for row_pon, count, _online, _avg_rx in rows:
+    # Satu query gabungan (jumlah + ONU ID terbesar per PON)
+    # menggantikan list_pon_ports + _pon_max_indexes; urutan
+    # slot/port dan urutan cek per PON tidak berubah.
+    rows = await olt_repo.pon_capacity_rows(db, olt.id)
+    for row_pon, count, max_index in rows:
         if row_pon.max_onus is None and count > new_default:
             raise ConflictError(
                 f"max_onu_per_port ({new_default}) lebih kecil dari {count} ONU "
                 f"di PON {row_pon.slot}/{row_pon.port}; pindahkan ONU-nya dulu "
                 "atau beri PON itu kapasitas sendiri sebelum menurunkan default")
         if row_pon.max_onus is None:
-            max_index = max_indexes.get(row_pon.id)
             if max_index is not None and max_index > new_default:
                 raise ConflictError(
                     f"max_onu_per_port ({new_default}) lebih kecil dari ONU ID "

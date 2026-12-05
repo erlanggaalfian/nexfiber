@@ -50,21 +50,48 @@ class _ScalarSeqDb:
         return self.values.pop(0)
 
 
+class _CapacityFactsDb:
+    """Fake cek lantai kapasitas: satu execute mengembalikan
+    (jumlah, ONU ID terbesar). scalar() tetap ada supaya tes ini
+    juga jalan terhadap bentuk lama dua query, dan jumlah statement
+    total yang membedakannya (putaran 48)."""
+
+    def __init__(self, count, max_index):
+        self.count, self.max_index = count, max_index
+        self.statements = 0
+        self._scalar_values = [count, max_index]
+
+    async def scalar(self, _stmt):
+        self.statements += 1
+        return self._scalar_values.pop(0)
+
+    async def execute(self, _stmt):
+        self.statements += 1
+        count, max_index = self.count, self.max_index
+
+        class _R:
+            def one(self_inner):
+                return (count, max_index)
+        return _R()
+
+
 async def test_capacity_floor_rejects_below_max_index():
     # Satu ONU di index 100: penurunan ke 50 lolos hitungan jumlah
     # (1 <= 50) tetapi harus ditolak oleh ONU ID terbesar.
     pon = SimpleNamespace(id=7, slot=1, port=2, max_onus=None)
-    db = _ScalarSeqDb([1, 100])
+    db = _CapacityFactsDb(1, 100)
     with pytest.raises(ConflictError, match="ONU ID terbesar"):
         await olt_service._check_pon_capacity_floor(
             db, Olt(id=1, max_onu_per_port=128), pon=pon, new_max_onus=50)
+    assert db.statements == 1
 
 
 async def test_capacity_floor_accepts_above_max_index():
     pon = SimpleNamespace(id=7, slot=1, port=2, max_onus=None)
-    db = _ScalarSeqDb([2, 5])
+    db = _CapacityFactsDb(2, 5)
     await olt_service._check_pon_capacity_floor(
         db, Olt(id=1, max_onu_per_port=128), pon=pon, new_max_onus=8)
+    assert db.statements == 1
 
 
 class _AuthorizeDb:

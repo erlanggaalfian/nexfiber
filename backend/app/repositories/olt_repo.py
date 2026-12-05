@@ -238,6 +238,35 @@ async def list_pon_ports(db: AsyncSession, olt_id: int) -> list[tuple[PonPort, i
     ]
 
 
+async def pon_capacity_rows(db: AsyncSession, olt_id: int) -> list[tuple[PonPort, int, int | None]]:
+    """(PonPort, jumlah ONU aktif, ONU ID terbesar) per PON satu OLT,
+    satu query GROUP BY (E-12 sisa putaran 48).
+
+    Menggantikan pasangan list_pon_ports + _pon_max_indexes pada cek
+    lantai kapasitas default, yang memindai himpunan ONU OLT yang
+    sama dua kali. Semantik kedua query lama dipertahankan persis:
+    hitungan mengikuti join pon_port_id seperti list_pon_ports,
+    sedangkan ONU ID terbesar hanya dari ONU yang olt_id-nya OLT
+    ini seperti _pon_max_indexes lama (CASE di dalam max), jadi
+    baris tak konsisten pon_port/olt_id tidak mengubah hasil cek.
+    PON tanpa ONU aktif tetap muncul (0, None) dan urutan slot/port
+    sama dengan list_pon_ports, supaya PON pertama yang melanggar
+    lantai yang dilaporkan."""
+    stmt = (
+        select(PonPort,
+               func.count(Onu.pon_port_id),
+               func.max(case((Onu.olt_id == olt_id, Onu.onu_index))))
+        .outerjoin(Onu, (Onu.pon_port_id == PonPort.id) & Onu.deleted_at.is_(None))
+        .where(PonPort.olt_id == olt_id)
+        .group_by(PonPort.id)
+        .order_by(PonPort.slot, PonPort.port)
+    )
+    return [
+        (pon, int(count or 0), int(mx) if mx is not None else None)
+        for pon, count, mx in await db.execute(stmt)
+    ]
+
+
 def _fold_pon_status_rows(rows) -> tuple[list[tuple[PonPort, int, int, float | None]], dict[str, int]]:
     """Lipat baris GROUP BY (PON, status) menjadi baris PON + hitungan status.
 
