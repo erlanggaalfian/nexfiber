@@ -115,8 +115,17 @@ async def sync_olt_metrics(db, job, olt, driver):
     # atau berumur lebih dari satu jam, selain itu ringan (SNMP).
     payload = job.payload or {}
     last_full = getattr(olt, "last_full_inventory_at", None)
+    now = datetime.now(UTC)
+    if last_full is not None and last_full.tzinfo is None:
+        # Cap tanpa zona (baris lama/driver DB yang melepas tz):
+        # pengurangan aware-naive meledak TypeError dan job metrik
+        # gagal tiap siklus. Cap ini selalu ditulis UTC.
+        last_full = last_full.replace(tzinfo=UTC)
     full = bool(payload.get("full")) or last_full is None or (
-        datetime.now(UTC) - last_full > timedelta(hours=1))
+        # Cap di masa depan (skew jam antarproses) tidak boleh
+        # menekan rekonsiliasi penuh berjam-jam: siklus penuh
+        # berikutnya menulis ulang capnya dengan jam sekarang.
+        last_full > now or now - last_full > timedelta(hours=1))
     return await sync_service.sync_olt_metrics(db, olt, driver, full=full)
 
 async def sync_unconfigured(db, job, olt, driver):

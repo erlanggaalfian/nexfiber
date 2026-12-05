@@ -1783,7 +1783,17 @@ class ZteGponBaseDriver(OltDriver):
         async def _baseinfo_worker() -> None:
             stack = AsyncExitStack()
             try:
-                cli = await stack.enter_async_context(self._open_cli())
+                try:
+                    cli = await stack.enter_async_context(self._open_cli())
+                except Exception:
+                    # Sesi baseinfo ditolak perangkat (batas sesi
+                    # habis oleh cabang config/state/pekerja lain):
+                    # PON pekerja ini jujur tidak ter-resolve
+                    # (state_unresolved naik, auto-hapus menahan
+                    # diri), bukan menggagalkan seluruh inventaris
+                    # yang cabang config/state-nya sudah terbaca.
+                    return
+                retried: set[tuple[int, int]] = set()
                 while pon_queue:
                     slot, port = pon_queue.popleft()
                     remaining = baseinfo_deadline - time.monotonic()
@@ -1806,10 +1816,24 @@ class ZteGponBaseDriver(OltDriver):
                         # baru mengakhiri pekerja ini; PON sisa jujur
                         # tidak ter-resolve.
                         try:
+                            # Sesi beracun ditutup DULU: membiarkannya
+                            # terbuka di stack menahan satu slot sesi
+                            # perangkat dan membuat sesi pengganti
+                            # ikut ditolak batas sesi.
+                            await stack.aclose()
+                            stack = AsyncExitStack()
                             cli = await stack.enter_async_context(
                                 self._open_cli())
                         except Exception:
                             break
+                        # PON yang timeout dicoba sekali lagi di sesi
+                        # segar (putaran 62): timeout sesaat meracuni
+                        # sesi, bukan membuktikan PON-nya tidak
+                        # ter-resolve. Batas anggaran di kepala loop
+                        # tetap menjaga tenggat fase.
+                        if (slot, port) not in retried:
+                            retried.add((slot, port))
+                            pon_queue.appendleft((slot, port))
                         continue
                     # Baseinfo %Error per PON bukan kegagalan total:
                     # serial PON itu tidak ter-resolve dan snapshot

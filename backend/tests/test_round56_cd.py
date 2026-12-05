@@ -906,7 +906,12 @@ async def test_fetch_inventory_sesi_baru_sesudah_timeout_pon():
         "1/6/2:8 enable disable Working 1(GPON)\n"
     )
 
-    class _Cli1:
+    # Inventaris paralel (8546b29) membuka sesi terpisah per cabang
+    # dan per pekerja baseinfo, jadi fake sesi tidak lagi berurutan
+    # dua sesi: tiap sesi menjawab per perintah, baseinfo PON 1
+    # selalu timeout (sesi beracun -> sesi baru + coba sekali lagi,
+    # tetap gagal), PON 2 ter-resolve di sesi mana pun.
+    class _Cli:
         async def show(self, command, read_timeout=60):
             if "onu state" in command:
                 return state_out
@@ -914,17 +919,13 @@ async def test_fetch_inventory_sesi_baru_sesudah_timeout_pon():
                 return "100"
             if "running-config" in command:
                 return ""
-            raise _DriverError("timeout PON pertama")
-
-    class _Cli2:
-        async def show(self, command, read_timeout=60):
+            if "baseinfo gpon-olt_1/6/1" in command:
+                raise _DriverError("timeout PON pertama")
             return "gpon-onu_1/6/2:8 HG8145V5 sn SN:HWTC2FB2BAB2 ready"
-
-    sessions = [_Cli1(), _Cli2()]
 
     @asynccontextmanager
     async def fake_cli():
-        yield sessions.pop(0)
+        yield _Cli()
 
     driver._open_cli = fake_cli
     inventory = await driver.fetch_inventory()

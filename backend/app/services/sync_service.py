@@ -364,7 +364,7 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
                 "descriptions_adopted": 0, "descriptions_unread_skipped": 0,
                 "types_adopted": 0,
                 "serial_mismatch_skipped": 0, "serial_unverified_skipped": 0,
-                "unmatched": 0}
+                "unmatched": 0, "inserted": 0}
     onus = await _onus_by_position(db, olt.id)
     matched = names_adopted = descriptions_adopted = types_adopted = 0
     descriptions_unread = 0
@@ -406,10 +406,13 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
                     Onu.deleted_at.is_(None))):
             canonical_holders.setdefault(holder_serial, set()).add(holder_id)
     await olt_repo.lock_olt_for_write_phase(db, olt.id)
+    unmatched_samples = []
     for sample in sorted(samples, key=lambda s: (s.slot, s.port, s.onu_id)):
         onu = onus.get((sample.slot, sample.port, sample.onu_id))
         if onu is None:
             unmatched += 1
+            if sample.serial_number:
+                unmatched_samples.append(sample)
             continue
         if not sample.serial_number:
             # Serial tidak terbaca (decode gagal / baris hilang dari walk
@@ -496,6 +499,68 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
                 type_cache[key] = type_row.id if type_row else None
             onu.onu_type_id = type_cache[key]
             types_adopted += 1
+    # ONU baru dari SNMP (putaran 62): mode metrik ringan melewati
+    # inventaris CLI sampai rekonsiliasi sejam, dan keputusan
+    # metrik ringan/penuh menyatakan ONU baru muncul lewat sinkron
+    # metadata semenit ini. Sampel ber-serial terverifikasi yang
+    # posisinya belum punya baris DB diadopsi di sini (status
+    # unknown sampai siklus status semenit berikutnya mengisinya,
+    # detail CLI menyusul rekonsiliasi penuh). Serial yang sudah
+    # punya baris aktif di OLT ini (mis. baris tanpa posisi yang
+    # tidak masuk peta posisi) tidak diduplikasi; posisi yang
+    # pemiliknya serial lain sudah tertahan jalur mismatch di atas.
+    inserted = 0
+    if unmatched_samples:
+        now = datetime.now(UTC)
+        existing_serials = {
+            normalize_serial(s) for s in (await db.execute(
+                select(Onu.serial_number).where(
+                    Onu.olt_id == olt.id,
+                    Onu.deleted_at.is_(None)))).scalars() if s}
+        await _upsert_pon_ports(
+            db, olt.id,
+            {(s.slot, s.port): None for s in unmatched_samples}, now)
+        pon_map = await _pon_ports_by_position(db, olt.id)
+        new_rows: list[dict] = []
+        seen_new: set[str] = set()
+        for sample in unmatched_samples:
+            serial = normalize_serial(sample.serial_number)
+            if serial in existing_serials or serial in seen_new:
+                continue
+            pon_port_id = pon_map.get((sample.slot, sample.port))
+            if pon_port_id is None:
+                continue
+            seen_new.add(serial)
+            dev_type = _clip(sample.onu_type, 50)
+            if dev_type and dev_type.endswith("-"):
+                dev_type = None
+            type_id = None
+            if dev_type:
+                key = dev_type.lower()
+                if key not in type_cache:
+                    type_row = await master_data_service.get_or_create_onu_type(
+                        db, dev_type)
+                    type_cache[key] = type_row.id if type_row else None
+                type_id = type_cache[key]
+            new_rows.append(dict(
+                olt_id=olt.id, pon_port_id=pon_port_id,
+                onu_index=sample.onu_id, serial_number=serial,
+                auth_type="sn", onu_type=dev_type, onu_type_id=type_id,
+                name=_clip(sample.name, 100),
+                customer_name=_clip(sample.name, 100),
+                description=_clip_marked(sample.description, 512)[0],
+                device_name=_clip(sample.name, 100),
+                device_description=_clip_marked(sample.description, 512)[0],
+                status="unknown", config_state="success",
+                last_sync_at=now, registered_at=now))
+        if new_rows:
+            res = await db.execute(
+                insert(Onu).values(new_rows)
+                .on_conflict_do_nothing().returning(Onu.id))
+            inserted_ids = list(res.scalars().all())
+            inserted = len(inserted_ids)
+            # Turunan deskripsi ONU baru dihitung siklus ini juga.
+            description_changed.update(inserted_ids)
     derived: dict = {}
     if description_changed:
         derived = await onboarding_sync.sync_onu_metadata(
@@ -510,17 +575,26 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
             "types_adopted": types_adopted,
             "serial_mismatch_skipped": serial_mismatch,
             "serial_unverified_skipped": serial_unverified,
-            "unmatched": unmatched,
+            "unmatched": unmatched, "inserted": inserted,
             "relinked_zone": derived.get("relinked_zone", 0),
             "relinked_splitter": derived.get("relinked_splitter", 0),
             "provisioning_failed": bool(derived.get("provisioning_failed"))}
 
 
 async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver,
-                           samples=None) -> dict:
+                           samples=None, sampled_at=None) -> dict:
     """ONU yang tidak online dilewati (nilai optiknya dikosongkan): polling 15 menit
-    tidak boleh menghidupkan lagi Rx/Tx lama untuk ONU yang sudah down."""
+    tidak boleh menghidupkan lagi Rx/Tx lama untuk ONU yang sudah down.
+
+    `sampled_at` (pra-baca sejajar inventaris, putaran 62): sampel
+    dibaca sebelum fase tulisnya berjalan, jadi histori dicap waktu
+    baca yang jujur dan ONU yang sudah menerima bacaan optik lebih
+    segar sesudah waktu itu (job optik mandiri yang berjalan di
+    tengah jendela pra-baca) dilewati: sampel tua tidak menimpa
+    bacaan segar dan tidak menggandakan histori sinyalnya.
+    """
     now = datetime.now(UTC)
+    history_at = sampled_at or now
     onus = await _onus_by_position(db, olt.id)
     updated = skipped_offline = 0
     # reject_below_dbm per OLT diterapkan pada bacaan optik PERTAMA
@@ -551,11 +625,23 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver,
                        OnuSignalHistory.source == "optical",
                        OnuSignalHistory.sampled_at >= Onu.registered_at)
                 .distinct())).scalars().all())
+    stale_ids: set[int] = set()
+    if sampled_at is not None and optical_samples and onus:
+        stale_ids = set((await db.execute(
+            select(OnuSignalHistory.onu_id).where(
+                OnuSignalHistory.onu_id.in_([o.id for o in onus.values()]),
+                OnuSignalHistory.source == "optical",
+                OnuSignalHistory.sampled_at > sampled_at,
+            ).distinct())).scalars().all())
+    skipped_stale = 0
     await olt_repo.lock_olt_for_write_phase(db, olt.id)
     for sample in sorted(optical_samples,
                          key=lambda s: (s.slot, s.port, s.onu_id)):
         onu = onus.get((sample.slot, sample.port, sample.onu_id))
         if onu is None:
+            continue
+        if onu.id in stale_ids:
+            skipped_stale += 1
             continue
         if onu.status in DEFINITE_DOWN_STATUSES:
             _clear_optical(onu)
@@ -661,7 +747,7 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver,
         # baris ONU-nya sendiri menolak nilai itu.
         if any(writes[k] is not None for k in
                ("rx_power_dbm", "tx_power_dbm", "olt_rx_power_dbm")):
-            db.add(OnuSignalHistory(onu_id=onu.id, status=onu.status, sampled_at=now,
+            db.add(OnuSignalHistory(onu_id=onu.id, status=onu.status, sampled_at=history_at,
                                     rx_power_dbm=writes["rx_power_dbm"],
                                     tx_power_dbm=writes["tx_power_dbm"],
                                     olt_rx_power_dbm=writes["olt_rx_power_dbm"],
@@ -676,6 +762,7 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver,
     if optical_samples:
         _mark_olt_ok(olt, now)
     return {"updated": updated, "skipped_offline": skipped_offline,
+            "skipped_stale": skipped_stale,
             "reject_below_warnings": reject_warnings,
             "olt_marked_ok": bool(optical_samples)}
 
@@ -1341,6 +1428,13 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
         res = await db.execute(stmt.on_conflict_do_nothing(constraint="uq_vlan_olt_vlanid"))
         vlans_added = res.rowcount or 0
     return {"onus_added": added, "onus_updated": updated,
+            # Keutuhan snapshot untuk cap rekonsiliasi penuh
+            # (putaran 62): snapshot dengan baris state tak
+            # ter-resolve bukan rekonsiliasi tuntas, jadi cap
+            # last_full_inventory_at tidak boleh maju karenanya.
+            "state_total": inv.state_total,
+            "state_unresolved": inv.state_unresolved,
+            "snapshot_complete": inv.state_unresolved == 0,
             "onus_skipped_unknown_port": skipped,
             "onus_skipped_invalid_status": invalid_status, "vlans_added": vlans_added,
             "onu_types_linked": types_linked,
@@ -1400,10 +1494,19 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver,
     # isolasi kegagalan yang sama; kegagalan pra-baca menjadi
     # kegagalan fasenya, bukan kegagalan seluruh siklus.
     async def _prefetch(coro):
+        # Semua kegagalan bacaan menjadi kegagalan fasenya (bukan
+        # hanya DriverError): galat transport/parser lain yang
+        # lolos dari bungkus DriverError sebelumnya meledak di titik
+        # await fase dan menggagalkan seluruh siklus, atau tidak
+        # pernah diambil bila fase inventaris gagal lebih dulu
+        # (task exception was never retrieved). Pembatalan tetap
+        # diteruskan supaya drain di finally benar-benar berhenti.
         try:
-            return await coro
-        except DriverError as exc:
-            return exc
+            return await coro, datetime.now(UTC)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            return exc, datetime.now(UTC)
 
     def _prefetch_task(method_name: str, *args):
         method = getattr(driver, method_name, None)
@@ -1414,178 +1517,211 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver,
     optical_prefetch = _prefetch_task("fetch_optical", None, None)
     provisioning_prefetch = _prefetch_task("fetch_provisioning")
     health_prefetch = _prefetch_task("fetch_health")
-    if not full:
-        inventory = {"inventory_skipped": True,
-                     "description_changed_onu_ids": []}
-    else:
-        try:
-            pre_fetch = await _adoption_pre_fetch(db, olt)
-            inv = await driver.fetch_inventory()
-            inventory = await _apply_adoption(
-                db, olt, inv, pre_fetch, datetime.now(UTC))
-        except DriverError as exc:
-            # Inventaris CLI gagal (mis. timeout satu perintah): fase
-            # SNMP sesudahnya (optik, metadata, health) tetap jalan.
-            # Adopsi tidak terjadi siklus ini dan auto-hapus tidak
-            # berjalan karena snapshot tidak terbukti utuh.
-            await db.rollback()
-            await _refresh_olt()
-            inventory = {"inventory_failed": True,
-                         "inventory_error": str(exc)[:300],
+    _prefetch_tasks = [t for t in (optical_prefetch, provisioning_prefetch,
+                                   health_prefetch) if t is not None]
+
+    async def _drain_prefetches() -> None:
+        # Task pra-baca tidak boleh hidup sesudah job ini selesai
+        # atau gagal: bacaan yatim menahan sesi CLI/SNMP perangkat
+        # dan galatnya tidak pernah diambil. Yang belum selesai
+        # dibatalkan; yang sudah selesai diambil hasilnya di sini
+        # bila fasenya tidak sempat mengonsumsinya.
+        for task in _prefetch_tasks:
+            if not task.done():
+                task.cancel()
+        if _prefetch_tasks:
+            await asyncio.gather(*_prefetch_tasks, return_exceptions=True)
+
+    def _phase_error(result, label: str) -> DriverError:
+        if isinstance(result, DriverError):
+            return result
+        return DriverError(
+            f"{label} gagal: {type(result).__name__}: {result}")
+    try:
+        if not full:
+            inventory = {"inventory_skipped": True,
                          "description_changed_onu_ids": []}
         else:
-            # Commit tahap inventaris CLI tersendiri (K5): adopsi yang sudah
-            # terbukti dari perangkat tidak boleh ikut rollback hanya karena
-            # bulkwalk optik SNMP sesudahnya gagal sesaat. Kegagalan optik
-            # menjadi hasil parsial jujur (optical_failed), bukan kegagalan
-            # seluruh siklus.
-            olt.last_full_inventory_at = datetime.now(UTC)
+            try:
+                pre_fetch = await _adoption_pre_fetch(db, olt)
+                inv = await driver.fetch_inventory()
+                inventory = await _apply_adoption(
+                    db, olt, inv, pre_fetch, datetime.now(UTC))
+            except DriverError as exc:
+                # Inventaris CLI gagal (mis. timeout satu perintah): fase
+                # SNMP sesudahnya (optik, metadata, health) tetap jalan.
+                # Adopsi tidak terjadi siklus ini dan auto-hapus tidak
+                # berjalan karena snapshot tidak terbukti utuh.
+                await db.rollback()
+                await _refresh_olt()
+                inventory = {"inventory_failed": True,
+                             "inventory_error": str(exc)[:300],
+                             "description_changed_onu_ids": []}
+            else:
+                # Commit tahap inventaris CLI tersendiri (K5): adopsi yang sudah
+                # terbukti dari perangkat tidak boleh ikut rollback hanya karena
+                # bulkwalk optik SNMP sesudahnya gagal sesaat. Kegagalan optik
+                # menjadi hasil parsial jujur (optical_failed), bukan kegagalan
+                # seluruh siklus.
+                # Cap rekonsiliasi penuh hanya maju bila snapshot
+                # ter-resolve utuh (putaran 62): baseinfo sebagian yang
+                # timeout meninggalkan ONU tak ter-resolve, dan cap yang
+                # maju karenanya menunda rekonsiliasi berikutnya sejam
+                # penuh padahal siklus 15 menit berikutnya bisa
+                # menuntaskannya.
+                if not inventory.get("state_unresolved"):
+                    olt.last_full_inventory_at = datetime.now(UTC)
+                await db.commit()
+        # Fase SNMP (optik, metadata/provisioning, health, refresh PON)
+        # memegang kunci SNMP per OLT yang sama dengan job SNMP mandiri:
+        # tanpa kunci ini metrik dan sync_onu_optical mandiri bisa menulis
+        # histori sinyal ganda bersamaan (putaran 20). Fase inventaris CLI
+        # di atas tetap di luar kunci. Metrik menunggu kunci (bukan antre
+        # ulang): durasi optik terukur belasan detik.
+        async with snmp_lock_for(device_key(getattr(olt, "host", None), olt.id, getattr(olt, "cli_port", None), getattr(olt, "snmp_port", None))):
+            optical_samples, optical_fetched_at = (
+                await optical_prefetch if optical_prefetch is not None
+                else (None, None))
+            try:
+                if isinstance(optical_samples, Exception):
+                    raise _phase_error(optical_samples, "Pra-baca optik")
+                optical = await sync_onu_optical(
+                    db, olt, driver, samples=optical_samples,
+                    sampled_at=optical_fetched_at)
+            except DriverError as exc:
+                await db.rollback()
+                await _refresh_olt()
+                optical = {"optical_failed": True, "optical_error": str(exc)[:300],
+                           "olt_marked_ok": False}
+            else:
+                # Fase optik yang berhasil di-commit sendiri: rollback fase
+                # metadata sesudahnya tidak boleh membuang sampel optik dan
+                # histori sinyal yang sudah terbukti terbaca.
+                await db.commit()
+            # Provisioning per-ONU (VLAN layanan, profil kecepatan, jarak) — SNMP, 7 bulkwalk untuk
+            # seluruh OLT. Tanpa langkah ini `onus.service_vlan_ids` tidak pernah terisi dan modal
+            # "Update attached VLANs" selalu terbuka tanpa centang: `sync_onu_metadata` sudah ada
+            # dan sudah diuji, tapi TIDAK PERNAH dipanggil dari job manapun (grep kosong).
+            # `create_master=True` (keputusan pemilik 2026-12-02, membalikkan aturan
+            # lama): token `zone_`/`odb_` di description perangkat adalah master yang
+            # sah — baris Zone/Splitter dibuat otomatis saat ada pelanggan yang
+            # memakainya, lalu ONU ditautkan. Speed profile dan VLAN sudah lebih dulu
+            # berperilaku sama lewat provisioning/adopsi.
+            # Isolasi fase: kegagalan metadata tidak membuang hasil inventaris
+            # dan optik yang sudah tercommit, dan kegagalan health tidak
+            # membuang metadata. Tiap fase yang berhasil di-commit sendiri;
+            # kegagalan menjadi hasil parsial jujur di hasil job.
+            try:
+                metadata = await onboarding_sync.sync_onu_metadata(
+                    db, olt, driver, create_master=True,
+                    description_changed_ids=set(inventory["description_changed_onu_ids"]),
+                    prefetched_provisioning=((await provisioning_prefetch)[0]
+                                             if provisioning_prefetch is not None else None),
+                )
+                await db.commit()
+            except DriverError as exc:
+                await db.rollback()
+                await _refresh_olt()
+                metadata = {"metadata_failed": True, "metadata_error": str(exc)[:300]}
+            now = datetime.now(UTC)
+            try:
+                health = ((await health_prefetch)[0]
+                          if health_prefetch is not None
+                          else await driver.fetch_health())
+                if isinstance(health, Exception):
+                    raise _phase_error(health, "Pra-baca kesehatan")
+            except DriverError as exc:
+                await db.rollback()
+                await _refresh_olt()
+                health = OltHealth()
+                metadata = {**metadata, "health_failed": True,
+                            "health_error": str(exc)[:300]}
+            await olt_repo.lock_olt_for_write_phase(db, olt.id)
+            # Jangan timpa data baik dengan None/[] saat SNMP gagal sesaat: fetch_health
+            # mengembalikan None/[] bila walk gagal, dan nilai lama lebih berguna daripada
+            # kosong. Hanya nilai yang benar-benar ada yang ditulis.
+            # Batas di titik tulis: persen 0-100 dan suhu fisik; nilai
+            # mustahil dari driver mana pun tidak meledakkan Numeric(5,2).
+            if health.cpu_pct is not None and 0 <= health.cpu_pct <= 100:
+                olt.cpu_pct = health.cpu_pct
+            if health.ram_pct is not None and 0 <= health.ram_pct <= 100:
+                olt.ram_pct = health.ram_pct
+            if health.temperature_c is not None \
+                    and -40 <= health.temperature_c <= 125:
+                olt.temperature_c = health.temperature_c
+            if health.uptime_seconds is not None \
+                    and 0 <= health.uptime_seconds <= 4_294_967_295:
+                olt.uptime_seconds = health.uptime_seconds
+            # Teks bebas perangkat dipotong ke lebar kolom seperti jalur
+            # inventaris: satu sysName kepanjangan tidak boleh
+            # meledakkan flush dan menggagalkan fase health seluruh OLT.
+            for column, value, limit in (
+                    ("software_version", health.software_version, 100),
+                    ("sys_name", health.sys_name, 255),
+                    ("sys_location", health.sys_location, 255)):
+                clipped = _clip(value, limit)
+                if clipped:
+                    setattr(olt, column, clipped)
+            if health.cards:
+                olt.cards = [asdict(card) for card in health.cards]
+            if health.uplink_ports:
+                olt.uplink_ports = health.uplink_ports
+            if health.cli_read:
+                olt.health_cli_at = now
+            if health.snmp_read:
+                olt.health_snmp_at = now
+            # Commit fase health sebelum refresh PON: rollback refresh PON
+            # hanya membuang tulisan PON fase itu, bukan cap waktu dan nilai
+            # health yang sudah berhasil dibaca.
             await db.commit()
-    # Fase SNMP (optik, metadata/provisioning, health, refresh PON)
-    # memegang kunci SNMP per OLT yang sama dengan job SNMP mandiri:
-    # tanpa kunci ini metrik dan sync_onu_optical mandiri bisa menulis
-    # histori sinyal ganda bersamaan (putaran 20). Fase inventaris CLI
-    # di atas tetap di luar kunci. Metrik menunggu kunci (bukan antre
-    # ulang): durasi optik terukur belasan detik.
-    async with snmp_lock_for(device_key(getattr(olt, "host", None), olt.id, getattr(olt, "cli_port", None), getattr(olt, "snmp_port", None))):
-        optical_samples = (await optical_prefetch
-                           if optical_prefetch is not None else None)
-        try:
-            if isinstance(optical_samples, DriverError):
-                raise optical_samples
-            optical = await sync_onu_optical(db, olt, driver,
-                                             samples=optical_samples)
-        except DriverError as exc:
-            await db.rollback()
-            await _refresh_olt()
-            optical = {"optical_failed": True, "optical_error": str(exc)[:300],
-                       "olt_marked_ok": False}
+            try:
+                await _upsert_pon_ports(
+                    db, olt.id, {(p.slot, p.port): p.ifindex for p in await driver.list_pon_ports()}, now
+                )
+                pon_oper_written = await _refresh_pon_oper_states(db, olt, driver)
+            except DriverError as exc:
+                await db.rollback()
+                await _refresh_olt()
+                pon_oper_written = 0
+                metadata = {**metadata, "pon_refresh_failed": True,
+                            "pon_refresh_error": str(exc)[:300]}
+        # _mark_olt_ok hanya bila minimal satu pembacaan PERANGKAT terbukti
+        # berhasil: sebelumnya selalu ditandai online di akhir job ini, bahkan
+        # bila semua pembacaan (optik, inventory, health) gagal/kosong — OLT
+        # yang tidak terjangkau tampil online karena job-nya "selesai".
+        # Bukti perangkat (putaran 20): fase metadata saja tidak cukup karena
+        # turunan deskripsinya bekerja dari DB tanpa menyentuh perangkat, jadi
+        # klausa metadata wajib provisioning SNMP-nya juga berhasil; sukses
+        # inventaris CLI adalah bukti walau tidak ada ONU yang berubah.
+        has_data = bool(optical.get("olt_marked_ok")) or any(
+            v is not None for v in (health.cpu_pct, health.ram_pct, health.temperature_c,
+                                    health.uptime_seconds, health.software_version,
+                                    health.sys_name, health.sys_location)
+        ) or bool(health.cards) or bool(health.uplink_ports) \
+            or bool(inventory.get("onus_added")) or bool(inventory.get("onus_updated")) \
+            or (full and not inventory.get("inventory_failed")) \
+            or (not metadata.get("metadata_failed")
+                and not metadata.get("provisioning_failed")) \
+            or not metadata.get("pon_refresh_failed")
+        if has_data:
+            _mark_olt_ok(olt, now)
         else:
-            # Fase optik yang berhasil di-commit sendiri: rollback fase
-            # metadata sesudahnya tidak boleh membuang sampel optik dan
-            # histori sinyal yang sudah terbukti terbaca.
-            await db.commit()
-        # Provisioning per-ONU (VLAN layanan, profil kecepatan, jarak) — SNMP, 7 bulkwalk untuk
-        # seluruh OLT. Tanpa langkah ini `onus.service_vlan_ids` tidak pernah terisi dan modal
-        # "Update attached VLANs" selalu terbuka tanpa centang: `sync_onu_metadata` sudah ada
-        # dan sudah diuji, tapi TIDAK PERNAH dipanggil dari job manapun (grep kosong).
-        # `create_master=True` (keputusan pemilik 2026-12-02, membalikkan aturan
-        # lama): token `zone_`/`odb_` di description perangkat adalah master yang
-        # sah — baris Zone/Splitter dibuat otomatis saat ada pelanggan yang
-        # memakainya, lalu ONU ditautkan. Speed profile dan VLAN sudah lebih dulu
-        # berperilaku sama lewat provisioning/adopsi.
-        # Isolasi fase: kegagalan metadata tidak membuang hasil inventaris
-        # dan optik yang sudah tercommit, dan kegagalan health tidak
-        # membuang metadata. Tiap fase yang berhasil di-commit sendiri;
-        # kegagalan menjadi hasil parsial jujur di hasil job.
-        try:
-            metadata = await onboarding_sync.sync_onu_metadata(
-                db, olt, driver, create_master=True,
-                description_changed_ids=set(inventory["description_changed_onu_ids"]),
-                prefetched_provisioning=(await provisioning_prefetch
-                                         if provisioning_prefetch is not None else None),
-            )
-            await db.commit()
-        except DriverError as exc:
-            await db.rollback()
-            await _refresh_olt()
-            metadata = {"metadata_failed": True, "metadata_error": str(exc)[:300]}
-        now = datetime.now(UTC)
-        try:
-            health = (await health_prefetch if health_prefetch is not None
-                      else await driver.fetch_health())
-            if isinstance(health, DriverError):
-                raise health
-        except DriverError as exc:
-            await db.rollback()
-            await _refresh_olt()
-            health = OltHealth()
-            metadata = {**metadata, "health_failed": True,
-                        "health_error": str(exc)[:300]}
-        await olt_repo.lock_olt_for_write_phase(db, olt.id)
-        # Jangan timpa data baik dengan None/[] saat SNMP gagal sesaat: fetch_health
-        # mengembalikan None/[] bila walk gagal, dan nilai lama lebih berguna daripada
-        # kosong. Hanya nilai yang benar-benar ada yang ditulis.
-        # Batas di titik tulis: persen 0-100 dan suhu fisik; nilai
-        # mustahil dari driver mana pun tidak meledakkan Numeric(5,2).
-        if health.cpu_pct is not None and 0 <= health.cpu_pct <= 100:
-            olt.cpu_pct = health.cpu_pct
-        if health.ram_pct is not None and 0 <= health.ram_pct <= 100:
-            olt.ram_pct = health.ram_pct
-        if health.temperature_c is not None \
-                and -40 <= health.temperature_c <= 125:
-            olt.temperature_c = health.temperature_c
-        if health.uptime_seconds is not None \
-                and 0 <= health.uptime_seconds <= 4_294_967_295:
-            olt.uptime_seconds = health.uptime_seconds
-        # Teks bebas perangkat dipotong ke lebar kolom seperti jalur
-        # inventaris: satu sysName kepanjangan tidak boleh
-        # meledakkan flush dan menggagalkan fase health seluruh OLT.
-        for column, value, limit in (
-                ("software_version", health.software_version, 100),
-                ("sys_name", health.sys_name, 255),
-                ("sys_location", health.sys_location, 255)):
-            clipped = _clip(value, limit)
-            if clipped:
-                setattr(olt, column, clipped)
-        if health.cards:
-            olt.cards = [asdict(card) for card in health.cards]
-        if health.uplink_ports:
-            olt.uplink_ports = health.uplink_ports
-        if health.cli_read:
-            olt.health_cli_at = now
-        if health.snmp_read:
-            olt.health_snmp_at = now
-        # Commit fase health sebelum refresh PON: rollback refresh PON
-        # hanya membuang tulisan PON fase itu, bukan cap waktu dan nilai
-        # health yang sudah berhasil dibaca.
-        await db.commit()
-        try:
-            await _upsert_pon_ports(
-                db, olt.id, {(p.slot, p.port): p.ifindex for p in await driver.list_pon_ports()}, now
-            )
-            pon_oper_written = await _refresh_pon_oper_states(db, olt, driver)
-        except DriverError as exc:
-            await db.rollback()
-            await _refresh_olt()
-            pon_oper_written = 0
-            metadata = {**metadata, "pon_refresh_failed": True,
-                        "pon_refresh_error": str(exc)[:300]}
-    # _mark_olt_ok hanya bila minimal satu pembacaan PERANGKAT terbukti
-    # berhasil: sebelumnya selalu ditandai online di akhir job ini, bahkan
-    # bila semua pembacaan (optik, inventory, health) gagal/kosong — OLT
-    # yang tidak terjangkau tampil online karena job-nya "selesai".
-    # Bukti perangkat (putaran 20): fase metadata saja tidak cukup karena
-    # turunan deskripsinya bekerja dari DB tanpa menyentuh perangkat, jadi
-    # klausa metadata wajib provisioning SNMP-nya juga berhasil; sukses
-    # inventaris CLI adalah bukti walau tidak ada ONU yang berubah.
-    has_data = bool(optical.get("olt_marked_ok")) or any(
-        v is not None for v in (health.cpu_pct, health.ram_pct, health.temperature_c,
-                                health.uptime_seconds, health.software_version,
-                                health.sys_name, health.sys_location)
-    ) or bool(health.cards) or bool(health.uplink_ports) \
-        or bool(inventory.get("onus_added")) or bool(inventory.get("onus_updated")) \
-        or (full and not inventory.get("inventory_failed")) \
-        or (not metadata.get("metadata_failed")
-            and not metadata.get("provisioning_failed")) \
-        or not metadata.get("pon_refresh_failed")
-    if has_data:
-        _mark_olt_ok(olt, now)
-    else:
-        # Semua fase gagal: job harus failed, bukan success kosong
-        # yang membuat OLT tak terjangkau tampak tersinkron. Fase
-        # parsial sudah tercommit per fase di atas; kegagalan
-        # dicatat sebagai sebab job (putaran 44 C-P4).
-        reasons = [str(v) for v in (
-            inventory.get("inventory_error"), optical.get("optical_error"),
-            metadata.get("metadata_error"), metadata.get("health_error"),
-            metadata.get("pon_refresh_error")) if v]
-        raise DriverError(
-            "Sinkron metrik OLT gagal di semua fase"
-            + (f": {'; '.join(reasons)}" if reasons else ""))
-    return {**optical, **inventory, **metadata,
-            "cards": len(health.cards), "uplink_ports": health.uplink_ports,
-            "pon_oper_written": pon_oper_written, "olt_marked_ok": has_data}
+            # Semua fase gagal: job harus failed, bukan success kosong
+            # yang membuat OLT tak terjangkau tampak tersinkron. Fase
+            # parsial sudah tercommit per fase di atas; kegagalan
+            # dicatat sebagai sebab job (putaran 44 C-P4).
+            reasons = [str(v) for v in (
+                inventory.get("inventory_error"), optical.get("optical_error"),
+                metadata.get("metadata_error"), metadata.get("health_error"),
+                metadata.get("pon_refresh_error")) if v]
+            raise DriverError(
+                "Sinkron metrik OLT gagal di semua fase"
+                + (f": {'; '.join(reasons)}" if reasons else ""))
+        return {**optical, **inventory, **metadata,
+                "cards": len(health.cards), "uplink_ports": health.uplink_ports,
+                "pon_oper_written": pon_oper_written, "olt_marked_ok": has_data}
+    finally:
+        await _drain_prefetches()
 
 async def sync_unconfigured(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict:
     """UPSERT what the scan saw, then drop rows it didn't. Only reached when the scan
