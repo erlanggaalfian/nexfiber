@@ -1,7 +1,7 @@
 import { Check, Copy, MagnifyingGlass, Users } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Navigate } from "react-router";
 import * as z from "zod";
@@ -10,6 +10,7 @@ import { PageTitle, ROLE_LABEL, fmtAgo, fmtDateTime, roleLabel } from "../../com
 import { Confirm, Dash, Field, FieldGroup, FilterStateNote, MobileCard, TableCard, cardActions, filterInput, input, orDash } from "../../components/crud";
 import { DrawerShell, ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
+import { PageFooter, Pagination } from "../../components/ui/Pagination";
 import { TonePill } from "../../components/ui/StatusBadge";
 import { api, qs, type Olt, type Role } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -286,6 +287,16 @@ export function UserManagement() {
     (u) => !term || u.username.toLowerCase().includes(term) || u.full_name.toLowerCase().includes(term),
   );
 
+  // Daftar pengguna terpaginasi 20 per halaman seperti daftar
+  // settings lain; penjaga nonaktif/hapus tetap dihitung dari
+  // allRows tanpa filter di bawah, bukan dari halaman ini.
+  const PAGE_SIZE = 20;
+  const [page, setPage] = useState(1);
+  useEffect(() => { setPage(1); }, [q, role]);
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const safePage = Math.min(page, pages);
+  const pageRows = rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
   // Menu already hides this page for role "user"; a typed URL stops here (backend also 403s).
   if (!isManager) return <Navigate to="/" replace />;
 
@@ -357,7 +368,7 @@ export function UserManagement() {
       </div>
 
       <TableCard
-        query={{ ...users, data: rows }}
+        query={{ ...users, data: pageRows }}
         loadingText="Memuat pengguna…"
         empty={filtering ? "Tidak ada pengguna yang cocok dengan pencarian." : "Belum ada pengguna."}
         emptyIcon={filtering ? <MagnifyingGlass size={22} aria-hidden /> : <Users size={22} aria-hidden />}
@@ -480,6 +491,12 @@ export function UserManagement() {
         )}
       />
 
+      {pages > 1 && (
+        <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={rows.length} unit="pengguna">
+          <Pagination page={safePage} pages={pages} onPage={setPage} />
+        </PageFooter>
+      )}
+
       {drawer && <UserDrawer edit={drawer.edit} childCount={drawer.edit ? childCount(drawer.edit.id) : 0} activeSuperadmins={activeSuperadmins} onClose={() => setDrawer(null)} />}
       {off && (
         <Confirm
@@ -488,6 +505,7 @@ export function UserManagement() {
             ? `${offBlock.reason}. ${offBlock.guidance}, baru pengguna ini bisa dinonaktifkan.`
             : "Pengguna tidak dihapus, hanya tidak bisa login lagi."}
           disabled={!!offBlock}
+          disabledReason={offBlock ? `${offBlock.reason}. ${offBlock.guidance}, baru pengguna ini bisa dinonaktifkan.` : undefined}
           action="Nonaktifkan"
           /* Disable = aksi berbahaya (DESIGN §15.8 butir 2): tombol aksi
              destructive rose, bukan primary cobalt. */
@@ -505,6 +523,7 @@ export function UserManagement() {
             ? `${delBlock.reason}. ${delBlock.guidance}, baru pengguna ini bisa dihapus.`
             : "Pengguna hilang dari daftar tapi tetap tersimpan (soft-delete) supaya Logs dan kepemilikan OLT lama tetap utuh. Tidak bisa login lagi."}
           disabled={!!delBlock}
+          disabledReason={delBlock ? `${delBlock.reason}. ${delBlock.guidance}, baru pengguna ini bisa dihapus.` : undefined}
           action="Hapus"
           busy={remove.isPending}
           error={remove.error?.message}

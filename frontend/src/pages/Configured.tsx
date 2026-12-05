@@ -597,7 +597,16 @@ export function Configured() {
         </p>
       )}
 
+      {/* Kartu mobile terpaginasi 12 di dalam halaman server (50
+          kartu sekaligus setinggi 8.808px pada probe putaran 68);
+          tabel desktop tetap satu halaman server penuh. Kunci
+          dari parameter URL mengembalikan halaman kartu ke 1
+          setiap halaman/filter server berubah, tanpa menggeser
+          halaman kartu pada penyegaran berkala. Pilihan massal
+          tetap tersimpan per nomor seri lintas halaman kartu. */}
       <TableCard
+        key={params.toString()}
+        cardPageSize={12}
         query={{ ...onus, data: rows }}
         loadingText="Memuat ONU terkonfigurasi…"
         empty="Tidak ada ONU yang cocok dengan filter ini."

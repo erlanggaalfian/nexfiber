@@ -2,7 +2,7 @@
 import { Cpu, MagnifyingGlass } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
@@ -10,6 +10,7 @@ import { cliTokenName } from "../../lib/formSchemas";
 import { CheckField, Confirm, Drawer, Field, MobileCard, TableCard, cardActions, filterInput, input, rowActions } from "../../components/crud";
 import { PageTitle } from "../../components/data";
 import { Button } from "../../components/ui/button";
+import { PageFooter, Pagination } from "../../components/ui/Pagination";
 import { TonePill } from "../../components/ui/StatusBadge";
 import { api, qs, type OnuType } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -128,6 +129,18 @@ export function OnuTypes() {
   const [drawer, setDrawer] = useState<{ edit: OnuType | null } | null>(null);
   const [del, setDel] = useState<OnuType | null>(null);
 
+  // Kotak cari controlled + debounce 300ms seperti Configured:
+  // pencarian ini menyaring di server, jadi tiap ketikan tanpa
+  // debounce adalah satu permintaan API.
+  const [searchText, setSearchText] = useState(q);
+  useEffect(() => { setSearchText(q); }, [q]);
+  useEffect(() => {
+    if (searchText === q) return;
+    const t = setTimeout(() => setQ(searchText), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchText]);
+
   const types = useQuery({
     queryKey: ["onu-types", q],
     queryFn: () => api<OnuType[]>(`/api/onu-types${qs({ q })}`),
@@ -138,6 +151,18 @@ export function OnuTypes() {
   });
 
   const rows = (types.data ?? []).filter((t) => !pon || t.pon_type === pon);
+
+  // Katalog tipe tumbuh otomatis dari perangkat dan bisa puluhan
+  // baris: terpaginasi 20 per halaman seperti daftar settings lain
+  // (Speed Profile, Splitter), halaman kembali ke 1 setiap filter
+  // berubah. Tanpa ini daftar mobile-nya memuat semua kartu
+  // sekaligus (5.112px pada probe putaran 68).
+  const PAGE_SIZE = 20;
+  const [page, setPage] = useState(1);
+  useEffect(() => { setPage(1); }, [q, pon]);
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const safePage = Math.min(page, pages);
+  const pageRows = rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   const addButton = canWrite ? (
     <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>+ Tambah tipe</Button>
@@ -160,7 +185,7 @@ export function OnuTypes() {
       <div className="mb-5 flex flex-wrap gap-3">
         <span className="relative w-full sm:w-72">
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
-          <input type="search" value={q} onChange={(e) => setQ(e.target.value)}
+          <input type="search" value={searchText} onChange={(e) => setSearchText(e.target.value)}
                  placeholder="Cari tipe ONU…" aria-label="Cari tipe ONU" className={`${filterInput} w-full pl-9`} />
         </span>
         <select value={pon} onChange={(e) => setPon(e.target.value)} aria-label="Filter tipe PON"
@@ -171,7 +196,7 @@ export function OnuTypes() {
       </div>
 
       <TableCard
-        query={{ ...types, data: rows }}
+        query={{ ...types, data: pageRows }}
         loadingText="Memuat tipe ONU…"
         empty={filtering ? "Tidak ada tipe ONU yang cocok dengan pencarian." : "Belum ada tipe ONU."}
         emptyIcon={filtering ? <MagnifyingGlass size={22} aria-hidden /> : <Cpu size={22} aria-hidden />}
@@ -250,6 +275,12 @@ export function OnuTypes() {
           </tr>
         )}
       />
+
+      {pages > 1 && (
+        <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={rows.length} unit="tipe ONU">
+          <Pagination page={safePage} pages={pages} onPage={setPage} />
+        </PageFooter>
+      )}
 
       {drawer && <OnuTypeDrawer edit={drawer.edit} onClose={() => setDrawer(null)} />}
       {del && (

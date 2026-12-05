@@ -239,7 +239,15 @@ export function Unconfigured() {
         </p>
       )}
 
+      {/* Kartu mobile terpaginasi 12 seperti Port PON: antrean
+          pending tidak berpaginasi di server, jadi tanpa ini kartu
+          mobile memuat seluruh antrean sekaligus. Kunci dari
+          filter mengembalikan halaman kartu ke 1 setiap filter
+          berubah; penyegaran data tanpa perubahan filter tidak
+          menggeser halaman yang sedang dibaca. */}
       <TableCard
+        key={`${oltId}-${needle}`}
+        cardPageSize={12}
         query={listQuery}
         loadingText="Memuat ONU belum terdaftar…"
         /* Waktu pindai dan keadaan antrean sudah tampil di kepala halaman,

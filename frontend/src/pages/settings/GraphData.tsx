@@ -1,6 +1,6 @@
 import { Broadcast, ChartLine, Globe, LinkBreak, Thermometer } from "@phosphor-icons/react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ChartDot, ChartLiveRegion, ChartPopup, useChartHover } from "../../components/chartHover";
 import { Confirm, Field, MetaItem, filterInput, input } from "../../components/crud";
@@ -650,6 +650,10 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
     setPreview(null);
     setDeleted(null);
   };
+  // Fokus tujuan klik Pratinjau yang terhalang (tanggal kurang atau
+  // rentangnya tidak sah): isian tanggal pertama yang bermasalah.
+  const dateFromRef = useRef<HTMLInputElement>(null);
+  const dateToRef = useRef<HTMLInputElement>(null);
 
   // Rentang tidak sah dicegah di klien dengan kalimat yang sama seperti
   // backend: sebelumnya Pratinjau tetap aktif dan galat baru muncul
@@ -711,11 +715,11 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
           bawah sm, berdampingan mulai sm. */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="Dari tanggal" required>
-          <input aria-label={`Dari tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" lang="id-ID" max={today}
+          <input ref={dateFromRef} aria-label={`Dari tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" lang="id-ID" max={today}
                  value={form.date_from} onChange={(e) => change("date_from", e.target.value)} />
         </Field>
         <Field label="Sampai tanggal" required>
-          <input aria-label={`Sampai tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" lang="id-ID" max={today}
+          <input ref={dateToRef} aria-label={`Sampai tanggal ${meta.title}`} className={`${input} font-mono-num`} type="date" lang="id-ID" max={today}
                  value={form.date_to} onChange={(e) => change("date_to", e.target.value)} />
         </Field>
         <div className="sm:col-span-2">
@@ -754,10 +758,19 @@ function GraphCard({ kind, stat, retention, olts, isSuperadmin }: {
         </p>
         <div className="flex gap-2">
           {/* md (42px) seperti isian form di atasnya: baris aksi form,
-              bukan aksi baris tabel (tangkapan putaran 48). */}
+              bukan aksi baris tabel (tangkapan putaran 48).
+              Terhalang, bukan mati diam: klik dengan tanggal kurang
+              atau rentang tidak sah memindahkan fokus ke isian
+              tanggal yang bermasalah; sebabnya sudah terbaca di
+              baris status dan galat rentang di atas tombol. */}
           <Button variant="primary" busy={previewDelete.isPending}
-                  disabled={!form.date_from || !form.date_to || !!dateError || previewDelete.isPending}
-                  onClick={() => previewDelete.mutate()}>Pratinjau</Button>
+                  blocked={!form.date_from || !form.date_to || !!dateError}
+                  disabled={previewDelete.isPending}
+                  onClick={() => {
+                    if (!form.date_from) { dateFromRef.current?.focus(); return; }
+                    if (!form.date_to || dateError) { dateToRef.current?.focus(); return; }
+                    previewDelete.mutate();
+                  }}>Pratinjau</Button>
           {preview && preview.total > 0 && (
             <Button variant="danger" onClick={() => setConfirm(true)}>Hapus</Button>
           )}

@@ -6,7 +6,7 @@
 import { Gauge, MagnifyingGlass } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
@@ -230,6 +230,8 @@ export function SpeedProfile() {
   // daftar lain, halaman kembali ke 1 setiap filter berubah.
   const [page, setPage] = useState(1);
   useEffect(() => { setPage(1); }, [q, direction, oltId]);
+  // Fokus tujuan klik Baca dari OLT yang terhalang (belum ada OLT dipilih).
+  const oltSelectRef = useRef<HTMLSelectElement>(null);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const safePage = Math.min(page, pages);
   const pageRows = rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
@@ -264,7 +266,7 @@ export function SpeedProfile() {
       </div>
 
       <div className="mb-5 flex flex-wrap items-center gap-3">
-        <select value={oltId} onChange={(e) => { setOltId(e.target.value); setNote(""); setNoteError(false); }}
+        <select ref={oltSelectRef} value={oltId} onChange={(e) => { setOltId(e.target.value); setNote(""); setNoteError(false); }}
                 aria-label="Pilih OLT" className={`${filterInput} w-full sm:w-auto`}>
           <option value={ALL}>Semua OLT</option>
           {(olts.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
@@ -275,8 +277,22 @@ export function SpeedProfile() {
                  placeholder="Cari profil…" aria-label="Cari profil" className={`${filterInput} w-full pl-9`} />
         </span>
         {canWrite && (
-          <Button onClick={() => sync.mutate()} disabled={!oltId || sync.isPending} className="w-full sm:w-auto"
-                  title={!oltId ? "Pilih satu OLT dulu untuk membaca profil dari perangkat." : undefined}>
+          /* Terhalang, bukan mati diam: klik tanpa OLT terpilih
+             menyatakan sebabnya sebagai catatan galat dan memindahkan
+             fokus ke pemilih OLT (pola Simpan sebagai preset
+             Authorize); catatan petunjuk di bawah tetap tampil
+             sebelum klik pertama. */
+          <Button blocked={!oltId} disabled={sync.isPending} busy={sync.isPending} className="w-full sm:w-auto"
+                  title={!oltId ? "Pilih satu OLT dulu untuk membaca profil dari perangkat." : undefined}
+                  onClick={() => {
+                    if (!oltId) {
+                      setNote("Pilih satu OLT dulu untuk membaca profil dari perangkat.");
+                      setNoteError(true);
+                      oltSelectRef.current?.focus();
+                      return;
+                    }
+                    sync.mutate();
+                  }}>
             {sync.isPending ? "Membaca…" : "Baca dari OLT"}
           </Button>
         )}

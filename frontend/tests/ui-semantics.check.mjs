@@ -49,6 +49,10 @@ const wifiPortModal = src("components", "onu", "modals", "WifiPortModal.tsx");
 const oltDetail = src("pages", "OltDetail.tsx");
 const uplinkTable = src("components", "olt", "OltUplinkTable.tsx");
 const cardsTable = src("components", "olt", "OltCardsTable.tsx");
+const layout = src("components", "Layout.tsx");
+const modalShell = src("components", "onu", "modals", "ModalShell.tsx");
+const configured = src("pages", "Configured.tsx");
+const logs = src("pages", "Logs.tsx");
 
 let passed = 0;
 const check = (name, fn) => {
@@ -526,6 +530,83 @@ check("nilai kartu mobile tidak meluber keluar selnya", () => {
   assert.ok(cardsTable.includes("font-mono-num text-xs break-words text-muted"), "baris versi kartu OLT harus break-words");
   assert.ok(!serviceCard.includes('className="truncate font-mono-num text-xs text-muted"'),
     "kecepatan profil mobile truncate tanpa title kembali");
+});
+
+check("kepala desktop: tautan merek dan item menu mencapai patokan 40px", () => {
+  assert.ok(layout.includes('className="-mx-2 flex h-12 shrink-0 items-center gap-2 rounded-sm px-2'),
+    "tautan merek harus setinggi item nav h-12");
+  assert.ok(!layout.includes('items-center gap-2 py-2 text-[15px]'), "tautan merek 36px lama kembali");
+  assert.ok(layout.includes('"flex h-10 cursor-pointer items-center gap-2 rounded-sm px-2'),
+    "item menu dropdown desktop harus 40px");
+  assert.ok(!layout.includes('"flex h-9 cursor-pointer'), "item menu 36px lama kembali");
+});
+
+check("Simpan drawer bersih menyatakan sebabnya di kaki dialog", () => {
+  assert.ok(modalShell.includes("const noChange = !!disabled && !busy && dirty === false"),
+    "sebab Simpan mati harus hanya untuk formulir bersih");
+  assert.ok(modalShell.includes("Belum ada perubahan untuk disimpan."),
+    "catatan belum ada perubahan hilang");
+  assert.ok(modalShell.includes('aria-describedby={noChange ? "drawer-no-change" : undefined}'),
+    "tombol Simpan harus terhubung ke catatan sebabnya");
+});
+
+check("dialog Nonaktifkan dan Hapus pengguna menyebut sebab terhalangnya", () => {
+  assert.ok(users.includes("disabledReason={offBlock ?"), "Nonaktifkan harus meneruskan sebabnya");
+  assert.ok(users.includes("disabledReason={delBlock ?"), "Hapus harus meneruskan sebabnya");
+});
+
+check("Baca dari OLT terhalang berpenjelasan dan memfokuskan pemilih OLT", () => {
+  assert.ok(speed.includes("blocked={!oltId}"), "Baca dari OLT tanpa OLT harus pola blocked");
+  assert.ok(!speed.includes("disabled={!oltId || sync.isPending}"), "Baca dari OLT mati diam kembali");
+  assert.ok(speed.includes("oltSelectRef.current?.focus()"), "klik terhalang harus memfokuskan pemilih OLT");
+  assert.ok(speed.includes('setNote("Pilih satu OLT dulu untuk membaca profil dari perangkat.")'),
+    "klik terhalang harus menyatakan sebabnya");
+});
+
+check("Deteksi dan Cek koneksi OLT terhalang menandai isian yang kurang", () => {
+  assert.ok(oltMgmt.includes('blocked={!watch("host") || !watch("cli_username") || !watch("cli_password")}'),
+    "Deteksi dengan isian kurang harus pola blocked");
+  assert.ok(oltMgmt.includes('setError(k, { message: "Wajib diisi untuk deteksi" })'),
+    "Deteksi harus menandai isian yang kurang");
+  assert.ok(oltMgmt.includes('blocked={!watch("snmp_community")}'), "Cek koneksi tanpa community harus pola blocked");
+  assert.ok(oltMgmt.includes('setError("snmp_community", { message: communityMode === "auto"'),
+    "Cek koneksi harus menandai isian community");
+  assert.ok(!oltMgmt.includes("disabled={probe.isPending || !watch"), "Deteksi mati diam kembali");
+  assert.ok(!oltMgmt.includes("disabled={test.isPending || !watch"), "Cek koneksi mati diam kembali");
+});
+
+check("Pratinjau hapus Graph Data terhalang memfokuskan tanggal bermasalah", () => {
+  assert.ok(graphData.includes("blocked={!form.date_from || !form.date_to || !!dateError}"),
+    "Pratinjau dengan tanggal kurang harus pola blocked");
+  assert.ok(graphData.includes("dateFromRef.current?.focus()"), "klik terhalang harus memfokuskan tanggal awal");
+  assert.ok(graphData.includes("dateToRef.current?.focus()"), "klik terhalang harus memfokuskan tanggal akhir");
+  assert.ok(!graphData.includes("disabled={!form.date_from || !form.date_to || !!dateError || previewDelete.isPending}"),
+    "Pratinjau mati diam kembali");
+});
+
+check("daftar settings terpaginasi 20 dan pencarian server ter-debounce", () => {
+  assert.ok(onuTypes.includes("const PAGE_SIZE = 20;"), "ONU Types harus terpaginasi 20");
+  assert.ok(onuTypes.includes("data: pageRows"), "ONU Types harus menampilkan halaman ini saja");
+  assert.ok(onuTypes.includes('unit="tipe ONU"'), "footer ONU Types hilang");
+  assert.ok(onuTypes.includes("setTimeout(() => setQ(searchText), 300)"), "pencarian ONU Types harus ter-debounce");
+  assert.ok(users.includes("const PAGE_SIZE = 20;"), "User Management harus terpaginasi 20");
+  assert.ok(users.includes('unit="pengguna"'), "footer pengguna hilang");
+  assert.ok(oltMgmt.includes("const PAGE_SIZE = 20;"), "OLT Management harus terpaginasi 20");
+  assert.ok(oltMgmt.includes('unit="OLT"'), "footer OLT hilang");
+  assert.ok(oltMgmt.includes("setTimeout(() => setQ(searchText), 300)"), "pencarian OLT harus ter-debounce");
+});
+
+check("kartu mobile daftar panjang terpaginasi 12 di dalam halaman server", () => {
+  assert.ok(configured.includes("cardPageSize={12}"), "kartu Configured mobile harus 12 per halaman");
+  assert.ok(configured.includes("key={params.toString()}"), "halaman kartu Configured harus kembali ke 1 saat parameter berubah");
+  assert.ok(logs.includes("cardPageSize={12}"), "kartu Logs mobile harus 12 per halaman");
+  assert.ok(logs.includes("key={params.toString()}"), "halaman kartu Logs harus kembali ke 1 saat parameter berubah");
+  assert.ok(unconfigured.includes("cardPageSize={12}"), "kartu Unconfigured mobile harus 12 per halaman");
+});
+
+check("tautan jalan keluar VLAN Authorize mencapai target sentuh", () => {
+  assert.ok(authorize.includes('className="inline-flex min-h-11 items-center font-medium text-brand-text hover:underline"'),
+    "tautan tab VLAN harus target sentuh 44px");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

@@ -562,8 +562,12 @@ export function AuthorizeOnu() {
                     {activeVlans.map((v) => <option key={v.id} value={v.id}>{v.vlan_id} · {v.name}</option>)}
                   </select>
                   {noVlans && (
+                    /* Tautan jalan keluar setinggi target sentuh:
+                       teks 12px polos hanya sekitar 16px, terlalu
+                       kecil untuk satu-satunya jalan keluar keadaan
+                       ini di mobile (probe putaran 68). */
                     <span className="mt-1 block text-xs">
-                      <Link to={`/olt/${oltId}?tab=vlans`} className="font-medium text-brand-text hover:underline">
+                      <Link to={`/olt/${oltId}?tab=vlans`} className="inline-flex min-h-11 items-center font-medium text-brand-text hover:underline">
                         Buka tab VLAN Detail OLT
                       </Link>
                     </span>

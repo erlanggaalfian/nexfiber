@@ -582,6 +582,13 @@ export function DrawerShell({
 }) {
   const { requestClose: guardClose, discardDialog } = useDiscardGuard(dirty, onClose);
   const requestClose = () => { if (!busy) guardClose(); };
+  /* Simpan mati karena formulir belum berubah tidak boleh diam:
+     sebabnya dinyatakan di kaki dialog (pola disabledReason
+     ConfirmShell), bukan dibiarkan operator menebak kenapa tombol
+     utamanya tidak bisa diklik. Sebab mati lain (data gagal dimuat,
+     halangan peran) sudah dinyatakan di badan formulir pemanggil,
+     jadi catatan ini hanya untuk keadaan bersih. */
+  const noChange = !!disabled && !busy && dirty === false;
   return (
     <>
     <ModalFrame
@@ -593,10 +600,17 @@ export function DrawerShell({
       onSubmit={onSubmit}
       footer={
         <>
+          {noChange && (
+            <span id="drawer-no-change" className="mr-auto text-xs text-muted max-md:mb-1 max-md:text-center">
+              Belum ada perubahan untuk disimpan.
+            </span>
+          )}
           <Button size="md" variant="secondary" onClick={requestClose} disabled={busy} className="max-md:order-2">
             {closeLabel}
           </Button>
-          <Button size="md" type="submit" variant="fiber" busy={busy} disabled={busy || disabled} className="max-md:order-1">
+          <Button size="md" type="submit" variant="fiber" busy={busy} disabled={busy || disabled} className="max-md:order-1"
+                  title={noChange ? "Belum ada perubahan untuk disimpan." : undefined}
+                  aria-describedby={noChange ? "drawer-no-change" : undefined}>
             {busy ? busyLabel : action}
           </Button>
         </>

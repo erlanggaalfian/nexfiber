@@ -48,9 +48,9 @@ export function IconTile({
 /** Kartu KPI (DESIGN.md §12.2/§15.3, Precision Utility 2026-12-01):
  *  metrik minimalis rata kiri — label uppercase 11px muted di atas,
  *  angka text-kpi (30px) bold `.font-mono-num` tabular-nums di tengah,
- *  baris konteks 12px di bawah. TANPA ikon dekoratif besar: prop `icon`
- *  dan `tint` dipertahankan demi API (pemanggil lama tetap mengirimnya)
- *  tapi tidak lagi dirender di kartu. Isi HANYA menyajikan ulang data
+ *  baris konteks 12px di bawah. Ikon tampil sebagai tile kecil 32px
+ *  di kanan label (IconTile md, tint dari prop `tint`), bukan ikon
+ *  dekoratif besar. Isi HANYA menyajikan ulang data
  *  yang sudah ada. Bila `to` diisi, seluruh kartu jadi tautan
  *  (hover-lift, seperti sel strip Dashboard sebelumnya); bila tidak, kartu
  *  statis tanpa lift. `changed` = angka berubah di auto-refresh: tint latar
@@ -74,9 +74,9 @@ export function KpiCard({
   context?: ReactNode;
   /** Baris penuh di bawah konteks (mis. progress bar). */
   foot?: ReactNode;
-  /** Ikon pemanggil (API lama): tidak dirender — kartu KPI kini tanpa ikon. */
+  /** Ikon Phosphor 16px pemanggil, dirender sebagai tile 32px. */
   icon: ReactNode;
-  /** Tint ikon lama (API lama): tidak dipakai lagi sejak tile dihapus. */
+  /** Tint tile ikon. */
   tint?: KpiTint;
   /** Tautan tujuan bila angka bisa diklik (filter Configured/Unconfigured). */
   to?: string;

@@ -356,7 +356,14 @@ export function Logs() {
         </p>
       )}
 
+      {/* Kartu mobile terpaginasi 12 di dalam halaman server (50
+          kartu sekaligus setinggi 7.154px pada probe putaran 68);
+          tabel desktop tetap satu halaman server penuh. Kunci
+          dari parameter URL mengembalikan halaman kartu ke 1
+          setiap halaman/filter server berubah. */}
       <TableCard
+        key={params.toString()}
+        cardPageSize={12}
         query={{ ...logs, data: logs.data?.items }}
         loadingText="Memuat log…"
         empty={dateReversed ? "Rentang tanggal terbalik. Tukar tanggalnya untuk melihat log."

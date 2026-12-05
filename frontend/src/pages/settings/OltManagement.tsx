@@ -11,6 +11,7 @@ import { CheckField, Drawer, Field, MobileCard, TableCard, cardActions, filterIn
 import { ConfirmShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { OltSyncProgressRow } from "../../components/OltSyncProgress";
 import { Button } from "../../components/ui/button";
+import { PageFooter, Pagination } from "../../components/ui/Pagination";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { api, qs, type Olt, type OltRow } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -64,7 +65,7 @@ const defaults = (edit: OltRow | null): Form => ({
 function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void }) {
   const { me } = useAuth();
   const qc = useQueryClient();
-  const { register, handleSubmit, getValues, watch, setValue, setError, formState } = useForm<Form>({
+  const { register, handleSubmit, getValues, watch, setValue, setError, setFocus, formState } = useForm<Form>({
     resolver: zodResolver(schema),
     mode: "onTouched",
     defaultValues: defaults(edit),
@@ -293,15 +294,35 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
                 : " Deteksi berjalan saat Simpan, atau sekarang:"}
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <Button onClick={() => probe.mutate()}
-                      disabled={probe.isPending || !watch("host") || !watch("cli_username") || !watch("cli_password")}>
+              {/* Terhalang, bukan mati diam: klik dengan isian kurang
+                  menandai isian yang kurang sebagai galat dan
+                  memindahkan fokus ke isian pertama yang kurang
+                  (pola Baca dari OLT Speed Profile); petunjuk di
+                  bawah tetap tampil sebelum klik pertama. */}
+              <Button blocked={!watch("host") || !watch("cli_username") || !watch("cli_password")}
+                      disabled={probe.isPending} busy={probe.isPending}
+                      onClick={() => {
+                        const f = getValues();
+                        const missing = [
+                          !f.host.trim() ? "host" : null,
+                          !f.cli_username.trim() ? "cli_username" : null,
+                          !f.cli_password ? "cli_password" : null,
+                        ].filter((k): k is "host" | "cli_username" | "cli_password" => k !== null);
+                        if (missing.length > 0) {
+                          missing.forEach((k) => setError(k, { message: "Wajib diisi untuk deteksi" }));
+                          const focusable = missing.find((k) => k !== "cli_password");
+                          if (focusable) setFocus(focusable);
+                          return;
+                        }
+                        probe.mutate();
+                      }}>
                 {probe.isPending ? "Mendeteksi…" : "Deteksi dari perangkat"}
               </Button>
               {probeNote && <span className="text-sm text-up">{probeNote}</span>}
             </div>
-            {/* Tombol Deteksi mati tanpa sebab terbaca macet: sebutkan
-                isian yang masih kurang, sama seperti petunjuk Cek
-                koneksi di bawah. */}
+            {/* Tombol Deteksi terhalang tanpa sebab terbaca macet:
+                sebutkan isian yang masih kurang, sama seperti
+                petunjuk Cek koneksi di bawah. */}
             {!probe.isPending && (!watch("host") || !watch("cli_username") || !watch("cli_password")) && (
               <p className="mt-2 text-xs text-muted">Isi alamat IP, nama pengguna, dan kata sandi CLI untuk mendeteksi.</p>
             )}
@@ -338,7 +359,16 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         <p className="text-sm text-ink">{edit ? edit.owner_name : me.full_name}</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={() => test.mutate()} disabled={test.isPending || !watch("snmp_community")}>
+        {/* Terhalang, bukan mati diam: klik tanpa community menandai
+            isian community dengan sebabnya (pola Deteksi di atas). */}
+        <Button blocked={!watch("snmp_community")} disabled={test.isPending} busy={test.isPending}
+                onClick={() => {
+                  if (!getValues("snmp_community")) {
+                    setError("snmp_community", { message: communityMode === "auto" ? "Deteksi community dulu untuk cek koneksi." : "Isi community SNMP (baca) untuk cek koneksi." });
+                    return;
+                  }
+                  test.mutate();
+                }}>
           {test.isPending ? "Mengecek…" : "Cek koneksi"}
         </Button>
         {!watch("snmp_community") && (
@@ -408,6 +438,17 @@ export function OltManagement() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [q, setQ] = useState("");
+  // Kotak cari controlled + debounce 300ms seperti Configured:
+  // pencarian menyaring di server, tiap ketikan tanpa debounce
+  // adalah satu permintaan API.
+  const [searchText, setSearchText] = useState(q);
+  useEffect(() => { setSearchText(q); }, [q]);
+  useEffect(() => {
+    if (searchText === q) return;
+    const t = setTimeout(() => setQ(searchText), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchText]);
   const [drawer, setDrawer] = useState<{ edit: OltRow | null } | null>(null);
   const [remove, setRemove] = useState<OltRow | null>(null);
   const isSuper = me.role === "superadmin";
@@ -459,6 +500,17 @@ export function OltManagement() {
   ];
   const connected = (olts.data ?? []).filter((o) => o.status === "online").length;
 
+  // Daftar OLT terpaginasi 20 per halaman seperti daftar settings
+  // lain; hitungan terdaftar/terhubung di judul tetap dari daftar
+  // penuh hasil pencarian, bukan dari halaman ini.
+  const PAGE_SIZE = 20;
+  const [page, setPage] = useState(1);
+  useEffect(() => { setPage(1); }, [q]);
+  const allRows = olts.data ?? [];
+  const pages = Math.max(1, Math.ceil(allRows.length / PAGE_SIZE));
+  const safePage = Math.min(page, pages);
+  const pageRows = allRows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
   // Peran User tidak punya halaman ini (PRD 3.7); backend juga menolak 403.
   if (!allowed) return <Navigate to="/" replace />;
 
@@ -491,8 +543,8 @@ export function OltManagement() {
           <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
           <input
             type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
             placeholder="Cari nama, IP, tipe…"
             aria-label="Cari nama, IP, tipe"
             className={`${filterInput} w-full pl-9`}
@@ -529,7 +581,7 @@ export function OltManagement() {
             </div>
           </MobileCard>
         )}
-        query={olts}
+        query={{ ...olts, data: pageRows }}
         columns={columns}
         empty={searching ? "Tidak ada OLT yang cocok dengan pencarian." : "Belum ada OLT."}
         emptyIcon={searching ? <MagnifyingGlass size={22} aria-hidden /> : <HardDrives size={22} aria-hidden />}
@@ -589,6 +641,12 @@ export function OltManagement() {
           </Fragment>
         )}
       />
+
+      {pages > 1 && (
+        <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={allRows.length} unit="OLT">
+          <Pagination page={safePage} pages={pages} onPage={setPage} />
+        </PageFooter>
+      )}
 
       {recheck.isError && (
         <p className="mt-3 text-sm text-down">Cek koneksi gagal: {recheck.error.message}</p>

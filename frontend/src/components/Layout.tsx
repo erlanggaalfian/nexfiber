@@ -16,8 +16,11 @@ import { ToastProvider, useToast } from "./ui/Toast";
 import { Button } from "./ui/button";
 import { ThemeToggle } from "./ui/ThemeToggle";
 const overlay = "z-50 rounded-md border border-subtle bg-surface p-1 shadow-overlay";
+/* Item menu dropdown desktop 40px setoken tombol sm (h-9 lama 36px
+   tertinggal di bawah patokan target desktop putaran 66); di bawah lg
+   target sentuh 48px dipertahankan. */
 const menuItem =
-  "flex h-9 cursor-pointer items-center gap-2 rounded-sm px-2 text-sm text-primary outline-none data-[highlighted]:bg-subtle data-[highlighted]:outline-2 data-[highlighted]:outline-solid data-[highlighted]:outline-focus max-lg:min-h-12";
+  "flex h-10 cursor-pointer items-center gap-2 rounded-sm px-2 text-sm text-primary outline-none data-[highlighted]:bg-subtle data-[highlighted]:outline-2 data-[highlighted]:outline-solid data-[highlighted]:outline-focus max-lg:min-h-12";
 
 function usePending() {
   /* Badge hanya butuh angka: endpoint count-only ber-scope (putaran
@@ -203,7 +206,8 @@ type SearchHit = { key: string; kind: "onu" | "olt"; title: string; sub: string;
 
 /** AUDIT §4.1: pemicu Quick Search ringan. Desktop: tombol mirip input
  *  di klaster kanan top bar (sejajar pill status, tema, avatar), tinggi
- *  36px, placeholder + hint ⌘K (DESIGN §11); mobile: tombol ikon saja.
+ *  40px setoken kontrol kepala lain, placeholder + hint ⌘K (DESIGN
+ *  §11); mobile: tombol ikon saja.
  *  Palette-nya di QuickSearchPalette di bawah. */
 function QuickSearchTrigger({ onOpen, compact = false }: { onOpen: () => void; compact?: boolean }) {
   if (compact) {
@@ -482,7 +486,12 @@ function DesktopHeader({ pending, disconnected, onSearchOpen }: { pending: numbe
   return (
     <header className="sticky top-0 z-30 hidden h-14 border-b border-subtle bg-surface lg:block">
       <div className="mx-auto flex h-full max-w-[1440px] items-center gap-4 px-8">
-        <Link to="/" className="flex shrink-0 items-center gap-2 py-2 text-[15px] font-semibold text-primary">
+        {/* Tautan merek setinggi item nav di sebelahnya (h-12):
+            py-2 lama membuat target kliknya 36px, satu-satunya
+            kontrol kepala desktop di bawah patokan 40px (probe
+            putaran 68). px-2 diimbangi -mx-2 supaya posisi logo
+            tidak bergeser, hover-nya saja yang melebar. */}
+        <Link to="/" className="-mx-2 flex h-12 shrink-0 items-center gap-2 rounded-sm px-2 text-[15px] font-semibold text-primary transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-subtle">
           <WaveSine size={20} aria-hidden className="text-brand" /> Nexfiber
         </Link>
         <nav aria-label="Menu utama" className="flex shrink-0 items-center gap-1">
