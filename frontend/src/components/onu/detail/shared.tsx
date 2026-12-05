@@ -23,15 +23,18 @@ export const comma = fmtDec;
 export const mbpsId = (v: number) => `${comma(v, v < 10 ? 2 : 1)} Mbps`;
 export const mbps = mbpsId;
 
-/** Nilai kosong baris spesifikasi koneksi: konvensi `dash()` ("—") yang diredupkan. */
-export const DASH = <span className="text-faint">—</span>;
+/** Nilai kosong baris spesifikasi koneksi: konvensi `dash()` ("—") yang diredupkan.
+ *  Muted, bukan faint: token faint hanya untuk placeholder (DESIGN §3,
+ *  kontras 3,91:1), sedangkan penanda kosong adalah keadaan data yang
+ *  dibaca operator sehingga wajib lolos AA seperti teks muted. */
+export const DASH = <span className="text-muted">—</span>;
 export const orDash = (v: unknown) =>
   v === null || v === undefined || v === "" ? DASH : <>{String(v)}</>;
 
 /** Kolom identitas mengikuti acuan: kolom yang memang KOSONG ditulis `None` miring, bukan "—".
  *  Hanya untuk blok identitas — baris spesifikasi koneksi tetap memakai `dash()`/`Inactive`
  *  sesuai aturan pemilik. Tidak pernah mengisi nilai: kosong tetap terlihat kosong. */
-export const NONE = <span className="italic text-faint">None</span>;
+export const NONE = <span className="italic text-muted">None</span>;
 export const orNone = (v: unknown) =>
   v === null || v === undefined || v === "" ? NONE : <>{String(v)}</>;
 
@@ -620,7 +623,12 @@ export function fromMasterOrDescription(master: unknown, parsed: string | null |
   const m = master === null || master === undefined || master === "" ? null : String(master);
   if (m !== null) return <>{m}</>;
   const p = parsed === null || parsed === undefined || parsed === "" ? null : parsed;
-  if (p === null) return DASH;
+  /* Pemanggilnya hanya blok identitas Informasi ONU, yang konvensinya
+     kolom kosong ditulis None miring (lihat NONE di atas): Alamat,
+     Zona, dan Tanggal otorisasi kosong tidak boleh tampil strip
+     sementara Preset/Kontak/ID eksternal di kartu yang sama tampil
+     None (tangkapan putaran 54). */
+  if (p === null) return NONE;
   return <>{p}</>;
 }
 

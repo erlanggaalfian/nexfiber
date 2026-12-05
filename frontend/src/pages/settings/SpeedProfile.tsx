@@ -217,6 +217,12 @@ export function SpeedProfile() {
   const rows = (profiles.data ?? [])
     .filter((p) => p.direction === direction)
     .filter((p) => !needle || p.name.toLowerCase().includes(needle));
+  /* Kolom VLAN hanya tampil bila ada profil arah ini yang mengisinya
+     (dinilai sebelum pencarian supaya kolom tidak berkedip saat
+     mengetik): VLAN memang bisa diisi lewat drawer profil, jadi
+     kolomnya hidup, tetapi kolom strip penuh terbaca belum selesai
+     dan memakan ruang napas (pola kolom Tx/Suhu Port PON). */
+  const hasVlan = (profiles.data ?? []).some((p) => p.direction === direction && p.vlan_id !== null);
   // Daftar profil bisa puluhan baris: terpaginasi 20 per halaman seperti
   // daftar lain, halaman kembali ke 1 setiap filter berubah.
   const [page, setPage] = useState(1);
@@ -289,7 +295,7 @@ export function SpeedProfile() {
         emptyAction={searching
           ? <Button size="sm" onClick={() => setQ("")}>Hapus pencarian</Button>
           : addButton ?? undefined}
-        columns={[
+        columns={hasVlan ? [
           /* Aksi 29%: tiga aksi sebaris (Ubah, Simpan ke OLT, Hapus)
              butuh sekitar 270px termasuk bantalan sel; 22% lama masih
              membungkus Hapus ke baris kedua di lebar lg. Ruang diambil
@@ -298,6 +304,12 @@ export function SpeedProfile() {
           { label: "OLT", className: "w-[10%]" }, { label: "VLAN", className: "w-[7%] text-right" },
           { label: "ONU", className: "w-[7%] text-right" }, { label: "Status", className: "w-[11%] text-center" },
           { label: "Aksi", className: "w-[29%] text-right" },
+        ] : [
+          /* Tanpa kolom VLAN, ruangnya kembali ke Nama dan Aksi. */
+          { label: "Nama", className: "w-[28%]" }, { label: "Kecepatan", className: "w-[12%] text-right" },
+          { label: "OLT", className: "w-[11%]" },
+          { label: "ONU", className: "w-[7%] text-right" }, { label: "Status", className: "w-[11%] text-center" },
+          { label: "Aksi", className: "w-[31%] text-right" },
         ]}
         card={(p: SpeedProfileRow) => (
           <MobileCard key={p.id}>
@@ -314,7 +326,7 @@ export function SpeedProfile() {
                 {/* Profil Semua OLT: klik membuka Ubah supaya OLT-nya bisa dipilih
                     (tombol disabled + tooltip tidak menjelaskan apa pun di sentuh). */}
                 <Button size="sm" variant="secondary" disabled={push.isPending} className="w-full" blocked={!p.olt_id}
-                        title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Klik untuk mengubah profil dan memilih OLT-nya." : undefined}
+                        title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Klik untuk mengubah profil dan memilih OLT-nya." : `Dorong profil ini ke OLT ${p.olt_name ?? ""}`}
                         aria-label={!p.olt_id ? `Simpan ${p.name} ke OLT (profil Semua OLT, klik untuk memilih OLT)` : `Simpan ${p.name} ke OLT`}
                         onClick={() => { if (!p.olt_id) { setDrawer({ edit: p }); return; } setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
                 {/* Tiga aksi dalam grid dua kolom: Hapus melebar penuh di
@@ -332,7 +344,7 @@ export function SpeedProfile() {
             <td className="font-semibold break-words">{p.name}</td>
             <td className="font-mono-num text-right"><SpeedValue kbps={p.speed_kbps} /></td>
             <td className="break-words">{p.olt_name ?? "Semua OLT"}</td>
-            <td className="font-mono-num text-right">{p.vlan_id ?? "—"}</td>
+            {hasVlan && <td className="font-mono-num text-right">{p.vlan_id ?? "—"}</td>}
             <td className="font-mono-num text-right">{p.onu_count}</td>
             <td className="text-center">
               <TonePill tone={p.is_active ? "up" : "idle"}>{p.is_active ? "Aktif" : "Nonaktif"}</TonePill>
@@ -341,8 +353,14 @@ export function SpeedProfile() {
               {canWrite ? (
                 <div className={rowActions}>
                   <Button size="sm" variant="quiet" aria-label={`Ubah ${p.name}`} onClick={() => setDrawer({ edit: p })}>Ubah</Button>
+                  {/* Simpan ke OLT adalah aksi komit baris ini (mendorong
+                      profil ke perangkat): semibold supaya hierarkinya di
+                      atas Ubah yang rutin, dan tidak terbaca abu seperti
+                      nonaktif (tangkapan putaran 54). Keadaan terhalang
+                      (Semua OLT) tetap muted bergaris titik dari Button. */}
                   <Button size="sm" variant="quiet" disabled={push.isPending} blocked={!p.olt_id}
-                          title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Klik untuk mengubah profil dan memilih OLT-nya." : undefined}
+                          className={p.olt_id ? "font-semibold" : ""}
+                          title={!p.olt_id ? "Profil Semua OLT tidak didorong ke satu OLT. Klik untuk mengubah profil dan memilih OLT-nya." : `Dorong profil ini ke OLT ${p.olt_name ?? ""}`}
                           aria-label={!p.olt_id ? `Simpan ${p.name} ke OLT (profil Semua OLT, klik untuk memilih OLT)` : `Simpan ${p.name} ke OLT`}
                           onClick={() => { if (!p.olt_id) { setDrawer({ edit: p }); return; } setPushTarget(p.id); push.mutate(p); }}>{pushLabel(p)}</Button>
                   <Button size="sm" variant="dangerQuiet" blocked={p.onu_count > 0}

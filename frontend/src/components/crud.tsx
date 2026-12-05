@@ -491,28 +491,31 @@ export function TableCard<T>({ query, columns, empty, emptyAction, emptyIcon, ro
 /** Pola "5/8" + bar 48x4 (DESIGN 12.8), sama seperti signal bar.
  *  Bar-nya kini Bar bersama dari data.tsx (bukan salinan markup sendiri). */
 export function UsageBar({ used, capacity, active }: { used: number; capacity: number | null; active?: number }) {
+  // active (mis. ONU online pada port PON): bar adalah pangsa aktif
+  // dari yang terpasang (active/used), BUKAN dari kapasitas. Bar
+  // lama memakai kapasitas sebagai penyebut sehingga port berisi
+  // 4 ONU yang semuanya online tampil sebagai segmen kecil 4/128
+  // yang terbaca "sedikit yang online" padahal teksnya "Semua
+  // online" (tangkapan putaran 54). Kapasitas disebut pemanggil
+  // sebagai teks di samping bar, bukan sebagai penyebut bar.
+  // Angka active/used juga ditulis pemanggil sebagai teks, jadi
+  // cabang ini hanya menggambar barnya.
+  if (active !== undefined) {
+    const activePct = used > 0 ? Math.min(Math.max(active, 0) / used, 1) * 100 : 0;
+    const restPct = used > 0 ? 100 - activePct : 0;
+    return (
+      <span className="flex h-[7px] w-full min-w-12 overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--text-muted)_24%,transparent)]" aria-hidden>
+        <span className="h-full bg-fiber transition-[width] duration-300 ease-out motion-reduce:transition-none" style={{ width: `${activePct}%` }} />
+        <span className="h-full bg-[color-mix(in_srgb,var(--text-muted)_55%,transparent)] transition-[width] duration-300 ease-out motion-reduce:transition-none" style={{ width: `${restPct}%` }} />
+      </span>
+    );
+  }
   // Kapasitas belum diisi: tampilkan hitungan ONU saja. Bar kosong dan
   // peringatan berulang di setiap baris membuat tabel ramai tanpa menambah
   // informasi; pengingat mengisi kapasitas cukup satu baris di halaman.
   if (!capacity) return <span className="font-mono-num">{used} ONU</span>;
   const pct = Math.min(used / capacity, 1) * 100;
   const tone = pct >= 100 ? "bg-down" : pct >= 90 ? "bg-warn" : "bg-fiber";
-  // active (mis. ONU online pada port PON): segmen cobalt untuk yang
-  // aktif dan segmen redup untuk sisa terpasang, supaya bar tidak
-  // terbaca sebagai jumlah online padahal isinya total terpasang.
-  if (active !== undefined) {
-    const activePct = Math.min(Math.max(active, 0) / capacity, 1) * 100;
-    const restPct = Math.max(pct - activePct, 0);
-    return (
-      <span className="flex w-full min-w-28 items-center gap-2 font-mono-num">
-        <span className="flex h-[7px] min-w-12 flex-1 overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--text-muted)_24%,transparent)]" aria-hidden>
-          <span className={`h-full transition-[width] duration-300 ease-out motion-reduce:transition-none ${tone}`} style={{ width: `${activePct}%` }} />
-          <span className="h-full bg-[color-mix(in_srgb,var(--text-muted)_55%,transparent)] transition-[width] duration-300 ease-out motion-reduce:transition-none" style={{ width: `${restPct}%` }} />
-        </span>
-        <span className="shrink-0">{used}/{capacity}</span>
-      </span>
-    );
-  }
   return (
     <span className="flex w-full min-w-28 items-center gap-2 font-mono-num">
       <Bar pct={pct} tone={tone} className="min-w-12 flex-1" />

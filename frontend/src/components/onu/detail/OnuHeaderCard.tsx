@@ -21,7 +21,7 @@ import type { OnuModalState } from "../modals/OnuActionModals";
 import { OnuHardwareRearPanel } from "./OnuHardwareCard";
 import {
   Block, configStateLabel, DASH, downCauseLabel, DRow, fmtDistance, fromMasterOrDescription,
-  matchStateLabel, onuOnline, orDash, orNone, stateTone, TRow,
+  matchStateLabel, NONE, onuOnline, orDash, orNone, stateTone, TRow,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
 
@@ -277,7 +277,7 @@ export function OnuIdentityCard(
                    href={`https://www.openstreetmap.org/?mlat=${d.latitude}&mlon=${d.longitude}#map=17/${d.latitude}/${d.longitude}`}>
                   {coordText(d.latitude, d.longitude)}
                 </a>
-              : DASH} onEdit={() => onAction({ kind: "location" })} />
+              : NONE} onEdit={() => onAction({ kind: "location" })} />
           </div>
         </Block>
   );

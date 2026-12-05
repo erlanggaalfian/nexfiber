@@ -106,9 +106,9 @@ export function OnuHardwareCard(
                             asal data sekali di chip bawah tabel (sama
                             seperti kartu mobile), bukan kalimat yang
                             diulang di setiap baris. */}
-                        <td className="text-faint">—</td>
-                        <td className="text-faint">—</td>
-                        <td className="text-faint">—</td>
+                        <td className="text-muted">—</td>
+                        <td className="text-muted">—</td>
+                        <td className="text-muted">—</td>
                       </>)}
                       <td className="text-right">
                         <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi eth_0/${i + 1}`}
@@ -197,9 +197,9 @@ export function OnuHardwareCard(
                         <td className="text-muted">{cfg.mode ? ethModeLabel(cfg.mode) : "—"}</td>
                         <td className="font-mono-num text-muted"><span className="block truncate" title={cfg.ssid ?? undefined}>{cfg.ssid ? cfg.ssid : "—"}</span></td>
                       </>) : (<>
-                        <td className="text-faint">—</td>
-                        <td className="text-faint">—</td>
-                        <td className="text-faint">—</td>
+                        <td className="text-muted">—</td>
+                        <td className="text-muted">—</td>
+                        <td className="text-muted">—</td>
                       </>)}
                       <td className="text-right">
                         <ConfigureLink disabled={cfgBlocked} label={`Konfigurasi wifi_0/${i + 1}`}

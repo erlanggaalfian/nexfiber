@@ -18,9 +18,15 @@ const TONE_TEXT = {
   idle: "text-muted",
 } as const;
 
-export function StatCard({ label, value, context, tone, smallValue = false }: {
+export function StatCard({ label, value, context, tone, smallValue = false, mono = true }: {
   label: string;
   value: string;
+  /** Nilai kata (mis. "Aktif") memakai huruf UI biasa, bukan mono:
+   *  mono di aplikasi ini untuk angka dan identifier (DESIGN §4,
+   *  pola Metric Monitoring OLT), kata status berhuruf mono besar
+   *  terbaca seperti keluaran terminal dan tidak sejajar kartu
+   *  angka di sebelahnya (tangkapan TR-069 putaran 54). */
+  mono?: boolean;
   /** Baris keterangan di dasar kartu: nilai panjang tidak boleh ikut
    *  membungkus di ubin separuh lebar mobile, dan konteks antar kartu
    *  sebaris sejajar di dasar seperti KpiCard. ReactNode supaya angka
@@ -38,7 +44,7 @@ export function StatCard({ label, value, context, tone, smallValue = false }: {
       <p className="text-xxs font-semibold tracking-wider text-muted uppercase">{label}</p>
       <div className="mt-2 flex items-center gap-2">
         {tone && <span aria-hidden className={`size-2 shrink-0 rounded-full bg-current ${TONE_TEXT[tone]}`} />}
-        <span className={`font-mono-num font-bold tracking-[-0.015em] ${tone ? TONE_TEXT[tone] : "text-ink"} ${smallValue ? "text-base sm:text-xl" : "text-xl leading-none sm:text-kpi"}`}>{value}</span>
+        <span className={`${mono ? "font-mono-num" : ""} font-bold tracking-[-0.015em] ${tone ? TONE_TEXT[tone] : "text-ink"} ${smallValue ? "text-base sm:text-xl" : "text-xl leading-none sm:text-kpi"}`}>{value}</span>
       </div>
       {context && <p className="mt-auto pt-2 text-xs text-muted">{context}</p>}
     </div>

@@ -482,7 +482,7 @@ check("blok Identitas memakai label hasil rename + `None` untuk nilai kosong", (
   for (const l of ["Board", "Port", "GPON channel"]) {
     assert.ok(!rows.includes(l), `baris yang dibuang muncul lagi: ${l}`);
   }
-  assert.ok(page.includes('const NONE = <span className="italic text-faint">None</span>'),
+  assert.ok(page.includes('const NONE = <span className="italic text-muted">None</span>'),
             "`None` miring seperti acuan");
   assert.ok(page.includes("function fromMasterOrDescription"), "sumber nilai tetap data nyata");
 });

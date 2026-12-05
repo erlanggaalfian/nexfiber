@@ -58,15 +58,21 @@ type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
    opacity: opacity 50 persen pada teks merah menghasilkan merah muda
    pudar yang terbaca seperti glitch dan gagal kontras. Keluarga isi
    (primary/destructive) tidak punya bentuk terhalang yang sah, jadi
-   jatuh ke garis muted yang sama. */
+   jatuh ke garis muted yang sama. Aksi teks terhalang (quiet,
+   dangerQuiet) memakai garis bawah titik-titik: tanpa isyarat itu
+   teks muted polos terbaca sama seperti tombol nonaktif yang inert,
+   padahal kliknya membuka penjelasan (tangkapan Speed Profile
+   putaran 54: "Simpan ke OLT" dan "Hapus" abu tanpa petunjuk bisa
+   diklik). Keluarga berbingkai sudah terbaca sebagai tombol dari
+   bingkainya, jadi tidak butuh garis bawah. */
 const BLOCKED_VARIANTS: Record<keyof typeof VARIANTS, string> = {
   fiber: "border border-line bg-surface text-muted hover:bg-sunken",
   primary: "border border-line bg-surface text-muted hover:bg-sunken",
   secondary: "border border-line bg-surface text-muted hover:bg-sunken",
-  quiet: "text-muted hover:underline",
+  quiet: "text-muted underline decoration-dotted underline-offset-4 hover:decoration-solid",
   ghost: "text-muted hover:bg-sunken",
   danger: "border border-line text-muted hover:bg-sunken",
-  dangerQuiet: "text-muted hover:underline",
+  dangerQuiet: "text-muted underline decoration-dotted underline-offset-4 hover:decoration-solid",
   dangerSolid: "border border-line bg-surface text-muted hover:bg-sunken",
   destructive: "border border-line bg-surface text-muted hover:bg-sunken",
 };

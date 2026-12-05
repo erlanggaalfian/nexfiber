@@ -101,12 +101,15 @@ export function OltPonTable({ ports, oltId, isManager }: {
                 <span className="font-mono-num font-medium">{ponLabel(p.slot, p.port)}</span>
                 <StatusBadge status={ponStatus(p)} withLabel />
               </div>
-              <p className="mt-1 text-xs text-muted"><UsageBar used={p.onu_count} capacity={p.capacity} active={p.online_count} /></p>
+              {/* Bar pangsa online dari terpasang, sama seperti desktop;
+                  kapasitas disebut teks, bukan penyebut bar. */}
+              <p className="mt-2"><UsageBar used={p.onu_count} capacity={p.capacity} active={p.online_count} /></p>
               {/* Pemisah "·" di dalam segmen nowrap berikutnya (pola
                   OltManagement): bungkus baris tidak meninggalkan
                   pemisah sendirian di ujung baris. */}
               <p className="mt-1.5 flex flex-wrap gap-x-1.5 font-mono-num text-xs text-muted">
-                <span>{p.online_count} online dari {p.onu_count} ONU</span>
+                <span>{p.onu_count === 0 ? "Belum ada ONU" : `${p.online_count} dari ${p.onu_count} online`}</span>
+                <span className="whitespace-nowrap">· kapasitas {p.capacity}</span>
                 <span className="whitespace-nowrap">· sinyal {p.avg_rx_dbm === null ? "—" : `${fmt1(p.avg_rx_dbm)} dBm`}</span>
                 {/* Tx/suhu ikut tampil di kartu bila perangkat melaporkannya,
                     sama seperti kolom desktop; kosong tidak ditulis. */}
@@ -129,17 +132,14 @@ export function OltPonTable({ ports, oltId, isManager }: {
               <td className="font-mono-num font-semibold">{ponLabel(p.slot, p.port)}</td>
               <td><StatusBadge status={ponStatus(p)} withLabel /></td>
               <td className="text-right" title={`${p.online_count} online, ${p.onu_count} terpasang dari kapasitas ${p.capacity}`}>
-                {/* Baris pertama jumlah online, bar di bawahnya dua nada:
-                    cobalt untuk online, redup untuk sisa terpasang,
-                    terhadap kapasitas. Angka total tidak diulang dua
-                    kali dalam satu sel. Kepala kolom menyebut kedua
-                    hitungan itu supaya angka bar tidak terbaca sebagai
-                    jumlah online kedua. */}
-                {/* Semua terpasang online: angka yang sama tidak ditulis
-                    dua kali ("4 online" lalu bar "4/128"); baris pertama
-                    menyatakan keadaannya, bar menyebut kapasitasnya. */}
-                <span className="block font-mono-num">{p.onu_count === 0 ? "Belum ada ONU" : p.online_count === p.onu_count ? "Semua online" : `${p.online_count} online`}</span>
-                <UsageBar used={p.onu_count} capacity={p.capacity} active={p.online_count} />
+                {/* Bar adalah pangsa online dari terpasang: port 4 ONU
+                    yang semuanya online tampil penuh, bukan segmen
+                    kecil 4/128 yang terbaca sedikit yang online
+                    (tangkapan putaran 54). Kapasitas disebut sebagai
+                    teks di bawah bar, bukan penyebut bar. */}
+                <span className="block font-mono-num">{p.onu_count === 0 ? "Belum ada ONU" : `${p.online_count} dari ${p.onu_count} online`}</span>
+                <span className="mt-1 block"><UsageBar used={p.onu_count} capacity={p.capacity} active={p.online_count} /></span>
+                <span className="mt-1 block font-mono-num text-xs text-muted">kapasitas {p.capacity}</span>
               </td>
               <td className="text-right"><OpticalBadge kind="neutral" title={p.avg_rx_dbm === null ? "Rata-rata sinyal: tanpa bacaan" : `Rata-rata sinyal ${fmt1(p.avg_rx_dbm)} dBm`} dbm={p.avg_rx_dbm} /></td>
               {hasTx && <td className="text-right"><OpticalBadge kind="tx" dbm={p.tx_power_dbm} /></td>}
