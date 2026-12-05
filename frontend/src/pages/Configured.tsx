@@ -214,10 +214,11 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
       </td>
       <td className="text-center">
         {/* Kolom Status tabel ini ikon-saja (permintaan user 2026-10-28):
-         * keterangan lengkap tetap ada di title (hover mouse) dan di
-         * sr-only untuk pembaca layar — withLabel={false} memakai keduanya
-         * lewat StatusBadge, tanpa tooltip kustom. Kartu mobile halaman
-         * ini tetap berlabel karena sentuhan tidak punya hover. */}
+         * keterangan lengkap tetap ada di title (hover mouse) dan sebagai
+         * nama aksesibel lingkaran ikon untuk pembaca layar —
+         * withLabel={false} memakai keduanya lewat StatusBadge, tanpa
+         * tooltip kustom. Kartu mobile halaman ini tetap berlabel karena
+         * sentuhan tidak punya hover. */}
         <StatusBadge status={onuStatusKey(o)}
                      reason={o.last_down_reason} withLabel={false} />
       </td>

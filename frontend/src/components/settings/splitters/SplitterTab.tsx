@@ -70,7 +70,10 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
           /* Koordinat 14%: pasangan lintang/bujur lima desimal muat
              satu baris di desktop, tidak pecah dua/tiga baris. */
           { label: "Koordinat", className: "hidden w-[14%] text-right lg:table-cell" },
-          { label: "Penggunaan", className: "w-[15%]" }, { label: "Zona", className: "w-[11%]" },
+          /* Penggunaan rata kanan seperti nilainya (UsageBar alignEnd):
+             kepala rata kiri membuat angka "1 ONU" menggantung jauh
+             dari judul kolomnya (tangkapan putaran 63). */
+          { label: "Penggunaan", className: "w-[15%] text-right" }, { label: "Zona", className: "w-[11%]" },
           /* Aksi 18%: Ubah + Hapus sebaris butuh sekitar 155px; 11% lama
              membuat keduanya bertumpuk dan baris setinggi 110px. */
           { label: "Aksi", className: "w-[18%] text-right" },

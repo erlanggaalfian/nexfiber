@@ -234,4 +234,38 @@ check("gulir fokus mobile tidak tertutup bar lengket dan navbar", () => {
     "bar aksi Authorize harus tetap di atas navbar bawah");
 });
 
+check("lencana status ikon-saja ber-title dan bernama aksesibel di lingkaran luar", () => {
+  const badge = src("components", "ui", "StatusBadge.tsx");
+  assert.ok(badge.includes('role="img" aria-label={full} title={full}'),
+    "lingkaran ikon-saja harus memegang title dan aria-label lengkap");
+  assert.ok(!badge.includes("DataStatusBadge"),
+    "teks sr-only di dalam lingkaran ikon-saja kembali (terbaca terpotong tanpa title)");
+  assert.ok(badge.includes("<StatusGlyph status={status} />"),
+    "ikon-saja harus menggambar glyph langsung dari peta status bersama");
+});
+
+check("sel ONU online OLT Management membungkus segmen LOS, bukan meluber", () => {
+  assert.ok(oltMgmt.includes("flex flex-wrap items-center justify-end gap-x-2"),
+    "sel ONU online harus flex-wrap rata kanan");
+  assert.ok(!oltMgmt.includes('className="inline-flex items-center gap-2 font-mono-num whitespace-nowrap"'),
+    "sel nowrap lama yang meluber pada hitungan 4 digit kembali");
+  assert.ok(oltMgmt.includes('className: isSuper ? "w-[14%] text-right" : "w-[16%] text-right"'),
+    "lebar kolom ONU online harus menampung hitungan 4 digit");
+  assert.ok(oltMgmt.includes("ONU online${o.onu_count > 0"),
+    "title sel harus menyebut persen online");
+});
+
+check("kepala kolom Penggunaan Splitters rata kanan seperti nilainya", () => {
+  const splitterTab = src("components", "settings", "splitters", "SplitterTab.tsx");
+  assert.ok(splitterTab.includes('{ label: "Penggunaan", className: "w-[15%] text-right" }'),
+    "kepala Penggunaan harus text-right mengikuti UsageBar alignEnd");
+});
+
+check("kolom angka Pool IP cukup lebar untuk hitungan besar", () => {
+  assert.ok(networkTabs.includes('className="w-[12%] text-right">Terpakai'),
+    "Terpakai harus 12% untuk pasangan terpakai/total besar");
+  assert.ok(networkTabs.includes('className="w-[8%] text-right">Bebas'),
+    "Bebas harus 8% untuk hitungan 7 digit");
+});
+
 console.log(`\n${passed} pemeriksaan lulus`);

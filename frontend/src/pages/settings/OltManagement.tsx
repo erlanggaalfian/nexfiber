@@ -6,7 +6,7 @@ import { useForm } from "react-hook-form";
 import { Link, Navigate, useNavigate } from "react-router";
 import * as z from "zod";
 import { masterName } from "../../lib/formSchemas";
-import { Bar, PageTitle, StatusBadge, fmtDateTime, fmtTemp, vendorLabel } from "../../components/data";
+import { Bar, PageTitle, StatusBadge, fmt1, fmtDateTime, fmtTemp, nf, vendorLabel } from "../../components/data";
 import { CheckField, Drawer, Field, MobileCard, TableCard, cardActions, filterInput, input, rowActions } from "../../components/crud";
 import { ConfirmShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { OltSyncProgressRow } from "../../components/OltSyncProgress";
@@ -437,21 +437,22 @@ export function OltManagement() {
     /* Status 11/12%: kepala "STATUS KONEKSI" satu baris (9% lama
        membungkusnya dua baris, tangkapan 1840); ruangnya dari Aksi. */
     { label: "Status koneksi", className: isSuper ? "w-[11%] text-center whitespace-nowrap" : "w-[12%] text-center whitespace-nowrap" },
-    /* ONU online 13/15%: bar + "226/248" + "1 LOS" nowrap butuh ±175px;
-       11% membuat isinya meluber menempel nilai Suhu (terbukti probe
-       tangkapan 0100). Lebarnya dipertahankan; ruang Aksi diambil dari
-       Nama, Pemilik, dan Status. */
-    { label: "ONU online", className: isSuper ? "w-[13%] text-right" : "w-[15%] text-right" },
+    /* ONU online 14/16%: bar + "1883/2056" + "24 LOS" butuh ±168px;
+       hitungan 4 digit pada 13% lama meluber keluar sel fixed-layout
+       (probe putaran 63). Satu persen diambil dari Aksi; segmen LOS
+       tetap bisa turun baris (flex-wrap di sel) pada lebar lg sempit
+       alih-alih terpotong. */
+    { label: "ONU online", className: isSuper ? "w-[14%] text-right" : "w-[16%] text-right" },
     { label: "Suhu", className: isSuper ? "hidden w-[6%] text-right xl:table-cell" : "hidden w-[7%] text-right xl:table-cell" },
     // Sinkron 12/13%: tanggal "04 Des 26, 13:56" nowrap butuh ±155px;
     // 10% lama membungkusnya jadi dua baris (tangkapan 1350).
     { label: "Sinkron terakhir", className: isSuper ? "w-[12%] text-right" : "w-[13%] text-right" },
-    // Aksi 22% menampung tiga tombol teks sebaris (Ubah, Cek koneksi,
-    // Hapus, sekitar 260px termasuk bantalan sel; audit tabel
-    // 2026-12-03 membuktikan 22% muat). Tipe dan Suhu tampil mulai xl;
-    // di bawah itu ruangnya untuk bar ONU online dan Aksi, nilainya
-    // tetap ada di kartu di bawah lg dan di Detail OLT.
-    { label: "Aksi", className: "w-[22%] text-right" },
+    // Aksi 21% menampung tiga tombol teks sebaris (Ubah, Cek koneksi,
+    // Hapus, sekitar 210px termasuk bantalan sel pada tangkapan
+    // putaran 63); satu persennya pindah ke ONU online. Tipe dan Suhu
+    // tampil mulai xl; di bawah itu ruangnya untuk bar ONU online dan
+    // Aksi, nilainya tetap ada di kartu di bawah lg dan di Detail OLT.
+    { label: "Aksi", className: "w-[21%] text-right" },
   ];
   const connected = (olts.data ?? []).filter((o) => o.status === "online").length;
 
@@ -553,9 +554,16 @@ export function OltManagement() {
               {o.status !== "online" ? (
                 <span className="font-mono-num text-muted">—/{o.onu_count}</span>
               ) : (
-                <span className="inline-flex items-center gap-2 font-mono-num whitespace-nowrap">
-                  <Bar pct={o.onu_count > 0 ? (o.onu_online / o.onu_count) * 100 : 0} tone="bg-signal-good" className="w-10 shrink-0" />
-                  {o.onu_online}/{o.onu_count}{o.onu_los > 0 ? <span className="ml-1 shrink-0 font-semibold whitespace-nowrap text-down">{o.onu_los} LOS</span> : null}
+                /* flex-wrap: pada lebar lg sempit segmen LOS turun ke
+                   baris kedua rata kanan, bukan meluber keluar sel
+                   fixed-layout (probe putaran 63: "1883/2056 24 LOS"
+                   terpotong). Judul sel menyebut persennya, angka yang
+                   tidak muat disebut di sel tanpa memadatkannya. */
+                <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 font-mono-num"
+                      title={`${nf.format(o.onu_online)} dari ${nf.format(o.onu_count)} ONU online${o.onu_count > 0 ? ` (${fmt1((o.onu_online / o.onu_count) * 100)}%)` : ""}${o.onu_los > 0 ? ` · ${nf.format(o.onu_los)} LOS` : ""}`}>
+                  <Bar pct={o.onu_count > 0 ? (o.onu_online / o.onu_count) * 100 : 0} tone="bg-signal-good" className="w-9 shrink-0" />
+                  <span className="whitespace-nowrap">{o.onu_online}/{o.onu_count}</span>
+                  {o.onu_los > 0 ? <span className="shrink-0 font-semibold whitespace-nowrap text-down">{o.onu_los} LOS</span> : null}
                 </span>
               )}
             </td>

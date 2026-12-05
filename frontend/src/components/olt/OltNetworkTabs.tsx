@@ -131,7 +131,11 @@ export function OltPoolsTab({ oltId }: { oltId: number }) {
           <>
             <div className="hidden overflow-x-auto lg:block">
               <table className="tbl tbl--fixed">
-                <thead><tr><th scope="col" className="w-[16%]">Nama</th><th scope="col" className="w-[17%]">Rentang</th><th scope="col" className="w-[8%]">Jenis</th><th scope="col" className="w-[10%] text-right">Terpakai</th><th scope="col" className="w-[6%] text-right">Bebas</th><th scope="col" className="w-[15%]">IP bebas berikutnya</th><th scope="col" className="w-[16%]">Catatan</th><th scope="col" className="w-[12%] text-right">Aksi</th></tr></thead>
+                {/* Terpakai 12% dan Bebas 8%: pasangan "12.345 / 65.536"
+                    dan hitungan bebas 7 digit meluber pada lebar lama
+                    10%/6% di tabel fixed-layout; ruangnya dari Nama dan
+                    Catatan yang membungkus/terpotong ber-title. */}
+                <thead><tr><th scope="col" className="w-[14%]">Nama</th><th scope="col" className="w-[17%]">Rentang</th><th scope="col" className="w-[8%]">Jenis</th><th scope="col" className="w-[12%] text-right">Terpakai</th><th scope="col" className="w-[8%] text-right">Bebas</th><th scope="col" className="w-[15%]">IP bebas berikutnya</th><th scope="col" className="w-[14%]">Catatan</th><th scope="col" className="w-[12%] text-right">Aksi</th></tr></thead>
                 <tbody>
                   {q.data.map((p) => (
                     <tr key={p.id}>

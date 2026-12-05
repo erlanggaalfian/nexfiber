@@ -1,4 +1,4 @@
-import { StatusBadge as DataStatusBadge, StatusGlyph, statusParts, statusTone } from "../data";
+import { StatusGlyph, statusParts, statusTone } from "../data";
 
 /** Kapsul status ramping (Precision Utility 2026-12-01): `text-xs
  *  font-medium px-2 py-0.5 rounded-full` + dot 6px + latar tint lembut
@@ -16,9 +16,9 @@ import { StatusBadge as DataStatusBadge, StatusGlyph, statusParts, statusTone } 
  *  termasuk status kesehatan OLT (online/offline/unreachable). Status
  *  tak dikenal jatuh ke "Belum diketahui". `withLabel=false` hanya
  *  untuk kolom sempit (lihat pengecualian Configured di DESIGN §8):
- *  label tetap ada untuk pembaca layar (sr-only) dan tooltip lengkap
- *  di `title`; dot tidak dirender dalam mode ikon-saja (ikon pembeda
- *  sudah menjadi penanda).
+ *  label lengkap tetap ada sebagai nama aksesibel lingkaran ikon
+ *  (role img + aria-label) dan tooltip `title`; dot tidak dirender
+ *  dalam mode ikon-saja (ikon pembeda sudah menjadi penanda).
  *
  *  CATATAN: kapsul (rounded-full) adalah penyimpangan sadar dari
  *  larangan pill DESIGN §6 — diputuskan spesifikasi Precision Utility
@@ -91,11 +91,19 @@ export function StatusBadge({
   /* Tanpa label (kartu mobile + kolom Status tabel): ikon saja dalam
      lingkaran bertint 32px — logo status cukup menunjukkan keadaan,
      label penuh tetap di tooltip + pembaca layar (perintah pemilik
-     2026-12-01: status mobile cukup logonya). */
+     2026-12-01: status mobile cukup logonya). Lingkaran luar yang
+     memegang title dan nama aksesibelnya (role img + aria-label dari
+     statusParts yang sama): tooltip menutupi seluruh lingkaran, bukan
+     hanya kotak ikon di tengahnya, dan tidak ada teks sr-only yang
+     terpotong di dalam lingkaran (probe putaran 63 menandai "Online"
+     dan "Dying Gasp · listrik pelanggan mati" sebagai teks terpotong
+     tanpa title pada kartu Graph Data). */
   if (!withLabel) {
+    const { full } = statusParts(status, reason);
     return (
-      <span className={`inline-flex size-8 shrink-0 items-center justify-center rounded-full border ${pill} ${className}`}>
-        <DataStatusBadge status={status} reason={reason} withLabel={false} />
+      <span role="img" aria-label={full} title={full}
+            className={`inline-flex size-8 shrink-0 items-center justify-center rounded-full border ${pill} ${className}`}>
+        <StatusGlyph status={status} />
       </span>
     );
   }
