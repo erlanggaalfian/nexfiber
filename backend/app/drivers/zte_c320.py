@@ -34,7 +34,7 @@ from app.drivers.errors import (
     is_error_output,
     redact_secrets,
 )
-from app.drivers.transport.output import TRUNCATION_MARKER
+from app.drivers.transport.output import TRUNCATION_MARKER, cap_output
 from app.drivers.transport.snmp import SnmpTransport
 from app.drivers.transport.ssh import SshTransport
 from app.drivers.transport.telnet import TelnetTransport
@@ -541,7 +541,14 @@ class ZteC320Driver(OltDriver):
                     result = await show(command, read_timeout=read_timeout)
                 else:
                     result = await show(command)
-            if TRUNCATION_MARKER in (result or ""):
+            # Normalisasi di titik baca juga: transport/fake yang
+            # mengembalikan None/bytes/bukan teks tidak boleh
+            # meneruskan bentuk itu ke parser (None lolos cek marker
+            # lama lalu meledak di parser; bytes meledak di cek
+            # marker itu sendiri sebagai TypeError yang tidak
+            # tertangkap isolasi fase DriverError).
+            result = cap_output(result)
+            if TRUNCATION_MARKER in result:
                 raise DriverError(
                     f"{command} keluarannya terpotong melebihi batas ukuran")
             return result

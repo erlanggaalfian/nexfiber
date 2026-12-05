@@ -49,16 +49,46 @@ def _in_subtree(oid: str, base_oid: str) -> bool:
     Perbandingan awalan string polos salah: base "...1.1.4" adalah awalan
     string dari "...1.1.40.1" padahal itu tabel lain. Baris dari tabel
     sebelah yang lolos akan dipotong suffix-nya oleh pemanggil menjadi
-    posisi karangan.
+    posisi karangan. Perbandingan tuple komponen menutup celah itu.
     """
-    return oid == base_oid or oid.startswith(base_oid + ".")
+    tup, base = _oid_tuple(oid), _oid_tuple(base_oid)
+    return tup is not None and base is not None \
+        and tup[:len(base)] == base
 
 
 def _oid_tuple(oid: object) -> tuple[int, ...] | None:
+    # ObjectIdentity pysnmp terurai menjadi komponen int bila
+    # diiterasi, dan str()-nya tidak selalu bentuk bertitik polos
+    # pada semua bentuk balasan: komponen int adalah bentuk
+    # kanonisnya. Bytes dikecualikan (iterasinya byte mentah,
+    # bukan komponen OID).
+    if not isinstance(oid, (str, bytes, bytearray)):
+        try:
+            parts = tuple(oid)  # type: ignore[arg-type]
+        except TypeError:
+            parts = ()
+        if parts and all(isinstance(p, int) and not isinstance(p, bool)
+                         and p >= 0 for p in parts):
+            return parts
     try:
         return tuple(int(part) for part in str(oid).split(".") if part != "")
     except ValueError:
         return None
+
+
+def _next_obj(oid: object, base_oid: str) -> ObjectType:
+    """Objek permintaan walk berikutnya dari OID baris terakhir.
+
+    ObjectIdentity pysnmp menolak komponen OID di luar rentang
+    (mis. komponen raksasa dari agen rusak) dengan SmiError;
+    konstruksi ini berada di luar try bulkCmd, jadi tanpa
+    pembungkus galat itu menembus isolasi fase pemanggil yang
+    menangkap DriverError."""
+    try:
+        return ObjectType(ObjectIdentity(oid))
+    except Exception as exc:
+        raise DriverError(
+            f"SNMP walk {base_oid} OID lanjutan tidak sah") from exc
 
 
 def _is_too_big(error_status: object) -> bool:
@@ -112,6 +142,15 @@ class SnmpTransport:
                     f"SNMP get {oid} failed: {error_indication}")
             if error_status:
                 raise DriverError(f"SNMP get {oid} failed: {error_status}")
+            if var_binds is not None \
+                    and not isinstance(var_binds, (list, tuple)):
+                # Bentuk di luar kontrak pysnmp (bukan daftar varbind)
+                # adalah kegagalan transport perangkat, bukan
+                # TypeError yang menembus isolasi fase pemanggil.
+                raise DriverError(
+                    f"SNMP get {oid} balasan tidak dikenal")
+            requested = _oid_tuple(oid)
+            saw_varbind = False
             for item in var_binds or []:
                 if not item:
                     continue
@@ -128,9 +167,21 @@ class SnmpTransport:
                         AttributeError) as exc:
                     raise DriverError(
                         f"SNMP get {oid} balasan tidak dikenal") from exc
+                saw_varbind = True
+                if requested is None or _oid_tuple(_oid) != requested:
+                    # Agen menjawab OID lain dari yang diminta: nilai
+                    # itu bukan bacaan daun ini dan tidak boleh
+                    # diterima sebagai fakta daun yang diminta (mis.
+                    # counter LIVE ONU lain). Exception varbind pun
+                    # hanya berarti "instance tidak ada" bila OID-nya
+                    # memang OID yang diminta.
+                    continue
                 if type(value).__name__ in _EXCEPTION_NAMES:
                     return None
                 return value
+            if saw_varbind:
+                raise DriverError(
+                    f"SNMP get {oid} dijawab OID yang tidak cocok")
             return None
         finally:
             dispatcher = engine.transportDispatcher
@@ -184,11 +235,19 @@ class SnmpTransport:
                     # ber-OID sama seperti baris terakhir: tanpa saringan
                     # ini baris exception ikut terkumpul sebagai data.
                     return False
-                oid_s = str(oid)
+                # Bentuk kanonis dari komponen OID: str() ObjectIdentity
+                # tidak selalu bertitik polos, dan pemeriksaan subtree
+                # wajib pada batas komponen (base "...1.1.4" bukan
+                # leluhur "...1.1.40.1" walau awalan stringnya cocok).
+                tup = _oid_tuple(oid)
+                if tup is None:
+                    raise DriverError(
+                        f"SNMP walk {base_oid} OID tidak terbaca; "
+                        "agen perangkat diduga rusak")
+                oid_s = ".".join(str(p) for p in tup)
                 if not _in_subtree(oid_s, base_oid):
                     return False
-                tup = _oid_tuple(oid_s)
-                if tup is None or (prev_tuple is not None and tup <= prev_tuple):
+                if prev_tuple is not None and tup <= prev_tuple:
                     raise DriverError(
                         f"SNMP walk {base_oid} OID tidak naik tegas di {oid_s}; "
                         "agen perangkat diduga rusak")
@@ -208,7 +267,7 @@ class SnmpTransport:
                 await self._walk_v1(engine, target, base_oid, deadline, accept)
                 return results
 
-            obj = ObjectType(ObjectIdentity(base_oid))
+            obj = _next_obj(base_oid, base_oid)
             max_rep = MAX_REPETITIONS
             too_big_retried = False
             for _round in range(MAX_WALK_ROUNDS):
@@ -243,6 +302,11 @@ class SnmpTransport:
                     # "0 ONUs".
                     reason = error_indication or error_status
                     raise DriverError(f"SNMP walk {base_oid} failed: {reason}")
+                if var_binds is not None \
+                        and not isinstance(var_binds, (list, tuple)):
+                    raise DriverError(
+                        f"SNMP walk {base_oid} balasan tidak dikenal; "
+                        "agen perangkat diduga rusak")
                 if not var_binds:
                     break
                 # pysnmp 6.x bulkCmd: var_binds = list baris, tiap baris list berisi 1 tuple
@@ -270,7 +334,7 @@ class SnmpTransport:
                     last = oid
                 if done or last is None:
                     break
-                obj = ObjectType(ObjectIdentity(last))
+                obj = _next_obj(last, base_oid)
             else:
                 raise DriverError(
                     f"SNMP walk {base_oid} melebihi {MAX_WALK_ROUNDS} putaran; "
@@ -284,7 +348,7 @@ class SnmpTransport:
     async def _walk_v1(self, engine, target, base_oid, deadline, accept) -> None:
         """Walk SNMPv1 lewat GETNEXT berurutan (GETBULK tidak ada di v1),
         dengan batas baris/waktu dan kewajiban OID naik yang sama."""
-        obj = ObjectType(ObjectIdentity(base_oid))
+        obj = _next_obj(base_oid, base_oid)
         for _round in range(MAX_WALK_ROUNDS):
             if time.monotonic() > deadline:
                 raise DriverError(
@@ -315,7 +379,7 @@ class SnmpTransport:
                     "agen perangkat diduga rusak") from exc
             if not accept(oid, value):
                 return
-            obj = ObjectType(ObjectIdentity(oid))
+            obj = _next_obj(oid, base_oid)
         raise DriverError(
             f"SNMP walk {base_oid} melebihi {MAX_WALK_ROUNDS} putaran; "
             "agen perangkat diduga rusak")

@@ -534,8 +534,12 @@ async def run_job(job_id: int, olt_id: int | None,
                         db, job, busy_retry_delay(), "Sinkron SNMP OLT ini sedang berjalan",
                         started_at=claim_token)
                     return
-                async with lock:
-                    await _execute_with_heartbeat(db, job, olt, claim_token)
+                # Kunci diambil di dalam _execute_with_heartbeat:
+                # balapan dua klaim yang sama-sama melihat kunci bebas
+                # membuat yang kedua menunggu di dalam masa heartbeat,
+                # bukan tanpa heartbeat (lihat docstring fungsi itu).
+                await _execute_with_heartbeat(db, job, olt, claim_token,
+                                              lock=lock)
                 return
             # Job CLI: baca berjalan paralel tanpa batas sesi per OLT (perangkat
             # yang menentukan batasnya lewat penolakan sesi); tulis diserialkan
@@ -669,11 +673,40 @@ async def _heartbeat_loop(job_id: int, stop: asyncio.Event,
         except Exception:
             log.warning("heartbeat job %s gagal", job_id)
 
-async def _execute_with_heartbeat(db, job: Job, olt: Olt, claim_token=None) -> None:
+# Batas berhenti heartbeat sesudah eksekusi selesai: heartbeat yang
+# macet di refresh DB (DB stall, pool habis) tidak boleh menggantung
+# penyelesaian job, slot worker, dan kunci tulis CLI yang dipegang
+# run_job di luar fungsi ini. Sesudah batas pertama heartbeat
+# dibatalkan; sesudah batas kedua ia ditinggalkan (task-nya tetap
+# tercatat lewat _job_done_callback jalur task job, dan refresh
+# berikutnya tidak ada karena loop-nya sudah dibatalkan).
+HEARTBEAT_STOP_TIMEOUT_S = 5.0
+HEARTBEAT_REAP_TIMEOUT_S = 2.0
+
+
+async def _execute_with_heartbeat(db, job: Job, olt: Olt, claim_token=None,
+                                  lock: asyncio.Lock | None = None) -> None:
+    """Eksekusi handler dengan heartbeat klaim dan batas keras job.
+
+    `lock` (kunci SNMP per OLT) diambil DI DALAM masa heartbeat:
+    sebelumnya kunci diambil sebelum heartbeat mulai, sehingga job
+    yang menunggu kunci di belakang job SNMP panjang tidak pernah
+    menyegarkan locked_at dan stale-release me-requeue-nya selagi
+    eksekusi pertamanya masih menunggu; eksekusi zombie itu lalu
+    menjalankan handler bersamaan dengan klaim penggantinya.
+    Batas keras job menutupi masa tunggu kunci + eksekusi."""
     stop = asyncio.Event()
     hb = asyncio.create_task(_heartbeat_loop(job.id, stop, claim_token))
+
+    async def _run() -> None:
+        if lock is None:
+            await _execute(db, job, olt, claim_token)
+        else:
+            async with lock:
+                await _execute(db, job, olt, claim_token)
+
     try:
-        await asyncio.wait_for(_execute(db, job, olt, claim_token), timeout=JOB_TIMEOUT_S)
+        await asyncio.wait_for(_run(), timeout=JOB_TIMEOUT_S)
     except TimeoutError:
         # Batas keras worker: sebabnya batas waktu job, bukan bug
         # internal. Pesan eksplisit ini yang disimpan _fail;
@@ -682,7 +715,16 @@ async def _execute_with_heartbeat(db, job: Job, olt: Olt, claim_token=None) -> N
             f"Job dihentikan batas waktu {int(JOB_TIMEOUT_S // 60)} menit")
     finally:
         stop.set()
-        await hb
+        done, _pending = await asyncio.wait(
+            {hb}, timeout=HEARTBEAT_STOP_TIMEOUT_S)
+        if not done:
+            hb.cancel()
+            await asyncio.wait({hb}, timeout=HEARTBEAT_REAP_TIMEOUT_S)
+        if hb.done() and not hb.cancelled():
+            exc = hb.exception()
+            if exc is not None:
+                log.warning("heartbeat job %s berakhir dengan galat: %s",
+                            job.id, exc)
 
 async def _execute(db, job: Job, olt: Olt, claim_token=None) -> None:
     # Job ACS tidak menyentuh OLT: membangun driver mendekripsi

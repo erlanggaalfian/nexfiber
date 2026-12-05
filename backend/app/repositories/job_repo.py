@@ -6,7 +6,7 @@ the same code keeps working unchanged if a second worker is ever added.
 import random
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import Integer, case, cast, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.job import Job
@@ -266,6 +266,18 @@ async def release_stale_locks(db: AsyncSession, older_than: timedelta) -> int:
         .where(Job.status == "running", stale,
                Job.attempts >= Job.max_attempts)
         .values(status="failed", finished_at=now, locked_at=None, locked_by=None,
+                # Durasi dari started_at klaim terakhir, sama seperti
+                # mark_failed jalur biasa: tanpa ini baris terminal
+                # worker-mati tampil tanpa durasi padahal waktu
+                # mulainya tercatat. greatest(..., 0) menjaga skew
+                # jam antarproses tidak menghasilkan durasi negatif.
+                duration_ms=case(
+                    (Job.started_at.is_not(None),
+                     func.greatest(
+                         cast(func.extract(
+                             "epoch", now - Job.started_at) * 1000,
+                             Integer), 0)),
+                    else_=None),
                 error_code="WorkerDied",
                 error_message="Worker mati saat job berjalan dan percobaan sudah habis")
     )
@@ -472,4 +484,6 @@ async def active_for_onu(db: AsyncSession, onu_id: int,
 def _duration_ms(started_at: datetime | None, finished_at: datetime) -> int | None:
     if started_at is None:
         return None
-    return int((finished_at - started_at).total_seconds() * 1000)
+    # Skew jam antara proses yang mengklaim dan yang menyelesaikan
+    # tidak boleh menghasilkan durasi negatif yang tampil di Logs.
+    return max(0, int((finished_at - started_at).total_seconds() * 1000))
