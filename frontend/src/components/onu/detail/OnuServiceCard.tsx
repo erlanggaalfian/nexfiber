@@ -6,6 +6,7 @@
  *  supaya penurunan dinamisnya (katalog ONU Types + `port_configs`) tinggal di
  *  satu tempat; posisi dan tampilannya di blok ini tidak berubah.
  */
+import { CircleNotch } from "@phosphor-icons/react";
 import type { OnuModalState } from "../modals/OnuActionModals";
 import { cleanProfileName } from "../../../lib/profileName";
 import {
@@ -19,7 +20,7 @@ import { InfoTag } from "../../ui/StatusBadge";
 
 
 export function OnuServiceCard(
-  { d, ipLive, wanIpLive, isManager, onAction, onVlanPrimer, onOpenTr069, lastRxSample, lastOltRxSample }:
+  { d, ipLive, wanIpLive, isManager, onAction, onVlanPrimer, onOpenTr069, lastRxSample, lastOltRxSample, derivePending, deriveStalled }:
   {
     d: DetailWithVlans;
     ipLive: string | null | undefined; wanIpLive: string | null | undefined;
@@ -28,6 +29,12 @@ export function OnuServiceCard(
     onOpenTr069?: () => void;
     lastRxSample?: { value: number; at: string } | null;
     lastOltRxSample?: { value: number; at: string } | null;
+    /* Derive WAN dari ACS masih berjalan: nilai Setup WAN bisa
+       berubah begitu penyelarasan selesai, jadi ditandai jujur.
+       Stalled = batas ambil ulang halaman habis, penyelarasan
+       berlanjut di latar belakang tanpa pemutar selamanya. */
+    derivePending?: boolean;
+    deriveStalled?: boolean;
   },
 ) {
   /** `null` = backend belum mengirim daftar VLAN (field `vlans`), bukan "tidak ada VLAN". */
@@ -143,6 +150,17 @@ export function OnuServiceCard(
                   {wanHasIp && wanIpLive && (online
                     ? <IpLink ip={wanIpLive} title="Buka IP WAN modem di tab baru" />
                     : <IpStatic ip={wanIpLive} />)}
+                  {derivePending && (
+                    <span className="inline-flex items-center gap-1.5 text-xs text-muted" role="status">
+                      <CircleNotch size={13} aria-hidden className="shrink-0 animate-spin text-brand motion-reduce:animate-none" />
+                      Menyelaraskan dari ACS
+                    </span>
+                  )}
+                  {deriveStalled && (
+                    <span className="text-xs text-muted">
+                      Penyelarasan ACS berlanjut di latar belakang, nilai bisa berubah saat halaman dimuat ulang.
+                    </span>
+                  )}
                 </>
               )
             } onEdit={() => onAction({ kind: "onu-mode" })} />

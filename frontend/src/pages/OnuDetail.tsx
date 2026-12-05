@@ -344,9 +344,15 @@ export function OnuDetail() {
   // detail pertama tiba (fetch ACS lambat tidak lagi menahan
   // respons): ambil ulang beberapa kali sampai pending selesai.
   const deriveTries = useRef(0);
-  useEffect(() => { deriveTries.current = 0; }, [routeKey]);
+  /* Keadaan derive untuk tampilan: pending selagi ambil ulang masih
+     berjalan, stalled sesudah batas ambil ulang habis tetapi backend
+     masih menandai pending. Tanpa penanda ini nilai WAN lama tampil
+     seolah final padahal penyelarasan ACS belum selesai. */
+  const [deriveStalled, setDeriveStalled] = useState(false);
+  useEffect(() => { deriveTries.current = 0; setDeriveStalled(false); }, [routeKey]);
   useEffect(() => {
-    if (!onu.data?.wan_derive_pending || deriveTries.current >= 6) return;
+    if (!onu.data?.wan_derive_pending) { setDeriveStalled(false); return; }
+    if (deriveTries.current >= 6) { setDeriveStalled(true); return; }
     deriveTries.current += 1;
     const t = setTimeout(() => { void onu.refetch(); }, 3000);
     return () => clearTimeout(t);
@@ -607,6 +613,8 @@ export function OnuDetail() {
           onOpenTr069={() => setTr069ProfileOpen(true)}
           lastRxSample={lastSignalSample(signal.data, "rx_power_dbm")}
           lastOltRxSample={lastSignalSample(signal.data, "olt_rx_power_dbm")}
+          derivePending={Boolean(d.wan_derive_pending) && !deriveStalled}
+          deriveStalled={Boolean(d.wan_derive_pending) && deriveStalled}
         />
       </div>
 

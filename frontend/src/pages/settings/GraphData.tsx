@@ -529,8 +529,12 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                         /* Semua sampel nol: garis rata di dasar sumbu terbaca
                            seperti sumbu itu sendiri. Keadaan jujurnya teks,
                            setinggi area grafik supaya kartu tetap sejajar. */
-                        <div className="flex h-[9.75rem] items-center justify-center px-2 text-center text-sm text-muted">
-                          Semua sampel 0 Mbps pada rentang ini.
+                        <div className="flex h-[9.75rem] flex-col items-center justify-center gap-2 px-2 text-center">
+                          <ChartLine size={22} aria-hidden className="text-faint" />
+                          <p className="text-sm text-muted">Semua sampel 0 Mbps pada rentang ini.</p>
+                          {/* Garis dasar sumbu: area grafik tetap terbaca
+                              sebagai grafik bernilai nol, bukan kartu rusak. */}
+                          <div aria-hidden className="mt-1 w-full max-w-56 border-b border-line" />
                         </div>
                       ) : (
                         <LineChart

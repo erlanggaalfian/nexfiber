@@ -280,6 +280,13 @@ function JobLoading({ jobId, status, since }: {
   const started = since ? Date.parse(since) : NaN;
   const secs = Number.isFinite(started)
     ? Math.max(0, Math.floor((now - started) / 1000)) : null;
+  /* Job sinkron bisa berjalan menit-menitan: "150 detik" terbaca
+     lambat, jadi menit dipisah supaya lamanya langsung tertangkap.
+     Hitungan detik disembunyikan dari pembaca layar: wilayah
+     role=status yang berubah tiap detik akan diumumkan berulang. */
+  const dur = secs === null ? null
+    : secs < 60 ? `${secs} detik`
+    : `${Math.floor(secs / 60)} mnt ${secs % 60} dtk`;
   return (
     <div role="status" aria-label={`Job ${jobId} ${jobStatusLabel(status)}`}>
       <p className="flex items-center gap-1.5 text-muted">
@@ -287,7 +294,7 @@ function JobLoading({ jobId, status, since }: {
                      className="shrink-0 animate-spin text-brand motion-reduce:animate-none" />
         <span>
           Job #{jobId}: {jobStatusLabel(status)}
-          {secs !== null ? ` · ${secs} detik` : ""}
+          {dur !== null && <span aria-hidden>{` · ${dur}`}</span>}
         </span>
       </p>
       <div className="mt-2 h-1 overflow-hidden rounded-full bg-line" aria-hidden>

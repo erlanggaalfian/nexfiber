@@ -27,6 +27,7 @@ import {
   type Splitter, type Vlan, type Zone,
 } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { NONE } from "../components/onu/detail/shared";
 
 /* Label filter status diturunkan dari peta status bersama
    (statusParts), bukan salinan kedua: daftar nilai tetap lokal
@@ -145,7 +146,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
             <MetaItem label="Rx OLT">
               <OpticalBadge kind="neutral" title={o.olt_rx_power_dbm === null ? "Rx OLT: tanpa bacaan" : `Rx OLT ${fmt1(Number(o.olt_rx_power_dbm))} dBm`} dbm={o.olt_rx_power_dbm === null ? null : Number(o.olt_rx_power_dbm)} />
             </MetaItem>
-            <MetaItem label="Splitter" mono>{o.splitter_name ?? <span>None</span>}</MetaItem>
+            <MetaItem label="Splitter" mono>{o.splitter_name ?? NONE}</MetaItem>
             <MetaItem label="Zona">{o.zone_name ?? "—"}</MetaItem>
             {showReason && (
               /* Sebab adalah prosa, bukan angka mono (sama seperti
@@ -244,7 +245,7 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
       <td className="text-right font-mono-num font-semibold text-ink">{o.vlan_number ?? "—"}</td>
       <td className="hidden text-left lg:table-cell">
         <span className="block break-words" title={o.splitter_name ?? undefined}>
-          {o.splitter_name ? <SplitterName name={o.splitter_name} /> : <span>None</span>}
+          {o.splitter_name ? <SplitterName name={o.splitter_name} /> : NONE}
         </span>
       </td>
       <td className="hidden text-left text-muted lg:table-cell">
