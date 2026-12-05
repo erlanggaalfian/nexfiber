@@ -28,6 +28,9 @@ const oltMgmt = src("pages", "settings", "OltManagement.tsx");
 const vlansTab = src("components", "olt", "OltVlansTab.tsx");
 const networkTabs = src("components", "olt", "OltNetworkTabs.tsx");
 const auth = src("lib", "auth.tsx");
+const authorize = src("pages", "AuthorizeOnu.tsx");
+const unconfigured = src("pages", "Unconfigured.tsx");
+const data = src("components", "data.tsx");
 
 let passed = 0;
 const check = (name, fn) => {
@@ -139,6 +142,45 @@ check("petunjuk kata sandi baru tidak menggandakan petunjuk ulangi", () => {
   assert.ok(!auth.includes("Ulangi kata sandi yang sama di bawah."),
     "petunjuk ganda kata sandi kembali");
   assert.ok(auth.includes('? "Kata sandi baru sama."'), "penanda cocok kata sandi hilang");
+});
+
+check("fokus awal Authorize di kontrol pertama, bukan kartu terakhir", () => {
+  assert.ok(!authorize.includes('autoFocus={shouldAutoFocus()} autoComplete="off" {...register("customer_name")}'),
+    "autoFocus Nama pelanggan menggulir halaman ke tengah saat dibuka");
+  assert.ok(authorize.includes('className={input} autoFocus={shouldAutoFocus()}>'),
+    "autoFocus harus di select preset, kontrol pertama formulir");
+});
+
+check("Bridging tidak menggeser pasangan isian Layanan", () => {
+  assert.ok(authorize.includes('onuMode === "routing" ? "" : "sm:col-span-2"'),
+    "grup Mode ONU harus melebar saat Bridging supaya pasangan di bawahnya tetap sejajar");
+});
+
+check("daftar pilihan wajib kosong di Authorize dinyatakan sebabnya", () => {
+  assert.ok(authorize.includes("Belum ada VLAN aktif di OLT ini"), "keadaan VLAN kosong harus dinyatakan");
+  assert.ok(authorize.includes("Buka tab VLAN Detail OLT"), "jalan keluar VLAN kosong hilang");
+  assert.ok(authorize.includes("Belum ada profil unduh untuk OLT ini"), "keadaan profil unduh kosong harus dinyatakan");
+  assert.ok(authorize.includes("Belum ada tipe ONU aktif"), "keadaan tipe kosong harus dinyatakan");
+  assert.ok(authorize.includes("error={noVlans ? undefined :"), "galat Pilih VLAN tidak boleh tampil saat daftarnya kosong");
+});
+
+check("tipe deteksi unknown tampil sebagai Tidak terdeteksi", () => {
+  assert.ok(data.includes('t.trim().toLowerCase() === "unknown" ? "Tidak terdeteksi"'),
+    "helper detectedTypeLabel harus memetakan unknown");
+  assert.ok(unconfigured.includes("detectedTypeLabel(p.onu_type)"), "Unconfigured harus memakai helper bersama");
+  assert.ok(!unconfigured.includes('p.onu_type ?? "—"'), "tipe mentah Unconfigured kembali");
+  assert.ok(authorize.includes("Tipe perangkat belum terdeteksi"), "baris tipe terdeteksi Authorize harus jujur");
+});
+
+check("Ringkasan Authorize memisah kecepatan unduh dan unggah", () => {
+  assert.ok(authorize.includes('sumRow("Kecepatan unduh"'), "baris unduh Ringkasan hilang");
+  assert.ok(authorize.includes('sumRow("Kecepatan unggah"'), "baris unggah Ringkasan hilang");
+  assert.ok(!authorize.includes('sumRow("Kecepatan",'), "baris kecepatan gabungan lama kembali");
+});
+
+check("dialog hapus OLT menyebut sebab tombol Hapus mati", () => {
+  assert.ok(oltMgmt.includes("untuk mengaktifkan tombol Hapus."), "petunjuk ketik nama persis hilang");
+  assert.ok(oltMgmt.includes("Nama belum sama persis dengan nama OLT."), "sebab nama belum sama hilang");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

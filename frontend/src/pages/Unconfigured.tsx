@@ -11,8 +11,8 @@ import { PlusCircle, MagnifyingGlass } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useState } from "react";
 import { useNavigate } from "react-router";
-import { FilterStateNote, MetaItem, MobileCard, TableCard, filterInput, orDash } from "../components/crud";
-import { PageTitle, fmtAgo, fmtDateTime, nf, ponLabel } from "../components/data";
+import { FilterStateNote, MetaItem, MobileCard, TableCard, filterInput } from "../components/crud";
+import { PageTitle, detectedTypeLabel, fmtAgo, fmtDateTime, nf, ponLabel } from "../components/data";
 import { Button } from "../components/ui/button";
 import { InfoTag, TonePill } from "../components/ui/StatusBadge";
 import { api, qs, type Olt, type PendingOnu } from "../lib/api";
@@ -47,7 +47,7 @@ const UnconfiguredCard = memo(function UnconfiguredCard({ p, onAuthorize }: Unco
       </div>
       <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
         <MetaItem label="PON" mono>{ponLabel(p.slot, p.port)}</MetaItem>
-        <MetaItem label="Tipe deteksi" mono title={p.onu_type ?? undefined}>{orDash(p.onu_type)}</MetaItem>
+        <MetaItem label="Tipe deteksi" mono title={p.onu_type ?? undefined}>{detectedTypeLabel(p.onu_type)}</MetaItem>
         {/* Relatif di muka kartu, waktu absolut di title seperti
             kolom tabel desktop (Pertama terlihat absolut di sana). */}
         <MetaItem label="Pertama terlihat" mono title={fmtDateTime(p.first_seen_at)}>{fmtAgo(p.first_seen_at)}</MetaItem>
@@ -83,7 +83,7 @@ const UnconfiguredRow = memo(function UnconfiguredRow({ p, onAuthorize }: Unconf
           — satu kolom, tanpa menghilangkan satu pun titik data. */}
       <td className="text-left">
         <span className="block font-mono-num text-sm font-semibold">{p.serial_number}</span>
-        <span className="block font-mono-num text-xs text-muted">{p.onu_type ?? "—"}</span>
+        <span className="block font-mono-num text-xs text-muted">{detectedTypeLabel(p.onu_type)}</span>
       </td>
       <td className="text-right font-mono-num whitespace-nowrap">{fmtDateTime(p.first_seen_at)}</td>
       <td className="text-right font-mono-num whitespace-nowrap" title={fmtDateTime(p.last_seen_at)}>{fmtAgo(p.last_seen_at)}</td>
@@ -153,7 +153,9 @@ export function Unconfigured() {
   const needle = q.trim().toLowerCase();
   const filtered = needle === "" ? (pending.data ?? [])
     : (pending.data ?? []).filter((p) =>
-        [p.serial_number, p.onu_type ?? "", p.olt_name ?? ""]
+        /* Label tampil ikut dicari: tipe "unknown" tampil sebagai
+           "Tidak terdeteksi", jadi pencarian kata itu harus cocok. */
+        [p.serial_number, p.onu_type ?? "", detectedTypeLabel(p.onu_type), p.olt_name ?? ""]
           .some((v) => v.toLowerCase().includes(needle)));
   const listQuery = { ...pending, data: filtered };
   /* Navigasi stabil supaya memo baris tidak batal tiap render. */

@@ -17,7 +17,7 @@ import * as z from "zod";
 import { decimalInRange, parseDecimal } from "../lib/decimal";
 import { masterName } from "../lib/formSchemas";
 import { Field, input } from "../components/crud";
-import { BackLink, EmptyPageCard, ErrorPage, NotFoundPage, PageTitle, Skeleton, ponLabel, profileLabel } from "../components/data";
+import { BackLink, EmptyPageCard, ErrorPage, NotFoundPage, PageTitle, Skeleton, detectedTypeLabel, ponLabel, profileLabel } from "../components/data";
 import { Card } from "../components/ui/Card";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { shouldAutoFocus } from "../lib/desktopFocus";
@@ -184,6 +184,16 @@ export function AuthorizeOnu() {
   });
   // Dropdown dan ringkasan VLAN hanya menawarkan VLAN aktif.
   const activeVlans = (vlans.data ?? []).filter((v) => v.is_active);
+  /* Daftar pilihan wajib yang kosong (OLT baru belum punya VLAN,
+     profil, atau tipe aktif) harus dinyatakan sebabnya di isian itu
+     sendiri: dropdown kosong yang hanya menjawab "Pilih VLAN" saat
+     submit menyalahkan operator atas pilihan yang tidak ada. */
+  const downProfiles = (profiles.data ?? []).filter((sp) => sp.direction === "download");
+  const upProfiles = (profiles.data ?? []).filter((sp) => sp.direction === "upload");
+  const noTypes = onuTypes.isSuccess && (onuTypes.data ?? []).length === 0;
+  const noVlans = vlans.isSuccess && activeVlans.length === 0;
+  const noDown = profiles.isSuccess && downProfiles.length === 0;
+  const noUp = profiles.isSuccess && upProfiles.length === 0;
   const zones = useQuery({ queryKey: ["zones"], queryFn: () => api<Zone[]>("/api/zones"), staleTime: 300_000 });
   const splitters = useQuery({ queryKey: ["splitters", "all"], queryFn: () => api<Splitter[]>("/api/splitters") });
   const presets = useQuery({ queryKey: ["onu-presets"], queryFn: () => api<OnuPreset[]>("/api/onu-presets") });
@@ -419,7 +429,11 @@ export function AuthorizeOnu() {
                              description="Preset dan jalur PON tempat ONU terhubung" />
               <div className="mt-4 grid gap-x-4 sm:grid-cols-2">
                 <Field label="Gunakan preset">
-                  <select value={presetId} onChange={(e) => setPresetId(e.target.value)} className={input}>
+                  {/* Fokus awal di kontrol pertama formulir: autoFocus lama
+                      di Nama pelanggan (kartu terakhir) menggulir halaman
+                      ke tengah saat dibuka dan memicu galat "Wajib diisi"
+                      sebelum operator menyentuh apa pun. */}
+                  <select value={presetId} onChange={(e) => setPresetId(e.target.value)} className={input} autoFocus={shouldAutoFocus()}>
                     <option value={ALL}>Tanpa preset</option>
                     {(presets.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
@@ -455,9 +469,11 @@ export function AuthorizeOnu() {
               <SectionHeader title="Perangkat" description="Identitas dan profil ONU" />
               <div className="mt-4 grid gap-x-4 sm:grid-cols-2">
                 <StaticValue label="Nomor seri" value={onu.serial_number} mono strong />
-                <Field label="Tipe ONU" required error={formState.errors.onu_type_id?.message}>
-                  <select className={input} {...register("onu_type_id")}>
-                    <option value="">Pilih tipe ONU…</option>
+                <Field label="Tipe ONU" required
+                       error={noTypes ? undefined : formState.errors.onu_type_id?.message}
+                       hint={noTypes ? "Belum ada tipe ONU aktif. Buat tipe di Settings, ONU Types, lalu kembali ke sini." : undefined}>
+                  <select className={input} disabled={noTypes} {...register("onu_type_id")}>
+                    <option value="">{noTypes ? "Belum ada tipe ONU aktif" : "Pilih tipe ONU…"}</option>
                     {(onuTypes.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                   </select>
                   <PresetTag show={isFromPreset("onu_type_id")} />
@@ -465,7 +481,9 @@ export function AuthorizeOnu() {
               </div>
               {onu.onu_type && (
                 <p className="-mt-1 text-xs text-muted">
-                  Tipe terdeteksi perangkat: <span className="font-mono-num">{onu.onu_type}</span>
+                  {detectedTypeLabel(onu.onu_type) === "Tidak terdeteksi"
+                    ? "Tipe perangkat belum terdeteksi, pilih tipe ONU yang sesuai."
+                    : <>Tipe terdeteksi perangkat: <span className="font-mono-num">{onu.onu_type}</span></>}
                 </p>
               )}
             </Card>
@@ -473,7 +491,11 @@ export function AuthorizeOnu() {
             <Card>
               <SectionHeader title="Layanan" description="Mode, VLAN, zona, dan kecepatan" />
               <div className="mt-4 grid gap-x-4 sm:grid-cols-2">
-                <fieldset className="mb-3.5 min-w-0">
+                {/* Bridging menyembunyikan Mode WAN: grup Mode ONU melebar
+                    satu baris penuh supaya pasangan isian di bawahnya
+                    (VLAN/Zona, Splitter/Port, Unduh/Unggah) tidak bergeser
+                    berpasangan dengan isian yang salah. */}
+                <fieldset className={`mb-3.5 min-w-0 ${onuMode === "routing" ? "" : "sm:col-span-2"}`}>
                   <legend className="mb-1.5 block text-sm font-semibold text-ink">Mode ONU<span aria-hidden className="text-down"> *</span></legend>
                   <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Mode ONU" aria-required>
                     {(["routing", "bridging"] as const).map((m) => (
@@ -511,11 +533,20 @@ export function AuthorizeOnu() {
                     </Field>
                   </>
                 )}
-                <Field label="VLAN" required error={formState.errors.vlan_id?.message}>
-                  <select className={input} {...register("vlan_id")}>
-                    <option value="">Pilih VLAN…</option>
+                <Field label="VLAN" required
+                       error={noVlans ? undefined : formState.errors.vlan_id?.message}
+                       hint={noVlans ? "OLT ini belum punya VLAN aktif, jadi ONU belum bisa diotorisasi. Tambah VLAN atau sinkronkan dari perangkat dulu." : undefined}>
+                  <select className={input} disabled={noVlans} {...register("vlan_id")}>
+                    <option value="">{noVlans ? "Belum ada VLAN aktif di OLT ini" : "Pilih VLAN…"}</option>
                     {activeVlans.map((v) => <option key={v.id} value={v.id}>{v.vlan_id} · {v.name}</option>)}
                   </select>
+                  {noVlans && (
+                    <span className="mt-1 block text-xs">
+                      <Link to={`/olt/${oltId}?tab=vlans`} className="font-medium text-brand-text hover:underline">
+                        Buka tab VLAN Detail OLT
+                      </Link>
+                    </span>
+                  )}
                   <PresetTag show={isFromPreset("vlan_id")} />
                 </Field>
                 <Field label="Zona">
@@ -587,19 +618,23 @@ export function AuthorizeOnu() {
                     </>
                   )}
                 </Field>
-                <Field label="Kecepatan unduh" required error={formState.errors.download_speed_profile_id?.message}>
-                  <select className={input} {...register("download_speed_profile_id")}>
-                    <option value="">Pilih profil unduh…</option>
-                    {(profiles.data ?? []).filter((sp) => sp.direction === "download").map((sp) => (
+                <Field label="Kecepatan unduh" required
+                       error={noDown ? undefined : formState.errors.download_speed_profile_id?.message}
+                       hint={noDown ? "Belum ada profil unduh untuk OLT ini. Buat profil di Settings, Speed Profile." : undefined}>
+                  <select className={input} disabled={noDown} {...register("download_speed_profile_id")}>
+                    <option value="">{noDown ? "Belum ada profil unduh" : "Pilih profil unduh…"}</option>
+                    {downProfiles.map((sp) => (
                       <option key={sp.id} value={sp.id}>{profileLabel(sp.name, sp.speed_kbps)}</option>
                     ))}
                   </select>
                   <PresetTag show={isFromPreset("download_speed_profile_id")} />
                 </Field>
-                <Field label="Kecepatan unggah" required error={formState.errors.upload_speed_profile_id?.message}>
-                  <select className={input} {...register("upload_speed_profile_id")}>
-                    <option value="">Pilih profil unggah…</option>
-                    {(profiles.data ?? []).filter((sp) => sp.direction === "upload").map((sp) => (
+                <Field label="Kecepatan unggah" required
+                       error={noUp ? undefined : formState.errors.upload_speed_profile_id?.message}
+                       hint={noUp ? "Belum ada profil unggah untuk OLT ini. Buat profil di Settings, Speed Profile." : undefined}>
+                  <select className={input} disabled={noUp} {...register("upload_speed_profile_id")}>
+                    <option value="">{noUp ? "Belum ada profil unggah" : "Pilih profil unggah…"}</option>
+                    {upProfiles.map((sp) => (
                       <option key={sp.id} value={sp.id}>{profileLabel(sp.name, sp.speed_kbps)}</option>
                     ))}
                   </select>
@@ -612,7 +647,7 @@ export function AuthorizeOnu() {
               <SectionHeader title="Pelanggan" description="Nama dan kepemilikan ONU" />
               <div className="mt-4 grid gap-x-4 sm:grid-cols-2">
                 <Field label="Nama pelanggan" required error={formState.errors.customer_name?.message}>
-                  <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" {...register("customer_name")} />
+                  <input className={input} autoComplete="off" {...register("customer_name")} />
                 </Field>
                 <Field label="ID pelanggan" required error={formState.errors.customer_id?.message}>
                   <input className={input} autoComplete="off" {...register("customer_id")} />
@@ -658,7 +693,11 @@ export function AuthorizeOnu() {
               {sumRow("OLT / PON", <span className="font-mono-num">{onu.olt_name} · {ponLabel(onu.slot, onu.port)}</span>)}
               {sumRow("Tipe ONU", typeName)}
               {sumRow("VLAN", <span className="font-mono-num">{vlanText}</span>)}
-              {sumRow("Kecepatan", `Unduh ${speedText("download")} / Unggah ${speedText("upload")}`)}
+              {/* Unduh dan unggah baris sendiri: satu baris gabungan
+                  membungkus dua baris rata kanan yang compang-camping
+                  di kartu Ringkasan 340px. */}
+              {sumRow("Kecepatan unduh", <span className="font-mono-num">{speedText("download")}</span>)}
+              {sumRow("Kecepatan unggah", <span className="font-mono-num">{speedText("upload")}</span>)}
               {sumRow("Mode", wanText ? `${modeText} · ${wanText}` : modeText)}
               {sumRow("Zona / Splitter", locationText)}
               {sumRow("Nama pelanggan", values.customer_name || EMPTY)}

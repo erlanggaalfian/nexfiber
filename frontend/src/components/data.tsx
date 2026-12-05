@@ -521,6 +521,14 @@ export function fmtTimeDay(iso: string | null): string {
 export const ponLabel = (slot: number, port: number, onuIndex?: number | null) =>
   `1/${slot}/${port}${onuIndex === undefined ? "" : `:${onuIndex ?? "—"}`}`;
 
+/** Label tipe ONU hasil deteksi perangkat (antrean Unconfigured dan
+ *  formulir Otorisasi): sinkronisasi menulis "unknown" bila tipe belum
+ *  teridentifikasi, dan kata Inggris mentah itu tidak boleh tampil apa
+ *  adanya di UI Indonesia. Kosong dan "unknown" sama-sama berarti
+ *  belum terdeteksi; tipe asli tampil apa adanya. */
+export const detectedTypeLabel = (t: string | null | undefined) =>
+  t == null || t.trim() === "" || t.trim().toLowerCase() === "unknown" ? "Tidak terdeteksi" : t;
+
 /** Waktu relatif Indonesia, pola wireframe Unconfigured ("2 mnt"): menit
  *  "mnt", jam "jam", hari "hari" (bukan "h" yang terbaca jam). Di bawah
  *  satu menit tampil "baru saja", bukan "0 mnt". Dipakai Logs,

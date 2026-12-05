@@ -160,9 +160,11 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         ? (r.verified
           ? "Community belum ada di perangkat, dibuat otomatis dan SNMP menjawab."
           : "Community dibuat otomatis di perangkat, tetapi SNMP belum menjawab; periksa ACL SNMP perangkat.")
-        : (r.community_rw
-          ? "Community baca dan tulis terbaca dari perangkat."
-          : "Community baca terbaca dari perangkat."));
+        : (!r.verified
+          ? "Community terbaca dari perangkat, tetapi SNMP belum menjawab; periksa ACL SNMP perangkat."
+          : (r.community_rw
+            ? "Community baca dan tulis terbaca dari perangkat dan SNMP menjawab."
+            : "Community baca terbaca dari perangkat dan SNMP menjawab.")));
     },
   });
 
@@ -378,7 +380,12 @@ function DeleteDialog({ olt, onClose }: { olt: OltRow; onClose: () => void }) {
     >
       {needsName && (
         <div className="mt-3">
-          <Field label="Ketik nama OLT" required>
+          {/* Tombol Hapus mati sampai nama sama persis: sebabnya
+              dinyatakan di isian, bukan dibiarkan operator menebak
+              kenapa tombolnya tidak bisa diklik. */}
+          <Field label="Ketik nama OLT" required
+                 hint={typed === "" ? `Ketik persis "${olt.name}" untuk mengaktifkan tombol Hapus.` : undefined}
+                 error={typed !== "" && typed !== olt.name ? "Nama belum sama persis dengan nama OLT." : undefined}>
             <input
               className={`${input} font-mono-num`}
               autoFocus={shouldAutoFocus()}
