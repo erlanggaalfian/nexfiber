@@ -537,3 +537,11 @@ ME IP host yang didukung.
 ## 2026-12-05: Device TR-069 dicocokkan juga lewat IP manajemen, job push menunggu inform
 
 ONU 621 (ZTEGC18DB646, F660) profil TR-069 terpasang dan device terdaftar di GenieACS dalam sekitar 30 detik, tetapi panel tetap menjawab belum terdaftar: serial pabrik F660 (ZTENQCPG2G19054) tidak berhubungan dengan serial GPON, jadi pencarian serial tidak pernah menemukan device-nya. Pencocokan kini punya cadangan IP manajemen: host ConnectionRequestURL device harus persis IP manajemen ONU dari sinkron OLT. IP manajemen dibaca eksplisit dari DB karena objek ONU jalur baca bisa membawa ip_address belum termuat. Job push profil menunggu inform pertama maks 90 detik (cek tiap 5 detik) dan menyimpan genieacs_device_id, supaya panel langsung menemukan device begitu job selesai. Lepas profil membersihkan genieacs_device_id.
+
+## Kata sandi tanpa panjang minimum (keputusan pemilik 2026-12-05)
+- Syarat minimal 12 karakter dicabut dari semua jalur kata sandi:
+  buat/ubah pengguna, setup awal, dan ganti kata sandi. Yang tetap
+  berlaku: kata sandi wajib terisi pada jalur yang mewajibkannya
+  (kosong pada ubah pengguna berarti tidak diubah) dan maksimal 128
+  karakter. Meter kekuatan di halaman ganti kata sandi tetap ada
+  sebagai petunjuk, bukan syarat.

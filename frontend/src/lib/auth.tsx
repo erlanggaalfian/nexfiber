@@ -52,14 +52,12 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
   const strengthTone = ["", "bg-warn", "bg-brand", "bg-up"][strength];
   const strengthHint = sameAsOld
     ? "Kata sandi baru harus berbeda dari kata sandi lama."
-    : newPw.length < 12
-    ? `Minimal 12 karakter${newPw.length > 0 ? `, kurang ${12 - newPw.length} lagi` : ""}. Gunakan campuran huruf, angka, dan simbol.`
     : newPw === confirm && confirm.length > 0
-      ? "Kata sandi baru sama dan memenuhi syarat."
-      : "Panjang memenuhi syarat. Ulangi kata sandi yang sama di bawah.";
+      ? "Kata sandi baru sama."
+      : "Ulangi kata sandi yang sama di bawah.";
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (newPw.length < 12) return setError("Kata sandi baru minimal 12 karakter");
+    if (!newPw) return setError("Kata sandi baru wajib diisi");
     if (newPw !== confirm) return setError("Kata sandi baru tidak sama");
     setBusy(true);
     setError("");

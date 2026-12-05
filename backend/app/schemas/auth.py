@@ -21,7 +21,7 @@ class LoginRequest(RequestModel):
 class SetupRequest(RequestModel):
     username: str = Field(min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_.-]+$")
     full_name: str = Field(min_length=1, max_length=255)
-    password: str = Field(min_length=12, max_length=128)
+    password: str = Field(min_length=1, max_length=128)
     password_confirm: str = Field(max_length=128)
 
     _v_username = field_validator("username")(_lower_username)

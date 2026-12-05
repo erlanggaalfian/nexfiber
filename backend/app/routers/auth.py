@@ -18,10 +18,11 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 class ChangePasswordRequest(RequestModel):
     """Skema lokal di router (bukan schemas/auth.py) supaya endpoint ini tidak
     bergantung pada file di luar kepemilikan area ini. Aturan sama dengan
-    UserCreate: password baru min 12, maks 128."""
+    UserCreate: password baru tanpa panjang minimum (keputusan pemilik
+    2026-12-05), maks 128."""
 
     old_password: str = Field(max_length=128)
-    new_password: str = Field(min_length=12, max_length=128)
+    new_password: str = Field(min_length=1, max_length=128)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 

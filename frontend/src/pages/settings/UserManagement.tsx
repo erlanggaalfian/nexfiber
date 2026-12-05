@@ -25,7 +25,7 @@ export type UserRow = {
 const baseSchema = z.object({
   username: z.string().min(1, "Wajib diisi").min(3, "Minimal 3 karakter").max(64, "Maksimal 64 karakter").regex(/^[a-zA-Z0-9_.-]+$/, "Hanya huruf, angka, . _ -"),
   full_name: masterName(255),
-  password: z.string().max(128, "Maksimal 128 karakter").refine((v) => v === "" || v.length >= 12, "Minimal 12 karakter"),
+  password: z.string().max(128, "Maksimal 128 karakter"),
   role: z.enum(["superadmin", "admin", "user"]),
   admin_id: z.string(),
 });
