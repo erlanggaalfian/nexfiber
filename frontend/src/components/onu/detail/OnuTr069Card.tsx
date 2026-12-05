@@ -4,7 +4,7 @@
  *  JobTrace dan data dimuat ulang sesudah job selesai.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Children, cloneElement, isValidElement, useEffect, useId, useState } from "react";
+import { Children, cloneElement, isValidElement, useEffect, useId, useRef, useState } from "react";
 import {
   ArrowClockwise, Broadcast, CaretDown, ChartLine, Globe, Info,
   MagnifyingGlass, PhoneCall, PlugsConnected, ShareNetwork,
@@ -96,9 +96,9 @@ function AccordionCard({ icon, title, summary, defaultOpen, onRefresh, refreshBu
   const panelId = useId();
   const headId = useId();
   return (
-    <div className="overflow-hidden rounded-xl border border-line bg-surface">
+    <div data-tr069-card className="overflow-hidden rounded-xl border border-line bg-surface">
       <div className="flex items-center gap-2 pr-2">
-        <button type="button" id={headId} onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={panelId}
+        <button type="button" id={headId} data-card-title={title} onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={panelId}
                 className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3.5 text-left sm:px-5">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand-text">
             {icon}
@@ -126,7 +126,12 @@ function AccordionCard({ icon, title, summary, defaultOpen, onRefresh, refreshBu
       {/* Panel adalah region bernama kepala kartunya (pola akordeon):
           navigasi region pembaca layar menemukan isi kartu ini
           dengan nama kartunya, bukan wilayah tanpa nama. */}
+      {/* Panel tertutup tetap terpasang untuk animasi tinggi, jadi
+          inert wajib: tanpa itu isian dan tombol kartu tertutup
+          tetap bisa difokus keyboard dan terbaca pembaca layar
+          padahal tidak terlihat. */}
       <div id={panelId} role="region" aria-labelledby={headId} className="grid transition-[grid-template-rows] duration-300 ease-out"
+           ref={(el) => { if (el) el.inert = !open; }}
            style={{ gridTemplateRows: open ? "1fr" : "0fr" }}>
         <div className="min-h-0 overflow-hidden">
           <div className="border-t border-subtle px-4 py-3.5 sm:px-5">{children}</div>
@@ -181,7 +186,10 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
   // job: mutasi selesai begitu job_id diterima, jadi tanpa ini
   // tombol hidup lagi selagi job masih berjalan dan operator bisa
   // mengantre job kedua.
-  const busy = act.isPending || (jobId !== null && !jobDone);
+  // Status job gagal dibaca tidak boleh membuat seluruh panel
+  // sibuk selamanya: JobTrace menampilkan galatnya dan tombol
+  // hidup lagi untuk coba ulang (pola diagRunning Detail ONU).
+  const busy = act.isPending || (jobId !== null && !job.isError && !jobDone);
 
   // Panel dibuka memuat ulang semua subtree utama dari perangkat:
   // pohon ACS bersifat malas (parameter baru ada sesudah
@@ -338,9 +346,11 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
             act.mutate({ kind: "set-params", body: { section: "port_forward", fields: { action: "delete", path: mappingDelete } } });
             setMappingDelete(null);
             // Baris aturan hilang sesudah job selesai: fokus ke
-            // tombol Tambah yang tetap ada, bukan ke tombol Hapus
-            // baris yang akan terhapus.
-            requestAnimationFrame(() => document.getElementById("tr069-pf-add")?.focus());
+            // kepala kartu Port Forward yang selalu aktif. Tombol
+            // Tambah tidak bisa jadi sasaran: ia mati selama job
+            // berjalan dan selama isian tambah belum lengkap,
+            // jadi fokus ke sana selalu gagal.
+            requestAnimationFrame(() => document.querySelector<HTMLElement>('button[data-card-title="Port Forward"]')?.focus());
           }}
           onClose={() => setMappingDelete(null)}
         />
@@ -415,9 +425,29 @@ function ApplyBar({ dirty, busy, disabled, onApply, onCancel, label }: {
      bersamaan, jadi Terapkan dan Batal harus menyebut sasarannya. */
   label: string;
 }) {
+  /* Bilah ini lepas dari DOM begitu perubahan batal atau selesai
+     diterapkan, membawa tombol yang sedang terfokus: tanpa
+     pemulihan, fokus keyboard jatuh ke body dan operator harus
+     menab ulang dari awal halaman. Kepala kartu pemiliknya
+     dicatat selagi bilah tampil; fokus dipulihkan ke sana hanya
+     bila fokus memang hilang (body), bukan mencuri fokus yang
+     sudah berpindah ke kontrol lain selama job berjalan. */
+  const rootRef = useRef<HTMLDivElement>(null);
+  const headRef = useRef<HTMLElement | null>(null);
+  const wasDirty = useRef(false);
+  useEffect(() => {
+    if (dirty) {
+      wasDirty.current = true;
+      headRef.current = rootRef.current?.closest("[data-tr069-card]")
+        ?.querySelector<HTMLElement>("button[aria-expanded]") ?? null;
+    } else if (wasDirty.current) {
+      wasDirty.current = false;
+      if (document.activeElement === document.body) headRef.current?.focus();
+    }
+  }, [dirty]);
   if (!dirty) return null;
   return (
-    <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-subtle pt-3">
+    <div ref={rootRef} className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-subtle pt-3">
       <span className="mr-auto text-xs font-medium text-warn" role="status">Ada perubahan belum diterapkan</span>
       <Button size="sm" variant="secondary" disabled={busy} aria-label={`Batal perubahan ${label}`} onClick={onCancel}>Batal</Button>
       <Button size="sm" variant="primary" busy={busy} disabled={disabled} aria-label={`Terapkan perubahan ${label}`} onClick={onApply}>

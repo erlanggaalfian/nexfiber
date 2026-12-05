@@ -140,7 +140,7 @@ export function OltUplinkTable({ query, onEdit }: {
           <td>
             <span className="block">{modeLabel(p.mode)}</span>
             {p.tagged_vlans && (
-              <span className="block font-mono-num text-xs text-muted">{`VLAN bertag ${p.tagged_vlans}`}</span>
+              <span className="block font-mono-num text-xs break-words text-muted">{`VLAN bertag ${p.tagged_vlans}`}</span>
             )}
           </td>
           <td className="font-mono-num text-right">{orDash(p.mtu)}</td>

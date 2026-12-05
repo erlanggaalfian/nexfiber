@@ -122,7 +122,7 @@ export function useChartHover({ times, tStart, tEnd, gapMs, resetKey, label }: {
       ref,
       tabIndex: 0,
       role: "application",
-      "aria-label": `${label}. Gunakan tombol panah kiri dan kanan untuk memilih sampel, Esc untuk menutup rincian.`,
+      "aria-label": `${label}. Gunakan tombol panah kiri dan kanan untuk memilih sampel, Home dan End untuk sampel pertama dan terakhir, Esc untuk menutup rincian.`,
       onPointerMove: (e) => pick(e.clientX, e.pointerType),
       onPointerDown: (e) => pick(e.clientX, e.pointerType),
       onPointerLeave: (e) => {
@@ -135,6 +135,11 @@ export function useChartHover({ times, tStart, tEnd, gapMs, resetKey, label }: {
       onKeyDown: (e) => {
         if (e.key === "ArrowRight") { e.preventDefault(); setIdxState((cur) => stepIdx(times, cur, 1)); }
         else if (e.key === "ArrowLeft") { e.preventDefault(); setIdxState((cur) => stepIdx(times, cur, -1)); }
+        // Home/End melompat ke sampel ujung: rentang sebulan punya
+        // ratusan sampel, panah saja memaksa ratusan ketukan untuk
+        // mencapai awal atau akhir grafik.
+        else if (e.key === "Home") { e.preventDefault(); setIdxState(stepIdx(times, null, 1)); }
+        else if (e.key === "End") { e.preventDefault(); setIdxState(stepIdx(times, null, -1)); }
         else if (e.key === "Escape") setIdx(null);
       },
     },

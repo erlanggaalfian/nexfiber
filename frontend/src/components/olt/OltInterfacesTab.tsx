@@ -60,7 +60,11 @@ function PortConfigDrawer({ oltId, port, onClose }: {
   // harus mengikuti job-nya, bukan mutasinya. Selagi job berjalan drawer
   // tidak bisa ditutup dan Simpan tidak bisa mengirim job kedua; sesudah
   // job gagal busy lepas dan Simpan hidup lagi untuk coba ulang.
-  const jobRunning = jobId !== null && !(job.data && DONE.has(job.data.status));
+  // Status job gagal dibaca (useJob berhenti polling saat galat)
+  // tidak boleh mengunci drawer sibuk selamanya: JobTrace
+  // menampilkan galatnya dan busy lepas supaya drawer bisa ditutup
+  // atau Simpan dicoba lagi (pola diagRunning Detail ONU).
+  const jobRunning = jobId !== null && !job.isError && !(job.data && DONE.has(job.data.status));
 
   const speeds = PORT_SPEEDS.filter((s) => s !== "10000" || isTenGig(port.name));
   return (

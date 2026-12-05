@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { CaretDoubleLeft, CaretDoubleRight, CaretLeft, CaretRight } from "@phosphor-icons/react";
 import { Button } from "./button";
 import { nf } from "../data";
@@ -42,16 +42,34 @@ export function Pagination({
 }) {
   const numbers = pageWindow(page, pages);
   const context = label === "Paginasi" ? "" : `, ${label.replace(/^Paginasi\s*/i, "")}`;
+  const navRef = useRef<HTMLElement>(null);
+  /* Pindah halaman bisa melepas tombol yang sedang terfokus
+     (nomor yang keluar dari jendela geser) atau menonaktifkannya
+     (panah berikutnya di halaman terakhir): fokus jatuh ke body
+     dan pengguna keyboard kehilangan tempatnya di daftar. Bila
+     fokus memang hilang sesudah halaman berubah, pulihkan ke
+     tombol halaman aktif; tombol yang masih hidup dan terfokus
+     tidak diganggu. */
+  const goPage = (p: number) => {
+    onPage(p);
+    requestAnimationFrame(() => {
+      const active = document.activeElement as HTMLElement | null;
+      const lost = !active || active === document.body
+        || (active instanceof HTMLButtonElement && active.disabled);
+      if (lost) navRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+    });
+  };
   return (
     <nav
+      ref={navRef}
       aria-label={label}
       className={`flex flex-wrap items-center justify-center gap-x-2 gap-y-2 sm:justify-start ${className}`}
     >
       <div className="flex items-center gap-2">
-        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page <= 1} onClick={() => onPage(1)} aria-label={`Halaman pertama${context}`}>
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page <= 1} onClick={() => goPage(1)} aria-label={`Halaman pertama${context}`}>
           <CaretDoubleLeft size={16} aria-hidden />
         </Button>
-        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label={`Halaman sebelumnya${context}`}>
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page <= 1} onClick={() => goPage(page - 1)} aria-label={`Halaman sebelumnya${context}`}>
           <CaretLeft size={16} aria-hidden />
         </Button>
       </div>
@@ -64,17 +82,17 @@ export function Pagination({
             className="min-h-11 min-w-11 font-mono-num lg:min-h-[42px] lg:min-w-[42px]"
             aria-label={`Halaman ${n}${context}`}
             aria-current={n === page ? "page" : undefined}
-            onClick={() => onPage(n)}
+            onClick={() => goPage(n)}
           >
             {n}
           </Button>
         ))}
       </div>
       <div className="flex items-center gap-2">
-        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label={`Halaman berikutnya${context}`}>
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page >= pages} onClick={() => goPage(page + 1)} aria-label={`Halaman berikutnya${context}`}>
           <CaretRight size={16} aria-hidden />
         </Button>
-        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page >= pages} onClick={() => onPage(pages)} aria-label={`Halaman terakhir${context}`}>
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page >= pages} onClick={() => goPage(pages)} aria-label={`Halaman terakhir${context}`}>
           <CaretDoubleRight size={16} aria-hidden />
         </Button>
       </div>

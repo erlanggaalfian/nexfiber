@@ -102,7 +102,12 @@ export function PillTabs<T extends string>({
             type="button"
             role="tab"
             id={idPrefix ? pillTabId(idPrefix, t.value, "tab") : undefined}
-            aria-controls={idPrefix ? pillTabId(idPrefix, t.value, "panel") : undefined}
+            /* Semua pemakai membungkus isi tab dalam SATU tabpanel
+               bersama yang id-nya mengikuti tab aktif, jadi
+               aria-controls tiap tab menunjuk panel yang benar-benar
+               ada itu. Menunjuk id per tab membuat tab nonaktif
+               mengklaim panel yang tidak pernah dirender. */
+            aria-controls={idPrefix ? pillTabId(idPrefix, value, "panel") : undefined}
             aria-selected={value === t.value}
             tabIndex={nav.tabIndex}
             onKeyDown={nav.onKeyDown}

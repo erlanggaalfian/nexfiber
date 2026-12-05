@@ -1016,7 +1016,7 @@ check("galat auth per isian berfokus dan selesai job terumumkan (putaran 78)", (
 check("tab Detail OLT dan Graph Data menunjuk tabpanelnya dan fokus pulih sesudah ganti tab terprogram (putaran 79)", () => {
   const pillTabs = src("components", "ui", "PillTabs.tsx");
   assert.ok(pillTabs.includes("export const pillTabId"), "sumber id tab/panel bersama hilang");
-  assert.ok(pillTabs.includes("aria-controls={idPrefix ? pillTabId(idPrefix, t.value, \"panel\") : undefined}"), "tab harus menunjuk panelnya");
+  assert.ok(pillTabs.includes("aria-controls={idPrefix ? pillTabId(idPrefix, value, \"panel\") : undefined}"), "tab harus menunjuk panel bersama yang benar-benar dirender (putaran 81)");
   assert.ok(pillTabs.includes("if (!active || active === document.body) activeRef.current?.focus()"), "fokus hilang sesudah ganti tab terprogram harus pulih ke tab aktif");
   assert.ok(oltDetail.includes('role="tabpanel" id={pillTabId("olt-detail", tab, "panel")}'), "isi Detail OLT harus tabpanel");
   assert.ok(graphData.includes('role="tabpanel" id={pillTabId("graph-data", tab, "panel")}'), "isi Graph Data harus tabpanel");
@@ -1048,7 +1048,7 @@ check("fokus sesudah hapus baris dan hapus data pulih ke tombol yang tetap ada (
   assert.ok(vpn.includes('document.querySelector<HTMLElement>("[data-add-tunnel]")?.focus()'), "hapus tunnel VPN harus memulihkan fokus");
   assert.ok(vlansTab.includes('document.getElementById("olt-vlan-add")?.focus()'), "hapus VLAN harus memulihkan fokus");
   assert.ok(graphData.includes('document.getElementById(`graph-preview-${kind}`)?.focus()'), "hapus data Graph Data harus memulihkan fokus ke Pratinjau");
-  assert.ok(tr069Card.includes('document.getElementById("tr069-pf-add")?.focus()'), "hapus port forward harus memulihkan fokus");
+  assert.ok(tr069Card.includes('button[data-card-title="Port Forward"]'), "hapus port forward harus memulihkan fokus ke kepala kartu yang selalu aktif (putaran 81)");
   assert.ok(daftarOnuTab.includes("searchRef.current?.focus()"), "Hapus pencarian Daftar ONU harus mengembalikan fokus ke isian cari");
   assert.ok(vlansTab.includes("searchRef.current?.focus()"), "Hapus pencarian VLAN harus mengembalikan fokus ke isian cari");
 });
@@ -1201,6 +1201,38 @@ check("data kosong rute genap dinyatakan eksplisit di kartu mobile (putaran 80)"
   assert.ok(users.includes('"Kata sandi tersalin"'), "salin kata sandi sementara harus terumumkan");
   assert.ok(oltMgmt.includes("nf.format(connected)"), "ringkasan OLT harus berformat ribuan");
   assert.ok(oltMgmt.includes("const focusFirstInvalid"), "drawer OLT harus memfokuskan isian galat manual");
+});
+
+check("caption tabel port Detail ONU satu per tabel dan benar pemiliknya (putaran 81)", () => {
+  assert.equal((hardwareCard.match(/<caption/g) ?? []).length, 2, "dua tabel port harus tepat satu caption tiap tabel");
+  assert.ok(hardwareCard.indexOf(">Daftar port LAN</caption>") < hardwareCard.indexOf(">Daftar SSID wireless</caption>"), "caption LAN harus di tabel LAN, SSID di tabel WiFi");
+});
+
+check("status job gagal dibaca tidak mengunci sibuk selamanya di tab OLT dan panel TR-069 (putaran 81)", () => {
+  assert.ok(interfacesTab.includes("!job.isError && !(job.data && DONE.has(job.data.status))"), "drawer uplink harus lepas sibuk saat status job gagal dibaca");
+  const monitoringTab = src("components", "olt", "OltMonitoringTab.tsx");
+  assert.ok(monitoringTab.includes("!job.isError && !(job.data && DONE.has(job.data.status))"), "Perbarui metrik harus hidup lagi saat status job gagal dibaca");
+  assert.equal((vlansTab.match(/!job\.isError/g) ?? []).length, 2, "dua drawer VLAN harus lepas sibuk saat status job gagal dibaca");
+  assert.ok(vlansTab.includes("!delJobData.isError") && vlansTab.includes("!pushJob.isError"), "job hapus dan push VLAN harus lepas sibuk saat statusnya gagal dibaca");
+  assert.ok(tr069Card.includes("jobId !== null && !job.isError && !jobDone"), "panel TR-069 harus lepas sibuk saat status job gagal dibaca");
+});
+
+check("akordeon TR-069 tertutup inert dan fokus pulih sesudah Terapkan atau Batal (putaran 81)", () => {
+  assert.ok(tr069Card.includes("el.inert = !open"), "panel akordeon tertutup harus inert supaya isinya tidak bisa difokus");
+  assert.ok(tr069Card.includes('closest("[data-tr069-card]")'), "ApplyBar harus mencatat kepala kartu pemiliknya");
+  assert.ok(tr069Card.includes("if (document.activeElement === document.body) headRef.current?.focus()"), "fokus hilang sesudah bilah lepas harus pulih ke kepala kartu");
+  assert.ok(tr069Card.includes('button[data-card-title="Port Forward"]'), "hapus port forward harus memfokuskan kepala kartu, bukan tombol Tambah yang mati");
+});
+
+check("grafik Graph Data bernama pemiliknya dan pager memulihkan fokus (putaran 81)", () => {
+  assert.ok(graphData.includes("label={`Grafik trafik OLT ${d.name}`}"), "grafik agregat trafik harus bernama OLT-nya");
+  assert.ok(graphData.includes("label={`Grafik sinyal OLT ${d.name}`}"), "grafik agregat sinyal harus bernama OLT-nya");
+  assert.ok(graphData.includes("label={`Grafik trafik ${onuDisplayName(o)}`}"), "grafik per ONU harus bernama ONU-nya");
+  const chartHover = src("components", "chartHover.tsx");
+  assert.ok(chartHover.includes('e.key === "Home"') && chartHover.includes('e.key === "End"'), "grafik harus bisa melompat ke sampel ujung dengan Home dan End");
+  const pagination = src("components", "ui", "Pagination.tsx");
+  assert.ok(pagination.includes("'[aria-current=\"page\"]'"), "pager harus memulihkan fokus ke halaman aktif bila tombol terfokus lepas atau mati");
+  assert.ok(uplinkTable.includes("break-words text-muted\">{`VLAN bertag"), "daftar VLAN bertag uplink harus patah di tepi sel");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

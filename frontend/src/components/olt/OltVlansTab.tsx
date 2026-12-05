@@ -132,7 +132,10 @@ function VlanDrawer({ oltId, edit, onClose }: { oltId: number; edit: Vlan | null
   }, [job.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
   // Job selesai tapi gagal: jejak CLI tetap tampil, tetapi Simpan hidup
   // lagi supaya operator bisa mencoba ulang tanpa menutup drawer.
-  const jobRunning = jobId !== null && !(job.data && DONE.has(job.data.status));
+  // Status job gagal dibaca tidak boleh mengunci drawer sibuk
+  // selamanya: JobTrace menampilkan galatnya dan busy lepas supaya
+  // drawer bisa ditutup atau Simpan dicoba lagi (pola Detail ONU).
+  const jobRunning = jobId !== null && !job.isError && !(job.data && DONE.has(job.data.status));
 
   return (
     <Drawer
@@ -245,7 +248,10 @@ function PortsDrawer({ oltId, vlan, ports, onClose }: {
   // harus mengikuti job-nya, bukan mutasinya. Selagi job berjalan drawer
   // tidak bisa ditutup dan Simpan tidak bisa mengirim job kedua; sesudah
   // job gagal busy lepas dan Simpan hidup lagi untuk coba ulang.
-  const jobRunning = jobId !== null && !(job.data && DONE.has(job.data.status));
+  // Status job gagal dibaca tidak boleh mengunci drawer sibuk
+  // selamanya: JobTrace menampilkan galatnya dan busy lepas supaya
+  // drawer bisa ditutup atau Simpan dicoba lagi (pola Detail ONU).
+  const jobRunning = jobId !== null && !job.isError && !(job.data && DONE.has(job.data.status));
 
   return (
     <Drawer
@@ -341,7 +347,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
     },
   });
   const delJobData = useJob(delJob);
-  const delJobRunning = delJob !== null && !(delJobData.data && DONE.has(delJobData.data.status));
+  const delJobRunning = delJob !== null && !delJobData.isError && !(delJobData.data && DONE.has(delJobData.data.status));
   useEffect(() => {
     if (delJob !== null && delJobData.data && DONE.has(delJobData.data.status)) {
       qc.invalidateQueries({ queryKey: ["olts", oltId, "vlans"] });
@@ -365,7 +371,7 @@ export function OltVlansTab({ oltId, uplinkPorts }: { oltId: number; uplinkPorts
     },
   });
   const pushJob = useJob(pushJobId);
-  const pushJobRunning = pushJobId !== null && !(pushJob.data && DONE.has(pushJob.data.status));
+  const pushJobRunning = pushJobId !== null && !pushJob.isError && !(pushJob.data && DONE.has(pushJob.data.status));
   useEffect(() => {
     if (pushJobId !== null && pushJob.data && DONE.has(pushJob.data.status)) {
       qc.invalidateQueries({ queryKey: ["olts", oltId, "vlans"] });

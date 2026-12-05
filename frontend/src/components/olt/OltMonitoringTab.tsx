@@ -74,7 +74,10 @@ export function OltMonitoringTab({ d, oltId }: { d: Detail; oltId: number }) {
     : healthLatest ? "sinkron terakhir perangkat" : "belum pernah tersinkron";
   // Tombol mati selama job perbarui berjalan, bukan hanya saat permintaan
   // terkirim: klik berulang tidak menumpuk job yang sama.
-  const jobBusy = jobId !== null && !(job.data && DONE.has(job.data.status));
+  // Status job gagal dibaca tidak boleh membuat tombol Perbarui
+  // sibuk selamanya: JobTrace menampilkan galatnya dan tombol
+  // hidup lagi untuk coba ulang (pola diagRunning Detail ONU).
+  const jobBusy = jobId !== null && !job.isError && !(job.data && DONE.has(job.data.status));
   return (
     <>
       <TabHead title="Monitoring" action={isManager ? (

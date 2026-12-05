@@ -59,8 +59,13 @@ type Series = { label: string; line: string; dot: string; swatch: string; points
  *  Skala rapi memakai niceTop/axisTick bersama Detail ONU. Popup hover
  *  memakai hook bersama chartHover: waktu dan nilai tiap seri pada
  *  sampel terpilih, titik HTML bulat, dan pengumuman aria-live. */
-function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTick, emptyText, dropT, loading = false, domain, resetKey }: {
+function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTick, emptyText, dropT, loading = false, domain, resetKey, label }: {
   series: Series[]; unit: string; lo: number; hi: number; gapMs: number;
+  /** Nama grafik pemiliknya (OLT atau ONU): halaman ini memasang
+   *  belasan grafik, nama "Grafik Mbps" yang sama untuk semuanya
+   *  membuat pembaca layar tidak bisa membedakan grafik mana yang
+   *  sedang difokuskan. */
+  label?: string;
   height?: string; fmtY?: (v: number) => string; emptyText: string;
   /** Cap waktu putus terakhir: garis penanda bertanggal (prototipe 16-17). */
   dropT?: number | null;
@@ -86,7 +91,7 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
     tEnd,
     gapMs,
     resetKey: `${resetKey ?? unit}:${unionTimes.length}:${unionTimes[0] ?? ""}:${unionTimes[unionTimes.length - 1] ?? ""}:${lo}:${hi}`,
-    label: `Grafik ${unit}`,
+    label: label ?? `Grafik ${unit}`,
   });
   if (all.length === 0) {
     if (loading) {
@@ -441,6 +446,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                   <>
                     {oltTraffic.isError && <StaleBanner onRetry={() => oltTraffic.refetch()} busy={oltTraffic.isFetching} />}
                     <LineChart
+                      label={`Grafik trafik OLT ${d.name}`}
                       unit="Mbps" lo={0} hi={niceTop(trafficPeak)} gapMs={AGG_BUCKET_MS[range] * 2.5}
                       loading={oltTraffic.isPending} domain={chartDomain}
                       resetKey={`olt-traffic:${oltId}:${range}`}
@@ -464,6 +470,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                   <>
                     {oltSignal.isError && <StaleBanner onRetry={() => oltSignal.refetch()} busy={oltSignal.isFetching} />}
                     <LineChart
+                      label={`Grafik sinyal OLT ${d.name}`}
                       unit="dBm" lo={signalLo} hi={signalHi} gapMs={AGG_BUCKET_MS[range] * 2.5}
                       loading={oltSignal.isPending} domain={chartDomain}
                       resetKey={`olt-signal:${oltId}:${range}`}
@@ -561,6 +568,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                         </div>
                       ) : (
                         <LineChart
+                          label={`Grafik trafik ${onuDisplayName(o)}`}
                           unit="Mbps" lo={0} hi={niceTop(peak)} gapMs={HISTORY_GAP_MS[range]} height="h-28"
                           loading={traffic[i]?.isPending ?? false}
                           resetKey={`onu-traffic:${o.serial_number}:${range}`}
