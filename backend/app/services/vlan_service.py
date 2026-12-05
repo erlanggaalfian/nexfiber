@@ -27,7 +27,7 @@ from app.models.onu_preset import OnuPreset
 from app.models.speed_profile import SpeedProfile
 from app.models.user import User
 from app.models.vlan import Vlan
-from app.repositories import master_data_repo, olt_repo, onu_repo
+from app.repositories import job_repo, master_data_repo, olt_repo, onu_repo
 from app.repositories.activity_log_repo import log_activity
 from app.schemas.vlan import VlanCreate, VlanUpdate
 from app.services import job_service
@@ -110,9 +110,23 @@ async def push_vlan(db: AsyncSession, vlan_db_id: int, user: User) -> int:
     for job in jobs:
         if isinstance(job.payload, dict) and job.payload.get("vlan_db_id") == vlan.id:
             return job.id
-    job = await job_service.enqueue(db, "create_vlan", olt_id=vlan.olt_id,
-                                    payload={"vlan_db_id": vlan.id},
-                                    created_by=user.id)
+    try:
+        job = await job_service.enqueue(db, "create_vlan", olt_id=vlan.olt_id,
+                                        payload={"vlan_db_id": vlan.id},
+                                        created_by=user.id)
+    except ConflictError as exc:
+        # Balapan dua push bersamaan: keduanya lolos bacaan di atas,
+        # enqueue kedua ditolak anti-tumpuk payload. Idempotensi
+        # yang dijanjikan docstring berarti pemanggil kedua menerima
+        # job aktif yang sama, bukan 409 (putaran 55). Konflik lain
+        # (mis. OLT baru saja dinonaktifkan) tidak membawa
+        # active_job_id dan tetap diteruskan.
+        active_id = exc.extra.get("active_job_id") or \
+            await job_repo.active_id_for_olt_payload(
+                db, vlan.olt_id, "create_vlan", "vlan_db_id", vlan.id)
+        if active_id is None:
+            raise
+        return int(active_id)
     await log_activity(db, action="vlan.push_requested", entity_type="vlan",
                        entity_id=str(vlan.id), success=True, user_id=user.id,
                        olt_id=vlan.olt_id, job_id=job.id)

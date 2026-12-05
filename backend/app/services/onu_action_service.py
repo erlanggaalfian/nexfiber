@@ -38,6 +38,7 @@ from app.core.exceptions import (
 )
 from app.core.exceptions import ValidationAppError as ValidationError
 from app.core.exceptions import format_validation_errors
+from app.core.ipv4 import StaticIpv4Error, normalize_ipv4, normalize_static_ipv4
 from app.core.payload_int import job_payload
 from app.core.profile_name import clean_profile_name
 from app.core.rbac import MANAGERS, owner_scope_id, scope_olt_ids
@@ -652,6 +653,30 @@ async def _prepare_mgmt_ip(db: AsyncSession, onu, body: dict) -> dict:
                 "Profil tcont manajemen tidak ditemukan di katalog OLT ini")
         body = {**body, "_mgmt_vlan_number": vlan_row.vlan_id,
                 "_mgmt_profile": profile_name}
+    if mode == "static":
+        # Trio statis dinilai sebagai satu kesatuan sebelum job
+        # dibuat (mask kontigu, gateway di subnet bila diisi, IP
+        # bukan gateway/jaringan/broadcast) dan disimpan kanonis:
+        # builder hanya memeriksa per-field, jadi trio mustahil
+        # sebelumnya terpasang sebagai ip-host yang tidak
+        # terjangkau sementara job sukses. Gateway kosong tetap
+        # sah di sini (builder mengirim 0.0.0.0 = tanpa gateway).
+        try:
+            ip, netmask, gateway = normalize_static_ipv4(
+                body.get("ip"), body.get("netmask") or "255.255.255.0",
+                body.get("gateway"), ip_label="IP manajemen",
+                gateway_required=False)
+        except StaticIpv4Error as exc:
+            raise ValidationError(str(exc)) from None
+        body = {**body, "ip": ip, "netmask": netmask,
+                "gateway": gateway}
+        holder = await onu_repo.static_mgmt_ip_holder(
+            db, onu.olt_id, ip, body["_mgmt_vlan_number"], onu.id)
+        if holder:
+            raise ValidationError(
+                f"IP manajemen {ip} sudah dipakai ONU {holder} pada "
+                f"VLAN manajemen {body['_mgmt_vlan_number']}; "
+                "pilih IP lain")
     return body
 
 
@@ -673,8 +698,6 @@ def _prepare_onu_mode(onu, body: dict) -> dict:
     terisi dari body atau nilai ONU sekarang, old_vlan untuk upsert
     L2, wan_remote boolean dari pilihan akses jarak jauh formulir.
     """
-    import ipaddress
-
     onu_mode = str(body.get("onu_mode") or "").lower()
     if onu_mode not in ("routing", "bridging"):
         raise ValidationError("onu_mode harus routing atau bridging")
@@ -716,21 +739,45 @@ def _prepare_onu_mode(onu, body: dict) -> dict:
         payload["pppoe_username"] = user
         payload["pppoe_password"] = password
     if wan_mode == "static":
-        for key in ("wan_ip", "subnet_mask", "gateway"):
-            value = body.get(key)
-            try:
-                ipaddress.IPv4Address(str(value))
-            except (ValueError, TypeError):
-                raise ValidationError(f"{key} harus alamat IPv4 valid") from None
-            payload[key] = str(value)
+        # Trio dinilai sebagai satu kesatuan (mask kontigu, gateway
+        # di subnet, IP bukan gateway/jaringan/broadcast) dan
+        # disimpan kanonis: per-field saja meloloskan trio mustahil
+        # yang baru gagal di perangkat atau terpasang tidak
+        # terjangkau (putaran 55).
+        try:
+            wan_ip, subnet_mask, gateway = normalize_static_ipv4(
+                body.get("wan_ip"), body.get("subnet_mask"),
+                body.get("gateway"), ip_label="Alamat IP WAN")
+        except StaticIpv4Error as exc:
+            raise ValidationError(str(exc)) from None
+        payload["wan_ip"] = wan_ip
+        payload["subnet_mask"] = subnet_mask
+        payload["gateway"] = gateway
         dns = body.get("dns")
         if dns:
             try:
-                ipaddress.IPv4Address(str(dns))
-            except (ValueError, TypeError):
-                raise ValidationError("dns harus alamat IPv4 valid") from None
-            payload["dns"] = str(dns)
+                payload["dns"] = normalize_ipv4(dns, "DNS")
+            except StaticIpv4Error as exc:
+                raise ValidationError(str(exc)) from None
     return payload
+
+
+async def _reject_duplicate_static_wan_ip(db: AsyncSession, onu,
+                                          payload: dict) -> None:
+    """IP WAN statis tidak boleh dipakai dua ONU di VLAN yang sama.
+
+    Dicek di pintu enqueue (422 cepat) dan di jalur eksekusi worker
+    sebelum perintah dikirim: job lain bisa memasang IP yang sama
+    selagi job ini antre.
+    """
+    if payload.get("wan_mode") != "static" or not payload.get("wan_ip"):
+        return
+    holder = await onu_repo.static_wan_ip_holder(
+        db, onu.olt_id, payload["wan_ip"], payload["wan_vlan"], onu.id)
+    if holder:
+        raise ValidationError(
+            f"Alamat IP WAN {payload['wan_ip']} sudah dipakai ONU "
+            f"{holder} pada VLAN {payload['wan_vlan']}; pilih IP lain")
 
 
 def _raise_for_failed_result(result: dict, fallback: str) -> None:
@@ -900,6 +947,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
             payload = await _prepare_mgmt_ip(db, onu, body)
         elif kind == "onu-mode":
             payload = _prepare_onu_mode(onu, body)
+            await _reject_duplicate_static_wan_ip(db, onu, payload)
         job_id = await onu_service.enqueue_onu_job(
             db, onu.serial_number, JOB_KINDS[kind], user, payload)
         return {"ok": True, "executed": False, "job_id": job_id,
@@ -1066,6 +1114,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         body = await _prepare_mgmt_ip(db, onu, body)
     if kind == "onu-mode":
         body = _prepare_onu_mode(onu, body)
+        await _reject_duplicate_static_wan_ip(db, onu, body)
     # Pre-check bentrok SEBELUM perintah dikirim ke perangkat: kalau dicek sesudah,
     # perangkat sudah berubah tapi commit DB gagal (unique index) dan keduanya menyimpang.
     if kind == "replace-sn":

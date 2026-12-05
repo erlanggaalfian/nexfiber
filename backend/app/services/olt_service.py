@@ -838,6 +838,12 @@ async def enqueue_olt_job(db: AsyncSession, olt_id: int, job_type: str, user: Us
     except ConflictError:
         if job_type not in _REUSE_ACTIVE_SYNC:
             raise
+        # Pakai-ulang hanya untuk konflik anti-tumpuk. Enqueue juga
+        # bisa konflik karena OLT dinonaktifkan/dihapus di bawah
+        # kunci sesudah cek awal: mengembalikan job sinkron lama di
+        # sana berarti menjawab 202 untuk OLT nonaktif. Verifikasi
+        # ulang gerbang yang sama sebelum memakai ulang (putaran 55).
+        await get_olt_for_action(db, olt_id, user)
         active_id = await job_repo.active_id_for_olt(db, olt_id, job_type)
         if active_id is None:
             raise
@@ -1325,8 +1331,13 @@ async def update_olt_settings(db: AsyncSession, olt_id: int, body: OltSettingsUp
     # lebih negatif dari peringatan. Pasangan terbalik (mis. warn -32,
     # critical -30) membuat label kritis tidak pernah lebih parah dari
     # peringatan dan menyesatkan operator; skema per-field tidak bisa
-    # melihat pasangan ini karena PATCH parsial.
-    if olt_signal_critical_dbm(settings) >= olt_signal_warn_dbm(settings):
+    # melihat pasangan ini karena PATCH parsial. Pasangan yang tidak
+    # disentuh patch ini dilewati: baris lama terbalik (hanya mungkin
+    # dari edit manual DB, jalur ini selalu menolaknya) tidak boleh
+    # memblokir PATCH no-op atau perubahan field lain (putaran 55).
+    threshold_touched = {"signal_warn_dbm", "signal_critical_dbm"} & set(changed)
+    if threshold_touched and \
+            olt_signal_critical_dbm(settings) >= olt_signal_warn_dbm(settings):
         raise ValidationAppError(
             "Ambang kritis harus lebih rendah (lebih negatif) dari ambang peringatan")
     if not changed:

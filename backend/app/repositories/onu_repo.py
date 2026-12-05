@@ -599,6 +599,49 @@ async def get_active(db: AsyncSession, onu_id: int) -> Onu | None:
     onu = await db.get(Onu, onu_id)
     return onu if onu and onu.deleted_at is None else None
 
+async def static_wan_ip_holder(db: AsyncSession, olt_id: int, ip: str,
+                               wan_vlan: int, exclude_id: int) -> str | None:
+    """Serial ONU aktif lain yang sudah memakai IP WAN statis ini.
+
+    Hanya pemegang statis (wan_mode='static') pada OLT dan VLAN WAN
+    yang sama yang bentrok deterministik: IP DHCP/PPPoE yang sedang
+    terpegang adalah keadaan sesaat server DHCP, bukan kepemilikan.
+    Tanpa penjaga ini dua ONU bisa dipasang IP statis sama dan
+    saling merebut ARP di VLAN yang sama sementara kedua job
+    melaporkan sukses.
+    """
+    # btrim: baris lama bisa menyimpan IP ber-spasi tepi dari jalur
+    # tulis sebelum normalisasi kanonis (putaran 55).
+    return await db.scalar(select(Onu.serial_number).where(
+        Onu.olt_id == olt_id,
+        Onu.id != exclude_id,
+        Onu.deleted_at.is_(None),
+        Onu.wan_mode == "static",
+        Onu.wan_vlan == wan_vlan,
+        func.btrim(Onu.wan_ip_address) == ip).limit(1))
+
+
+async def static_mgmt_ip_holder(db: AsyncSession, olt_id: int, ip: str,
+                                mgmt_vlan_number: int,
+                                exclude_id: int) -> str | None:
+    """Serial ONU aktif lain pemegang IP manajemen statis ini.
+
+    Sama seperti static_wan_ip_holder tetapi untuk ip-host
+    manajemen: bentrok hanya pada VLAN manajemen yang sama (nomor
+    ada di service_vlan_ids pemegang), karena IP yang sama di VLAN
+    manajemen berbeda adalah L2 berbeda. IP manajemen ganda juga
+    merusak pencocokan device TR-069 cadangan berbasis IP
+    manajemen, jadi bentroknya harus ditolak di pintu masuk.
+    """
+    return await db.scalar(select(Onu.serial_number).where(
+        Onu.olt_id == olt_id,
+        Onu.id != exclude_id,
+        Onu.deleted_at.is_(None),
+        Onu.mgmt_ip_mode == "static",
+        Onu.ip_address == ip,
+        Onu.service_vlan_ids.contains([mgmt_vlan_number])).limit(1))
+
+
 async def exists_serial(db: AsyncSession, olt_id: int, serial: str,
                         exclude_id: int | None = None) -> bool:
     """Serial sudah dipakai OLT ini? exclude_id = baris yang sedang diproses sendiri

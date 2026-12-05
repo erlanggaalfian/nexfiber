@@ -26,6 +26,12 @@ from app.core.exceptions import (
 )
 from app.core.payload_int import job_payload as _job_payload
 from app.core.payload_int import payload_int as _payload_int
+from app.core.ipv4 import (
+    StaticIpv4Error,
+    normalize_ipv4,
+    normalize_netmask,
+    normalize_static_ipv4,
+)
 from app.core.payload_int import payload_int_or_default as _payload_int_or_default
 from app.core.payload_int import strict_int as _strict_int
 from app.core.rbac import scope_olt_ids
@@ -818,20 +824,48 @@ def _validate_set_params(payload: dict) -> None:
             # raksasa tidak pernah sah di perangkat dan hanya
             # membebani task ACS.
             raise ValidationAppError(f"Field {key} terlalu panjang")
+        # Field alamat kartu IP adalah IPv4, bukan teks bebas:
+        # "banana" atau mask tidak kontigu sebelumnya terkirim ke
+        # ACS dan baru gagal sebagai fault perangkat. Suntingan
+        # parsial tidak bisa menilai trio penuh terhadap keadaan
+        # perangkat, jadi yang dijaga di sini bentuk tiap alamat
+        # (kanonis, mask kontigu); trio penuh dijaga jalur wan_mode.
+        if section == "ip" and key in ("external_ip", "gateway"):
+            try:
+                fields[key] = normalize_ipv4(value, f"Field {key}")
+            except StaticIpv4Error as exc:
+                raise ValidationAppError(str(exc)) from None
+        elif section == "ip" and key == "subnet_mask":
+            try:
+                fields[key] = normalize_netmask(value)
+            except StaticIpv4Error as exc:
+                raise ValidationAppError(str(exc)) from None
+        elif section == "ip" and key == "dns":
+            # DNSServers TR-098 adalah daftar koma; tiap entri
+            # harus IPv4 sah dan disimpan kanonis.
+            try:
+                fields[key] = ",".join(
+                    normalize_ipv4(part, "Field dns")
+                    for part in str(value).split(",") if part.strip())
+            except StaticIpv4Error as exc:
+                raise ValidationAppError(str(exc)) from None
+            if not fields[key]:
+                raise ValidationAppError("Field dns harus alamat IPv4 sah")
     if section == "wan_mode":
-        _validate_wan_mode_fields(effective)
+        normalized = _validate_wan_mode_fields(effective)
+        if normalized:
+            # Payload job menyimpan bentuk kanonis, bukan teks mentah
+            # operator (spasi tepi/nol di depan tidak sampai ACS).
+            fields.update(normalized)
 
 
-def _valid_ipv4(value) -> bool:
-    if not isinstance(value, str):
-        return False
-    parts = value.strip().split(".")
-    return len(parts) == 4 and all(
-        p.isdigit() and 0 <= int(p) <= 255 for p in parts)
+def _validate_wan_mode_fields(fields: dict) -> dict | None:
+    """Mode ONU/Setup WAN via TR-069: enum dan isian wajib per mode.
 
-
-def _validate_wan_mode_fields(fields: dict) -> None:
-    """Mode ONU/Setup WAN via TR-069: enum dan isian wajib per mode."""
+    Mengembalikan field statis terkanonisasi untuk mode static
+    (None selain itu) supaya pemanggil menyimpan bentuk bersih ke
+    payload job.
+    """
     onu_mode = fields.get("onu_mode")
     if onu_mode not in ("routing", "bridging"):
         raise ValidationAppError("onu_mode harus routing atau bridging")
@@ -862,13 +896,49 @@ def _validate_wan_mode_fields(fields: dict) -> None:
                 raise ValidationAppError(
                     f"{label} tidak boleh memuat karakter kontrol")
     if wan_mode == "static":
-        for key, label in (("wan_ip", "Alamat IP WAN"),
-                           ("subnet_mask", "Subnet mask"),
-                           ("gateway", "Gateway")):
-            if not _valid_ipv4(fields.get(key)):
-                raise ValidationAppError(f"{label} harus alamat IPv4 sah")
-        if fields.get("dns") and not _valid_ipv4(fields["dns"]):
-            raise ValidationAppError("DNS harus alamat IPv4 sah")
+        # Trio dinilai sebagai satu kesatuan, sama dengan jalur
+        # OMCI: per-field saja meloloskan gateway di luar subnet,
+        # mask tidak kontigu, dan IP sama dengan gateway ke ACS
+        # (putaran 55). Pemeriksaan per-field lama juga menerima
+        # nol di depan yang bisa ditafsir oktal perangkat.
+        try:
+            wan_ip, subnet_mask, gateway = normalize_static_ipv4(
+                fields.get("wan_ip"), fields.get("subnet_mask"),
+                fields.get("gateway"), ip_label="Alamat IP WAN")
+        except StaticIpv4Error as exc:
+            raise ValidationAppError(str(exc)) from None
+        normalized = {"wan_ip": wan_ip, "subnet_mask": subnet_mask,
+                      "gateway": gateway}
+        if fields.get("dns"):
+            try:
+                normalized["dns"] = normalize_ipv4(fields["dns"], "DNS")
+            except StaticIpv4Error as exc:
+                raise ValidationAppError(str(exc)) from None
+        return normalized
+    return None
+
+
+async def _reject_duplicate_static_wan_ip(db: AsyncSession, onu: Onu,
+                                          fields: dict) -> None:
+    """IP WAN statis TR-069 tidak boleh bentrok dengan pemegang statis lain.
+
+    VLAN efektif: wan_vlan field bila dikirim, selain itu VLAN WAN
+    ONU sekarang (worker mempertahankan VLAN perangkat). Tanpa
+    VLAN efektif bentrok tidak bisa dilingkupi, jadi cek dilewati
+    daripada menolak membabi buta. Dicek di enqueue dan di worker
+    sebelum task ACS dikirim.
+    """
+    if fields.get("wan_mode") != "static" or not fields.get("wan_ip"):
+        return
+    vlan = _strict_int(fields.get("wan_vlan")) or onu.wan_vlan
+    if not vlan:
+        return
+    holder = await onu_repo.static_wan_ip_holder(
+        db, onu.olt_id, fields["wan_ip"], vlan, onu.id)
+    if holder:
+        raise ValidationAppError(
+            f"Alamat IP WAN {fields['wan_ip']} sudah dipakai ONU "
+            f"{holder} pada VLAN {vlan}; pilih IP lain")
 
 
 async def _resolve_mgmt_vlan(db: AsyncSession, onu: Onu,
@@ -980,6 +1050,9 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
                 payload["base_path"] = (
                     (payload["fields"] or {}).get("wan_path") or None)
             _validate_set_params(payload)
+            if section == "wan_mode":
+                await _reject_duplicate_static_wan_ip(
+                    db, onu, payload["fields"])
             job = await enqueue(db, "tr069_set_params", olt_id=onu.olt_id,
                                 onu_id=onu.id, payload=payload, created_by=user.id)
             await db.commit()
@@ -1499,6 +1572,14 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
     DHCP/statis pada WANIPConnection internet, bridging lewat
     ConnectionType bridged pada koneksi utama.
     """
+    # Validasi ulang penuh sebelum panggilan perangkat apa pun:
+    # payload job lama (antre sebelum validasi trio statis ada)
+    # tidak boleh mengirim konfigurasi mustahil ke ACS, dan IP
+    # statis bisa sudah dipasang job lain selagi job ini antre.
+    normalized = _validate_wan_mode_fields(fields)
+    if normalized:
+        fields = {**fields, **normalized}
+    await _reject_duplicate_static_wan_ip(db, onu, fields)
     onu_mode = fields.get("onu_mode")
     wan_mode = fields.get("wan_mode")
     vlan = fields.get("wan_vlan")
