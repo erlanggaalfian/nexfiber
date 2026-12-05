@@ -282,12 +282,19 @@ def test_d10_restore_factory_501_before_job(monkeypatch):
     class Db(_FakeDb):
         pass
 
-    async def _fake_get_row(db, serial, user):
+    async def _fake_resolve(db, serials, user):
         # Serial dalam cakupan: 501 restore-factory dijawab sesudah
         # cakupan lolos (R10-3), tetap sebelum job dibuat (D10).
-        return (SimpleNamespace(id=5, olt_id=31), None)
+        # Seam resolusi ramping putaran 54 menggantikan _get_row.
+        from app.repositories.onu_repo import EnqueueTarget
 
-    monkeypatch.setattr(onu_service, "_get_row", _fake_get_row)
+        target = EnqueueTarget(
+            id=5, olt_id=31, pon_port_id=1, onu_index=1,
+            config_state="success", vlan_id=None,
+            serial_number="ZTEGC0D9104F")
+        return {"ZTEGC0D9104F": target}, set()
+
+    monkeypatch.setattr(onu_service, "_resolve_enqueue_targets", _fake_resolve)
     with pytest.raises(NotSupportedError):
         asyncio.run(onu_service.enqueue_onu_job(
             Db(), "ZTEGC0D9104F", "restore_factory",

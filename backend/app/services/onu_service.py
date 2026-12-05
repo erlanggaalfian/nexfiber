@@ -338,6 +338,64 @@ async def _get_row(db: AsyncSession, serial: str, user: User):
     return row
 
 
+async def _resolve_enqueue_targets(db: AsyncSession, serials: list[str], user: User):
+    """Resolusi serial -> target enqueue ramping dalam scope pemanggil.
+
+    Satu query untuk semua serial (onu_repo.resolve_enqueue_targets);
+    mengembalikan (targets, ambiguous) dengan kunci serial kanonis.
+    Scope dihitung dari user di sini, sebelum loop enqueue mana pun
+    commit/rollback: sesudah rollback objek User kedaluwarsa dan
+    scope_olt_ids(user) meledak DetachedInstanceError, yang pada
+    bentuk lama bulk meracuni semua item sesudah item konflik pertama
+    (putaran 54)."""
+    return await onu_repo.resolve_enqueue_targets(db, serials, scope_olt_ids(user))
+
+
+def _enqueue_target_or_raise(targets, ambiguous, serial: str):
+    """Target satu serial dari hasil resolusi massal, galat yang sama
+    dengan _get_row lama: ambigu ditolak jujur (pesan memakai serial
+    kanonis seperti yang diterima get_row_by_serial dari _get_row),
+    tidak ditemukan 404 dengan ejaan pemanggil."""
+    canonical = normalize_serial(serial)
+    if canonical in ambiguous:
+        raise ValidationAppError(
+            f"Serial {canonical} terdaftar di lebih dari satu OLT; "
+            "buka ONU-nya dari daftar Configured (tautan per id)")
+    target = targets.get(canonical)
+    if target is None:
+        raise NotFoundError(f"ONU {serial} not found")
+    return target
+
+
+async def _olt_states(db: AsyncSession, olt_ids) -> dict[int, tuple]:
+    """{olt_id: (is_active, deleted_at)} untuk gerbang OLT aktif enqueue.
+
+    Satu query ramping untuk semua OLT tujuan: bentuk lama bulk
+    menembak db.get entitas Olt penuh (JSONB cards/settings +
+    kredensial terenkripsi) per item hanya untuk dua nilai ini.
+    Gerbang otoritatif tetap kunci+cek di job_service.enqueue;
+    potret ini hanya penolakan cepat per item dengan pesan yang sama
+    seperti _require_olt_active."""
+    ids = sorted({int(i) for i in olt_ids})
+    if not ids:
+        return {}
+    rows = await db.execute(
+        select(Olt.id, Olt.is_active, Olt.deleted_at).where(Olt.id.in_(ids)))
+    return {int(olt_id): (is_active, deleted_at)
+            for olt_id, is_active, deleted_at in rows}
+
+
+def _require_olt_state(states: dict[int, tuple], olt_id: int) -> None:
+    """Gerbang is_active dari potret _olt_states; pesan persis
+    _require_olt_active (404 untuk OLT hilang/terhapus, 409 untuk
+    nonaktif)."""
+    state = states.get(olt_id)
+    if state is None or state[1] is not None:
+        raise NotFoundError(f"OLT {olt_id} not found")
+    if state[0] is not True:
+        raise ConflictError(f"OLT {olt_id} nonaktif; aktifkan dulu sebelum antre job")
+
+
 async def _require_olt_active(db: AsyncSession, olt_id: int) -> Olt:
     """Gate is_active OLT untuk enqueue job (409 di enqueue, bukan job cancelled
     + baris configuring yang buntu di worker).
@@ -356,20 +414,22 @@ async def _require_olt_active(db: AsyncSession, olt_id: int) -> Olt:
     return olt
 
 
-async def _check_onu_job_gate(db: AsyncSession, onu: Onu, job_type: str) -> None:
-    """Gate enqueue bersama untuk enqueue satuan + bulk (DRY, R5): satu tempat
-    untuk aturan config_state per job, supaya satuan dan bulk tidak menyimpang
-    lagi saat aturan berubah. Dipakai enqueue_onu_job dan enqueue_bulk; replace
-    punya cabang sendiri (lihat di bawah) karena boleh dari `failed`.
-    """
+def _check_onu_job_gate_values(*, config_state: str, onu_index: int | None,
+                               authorize_active: bool, job_type: str) -> None:
+    """Aturan gerbang config_state per job dari nilai polos (satu definisi).
+
+    Dipisah dari query-nya supaya jalur bulk menilai gerbang dari
+    potret resolusi massal (satu query job aktif untuk semua kandidat
+    configuring) tanpa menembak exists_active_for_onu per baris, dan
+    supaya nilai yang dinilai tidak ikut kedaluwarsa rollback item
+    sebelumnya."""
     if job_type == "resync_onu":
-        if onu.config_state not in ("success", "failed"):
+        if config_state not in ("success", "failed"):
             raise ConflictError("ONU is not provisioned yet")
     elif job_type == "delete_onu":
-        if onu.config_state == "initial":
+        if config_state == "initial":
             raise ConflictError("ONU is not provisioned yet")
-        if onu.config_state == "configuring" and await job_repo.exists_active_for_onu(
-                db, onu.id, "authorize_onu"):
+        if config_state == "configuring" and authorize_active:
             raise ConflictError("Authorize untuk ONU ini masih berjalan")
     elif job_type in ("replace_onu", "move_onu"):
         # Cabang sendiri: replace ulang setelah gagal harus boleh jalan dari
@@ -377,10 +437,29 @@ async def _check_onu_job_gate(db: AsyncSession, onu: Onu, job_type: str) -> None
         # persis seperti resync. Sebelumnya replace jatuh ke cabang umum yang
         # menuntut success + onu_index, sehingga replace ulang setelah gagal
         # buntu tanpa jalan keluar selain hapus baris.
-        if onu.config_state not in ("success", "failed"):
+        if config_state not in ("success", "failed"):
             raise ConflictError("ONU is not provisioned yet")
-    elif onu.onu_index is None or onu.config_state != "success":
+    elif onu_index is None or config_state != "success":
         raise ConflictError("ONU is not provisioned yet")
+
+
+async def _check_onu_job_gate(db: AsyncSession, onu, job_type: str) -> None:
+    """Gate enqueue bersama untuk enqueue satuan + bulk (DRY, R5): satu tempat
+    untuk aturan config_state per job, supaya satuan dan bulk tidak menyimpang
+    lagi saat aturan berubah. Dipakai enqueue_onu_job dan enqueue_bulk; replace
+    punya cabang sendiri (lihat di bawah) karena boleh dari `failed`.
+
+    `onu` cukup membawa config_state/onu_index/id (entitas Onu maupun
+    EnqueueTarget resolusi ramping); query job authorize aktif hanya
+    ditembak untuk cabang delete+configuring yang membutuhkannya.
+    """
+    authorize_active = False
+    if job_type == "delete_onu" and onu.config_state == "configuring":
+        authorize_active = await job_repo.exists_active_for_onu(
+            db, onu.id, "authorize_onu")
+    _check_onu_job_gate_values(
+        config_state=onu.config_state, onu_index=onu.onu_index,
+        authorize_active=authorize_active, job_type=job_type)
 
 async def _service_vlans(db: AsyncSession, onu: Onu) -> list[OnuServiceVlan] | None:
     """`onus.service_vlan_ids` (nomor VLAN perangkat) + nama/tipe dari master VLAN.
@@ -403,6 +482,11 @@ async def _service_vlans(db: AsyncSession, onu: Onu) -> list[OnuServiceVlan] | N
     # jalur attached-vlans di onu_action_service).
     clean = [n for n in numbers
              if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 4094]
+    if not clean:
+        # Daftar kosong (atau seluruhnya anggota korup): tidak ada
+        # nomor yang bisa dicocokkan ke master, jadi query IN kosong
+        # hanya membayar satu statement per muat Detail ONU.
+        return []
     # Hanya tiga kolom yang dibaca classify_service_vlans: entitas
     # Vlan penuh ikut menarik kolom lain per muat Detail ONU.
     rows = await db.execute(select(Vlan.vlan_id, Vlan.name, Vlan.type).where(
@@ -459,8 +543,11 @@ async def _detail_from_row(db: AsyncSession, row, user: User) -> OnuDetail:
     # saja tidak cukup, pemilik ingin tahu profil apa yang dipakai.
     if row[0].tr069_profile_id:
         from app.models.tr069 import Tr069Profile
-        prof = await db.get(Tr069Profile, row[0].tr069_profile_id)
-        detail.tr069_profile_name = prof.name if prof else None
+        # Hanya nama yang ditampilkan: db.get entitas penuh ikut
+        # menarik acs_url dan password_enc profil per muat Detail ONU.
+        detail.tr069_profile_name = await db.scalar(
+            select(Tr069Profile.name).where(
+                Tr069Profile.id == row[0].tr069_profile_id))
     # ONU TR-069 aplikasi: Mode ONU dan Setup WAN sinkron dari pohon
     # ACS perangkat (keputusan pemilik 2026-12-04), bukan default.
     # Nilai terbaca disimpan ke DB supaya daftar dan pencarian ikut
@@ -1037,9 +1124,23 @@ async def create_and_enqueue_authorize(db: AsyncSession, body: AuthorizeBody, us
 DELETE_REASONS = {"pelanggan_berhenti", "perangkat_rusak", "pindah_layanan", "duplikat", "other"}
 
 
-async def _validate_job_payload(db: AsyncSession, onu: Onu, job_type: str,
-                                payload: dict | None) -> None:
-    """Validasi di sisi API supaya kesalahan input ketahuan sebelum jadi job gagal."""
+async def _validate_job_payload(db: AsyncSession, onu, job_type: str,
+                                payload: dict | None, *,
+                                profiles: dict | None = None,
+                                vlan=None,
+                                egress_provers: dict | None = None) -> None:
+    """Validasi di sisi API supaya kesalahan input ketahuan sebelum jadi job gagal.
+
+    `onu` cukup membawa olt_id/vlan_id/id/serial_number/pon_port_id
+    (entitas Onu maupun EnqueueTarget). Parameter opsional adalah
+    potret bulk yang sudah dimuat sekali sebelum loop: profiles
+    {kunci payload: potret SpeedProfile}, vlan potret Vlan, dan
+    egress_provers {olt_id: {onu_id pembukti egress}}. Bila terisi,
+    cabang terkait menilai dari potret itu tanpa db.get per item dan
+    tanpa query egress per item; nilai potret adalah nilai polos
+    lepas sesi sehingga rollback item sebelumnya tidak
+    mengedaluarsakannya. Tanpa potret (jalur satuan) perilaku persis
+    seperti sebelumnya."""
     payload = payload or {}
     if job_type == "set_state":
         # Dulu tidak ada cabang ini: bulk tanpa `enabled` lolos enqueue lalu gagal
@@ -1052,7 +1153,8 @@ async def _validate_job_payload(db: AsyncSession, onu: Onu, job_type: str,
             pid = payload.get(key)
             if not pid:
                 continue
-            profile = await db.get(SpeedProfile, pid)
+            profile = profiles.get(key) if profiles is not None \
+                else await db.get(SpeedProfile, pid)
             if profile is None or profile.is_active is False \
                     or (profile.olt_id is not None and profile.olt_id != onu.olt_id):
                 raise NotFoundError(f"Speed profile {pid} not found for this OLT")
@@ -1082,14 +1184,23 @@ async def _validate_job_payload(db: AsyncSession, onu: Onu, job_type: str,
     elif job_type == "set_onu_vlan":
         if payload.get("vlan_id") is None:
             raise ValidationAppError("set_onu_vlan butuh vlan_id")
-        vlan = await db.get(Vlan, payload["vlan_id"])
+        if vlan is None:
+            vlan = await db.get(Vlan, payload["vlan_id"])
         if vlan is None or vlan.is_active is False \
                 or (vlan.olt_id is not None and vlan.olt_id != onu.olt_id):
             raise NotFoundError(f"VLAN {payload['vlan_id']} not found for this OLT")
         if vlan.id == onu.vlan_id:
             raise ConflictError("VLAN ONU sudah sama dengan yang dipilih")
         _reject_management_vlan(vlan)
-        await require_vlan_egress(db, vlan, onu.olt_id, exclude_onu_id=onu.id)
+        if egress_provers is None:
+            await require_vlan_egress(db, vlan, onu.olt_id, exclude_onu_id=onu.id)
+        elif not any(p != onu.id for p in egress_provers.get(onu.olt_id, ())):
+            # Semantik require_vlan_egress dari potret pembukti per OLT:
+            # lolos hanya bila ada ONU LAIN di OLT ini yang membuktikan
+            # egress VLAN (vlan_id utama atau daftar service VLAN).
+            raise ValidationAppError(
+                f"VLAN {vlan.vlan_id} belum punya port uplink di OLT ini; "
+                "atur port uplink VLAN dulu di tab VLAN Detail OLT")
     elif job_type == "replace_onu":
         # Kanonisasi di sini supaya validasi dan worker memakai bentuk yang sama;
         # payload asli tidak diubah (worker menormalisasi ulang sebelum menyimpan).
@@ -1117,11 +1228,54 @@ async def _validate_job_payload(db: AsyncSession, onu: Onu, job_type: str,
         if target.id == onu.pon_port_id:
             raise ConflictError("PON tujuan sama dengan PON sekarang")
 
+def _profile_snapshot(profile: SpeedProfile):
+    """Potret polos SpeedProfile untuk validasi bulk (lepas sesi)."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        id=profile.id, is_active=profile.is_active,
+        direction=profile.direction,
+        device_profile_id=profile.device_profile_id, olt_id=profile.olt_id)
+
+
+def _vlan_snapshot(vlan: Vlan):
+    """Potret polos Vlan untuk validasi bulk (lepas sesi)."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        id=vlan.id, is_active=vlan.is_active, olt_id=vlan.olt_id,
+        type=vlan.type, vlan_id=vlan.vlan_id,
+        uplink_ports=getattr(vlan, "uplink_ports", None))
+
+
+async def _egress_provers(db: AsyncSession, vlan, olt_ids) -> dict[int, set[int]]:
+    """{olt_id: {onu_id pembukti egress VLAN}} untuk bulk set_onu_vlan.
+
+    Satu query per OLT tujuan menggantikan dua query
+    require_vlan_egress per item (200 item = sampai 400 query).
+    Pembukti adalah ONU aktif di OLT itu yang vlan_id utamanya VLAN
+    ini ATAU daftar service VLAN-nya memuat nomor VLAN ini, persis
+    gabungan dua query require_vlan_egress. LIMIT 2 cukup untuk
+    menilai pengecualian diri: dua pembukti berarti setiap item
+    punya pembukti lain; satu pembukti berarti hanya item itu
+    sendiri yang tidak lolos; nol berarti tidak ada yang lolos."""
+    provers: dict[int, set[int]] = {}
+    for olt_id in sorted({int(i) for i in olt_ids}):
+        stmt = select(Onu.id).where(
+            Onu.olt_id == olt_id, Onu.deleted_at.is_(None),
+            or_(Onu.vlan_id == vlan.id,
+                Onu.service_vlan_ids.contains([vlan.vlan_id]))).limit(2)
+        provers[olt_id] = {int(i) for i in (await db.execute(stmt)).scalars()}
+    return provers
+
+
 async def enqueue_onu_job(db: AsyncSession, serial: str, job_type: str, user: User,
                           payload: dict | None = None) -> int:
     # Cakupan dulu: serial di luar scope menjawab 404, bukan 501 yang
-    # membocorkan keberadaan job_type (R10-3).
-    onu = (await _get_row(db, serial, user))[0]
+    # membocorkan keberadaan job_type (R10-3). Resolusi ramping satu
+    # query: baris detail sembilan join tidak dibutuhkan gerbang ini.
+    targets, ambiguous = await _resolve_enqueue_targets(db, [serial], user)
+    onu = _enqueue_target_or_raise(targets, ambiguous, serial)
     if job_type == "restore_factory":
         # Sintaks belum terbukti: 501 sebelum job dibuat, bukan sesudah
         # antre (D10). Driver tetap menolak sebagai penjaga terakhir.
@@ -1129,7 +1283,7 @@ async def enqueue_onu_job(db: AsyncSession, serial: str, job_type: str, user: Us
             "Restore factory belum terbukti di perangkat uji; "
             "butuh bukti perintah dari perangkat uji")
     ensure_writes_allowed()
-    await _require_olt_active(db, onu.olt_id)
+    _require_olt_state(await _olt_states(db, {onu.olt_id}), onu.olt_id)
     # Resync adalah perbaikan untuk config yang gagal/hilang, jadi ia justru harus
     # boleh jalan saat config_state == "failed" — termasuk kasus PON penuh, di mana
     # onu_index masih None dan worker authorize akan memilih index baru. Yang
@@ -1178,7 +1332,9 @@ async def enqueue_bulk(db: AsyncSession, serials: list[str], job_type: str, user
     # (D9): profile tidak ada/nonaktif/arah salah/belum di-push dan
     # VLAN tidak ada/nonaktif akan gagal identik di semua item.
     # Kecocokan per OLT tetap per item di loop.
+    profiles: dict | None = None
     if job_type == "apply_speed_profile":
+        profiles = {}
         for key, direction in (("download_speed_profile_id", "download"),
                                ("upload_speed_profile_id", "upload")):
             pid = payload.get(key)
@@ -1193,11 +1349,14 @@ async def enqueue_bulk(db: AsyncSession, serials: list[str], job_type: str, user
             if not profile.device_profile_id:
                 raise ValidationAppError(
                     f"Speed profile {pid} belum di-push ke OLT (tidak ada device_profile_id)")
+            profiles[key] = _profile_snapshot(profile)
+    vlan = None
     if job_type == "set_onu_vlan":
-        vlan = await db.get(Vlan, payload["vlan_id"])
-        if vlan is None or vlan.is_active is False:
+        vlan_row = await db.get(Vlan, payload["vlan_id"])
+        if vlan_row is None or vlan_row.is_active is False:
             raise NotFoundError(f"VLAN {payload['vlan_id']} tidak ditemukan")
-        _reject_management_vlan(vlan)
+        _reject_management_vlan(vlan_row)
+        vlan = _vlan_snapshot(vlan_row)
     if job_type == "delete_onu":
         reason = payload.get("reason")
         if reason is not None and reason not in DELETE_REASONS:
@@ -1209,17 +1368,47 @@ async def enqueue_bulk(db: AsyncSession, serials: list[str], job_type: str, user
     # adalah ONU yang sama; tanpa ini bulk bisa mengantre job ganda untuk satu
     # ONU yang sama dengan ejaan berbeda.
     serials = [normalize_serial(s) for s in serials]
-    for serial in dict.fromkeys(serials):  # dedupe, urutan tetap
+    ordered = list(dict.fromkeys(serials))  # dedupe, urutan tetap
+    # Semua bacaan gerbang diselesaikan SEBELUM loop sebagai nilai
+    # polos lepas sesi (target per serial, keadaan OLT, himpunan job
+    # authorize aktif, pembukti egress): satu query per kelompok,
+    # bukan per item. Loop sesudahnya hanya menilai nilai polos itu
+    # dan menembak enqueue pusat, jadi rollback+expunge sesudah item
+    # konflik tidak lagi mengedaluarsakan objek User/ONU item
+    # berikutnya. Bentuk lama membaca baris detail sembilan join +
+    # entitas Olt penuh per item, dan satu konflik enqueue (job aktif
+    # sudah ada) meracuni sisa bulk menjadi "Gagal tak terduga"
+    # (DetachedInstanceError pada scope_olt_ids(user) sesudah
+    # expunge_all), padahal item-item itu sah (putaran 54).
+    user_id = user.id
+    targets, ambiguous = await _resolve_enqueue_targets(db, ordered, user)
+    olt_states = await _olt_states(db, {t.olt_id for t in targets.values()})
+    authorize_active: set[int] = set()
+    if job_type == "delete_onu":
+        configuring = [t.id for t in targets.values()
+                       if t.config_state == "configuring"]
+        if configuring:
+            authorize_active = await job_repo.active_onu_ids(
+                db, configuring, "authorize_onu")
+    egress_provers: dict | None = None
+    if job_type == "set_onu_vlan" and vlan is not None \
+            and vlan.olt_id is not None and not vlan.uplink_ports:
+        egress_provers = await _egress_provers(
+            db, vlan, {t.olt_id for t in targets.values()})
+    for serial in ordered:
         try:
-            onu = (await _get_row(db, serial, user))[0]
-            await _require_olt_active(db, onu.olt_id)
-            # Gate sama dengan enqueue satuan (fungsi bersama, DRY).
-            await _check_onu_job_gate(db, onu, job_type)
-            await _validate_job_payload(db, onu, job_type, payload)
+            onu = _enqueue_target_or_raise(targets, ambiguous, serial)
+            _require_olt_state(olt_states, onu.olt_id)
+            # Gate sama dengan enqueue satuan (definisi bersama, DRY).
+            _check_onu_job_gate_values(
+                config_state=onu.config_state, onu_index=onu.onu_index,
+                authorize_active=onu.id in authorize_active,
+                job_type=job_type)
+            await _validate_job_payload(
+                db, onu, job_type, payload, profiles=profiles, vlan=vlan,
+                egress_provers=egress_provers)
         except AppError as exc:
             # Gagal validasi = belum ada tulisan apa pun, jadi TIDAK perlu rollback.
-            # Rollback di sini membuat objek ONU di identity map kedaluwarsa dan
-            # iterasi berikutnya meledak (MissingGreenlet).
             results.append({"serial_number": serial, "job_id": None, "error": exc.message})
             continue
         except Exception:
@@ -1238,7 +1427,7 @@ async def enqueue_bulk(db: AsyncSession, serials: list[str], job_type: str, user
             continue
         try:
             job = await job_service.enqueue(db, job_type, olt_id=onu.olt_id, onu_id=onu.id,
-                                            payload=payload, created_by=user.id)
+                                            payload=payload, created_by=user_id)
             await db.commit()
             results.append({"serial_number": serial, "job_id": job.id, "error": None})
         except AppError as exc:

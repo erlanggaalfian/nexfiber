@@ -395,7 +395,7 @@ async def test_lock_olt_timeout_jatuh_ke_baca_tanpa_kunci():
 
     from sqlalchemy.exc import DBAPIError
 
-    from app.repositories.olt_repo import _lock_olt_id
+    from app.repositories.olt_repo import _lock_olt_row
 
     class Orig(Exception):
         sqlstate = "55P03"
@@ -419,7 +419,7 @@ async def test_lock_olt_timeout_jatuh_ke_baca_tanpa_kunci():
             return 158
 
     db = FakeDb()
-    assert await _lock_olt_id(db, 158, 1000) == 158
+    assert await _lock_olt_row(db, 158, 1000) == 158
     assert db.calls == 5  # 4 percobaan kunci + 1 baca tanpa kunci
     assert any("1000ms" in t for t in db.timeouts)
     assert any("'0'" in t for t in db.timeouts)  # timeout direset
@@ -431,7 +431,7 @@ async def test_lock_olt_timeout_berhasil_pada_percobaan_kedua():
 
     from sqlalchemy.exc import DBAPIError
 
-    from app.repositories.olt_repo import _lock_olt_id
+    from app.repositories.olt_repo import _lock_olt_row
 
     class Orig(Exception):
         sqlstate = "55P03"
@@ -454,7 +454,7 @@ async def test_lock_olt_timeout_berhasil_pada_percobaan_kedua():
             return 158
 
     db = FakeDb()
-    assert await _lock_olt_id(db, 158, 1000) == 158
+    assert await _lock_olt_row(db, 158, 1000) == 158
     assert db.calls == 2
 
 

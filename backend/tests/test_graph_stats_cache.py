@@ -108,6 +108,11 @@ async def test_stats_count_cached_on_postgres_session():
                 return 9
             return edge
 
+        async def execute(self, stmt):
+            # Ujung tertua+terbaru satu pernyataan (putaran 54):
+            # satu baris (oldest, newest).
+            return SimpleNamespace(one=lambda: (edge, edge))
+
     user = User(id=1, username="rootcache", full_name="root",
                 password_hash="x", role="superadmin")
     first = await graph_svc.stats(_Db(), user)

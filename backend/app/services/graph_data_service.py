@@ -175,11 +175,19 @@ async def _stats_edges(db: AsyncSession, model, scope_ids) -> tuple:
     Ujung tidak di-cache: kontrak kesegarannya (ujung terbaru bergerak
     saat hitungan tertahan cache) dikunci tes stats yang ada."""
     if scope_ids is None:
-        oldest = await db.scalar(
-            select(model.sampled_at).order_by(model.sampled_at.asc()).limit(1))
-        newest = await db.scalar(
-            select(model.sampled_at).order_by(model.sampled_at.desc()).limit(1))
-        return oldest, newest
+        # Kedua ujung dalam satu pernyataan sebagai subquery skalar:
+        # tiap subquery tetap probe ujung indeks (sampled_at, onu_id)
+        # LIMIT 1 seperti bentuk dua pernyataan sebelumnya, bukan
+        # agregat min/max yang memindai tabel. Hasilnya identik,
+        # termasuk (None, None) saat tabel kosong.
+        oldest_q = (select(model.sampled_at)
+                    .order_by(model.sampled_at.asc()).limit(1)
+                    .scalar_subquery())
+        newest_q = (select(model.sampled_at)
+                    .order_by(model.sampled_at.desc()).limit(1)
+                    .scalar_subquery())
+        row = (await db.execute(select(oldest_q, newest_q))).one()
+        return row[0], row[1]
     edge = (select(func.min(model.sampled_at).label("lo"),
                    func.max(model.sampled_at).label("hi"))
             .where(model.onu_id == Onu.id).correlate(Onu).lateral("edge"))

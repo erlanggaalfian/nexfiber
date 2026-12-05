@@ -97,10 +97,13 @@ async def test_match_devices_cadangan_ip_manajemen():
 
 @pytest.mark.asyncio
 async def test_rx_warn_thresholds_settings_rusak_jatuh_ke_default():
-    rows = [(1, {"signal_warn_dbm": "-27.5"}),
-            (2, {"signal_warn_dbm": "rusak"}),
-            (3, {}),
-            (4, {"signal_warn_dbm": 5})]
+    # Putaran 54: query ambang mengambil nilai kunci signal_warn_dbm
+    # sebagai teks JSONB (`->>`), jadi baris fake berbentuk
+    # (id, teks nilai) dengan kunci hilang sebagai None.
+    rows = [(1, "-27.5"),
+            (2, "rusak"),
+            (3, None),
+            (4, "5")]
     thresholds = await onu_repo._rx_warn_thresholds(_Db(rows), None)
     assert thresholds[1] == -27.5
     assert thresholds[2] == SIGNAL_WARN_DEFAULT_DBM

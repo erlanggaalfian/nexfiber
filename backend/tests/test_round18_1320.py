@@ -301,10 +301,12 @@ class _SearchDb:
         self.execute_stmts.append(stmt)
         if "settings" in str(stmt):
             # Query ambang rx_warn per OLT (putaran 40): satu baris
-            # OLT id 1 dengan ambang -27,5.
+            # OLT id 1 dengan ambang -27,5. Putaran 54 mengambil nilai
+            # kunci itu sebagai teks JSONB (`->>`), jadi barisnya
+            # (id, "-27.5"), bukan dict settings utuh.
             from types import SimpleNamespace
             return SimpleNamespace(
-                all=lambda: [(1, {"signal_warn_dbm": -27.5})])
+                all=lambda: [(1, "-27.5")])
         return list(self._rows)
 
     async def scalar(self, stmt):

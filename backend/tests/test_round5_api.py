@@ -235,14 +235,25 @@ async def test_replace_sn_not_manager_gated_for_user(monkeypatch):
     # di _validate_job_payload jalur enqueue.
     from app.services import onu_service
 
-    async def fake_get_row(db, serial, user):
-        return onu, SimpleNamespace(slot=1, port=1)
+    async def fake_resolve(db, serials, user):
+        # Seam resolusi ramping putaran 54: target membawa nilai yang
+        # dibaca validasi replace (serial sama ditolak di sana).
+        from app.repositories.onu_repo import EnqueueTarget
+
+        target = EnqueueTarget(
+            id=onu.id, olt_id=onu.olt_id, pon_port_id=1,
+            onu_index=onu.onu_index, config_state=onu.config_state,
+            vlan_id=None, serial_number=onu.serial_number)
+        return {onu.serial_number: target}, set()
+
+    async def fake_olt_states(db, olt_ids):
+        return {onu.olt_id: (True, None)}
 
     async def noop(*_a, **_kw):
         return None
 
-    monkeypatch.setattr(onu_service, "_get_row", fake_get_row)
-    monkeypatch.setattr(onu_service, "_require_olt_active", noop)
+    monkeypatch.setattr(onu_service, "_resolve_enqueue_targets", fake_resolve)
+    monkeypatch.setattr(onu_service, "_olt_states", fake_olt_states)
     monkeypatch.setattr(onu_service, "_check_onu_job_gate", noop)
     with pytest.raises(ConflictError, match="sama dengan yang sekarang"):
         await act_svc.run_action(

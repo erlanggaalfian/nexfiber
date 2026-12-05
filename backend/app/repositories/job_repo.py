@@ -484,6 +484,24 @@ async def active_id_for_onu(db: AsyncSession, onu_id: int, job_type: str) -> int
     return await db.scalar(stmt)
 
 
+async def active_onu_ids(db: AsyncSession, onu_ids, job_type: str) -> set[int]:
+    """Himpunan onu_id dari daftar yang punya job aktif tipe ini, satu query.
+
+    Pasangan massal exists_active_for_onu untuk gerbang hapus bulk:
+    gerbang per ONU menembak satu query per baris configuring, padahal
+    pertanyaannya sama untuk semua kandidat. Status aktifnya definisi
+    yang sama dengan active_id_for_onu (pending/running)."""
+    ids = [int(i) for i in onu_ids]
+    if not ids:
+        return set()
+    stmt = select(Job.onu_id).where(
+        Job.onu_id.in_(ids),
+        Job.job_type == job_type,
+        Job.status.in_(("pending", "running")),
+    )
+    return {int(i) for i in (await db.execute(stmt)).scalars() if i is not None}
+
+
 async def exists_active_for_onu(db: AsyncSession, onu_id: int, job_type: str) -> bool:
     """Debounce tombol mahal: ada job tipe sama untuk ONU ini yang masih jalan?
 

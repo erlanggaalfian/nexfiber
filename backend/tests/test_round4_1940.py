@@ -301,8 +301,11 @@ async def test_graph_stats_counts_star_not_id():
 
     class _Db:
         async def execute(self, stmt):
+            # Putaran 54: kedua ujung satu pernyataan execute().one()
+            # berisi dua subquery ORDER BY sampled_at LIMIT 1.
             captured.append(_sql(stmt))
-            raise AssertionError("stats tidak lagi memakai execute().one()")
+            from types import SimpleNamespace
+            return SimpleNamespace(one=lambda: (edge, edge))
 
         async def scalar(self, stmt):
             sql = _sql(stmt)
@@ -322,6 +325,7 @@ async def test_graph_stats_counts_star_not_id():
     for sql in counts:
         assert ".id)" not in sql.split("count")[1].split(",")[0]
     edges = [s for s in captured if "ORDER BY" in s and "LIMIT" in s]
-    assert len(edges) == 4  # tertua + terbaru per kind
+    assert len(edges) == 2  # satu pernyataan per kind (putaran 54)
+    assert all(s.count("ORDER BY") == 2 for s in edges)  # tertua + terbaru
     assert all(s.rows == 7 and s.oldest_at == edge and s.newest_at == edge
                for s in out)

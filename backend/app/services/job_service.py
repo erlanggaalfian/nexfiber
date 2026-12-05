@@ -285,16 +285,30 @@ async def enqueue(
         # nyata selalu punya get. Baris ter-soft-delete tidak
         # ditolak di sini: gerbang config_state pemanggil yang
         # menentukan job untuk baris semacam itu sah atau tidak.
-        get = getattr(db, "get", None)
-        if get is not None:
-            from app.models.onu import Onu
+        from app.models.onu import Onu
 
-            onu = await get(Onu, onu_id)
-            if onu is None:
+        if isinstance(db, AsyncSession):
+            # Hanya olt_id pemilik yang dibutuhkan cek pasangan ini:
+            # db.get entitas penuh menarik bytes kredensial terenkripsi
+            # dan JSONB per enqueue (200x pada bulk) untuk satu angka.
+            # olt_id kolom NOT NULL, jadi None berarti baris tidak ada;
+            # baris ter-soft-delete tetap terbaca seperti get lama.
+            owner_olt_id = await db.scalar(
+                select(Onu.olt_id).where(Onu.id == onu_id))
+            if owner_olt_id is None:
                 raise ValidationAppError(f"ONU {onu_id} tidak ditemukan")
-            if onu.olt_id != olt_id:
+            if owner_olt_id != olt_id:
                 raise ValidationAppError(
-                    f"ONU {onu_id} milik OLT {onu.olt_id}, bukan OLT {olt_id}")
+                    f"ONU {onu_id} milik OLT {owner_olt_id}, bukan OLT {olt_id}")
+        else:
+            get = getattr(db, "get", None)
+            if get is not None:
+                onu = await get(Onu, onu_id)
+                if onu is None:
+                    raise ValidationAppError(f"ONU {onu_id} tidak ditemukan")
+                if onu.olt_id != olt_id:
+                    raise ValidationAppError(
+                        f"ONU {onu_id} milik OLT {onu.olt_id}, bukan OLT {olt_id}")
     if job_type in OLT_LEVEL_SINGLE_ACTIVE and olt_id is not None:
         # Cek eksplisit sebelum INSERT: index partial hanya menutupi sync_* dan
         # job per ONU, sedangkan tipe-tipe ini sebelumnya bisa menumpuk tanpa batas.

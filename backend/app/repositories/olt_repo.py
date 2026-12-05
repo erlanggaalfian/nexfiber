@@ -43,11 +43,23 @@ def _is_postgres(db: AsyncSession) -> bool:
     return getattr(dialect, "name", None) == "postgresql"
 
 
-async def _lock_olt_id(db: AsyncSession, olt_id: int,
-                       timeout_ms: int | None) -> int | None:
-    """SELECT id FOR UPDATE; dengan timeout_ms, percobaan dibatasi
-    lock_timeout dan diulang, lalu jatuh ke baca tanpa kunci."""
-    stmt = select(Olt.id).where(Olt.id == olt_id)
+async def _lock_olt_row(db: AsyncSession, olt_id: int,
+                        timeout_ms: int | None):
+    """SELECT entitas OLT FOR UPDATE dalam satu pernyataan; dengan
+    timeout_ms, percobaan dibatasi lock_timeout dan diulang, lalu
+    jatuh ke baca tanpa kunci.
+
+    populate_existing: nilai yang dibaca adalah nilai ter-commit
+    terbaru di bawah kunci, bukan potret identity map dari sebelum
+    kunci diambil. Bentuk lama mengunci id lalu db.get entitasnya:
+    get yang mengenai identity map mengembalikan nilai pra-kunci,
+    jadi cek is_active enqueue bisa membaca True basi dari OLT yang
+    baru dinonaktifkan transaksi lain yang commit tepat sebelum
+    kunci kita didapat (recheck worker tetap menjaga eksekusinya,
+    tetapi 202-nya palsu). Satu pernyataan ini juga membuang satu
+    SELECT entitas penuh per enqueue."""
+    stmt = (select(Olt).where(Olt.id == olt_id)
+            .execution_options(populate_existing=True))
     if timeout_ms is None:
         return await db.scalar(stmt.with_for_update())
     import asyncio
@@ -97,15 +109,19 @@ async def lock_olt(db: AsyncSession, olt_id: int,
     scalar = getattr(db, "scalar", None)
     get = getattr(db, "get", None)
     if _is_postgres(db) and scalar is not None:
-        locked_id = await _lock_olt_id(db, olt_id, timeout_ms)
-        if locked_id is None:
+        locked = await _lock_olt_row(db, olt_id, timeout_ms)
+        if locked is None:
             return None
-        if get is not None:
-            return await get(Olt, olt_id)
-        # Sesi palsu unit tanpa get: baris terkunci terbukti ada.
-        from types import SimpleNamespace
+        if isinstance(locked, int):
+            # Sesi palsu lama menjawab scalar kunci dengan id mentah:
+            # perlakukan seperti bentuk lama (get, atau namespace
+            # bila get tidak ada).
+            if get is not None:
+                return await get(Olt, olt_id)
+            from types import SimpleNamespace
 
-        return SimpleNamespace(id=olt_id, deleted_at=None, is_active=True)
+            return SimpleNamespace(id=olt_id, deleted_at=None, is_active=True)
+        return locked
     if get is not None:
         return await get(Olt, olt_id)
     from types import SimpleNamespace

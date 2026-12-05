@@ -1,6 +1,7 @@
 ﻿"""Pure queries for onus / unconfigured_onus / onu logs (PRD repository convention)."""
 
 from datetime import UTC, datetime
+from typing import NamedTuple
 
 from sqlalchemy import Float, Select, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,7 +11,7 @@ from app.core.exceptions import ValidationAppError
 from app.core.like import like_contains
 from app.core.rbac import Scope, scoped
 from app.core.serial import normalize_serial
-from app.core.signal import RX_MIN_DBM, SIGNAL_WARN_DEFAULT_DBM, BUCKETS, bucket_filter, olt_signal_warn_dbm
+from app.core.signal import RX_MIN_DBM, SIGNAL_WARN_DEFAULT_DBM, BUCKETS, bucket_filter, signal_warn_dbm_value
 from app.models.activity_log import ActivityLog
 from app.models.olt import Olt, PonPort
 from app.models.onu import Onu, OnuSignalHistory
@@ -128,15 +129,22 @@ def _olt_warn_expr(olt_alias):
 
 async def _rx_warn_thresholds(db: AsyncSession, scope: Scope) -> dict[int, float]:
     """Ambang peringatan Rx per OLT dalam scope, dihitung sekali di
-    Python lewat definisi tunggal olt_signal_warn_dbm (settings rusak
-    atau di luar rentang jatuh ke default yang sama seperti ekspresi
-    SQL lama). Jumlah OLT kecil, jadi satu query ramping ini mengganti
-    ekstrak JSONB + regex + cast per baris ONU pada tiap muat
-    Configured berfilter rx_warn (E-10 putaran 40)."""
-    stmt = scoped(select(Olt.id, Olt.settings).where(Olt.deleted_at.is_(None)),
-                  Olt.id, scope)
+    Python lewat definisi tunggal signal_warn_dbm_value (settings
+    rusak atau di luar rentang jatuh ke default yang sama seperti
+    ekspresi SQL lama). Jumlah OLT kecil, jadi satu query ramping ini
+    mengganti ekstrak JSONB + regex + cast per baris ONU pada tiap
+    muat Configured berfilter rx_warn (E-10 putaran 40). Hanya nilai
+    kunci signal_warn_dbm yang diambil sebagai teks (`->>`): bentuk
+    lama menarik JSONB settings utuh per OLT (termasuk konfigurasi
+    uplink dan kunci lain) hanya untuk membaca satu angka, dan
+    koersinya lewat fungsi yang sama dengan jalur dict sehingga
+    hasilnya identik untuk semua bentuk nilai tersimpan."""
+    stmt = scoped(
+        select(Olt.id, Olt.settings["signal_warn_dbm"].astext)
+        .where(Olt.deleted_at.is_(None)),
+        Olt.id, scope)
     rows = (await db.execute(stmt)).all()
-    return {int(r[0]): olt_signal_warn_dbm(r[1]) for r in rows}
+    return {int(r[0]): signal_warn_dbm_value(r[1]) for r in rows}
 
 
 def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
@@ -483,6 +491,77 @@ async def get_onu_ids_by_serials(db: AsyncSession, serials: list[str],
         if len(candidates) == 1:
             resolved[canonical] = candidates[0]
     return resolved
+
+
+class EnqueueTarget(NamedTuple):
+    """Nilai ramping resolusi enqueue per ONU: hanya yang dibaca gerbang
+    job, validasi payload, dan enqueue pusat (id/OLT untuk pasangan,
+    config_state/onu_index untuk gerbang, vlan/pon/serial untuk validasi
+    payload). Bentuknya nilai polos lepas sesi: resolusi massal membaca
+    semuanya sebelum loop enqueue, jadi rollback satu item konflik tidak
+    mengedaluarsakan target item berikutnya (cacat racun bulk putaran 54:
+    rollback+expunge sesudah konflik membuat serial sesudahnya gagal
+    DetachedInstanceError alih-alih antre)."""
+
+    id: int
+    olt_id: int
+    pon_port_id: int
+    onu_index: int | None
+    config_state: str
+    vlan_id: int | None
+    serial_number: str
+
+
+async def resolve_enqueue_targets(
+        db: AsyncSession, serials: list[str], scope: Scope
+) -> tuple[dict[str, EnqueueTarget], set[str]]:
+    """Resolusi serial -> EnqueueTarget dalam SATU query ter-scope.
+
+    Mengembalikan (targets, ambiguous): targets memetakan serial
+    kanonis ke targetnya hanya untuk serial yang ter-resolusi tunggal;
+    ambiguous memuat serial kanonis yang kandidatnya lebih dari satu.
+    Serial yang tidak ada di keduanya tidak ditemukan dalam scope.
+
+    Semantik per serial sama persis dengan _resolve_serial_rows pada
+    jalur satuan: kecocokan eksak `serial_number == kanonis`
+    didahulukan, fallback `upper(serial_number) == kanonis` hanya bila
+    eksak kosong, dan lebih dari satu kandidat pada jalur yang berlaku
+    berarti ambigu. Pengelompokan eksak/fallback dilakukan di Python
+    atas baris hasil satu query `IN` gabungan (pola
+    get_onu_ids_by_serials), jadi jumlah statement tidak tumbuh
+    mengikuti jumlah serial: bentuk lama bulk menembak baris detail
+    sembilan join per serial (200 serial = 200 query entitas penuh
+    termasuk bytes kredensial terenkripsi dan JSONB) hanya untuk
+    membaca tujuh nilai gerbang ini."""
+    canonicals = list(dict.fromkeys(normalize_serial(s) for s in serials))
+    if not canonicals:
+        return {}, set()
+    stmt = scoped(
+        select(Onu.id, Onu.olt_id, Onu.pon_port_id, Onu.onu_index,
+               Onu.config_state, Onu.vlan_id, Onu.serial_number).where(
+            Onu.deleted_at.is_(None),
+            or_(Onu.serial_number.in_(canonicals),
+                func.upper(Onu.serial_number).in_(canonicals))),
+        Onu.olt_id, scope)
+    exact: dict[str, list[EnqueueTarget]] = {}
+    folded: dict[str, list[EnqueueTarget]] = {}
+    for row in await db.execute(stmt):
+        target = EnqueueTarget(
+            id=int(row[0]), olt_id=int(row[1]), pon_port_id=int(row[2]),
+            onu_index=row[3], config_state=str(row[4]),
+            vlan_id=row[5], serial_number=row[6])
+        if target.serial_number in canonicals:
+            exact.setdefault(target.serial_number, []).append(target)
+        folded.setdefault(target.serial_number.upper(), []).append(target)
+    targets: dict[str, EnqueueTarget] = {}
+    ambiguous: set[str] = set()
+    for canonical in canonicals:
+        candidates = exact.get(canonical) or folded.get(canonical) or []
+        if len(candidates) == 1:
+            targets[canonical] = candidates[0]
+        elif len(candidates) > 1:
+            ambiguous.add(canonical)
+    return targets, ambiguous
 
 
 async def get_traffic_target(db: AsyncSession, serial: str, scope: Scope):

@@ -50,10 +50,24 @@ def _coerce_dbm(value, default: float) -> float:
     return out if RX_MIN_DBM <= out < 0 else default
 
 
+def signal_warn_dbm_value(value) -> float:
+    """Ambang peringatan dari satu nilai mentah `signal_warn_dbm`.
+
+    Definisi tunggal koersi ambang: olt_signal_warn_dbm membaca nilai
+    dari dict settings, sedangkan jalur ambang per OLT di onu_repo
+    membaca nilai yang sama sebagai teks JSONB (`->>` astext) supaya
+    JSONB settings utuh tidak ikut menyeberang per OLT. Keduanya lewat
+    fungsi ini sehingga bentuk teks dan bentuk dict tidak menyimpang:
+    angka JSON menjadi teks angkanya (float() sama), string angka
+    tetap string angka, bool/objek/null menjadi teks yang float()-nya
+    gagal atau di luar domain dan jatuh ke default yang sama."""
+    return _coerce_dbm(value, SIGNAL_WARN_DEFAULT_DBM)
+
+
 def olt_signal_warn_dbm(settings) -> float:
     if not isinstance(settings, dict):
         return SIGNAL_WARN_DEFAULT_DBM
-    return _coerce_dbm(settings.get("signal_warn_dbm"), SIGNAL_WARN_DEFAULT_DBM)
+    return signal_warn_dbm_value(settings.get("signal_warn_dbm"))
 
 
 def olt_signal_critical_dbm(settings) -> float:

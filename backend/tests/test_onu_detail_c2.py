@@ -499,19 +499,23 @@ async def test_enqueue_bulk_continues_after_each_failure(monkeypatch):
     di identity map kedaluwarsa, sehingga serial berikutnya memicu lazy-load sinkron
     (sqlalchemy MissingGreenlet) dan seluruh request jadi HTTP 500.
     """
-    provisioned = Onu(id=1, olt_id=8, pon_port_id=3, serial_number="OK1", onu_index=11,
-                      status="online", config_state="success", admin_state="enabled")
-    not_ready = Onu(id=2, olt_id=8, pon_port_id=3, serial_number="BELUM", onu_index=None,
-                    status="unknown", config_state="configuring", admin_state="enabled")
-    rows = {"OK1": (provisioned, "OLT", 4, 1, None, None, None, None),
-            "BELUM": (not_ready, "OLT", 4, 1, None, None, None, None)}
+    from app.repositories.onu_repo import EnqueueTarget
+
+    targets = {
+        "OK1": EnqueueTarget(id=1, olt_id=8, pon_port_id=3, onu_index=11,
+                             config_state="success", vlan_id=None,
+                             serial_number="OK1"),
+        "BELUM": EnqueueTarget(id=2, olt_id=8, pon_port_id=3, onu_index=None,
+                               config_state="configuring", vlan_id=None,
+                               serial_number="BELUM"),
+    }
     rollbacks = []
 
-    async def fake_get_row(_db, serial, _user):
-        if serial not in rows:
-            from app.core.exceptions import NotFoundError
-            raise NotFoundError(f"ONU {serial} not found")
-        return rows[serial]
+    async def fake_resolve(_db, serials, _user):
+        return {s: targets[s] for s in serials if s in targets}, set()
+
+    async def fake_olt_states(_db, _olt_ids):
+        return {8: (True, None)}
 
     class CountingDb(FakeDb):
         async def rollback(self):
@@ -520,7 +524,8 @@ async def test_enqueue_bulk_continues_after_each_failure(monkeypatch):
     async def fake_enqueue(_db, job_type, **_kw):
         return FakeJob()
 
-    monkeypatch.setattr(onu_service, "_get_row", fake_get_row)
+    monkeypatch.setattr(onu_service, "_resolve_enqueue_targets", fake_resolve)
+    monkeypatch.setattr(onu_service, "_olt_states", fake_olt_states)
     monkeypatch.setattr(onu_service.job_service, "enqueue", fake_enqueue)
 
     out = await onu_service.enqueue_bulk(

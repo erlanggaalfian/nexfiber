@@ -127,10 +127,12 @@ async def test_enqueue_restore_factory_out_of_scope_404_before_501(monkeypatch):
     from app.core.exceptions import NotFoundError
     from app.services import onu_service
 
-    async def _missing(db, serial, user):
-        raise NotFoundError("ONU tidak ditemukan")
+    async def _missing(db, serials, user):
+        # Seam resolusi ramping putaran 54: serial di luar scope
+        # tidak ter-resolusi, enqueue menjawab 404 sebelum 501.
+        return {}, set()
 
-    monkeypatch.setattr(onu_service, "_get_row", _missing)
+    monkeypatch.setattr(onu_service, "_resolve_enqueue_targets", _missing)
     with pytest.raises(NotFoundError):
         await onu_service.enqueue_onu_job(
             SimpleNamespace(), "FHTT00000000", "restore_factory",

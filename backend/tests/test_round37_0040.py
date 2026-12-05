@@ -341,6 +341,10 @@ async def test_stats_cache_expires_after_ttl():
                 return 9
             return edge
 
+        async def execute(self, stmt, *a, **k):
+            # Ujung tertua+terbaru satu pernyataan (putaran 54).
+            return SimpleNamespace(one=lambda: (edge, edge))
+
     user = User(id=1, username="root37ttl", full_name="root",
                 password_hash="x", role="superadmin")
     await svc.stats(_Db(), user)
