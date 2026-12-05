@@ -157,7 +157,23 @@ async def _defer_periodic_behind_write(db, job, olt_id, job_id, claim_token,
         db, olt_id, WRITE_CLI_JOBS, job_id, host=host,
         cli_port=cli_port, snmp_port=snmp_port)
     if write_id is None:
-        return False
+        # Aksi tulis langsung API memegang kunci sesi tulis CLI
+        # tanpa baris job (putaran 80): probe job saja melewatkannya,
+        # sehingga sinkron berkala bisa mulai di tengah aksi operator
+        # itu dan memperlambat prompt perangkatnya, persis beban
+        # yang penundaan ini ada untuk mencegah. Kunci tulis yang
+        # terpegang siapa pun adalah bukti sesi config operator
+        # sedang berjalan di perangkat ini. Probe yang gagal bukan
+        # bukti kunci terpegang (pola _other_cli_activity): jawab
+        # tidak terpegang supaya kegagalan DB tidak menunda sinkron
+        # tanpa akhir.
+        try:
+            lock_held = await olt_write_lock_held(
+                db, device_key(host, olt_id, cli_port, snmp_port))
+        except Exception:
+            lock_held = False
+        if not lock_held:
+            return False
     if await _defer_expired(db, job, WRITE_CLI_JOBS,
                             created_at=created_at, olt_id=olt_id,
                             job_id=job_id, host=host,
@@ -166,8 +182,11 @@ async def _defer_periodic_behind_write(db, job, olt_id, job_id, claim_token,
             "Penundaan job melewati batas 30 menit; job tulis OLT ini tidak pernah selesai"),
             claim_token)
         return True
-    log.info("OLT %s sedang menjalankan job tulis %s; sinkron %s ditunda",
-             olt_id, write_id, job_id)
+    log.info("OLT %s sedang menjalankan %s; sinkron %s ditunda",
+             olt_id,
+             f"job tulis {write_id}" if write_id is not None
+             else "aksi tulis langsung (kunci sesi tulis terpegang)",
+             job_id)
     await job_repo.requeue_unpenalized(
         db, job, busy_retry_delay(),
         "Menunggu job tulis operator selesai",

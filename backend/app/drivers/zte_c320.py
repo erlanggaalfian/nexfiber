@@ -271,6 +271,13 @@ def _decode_onu_rx_dbm(value: object) -> float | None:
     # sentinel lolos sebagai -30,0 dBm yang kelihatan sah.
     if raw in {2147483647, 65535, 0, -1}:
         return None
+    # Raw sah hanya gabungan rentang 16-bit bertanda dan tak
+    # bertanda (-32768..65535). Di luar itu pengurangan 65536 di
+    # bawah melipat nilai agen rusak menjadi bacaan masuk akal
+    # (65536 -> -30,0 dBm, 70000 -> -21,07 dBm): tidak terbaca,
+    # bukan pengukuran karangan (putaran 80).
+    if not -32768 <= raw <= 65535:
+        return None
     if raw >= 32768:
         raw -= 65536
     dbm = round(raw * 0.002 - 30.0, 2)
@@ -304,10 +311,21 @@ def decode_service_port_vlan(raw: object) -> int | None:
 
     Perangkat menambahkan flag di bit atas (16484 = 0x4064 -> VLAN 100, dibuktikan CLI).
     """
+    # Raw negatif di-AND mask menjadi VLAN karangan (-100 & 0xFFF
+    # = 3996) dan bool/float pecahan terpotong int() menjadi VLAN
+    # sah: nilai semacam itu bukan nomor VLAN perangkat, melainkan
+    # agen rusak, jadi tidak terbaca (putaran 80). Flag bit atas
+    # positif (0x4000) tetap ditoleransi mask seperti sebelumnya.
+    if isinstance(raw, bool) or (isinstance(raw, float)
+                                 and not raw.is_integer()):
+        return None
     try:
-        value = int(raw) & VLAN_ID_MASK
+        parsed = int(raw)
     except (TypeError, ValueError, OverflowError):
         return None
+    if parsed < 0:
+        return None
+    value = parsed & VLAN_ID_MASK
     return value if 1 <= value <= 4094 else None
 
 
@@ -3390,6 +3408,7 @@ def _parse_pon_oper_states(name_rows, oper_rows,
     dipetakan dilewati, bukan ditebak.
     """
     pon_by_ifindex: dict[int, tuple[int, int]] = {}
+    conflicted_ifindex: set[int] = set()
     for oid, value in name_rows:
         name = str(value).strip().strip("'\"").lower()
         m = _PON_IF_NAME_RE.match(name)
@@ -3399,8 +3418,17 @@ def _parse_pon_oper_states(name_rows, oper_rows,
         slot, port = _safe_int(m.group(1)), _safe_int(m.group(2))
         if idx is not None and slot is not None and port is not None \
                 and _valid_position(slot, port, max_slot=max_slot):
-            pon_by_ifindex[idx] = (slot, port)
+            # Satu ifindex mengklaim dua PON berbeda: pemetaannya
+            # ambigu, buang ifindex itu (pola duplikat bertentangan
+            # parser lain), bukan nama terakhir menang.
+            if idx in pon_by_ifindex and pon_by_ifindex[idx] != (slot, port):
+                conflicted_ifindex.add(idx)
+            else:
+                pon_by_ifindex[idx] = (slot, port)
+    for idx in conflicted_ifindex:
+        pon_by_ifindex.pop(idx, None)
     out: dict[tuple[int, int], str] = {}
+    conflicted_pon: set[tuple[int, int]] = set()
     for oid, value in oper_rows:
         idx = _ifindex_of(oid)
         key = pon_by_ifindex.get(idx) if idx is not None else None
@@ -3413,9 +3441,20 @@ def _parse_pon_oper_states(name_rows, oper_rows,
         # 5 dormant / 6 notPresent bukan down: lewati supaya NULL
         # tetap berarti belum diketahui (D16).
         if m.group() == "1":
-            out[key] = "up"
+            state = "up"
         elif m.group() in ("2", "7"):
-            out[key] = "down"
+            state = "down"
+        else:
+            continue
+        # Dua ifindex terpetakan ke PON sama dengan status
+        # bertentangan: status PON itu tidak diketahui jujur,
+        # bukan baris terakhir menang (putaran 80).
+        if key in out and out[key] != state:
+            conflicted_pon.add(key)
+        else:
+            out[key] = state
+    for key in conflicted_pon:
+        out.pop(key, None)
     return out
 
 _UNCFG_ROW_RE = re.compile(r"(?:gpon-onu_)?(\d+/\d+/\d+):\d+\s+(\S+)(?:\s+(\S+))?")
@@ -3989,6 +4028,19 @@ def _parse_onu_management_ips(
     return rows
 
 
+def _unique_or_none(pairs) -> dict | None:
+    """Peta kunci ke nilai dari pasangan (kunci, nilai); duplikat
+    identik tetap satu nilai, kunci yang sama dengan nilai berbeda
+    adalah ambigu dan mengembalikan None (keadaan tidak terbaca),
+    pola konflik parser inventaris."""
+    out: dict = {}
+    for key, value in pairs:
+        if key in out and out[key] != value:
+            return None
+        out[key] = value
+    return out
+
+
 def parse_onu_running_state(output: str) -> tuple[dict | None, dict | None]:
     """Keadaan terpasang satu ONU dari `show onu running config`.
 
@@ -4016,32 +4068,52 @@ def parse_onu_running_state(output: str) -> tuple[dict | None, dict | None]:
             iface = None
         else:
             body = m.group(5)
-            name_m = _ONU_CFG_NAME_RE.search(body)
-            descr_m = _ONU_CFG_DESCR_RE.search(body)
-            iface = {
-                "name": name_m.group(1).strip() if name_m else None,
-                "description": descr_m.group(1).strip() if descr_m else None,
-                "tcont": {n: p for i, p in re.findall(
+            # Duplikat bertentangan di dalam satu stanza (dua tcont 1
+            # berbeda, dua name berbeda) tidak boleh diselesaikan
+            # first/last-wins: builder upsert bisa mengira keadaan
+            # sudah sama menurut klaim yang salah lalu melewati
+            # perintah yang perlu. Konflik apa pun membuat keadaan
+            # stanza ini tidak terbaca (None), sama seperti stanza
+            # ganda di atas (putaran 80).
+            names = {v.strip() for v in _ONU_CFG_NAME_RE.findall(body)}
+            descrs = {v.strip() for v in _ONU_CFG_DESCR_RE.findall(body)}
+            tcont = _unique_or_none(
+                (n, p) for i, p in re.findall(
                     r"^\s*tcont\s+(\d+)\s+profile\s+(\S+)", body, re.M)
-                    if (n := _safe_int(i)) is not None},
-                "gemport_tcont": {n: m for i, t in re.findall(
+                if (n := _safe_int(i)) is not None)
+            gemport_tcont = _unique_or_none(
+                (n, t_n) for i, t in re.findall(
                     r"^\s*gemport\s+(\d+)\s+tcont\s+(\d+)\s*$", body, re.M)
-                    if (n := _safe_int(i)) is not None
-                    and (m := _safe_int(t)) is not None},
-                "gemport_downstream": {n: p for i, p in re.findall(
+                if (n := _safe_int(i)) is not None
+                and (t_n := _safe_int(t)) is not None)
+            gemport_downstream = _unique_or_none(
+                (n, p) for i, p in re.findall(
                     r"^\s*gemport\s+(\d+)\s+traffic-limit\s+downstream\s+(\S+)",
                     body, re.M)
-                    if (n := _safe_int(i)) is not None},
-                "service_port": {
-                    n: {"vport": vp_n, "user_vlan": uv_n, "vlan": v_n}
-                    for i, vp, uv, v in re.findall(
-                        r"^\s*service-port\s+(\d+)\s+vport\s+(\d+)\s+"
-                        r"user-vlan\s+(\d+)\s+vlan\s+(\d+)", body, re.M)
-                    if (n := _safe_int(i)) is not None
-                    and (vp_n := _safe_int(vp)) is not None
-                    and (uv_n := _safe_int(uv)) is not None
-                    and (v_n := _safe_int(v)) is not None},
-            }
+                if (n := _safe_int(i)) is not None)
+            service_port = _unique_or_none(
+                (n, {"vport": vp_n, "user_vlan": uv_n, "vlan": v_n})
+                for i, vp, uv, v in re.findall(
+                    r"^\s*service-port\s+(\d+)\s+vport\s+(\d+)\s+"
+                    r"user-vlan\s+(\d+)\s+vlan\s+(\d+)", body, re.M)
+                if (n := _safe_int(i)) is not None
+                and (vp_n := _safe_int(vp)) is not None
+                and (uv_n := _safe_int(uv)) is not None
+                and (v_n := _safe_int(v)) is not None)
+            if len(names) > 1 or len(descrs) > 1 or tcont is None \
+                    or gemport_tcont is None \
+                    or gemport_downstream is None \
+                    or service_port is None:
+                iface = None
+            else:
+                iface = {
+                    "name": names.pop() if names else None,
+                    "description": descrs.pop() if descrs else None,
+                    "tcont": tcont,
+                    "gemport_tcont": gemport_tcont,
+                    "gemport_downstream": gemport_downstream,
+                    "service_port": service_port,
+                }
     mng: dict | None = {}
     mng_matches = list(_ONU_MNG_STANZA_RE.finditer(output))
     if len(mng_matches) > 1:
@@ -4053,23 +4125,23 @@ def parse_onu_running_state(output: str) -> tuple[dict | None, dict | None]:
             mng = None
         else:
             body = m.group(5)
-            ip_host: dict[int, dict] = {}
-            for i, rest in re.findall(r"^\s*ip-host\s+(\d+)\s+(.*)$", body, re.M):
-                host_no = _safe_int(i)
-                if host_no is None:
-                    continue
-                # Parser bersama onu_report: kedua bentuk render
-                # ip-host terbaca sama di jalur upsert dan jalur
-                # kandidat IP manajemen inventaris.
-                ip_host[host_no] = onu_report.parse_ip_host_value(rest)
-            security: dict[int, str] = {}
-            for i, mode in re.findall(
+            # Parser bersama onu_report: kedua bentuk render
+            # ip-host terbaca sama di jalur upsert dan jalur
+            # kandidat IP manajemen inventaris. Duplikat
+            # bertentangan membuat keadaan mng tidak terbaca,
+            # sama seperti stanza iface di atas (putaran 80).
+            ip_host = _unique_or_none(
+                (host_no, onu_report.parse_ip_host_value(rest))
+                for i, rest in re.findall(
+                    r"^\s*ip-host\s+(\d+)\s+(.*)$", body, re.M)
+                if (host_no := _safe_int(i)) is not None)
+            security = _unique_or_none(
+                (sec_no, (mode or "forward").lower())
+                for i, mode in re.findall(
                     r"security-mgmt\s+(\d+)\s+state\s+enable"
                     r"(?:\s+mode\s+(forward|discard))?"
-                    r"(?:\s+ingress-type\s+wan)?\s+protocol", body, re.I):
-                sec_no = _safe_int(i)
-                if sec_no is not None:
-                    security[sec_no] = (mode or "forward").lower()
+                    r"(?:\s+ingress-type\s+wan)?\s+protocol", body, re.I)
+                if (sec_no := _safe_int(i)) is not None)
             # flow/vlan-filter bisa memuat beberapa entri pri/vlan
             # (flow 1 WAN + VLAN terpasang): simpan daftar, bukan satu
             # nilai yang tertimpa entri terakhir.
@@ -4088,39 +4160,58 @@ def parse_onu_running_state(output: str) -> tuple[dict | None, dict | None]:
                 if host_no is None or pri_no is None or vlan_no is None:
                     continue
                 vlan_filter.setdefault(host_no, []).append((pri_no, vlan_no))
-            mng = {
-                "flow_switch": {n: s for i, s in re.findall(
+            flow_switch = _unique_or_none(
+                (n, s) for i, s in re.findall(
                     r"^\s*flow\s+(\d+)\s+switch\s+(\S+)", body, re.M)
-                    if (n := _safe_int(i)) is not None},
-                "flow_mode": {n: mode.strip() for i, mode in re.findall(
+                if (n := _safe_int(i)) is not None)
+            flow_mode = _unique_or_none(
+                (n, mode.strip()) for i, mode in re.findall(
                     r"^\s*flow\s+mode\s+(\d+)\s+(.*)$", body, re.M)
-                    if (n := _safe_int(i)) is not None},
-                "flow_pri_vlan": flow_pri_vlan,
-                "gemport_flow": {n: m for i, f in re.findall(
+                if (n := _safe_int(i)) is not None)
+            gemport_flow = _unique_or_none(
+                (n, f_n) for i, f in re.findall(
                     r"^\s*gemport\s+(\d+)\s+flow\s+(\d+)", body, re.M)
-                    if (n := _safe_int(i)) is not None
-                    and (m := _safe_int(f)) is not None},
-                "switchport_bind_iphost": {n: s for s, i in re.findall(
+                if (n := _safe_int(i)) is not None
+                and (f_n := _safe_int(f)) is not None)
+            switchport_bind_iphost = _unique_or_none(
+                (n, s) for s, i in re.findall(
                     r"^\s*switchport-bind\s+(\S+)\s+iphost\s+(\d+)", body, re.M)
-                    if (n := _safe_int(i)) is not None},
-                "vlan_filter_mode": {n: mode.strip() for i, mode in re.findall(
+                if (n := _safe_int(i)) is not None)
+            vlan_filter_mode = _unique_or_none(
+                (n, mode.strip()) for i, mode in re.findall(
                     r"^\s*vlan-filter-mode\s+iphost\s+(\d+)\s+(.*)$", body, re.M)
-                    if (n := _safe_int(i)) is not None},
-                "vlan_filter": vlan_filter,
-                "ip_host": ip_host,
-                "pppoe": {n: {"nat": nat.lower() == "enable",
-                              "user": user, "password": password}
-                          for i, nat, user, password in re.findall(
-                              r"^\s*pppoe\s+(\d+)\s+nat\s+(\w+)\s+user\s+(\S+)"
-                              r"(?:\s+password\s+(\S+))?", body, re.M)
-                          if (n := _safe_int(i)) is not None},
-                "security_mgmt": security,
-                "tr069_present": bool(re.search(r"^\s*tr069-mgmt\s+", body, re.M)),
-                "tr069_locked": bool(re.search(
-                    r"tr069-mgmt\s+1\s+state\s+lock", body)),
-                "tr069_acs_present": bool(re.search(
-                    r"tr069-mgmt\s+1\s+acs\s+", body)),
-            }
+                if (n := _safe_int(i)) is not None)
+            pppoe = _unique_or_none(
+                (n, {"nat": nat.lower() == "enable",
+                     "user": user, "password": password})
+                for i, nat, user, password in re.findall(
+                    r"^\s*pppoe\s+(\d+)\s+nat\s+(\w+)\s+user\s+(\S+)"
+                    r"(?:\s+password\s+(\S+))?", body, re.M)
+                if (n := _safe_int(i)) is not None)
+            if ip_host is None or security is None \
+                    or flow_switch is None or flow_mode is None \
+                    or gemport_flow is None \
+                    or switchport_bind_iphost is None \
+                    or vlan_filter_mode is None or pppoe is None:
+                mng = None
+            else:
+                mng = {
+                    "flow_switch": flow_switch,
+                    "flow_mode": flow_mode,
+                    "flow_pri_vlan": flow_pri_vlan,
+                    "gemport_flow": gemport_flow,
+                    "switchport_bind_iphost": switchport_bind_iphost,
+                    "vlan_filter_mode": vlan_filter_mode,
+                    "vlan_filter": vlan_filter,
+                    "ip_host": ip_host,
+                    "pppoe": pppoe,
+                    "security_mgmt": security,
+                    "tr069_present": bool(re.search(r"^\s*tr069-mgmt\s+", body, re.M)),
+                    "tr069_locked": bool(re.search(
+                        r"tr069-mgmt\s+1\s+state\s+lock", body)),
+                    "tr069_acs_present": bool(re.search(
+                        r"tr069-mgmt\s+1\s+acs\s+", body)),
+                }
     return iface, mng
 
 
@@ -4141,12 +4232,19 @@ def _parse_onu_wan_remote(
         # ingress-type lan eksplisit di indeks 998/999, jadi indeks 1
         # tanpa ingress-type adalah aturan WAN, dan tanpa mode berarti
         # forward.
-        m = re.search(
-            r"security-mgmt\s+1\s+state\s+enable"
-            r"(?:\s+mode\s+(forward|discard))?"
-            r"(?:\s+ingress-type\s+wan)?\s+protocol", body, re.I)
-        if m:
-            rows[(slot, port, onu_id)] = (m.group(1) or "forward").lower() == "forward"
+        # Dua baris security-mgmt 1 bertentangan (forward dan
+        # discard) adalah ambigu: posisi itu tidak terbaca, bukan
+        # baris pertama menang (putaran 80). Duplikat identik tetap
+        # satu nilai sah.
+        values = {
+            (m.group(1) or "forward").lower() == "forward"
+            for m in re.finditer(
+                r"security-mgmt\s+1\s+state\s+enable"
+                r"(?:\s+mode\s+(forward|discard))?"
+                r"(?:\s+ingress-type\s+wan)?\s+protocol", body, re.I)
+        }
+        if len(values) == 1:
+            rows[(slot, port, onu_id)] = values.pop()
     return rows
 
 

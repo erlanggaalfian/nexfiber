@@ -25,7 +25,7 @@ from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db import cli_read_session, device_key, olt_cli_lock
+from app.core.db import cli_read_session, device_key, olt_cli_lock, onu_write_lock
 from app.core.exceptions import (
     CommandRejectedError,
     ConflictError,
@@ -1241,14 +1241,26 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # kunci sesi tulis yang sama dengan job tulis worker (DECISIONS.md:
     # tulis serial satu sesi config). Tanpa kunci, sesi config dari proses
     # API bisa menyisip di tengah sesi config worker ke OLT yang sama.
-    # via_job: worker sudah memegang kunci tulis yang sama selama
+    # Kunci tulis per ONU ikut wajib (putaran 80): kunci CLI hanya
+    # menserialkan kanal CLI, sedangkan job ACS pengubah perangkat
+    # (set-params/reboot/reset) berjalan tanpa sesi CLI dan hanya
+    # memegang kunci ONU worker — tanpa kunci ONU di sini aksi
+    # langsung bisa mengubah WAN/perangkat yang sama bersamaan
+    # dengan job ACS itu. Urutan kunci ONU lalu CLI sama dengan
+    # worker. via_job: worker sudah memegang kedua kunci selama
     # handler berjalan; mengambil try-lock lagi di sini pasti gagal.
-    lock_ctx = (contextlib.nullcontext(True) if via_job
-                else olt_cli_lock(device_key(getattr(olt, "host", None), olt.id, getattr(olt, "cli_port", None), getattr(olt, "snmp_port", None))))
-    async with lock_ctx as acquired:
-        if not acquired:
-            raise ConflictError(
-                "OLT sedang dipakai sesi tulis lain; coba lagi sesaat lagi")
+    async with contextlib.AsyncExitStack() as lock_stack:
+        if not via_job:
+            if not await lock_stack.enter_async_context(
+                    onu_write_lock(onu.id)):
+                raise _conflict(
+                    "ONU sedang diubah aksi lain; coba lagi sesaat lagi")
+            if not await lock_stack.enter_async_context(olt_cli_lock(
+                    device_key(getattr(olt, "host", None), olt.id,
+                               getattr(olt, "cli_port", None),
+                               getattr(olt, "snmp_port", None)))):
+                raise ConflictError(
+                    "OLT sedang dipakai sesi tulis lain; coba lagi sesaat lagi")
         # Commit log niat melepas kunci baris selama menunggu kunci
         # tulis ini: baca ulang identitas di dalam kunci tulis, tepat
         # sebelum kirim. Job tulis worker memegang kunci yang sama
