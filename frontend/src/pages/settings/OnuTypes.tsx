@@ -197,11 +197,11 @@ export function OnuTypes() {
               <span className="min-w-0 break-words font-medium" title={t.name}>{t.name}</span>
               <span className="shrink-0"><TonePill tone={t.is_active ? "up" : "idle"}>{t.is_active ? "Aktif" : "Nonaktif"}</TonePill></span>
             </div>
-            <p className="mt-1 font-mono-num text-xs text-muted">
+            <p className="mt-2 font-mono-num text-xs leading-relaxed text-muted">
               {label(PON_TYPES, t.pon_type)} · ONU {t.onu_count} · Eth {t.eth_ports} · WiFi {t.wifi_ssids}
               {t.voip_ports ? ` · VoIP ${t.voip_ports}` : ""}{t.catv ? " · CATV" : ""}
             </p>
-            <p className="mt-0.5 text-xs text-muted">{label(CAPABILITIES, t.capability)}</p>
+            <p className="mt-1 text-xs leading-relaxed text-muted">{label(CAPABILITIES, t.capability)}</p>
             {canWrite && (
               <div className={cardActions}>
                 <Button size="sm" variant="secondary" className="w-full" aria-label={`Ubah ${t.name}`} onClick={() => setDrawer({ edit: t })}>Ubah</Button>

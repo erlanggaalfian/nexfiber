@@ -1,4 +1,4 @@
-import { WaveSine } from "@phosphor-icons/react";
+import { LockKey, WaveSine } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate } from "react-router";
@@ -98,7 +98,7 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
       // Judul dan kartu satu kolom 560px: tepi judul sejajar tepi kartu,
       // ruang kosong di kanan terbaca sebagai ruang napas, bukan sisa.
       <div className="w-full max-w-[560px]">
-        <PageTitle title="Ubah kata sandi" meta="Kata sandi akun masuk Nexfiber" />
+        <PageTitle title="Ubah kata sandi" icon={<LockKey size={16} aria-hidden />} meta="Kata sandi akun masuk Nexfiber" />
         <form noValidate onSubmit={submit} className="entrance w-full rounded-card border border-subtle bg-surface p-7 shadow-card sm:p-8">
           {fields}
           {/* Sesudah simpan sesi lama tercabut dan pengguna masuk lagi

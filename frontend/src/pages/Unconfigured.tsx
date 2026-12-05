@@ -14,7 +14,7 @@ import { useNavigate } from "react-router";
 import { FilterStateNote, MetaItem, MobileCard, TableCard, filterInput } from "../components/crud";
 import { PageTitle, fmtAgo, fmtDateTime, nf, ponLabel } from "../components/data";
 import { Button } from "../components/ui/button";
-import { InfoTag } from "../components/ui/StatusBadge";
+import { InfoTag, TonePill } from "../components/ui/StatusBadge";
 import { api, qs, type Olt, type PendingOnu } from "../lib/api";
 
 const ALL = "";
@@ -189,7 +189,11 @@ export function Unconfigured() {
           selebar baris di bawahnya. Desktop tetap sebaris. */}
       <PageTitle title="Unconfigured" icon={<PlusCircle size={16} />} actionsClassName="max-md:basis-full">
         <div className="flex w-full flex-wrap items-center gap-2">
-          <span className="shrink-0 text-muted">{pending.data ? <><span className="font-mono-num">{nf.format(filtered.length)}</span> ONU{selectedOltName ? ` di ${selectedOltName}` : ""}{needle !== "" ? " cocok dengan pencarian" : ""}</> : "— ONU"}</span>
+          {/* Hitungan judul satu bentuk dengan Configured: kapsul netral
+              mono; keterangan filter tetap teks muted di sebelahnya. */}
+          <TonePill tone="idle" dot={false} className="font-mono-num font-semibold">{pending.data ? `${nf.format(filtered.length)} ONU` : "— ONU"}</TonePill>
+          {pending.data && selectedOltName && <span className="text-muted">di {selectedOltName}</span>}
+          {pending.data && needle !== "" && <span className="text-muted">cocok dengan pencarian</span>}
           {/* Waktu pindai hanya diketahui dari baris antrean; "Antrean
               kosong" hanya sesudah data tiba, selama memuat strip supaya
               tidak terbaca antrean benar-benar kosong. */}

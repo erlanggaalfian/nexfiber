@@ -128,12 +128,12 @@ const LogCardView = memo(function LogCardView({ l, onOpen }: LogRowProps) {
         <span className="min-w-0 font-semibold break-words">{actionTitle(l.action, l.success)}</span>
         <ResultPill success={l.success} />
       </div>
-      <p className="mt-1.5 text-xs break-words text-muted">
+      <p className="mt-2 text-xs leading-relaxed break-words text-muted">
         {l.username ?? "sistem"}{l.olt_name ? ` · ${l.olt_name}` : ""}
         {l.onu_serial ? <> · <span className="font-mono-num">{l.onu_serial}</span></> : ""}
         {" · "}<span className="font-mono-num">{l.action}</span>
       </p>
-      <p className="mt-1 font-mono-num text-xs text-muted">
+      <p className="mt-1 font-mono-num text-xs leading-relaxed text-muted">
         {fmtDateTime(l.created_at)} · {fmtAgo(l.created_at)}
       </p>
     </MobileCard>
@@ -310,17 +310,20 @@ export function Logs() {
         </select>
         <FilterStateNote loading={users.isPending} error={users.error?.message ?? null} onRetry={() => users.refetch()} />
       </span>
-      {/* Label tanggal di atas isian di mobile (patokan label di atas
-          isian, putaran 20); desktop tetap sebaris ringkas. */}
-      <label className="flex flex-col items-start gap-1 text-sm text-muted lg:flex-row lg:items-center lg:gap-2">
+      {/* Label tanggal di atas isian di semua lebar (patokan label di
+          atas isian): label sebaris desktop lama terbaca sebagai teks
+          lepas yang terjepit di antara select, dan toolbar diratakan
+          ke tepi bawah supaya isian tanggal sejajar select di
+          sebelahnya. Di mobile kedua isian berbagi baris sama lebar. */}
+      <label className="flex min-w-36 flex-1 flex-col gap-1 text-xs font-medium text-muted sm:flex-none">
         Dari
         <input type="date" lang="id-ID" value={since} onChange={(e) => patch({ since: e.target.value })}
-               aria-label="Dari tanggal" className={filterInput} />
+               aria-label="Dari tanggal" className={`${filterInput} w-full sm:w-44`} />
       </label>
-      <label className="flex flex-col items-start gap-1 text-sm text-muted lg:flex-row lg:items-center lg:gap-2">
+      <label className="flex min-w-36 flex-1 flex-col gap-1 text-xs font-medium text-muted sm:flex-none">
         Sampai
         <input type="date" lang="id-ID" value={until} onChange={(e) => patch({ until: e.target.value })}
-               aria-label="Sampai tanggal" className={filterInput} />
+               aria-label="Sampai tanggal" className={`${filterInput} w-full sm:w-44`} />
       </label>
     </>
   );
@@ -328,10 +331,12 @@ export function Logs() {
   return (
     <>
       <PageTitle title="Log" icon={<ClockCounterClockwise size={16} />}>
-        <span className="text-muted">{logs.data ? <><span className="font-mono-num">{nf.format(total)}</span> log</> : "— log"}</span>
+        {/* Hitungan judul satu bentuk dengan Configured: kapsul netral
+            mono, bukan teks polos yang di mobile terbaca baris yatim. */}
+        <TonePill tone="idle" dot={false} className="font-mono-num font-semibold">{logs.data ? `${nf.format(total)} log` : "— log"}</TonePill>
       </PageTitle>
 
-      <div className="mb-5 flex flex-wrap items-center gap-3">
+      <div className="mb-5 flex flex-wrap items-end gap-3">
         {primaryControls()}
         <span className="max-md:hidden md:contents">{secondaryControls()}</span>
       </div>

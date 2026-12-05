@@ -51,8 +51,11 @@ export function MobileFilterHead({ activeCount, children, className = "" }: {
           />
         </span>
       </button>
+      {/* items-end: kontrol berlabel di atas isian (tanggal Log) lebih
+          tinggi dari select; tepi bawah yang sejajar membuat isian
+          sebaris, bukan melayang di tengah blok label. */}
       {open && (
-        <div className="mt-2 flex animate-[entrance-rise_200ms_ease-out] flex-wrap items-center gap-2 motion-reduce:animate-none">{children}</div>
+        <div className="mt-2 flex animate-[entrance-rise_200ms_ease-out] flex-wrap items-end gap-2 motion-reduce:animate-none">{children}</div>
       )}
     </div>
   );
