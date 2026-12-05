@@ -226,7 +226,14 @@ class GenieAcsClient:
 
     async def get_device(self, device_id: str) -> dict | None:
         q = quote(json.dumps({"_id": device_id}))
-        data = await self._request("GET", f"/devices/?query={q}")
+        try:
+            data = await self._request("GET", f"/devices/?query={q}")
+        except AcsError as exc:
+            # 404 = device memang tidak ada (bukti bersih ketiadaan,
+            # sama seperti array kosong); galat lain tetap galat.
+            if exc.status == 404:
+                return None
+            raise
         # Array kosong = device memang tidak ada; bentuk lain adalah
         # balasan NBI rusak dan tidak boleh menyamar sebagai "device
         # belum terdaftar" (panel dan job ACS akan menyimpulkan ONU
@@ -337,14 +344,13 @@ class GenieAcsClient:
                 return None
 
         for s in candidates:
+            # Ambil langsung lewat query _id (get_device): NBI tidak
+            # punya rute GET /devices/{id} (menjawab 405), dan query
+            # kosong adalah bukti bersih device ber-id itu tidak ada.
             try:
-                data = await self._request("GET", f"/devices/{quote(s, safe='')}")
+                data = await self.get_device(s)
             except AcsError as exc:
-                # 404 pada ambil langsung adalah bukti bersih device
-                # ber-id itu tidak ada; galat lain berarti strategi
-                # ini tidak terbaca.
-                if exc.status != 404:
-                    _note_error(exc)
+                _note_error(exc)
                 data = None
             if isinstance(data, dict):
                 if data.get("_id") and self.serial_matches(serial, data):

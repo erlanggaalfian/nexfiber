@@ -702,6 +702,12 @@
   from { opacity: 1; }
   to { opacity: 0; }
 }
+/* Bar kemajuan tak tentu status job (JobTrace): segmen cobalt
+   meluncur bolak-balik selagi job mengantre/berjalan. */
+@keyframes job-progress {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(320%); }
+}
 @media (width < 48rem) {
   [data-radix-dialog-content][data-state="open"] {
     animation: sheet-in var(--motion-panel) ease-out;

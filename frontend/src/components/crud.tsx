@@ -2,7 +2,7 @@
  *  form edit = dialog tengah seperti modal, hapus = dialog konfirmasi kecil). Satu sumber supaya tiap halaman tidak
  *  menulis ulang markup yang sama.
  */
-import { CaretDown, X } from "@phosphor-icons/react";
+import { CaretDown, CheckCircle, CircleNotch, X, XCircle } from "@phosphor-icons/react";
 import { Popover } from "radix-ui";
 import type { ReactElement, ReactNode } from "react";
 import { Children, Fragment, cloneElement, isValidElement, useEffect, useId, useRef, useState } from "react";
@@ -264,6 +264,39 @@ export function Confirm({ title, body, action, onConfirm, onClose, error, busy, 
  *  Hanya untuk sesi saat ini (hilang saat drawer/dialog ditutup) — histori permanen tetap
  *  di halaman Logs. Dipakai tab VLANs dan Interfaces, jangan tulis ulang per halaman.
  */
+/** Tampilan memuat status job yang belum selesai (keputusan pemilik
+ *  2026-12-05): pemutar + label status + detik berjalan + bar
+ *  kemajuan tak tentu, menggantikan teks polos "Job #N: berjalan".
+ *  Detik dihitung dari started_at (atau created_at saat mengantre)
+ *  dan berdetak tiap detik selama komponen tampil. */
+function JobLoading({ jobId, status, since }: {
+  jobId: number; status: string | undefined; since: string | null | undefined;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const started = since ? Date.parse(since) : NaN;
+  const secs = Number.isFinite(started)
+    ? Math.max(0, Math.floor((now - started) / 1000)) : null;
+  return (
+    <div role="status" aria-label={`Job ${jobId} ${jobStatusLabel(status)}`}>
+      <p className="flex items-center gap-1.5 text-muted">
+        <CircleNotch size={14} aria-hidden
+                     className="shrink-0 animate-spin text-brand motion-reduce:animate-none" />
+        <span>
+          Job #{jobId}: {jobStatusLabel(status)}
+          {secs !== null ? ` · ${secs} detik` : ""}
+        </span>
+      </p>
+      <div className="mt-2 h-1 overflow-hidden rounded-full bg-line" aria-hidden>
+        <div className="h-full w-1/3 rounded-full bg-brand animate-[job-progress_1.2s_ease-in-out_infinite] motion-reduce:animate-none" />
+      </div>
+    </div>
+  );
+}
+
 export function JobTrace({ jobId }: { jobId: number | null }) {
   const { data: job, isError, error, refetch } = useJob(jobId);
   if (jobId === null) return null;
@@ -288,10 +321,20 @@ export function JobTrace({ jobId }: { jobId: number | null }) {
     /* De-boxing §6: tanpa border sendiri (sudah di dalam modal berborder) —
        latar sunken; status gagal tetap terbaca lewat teks text-down. */
     <div className="mt-3 rounded-sm bg-sunken px-3 py-2 text-xs">
-      <p className={failed ? "text-down" : "text-muted"}>
-        Job #{jobId}: {jobStatusLabel(job?.status)}
-        {job?.error_message ? `: ${job.error_message}` : ""}
-      </p>
+      {done ? (
+        <p className={`flex items-center gap-1.5 ${failed ? "text-down" : "text-muted"}`}>
+          {failed
+            ? <XCircle size={14} aria-hidden className="shrink-0" />
+            : <CheckCircle size={14} aria-hidden className="shrink-0 text-up" />}
+          <span>
+            Job #{jobId}: {jobStatusLabel(job?.status)}
+            {job?.error_message ? `: ${job.error_message}` : ""}
+          </span>
+        </p>
+      ) : (
+        <JobLoading jobId={jobId} status={job?.status}
+                    since={job?.started_at ?? job?.created_at} />
+      )}
       {trace ? (
         <details className="mt-1">
           <summary className="flex min-h-11 cursor-pointer items-center text-muted hover:text-ink">Jejak CLI</summary>
