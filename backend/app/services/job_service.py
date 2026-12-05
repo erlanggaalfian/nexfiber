@@ -257,9 +257,14 @@ async def enqueue(
         # worker sebagai NotFound permanen sesudah operator mengira job
         # antre. Tolak di pintu masuk.
         raise ValidationAppError("Job wajib menyebut OLT tujuan")
-    if job_type == "reboot_onu":
+    if job_type in ("reboot_onu", "tr069_reboot", "tr069_factory_reset"):
         # Retry reboot bisa me-reboot ONU dua kali (R5): satu
-        # percobaan, kegagalan dilaporkan apa adanya.
+        # percobaan, kegagalan dilaporkan apa adanya. Reboot/reset
+        # pabrik ACS sama bahayanya (task yang timeout di sisi
+        # klien bisa sudah diterima NBI): titik enqueue pusat
+        # memaksakan satu percobaan supaya pemanggil masa depan
+        # tidak bisa melewatkannya, bukan hanya titik enqueue
+        # TR-069 saat ini.
         max_attempts = 1
     if job_type not in JobType.enums:
         raise ValidationAppError(f"Tipe job tidak dikenal: {job_type}")

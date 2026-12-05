@@ -657,7 +657,10 @@ async def test_connection(db: AsyncSession, body: OltTestRequest, user: User) ->
     except AppError as exc:
         message = exc.message
     except Exception as exc:  # pysnmp surfaces socket/engine errors as plain exceptions
-        message = f"SNMP gagal: {exc}"
+        # Galat tak terduga hanya menyebut nama tipenya: str(exc)
+        # mentah bisa memuat detail internal dan pesan ini tampil
+        # ke operator serta tersimpan di log aktivitas.
+        message = f"SNMP gagal: {type(exc).__name__}"
     else:
         if not rows:
             message = "SNMP tidak mengembalikan sysDescr (walk kosong)"
@@ -670,7 +673,7 @@ async def test_connection(db: AsyncSession, body: OltTestRequest, user: User) ->
                            f"gagal diperiksa: {exc.message}")
             except Exception as exc:
                 message = ("SNMP menjawab sysDescr tetapi subtree ZTE "
-                           f"gagal diperiksa: {exc}")
+                           f"gagal diperiksa: {type(exc).__name__}")
             else:
                 if not board_rows:
                     message = ("SNMP menjawab sysDescr tetapi subtree ZTE "

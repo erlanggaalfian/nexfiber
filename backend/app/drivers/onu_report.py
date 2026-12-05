@@ -103,14 +103,22 @@ def render(blocks: list[tuple[str, str]]) -> str:
 
 def _kv_map(text: str) -> dict[str, str]:
     """Peta label -> nilai dari baris `Label: nilai` (label boleh berindentasi,
-    spasi sebelum titik dua ditoleransi seperti keluaran equip). Baris pertama
-    per label menang; baris tanpa titik dua dilewati."""
-    out: dict[str, str] = {}
+    spasi sebelum titik dua ditoleransi seperti keluaran equip). Baris tanpa
+    titik dua dilewati.
+
+    Label duplikat bernilai sama adalah satu nilai sah; label yang
+    sama dengan dua nilai BERBEDA adalah konflik dan label itu
+    dikeluarkan dari peta (tidak terbaca), pola _unique_map yang
+    sama dengan parser lain (putaran 68): baris pertama menang
+    diam-diam bisa membuat fase state basi menandai ONU online
+    padahal baris keduanya menyatakan offline, dan serial ganda
+    yang bertentangan tidak boleh dipilihkan salah satu."""
+    pairs = []
     for line in clean_output(text).split("\n"):
         m = re.match(r"^\s*([A-Za-z][^:]{1,40}?)\s*:\s*(.*)$", line)
-        key = m.group(1).strip().lower() if m else ""
-        if m and key not in out:
-            out[key] = m.group(2).strip()
+        if m:
+            pairs.append((m.group(1).strip().lower(), m.group(2).strip()))
+    out, _conflicted = _unique_map(pairs)
     return out
 
 
@@ -405,15 +413,17 @@ def wan_block(ip_host: str, running: str = "") -> str:
     blocks = list(_HOST_BLOCK_RE.finditer(clean_output(ip_host)))
     if not blocks:
         return block_text(ip_host)
+    claims = _host_ip_claims(ip_host)
     lines: list[str] = []
     active: dict[int, bool] = {}
-    for block in blocks:
-        host_id = _small_int(block.group(1), 1, 64)
-        if host_id is None:
-            continue
-        body = block.group(2)
-        ip = _host_field(body, "Current IP address")
-        is_active = _valid_host_ip(ip) is not None
+    for host_id, info in claims.items():
+        body = info["body"]
+        ip = info["ip"] or ""
+        # Host berkonflik (dua klaim IP berbeda untuk Host ID yang
+        # sama): tidak terbaca, tampil hanya WAN ID seperti host
+        # kosong dan status PPPoE tidak diklaim connected dari
+        # klaim yang bertentangan.
+        is_active = not info["conflicted"] and _valid_host_ip(ip) is not None
         active[host_id] = is_active
         lines.append(f"{'WAN ID:':<18}{host_id}")
         if not is_active:
@@ -676,14 +686,46 @@ def _valid_host_ip(text: str) -> str | None:
     return str(parsed)
 
 
+def _host_ip_claims(report: str) -> dict[int, dict]:
+    """Klaim IP per Host ID dari laporan ip-host, urut kemunculan pertama.
+
+    Blok Host ID yang sama bisa muncul dua kali pada keluaran
+    perangkat yang aneh (blok ganda/echo), dan satu blok bisa
+    memuat dua baris Current IP address. Klaim identik adalah satu
+    nilai sah; dua klaim IP BERBEDA untuk host yang sama adalah
+    konflik: host itu tidak terbaca, bukan blok/baris pertama
+    menang diam-diam — IP yang salah kelasnya (management vs WAN)
+    atau salah alamatnya tidak boleh tersimpan hanya karena
+    urutan kemunculan. IP tidak sah (999.999.999.999) tetap
+    dihitung klaim supaya blok sah dan blok rusak yang
+    bertentangan tidak diam-diam memilih yang sah.
+    """
+    out: dict[int, dict] = {}
+    for block in _HOST_BLOCK_RE.finditer(report or ""):
+        host_id = _small_int(block.group(1), 1, 64)
+        if host_id is None:
+            continue
+        info = out.setdefault(
+            host_id, {"ip": None, "conflicted": False, "body": block.group(2)})
+        for raw in re.findall(
+                r"Current IP address:\s*(\d+\.\d+\.\d+\.\d+)",
+                block.group(2), re.I):
+            claim = _valid_host_ip(raw) or raw
+            if info["ip"] is None:
+                info["ip"] = claim
+            elif info["ip"] != claim:
+                info["conflicted"] = True
+    return out
+
+
 def _parse_host_ip(report: str, running: str, management_vlans: set[int],
                    *, want_management: bool) -> str | None:
     vlans = _host_vlan_map(running)
-    for block in _HOST_BLOCK_RE.finditer(report or ""):
-        ip = re.search(r"Current IP address:\s*(\d+\.\d+\.\d+\.\d+)", block.group(2), re.I)
-        host_id = _small_int(block.group(1), 1, 64)
-        vlan = vlans.get(host_id) if host_id is not None else None
-        valid = _valid_host_ip(ip.group(1)) if ip else None
+    for host_id, info in _host_ip_claims(report).items():
+        if info["conflicted"]:
+            continue
+        vlan = vlans.get(host_id)
+        valid = _valid_host_ip(info["ip"]) if info["ip"] else None
         if not (valid and vlan is not None
                 and (vlan in management_vlans) == want_management):
             continue
@@ -943,8 +985,10 @@ def parse_ip_host_value(value: str) -> dict:
     if m:
         mask = m.group(3)
         if mask is None and m.group(2) is not None:
-            prefix = int(m.group(2))
-            if 0 <= prefix <= 32:
+            # _small_int: prefix digit raksasa dari keluaran rusak
+            # tidak boleh meledakkan int() dan menggagalkan parse.
+            prefix = _small_int(m.group(2), 0, 32)
+            if prefix is not None:
                 mask = str(ip_network(f"0.0.0.0/{prefix}").netmask)
         return {"mode": "static", "ip": _valid_host_ip(m.group(1)),
                 "mask": mask, "gateway": m.group(4), "dns": None}

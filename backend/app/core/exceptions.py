@@ -233,10 +233,28 @@ def wrap_connect_error(exc: Exception) -> Exception:
     Dipakai transport CLI (SSH/Telnet) tepat di titik ConnectHandler:
     hanya kegagalan membuka sesi yang boleh menjadi penolakan sesi.
     Kegagalan bentuk lain (mis. bug pemrograman) diteruskan apa adanya
-    supaya tidak tersamar sebagai masalah perangkat."""
+    supaya tidak tersamar sebagai masalah perangkat.
+
+    Pesan dibuat generik berkategori, TANPA str(exc) mentah: pesan
+    exception netmiko/paramiko memuat rincian pengaturan perangkat
+    (host, username, device_type) dan pesan SessionRefusedError ini
+    mengalir ke error_message job serta olt.last_error yang tampil
+    ke pengguna dalam cakupan — kredensial tidak pernah dikembalikan
+    (AGENTS.md), sama seperti wrap_command_error. Kategori sebab
+    (login ditolak vs timeout vs koneksi gagal) tetap dibedakan
+    supaya operator tahu tindakan berikutnya."""
     if isinstance(exc, SessionRefusedError):
         return exc
     if isinstance(exc, (OSError, EOFError)) \
             or type(exc).__name__ in SESSION_REFUSAL_EXCEPTION_NAMES:
-        return SessionRefusedError(str(exc) or type(exc).__name__)
+        name = type(exc).__name__
+        if "Authentication" in name:
+            message = "Login CLI ditolak perangkat; periksa kredensial CLI OLT"
+        elif isinstance(exc, TimeoutError) or "Timeout" in name:
+            message = "Koneksi CLI ke OLT timeout saat membuka sesi"
+        elif isinstance(exc, ConnectionRefusedError):
+            message = "Koneksi CLI ke OLT ditolak perangkat"
+        else:
+            message = "Sesi CLI ke OLT gagal dibuka"
+        return SessionRefusedError(message)
     return exc

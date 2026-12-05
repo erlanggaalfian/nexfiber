@@ -273,10 +273,19 @@ async def advance_chain(db: AsyncSession, olt_id: int) -> dict | None:
         await cancel_chain(db, olt_id, "OLT dihapus/dinonaktifkan")
         return await _load(db, olt_id)
     # Timeout rantai macet: jangan biarkan satu rantai "running" selamanya.
+    # Cap rusak (bukan string, tanpa zona) tidak boleh meledakkan
+    # pemajuan rantai tiap tick: fromisoformat pada nilai bukan
+    # string melempar TypeError dan pengurangan aware-naive
+    # meledak juga, sehingga rantai itu macet selamanya sambil
+    # mencatat exception tiap 5 detik. Cap tanpa zona dibaca UTC
+    # (cap ini selalu ditulis UTC), cap tak terbaca berarti
+    # timeout tidak bisa dibuktikan dan rantai tetap dimajukan.
     try:
         started = datetime.fromisoformat(record.get("run_started_at", ""))
-    except ValueError:
+    except (TypeError, ValueError):
         started = None
+    if started is not None and started.tzinfo is None:
+        started = started.replace(tzinfo=UTC)
     if started is not None and datetime.now(UTC) - started > CHAIN_TIMEOUT:
         await cancel_chain(db, olt_id, "Rantai sinkron macet (melebihi 2 jam)")
         return await _load(db, olt_id)

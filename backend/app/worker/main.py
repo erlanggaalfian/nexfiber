@@ -647,7 +647,16 @@ async def run_job(job_id: int, olt_id: int | None,
             olt_cli_port = getattr(olt, "cli_port", None)
             olt_snmp_port = getattr(olt, "snmp_port", None)
             dkey = device_key(olt_host, olt_id, olt_cli_port, olt_snmp_port)
-            if job.job_type in PERIODIC_SYNC_JOBS and await _defer_periodic_behind_write(
+            # Sampler trafik ikut ditunda di belakang job tulis
+            # operator seperti sinkron berkala lain (keputusan
+            # 2026-12-05: beban sinkron tidak memperlambat aksi
+            # operator), tetapi semantik retry-nya tidak berubah:
+            # ia bukan anggota PERIODIC_SYNC_JOBS, jadi kegagalan
+            # sesaatnya tetap retry dengan backoff, bukan terminal
+            # per tick.
+            if (job.job_type in PERIODIC_SYNC_JOBS
+                    or job.job_type == "sample_onu_traffic") \
+                    and await _defer_periodic_behind_write(
                     db, job, olt_id, job_id, claim_token,
                     created_at=job_created_at,
                     host=olt_host,

@@ -1137,7 +1137,13 @@ class ZteGponBaseDriver(OltDriver):
             async with self._open_cli() as cli:
                 raw_output = await self._read(cli, command)
         except Exception as exc:
-            cli_message = f"CLI gagal: {exc}"
+            # Pesan galat domain (DriverError/AppError) memang untuk
+            # operator; galat tak terduga hanya menyebut nama tipenya
+            # supaya detail internal/kredensial dari str(exc) mentah
+            # tidak masuk hasil job dan last_error OLT.
+            detail = str(exc) if isinstance(exc, DriverError) \
+                else type(exc).__name__
+            cli_message = f"CLI gagal: {detail}"
         else:
             if is_error_output(raw_output, ZTE_ERROR_PATTERNS):
                 cli_message = "CLI menolak perintah"
@@ -1148,7 +1154,9 @@ class ZteGponBaseDriver(OltDriver):
         try:
             rows = await self._snmp.bulkwalk(OID_SYS_UPTIME)
         except Exception as exc:
-            snmp_message = f"SNMP gagal: {exc}"
+            detail = str(exc) if isinstance(exc, DriverError) \
+                else type(exc).__name__
+            snmp_message = f"SNMP gagal: {detail}"
         else:
             if not rows:
                 snmp_message = "SNMP tidak mengembalikan data"
@@ -1162,9 +1170,11 @@ class ZteGponBaseDriver(OltDriver):
                 try:
                     board_rows = await self._snmp.bulkwalk(OID_BOARD_NAME)
                 except Exception as exc:
+                    detail = str(exc) if isinstance(exc, DriverError) \
+                        else type(exc).__name__
                     snmp_message = (
                         "SNMP menjawab MIB-2 tetapi subtree ZTE "
-                        f"gagal diperiksa: {exc}")
+                        f"gagal diperiksa: {detail}")
                 else:
                     if board_rows:
                         snmp_ok, snmp_message = True, "SNMP menjawab"
@@ -2102,7 +2112,7 @@ class ZteGponBaseDriver(OltDriver):
             for suffix in conflicted:
                 rows.pop(suffix, None)
             tables[label] = rows
-        samples: list[OnuMetadataSample] = []
+        raw_samples: list[OnuMetadataSample] = []
         # Sampel dari gabungan kunci keempat tabel (R6): baris nama
         # hilang tidak membuat ONU tak terlihat bagi verifikasi
         # serial provisioning; nama absen = None (tidak terbaca).
@@ -2111,7 +2121,7 @@ class ZteGponBaseDriver(OltDriver):
             slot, port = decode_pon_ifindex(pon_ifindex)
             if not _valid_position(slot, port, onu_id, max_slot=self.MAX_SLOT):
                 continue
-            samples.append(OnuMetadataSample(
+            raw_samples.append(OnuMetadataSample(
                 slot=slot, port=port, onu_id=onu_id,
                 name=(_bounded_text(
                     _snmp_text(tables["name"][(pon_ifindex, onu_id)]),
@@ -2135,7 +2145,37 @@ class ZteGponBaseDriver(OltDriver):
                 serial_number=_decode_onu_serial(
                     tables["serial"].get((pon_ifindex, onu_id))),
             ))
-        return samples
+        # Dua pon_ifindex mentah bisa ter-decode ke posisi yang sama
+        # (bit rendah index berbeda): sampel posisi itu digabung
+        # per field — nilai non-None yang sepakat adalah satu nilai
+        # sah, dua nilai berbeda pada field yang sama membuat
+        # posisi itu tidak terbaca dan sampelnya dikeluarkan,
+        # bukan sampel terakhir menang diam-diam di konsumen.
+        merged: dict[tuple[int, int, int], OnuMetadataSample] = {}
+        conflicted: set[tuple[int, int, int]] = set()
+        for sample in raw_samples:
+            key = (sample.slot, sample.port, sample.onu_id)
+            if key in conflicted:
+                continue
+            existing = merged.get(key)
+            if existing is None:
+                merged[key] = sample
+                continue
+            fields = {}
+            for field in ("name", "description", "onu_type", "serial_number"):
+                old, new = getattr(existing, field), getattr(sample, field)
+                if old is not None and new is not None and old != new:
+                    fields = None
+                    break
+                fields[field] = old if old is not None else new
+            if fields is None:
+                conflicted.add(key)
+                merged.pop(key, None)
+            else:
+                merged[key] = OnuMetadataSample(
+                    slot=sample.slot, port=sample.port,
+                    onu_id=sample.onu_id, **fields)
+        return [merged[key] for key in sorted(merged)]
 
     async def fetch_optical(self, slot: int | None, port: int | None) -> list[OpticalSample]:
         # SNMP bulkwalk is the primary path per capabilities; CLI fallback not implemented
@@ -2153,15 +2193,39 @@ class ZteGponBaseDriver(OltDriver):
         )
         serials = _serial_by_position(serial_rows, max_slot=self.MAX_SLOT)
 
-        olt_rx_by_index: dict[tuple[int, int], float | None] = {}
+        # Rx OLT dikunci posisi ter-decode, bukan index mentah: dua
+        # pon_ifindex mentah yang ter-decode ke posisi sama dengan
+        # nilai Rx OLT berbeda membuat Rx OLT posisi itu tidak
+        # terbaca (None), bukan nilai terakhir menang.
+        olt_rx_by_position: dict[tuple[int, int, int], float | None] = {}
+        olt_rx_conflicted: set[tuple[int, int, int]] = set()
         for oid, value in olt_rx_raw:
             suffix = _oid_suffix_ints(oid, OID_OLT_RX_POWER, 2)
             if suffix is None:
                 continue
-            olt_rx_by_index[(suffix[0], suffix[1])] = _decode_olt_rx_dbm(value)
+            o_slot, o_port = decode_optical_ifindex(suffix[0])
+            if not _valid_position(o_slot, o_port, suffix[1],
+                                   max_slot=self.MAX_SLOT):
+                continue
+            o_key = (o_slot, o_port, suffix[1])
+            decoded = _decode_olt_rx_dbm(value)
+            if o_key in olt_rx_conflicted:
+                continue
+            if o_key in olt_rx_by_position \
+                    and olt_rx_by_position[o_key] != decoded:
+                olt_rx_conflicted.add(o_key)
+                olt_rx_by_position[o_key] = None
+            else:
+                olt_rx_by_position[o_key] = decoded
 
         samples: list[OpticalSample] = []
-        seen_positions: dict[tuple[int, int, int], float | None] = {}
+        # Pasangan (Rx ONU, Rx OLT) per posisi ter-decode: dua
+        # pon_ifindex mentah yang ter-decode ke posisi sama dengan
+        # pasangan berbeda (termasuk Rx OLT berbeda walau Rx ONU
+        # sama) adalah ambigu dan posisi itu dikeluarkan, bukan
+        # pasangan pertama menang diam-diam.
+        seen_positions: dict[
+            tuple[int, int, int], tuple[float | None, float | None]] = {}
         ambiguous_positions: set[tuple[int, int, int]] = set()
         for oid, value in onu_rx_raw:
             suffix = _oid_suffix_ints(oid, OID_ONU_RX_POWER, 3)
@@ -2177,20 +2241,21 @@ class ZteGponBaseDriver(OltDriver):
             if slot is not None and port is not None and (row_slot, row_port) != (slot, port):
                 continue
             pos_key = (row_slot, row_port, onu_index)
-            rx_value = _decode_onu_rx_dbm(value)
-            if pos_key in seen_positions and seen_positions[pos_key] != rx_value:
+            pair = (_decode_onu_rx_dbm(value),
+                    olt_rx_by_position.get(pos_key))
+            if pos_key in seen_positions and seen_positions[pos_key] != pair:
                 ambiguous_positions.add(pos_key)
                 continue
             if pos_key in seen_positions:
                 continue
-            seen_positions[pos_key] = rx_value
+            seen_positions[pos_key] = pair
             samples.append(OpticalSample(
                 slot=row_slot,
                 port=row_port,
                 onu_id=onu_index,
                 serial_number=serials.get(pos_key, ""),
-                rx_power_dbm=rx_value,
-                olt_rx_power_dbm=olt_rx_by_index.get((pon_ifindex, onu_index)),
+                rx_power_dbm=pair[0],
+                olt_rx_power_dbm=pair[1],
             ))
         return [s for s in samples
                 if (s.slot, s.port, s.onu_id) not in ambiguous_positions]
@@ -2250,32 +2315,51 @@ class ZteGponBaseDriver(OltDriver):
             if current is None or candidate > current:
                 walk_reach[walk] = candidate
 
+        # Klaim per posisi ter-decode dikumpulkan dulu, bukan
+        # langsung diterapkan: dua pon_ifindex mentah yang
+        # ter-decode ke posisi sama dengan klaim berbeda (profil
+        # tcont yang sama menunjuk nama lain, daftar VLAN berbeda,
+        # jarak berbeda) adalah konflik — posisi itu tidak terbaca
+        # untuk klaim tersebut, bukan klaim terakhir menang
+        # diam-diam (pola duplikat bertentangan putaran 68).
         for oid_base, catalog, field_name, ref_raw in (
             (OID_ONU_TCONT_PROFILE_REF, up_names, "upload_profile", up_ref_raw),
             (OID_ONU_GEMPORT_DOWN_PROFILE_REF, dn_names, "download_profile", dn_ref_raw),
         ):
             direction = "upload" if field_name == "upload_profile" else "download"
-            per_onu: dict[tuple[int, int], dict[str, str | None]] = {}
+            # pos -> tcont/gemport index -> himpunan nama teresolusi
+            ref_claims: dict[tuple[int, int, int], dict[str, set]] = {}
             for oid, value in ref_raw:
                 suffix = _oid_suffix_ints(oid, oid_base, 3)
                 if suffix is None:
                     continue
                 profile_ref_rows[direction] += 1
                 _reach(direction, suffix[0], suffix[1])
-                per_onu.setdefault((suffix[0], suffix[1]), {})[str(suffix[2])] = (
-                    catalog[0].get(str(value)))
-            for (pon_ifindex, onu_id), by_index in per_onu.items():
-                entry = row(pon_ifindex, onu_id)
-                if entry is not None:
-                    picked = pick_profile(by_index)
-                    setattr(entry, field_name, picked)
-                    # Referensi ada tetapi nama profil terkecil tidak
-                    # teresolusi katalog: tidak terbaca, bukan "profil
-                    # dicabut". Penanda ini membuat cermin mempertahankan
-                    # tautan lama alih-alih melepasnya.
-                    setattr(entry, f"{direction}_unresolved", picked is None)
+                entry = row(suffix[0], suffix[1])
+                if entry is None:
+                    continue
+                pos = (entry.slot, entry.port, entry.onu_id)
+                ref_claims.setdefault(pos, {}).setdefault(
+                    str(suffix[2]), set()).add(catalog[0].get(str(value)))
+            for pos, by_index_claims in ref_claims.items():
+                entry = onus[pos]
+                if any(len(names) > 1 for names in by_index_claims.values()):
+                    picked = None
+                else:
+                    picked = pick_profile({
+                        index: next(iter(names))
+                        for index, names in by_index_claims.items()})
+                setattr(entry, field_name, picked)
+                # Referensi ada tetapi nama profil terkecil tidak
+                # teresolusi katalog (atau klaimnya bertentangan):
+                # tidak terbaca, bukan "profil dicabut". Penanda
+                # ini membuat cermin mempertahankan tautan lama
+                # alih-alih melepasnya.
+                setattr(entry, f"{direction}_unresolved", picked is None)
 
         vlan_rows_decoded = 0
+        # pos -> pon_ifindex mentah -> daftar VLAN terurut klaimnya
+        vlan_claims: dict[tuple[int, int, int], dict[int, list[int]]] = {}
         for oid, value in vlan_raw:
             suffix = _oid_suffix_ints(oid, OID_ONU_SERVICE_PORT_VLAN, 4)
             if suffix is None:
@@ -2288,9 +2372,27 @@ class ZteGponBaseDriver(OltDriver):
             entry = row(suffix[0], suffix[1])
             if entry is not None and vlan_id is not None:
                 vlan_rows_decoded += 1
-                if vlan_id not in entry.vlan_ids:
-                    entry.vlan_ids.append(vlan_id)
+                pos = (entry.slot, entry.port, entry.onu_id)
+                claims = vlan_claims.setdefault(pos, {}).setdefault(
+                    suffix[0], [])
+                if vlan_id not in claims:
+                    claims.append(vlan_id)
+        vlan_conflicted: set[tuple[int, int, int]] = set()
+        for pos, per_raw in vlan_claims.items():
+            claim_sets = [set(v) for v in per_raw.values()]
+            if len(claim_sets) > 1 and any(
+                    s != claim_sets[0] for s in claim_sets[1:]):
+                # Dua index mentah mengklaim daftar VLAN berbeda
+                # untuk posisi yang sama: posisi itu dikeluarkan
+                # dari snapshot provisioning siklus ini. Mengosongkan
+                # daftarnya akan dibaca cermin sebagai "semua VLAN
+                # dicabut"; mengeluarkan posisinya membuat PON-nya
+                # tidak lengkap dan cermin menahan diri.
+                vlan_conflicted.add(pos)
+                continue
+            onus[pos].vlan_ids = list(next(iter(per_raw.values())))
 
+        distance_claims: dict[tuple[int, int, int], set] = {}
         for oid, value in distance_raw:
             suffix = _oid_suffix_ints(oid, OID_ONU_DISTANCE, 2)
             if suffix is None:
@@ -2308,14 +2410,24 @@ class ZteGponBaseDriver(OltDriver):
                 # Jarak 0 = ONU belum ter-ranging (perangkat belum
                 # mengukur), bukan jarak fisik 0 meter: jujur None
                 # supaya jarak terukur terakhir tidak tertimpa 0.
-                entry.distance_m = _bounded_int(int(value), 1, MAX_DISTANCE_M)
+                decoded_distance = _bounded_int(int(value), 1, MAX_DISTANCE_M)
             except (TypeError, ValueError, OverflowError):
-                entry.distance_m = None
+                decoded_distance = None
+            distance_claims.setdefault(
+                (slot, port, suffix[1]), set()).add(decoded_distance)
+        for pos, claims in distance_claims.items():
+            # Klaim jarak bertentangan: tidak terbaca (None),
+            # konsumen hanya menulis jarak non-None.
+            onus[pos].distance_m = (
+                next(iter(claims)) if len(claims) == 1 else None)
 
-        return OltProvisioning(profiles=up_names[1] + dn_names[1], onus=list(onus.values()),
-                               vlan_rows_decoded=vlan_rows_decoded,
-                               profile_ref_rows=profile_ref_rows,
-                               walk_reach=walk_reach)
+        return OltProvisioning(
+            profiles=up_names[1] + dn_names[1],
+            onus=[entry for pos, entry in onus.items()
+                  if pos not in vlan_conflicted],
+            vlan_rows_decoded=vlan_rows_decoded,
+            profile_ref_rows=profile_ref_rows,
+            walk_reach=walk_reach)
 
     async def _snmp_profile_catalog(
         self, name_oid: str, kbps_oid: str, direction: str
@@ -2353,10 +2465,10 @@ class ZteGponBaseDriver(OltDriver):
                     int(value), 64, MAX_PROFILE_KBPS)
             except (TypeError, ValueError, OverflowError):
                 kbps[str(suffix[0])] = None
-        return names, [
+        return names, _dedupe_profiles([
             TrafficProfile(name=name, direction=direction, kbps=kbps.get(index))
             for index, name in names.items()
-        ]
+        ])
 
     async def backup_config(self) -> str:
         # Prompt-based seperti inventaris: backup terpotong tidak boleh
@@ -2454,7 +2566,7 @@ class ZteGponBaseDriver(OltDriver):
                 profiles += _parse_traffic_profiles(dn)
             else:
                 profiles += _parse_gpon_traffic_profiles(dn)
-        return profiles
+        return _dedupe_profiles(profiles)
 
     async def list_pon_ports(self) -> list[PonPortInfo]:
         ports: list[PonPortInfo] = []
@@ -3013,18 +3125,32 @@ def _parse_port_status(output: str) -> list[InterfaceStatus]:
 
     PVID di luar 1..4094 berarti barisnya bukan baris status yang sah
     (kolom bergeser/keluaran rusak): baris dilewati, bukan ditampilkan
-    sebagai VLAN karangan."""
-    rows: list[InterfaceStatus] = []
+    sebagai VLAN karangan.
+
+    Port yang sama dua kali: baris identik adalah satu status sah;
+    dua baris berbeda untuk port yang sama adalah konflik dan port
+    itu dikeluarkan (tidak terbaca), bukan dua baris bertentangan
+    yang tampil bersamaan atau dipilihkan salah satu diam-diam."""
+    by_name: dict[str, InterfaceStatus] = {}
+    conflicted: set[str] = set()
     for m in PORT_STATUS_RE.finditer(output):
         pvid = _bounded_int(_safe_int(m.group(3)), 1, 4094)
         if pvid is None:
             continue
-        rows.append(InterfaceStatus(
+        row = InterfaceStatus(
             name=normalize_uplink_name(m.group(1)), media=m.group(2).lower(), pvid=pvid,
             auto_nego=m.group(4).lower(), speed=m.group(5).lower(), duplex=m.group(6).lower(),
             flow_ctrl=m.group(7).lower(), admin_status=m.group(8).lower(), link=m.group(9).lower(),
-        ))
-    return rows
+        )
+        if row.name in conflicted:
+            continue
+        existing = by_name.get(row.name)
+        if existing is not None and existing != row:
+            conflicted.add(row.name)
+            by_name.pop(row.name, None)
+        else:
+            by_name[row.name] = row
+    return list(by_name.values())
 
 
 def build_port_config_commands(port: str, auto_nego: str, speed: str | None,
@@ -3260,7 +3386,13 @@ _UNCFG_ROW_RE = re.compile(r"(?:gpon-onu_)?(\d+/\d+/\d+):\d+\s+(\S+)(?:\s+(\S+))
 # match apa pun dari device nyata; Rx tidak ada di baris ini, ONU belum punya SNMP index).
 
 def _parse_unconfigured(output: str, max_slot: int = MAX_SLOT) -> list[UnconfiguredOnu]:
-    onus: list[UnconfiguredOnu] = []
+    # Serial yang sama dua kali: baris identik adalah satu pending
+    # sah; serial sama di posisi/tipe berbeda adalah konflik dan
+    # serial itu dikeluarkan siklus ini (tidak terbaca) — upsert
+    # pending per serial akan memilihkan posisi terakhir diam-diam
+    # dan authorize bisa diarahkan ke PON yang salah.
+    by_serial: dict[str, UnconfiguredOnu] = {}
+    conflicted: set[str] = set()
     for line in output.splitlines():
         m = _UNCFG_ROW_RE.search(line)
         if m:
@@ -3287,10 +3419,18 @@ def _parse_unconfigured(output: str, max_slot: int = MAX_SLOT) -> list[Unconfigu
                 # Tipe di luar bentuk/width kolom katalog: tidak
                 # terbaca, serial tetap sah (pola baseinfo).
                 onu_type = None
-            onus.append(UnconfiguredOnu(slot=slot, port=port,
-                                         serial_number=serial,
-                                         onu_type=onu_type))
-    return onus
+            if serial in conflicted:
+                continue
+            item = UnconfiguredOnu(slot=slot, port=port,
+                                   serial_number=serial,
+                                   onu_type=onu_type)
+            existing = by_serial.get(serial)
+            if existing is not None and existing != item:
+                conflicted.add(serial)
+                by_serial.pop(serial, None)
+            else:
+                by_serial[serial] = item
+    return list(by_serial.values())
 
 # Baris `show gpon onu state`: "1/6/1:7     enable       disable      DyingGasp    1(GPON)"
 # (transkrip nyata OLT SBI C300, read-only 2026-10-24).
@@ -4039,6 +4179,34 @@ def _kbps_after(parts: list[str], keyword: str) -> int | None:
     return _bounded_int(_safe_int(value[0]), 64, MAX_PROFILE_KBPS)
 
 
+def _dedupe_profiles(profiles: list[TrafficProfile]) -> list[TrafficProfile]:
+    """Profil (nama, arah) duplikat: identik = satu, kbps bertentangan
+    = kbps tidak terbaca (None).
+
+    Blok profil yang sama bisa muncul dua kali pada keluaran
+    perangkat yang aneh, dan katalog SNMP bisa memuat dua id profil
+    bernama sama. Tanpa penjaga ini konsumen memilih diam-diam
+    (merge_profiles mengambil yang pertama, peta kbps adopsi
+    mengambil yang terakhir) dan master profil bisa dibuat dengan
+    kecepatan karangan dari salah satu klaim. kbps None adalah
+    keadaan tidak terbaca yang sudah dikenal konsumen: master
+    tidak dibuat dan tautan lama dipertahankan."""
+    by_key: dict[tuple[str, str], TrafficProfile] = {}
+    conflicted: set[tuple[str, str]] = set()
+    for profile in profiles:
+        key = (profile.name, profile.direction)
+        if key in conflicted:
+            continue
+        existing = by_key.get(key)
+        if existing is None:
+            by_key[key] = profile
+        elif existing.kbps != profile.kbps:
+            conflicted.add(key)
+            by_key[key] = TrafficProfile(
+                name=profile.name, direction=profile.direction, kbps=None)
+    return list(by_key.values())
+
+
 _GPON_PROFILE_NAME_RE = re.compile(r"^Profile name\s*:\s*(\S+)\s*$")
 _GPON_TCONT_ROW_RE = re.compile(
     r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+\S+\s+\S+\s*$")
@@ -4068,8 +4236,11 @@ def _parse_gpon_tcont_profiles(output: str) -> list[TrafficProfile]:
             continue
         row = _GPON_TCONT_ROW_RE.match(line)
         if row and name is not None:
-            fbw, abw, mbw = (int(row.group(2)), int(row.group(3)),
-                             int(row.group(4)))
+            # _safe_int, bukan int() polos: token digit ribuan dari
+            # keluaran rusak melewati batas konversi int Python dan
+            # menggagalkan sinkron profil setiap siklus.
+            fbw, abw, mbw = (_safe_int(row.group(2)), _safe_int(row.group(3)),
+                             _safe_int(row.group(4)))
             kbps = _bounded_int(mbw or abw or fbw, 64, MAX_PROFILE_KBPS)
             profiles.append(TrafficProfile(name, "upload", kbps))
             name = None
@@ -4095,7 +4266,7 @@ def _parse_gpon_traffic_profiles(output: str) -> list[TrafficProfile]:
         if row and name is not None:
             profiles.append(TrafficProfile(
                 name, "download",
-                _bounded_int(int(row.group(2)), 64, MAX_PROFILE_KBPS)))
+                _bounded_int(_safe_int(row.group(2)), 64, MAX_PROFILE_KBPS)))
             name = None
     return profiles
 
@@ -4149,9 +4320,16 @@ _CARD_ROW_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*\S)\s*$")
 # tengah secara posisional, bukan regex kolom tetap seperti dugaan sebelumnya.
 
 def _parse_cards(output: str, max_slot: int = MAX_SLOT) -> list[OltCard]:
-    """`show card`, kolom: Rack Shelf Slot CfgType [RealType] Port [HardVer] [SoftVer] Status."""
-    cards: list[OltCard] = []
-    seen_slots: set[int] = set()
+    """`show card`, kolom: Rack Shelf Slot CfgType [RealType] Port [HardVer] [SoftVer] Status.
+
+    Slot yang sama dua kali (keluaran rusak/ganda): baris identik
+    adalah satu kartu sah; dua baris berbeda untuk slot yang sama
+    adalah konflik dan slot itu dikeluarkan (tidak terbaca), pola
+    _parse_processor — jumlah port kartu ini menggerakkan probe
+    uplink per port, jadi klaim port yang bertentangan tidak boleh
+    dipilihkan salah satu diam-diam."""
+    by_slot: dict[int, OltCard] = {}
+    conflicted: set[int] = set()
     for line in output.splitlines():
         m = _CARD_ROW_RE.match(line)
         if not m:
@@ -4160,10 +4338,7 @@ def _parse_cards(output: str, max_slot: int = MAX_SLOT) -> list[OltCard]:
         slot_i = _safe_int(slot)
         if _safe_int(rack) is None or _safe_int(shelf) is None or slot_i is None:
             continue
-        # Slot yang sama dua kali (keluaran rusak/ganda): baris pertama
-        # yang sah menang, duplikatnya dilewati supaya JSONB tidak
-        # memuat dua kartu untuk satu slot fisik.
-        if slot_i in seen_slots:
+        if slot_i in conflicted:
             continue
         tokens = rest.split()
         if len(tokens) < 2:
@@ -4210,14 +4385,19 @@ def _parse_cards(output: str, max_slot: int = MAX_SLOT) -> list[OltCard]:
         # Selain tepat dua, keduanya kosong jujur.
         hardware_version = versions[0][:50] if len(versions) == 2 else None
         software_version = versions[1][:50] if len(versions) == 2 else None
-        seen_slots.add(slot_i)
-        cards.append(OltCard(
+        card = OltCard(
             slot=slot_i, cfg_type=cfg_type, real_type=real_type,
             port_count=port_count, hardware_version=hardware_version,
             software_version=software_version,
             status=status.lower() if status is not None else None,
-        ))
-    return cards
+        )
+        existing = by_slot.get(slot_i)
+        if existing is not None and existing != card:
+            conflicted.add(slot_i)
+            by_slot.pop(slot_i, None)
+        else:
+            by_slot[slot_i] = card
+    return list(by_slot.values())
 
 _PROCESSOR_ROW_RE = re.compile(
     r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)%\s+(\d+)%\s+(\d+)%\s+(\d+)\s+(\d+)%"
@@ -4532,8 +4712,20 @@ _INTERFACE_STANZA_RE = re.compile(r"^interface\s+(x?gei[_-]\d+/\d+/\d+)\s*$", re
 def parse_uplink_config(config_text: str) -> dict[str, dict]:
     """Ambil description, mtu, mode, dan tagged VLAN per port uplink dari
     teks running-config. Hanya baris yang benar-benar ada di stanza yang
-    dilaporkan; field tanpa baris tetap None, tidak ditebak."""
+    dilaporkan; field tanpa baris tetap None, tidak ditebak.
+
+    Field skalar (description/mtu/mode/pvid) yang muncul dua kali
+    dengan nilai berbeda adalah konflik: field itu tidak terbaca
+    (None), bukan baris terakhir menang — mode dan PVID hasil parse
+    ini menentukan perintah set_vlan_ports berikutnya, jadi klaim
+    mode access-vs-trunk yang bertentangan tidak boleh dipilihkan
+    salah satu diam-diam. Stanza interface yang sama dua kali
+    dengan isi berbeda membuat port itu tidak terbaca seluruhnya;
+    stanza identik adalah satu nilai sah. Daftar VLAN tag/untag
+    tetap akumulatif (banyak baris switchport vlan memang
+    menambahkan VLAN)."""
     out: dict[str, dict] = {}
+    conflicted_names: set[str] = set()
     matches = list(_INTERFACE_STANZA_RE.finditer(config_text or ""))
     for i, m in enumerate(matches):
         name = normalize_uplink_name(m.group(1))
@@ -4541,6 +4733,19 @@ def parse_uplink_config(config_text: str) -> dict[str, dict]:
         block = config_text[m.end():end]
         entry: dict = {"description": None, "mtu": None, "mode": None,
                        "tagged_vlans": None, "untagged_vlans": None, "pvid": None}
+        claims: dict[str, object] = {}
+        field_conflicts: set[str] = set()
+
+        def claim(field: str, value: object) -> None:
+            if field in field_conflicts:
+                return
+            if field in claims and claims[field] != value:
+                field_conflicts.add(field)
+                entry[field] = None
+                return
+            claims[field] = value
+            entry[field] = value
+
         tagged: list[int] = []
         untagged: list[int] = []
         vlan_unknown = False
@@ -4553,21 +4758,24 @@ def parse_uplink_config(config_text: str) -> dict[str, dict]:
                 first = stripped.split(None, 1)[0].lower()
                 if first not in ("description", "mtu", "switchport", "speed",
                                  "duplex", "shutdown", "no", "negotiation"):
+                    field_conflicts.add("description")
                     entry["description"] = None
             prev_was_description = stripped.startswith("description ")
             if stripped.startswith("description "):
-                entry["description"] = stripped[len("description "):].strip() or None
+                claim("description",
+                      stripped[len("description "):].strip() or None)
             elif stripped.startswith("mtu "):
                 parts = stripped.split()
                 if len(parts) >= 2:
-                    entry["mtu"] = _bounded_int(_safe_int(parts[1]), 1, 16384)
+                    claim("mtu", _bounded_int(_safe_int(parts[1]), 1, 16384))
             elif stripped.startswith("switchport mode "):
-                entry["mode"] = stripped[len("switchport mode "):].strip() or None
+                claim("mode",
+                      stripped[len("switchport mode "):].strip() or None)
             elif stripped.startswith("switchport default vlan "):
                 # PVID hanya dari baris default vlan; daftar untag bukan
                 # PVID (port hybrid bisa punya beberapa VLAN untagged).
-                entry["pvid"] = _bounded_int(
-                    _safe_int(stripped.split()[-1]), 1, 4094)
+                claim("pvid", _bounded_int(
+                    _safe_int(stripped.split()[-1]), 1, 4094))
             elif stripped.startswith("switchport vlan "):
                 rest = stripped[len("switchport vlan "):].strip()
                 parts = rest.split()
@@ -4598,7 +4806,14 @@ def parse_uplink_config(config_text: str) -> dict[str, dict]:
             entry["tagged_vlans"] = ",".join(str(v) for v in sorted(set(tagged)))
         if untagged and not vlan_unknown:
             entry["untagged_vlans"] = ",".join(str(v) for v in sorted(set(untagged)))
-        out[name] = entry
+        if name in conflicted_names:
+            continue
+        existing = out.get(name)
+        if existing is not None and existing != entry:
+            conflicted_names.add(name)
+            out.pop(name, None)
+        else:
+            out[name] = entry
     return out
 
 
