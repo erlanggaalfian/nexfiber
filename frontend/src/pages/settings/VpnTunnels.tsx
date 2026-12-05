@@ -35,7 +35,19 @@ type Form = z.input<typeof schema>;
 /* Ukuran byte memakai formatBytes bersama di components/data.
    Arah trafik dari sudut server OpenVPN: bytes_in diterima server
    dari MikroTik, bytes_out dikirim server ke MikroTik, jadi labelnya
-   masuk/keluar, bukan panah unduh/unggah yang sudutnya ambigu. */
+   masuk/keluar, bukan panah unduh/unggah yang sudutnya ambigu.
+   Tiap arah satu segmen nowrap: bungkus baris hanya boleh jatuh di
+   antara segmen, satuan tidak pernah yatim di baris sendiri
+   (tangkapan putaran 51: "keluar 45,4 / MB" di sel TRAFIK). */
+function TrafficText({ t }: { t: VpnTunnel }) {
+  return (
+    <>
+      <span className="whitespace-nowrap">masuk {formatBytes(t.bytes_in)}</span>
+      {" · "}
+      <span className="whitespace-nowrap">keluar {formatBytes(t.bytes_out)}</span>
+    </>
+  );
+}
 
 function TunnelDrawer({ edit, onClose }: { edit: VpnTunnel | null; onClose: () => void }) {
   const qc = useQueryClient();
@@ -289,7 +301,7 @@ export function VpnTunnels() {
             <td className="font-mono-num">{t.client_ip ?? "—"}</td>
             <td className="font-mono-num">{t.tunnel_ip ?? "—"}</td>
             <td>{t.routes.length ? <span className="font-mono-num break-words">{t.routes.join(", ")}</span> : "—"}</td>
-            <td className="font-mono-num text-sm">masuk {formatBytes(t.bytes_in)} · keluar {formatBytes(t.bytes_out)}</td>
+            <td className="font-mono-num text-sm"><TrafficText t={t} /></td>
             <td>
               <div className={rowActions}>
                 <Button size="sm" variant="quiet" aria-label={`Skrip ${t.username}`} onClick={() => setScriptFor(t)}>Skrip</Button>
@@ -314,7 +326,7 @@ export function VpnTunnels() {
             </p>
             <p className="mt-1 text-xs break-words text-muted">
               {t.routes.length ? <span className="font-mono-num">{t.routes.join(", ")}</span> : "Tanpa rute"}
-              {" · "}<span className="font-mono-num">masuk {formatBytes(t.bytes_in)} · keluar {formatBytes(t.bytes_out)}</span>
+              {" · "}<span className="font-mono-num"><TrafficText t={t} /></span>
               {" · terakhir "}<span title={fmtDateTime(t.last_seen_at)}>{fmtAgo(t.last_seen_at)}</span>
             </p>
             <div className={cardActions}>

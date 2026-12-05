@@ -461,7 +461,10 @@ export function Configured() {
 
   const filterControls = () => (
     <>
-      <span className="relative min-w-56 flex-1 sm:max-w-md">
+      {/* max-sm:basis-full: di panel filter mobile isian cari mengambil
+          baris sendiri seperti Log, placeholder tidak terpotong di
+          tengah kata oleh tombol OLT di baris yang sama (putaran 51). */}
+      <span className="relative min-w-56 flex-1 max-sm:basis-full sm:max-w-md">
         <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
         <input
           type="search"

@@ -675,9 +675,12 @@ export const areaPath = (seg: ChartSeg): string =>
 
 export const segPoints = (seg: ChartSeg): string => seg.map((p) => `${p.x},${p.y}`).join(" ");
 
+/* Pemisah jam titik dua seperti seluruh tampilan waktu aplikasi
+ * (fmtTime, sumbu Graph Data, riwayat status di kartu yang sama);
+ * titik gaya dummy membuat satu kartu menulis dua gaya jam. */
 const fmtJam = (ms: number) =>
   new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: APP_TIME_ZONE })
-    .format(ms).replace(":", ".");
+    .format(ms);
 const fmtTgl = (ms: number) => jakartaDayLabel(ms);
 
 /** Label sumbu X gaya dummy dari rentang waktu nyata data: 24/48 jam = 5
