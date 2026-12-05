@@ -282,6 +282,11 @@ def _splitter_out(s: Splitter, zone_name: str | None, parent_name: str | None,
 
 async def list_splitters(db: AsyncSession, user: User, q: str | None,
                          zone_id: int | None) -> list[SplitterOut]:
+    if zone_id is not None:
+        # Filter zone eksplisit yang tidak ada/di luar scope pemilik
+        # menjawab 404, bukan daftar kosong seolah zone itu tidak
+        # punya splitter (pola A1 filter olt_id daftar lain).
+        await _zone_for_write(db, zone_id, user)
     rows = await repo.list_splitters(db, owner_scope_id(user), q, zone_id)
     return [_splitter_out(*r) for r in rows]
 
@@ -471,6 +476,35 @@ async def update_splitter(db: AsyncSession, splitter_id: int, body: SplitterUpda
             raise ConflictError(
                 f"Splitter masih ditempeli {inconsistent} ONU yang tidak "
                 "konsisten dengan zone/OLT/PON baru; pindahkan ONU-nya dulu")
+        if "zone_id" in moved:
+            # Turunan mensyaratkan induk satu zone (_check_refs):
+            # memindah zone induk meninggalkan anak-anaknya dengan
+            # induk di zone lain, invariant yang ditolak di semua
+            # jalur tulis lain. Anak yang zone-nya sudah zone tujuan
+            # (data lama) tidak menghalangi; anak tanpa zone tidak
+            # punya pasangan zone yang bisa dilanggar.
+            child_conflict = await db.scalar(
+                select(Splitter.id).where(
+                    Splitter.parent_id == splitter_id,
+                    Splitter.zone_id.is_not(None),
+                    Splitter.zone_id != eff["zone_id"]).limit(1))
+            if child_conflict is not None:
+                raise ConflictError(
+                    "Splitter masih punya turunan di zone lama; "
+                    "pindahkan turunannya dulu sebelum memindah zone induk")
+            # Preset merujuk pasangan (zone, splitter) yang divalidasi
+            # saat preset ditulis: memindah zone splitter membuat
+            # preset itu menunjuk splitter di zone lain dan gagal
+            # cocok saat dipakai otorisasi.
+            preset_conflict = await db.scalar(
+                select(OnuPreset.id).where(
+                    OnuPreset.splitter_id == splitter_id,
+                    OnuPreset.zone_id.is_not(None),
+                    OnuPreset.zone_id != eff["zone_id"]).limit(1))
+            if preset_conflict is not None:
+                raise ConflictError(
+                    "Splitter masih dirujuk preset dengan zone lama; "
+                    "sesuaikan preset-nya dulu sebelum memindah zone")
     # ODC yang masih punya turunan tidak boleh turun jadi ODP: turunannya
     # mensyaratkan induk ODC (lihat _check_refs), jadi perubahan itu
     # membuat seluruh rantai di bawahnya tidak sah.

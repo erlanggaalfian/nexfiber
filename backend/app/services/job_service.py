@@ -21,7 +21,7 @@ from app.core.exceptions import (
     ValidationAppError,
     is_unique_violation,
 )
-from app.core.rbac import MANAGERS, Scope, scope_olt_ids, scoped
+from app.core.rbac import MANAGERS, Scope, require_olt_filter, scope_olt_ids, scoped
 from app.core.security import decode_sse_token, password_token_claim
 from app.drivers.errors import redact_secrets
 from app.models.job import Job, JobType
@@ -432,6 +432,26 @@ def _jobs_stmt(scope: Scope, *, status: str | None, olt_id: int | None,
     return stmt
 
 
+async def _validate_job_filters(db: AsyncSession, scope: Scope, *,
+                                olt_id: int | None, onu_id: int | None) -> None:
+    """Filter olt_id/onu_id eksplisit wajib nyata dalam scope.
+
+    Tanpa ini `GET /api/jobs?olt_id=<hantu>` menjawab daftar kosong
+    seolah OLT itu tidak pernah punya job, padahal id-nya yang salah
+    atau milik tenant lain (di luar cakupan = 404, pola yang sama
+    dengan daftar VLAN/speed profile). ONU ter-soft-delete tetap
+    lolos: riwayat job-nya memang masih ada dan terfilter per onu_id
+    dari Detail ONU arsip."""
+    if olt_id is not None:
+        await require_olt_filter(db, olt_id, scope)
+    if onu_id is not None:
+        from app.models.onu import Onu
+
+        stmt = scoped(select(Onu.id).where(Onu.id == onu_id), Onu.olt_id, scope)
+        if await db.scalar(stmt) is None:
+            raise NotFoundError("ONU tidak ditemukan")
+
+
 async def list_jobs(
     db: AsyncSession,
     scope: Scope,
@@ -445,6 +465,7 @@ async def list_jobs(
     # Status tak dikenal sebelumnya lolos sebagai filter kesetaraan dan
     # menjawab daftar kosong: salah ketik terbaca "tidak ada job". Tolak
     # dengan 422 seperti filter status ONU yang sudah Literal.
+    await _validate_job_filters(db, scope, olt_id=olt_id, onu_id=onu_id)
     stmt = _jobs_stmt(scope, status=status, olt_id=olt_id, onu_id=onu_id) \
         .order_by(Job.id.desc()).limit(limit).offset(offset)
     return list((await db.execute(stmt)).scalars().all())
@@ -452,6 +473,7 @@ async def list_jobs(
 
 async def count_jobs(db: AsyncSession, scope: Scope, *, status: str | None = None,
                      olt_id: int | None = None, onu_id: int | None = None) -> int:
+    await _validate_job_filters(db, scope, olt_id=olt_id, onu_id=onu_id)
     stmt = _jobs_stmt(scope, status=status, olt_id=olt_id, onu_id=onu_id,
                       count=True)
     return int(await db.scalar(stmt) or 0)
@@ -485,6 +507,7 @@ async def list_jobs_with_total(
     biayanya hitungan index-only atas himpunan yang sama)."""
     from sqlalchemy import func
 
+    await _validate_job_filters(db, scope, olt_id=olt_id, onu_id=onu_id)
     page = (_jobs_stmt(scope, status=status, olt_id=olt_id, onu_id=onu_id,
                        id_only=True)
             .add_columns(func.count().over().label("total"))

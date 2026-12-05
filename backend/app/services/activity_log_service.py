@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError, ValidationAppError
-from app.core.rbac import scope_olt_ids
+from app.core.rbac import require_olt_filter, scope_olt_ids
 from app.drivers.errors import redact_secrets
 from app.models.user import User
 from app.repositories import activity_log_repo
@@ -87,6 +87,12 @@ async def search_logs(db: AsyncSession, user: User, *, q: str | None, olt_id: in
     # operator mengira tidak ada log, padahal filternya yang salah.
     if since is not None and until is not None and since > until:
         raise ValidationAppError("Rentang tanggal tidak valid: since sesudah until")
+    if olt_id is not None:
+        # Filter OLT eksplisit yang tidak ada/di luar scope menjawab
+        # 404, bukan halaman kosong seolah OLT itu tidak punya log
+        # (pola A1 daftar VLAN/speed profile). Dashboard memanggil
+        # tanpa olt_id dan tidak terpengaruh.
+        await require_olt_filter(db, olt_id, scope_olt_ids(user))
     rows, total = await activity_log_repo.search(
         db, scope_olt_ids(user), q=q, olt_id=olt_id, user_id=user_id,
         category=category, since=since, until=until, page=page, size=size,

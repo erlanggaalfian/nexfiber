@@ -32,7 +32,14 @@ from app.core.exceptions import (
 )
 from app.core.payload_int import job_payload, payload_id
 from app.core.profile_name import clean_profile_name
-from app.core.rbac import MANAGERS, owner_scope_id, scope_olt_ids
+from app.core.rbac import (
+    MANAGERS,
+    owner_scope_id,
+    require_olt_filter,
+    require_olt_filters,
+    scope_olt_ids,
+    scoped,
+)
 from app.core.serial import is_valid_cli_token, is_valid_serial
 from app.core.serial import normalize_serial as _normalize_serial
 from app.core.security import decrypt_secret, encrypt_secret
@@ -267,6 +274,8 @@ async def search_onus(db: AsyncSession, user: User, *, q: str | None, olt_id: in
         # Tidak ada hasil tak terbatas: pemanggil tanpa ukuran halaman
         # dibatasi plafon ekspor yang sama.
         size = CSV_MAX
+    await _validate_olt_filters(db, user, olt_id=olt_id, olt_ids=olt_ids,
+                                pon_port_id=pon_port_id)
     rows, total = await onu_repo.search(
         db, scope_olt_ids(user), sort=sort, page=page, size=size, **filters)
     return [OnuRow(**_row(*r, fields=OnuRow.model_fields)) for r in rows], total
@@ -333,6 +342,31 @@ def _validate_search_filters(*, sort: str, signal: list[str] | None,
         upload_speed_profile_ids=upload_speed_profile_ids,
         onu_types=onu_types,
     )
+
+
+async def _validate_olt_filters(db: AsyncSession, user: User, *,
+                                olt_id: int | None = None,
+                                olt_ids: list[int] | None = None,
+                                pon_port_id: int | None = None) -> None:
+    """Filter OLT/PON eksplisit wajib nyata dalam scope (404).
+
+    _validate_search_filters hanya memeriksa bentuk id (bigint);
+    keberadaannya belum pernah dicek, jadi filter OLT hantu atau
+    milik tenant lain menjawab daftar/ekspor kosong seolah tidak ada
+    ONU yang cocok. Satu definisi untuk daftar Configured dan
+    ekspor CSV, pola yang sama dengan daftar VLAN/speed profile.
+    PON port dinilai lewat OLT pemiliknya dalam scope yang sama."""
+    scope = scope_olt_ids(user)
+    ids = list(olt_ids or [])
+    if olt_id is not None:
+        ids.append(olt_id)
+    await require_olt_filters(db, ids, scope)
+    if pon_port_id is not None:
+        stmt = scoped(select(PonPort.id).where(PonPort.id == pon_port_id),
+                      PonPort.olt_id, scope)
+        if await db.scalar(stmt) is None:
+            raise NotFoundError("PON port tidak ditemukan")
+
 
 async def _get_row(db: AsyncSession, serial: str, user: User):
     # Normalisasi di sini (satu tempat) supaya semua pemanggil — satuan, bulk,
@@ -838,6 +872,10 @@ async def list_pending_with_total(db: AsyncSession, olt_id: int | None,
                                   offset: int = 0) -> tuple[list[PendingOnu], int]:
     """Daftar pending + total dalam satu query repo (window count):
     router tidak lagi menembak count_pending terpisah sesudahnya."""
+    if olt_id is not None:
+        # OLT hantu/di luar scope = 404, bukan daftar pending kosong
+        # seolah OLT itu bersih dari ONU belum terkonfigurasi.
+        await require_olt_filter(db, olt_id, scope_olt_ids(user))
     rows, total = await onu_repo.list_pending_with_total(
         db, olt_id, scope_olt_ids(user), limit=limit, offset=offset)
     return [
@@ -849,6 +887,8 @@ async def list_pending_with_total(db: AsyncSession, olt_id: int | None,
 
 
 async def count_pending(db: AsyncSession, olt_id: int | None, user: User) -> int:
+    if olt_id is not None:
+        await require_olt_filter(db, olt_id, scope_olt_ids(user))
     return await onu_repo.count_pending_filtered(db, olt_id, scope_olt_ids(user))
 
 async def customer_id_taken(db: AsyncSession, customer_id: str,
@@ -1551,6 +1591,11 @@ async def open_csv_export(db: AsyncSession, user: User, *, q: str | None,
         download_speed_profile_ids=download_speed_profile_ids,
         upload_speed_profile_ids=upload_speed_profile_ids,
         onu_types=onu_types)
+    # Filter OLT/PON hantu ditolak sebelum stream dibuka: ekspor
+    # kosong bertanda X-Truncated false atas filter yang salah
+    # terbaca berkas lengkap yang memang tidak berisi apa-apa.
+    await _validate_olt_filters(db, user, olt_ids=olt_ids,
+                                pon_port_id=pon_port_id)
     stream = onu_repo.search_export(
         db, scope_olt_ids(user), sort=sort, limit=CSV_MAX,
         chunk_size=CSV_CHUNK_ROWS, filters=filters)

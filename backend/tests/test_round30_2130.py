@@ -444,6 +444,12 @@ class _VpnDb:
         class _R:
             def scalars(self_inner):
                 return _Scalars()
+
+            def all(self_inner):
+                # Cek overlap route (putaran 67) memilih kolom
+                # (id, username, routes) lewat .all().
+                return [(t.id, t.username, t.routes) for t in tunnels]
+
         return _R()
 
     async def get(self, _model, tunnel_id):

@@ -66,8 +66,9 @@ async def test_logs_scoped_by_olt_and_category() -> None:
                                 headers=headers_a)
         assert r_a.status_code == 200
         assert r_a.json()["total"] >= 2
-        assert r_b.status_code == 200
-        assert r_b.json()["total"] == 0  # admin B tidak memiliki olt_a
+        # Putaran 67: filter olt_id di luar cakupan = 404 (bukan 200
+        # kosong), admin B tetap tidak melihat log olt_a sama sekali.
+        assert r_b.status_code == 404
         assert r_cat.status_code == 200
         assert all(row["category"] == "authorize" for row in r_cat.json()["items"])
     finally:

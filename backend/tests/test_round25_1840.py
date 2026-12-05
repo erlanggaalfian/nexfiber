@@ -233,6 +233,18 @@ class _CreateDb:
     async def scalar(self, stmt):
         return None
 
+    async def get(self, _model, _pk):
+        # get_settings (cek overlap route putaran 67): tanpa baris
+        # pengaturan, subnet bawaan yang berlaku.
+        return None
+
+    async def execute(self, _stmt):
+        class _R:
+            def all(self_inner):
+                return []
+
+        return _R()
+
     def add(self, obj):
         self.obj = obj
 

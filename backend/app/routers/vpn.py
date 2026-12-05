@@ -73,6 +73,9 @@ async def put_settings(body: VpnSettingsUpdate, db: AsyncSession = Depends(get_d
         if value is not None:
             cfg[key] = value
     cfg = svc.validate_settings(cfg)
+    # Subnet baru tidak boleh menelan route tunnel yang sudah ada
+    # (kebalikan cek overlap saat route ditulis).
+    await svc.check_subnet_against_routes(db, cfg["subnet"])
     await svc.save_settings(db, cfg, user.id)
     await db.commit()
     return await svc.list_tunnels(db)

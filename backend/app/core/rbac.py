@@ -8,6 +8,7 @@ aturan itu ditulis — semua query ONU/OLT/log/job memakai `scope_olt_ids` (DRY)
 
 from sqlalchemy import Select, or_, select
 
+from app.core.exceptions import NotFoundError
 from app.models.olt import Olt, OltAccess
 from app.models.user import User
 
@@ -57,3 +58,37 @@ def scope_olt_ids(user: User) -> Scope:
 
 def scoped(stmt: Select, olt_col, scope: Scope) -> Select:
     return stmt if scope is None else stmt.where(olt_col.in_(scope))
+
+
+async def require_olt_filter(db, olt_id: int, scope: Scope) -> None:
+    """Filter `olt_id` eksplisit wajib menunjuk OLT nyata dalam scope.
+
+    Daftar ber-scope yang menyaring `olt_id = X` menjawab kosong untuk
+    X yang tidak ada atau milik tenant lain, sehingga salah ketik dan
+    id basi terbaca "tidak ada data" (kelas A1 yang sudah ditutup di
+    daftar VLAN/speed profile/master jaringan/grafik). Satu definisi
+    untuk daftar job, log, ONU, dan pending: di luar cakupan = 404
+    (AGENTS.md), sama seperti endpoint OLT satuan.
+
+    OLT ter-soft-delete tetap lolos: daftar tanpa filter memang masih
+    menampilkan riwayat job/log OLT itu (scope tidak menyaring
+    deleted_at), jadi filter eksplisit ke OLT yang sama tidak boleh
+    menjawab 404 atas data yang baru saja terlihat tanpa filter."""
+    stmt = scoped(select(Olt.id).where(Olt.id == olt_id), Olt.id, scope)
+    if await db.scalar(stmt) is None:
+        raise NotFoundError("OLT tidak ditemukan")
+
+
+async def require_olt_filters(db, olt_ids, scope: Scope) -> None:
+    """Varian multi-nilai require_olt_filter (filter Configured).
+
+    Satu query untuk semua id; id pertama yang hilang (urut menaik,
+    deterministik) disebut di pesan 404."""
+    ids = sorted({int(i) for i in olt_ids or []})
+    if not ids:
+        return
+    stmt = scoped(select(Olt.id).where(Olt.id.in_(ids)), Olt.id, scope)
+    found = set(await db.scalars(stmt))
+    missing = [i for i in ids if i not in found]
+    if missing:
+        raise NotFoundError(f"OLT {missing[0]} tidak ditemukan")

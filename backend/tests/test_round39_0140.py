@@ -493,12 +493,19 @@ async def test_pending_count_service_passes_scope_and_olt(monkeypatch):
         captured.update(olt_id=olt_id, scope=scope)
         return 150
 
+    class _Db:
+        # Putaran 67: filter olt_id eksplisit divalidasi keberadaannya
+        # dalam scope (404 untuk OLT hantu); scalar menjawab id OLT
+        # yang diminta seolah OLT 8 ada dalam scope admin ini.
+        async def scalar(self, stmt):
+            return 8
+
     monkeypatch.setattr(onu_repo, "count_pending_filtered", fake_filtered)
-    assert await onu_service.count_pending(db=None, olt_id=8,
+    assert await onu_service.count_pending(db=_Db(), olt_id=8,
                                            user=_admin()) == 150
     assert captured["olt_id"] == 8
     assert captured["scope"] is not None  # admin ter-scope
-    await onu_service.count_pending(db=None, olt_id=None, user=_superadmin())
+    await onu_service.count_pending(db=_Db(), olt_id=None, user=_superadmin())
     assert captured["scope"] is None  # superadmin global
 
 
@@ -725,7 +732,9 @@ async def test_db_export_csv_streams_seeded_rows() -> None:
         assert len(lines) == 4  # header + 3 baris
         assert f"R39{tag}S2" in r.content.decode("utf-8-sig")
         assert "-20.5" in r.content.decode("utf-8-sig")
-        # Scope: admin lain mengekspor OLT ini menghasilkan nol baris.
-        assert r_other.headers["X-Total-Count"] == "0"
+        # Scope: admin lain mengekspor OLT ini ditolak 404 (putaran 67:
+        # filter olt_id di luar cakupan = 404, bukan ekspor kosong
+        # 200 yang terbaca berkas lengkap tanpa isi).
+        assert r_other.status_code == 404
     finally:
         await _cleanup_db(admin_a, admin_b, olt, pon)

@@ -364,6 +364,79 @@ def _validate_routes(routes) -> list[str]:
     return sorted(set(out))
 
 
+def _route_networks(routes) -> list[ipaddress.IPv4Network]:
+    """Route tersimpan -> jaringan; entri rusak dilewati (data lama
+    tidak boleh membuat pemeriksaan overlap meledak 500)."""
+    nets = []
+    for rt in routes or []:
+        try:
+            nets.append(ipaddress.IPv4Network(str(rt), strict=False))
+        except ValueError:
+            continue
+    return nets
+
+
+async def _check_route_overlaps(db: AsyncSession, routes: list[str], *,
+                                exclude_tunnel_id: int | None = None) -> None:
+    """Route tunnel tidak boleh bertabrakan dengan tunnel lain/subnet VPN.
+
+    iroute OpenVPN untuk jaringan yang sama dari dua klien membuat
+    kepemilikan route berpindah ke klien yang terakhir tersambung,
+    dan route kernel `replace` per tunnel menimpa route tunnel
+    lain: trafik ke jaringan itu pergi ke MikroTik yang salah
+    tanpa galat apa pun. Route yang menelan subnet tunnel sendiri
+    (termasuk 0.0.0.0/0) sama destruktifnya. Keduanya ditolak di
+    pintu masuk, bukan ditemukan dari trafik yang salah arah."""
+    nets = _route_networks(routes)
+    if not nets:
+        return
+    cfg = await get_settings(db)
+    try:
+        subnet = ipaddress.IPv4Network(str(cfg.get("subnet") or ""), strict=False)
+    except ValueError:
+        subnet = None
+    for net in nets:
+        if net.prefixlen == 0:
+            raise ValidationAppError(
+                "Route 0.0.0.0/0 tidak boleh: route tunnel harus "
+                "jaringan spesifik di belakang MikroTik")
+        if subnet is not None and net.overlaps(subnet):
+            raise ValidationAppError(
+                f"Route {net} tumpang tindih subnet VPN {subnet}")
+    rows = (await db.execute(
+        select(VpnTunnel.id, VpnTunnel.username, VpnTunnel.routes))).all()
+    for tunnel_id, username, other_routes in rows:
+        if exclude_tunnel_id is not None and tunnel_id == exclude_tunnel_id:
+            continue
+        for other in _route_networks(other_routes):
+            for net in nets:
+                if net.overlaps(other):
+                    raise ConflictError(
+                        f"Route {net} tumpang tindih route tunnel "
+                        f"{username} ({other})")
+
+
+async def check_subnet_against_routes(db: AsyncSession, subnet: str) -> None:
+    """Subnet VPN baru tidak boleh menelan route tunnel yang ada.
+
+    Kebalikan _check_route_overlaps untuk jalur pengaturan: subnet
+    yang diganti menjadi jaringan route tunnel membuat alamat
+    tunnel klien bertabrakan dengan jaringan di belakang MikroTik
+    itu. Ditolak 422 dengan nama tunnel-nya."""
+    try:
+        net = ipaddress.IPv4Network(subnet, strict=False)
+    except ValueError:
+        return  # bentuk subnet sudah divalidasi validate_settings
+    rows = (await db.execute(
+        select(VpnTunnel.username, VpnTunnel.routes))).all()
+    for username, routes in rows:
+        for other in _route_networks(routes):
+            if net.overlaps(other):
+                raise ValidationAppError(
+                    f"Subnet VPN {net} tumpang tindih route tunnel "
+                    f"{username} ({other})")
+
+
 def _out(t: VpnTunnel, live: dict | None = None, *, log_readable: bool = False) -> dict:
     info = (live or {}).get(t.username)
     # Overlay baca dari status log: daftar menampilkan keadaan live
@@ -444,6 +517,9 @@ async def create_tunnel(db: AsyncSession, body: dict, user: User) -> dict:
         select(VpnTunnel.id).where(func.lower(VpnTunnel.username) == username.lower()))
     if exists:
         raise ConflictError(f"Username VPN {username} sudah dipakai")
+    # Overlap dicek sebelum baris/sertifikat/CCD apa pun dibuat:
+    # penolakan di sini tidak meninggalkan efek eksternal yatim.
+    await _check_route_overlaps(db, routes)
     t = VpnTunnel(username=username, password_enc=encrypt_secret(password),
                   routes=routes, created_by=user.id)
     db.add(t)
@@ -509,13 +585,20 @@ async def update_tunnel(db: AsyncSession, tunnel_id: int, body: dict,
     if t is None:
         raise NotFoundError(f"Tunnel VPN {tunnel_id} tidak ditemukan")
     old_routes = list(t.routes or [])
+    if "routes" in body:
+        # Validasi + overlap sebelum mutasi apa pun (termasuk
+        # password): penolakan tidak meninggalkan perubahan pending
+        # di sesi yang bisa ikut ter-commit jalur lain.
+        new_validated = _validate_routes(body.get("routes"))
+        await _check_route_overlaps(db, new_validated,
+                                    exclude_tunnel_id=t.id)
     if body.get("password"):
         password = str(body["password"])
         if len(password) < 6 or any(c.isspace() for c in password):
             raise ValidationAppError("Password VPN minimal 6 karakter tanpa spasi")
         t.password_enc = encrypt_secret(password)
     if "routes" in body:
-        t.routes = _validate_routes(body.get("routes"))
+        t.routes = new_validated
     new_routes = list(t.routes or [])
     await db.flush()
     try:

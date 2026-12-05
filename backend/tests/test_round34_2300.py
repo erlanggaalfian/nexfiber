@@ -302,7 +302,20 @@ class _VpnDb:
         self.committed_routes = list(tunnel.routes)
 
     async def get(self, model, pk):
-        return self.tunnel
+        # get_settings (cek overlap route putaran 67) membaca Setting:
+        # tanpa baris pengaturan, subnet bawaan yang berlaku.
+        from app.models.vpn import VpnTunnel
+
+        return self.tunnel if model is VpnTunnel else None
+
+    async def execute(self, _stmt):
+        tunnel = self.tunnel
+
+        class _R:
+            def all(self_inner):
+                return [(tunnel.id, tunnel.username, tunnel.routes)]
+
+        return _R()
 
     async def flush(self):
         pass
