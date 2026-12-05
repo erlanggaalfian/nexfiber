@@ -549,3 +549,17 @@ ONU 621 (ZTEGC18DB646, F660) profil TR-069 terpasang dan device terdaftar di Gen
 ## Pendaftaran TR-069 pertama FiberHome membuka akses WAN bawaan (keputusan pemilik 2026-12-05)
 
 ONU FiberHome yang baru terdaftar pertama ke TR-069 langsung bisa diakses remote: job push, sesudah device terdaftar di GenieACS, menyalakan saklar utama ACL (plus RemoteAccess bila parameternya ada) dan menambah aturan aktif ALL dari WAN bila belum ada aturan WAN aktif, persis bawaan pada tangkapan pemilik. Hanya pendaftaran pertama (genieacs_device_id sebelumnya kosong): push ulang tidak membuka lagi ACL yang sengaja ditutup operator. Gagal membuka tidak menggagalkan push; sebabnya disebut di pesan hasil job. Bukti live ONU 823 (FHTTC1966825): saklar dimatikan (probe tertutup), profil dilepas, push ulang menjawab "Akses WAN FiberHome dibuka bawaan (saklar utama)", master kembali 1, probe WAN HTTP 200.
+
+## ZTE C300 dan C320 satu driver (keputusan pemilik 2026-12-05)
+
+C300 dan C320 disiapkan sebagai satu driver bersama karena himpunan
+perintah CLI dan OID SNMP keduanya sama (terverifikasi read-only di
+OLT SBI C300 dan OLT WNG C320). Perbedaan yang diketahui ditangani
+generik di driver: "show version" ambigu di C300 (dipakai
+show version-running), ifDescr SNMP kosong di C300 produksi
+(fallback decode ifIndex), slot C300 sampai 14 (batas parser 64).
+Model OLT kini pilihan (C320/C300) di formulir dan terkanonisasi di
+backend ("ZXA10 C300" menjadi "C300") supaya salah ketik tidak
+menolak OLT sebagai belum didukung; driver menerima model kanonis
+untuk divergensi firmware berikutnya. Batas jumlah port PON naik
+128 menjadi 256 karena C300 penuh 14 slot x 16 port = 224.

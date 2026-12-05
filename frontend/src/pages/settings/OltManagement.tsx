@@ -36,7 +36,7 @@ const schema = z.object({
   snmp_version: z.enum(["1", "2c"]),
   snmp_community: z.string().max(128, "Maksimal 128 karakter"),
   snmp_community_rw: z.string().max(128, "Maksimal 128 karakter"),
-  pon_port_count: inRange(1, 128),
+  pon_port_count: inRange(1, 256),
   max_onu_per_port: inRange(1, 256),
   location: z.string().max(255, "Maksimal 255 karakter"),
   is_active: z.boolean(),
@@ -174,10 +174,17 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
           separuh lebar dengan sel kosong di sebelahnya. */}
       <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
         <Field label="Tipe OLT" required error={formState.errors.model?.message}>
-          <input className={input} autoComplete="off" {...register("model")} />
+          {/* Pilihan, bukan ketik bebas: model menentukan driver di
+              backend, salah ketik ("c300") menolak OLT sebagai belum
+              didukung. C300 dan C320 satu driver (perintah dan OID
+              sama). Model tidak diubah sesudah OLT dibuat. */}
+          <select className={input} disabled={!!edit} {...register("model")}>
+            <option value="C320">ZTE C320</option>
+            <option value="C300">ZTE C300</option>
+          </select>
         </Field>
         <Field label="Jumlah port PON" required error={formState.errors.pon_port_count?.message}>
-          <input className={`${input} font-mono-num`} type="number" min={1} max={128} {...register("pon_port_count")} />
+          <input className={`${input} font-mono-num`} type="number" min={1} max={256} {...register("pon_port_count")} />
         </Field>
         <Field label="Maks ONU per port" required error={formState.errors.max_onu_per_port?.message}>
           <input className={`${input} font-mono-num`} type="number" min={1} max={256} {...register("max_onu_per_port")} />

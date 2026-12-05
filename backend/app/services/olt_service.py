@@ -291,8 +291,11 @@ async def create_olt(db: AsyncSession, body: OltCreate, user: User) -> Olt:
     # selamanya: OLT seperti itu tidak bisa dipakai sama sekali, dan
     # kegagalan berulangnya hanya mengotori antrean + log. Registry adalah
     # satu sumber kebenaran kombinasi yang didukung (DRY).
-    from app.drivers.registry import get_driver_class
+    from app.drivers.registry import canonical_model, get_driver_class
 
+    # Model disimpan kanonis ("ZXA10 C300" -> "C300") supaya label,
+    # registry, dan driver selalu menyebut bentuk yang sama.
+    body.model = canonical_model(body.vendor, body.model)
     get_driver_class(body.vendor, body.model)
     olt = Olt(owner_id=await _owner_id(db, body.owner_id, user))
     _apply(olt, body.model_dump(exclude={"owner_id", "access_user_ids"}))

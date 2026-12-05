@@ -3,6 +3,8 @@ driver (CDATA reports a GPON device under an EPON enterprise OID) — always key
 operator-entered olts.vendor/olts.model fields.
 """
 
+import re
+
 from app.core.exceptions import NotSupportedError
 from app.drivers.base import OltDriver
 from app.drivers.zte_c320 import ZteC320Driver
@@ -12,9 +14,35 @@ _REGISTRY: dict[tuple[str, str], type[OltDriver]] = {
     ("zte", "C300"): ZteC320Driver,  # same command set per PRD; split out if C300 diverges
 }
 
+# Model ZTE yang didukung driver bersama C300/C320. C300 dan C320 memakai
+# himpunan perintah CLI dan OID SNMP yang sama (terverifikasi read-only di
+# OLT SBI C300 dan OLT WNG C320); perbedaan yang sudah diketahui ditangani
+# generik di driver: "show version" ambigu di C300 (dipakai
+# show version-running), ifDescr SNMP kosong di C300 produksi (fallback
+# decode ifIndex), slot C300 sampai 14 (batas parser 64).
+ZTE_MODELS = ("C320", "C300")
+
+
+def canonical_model(vendor: str, model: str) -> str:
+    """Bentuk kanonis model OLT dari isian operator.
+
+    Operator mengetik bebas ("c300", "ZXA10 C300", "C-300"): tanpa
+    kanonisasi, registry persis-gagal dan OLT ditolak 501 padahal
+    modelnya didukung. Kanonis: huruf besar, tanpa spasi/tanda hubung,
+    awalan seri ZXA10 dibuang. Model tak dikenal dikembalikan dalam
+    bentuk kanonisnya supaya pesan 501 tetap menyebut yang diketik
+    operator.
+    """
+    text = re.sub(r"[\s\-_]+", "", str(model or "").strip().upper())
+    if vendor == "zte" and text.startswith("ZXA10"):
+        text = text[len("ZXA10"):]
+    return text
+
+
 def get_driver_class(vendor: str, model: str) -> type[OltDriver]:
+    canonical = canonical_model(vendor, model)
     try:
-        return _REGISTRY[(vendor, model)]
+        return _REGISTRY[(vendor, canonical)]
     except KeyError:
         # Vendor/model tanpa driver = kemampuan belum terimplementasi (501),
         # bukan galat validasi klien dan bukan bug pemrograman. Worker

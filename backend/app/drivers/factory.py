@@ -5,7 +5,7 @@ else needs to know how an Olt model maps to a driver constructor.
 
 from app.core.security import decrypt_credential
 from app.drivers.base import OltDriver
-from app.drivers.registry import get_driver_class
+from app.drivers.registry import canonical_model, get_driver_class
 from app.models.olt import Olt
 
 
@@ -26,4 +26,5 @@ def build_driver(olt: Olt) -> OltDriver:
             olt.cli_enable_password_enc, "Kata sandi enable CLI OLT")
         if olt.cli_enable_password_enc
         else None,
+        model=canonical_model(olt.vendor, olt.model),
     )

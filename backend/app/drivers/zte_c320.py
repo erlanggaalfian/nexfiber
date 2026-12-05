@@ -521,8 +521,14 @@ class ZteC320Driver(OltDriver):
         snmp_port: int,
         snmp_version: str = "2c",
         cli_enable_password: str | None = None,
+        model: str = "C320",
     ) -> None:
         self._host = host
+        # Model kanonis ("C300"/"C320"): perintah dan OID kedua model
+        # sama, perbedaan yang diketahui ditangani generik (lihat
+        # registry.ZTE_MODELS). Disimpan supaya divergensi firmware
+        # berikutnya bisa dibedakan tanpa mengubah factory lagi.
+        self.model = model
         self._cli_username = cli_username
         self._cli_password = cli_password
         self._cli_protocol = cli_protocol

@@ -25,7 +25,9 @@ class OltCreate(RequestModel):
     snmp_community_rw: str | None = Field(None, max_length=255)
     snmp_port: int = Field(161, ge=1, le=65535)
     snmp_version: str = Field("2c", pattern="^(1|2c)$")
-    pon_port_count: int = Field(16, ge=1, le=128)
+    # C300 penuh 14 slot x 16 port = 224 port PON; batas 128 lama
+    # menolak konfigurasi sah C300. C320 maksimal 64, tetap di bawah.
+    pon_port_count: int = Field(16, ge=1, le=256)
     max_onu_per_port: int = Field(128, ge=1, le=256)
     location: str | None = Field(None, max_length=255)
     owner_id: IdInt | None = None  # Superadmin only; Admin always owns what it creates (PRD 3.7)
@@ -57,7 +59,7 @@ class OltUpdate(PatchModel):
     snmp_community_rw: str | None = Field(None, max_length=255)
     snmp_port: int | None = Field(None, ge=1, le=65535)
     snmp_version: str | None = Field(None, pattern="^(1|2c)$")
-    pon_port_count: int | None = Field(None, ge=1, le=128)
+    pon_port_count: int | None = Field(None, ge=1, le=256)
     max_onu_per_port: int | None = Field(None, ge=1, le=256)
     location: str | None = Field(None, max_length=255)
     is_active: bool | None = None
