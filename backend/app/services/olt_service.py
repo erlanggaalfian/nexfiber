@@ -472,14 +472,23 @@ async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User)
             del values["owner_id"]
         else:
             values["owner_id"] = await _owner_id(db, values["owner_id"], user)
-    # Nonaktifkan ditolak selagi job running, sama seperti delete_olt: job
-    # yang berjalan tidak bisa dibatalkan di tengah CLI dan hasilnya akan
-    # ditulis balik ke OLT yang baru dinonaktifkan.
+    # Nonaktifkan mengikuti gerbang delete_olt (putaran 59): job
+    # pengubah perangkat yang running mengunci, job baca dibatalkan
+    # sesudah is_active jatuh (fase tulisnya berhenti di kunci fase
+    # OLT). Menghitung semua job running membuat OLT aktif praktis
+    # tidak bisa dinonaktifkan karena sinkron berkala selalu
+    # menyisakan job running, persis kasus hapus TGR.
+    deactivate_running: list = []
     if was_active and values.get("is_active") is False:
-        running = await job_repo.count_running_for_olt(db, olt_id)
-        if running:
+        running = await job_repo.running_jobs_for_olt(db, olt_id)
+        write_running = [j for j in running
+                         if j.job_type in job_repo.DEVICE_WRITE_JOB_TYPES]
+        if write_running:
+            names = ", ".join(f"{j.job_type} #{j.id}" for j in write_running)
             raise ConflictError(
-                f"OLT sedang menjalankan {running} job; tunggu job selesai lalu nonaktifkan lagi")
+                f"OLT sedang menjalankan job tulis ke perangkat ({names}); "
+                "tunggu job itu selesai lalu nonaktifkan lagi")
+        deactivate_running = running
     if values.get("max_onu_per_port") is not None:
         await _check_pon_capacity_floor(
             db, olt, new_default=values["max_onu_per_port"])
@@ -530,11 +539,17 @@ async def update_olt(db: AsyncSession, olt_id: int, body: OltUpdate, user: User)
         await _flush(db)
     # Nonaktifkan = hentikan pekerjaan yang masih antre untuk OLT ini dan rantai
     # onboardingnya, supaya job lama tidak berjalan di OLT yang sudah dimatikan.
+    cancelled_running = 0
     if was_active and not olt.is_active:
+        cancelled_running = await job_repo.cancel_running_for_olt(
+            db, olt.id, [j.id for j in deactivate_running],
+            reason="Dibatalkan: OLT dinonaktifkan")
         await job_repo.cancel_pending_for_olt(db, olt.id)
         await olt_onboarding.cancel_chain(db, olt.id, reason="olt_deactivated")
     after = OltUpdate(**changed).model_dump(
         exclude_unset=True, exclude=set(SECRET_FIELDS), mode="json")
+    if cancelled_running:
+        after["running_read_jobs_cancelled"] = cancelled_running
     if access_changed:
         after["access_user_ids"] = wanted_access
     if transferred:
@@ -564,7 +579,11 @@ async def delete_olt(db: AsyncSession, olt_id: int, user: User, confirm_name: st
     # ini OLT aktif praktis tidak pernah bisa dihapus karena sinkron
     # berkala selalu menyisakan job running (kasus TGR 2026-12-05).
     running = await job_repo.running_jobs_for_olt(db, olt_id)
-    write_running = [j for j in running if j.job_type in job_repo.WRITE_JOB_TYPES]
+    # Gerbangnya job pengubah perangkat lewat jalur mana pun (CLI
+    # dan ACS): pembatalan DB tidak menghentikan handler ACS yang
+    # sedang mengubah perangkat (putaran 59).
+    write_running = [j for j in running
+                     if j.job_type in job_repo.DEVICE_WRITE_JOB_TYPES]
     if write_running:
         names = ", ".join(f"{j.job_type} #{j.id}" for j in write_running)
         raise ConflictError(

@@ -37,6 +37,7 @@ from app.drivers.base import OltDriver
 from app.models.olt import Olt, PonPort
 from app.models.onu import Onu
 from app.models.vlan import Vlan
+from app.repositories import olt_repo
 from app.services import master_data_service, speed_profile_service
 from app.services.onu_device_metadata import parse_device_description
 
@@ -86,6 +87,7 @@ async def sync_onu_metadata(db: AsyncSession, olt: Olt, driver: OltDriver,
         provisioning = await driver.fetch_provisioning()
     except DriverError as exc:
         provisioning_error = str(exc)[:300]
+    await olt_repo.lock_olt_for_write_phase(db, olt.id)
     stats = await _metadata_from_description(
         db, olt, onus, create_master=create_master,
         description_changed_ids=description_changed_ids or set(),

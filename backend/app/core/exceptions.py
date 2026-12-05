@@ -121,6 +121,20 @@ class DeferExpiredError(AppError):
     status_code = 409
 
 
+class OltDeletedDuringJob(AppError):
+    """OLT terhapus selagi job baca berjalan (putaran 59).
+
+    delete_olt membatalkan job baca yang running, tetapi handlernya
+    tetap berjalan sampai selesai: fase tulis handler wajib berhenti
+    di titik kunci fase begitu OLT terbukti terhapus, supaya commit
+    fase tidak menghidupkan lagi baris ONU di bawah OLT yang sudah
+    terhapus. Bukan DriverError: kegagalan fase parsial tidak boleh
+    menelannya sebagai hasil parsial jujur. Worker menangkapnya
+    khusus dan berhenti diam (job sudah berstatus cancelled)."""
+
+    status_code = 409
+
+
 class CommandRejectedError(DriverError):
     """OLT answered with an error pattern — deterministic, so the worker does not retry it."""
 

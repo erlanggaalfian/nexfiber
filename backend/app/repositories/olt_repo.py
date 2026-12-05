@@ -4,6 +4,7 @@ from sqlalchemy import String, case, cast, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, load_only
 
+from app.core.exceptions import OltDeletedDuringJob
 from app.core.like import like_contains
 from app.core.rbac import Scope, scoped
 from app.core.signal import RX_MIN_DBM
@@ -127,6 +128,36 @@ async def lock_olt(db: AsyncSession, olt_id: int,
     from types import SimpleNamespace
 
     return SimpleNamespace(id=olt_id, deleted_at=None, is_active=True)
+
+
+async def lock_olt_for_write_phase(db: AsyncSession, olt_id: int) -> Olt | None:
+    """Kunci baris OLT di awal fase tulis handler sinkron (putaran 59).
+
+    delete_olt membatalkan job baca yang running, tetapi handlernya
+    tetap berjalan: tanpa kunci ini fase tulis handler (adopsi
+    inventaris yang INSERT baris ONU, commit per fase metrik) bisa
+    commit sesudah penghapusan dan menghidupkan lagi baris di bawah
+    OLT terhapus, dan urutan kunci handler (baris ONU dulu) melawan
+    urutan hapus (baris OLT dulu) membuka deadlock. Dengan kunci
+    ini urutannya tunggal (OLT lalu ONU): hapus menunggu fase
+    commit lalu menghapus hasil fase itu juga, atau hapus commit
+    lebih dulu dan fase berhenti di sini dengan OltDeletedDuringJob
+    sebelum menulis apa pun. Kunci lepas pada commit fase pemanggil.
+    """
+    from datetime import datetime
+
+    locked = await lock_olt(db, olt_id)
+    deleted_at = getattr(locked, "deleted_at", None)
+    if isinstance(deleted_at, datetime):
+        raise OltDeletedDuringJob(
+            "OLT terhapus selagi job berjalan; fase tulis dibatalkan")
+    if getattr(locked, "is_active", True) is False:
+        # Nonaktifkan membatalkan job baca yang running dengan
+        # gerbang yang sama: fase tulisnya berhenti di sini juga,
+        # bukan menyelesaikan sinkron ke OLT yang sudah dimatikan.
+        raise OltDeletedDuringJob(
+            "OLT dinonaktifkan selagi job berjalan; fase tulis dibatalkan")
+    return locked
 
 async def list_active(db: AsyncSession, scope: Scope) -> list[Olt]:
     stmt = scoped(select(Olt).where(Olt.deleted_at.is_(None)).order_by(Olt.name), Olt.id, scope)

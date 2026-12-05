@@ -244,6 +244,7 @@ async def cancel_claimed(db: AsyncSession, job: Job, reason: str,
     token = job.started_at if started_at is _TOKEN_UNSET else started_at
     now = datetime.now(UTC)
     values = {"status": "cancelled", "finished_at": now,
+              "duration_ms": _duration_ms(token, now),
               "error_message": reason[:1000], "error_code": None,
               "locked_at": None, "locked_by": None}
     outcome = await db.execute(
@@ -430,15 +431,27 @@ async def count_running_for_olt(db: AsyncSession, olt_id: int) -> int:
     return int(await db.scalar(stmt) or 0)
 
 
-# Job yang menulis ke perangkat: tidak boleh dibatalkan di tengah
-# perintah CLI. Sumber kebenaran tunggal dipakai worker (serialisasi
-# tulis) dan delete_olt (gerbang hapus).
+# Job CLI yang menulis ke perangkat: diserialkan satu sesi config
+# oleh worker dan tidak boleh dibatalkan di tengah perintah CLI.
+# Sumber kebenaran tunggal serialisasi tulis worker.
 WRITE_JOB_TYPES = frozenset({
     "authorize_onu", "delete_onu", "reboot_onu", "set_state",
     "apply_speed_profile", "resync_onu", "set_onu_vlan", "replace_onu", "move_onu",
     "restore_factory", "create_vlan", "delete_vlan", "push_speed_profile",
     "set_vlan_ports", "set_port_config",
     "save_olt_config", "tr069_push", "onu_mgmt_ip", "onu_mode",
+})
+
+# Job yang mengubah keadaan perangkat lewat jalur mana pun (CLI
+# maupun ACS/NBI): gerbang hapus/nonaktifkan OLT. Pembatalan di DB
+# tidak menghentikan handler yang sedang berjalan, jadi job ACS
+# pengubah perangkat (reboot, reset pabrik, set-params, hapus
+# device) tetap mengunci hapus seperti job tulis CLI; hanya
+# tr069_refresh (baca ulang subtree, tanpa ubah konfigurasi) yang
+# aman dibatalkan bersama job baca lain (putaran 59).
+DEVICE_WRITE_JOB_TYPES = WRITE_JOB_TYPES | frozenset({
+    "tr069_reboot", "tr069_factory_reset", "tr069_set_params",
+    "tr069_delete_device",
 })
 
 
@@ -451,25 +464,40 @@ async def running_jobs_for_olt(db: AsyncSession, olt_id: int) -> list[Job]:
 
 
 async def cancel_running_for_olt(db: AsyncSession, olt_id: int,
-                                 job_ids: list[int]) -> int:
-    """Batalkan job running terpilih milik satu OLT (dipakai delete_olt).
+                                 job_ids: list[int],
+                                 reason: str = "Dibatalkan: OLT dihapus") -> int:
+    """Batalkan job running terpilih milik satu OLT (hapus/nonaktifkan OLT).
 
     Aman untuk job baca: penanda sukses/gagal worker bersyarat token
     klaim, jadi sesudah status dibatalkan dan kunci dilepas, worker
-    yang menyelesaikan handlernya tidak bisa menimpa status ini dan
-    transaksi handler yang belum commit di-rollback. Job tulis tidak
-    pernah masuk daftar ini (delete_olt menolaknya lebih dulu).
+    yang menyelesaikan handlernya tidak bisa menimpa status ini,
+    transaksi handler yang belum commit di-rollback, dan fase tulis
+    handler berhenti di kunci fase OLT (lock_olt_for_write_phase)
+    begitu penghapusan ter-commit. Job pengubah perangkat tidak
+    pernah masuk daftar ini (gerbang hapus menolaknya lebih dulu).
     Caller yang commit.
     """
     if not job_ids:
         return 0
+    now = datetime.now(UTC)
     result = await db.execute(
         update(Job)
         .where(Job.olt_id == olt_id, Job.status == "running",
                Job.id.in_(job_ids))
-        .values(status="cancelled", finished_at=datetime.now(UTC),
+        .values(status="cancelled", finished_at=now,
                 locked_at=None, locked_by=None,
-                error_message="Dibatalkan: OLT dihapus"))
+                # Baris terminal tidak membawa kode galat percobaan
+                # sebelumnya dan durasinya terbaca seperti penanda
+                # terminal lain (pola release_stale_locks).
+                error_code=None,
+                duration_ms=case(
+                    (Job.started_at.is_not(None),
+                     func.greatest(
+                         cast(func.extract(
+                             "epoch", now - Job.started_at) * 1000,
+                             Integer), 0)),
+                    else_=None),
+                error_message=reason[:1000]))
     return result.rowcount or 0
 
 

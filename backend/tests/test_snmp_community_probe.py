@@ -177,7 +177,7 @@ async def test_driver_ensure_membuat_bila_belum_ada(monkeypatch):
 
     async def fake_read(cli, command):
         reads["n"] += 1
-        if reads["n"] == 1:
+        if "commands" not in sent:
             return "snmp-server location lab\n"
         ro, rw = sent["commands"][1].split()[2], sent["commands"][2].split()[2]
         return (f"snmp-server community {ro} view allview ro\n"

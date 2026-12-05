@@ -885,49 +885,78 @@ class ZteC320Driver(OltDriver):
                 transient=write_fail == "tidak_selesai")
         return _done(True, _skipped_note(skipped))
 
+    async def _read_snmp_config(
+            self, cli) -> tuple[str, str | None, str | None]:
+        """Teks konfigurasi SNMP perangkat + community terbaca darinya.
+
+        Satu pembaca untuk fetch dan ensure (putaran 59: ensure
+        sebelumnya hanya mencoba dua perintah tanpa toleransi galat
+        per perintah, jadi community yang fetch temukan lewat
+        running-config penuh bisa terlewat lalu dibuatkan duplikat).
+        Perintah dicoba berurutan; keluaran galat berarti perintah
+        tidak dikenal di firmware itu dan perintah berikutnya
+        dicoba, dan satu perintah timeout bukan bukti perintah
+        berikutnya ikut gagal. Keluaran pertama yang memuat
+        community langsung dipakai; keluaran layak pertama disimpan
+        sebagai teks konfigurasi (sumber parse view) selagi perintah
+        berikutnya tetap dicoba mencari community. Tanpa satu pun
+        keluaran layak, galat CLI terakhir dilempar: sebab jujurnya
+        kegagalan CLI, bukan "community tidak terbaca".
+        """
+        commands = (
+            "show snmp config",
+            "show running-config | include snmp-server community",
+            "show running-config",
+        )
+        last_error: DriverError | None = None
+        fallback_text: str | None = None
+        for command in commands:
+            try:
+                output = await self._read(cli, command)
+            except DriverError as exc:
+                last_error = exc
+                continue
+            if is_error_output(output, ZTE_ERROR_PATTERNS):
+                continue
+            read_community, write_community = parse_snmp_communities(output)
+            if read_community or write_community:
+                return output, read_community, write_community
+            # Teks konfigurasi untuk parse view: keluaran yang
+            # memuat baris view menang atas keluaran layak pertama
+            # (include community tidak memuat baris view).
+            if fallback_text is None or (
+                    "snmp-server view" in output.lower()
+                    and "snmp-server view" not in fallback_text.lower()):
+                fallback_text = output
+        if fallback_text is None and last_error is not None:
+            raise last_error
+        return fallback_text or "", None, None
+
     async def fetch_snmp_communities(self) -> tuple[str | None, str | None]:
         """Community SNMP (baca, tulis) dari konfigurasi perangkat via CLI.
 
         Dipakai deteksi otomatis community pada formulir Tambah OLT:
         operator cukup membuktikan akses CLI (SSH/Telnet), community
         dibaca dari konfigurasi perangkat sendiri, bukan ditebak.
-        Perintah dicoba berurutan dari yang paling sempit; keluaran
-        galat perangkat berarti perintah tidak dikenal di firmware
-        itu dan perintah berikutnya dicoba. Keduanya None berarti
-        konfigurasi tidak memuat community yang terbaca.
+        Keduanya None berarti konfigurasi tidak memuat community
+        yang terbaca.
         """
-        commands = (
-            "show running-config | include snmp-server community",
-            "show snmp config",
-            "show running-config",
-        )
-        last_error: DriverError | None = None
-        saw_usable_output = False
         async with self._open_cli() as cli:
-            for command in commands:
-                try:
-                    output = await self._read(cli, command)
-                except DriverError as exc:
-                    # Satu perintah timeout/terpotong bukan bukti
-                    # perintah berikutnya ikut gagal: perintah yang
-                    # lebih sempit bisa timeout di bawah beban OLT
-                    # sementara perintah lain menjawab. Kegagalan
-                    # sesi (login ditolak) meledak di _open_cli
-                    # sebelum loop ini, jadi tidak tertutup di sini.
-                    last_error = exc
-                    continue
-                if is_error_output(output, ZTE_ERROR_PATTERNS):
-                    continue
-                saw_usable_output = True
-                read_community, write_community = parse_snmp_communities(output)
-                if read_community or write_community:
-                    return read_community, write_community
-        if last_error is not None and not saw_usable_output:
-            # Tidak satu pun perintah menghasilkan keluaran yang
-            # bisa dinilai: sebab jujurnya kegagalan CLI, bukan
-            # "community tidak terbaca dari konfigurasi".
-            raise last_error
-        return None, None
+            _config, read_community, write_community = (
+                await self._read_snmp_config(cli))
+        return read_community, write_community
+
+    async def _verify_snmp_community(
+            self, community: str, snmp_port: int,
+            snmp_version: str) -> bool:
+        """SNMP benar-benar menjawab sysDescr dengan community ini."""
+        try:
+            rows = await SnmpTransport(
+                self._host, community, snmp_port,
+                snmp_version).bulkwalk(OID_SYS_DESCR)
+            return bool(rows)
+        except Exception:
+            return False
 
     async def ensure_snmp_communities(
             self, snmp_port: int = 161,
@@ -938,46 +967,67 @@ class ZteC320Driver(OltDriver):
         konfigurasi belum memuat community, community acak dibuat
         lewat CLI (view 1.3 dipakai ulang bila sudah ada, dibuat
         bila belum), disimpan ke startup lewat write, lalu dibaca
-        ulang dan diuji dengan SNMP sysDescr. `terverifikasi` False
-        berarti community sudah tertulis di konfigurasi tetapi SNMP
-        belum menjawab (mis. ACL SNMP perangkat), bukan kegagalan
-        pembuatan. Galat CLI saat membuat dilempar sebagai
-        DriverError supaya pemanggil menjawab jujur.
+        ulang. Community hasil baca ulang dinilai dari daftar penuh
+        perangkat: community baru yang terdaftar dipakai apa adanya
+        walau community lain mendahuluinya di daftar. Kegagalan
+        parsial (perintah teraplikasi tetapi write gagal) terdeteksi
+        dari baca ulang dan write dicoba sekali lagi dalam sesi
+        yang sama, bukan dilaporkan gagal lalu probe berikutnya
+        mengembalikan community yang hilang saat OLT reboot.
+        `terverifikasi` adalah hasil uji SNMP sysDescr yang
+        sungguhan pada kedua jalur (ada maupun baru dibuat): False
+        berarti community tertulis di konfigurasi tetapi SNMP belum
+        menjawab (mis. ACL SNMP perangkat), bukan kegagalan
+        pembuatan. Galat CLI dilempar sebagai DriverError supaya
+        pemanggil menjawab jujur.
         """
         async with self._open_cli() as cli:
-            config = await self._read(cli, "show snmp config")
-            if is_error_output(config, ZTE_ERROR_PATTERNS):
-                config = await self._read(
-                    cli, "show running-config | include snmp-server")
-            read_community, write_community = parse_snmp_communities(config)
+            config, read_community, write_community = (
+                await self._read_snmp_config(cli))
             if read_community:
-                return read_community, write_community, False, True
-            view = parse_snmp_view(config)
-            new_read = _generate_community()
-            new_write = _generate_community()
-            commands = build_snmp_community_commands(
-                new_read, new_write, view)
-            applied = await self._send_config(cli, commands, persist=True)
-            if not applied.success:
-                raise DriverError(
-                    applied.message
-                    or "Perangkat menolak pembuatan community SNMP")
-            reread = await self._read(cli, "show snmp config")
-            confirmed_read, confirmed_write = parse_snmp_communities(reread)
-            if confirmed_read != new_read:
-                raise DriverError(
-                    "Community SNMP tidak terbaca sesudah dibuat; "
-                    "periksa konfigurasi SNMP perangkat")
-            read_community, write_community = confirmed_read, confirmed_write
-        verified = False
-        try:
-            rows = await SnmpTransport(
-                self._host, read_community, snmp_port,
-                snmp_version).bulkwalk(OID_SYS_DESCR)
-            verified = bool(rows)
-        except Exception:
-            verified = False
-        return read_community, write_community, True, verified
+                created = False
+            else:
+                created = True
+                view = parse_snmp_view(config)
+                new_read = _generate_community()
+                new_write = _generate_community()
+                while new_write == new_read:
+                    new_write = _generate_community()
+                commands = build_snmp_community_commands(
+                    new_read, new_write, view)
+                applied = await self._send_config(cli, commands, persist=True)
+                reread, confirmed_read, confirmed_write = (
+                    await self._read_snmp_config(cli))
+                read_list, write_list = parse_snmp_community_lists(reread)
+                if new_read in read_list:
+                    read_community = new_read
+                    write_community = (new_write if new_write in write_list
+                                       else confirmed_write)
+                elif read_list:
+                    # Community lain terbaca sesudah pembuatan (mis.
+                    # terbaca hanya lewat running-config penuh):
+                    # community perangkat yang nyata dipakai, bukan
+                    # gagal palsu.
+                    read_community, write_community = (
+                        confirmed_read, confirmed_write)
+                else:
+                    raise DriverError(
+                        applied.message
+                        or "Community SNMP tidak terbaca sesudah dibuat; "
+                           "periksa konfigurasi SNMP perangkat")
+                if not applied.success:
+                    # Perintah teraplikasi (baca ulang membuktikannya)
+                    # tetapi langkah write gagal: simpan sekali lagi
+                    # sebelum mengaku berhasil.
+                    _write_out, write_fail = await self._run_write(cli)
+                    if write_fail is not None:
+                        raise DriverError(
+                            "Community SNMP teraplikasi di running-config "
+                            "tetapi belum tersimpan ke startup; coba lagi "
+                            "atau simpan konfigurasi perangkat manual")
+        verified = await self._verify_snmp_community(
+            read_community, snmp_port, snmp_version)
+        return read_community, write_community, created, verified
 
     async def test_connection(self) -> ConnectionCheck:
         """CLI dan SNMP diuji sendiri-sendiri, dua boolean dari dua percobaan nyata.
@@ -3343,8 +3393,22 @@ def parse_snmp_communities(output: str) -> tuple[str | None, str | None]:
     `no snmp-server community ...`, komentar) bukan konfigurasi
     community aktif dan tidak boleh terbaca sebagai community.
     """
-    read_community: str | None = None
-    write_community: str | None = None
+    read_list, write_list = parse_snmp_community_lists(output)
+    read_community = read_list[0] if read_list else None
+    write_community = write_list[0] if write_list else None
+    return read_community or write_community, write_community
+
+
+def parse_snmp_community_lists(
+        output: str) -> tuple[list[str], list[str]]:
+    """Semua community (baca, tulis) dari teks konfigurasi, urut kemunculan.
+
+    Bentuk baris dan aturan mode sama persis parse_snmp_communities;
+    daftar penuh dipakai ensure untuk mengenali community yang baru
+    dibuat di antara community lain yang sudah ada di perangkat.
+    """
+    read_list: list[str] = []
+    write_list: list[str] = []
     # Mode ro/rw tidak selalu tepat sesudah nama: perangkat nyata
     # menulis `snmp-server community <nama> view allview rw`
     # (terbukti OLT WNG 2026-12-05), jadi mode dicari sebagai token
@@ -3358,28 +3422,36 @@ def parse_snmp_communities(output: str) -> tuple[str | None, str | None]:
             r"[^\n]*?(?<![\w-])(ro|rw)(?![\w-])",
             output or "", re.IGNORECASE | re.MULTILINE):
         name, mode = match.group(1), match.group(2).lower()
-        if mode == "rw":
-            write_community = write_community or name
-        else:
-            read_community = read_community or name
-    return read_community or write_community, write_community
+        target = write_list if mode == "rw" else read_list
+        if name not in target:
+            target.append(name)
+    return read_list, write_list
 
 
 OID_SYS_DESCR = "1.3.6.1.2.1.1.1"
+
+
+_SNMP_VIEW_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 
 
 def parse_snmp_view(output: str) -> str | None:
     """Nama view SNMP yang mencakup subtree 1.3, bila sudah ada.
 
     View yang mencakup 1.3 melihat seluruh MIB yang dipakai
-    Nexfiber (IF-MIB, MIB ZTE 3902). Nama dikembalikan apa adanya
-    dari perangkat (huruf besar/kecil dipertahankan) supaya perintah
-    community merujuk view yang benar-benar ada.
+    Nexfiber (IF-MIB, MIB ZTE 3902); subtree 1.3.6.1 mencakup MIB
+    yang sama dan diterima juga. Nama dikembalikan apa adanya dari
+    perangkat (huruf besar/kecil dipertahankan) supaya perintah
+    community merujuk view yang benar-benar ada, tetapi hanya bila
+    bentuknya nama view yang sah: nama dari keluaran perangkat
+    disisipkan ke perintah CLI, jadi token berkarakter aneh
+    (mis. pemisah perintah) tidak boleh lolos menjadi perintah.
     """
     for match in re.finditer(
-            r"snmp-server\s+view\s+(\S+)\s+1\.3\s+included\b",
+            r"snmp-server\s+view\s+(\S+)\s+1\.3(?:\.6\.1)?\s+included\b",
             output or "", re.IGNORECASE):
-        return match.group(1)
+        name = match.group(1)
+        if _SNMP_VIEW_NAME_RE.match(name):
+            return name
     return None
 
 
@@ -3402,7 +3474,7 @@ def build_snmp_community_commands(
     MIB yang dibutuhkannya, bukan view bawaan yang sempit.
     """
     commands: list[str] = []
-    if view is None:
+    if view is None or not _SNMP_VIEW_NAME_RE.match(view):
         view = "allview"
         commands.append(f"snmp-server view {view} 1.3 included")
     commands.append(

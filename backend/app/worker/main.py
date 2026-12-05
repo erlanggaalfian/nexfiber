@@ -35,6 +35,7 @@ from app.core.exceptions import (
     ForbiddenError,
     NotFoundError,
     NotSupportedError,
+    OltDeletedDuringJob,
     SessionRefusedError,
     ValidationAppError,
     integrity_constraint,
@@ -686,6 +687,13 @@ async def run_job(job_id: int, olt_id: int | None,
                 await db.rollback()
             except Exception:
                 pass
+            if isinstance(exc, OltDeletedDuringJob):
+                # Hapus OLT membatalkan job baca ini dan fase tulis
+                # handler berhenti di kunci fase: bukan kegagalan,
+                # job sudah cancelled oleh delete_olt.
+                log.info("job %s berhenti: OLT terhapus selagi berjalan",
+                         job_id)
+                return
             # OLT menolak sesi baru selagi sesi lain aktif: tunda sampai ada
             # yang selesai, bukan gagal (keputusan pemilik 2026-12-02).
             # Tanpa sesi lain aktif, kegagalan yang sama adalah

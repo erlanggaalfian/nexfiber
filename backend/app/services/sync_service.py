@@ -27,6 +27,7 @@ from app.models.olt import Olt, OltConfigBackup, PonPort
 from app.models.onu import Onu, OnuAdminState, OnuSignalHistory, OnuStatus
 from app.models.unconfigured_onu import UnconfiguredOnu
 from app.models.vlan import Vlan
+from app.repositories import olt_repo
 from app.repositories.activity_log_repo import log_activity
 from app.services import master_data_service, onboarding_sync
 
@@ -210,6 +211,9 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
     samples = valid_samples
     known = await _pon_ports_by_position(db, olt.id)
     missing = {(s.slot, s.port): None for s in samples if (s.slot, s.port) not in known}
+    # Kunci fase tulis: hapus OLT di tengah siklus menghentikan
+    # tulisan di sini, bukan sesudah commit (putaran 59).
+    await olt_repo.lock_olt_for_write_phase(db, olt.id)
     await _upsert_pon_ports(db, olt.id, missing, now)
     pon_oper_written = await _refresh_pon_oper_states(db, olt, driver)
     onus = await _onus_by_position(db, olt.id)
@@ -400,6 +404,7 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver) 
                     func.upper(Onu.serial_number).in_(sorted(heal_candidates)),
                     Onu.deleted_at.is_(None))):
             canonical_holders.setdefault(holder_serial, set()).add(holder_id)
+    await olt_repo.lock_olt_for_write_phase(db, olt.id)
     for sample in sorted(samples, key=lambda s: (s.slot, s.port, s.onu_id)):
         onu = onus.get((sample.slot, sample.port, sample.onu_id))
         if onu is None:
@@ -544,6 +549,7 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
                        OnuSignalHistory.source == "optical",
                        OnuSignalHistory.sampled_at >= Onu.registered_at)
                 .distinct())).scalars().all())
+    await olt_repo.lock_olt_for_write_phase(db, olt.id)
     for sample in sorted(optical_samples,
                          key=lambda s: (s.slot, s.port, s.onu_id)):
         onu = onus.get((sample.slot, sample.port, sample.onu_id))
@@ -760,6 +766,7 @@ async def _adopt_inventory(db: AsyncSession, olt: Olt, driver: OltDriver, now: d
                 Onu.olt_id == olt.id, Onu.deleted_at.is_(None)))).scalars()
     }
     inv = await driver.fetch_inventory()
+    await olt_repo.lock_olt_for_write_phase(db, olt.id)
     await _upsert_pon_ports(db, olt.id, {(s.slot, s.port): None for s in inv.onus}, now)
     pon_ports = await _pon_ports_by_position(db, olt.id)
     # Kunci dict bentuk kanonis: baris lama berhuruf campuran harus tetap
@@ -1298,6 +1305,7 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver) -> dic
             health = OltHealth()
             metadata = {**metadata, "health_failed": True,
                         "health_error": str(exc)[:300]}
+        await olt_repo.lock_olt_for_write_phase(db, olt.id)
         # Jangan timpa data baik dengan None/[] saat SNMP gagal sesaat: fetch_health
         # mengembalikan None/[] bila walk gagal, dan nilai lama lebih berguna daripada
         # kosong. Hanya nilai yang benar-benar ada yang ditulis.
@@ -1400,6 +1408,7 @@ async def sync_unconfigured(db: AsyncSession, olt: Olt, driver: OltDriver) -> di
         return {"found": 0, "skipped_unknown_port": 0, "wipe_skipped_empty_untrusted": True}
     ports: dict[tuple[int, int], int | None] = {(i.slot, i.port): None for i in found}
     ports.update({(p.slot, p.port): p.ifindex for p in pon_ports_for_check})
+    await olt_repo.lock_olt_for_write_phase(db, olt.id)
     await _upsert_pon_ports(db, olt.id, ports, now)
     pon_ports = await _pon_ports_by_position(db, olt.id)
     seen, skipped = [], 0
