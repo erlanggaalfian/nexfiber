@@ -3,7 +3,7 @@
  *  Opsi A: satu baris = satu arah. Tab Download/Upload (pola sama dengan Splitter & Zone)
  *  — dua master data terpisah, bukan satu list dengan kolom arah.
  */
-import { Gauge, MagnifyingGlass } from "@phosphor-icons/react";
+import { Gauge, MagnifyingGlass, Plus } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -11,7 +11,7 @@ import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
 import { cliTokenName } from "../../lib/formSchemas";
-import { CheckField, Confirm, Drawer, Field, FilterStateNote, JobTrace, MobileCard, TableCard, cardActions, filterInput, input, rowActions } from "../../components/crud";
+import { CheckField, Confirm, Drawer, Field, FilterStateNote, JobTrace, MobileCard, TableCard, cardActions, filterInput, focusFirstVisible, input, orDash, rowActions } from "../../components/crud";
 import { PageTitle, nf, profileMbps, profileSpeedParts } from "../../components/data";
 
 /** Nilai kecepatan profil: angka mono dengan satuan redup lebih kecil,
@@ -36,7 +36,7 @@ function SpeedValue({ kbps }: { kbps: number }) {
 import { Button } from "../../components/ui/button";
 import { TonePill } from "../../components/ui/StatusBadge";
 import { PageFooter, Pagination } from "../../components/ui/Pagination";
-import { PillTabs } from "../../components/ui/PillTabs";
+import { PillTabs, pillTabId } from "../../components/ui/PillTabs";
 import { api, qs, type Olt, type SpeedProfileRow, type Vlan } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { shouldAutoFocus } from "../../lib/desktopFocus";
@@ -126,14 +126,14 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
       <Field label="Nama profil" required error={formState.errors.name?.message}>
         <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" placeholder={direction === "download" ? "Contoh: 50M-DOWN" : "Contoh: 50M-UP"} {...register("name")} />
       </Field>
-      <Field label="Kecepatan (kbps)" required error={formState.errors.speed_kbps?.message}>
+      {/* Padanan Mbps lewat petunjuk Field supaya terhubung
+          aria-describedby ke isiannya, sama dengan petunjuk isian
+          lain; padanan yang sama dengan tabel profil, supaya 20000
+          kbps tidak perlu dihitung manual. Di bawah 1000 kbps
+          padanannya 0,0 Mbps, jadi petunjuk disembunyikan. */}
+      <Field label="Kecepatan (kbps)" required error={formState.errors.speed_kbps?.message}
+             hint={Number(watch("speed_kbps")) >= 1000 ? `Setara ${profileMbps(Number(watch("speed_kbps")))}` : undefined}>
         <input className={`${input} font-mono-num`} type="number" min={64} {...register("speed_kbps")} />
-        {/* Padanan Mbps yang sama dengan tabel profil, supaya 20000 kbps
-            tidak perlu dihitung manual (pola petunjuk interval Lanjutan).
-            Di bawah 1000 kbps padanannya 0,0 Mbps, jadi petunjuk disembunyikan. */}
-        {Number(watch("speed_kbps")) >= 1000 && (
-          <span className="mt-1 block text-xs text-muted">Setara {profileMbps(Number(watch("speed_kbps")))}</span>
-        )}
       </Field>
       <Field label="OLT">
         <select className={input} {...register("olt_id")}>
@@ -150,7 +150,7 @@ function ProfileDrawer({ edit, direction, olts, onClose }: {
         </select>
         {/* Daftar VLAN tiba async: pilihan kosong saat memuat atau gagal
             tidak boleh terbaca sebagai memang tidak ada VLAN. */}
-        {vlans.isPending && <span className="mt-1 block text-xs text-muted">Memuat daftar VLAN…</span>}
+        {vlans.isPending && <span className="mt-1 block text-xs text-muted" role="status">Memuat daftar VLAN…</span>}
         {vlans.isError && <span className="mt-1 block text-xs text-down" role="alert">Daftar VLAN gagal dimuat, pilihan di atas belum lengkap.</span>}
       </Field>
       <Field label="Keterangan" error={formState.errors.description?.message}>
@@ -199,7 +199,10 @@ export function SpeedProfile() {
   const invalidate = () => qc.invalidateQueries({ queryKey: ["speed-profiles"] });
   const remove = useMutation({
     mutationFn: (p: SpeedProfileRow) => api<void>(`/api/speed-profiles/${p.id}`, { method: "DELETE" }),
-    onSuccess: () => { invalidate(); setDel(null); },
+    onSuccess: () => {
+      invalidate(); setDel(null);
+      requestAnimationFrame(() => focusFirstVisible("[data-add-speed-profile]"));
+    },
   });
   // Baris yang diklik disimpan supaya label tombolnya saja yang berubah
   // menjadi "Mengirim…" — tombol baris lain tetap mati selama mutasi bersama
@@ -241,8 +244,8 @@ export function SpeedProfile() {
   const pageRows = rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   const addButton = canWrite ? (
-    <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>
-      + Tambah profil {direction === "download" ? "unduh" : "unggah"}
+    <Button variant="fiber" data-add-speed-profile onClick={() => setDrawer({ edit: null })}>
+      <Plus size={14} aria-hidden /> Tambah profil {direction === "download" ? "unduh" : "unggah"}
     </Button>
   ) : null;
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
@@ -266,9 +269,14 @@ export function SpeedProfile() {
           tabs={[{ value: "download", label: "Unduh" }, { value: "upload", label: "Unggah" }] as const}
           value={direction}
           onChange={setDirection}
+          idPrefix="speed-profile"
         />
       </div>
 
+      {/* Panel tab terhubung ke tabnya (pola GraphData putaran 79):
+          tanpa ini tab tidak mengendalikan apa pun bagi pembaca
+          layar dan panel tidak bisa difokus dari tab. */}
+      <div role="tabpanel" id={pillTabId("speed-profile", direction, "panel")} aria-labelledby={pillTabId("speed-profile", direction, "tab")} tabIndex={0} className="outline-none focus-visible:ring-2 focus-visible:ring-fiber/50">
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <select ref={oltSelectRef} value={oltId} onChange={(e) => { setOltId(e.target.value); setNote(""); setNoteError(false); }}
                 aria-label="Pilih OLT" className={`${filterInput} w-full sm:w-auto`}>
@@ -317,7 +325,7 @@ export function SpeedProfile() {
         empty={searching ? "Tidak ada profil yang cocok dengan pencarian." : `Belum ada profil kecepatan ${direction === "download" ? "unduh" : "unggah"}.`}
         emptyIcon={searching ? <MagnifyingGlass size={22} aria-hidden /> : <Gauge size={22} aria-hidden />}
         emptyAction={searching
-          ? <Button size="sm" onClick={() => setQ("")}>Hapus pencarian</Button>
+          ? <Button size="sm" onClick={() => { setQ(""); requestAnimationFrame(() => focusFirstVisible('main input[type="search"]')); }}>Hapus pencarian</Button>
           : addButton ?? undefined}
         columns={hasVlan ? [
           /* Aksi 29%: tiga aksi sebaris (Ubah, Simpan ke OLT, Hapus)
@@ -374,7 +382,7 @@ export function SpeedProfile() {
             <td className="font-semibold break-words">{p.name}</td>
             <td className="font-mono-num text-right"><SpeedValue kbps={p.speed_kbps} /></td>
             <td className="break-words">{p.olt_name ?? "Semua OLT"}</td>
-            {hasVlan && <td className="font-mono-num text-right">{p.vlan_id ?? "—"}</td>}
+            {hasVlan && <td className="font-mono-num text-right">{orDash(p.vlan_id)}</td>}
             <td className="font-mono-num text-right">{nf.format(p.onu_count)}</td>
             <td className="text-center">
               <TonePill tone={p.is_active ? "up" : "idle"}>{p.is_active ? "Aktif" : "Nonaktif"}</TonePill>
@@ -405,9 +413,10 @@ export function SpeedProfile() {
       />
       {pages > 1 && (
         <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={rows.length} unit="profil">
-          <Pagination page={safePage} pages={pages} onPage={setPage} />
+          <Pagination page={safePage} pages={pages} onPage={setPage} label={`Paginasi daftar profil ${direction === "download" ? "unduh" : "unggah"}`} />
         </PageFooter>
       )}
+      </div>
 
       {drawer && (
         <ProfileDrawer edit={drawer.edit} direction={direction} olts={olts.data ?? []}

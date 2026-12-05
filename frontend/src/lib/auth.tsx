@@ -38,7 +38,9 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
     mutationFn: (body: { old_password: string; new_password: string }) =>
       api<void>("/api/auth/change-password", { method: "POST", json: body }),
   });
-  const mismatch = confirm.length > 0 && newPw !== confirm;
+  /* Ketidakcocokan tidak diumumkan sebagai galat saat mengetik
+     (pola Setup putaran 80): galat muncul saat submit, kecocokan
+     dinyatakan positif lewat strengthHint di bawah. */
   // Backend menolak kata sandi baru yang sama dengan yang lama (422);
   // peringatkan di isian sebelum kirim supaya tidak berakhir galat server.
   const sameAsOld = newPw.length > 0 && newPw === oldPw;
@@ -97,6 +99,9 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ganti kata sandi gagal");
       setBusy(false);
+      /* Penolakan server hampir selalu kata sandi saat ini salah:
+         fokuskan isiannya, pola galat per isian di atas. */
+      document.getElementById("pw-old")?.focus();
     }
   }
   const fields = (
@@ -123,7 +128,7 @@ function ChangePasswordForm({ onDone, title, page = false }: { onDone: () => voi
                onChange={(v) => { setConfirm(v); setFieldErrors((p) => ({ ...p, confirm: undefined })); }}
                autoComplete="new-password"
                hint="Ketik ulang kata sandi baru yang sama."
-               error={fieldErrors.confirm ?? (mismatch ? "Kata sandi baru belum sama." : undefined)} />
+               error={fieldErrors.confirm} />
       <AuthError message={error} />
     </>
   );
@@ -260,6 +265,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
           <StaleBanner
             message="Penyegaran sesi gagal. Data sesi terakhir tetap dipakai."
             onRetry={() => void qc.invalidateQueries({ queryKey: ["me"] })}
+            busy={q.isFetching}
           />
         </div>
       )}

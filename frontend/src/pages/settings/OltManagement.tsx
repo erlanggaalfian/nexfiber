@@ -1,4 +1,4 @@
-import { HardDrives, MagnifyingGlass, Warning } from "@phosphor-icons/react";
+import { HardDrives, MagnifyingGlass, Plus, Warning } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, Fragment, useEffect, useRef } from "react";
@@ -7,7 +7,7 @@ import { Link, Navigate, useNavigate } from "react-router";
 import * as z from "zod";
 import { masterName } from "../../lib/formSchemas";
 import { Bar, PageTitle, StatusBadge, fmt1, fmtDateTime, fmtTemp, nf, vendorLabel } from "../../components/data";
-import { CheckField, Drawer, Field, MobileCard, TableCard, cardActions, filterInput, input, rowActions } from "../../components/crud";
+import { CheckField, Drawer, Field, MobileCard, TableCard, cardActions, filterInput, focusFirstVisible, input, rowActions } from "../../components/crud";
 import { ConfirmShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { OltSyncProgressRow } from "../../components/OltSyncProgress";
 import { Button } from "../../components/ui/button";
@@ -65,7 +65,7 @@ const defaults = (edit: OltRow | null): Form => ({
 function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void }) {
   const { me } = useAuth();
   const qc = useQueryClient();
-  const { register, handleSubmit, getValues, watch, setValue, setError, setFocus, formState } = useForm<Form>({
+  const { register, handleSubmit, getValues, watch, setValue, setError, formState } = useForm<Form>({
     resolver: zodResolver(schema),
     mode: "onTouched",
     defaultValues: defaults(edit),
@@ -172,6 +172,16 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
     },
   });
 
+  /* Isian galat manual (setError) tidak punya ref RHF untuk isian
+     kata sandi kustom, jadi fokus RHF tidak sampai ke sana: fokuskan
+     isian pertama di dalam pembungkus yang ditandai galat oleh Field
+     (data-field-invalid), urutan DOM sama dengan urutan isian. */
+  const focusFirstInvalid = () => {
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>('[data-field-invalid="true"] input, [data-field-invalid="true"] select')?.focus();
+    });
+  };
+
   return (
     <Drawer
       title={edit ? `Ubah ${edit.name}` : "Tambah OLT"}
@@ -182,10 +192,10 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         // Secret wajib saat create (backend min 1), opsional saat edit
         // (kosong = kredensial lama dipertahankan) — Zod tidak tahu mode edit.
         if (!edit && !f.cli_username.trim()) {
-          setError("cli_username", { message: "Wajib diisi" }); return;
+          setError("cli_username", { message: "Wajib diisi" }); focusFirstInvalid(); return;
         }
         if (!edit && !f.cli_password) {
-          setError("cli_password", { message: "Wajib diisi" }); return;
+          setError("cli_password", { message: "Wajib diisi" }); focusFirstInvalid(); return;
         }
         if (!edit && communityMode === "auto" && !f.snmp_community) {
           // Simpan dalam mode otomatis: deteksi dulu dari perangkat,
@@ -199,7 +209,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
           }
         }
         if (!edit && !f.snmp_community) {
-          setError("snmp_community", { message: "Wajib diisi" }); return;
+          setError("snmp_community", { message: "Wajib diisi" }); focusFirstInvalid(); return;
         }
         save.mutate(f);
       })}
@@ -257,7 +267,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         </Field>
       </div>
       {watch("cli_protocol") === "telnet" && (
-        <p className="mb-3 flex items-start gap-1.5 text-xs text-warn">
+        <p className="mb-3 flex items-start gap-1.5 text-xs text-warn" role="status">
           <Warning size={13} aria-hidden className="mt-0.5 shrink-0" />
           <span>Telnet mengirim kredensial CLI tanpa enkripsi (plaintext). Pakai hanya
           di jaringan lokal tepercaya; bila memungkinkan, pakai SSH.</span>
@@ -310,15 +320,14 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
                         ].filter((k): k is "host" | "cli_username" | "cli_password" => k !== null);
                         if (missing.length > 0) {
                           missing.forEach((k) => setError(k, { message: "Wajib diisi untuk deteksi" }));
-                          const focusable = missing.find((k) => k !== "cli_password");
-                          if (focusable) setFocus(focusable);
+                          focusFirstInvalid();
                           return;
                         }
                         probe.mutate();
                       }}>
                 {probe.isPending ? "Mendeteksi…" : "Deteksi dari perangkat"}
               </Button>
-              {probeNote && <span className="text-sm text-up">{probeNote}</span>}
+              {probeNote && <span className="text-sm text-up" role="status">{probeNote}</span>}
             </div>
             {/* Tombol Deteksi terhalang tanpa sebab terbaca macet:
                 sebutkan isian yang masih kurang, sama seperti
@@ -327,7 +336,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
               <p className="mt-2 text-xs text-muted">Isi alamat IP, nama pengguna, dan kata sandi CLI untuk mendeteksi.</p>
             )}
             {probe.isError && (
-              <p className="mt-2 text-sm text-down">{probe.error.message} Periksa alamat IP dan kredensial CLI, atau beralih ke Isi manual.</p>
+              <p className="mt-2 text-sm text-down" role="alert">{probe.error.message} Periksa alamat IP dan kredensial CLI, atau beralih ke Isi manual.</p>
             )}
           </div>
         )}
@@ -365,6 +374,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
                 onClick={() => {
                   if (!getValues("snmp_community")) {
                     setError("snmp_community", { message: communityMode === "auto" ? "Deteksi community dulu untuk cek koneksi." : "Isi community SNMP (baca) untuk cek koneksi." });
+                    focusFirstInvalid();
                     return;
                   }
                   test.mutate();
@@ -375,9 +385,9 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
           <span className="text-muted">{communityMode === "auto" ? "Deteksi community dulu untuk cek koneksi" : "Isi community SNMP (baca) untuk cek koneksi"}</span>
         )}
         {test.data && (
-          <span className={test.data.success ? "text-up" : "text-down"}>{test.data.message}</span>
+          <span className={test.data.success ? "text-up" : "text-down"} role={test.data.success ? "status" : "alert"}>{test.data.message}</span>
         )}
-        {test.isError && <span className="text-down">{test.error.message}</span>}
+        {test.isError && <span className="text-down" role="alert">{test.error.message}</span>}
       </div>
     </Drawer>
   );
@@ -396,6 +406,8 @@ function DeleteDialog({ olt, onClose }: { olt: OltRow; onClose: () => void }) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["olts"] });
       onClose();
+      /* Baris terhapus membawa tombol Hapusnya: fokus ke Tambah OLT. */
+      requestAnimationFrame(() => focusFirstVisible("[data-add-olt]"));
     },
   });
   return (
@@ -516,7 +528,7 @@ export function OltManagement() {
   if (!allowed) return <Navigate to="/" replace />;
 
   const addButton = (
-    <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>+ Tambah OLT</Button>
+    <Button variant="fiber" data-add-olt onClick={() => setDrawer({ edit: null })}><Plus size={14} aria-hidden /> Tambah OLT</Button>
   );
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
    * disembunyikan saat empty state tampil supaya tombol yang sama tidak
@@ -535,7 +547,7 @@ export function OltManagement() {
         {olts.isSuccess
           ? searching
             ? `${(olts.data ?? []).length} OLT cocok dengan pencarian.`
-            : `${(olts.data ?? []).length} OLT terdaftar · ${connected} terhubung · ${(olts.data ?? []).length - connected} tidak terhubung`
+            : `${nf.format((olts.data ?? []).length)} OLT terdaftar · ${nf.format(connected)} terhubung · ${nf.format((olts.data ?? []).length - connected)} tidak terhubung`
           : "OLT yang terhubung ke aplikasi, beserta status koneksi dan sinkronisasi terakhir."}
       </p>
 
@@ -588,7 +600,7 @@ export function OltManagement() {
         empty={searching ? "Tidak ada OLT yang cocok dengan pencarian." : "Belum ada OLT."}
         emptyIcon={searching ? <MagnifyingGlass size={22} aria-hidden /> : <HardDrives size={22} aria-hidden />}
         emptyAction={searching
-          ? <Button size="sm" onClick={() => setQ("")}>Hapus pencarian</Button>
+          ? <Button size="sm" onClick={() => { setQ(""); requestAnimationFrame(() => focusFirstVisible('main input[type="search"]')); }}>Hapus pencarian</Button>
           : addButton}
         loadingText="Memuat OLT…"
         row={(o: OltRow) => (
@@ -650,12 +662,12 @@ export function OltManagement() {
 
       {pages > 1 && (
         <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={allRows.length} unit="OLT">
-          <Pagination page={safePage} pages={pages} onPage={setPage} />
+          <Pagination page={safePage} pages={pages} onPage={setPage} label="Paginasi daftar OLT" />
         </PageFooter>
       )}
 
       {recheck.isError && (
-        <p className="mt-3 text-sm text-down">Cek koneksi gagal: {recheck.error.message}</p>
+        <p className="mt-3 text-sm text-down" role="alert">Cek koneksi gagal: {recheck.error.message}</p>
       )}
       {drawer && <OltDrawer edit={drawer.edit} onClose={() => setDrawer(null)} />}
       {remove && <DeleteDialog olt={remove} onClose={() => setRemove(null)} />}

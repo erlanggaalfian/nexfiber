@@ -16,7 +16,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import * as z from "zod";
 import { decimalInRange, parseDecimal } from "../lib/decimal";
 import { masterName } from "../lib/formSchemas";
-import { Field, input } from "../components/crud";
+import { Field, FieldGroup, input } from "../components/crud";
 import { BackLink, EmptyPageCard, ErrorPage, NotFoundPage, PageTitle, Skeleton, detectedTypeLabel, ponLabel, profileLabel } from "../components/data";
 import { Card } from "../components/ui/Card";
 import { SectionHeader } from "../components/ui/SectionHeader";
@@ -161,11 +161,13 @@ export function AuthorizeOnu() {
   const [note, setNote] = useState<{ text: string; warn: boolean } | null>(null);
   // Catatan GPS terpisah dari catatan preset di atas formulir: pesan GPS
   // tampil di bawah tombol GPS, bukan di atas halaman yang sudah tergulir.
-  const [gpsNote, setGpsNote] = useState<string | null>(null);
+  // warn membedakan galat (alert) dari keberhasilan (status): koordinat
+  // yang terisi dari GPS harus terumumkan, bukan diam.
+  const [gpsNote, setGpsNote] = useState<{ text: string; warn: boolean } | null>(null);
   // Catatan preset juga lokal di bawah tombolnya (alasan yang sama
   // dengan GPS): sebab tombol terhalang harus terbaca di tempat klik,
   // bukan di catatan atas formulir yang mungkin sudah tergulir lewat.
-  const [presetNote, setPresetNote] = useState<string | null>(null);
+  const [presetNote, setPresetNote] = useState<{ text: string; warn: boolean } | null>(null);
   const presetNameRef = useRef<HTMLInputElement>(null);
   const [gpsBusy, setGpsBusy] = useState(false);
 
@@ -228,6 +230,10 @@ export function AuthorizeOnu() {
     const p = (presets.data ?? []).find((x) => String(x.id) === presetId);
     if (!p) return;
     reset({ ...getValues(), ...matchPreset(p, profiles.data, vlans.data) });
+    /* Isian terisi preset tanpa pengumuman hanya terbaca dari
+       penanda kecil per isian: nyatakan penerapannya di catatan
+       lokal preset supaya pembaca layar tahu formulir berubah. */
+    setPresetNote({ text: `Preset "${p.name}" diterapkan ke formulir.`, warn: false });
   }, [presetId, presets.data, profiles.data, vlans.data, reset, getValues]);
 
   const authorize = useMutation({
@@ -282,9 +288,11 @@ export function AuthorizeOnu() {
     onSuccess: (p) => {
       qc.invalidateQueries({ queryKey: ["onu-presets"] });
       setPresetName("");
-      setNote({ text: `Preset "${p.name}" disimpan.`, warn: false });
+      /* Hasil simpan preset di catatan lokal tombolnya, bukan
+         catatan atas formulir yang mungkin sudah tergulir lewat. */
+      setPresetNote({ text: `Preset "${p.name}" disimpan.`, warn: false });
     },
-    onError: (e: Error) => setNote({ text: e.message, warn: true }),
+    onError: (e: Error) => setPresetNote({ text: e.message, warn: true }),
   });
 
   // Resync untuk baris gagal: authorize ulang dari form yang sama PASTI ditolak
@@ -464,7 +472,7 @@ export function AuthorizeOnu() {
               <Button blocked={presetName.trim() === ""} disabled={savePreset.isPending} busy={savePreset.isPending}
                       onClick={() => {
                         if (presetName.trim() === "") {
-                          setPresetNote("Isi nama preset baru dulu, lalu simpan sebagai preset.");
+                          setPresetNote({ text: "Isi nama preset baru dulu, lalu simpan sebagai preset.", warn: true });
                           presetNameRef.current?.focus();
                           return;
                         }
@@ -473,7 +481,7 @@ export function AuthorizeOnu() {
                       className="max-md:w-full">
                 Simpan sebagai preset
               </Button>
-              {presetNote && <p className="mt-2 text-sm text-down" role="alert">{presetNote}</p>}
+              {presetNote && <p className={`mt-2 text-sm ${presetNote.warn ? "text-down" : "text-muted"}`} role={presetNote.warn ? "alert" : "status"}>{presetNote.text}</p>}
               {/* Slot dan Port dua angka pendek: sebaris dua kolom di
                   mobile, OLT penuh di atasnya; mulai sm tiga kolom. */}
               {/* Nilai dari perangkat yang tidak bisa diubah tampil
@@ -519,9 +527,11 @@ export function AuthorizeOnu() {
                     satu baris penuh supaya pasangan isian di bawahnya
                     (VLAN/Zona, Splitter/Port, Unduh/Unggah) tidak bergeser
                     berpasangan dengan isian yang salah. */}
-                <fieldset className={`mb-3.5 min-w-0 ${onuMode === "routing" ? "" : "sm:col-span-2"}`}>
-                  <legend className="mb-1.5 block text-sm font-semibold text-ink">Mode ONU<span aria-hidden className="text-down"> *</span></legend>
-                  <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Mode ONU" aria-required>
+                {/* FieldGroup bersama: fieldset + legend menamai grup
+                    radio ini; radiogroup bersarang di dalamnya dulu
+                    mengumumkan nama grup dua kali. */}
+                <FieldGroup label="Mode ONU" required className={onuMode === "routing" ? "" : "sm:col-span-2"}>
+                  <div className="flex flex-wrap gap-2">
                     {(["routing", "bridging"] as const).map((m) => (
                       <label key={m}
                              className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-md border px-3.5 text-sm transition-colors duration-150 ease-out motion-reduce:transition-none lg:h-[42px] lg:min-h-0 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-fiber ${
@@ -534,7 +544,7 @@ export function AuthorizeOnu() {
                     ))}
                   </div>
                   <PresetTag show={isFromPreset("onu_mode")} />
-                </fieldset>
+                </FieldGroup>
                 {onuMode === "routing" && (
                   <Field label="Mode WAN" required>
                     <select className={input} {...register("wan_mode")}>
@@ -691,26 +701,26 @@ export function AuthorizeOnu() {
               </div>
               <Button disabled={gpsBusy} busy={gpsBusy} onClick={() => {
                 if (!navigator.geolocation) {
-                  setGpsNote("GPS tidak tersedia di perangkat ini. Isi koordinat manual.");
+                  setGpsNote({ text: "GPS tidak tersedia di perangkat ini. Isi koordinat manual.", warn: true });
                   return;
                 }
                 setGpsBusy(true);
                 navigator.geolocation.getCurrentPosition(
                   (pos) => {
                     setGpsBusy(false);
-                    setGpsNote(null);
                     setValue("latitude", String(pos.coords.latitude), { shouldDirty: true });
                     setValue("longitude", String(pos.coords.longitude), { shouldDirty: true });
+                    setGpsNote({ text: "Koordinat terisi dari GPS perangkat ini.", warn: false });
                   },
                   () => {
                     setGpsBusy(false);
-                    setGpsNote("Lokasi tidak bisa dibaca. Izinkan akses lokasi atau isi koordinat manual.");
+                    setGpsNote({ text: "Lokasi tidak bisa dibaca. Izinkan akses lokasi atau isi koordinat manual.", warn: true });
                   },
                 );
               }}>
                 {gpsBusy ? "Mencari lokasi…" : "Gunakan GPS"}
               </Button>
-              {gpsNote && <p className="mt-2 text-sm text-down" role="alert">{gpsNote}</p>}
+              {gpsNote && <p className={`mt-2 text-sm ${gpsNote.warn ? "text-down" : "text-muted"}`} role={gpsNote.warn ? "alert" : "status"}>{gpsNote.text}</p>}
             </Card>
           </div>
 
@@ -757,6 +767,14 @@ export function AuthorizeOnu() {
         {(authorize.error || jobFailed) && (
           <p className="mt-3 text-down" role="alert">
             {authorize.error?.message ?? job.data?.error_message ?? "OLT menolak perintah"}
+          </p>
+        )}
+        {/* Job berjalan dinyatakan sebagai status: tombol sibuk saja
+            tidak menyebut job-nya, dan halaman berpindah sendiri
+            bila berhasil sehingga operator perlu tahu sebabnya. */}
+        {jobId !== null && job.data != null && !DONE.has(job.data.status) && (
+          <p className="mt-3 text-muted" role="status">
+            Job #{jobId} berjalan di OLT. Halaman berpindah ke Detail ONU bila otorisasi berhasil.
           </p>
         )}
         {jobFailed && (

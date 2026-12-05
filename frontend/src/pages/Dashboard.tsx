@@ -61,7 +61,16 @@ function CountUp({ value }: { value: number }) {
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [value]);
-  return <>{nf.format(display)}</>;
+  /* Angka animasi disembunyikan dari pembaca layar dan nilai akhir
+     yang persis disalin sr-only: tanpa ini pembaca layar bisa
+     membaca angka antara yang belum selesai naik, dan tautan kartu
+     KPI bernama angka yang salah sesaat. */
+  return (
+    <>
+      <span aria-hidden>{nf.format(display)}</span>
+      <span className="sr-only">{nf.format(value)}</span>
+    </>
+  );
 }
 
 /** Banner LOS ramping (prototipe .alert): tampil hanya bila ada LOS,
@@ -440,7 +449,7 @@ function SignalCard({ d, changed, hovered, onHover }: {
       </div>
       <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {buckets.map((b) => (
-          <Link key={b.key} to={b.to} aria-label={`Sinyal ${b.label}: ${nf.format(b.value)} ONU`}
+          <Link key={b.key} to={b.to} aria-label={`Sinyal ${b.label} (${b.range}): ${nf.format(b.value)} ONU`}
             {...hoverProps(b.key)}
             className={`block rounded-xl px-4 py-3.5 transition duration-200 ease-out motion-reduce:transition-none hover:bg-sunken active:bg-subtle max-lg:bg-sunken ${b.key === "los" ? "col-span-2 lg:col-span-1" : ""} ${changed.has(b.changedKey) ? "bg-sunken" : ""} ${dim(b.key, false)}`}>
             <span className="block font-mono-num text-[22px] leading-none font-bold tracking-display">
@@ -633,10 +642,16 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className={`size-1.5 shrink-0 rounded-full ${l.success ? "bg-up" : "bg-down"}`} aria-hidden />
+                  {/* Hasil hanya terbaca dari warna titik: judul aksi
+                      gagal dan sukses sama persis (kecuali login),
+                      jadi pembaca layar dan mata yang tidak membedakan
+                      warna tidak tahu baris ini gagal. Awalan sr-only
+                      menyebut hasilnya, pola pill Hasil di Logs. */}
+                  <span className="sr-only">{l.success ? "Berhasil: " : "Gagal: "}</span>
                   <span className="min-w-0 truncate text-muted" title={l.username ?? "sistem"}>{l.username ?? "sistem"}</span>
                   <span className="line-clamp-2 min-w-0 flex-1" title={actionTitle(l.action, l.success)}>{actionTitle(l.action, l.success)}</span>
                   {count > 1 && (
-                    <InfoTag mono title={`${nf.format(count)} kali`}>×{nf.format(count)}</InfoTag>
+                    <InfoTag mono title={`${nf.format(count)} kali`}>×{nf.format(count)}<span className="sr-only"> kali</span></InfoTag>
                   )}
                 </span>
                 {(l.onu_serial || l.olt_name) && (
@@ -774,10 +789,10 @@ export function Dashboard() {
       {q.isPending ? (
         <DashboardSkeleton />
       ) : !q.data ? (
-        <ErrorState page message={`Gagal memuat Dashboard: ${q.error?.message ?? ""}`} onRetry={() => q.refetch()} />
+        <ErrorState page message={`Gagal memuat Dashboard: ${q.error?.message ?? ""}`} onRetry={() => q.refetch()} retryBusy={q.isFetching} />
       ) : (
         <div className="flex flex-col gap-5">
-          {q.isError && <StaleBanner onRetry={() => q.refetch()} />}
+          {q.isError && <StaleBanner onRetry={() => q.refetch()} busy={q.isFetching} />}
           {losCount > 0 && <LosBanner los={losCount} />}
           {oltsGagal.length > 0 && (
             <div role="alert" className="entrance flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 sm:px-5">

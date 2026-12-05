@@ -7,7 +7,7 @@
 import { MagnifyingGlass, SlidersHorizontal } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
-import { MobileCard, TableCard, cardActions, filterInput, orDash, rowActions } from "../../crud";
+import { MobileCard, TableCard, cardActions, filterInput, focusFirstVisible, orDash, rowActions } from "../../crud";
 import { nf, profileMbps, profileSpeedRedundant } from "../../data";
 import { onuLabel, wanLabel } from "../../onu/detail/shared";
 import { PageFooter, Pagination } from "../../ui/Pagination";
@@ -57,7 +57,7 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
     queryFn: () => api<SpeedProfile[]>("/api/speed-profiles"),
   });
   const profileText = (name: string | null, direction: "download" | "upload") => {
-    if (!name) return "—";
+    if (!name) return orDash(null);
     const hit = (profiles.data ?? []).find((p) => p.direction === direction && p.name === name);
     return hit && !profileSpeedRedundant(name, hit.speed_kbps) ? <>{name} <span className="text-muted">· {profileMbps(hit.speed_kbps)}</span></> : name;
   };
@@ -85,7 +85,7 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
         empty={q.trim() !== "" ? "Tidak ada preset yang cocok dengan pencarian." : "Belum ada preset."}
         emptyIcon={q.trim() !== "" ? <MagnifyingGlass size={22} aria-hidden /> : <SlidersHorizontal size={22} aria-hidden />}
         emptyAction={q.trim() !== ""
-          ? <Button size="sm" onClick={() => onQChange("")}>Hapus pencarian</Button>
+          ? <Button size="sm" onClick={() => { onQChange(""); requestAnimationFrame(() => focusFirstVisible('main input[type="search"]')); }}>Hapus pencarian</Button>
           : emptyAction}
         columns={[
           { label: "Nama", className: "w-[16%]" }, { label: "Tipe ONU", className: "w-[14%]" },
@@ -134,7 +134,7 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
                 <span className="block font-mono-num text-xs text-muted">dipakai {nf.format(p.onu_count)} ONU</span>
               )}
             </td>
-            <td className="font-mono-num break-words">{typeName(p)}</td>
+            <td className="font-mono-num break-words">{typeName(p) === "—" ? orDash(null) : typeName(p)}</td>
             <td className="font-mono-num text-right">{orDash(p.vlan)}</td>
             <td className="break-words">{profileText(p.download_profile, "download")}</td>
             <td className="break-words">{profileText(p.upload_profile, "upload")}</td>
@@ -155,7 +155,7 @@ export function PresetTab({ query, onuTypes, typesReady, q, onQChange, isManager
       />
       {pages > 1 && (
         <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={all.length} unit="preset">
-          <Pagination page={safePage} pages={pages} onPage={setPage} />
+          <Pagination page={safePage} pages={pages} onPage={setPage} label="Paginasi daftar preset" />
         </PageFooter>
       )}
     </>

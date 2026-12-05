@@ -4,7 +4,7 @@
  *  (pola DESIGN §9 / Configured), dan kartu mobile memuat semua data. */
 import { MagnifyingGlass, ShareNetwork } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
-import { MobileCard, TableCard, UsageBar, cardActions, filterInput, orDash, rowActions } from "../../crud";
+import { MobileCard, TableCard, UsageBar, cardActions, filterInput, focusFirstVisible, orDash, rowActions } from "../../crud";
 import { coordText, fmt1, nf } from "../../data";
 import { PageFooter, Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
@@ -61,7 +61,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
         empty={filtering ? "Tidak ada splitter yang cocok dengan pencarian." : "Belum ada splitter."}
         emptyIcon={filtering ? <MagnifyingGlass size={22} aria-hidden /> : <ShareNetwork size={22} aria-hidden />}
         emptyAction={filtering
-          ? <Button size="sm" onClick={() => { onQChange(""); onZoneIdChange(""); }}>Hapus filter</Button>
+          ? <Button size="sm" onClick={() => { onQChange(""); onZoneIdChange(""); requestAnimationFrame(() => focusFirstVisible('main input[type="search"]')); }}>Hapus filter</Button>
           : emptyAction}
         columns={[
           { label: "Nama", className: "w-[18%]" },
@@ -84,11 +84,14 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
             <p className="font-medium leading-snug break-words">{s.name}</p>
             {/* Meta membungkus penuh: di sentuhan tidak ada tooltip
                 untuk memulihkan teks yang terpotong elipsis. */}
+            {/* Zona kosong dinyatakan "tanpa zona" seperti kolom Zona
+                desktop yang menampilkan strip: segmen yang hilang
+                terbaca belum diketahui. */}
             <p className="mt-1 font-mono-num text-xs break-words text-muted"
-               title={[s.code, s.type.toUpperCase(), s.zone_name,
+               title={[s.code, s.type.toUpperCase(), s.zone_name ?? "tanpa zona",
                  s.insertion_loss_db != null ? `redaman ${fmt1(s.insertion_loss_db)} dB` : null,
                ].filter(Boolean).join(" · ")}>
-              {[s.code, s.type.toUpperCase(), s.zone_name,
+              {[s.code, s.type.toUpperCase(), s.zone_name ?? "tanpa zona",
                 s.insertion_loss_db != null ? `redaman ${fmt1(s.insertion_loss_db)} dB` : null,
               ].filter(Boolean).join(" · ")}
             </p>
@@ -156,7 +159,7 @@ export function SplitterTab({ query, zones, q, onQChange, zoneId, onZoneIdChange
       />
       {pages > 1 && (
         <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={all.length} unit="splitter">
-          <Pagination page={safePage} pages={pages} onPage={setPage} />
+          <Pagination page={safePage} pages={pages} onPage={setPage} label="Paginasi daftar splitter" />
         </PageFooter>
       )}
     </>

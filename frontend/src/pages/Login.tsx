@@ -148,6 +148,10 @@ export function Login() {
       setToken(null);
       setError(err instanceof Error ? mapLoginError(err.message) : "Login gagal");
       setBusy(false);
+      /* Login ditolak hampir selalu soal kata sandi: fokuskan
+         isiannya supaya bisa langsung diketik ulang, pola galat
+         per isian di atas. */
+      focusField("login-password");
     }
   }
 

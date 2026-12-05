@@ -1,5 +1,5 @@
 /** Settings -> ONU Types (PRD 3.4.10). Katalog global: Superadmin kelola, peran lain baca saja. */
-import { Cpu, MagnifyingGlass } from "@phosphor-icons/react";
+import { Cpu, MagnifyingGlass, Plus } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -7,7 +7,7 @@ import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import * as z from "zod";
 import { cliTokenName } from "../../lib/formSchemas";
-import { CheckField, Confirm, Drawer, Field, MobileCard, TableCard, cardActions, filterInput, input, rowActions } from "../../components/crud";
+import { CheckField, Confirm, Drawer, Field, MobileCard, TableCard, cardActions, filterInput, focusFirstVisible, input, rowActions } from "../../components/crud";
 import { PageTitle, nf } from "../../components/data";
 import { Button } from "../../components/ui/button";
 import { PageFooter, Pagination } from "../../components/ui/Pagination";
@@ -147,7 +147,10 @@ export function OnuTypes() {
   });
   const remove = useMutation({
     mutationFn: (t: OnuType) => api<void>(`/api/onu-types/${t.id}`, { method: "DELETE" }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["onu-types"] }); setDel(null); },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["onu-types"] }); setDel(null);
+      requestAnimationFrame(() => focusFirstVisible("[data-add-onu-type]"));
+    },
   });
 
   const rows = (types.data ?? []).filter((t) => !pon || t.pon_type === pon);
@@ -165,7 +168,7 @@ export function OnuTypes() {
   const pageRows = rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   const addButton = canWrite ? (
-    <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>+ Tambah tipe</Button>
+    <Button variant="fiber" data-add-onu-type onClick={() => setDrawer({ edit: null })}><Plus size={14} aria-hidden /> Tambah tipe</Button>
   ) : null;
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
    * disembunyikan saat empty state tampil supaya tombol yang sama tidak
@@ -202,7 +205,7 @@ export function OnuTypes() {
         empty={filtering ? "Tidak ada tipe ONU yang cocok dengan pencarian." : "Belum ada tipe ONU."}
         emptyIcon={filtering ? <MagnifyingGlass size={22} aria-hidden /> : <Cpu size={22} aria-hidden />}
         emptyAction={filtering
-          ? <Button size="sm" onClick={() => { setQ(""); setPon(""); }}>Hapus filter</Button>
+          ? <Button size="sm" onClick={() => { setQ(""); setPon(""); requestAnimationFrame(() => focusFirstVisible('main input[type="search"]')); }}>Hapus filter</Button>
           : addButton ?? undefined}
         columns={[
           { label: "Tipe PON", className: "w-[9%]" }, { label: "Tipe ONU", className: "w-[14%] xl:w-[13%]" },
@@ -226,9 +229,12 @@ export function OnuTypes() {
               <span className="min-w-0 break-words font-medium" title={t.name}>{t.name}</span>
               <span className="shrink-0"><TonePill tone={t.is_active ? "up" : "idle"}>{t.is_active ? "Aktif" : "Nonaktif"}</TonePill></span>
             </div>
+            {/* VoIP 0 dan tanpa CATV dinyatakan seperti kolom desktop
+                (0 dan Tidak): segmen yang hilang terbaca belum
+                diketahui, bukan memang nol/tidak ada. */}
             <p className="mt-2 font-mono-num text-xs leading-relaxed text-muted">
               {label(PON_TYPES, t.pon_type)} · ONU {nf.format(t.onu_count)} · Eth {t.eth_ports} · WiFi {t.wifi_ssids}
-              {t.voip_ports ? ` · VoIP ${t.voip_ports}` : ""}{t.catv ? " · CATV" : ""}
+              {` · VoIP ${t.voip_ports}`}{t.catv ? " · CATV" : " · tanpa CATV"}
             </p>
             <p className="mt-1 text-xs leading-relaxed text-muted">{label(CAPABILITIES, t.capability)}</p>
             {canWrite && (
@@ -279,7 +285,7 @@ export function OnuTypes() {
 
       {pages > 1 && (
         <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={rows.length} unit="tipe ONU">
-          <Pagination page={safePage} pages={pages} onPage={setPage} />
+          <Pagination page={safePage} pages={pages} onPage={setPage} label="Paginasi daftar tipe ONU" />
         </PageFooter>
       )}
 

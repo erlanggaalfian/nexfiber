@@ -221,7 +221,7 @@ check("dialog hapus OLT menyebut sebab tombol Hapus mati", () => {
 check("penjaga nonaktif dan hapus pengguna selaras backend", () => {
   assert.ok(users.includes("r.admin_id === id"), "anak per admin_id harus terhitung dari daftar tanpa filter");
   assert.ok(users.includes('r.role === "superadmin" && r.is_active'), "Superadmin aktif terakhir harus terhitung");
-  assert.ok(users.includes("Masih punya ${kids} User di bawahnya"), "sebab induk ber-User hilang");
+  assert.ok(users.includes("Masih punya ${nf.format(kids)} User di bawahnya"), "sebab induk ber-User hilang");
   assert.ok(users.includes("Superadmin aktif terakhir, tidak bisa dinonaktifkan atau dihapus"), "sebab Superadmin terakhir hilang");
   assert.ok(!users.includes('u.role === "admin" && u.olt_count > 0'), "penjaga lama khusus Admin kembali");
   assert.ok(users.includes("Superadmin aktif terakhir tidak bisa didemote"), "penjaga demote Superadmin terakhir hilang");
@@ -323,7 +323,7 @@ check("simpan preset Authorize terhalang berpenjelasan, bukan mati diam", () => 
     "tombol preset harus pola blocked saat nama preset kosong");
   assert.ok(!authorize.includes('disabled={presetName.trim() === "" || savePreset.isPending}'),
     "tombol preset mati diam kembali");
-  assert.ok(authorize.includes('setPresetNote("Isi nama preset baru dulu, lalu simpan sebagai preset.")'),
+  assert.ok(authorize.includes('setPresetNote({ text: "Isi nama preset baru dulu, lalu simpan sebagai preset.", warn: true })'),
     "klik terhalang harus menjelaskan sebabnya di bawah tombol");
   assert.ok(authorize.includes("presetNameRef.current?.focus()"),
     "klik terhalang harus memindahkan fokus ke isian nama preset");
@@ -817,11 +817,11 @@ check("gutter sumbu Y seragam dan sumbu X dummy ramah mobile (putaran 73)", () =
 
 check("baris Logs punya pembuka fokusabel dan kartu klik bernama barisnya (putaran 74)", () => {
   assert.ok(logs.includes("data-kb-open"), "judul aksi Logs harus jadi pembuka keyboard barisnya");
-  assert.ok(logs.includes("aria-label={`Detail log ${actionTitle(l.action, l.success)} ${fmtDateTime(l.created_at)}`}"),
+  assert.ok(logs.includes("aria-label={`Detail log ${actionTitle(l.action, l.success)} ${fmtDateTime(l.created_at)}, ${l.success ? \"sukses\" : \"gagal\"}`}"),
     "pembuka detail Logs harus bernama log-nya");
   assert.ok(crud.includes("ariaLabel?: string"), "MobileCard harus menerima ariaLabel");
   assert.ok(crud.includes('role="button" tabIndex={0} aria-label={ariaLabel}'), "kartu klik harus meneruskan ariaLabel ke role button");
-  assert.ok(logs.includes("ariaLabel={`Detail log ${actionTitle(l.action, l.success)} ${fmtDateTime(l.created_at)}`}"), "kartu Logs harus bernama log-nya");
+  assert.ok(logs.includes("ariaLabel={`Detail log ${actionTitle(l.action, l.success)} ${fmtDateTime(l.created_at)}, ${l.success ? \"sukses\" : \"gagal\"}`}"), "kartu Logs harus bernama log-nya");
   assert.ok(configured.includes("ariaLabel={`Detail ONU ${onuDisplayName(o)}`}"), "kartu Configured harus bernama ONU-nya");
   assert.ok(oltMgmt.includes("ariaLabel={`Detail OLT ${o.name}`}"), "kartu OLT harus bernama OLT-nya");
 });
@@ -967,7 +967,7 @@ check("fokus kembali sesudah dialog dan chip filter tutup (putaran 78)", () => {
   assert.ok(layout.includes("onCloseAutoFocus"), "sheet Pengaturan mobile harus memulihkan fokus saat tutup");
   assert.ok(layout.includes("data-settings-trigger"), "tombol tab Lainnya harus menjadi sasaran pemulihan fokus sheet");
   assert.ok(crud.includes("const handleRemove"), "FilterChip harus memindahkan fokus sesudah chip dihapus");
-  assert.ok(crud.includes('document.querySelector<HTMLInputElement>(\'main input[type="search"]\')'), "chip terakhir yang dihapus harus memindahkan fokus ke isian cari");
+  assert.ok(crud.includes("focusFirstVisible('main input[type=\"search\"]')"), "chip terakhir yang dihapus harus memindahkan fokus ke isian cari yang terlihat");
 });
 
 check("semua tabel bernama caption untuk pembaca layar (putaran 78)", () => {
@@ -1107,6 +1107,100 @@ check("region akordeon bernama kepalanya dan nilai persis grafik terlihat (putar
   assert.ok(graphData.includes("nf.format(stat.size_bytes)"), "ukuran persis Graph Data harus terbaca pembaca layar");
   assert.ok(vpn.includes("nf.format(t.bytes_in)"), "byte persis trafik VPN harus terbaca pembaca layar");
   assert.ok(tr069.includes("Tidak terpasang"), "kartu perangkat mobile harus menyebut tidak terpasang seperti desktop");
+});
+
+check("fokus pemulihan memakai elemen terlihat dan pager rute genap bernama daftarnya (putaran 80)", () => {
+  assert.ok(crud.includes("export function focusFirstVisible(selector: string)"), "crud harus menyediakan fokus ke elemen terlihat pertama");
+  assert.ok(crud.includes("el.offsetParent !== null"), "fokus pemulihan harus melewati salinan display:none");
+  assert.ok(configured.includes('label="Paginasi daftar ONU terkonfigurasi"'), "pager Configured harus bernama daftarnya");
+  assert.ok(logs.includes('label="Paginasi daftar log"'), "pager Logs harus bernama daftarnya");
+  assert.ok(oltMgmt.includes('label="Paginasi daftar OLT"'), "pager OLT harus bernama daftarnya");
+  assert.ok(users.includes('label="Paginasi daftar pengguna"'), "pager pengguna harus bernama daftarnya");
+  assert.ok(onuTypes.includes('label="Paginasi daftar tipe ONU"'), "pager tipe ONU harus bernama daftarnya");
+  assert.ok(speed.includes("label={`Paginasi daftar profil ${direction === \"download\" ? \"unduh\" : \"unggah\"}`}"), "pager Speed Profile harus mengikuti arah tab");
+  assert.ok(splitterTab.includes('label="Paginasi daftar splitter"'), "pager splitter harus bernama daftarnya");
+  assert.ok(zoneTab.includes('label="Paginasi daftar zona"'), "pager zona harus bernama daftarnya");
+  assert.ok(presetTab.includes('label="Paginasi daftar preset"'), "pager preset harus bernama daftarnya");
+});
+
+check("hapus baris dan reset filter rute genap memulihkan fokus (putaran 80)", () => {
+  assert.ok(users.includes('focusFirstVisible("[data-add-user]")'), "hapus pengguna harus memfokuskan Tambah pengguna");
+  assert.ok(onuTypes.includes('focusFirstVisible("[data-add-onu-type]")'), "hapus tipe ONU harus memfokuskan Tambah tipe");
+  assert.ok(speed.includes('focusFirstVisible("[data-add-speed-profile]")'), "hapus profil harus memfokuskan Tambah profil");
+  assert.ok(oltMgmt.includes('focusFirstVisible("[data-add-olt]")'), "hapus OLT harus memfokuskan Tambah OLT");
+  assert.ok(splittersPage.includes('focusFirstVisible("[data-add-splitter]")'), "hapus splitter harus memfokuskan Tambah splitter");
+  assert.ok(splittersPage.includes('focusFirstVisible("[data-add-zone]")'), "hapus zona harus memfokuskan Tambah zona");
+  assert.ok(splittersPage.includes('focusFirstVisible("[data-add-preset]")'), "hapus preset harus memfokuskan Tambah preset");
+  assert.ok(configured.includes("requestAnimationFrame(() => focusFirstVisible('main input[type=\"search\"]'))"), "reset filter Configured harus memfokuskan isian cari");
+  assert.ok(unconfigured.includes("const doReset"), "reset Unconfigured harus satu jalur fokus");
+  assert.ok(logs.includes("requestAnimationFrame(() => focusFirstVisible('main input[type=\"search\"]'))"), "reset filter Logs harus memfokuskan isian cari");
+});
+
+check("nota kegagalan rute genap adalah alert dan status terumumkan (putaran 80)", () => {
+  assert.ok(unconfigured.includes('role={note.warn ? "alert" : "status"}'), "nota pindai gagal Unconfigured harus alert");
+  assert.ok(configured.includes('role={(note?.warn || downloadError) ? "alert" : "status"}'), "nota gagal Configured harus alert");
+  assert.ok(crud.includes('role="status">Memuat pilihan…</p>'), "keadaan memuat pilihan filter harus status");
+  assert.ok(crud.includes('role="alert">{error}</p>'), "galat simpan kartu pengaturan harus alert");
+  assert.ok(configured.includes('role="status">{nf.format(picked.length)} dipilih</span>'), "hitungan pilihan massal harus terumumkan");
+  assert.ok(oltMgmt.includes('role="alert">Cek koneksi gagal:'), "galat cek koneksi OLT harus alert");
+  assert.ok(oltMgmt.includes('role={test.data.success ? "status" : "alert"}'), "hasil cek koneksi drawer harus terumumkan menurut hasil");
+  assert.ok(speed.includes('role="status">Memuat daftar VLAN…</span>'), "daftar VLAN yang memuat harus status");
+});
+
+check("status dan angka Dashboard terbaca tanpa warna dan tanpa animasi (putaran 80)", () => {
+  assert.ok(dashboard.includes('<span className="sr-only">{l.success ? "Berhasil: " : "Gagal: "}</span>'), "hasil aktivitas harus terbaca teks, bukan warna titik saja");
+  assert.ok(dashboard.includes('<span aria-hidden>{nf.format(display)}</span>'), "angka animasi KPI harus tersembunyi dari pembaca layar");
+  assert.ok(dashboard.includes('<span className="sr-only">{nf.format(value)}</span>'), "nilai akhir KPI harus terbaca persis");
+  assert.ok(dashboard.includes("Sinyal ${b.label} (${b.range})"), "tautan bucket sinyal harus menyebut rentangnya");
+  assert.ok(dashboard.includes("retryBusy={q.isFetching}"), "Coba lagi Dashboard harus busy");
+  assert.ok(dashboard.includes("busy={q.isFetching}"), "StaleBanner Dashboard harus busy");
+});
+
+check("tab Speed Profile dan Splitters terhubung ke panelnya (putaran 80)", () => {
+  assert.ok(speed.includes('idPrefix="speed-profile"'), "tab arah Speed Profile harus ber-id");
+  assert.ok(speed.includes('pillTabId("speed-profile", direction, "panel")'), "panel Speed Profile harus terhubung ke tab");
+  assert.ok(splittersPage.includes('idPrefix="splitters"'), "tab Splitters harus ber-id");
+  assert.ok(splittersPage.includes('pillTabId("splitters", tab, "panel")'), "panel Splitters harus terhubung ke tab");
+});
+
+check("Authorize mengumumkan preset, GPS, dan job berjalan (putaran 80)", () => {
+  assert.ok(authorize.includes('setPresetNote({ text: `Preset "${p.name}" diterapkan ke formulir.`, warn: false })'), "penerapan preset harus terumumkan");
+  assert.ok(authorize.includes('setGpsNote({ text: "Koordinat terisi dari GPS perangkat ini.", warn: false })'), "keberhasilan GPS harus terumumkan");
+  assert.ok(authorize.includes("berjalan di OLT. Halaman berpindah ke Detail ONU"), "job otorisasi berjalan harus dinyatakan");
+  assert.ok(authorize.includes('<FieldGroup label="Mode ONU" required'), "Mode ONU harus memakai FieldGroup bersama");
+  assert.ok(!authorize.includes('role="radiogroup"'), "Mode ONU tidak boleh radiogroup bersarang di fieldset");
+});
+
+check("pencarian cepat adalah combobox listbox yang sah (putaran 80)", () => {
+  assert.ok(layout.includes('role="listbox" aria-label="Hasil pencarian"'), "hasil pencarian cepat harus listbox bernama");
+  assert.ok(layout.includes('role="group" aria-labelledby="quick-search-onu-judul"'), "grup ONU pencarian harus bernama judulnya");
+  assert.ok(layout.includes('role="group" aria-labelledby="quick-search-olt-judul"'), "grup OLT pencarian harus bernama judulnya");
+  assert.ok(layout.includes('aria-live="polite"'), "jumlah hasil pencarian harus terumumkan");
+  assert.ok(layout.includes('onClick={() => { setQ(""); inputRef.current?.focus(); }}'), "Bersihkan pencarian harus mengembalikan fokus ke isian");
+  assert.ok(!layout.includes('id="quick-search-results" role="listbox"'), "wadah gulir pencarian tidak boleh listbox");
+});
+
+check("auth mengumumkan kecocokan positif dan memfokuskan isian sesudah ditolak (putaran 80)", () => {
+  const login = src("pages", "Login.tsx");
+  const setup = src("pages", "Setup.tsx");
+  const auth = src("lib", "auth.tsx");
+  assert.ok(login.includes('focusField("login-password")'), "login ditolak harus memfokuskan kata sandi");
+  assert.ok(setup.includes('hint={match ? "Kata sandi sama."'), "Setup harus menyatakan kecocokan positif");
+  assert.ok(!setup.includes("mismatch ?"), "Setup tidak boleh menggalatkan ketidakcocokan saat mengetik");
+  assert.ok(auth.includes('document.getElementById("pw-old")?.focus()'), "ganti kata sandi ditolak harus memfokuskan kata sandi saat ini");
+  assert.ok(auth.includes("busy={q.isFetching}"), "StaleBanner penyegaran sesi harus busy");
+});
+
+check("data kosong rute genap dinyatakan eksplisit di kartu mobile (putaran 80)", () => {
+  assert.ok(onuTypes.includes('" · tanpa CATV"'), "kartu tipe ONU harus menyatakan tanpa CATV");
+  assert.ok(splitterTab.includes('s.zone_name ?? "tanpa zona"'), "kartu splitter harus menyatakan tanpa zona");
+  assert.ok(speed.includes("{orDash(p.vlan_id)}"), "sel VLAN kosong harus strip redup bersama");
+  assert.ok(presetTab.includes("if (!name) return orDash(null);"), "profil preset kosong harus strip redup bersama");
+  assert.ok(configured.includes('"Belum ada ONU terkonfigurasi."'), "daftar Configured kosong tanpa filter harus jujur");
+  assert.ok(users.includes('title={`Kata sandi sementara ${temp.username}`}'), "dialog kata sandi sementara harus menyebut penggunanya");
+  assert.ok(users.includes('"Kata sandi tersalin"'), "salin kata sandi sementara harus terumumkan");
+  assert.ok(oltMgmt.includes("nf.format(connected)"), "ringkasan OLT harus berformat ribuan");
+  assert.ok(oltMgmt.includes("const focusFirstInvalid"), "drawer OLT harus memfokuskan isian galat manual");
 });
 
 console.log(`\n${passed} pemeriksaan lulus`);

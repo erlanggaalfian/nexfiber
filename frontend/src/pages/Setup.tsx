@@ -70,7 +70,11 @@ export function Setup() {
     <AuthSkeleton title="Penyiapan awal" subtitle="Buat akun Superadmin pertama untuk memulai." fields={4} hints />
   );
   if (!setup.data?.needed) return <Navigate to="/login" replace />;
-  const mismatch = confirm.length > 0 && password !== confirm;
+  /* Ketidakcocokan tidak diumumkan sebagai galat saat mengetik:
+     isian ulangi memang belum sama di tengah ketikan, dan alert
+     yang menyala di tiap ketikan hanya berisik. Galat muncul saat
+     submit; kecocokan dinyatakan positif lewat petunjuk. */
+  const match = confirm.length > 0 && password === confirm;
   return (
     <AuthCard onSubmit={submit}>
       <h1 className="mb-1 text-center text-lg font-semibold tracking-display text-ink">Penyiapan awal</h1>
@@ -89,8 +93,8 @@ export function Setup() {
       <PasswordField label="Ulangi kata sandi" id="setup-confirm" value={confirm}
                      onChange={(v) => { setConfirm(v); setFieldErrors((p) => ({ ...p, confirm: undefined })); }}
                      autoComplete="new-password"
-                     hint="Ketik ulang kata sandi yang sama."
-                     error={fieldErrors.confirm ?? (mismatch ? "Kata sandi belum sama." : undefined)} />
+                     hint={match ? "Kata sandi sama." : "Ketik ulang kata sandi yang sama."}
+                     error={fieldErrors.confirm} />
       <AuthError message={error} />
       <Button type="submit" variant="fiber" className="w-full justify-center" disabled={busy} busy={busy}>
         {busy ? "Membuat…" : "Buat Superadmin"}

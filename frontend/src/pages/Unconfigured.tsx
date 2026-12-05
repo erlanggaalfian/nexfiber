@@ -11,7 +11,7 @@ import { PlusCircle, MagnifyingGlass } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useState } from "react";
 import { useNavigate } from "react-router";
-import { FilterStateNote, MetaItem, MobileCard, TableCard, filterInput } from "../components/crud";
+import { FilterStateNote, MetaItem, MobileCard, TableCard, filterInput, focusFirstVisible } from "../components/crud";
 import { PageTitle, detectedTypeLabel, fmtAgo, fmtDateTime, nf, ponLabel } from "../components/data";
 import { Button } from "../components/ui/button";
 import { InfoTag, TonePill } from "../components/ui/StatusBadge";
@@ -94,9 +94,11 @@ const UnconfiguredRow = memo(function UnconfiguredRow({ p, onAuthorize }: Unconf
       </td>
       {/* Kedua kolom waktu persis terlihat, relatifnya di title
           (pola tabel TR-069 dan Users): sebelumnya kolom terakhir
-          relatif saja sehingga kedua kolom tidak sebahasa. */}
-      <td className="text-right font-mono-num whitespace-nowrap" title={fmtAgo(p.first_seen_at)}>{fmtDateTime(p.first_seen_at)}</td>
-      <td className="text-right font-mono-num whitespace-nowrap" title={fmtAgo(p.last_seen_at)}>{fmtDateTime(p.last_seen_at)}</td>
+          relatif saja sehingga kedua kolom tidak sebahasa. Salinan
+          sr-only relatifnya supaya pembaca layar mendengar umur
+          antrean yang sama dengan kartu mobile, bukan hanya hover. */}
+      <td className="text-right font-mono-num whitespace-nowrap" title={fmtAgo(p.first_seen_at)}>{fmtDateTime(p.first_seen_at)}<span className="sr-only"> ({fmtAgo(p.first_seen_at)})</span></td>
+      <td className="text-right font-mono-num whitespace-nowrap" title={fmtAgo(p.last_seen_at)}>{fmtDateTime(p.last_seen_at)}<span className="sr-only"> ({fmtAgo(p.last_seen_at)})</span></td>
       <td className="text-right">
         <Button variant="fiber" size="sm" data-kb-open aria-label={`Otorisasi ${p.serial_number}`}
                 onClick={() => onAuthorize(p.olt_id, p.serial_number)}>
@@ -190,8 +192,15 @@ export function Unconfigured() {
   const filteredEmpty = needle !== "" || oltId !== "";
   const selectedOltName = oltId === "" ? null
     : (olts.data ?? []).find((o) => String(o.id) === oltId)?.name ?? null;
+  /* Reset melepas tombolnya sendiri dari DOM (keadaan kosong dan
+     toolbar sama-sama hilang sesudah daftar terisi lagi): fokus
+     kembali ke isian cari, bukan jatuh ke body. */
+  const doReset = () => {
+    setQ(""); setOltId(""); setNote(null);
+    requestAnimationFrame(() => focusFirstVisible('main input[type="search"]'));
+  };
   const resetFilter = (
-    <Button variant="fiber" onClick={() => { setQ(""); setOltId(""); setNote(null); }}>
+    <Button variant="fiber" onClick={doReset}>
       Reset filter
     </Button>
   );
@@ -237,14 +246,16 @@ export function Unconfigured() {
             saat hasil kosong reset yang sama tampil di empty state,
             tidak dobel (pola Configured). */}
         {filteredEmpty && filtered.length > 0 && (
-          <Button variant="quiet" size="sm" onClick={() => { setQ(""); setOltId(""); setNote(null); }}>
+          <Button variant="quiet" size="sm" onClick={doReset}>
             Reset filter
           </Button>
         )}
       </div>
 
       {note && (
-        <p role="status" className={`mb-5 rounded-xl border px-4 py-3 text-sm font-semibold ${note.warn ? "border-warn/30 bg-warn/10 text-warn" : "border-line bg-sunken"}`}>
+        /* Kegagalan pindai (warn) adalah alert, bukan status sopan:
+           pola yang sama dengan nota Authorize dan JobTrace. */
+        <p role={note.warn ? "alert" : "status"} className={`mb-5 rounded-xl border px-4 py-3 text-sm font-semibold ${note.warn ? "border-warn/30 bg-warn/10 text-warn" : "border-line bg-sunken"}`}>
           {note.text}
         </p>
       )}

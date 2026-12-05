@@ -338,21 +338,21 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
     // Esc ditangani Dialog Radix (onOpenChange), jadi menutup dari
     // fokus mana pun di dalam panel, bukan hanya dari isian.
   };
+  /* Opsi listbox tidak membungkus tombol fokusabel: pola combobox
+     dengan aria-activedescendant menggerakkan pilihan dari isian,
+     dan tombol di dalam opsi membuat Tab mendarat di tiap hasil
+     serta nama opsi ganda. Klik dan hover ditangani li-nya. */
   const row = (hit: SearchHit, index: number) => (
-    <li key={hit.key} id={hit.key} role="option" aria-selected={index === active}>
-      <button
-        type="button"
+    <li key={hit.key} id={hit.key} role="option" aria-selected={index === active}
         onClick={() => go(hit)}
         onMouseEnter={() => setActive(index)}
         title={`${hit.title} · ${hit.sub}`}
-        className={`block w-full rounded-sm px-3 py-2 text-left transition-colors duration-[var(--motion-hover)] motion-reduce:transition-none ${index === active ? "bg-subtle shadow-[inset_2px_0_0_var(--brand-primary)]" : ""}`}
-      >
-        <span className="flex items-center gap-2">
-          <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(hit.status)}`} />
-          <span className={`truncate text-sm font-semibold ${hit.kind === "onu" ? "font-mono-num" : ""}`}>{hit.title}</span>
-        </span>
-        <span className="mt-0.5 block truncate pl-3.5 text-xs text-secondary">{hit.sub}</span>
-      </button>
+        className={`block w-full cursor-pointer rounded-sm px-3 py-2 text-left transition-colors duration-[var(--motion-hover)] motion-reduce:transition-none ${index === active ? "bg-subtle shadow-[inset_2px_0_0_var(--brand-primary)]" : ""}`}>
+      <span className="flex items-center gap-2">
+        <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(hit.status)}`} />
+        <span className={`truncate text-sm font-semibold ${hit.kind === "onu" ? "font-mono-num" : ""}`}>{hit.title}</span>
+      </span>
+      <span className="mt-0.5 block truncate pl-3.5 text-xs text-secondary">{hit.sub}</span>
     </li>
   );
   return (
@@ -377,8 +377,8 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
             restoreFocusRef.current?.focus();
           }}
           onKeyDown={(e) => {
-            // Panah tetap bekerja sesudah fokus pindah ke tombol hasil;
-            // Enter pada tombol hasil adalah klik tombol itu sendiri.
+            // Panah tetap bekerja dari fokus mana pun di panel
+            // (mis. sesudah fokus ke tombol Coba lagi).
             if (e.target !== inputRef.current && (e.key === "ArrowDown" || e.key === "ArrowUp")) onKeyDown(e);
           }}
           className="entrance fixed top-[10vh] left-1/2 z-50 flex max-h-[calc(100dvh-12vh)] w-[calc(100vw-2rem)] max-w-[560px] -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-subtle bg-surface shadow-modal outline-none"
@@ -406,7 +406,7 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
           {q && (
             <button
               type="button"
-              onClick={() => setQ("")}
+              onClick={() => { setQ(""); inputRef.current?.focus(); }}
               className="flex size-11 shrink-0 items-center justify-center rounded-sm text-secondary transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-subtle hover:text-primary"
               aria-label="Bersihkan pencarian"
             >
@@ -417,16 +417,24 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
         </div>
         {/* Daftar hasil satu-satunya area gulir: panel dibatasi
             max-h keseluruhan, jadi di layar pendek atau saat keyboard
-            terbuka panel tidak memanjang melewati tepi bawah. */}
-        <div id="quick-search-results" role="listbox" aria-label="Hasil pencarian" className="min-h-0 flex-1 overflow-y-auto p-1">
+            terbuka panel tidak memanjang melewati tepi bawah.
+            Wadah ini bukan listbox: petunjuk dan keadaan tanpa hasil
+            bukan opsi. Listbox membungkus dua grup hasil ONU dan OLT
+            yang terhubung ke judulnya. */}
+        <div id="quick-search-results" className="min-h-0 flex-1 overflow-y-auto p-1">
+          {/* Jumlah hasil terumumkan: hasil yang tiba async tidak
+              terbaca pembaca layar tanpa daerah hidup ini. */}
+          <span className="sr-only" aria-live="polite">
+            {debounced.length < 3 ? "" : noHits ? `Tidak ada hasil untuk "${debounced}".` : hits.length > 0 ? `${nf.format(hits.length)} hasil ditemukan.` : "Mencari…"}
+          </span>
           {debounced.length < 3 ? (
             <p className="px-3 py-4 text-sm text-secondary">Ketik minimal 3 karakter untuk mencari nomor seri, nama pelanggan, atau OLT.</p>
           ) : noHits ? (
             <p className="px-3 py-4 text-sm text-secondary">Tidak ada hasil untuk “{debounced}”.</p>
           ) : (
-            <>
-              <section aria-label="ONU">
-                <h2 className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-secondary">ONU</h2>
+            <div role="listbox" aria-label="Hasil pencarian">
+              <div role="group" aria-labelledby="quick-search-onu-judul">
+                <h2 id="quick-search-onu-judul" className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-secondary">ONU</h2>
                 {onuSearching ? (
                   <p className="px-3 py-2 text-sm text-secondary">Mencari…</p>
                 ) : onuFailed ? (
@@ -446,9 +454,9 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
                 ) : (
                   <p className="px-3 py-2 text-sm text-secondary">Tidak ada ONU yang cocok.</p>
                 )}
-              </section>
-              <section aria-label="OLT">
-                <h2 className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-secondary">OLT</h2>
+              </div>
+              <div role="group" aria-labelledby="quick-search-olt-judul">
+                <h2 id="quick-search-olt-judul" className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-secondary">OLT</h2>
                 {oltSearching ? (
                   <p className="px-3 py-2 text-sm text-secondary">Mencari…</p>
                 ) : oltFailed ? (
@@ -461,8 +469,8 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
                 ) : (
                   <p className="px-3 py-2 text-sm text-secondary">Tidak ada OLT yang cocok.</p>
                 )}
-              </section>
-            </>
+              </div>
+            </div>
           )}
         </div>
         <p className="shrink-0 border-t border-subtle px-4 py-2 text-xs text-secondary">

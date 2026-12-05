@@ -6,7 +6,7 @@ import { ClockCounterClockwise, MagnifyingGlass } from "@phosphor-icons/react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { memo, useCallback, useDeferredValue, useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
-import { FilterStateNote, MobileCard, TableCard, filterInput, orDash } from "../components/crud";
+import { FilterStateNote, MobileCard, TableCard, filterInput, focusFirstVisible, orDash } from "../components/crud";
 import { ModalShell } from "../components/onu/modals/ModalShell";
 import { PageTitle, fmtAgo, fmtDateTime, fmtDateTimeSec, nf } from "../components/data";
 import { Button } from "../components/ui/button";
@@ -121,7 +121,7 @@ function ResultPill({ success }: { success: boolean }) {
  *  berubah atau dialog detail dibuka. */
 const LogCardView = memo(function LogCardView({ l, onOpen }: LogRowProps) {
   return (
-    <MobileCard onClick={() => onOpen(l)} ariaLabel={`Detail log ${actionTitle(l.action, l.success)} ${fmtDateTime(l.created_at)}`}>
+    <MobileCard onClick={() => onOpen(l)} ariaLabel={`Detail log ${actionTitle(l.action, l.success)} ${fmtDateTime(l.created_at)}, ${l.success ? "sukses" : "gagal"}`}>
       <div className="flex items-start justify-between gap-2">
         {/* Judul membungkus, bukan terpotong: title tidak terjangkau
             sentuhan, dan kode mentah sudah tampil di baris bawah. */}
@@ -186,7 +186,7 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
             tanpa mengubah tinggi baris; data-kb-open membuat Enter
             shortcut baris mengklik tombol ini. */}
         <button type="button" data-kb-open onClick={() => onOpen(l)}
-                aria-label={`Detail log ${actionTitle(l.action, l.success)} ${fmtDateTime(l.created_at)}`}
+                aria-label={`Detail log ${actionTitle(l.action, l.success)} ${fmtDateTime(l.created_at)}, ${l.success ? "sukses" : "gagal"}`}
                 className="-my-3 block py-3 text-left font-semibold break-words text-ink hover:text-brand-text hover:underline lg:-my-2.5 lg:py-2.5">
           {actionTitle(l.action, l.success)}
         </button>
@@ -276,7 +276,12 @@ export function Logs() {
   // Hitungan kepala lipat mobile hanya filter lanjutan di dalamnya;
   // pencarian dan kategori selalu terlihat di toolbar.
   const activeFilterCount = [oltId, userId, since, until].filter((v) => v !== "").length;
-  const clearFilters = () => setParams(new URLSearchParams(), { replace: true });
+  /* Reset melepas tombolnya sendiri dari DOM: fokus kembali ke
+     isian cari, bukan jatuh ke body. */
+  const clearFilters = () => {
+    setParams(new URLSearchParams(), { replace: true });
+    requestAnimationFrame(() => focusFirstVisible('main input[type="search"]'));
+  };
 
   /* Toolbar di luar kartu (arah prototipe): pencarian berikon dan filter
    * kategori selalu terlihat; filter lanjutan (OLT, user, tanggal, jumlah
@@ -401,7 +406,7 @@ export function Logs() {
       {logs.data && (
       <PageFooter from={((logs.data?.page ?? page) - 1) * size + 1} to={Math.min((logs.data?.page ?? page) * size, total)} total={total} unit="log">
         <div className="flex flex-col items-center gap-3 sm:flex-row">
-          <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p })} />
+          <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p })} label="Paginasi daftar log" />
           <label className="flex items-center gap-2 text-sm text-muted">
             <select value={size} onChange={(e) => patch({ size: e.target.value })}
                     aria-label="Jumlah per halaman" className={filterInput}>

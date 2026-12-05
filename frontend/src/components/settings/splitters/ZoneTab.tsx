@@ -4,7 +4,7 @@
  *  dan kartu mobile memuat koordinat sebagai baris ke-3. */
 import { MagnifyingGlass, MapPin } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
-import { MobileCard, TableCard, cardActions, filterInput, orDash, rowActions } from "../../crud";
+import { MobileCard, TableCard, cardActions, filterInput, focusFirstVisible, orDash, rowActions } from "../../crud";
 import { PageFooter, Pagination } from "../../ui/Pagination";
 import { Button } from "../../ui/button";
 import type { Zone } from "../../../lib/api";
@@ -46,7 +46,7 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
         empty={q.trim() !== "" ? "Tidak ada zona yang cocok dengan pencarian." : "Belum ada zona."}
         emptyIcon={q.trim() !== "" ? <MagnifyingGlass size={22} aria-hidden /> : <MapPin size={22} aria-hidden />}
         emptyAction={q.trim() !== ""
-          ? <Button size="sm" onClick={() => onQChange("")}>Hapus pencarian</Button>
+          ? <Button size="sm" onClick={() => { onQChange(""); requestAnimationFrame(() => focusFirstVisible('main input[type="search"]')); }}>Hapus pencarian</Button>
           : emptyAction}
         columns={[
           { label: "Nama", className: "w-[29%]" }, { label: "ID eksternal", className: "w-[17%]" },
@@ -107,7 +107,7 @@ export function ZoneTab({ query, q, onQChange, isManager, emptyAction, addAction
       />
       {pages > 1 && (
         <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={all.length} unit="zona">
-          <Pagination page={safePage} pages={pages} onPage={setPage} />
+          <Pagination page={safePage} pages={pages} onPage={setPage} label="Paginasi daftar zona" />
         </PageFooter>
       )}
     </>

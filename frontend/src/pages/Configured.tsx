@@ -13,7 +13,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import {
-  Confirm, FilterChip, MetaItem, MobileCard, MultiFilter, TableCard, filterInput, orDash,
+  Confirm, FilterChip, MetaItem, MobileCard, MultiFilter, TableCard, filterInput, focusFirstVisible, orDash,
 } from "../components/crud";
 import { fmtAgo, fmtDateTime, PageTitle, RX_BUCKETS, fmt1, nf, onuDisplayName, onuStatusKey, ponLabel, profileLabel, reasonLabel, statusAccent, statusParts } from "../components/data";
 import { OpticalBadge } from "../components/ui/OpticalBadge";
@@ -93,6 +93,10 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
      2026-12-01), sebab lengkap tetap di halaman detail. */
   const showReason = o.status !== "online" && o.last_down_reason && o.last_down_reason !== o.status;
   const pon = ponLabel(o.slot, o.port, o.onu_index);
+  /* Kotak pilih bernama pelanggan seperti kartunya, bukan nomor seri
+     saja: daftar kotak centang pembaca layar terbaca sebagai deretan
+     nomor seri tanpa tahu pelanggan mana yang dipilih. */
+  const pickLabel = onuDisplayName(o) === o.serial_number ? o.serial_number : `${onuDisplayName(o)} (${o.serial_number})`;
   return (
     /* Bantalan kartu 20px dari MobileCard (p-5); jarak antar kartu 16px
        dari tray TableCard bersama, sama dengan daftar mobile lain. */
@@ -123,7 +127,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
             <input
               className="size-5 shrink-0 accent-brand"
               type="checkbox"
-              aria-label={`Pilih ${o.serial_number}`}
+              aria-label={`Pilih ${pickLabel}`}
               checked={checked}
               onChange={(e) => onToggle(o.serial_number, e.target.checked)}
             />
@@ -199,6 +203,7 @@ function SplitterName({ name }: { name: string }) {
 }
 
 const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavigate }: ConfiguredRowProps) {
+  const pickLabel = onuDisplayName(o) === o.serial_number ? o.serial_number : `${onuDisplayName(o)} (${o.serial_number})`;
   return (
     <tr
       /* content-visibility: baris di luar viewport dilewati rendernya.
@@ -222,7 +227,7 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
           <input
             className="size-5 accent-brand"
             type="checkbox"
-            aria-label={`Pilih ${o.serial_number}`}
+            aria-label={`Pilih ${pickLabel}`}
             checked={checked}
             onChange={(e) => onToggle(o.serial_number, e.target.checked)}
           />
@@ -401,6 +406,10 @@ export function Configured() {
       setBulk(null);
       setPicked([]);
       qc.invalidateQueries({ queryKey: ["onus"] });
+      /* Bar aksi massal lepas bersama pilihan yang dikosongkan, dan
+         tombol pemicu dialog ikut hilang: fokus kembali ke isian
+         cari, bukan jatuh ke body. */
+      requestAnimationFrame(() => focusFirstVisible('main input[type="search"]'));
     },
     onError: (e: Error) => setNote({ text: e.message, warn: true }),
   });
@@ -482,6 +491,10 @@ export function Configured() {
   const resetFilters = () => {
     setSearchText("");
     setParams(new URLSearchParams(), { replace: true });
+    /* Tombol reset melepas dirinya sendiri (chip dan keadaan kosong
+       hilang sesudah daftar terisi lagi): fokus kembali ke isian
+       cari yang terlihat, bukan jatuh ke body. */
+    requestAnimationFrame(() => focusFirstVisible('main input[type="search"]'));
   };
 
   const filterControls = () => (
@@ -515,8 +528,8 @@ export function Configured() {
         /* Filter lanjutan dikelompokkan dalam satu panel berbingkai tipis
          * berjudul kecil, supaya baris filter tidak lagi terasa padat. Semua
          * 7 filter, urutan, label, dan perilaku dipertahankan. */
-        <div id="configured-filter-lainnya" className="w-full rounded-xl border border-subtle bg-subtle p-5">
-          <p className="mb-3 text-xs font-semibold text-muted">Filter lainnya</p>
+        <div id="configured-filter-lainnya" role="group" aria-labelledby="configured-filter-lainnya-judul" className="w-full rounded-xl border border-subtle bg-subtle p-5">
+          <p id="configured-filter-lainnya-judul" className="mb-3 text-xs font-semibold text-muted">Filter lainnya</p>
           <div className="flex flex-wrap items-center gap-3">
             <MultiFilter label="Sinyal" value={multi.signal} onChange={(v) => patch({ signal: v })}
               options={SIGNAL_OPTIONS} />
@@ -599,7 +612,9 @@ export function Configured() {
       )}
 
       {(note || downloadError) && (
-        <p role="status" className={`mb-5 rounded-xl border px-4 py-3 text-sm font-semibold ${(note?.warn || !note) ? "border-warn/30 bg-warn/10 text-warn" : "border-line bg-sunken"}`}>
+        /* Kegagalan sebagian dan galat unduh adalah alert, bukan
+           status sopan (pola nota Authorize dan Unconfigured). */
+        <p role={(note?.warn || downloadError) ? "alert" : "status"} className={`mb-5 rounded-xl border px-4 py-3 text-sm font-semibold ${(note?.warn || !note) ? "border-warn/30 bg-warn/10 text-warn" : "border-line bg-sunken"}`}>
           {note?.text ?? downloadError}
         </p>
       )}
@@ -622,7 +637,9 @@ export function Configured() {
         cardPageSize={12}
         query={{ ...onus, data: rows }}
         loadingText="Memuat ONU terkonfigurasi…"
-        empty="Tidak ada ONU yang cocok dengan filter ini."
+        /* Tanpa filter aktif, daftar kosong berarti memang belum ada
+           ONU terkonfigurasi, bukan filter yang tidak cocok. */
+        empty={(searchText.trim() !== "" || activeChips.length > 0) ? "Tidak ada ONU yang cocok dengan filter ini." : "Belum ada ONU terkonfigurasi."}
         emptyIcon={<ListBullets size={22} aria-hidden />}
         emptyAction={(searchText.trim() !== "" || activeChips.length > 0) ? (
           <Button variant="quiet" onClick={resetFilters}>Reset filter</Button>
@@ -682,7 +699,7 @@ export function Configured() {
       {onus.data && (
       <PageFooter from={((onus.data?.page ?? page) - 1) * size + 1} to={Math.min((onus.data?.page ?? page) * size, total)} total={total} unit="ONU">
         <div className="flex flex-col items-center gap-3 sm:flex-row">
-          <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p }, false)} />
+          <Pagination page={page} pages={pages} onPage={(p) => patch({ page: p }, false)} label="Paginasi daftar ONU terkonfigurasi" />
           <label className="flex items-center gap-2 text-sm text-muted">
             <select aria-label="Jumlah per halaman" className={filterInput} value={size}
                     onChange={(e) => patch({ size: e.target.value })}>
@@ -696,7 +713,9 @@ export function Configured() {
 
       {picked.length > 0 && (
         <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-subtle bg-surface p-4 shadow-overlay sm:p-5 lg:bottom-0">
-          <span className="font-mono-num font-semibold">{nf.format(picked.length)} dipilih</span>
+          {/* Hitungan terumumkan: bar ini muncul jauh dari kotak yang
+              dicentang, pembaca layar tidak tahu pilihan bertambah. */}
+          <span className="font-mono-num font-semibold" role="status">{nf.format(picked.length)} dipilih</span>
           {/* Reboot, Sinkron ulang, dan Nonaktifkan memutus atau mengubah
               layanan pelanggan: garis rose (danger) seperti kelompok
               destruktif Detail ONU, bukan secondary yang sama dengan
@@ -704,7 +723,7 @@ export function Configured() {
           <Button size="sm" variant="danger" aria-label={`Reboot ${nf.format(picked.length)} ONU terpilih`} onClick={() => setBulk("reboot_onu")}>Reboot</Button>
           <Button size="sm" variant="danger" aria-label={`Sinkron ulang ${nf.format(picked.length)} ONU terpilih`} onClick={() => setBulk("resync_onu")}>Sinkron ulang</Button>
           <Button size="sm" variant={bulkEnable ? "secondary" : "danger"} aria-label={`${bulkEnable ? "Aktifkan" : "Nonaktifkan"} ${nf.format(picked.length)} ONU terpilih`} onClick={() => setBulk("set_state")}>{bulkEnable ? "Aktifkan" : "Nonaktifkan"}</Button>
-          <Button size="sm" aria-label={`Batal pilih ${nf.format(picked.length)} ONU`} onClick={() => setPicked([])}>Batal pilih</Button>
+          <Button size="sm" aria-label={`Batal pilih ${nf.format(picked.length)} ONU`} onClick={() => { setPicked([]); requestAnimationFrame(() => focusFirstVisible('main input[type="search"]')); }}>Batal pilih</Button>
           {/* Hapus dipisah visual ke ujung kanan bar (ml-auto) dan terisi
               penuh: aksi paling merusak di bar ini, jangan berderet
               setara dengan aksi destruktif lain. */}

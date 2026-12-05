@@ -5,14 +5,14 @@
  *  components/settings/splitters/. Halaman ini hanya memegang state tab,
  *  query, mutasi hapus, dan dialog konfirmasi hapus.
  */
-import { TreeStructure } from "@phosphor-icons/react";
+import { Plus, TreeStructure } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
-import { Confirm } from "../../components/crud";
+import { Confirm, focusFirstVisible } from "../../components/crud";
 import { PageTitle, nf } from "../../components/data";
 import { Button } from "../../components/ui/button";
-import { PillTabs } from "../../components/ui/PillTabs";
+import { PillTabs, pillTabId } from "../../components/ui/PillTabs";
 import {
   PresetDrawer, PresetTab, SplitterDrawer, SplitterTab, ZoneDrawer, ZoneTab,
 } from "../../components/settings/splitters";
@@ -64,11 +64,17 @@ export function Splitters() {
   };
   const removeSplitter = useMutation({
     mutationFn: (s: Splitter) => api<void>(`/api/splitters/${s.id}`, { method: "DELETE" }),
-    onSuccess: () => { invalidate(); setDelSplitter(null); },
+    onSuccess: () => {
+      invalidate(); setDelSplitter(null);
+      requestAnimationFrame(() => focusFirstVisible("[data-add-splitter]"));
+    },
   });
   const removeZone = useMutation({
     mutationFn: (zn: Zone) => api<void>(`/api/zones/${zn.id}`, { method: "DELETE" }),
-    onSuccess: () => { invalidate(); setDelZone(null); },
+    onSuccess: () => {
+      invalidate(); setDelZone(null);
+      requestAnimationFrame(() => focusFirstVisible("[data-add-zone]"));
+    },
   });
   const presets = useQuery({
     queryKey: ["onu-presets"],
@@ -83,6 +89,7 @@ export function Splitters() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["onu-presets"] });
       setDelPreset(null);
+      requestAnimationFrame(() => focusFirstVisible("[data-add-preset]"));
     },
   });
 
@@ -98,10 +105,10 @@ export function Splitters() {
 
   const addButton = isManager ? (
     tab === "splitter"
-      ? <Button variant="fiber" onClick={() => setSplitterDrawer({ edit: null })}>+ Tambah splitter</Button>
+      ? <Button variant="fiber" data-add-splitter onClick={() => setSplitterDrawer({ edit: null })}><Plus size={14} aria-hidden /> Tambah splitter</Button>
       : tab === "zone"
-        ? <Button variant="fiber" onClick={() => setZoneDrawer({ edit: null })}>+ Tambah zona</Button>
-        : <Button variant="fiber" onClick={() => setPresetDrawer({ edit: null })}>+ Tambah preset</Button>
+        ? <Button variant="fiber" data-add-zone onClick={() => setZoneDrawer({ edit: null })}><Plus size={14} aria-hidden /> Tambah zona</Button>
+        : <Button variant="fiber" data-add-preset onClick={() => setPresetDrawer({ edit: null })}><Plus size={14} aria-hidden /> Tambah preset</Button>
   ) : null;
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
    * disembunyikan saat empty state tampil supaya tombol yang sama tidak
@@ -135,9 +142,12 @@ export function Splitters() {
           tabs={[{ value: "splitter", label: "Splitter" }, { value: "zone", label: "Zona" }, { value: "preset", label: "Preset" }] as const}
           value={tab}
           onChange={setTab}
+          idPrefix="splitters"
         />
       </div>
 
+      {/* Panel tab terhubung ke tabnya (pola GraphData putaran 79). */}
+      <div role="tabpanel" id={pillTabId("splitters", tab, "panel")} aria-labelledby={pillTabId("splitters", tab, "tab")} tabIndex={0} className="outline-none focus-visible:ring-2 focus-visible:ring-fiber/50">
       {tab === "preset" ? (
         <PresetTab
           query={{ ...presets, data: presetRows }}
@@ -173,6 +183,7 @@ export function Splitters() {
           onDelete={setDelZone}
         />
       )}
+      </div>
 
       {splitterDrawer && (
         <SplitterDrawer edit={splitterDrawer.edit} zones={zones.data ?? []}

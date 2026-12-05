@@ -138,7 +138,9 @@ export function InlineSettingCard({ title, label, value, onChange, placeholder, 
         )}
       </div>
       {showReason && <p id={reasonId} className="mt-2 text-xs text-muted">{saveReason}</p>}
-      {error && <p className="mt-2 text-sm text-down">{error}</p>}
+      {/* Galat simpan diumumkan: tanpa peran, pembaca layar hanya
+          menemukan kegagalan ini bila menjelajah ulang sesudah Simpan. */}
+      {error && <p className="mt-2 text-sm text-down" role="alert">{error}</p>}
       {note}
     </section>
   );
@@ -222,10 +224,10 @@ export function Field({ label, error, required, hint, children }: { label: strin
  *  tidak bisa menunjuk satu kontrol, jadi nama grup datang dari legend
  *  dan kewajiban/galat terhubung ke fieldset. Mengganti Field yang
  *  membungkus div checkbox (htmlFor menggantung, grup tak bernama). */
-export function FieldGroup({ label, error, required, children }: { label: string; error?: string; required?: boolean; children: ReactNode }) {
+export function FieldGroup({ label, error, required, className = "", children }: { label: string; error?: string; required?: boolean; className?: string; children: ReactNode }) {
   const errorId = useId();
   return (
-    <fieldset className="mb-3.5" data-field-invalid={error ? "true" : undefined}
+    <fieldset className={`mb-3.5 min-w-0 ${className}`} data-field-invalid={error ? "true" : undefined}
               aria-required={required || undefined}
               aria-invalid={error ? true : undefined}
               aria-describedby={error ? errorId : undefined}>
@@ -659,6 +661,18 @@ const SEARCH_MIN = 8;
  *  pilihan yang gagal dimuat tidak tampil sebagai belum ada pilihan.
  *  Dipakai MultiFilter dan pemilih OLT atau pengguna berbentuk select
  *  biasa supaya kalimat dan tombol Coba lagi-nya satu bentuk. */
+/** Fokus ke elemen pertama yang terlihat dari selektor: beberapa
+ *  halaman merender kontrol yang sama dua kali (cabang desktop dan
+ *  mobile, tombol tambah judul dan baris sticky), dan memfokuskan
+ *  salinan display:none tidak memindahkan fokus ke mana pun.
+ *  Dipakai pemulihan fokus sesudah chip/baris/tombol yang terfokus
+ *  lepas dari DOM (hapus filter, hapus baris, batal pilih). */
+export function focusFirstVisible(selector: string) {
+  const els = Array.from(document.querySelectorAll<HTMLElement>(selector));
+  const visible = els.find((el) => el.offsetParent !== null) ?? els[0];
+  visible?.focus();
+}
+
 export function FilterStateNote({ loading, error, onRetry, retryBusy, label }: {
   loading?: boolean;
   error?: string | null;
@@ -668,7 +682,7 @@ export function FilterStateNote({ loading, error, onRetry, retryBusy, label }: {
   /** Nama pilihan yang dimuat, untuk nama tombol Coba lagi. */
   label?: string;
 }) {
-  if (loading) return <p className="p-1 text-sm text-muted">Memuat pilihan…</p>;
+  if (loading) return <p className="p-1 text-sm text-muted" role="status">Memuat pilihan…</p>;
   if (error) {
     return (
       <p className="flex flex-wrap items-center gap-2 p-1 text-sm text-down" role="alert">
@@ -703,7 +717,10 @@ export function MultiFilter({ label, options, value, onChange, loading, error, o
     <Popover.Root onOpenChange={(o) => !o && setQ("")}>
       <Popover.Trigger asChild>
         {/* size md = 32px, sama dengan filterInput Settings — bukan sm 28px. */}
-        <Button size="md" aria-label={`Filter ${label}`}>
+        {/* Jumlah terpilih ikut di nama aksesibel: aria-label polos
+            menimpa teks terlihat "Status · 2", sehingga pembaca layar
+            mendengar filter yang sama persis baik kosong maupun aktif. */}
+        <Button size="md" aria-label={value.length ? `Filter ${label}, ${nf.format(value.length)} dipilih` : `Filter ${label}`}>
           {value.length ? `${label} · ${value.length}` : label}
           <CaretDown size={12} aria-hidden />
         </Button>
@@ -713,6 +730,7 @@ export function MultiFilter({ label, options, value, onChange, loading, error, o
           align="start"
           sideOffset={4}
           collisionPadding={8}
+          aria-label={`Filter ${label}`}
           className="z-50 flex max-h-72 w-72 max-w-[calc(100vw-1rem)] flex-col rounded-md border bg-surface p-2 shadow-overlay data-[state=open]:animate-[fade-in_200ms_ease-out]"
         >
           {options.length > SEARCH_MIN && (
@@ -770,7 +788,7 @@ export function FilterChip({ label, onRemove }: { label: string; onRemove: () =>
     onRemove();
     requestAnimationFrame(() => {
       if (next && document.contains(next)) next.focus();
-      else document.querySelector<HTMLInputElement>('main input[type="search"]')?.focus();
+      else focusFirstVisible('main input[type="search"]');
     });
   };
   return (

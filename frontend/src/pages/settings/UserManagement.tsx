@@ -1,4 +1,4 @@
-import { Check, Copy, MagnifyingGlass, Users } from "@phosphor-icons/react";
+import { Check, Copy, MagnifyingGlass, Plus, Users } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
@@ -7,7 +7,7 @@ import { Navigate } from "react-router";
 import * as z from "zod";
 import { masterName } from "../../lib/formSchemas";
 import { PageTitle, ROLE_LABEL, fmtAgo, fmtDateTime, nf, roleLabel } from "../../components/data";
-import { Confirm, Dash, Field, FieldGroup, FilterStateNote, MobileCard, TableCard, cardActions, filterInput, input, orDash } from "../../components/crud";
+import { Confirm, Dash, Field, FieldGroup, FilterStateNote, MobileCard, TableCard, cardActions, filterInput, focusFirstVisible, input, orDash } from "../../components/crud";
 import { DrawerShell, ModalShell, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { Button } from "../../components/ui/button";
 import { PageFooter, Pagination } from "../../components/ui/Pagination";
@@ -141,7 +141,7 @@ function UserDrawer({ edit, childCount, activeSuperadmins, onClose }: { edit: Us
       : role === "user" && edit.role !== "user" && edit.olt_count > 0
         ? `Pengguna ini masih memiliki ${nf.format(edit.olt_count)} OLT. Pindahkan atau hapus OLT-nya dulu sebelum peran diturunkan ke User.`
         : role === "user" && edit.role !== "user" && childCount > 0
-          ? `Pengguna ini masih punya ${childCount} User di bawahnya. Hapus atau pindahkan dulu sebelum peran diturunkan ke User.`
+          ? `Pengguna ini masih punya ${nf.format(childCount)} User di bawahnya. Hapus atau pindahkan dulu sebelum peran diturunkan ke User.`
           : undefined;
 
   return (
@@ -260,7 +260,11 @@ export function UserManagement() {
   const [off, setOff] = useState<UserRow | null>(null);
   const [del, setDel] = useState<UserRow | null>(null);
   const [reset, setReset] = useState<UserRow | null>(null);
-  const [temp, setTemp] = useState("");
+  /* Kata sandi sementara membawa nama penggunanya: judul dialog
+     menyebut pemiliknya, dan fokus sesudah dialog tutup kembali ke
+     tombol Atur ulang baris itu, bukan jatuh ke body karena dialog
+     konfirmasi sebelumnya sudah lepas. */
+  const [temp, setTemp] = useState<{ password: string; username: string } | null>(null);
   const [tempCopied, setTempCopied] = useState(false);
   const [tempCopyFailed, setTempCopyFailed] = useState(false);
   const users = useUsers(role, isManager);
@@ -279,11 +283,16 @@ export function UserManagement() {
   });
   const remove = useMutation({
     mutationFn: (u: UserRow) => api<void>(`/api/users/${u.id}`, { method: "DELETE" }),
-    onSuccess: () => { invalidate(); setDel(null); },
+    onSuccess: () => {
+      invalidate(); setDel(null);
+      /* Baris terhapus membawa tombol Hapusnya: fokus ke Tambah
+         pengguna yang selalu ada. */
+      requestAnimationFrame(() => focusFirstVisible("[data-add-user]"));
+    },
   });
   const resetPw = useMutation({
     mutationFn: (u: UserRow) => api<{ password: string }>(`/api/users/${u.id}/reset-password`, { method: "POST" }),
-    onSuccess: (r) => { invalidate(); setReset(null); setTemp(r.password); },
+    onSuccess: (r, u) => { invalidate(); setReset(null); setTemp({ password: r.password, username: u.username }); },
   });
 
   const term = q.trim().toLowerCase();
@@ -305,7 +314,7 @@ export function UserManagement() {
   if (!isManager) return <Navigate to="/" replace />;
 
   const addButton = (
-    <Button variant="fiber" onClick={() => setDrawer({ edit: null })}>+ Tambah pengguna</Button>
+    <Button variant="fiber" data-add-user onClick={() => setDrawer({ edit: null })}><Plus size={14} aria-hidden /> Tambah pengguna</Button>
   );
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
    * disembunyikan saat empty state tampil supaya tombol yang sama tidak
@@ -330,7 +339,7 @@ export function UserManagement() {
       return { reason: `Masih memiliki ${nf.format(u.olt_count)} OLT, tidak bisa dinonaktifkan atau dihapus`, guidance: "Pindahkan kepemilikan OLT itu dulu" };
     const kids = childCount(u.id);
     if (kids > 0)
-      return { reason: `Masih punya ${kids} User di bawahnya, tidak bisa dinonaktifkan atau dihapus`, guidance: "Hapus atau pindahkan User di bawahnya dulu" };
+      return { reason: `Masih punya ${nf.format(kids)} User di bawahnya, tidak bisa dinonaktifkan atau dihapus`, guidance: "Hapus atau pindahkan User di bawahnya dulu" };
     if (u.role === "superadmin" && u.is_active && activeSuperadmins <= 1)
       return { reason: "Superadmin aktif terakhir, tidak bisa dinonaktifkan atau dihapus", guidance: "Buat Superadmin aktif lain dulu" };
     return undefined;
@@ -378,7 +387,7 @@ export function UserManagement() {
         empty={filtering ? "Tidak ada pengguna yang cocok dengan pencarian." : "Belum ada pengguna."}
         emptyIcon={filtering ? <MagnifyingGlass size={22} aria-hidden /> : <Users size={22} aria-hidden />}
         emptyAction={filtering
-          ? <Button size="sm" onClick={() => { setQ(""); setRole(""); }}>Hapus filter</Button>
+          ? <Button size="sm" onClick={() => { setQ(""); setRole(""); requestAnimationFrame(() => focusFirstVisible('main input[type="search"]')); }}>Hapus filter</Button>
           : addButton}
         columns={[
           /* Nama pengguna 12/11%: kepala "NAMA PENGGUNA" satu baris
@@ -499,7 +508,7 @@ export function UserManagement() {
 
       {pages > 1 && (
         <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={rows.length} unit="pengguna">
-          <Pagination page={safePage} pages={pages} onPage={setPage} />
+          <Pagination page={safePage} pages={pages} onPage={setPage} label="Paginasi daftar pengguna" />
         </PageFooter>
       )}
 
@@ -549,13 +558,21 @@ export function UserManagement() {
         />
       )}
       {temp && (
-        <ModalShell title="Kata sandi sementara" closeLabel="Selesai"
-                    onClose={() => { setTemp(""); setTempCopied(false); setTempCopyFailed(false); }}>
+        <ModalShell title={`Kata sandi sementara ${temp.username}`} closeLabel="Selesai"
+                    onClose={() => {
+                      const username = temp.username;
+                      setTemp(null); setTempCopied(false); setTempCopyFailed(false);
+                      requestAnimationFrame(() => {
+                        const btn = document.querySelector<HTMLElement>(`[aria-label="Atur ulang kata sandi ${username}"]`);
+                        if (btn && btn.offsetParent !== null) btn.focus();
+                        else focusFirstVisible("[data-add-user]");
+                      });
+                    }}>
           <p className="mb-3 text-muted">Catat sekarang; tidak bisa dilihat lagi.</p>
           <div className="flex items-stretch gap-2">
-            <p className="flex min-w-0 flex-1 items-center rounded-sm bg-sunken px-3 py-2 font-mono-num break-all select-all">{temp}</p>
+            <p className="flex min-w-0 flex-1 items-center rounded-sm bg-sunken px-3 py-2 font-mono-num break-all select-all">{temp.password}</p>
             <Button size="md" variant="secondary"
-                    onClick={() => void copyText(temp).then((ok) => {
+                    onClick={() => void copyText(temp.password).then((ok) => {
                       setTempCopied(ok);
                       setTempCopyFailed(!ok);
                       if (ok) setTimeout(() => setTempCopied(false), 2000);
@@ -564,6 +581,10 @@ export function UserManagement() {
               {tempCopied ? "Tersalin" : "Salin"}
             </Button>
           </div>
+          {/* Salin berhasil terumumkan, pola salin skrip VPN dan
+              output diagnostik: label tombol saja tidak mengumumkan
+              dirinya sesudah klik. */}
+          <span className="sr-only" role="status">{tempCopied ? "Kata sandi tersalin" : ""}</span>
           {tempCopyFailed && (
             <p className="mt-2 text-sm text-down" role="alert">
               Salin otomatis gagal di peramban ini. Ketuk kata sandi untuk memilihnya, lalu salin manual.
