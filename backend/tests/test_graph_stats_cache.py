@@ -219,3 +219,33 @@ async def test_delete_range_invalidates_stats_cache():
         assert stat.oldest_at is None and stat.newest_at is None
     finally:
         await _cleanup(ids)
+
+
+async def test_stats_count_cache_sweeps_expired_scopes():
+    # Kunci cache adalah tuple cakupan OLT: cakupan lama (akses OLT
+    # berubah) tidak pernah dibaca lagi, jadi entri kedaluwarsa
+    # disapu saat cache melewati ambang, pola cache armada/cakupan
+    # rollup. Entri segar cakupan lain tidak ikut terbuang.
+    import time
+    from types import SimpleNamespace
+
+    class _Db:
+        bind = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        async def scalar(self, _stmt):
+            return 7
+
+    now = time.monotonic()
+    expired_at = now - graph_svc._STATS_COUNT_TTL_S - 1
+    for i in range(300):
+        graph_svc._stats_count_cache[("signal", (i,))] = (expired_at, i)
+    fresh_key = ("traffic", (999,))
+    graph_svc._stats_count_cache[fresh_key] = (now, 5)
+
+    rows = await graph_svc._stats_count(
+        _Db(), "signal", graph_svc.MODELS["signal"], (42,))
+    assert rows == 7
+    assert graph_svc._stats_count_cache[("signal", (42,))][1] == 7
+    assert graph_svc._stats_count_cache[fresh_key][1] == 5
+    assert ("signal", (0,)) not in graph_svc._stats_count_cache
+    assert len(graph_svc._stats_count_cache) == 2

@@ -265,6 +265,53 @@ async def test_olt_cli_lock_tetap_ketat_saat_db_gagal(monkeypatch):
             pass
 
 
+def _failing_connect_engine(exc):
+    """Engine yang pembukaan koneksinya sendiri gagal (DB restart,
+    pool habis): bentuk kegagalan yang sebelumnya lolos dari
+    best-effort karena `engine.connect()` berada di luar try."""
+
+    class _Ctx:
+        async def __aenter__(self):
+            raise exc
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    class _Engine:
+        def connect(self):
+            return _Ctx()
+
+    return _Engine()
+
+
+async def test_snmp_device_lock_best_effort_saat_connect_gagal(monkeypatch):
+    monkeypatch.setattr(db_module, "engine",
+                        _failing_connect_engine(OSError("connect gagal")))
+    async with db_module.snmp_device_lock("192.0.2.1:22/161") as got:
+        # Sama seperti kegagalan scalar: kunci dilewati dengan
+        # peringatan, pekerjaan DB job gagal jujur di langkah
+        # berikutnya alih-alih runtuh di akuisisi kunci.
+        assert got is True
+
+
+async def test_olt_cli_lock_tetap_ketat_saat_connect_gagal(monkeypatch):
+    monkeypatch.setattr(db_module, "engine",
+                        _failing_connect_engine(OSError("connect gagal")))
+    with pytest.raises(OSError):
+        async with db_module.olt_cli_lock("192.0.2.1:22/161"):
+            pass
+
+
+async def test_snmp_device_lock_pembatalan_connect_diteruskan(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(db_module, "engine",
+                        _failing_connect_engine(asyncio.CancelledError()))
+    with pytest.raises(asyncio.CancelledError):
+        async with db_module.snmp_device_lock("192.0.2.1:22/161"):
+            pass
+
+
 class _FakeDb:
     def __init__(self, job, olt):
         self._job = job

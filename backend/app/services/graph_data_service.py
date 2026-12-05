@@ -180,6 +180,17 @@ async def _stats_count(db: AsyncSession, kind: str, model, scope_ids) -> int:
             select(Onu.id).where(Onu.olt_id.in_(scope_ids))))
     rows = int(await db.scalar(stmt) or 0)
     if _is_postgres(db):
+        # Kunci per cakupan (tuple id OLT) berganti setiap akses OLT
+        # berubah: entri cakupan lama tidak pernah dibaca lagi dan
+        # tidak boleh menumpuk selama proses hidup. Sapu entri
+        # kedaluwarsa saat melewati ambang, pola cache armada dan
+        # cakupan rollup.
+        if len(_stats_count_cache) > 256:
+            now_mono = time.monotonic()
+            expired = [k for k, (ts, _v) in _stats_count_cache.items()
+                       if now_mono - ts >= _STATS_COUNT_TTL_S]
+            for k in expired:
+                del _stats_count_cache[k]
         _stats_count_cache[key] = (time.monotonic(), rows)
     return rows
 

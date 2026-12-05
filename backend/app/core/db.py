@@ -2,7 +2,7 @@ import asyncio
 import logging
 import zlib
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -101,7 +101,28 @@ async def _session_advisory_lock(namespace: int, key: int,
     """
     held = False
     proceed = False
-    async with engine.connect() as conn:
+    # Pembukaan koneksi ikut di dalam best-effort: kegagalan connect
+    # (DB restart, pool habis, jaringan putus) adalah bentuk paling
+    # umum "DB tidak terjangkau saat mengakuisisi", dan bentuk lama
+    # membiarkannya lolos sebagai OSError sebelum try best-effort
+    # sempat berjalan, sehingga fase SNMP metrik dan job SNMP worker
+    # runtuh alih-alih jalan tanpa kunci seperti rancangannya
+    # (pola yang sama sudah benar di cli_read_session). Kunci
+    # non-best-effort tetap melempar: kunci tulis CLI tidak boleh
+    # dilewati diam-diam.
+    async with AsyncExitStack() as stack:
+        try:
+            conn = await stack.enter_async_context(engine.connect())
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            if not best_effort:
+                raise
+            logging.getLogger("nexfiber.db").warning(
+                "advisory lock %s tidak bisa diambil; jalan tanpa kunci "
+                "lintas proses", label, exc_info=True)
+            yield True
+            return
         try:
             while True:
                 held = bool(await conn.scalar(
