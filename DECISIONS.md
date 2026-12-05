@@ -6,6 +6,16 @@ Kalau Copilot/sub-agent nemu konflik dengan `PRD-FINAL.md`/`DESIGN.md`,
 di-sync ulang ke semua poin ini). Jangan tanya ulang ke user untuk hal yang
 sudah tercatat di sini.
 
+## Halaman login dua kolom (perintah pemilik 2026-12-05)
+- Login dan Setup memakai kerangka auth dua kolom di desktop: panel merek
+  pekat (token --auth-panel) berisi logo, satu kalimat penjelas, dan tiga
+  kemampuan nyata aplikasi, kartu formulir 420px di kanan; mobile satu
+  kolom dengan kepala merek ringkas di atas kartu. Isian berikon kiri
+  (User, LockKey), galat sebagai banner tinted berikon (AuthError), tombol
+  utama penuh lebar dengan ArrowRight. Menggantikan kartu tunggal polos
+  DESIGN 12.1 lama; DESIGN.md 12.1 sudah disesuaikan. Perilaku login tidak
+  berubah: tetap selalu mendarat di Dashboard.
+
 ## Login selalu ke Dashboard (keputusan pemilik 2026-12-03)
 - Sesudah login berhasil pengguna SELALU mendarat di Dashboard (`/`), tidak
   kembali ke halaman terakhir sebelum sesi habis. Parameter `next` pada

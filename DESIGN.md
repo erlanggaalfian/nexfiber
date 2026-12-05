@@ -439,15 +439,7 @@ Lebar konten maks 1440px, di dalam lembar putih inset 8px radius 16px (desktop; 
 
 ### 12.1 Login `/login` & Setup `/setup`
 
-```
-                ◆ Nexfiber
-        ┌─────────────────────────┐
-        │ Username  [           ] │
-        │ Password  [           ] │
-        │ [        Masuk        ] │   ← tombol --brand penuh lebar (bukan destructive: tidak mengubah jaringan)
-        └─────────────────────────┘
-```
-Kartu 360px di tengah layar, latar `--bg-app`. Tanpa ilustrasi, tanpa tagline, tanpa "lupa password". Error tampil satu baris merah di atas tombol. Setup memakai kartu yang sama: Username, Nama, Password, Ulangi password, tombol **Buat Superadmin**. Judul h1 memakai `text-xl` seperti PageTitle. `autoFocus` hanya di desktop lewat `lib/desktopFocus.ts` (`shouldAutoFocus()`). Setup saat query pending menampilkan skeleton kartu yang sama bentuknya (judul + 4 baris field abu-abu + tombol), bukan layar kosong. Pesan error login umum dipetakan ke kalimat Indonesia ("Username atau password salah.", "Akun dinonaktifkan. Hubungi admin."); pesan spesifik backend (mis. lockout dengan durasi) tampil apa adanya.
+Desktop dua kolom: panel merek di kiri (token `--auth-panel`, biru tua pekat di tema terang dan abu tua netral di tema gelap) berisi logo gelombang cobalt, satu kalimat penjelas, dan tiga kemampuan nyata aplikasi (Monitoring langsung, Konfigurasi terpusat, Akses terkendali) dengan garis gelombang statis di bawahnya; kartu formulir 420px di kanan di atas `--bg-canvas`. Mobile satu kolom: kepala merek ringkas (logo, nama, "Manajemen OLT dan ONU") di atas kartu yang sama. Isian memakai ikon kiri (User untuk nama pengguna, LockKey untuk kata sandi) dan tombol mata PasswordField; tombol utama `--brand` penuh lebar dengan panah ArrowRight (bukan destructive: tidak mengubah jaringan). Tanpa "lupa password" (backend tidak punya alurnya). Galat tampil sebagai banner tinted berikon WarningCircle di atas tombol, satu bentuk untuk Login dan Setup (`AuthError`). Setup memakai kerangka yang sama: Nama pengguna, Nama, Kata sandi, Ulangi kata sandi, tombol **Buat Superadmin**. Judul h1 memakai `text-xl` seperti PageTitle. `autoFocus` hanya di desktop lewat `lib/desktopFocus.ts` (`shouldAutoFocus()`). Setup saat query pending menampilkan skeleton kartu yang sama bentuknya (judul + 4 baris field abu-abu + tombol), bukan layar kosong; panel merek tampil langsung karena statis. Pesan error login umum dipetakan ke kalimat Indonesia ("Nama pengguna atau kata sandi salah.", "Akun dinonaktifkan. Hubungi admin."); pesan spesifik backend (mis. lockout dengan durasi) tampil apa adanya.
 
 ### 12.2 Dashboard `/`
 

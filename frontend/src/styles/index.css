@@ -63,6 +63,8 @@
      text-signal-* / border-signal-*. text-muted / bg-surface / border-line
      sudah ada di atas dan merujuk ke token spec yang sama. */
   --color-canvas: var(--bg-canvas);
+  --color-auth-panel: var(--auth-panel);
+  --color-auth-accent: var(--auth-accent);
   /* --color-subtle SENGAJA tidak didefinisikan: satu kunci --color-*
      melahirkan bg-*, text-*, DAN border-* dengan nilai yang sama, padahal
      spec membedakan --bg-subtle (#f1f5f9) dan --border-subtle (#e2e8f0).
@@ -153,6 +155,10 @@
      biru-abu, subtle dan garis diperkuat supaya kartu putih terangkat
      jelas dari latar tanpa gradien atau glass. */
   --bg-canvas: #e8eef6;
+  /* Panel merek halaman auth (Login/Setup): biru tua pekat di tema terang
+     supaya sisi merek terasa modern tanpa gradien; teks di atasnya putih. */
+  --auth-panel: #0e1a2e;
+  --auth-accent: #5b8def;
   --bg-surface: #ffffff;
   --bg-subtle: #dde7f4;
   --border-subtle: #c7d6ea;
@@ -243,6 +249,10 @@
      (#ffffff/#111b18) dan perlu disentuh tahap lain (di luar file
      Tahap 0 ini). */
   --bg-canvas: #0a0a0a;
+  /* Panel merek auth di tema gelap: abu tua netral satu langkah di atas
+     canvas, garis panel yang memisahkannya. */
+  --auth-panel: #101010;
+  --auth-accent: #5b8def;
   --bg-surface: #141414;
   --bg-subtle: #1e1e1e;
   --border-subtle: #262626;

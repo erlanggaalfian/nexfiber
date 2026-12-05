@@ -1,4 +1,4 @@
-import { WaveSine } from "@phosphor-icons/react";
+import { ArrowRight, Broadcast, LockKey, ShieldCheck, SlidersHorizontal, User, WarningCircle, WaveSine } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, useNavigate } from "react-router";
@@ -12,31 +12,85 @@ import { api, getToken, setToken } from "../lib/api";
 import { login } from "../lib/auth";
 import { shouldAutoFocus } from "../lib/desktopFocus";
 
-/** DESIGN 12.1: satu kartu untuk Login dan Setup. Halaman auth tanpa top
- *  bar, jadi tombol toggle tema ada di sudut kanan atas halaman, memakai
- *  ThemeToggle yang sama dengan top bar desktop. Kartu mengikuti
- *  prototipe: logo gelombang cobalt, label di atas isian, petunjuk
- *  persisten di bawah isian, tombol utama penuh lebar di tengah. */
-export function AuthCard({ onSubmit, children }: { onSubmit: (e: FormEvent<HTMLFormElement>) => void; children: ReactNode }) {
+/** Panel merek sisi kiri halaman auth (desktop): permukaan pekat token
+ *  auth-panel dengan logo gelombang cobalt, satu kalimat penjelas, dan
+ *  tiga kemampuan nyata aplikasi. Garis gelombang di bawah echo logo
+ *  WaveSine, statis tanpa animasi berulang. Mobile memakai kepala merek
+ *  ringkas di atas kartu, panel ini disembunyikan. */
+function BrandPanel() {
+  const capabilities = [
+    { icon: <Broadcast size={18} aria-hidden />, title: "Monitoring langsung", desc: "Status ONU, sinyal optik, dan trafik terpantau terus." },
+    { icon: <SlidersHorizontal size={18} aria-hidden />, title: "Konfigurasi terpusat", desc: "Otorisasi ONU, mode WAN, dan profil TR-069 dalam satu alur." },
+    { icon: <ShieldCheck size={18} aria-hidden />, title: "Akses terkendali", desc: "Peran pengguna dan riwayat aktivitas tercatat rapi." },
+  ];
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center bg-canvas p-4">
-      <ThemeToggle className="fixed right-4 top-4" />
-      {/* noValidate: pesan kosong/pattern ditangani submit dengan kalimat
-          Indonesia, bukan tooltip validasi bawaan browser. */}
-      <form noValidate onSubmit={onSubmit} className="entrance w-full max-w-[420px] rounded-card border border-subtle bg-surface p-7 shadow-modal sm:p-8">
-        <p className="flex items-center gap-2.5 text-lg font-semibold text-ink">
-          <span className="flex size-10 items-center justify-center rounded-md border border-brand-soft bg-brand-soft text-brand-text" aria-hidden>
-            <WaveSine size={22} />
+    <aside className="relative hidden overflow-hidden border-r border-subtle bg-auth-panel text-white lg:flex lg:flex-col lg:justify-between lg:p-10 xl:p-14" aria-hidden>
+      <div className="entrance relative z-10">
+        <p className="flex items-center gap-3 text-lg font-semibold tracking-display">
+          <span className="flex size-11 items-center justify-center rounded-lg bg-brand text-on-fiber">
+            <WaveSine size={24} />
           </span>
           Nexfiber
         </p>
-        {children}
-      </form>
+        <p className="mt-14 max-w-[420px] text-[26px] font-semibold leading-[34px] tracking-display">
+          Kelola jaringan fiber dari satu tempat.
+        </p>
+        <p className="mt-3 max-w-[400px] text-sm leading-relaxed text-white/65">
+          Pantau OLT dan ONU, atur konfigurasi pelanggan, dan jaga kualitas sinyal tanpa berpindah alat.
+        </p>
+        <ul className="stagger mt-10 space-y-5">
+          {capabilities.map((c) => (
+            <li key={c.title} className="flex gap-3.5">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-md border border-white/10 bg-white/5 text-white/85">
+                {c.icon}
+              </span>
+              <span>
+                <span className="block text-sm font-semibold">{c.title}</span>
+                <span className="mt-0.5 block text-xs leading-relaxed text-white/55">{c.desc}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <p className="relative z-10 mt-14 text-xs text-white/45">Akses khusus operator jaringan.</p>
+      <svg className="pointer-events-none absolute inset-x-0 bottom-0 h-[220px] w-full" viewBox="0 0 800 220" preserveAspectRatio="none" fill="none">
+        <path d="M0 130 C 140 70, 260 190, 400 130 S 660 70, 800 130" stroke="white" strokeOpacity="0.07" strokeWidth="1.5" />
+        <path d="M0 160 C 140 100, 260 220, 400 160 S 660 100, 800 160" stroke="white" strokeOpacity="0.05" strokeWidth="1.5" />
+        <path d="M0 100 C 140 40, 260 160, 400 100 S 660 40, 800 100" stroke="var(--auth-accent)" strokeOpacity="0.55" strokeWidth="1.5" />
+      </svg>
+    </aside>
+  );
+}
+
+/** DESIGN 12.1: halaman auth dua kolom di desktop, panel merek di kiri
+ *  dan kartu formulir di kanan; mobile satu kolom dengan kepala merek
+ *  ringkas di atas kartu. Satu kartu untuk Login dan Setup. Tombol
+ *  toggle tema di sudut kanan atas sisi formulir, memakai ThemeToggle
+ *  yang sama dengan top bar desktop. */
+export function AuthCard({ onSubmit, children }: { onSubmit: (e: FormEvent<HTMLFormElement>) => void; children: ReactNode }) {
+  return (
+    <main className="grid min-h-dvh bg-canvas lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+      <BrandPanel />
+      <section className="relative flex flex-col items-center justify-center p-4 sm:p-8">
+        <ThemeToggle className="absolute right-4 top-4" />
+        <div className="mb-6 flex flex-col items-center text-center lg:hidden" aria-hidden>
+          <span className="flex size-11 items-center justify-center rounded-lg bg-brand text-on-fiber">
+            <WaveSine size={24} />
+          </span>
+          <p className="mt-3 text-base font-semibold tracking-display text-ink">Nexfiber</p>
+          <p className="mt-1 text-xs text-muted">Manajemen OLT dan ONU</p>
+        </div>
+        {/* noValidate: pesan kosong/pattern ditangani submit dengan kalimat
+            Indonesia, bukan tooltip validasi bawaan browser. */}
+        <form noValidate onSubmit={onSubmit} className="entrance w-full max-w-[420px] rounded-card border border-subtle bg-surface p-7 shadow-modal sm:p-8">
+          {children}
+        </form>
+      </section>
     </main>
   );
 }
 
-export function Field({ label, hint, id, ...rest }: { label: string; hint?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
+export function Field({ label, hint, id, icon, ...rest }: { label: string; hint?: string; icon?: ReactNode } & React.InputHTMLAttributes<HTMLInputElement>) {
   const autoId = useId();
   const fieldId = id ?? autoId;
   const hintId = hint ? `${fieldId}-hint` : undefined;
@@ -47,8 +101,23 @@ export function Field({ label, hint, id, ...rest }: { label: string; hint?: stri
         {label}
         {required && <span aria-hidden className="text-down"> *</span>}
       </label>
-      <input required={required} aria-required={required || undefined} className={input} id={fieldId} aria-describedby={hintId} {...rest} />
+      <span className="relative flex items-center">
+        {icon && <span className="pointer-events-none absolute left-3.5 flex text-faint" aria-hidden>{icon}</span>}
+        <input required={required} aria-required={required || undefined} className={icon ? input.replace("pl-3.5", "pl-10") : input} id={fieldId} aria-describedby={hintId} {...rest} />
+      </span>
       {hint && <span id={hintId} className="mt-1.5 block text-xs text-muted">{hint}</span>}
+    </div>
+  );
+}
+
+/** Galat auth sebagai banner tinted berikon di atas tombol, satu bentuk
+ *  untuk Login dan Setup. */
+export function AuthError({ message }: { message: string }) {
+  if (!message) return null;
+  return (
+    <div role="alert" className="entrance mb-4 flex items-start gap-2.5 rounded-md border border-down/30 bg-down/10 px-3.5 py-3">
+      <WarningCircle size={16} className="mt-px shrink-0 text-down" aria-hidden />
+      <p className="text-sm text-down">{message}</p>
     </div>
   );
 }
@@ -65,8 +134,8 @@ export function AuthSkeleton({ title, subtitle, fields, hints = false }: {
 }) {
   return (
     <AuthCard onSubmit={(e) => e.preventDefault()}>
-      <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">{title}</h1>
-      <p className="mb-5 text-sm text-muted">{subtitle}</p>
+      <h1 className="mb-1 text-xl font-semibold tracking-display text-ink">{title}</h1>
+      <p className="mb-6 text-sm text-muted">{subtitle}</p>
       <div aria-busy>
         {Array.from({ length: fields }, (_, i) => (
           <div key={i} className="mb-3.5">
@@ -131,17 +200,17 @@ export function Login() {
   if (getToken()) return <Navigate to="/" replace />;
   return (
     <AuthCard onSubmit={submit}>
-      <h1 className="mt-5 mb-1 text-xl font-semibold text-ink">Masuk</h1>
-      <p className="mb-5 text-sm text-muted">Kelola OLT dan ONU dari satu tempat.</p>
+      <h1 className="mb-1 text-xl font-semibold tracking-display text-ink">Masuk</h1>
+      <p className="mb-6 text-sm text-muted">Kelola OLT dan ONU dari satu tempat.</p>
       <Field label="Nama pengguna" name="username" autoFocus={shouldAutoFocus()} autoComplete="username" spellCheck={false}
-             placeholder="Contoh: operator1" />
+             placeholder="Contoh: operator1" icon={<User size={16} aria-hidden />} />
       <PasswordField label="Kata sandi" value={password} onChange={setPassword}
-                     autoComplete="current-password" />
-      {error && <p className="mb-3 text-sm text-down" role="alert">{error}</p>}
+                     autoComplete="current-password" icon={<LockKey size={16} aria-hidden />} />
+      <AuthError message={error} />
       <Button type="submit" variant="fiber" className="w-full justify-center" disabled={busy} busy={busy}>
-        {busy ? "Masuk…" : "Masuk"}
+        {busy ? "Masuk…" : <>Masuk <ArrowRight size={16} aria-hidden /></>}
       </Button>
-      <p className="mt-4 text-center text-xs text-muted">Belum punya akun? Akun dibuat oleh admin Nexfiber.</p>
+      <p className="mt-5 text-center text-xs text-muted">Belum punya akun? Akun dibuat oleh admin Nexfiber.</p>
     </AuthCard>
   );
 }

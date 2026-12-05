@@ -131,8 +131,8 @@ export function Radios<T extends string>(
 /** Kata sandi: hanya di state lokal pemanggil, tombol mata untuk melihat sementara.
  *  Tidak pernah ditulis ke URL/console — komponen ini tidak menyimpan apa pun sendiri. */
 export function PasswordInput(
-  { value, onChange, placeholder, label, id, autoComplete = "new-password", name, ariaLabel, ariaInvalid, ariaDescribedBy, ariaRequired, disabled }:
-  { value: string; onChange: (v: string) => void; placeholder?: string; label: string; id?: string; autoComplete?: string; name?: string; ariaLabel?: string; ariaInvalid?: boolean; ariaDescribedBy?: string; ariaRequired?: boolean; disabled?: boolean },
+  { value, onChange, placeholder, label, id, autoComplete = "new-password", name, ariaLabel, ariaInvalid, ariaDescribedBy, ariaRequired, disabled, icon }:
+  { value: string; onChange: (v: string) => void; placeholder?: string; label: string; id?: string; autoComplete?: string; name?: string; ariaLabel?: string; ariaInvalid?: boolean; ariaDescribedBy?: string; ariaRequired?: boolean; disabled?: boolean; icon?: ReactNode },
 ) {
   const [shown, setShown] = useState(false);
   // Di dalam Row, label terlihat terhubung lewat htmlFor/id, jadi
@@ -142,7 +142,8 @@ export function PasswordInput(
   const name_ = ariaLabel ?? label;
   return (
     <span className="relative flex items-center">
-      <input className={`${field} pr-11`} type={shown ? "text" : "password"} value={value}
+      {icon && <span className="pointer-events-none absolute left-3.5 flex text-faint" aria-hidden>{icon}</span>}
+      <input className={`${icon ? field.replace("pl-3.5", "pl-10") : field} pr-11`} type={shown ? "text" : "password"} value={value}
              autoComplete={autoComplete} placeholder={placeholder} aria-label={ariaLabel ? undefined : label} id={id} name={name}
              aria-invalid={ariaInvalid || undefined} aria-describedby={ariaDescribedBy}
              aria-required={ariaRequired || undefined} disabled={disabled}
@@ -164,9 +165,9 @@ export function PasswordInput(
  *  aria-describedby, galat menandai aria-invalid. Satu pembungkus ini
  *  dipakai Login, Setup, dan form ganti kata sandi supaya kaitan
  *  aksesibilitasnya tidak berbeda antar halaman. */
-export function PasswordField({ label, hint, error, value, onChange, autoComplete, placeholder, minLength, required = true }: {
+export function PasswordField({ label, hint, error, value, onChange, autoComplete, placeholder, minLength, required = true, icon }: {
   label: string; hint?: string; error?: string; value: string; onChange: (v: string) => void;
-  autoComplete: string; placeholder?: string; minLength?: number; required?: boolean;
+  autoComplete: string; placeholder?: string; minLength?: number; required?: boolean; icon?: ReactNode;
 }) {
   const id = useId();
   const hintId = hint ? `${id}-hint` : undefined;
@@ -179,7 +180,7 @@ export function PasswordField({ label, hint, error, value, onChange, autoComplet
         {required && <span aria-hidden className="text-down"> *</span>}
       </label>
       <PasswordInput id={id} label={label} ariaLabel={label} value={value} onChange={onChange}
-                     autoComplete={autoComplete} placeholder={placeholder}
+                     autoComplete={autoComplete} placeholder={placeholder} icon={icon}
                      ariaInvalid={Boolean(error)} ariaDescribedBy={describedBy}
                      ariaRequired={required} />
       {hint && <span id={hintId} className="mt-1.5 block text-xs text-muted">{hint}</span>}
