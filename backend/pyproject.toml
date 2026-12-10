@@ -1,0 +1,14 @@
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+# pytest polos (tanpa python -m) harus bisa mengimpor app dari root backend.
+# "tests" ikut supaya modul fake bersama (fakes_*.py) terimpor juga pada
+# mode --import-mode=importlib, bukan hanya prepend (putaran 57).
+pythonpath = [".", "tests"]
